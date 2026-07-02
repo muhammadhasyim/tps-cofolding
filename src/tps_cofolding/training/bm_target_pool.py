@@ -111,7 +111,12 @@ def download_rcsb_pdb(
 
 def filter_network_condition_kwargs(bundle: Any) -> dict[str, Any]:
     """Extract diffusion conditioning tensors from a Boltz inference bundle."""
-    raw = getattr(bundle, "network_kwargs", None) or {}
+    if isinstance(bundle, dict):
+        raw = bundle.get("network_kwargs") or {}
+    else:
+        raw = getattr(bundle, "network_kwargs", None) or {}
+    if not isinstance(raw, dict):
+        raw = {}
     return {k: v for k, v in raw.items() if k in VALID_NCK_KEYS}
 
 
@@ -149,10 +154,12 @@ def load_manifest_target_source_map(
     for row in entries:
         if not isinstance(row, dict):
             continue
-        name = str(row["name"])
+        name = row.get("name")
+        if not name:
+            continue
         src = row.get("target_source")
         if src is not None and str(src).strip():
-            out[name] = str(src).strip().lower().replace("-", "_")
+            out[str(name)] = str(src).strip().lower().replace("-", "_")
     return out
 
 
@@ -163,6 +170,13 @@ def _resolve_target_source(
     per_target_sources: dict[str, str],
 ) -> str:
     return per_target_sources.get(name, global_source)
+
+
+def _target_sources_in_use(
+    global_source: str,
+    per_target_sources: dict[str, str],
+) -> set[str]:
+    return {global_source} | set(per_target_sources.values())
 
 
 def _cache_is_current(version: str | None) -> bool:
@@ -482,7 +496,8 @@ def build_bm_target_pool_from_manifest(
 
     # Protenix bioassembly source: load coordinates from pkl.gz instead of RCSB
     protenix_data_root: Path | None = None
-    if target_source == "protenix_bioassembly":
+    sources_in_use = _target_sources_in_use(target_source, target_source_by_name)
+    if "protenix_bioassembly" in sources_in_use:
         import os as _os  # noqa: PLC0415
         _env = _os.environ.get("PROTENIX_DATA_ROOT_DIR")
         if _env:
@@ -490,7 +505,7 @@ def build_bm_target_pool_from_manifest(
 
     # PLINDER holo source: load coordinates from system.cif instead of RCSB
     plinder_data_root: Path | None = None
-    if target_source == "plinder_holo":
+    if "plinder_holo" in sources_in_use:
         import os as _os  # noqa: PLC0415
         _env = _os.environ.get("PLINDER_DATA_ROOT_DIR")
         if _env:
@@ -509,8 +524,13 @@ def build_bm_target_pool_from_manifest(
 
         bundle = bundle_summoner(yaml_path)
         cache_path = resolve_bm_target_cache_path(cache_dir, name)
+        entry_source = _resolve_target_source(
+            name,
+            global_source=target_source,
+            per_target_sources=target_source_by_name,
+        )
 
-        if target_source == "protenix_bioassembly":
+        if entry_source == "protenix_bioassembly":
             # Skip RCSB download; use Protenix pre-filtered bioassembly coordinates.
             use_cache = cache_path.is_file() and not force_rebuild
             if use_cache:
@@ -548,7 +568,7 @@ def build_bm_target_pool_from_manifest(
                     target_name=name,
                     h_provenance=provenance_for_structure_backend("protenix_bioassembly"),
                 )
-        elif target_source == "plinder_holo":
+        elif entry_source == "plinder_holo":
             x1_star, atom_mask = ensure_plinder_native_x1_cache(
                 system_id=name,
                 data_root=plinder_data_root or Path("."),
@@ -568,11 +588,6 @@ def build_bm_target_pool_from_manifest(
                 )
             else:
                 pdb_path = download_rcsb_pdb(pdb_id, pdb_dir)
-                entry_source = _resolve_target_source(
-                    name,
-                    global_source=target_source,
-                    per_target_sources=target_source_by_name,
-                )
                 x1_star, atom_mask = ensure_native_x1_cache(
                     pdb_path=pdb_path,
                     bundle=bundle,
@@ -721,13 +736,17 @@ class LazyBmTargetRegistry:
 
         # Environment roots for lazy plinder/protenix source builds.
         import os as _os  # noqa: PLC0415
+        sources_in_use = _target_sources_in_use(
+            target_source,
+            self._target_source_by_name,
+        )
         self._plinder_data_root: Path | None = None
-        if target_source == "plinder_holo":
+        if "plinder_holo" in sources_in_use:
             _env = _os.environ.get("PLINDER_DATA_ROOT_DIR")
             if _env:
                 self._plinder_data_root = Path(_env)
         self._protenix_data_root: Path | None = None
-        if target_source == "protenix_bioassembly":
+        if "protenix_bioassembly" in sources_in_use:
             _env = _os.environ.get("PROTENIX_DATA_ROOT_DIR")
             if _env:
                 self._protenix_data_root = Path(_env)
@@ -756,8 +775,13 @@ class LazyBmTargetRegistry:
 
         bundle = self._bundle_summoner(yaml_path)
         cache_path = resolve_bm_target_cache_path(self._cache_dir, name)
+        entry_source = _resolve_target_source(
+            name,
+            global_source=self._target_source,
+            per_target_sources=self._target_source_by_name,
+        )
 
-        if self._target_source == "plinder_holo":
+        if entry_source == "plinder_holo":
             x1_star, atom_mask = ensure_plinder_native_x1_cache(
                 system_id=name,
                 data_root=self._plinder_data_root or Path("."),
@@ -768,7 +792,7 @@ class LazyBmTargetRegistry:
                 require_cache=self._require_cache,
                 target_name=name,
             )
-        elif self._target_source == "protenix_bioassembly":
+        elif entry_source == "protenix_bioassembly":
             use_cache = cache_path.is_file() and not self._force_rebuild
             if use_cache:
                 x1_star, atom_mask, cache_version, _provenance = load_x1_cache(cache_path)
@@ -812,11 +836,6 @@ class LazyBmTargetRegistry:
                 )
             else:
                 pdb_path = download_rcsb_pdb(pdb_id, self._pdb_dir)
-                entry_source = _resolve_target_source(
-                    name,
-                    global_source=self._target_source,
-                    per_target_sources=self._target_source_by_name,
-                )
                 x1_star, atom_mask = ensure_native_x1_cache(
                     pdb_path=pdb_path,
                     bundle=bundle,

@@ -55,7 +55,7 @@ class BmsPrecondConfig:
             c_out_ema_alpha=float(raw.get("c_out_ema_alpha", 0.01)),
             c_xg_init=float(raw.get("c_xg_init", 0.0)),
             estimate_stats=estimate,
-            log_stats=bool(raw.get("log_stats", True)),
+            log_stats=parse_yaml_bool(raw.get("log_stats"), default=True),
         )
 
     def uses_covariance(self) -> bool:
@@ -287,7 +287,10 @@ class BmsControlPrecondConfig:
             cold_start_n_steps=int(raw.get("cold_start_n_steps", 50)),
             training_coeff_source=training_coeff_source,  # type: ignore[arg-type]
             sigma_data=float(raw.get("sigma_data", 16.0)),
-            use_analytical_coeffs=bool(raw.get("use_analytical_coeffs", True)),
+            use_analytical_coeffs=parse_yaml_bool(
+                raw.get("use_analytical_coeffs"),
+                default=True,
+            ),
             precond_variant=precond_variant,  # type: ignore[arg-type]
             bms_scalar_ema_alpha=float(raw.get("bms_scalar_ema_alpha", 0.01)),
         )

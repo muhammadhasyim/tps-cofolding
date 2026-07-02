@@ -208,8 +208,7 @@ def _coords_safe_for_mlip(
     max_coord_angstrom: float = _MAX_COORD_ANGSTROM_FOR_MLIP,
 ) -> torch.Tensor:
     """Per-batch mask: True when coordinates are finite and within MLIP bounds."""
-    if not torch.isfinite(x1_hat).all():
-        return torch.zeros(x1_hat.shape[0], dtype=torch.bool, device=x1_hat.device)
+    finite = torch.isfinite(x1_hat).all(dim=(1, 2))
     per_atom = x1_hat.abs().amax(dim=-1)
     if atom_mask is not None:
         m = atom_mask
@@ -217,7 +216,7 @@ def _coords_safe_for_mlip(
             m = m.unsqueeze(0).expand(x1_hat.shape[0], -1)
         per_atom = per_atom.masked_fill(m <= 0, 0.0)
     max_abs = per_atom.amax(dim=-1)
-    return max_abs <= max_coord_angstrom
+    return finite & (max_abs <= max_coord_angstrom)
 
 
 def _energy_fn_or_zeros(
@@ -324,23 +323,31 @@ def oracle_nabla_e(
         resolved = "label"
 
     x_guard = x1_hat.detach()
-    if not _coords_safe_for_mlip(x_guard, atom_mask=atom_mask).all():
+    safe = _coords_safe_for_mlip(x_guard, atom_mask=atom_mask)
+    if not safe.any():
         return torch.zeros_like(x1_hat)
 
+    def _scatter_safe_result(result: torch.Tensor) -> torch.Tensor:
+        out = torch.zeros_like(x1_hat)
+        if safe.all():
+            return result
+        out[safe] = result
+        return out
+
     if resolved == "label":
-        x_eval = x_guard
+        x_eval = x_guard[safe] if not safe.all() else x_guard
         try:
             if is_torch_native_energy_fn(energy_fn, adapter=adapter):
                 # Torch-native teachers (TorchMD-Amber, MACE) evaluate forces via
                 # internal autograd.grad on coordinates.  Callers such as CM often
                 # wrap oracle evaluation in torch.no_grad(); re-enable grad locally
                 # for the force forward only, then detach the label output.
-                x_eval = x_guard.detach().requires_grad_(True)
+                x_eval = x_eval.detach().requires_grad_(True)
                 with torch.enable_grad():
                     out = _evaluate_oracle_nabla_e(x_eval, energy_fn)
-                return out.detach()
+                return _scatter_safe_result(out.detach())
             with torch.no_grad():
-                return _evaluate_oracle_nabla_e(x_eval, energy_fn).detach()
+                return _scatter_safe_result(_evaluate_oracle_nabla_e(x_eval, energy_fn).detach())
         except ValueError as exc:
             if not is_unscoreable_mlip_error(exc):
                 raise
@@ -353,14 +360,14 @@ def oracle_nabla_e(
             return torch.zeros_like(x1_hat)
 
     if x1_hat.requires_grad:
-        x_eval = x1_hat
+        x_eval = x1_hat[safe] if not safe.all() else x1_hat
     else:
-        x_eval = x1_hat.detach().requires_grad_(True)
+        x_eval = x1_hat.detach()[safe].requires_grad_(True) if not safe.all() else x1_hat.detach().requires_grad_(True)
 
     nabla_fn = getattr(adapter, "compute_nabla_e_only", None) if adapter is not None else None
     if callable(nabla_fn):
         try:
-            return nabla_fn(x_eval)
+            return _scatter_safe_result(nabla_fn(x_eval))
         except ValueError as exc:
             if not is_unscoreable_mlip_error(exc):
                 raise
@@ -373,7 +380,7 @@ def oracle_nabla_e(
             return torch.zeros_like(x1_hat)
 
     try:
-        return _evaluate_oracle_nabla_e(x_eval, energy_fn)
+        return _scatter_safe_result(_evaluate_oracle_nabla_e(x_eval, energy_fn))
     except ValueError as exc:
         if not is_unscoreable_mlip_error(exc):
             raise
