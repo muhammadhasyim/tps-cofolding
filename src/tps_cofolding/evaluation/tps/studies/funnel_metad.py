@@ -178,7 +178,8 @@ def _estimate_binding_dg(
             cv_names=FUNNEL_METAD_BIAS_CVS,
             min_kernels=1,
         )
-    except RuntimeError:
+    except RuntimeError as exc:
+        logger.warning("Funnel MetaD kernel FES estimate skipped: %s", exc)
         return None, None, None
 
     params = funnel_binding_params_from_config(study_config)

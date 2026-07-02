@@ -29,10 +29,8 @@ def dump_plumed_state(
         cv_names = [f"cv{i}" for i in range(ndim)]
     explore = bias.explore
     lines: list[str] = []
-    if ndim == 1:
-        lines.append(f"#! FIELDS . . {cv_names[0]} .")
-    else:
-        lines.append(f"#! FIELDS . . {cv_names[0]} {cv_names[1]} . .")
+    cv_fields = " ".join(cv_names)
+    lines.append(f"#! FIELDS . . {cv_fields} . .")
     lines.append(f"#! SET action {_action_tag(explore)}")
     lines.append("#! SET biasfactor " + (
         "inf" if math.isinf(bias.biasfactor) else f"{bias.biasfactor:g}"
@@ -66,12 +64,17 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
     for i, line in enumerate(text):
         if line.startswith("#! FIELDS"):
             parts = line.split()
-            if len(parts) == 6:
-                meta["ndim"] = 1
-                meta["cv_names"] = [parts[3]]
-            elif len(parts) >= 8:
-                meta["ndim"] = 2
-                meta["cv_names"] = [parts[3], parts[4]]
+            if len(parts) < 6:
+                raise ValueError(f"unsupported FIELDS header: {line!r}")
+            cv_names: list[str] = []
+            idx = 4
+            while idx < len(parts) and parts[idx] != ".":
+                cv_names.append(parts[idx])
+                idx += 1
+            if not cv_names:
+                raise ValueError(f"no CV names in FIELDS header: {line!r}")
+            meta["ndim"] = len(cv_names)
+            meta["cv_names"] = cv_names
         elif "OPES_METAD_EXPLORE_state" in line:
             explore = True
         elif line.startswith("#! SET"):

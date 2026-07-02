@@ -9,6 +9,27 @@ import numpy as np
 import torch
 
 
+def _validate_reweight_ndim(
+    grid_cv: torch.Tensor | np.ndarray,
+    sigma: torch.Tensor | np.ndarray,
+) -> int:
+    """Return CV dimensionality; raise if ``sigma`` does not match grid width."""
+    if isinstance(grid_cv, torch.Tensor):
+        ndim = int(grid_cv.shape[-1]) if grid_cv.ndim > 1 else 1
+    else:
+        grid_arr = np.asarray(grid_cv, dtype=np.float64)
+        ndim = int(grid_arr.shape[-1]) if grid_arr.ndim > 1 else 1
+    if isinstance(sigma, torch.Tensor):
+        sig_len = int(sigma.reshape(-1).numel())
+    else:
+        sig_len = int(np.asarray(sigma, dtype=np.float64).reshape(-1).size)
+    if sig_len != ndim:
+        raise ValueError(
+            f"sigma length ({sig_len}) must match grid CV dimension ({ndim})",
+        )
+    return ndim
+
+
 def _dist_sq_batch(
     grid_cv: torch.Tensor,
     samples: torch.Tensor,
@@ -48,6 +69,7 @@ def fes_reweight_grid(
         grid_cv = grid_cv.unsqueeze(0)
     if sample_cv.dim() == 1:
         sample_cv = sample_cv.unsqueeze(0)
+    _validate_reweight_ndim(grid_cv, sigma)
     bias_kbt = bias_kbt.reshape(-1).to(device=grid_cv.device, dtype=grid_cv.dtype)
     dist2 = _dist_sq_batch(grid_cv, sample_cv, sigma, period=period)
     arg = bias_kbt.unsqueeze(0) - 0.5 * dist2
@@ -71,6 +93,7 @@ def fes_reweight_grid_kbt(
         grid_cv = grid_cv.unsqueeze(0)
     if sample_cv.dim() == 1:
         sample_cv = sample_cv.unsqueeze(0)
+    _validate_reweight_ndim(grid_cv, sigma)
     bias_kbt = bias_kbt.reshape(-1).to(device=grid_cv.device, dtype=grid_cv.dtype)
     dist2 = _dist_sq_batch(grid_cv, sample_cv, sigma, period=period)
     arg = bias_kbt.unsqueeze(0) - 0.5 * dist2
@@ -99,6 +122,7 @@ def fes_reweight_grid_cpu(
         grid_cv = grid_cv.reshape(1, -1)
     if sample_cv.ndim == 1:
         sample_cv = sample_cv.reshape(1, -1)
+    _validate_reweight_ndim(grid_cv, sigma)
     P, S = grid_cv.shape[0], sample_cv.shape[0]
     fes = np.zeros(P, dtype=np.float64)
     for p in range(P):
@@ -125,4 +149,7 @@ def fes_reweight_grid_cpu(
 def effective_sample_size(weights: torch.Tensor) -> torch.Tensor:
     """ESS = (sum w)^2 / sum(w^2), 0-dim tensor."""
     w = weights.reshape(-1).to(dtype=torch.float64)
-    return (w.sum() ** 2) / (w * w).sum().clamp(min=1e-300)
+    w_sum = w.sum()
+    if w_sum <= 0.0:
+        return torch.tensor(float("nan"), dtype=torch.float64)
+    return (w_sum ** 2) / (w * w).sum().clamp(min=1e-300)

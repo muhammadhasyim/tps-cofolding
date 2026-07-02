@@ -397,7 +397,11 @@ def estimate_opes_kernel_fes_from_plumed_bias(
         n_kernels=len(state["kernels"]),
         method="opes_state",
         zed=float(state.get("zed", 0.0)),
-        biasfactor=float(bf) if bf != "inf" else None,
+        biasfactor=(
+            None
+            if bf == "inf" or (isinstance(bf, float) and math.isinf(bf))
+            else float(bf)
+        ),
     )
     if output_dir is not None:
         from tps_cofolding.evaluation.tps.opes_fes_estimate import save_opes_kernel_fes_npz

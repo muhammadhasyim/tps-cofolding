@@ -70,7 +70,12 @@ def read_plumed_colvar(
     name_to_col = {n: i for i, n in enumerate(names)}
     if cv_names is None:
         cv_names = [n for n in names if n not in ("time", bias_field)]
-    cv_cols = [name_to_col[n] for n in cv_names if n in name_to_col]
+    missing = [n for n in cv_names if n not in name_to_col]
+    if missing:
+        raise ValueError(
+            f"missing COLVAR fields {missing!r} in {path}; available: {names}",
+        )
+    cv_cols = [name_to_col[n] for n in cv_names]
     out["cv_names"] = cv_names
     out["cv"] = arr[:, cv_cols]
     if bias_field in name_to_col:

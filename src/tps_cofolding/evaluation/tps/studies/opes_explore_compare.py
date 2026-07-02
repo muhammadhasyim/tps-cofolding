@@ -111,7 +111,16 @@ def _sample_cvs_to_terminals(
         return {name: np.array([], dtype=np.float64) for name in cv_names}
     arr = np.asarray(sample_cvs, dtype=np.float64)
     if arr.ndim == 1:
+        if len(cv_names) != 1:
+            raise ValueError(
+                f"sample_cvs width 1 incompatible with {len(cv_names)} cv_names",
+            )
         arr = arr.reshape(-1, 1)
+    elif arr.shape[1] != len(cv_names):
+        raise ValueError(
+            f"sample_cvs width {arr.shape[1]} incompatible with "
+            f"{len(cv_names)} cv_names",
+        )
     return {name: arr[:, i] for i, name in enumerate(cv_names)}
 
 
