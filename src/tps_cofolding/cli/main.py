@@ -102,7 +102,18 @@ def prep_torchmd(
     ] = "reference_md,caches",
 ) -> None:
     """Download TorchMD reference trajectories and build Boltz caches."""
+    _VALID_TORCHMD_COMPONENTS = frozenset({"reference_md", "caches"})
     steps = {part.strip() for part in components.split(",") if part.strip()}
+    unknown = sorted(steps - _VALID_TORCHMD_COMPONENTS)
+    if unknown:
+        raise typer.BadParameter(
+            f"unknown prep component(s) {unknown!r}; "
+            f"use comma-separated subset of {sorted(_VALID_TORCHMD_COMPONENTS)}",
+        )
+    if not steps:
+        raise typer.BadParameter(
+            f"no prep components selected; use {sorted(_VALID_TORCHMD_COMPONENTS)}",
+        )
     if "reference_md" in steps:
         code = _call_script(
             "download_torchmd_protein_thermodynamics.py",

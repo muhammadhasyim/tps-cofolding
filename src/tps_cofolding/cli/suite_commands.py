@@ -11,9 +11,13 @@ import typer
 suite_app = typer.Typer(help="Score, run, and aggregate TPS+OPES benchmark cases.")
 
 from tps_cofolding.cli.suite_aggregate import register_aggregate_command
+from tps_cofolding.cli.suite_baseline import register_baseline_commands
+from tps_cofolding.cli.suite_plot_coverage import register_plot_coverage_command
 from tps_cofolding.cli.suite_run import register_run_command
 
 register_aggregate_command(suite_app)
+register_baseline_commands(suite_app)
+register_plot_coverage_command(suite_app)
 register_run_command(suite_app)
 
 

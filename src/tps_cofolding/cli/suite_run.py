@@ -59,6 +59,23 @@ def infer_target_from_case(case: BenchmarkCase) -> str:
     raise ValueError(f"cannot infer MDD target name from case id {case.id!r}")
 
 
+def _resolve_native_reference_state(
+    case: BenchmarkCase,
+    references: dict[str, np.ndarray],
+) -> str:
+    """Return the reference-state key used for native coordinates / generic CVs."""
+    state = case.cv_reference_state if case.cv_reference_state is not None else case.target_state
+    if state is None:
+        raise ValueError(
+            "cannot resolve native reference: set cv_reference_state or target_state in manifest",
+        )
+    if state not in references:
+        raise ValueError(
+            f"native reference state {state!r} not in references {sorted(references)}",
+        )
+    return state
+
+
 def _lazy_build_boltz_eval_session(*args: Any, **kwargs: Any) -> Any:
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
 
@@ -241,14 +258,8 @@ def _execute_suite_run(
     topo_npz = _resolve_topo_npz(session, case, root)
 
     references = load_case_references(case, repo_root=root)
-    if case.cv_reference_state is None:
-        raise ValueError("case.cv_reference_state is required for MDD suite run")
-    if case.cv_reference_state not in references:
-        raise ValueError(
-            f"cv_reference_state {case.cv_reference_state!r} not in references "
-            f"{sorted(references)}"
-        )
-    native_ang = references[case.cv_reference_state]
+    native_ref_state = _resolve_native_reference_state(case, references)
+    native_ang = references[native_ref_state]
 
     opes_cv = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")
     cv_fn = make_mdd_ligand_cv_fn(native_ang, topo_npz, cv_names=opes_cv)
