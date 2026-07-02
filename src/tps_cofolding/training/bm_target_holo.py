@@ -67,6 +67,11 @@ _ATOMIC_Z_BY_SYMBOL: dict[str, int] = {
     "P": 15,
     "S": 16,
     "CL": 17,
+    "FE": 26,
+    "ZN": 30,
+    "CU": 29,
+    "MG": 12,
+    "MN": 25,
     "BR": 35,
     "I": 53,
 }
@@ -704,8 +709,15 @@ def _fill_protein_h_slots_from_openmm(
             continue
         if key in ligand_h_keys:
             continue
-        if key not in coord_by_key and key in omm_h:
-            coord_by_key[key] = omm_h[key]
+        if key in coord_by_key:
+            continue
+        norm_key = (
+            _norm_chain_id(key[0]),
+            int(key[1]),
+            str(key[2]).strip().upper(),
+        )
+        if norm_key in omm_h:
+            coord_by_key[key] = omm_h[norm_key]
 
 
 def _protein_heavy_skeleton_pdb_string(

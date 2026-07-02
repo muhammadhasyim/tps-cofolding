@@ -103,8 +103,9 @@ def load_manifest_clean_ops_map(manifest_path: Path) -> dict[str, PdbCleanOps]:
         if not isinstance(row, dict):
             continue
         clean_ops = row.get("clean_ops")
-        if isinstance(clean_ops, dict) and clean_ops:
-            out[str(row["name"])] = clean_ops
+        name = row.get("name")
+        if isinstance(clean_ops, dict) and clean_ops and name:
+            out[str(name)] = clean_ops
     return out
 
 
