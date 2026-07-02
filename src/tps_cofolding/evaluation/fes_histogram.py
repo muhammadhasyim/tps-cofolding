@@ -27,11 +27,17 @@ def compute_fes_1d(
     arr = np.asarray(values, dtype=np.float64).ravel()
     if arr.size == 0:
         raise ValueError("values must be non-empty")
+    finite = np.isfinite(arr)
+    if not finite.any():
+        raise ValueError("values must contain at least one finite sample")
     w = np.ones(arr.size, dtype=np.float64) if weights is None else np.asarray(
         weights, dtype=np.float64
     ).ravel()
     if w.shape != arr.shape:
         raise ValueError("weights must match values shape")
+
+    arr = arr[finite]
+    w = w[finite]
 
     lo = value_min if value_min is not None else float(arr.min())
     hi = value_max if value_max is not None else float(arr.max())
@@ -64,11 +70,18 @@ def compute_fes_2d(
         raise ValueError("x and y must be non-empty")
     if x_arr.shape != y_arr.shape:
         raise ValueError("x and y must have the same shape")
+    finite = np.isfinite(x_arr) & np.isfinite(y_arr)
+    if not finite.any():
+        raise ValueError("x and y must contain at least one jointly finite sample")
     w = np.ones(x_arr.size, dtype=np.float64) if weights is None else np.asarray(
         weights, dtype=np.float64
     ).ravel()
     if w.shape != x_arr.shape:
         raise ValueError("weights must match x/y shape")
+
+    x_arr = x_arr[finite]
+    y_arr = y_arr[finite]
+    w = w[finite]
 
     x_lo = x_min if x_min is not None else float(x_arr.min())
     x_hi = x_max if x_max is not None else float(x_arr.max())

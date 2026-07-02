@@ -412,11 +412,17 @@ def estimate_fes_from_cv_arrays(
     plot_title_suffix: str = "",
 ) -> TargetFesResult:
     """Estimate FES from pooled Rg/RMSD arrays (nm), same estimators as MD trajectories."""
+    rg_arr = np.asarray(rg, dtype=np.float64).reshape(-1)
+    rmsd_arr = np.asarray(rmsd, dtype=np.float64).reshape(-1)
+    if rg_arr.shape != rmsd_arr.shape:
+        raise ValueError(
+            f"rg and rmsd must have the same length, got {rg_arr.size} and {rmsd_arr.size}"
+        )
     samples = TargetCvSamples(
         target_name=target_name,
-        rg=np.asarray(rg, dtype=np.float64).reshape(-1),
-        rmsd=np.asarray(rmsd, dtype=np.float64).reshape(-1),
-        n_frames=int(np.asarray(rg).size),
+        rg=rg_arr,
+        rmsd=rmsd_arr,
+        n_frames=int(rg_arr.size),
         n_trajectories=0,
     )
     x_vals = _select_cv(samples, cv_x)

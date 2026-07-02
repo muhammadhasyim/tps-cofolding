@@ -466,6 +466,13 @@ def _select_cv(samples: TargetCvSamples, name: CvName) -> np.ndarray:
     raise ValueError(f"unsupported CV: {name!r}")
 
 
+def _validate_selected_cvs(samples: TargetCvSamples, cv_x: CvName, cv_y: CvName) -> None:
+    for name in (cv_x, cv_y):
+        values = _select_cv(samples, name)
+        if not np.isfinite(values).any():
+            raise ValueError(f"CV {name!r} has no finite samples")
+
+
 def estimate_target_fes(
     target: MddTarget,
     *,
@@ -882,18 +889,27 @@ def estimate_fes_from_ligand_cv_arrays(
     kde_2d_bw_scale: float = MDD_DEFAULT_KDE_2D_BW_SCALE,
     kde_density_floor: float = DEFAULT_KDE_DENSITY_FLOOR,
     gpr_std_mask_kbt: float = MDD_DEFAULT_GPR_STD_MASK_KBT,
+    gpr_support_close_iterations: int = MDD_DEFAULT_GPR_SUPPORT_CLOSE_ITERATIONS,
     artifact_stem: str | None = None,
     plot_title_suffix: str = "",
 ) -> TargetFesResult:
     """Estimate weighted FES from pooled ligand CV arrays."""
+    ligand_rmsd_arr = np.asarray(ligand_rmsd, dtype=np.float64).reshape(-1)
+    ligand_contacts_arr = np.asarray(ligand_contacts, dtype=np.float64).reshape(-1)
+    if ligand_rmsd_arr.shape != ligand_contacts_arr.shape:
+        raise ValueError(
+            "ligand_rmsd and ligand_contacts must have the same length, "
+            f"got {ligand_rmsd_arr.size} and {ligand_contacts_arr.size}"
+        )
     samples = TargetCvSamples(
         target_name=target_name,
-        rg=np.full(int(np.asarray(ligand_rmsd).size), np.nan, dtype=np.float64),
-        ligand_rmsd=np.asarray(ligand_rmsd, dtype=np.float64).reshape(-1),
-        ligand_contacts=np.asarray(ligand_contacts, dtype=np.float64).reshape(-1),
-        n_frames=int(np.asarray(ligand_rmsd).size),
+        rg=np.full(ligand_rmsd_arr.size, np.nan, dtype=np.float64),
+        ligand_rmsd=ligand_rmsd_arr,
+        ligand_contacts=ligand_contacts_arr,
+        n_frames=int(ligand_rmsd_arr.size),
         n_trajectories=0,
     )
+    _validate_selected_cvs(samples, cv_x, cv_y)
     x_vals = _select_cv(samples, cv_x)
     y_vals = _select_cv(samples, cv_y)
 
@@ -908,6 +924,7 @@ def estimate_fes_from_ligand_cv_arrays(
         kde_2d_bw_scale=kde_2d_bw_scale,
         kde_density_floor=kde_density_floor,
         gpr_std_mask_kbt=gpr_std_mask_kbt,
+        gpr_support_close_iterations=gpr_support_close_iterations,
     )
 
     result = TargetFesResult(
@@ -962,6 +979,7 @@ def estimate_mdd_model_fes_from_coords(
     kde_2d_bw_scale: float = MDD_DEFAULT_KDE_2D_BW_SCALE,
     kde_density_floor: float = DEFAULT_KDE_DENSITY_FLOOR,
     gpr_std_mask_kbt: float = MDD_DEFAULT_GPR_STD_MASK_KBT,
+    gpr_support_close_iterations: int = MDD_DEFAULT_GPR_SUPPORT_CLOSE_ITERATIONS,
 ) -> tuple[TargetFesResult, TargetCvSamples]:
     """Generate-model FES on MDD ligand CVs: coords (Å) → CVs → multimethod FES."""
     samples = collect_model_cv_samples(
@@ -986,6 +1004,7 @@ def estimate_mdd_model_fes_from_coords(
         kde_2d_bw_scale=kde_2d_bw_scale,
         kde_density_floor=kde_density_floor,
         gpr_std_mask_kbt=gpr_std_mask_kbt,
+        gpr_support_close_iterations=gpr_support_close_iterations,
         artifact_stem=stem,
         plot_title_suffix="(model)",
     )

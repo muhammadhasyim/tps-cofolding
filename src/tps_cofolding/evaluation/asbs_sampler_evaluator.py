@@ -17,6 +17,7 @@ from tps_cofolding.core.bridge import kabsch_rmsd_aligned_numpy, kabsch_rmsd_ali
 from tps_cofolding.evaluation.distribution_metrics import wasserstein_1d
 
 _ANGSTROM_TO_NM = 0.1
+_STANDARD_CV_KEYS = ("rg", "rmsd", "ligand_rmsd", "ligand_contacts")
 
 
 def interatomic_distances_numpy(
@@ -331,11 +332,19 @@ def load_reference_cv_npz(
             name: np.asarray(data[name], dtype=np.float64).reshape(-1)
             for name in names
         }
-    if "rg" not in data or "rmsd" not in data:
-        raise KeyError(f"{path} must contain 'rg' and 'rmsd' arrays")
+    if "rg" in data.files and "rmsd" in data.files:
+        return {
+            "rg": np.asarray(data["rg"], dtype=np.float64).reshape(-1),
+            "rmsd": np.asarray(data["rmsd"], dtype=np.float64).reshape(-1),
+        }
+    available = [name for name in _STANDARD_CV_KEYS if name in data.files]
+    if not available:
+        raise KeyError(
+            f"{path} must contain 'rg'/'rmsd' or one of {_STANDARD_CV_KEYS}"
+        )
     return {
-        "rg": np.asarray(data["rg"], dtype=np.float64).reshape(-1),
-        "rmsd": np.asarray(data["rmsd"], dtype=np.float64).reshape(-1),
+        name: np.asarray(data[name], dtype=np.float64).reshape(-1)
+        for name in available
     }
 
 
@@ -470,7 +479,11 @@ def compute_asbs_sampler_metrics(
         elif ca_indices is not None and np.asarray(ca_indices).size > 0:
             names = ["rg", "rmsd"]
         else:
-            names = []
+            names = [
+                name
+                for name in _STANDARD_CV_KEYS
+                if name in np.load(Path(reference_cv_npz), allow_pickle=False).files
+            ]
         if names:
             ref_cv = load_reference_cv_npz(reference_cv_npz, cv_names=names)
             ref_native = ref[0]

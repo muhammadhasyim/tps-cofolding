@@ -66,12 +66,15 @@ def _validate_1d(values: np.ndarray, weights: np.ndarray | None) -> tuple[np.nda
     arr = np.asarray(values, dtype=np.float64).ravel()
     if arr.size == 0:
         raise ValueError("values must be non-empty")
+    finite = np.isfinite(arr)
+    if not finite.any():
+        raise ValueError("values must contain at least one finite sample")
     w = np.ones(arr.size, dtype=np.float64) if weights is None else np.asarray(
         weights, dtype=np.float64
     ).ravel()
     if w.shape != arr.shape:
         raise ValueError("weights must match values shape")
-    return arr, w
+    return arr[finite], w[finite]
 
 
 def _validate_2d(
@@ -85,12 +88,15 @@ def _validate_2d(
         raise ValueError("x and y must be non-empty")
     if x_arr.shape != y_arr.shape:
         raise ValueError("x and y must have the same shape")
+    finite = np.isfinite(x_arr) & np.isfinite(y_arr)
+    if not finite.any():
+        raise ValueError("x and y must contain at least one jointly finite sample")
     w = np.ones(x_arr.size, dtype=np.float64) if weights is None else np.asarray(
         weights, dtype=np.float64
     ).ravel()
     if w.shape != x_arr.shape:
         raise ValueError("weights must match x/y shape")
-    return x_arr, y_arr, w
+    return x_arr[finite], y_arr[finite], w[finite]
 
 
 def _grid_1d(
@@ -618,6 +624,8 @@ def compute_multimethod_fes(
     parsed = _parse_methods(methods)
     x_arr = np.asarray(x_vals, dtype=np.float64).ravel()
     y_arr = np.asarray(y_vals, dtype=np.float64).ravel()
+    if x_arr.shape != y_arr.shape:
+        raise ValueError("x and y must have the same shape")
     w_arr = None
     if weights is not None:
         w_arr = np.asarray(weights, dtype=np.float64).ravel()
