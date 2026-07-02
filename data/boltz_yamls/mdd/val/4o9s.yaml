@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4o9s (1 protein chain(s), 1 ligand(s), 175 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: ERDCRVSSFRVKENFDKARFSGTWYAMAKKDPEGLFLQDNIVAEFSVDETGQMSATAKGRVRLLNNWDVCADMVGTFTDTEDPAKFKMKYWGVASFLQKGNDDHWIVDTDYDTYAVQYSCRLLNLDGTCADSYSFVFSRDPNGLPPEAQKIVRQRQEELCLARQYRLIVHNGYCD
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 2RY

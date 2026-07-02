@@ -1,0 +1,45 @@
+id: hero_mek1_fzc_7xlp
+tier: pli_leakage
+references:
+  bound:
+    native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_bound_native_x1.npz
+  basin_b1:
+    native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_basin_b1_native_x1.npz
+  basin_b2:
+    native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_basin_b2_native_x1.npz
+  basin_b3:
+    native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_basin_b3_native_x1.npz
+cv: [rmsd_to_bound, ligand_rmsd, ligand_contacts]
+cv_reference_state: bound
+topo_npz: cache/boltz_prep/hero/mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
+basins:
+  bound:
+    rmsd_to_bound: [0.0, 0.25]
+    ligand_rmsd: [0.0, 0.25]
+    ligand_contacts: [8.0, 999.0]
+  basin_b1:
+    rmsd_to_bound: [0.25, 0.6]
+  basin_b2:
+    rmsd_to_bound: [0.6, 1.0]
+  basin_b3:
+    rmsd_to_bound: [1.0, 1.5]
+target_state: bound
+thresholds:
+  tau_rmsd_nm: 0.25
+  lddt_pli_min: 0.8
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/hero_fes/mek1_fzc_7xlp/fes_ligand_rmsd_ligand_contacts.npz
+stratification:
+  sucos_pocket: 0.72
+  sucos_bins:
+    - {name: low, lo: 0.0, hi: 0.3}
+    - {name: mid, lo: 0.3, hi: 0.6}
+    - {name: high, lo: 0.6, hi: 1.01}
+notes: |
+  Figure 1 hero case: MEK1 + FZC (PDB 7XLP). Single-shot Boltz-2 vs TPS-OPES
+  reveals four metastable ligand-pose basins (B0–B3). Run enhanced TPS with
+  ``suite run`` or ``suite baseline enhanced`` using
+  ``data/campaigns/studies/hero_mek1_fzc_7xlp.yaml``.

@@ -93,7 +93,8 @@ def tps_step(
     sigmas_cache: list[list[float] | None] | None = None,
     pre_opes_update_callback: Callable[[TPSPath], None] | None = None,
     aux_bias: EnhancedSamplingBias | None = None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
+    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    kbt: float | None = None,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting TPS step with optional bias terminal tilt.
 
@@ -152,6 +153,13 @@ def tps_step(
     if use_bias:
         cv_new = cv_fn(candidate.terminal)
         opes_factor = opes_bias.compute_acceptance_factor(cv_old, cv_new)
+        if energy_fn is not None:
+            if kbt is None or kbt <= 0:
+                raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
+            u_old = energy_fn(current_path.terminal).reshape(())
+            u_new = energy_fn(candidate.terminal).reshape(())
+            energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
+            opes_factor = opes_factor * energy_factor
         if aux_bias is not None:
             if energy_fn is None:
                 raise ValueError("aux_bias requires energy_fn for multithermal acceptance")
@@ -159,6 +167,13 @@ def tps_step(
             e_new = energy_fn(candidate.terminal)
             opes_factor = opes_factor * aux_bias.compute_acceptance_factor(e_old, e_new)
         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+    elif energy_fn is not None:
+        if kbt is None or kbt <= 0:
+            raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
+        u_old = energy_fn(current_path.terminal).reshape(())
+        u_new = energy_fn(candidate.terminal).reshape(())
+        energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
+        accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
     else:
         accepted = True
 
@@ -198,6 +213,8 @@ def run_tps(
     mc_step_start: int = 0,
     seed: int | None = None,
     rng: random.Random | None = None,
+    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    kbt: float | None = None,
 ) -> tuple[TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]]]:
     """Run TPS+OPES for ``n_rounds`` MC steps."""
     if init_path is None:
@@ -253,7 +270,20 @@ def run_tps(
                     elif use_bias:
                         cv_new = cv_fn(candidate.terminal)
                         opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
+                        if energy_fn is not None:
+                            if kbt is None or kbt <= 0:
+                                raise ValueError("energy_fn requires positive kbt")
+                            u_old = energy_fn(current_path.terminal).reshape(())
+                            u_new = energy_fn(candidate.terminal).reshape(())
+                            opes_factor = opes_factor * torch.exp(-(u_new - u_old) / float(kbt))
                         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+                    elif energy_fn is not None:
+                        if kbt is None or kbt <= 0:
+                            raise ValueError("energy_fn requires positive kbt")
+                        u_old = energy_fn(current_path.terminal).reshape(())
+                        u_new = energy_fn(candidate.terminal).reshape(())
+                        energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
+                        accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
                     else:
                         accepted = True
                         log_ratio = 0.0
@@ -289,6 +319,8 @@ def run_tps(
                     current_sigmas=sigmas_cache[0],
                     sigmas_cache=sigmas_cache,
                     pre_opes_update_callback=_pre_update,
+                    energy_fn=energy_fn,
+                    kbt=kbt,
                 )
 
             elapsed_s = time.perf_counter() - step_t0

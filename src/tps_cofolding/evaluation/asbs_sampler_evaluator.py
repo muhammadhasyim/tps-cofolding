@@ -95,6 +95,16 @@ def ca_indices_from_atom_keys(
     return np.asarray(idx, dtype=np.int64)
 
 
+def ca_indices_from_boltz_topo_npz(topo_npz: Path) -> np.ndarray:
+    """Return Cα indices in Boltz heavy-atom structure-walk order."""
+    from tps_cofolding.io.all_atom_topology import boltz_atom_keys_from_structure
+    from tps_cofolding.io.boltz_npz_export import load_topo
+
+    structure, _ = load_topo(topo_npz)
+    keys = boltz_atom_keys_from_structure(structure)
+    return ca_indices_from_atom_keys(keys)
+
+
 def rg_ca_nm(coords_ang: np.ndarray, ca_indices: np.ndarray) -> float:
     """Cα radius of gyration in nm (coords in Å)."""
     idx = np.asarray(ca_indices, dtype=np.int64)

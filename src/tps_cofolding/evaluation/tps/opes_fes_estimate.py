@@ -98,13 +98,27 @@ def resolve_cv_axes(
     padding_frac: float = 0.15,
     sample_cvs: np.ndarray | None = None,
     native_cv: tuple[float, float] | None = None,
+    axis_x_bounds: tuple[float, float] | None = None,
+    axis_y_bounds: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build OPES FES grid axes from kernel centers (PLUMED ``FES_from_State`` default).
 
     Axes span deposited kernel min/max (+ padding).  Optionally unioned with
     TPS sample CVs and the native holo marker.  Does **not** use MD reference
     FES axes — reference grids may use a different CV definition or unit scale.
+
+    When ``axis_x_bounds`` / ``axis_y_bounds`` are set, return a fixed linspace on
+    those intervals (paper-style 0–20 Å overlays).
     """
+    if axis_x_bounds is not None and axis_y_bounds is not None:
+        lo_x, hi_x = (float(axis_x_bounds[0]), float(axis_x_bounds[1]))
+        lo_y, hi_y = (float(axis_y_bounds[0]), float(axis_y_bounds[1]))
+        if hi_x <= lo_x or hi_y <= lo_y:
+            raise ValueError(
+                f"invalid fixed axis bounds: x={axis_x_bounds!r} y={axis_y_bounds!r}",
+            )
+        return np.linspace(lo_x, hi_x, n_points), np.linspace(lo_y, hi_y, n_points)
+
     axis_x, axis_y, _ = cv_axes_from_bias_state(
         opes_bias.state_dict(),
         cv_names=cv_names,
@@ -142,8 +156,19 @@ def resolve_cv_axes_from_state(
     padding_frac: float = 0.15,
     sample_cvs: np.ndarray | None = None,
     native_cv: tuple[float, float] | None = None,
+    axis_x_bounds: tuple[float, float] | None = None,
+    axis_y_bounds: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build OPES FES grid axes from a PLUMED/torch state dict."""
+    if axis_x_bounds is not None and axis_y_bounds is not None:
+        lo_x, hi_x = (float(axis_x_bounds[0]), float(axis_x_bounds[1]))
+        lo_y, hi_y = (float(axis_y_bounds[0]), float(axis_y_bounds[1]))
+        if hi_x <= lo_x or hi_y <= lo_y:
+            raise ValueError(
+                f"invalid fixed axis bounds: x={axis_x_bounds!r} y={axis_y_bounds!r}",
+            )
+        return np.linspace(lo_x, hi_x, n_points), np.linspace(lo_y, hi_y, n_points)
+
     axis_x, axis_y, _ = cv_axes_from_bias_state(
         state,
         cv_names=cv_names,
@@ -227,6 +252,8 @@ def estimate_opes_kernel_fes(
     device: torch.device | str | None = None,
     sample_cvs: np.ndarray | None = None,
     native_cv: tuple[float, float] | None = None,
+    axis_x_bounds: tuple[float, float] | None = None,
+    axis_y_bounds: tuple[float, float] | None = None,
 ) -> OpesKernelFesResult:
     """Primary TPS+OPES FES from deposited OPES kernels (PLUMED FES_from_State)."""
     if opes_bias is None:
@@ -245,6 +272,8 @@ def estimate_opes_kernel_fes(
         n_points=n_grid_points,
         sample_cvs=sample_cvs,
         native_cv=native_cv,
+        axis_x_bounds=axis_x_bounds,
+        axis_y_bounds=axis_y_bounds,
     )
     if reference_fes is not None:
         _reference_fes_overlap_warning(axis_x, axis_y, reference_fes, cv_x=cv_x, cv_y=cv_y)
@@ -1381,6 +1410,8 @@ def make_live_opes_fes_plot_callback(
     device: torch.device | str | None,
     interval: int,
     sample_cvs_getter: Callable[[], np.ndarray] | None = None,
+    axis_x_bounds: tuple[float, float] | None = None,
+    axis_y_bounds: tuple[float, float] | None = None,
 ) -> Callable[[int, dict[str, Any]], None]:
     """Return a TPS ``step_callback`` that refreshes FES PNGs every ``interval`` MC steps.
 
@@ -1413,6 +1444,8 @@ def make_live_opes_fes_plot_callback(
                 device=device,
                 sample_cvs=current_cvs,
                 native_cv=native_cv,
+                axis_x_bounds=axis_x_bounds,
+                axis_y_bounds=axis_y_bounds,
             )
             write_opes_fes_plot_artifacts(
                 opes_fes,

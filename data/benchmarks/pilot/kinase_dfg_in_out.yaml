@@ -1,0 +1,28 @@
+id: pilot_kinase_dfg_in_out
+tier: multistate
+references:
+  dfg_in:
+    native_x1_npz: cache/bm_targets/pilot/kinase_dfg_in_native_x1.npz
+  dfg_out:
+    native_x1_npz: cache/bm_targets/pilot/kinase_dfg_out_native_x1.npz
+cv: [rg, rmsd]
+cv_reference_state: dfg_in
+basins:
+  dfg_in:
+    rg: [1.0, 2.5]
+    rmsd: [0.0, 0.2]
+  dfg_out:
+    rg: [2.5, 4.0]
+    rmsd: [0.2, 0.6]
+target_state: dfg_out
+thresholds:
+  tau_rmsd_nm: 0.25
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/pilot_fes/kinase_dfg_in_out/fes_rg_rmsd.npz
+stratification:
+  sucos_pocket: null
+  alternate_state: dfg_in
+  recall_mode: both_states_coverage

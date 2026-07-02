@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3fr2 (1 protein chain(s), 1 ligand(s), 131 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: CDAFVGTWKLVSSENFDDYMKEVGVGFATRKVAGMAKPNMIISVNGDVITIKSESTFKNTEISFILGQEFDEVTADDRKVKSTITLDGGVLVHVQKWDGKSTTIKRKREDDKLVVECVMKGVTSTRVYERA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 8CA

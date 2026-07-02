@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4dij (1 protein chain(s), 1 ligand(s), 93 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: QIPASEQETLVRPKPELLKLLKSVGAQKDTYTMKEVLFYLGQYIMTKRLYDEKQQHIVYCSNDLLGDLFGVPSFSVKEHRKIYTMIYRNLVVV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: BLF

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1pbk (1 protein chain(s), 1 ligand(s), 116 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PKYTKSVLKKGDKTNFPKKGDVVHCWYTGTLQDGTVFDTNIQTSAKKKKNAKPLSFKVGVGKVIRGWDEALLTMSKGEKARLEIEPEWAYGKKGQPDAKIPPNAKLTFEVELVDID
+      msa: empty
+  - ligand:
+      id: B
+      ccd: RAP

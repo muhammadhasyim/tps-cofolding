@@ -106,44 +106,61 @@ def test_math_sdpa_context_runs_without_error() -> None:
 # --- boltz_all_atom --------------------------------------------------------------
 
 
-def test_boltz_all_atom_enabled_always_true() -> None:
-    assert boltz_all_atom.boltz_all_atom_enabled() is True
-    assert boltz_all_atom.boltz_all_atom_enabled({}) is True
+def test_boltz_all_atom_enabled_defaults_false() -> None:
+    assert boltz_all_atom.boltz_all_atom_enabled() is False
+    assert boltz_all_atom.boltz_all_atom_enabled({}) is False
+
+
+def test_boltz_all_atom_enabled_respects_explicit_true() -> None:
     assert boltz_all_atom.boltz_all_atom_enabled({"boltz_all_atom": True}) is True
-    assert boltz_all_atom.boltz_all_atom_enabled({"boltz_all_atom": False}) is True
+    assert boltz_all_atom.boltz_all_atom_enabled({"system": {"boltz_all_atom": True}}) is True
 
 
-def test_boltz_all_atom_enabled_warns_on_explicit_false(
-    caplog: pytest.LogCaptureFixture,
+def test_boltz_all_atom_enabled_respects_explicit_false() -> None:
+    assert boltz_all_atom.boltz_all_atom_enabled({"boltz_all_atom": False}) is False
+
+
+def test_configure_boltz_all_atom_env_sets_flag_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with caplog.at_level("WARNING"):
-        assert boltz_all_atom.boltz_all_atom_enabled({"boltz_all_atom": False}) is True
-    assert any("ignored" in r.message.lower() for r in caplog.records)
-
-
-def test_boltz_all_atom_enabled_nested_system_false_warns(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    cfg = {"system": {"boltz_all_atom": False}}
-    with caplog.at_level("WARNING"):
-        assert boltz_all_atom.boltz_all_atom_enabled(cfg) is True
-    assert any("ignored" in r.message.lower() for r in caplog.records)
-
-
-def test_configure_boltz_all_atom_env_sets_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("BOLTZ_ALL_ATOM", raising=False)
-    assert boltz_all_atom.configure_boltz_all_atom_env() is True
     import os
 
+    monkeypatch.delenv("BOLTZ_ALL_ATOM", raising=False)
+    assert boltz_all_atom.configure_boltz_all_atom_env({"boltz_all_atom": True}) is True
     assert os.environ["BOLTZ_ALL_ATOM"] == "1"
+
+
+def test_configure_boltz_all_atom_env_clears_flag_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    monkeypatch.setenv("BOLTZ_ALL_ATOM", "1")
+    assert boltz_all_atom.configure_boltz_all_atom_env({"boltz_all_atom": False}) is False
+    assert "BOLTZ_ALL_ATOM" not in os.environ
+
+
+def test_configure_boltz_all_atom_env_default_clears_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    monkeypatch.setenv("BOLTZ_ALL_ATOM", "1")
+    assert boltz_all_atom.configure_boltz_all_atom_env() is False
+    assert "BOLTZ_ALL_ATOM" not in os.environ
 
 
 def test_configure_amoeba_yaml_for_all_atom() -> None:
     src = {"h_placement_device": "cuda", "other": 1}
-    out = boltz_all_atom.configure_amoeba_yaml_for_all_atom(src, {})
-    assert out["all_atom_mode"] is True
-    assert out["other"] == 1
-    assert "h_placement_device" not in out
+    out_disabled = boltz_all_atom.configure_amoeba_yaml_for_all_atom(src, {})
+    assert "all_atom_mode" not in out_disabled
+    out_enabled = boltz_all_atom.configure_amoeba_yaml_for_all_atom(
+        src,
+        {"boltz_all_atom": True},
+    )
+    assert out_enabled["all_atom_mode"] is True
+    assert out_enabled["other"] == 1
+    assert "h_placement_device" not in out_enabled
     assert src["h_placement_device"] == "cuda"
 
 
@@ -155,12 +172,15 @@ def test_configure_mace_yaml_for_all_atom_preserves_existing_require_charges() -
 
 
 def test_configure_mace_yaml_for_all_atom_defaults_require_charges() -> None:
-    out = boltz_all_atom.configure_mace_yaml_for_all_atom({}, {})
+    out = boltz_all_atom.configure_mace_yaml_for_all_atom({}, {"boltz_all_atom": True})
     assert out["require_charges"] is True
 
 
 def test_configure_amber_yaml_for_all_atom() -> None:
-    out = boltz_all_atom.configure_amber_yaml_for_all_atom({"platform": "CUDA"}, {})
+    out = boltz_all_atom.configure_amber_yaml_for_all_atom(
+        {"platform": "CUDA"},
+        {"boltz_all_atom": True},
+    )
     assert out["all_atom_mode"] is True
     assert out["platform"] == "CUDA"
 

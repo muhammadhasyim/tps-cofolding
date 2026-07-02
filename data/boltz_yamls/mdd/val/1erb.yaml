@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1erb (1 protein chain(s), 1 ligand(s), 174 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: RDCRVSSFRVKENFDKARFAGTWYAMAKKDPEGLFLQDNIVAEFSVDENGHMSATAKGRVRLLNNWDVCADMVGTFTDTEDPAKFKMKYWGVASFLQKGNDDHWIIDTDYETFAVQYSCRLLNLDGTCADSYSFVFARDPSGFSPEVQKIVRQRQEELCLARQYRLIPHNGYCD
+      msa: empty
+  - ligand:
+      id: B
+      ccd: ETR

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4i7l (1 protein chain(s), 1 ligand(s), 176 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: IPTTENLYFQGSMNIFEMLRIDEGLRLKIYKDCEGYYTIGIGHLLTKSPDLNAAKSELDKAIGRNCNGVITKDEAEKLFNQDVDAAVRGILRNAKLKPVYDSLDAVRRCAAINHVFQMGVTGVAGFTNVLRMLQQKRWDEAAVNLAKSRWYNQCPDRAKRVITTFRTGTWDAYKNL
+      msa: empty
+  - ligand:
+      id: B
+      ccd: IPH

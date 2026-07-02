@@ -158,7 +158,17 @@ def run_plain_tps_baseline(
     out_dir.mkdir(parents=True, exist_ok=True)
     mc_log = Path(log_path) if log_path is not None else out_dir / "tps_mc.jsonl"
 
-    coords, weights, sample_cvs, _sample_times, reweight, _final_path, _bias, stats = _run_tps_collect(
+    (
+        coords,
+        weights,
+        sample_cvs,
+        _sample_times,
+        reweight,
+        _final_path,
+        _bias,
+        stats,
+        *_rest,
+    ) = _run_tps_collect(
         kernel,
         n_mc_steps=n_mc_steps,
         opes_bias=None,
@@ -169,6 +179,7 @@ def run_plain_tps_baseline(
         checkpoint_root=out_dir,
         log_path=mc_log,
         checkpoint_interval=checkpoint_interval,
+        colvar_recorder=None,
         cv_names=cv_names,
         fes_plot_interval=0,
         fes_plot_config=None,

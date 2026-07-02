@@ -1,0 +1,27 @@
+id: mem_mdd_1a9u_low_sucos
+tier: pli_leakage
+references:
+  bound:
+    native_x1_npz: cache/bm_targets/mdd/1a9u_native_x1.npz
+cv: [ligand_rmsd, ligand_contacts]
+cv_reference_state: bound
+topo_npz: cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz
+basins:
+  bound:
+    ligand_rmsd: [0.0, 0.25]
+    ligand_contacts: [8.0, 999.0]
+target_state: bound
+thresholds:
+  tau_rmsd_nm: 0.25
+  lddt_pli_min: 0.8
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/mdd_fes/1a9u/fes_ligand_rmsd_ligand_contacts.npz
+stratification:
+  sucos_pocket: 0.18
+  sucos_bins:
+    - {name: low, lo: 0.0, hi: 0.3}
+    - {name: mid, lo: 0.3, hi: 0.6}
+    - {name: high, lo: 0.6, hi: 1.01}

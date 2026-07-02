@@ -1,0 +1,55 @@
+{
+  "description": "MDD TPS panel benchmark case manifests (pli_leakage tier)",
+  "cases": [
+    {
+      "id": "mdd_1a9u_pli_leakage",
+      "yaml": "1a9u.yaml",
+      "target": "1a9u"
+    },
+    {
+      "id": "mdd_2nq6_pli_leakage",
+      "yaml": "2nq6.yaml",
+      "target": "2nq6"
+    },
+    {
+      "id": "mdd_1dzm_pli_leakage",
+      "yaml": "1dzm.yaml",
+      "target": "1dzm"
+    },
+    {
+      "id": "mdd_1sv3_pli_leakage",
+      "yaml": "1sv3.yaml",
+      "target": "1sv3"
+    },
+    {
+      "id": "mdd_1br5_pli_leakage",
+      "yaml": "1br5.yaml",
+      "target": "1br5"
+    },
+    {
+      "id": "mdd_1std_pli_leakage",
+      "yaml": "1std.yaml",
+      "target": "1std"
+    },
+    {
+      "id": "mdd_4dgm_pli_leakage",
+      "yaml": "4dgm.yaml",
+      "target": "4dgm"
+    },
+    {
+      "id": "mdd_1qy1_pli_leakage",
+      "yaml": "1qy1.yaml",
+      "target": "1qy1"
+    },
+    {
+      "id": "mdd_3nwb_pli_leakage",
+      "yaml": "3nwb.yaml",
+      "target": "3nwb"
+    },
+    {
+      "id": "mdd_4huo_pli_leakage",
+      "yaml": "4huo.yaml",
+      "target": "4huo"
+    }
+  ]
+}

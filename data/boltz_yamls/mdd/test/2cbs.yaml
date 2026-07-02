@@ -1,0 +1,10 @@
+# MDD protein-ligand: 2cbs (1 protein chain(s), 1 ligand(s), 137 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PNFSGNWKIIRSENFEELLKVLGVNVMLRKIAVAAASKPAVEIKQEGDTFYIKTSTTVRTTEINFKVGEEFEEQTVDGRPCKSLVKWESENKMVCEQKLLKGEGPKTSWTRELTNDGELILTMTADDVVCTRVYVRE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: R13

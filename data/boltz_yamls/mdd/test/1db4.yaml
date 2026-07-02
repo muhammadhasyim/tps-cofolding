@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1db4 (1 protein chain(s), 1 ligand(s), 124 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: NLVNFHRMIKLTTGKEAALSYGFYGCHCGVGGRGSPKDATDRCCVTHDCCYKRLEKRGCGTKFLSYKFSNSGSRITCAKQDSCRSQLCECDKAAATCFARNKTTYNKKYQYYSNKHCRGSTPRC
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 8IN

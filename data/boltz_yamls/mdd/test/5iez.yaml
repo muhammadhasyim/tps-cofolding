@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5iez (1 protein chain(s), 1 ligand(s), 151 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: DDELYRQSLEIISRYLREQATGAKDTKPMGRSGATSRKALETLRRVGDGVQRNHETAFQGMLRKLDIKNEDDVKSLSRVMIHVFSDGVTNWGRIVTLISFGAFVAKHLKTINQESCIEPLAESITDVLVRTKRDWLVKQRGWDGFVEFFHV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 6AL

@@ -1,0 +1,15 @@
+{
+  "description": "Figure 6 transfer pilots (ConforNets-style alternate functional states)",
+  "cases": [
+    {
+      "id": "pilot_kinase_dfg_in_out",
+      "yaml": "kinase_dfg_in_out.yaml",
+      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
+    },
+    {
+      "id": "pilot_cryptic_apo_holo",
+      "yaml": "cryptic_apo_holo.yaml",
+      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
+    }
+  ]
+}

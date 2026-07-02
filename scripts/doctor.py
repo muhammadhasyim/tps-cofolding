@@ -103,6 +103,27 @@ def main(argv: list[str] | None = None) -> int:
     required_ok &= ok
     lines.append(("REQUIRED", ok, msg))
 
+    ok, msg = _check_submodule("decaf", "third_party/decaf/pyproject.toml")
+    lines.append(("DECAF", ok, msg))
+
+    ok, msg = _check_submodule("protenix", "third_party/Protenix/setup.py")
+    lines.append(("PROTENIX", ok, msg))
+
+    ok, msg = _check_import("torchmdnet", label="torchmd-net (AMARO optional)")
+    lines.append(("AMARO", ok, msg))
+
+    ok, msg = _check_import("huggingface_hub", label="huggingface_hub (AMARO optional)")
+    lines.append(("AMARO", ok, msg))
+
+    artifact_root = _repo_root() / "data/energy_artifacts/torchmd_amber"
+    n_pt = len(list(artifact_root.glob("*.pt"))) if artifact_root.is_dir() else 0
+    ok = n_pt > 0
+    lines.append((
+        "ARTIFACTS",
+        ok,
+        f"energy artifacts: {n_pt} torchmd_amber .pt under data/energy_artifacts/",
+    ))
+
     ok, msg = _check_plumed_kernel()
     optional_ok &= ok
     lines.append(("PLUMED", ok, msg))

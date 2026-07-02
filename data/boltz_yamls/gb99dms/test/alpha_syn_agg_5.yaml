@@ -1,0 +1,11 @@
+# GB99dms alpha_synuclein: alpha_syn_agg_5 (2 chain(s), 141 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MDVFMKGLSKAKEGVVAAAEKTKQGVAEAAGKTKEGVLYVGSKTKEGVVHGVATVAEKTKEQVTNVGGAVVTGVTAVAQKTVEGAGSIAAATGFVKKDQLGKNEEGAPQEGILEDMPVDPDNEAYEMPSEEGYQDYEPEA
+      msa: empty
+  - protein:
+      id: B
+      sequence: X
+      msa: empty

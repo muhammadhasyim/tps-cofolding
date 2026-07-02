@@ -250,6 +250,7 @@ def run_funnel_metad_study(
         checkpoint_root=checkpoint_root,
         log_path=log_path,
         checkpoint_interval=checkpoint_interval,
+        colvar_recorder=None,
         fes_plot_interval=0,
         fes_plot_config=None,
     )

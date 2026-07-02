@@ -50,10 +50,9 @@ def _record_field(record: Any, name: str, default: Any = None) -> Any:
     if hasattr(record, "get"):
         return record.get(name, default)
     try:
-        dtype = getattr(record, "dtype", None)
-        if dtype is not None and name in dtype.names:
+        if name in getattr(record, "dtype", {}).names or name in record.dtype.names:
             return record[name]
-    except (TypeError, ValueError, KeyError, AttributeError):
+    except (TypeError, ValueError, KeyError):
         pass
     return default
 
@@ -67,11 +66,6 @@ _ATOMIC_Z_BY_SYMBOL: dict[str, int] = {
     "P": 15,
     "S": 16,
     "CL": 17,
-    "FE": 26,
-    "ZN": 30,
-    "CU": 29,
-    "MG": 12,
-    "MN": 25,
     "BR": 35,
     "I": 53,
 }
@@ -598,9 +592,9 @@ def _norm_chain_id(chain_id: str) -> str:
     return (str(chain_id).strip() or "A")
 
 
-def _hydrogen_name_aliases(name: str) -> tuple[str, ...]:
+def _hydrogen_name_aliases(name: str, *, residue_name: str | None = None) -> tuple[str, ...]:
     """Backward-compatible alias for :func:`hydrogen_name_aliases`."""
-    return hydrogen_name_aliases(name)
+    return hydrogen_name_aliases(name, residue_name=residue_name)
 
 
 def _fill_protein_h_from_openmm_modeller(
@@ -659,7 +653,7 @@ def _fill_protein_h_from_openmm_modeller(
         resseq = int(slot_key[1])
         slot_name = str(slot_key[2]).strip().upper()
         matched_key: tuple[str, int, str] | None = None
-        for alias in _hydrogen_name_aliases(slot_name):
+        for alias in _hydrogen_name_aliases(slot_name, residue_name=res_name):
             candidate = (chain_id, resseq, alias)
             if candidate in omm_h_by_key and candidate not in used_omm_keys:
                 matched_key = candidate
@@ -709,15 +703,8 @@ def _fill_protein_h_slots_from_openmm(
             continue
         if key in ligand_h_keys:
             continue
-        if key in coord_by_key:
-            continue
-        norm_key = (
-            _norm_chain_id(key[0]),
-            int(key[1]),
-            str(key[2]).strip().upper(),
-        )
-        if norm_key in omm_h:
-            coord_by_key[key] = omm_h[norm_key]
+        if key not in coord_by_key and key in omm_h:
+            coord_by_key[key] = omm_h[key]
 
 
 def _protein_heavy_skeleton_pdb_string(

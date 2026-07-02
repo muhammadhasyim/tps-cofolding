@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3bu1 (1 protein chain(s), 1 ligand(s), 144 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: CDTVSAWQSLRGPGTGGYYLFKTTEGGKTDCTYVKGSNFNDAAQTATYTYGNLGSGNQLTQQTASASISGNAIVVGTDHSEVLYSDGSTCDVVRLNGQIELWIHSSATSNTGNLNSCCTDKFNQEKGSRPEHVVYRSTCPNLPQ
+      msa: empty
+  - ligand:
+      id: B
+      ccd: HSM

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1y2f (1 protein chain(s), 1 ligand(s), 139 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: RKEAVIIMNVAAHHGSELNGELLLNSIQQAGFIFGDMNIYHRHLSPDGSGPALFSLANMVKPGTFDPEMKDFTTPGVTIFMQVPSYGDELQNFKLMLQSAQHIADEVGGVVLDDQRRMMTPQKLREYQDIIREVKDANA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: WAI

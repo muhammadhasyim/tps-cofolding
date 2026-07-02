@@ -1,0 +1,10 @@
+# MDD protein-ligand: 7std (1 protein chain(s), 1 ligand(s), 164 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GEITFSDYLGLMTCVYEWADSYDSKDWDRLRKVIAPTLRIDYRSFLDKLWEAMPAEEFVGMVSSKQVLGDPTLRTQHFIGGTRWEKVSEDEVIGYHQLRVPHQRYKDTTMKEVTMKGHAHSANLHWYKKIDGVWKFAGLKPDIRWGEFDFDRIFEDGRETFGDK
+      msa: empty
+  - ligand:
+      id: B
+      ccd: CRP

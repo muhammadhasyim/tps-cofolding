@@ -114,11 +114,13 @@ class BoltzInferenceBundle:
 
 def _boltz_prep_manifest_ready(
     boltz_run_dir: Path,
+    *,
+    boltz_all_atom: bool = False,
 ) -> bool:
-    """Return True when prep exists and matches all-atom mode."""
+    """Return True when prep exists and matches the requested all-atom mode."""
     from tps_cofolding.backends.boltz.boltz_prep_validation import boltz_prep_cache_ready
 
-    return boltz_prep_cache_ready(boltz_run_dir, boltz_all_atom=True)
+    return boltz_prep_cache_ready(boltz_run_dir, boltz_all_atom=boltz_all_atom)
 
 
 def _ensure_boltz_all_atom_env() -> None:
@@ -130,6 +132,8 @@ def _ensure_boltz_all_atom_env() -> None:
 
 def _finalize_boltz_prep(
     boltz_run_dir: Path,
+    *,
+    boltz_all_atom: bool = False,
 ) -> None:
     """Write mode stamp and validate ligand mol/structure parity."""
     from tps_cofolding.backends.boltz.boltz_prep_validation import (
@@ -138,8 +142,8 @@ def _finalize_boltz_prep(
     )
 
     processed_dir = boltz_run_dir / "processed"
-    write_all_atom_mode_stamp(processed_dir, boltz_all_atom=True)
-    validate_boltz_prep_all_atom_consistency(processed_dir, all_atom=True)
+    write_all_atom_mode_stamp(processed_dir, boltz_all_atom=boltz_all_atom)
+    validate_boltz_prep_all_atom_consistency(processed_dir, all_atom=boltz_all_atom)
 
 
 def run_boltz_prep_for_yaml(
@@ -150,6 +154,7 @@ def run_boltz_prep_for_yaml(
     use_msa_server: bool = False,
     msa_server_url: str = "https://api.colabfold.com",
     force: bool = False,
+    boltz_all_atom: bool = False,
 ) -> Path:
     """Preprocess one Boltz YAML into ``boltz_prep_dir/boltz_prep_<stem>/``.
 
@@ -165,9 +170,13 @@ def run_boltz_prep_for_yaml(
     boltz_run_dir = boltz_prep_dir / f"boltz_prep_{yaml_path.stem}"
     boltz_run_dir.mkdir(parents=True, exist_ok=True)
 
-    ready = not force and _boltz_prep_manifest_ready(boltz_run_dir)
+    ready = not force and _boltz_prep_manifest_ready(
+        boltz_run_dir,
+        boltz_all_atom=boltz_all_atom,
+    )
     if not ready:
-        _ensure_boltz_all_atom_env()
+        if boltz_all_atom:
+            _ensure_boltz_all_atom_env()
         data_list = check_inputs(yaml_path)
         process_inputs(
             data=data_list,
@@ -180,7 +189,7 @@ def run_boltz_prep_for_yaml(
             boltz2=True,
             preprocessing_threads=1,
         )
-    _finalize_boltz_prep(boltz_run_dir)
+    _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     return boltz_run_dir
 
 
@@ -285,6 +294,7 @@ def build_boltz_inference_session(
     boltz_prep_disk_max_entries: int = 0,
     denoiser_variant: str | dict[str, Any] | None = None,
     sampling_solver: str = "euler",
+    boltz_all_atom: bool = False,
 ) -> BoltzInferenceBundle:
     """Load Boltz-2 from checkpoint, preprocess ``yaml_path``, and build a :class:`BoltzSamplerCore`.
 
@@ -377,9 +387,13 @@ def build_boltz_inference_session(
     boltz_run_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_path = boltz_run_dir / "processed" / "manifest.json"
-    need_preprocess = not _boltz_prep_manifest_ready(boltz_run_dir)
+    need_preprocess = not _boltz_prep_manifest_ready(
+        boltz_run_dir,
+        boltz_all_atom=boltz_all_atom,
+    )
     if rank == 0 and need_preprocess:
-        _ensure_boltz_all_atom_env()
+        if boltz_all_atom:
+            _ensure_boltz_all_atom_env()
         data_list = check_inputs(yaml_path)
         if use_msa_server:
             import logging as _logging  # noqa: PLC0415
@@ -400,9 +414,9 @@ def build_boltz_inference_session(
             boltz2=True,
             preprocessing_threads=1,
         )
-        _finalize_boltz_prep(boltz_run_dir)
+        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     elif rank == 0:
-        _finalize_boltz_prep(boltz_run_dir)
+        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     if dist_ready:
         dist.barrier()
 
@@ -529,7 +543,8 @@ def build_boltz_inference_session(
         boltz_run_dir=boltz_run_dir,
         topo_npz=topo_npz,
     )
-    bundle = apply_all_atom_extension(bundle, device=device)
+    if boltz_all_atom:
+        bundle = apply_all_atom_extension(bundle, device=device)
     return bundle
 
 
@@ -719,6 +734,7 @@ def build_boltz_inference_bundle_given_model(
     msa_server_url: str = "https://api.colabfold.com",
     boltz_prep_disk_max_entries: int = 0,
     sampling_solver: str = "euler",
+    boltz_all_atom: bool = False,
 ) -> BoltzInferenceBundle:
     """Build a :class:`BoltzInferenceBundle` for ``yaml_path`` using an existing Boltz-2 model.
 
@@ -748,10 +764,14 @@ def build_boltz_inference_bundle_given_model(
     boltz_run_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_path = boltz_run_dir / "processed" / "manifest.json"
-    need_preprocess = not _boltz_prep_manifest_ready(boltz_run_dir)
+    need_preprocess = not _boltz_prep_manifest_ready(
+        boltz_run_dir,
+        boltz_all_atom=boltz_all_atom,
+    )
 
     if rank == 0 and need_preprocess:
-        _ensure_boltz_all_atom_env()
+        if boltz_all_atom:
+            _ensure_boltz_all_atom_env()
         data_list = check_inputs(yaml_path)
         if use_msa_server:
             import logging as _logging  # noqa: PLC0415
@@ -771,9 +791,9 @@ def build_boltz_inference_bundle_given_model(
             boltz2=True,
             preprocessing_threads=1,
         )
-        _finalize_boltz_prep(boltz_run_dir)
+        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     elif rank == 0:
-        _finalize_boltz_prep(boltz_run_dir)
+        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     if dist_ready:
         dist.barrier()
 
@@ -848,6 +868,7 @@ def build_boltz_inference_bundle_given_model(
         boltz_run_dir=boltz_run_dir,
         topo_npz=topo_npz,
     )
-    bundle = apply_all_atom_extension(bundle, device=device)
+    if boltz_all_atom:
+        bundle = apply_all_atom_extension(bundle, device=device)
     return bundle
 

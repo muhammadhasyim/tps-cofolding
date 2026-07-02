@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: lambda_repressor (PDB 1LMB, 80 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PLTQEQLEDARRLKAIYEKKKNELGLSQESVADKMGMGQSGVGALFNGINALNAYNAALLAKILKVSVEEFSPSIAREIY
+      msa: empty

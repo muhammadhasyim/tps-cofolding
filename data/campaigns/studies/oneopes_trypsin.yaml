@@ -1,0 +1,39 @@
+# OneOPES Trypsin + benzamidine (8 replicas: 4 low-T + 4 multithermal expanded).
+# Reference: third_party/plumed_studies/oneopes/Trypsin/OneOPES/
+name: oneopes_trypsin
+system:
+  benchmark: trypsin
+  boltz_yaml: data/benchmarks/trypsin/benzamidine.yaml
+bias:
+  engine: plumed
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  cvs: [funnel_proj, funnel_radial]
+  params:
+    barrier: 30.0
+    sigma: [0.02, 0.02]
+  walls:
+    - cv: funnel_proj
+      at: 2.5
+      kappa: 4000.0
+      kind: upper
+    - cv: funnel_proj
+      at: 0.2
+      kappa: 5000.0
+      kind: lower
+replicas:
+  exchange_interval: 100
+  configs:
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+      multithermal_temp_max: 310
+    - kbt: 2.4943398
+      multithermal_temp_max: 330
+    - kbt: 2.4943398
+      multithermal_temp_max: 350
+    - kbt: 2.4943398
+      multithermal_temp_max: 370

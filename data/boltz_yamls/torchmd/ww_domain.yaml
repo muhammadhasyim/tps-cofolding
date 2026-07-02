@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: ww_domain (PDB 2F21, 35 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GSKLPPGWEKRMSRSSGRVYYFNHITNASQWERPS
+      msa: empty

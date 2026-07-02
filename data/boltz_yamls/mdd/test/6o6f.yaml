@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6o6f (1 protein chain(s), 1 ligand(s), 151 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SDELYRQSLEIISRYLREQATGAKDTKPMGRSGATSRKALETLRRVGDGVQRNHETAFQGMLRKLDIKNEDDVKSLSRVMIHVFSDGVTNWGRIVTLISFGAFVAKHLKTINQESCIEPLAESITDVLVRTKRDWLVKQRGWDGFVEFFHV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: LOD

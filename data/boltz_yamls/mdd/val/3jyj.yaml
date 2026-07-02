@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3jyj (1 protein chain(s), 1 ligand(s), 113 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: EPARVRCSHLLVKHSQSRRPSSWRQEQITRTQEEALELINGYIQKIKSGEEDFESLASQFSDCSSAKARGDLGAFSRGQMQKPFEDASFALRTGEMSGPVFTDSGIHIILRTE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: JZI

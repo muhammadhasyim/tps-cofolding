@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5d45 (1 protein chain(s), 1 ligand(s), 135 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GSHMCDAFVGTWKLVSSENFDDYMKEVGVGFATRKVAGMAKPNMIISVNGDVITIKSESTFKNTEISFILGQEFDEVTADDRKVKSTITLDGGVLVHVQKWDGKSTTIKRKREDDKLVVECVMKGVTSTRVYERA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 57P

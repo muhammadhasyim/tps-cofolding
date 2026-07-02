@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6qz8 (1 protein chain(s), 1 ligand(s), 153 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SEDELYRQSLEIISRYLREQATGAKDTKPMGRSGATSRKALETLRRVGDGVQRNHETAFQGMLRKLDIKNEDDVKSLSRVMIHVFSDGVTNWGRIVTLISFGAFVAKHLKTINQESCIEPLAESITDVLVRTKRDWLVKQRGWDGFVEFFHVE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: JL8

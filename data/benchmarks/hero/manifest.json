@@ -1,0 +1,11 @@
+{
+  "description": "Figure 1 hero benchmark (MEK1/FZC 7XLP four-basin landscape)",
+  "cases": [
+    {
+      "id": "hero_mek1_fzc_7xlp",
+      "yaml": "mek1_fzc_7xlp.yaml",
+      "target": "mek1_fzc_7xlp",
+      "pdb": "7XLP"
+    }
+  ]
+}

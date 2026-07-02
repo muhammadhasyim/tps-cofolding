@@ -36,7 +36,7 @@ class PoolSpec:
     data_root: Path | None = None
     pdb_dir: Path | None = None
     amber_artifact_dir: Path | None = None
-    boltz_all_atom: bool = True
+    boltz_all_atom: bool = False
     use_pdbfixer: bool = True
     target_source: str = "auto"
     preset: str | None = None
@@ -108,7 +108,7 @@ def load_pool_spec(pool_dir: Path) -> PoolSpec:
             if amber_dir is not None
             else None
         ),
-        boltz_all_atom=bool(raw.get("boltz_all_atom", True)),
+        boltz_all_atom=bool(raw.get("boltz_all_atom", False)),
         use_pdbfixer=bool(raw.get("use_pdbfixer", True)),
         target_source=str(raw.get("target_source", "auto")),
         preset=raw.get("preset"),
@@ -306,7 +306,7 @@ def pool_spec_from_campaign_yaml(campaign_yaml: Path) -> PoolSpec:
         ),
         use_pdbfixer=bool(bm_cfg.get("use_pdbfixer", True)),
         target_source=str(bm_cfg.get("target_source", "rcsb_pdb")),
-        boltz_all_atom=bool(sys_cfg.get("boltz_all_atom", True)),
+        boltz_all_atom=bool(sys_cfg.get("boltz_all_atom", False)),
         preset="torchmd",
     )
 

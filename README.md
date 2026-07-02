@@ -10,6 +10,16 @@ Standalone library and CLI for **TPS + OPES** free energy landscape (FES) evalua
 
 Primary model FES metric: **OPES kernel STATE** (PLUMED `FES_from_State` parity). See [`docs/opes_postprocessing.md`](docs/opes_postprocessing.md).
 
+**Boltzmann sampling** (physical `U(x)` in TPS Metropolis + bias undo) is documented in [`docs/boltzmann_sampling.md`](docs/boltzmann_sampling.md).
+
+### Backend / Boltzmann capability matrix
+
+| Backend | Explicit H | Boltzmann energy (auto) | Status |
+|---------|------------|-------------------------|--------|
+| `boltz2` | yes | GB99dms (Amber+GBNeck2) | production eval |
+| `decaf_boltz1` | no (heavy-atom) | AMARO NNP | adapter + tests |
+| `protenix` | no (heavy-atom) | AMARO NNP | adapter + tests |
+
 ## Setup
 
 Recommended (self-contained pixi workspace):

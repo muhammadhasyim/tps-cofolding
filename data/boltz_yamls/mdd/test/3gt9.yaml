@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3gt9 (1 protein chain(s), 1 ligand(s), 90 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GPAFPGMGSEELRLASFYDWPLTAEVPPELLAAAGFFHTGHQDKVRCFFCYGGLQSWKRGDDPWTEHAKWFPGCQFLLRSKGQEYINNIH
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 516

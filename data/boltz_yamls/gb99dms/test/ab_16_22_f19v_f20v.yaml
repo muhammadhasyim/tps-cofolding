@@ -1,0 +1,27 @@
+# GB99dms ab_16_22: ab_16_22_f19v_f20v (6 chain(s), 54 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: KLVVVAEXX
+      msa: empty
+  - protein:
+      id: B
+      sequence: KLVVVAEXX
+      msa: empty
+  - protein:
+      id: C
+      sequence: KLVVVAEXX
+      msa: empty
+  - protein:
+      id: D
+      sequence: KLVVVAEXX
+      msa: empty
+  - protein:
+      id: E
+      sequence: KLVVVAEXX
+      msa: empty
+  - protein:
+      id: F
+      sequence: KLVVVAEXX
+      msa: empty

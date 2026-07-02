@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5f1l (1 protein chain(s), 1 ligand(s), 113 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: STPIQQLLEHFLRQLQRKDPHGFFAFPVTDAIAPGYSMIIKHPMDFGTMKDKIVANEYKSVTEFKADFKLMCDNAMTYNRPDTVYYKLAKKILHAGFKMMSKERLLALKRSMS
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 5U2

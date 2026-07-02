@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5d75 (1 protein chain(s), 1 ligand(s), 120 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PKYTKSVLKKGDKTNFPKKGDVVHCWYTGTLQDGTVFDTNIQTSAKKKKNAKPLSFKVGVGKVIRGWDEALLTMSKGEKARLEIEPEWAYGKKGQPDAKIPPNAKLTFEVELVDIDLEHH
+      msa: empty
+  - ligand:
+      id: B
+      ccd: FK5

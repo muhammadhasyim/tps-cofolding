@@ -1,0 +1,504 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{longtable}
+\usepackage{enumitem}
+
+\usepackage{url}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!60!black,
+  citecolor=blue!60!black
+}
+
+% Paths and identifiers: detokenize handles underscores and special chars in texttt.
+\newcommand{\repo}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!8},
+  columns=fullflexible
+}
+
+\title{TPS-OPES Evaluation Suite\\Benchmark Cases, Metrics, and Repository Paths}
+\author{tps-cofolding}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note documents the TPS-OPES evaluation suite implemented in \repo{tps-cofolding}:
+benchmark case manifests, how each tier is scored, the mathematical metrics, and the
+on-disk paths for inputs, reference data, run artifacts, and source code.
+Paths are given relative to the repository root unless noted otherwise.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Overview}
+%==============================================================================
+
+The suite evaluates \emph{Transition Path Sampling with On-the-fly Probability Enhanced Sampling}
+(TPS-OPES) by scoring terminal structure ensembles against reference conformational states and,
+when available, reference molecular-dynamics (MD) free energy landscapes (FES).
+
+It unifies three benchmarking traditions:
+\begin{itemize}[noitemsep]
+  \item \textbf{ConforNets-style recall} (arXiv:2604.18559): multi-state \emph{success@B}---does a
+        budget-$B$ subsample hit at least one target state?
+  \item \textbf{Skrinjar-style precision and leakage} (Nat.\ Struct.\ Mol.\ Biol.\ 2026;
+        \repo{docs/s41594-026-01797-5-skrinjar/}): basin purity, PoseBusters + LDDT-PLI joint gates,
+        and SuCOS-pocket similarity stratification for generalization vs.\ memorization.
+  \item \textbf{TPS-OPES landscape fidelity}: RMSE between OPES kernel FES and MD reference FES on
+        shared collective-variable (CV) grids.
+\end{itemize}
+
+Implementation lives under \repo{src/tps_cofolding/evaluation/suite/}. CLI entry points are
+\code{tps-cofolding suite score|run|aggregate} (\repo{src/tps_cofolding/cli/suite\_commands.py}).
+
+%==============================================================================
+\section{Benchmark tiers}
+%==============================================================================
+
+Each case manifest declares a \code{tier} (validated in
+\repo{src/tps_cofolding/evaluation/suite/config.py}):
+
+\begin{table}[h]
+\centering
+\caption{Benchmark tiers and primary questions.}
+\begin{tabular}{@{}llp{7.5cm}@{}}
+\toprule
+Tier & Primary question & Typical metrics \\
+\midrule
+\code{multistate} &
+  Can the sampler \emph{recall} distinct conformational states (e.g.\ DFG-in/out)? &
+  success@B, per-state precision, ranking decomposition \\
+\code{pli\_leakage} &
+  Can the sampler place the ligand in the bound basin with physical validity? &
+  success@B, pb\_valid\_precision, LDDT-PLI proxy \\
+\code{transfer} &
+  Does performance generalize across apo/holo or related systems? &
+  Same as multistate + SuCOS stratification \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Case manifests (YAML schema)}
+%==============================================================================
+
+Manifests are YAML files loaded by \code{load\_benchmark\_case()}.
+All manifests live under \repo{data/benchmarks/}.
+
+\subsection{Required and optional fields}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}llp{6.5cm}@{}}
+\toprule
+Field & Required & Meaning \\
+\midrule
+\code{id} & yes & Unique case identifier (e.g.\ \code{mdd\_1a9u\_pli\_leakage}) \\
+\code{tier} & yes & One of \code{multistate}, \code{pli\_leakage}, \code{transfer} \\
+\code{references} & yes & Map \code{state\_name} $\to$ \code{native\_x1\_npz} path \\
+\code{cv} & no & Generic CV names (\code{ligand\_rmsd}, \code{rg}, \code{rmsd}, \ldots) and/or per-state recall targets \code{rmsd\_to\_\{state\}} (Kabsch RMSD in nm, same metric as recall/precision) \\
+\code{cv\_reference\_state} & if generic \code{cv} & Which reference structure defines generic CVs (not required for \code{rmsd\_to\_*} only lists) \\
+\code{topo\_npz} & for ligand CVs & Boltz processed topology (\code{*.npz}) \\
+\code{basins} & no & Map \code{basin} $\to$ \code{cv\_name} $\to$ \code{[lo, hi]} ranges \\
+\code{target\_state} & no & State or basin name for recall/precision focus \\
+\code{thresholds} & no & e.g.\ \code{tau\_rmsd\_nm}, \code{lddt\_pli\_min}, \code{sigma\_a/b\_range} \\
+\code{budget} & no & \code{b}, \code{b\_precision}, \code{n\_boot} \\
+\code{md\_reference\_fes} & no & Reference MD FES \code{.npz} for landscape metrics \\
+\code{stratification} & no & \code{sucos\_pocket}, \code{sucos\_bins} for Skrinjar-style bins \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Path conventions inside manifests}
+
+Paths in YAML are \emph{repo-relative} and resolved via \code{resolve\_repo\_path()}:
+
+\begin{itemize}[noitemsep]
+  \item \textbf{Native reference coordinates:}
+        \repo{cache/bm_targets/mdd/TARGET_native_x1.npz}
+  \item \textbf{Boltz topology (ligand CVs):}
+        \repo{cache/boltz_prep/mdd/TARGET/processed/structures/TARGET.npz}
+  \item \textbf{MD reference FES:}
+        \repo{outputs/mdd_fes/TARGET/fes_ligand_rmsd_ligand_contacts.npz}
+  \item \textbf{Boltz input YAML (MDD panel):}
+        \repo{data/boltz_yamls/mdd/tps_panel/TARGET.yaml}
+\end{itemize}
+
+%==============================================================================
+\section{Benchmark panels and case inventory}
+%==============================================================================
+
+\subsection{MDD TPS panel (pli-leakage tier)}
+
+Ten protein--ligand systems from the MDD corpus, selected for trimodal RMSD wells,
+high-barrier bimodal binding, or large bound/displaced splits
+(see \repo{data/boltz_yamls/mdd/tps_panel/README.md}).
+
+\begin{table}[h]
+\centering
+\small
+\caption{MDD TPS panel cases. Manifest:
+\repo{data/benchmarks/mdd/tps_panel/TARGET.yaml}.}
+\begin{tabular}{@{}lll@{}}
+\toprule
+PDB target & Case ID & Panel category \\
+\midrule
+1a9u, 2nq6, 1dzm, 1sv3 & \code{mdd_TARGET_pli_leakage} & Trimodal \code{ligand_rmsd} \\
+1br5, 1std, 4dgm, 1qy1 & \code{mdd_TARGET_pli_leakage} & High-barrier bimodal \\
+3nwb, 4huo               & \code{mdd_TARGET_pli_leakage} & Large RMSD split \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Index file:} \repo{data/benchmarks/mdd/tps_panel/manifest.json}
+
+\noindent\textbf{Example manifest:} \repo{data/benchmarks/mdd/tps_panel/1a9u.yaml}
+
+\noindent\textbf{Bound basin (typical):}
+\code{ligand_rmsd} $\in [0, 0.25]$~nm,
+\code{ligand_contacts} $\in [8, \infty)$.
+
+\subsection{Pilot cases (placeholders)}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lllp{5cm}@{}}
+\toprule
+Manifest & Tier & States & Notes \\
+\midrule
+\repo{pilot/kinase\_dfg\_in\_out.yaml} &
+  \code{multistate} & \code{dfg\_in}, \code{dfg\_out} &
+  Kinase DFG-in/out; CVs \code{rg}, \code{rmsd} \\
+\repo{pilot/cryptic\_apo\_holo.yaml} &
+  \code{transfer} & \code{apo}, \code{holo} &
+  Cryptic pocket apo/holo transfer \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Full paths:
+\repo{data/benchmarks/pilot/kinase\_dfg\_in\_out.yaml},
+\repo{data/benchmarks/pilot/cryptic\_apo\_holo.yaml}.
+
+%==============================================================================
+\section{How scoring works}
+%==============================================================================
+
+\subsection{Pipeline overview}
+
+\begin{enumerate}[noitemsep]
+  \item \textbf{Load manifest} $\to$ \code{BenchmarkCase}
+  \item \textbf{Load references} from \code{native\_x1\_npz} caches
+        (\repo{src/tps_cofolding/evaluation/suite/basins.py})
+  \item \textbf{Compute CVs} for each terminal frame:
+        generic CVs via \code{compute\_generated\_cv\_samples}; per-state Kabsch RMSD
+        \code{rmsd\_to\_\{state\}} in nm
+  \item \textbf{Basin membership} via AND of CV box constraints
+  \item \textbf{Metrics} (recall, precision, ranking, landscape, validity)
+  \item \textbf{Write} \repo{metrics.json} (\repo{src/tps_cofolding/evaluation/suite/report.py})
+\end{enumerate}
+
+\subsection{Bias CVs aligned with recall/precision}
+
+Manifest \code{cv} entries may include \code{rmsd\_to\_\{state\}} names (e.g.\
+\code{rmsd\_to\_bound}) in addition to generic Boltz CVs. These use the same Kabsch
+RMSD in nm as recall/precision hit classification
+(\repo{src/tps_cofolding/evaluation/suite/cv\_builder.py},
+\repo{src/tps_cofolding/physics/bias/cv\_registry.py}). \code{suite run} builds the
+TPS/OPES \code{cv\_fn} from the manifest so enhanced sampling and reweighting can target
+the scoring metric directly. Example:
+\begin{verbatim}
+cv: [rmsd_to_bound, ligand_contacts]
+cv_reference_state: bound
+target_state: bound
+\end{verbatim}
+When \code{cv} lists only \code{rmsd\_to\_*} names, \code{cv\_reference\_state} is not
+required. \code{md\_reference\_fes} grids must use the same CV names as the bias set.
+
+\subsection{Inputs from a completed TPS+OPES run}
+
+When scoring an existing run (\code{suite score}), the terminal ensemble is read from:
+
+\begin{center}
+\repo{RUN_DIR/tps_terminal_ensemble.npz}
+\end{center}
+
+Expected keys: \code{coords} $(n, N, 3)$ in \AA; \code{weights} $(n,)$ OPES importance weights.
+
+Optional sidecar NPZ files:
+\code{--opes-fes-npz}, \code{--scores-npz}, \code{--pb-valid-npz}, \code{--lddt-pli-npz}.
+
+%==============================================================================
+\section{Metrics}
+%==============================================================================
+
+Default budget from manifest: $B = \code{budget.b}$ (default 10),
+bootstrap trials $N_{\mathrm{boot}} = \code{budget.n\_boot}$ (default 1000).
+
+\subsection{Recall (Section 2.1) --- \texorpdfstring{\repo{suite/recall.py}}{suite/recall.py}}
+
+Given $n$ terminal samples and $k$ samples within RMSD threshold $\tau$ of target state $s$:
+
+\begin{equation}
+  \text{success@B}_s(\tau) = 1 - \frac{\binom{n-k}{B}}{\binom{n}{B}}
+\end{equation}
+
+Computed exactly via \code{math.comb} (hypergeometric; no bootstrap needed for the point estimate).
+
+Additional metrics: \code{coverage\_curve}, \code{both\_states\_coverage} (joint multi-state),
+\code{expected\_min\_rmsd}.
+
+\subsection{Engine-agnostic reweighting}
+
+Unbiased importance weights are computed in \repo{src/tps_cofolding/physics/bias/reweighting.py}
+from online \code{(time, cv, bias\_kbt)} rows recorded at each accepted terminal frame.
+
+\begin{center}
+\small
+\begin{tabular}{@{}llp{6.5cm}@{}}
+\toprule
+Bias method & Tag & Weight model \\
+\midrule
+OPES (\code{opes\_*}) & \code{opes\_on\_the\_fly} & $w_i \propto \exp(V(s_i)/k_BT)$ \\
+Well-tempered MetaD & \code{metad\_tiwary\_parrinello} & T--P $c(t)$ correction (requires \code{biasfactor}) \\
+Non-WT MetaD & \code{metad\_final\_bias\_approx} & Final-bias fallback (warns) \\
+Umbrella / \code{restraint} & \code{restraint\_static} & Exact static bias \\
+Missing data & \code{uniform\_fallback} & Uniform weights \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent\textbf{Non-goals:} multi-window WHAM/MBAR umbrella ladders; pooled multi-replica reweighting across full OneOPES replica-exchange ladders.
+
+Weighted recall/precision: \code{weighted\_success\_at\_b}, \code{weighted\_per\_state\_precision} (reported alongside unweighted metrics when weights are non-uniform).
+
+\subsection{Precision (Section 2.2) --- \texorpdfstring{\repo{suite/precision.py}}{suite/precision.py}}
+
+\begin{align}
+  \text{purity} &= \frac{1}{n}\sum_i \mathbf{1}\!\left(\exists s:\ \mathrm{RMSD}(x_i,r_s)\le\tau_s\right) \\
+  \text{prec}_{s^*}@B &= \frac{k_{s^*}}{n} \\
+  \hat\pi_s &= \frac{\sum_i w_i\,\mathbf{1}_{B_s}(x_i)}{\sum_i w_i}
+\end{align}
+
+Thermodynamic populations $\hat\pi_s$ use OPES importance weights $w_i$.
+\code{pb\_valid\_precision} gates hits by PoseBusters validity and LDDT-PLI $> 0.8$.
+
+\subsection{Ranking (Section 2.3) --- \texorpdfstring{\repo{suite/ranking.py}}{suite/ranking.py}}
+
+For budget $B$, bootstrap subsamples of size $\min(B,n)$:
+\begin{itemize}[noitemsep]
+  \item \textbf{best}: mean of $\min_{i\in S}\mathrm{RMSD}_i$
+  \item \textbf{top}: mean RMSD of highest-scored sample in $S$
+  \item \textbf{random}: mean RMSD of one uniform random pick from $S$
+  \item \textbf{gap} $= \text{top} - \text{best}$ (ranker leaves this on the table)
+\end{itemize}
+\code{ranking\_auroc}: Mann--Whitney AUROC of scores vs.\ in-basin labels.
+
+\subsection{Landscape (Section 2.4) --- \texorpdfstring{\repo{suite/landscape.py}}{suite/landscape.py}}
+
+Compare OPES kernel FES (\code{OpesKernelFesResult.fes\_2d\_kbt}) to MD reference
+(\code{load\_reference\_fes\_npz}). Reference is interpolated onto the model CV grid.
+
+\begin{equation}
+  \mathrm{RMSE}_F = \sqrt{\frac{1}{|\Omega|}\sum_{s\in\Omega}\bigl(\hat F(s)-F_{\mathrm{ref}}(s)\bigr)^2}
+\end{equation}
+
+Support $\Omega = \{s : F_{\mathrm{ref}}(s) \le E_{\mathrm{cut}}\}$ (default 8~$k_\mathrm{B}T$).
+Both grids assumed mintozero on their native grids.
+
+\subsection{Validity --- \texorpdfstring{\repo{suite/validity.py}}{suite/validity.py}}
+
+For \code{pli\_leakage} tier:
+\begin{itemize}[noitemsep]
+  \item \textbf{LDDT-PLI proxy}: contact-preservation score in $[0,1]$ (CPU numpy)
+  \item \textbf{PoseBusters} (optional): requires \code{posebusters} + \code{rdkit} + \code{topo\_npz}
+\end{itemize}
+
+Auto-computed in \code{compute\_case\_metrics} when \code{pb\_valid}/\code{lddt\_pli} not supplied.
+
+\subsection{Stratification --- \texorpdfstring{\repo{suite/stratify.py}}{suite/stratify.py}}
+
+Each case may declare \code{stratification.sucos\_pocket} (scalar similarity to training set)
+and \code{sucos\_bins}. Metrics are tagged with assigned bin; aggregate reports include
+\code{sucos\_bin\_summary} and optional \code{generalization\_slope} (linear fit of metric vs.\ SuCOS).
+
+%==============================================================================
+\section{CLI commands and artifact paths}
+%==============================================================================
+
+\subsection{Validate manifests}
+
+\begin{lstlisting}
+pixi run python -c "
+from pathlib import Path
+from tps_cofolding.evaluation.suite.config import load_benchmark_case
+for p in sorted(Path('data/benchmarks').rglob('*.yaml')):
+    load_benchmark_case(p); print('OK', p)
+"
+\end{lstlisting}
+
+\subsection{Score an existing run (no re-sampling)}
+
+\begin{lstlisting}
+pixi run tps-cofolding suite score \
+  --manifest data/benchmarks/mdd/tps_panel/1a9u.yaml \
+  --run-dir outputs/mdd_tps_fes/1a9u \
+  --output outputs/mdd_tps_fes/1a9u
+\end{lstlisting}
+
+Writes \repo{outputs/mdd\_tps\_fes/1a9u/metrics.json}.
+
+\subsection{Run TPS+OPES from manifest}
+
+\begin{lstlisting}
+pixi run tps-cofolding suite run \
+  --manifest data/benchmarks/mdd/tps_panel/1a9u.yaml \
+  --yaml data/campaigns/eval/mdd_tps_boltz_eval.yaml \
+  --output outputs/mdd_tps_fes/1a9u \
+  --device cuda:0 --n-mc-steps 200
+\end{lstlisting}
+
+Campaign YAML: \repo{data/campaigns/eval/mdd\_tps\_boltz\_eval.yaml}.
+
+\subsection{Aggregate cross-case results}
+
+\begin{lstlisting}
+pixi run tps-cofolding suite aggregate \
+  --results-dir outputs/mdd_tps_fes \
+  --output outputs/mdd_tps_fes/aggregate_report.json
+\end{lstlisting}
+
+Recursively collects all \code{metrics.json} files under \code{--results-dir}.
+
+%==============================================================================
+\section{MDD prep and reference FES paths}
+%==============================================================================
+
+Before running or scoring MDD cases, prepare caches and reference landscapes:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lp{9cm}@{}}
+\toprule
+Stage & Path / command \\
+\midrule
+Boltz panel YAMLs &
+  \repo{data/boltz\_yamls/mdd/tps\_panel/*.yaml} \\
+Panel manifest &
+  \repo{data/boltz\_yamls/mdd/tps\_panel/manifest.json} \\
+MSA caches &
+  \code{scripts/build\_mdd\_msa\_caches.py} \\
+Native X1 caches &
+  \repo{cache/bm_targets/mdd/TARGET_native_x1.npz} \\
+Boltz prep &
+  \repo{cache/boltz_prep/mdd/TARGET/} \\
+Reference MD FES &
+  \code{scripts/estimate_mdd_fes.py} $\to$
+  \repo{outputs/mdd_fes/TARGET/fes_ligand_rmsd_ligand_contacts.npz} \\
+Legacy TPS eval script &
+  \repo{scripts/eval_mdd_tps_fes.py} \\
+TPS run outputs &
+  \repo{outputs/mdd_tps_fes/TARGET/} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Source code layout}
+%==============================================================================
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lp{8.5cm}@{}}
+\toprule
+Path & Role \\
+\midrule
+\repo{src/tps_cofolding/evaluation/suite/config.py} & Manifest schema \\
+\repo{src/tps_cofolding/evaluation/suite/basins.py} & References, CVs, basins \\
+\repo{src/tps_cofolding/evaluation/suite/recall.py} & Recall / success@B \\
+\repo{src/tps_cofolding/evaluation/suite/precision.py} & Precision / populations \\
+\repo{src/tps_cofolding/evaluation/suite/ranking.py} & Ranking decomposition \\
+\repo{src/tps_cofolding/evaluation/suite/landscape.py} & FES RMSE, barriers \\
+\repo{src/tps_cofolding/evaluation/suite/validity.py} & PoseBusters + LDDT-PLI \\
+\repo{src/tps_cofolding/evaluation/suite/stratify.py} & SuCOS stratification \\
+\repo{src/tps_cofolding/evaluation/suite/aggregate.py} & Cross-case aggregation \\
+\repo{src/tps_cofolding/evaluation/suite/report.py} & \code{metrics.json} orchestration \\
+\repo{src/tps_cofolding/cli/suite\_commands.py} & CLI: score \\
+\repo{src/tps_cofolding/cli/suite\_run.py} & CLI: run \\
+\repo{src/tps_cofolding/cli/suite\_aggregate.py} & CLI: aggregate \\
+\repo{tests/evaluation/suite/} & Unit tests (CPU) \\
+\repo{tests/cli/} & CLI integration tests \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Reference literature (local copies)}
+%==============================================================================
+
+\begin{itemize}[noitemsep]
+  \item \textbf{ConforNets} (multi-state recall benchmarks):
+        \repo{docs/arxiv-2604.18559-confornets/} \\
+        PDF: \repo{docs/arxiv-2604.18559-confornets/2604.18559.pdf}
+  \item \textbf{Skrinjar et al.} (PLI leakage, SuCOS stratification):
+        \repo{docs/s41594-026-01797-5-skrinjar/} \\
+        TeX: \repo{docs/s41594-026-01797-5-skrinjar/s41594-026-01797-5.tex}
+  \item \textbf{Benchmark README:}
+        \repo{data/benchmarks/README.md}
+  \item \textbf{MDD panel README:}
+        \repo{data/boltz\_yamls/mdd/tps\_panel/README.md}
+\end{itemize}
+
+%==============================================================================
+\section{metrics.json schema (output)}
+%==============================================================================
+
+Per-case output written by \code{write\_case\_metrics\_json}:
+
+\begin{lstlisting}
+{
+  "case_id": "mdd_1a9u_pli_leakage",
+  "tier": "pli_leakage",
+  "n_terminal_samples": 42,
+  "budget": {"b": 10, "b_precision": 25, "n_boot": 1000},
+  "reweighting": {"method": "opes_on_the_fly", "bias_method": "opes_metad", "bias_engine": "plumed", "n_colvar_rows": 42},
+  "recall": {"success_at_b": 0.87, "weighted_success_at_b": 0.91, "k": 35, "n": 42, "tau": 0.25},
+  "precision": {
+    "basin_membership_counts": {"bound": 30},
+    "per_state_precision": 0.71,
+    "weighted_per_state_precision": 0.78,
+    "thermodynamic_populations": {"bound": 0.82},
+    "pb_valid_precision": 0.65
+  },
+  "ranking": {"best": 0.12, "top": 0.18, "random": 0.45, "gap": 0.06, "auroc": 0.91},
+  "landscape": {"fes_rmse_kbt": 1.2},
+  "validity": {"skipped": ["posebusters: ..."]},
+  "stratification": {"sucos_pocket": null, "sucos_bins": [...]}
+}
+\end{lstlisting}
+
+Blocks may be \code{null} when inputs are unavailable (e.g.\ no \code{scores} $\Rightarrow$ \code{ranking: null}).
+
+\end{document}

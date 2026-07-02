@@ -1,0 +1,9 @@
+version: 1
+sequences:
+- protein:
+    id: A
+    sequence: SLLEFGKMILEETGKLAIPSYSSYGCYCGWGGKGTPKDATDRCCFVHDCCYGNLPDCNPKSDRYKYKRVNGAIVCEKGTSCENRICECDKAAAICFRQNLNTYSKKYMLYPDFLCKGELKC
+    msa: cache/msa/mdd/1sv3/A.a3m
+- ligand:
+    id: B
+    ccd: ANN

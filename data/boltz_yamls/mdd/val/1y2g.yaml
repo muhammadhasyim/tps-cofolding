@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1y2g (1 protein chain(s), 1 ligand(s), 137 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: RKEAVIIMNVAAHHGSELNGELLLNSIQQAGFIFGDMNIYHRHLSPDGSGPALFSLANMVKPGTFDPEMKDFTTPGVTIFMQVPSYGDELQNFKLMLQSAQHIADEVGGVVLDDQRRMMTPQKLREYQDIIREVKDA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: CL3

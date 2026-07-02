@@ -33,7 +33,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
+from tps_cofolding.evaluation.asbs_sampler_evaluator import (
+    ca_indices_from_atom_keys,
+    ca_indices_from_boltz_topo_npz,
+)
 from tps_cofolding.evaluation.gb99dms_fes import (
     boltz_yaml_for_target,
     load_native_coords_angstrom,
@@ -44,6 +47,7 @@ from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     plot_opes_kernel_fes_compare,
     plot_opes_kernel_fes_with_native,
 )
+from tps_cofolding.evaluation.tps.boltzmann_cli import add_boltzmann_cli_args
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias import build_bias, build_bias_from_config, resolve_bias_config_from_campaign
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
@@ -83,23 +87,17 @@ def build_tps_kernel(
     session: object,
     kernel: KernelName,
     *,
+    backend: str | None = None,
     n_sde_steps: int | None = None,
     integrator: IntegratorName = "heun",
 ) -> TPSForwardKernel:
     """Construct a forward kernel from an adjoint inference session."""
-    resolved_steps = _resolve_eval_n_sde_steps(session, n_sde_steps)
-    match kernel:
-        case "boltz":
-            from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+    del integrator
+    from tps_cofolding.evaluation.tps.backend_setup import build_eval_tps_kernel, resolve_cli_backend
 
-            bundle = session.bundle  # type: ignore[attr-defined]
-            return BoltzHeunKernel(bundle.core, n_steps=resolved_steps)
-        case "controller":
-            raise ValueError(
-                "controller kernel is not supported in tps-cofolding v1; use --kernel boltz"
-            )
-        case _:
-            raise ValueError(f"unknown kernel: {kernel!r}")
+    resolved_steps = _resolve_eval_n_sde_steps(session, n_sde_steps)
+    backend_name = resolve_cli_backend(backend=backend, kernel=kernel)
+    return build_eval_tps_kernel(session, backend_name, n_sde_steps=resolved_steps)
 
 
 def _validate_opes_cv(opes_cv: tuple[str, ...]) -> None:
@@ -155,8 +153,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--kernel",
         choices=("boltz", "controller"),
         default="boltz",
-        help="Forward integrator backend (default: boltz)",
+        help="Legacy alias for --backend boltz2 (default: boltz)",
     )
+    add_boltzmann_cli_args(parser)
     parser.add_argument("--output", type=Path, required=True, help="Artifact output directory")
     parser.add_argument(
         "--n-mc-steps",
@@ -242,7 +241,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kbt", type=float, default=None)
     parser.add_argument("--cv-x", choices=("rg", "rmsd"), default="rg")
     parser.add_argument("--cv-y", choices=("rg", "rmsd"), default="rmsd")
-    parser.add_argument("--repo-root", type=Path, default=None)
+    parser.add_argument(
+        "--decaf-checkpoint",
+        type=Path,
+        default=None,
+        help="DeCAF-Boltz1 checkpoint (default: cache/decaf/decaf_ckpt.ckpt)",
+    )
     parser.add_argument("--verbose", "-v", action="store_true")
     return parser
 
@@ -265,6 +269,8 @@ def _run_one_target(args: argparse.Namespace) -> None:
     from tps_cofolding.config.yaml_config import load_yaml
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
 
+    import torch
+
     target_name = str(args.target)
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -275,13 +281,22 @@ def _run_one_target(args: argparse.Namespace) -> None:
         boltz_yaml = boltz_yaml_for_target(target_name, repo_root=root)
 
     if args.kernel == "controller":
-        raise ValueError("controller kernel is not supported in tps-cofolding v1; use --kernel boltz")
+        raise ValueError("controller kernel is not supported in tps-cofolding v1; use --backend boltz2")
+
+    from tps_cofolding.evaluation.tps.backend_setup import (
+        build_boltzmann_energy_fn,
+        capability_for_eval_session,
+        resolve_cli_backend,
+    )
+
+    backend_name = resolve_cli_backend(backend=args.backend, kernel=args.kernel)
 
     logger.info(
-        "TPS+OPES FES for %s (kernel=%s, pretrained Boltz-2, n_mc_steps=%d)",
+        "TPS+OPES FES for %s (backend=%s, n_mc_steps=%d, energy=%s)",
         target_name,
-        args.kernel,
+        backend_name,
         args.n_mc_steps,
+        args.energy_backend,
     )
 
     campaign_cfg = load_yaml(args.yaml.resolve())
@@ -292,41 +307,67 @@ def _run_one_target(args: argparse.Namespace) -> None:
     _validate_opes_cv(bias_cfg.cvs)
     opes_cv = bias_cfg.cvs
 
-    session = build_boltz_eval_session(
-        args.yaml.resolve(),
-        out_dir=output_dir,
-        device=args.device,
-        cache=args.cache,
-        boltz_yaml_override=boltz_yaml,
-        cfg=campaign_cfg,
-    )
-    if args.compile_denoiser:
-        try:
-            import torch._inductor.config as inductor_config
-
-            inductor_config.triton.cudagraphs = False
-        except Exception:
-            pass
-        session.controller.enable_boltz_denoiser_compile(mode=str(args.compile_mode))
-        logger.info(
-            "Enabled Boltz denoiser torch.compile for inference (mode=%s, cudagraphs=off)",
-            args.compile_mode,
+    cache_dir = args.cache or (root / ".cache" / "boltz")
+    aa_topo = None
+    if backend_name == "boltz2":
+        session = build_boltz_eval_session(
+            args.yaml.resolve(),
+            out_dir=output_dir,
+            device=args.device,
+            cache=cache_dir,
+            boltz_yaml_override=boltz_yaml,
+            cfg=campaign_cfg,
         )
+        if args.compile_denoiser:
+            try:
+                import torch._inductor.config as inductor_config
 
-    n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
+                inductor_config.triton.cudagraphs = False
+            except Exception:
+                pass
+            session.controller.enable_boltz_denoiser_compile(mode=str(args.compile_mode))
+            logger.info(
+                "Enabled Boltz denoiser torch.compile for inference (mode=%s, cudagraphs=off)",
+                args.compile_mode,
+            )
+        n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
+        aa_topo = getattr(session.bundle, "all_atom_topology", None)
+    elif backend_name == "decaf_boltz1":
+        from tps_cofolding.backends.boltz.session import boltz_results_run_dir
+        from tps_cofolding.backends.decaf.session import build_decaf_session
+
+        run_dir = boltz_results_run_dir(output_dir, boltz_yaml.stem)
+        n_sde_steps = int(args.n_sde_steps or 10)
+        session = build_decaf_session(
+            yaml_path=boltz_yaml.resolve(),
+            cache=cache_dir,
+            boltz_run_dir=run_dir,
+            device=torch.device(args.device),
+            checkpoint=args.decaf_checkpoint,
+            num_sampling_steps=n_sde_steps,
+            multiplicity=1,
+        )
+    else:
+        raise ValueError(f"unsupported backend for gb99dms eval: {backend_name!r}")
+
     logger.info(
-        "Session ready: n_atoms=%d n_sde_steps=%d (rollout=%d) integrator=%s compile=%s",
+        "Session ready: n_atoms=%d n_sde_steps=%d integrator=%s",
         int(session.n_real),
         n_sde_steps,
-        int(session.n_sde_steps),
         args.integrator,
-        bool(args.compile_denoiser),
     )
 
-    aa_topo = getattr(session.bundle, "all_atom_topology", None)
     if aa_topo is None:
-        raise RuntimeError("all_atom_topology required for Cα CV computation")
-    ca_indices = ca_indices_from_atom_keys(aa_topo.atom_keys)
+        aa_topo = getattr(session.bundle, "all_atom_topology", None)
+    if aa_topo is not None:
+        ca_indices = ca_indices_from_atom_keys(aa_topo.atom_keys)
+    else:
+        topo_npz = getattr(session.bundle, "topo_npz", None)
+        if topo_npz is None:
+            raise RuntimeError(
+                "Cα CV computation requires all_atom_topology or bundle.topo_npz"
+            )
+        ca_indices = ca_indices_from_boltz_topo_npz(topo_npz)
     if ca_indices.size == 0:
         raise RuntimeError(f"no Cα atoms found for target {target_name!r}")
 
@@ -340,12 +381,34 @@ def _run_one_target(args: argparse.Namespace) -> None:
     kernel = build_tps_kernel(
         session,
         args.kernel,
+        backend=args.backend,
         n_sde_steps=n_sde_steps,
         integrator=args.integrator,
     )
+    capability = capability_for_eval_session(session, backend_name)
+    amaro_beads = None
+    if aa_topo is None and args.energy_backend in {"auto", "amaro"}:
+        amaro_beads = assign_amaro_bead_types_from_boltz_feats(session.bundle.batch)
+    energy_fn, energy_meta = build_boltzmann_energy_fn(
+        capability,
+        energy_backend=args.energy_backend,
+        artifact_path=args.energy_artifact,
+        target_name=target_name,
+        amaro_checkpoint=args.amaro_checkpoint,
+        amaro_bead_assignment=amaro_beads,
+        all_atom_topology=aa_topo,
+        device=session.device,
+        repo=root,
+    )
+    if energy_fn is not None:
+        logger.info(
+            "Boltzmann sampling enabled: resolved=%s artifact=%s",
+            energy_meta.get("energy_backend_resolved"),
+            energy_meta.get("energy_artifact", "n/a"),
+        )
     logger.info(
-        "TPS kernel built (kernel=%s, n_sde_steps=%d, integrator=%s)",
-        args.kernel,
+        "TPS kernel built (backend=%s, n_sde_steps=%d, integrator=%s)",
+        backend_name,
         getattr(kernel, "n_steps", n_sde_steps),
         args.integrator,
     )
@@ -373,6 +436,8 @@ def _run_one_target(args: argparse.Namespace) -> None:
         fes_reweight=bool(args.fes_reweight),
         colvar_path=colvar_path,
         device=session.device,
+        energy_fn=energy_fn,
+        amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
     )
 
     opes_fes = collection.opes_fes

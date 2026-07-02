@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6g25 (1 protein chain(s), 1 ligand(s), 131 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: VKFQVGDLVWSKVGTYPWWPCMVSSDPQLEVHTKINTRGAREYHVQFFSNQPERAWVHEKRVREYKGHKQYEELLAEATKQASNHSEKQKIRKPRPQRERAQWDIGIAHAEKALKMTREERIEQYTFIYID
+      msa: empty
+  - ligand:
+      id: B
+      ccd: EHQ

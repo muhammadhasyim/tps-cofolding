@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6q9u (1 protein chain(s), 1 ligand(s), 86 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: INQVRPKLPLLKILHAAGAQGEMFTVKEVMHYLGQYIMVKQLYDQQEQHMVYCGGDLLGELLGRQSFSVKDPSPLYDMLRKNLVTL
+      msa: empty
+  - ligand:
+      id: B
+      ccd: HRE

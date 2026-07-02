@@ -119,6 +119,7 @@ def _summon_bundle_factory(
                 activation_checkpointing=opts.activation_checkpointing,
                 inference_dtype=opts.inference_dtype,
                 compile_model=opts.compile_model,
+                boltz_all_atom=spec.boltz_all_atom,
             )
         bundle = build_boltz_inference_session(
             yaml_path=yaml_path,
@@ -130,6 +131,7 @@ def _summon_bundle_factory(
             activation_checkpointing=opts.activation_checkpointing,
             inference_dtype=opts.inference_dtype,
             compile_model=opts.compile_model,
+            boltz_all_atom=spec.boltz_all_atom,
         )
         shared_model = bundle.model
         return bundle

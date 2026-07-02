@@ -1,0 +1,34 @@
+{
+  "files": {
+    "reference_trajectories/chignolin_trajectories.tar.gz": {
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/chignolin_trajectories.tar.gz",
+      "size_bytes": 1408223063,
+      "action": "downloaded",
+      "completed_at": "2026-07-02T23:05:54.326576+00:00"
+    },
+    "training_data/chignolin_ca_coords.npy": {
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_coords.npy",
+      "size_bytes": 224263448,
+      "action": "downloaded",
+      "completed_at": "2026-07-02T23:06:24.400892+00:00"
+    },
+    "training_data/chignolin_ca_forces.npy": {
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_forces.npy",
+      "size_bytes": 224263448,
+      "action": "downloaded",
+      "completed_at": "2026-07-02T23:06:57.573585+00:00"
+    },
+    "training_data/chignolin_ca_deltaforces.npy": {
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_deltaforces.npy",
+      "size_bytes": 224263448,
+      "action": "downloaded",
+      "completed_at": "2026-07-02T23:07:32.401150+00:00"
+    },
+    "training_data/chignolin_ca_embeddings.npy": {
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_embeddings.npy",
+      "size_bytes": 248,
+      "action": "downloaded",
+      "completed_at": "2026-07-02T23:07:32.635036+00:00"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6p3p (1 protein chain(s), 1 ligand(s), 150 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SDELYRQSLEIISRYLREQATGAKDTKPMGRSGATSRKALETLRRVGDGVQRNHETAFQGMLRKLDIKNEDDVKSLSRVMIHVFSDGVTNWGRIVTLISFGAFVAKHLKTINQESCIEPLAESITDVLVRTKRDWLVKQRGWDGFVEFFH
+      msa: empty
+  - ligand:
+      id: B
+      ccd: NQJ

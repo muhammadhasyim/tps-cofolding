@@ -218,7 +218,10 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
 
     from tps_cofolding.backends.boltz.cv_factory import make_cv_function  # noqa: PLC0415
 
-    return make_cv_function(cv_type, **factory_kwargs)
+    cv_kwargs = {
+        k: v for k, v in factory_kwargs.items() if k not in {"reference_states"}
+    }
+    return make_cv_function(cv_type, **cv_kwargs)
 
 
 def build_multi_cv(

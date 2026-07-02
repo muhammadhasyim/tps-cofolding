@@ -1,0 +1,64 @@
+# TPS-OPES Evaluation Suite — benchmark manifests
+
+YAML case manifests for the TPS-OPES Evaluation Suite and paper benchmarks.
+Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchmark_case``.
+
+## Layout
+
+| Path | Description |
+|------|-------------|
+| `mdd/tps_panel/*.yaml` | MDD protein–ligand panel (10 targets, `pli_leakage` tier) |
+| `memorization/*.yaml` | SuCOS-pocket stratified memorization panel (Figure 5) |
+| `ablations/*.yaml` | Bias-CV ablation (generic vs `rmsd_to_{state}`) |
+| `hero/mek1_fzc_7xlp.yaml` | Figure 1 hero (MEK1/FZC 7XLP four-basin landscape) |
+| `pilot/*.yaml` | Transfer pilots: kinase DFG-in/out, cryptic apo/holo (Figure 6) |
+| `trypsin/benzamidine.yaml` | Trypsin thermodynamics case (Figure 4 funnel MetaD) |
+
+## Paper batch scripts
+
+```bash
+# Reference MD FES for landscape calibration (Figure 3)
+pixi run python scripts/paper_generate_reference_fes.py --dry-run
+
+# Cross-baseline panel runs (Figure 2)
+pixi run python scripts/paper_run_benchmarks.py --dry-run
+
+# Bias-CV ablation (trypsin)
+pixi run python scripts/paper_run_bias_cv_ablation.py --dry-run
+
+# Memorization / SuCOS stratification (Figure 5)
+pixi run python scripts/paper_run_memorization_panel.py --dry-run
+
+# Transfer pilots (Figure 6)
+pixi run python scripts/paper_run_transfer_pilots.py --dry-run
+```
+
+## Baseline CLI (B0/B1/B2)
+
+```bash
+# B1 i.i.d. multi-sample Boltz-2
+pixi run tps-cofolding suite baseline iid \
+  --manifest data/benchmarks/mdd/tps_panel/1a9u.yaml \
+  --yaml data/campaigns/eval/mdd_tps_boltz_eval.yaml \
+  --output outputs/paper/iid/1a9u --n-samples 50 --score
+
+# B2 plain TPS (no OPES)
+pixi run tps-cofolding suite baseline plain-tps \
+  --manifest data/benchmarks/mdd/tps_panel/1a9u.yaml \
+  --yaml data/campaigns/eval/mdd_tps_boltz_eval.yaml \
+  --output outputs/paper/plain_tps/1a9u --score
+```
+
+## Score and aggregate
+
+```bash
+pixi run tps-cofolding suite score \
+  --manifest data/benchmarks/mdd/tps_panel/1a9u.yaml \
+  --run-dir outputs/mdd_tps_fes/1a9u
+
+pixi run tps-cofolding suite plot-coverage \
+  --results-dir outputs/paper/benchmarks \
+  --baseline-report outputs/paper/benchmarks/aggregate/baseline_comparison.json
+```
+
+See `data/boltz_yamls/mdd/tps_panel/README.md` for MDD prep and FES evaluation workflow.

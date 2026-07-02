@@ -1,0 +1,66 @@
+# Funnel MetaD TPS+OPES study for trypsin-benzamidine (PLUMED masterclass 22.1).
+system:
+  boltz_yaml: data/boltz_yamls/trypsin/benzamidine.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/trypsin
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 3
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  name: funnel_metad_trypsin
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  ligand_ff: gaff-2.11
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 32.0
+  sigma_data: 16.0
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  integrator: heun
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+  cvs: [funnel_proj, funnel_radial]
+  walls:
+    - cv: funnel_wall
+      at: 0.0
+      kappa: 35100.0
+      kind: upper
+funnel_metad:
+  rcyl_a: 2.0
+  z_max_a: 37.0
+  zcc_a: 18.0
+  bound_lo_nm: -0.3
+  bound_hi_nm: 0.5
+  unbound_lo_nm: 2.8
+  unbound_hi_nm: 3.5
+  funnel_alpha: 0.55
+  funnel_cone_offset_a: 16.0
+  n_grid_points: 80

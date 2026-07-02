@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1xuo (1 protein chain(s), 1 ligand(s), 181 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GNVDLVFLFDGSMSLQPDEFQKILDFMKDVMKKLSNTSYQFAAVQFSTSYKTEFDFSDYVKWKDPDALLKHVKHMLLLTNTFGAINYVATEVFREELGARPDATKVLIIITDGEATDSGNIDAAKDIIRYIIGIGKHFQTKESQETLHKFASKPASEFVKILDTFEKLKDLFTELQKKIYV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: LA1

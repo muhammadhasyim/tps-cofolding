@@ -1,0 +1,322 @@
+[
+  {
+    "name": "1a9u",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0003",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1a9u",
+    "gro_path": "data/external/mdd_zenodo/extracted/1a9u/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1a9u.pdb",
+    "yaml": "1a9u.yaml",
+    "n_chains": 1,
+    "n_res": 351,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "ERPTFYRQELNKTIWEVPERYQNLSPVGSGAYGSVCAAFDTKTGLRVAVKKLSRPFQSIIHAKRTYRELRLLKHMKHENVIGLLDVFTPARSLEEFNDVYLVTHLMGADLNNIVKCQKLTDDHVQFLIYQILRGLKYIHSADIIHRDLKPSNLAVNEDCELKILDFGLARHTDDEMTGYVATRWYRAPEIMLNWMHYNQTVDIWSVGCIMAELLTGRTLFPGTDHIDQLKLILRLVGTPGAELLKKISSESARNYIQSLTQMPKMNFANVFIGANPLAVDLLEKMLVLDSDKRITAAQALAHAYFAQYHDPDDEPVADPYDQSFESRDLLIDEWKSLTYDEVISFVPPPLD"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "SB2",
+        "smiles": "",
+        "ccd": "SB2"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1a9u/1a9u_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1a9u/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1a9u"
+  },
+  {
+    "name": "2nq6",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0053",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/2nq6",
+    "gro_path": "data/external/mdd_zenodo/extracted/2nq6/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/2nq6.pdb",
+    "yaml": "2nq6.yaml",
+    "n_chains": 1,
+    "n_res": 304,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "YRYTGKLRPHYPLMPTRPVPSYIQRPDYADHPLGMSESEQALKGTSQIKLLSSEDIEGMRLVCRLAREVLDVAAGMIKPGVTTEEIDHAVHLACIARNCYPSPLNYYNFPKSCCTSVNEVICHGIPDRRPLQEGDIVNVDITLYRNGYHGDLNETFFVGEVDDGARKLVQTTYECLMQAIDAVKPGVRYRELGNIIQKHAQANGFSVVRSYCGHGIHKLFHTAPNVPHYAKNKAVGVMKSGHVFTIEPMICEGGWQDETWPDGWTAVTRDGKRSAQFEHTLLVTDTGCEILTRRLDSARPHFMS"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "HM4",
+        "smiles": "",
+        "ccd": "HM4"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/2nq6/2nq6_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/2nq6/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "2nq6"
+  },
+  {
+    "name": "1dzm",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0012",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1dzm",
+    "gro_path": "data/external/mdd_zenodo/extracted/1dzm/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1dzm.pdb",
+    "yaml": "1dzm.yaml",
+    "n_chains": 1,
+    "n_res": 149,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "PFELSGKWITSYIGSSDLEKIGENAPFQVFMRSIEFDDKESKVYLNFFSKENGICEEFSLIGTKQEGNTYDVNYAGNNKFVVSYASETALIISNINVDEEGDKTIMTGLLGKGTDIEDQDLEKFKEVTRENGIPEENIVNIIERDDCPA"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "BZM",
+        "smiles": "",
+        "ccd": "BZM"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1dzm/1dzm_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1dzm/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1dzm"
+  },
+  {
+    "name": "1sv3",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0010",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1sv3",
+    "gro_path": "data/external/mdd_zenodo/extracted/1sv3/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1sv3.pdb",
+    "yaml": "1sv3.yaml",
+    "n_chains": 1,
+    "n_res": 121,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "SLLEFGKMILEETGKLAIPSYSSYGCYCGWGGKGTPKDATDRCCFVHDCCYGNLPDCNPKSDRYKYKRVNGAIVCEKGTSCENRICECDKAAAICFRQNLNTYSKKYMLYPDFLCKGELKC"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "ANN",
+        "smiles": "",
+        "ccd": "ANN"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1sv3/1sv3_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1sv3/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1sv3"
+  },
+  {
+    "name": "1br5",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0005",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1br5",
+    "gro_path": "data/external/mdd_zenodo/extracted/1br5/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1br5.pdb",
+    "yaml": "1br5.yaml",
+    "n_chains": 1,
+    "n_res": 267,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "IFPKQYPIINFTTAGATVQSYTNFIRAVRGRLTTGADVRHEIPVLPNRVGLPINQRFILVELSNHAELSVTLALDVTNAYVVGYRAGNSAYFFHPDNQEDAEAITHLFTDVQNRYTFAFGGNYDRLEQLAGNLRENIELGNGPLEEAISALYYYSTGGTQLPTLARSFIICIQMISEAARFQYIEGEMRTRIRYNRRSAPDPSVITLENSWGRLSTAIQESNQGAFASPIQLQRRNGSKFSVYDVSILIPIIALMVYRCAPPPSSQF"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "NEO",
+        "smiles": "",
+        "ccd": "NEO"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1br5/1br5_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1br5/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1br5"
+  },
+  {
+    "name": "1std",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0033",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1std",
+    "gro_path": "data/external/mdd_zenodo/extracted/1std/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1std.pdb",
+    "yaml": "1std.yaml",
+    "n_chains": 1,
+    "n_res": 162,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "DEITFSDYLGLMTCVYEWADSYDSKDWDRLRKVIAPTLRIDYRSFLDKLWEAMPAEEFVGMVSSKQVLGDPTLRTQHFIGGTRWEKVSEDEVIGYHQLRVPHQRYKDTTMKEVTMKGHAHSANLHWYKKIDGVWKFAGLKPDIRWGEFDFDRIFEDGRETFG"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "BFS",
+        "smiles": "",
+        "ccd": "BFS"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1std/1std_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1std/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1std"
+  },
+  {
+    "name": "4dgm",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0003",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/4dgm",
+    "gro_path": "data/external/mdd_zenodo/extracted/4dgm/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/4dgm.pdb",
+    "yaml": "4dgm.yaml",
+    "n_chains": 1,
+    "n_res": 326,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "SKARVYADVNVLRPKEYWDYEALTVQWGEQDDYEVVRKVGRGKYSEVFEGINVNNNEKCIIKILKPVKKKKIKREIKILQNLMGGPNIVKLLDIVRDQHSKTPSLIFEYVNNTDFKVLYPTLTDYDIRYYIYELLKALDYCHSQGIMHRDVKPHNVMIDHELRKLRLIDWGLAEFYHPGKEYNVRVASRYFKGPELLVDLQDYDYSLDMWSLGCMFAGMIFRKEPFFYGHDNHDQLVKIAKVLGTDGLNVYLNKYRIELDPQLEALVGRHSRKPWLKFMNADNQHLVSPEAIDFLDKLLRYDHQERLTALEAMTHPYFQQVRAAEN"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "AGI",
+        "smiles": "",
+        "ccd": "AGI"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/4dgm/4dgm_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/4dgm/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "4dgm"
+  },
+  {
+    "name": "1qy1",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0012",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/1qy1",
+    "gro_path": "data/external/mdd_zenodo/extracted/1qy1/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/1qy1.pdb",
+    "yaml": "1qy1.yaml",
+    "n_chains": 1,
+    "n_res": 157,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "EEASSTGRNFNVEKINGEWHTIILASDKREKIEDNGNFRLFLEQIHVLEKSLVLKFHTVRDEECSELSMVADKTEKAGEYSVTYDGFNTFTIPKTDYDNFLMAHLINEKDGETFQLMGLYGREPDLSSDIKERFAQLCEEHGILRENIIDLSNANRC"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "PRZ",
+        "smiles": "",
+        "ccd": "PRZ"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/1qy1/1qy1_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/1qy1/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "1qy1"
+  },
+  {
+    "name": "3nwb",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0086",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/3nwb",
+    "gro_path": "data/external/mdd_zenodo/extracted/3nwb/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/3nwb.pdb",
+    "yaml": "3nwb.yaml",
+    "n_chains": 1,
+    "n_res": 213,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "DTKEQRILRYVQQNAKPGDPQSVLEAIDTYCTQKEWAMNVGDAKGQIMDAVIREYSPSLVLELGAYCGYSAVRMARLLQPGARLLTMEMNPDYAAITQQMLNFAGLQDKVTILNGASQDLIPQLKKKYDVDTLDMVFLDHWKDRYLPDTLLLEKCGLLRKGTVLLADNVIVPGTPDFLAYVRGSSSFECTHYSSYLEYMKVVDGLEKAIYQGP"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "659",
+        "smiles": "",
+        "ccd": "659"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/3nwb/3nwb_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/3nwb/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "3nwb"
+  },
+  {
+    "name": "4huo",
+    "split": "tps_panel",
+    "cluster_id": "cluster_0005",
+    "category": "protein_ligand",
+    "complex_dir": "data/external/mdd_zenodo/extracted/4huo",
+    "gro_path": "data/external/mdd_zenodo/extracted/4huo/reference_frame.gro",
+    "pdb_path": "cache/bm_targets/mdd_structures/4huo.pdb",
+    "yaml": "4huo.yaml",
+    "n_chains": 1,
+    "n_res": 263,
+    "n_ligands": 1,
+    "chain_sequences": {
+      "A": "QYPIINFTTAGATVQSYTNFIRAVRGRLTTGADVRHEIPVLPNRVGLPINQRFILVELSNHAELSVTLALDVTNAYVVGYRAGNSAYFFHPDNQEDAEAITHLFTDVQNRYTFAFGGNYDRLEQLAGNLRENIELGNGPLEEAISALYYYSTGGTQLPTLARSFIICIQMISEAARFQYIEGEMRTRIRYNRRSAPDPSVITLENSWGRLSTAIQESNQGAFASPIQLQRRNGSKFSVYDVSILIPIIALMVYRCAPPPSSQF"
+    },
+    "ligands": [
+      {
+        "chain_id": "B",
+        "resname": "RS8",
+        "smiles": "",
+        "ccd": "RS8"
+      }
+    ],
+    "trajectories": [
+      {
+        "kind": "explicit_solv_amber99sbildn",
+        "path": "data/external/mdd_zenodo/extracted/4huo/4huo_trajectory.xtc",
+        "topology": "data/external/mdd_zenodo/extracted/4huo/reference_frame.gro"
+      }
+    ],
+    "hard_merge_key": "4huo"
+  }
+]

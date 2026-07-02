@@ -57,6 +57,10 @@ cli = [
 plumed = [
   "plumed>=2.9,<2.11",
 ]
+amaro = [
+  "torchmd-net>=2.0",
+  "huggingface_hub>=0.20",
+]
 
 [project.scripts]
 tps-cofolding = "tps_cofolding.cli.main:app"

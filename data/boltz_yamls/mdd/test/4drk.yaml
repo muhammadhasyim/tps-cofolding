@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4drk (1 protein chain(s), 1 ligand(s), 128 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GAPATVTEQGEDITSKKDRGVLKIVKRVGNGEETPMIGDKVYVHYKGKLSNGKKFDSSHDRNEPFVFSLGKGQVIKAWDIGVATMKKGEICHLLCKPEYAYGSAGSLPKIPSNATLFFEIELLDFKGE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: I63

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 2w5i (1 protein chain(s), 1 ligand(s), 123 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: ETAAAKFERQHMDSSTSAASSSNYCNQMMKSRNLTKDRCKPVNTFVHESLADVQAVCSQKNVACKNGQTNCYQSYSTMSITDCRETGSSKYPNCAYKTTQANKHIIVACEGNPYVPVHFDASV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: ATP

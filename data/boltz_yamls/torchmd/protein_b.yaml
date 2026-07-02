@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: protein_b (PDB 1PRB, 53 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: TIDQWLLKNAKEDAIAELKKAGITSDFYFNAINKAKTVEEVNALKNEILKAHA
+      msa: empty

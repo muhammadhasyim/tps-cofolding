@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5l87 (1 protein chain(s), 1 ligand(s), 62 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SEREKRVSNAVEFLLDSRVRRTPTSSKVHFLKSKGLSAEEICEAFTKVGQPKTLNEIKRILS
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 6RD

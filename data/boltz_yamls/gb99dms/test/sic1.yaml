@@ -1,0 +1,7 @@
+# GB99dms disordered: sic1 (1 chain(s), 90 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MTPSTPPRSRGTRYLAQPSGNTSSSALMQGQKTPQKPSQNLVPVTPSTTKSFKNAPLLAPPNSNMGMTSPFNGLTSPQRSPFPKSSVKRT
+      msa: empty

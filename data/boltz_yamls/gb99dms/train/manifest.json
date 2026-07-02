@@ -1,0 +1,98 @@
+[
+  {
+    "name": "drkn",
+    "split": "train",
+    "cluster_id": "cluster_0011",
+    "category": "disordered",
+    "pdb_path": "third_party/GB99dms/structures/folded/drkn.pdb",
+    "yaml": "drkn.yaml",
+    "n_chains": 1,
+    "n_res": 59,
+    "chain_sequences": {
+      "A": "MEAIAKHDFSATADDELSFRKTQILKILNMEDDSNWYRAELDGKEGLIPSNYIEMKNHD"
+    },
+    "trajectories": [
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/disordered/disordered/GB99dms/drkn_1.dcd",
+        "topology": "third_party/GB99dms/structures/disordered/drkn.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/disordered/disordered/GB99dms/drkn_2.dcd",
+        "topology": "third_party/GB99dms/structures/disordered/drkn.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/disordered/disordered/GB99dms/drkn_3.dcd",
+        "topology": "third_party/GB99dms/structures/disordered/drkn.pdb"
+      }
+    ],
+    "reference_pdb": "2A36",
+    "hard_merge_key": "drkn"
+  },
+  {
+    "name": "bpti",
+    "split": "train",
+    "cluster_id": "cluster_0008",
+    "category": "folded",
+    "pdb_path": "third_party/GB99dms/structures/folded/bpti.pdb",
+    "yaml": "bpti.yaml",
+    "n_chains": 1,
+    "n_res": 58,
+    "chain_sequences": {
+      "A": "RPDFCLEPPYTGPCKARIIRYFYNAKAGLCQTFVYGGCRAKRNNFKSAEDCMRTCGGA"
+    },
+    "trajectories": [
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/bpti_1.dcd",
+        "topology": "third_party/GB99dms/structures/folded/bpti.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/bpti_2.dcd",
+        "topology": "third_party/GB99dms/structures/folded/bpti.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/bpti_3.dcd",
+        "topology": "third_party/GB99dms/structures/folded/bpti.pdb"
+      }
+    ],
+    "reference_pdb": "",
+    "hard_merge_key": "bpti"
+  },
+  {
+    "name": "ubiquitin",
+    "split": "train",
+    "cluster_id": "cluster_0024",
+    "category": "folded",
+    "pdb_path": "third_party/GB99dms/structures/folded/ubiquitin.pdb",
+    "yaml": "ubiquitin.yaml",
+    "n_chains": 1,
+    "n_res": 76,
+    "chain_sequences": {
+      "A": "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG"
+    },
+    "trajectories": [
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/ubiquitin_1.dcd",
+        "topology": "third_party/GB99dms/structures/folded/ubiquitin.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/ubiquitin_2.dcd",
+        "topology": "third_party/GB99dms/structures/folded/ubiquitin.pdb"
+      },
+      {
+        "kind": "implicit_solv_gb99dms",
+        "path": "data/external/gb99dms_zenodo/extracted/folded/folded/GB99dms/ubiquitin_3.dcd",
+        "topology": "third_party/GB99dms/structures/folded/ubiquitin.pdb"
+      }
+    ],
+    "reference_pdb": "",
+    "hard_merge_key": "ubiquitin"
+  }
+]

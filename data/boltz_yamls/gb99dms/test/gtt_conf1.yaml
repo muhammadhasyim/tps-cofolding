@@ -1,0 +1,7 @@
+# GB99dms training: gtt_conf1 (1 chain(s), 35 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: EEKLPPGWEKRMSADGRVYYFNHITNASQWERPSG
+      msa: empty

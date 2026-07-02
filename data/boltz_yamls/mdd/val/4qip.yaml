@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4qip (1 protein chain(s), 1 ligand(s), 159 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GVFNYETETTSVIPAARLFKAFILDGDNLFPKVAPQAISSVENIEGNGGPGTIKKISFPEGFPFKYVKDRVDEVDHTNFKYNYSVIEGGPIGDTLEKISNEIKIVATPDGGSILKISNKYHTKGDHEVKAEQVKASKEMGETLLRAVESYLLAHSDAYN
+      msa: empty
+  - ligand:
+      id: B
+      ccd: SDS

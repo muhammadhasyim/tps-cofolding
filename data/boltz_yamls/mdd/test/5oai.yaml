@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5oai (1 protein chain(s), 1 ligand(s), 97 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MQIPASEQETLVRPKPLLLKLLKSVGAQKDTYTMKEVLFYLGQYIMTKRLYDEKQQHIVYCSNDLLGDLFGVPSFSVKEHRKIYTMIYRNLVVVNQQ
+      msa: empty
+  - ligand:
+      id: B
+      ccd: B5K

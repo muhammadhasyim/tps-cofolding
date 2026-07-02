@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: villin (PDB 2F4K, 35 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: LSDEDFKAVFGMTRSAFANLPLWKQQNLKKEKGLF
+      msa: empty

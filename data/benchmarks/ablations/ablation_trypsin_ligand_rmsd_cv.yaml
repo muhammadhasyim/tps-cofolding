@@ -1,0 +1,25 @@
+id: ablation_trypsin_ligand_rmsd_cv
+tier: pli_leakage
+references:
+  bound:
+    native_x1_npz: cache/bm_targets/trypsin/benzamidine_native_x1.npz
+cv: [ligand_rmsd, ligand_contacts]
+cv_reference_state: bound
+topo_npz: cache/boltz_prep/trypsin/benzamidine/processed/structures/benzamidine.npz
+basins:
+  bound:
+    ligand_rmsd: [0.0, 0.25]
+    ligand_contacts: [8.0, 999.0]
+target_state: bound
+thresholds:
+  tau_rmsd_nm: 0.25
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/mdd_fes/benzamidine/fes_ligand_rmsd_ligand_contacts.npz
+stratification:
+  sucos_pocket: 0.85
+notes: |
+  Bias-CV ablation arm A: generic ligand_rmsd + ligand_contacts OPES tilt.
+  Pair with ablation_trypsin_rmsd_to_bound_cv.yaml; score both through suite.

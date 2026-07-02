@@ -1,0 +1,100 @@
+"""Generic TPS kernel wrapping any :class:`~tps_cofolding.backends.base.SamplerCore`."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import torch
+
+from tps_cofolding.backends.base import CofoldBackendCapability, path_from_segment
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+
+if TYPE_CHECKING:
+    from tps_cofolding.backends.base import SamplerCore
+
+__all__ = ["GenericSamplerKernel", "capability_from_core"]
+
+
+def capability_from_core(
+    core: SamplerCore,
+    *,
+    name: str,
+    has_explicit_hydrogens: bool,
+) -> CofoldBackendCapability:
+    """Build capability metadata from a sampler core and a single probe coord."""
+    if core._schedule is None:  # type: ignore[attr-defined]
+        core.build_schedule()
+    probe = core.sample_initial_noise()
+    n_atoms = int(probe.shape[-2])
+    return CofoldBackendCapability(
+        name=name,
+        n_atoms=n_atoms,
+        has_explicit_hydrogens=has_explicit_hydrogens,
+    )
+
+
+class GenericSamplerKernel:
+    """TPS forward kernel over any sampler core implementing ``generate_segment``."""
+
+    def __init__(
+        self,
+        core: SamplerCore,
+        *,
+        capability: CofoldBackendCapability,
+        n_steps: int | None = None,
+    ) -> None:
+        self._core = core
+        self.capability = capability
+        self._n_steps_override = n_steps
+
+    @property
+    def core(self) -> SamplerCore:
+        return self._core
+
+    @property
+    def device(self) -> torch.device:
+        return self._core.device
+
+    @property
+    def n_steps(self) -> int:
+        if self._n_steps_override is not None:
+            return int(self._n_steps_override)
+        schedule = getattr(self._core, "_schedule", None)
+        if schedule is None:
+            self._core.build_schedule()
+        return int(self._core.num_sampling_steps)
+
+    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+        multiplicity = getattr(self._core, "multiplicity", batch_size)
+        if batch_size != multiplicity:
+            raise ValueError(
+                f"batch_size={batch_size} != sampler multiplicity={multiplicity}"
+            )
+        if getattr(self._core, "_schedule", None) is None:
+            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        init = self._core.sample_initial_noise()
+        return self.generate_suffix(init, start_step=0)
+
+    def generate_suffix(
+        self,
+        x_k: torch.Tensor,
+        start_step: int,
+        *,
+        batch_size: int | None = None,
+    ) -> TPSPath:
+        del batch_size
+        if getattr(self._core, "_schedule", None) is None:
+            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        L = self.n_steps
+        if start_step < 0 or start_step > L:
+            raise ValueError(f"start_step={start_step} out of range [0, {L}]")
+        raw = self._core.generate_segment(x_k, start_step, L)
+        if len(raw) == 2:
+            traj_frames, meta_list = raw
+        elif len(raw) >= 5:
+            traj_frames, meta_list = raw[0], raw[-1]
+        else:
+            traj_frames = raw[0]
+            meta_list = raw[-1]
+        schedule = getattr(self._core, "_schedule", None)
+        return path_from_segment(traj_frames, meta_list, schedule, start_step)

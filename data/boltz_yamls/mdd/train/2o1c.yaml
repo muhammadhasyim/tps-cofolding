@@ -1,0 +1,10 @@
+# MDD protein-ligand: 2o1c (1 protein chain(s), 1 ligand(s), 147 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: KDKVYKRPVSILVVIYAQDTKRVLMLQRRDDPDFWQSVTGSVEEGETAPQAAMREVKEEVTIDVVAEQLTLIDCQRTVEFEIFSHLRHRYAPGVTRNTESWFCLALPHERQIVFTEHLAYKWLDAPAAAALTKSWSNRQAIEQFVIN
+      msa: empty
+  - ligand:
+      id: B
+      ccd: NON

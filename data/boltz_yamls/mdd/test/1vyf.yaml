@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1vyf (1 protein chain(s), 1 ligand(s), 135 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GSMSSFLGKWKLSESHNFDAVMSKLGVSWATRQIGNTVTPTVTFTMDGDKMTMLTESTFKNLSCTFKFGEEFDEKTSDGRNVKSVVEKNSESKLTQTQVDPKNTTVIVREVDGDTMKTTVTVGDVTAIRNYKRLS
+      msa: empty
+  - ligand:
+      id: B
+      ccd: OLA

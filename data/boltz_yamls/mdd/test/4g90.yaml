@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4g90 (1 protein chain(s), 1 ligand(s), 124 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: KETAAAKFERQHMDSSTSAASSSNYCNQMMKSRNLTKDRCKPVNTFVHESLADVQAVCSQKNVACKNGQTNCYQSYSTMSITDCRETGSSKYPNCAYKTTQANKHIIVACEGNPYVPVHFDASV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 0G0

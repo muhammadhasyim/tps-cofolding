@@ -82,22 +82,35 @@ def _lazy_build_boltz_eval_session(*args: Any, **kwargs: Any) -> Any:
     return build_boltz_eval_session(*args, **kwargs)
 
 
-def _lazy_build_opes_bias(*args: Any, **kwargs: Any) -> TorchOPESBias:
-    from scripts.eval_mdd_tps_fes import build_opes_bias
+def _import_eval_mdd_tps_fes() -> Any:
+    import sys
 
+    root = default_repo_root()
+    root_str = str(root)
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+    from scripts.eval_mdd_tps_fes import (  # noqa: PLC0415
+        _resolve_eval_n_sde_steps,
+        build_opes_bias,
+        build_tps_kernel,
+    )
+
+    return build_opes_bias, build_tps_kernel, _resolve_eval_n_sde_steps
+
+
+def _lazy_build_opes_bias(*args: Any, **kwargs: Any) -> TorchOPESBias:
+    build_opes_bias, _, _ = _import_eval_mdd_tps_fes()
     return build_opes_bias(*args, **kwargs)
 
 
 def _lazy_build_tps_kernel(*args: Any, **kwargs: Any) -> TPSForwardKernel:
-    from scripts.eval_mdd_tps_fes import build_tps_kernel
-
+    _, build_tps_kernel, _ = _import_eval_mdd_tps_fes()
     return build_tps_kernel(*args, **kwargs)
 
 
 def _lazy_resolve_eval_n_sde_steps(session: object, n_sde_steps: int | None) -> int:
-    from scripts.eval_mdd_tps_fes import _resolve_eval_n_sde_steps
-
-    return _resolve_eval_n_sde_steps(session, n_sde_steps)
+    _, _, resolve = _import_eval_mdd_tps_fes()
+    return resolve(session, n_sde_steps)
 
 
 def _lazy_boltz_yaml_for_mdd_target(target_name: str, *, repo_root: Path) -> Path:
@@ -137,11 +150,14 @@ def run_benchmark_case_mdd(
 
     if reference_fes is None and case.md_reference_fes is not None:
         root = repo_root if repo_root is not None else default_repo_root()
-        reference_fes = resolve_repo_path(case.md_reference_fes, root=root)
+        candidate = resolve_repo_path(case.md_reference_fes, root=root)
+        if candidate.is_file():
+            reference_fes = candidate
 
     cv_names = tuple(case.cv) if case.cv else kwargs.pop(
         "cv_names", ("ligand_rmsd", "ligand_contacts")
     )
+    kwargs.pop("cv_names", None)
     cv_x = kwargs.pop("cv_x", cv_names[0] if cv_names else "ligand_rmsd")
     cv_y = kwargs.pop(
         "cv_y",
@@ -281,7 +297,14 @@ def _execute_suite_run(
 
     resolved_reference_fes = reference_fes
     if resolved_reference_fes is None and case.md_reference_fes is not None:
-        resolved_reference_fes = resolve_repo_path(case.md_reference_fes, root=root)
+        candidate = resolve_repo_path(case.md_reference_fes, root=root)
+        if candidate.is_file():
+            resolved_reference_fes = candidate
+        else:
+            logger.warning(
+                "Skipping md_reference_fes (missing): %s",
+                candidate,
+            )
 
     mc_log_path = output_dir / "tps_mc.jsonl"
     colvar_path = output_dir / "opes_colvar.dat" if fes_reweight else None

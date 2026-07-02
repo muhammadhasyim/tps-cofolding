@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3r1v (1 protein chain(s), 1 ligand(s), 124 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: FEIPDRYKKPAKMLHEICIAESGASEEQLRTCLDGTVPTAPAAKCYIHCLFDKIDVVDEATGRILLDRLLYIIPDDVKAAVDHLTRECSHIVTPDKCETAYETVKCYFNAHDEVIKFCHLLVLE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: AZB

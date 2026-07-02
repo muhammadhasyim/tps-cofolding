@@ -1,0 +1,68 @@
+# VMetaD (Volume MetaD) TPS+OPES study for MDD 1a9u (spherical host-frame CVs).
+system:
+  boltz_yaml: data/boltz_yamls/mdd/tps_panel/1a9u.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/mdd
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 3
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  name: vmetad_1a9u
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  ligand_ff: gaff-2.11
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 32.0
+  sigma_data: 16.0
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  integrator: heun
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: torch
+  method: opes_metad
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+  cvs: [ligand_rho, ligand_theta, ligand_phi]
+  walls:
+    - cv: ligand_rho
+      at: 0.28
+      kappa: 10000.0
+      kind: upper
+vmetad:
+  reweight_cv_x: ligand_rho
+  reweight_cv_y: ligand_contacts
+  rho_s_a: 3.5
+  v_host_a3: 200.0
+  bound_rho_lo_a: 0.0
+  bound_rho_hi_a: 1.5
+  unbound_rho_lo_a: 2.0
+  unbound_rho_hi_a: 3.5
+  extract_pathways: true
+  pathway_threshold_kbt: 3.0
+  n_grid_points_2d: 80
+  n_grid_points_3d: 24

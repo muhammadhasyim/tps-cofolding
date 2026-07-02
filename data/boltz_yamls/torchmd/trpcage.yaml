@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: trpcage (PDB 1L2Y, 20 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: NLYIQWLKDGGPSSGRPPPS
+      msa: empty

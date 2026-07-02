@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1fao (1 protein chain(s), 1 ligand(s), 100 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PSLGTKEGYLTKQGGLVKTWKTRWFTLHRNELKYFKDQMSPEPIRILDLTECSAVQFDYSQERVNCFCLVFPFRTFYLCAKTGVEADEWIKILRWKLSQI
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 4IP

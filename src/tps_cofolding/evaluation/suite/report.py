@@ -202,39 +202,40 @@ def compute_case_metrics(
     if opes_fes is not None and case.md_reference_fes is not None:
         root = Path(repo_root) if repo_root is not None else get_repo_root()
         ref_path = resolve_repo_path(case.md_reference_fes, root=root)
-        landscape = {
-            "fes_rmse_kbt": _landscape.fes_rmse_kbt(opes_fes, ref_path),
-        }
-        if case.basins and len(case.basins) >= 2:
-            landscape["population_js"] = _landscape.population_js_from_fes(
-                opes_fes,
-                ref_path,
-                case.basins,
-            )
-            basin_names = sorted(case.basins)[:2]
-            a_ranges = case.basins[basin_names[0]]
-            b_ranges = case.basins[basin_names[1]]
+        if ref_path.is_file():
+            landscape = {
+                "fes_rmse_kbt": _landscape.fes_rmse_kbt(opes_fes, ref_path),
+            }
+            if case.basins and len(case.basins) >= 2:
+                landscape["population_js"] = _landscape.population_js_from_fes(
+                    opes_fes,
+                    ref_path,
+                    case.basins,
+                )
+                basin_names = sorted(case.basins)[:2]
+                a_ranges = case.basins[basin_names[0]]
+                b_ranges = case.basins[basin_names[1]]
 
-            def _centroid(ranges: dict) -> tuple[float, float]:
-                if opes_fes.cv_x in ranges:
-                    lo, hi = ranges[opes_fes.cv_x]
-                    cx = (float(lo) + float(hi)) / 2.0
-                else:
-                    cx = float(np.mean(opes_fes.x_centres))
-                if opes_fes.cv_y in ranges:
-                    lo, hi = ranges[opes_fes.cv_y]
-                    cy = (float(lo) + float(hi)) / 2.0
-                else:
-                    cy = float(np.mean(opes_fes.y_centres))
-                return cx, cy
+                def _centroid(ranges: dict) -> tuple[float, float]:
+                    if opes_fes.cv_x in ranges:
+                        lo, hi = ranges[opes_fes.cv_x]
+                        cx = (float(lo) + float(hi)) / 2.0
+                    else:
+                        cx = float(np.mean(opes_fes.x_centres))
+                    if opes_fes.cv_y in ranges:
+                        lo, hi = ranges[opes_fes.cv_y]
+                        cy = (float(lo) + float(hi)) / 2.0
+                    else:
+                        cy = float(np.mean(opes_fes.y_centres))
+                    return cx, cy
 
-            barrier = _landscape.barrier_error(
-                opes_fes,
-                ref_path,
-                _centroid(a_ranges),
-                _centroid(b_ranges),
-            )
-            landscape["barrier_error_kbt"] = barrier.get("error_kbt")
+                barrier = _landscape.barrier_error(
+                    opes_fes,
+                    ref_path,
+                    _centroid(a_ranges),
+                    _centroid(b_ranges),
+                )
+                landscape["barrier_error_kbt"] = barrier.get("error_kbt")
     metrics["landscape"] = landscape
 
     if reweighting is not None:

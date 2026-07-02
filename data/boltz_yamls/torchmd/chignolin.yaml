@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: chignolin (PDB 1UAO, 10 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GYDPETGTWG
+      msa: empty

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3h1x (1 protein chain(s), 1 ligand(s), 121 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SLLEFGKMILEETGKLAIPSYSSYGCYCGWGGKGTPKDATDRCCFVHDCCYGNLPDCNPKSDRYKYKRVNGAIVCEKGTSCENRICECDKAAAICFRQNLNTYSKKYMLYPDFLCKGELKC
+      msa: empty
+  - ligand:
+      id: B
+      ccd: IMN

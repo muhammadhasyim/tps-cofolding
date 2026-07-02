@@ -1,0 +1,15 @@
+{
+  "description": "Bias-CV ablation manifests (generic vs rmsd_to_{state})",
+  "cases": [
+    {
+      "id": "ablation_trypsin_ligand_rmsd_cv",
+      "yaml": "ablation_trypsin_ligand_rmsd_cv.yaml",
+      "bias_campaign": "data/campaigns/ablations/trypsin_ligand_rmsd.yaml"
+    },
+    {
+      "id": "ablation_trypsin_rmsd_to_bound_cv",
+      "yaml": "ablation_trypsin_rmsd_to_bound_cv.yaml",
+      "bias_campaign": "data/campaigns/ablations/trypsin_rmsd_to_bound.yaml"
+    }
+  ]
+}

@@ -6,42 +6,13 @@ from typing import Any, TYPE_CHECKING
 
 import torch
 
+from tps_cofolding.backends.base import path_from_segment as path_from_boltz_segment
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 
 __all__ = ["BoltzHeunKernel", "path_from_boltz_segment"]
-
-
-def _sigmas_for_segment(
-    schedule: list[Any] | None,
-    start_step: int,
-    meta_list: list[dict[str, Any]],
-) -> torch.Tensor:
-    """Build a sigma ladder for one ``generate_segment`` call."""
-    values: list[float] = []
-    if schedule is not None and 0 <= start_step < len(schedule):
-        values.append(float(schedule[start_step].sigma_tm))
-    elif meta_list:
-        values.append(float(meta_list[0].get("sigma_tm", meta_list[0].get("t_hat", 0.0))))
-    else:
-        values.append(0.0)
-    for meta in meta_list:
-        values.append(float(meta.get("sigma_t", meta.get("t_hat", 0.0))))
-    return torch.tensor(values, dtype=torch.float32)
-
-
-def path_from_boltz_segment(
-    traj_frames: list[torch.Tensor],
-    meta_list: list[dict[str, Any]],
-    schedule: list[Any] | None,
-    start_step: int,
-) -> TPSPath:
-    """Convert ``BoltzSamplerCore.generate_segment`` output to :class:`TPSPath`."""
-    trajectory = torch.stack(traj_frames, dim=0)
-    sigmas = _sigmas_for_segment(schedule, start_step, meta_list)
-    return TPSPath(trajectory=trajectory, sigmas=sigmas)
 
 
 class BoltzHeunKernel:

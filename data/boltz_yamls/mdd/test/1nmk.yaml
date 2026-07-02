@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1nmk (1 protein chain(s), 1 ligand(s), 165 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MVNPTVFFDIAVDGEPLGRVSFELFADKVPKTAENFRALSTGEKGFGYKGSCFHRIIPGFMCQGGDFTRHNGTGGKSIYGEKFEDENFILKHTGPGILSMANAGPNTNGSQFFICTAKTEWLDGKHVVFGKVKEGMNIVEAMERFGSRNGKTSKKITIADCGQLE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: SFM

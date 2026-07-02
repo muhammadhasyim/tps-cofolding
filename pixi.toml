@@ -42,13 +42,17 @@ gxx_linux-64 = "14.*"
 gcc_linux-64 = "14.*"
 plumed = "2.10.*"
 
+[feature.amaro.pypi-dependencies]
+torchmd-net = ">=2.0,<4"
+huggingface_hub = ">=0.20"
+
 [environments]
-default = ["gpu"]
-gpu = ["gpu"]
+default = ["gpu", "amaro"]
+gpu = ["gpu", "amaro"]
 plumed-build = ["plumed-build"]
 
 [tasks]
-install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed]' && python -m pip install -e third_party/boltz"
+install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed,amaro]' && python -m pip install -e third_party/boltz"
 test = "pytest tests/ -m 'not integration and not cuda' -q"
 test-cuda = "pytest tests/ -m cuda -q"
 doctor = "python scripts/doctor.py"

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1qy2 (1 protein chain(s), 1 ligand(s), 157 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: EEASSTGRNFNVEKINGEWHTIILASDKREKIEDNGNFRLFLEQIHVLEKSLVLKFHTVRDEECSELSMVADKTEKAGEYSVTYDGFNTFTIPKTDYDNFLMAHLINEKDGETFQLMGLYGREPDLSSDIKERFAQLCEEHGILRENIIDLSNANRC
+      msa: empty
+  - ligand:
+      id: B
+      ccd: IPZ

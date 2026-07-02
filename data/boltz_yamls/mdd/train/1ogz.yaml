@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1ogz (1 protein chain(s), 1 ligand(s), 125 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MNTPEHMTAVVQRYVAALNAGDLDGIVALFADDATVEDAVGSEPRSGTAAIREFYANSLKLPLAVELTQEVRAVANEAAFAFIVSFEYQGRKTVVAPIDHFRFNGAGKVVSMRALFGEKNIHAGA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: EQU

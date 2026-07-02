@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: ntl9 (PDB 2HBB, 39 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MKVIFLKDVKGMGKKGEIKNVADGYANNFLFKQGLAIEA
+      msa: empty

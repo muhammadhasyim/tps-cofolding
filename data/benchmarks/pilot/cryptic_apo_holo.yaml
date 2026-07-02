@@ -1,0 +1,28 @@
+id: pilot_cryptic_apo_holo
+tier: multistate
+references:
+  apo:
+    native_x1_npz: cache/bm_targets/pilot/cryptic_apo_native_x1.npz
+  holo:
+    native_x1_npz: cache/bm_targets/pilot/cryptic_holo_native_x1.npz
+cv: [rg, rmsd]
+cv_reference_state: apo
+basins:
+  apo:
+    rg: [1.5, 3.0]
+    rmsd: [0.0, 0.2]
+  holo:
+    rg: [1.0, 2.5]
+    rmsd: [0.0, 0.25]
+target_state: holo
+thresholds:
+  tau_rmsd_nm: 0.25
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/pilot_fes/cryptic_apo_holo/fes_rg_rmsd.npz
+stratification:
+  sucos_pocket: null
+  alternate_state: apo
+  recall_mode: both_states_coverage

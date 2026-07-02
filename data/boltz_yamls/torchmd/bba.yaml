@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: bba (PDB 1FSD, 28 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: QQYTAKIKGRTFRNEKELRDFIEKFKGR
+      msa: empty

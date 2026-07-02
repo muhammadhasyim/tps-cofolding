@@ -1,0 +1,10 @@
+# MDD protein-ligand: 3n2e (1 protein chain(s), 1 ligand(s), 168 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MQHLVLIGFMGSGKSSLAQELGLALKLEVLDTDMIISERVGLSVREIFEELGEDNFRMFEKNLIDELKTLKTPHVISTGGGIVMHENLKGLGTTFYLKMDFETLIKRLNQKERAKRPLLNNLTQAKELFEKRQALYEKNASFIIDARGGLNNSLKQVLQFIALQPSLS
+      msa: empty
+  - ligand:
+      id: B
+      ccd: OSA

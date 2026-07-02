@@ -1,0 +1,11 @@
+{
+  "description": "Skrinjar-style memorization panel with SuCOS-pocket stratification (Figure 5)",
+  "cases": [
+    {"id": "mem_mdd_1a9u_low_sucos", "yaml": "mem_mdd_1a9u_low_sucos.yaml", "sucos_bin": "low"},
+    {"id": "mem_mdd_2nq6_low_sucos", "yaml": "mem_mdd_2nq6_low_sucos.yaml", "sucos_bin": "low"},
+    {"id": "mem_mdd_1br5_mid_sucos", "yaml": "mem_mdd_1br5_mid_sucos.yaml", "sucos_bin": "mid"},
+    {"id": "mem_mdd_1std_mid_sucos", "yaml": "mem_mdd_1std_mid_sucos.yaml", "sucos_bin": "mid"},
+    {"id": "mem_mdd_4dgm_high_sucos", "yaml": "mem_mdd_4dgm_high_sucos.yaml", "sucos_bin": "high"},
+    {"id": "mem_mdd_4huo_high_sucos", "yaml": "mem_mdd_4huo_high_sucos.yaml", "sucos_bin": "high"}
+  ]
+}

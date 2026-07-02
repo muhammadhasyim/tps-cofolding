@@ -1,0 +1,109 @@
+"""Shared cofolding-backend capability and sampler-core contracts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Protocol, runtime_checkable
+
+import torch
+
+__all__ = [
+    "CofoldBackendCapability",
+    "SamplerCore",
+    "path_from_segment",
+    "sigmas_for_segment",
+]
+
+
+@dataclass(frozen=True)
+class CofoldBackendCapability:
+    """Static metadata describing what a cofolding backend can produce."""
+
+    name: str
+    """Backend identifier (e.g. ``boltz2``, ``decaf_boltz1``, ``protenix``)."""
+
+    n_atoms: int
+    """Number of atoms per structure in backend coordinate ordering."""
+
+    has_explicit_hydrogens: bool
+    """True when terminal coords include explicit H (Boltz-2 all-atom mode)."""
+
+    @property
+    def heavy_atom_only(self) -> bool:
+        return not self.has_explicit_hydrogens
+
+
+@runtime_checkable
+class SamplerCore(Protocol):
+    """Minimal forward-sampling contract shared by Boltz/DeCAF/Protenix cores."""
+
+    @property
+    def device(self) -> torch.device:
+        ...
+
+    @property
+    def num_sampling_steps(self) -> int:
+        ...
+
+    def build_schedule(self, num_steps: int | None = None) -> None:
+        ...
+
+    def sample_initial_noise(self) -> torch.Tensor:
+        """Return ``(B, N, 3)`` coordinates at the highest noise level."""
+        ...
+
+    def generate_segment(
+        self,
+        x_k: torch.Tensor,
+        start_step: int,
+        end_step: int,
+    ) -> tuple[list[torch.Tensor], list[dict[str, Any]]]:
+        """Integrate from ``start_step`` to ``end_step`` inclusive.
+
+        Returns
+        -------
+        traj_frames:
+            List of ``(B, N, 3)`` tensors including the starting frame at index 0.
+        meta_list:
+            Per-step metadata dicts with at least ``sigma_t`` / ``sigma_tm`` keys.
+        """
+        ...
+
+
+def sigmas_for_segment(
+    schedule: list[Any] | None,
+    start_step: int,
+    meta_list: list[dict[str, Any]],
+) -> torch.Tensor:
+    """Build a sigma ladder for one ``generate_segment`` call."""
+    values: list[float] = []
+    if schedule is not None and 0 <= start_step < len(schedule):
+        entry = schedule[start_step]
+        if isinstance(entry, tuple):
+            sigma_tm = entry[0]
+        elif hasattr(entry, "sigma_tm"):
+            sigma_tm = entry.sigma_tm
+        else:
+            sigma_tm = float(entry)
+        values.append(float(sigma_tm))
+    elif meta_list:
+        values.append(float(meta_list[0].get("sigma_tm", meta_list[0].get("t_hat", 0.0))))
+    else:
+        values.append(0.0)
+    for meta in meta_list:
+        values.append(float(meta.get("sigma_t", meta.get("t_hat", 0.0))))
+    return torch.tensor(values, dtype=torch.float32)
+
+
+def path_from_segment(
+    traj_frames: list[torch.Tensor],
+    meta_list: list[dict[str, Any]],
+    schedule: list[Any] | None,
+    start_step: int,
+) -> "TPSPath":
+    """Convert sampler-core segment output to :class:`TPSPath`."""
+    from tps_cofolding.evaluation.tps.kernel import TPSPath
+
+    trajectory = torch.stack(traj_frames, dim=0)
+    sigmas = sigmas_for_segment(schedule, start_step, meta_list)
+    return TPSPath(trajectory=trajectory, sigmas=sigmas)

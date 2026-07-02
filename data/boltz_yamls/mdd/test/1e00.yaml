@@ -1,0 +1,10 @@
+# MDD protein-ligand: 1e00 (1 protein chain(s), 1 ligand(s), 149 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: PFELSGKWITSYIGSSDLEKIGENAPFQVFMRSIEFDDKESKVYLNFFSKENGICEEFSLIGTKQEGNTYDVNYAGNNKFVVSYASETALIISNINVDEEGDKTIMTGLLGKGTDIEDQDLEKFKEVTRENGIPEENIVNIIERDDCPA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: DHM

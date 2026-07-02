@@ -1,0 +1,7 @@
+version: mdd_v1
+source: zenodo:11172815 + md_for_affinity_prediction
+split_filter:
+  - test
+seed: 42
+n_entries: 690
+n_unique_clusters: 48

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6g29 (1 protein chain(s), 1 ligand(s), 133 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: VKFQVGDLVWSKVGTYPWWPCMVSSDPQLEVHTKINTRGAREYHVQFFSNQPERAWVHEKRVREYKGHKQYEELLAEATKQASNHSEKQKIRKPRPQRERAQWDIGIAHAEKALKMTREERIEQYTFIYIDKQ
+      msa: empty
+  - ligand:
+      id: B
+      ccd: EHK

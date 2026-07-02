@@ -83,12 +83,12 @@ def test_build_tps_kernel_dispatch_boltz() -> None:
         cfg={"system": {"diffusion_steps": 32}},
     )
     with patch(
-        "tps_cofolding.evaluation.tps.boltz_heun_kernel.BoltzHeunKernel",
+        "tps_cofolding.evaluation.tps.backend_setup.build_eval_tps_kernel",
         return_value=MagicMock(name="kernel"),
-    ) as mock_cls:
+    ) as mock_fn:
         kernel = build_tps_kernel(session, "boltz")
-    assert kernel is mock_cls.return_value
-    mock_cls.assert_called_once_with(session.bundle.core, n_steps=32)
+    assert kernel is mock_fn.return_value
+    mock_fn.assert_called_once_with(session, "boltz2", n_sde_steps=32)
 
 
 def test_build_opes_bias_rg_rmsd_2d() -> None:

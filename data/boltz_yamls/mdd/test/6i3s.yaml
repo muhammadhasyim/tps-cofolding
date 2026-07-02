@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6i3s (1 protein chain(s), 1 ligand(s), 94 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: QIPASEQETLVRPKPLLLKLLKSVGAQKDTYTMKEVLFYLGQYIMTKRLYDEKQQHIVYCSNDLLGDLFGVPSFSVKEHRKIYTMIYRNLVVVN
+      msa: empty
+  - ligand:
+      id: B
+      ccd: H28

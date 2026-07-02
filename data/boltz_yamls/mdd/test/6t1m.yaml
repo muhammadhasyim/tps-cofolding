@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6t1m (1 protein chain(s), 1 ligand(s), 142 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: NQCTVQVRLELGHRAQLRKKPTTEGFTHDWMVFVRGPEQCDIQHFVEKVVFWLHDSFPKPRRVCKEPPYKVEESGYAGFIMPIEVHFKNKEEPRKVCFTYDLFLNLEGNPPVNHLRCEKLTFNNPTTEFRYKLLRAGGVMVM
+      msa: empty
+  - ligand:
+      id: B
+      ccd: M8K

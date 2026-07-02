@@ -1,0 +1,30 @@
+# OneOPES Chignolin (8 replicas: 4 low-T + 4 multithermal expanded).
+# Reference: third_party/plumed_studies/oneopes/Chignolin/OneOPES/
+name: oneopes_chignolin
+system:
+  benchmark: chignolin
+  boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+bias:
+  engine: plumed
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  cvs: [hlda]
+  params:
+    barrier: 50.0
+    sigma: 0.04
+replicas:
+  exchange_interval: 100
+  configs:
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+      multithermal_temp_max: 310
+    - kbt: 2.4943398
+      multithermal_temp_max: 330
+    - kbt: 2.4943398
+      multithermal_temp_max: 350
+    - kbt: 2.4943398
+      multithermal_temp_max: 370

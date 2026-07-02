@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4tjz (1 protein chain(s), 1 ligand(s), 133 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MVDAFLGTWKLVDSKNFDDYMKSLGVGFATRQVASMTKPTTIIEKNGDILTLKTHSTFKNTEISFKLGVEFDETTADDRKVKSIVTLDGGKLVHLQKWDGQETTLVRELIDGKLILTLTHGTAVCTRTYEKEA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: DKA

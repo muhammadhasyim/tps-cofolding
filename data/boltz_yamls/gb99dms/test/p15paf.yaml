@@ -1,0 +1,7 @@
+# GB99dms disordered: p15paf (1 chain(s), 111 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MVRTKADSVPGTYRKVVAARAPRKVLGSSTSATNSTSVSSRKAENKYAGGNPVCVRPTPKWQKGIGEFFRLSPKDSEKENQIPEEAGSSGLGKAKRKACPLQPDHTNDEKE
+      msa: empty

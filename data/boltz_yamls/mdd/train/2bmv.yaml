@@ -1,0 +1,10 @@
+# MDD protein-ligand: 2bmv (1 protein chain(s), 1 ligand(s), 163 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GKIGIFFGTDSGNAEAIAEKISKAIGNAEVVDVAKASKEQFNSFTKVILVAPTAGAGDLQTDWEDFLGTLEASDFANKTIGLVGLGDQDTYSETFAEGIFHIYEKAKAGKVVGQTSTDGYHFEASKAVEGGKFVGLVIDEDNQDDLTDERISKWVEQVKGSFA
+      msa: empty
+  - ligand:
+      id: B
+      ccd: BEN

@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6f20 (1 protein chain(s), 1 ligand(s), 156 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MGASRLYTLVLVLQPQRVLLGMKKRGFGAGRWNGFGGKVQEGETIEDGARRELQEESGLTVDALHKVGQIVFEFVGEPELMDVHVFCTDSIQGTPVESDEMRPCWFQLDQIPFKDMWPDDSYWFPLLLQKKKFHGYFKFQGQDTILDYTLREVDTV
+      msa: empty
+  - ligand:
+      id: B
+      ccd: C9E

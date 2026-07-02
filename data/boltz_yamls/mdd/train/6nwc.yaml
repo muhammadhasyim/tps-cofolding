@@ -1,0 +1,10 @@
+# MDD protein-ligand: 6nwc (1 protein chain(s), 1 ligand(s), 155 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SQCSSTLVKHIKAPLHLVWSIVRRFDEPQKYKPFISRCVVQGKKLEVGSVREVDLKSGLPATKSTEVLEILDDNEHILGIRIVGGDHRLKNYSSTISLHSETIDGKTGTLAIESFVVDVPEGNTKEETCFFVEALIQCNLNSLADVTERLQAESM
+      msa: empty
+  - ligand:
+      id: B
+      ccd: L6P

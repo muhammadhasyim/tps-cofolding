@@ -1,0 +1,10 @@
+# MDD protein-ligand: 4hbv (1 protein chain(s), 1 ligand(s), 127 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: SMNPPPPETSNPNKPKRQTNQLQYLLRVVLKTLWKHQFAWPFQQPVDAVKLNLPDYYKIIKTPMDMGTIKKRLENNYYWNAQECIQDFNTMFTNCYIYNKPGDDIVLMAEALEKLFLQKINELPTEE
+      msa: empty
+  - ligand:
+      id: B
+      ccd: 15E

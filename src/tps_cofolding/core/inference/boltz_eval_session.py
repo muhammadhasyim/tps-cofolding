@@ -153,6 +153,9 @@ def build_boltz_eval_session(
     boltz_inference_dtype = getattr(torch, boltz_inference_dtype_str, None)
 
     logger.info("Building Boltz inference session from %s ...", boltz_yaml_path)
+    from tps_cofolding.config.boltz_all_atom import boltz_all_atom_enabled
+
+    boltz_all_atom = boltz_all_atom_enabled(cfg)
     bundle = build_boltz_inference_session(
         yaml_path=boltz_yaml_path,
         cache=cache,
@@ -165,6 +168,7 @@ def build_boltz_eval_session(
         compile_model=bool(sys_cfg.get("boltz_compile", False)),
         compile_mode=str(sys_cfg.get("boltz_compile_mode", "reduce-overhead")),
         denoiser_variant=resolve_denoiser_variant(sys_cfg),
+        boltz_all_atom=boltz_all_atom,
     )
 
     z_np = atomic_numbers_from_boltz_batch(bundle.batch)

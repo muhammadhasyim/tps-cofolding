@@ -1,0 +1,980 @@
+{
+  "_source": "https://raw.githubusercontent.com/torchmd/torchmd-protein-thermodynamics/main/Datasets/README.md",
+  "_notes": [
+    "BBL reference_md part 2 URL in the upstream README is suspicious — it points at wwdomain_2_trajectories.tar.gz instead of a bbl-specific file. Copied literally from upstream.",
+    "Protein G part 3 (~805 GB) alone exceeds the budget of a 1 TB machine when combined with other proteins.",
+    "Size fields are as stated in the upstream README table (rough estimates, not verified checksums).",
+    "All bulk data lives on http://pub.htmd.org/protein_thermodynamics_data/ (served over plain HTTP).",
+    "Zenodo 8155343 is a small code/tutorial snapshot (~0.5 MB), not the bulk trajectories."
+  ],
+  "zenodo": [
+    {
+      "protein": null,
+      "part": null,
+      "url": "https://zenodo.org/api/records/8155343/files/torchmd/torchmd-protein-thermodynamics-0.0.1.zip/content",
+      "filename": "torchmd-protein-thermodynamics-0.0.1.zip",
+      "size_bytes_approx": 551939,
+      "note": "Tutorials and code snapshot. Not bulk trajectory data."
+    }
+  ],
+  "reference_md": [
+    {
+      "protein": "chignolin",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/chignolin_trajectories.tar.gz",
+      "filename": "chignolin_trajectories.tar.gz",
+      "size_bytes_approx": 1503238553,
+      "size_human": "1.4 GB"
+    },
+    {
+      "protein": "trpcage",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/trpcage_trajectories.tar.gz",
+      "filename": "trpcage_trajectories.tar.gz",
+      "size_bytes_approx": 2469606195,
+      "size_human": "2.3 GB"
+    },
+    {
+      "protein": "bba",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/bba_trajectories.tar.gz",
+      "filename": "bba_trajectories.tar.gz",
+      "size_bytes_approx": 7730941133,
+      "size_human": "7.2 GB"
+    },
+    {
+      "protein": "ww_domain",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/wwdomain_1_trajectories.tar.gz",
+      "filename": "wwdomain_1_trajectories.tar.gz",
+      "size_bytes_approx": 20401094656,
+      "size_human": "19 GB"
+    },
+    {
+      "protein": "ww_domain",
+      "part": 2,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/wwdomain_2_trajectories.tar.gz",
+      "filename": "wwdomain_2_trajectories.tar.gz",
+      "size_bytes_approx": 12884901888,
+      "size_human": "12 GB"
+    },
+    {
+      "protein": "villin",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/villin_trajectories.tar.gz",
+      "filename": "villin_trajectories.tar.gz",
+      "size_bytes_approx": 5905580032,
+      "size_human": "5.5 GB"
+    },
+    {
+      "protein": "ntl9",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/ntl9_trajectories.tar.gz",
+      "filename": "ntl9_trajectories.tar.gz",
+      "size_bytes_approx": 40802189312,
+      "size_human": "38 GB"
+    },
+    {
+      "protein": "bbl",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/bbl_1_trajectories.tar.gz",
+      "filename": "bbl_1_trajectories.tar.gz",
+      "size_bytes_approx": 35433480192,
+      "size_human": "33 GB"
+    },
+    {
+      "protein": "bbl",
+      "part": 2,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/wwdomain_2_trajectories.tar.gz",
+      "filename": "bbl_2_trajectories__NOTE_upstream_url_is_wwdomain_2.tar.gz",
+      "size_bytes_approx": 27917287424,
+      "size_human": "26 GB",
+      "note": "WARNING: upstream README Part 2 URL for BBL points at wwdomain_2_trajectories.tar.gz — likely a copy-paste error. Kept literally from upstream."
+    },
+    {
+      "protein": "protein_b",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/proteinb_trajectories.tar.gz",
+      "filename": "proteinb_trajectories.tar.gz",
+      "size_bytes_approx": 26843545600,
+      "size_human": "25 GB"
+    },
+    {
+      "protein": "homeodomain",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/homeodomain_trajectories.tar.gz",
+      "filename": "homeodomain_trajectories.tar.gz",
+      "size_bytes_approx": 9556819558,
+      "size_human": "8.9 GB"
+    },
+    {
+      "protein": "protein_g",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/proteing_1_trajectories.tar.gz",
+      "filename": "proteing_1_trajectories.tar.gz",
+      "size_bytes_approx": 9340100198,
+      "size_human": "8.7 GB"
+    },
+    {
+      "protein": "protein_g",
+      "part": 2,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/proteing_2_trajectories.tar.gz",
+      "filename": "proteing_2_trajectories.tar.gz",
+      "size_bytes_approx": 34359738368,
+      "size_human": "32 GB"
+    },
+    {
+      "protein": "protein_g",
+      "part": 3,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/proteing_3_trajectories.tar.gz",
+      "filename": "proteing_3_trajectories.tar.gz",
+      "size_bytes_approx": 864691128934,
+      "size_human": "805 GB",
+      "note": "WARNING: This single file alone (~805 GB) exceeds the 1 TB budget when combined with other proteins. --max-total-bytes will skip this unless the budget is very large."
+    },
+    {
+      "protein": "alpha3d",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/a3D_trajectories.tar.gz",
+      "filename": "a3D_trajectories.tar.gz",
+      "size_bytes_approx": 38654705664,
+      "size_human": "36 GB",
+      "note": "Upstream lists 16 GB + 20 GB = 36 GB total across one tarball."
+    },
+    {
+      "protein": "lambda_repressor",
+      "part": 1,
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/reference_trajectories/lambda_trajectories.tar.gz",
+      "filename": "lambda_trajectories.tar.gz",
+      "size_bytes_approx": 41875931136,
+      "size_human": "39 GB"
+    }
+  ],
+  "training_npy": [
+    {
+      "protein": "chignolin",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_coords.npy",
+      "filename": "chignolin_ca_coords.npy"
+    },
+    {
+      "protein": "chignolin",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_forces.npy",
+      "filename": "chignolin_ca_forces.npy"
+    },
+    {
+      "protein": "chignolin",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_deltaforces.npy",
+      "filename": "chignolin_ca_deltaforces.npy"
+    },
+    {
+      "protein": "chignolin",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/chignolin_ca_embeddings.npy",
+      "filename": "chignolin_ca_embeddings.npy"
+    },
+    {
+      "protein": "trpcage",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/trpcage_ca_coords.npy",
+      "filename": "trpcage_ca_coords.npy"
+    },
+    {
+      "protein": "trpcage",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/trpcage_ca_forces.npy",
+      "filename": "trpcage_ca_forces.npy"
+    },
+    {
+      "protein": "trpcage",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/trpcage_ca_deltaforces.npy",
+      "filename": "trpcage_ca_deltaforces.npy"
+    },
+    {
+      "protein": "trpcage",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/trpcage_ca_embeddings.npy",
+      "filename": "trpcage_ca_embeddings.npy"
+    },
+    {
+      "protein": "bba",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bba_ca_coords.npy",
+      "filename": "bba_ca_coords.npy"
+    },
+    {
+      "protein": "bba",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bba_ca_forces.npy",
+      "filename": "bba_ca_forces.npy"
+    },
+    {
+      "protein": "bba",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bba_ca_deltaforces.npy",
+      "filename": "bba_ca_deltaforces.npy"
+    },
+    {
+      "protein": "bba",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bba_ca_embeddings.npy",
+      "filename": "bba_ca_embeddings.npy"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/wwdomain_ca_coords.npy",
+      "filename": "wwdomain_ca_coords.npy"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/wwdomain_ca_forces.npy",
+      "filename": "wwdomain_ca_forces.npy"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/wwdomain_ca_deltaforces.npy",
+      "filename": "wwdomain_ca_deltaforces.npy"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/wwdomain_ca_embeddings.npy",
+      "filename": "wwdomain_ca_embeddings.npy"
+    },
+    {
+      "protein": "villin",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/villin_ca_coords.npy",
+      "filename": "villin_ca_coords.npy"
+    },
+    {
+      "protein": "villin",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/villin_ca_forces.npy",
+      "filename": "villin_ca_forces.npy"
+    },
+    {
+      "protein": "villin",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/villin_ca_deltaforces.npy",
+      "filename": "villin_ca_deltaforces.npy"
+    },
+    {
+      "protein": "villin",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/villin_ca_embeddings.npy",
+      "filename": "villin_ca_embeddings.npy"
+    },
+    {
+      "protein": "ntl9",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/ntl9_ca_coords.npy",
+      "filename": "ntl9_ca_coords.npy"
+    },
+    {
+      "protein": "ntl9",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/ntl9_ca_forces.npy",
+      "filename": "ntl9_ca_forces.npy"
+    },
+    {
+      "protein": "ntl9",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/ntl9_ca_deltaforces.npy",
+      "filename": "ntl9_ca_deltaforces.npy"
+    },
+    {
+      "protein": "ntl9",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/ntl9_ca_embeddings.npy",
+      "filename": "ntl9_ca_embeddings.npy"
+    },
+    {
+      "protein": "bbl",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bbl_ca_coords.npy",
+      "filename": "bbl_ca_coords.npy"
+    },
+    {
+      "protein": "bbl",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bbl_ca_forces.npy",
+      "filename": "bbl_ca_forces.npy"
+    },
+    {
+      "protein": "bbl",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bbl_ca_deltaforces.npy",
+      "filename": "bbl_ca_deltaforces.npy"
+    },
+    {
+      "protein": "bbl",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/bbl_ca_embeddings.npy",
+      "filename": "bbl_ca_embeddings.npy"
+    },
+    {
+      "protein": "protein_b",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteinb_ca_coords.npy",
+      "filename": "proteinb_ca_coords.npy"
+    },
+    {
+      "protein": "protein_b",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteinb_ca_forces.npy",
+      "filename": "proteinb_ca_forces.npy"
+    },
+    {
+      "protein": "protein_b",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteinb_ca_deltaforces.npy",
+      "filename": "proteinb_ca_deltaforces.npy"
+    },
+    {
+      "protein": "protein_b",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteinb_ca_embeddings.npy",
+      "filename": "proteinb_ca_embeddings.npy"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/homeodomain_ca_coords.npy",
+      "filename": "homeodomain_ca_coords.npy"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/homeodomain_ca_forces.npy",
+      "filename": "homeodomain_ca_forces.npy"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/homeodomain_ca_deltaforces.npy",
+      "filename": "homeodomain_ca_deltaforces.npy"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/homeodomain_ca_embeddings.npy",
+      "filename": "homeodomain_ca_embeddings.npy"
+    },
+    {
+      "protein": "protein_g",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteing_ca_coords.npy",
+      "filename": "proteing_ca_coords.npy"
+    },
+    {
+      "protein": "protein_g",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteing_ca_forces.npy",
+      "filename": "proteing_ca_forces.npy"
+    },
+    {
+      "protein": "protein_g",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteing_ca_deltaforces.npy",
+      "filename": "proteing_ca_deltaforces.npy"
+    },
+    {
+      "protein": "protein_g",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/proteing_ca_embeddings.npy",
+      "filename": "proteing_ca_embeddings.npy"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/a3d_ca_coords.npy",
+      "filename": "a3d_ca_coords.npy"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/a3d_ca_forces.npy",
+      "filename": "a3d_ca_forces.npy"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/a3d_ca_deltaforces.npy",
+      "filename": "a3d_ca_deltaforces.npy"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/a3d_ca_embeddings.npy",
+      "filename": "a3d_ca_embeddings.npy"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "coords",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/lambda_ca_coords.npy",
+      "filename": "lambda_ca_coords.npy"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "forces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/lambda_ca_forces.npy",
+      "filename": "lambda_ca_forces.npy"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "deltaforces",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/lambda_ca_deltaforces.npy",
+      "filename": "lambda_ca_deltaforces.npy"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "embeddings",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/training_data/lambda_ca_embeddings.npy",
+      "filename": "lambda_ca_embeddings.npy"
+    }
+  ],
+  "cg": [
+    {
+      "protein": "chignolin",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/chignolin_cgtraj_protspecific.tar.gz",
+      "filename": "chignolin_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "chignolin",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/chignolin_cgtraj_multiprotein.tar.gz",
+      "filename": "chignolin_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "chignolin",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/chignolin_ca.pdb",
+      "filename": "chignolin_ca.pdb"
+    },
+    {
+      "protein": "chignolin",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/chignolin_ca_top_dih.psf",
+      "filename": "chignolin_ca_top_dih.psf"
+    },
+    {
+      "protein": "trpcage",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/trpcage_cgtraj_protspecific.tar.gz",
+      "filename": "trpcage_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "trpcage",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/trpcage_cgtraj_multiprotein.tar.gz",
+      "filename": "trpcage_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "trpcage",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/trpcage_ca.pdb",
+      "filename": "trpcage_ca.pdb"
+    },
+    {
+      "protein": "trpcage",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/trpcage_ca_top_dih.psf",
+      "filename": "trpcage_ca_top_dih.psf"
+    },
+    {
+      "protein": "bba",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bba_cgtraj_protspecific.tar.gz",
+      "filename": "bba_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "bba",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bba_cgtraj_multiprotein.tar.gz",
+      "filename": "bba_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "bba",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bba_ca.pdb",
+      "filename": "bba_ca.pdb"
+    },
+    {
+      "protein": "bba",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bba_ca_top_dih.psf",
+      "filename": "bba_ca_top_dih.psf"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/wwdomain_cgtraj_protspecific.tar.gz",
+      "filename": "wwdomain_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/wwdomain_cgtraj_multiprotein.tar.gz",
+      "filename": "wwdomain_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/wwdomain_ca.pdb",
+      "filename": "wwdomain_ca.pdb"
+    },
+    {
+      "protein": "ww_domain",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/wwdomain_ca_top_dih.psf",
+      "filename": "wwdomain_ca_top_dih.psf"
+    },
+    {
+      "protein": "villin",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/villin_cgtraj_protspecific.tar.gz",
+      "filename": "villin_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "villin",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/villin_cgtraj_multiprotein.tar.gz",
+      "filename": "villin_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "villin",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/villin_ca.pdb",
+      "filename": "villin_ca.pdb"
+    },
+    {
+      "protein": "villin",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/villin_ca_top_dih.psf",
+      "filename": "villin_ca_top_dih.psf"
+    },
+    {
+      "protein": "ntl9",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/ntl9_cgtraj_protspecific.tar.gz",
+      "filename": "ntl9_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "ntl9",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/ntl9_cgtraj_multiprotein.tar.gz",
+      "filename": "ntl9_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "ntl9",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/ntl9_ca.pdb",
+      "filename": "ntl9_ca.pdb"
+    },
+    {
+      "protein": "ntl9",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/ntl9_ca_top_dih.psf",
+      "filename": "ntl9_ca_top_dih.psf"
+    },
+    {
+      "protein": "bbl",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bbl_cgtraj_protspecific.tar.gz",
+      "filename": "bbl_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "bbl",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bbl_cgtraj_multiprotein.tar.gz",
+      "filename": "bbl_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "bbl",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bbl_ca.pdb",
+      "filename": "bbl_ca.pdb"
+    },
+    {
+      "protein": "bbl",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/bbl_ca_top_dih.psf",
+      "filename": "bbl_ca_top_dih.psf"
+    },
+    {
+      "protein": "protein_b",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteinb_cgtraj_protspecific.tar.gz",
+      "filename": "proteinb_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "protein_b",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteinb_cgtraj_multiprotein.tar.gz",
+      "filename": "proteinb_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "protein_b",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteinb_ca.pdb",
+      "filename": "proteinb_ca.pdb"
+    },
+    {
+      "protein": "protein_b",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteinb_ca_top_dih.psf",
+      "filename": "proteinb_ca_top_dih.psf"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/homeodomain_cgtraj_protspecific.tar.gz",
+      "filename": "homeodomain_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/homeodomain_cgtraj_multiprotein.tar.gz",
+      "filename": "homeodomain_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/homeodomain_ca.pdb",
+      "filename": "homeodomain_ca.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/homeodomain_ca_top_dih.psf",
+      "filename": "homeodomain_ca_top_dih.psf"
+    },
+    {
+      "protein": "protein_g",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteing_cgtraj_protspecific.tar.gz",
+      "filename": "proteing_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "protein_g",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteing_cgtraj_multiprotein.tar.gz",
+      "filename": "proteing_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "protein_g",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteing_ca.pdb",
+      "filename": "proteing_ca.pdb"
+    },
+    {
+      "protein": "protein_g",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/proteing_ca_top_dih.psf",
+      "filename": "proteing_ca_top_dih.psf"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/a3d_cgtraj_protspecific.tar.gz",
+      "filename": "a3d_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/a3d_cgtraj_multiprotein.tar.gz",
+      "filename": "a3d_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/a3d_ca.pdb",
+      "filename": "a3d_ca.pdb"
+    },
+    {
+      "protein": "alpha3d",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/a3d_ca_top_dih.psf",
+      "filename": "a3d_ca_top_dih.psf"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "traj_protspecific",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/lambda_cgtraj_protspecific.tar.gz",
+      "filename": "lambda_cgtraj_protspecific.tar.gz"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "traj_multiprotein",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/lambda_cgtraj_multiprotein.tar.gz",
+      "filename": "lambda_cgtraj_multiprotein.tar.gz"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/lambda_ca.pdb",
+      "filename": "lambda_ca.pdb"
+    },
+    {
+      "protein": "lambda_repressor",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data/cg_trajectories/lambda_ca_top_dih.psf",
+      "filename": "lambda_ca_top_dih.psf"
+    }
+  ],
+  "mutants": [
+    {
+      "protein": "bbl",
+      "mutant_pdb": "1BAL",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/bbl_1BAL_traj.tar.gz",
+      "filename": "bbl_1BAL_traj.tar.gz"
+    },
+    {
+      "protein": "bbl",
+      "mutant_pdb": "1BAL",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/bbl_1BAL.pdb",
+      "filename": "bbl_1BAL.pdb"
+    },
+    {
+      "protein": "bbl",
+      "mutant_pdb": "1BAL",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/bbl_1BAL.psf",
+      "filename": "bbl_1BAL.psf"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "1GAB",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_1GAB_traj.tar.gz",
+      "filename": "proteinb_1GAB_traj.tar.gz"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "1GAB",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_1GAB.pdb",
+      "filename": "proteinb_1GAB.pdb"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "1GAB",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_1GAB.psf",
+      "filename": "proteinb_1GAB.psf"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "2N35",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_2N35_traj.tar.gz",
+      "filename": "proteinb_2N35_traj.tar.gz"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "2N35",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_2N35.pdb",
+      "filename": "proteinb_2N35.pdb"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "2N35",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_2N35.psf",
+      "filename": "proteinb_2N35.psf"
+    },
+    {
+      "protein": "protein_b",
+      "mutant_pdb": "2N35",
+      "file": "pdb_org",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/proteinb_2N35_org.pdb",
+      "filename": "proteinb_2N35_org.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1DU0",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1DU0_traj.tar.gz",
+      "filename": "homeodomain_1DU0_traj.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1DU0",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1DU0.pdb",
+      "filename": "homeodomain_1DU0.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1DU0",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1DU0.psf",
+      "filename": "homeodomain_1DU0.psf"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7I",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7I_traj.tar.gz",
+      "filename": "homeodomain_1P7I_traj.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7I",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7I.pdb",
+      "filename": "homeodomain_1P7I.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7I",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7I.psf",
+      "filename": "homeodomain_1P7I.psf"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7J",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7J_traj.tar.gz",
+      "filename": "homeodomain_1P7J_traj.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7J",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7J.pdb",
+      "filename": "homeodomain_1P7J.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7J",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7J.psf",
+      "filename": "homeodomain_1P7J.psf"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "1P7J",
+      "file": "pdb_org",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_1P7J_org.pdb",
+      "filename": "homeodomain_1P7J_org.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "2HOS",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_2HOS_traj.tar.gz",
+      "filename": "homeodomain_2HOS_traj.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "2HOS",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_2HOS.pdb",
+      "filename": "homeodomain_2HOS.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "2HOS",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_2HOS.psf",
+      "filename": "homeodomain_2HOS.psf"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "6M3D",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_6M3D_traj.tar.gz",
+      "filename": "homeodomain_6M3D_traj.tar.gz"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "6M3D",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_6M3D.pdb",
+      "filename": "homeodomain_6M3D.pdb"
+    },
+    {
+      "protein": "homeodomain",
+      "mutant_pdb": "6M3D",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/homeodomain_6M3D.psf",
+      "filename": "homeodomain_6M3D.psf"
+    },
+    {
+      "protein": "alpha3d",
+      "mutant_pdb": "2MTQ",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/a3d_2MTQ_traj.tar.gz",
+      "filename": "a3d_2MTQ_traj.tar.gz"
+    },
+    {
+      "protein": "alpha3d",
+      "mutant_pdb": "2MTQ",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/a3d_2MTQ.pdb",
+      "filename": "a3d_2MTQ.pdb"
+    },
+    {
+      "protein": "alpha3d",
+      "mutant_pdb": "2MTQ",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/a3d_2MTQ.psf",
+      "filename": "a3d_2MTQ.psf"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "1LLI",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_1LLI_traj.tar.gz",
+      "filename": "lambda_1LLI_traj.tar.gz"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "1LLI",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_1LLI.pdb",
+      "filename": "lambda_1LLI.pdb"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "1LLI",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_1LLI.psf",
+      "filename": "lambda_1LLI.psf"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "3KZ3",
+      "file": "traj",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_3KZ3_traj.tar.gz",
+      "filename": "lambda_3KZ3_traj.tar.gz"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "3KZ3",
+      "file": "pdb",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_3KZ3.pdb",
+      "filename": "lambda_3KZ3.pdb"
+    },
+    {
+      "protein": "lambda_repressor",
+      "mutant_pdb": "3KZ3",
+      "file": "psf",
+      "url": "http://pub.htmd.org/protein_thermodynamics_data_mutants/mutants/lambda_3KZ3.psf",
+      "filename": "lambda_3KZ3.psf"
+    }
+  ]
+}

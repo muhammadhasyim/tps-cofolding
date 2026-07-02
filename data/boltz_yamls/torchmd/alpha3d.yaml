@@ -1,0 +1,7 @@
+# torchmd-protein-thermodynamics benchmark: alpha3d (PDB 2A3D, 73 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MGSWAEFKQRLAAIKTRLQALGGSEAELAAFEKEIAAFESELQAYKGKGNPEVEALRKEAAAIRDELQAYRHN
+      msa: empty

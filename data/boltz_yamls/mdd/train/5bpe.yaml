@@ -1,0 +1,10 @@
+# MDD protein-ligand: 5bpe (1 protein chain(s), 1 ligand(s), 180 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GPAFEFAVAMMKRNSSTVKTEYGEFTMLGIYDRWAVLPRHSKPGPTILMNDQEVGVLDAKELVDKDGTNLELTLLKLNRNEKFRDIRGFLAKEEVEVNEAVLAINTSKFPNMYIPVGQVTEYGFLNLSGKPTKRMLMYNFPTKAGQCGGVLMSTGKVLGIHIGGNGRQGFSAALLKHYFN
+      msa: empty
+  - ligand:
+      id: B
+      ccd: E22

@@ -1,0 +1,7 @@
+# GB99dms training: actr_c_conf2 (1 chain(s), 35 residues)
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: TLLSNTDATGLEEIDRALGIPELVNQGQALEPKQD
+      msa: empty
