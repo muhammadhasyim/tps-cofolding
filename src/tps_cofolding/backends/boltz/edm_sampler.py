@@ -28,8 +28,22 @@ def boltz_denoised_velocity(
     sig = sigma
     if not isinstance(sig, torch.Tensor):
         sig = torch.tensor(float(sigma), device=x_noisy.device, dtype=x_noisy.dtype)
-    sig = sig.reshape(()).clamp(min=1e-12)
-    return (x_noisy - atom_coords_denoised) / sig
+    else:
+        sig = sig.to(device=x_noisy.device, dtype=x_noisy.dtype)
+    if sig.numel() == 1:
+        sig = sig.reshape(()).clamp(min=1e-12)
+        return (x_noisy - atom_coords_denoised) / sig
+    if sig.ndim == 0:
+        sig = sig.clamp(min=1e-12)
+        return (x_noisy - atom_coords_denoised) / sig
+    sig_b = sig.reshape(-1).clamp(min=1e-12)
+    if sig_b.shape[0] == 1:
+        return (x_noisy - atom_coords_denoised) / sig_b.reshape(()).clamp(min=1e-12)
+    if sig_b.shape[0] != x_noisy.shape[0]:
+        raise ValueError(
+            f"sigma batch {sig_b.shape[0]} != coordinate batch {x_noisy.shape[0]}"
+        )
+    return (x_noisy - atom_coords_denoised) / sig_b.view(-1, *([1] * (x_noisy.ndim - 1)))
 
 
 __all__ = ["boltz_denoised_velocity", "heun_velocity_blend"]

@@ -87,6 +87,12 @@ def validate_h_inventory_stamp(
         ) from exc
     prev_hash = data.get("h_inventory_sha256")
     prev_ph = data.get("pH")
+    if prev_ph is not None and float(prev_ph) != float(expected_pH):
+        raise RuntimeError(
+            f"pH mismatch in {processed_dir.name}: "
+            f"stamp={float(prev_ph):.1f} runtime={expected_pH:.1f}. "
+            "Delete all_atom_inventory.pkl and rebuild boltz_prep for this target."
+        )
     if prev_hash and prev_hash != expected_hash:
         raise RuntimeError(
             f"H inventory fingerprint mismatch in {processed_dir.name}: "

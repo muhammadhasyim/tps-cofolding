@@ -9,7 +9,6 @@ production: :meth:`single_forward_step`, :meth:`single_forward_step_trainable`,
 from __future__ import annotations
 
 import logging
-import math
 import os
 import shutil
 import sys
@@ -20,7 +19,6 @@ from typing import Any
 
 
 import torch
-import torch.nn.functional as F
 
 from boltz.model.loss.diffusionv2 import weighted_rigid_align
 from boltz.model.modules.utils import compute_random_augmentation
@@ -298,6 +296,10 @@ class BoltzSamplerCore:
             sigma_t = sigma.to(device=x_noisy.device, dtype=x_noisy.dtype).reshape(-1)
             if sigma_t.shape[0] == 1 and batch_size > 1:
                 sigma_t = sigma_t.expand(batch_size)
+            elif sigma_t.shape[0] not in (1, batch_size):
+                raise ValueError(
+                    f"sigma batch {sigma_t.shape[0]} != coordinate batch {batch_size}"
+                )
         if self.score_provider is not None:
             kw = dict(self.network_condition_kwargs)
             kw.pop("steering_args", None)
@@ -439,7 +441,9 @@ class BoltzSamplerCore:
         else:
             # Euler update. ``alignment_reverse_diff`` only affects ``x_noisy``
             # (handled above); the reverse step itself is identical either way.
-            denoised_over_sigma = (x_noisy - atom_coords_denoised) / t_hat
+            denoised_over_sigma = self._velocity_from_denoise(
+                x_noisy, atom_coords_denoised, t_hat,
+            )
             x_next = x_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
 
         meta = {
