@@ -440,6 +440,18 @@ def fdt_schedule_kwargs_from_mapping(
 # ---------------------------------------------------------------------------
 
 
+def _expand_atom_mask_for_coords(
+    atom_mask: torch.Tensor | None,
+    coords: torch.Tensor,
+) -> torch.Tensor | None:
+    """Broadcast ``(N,)`` / ``(1, N)`` masks to ``coords.shape[0]``."""
+    if atom_mask is None:
+        return None
+    from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+    return expand_atom_mask(atom_mask, coords.shape[0])
+
+
 def _mask_weighted_centroid(
     coords: torch.Tensor,
     mask: torch.Tensor | None,
@@ -447,9 +459,8 @@ def _mask_weighted_centroid(
     """Per-batch centroid ``(B, 1, 3)`` using only real atoms when *mask* is set."""
     if mask is None:
         return coords.mean(dim=1, keepdim=True)
-    m = mask.to(coords.dtype)
-    if m.dim() == 2:
-        m = m.unsqueeze(-1)
+    m_bn = _expand_atom_mask_for_coords(mask, coords)
+    m = m_bn.unsqueeze(-1).to(coords.dtype)
     n_valid = m.sum(dim=1, keepdim=True).clamp(min=1.0)
     return (coords * m).sum(dim=1, keepdim=True) / n_valid
 
@@ -460,9 +471,8 @@ def _apply_atom_mask_3d(
 ) -> torch.Tensor:
     if mask is None:
         return coords
-    m = mask.to(coords.dtype)
-    if m.dim() == 2:
-        m = m.unsqueeze(-1)
+    m_bn = _expand_atom_mask_for_coords(mask, coords)
+    m = m_bn.unsqueeze(-1).to(coords.dtype)
     return coords * m
 
 
@@ -539,6 +549,8 @@ def kabsch_rmsd_aligned_numpy(
     b = np.asarray(coords_b, dtype=np.float64)
     if mask is not None:
         m = np.asarray(mask, dtype=bool)
+        if m.size == 0 or not m.any():
+            raise ValueError("atom mask must select at least one atom")
         return kabsch_rmsd_aligned(a[m], b[m])
     return kabsch_rmsd_aligned(a, b)
 
@@ -916,7 +928,8 @@ def sample_bridge_corrector_batch(
     n_atoms = x1.shape[1]
     x1 = subtract_com(x1, atom_mask)
     if atom_mask is not None:
-        x1 = x1 * atom_mask.to(device=x1.device, dtype=x1.dtype).unsqueeze(-1)
+        m_bn = _expand_atom_mask_for_coords(atom_mask, x1)
+        x1 = x1 * m_bn.unsqueeze(-1).to(x1.dtype)
     x0 = source.sample(
         batch_size=batch_size,
         n_atoms=n_atoms,
@@ -925,6 +938,10 @@ def sample_bridge_corrector_batch(
         dtype=dtype,
         generator=generator,
     )
+    x0 = subtract_com(x0, atom_mask)
+    if atom_mask is not None:
+        m_bn = _expand_atom_mask_for_coords(atom_mask, x0)
+        x0 = x0 * m_bn.unsqueeze(-1).to(x0.dtype)
     return x0, x1
 
 
@@ -973,7 +990,8 @@ def subtract_com(
     if atom_mask is None:
         com = positions.mean(dim=1, keepdim=True)
     else:
-        mask = atom_mask.unsqueeze(-1).to(positions.dtype)  # (B, N, 1)
+        mask_bn = _expand_atom_mask_for_coords(atom_mask, positions)
+        mask = mask_bn.unsqueeze(-1).to(positions.dtype)  # (B, N, 1)
         n_real = mask.sum(dim=1, keepdim=True).clamp(min=1.0)  # (B, 1, 1)
         com = (positions * mask).sum(dim=1, keepdim=True) / n_real
     return positions - com
@@ -998,9 +1016,10 @@ def bridge_stochastic_ladder_scale(
     if n_steps <= 0:
         return float(max_scale)
     ramp_end = max(int(n_steps * float(ramp_fraction)), 1)
-    if step >= ramp_end:
+    step_eff = max(int(step), 0)
+    if step_eff >= ramp_end:
         return float(max_scale)
-    frac = float(step) / float(ramp_end)
+    frac = float(step_eff) / float(ramp_end)
     lo = float(min_scale)
     hi = float(max_scale)
     return lo + (hi - lo) * frac
@@ -1058,10 +1077,11 @@ def resolve_coupled_bridge_x0(
                 )
         x0_use = subtract_com(x0_use, atom_mask)
         if atom_mask is not None:
-            x0_use = x0_use * atom_mask.unsqueeze(-1).to(x0_use.dtype)
+            m_bn = _expand_atom_mask_for_coords(atom_mask, x0_use)
+            x0_use = x0_use * m_bn.unsqueeze(-1).to(x0_use.dtype)
         return x0_use
     if source is not None:
-        return source.sample(
+        x0 = source.sample(
             batch_size=x1.shape[0],
             n_atoms=x1.shape[1],
             atom_mask=atom_mask,
@@ -1070,6 +1090,11 @@ def resolve_coupled_bridge_x0(
             generator=generator,
             x1=x1,
         )
+        x0 = subtract_com(x0, atom_mask)
+        if atom_mask is not None:
+            m_bn = _expand_atom_mask_for_coords(atom_mask, x0)
+            x0 = x0 * m_bn.unsqueeze(-1).to(x0.dtype)
+        return x0
     return None
 
 
@@ -1097,7 +1122,8 @@ def resolve_independent_coupling_x0(
     )
     x0 = subtract_com(x0, atom_mask)
     if atom_mask is not None:
-        x0 = x0 * atom_mask.unsqueeze(-1).to(x0.dtype)
+        m_bn = _expand_atom_mask_for_coords(atom_mask, x0)
+        x0 = x0 * m_bn.unsqueeze(-1).to(x0.dtype)
     return x0
 
 
