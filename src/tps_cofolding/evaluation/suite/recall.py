@@ -37,6 +37,7 @@ import numpy as np
 __all__ = [
     "BootStat",
     "both_states_coverage",
+    "budget_curve",
     "counts_within",
     "coverage_curve",
     "draw_subset_indices",
@@ -195,6 +196,19 @@ def coverage_curve(
     n = len(rmsd)
     counts = counts_within(rmsd, taus)
     return np.array([success_at_b(int(k), n, b) for k in counts], dtype=np.float64)
+
+
+def budget_curve(
+    rmsd_to_state: np.ndarray,
+    b_grid: np.ndarray,
+    tau: float,
+) -> np.ndarray:
+    """success@B as a function of budget ``B`` for a fixed ``tau`` threshold."""
+    rmsd = np.asarray(rmsd_to_state, dtype=np.float64).ravel()
+    b_arr = np.asarray(b_grid, dtype=np.int64).ravel()
+    n = len(rmsd)
+    k = int(np.sum(rmsd <= float(tau)))
+    return np.array([success_at_b(k, n, int(b)) for b in b_arr], dtype=np.float64)
 
 
 def both_states_coverage(

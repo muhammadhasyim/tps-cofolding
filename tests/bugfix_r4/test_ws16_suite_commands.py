@@ -22,3 +22,10 @@ def test_suite_plot_coverage_command_registered() -> None:
     result = runner.invoke(app, ["suite", "plot-coverage", "--help"])
     assert result.exit_code == 0, result.output
     assert "--results-dir" in result.output
+
+
+def test_suite_plot_coverage_lazy_imports_plot_helpers() -> None:
+    """plot-coverage must import plots helpers without missing recall/aggregate deps."""
+    from tps_cofolding.evaluation.suite.plots import collect_baseline_coverage_curves
+
+    assert callable(collect_baseline_coverage_curves)

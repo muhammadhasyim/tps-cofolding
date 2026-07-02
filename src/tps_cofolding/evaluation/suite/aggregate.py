@@ -27,9 +27,11 @@ __all__ = [
     "collect_metrics_from_dir",
     "compare_to_reference",
     "load_metrics_json",
+    "summarize_by_baseline",
     "summarize_by_tier",
     "summarize_table",
     "write_aggregate_report",
+    "write_baseline_comparison_report",
 ]
 
 PUBLISHED_REFERENCE: dict[str, dict[str, float | None]] = {
@@ -96,6 +98,39 @@ def summarize_by_tier(all_metrics: list[dict[str, Any]]) -> dict[str, dict[str, 
     return summary
 
 
+def summarize_by_baseline(all_metrics: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Per baseline mode, compute mean recall.success_at_b and precision metrics."""
+    mode_recall: dict[str, list[float]] = {}
+    mode_precision: dict[str, list[float]] = {}
+
+    for case_metrics in all_metrics:
+        mode = case_metrics.get("baseline_mode")
+        if mode is None:
+            continue
+        mode_key = str(mode)
+
+        success = _get_nested(case_metrics, "recall.success_at_b")
+        if success is not None:
+            mode_recall.setdefault(mode_key, []).append(float(success))
+
+        precision = _get_nested(case_metrics, "precision.per_state_precision")
+        if precision is not None:
+            mode_precision.setdefault(mode_key, []).append(float(precision))
+
+    all_modes = sorted(set(mode_recall) | set(mode_precision))
+    summary: dict[str, dict[str, float]] = {}
+    for mode_key in all_modes:
+        mode_summary: dict[str, float] = {}
+        if mode_key in mode_recall:
+            mode_summary["recall.success_at_b"] = float(np.mean(mode_recall[mode_key]))
+        if mode_key in mode_precision:
+            mode_summary["precision.per_state_precision"] = float(
+                np.mean(mode_precision[mode_key])
+            )
+        summary[mode_key] = mode_summary
+    return summary
+
+
 def summarize_table(all_metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Flat table rows: case_id, tier, n_terminal_samples, success_at_b, per_state_precision, fes_rmse_kbt, sucos_bin."""
     rows: list[dict[str, Any]] = []
@@ -156,6 +191,24 @@ def write_aggregate_report(
         report["reference_comparison"] = compare_to_reference(
             tier_summary, PUBLISHED_REFERENCE
         )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as fh:
+        json.dump(to_jsonable(report), fh, indent=2, sort_keys=True)
+    return out_path
+
+
+def write_baseline_comparison_report(
+    all_metrics: list[dict[str, Any]],
+    output_path: Path | str,
+) -> Path:
+    """Write baseline_comparison_report.json grouped by baseline_mode."""
+    out_path = Path(output_path)
+    baseline_summary = summarize_by_baseline(all_metrics)
+    report: dict[str, Any] = {
+        "n_cases": len(all_metrics),
+        "baseline_summary": baseline_summary,
+        "table": summarize_table(all_metrics),
+    }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:
         json.dump(to_jsonable(report), fh, indent=2, sort_keys=True)
