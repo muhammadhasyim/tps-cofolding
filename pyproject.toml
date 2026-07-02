@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tps-cofolding"
+version = "0.1.0"
+description = "TPS+OPES free energy landscape evaluation with pretrained Boltz-2"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=2.0,<2.3",
+  "scipy>=1.13,<1.14",
+  "pandas>=2.2.2",
+  "matplotlib",
+  "networkx",
+  "ujson>=4.0.2",
+  "requests>=2.32",
+  "tqdm>=4.66",
+  "mdtraj",
+  "scikit-learn>=1.3",
+  "pyyaml>=6",
+  "typer>=0.12,<0.16",
+]
+
+[project.optional-dependencies]
+boltz = [
+  "torch>=2.2",
+  "opt_einsum>=3.3",
+  "torchmetrics>=1.0",
+  "e3nn==0.4.4",
+  "torch-geometric>=2.5",
+]
+allatom = [
+  "biotite>=1.0",
+  "rdkit>=2024.3.2",
+]
+analysis = [
+  "prody>=2.0",
+  "prolif>=2.0",
+  "MDAnalysis>=2.2",
+  "rdkit>=2024.3.2",
+  "netcdf4",
+]
+dev = [
+  "pytest>=7",
+  "hypothesis>=6",
+  "ruff>=0.9",
+]
+cli = [
+  "typer>=0.12,<0.16",
+]
+# Python bindings for the PLUMED kernel. ABI-stable across PLUMED kernel
+# versions via the PLUMED_KERNEL environment variable, so this works against
+# the conda-forge "plumed" package (pixi.toml) or a source build under
+# third_party/plumed2. See src/tps_cofolding/physics/bias/plumed_md.py.
+plumed = [
+  "plumed>=2.9,<2.11",
+]
+
+[project.scripts]
+tps-cofolding = "tps_cofolding.cli.main:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+  "cuda: test requires a CUDA device",
+  "plumed: test requires the plumed python package and PLUMED kernel",
+  "slow: long-running test",
+  "integration: requires external MD data",
+]

@@ -1,0 +1,748 @@
+"""Protein–ligand pose collective variables and :class:`PoseCVIndexer`.
+
+Kabsch alignment (GPU-native via ``torch.linalg.svd``), pocket definition,
+and ligand-centric CVs used by TPS+OPES.  No OpenPathSampling dependency.
+The ``make_*_cv`` factories return plain ``Callable[[torch.Tensor], torch.Tensor]``
+objects.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Callable
+
+import numpy as np
+import torch
+
+from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
+from tps_cofolding.backends.boltz.cv_geometric import _coords_torch
+
+_PROTEIN_MOL_TYPE: int = PROTEIN_MOL_TYPE
+_NONPOLYMER_MOL_TYPE: int = NONPOLYMER_MOL_TYPE
+
+__all__ = [
+    "PoseCVIndexer",
+    "_binding_site_touching_protein_atoms",
+    "_kabsch_rotation_torch",
+    "funnel_proj_from_coords",
+    "funnel_radial_from_coords",
+    "funnel_wall_from_coords",
+    "funnel_wall_value",
+    "ligand_phi_from_coords",
+    "ligand_pose_rmsd",
+    "ligand_pocket_distance",
+    "ligand_rho_from_coords",
+    "ligand_theta_from_coords",
+    "make_funnel_proj_cv",
+    "make_funnel_radial_cv",
+    "make_funnel_wall_cv",
+    "make_ligand_phi_cv",
+    "make_ligand_pose_rmsd_cv",
+    "make_ligand_pocket_distance_cv",
+    "make_ligand_rho_cv",
+    "make_ligand_theta_cv",
+    "make_protein_ligand_contacts_cv",
+    "make_protein_ligand_hbond_count_cv",
+    "protein_ligand_contacts",
+    "protein_ligand_hbond_count",
+]
+
+
+def _as_coords_2d(inp: torch.Tensor) -> torch.Tensor:
+    """Normalize ``(M, 3)`` or ``(1, M, 3)`` coordinate input."""
+    if inp.dim() == 3:
+        return inp[0]
+    if inp.dim() != 2:
+        raise ValueError(f"Expected coords (M, 3) or (1, M, 3), got shape {tuple(inp.shape)}")
+    return inp
+
+
+def _nonfinite_cv_penalty(x: torch.Tensor, *, scale: float = 1e3) -> torch.Tensor:
+    return torch.full((), scale, device=x.device, dtype=x.dtype)
+
+
+def _kabsch_rotation_torch(
+    mobile: torch.Tensor,
+    reference: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """GPU-native Kabsch rotation for optimal superposition.
+
+    Uses ``torch.linalg.svd`` for a proper rotation (det R = +1).
+    Inputs are ``(N, 3)`` tensors on any device/dtype.
+
+    Returns
+    -------
+    tuple[Tensor, Tensor, Tensor]
+        ``(R, c_mob, c_ref)`` — rotation matrix (3, 3) and centres (3,) on the
+        same device as *mobile*.
+    """
+    if mobile.shape[0] < 3:
+        raise ValueError("Kabsch alignment needs at least three points.")
+    c_mob = mobile.mean(dim=0)
+    c_ref = reference.mean(dim=0)
+    P = mobile - c_mob
+    Q = reference.to(device=mobile.device, dtype=mobile.dtype) - c_ref.to(mobile.device)
+    H = P.T @ Q   # (3, 3)
+    try:
+        U, _, Vh = torch.linalg.svd(H)
+    except torch.linalg.LinAlgError:
+        U, _, Vh = torch.linalg.svd(H + 1e-12 * torch.eye(3, device=H.device, dtype=H.dtype))
+    d = torch.linalg.det(Vh.T @ U.T).sign()
+    correction = torch.diag(torch.stack([
+        torch.ones((), device=d.device, dtype=d.dtype),
+        torch.ones((), device=d.device, dtype=d.dtype),
+        d,
+    ]))
+    R = Vh.T @ correction @ U.T
+    return R, c_mob, c_ref
+
+
+def _kabsch_rotation(
+    mobile: np.ndarray,
+    reference: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """NumPy Kabsch rotation (used only during :class:`PoseCVIndexer` construction).
+
+    Hot paths use :func:`_kabsch_rotation_torch` instead.
+    """
+    mobile = np.asarray(mobile, dtype=np.float64)
+    reference = np.asarray(reference, dtype=np.float64)
+    if mobile.shape[0] < 3 or reference.shape[0] < 3:
+        raise ValueError("Kabsch alignment needs at least three points.")
+    c_mob = mobile.mean(axis=0)
+    c_ref = reference.mean(axis=0)
+    P = mobile - c_mob
+    Q = reference - c_ref
+    H = P.T @ Q
+    if not np.isfinite(H).all():
+        raise ValueError("Kabsch: non-finite covariance (check MD coordinates).")
+    try:
+        U, _, Vt = np.linalg.svd(H)
+    except np.linalg.LinAlgError:
+        U, _, Vt = np.linalg.svd(H + 1e-12 * np.eye(3, dtype=np.float64))
+    d = np.sign(np.linalg.det(Vt.T @ U.T))
+    correction = np.diag([1.0, 1.0, d])
+    R = Vt.T @ correction @ U.T
+    return R, c_mob, c_ref
+
+
+def _binding_site_touching_protein_atoms(
+    ref: np.ndarray,
+    ligand_idx: np.ndarray,
+    protein_idx: np.ndarray,
+    *,
+    cutoff_angstrom: float,
+) -> np.ndarray:
+    """Return sorted global indices of protein atoms within *cutoff* of any ligand atom.
+
+    The binding envelope is residue-centric in downstream use: residues that touch
+    the ligand (minimum protein–ligand atom distance ``≤ cutoff``) define the lining
+    of the pocket. This matches docking-school definitions where “active/passive”
+    residues satisfy **heavy-atom proximity** between receptor and ligand (see e.g.
+    HADDOCK / Bonvin‑lab docking tutorials citing **~3.5 Å** cutoffs); *cutoff* here
+    is left as an explicit Å parameter so MD workflows may use coordination-shell
+    choices such as ~6 Å (Colvars coordination-style cutoffs).
+
+    Raises
+    ------
+    ValueError
+        When *cutoff_angstrom* is not finite or not positive.
+
+    References
+    ----------
+    Bonvin *et al.* biomolecular docking tutorials defining binding-site residues via
+    **any atom–atom distance** thresholds; PDB‑LIG / pocket centroid literature using
+    **5–8 Å** merges for clustered ligand geometries (Nature Communications‑style pocket
+    sets cited in PocketVec / PDB‑LIG analyses).
+    """
+    r = float(cutoff_angstrom)
+    if not math.isfinite(r) or r <= 0:
+        raise ValueError("Binding-site cutoff must be a finite positive Å length.")
+
+    lg = np.asarray(ligand_idx, dtype=np.int64)
+    pr = np.asarray(protein_idx, dtype=np.int64)
+    if lg.size == 0 or pr.size == 0:
+        return np.array([], dtype=np.int64)
+
+    lig = np.asarray(ref[lg], dtype=np.float64)
+    pcs = np.asarray(ref[pr], dtype=np.float64)
+    cutoff2 = r * r
+
+    diff = pcs[:, np.newaxis, :] - lig[np.newaxis, :, :]
+    d2_ij = np.einsum("ijk,ijk->ij", diff, diff, optimize=True)
+    d2_closest = np.min(d2_ij, axis=1)
+    hit = d2_closest <= cutoff2
+    return np.sort(pr[np.nonzero(hit)[0]]).astype(np.int64)
+
+
+class PoseCVIndexer:
+    """Pre-computes atom index arrays from a Boltz StructureV2 topology.
+
+    Used by the four protein-ligand pose quality CVs to look up which atoms
+    are protein, ligand, pocket, and potential H-bond donors/acceptors without
+    re-parsing the topology at every snapshot.
+
+    Scientific conventions
+    ----------------------
+    - *Ligand*: all atoms in chains with ``mol_type == NONPOLYMER (3)``.
+    - *Pocket*: protein residues that **touch** the ligand at the reference
+      coordinates: any protein atom lies within ``pocket_radius`` Å of **any**
+      ligand atom (minimum distance test).  This follows receptor–ligand **active
+      residue** shells from docking tutorials (see class doc ref: Bonvin lab /
+      HADDOCK distance-to-ligand rules) and coordination-style cutoffs used in
+      Colvars / pocket-centroid literature.  All protein atoms in each touching
+      residue are recorded as ``pocket_heavy_idx``; ``pocket_ca_idx`` lists the
+      corresponding Cα atoms for Kabsch alignment in pose RMSD CVs.
+    - *H-bond proxies*: atoms whose PDB name (stripped) starts with "N" or "O",
+      following the standard that nitrogen and oxygen are the biologically
+      relevant donors/acceptors (MDAnalysis / GROMACS convention).
+
+    Parameters
+    ----------
+    structure:
+        Boltz ``StructureV2`` topology object (``load_topo`` return value).
+    ref_coords:
+        (N_atoms, 3) Ångström coordinates of the first TPS snapshot — used as
+        the RMSD reference pose and to define the binding pocket.
+    pocket_radius:
+        Maximum protein–ligand atom–atom distance (Å) for a residue to count as
+        binding-site lining at the reference pose (default 6.0 Å).
+    """
+
+    def __init__(
+        self,
+        structure: "Any",
+        ref_coords: np.ndarray,
+        pocket_radius: float = 6.0,
+        *,
+        funnel_anchor: np.ndarray | None = None,
+        funnel_axis: np.ndarray | None = None,
+    ) -> None:
+        ref = np.asarray(ref_coords, dtype=np.float64)
+        chains = structure.chains
+        atoms = structure.atoms
+
+        protein_idx_list: list[int] = []
+        ligand_idx_list: list[int] = []
+
+        for chain in chains:
+            start = int(chain["atom_idx"])
+            end = start + int(chain["atom_num"])
+            mol_type = int(chain["mol_type"])
+            if mol_type == _PROTEIN_MOL_TYPE:
+                protein_idx_list.extend(range(start, end))
+            elif mol_type == _NONPOLYMER_MOL_TYPE:
+                ligand_idx_list.extend(range(start, end))
+
+        self.protein_idx: np.ndarray = np.array(protein_idx_list, dtype=np.int64)
+        self.ligand_idx: np.ndarray = np.array(ligand_idx_list, dtype=np.int64)
+
+        # Identify protein Cα atoms (name == "CA" after stripping whitespace)
+        if len(self.protein_idx) > 0:
+            prot_names = np.array(
+                [str(atoms[i]["name"]).strip() for i in self.protein_idx]
+            )
+            ca_mask = prot_names == "CA"
+            self.protein_ca_idx: np.ndarray = self.protein_idx[ca_mask]
+        else:
+            self.protein_ca_idx = np.array([], dtype=np.int64)
+
+        # Ligand COM (diagnostics / legacy consumers)
+        if len(self.ligand_idx) > 0:
+            ligand_com = ref[self.ligand_idx].mean(axis=0)
+        else:
+            ligand_com = np.zeros(3)
+        self._ligand_com_ref: np.ndarray = ligand_com
+
+        # Map each global atom index → protein residue id (-1 if not protein)
+        atom_residue = np.full(ref.shape[0], -1, dtype=np.int32)
+        residues = structure.residues
+        for chain in chains:
+            if int(chain["mol_type"]) != _PROTEIN_MOL_TYPE:
+                continue
+            r0 = int(chain["res_idx"])
+            rn = int(chain["res_num"])
+            for rid in range(r0, r0 + rn):
+                res = residues[rid]
+                a0 = int(res["atom_idx"])
+                ana = int(res["atom_num"])
+                atom_residue[a0 : a0 + ana] = rid
+
+        touching = _binding_site_touching_protein_atoms(
+            ref,
+            self.ligand_idx,
+            self.protein_idx,
+            cutoff_angstrom=float(pocket_radius),
+        )
+        pocket_res_ids = sorted(
+            {int(atom_residue[i]) for i in touching.tolist() if atom_residue[i] >= 0}
+        )
+
+        pocket_ca_list: list[int] = []
+        pocket_heavy_list: list[int] = []
+        for rid in pocket_res_ids:
+            res = residues[rid]
+            a0 = int(res["atom_idx"])
+            ana = int(res["atom_num"])
+            for kk in range(ana):
+                ai = a0 + kk
+                pocket_heavy_list.append(ai)
+                if str(atoms[ai]["name"]).strip() == "CA":
+                    pocket_ca_list.append(ai)
+
+        self.pocket_ca_idx = np.asarray(pocket_ca_list, dtype=np.int64)
+        self.pocket_heavy_idx = np.asarray(pocket_heavy_list, dtype=np.int64)
+
+        # H-bond proxy: N/O atoms on ligand and pocket protein
+        def _no_mask(idx_arr: np.ndarray) -> np.ndarray:
+            names = [str(atoms[i]["name"]).strip() for i in idx_arr]
+            return np.array(
+                [n.startswith("N") or n.startswith("O") for n in names], dtype=bool
+            )
+
+        if len(self.ligand_idx) > 0:
+            self.ligand_no_idx: np.ndarray = self.ligand_idx[_no_mask(self.ligand_idx)]
+        else:
+            self.ligand_no_idx = np.array([], dtype=np.int64)
+
+        if len(self.pocket_heavy_idx) > 0:
+            self.pocket_no_idx: np.ndarray = self.pocket_heavy_idx[
+                _no_mask(self.pocket_heavy_idx)
+            ]
+        else:
+            self.pocket_no_idx = np.array([], dtype=np.int64)
+
+        # Reference coordinates stored for RMSD calculation
+        if len(self.protein_ca_idx) > 0:
+            self.ref_protein_ca: np.ndarray = ref[self.protein_ca_idx].copy()
+        else:
+            self.ref_protein_ca = np.empty((0, 3), dtype=np.float64)
+
+        if len(self.pocket_ca_idx) > 0:
+            self.ref_pocket_ca: np.ndarray = ref[self.pocket_ca_idx].copy()
+        else:
+            self.ref_pocket_ca = np.empty((0, 3), dtype=np.float64)
+
+        if len(self.ligand_idx) > 0:
+            self.ref_ligand: np.ndarray = ref[self.ligand_idx].copy()
+        else:
+            self.ref_ligand = np.empty((0, 3), dtype=np.float64)
+
+        if funnel_anchor is not None:
+            self.funnel_anchor = np.asarray(funnel_anchor, dtype=np.float64)
+        else:
+            self.funnel_anchor = self._ligand_com_ref.copy()
+
+        if funnel_axis is not None:
+            axis = np.asarray(funnel_axis, dtype=np.float64)
+            norm = float(np.linalg.norm(axis))
+            self.funnel_axis = axis / norm if norm > 0.0 else np.array([0.0, 0.0, 1.0])
+        else:
+            self.funnel_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+
+# --- Funnel CVs (OneOPES plumed.dat: d1.z / radius) -------------------------
+
+def _ligand_displacement_from_funnel_anchor(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+) -> torch.Tensor:
+    """Ligand COM minus funnel anchor (Å), shape ``(3,)``."""
+    if len(indexer.ligand_idx) == 0:
+        return torch.zeros(3, device=x.device, dtype=x.dtype)
+    lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=x.device)
+    lig_com = x[lig_t].mean(dim=0)
+    anchor = torch.as_tensor(indexer.funnel_anchor, dtype=x.dtype, device=x.device)
+    return lig_com - anchor
+
+
+def funnel_proj_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Axial ligand-COM progress along ``indexer.funnel_axis`` (PLUMED ``d1.z``)."""
+    d = _ligand_displacement_from_funnel_anchor(x, indexer)
+    axis = torch.as_tensor(indexer.funnel_axis, dtype=x.dtype, device=x.device)
+    return (d * axis).sum()
+
+
+def funnel_radial_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Perpendicular ligand-COM distance from ``indexer.funnel_axis`` (PLUMED ``radius``)."""
+    d = _ligand_displacement_from_funnel_anchor(x, indexer)
+    axis = torch.as_tensor(indexer.funnel_axis, dtype=x.dtype, device=x.device)
+    axial = (d * axis).sum()
+    perp_sq = (d * d).sum() - axial * axial
+    return torch.sqrt(perp_sq.clamp(min=0.0) + 1e-24)
+
+
+def funnel_wall_value(
+    r: torch.Tensor,
+    z: torch.Tensor,
+    *,
+    alpha: float = 0.5,
+    zcc: float = 1.2,
+    rcyl: float = 0.2,
+    cone_offset: float = 1.6,
+) -> torch.Tensor:
+    """OneOPES funnel wall scalar: cone below ``zcc``, cylinder beyond."""
+    cone = r + alpha * (-cone_offset + z)
+    cyl = r - rcyl
+    return torch.where(z < zcc, cone, cyl)
+
+
+def make_funnel_proj_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return funnel_proj_from_coords(x, _idx)
+        x = _coords_torch(inp)[0]
+        return funnel_proj_from_coords(x, _idx)
+
+    _cv.__name__ = name
+    return _cv
+
+
+def make_funnel_radial_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return funnel_radial_from_coords(x, _idx)
+        x = _coords_torch(inp)[0]
+        return funnel_radial_from_coords(x, _idx)
+
+    _cv.__name__ = name
+    return _cv
+
+
+def funnel_wall_from_coords(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+    *,
+    alpha: float = 0.5,
+    # OneOPES reference nm-scale defaults: zcc=1.2, rcyl=0.2, cone_offset=1.6 (Å below).
+    zcc: float = 12.0,
+    rcyl: float = 2.0,
+    cone_offset: float = 16.0,
+) -> torch.Tensor:
+    """OneOPES funnel-wall scalar from ligand pose (Å along proj/radial)."""
+    z = funnel_proj_from_coords(x, indexer)
+    r = funnel_radial_from_coords(x, indexer)
+    return funnel_wall_value(
+        r,
+        z,
+        alpha=alpha,
+        zcc=zcc,
+        rcyl=rcyl,
+        cone_offset=cone_offset,
+    )
+
+
+def make_funnel_wall_cv(
+    name: str,
+    indexer: PoseCVIndexer,
+    *,
+    alpha: float = 0.5,
+    # OneOPES reference nm-scale defaults: zcc=1.2, rcyl=0.2, cone_offset=1.6.
+    zcc: float = 12.0,
+    rcyl: float = 2.0,
+    cone_offset: float = 16.0,
+) -> Callable:
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return funnel_wall_from_coords(
+                x,
+                _idx,
+                alpha=alpha,
+                zcc=zcc,
+                rcyl=rcyl,
+                cone_offset=cone_offset,
+            )
+        x = _coords_torch(inp)[0]
+        return funnel_wall_from_coords(
+            x,
+            _idx,
+            alpha=alpha,
+            zcc=zcc,
+            rcyl=rcyl,
+            cone_offset=cone_offset,
+        )
+
+    _cv.__name__ = name
+    return _cv
+
+
+# --- Spherical ligand CVs (vmetad-tutorial) ---------------------------------
+
+def _ligand_displacement_from_host_com(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+) -> torch.Tensor:
+    """Ligand COM minus protein Cα COM (Å), shape ``(3,)``."""
+    if len(indexer.ligand_idx) == 0 or len(indexer.protein_ca_idx) == 0:
+        return torch.zeros(3, device=x.device, dtype=x.dtype)
+    ca_t = torch.as_tensor(indexer.protein_ca_idx, dtype=torch.long, device=x.device)
+    lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=x.device)
+    host_com = x[ca_t].mean(dim=0)
+    lig_com = x[lig_t].mean(dim=0)
+    return lig_com - host_com
+
+
+def ligand_rho_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Spherical radius ``|ligand_COM - host_CA_COM|`` (Å)."""
+    return torch.linalg.norm(_ligand_displacement_from_host_com(x, indexer))
+
+
+def ligand_theta_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Polar angle ``acos(dz/rho)`` in ``[0, pi]`` (radians)."""
+    d = _ligand_displacement_from_host_com(x, indexer)
+    rho = torch.linalg.norm(d)
+    if rho < 1e-12:
+        return torch.zeros((), device=x.device, dtype=x.dtype)
+    return torch.acos((d[2] / rho).clamp(-1.0, 1.0))
+
+
+def ligand_phi_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Azimuth ``atan2(dy, dx)`` in ``(-pi, pi]`` (radians)."""
+    d = _ligand_displacement_from_host_com(x, indexer)
+    return torch.atan2(d[1], d[0])
+
+
+def _make_ligand_spherical_cv(
+    name: str,
+    indexer: PoseCVIndexer,
+    fn: Callable[[torch.Tensor, PoseCVIndexer], torch.Tensor],
+) -> Callable:
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return fn(x, _idx)
+        x = _coords_torch(inp)[0]
+        return fn(x, _idx)
+
+    _cv.__name__ = name
+    return _cv
+
+
+def make_ligand_rho_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    return _make_ligand_spherical_cv(name, indexer, ligand_rho_from_coords)
+
+
+def make_ligand_theta_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    return _make_ligand_spherical_cv(name, indexer, ligand_theta_from_coords)
+
+
+def make_ligand_phi_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    return _make_ligand_spherical_cv(name, indexer, ligand_phi_from_coords)
+
+
+# --- Ligand pose RMSD (BPMD/PLUMED TYPE=OPTIMAL convention) ----------------
+
+def _ligand_pose_rmsd_from_coords(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+) -> torch.Tensor:
+    """GPU-native ligand pose RMSD from a ``(M, 3)`` coordinate tensor.
+
+    Returns a scalar tensor on the same device as *x*.
+    """
+    dev = x.device
+    dtype = x.dtype
+
+    lig_idx_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)
+    lig_cur = x[lig_idx_t]   # (L, 3)
+    ref_lig_t = torch.as_tensor(indexer.ref_ligand, dtype=dtype, device=dev)   # (L, 3)
+
+    # Choose alignment atoms (pocket Cα preferred, fall back to all protein Cα)
+    if len(indexer.pocket_ca_idx) >= 3:
+        ca_idx = indexer.pocket_ca_idx
+        ref_ca = indexer.ref_pocket_ca
+    elif len(indexer.protein_ca_idx) >= 3:
+        ca_idx = indexer.protein_ca_idx
+        ref_ca = indexer.ref_protein_ca
+    else:
+        ca_idx = None
+        ref_ca = None
+
+    if ca_idx is not None:
+        ca_idx_t = torch.as_tensor(ca_idx, dtype=torch.long, device=dev)
+        ca_cur = x[ca_idx_t]
+        ref_ca_t = torch.as_tensor(ref_ca, dtype=dtype, device=dev)
+        if torch.isfinite(ca_cur).all():
+            R, c_mob, c_ref = _kabsch_rotation_torch(ca_cur, ref_ca_t)
+            lig_aligned = (lig_cur - c_mob) @ R.T + c_ref
+        else:
+            lig_aligned = lig_cur
+    else:
+        lig_aligned = lig_cur
+
+    diff_sq = ((lig_aligned - ref_lig_t) ** 2).sum(dim=-1).mean()
+    return torch.sqrt(diff_sq + 1e-24)
+
+
+def ligand_pose_rmsd(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
+    """RMSD of ligand heavy atoms from initial pose, after GPU Kabsch-aligning Cα.
+
+    Returns a scalar tensor on the snapshot's device.
+    """
+    if len(indexer.ligand_idx) == 0:
+        return torch.zeros(())
+    x = _coords_torch(snapshot)[0]
+    if not torch.isfinite(x).all():
+        return torch.tensor(1e3, device=x.device, dtype=x.dtype)
+    return _ligand_pose_rmsd_from_coords(x, indexer)
+
+
+def make_ligand_pose_rmsd_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    """Return a CV callable ``(coords_or_frame) -> Tensor`` for ligand pose RMSD."""
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return _ligand_pose_rmsd_from_coords(x, _idx)
+        return ligand_pose_rmsd(inp, _idx)
+
+    _cv.__name__ = name
+    return _cv
+
+
+# --- Ligand-pocket distance (PLUMED COM + DISTANCE) ------------------------
+
+def _ligand_pocket_distance_from_coords(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+) -> torch.Tensor:
+    """Distance between ligand COM and binding-site heavy-atom COM (Å)."""
+    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+        return torch.zeros((), device=x.device, dtype=x.dtype)
+    dev = x.device
+    lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)
+    site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)
+    lig_com = x[lig_t].mean(dim=0)
+    site_com = x[site_t].mean(dim=0)
+    return torch.linalg.norm(lig_com - site_com)
+
+
+def ligand_pocket_distance(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
+    """Euclidean distance between ligand COM and binding-site heavy-atom COM.
+
+    Follows the PLUMED pattern ``COM ATOMS=ligand`` + ``COM ATOMS=pocket``
+    + ``DISTANCE`` between the two virtual atoms.
+    """
+    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+        return torch.zeros(())
+    x = _coords_torch(snapshot)[0]
+    if not torch.isfinite(x).all():
+        return torch.tensor(1e3, device=x.device, dtype=x.dtype)
+    return _ligand_pocket_distance_from_coords(x, indexer)
+
+
+def make_ligand_pocket_distance_cv(name: str, indexer: PoseCVIndexer) -> Callable:
+    """Return a CV callable ``(coords_or_frame) -> Tensor`` for ligand-pocket distance."""
+    def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            if not torch.isfinite(x).all():
+                return _nonfinite_cv_penalty(x)
+            return _ligand_pocket_distance_from_coords(x, _idx)
+        return ligand_pocket_distance(inp, _idx)
+
+    _cv.__name__ = name
+    return _cv
+
+
+# --- Protein-ligand contact count (PLUMED COORDINATION style) ---------------
+
+def _prot_lig_contacts_from_coords(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+    r0: float = 3.5,
+) -> torch.Tensor:
+    """GPU-native protein-ligand contacts from a ``(M, 3)`` tensor."""
+    dev = x.device
+    prot_coords = x[torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)]
+    lig_coords = x[torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)]
+    dists = torch.cdist(prot_coords.unsqueeze(0), lig_coords.unsqueeze(0))[0]
+    ratio = dists / r0
+    r6 = ratio.pow(6)
+    r12 = ratio.pow(12)
+    num = 1.0 - r6
+    den = 1.0 - r12
+    degenerate = den.abs() < 1e-9
+    s = torch.where(degenerate, torch.full_like(num, 0.5), num / (den + 1e-30))
+    return s.clamp(0.0, 1.0).sum()
+
+
+def protein_ligand_contacts(
+    snapshot,
+    indexer: PoseCVIndexer,
+    r0: float = 3.5,
+) -> torch.Tensor:
+    """PLUMED COORDINATION-style contact count as a scalar tensor on the snapshot's device."""
+    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+        return torch.zeros(())
+    x = _coords_torch(snapshot)[0]
+    return _prot_lig_contacts_from_coords(x, indexer, r0)
+
+
+def make_protein_ligand_contacts_cv(
+    name: str,
+    indexer: PoseCVIndexer,
+    r0: float = 3.5,
+) -> Callable:
+    """Return a CV callable ``(coords_or_frame) -> Tensor`` for protein-ligand contacts."""
+    def _cv(inp, _idx=indexer, _r0=r0) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = _as_coords_2d(inp)
+            return _prot_lig_contacts_from_coords(x, _idx, _r0)
+        return protein_ligand_contacts(inp, _idx, _r0)
+
+    _cv.__name__ = name
+    return _cv
+
+
+# --- H-bond count (distance-only proxy, no explicit H) ---------------------
+
+def protein_ligand_hbond_count(
+    snapshot,
+    indexer: PoseCVIndexer,
+    cutoff: float = 3.5,
+) -> torch.Tensor:
+    """H-bond proxy count as a scalar tensor on the snapshot's device."""
+    if len(indexer.ligand_no_idx) == 0 or len(indexer.pocket_no_idx) == 0:
+        return torch.zeros(())
+
+    x = _coords_torch(snapshot)[0]
+    dev = x.device
+    prot_no = x[torch.as_tensor(indexer.pocket_no_idx, dtype=torch.long, device=dev)]
+    lig_no = x[torch.as_tensor(indexer.ligand_no_idx, dtype=torch.long, device=dev)]
+
+    with torch.no_grad():
+        dists = torch.cdist(prot_no.unsqueeze(0), lig_no.unsqueeze(0))[0]
+        return (dists < cutoff).sum().to(x.dtype)
+
+
+def make_protein_ligand_hbond_count_cv(
+    name: str,
+    indexer: PoseCVIndexer,
+    cutoff: float = 3.5,
+) -> Callable:
+    """Return a CV callable ``(coords_or_frame) -> Tensor`` for H-bond count."""
+    def _cv(inp, _idx=indexer, _cutoff=cutoff) -> torch.Tensor:
+        if isinstance(inp, torch.Tensor):
+            x = inp[0] if inp.dim() == 3 else inp
+            dev = x.device
+            prot_no = x[torch.as_tensor(_idx.pocket_no_idx, dtype=torch.long, device=dev)]
+            lig_no = x[torch.as_tensor(_idx.ligand_no_idx, dtype=torch.long, device=dev)]
+            dists = torch.cdist(prot_no.unsqueeze(0), lig_no.unsqueeze(0))[0]
+            return (dists < _cutoff).sum().to(x.dtype)
+        return protein_ligand_hbond_count(inp, _idx, _cutoff)
+
+    _cv.__name__ = name
+    return _cv

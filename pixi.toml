@@ -1,0 +1,68 @@
+[workspace]
+name = "tps-cofolding"
+channels = ["https://prefix.dev/conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.11.*"
+numpy = ">=2.0,<2.3"
+scipy = "1.13.1.*"
+pandas = ">=2.2.2"
+matplotlib = "*"
+networkx = "*"
+mdtraj = "*"
+setuptools = "*"
+pip = "*"
+# Core enhanced-sampling engine (kernel + CLI). Version matches the pinned
+# third_party/plumed2 submodule (v2.10). The Python bindings (pip "plumed")
+# are ABI-stable across PLUMED kernel versions via PLUMED_KERNEL, so we take
+# the kernel from conda-forge and the wrapper from PyPI (see pyproject.toml
+# "plumed" extra) rather than the older conda-forge "py-plumed" (2.9.x only).
+plumed = "2.10.*"
+
+[pypi-dependencies]
+tps-cofolding = { path = ".", editable = true }
+pytest = ">=7"
+hypothesis = ">=6"
+
+[feature.gpu.system-requirements]
+cuda = "12.0"
+
+[feature.gpu.dependencies]
+pytorch-gpu = ">=2.10"
+cuda-version = "12.9.*"
+
+# Compiler toolchain matching the conda-forge "plumed" build, used only to
+# compile optional PLUMED modules (e.g. "opes", default-off upstream and not
+# included in the conda-forge binary) as LOAD-able plugins via `plumed
+# mklib`-equivalent commands. See scripts/build_plumed_opes.sh. Kept as a
+# separate feature/environment so the default runtime env stays lean.
+[feature.plumed-build.dependencies]
+gxx_linux-64 = "14.*"
+gcc_linux-64 = "14.*"
+plumed = "2.10.*"
+
+[environments]
+default = ["gpu"]
+gpu = ["gpu"]
+plumed-build = ["plumed-build"]
+
+[tasks]
+install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed]' && python -m pip install -e third_party/boltz"
+test = "pytest tests/ -m 'not integration and not cuda' -q"
+test-cuda = "pytest tests/ -m cuda -q"
+doctor = "python scripts/doctor.py"
+
+[activation.env]
+TPS_COFOLDING_REPO_ROOT = "$PIXI_PROJECT_ROOT"
+TPS_COFOLDING_CACHE_ROOT = "$PIXI_PROJECT_ROOT/.cache"
+# ABI-stable indirection so the pip "plumed" python wrapper (pyproject.toml
+# "plumed" extra) finds the conda-forge "plumed" kernel installed in this env.
+PLUMED_KERNEL = "$CONDA_PREFIX/lib/libplumedKernel.so"
+BOLTZ_CACHE = "$PIXI_PROJECT_ROOT/.cache/boltz"
+XDG_CACHE_HOME = "$PIXI_PROJECT_ROOT/.cache/xdg"
+TORCH_HOME = "$PIXI_PROJECT_ROOT/.cache/torch"
+HF_HOME = "$PIXI_PROJECT_ROOT/.cache/huggingface"
+TRITON_CACHE_DIR = "$PIXI_PROJECT_ROOT/.cache/triton"
+TORCH_EXTENSIONS_DIR = "$PIXI_PROJECT_ROOT/.cache/torch_extensions"
+WANDB_DIR = "$PIXI_PROJECT_ROOT/.cache/wandb"

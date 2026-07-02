@@ -1,56 +1,144 @@
-# Third-party dependencies
+# tps-cofolding
 
-All vendored code lives under `third_party/`. **Runtime vs reference tiers** are declared in [`manifest.yaml`](manifest.yaml) and checked by `genai-tps doctor`.
+Standalone library and CLI for **TPS + OPES** free energy landscape (FES) evaluation with **pretrained Boltz-2**, compared against MD reference FES on three benchmarks:
 
-## Runtime (required for setup)
+| Benchmark | Demo target | CVs |
+|-----------|-------------|-----|
+| **TorchMD** | `chignolin` | Cα Rg × RMSD |
+| **GB99dms** | `ubiquitin` | Cα Rg × RMSD |
+| **MDD** | `1a9u` | ligand RMSD × contacts |
 
-| Tier | Path | Role |
-|------|------|------|
-| required | `openmm/` | Fork OpenMM (AMOEBA, CUDA, tensor bridge) |
-| required | `boltz/` | Boltz-2 structure/diffusion backbone |
-| gpu | `openmm/plugins/tensor_bridge/` | `openmm_cuda_bridge` PyTorch extension |
+Primary model FES metric: **OPES kernel STATE** (PLUMED `FES_from_State` parity). See [`docs/opes_postprocessing.md`](docs/opes_postprocessing.md).
 
-Initialize runtime submodules:
+## Setup
 
-```bash
-git submodule update --init third_party/openmm third_party/boltz
-```
-
-Optional reference-only checkouts (papers, benchmarks — **not** required for `pixi install -e gpu-light`):
+Recommended (self-contained pixi workspace):
 
 ```bash
-git submodule update --init --recursive third_party/adjoint_sampling  # example
+cd tps-cofolding
+bash scripts/pixi/install_project.sh          # installs pixi, submodule, GPU env
+source scripts/pixi/env.sh
+pixi shell
 ```
 
-See [`manifest.yaml`](manifest.yaml) for the full reference list.
-
-## Reference (optional)
-
-| Path | Role |
-|------|------|
-| `adjoint_sampling/` | Adjoint Sampling reference |
-| `equiformer_v3/` | Equivariant model reference |
-| `plinder/`, `runs-n-poses/` | PLINDER benchmark data |
-| `openmm-torch/`, `openmmforcefields/` | Upstream references (not fork builds) |
-
-## Native builds (pixi)
-
-OpenMM and the CUDA bridge are built with pixi tasks (see [`docs/setup.md`](../docs/setup.md)):
+Or step-by-step:
 
 ```bash
-pixi run build-native
+source scripts/pixi/env.sh
+git submodule update --init third_party/boltz third_party/plumed2
+pixi install -e default
+pixi run install-extras
 ```
 
-Optional rattler-build recipes live under [`../packages/`](../packages/) for advanced packaging.
-
-## Migration note
-
-The former `md/` directory was merged here. After pulling:
+Alternative (pip only):
 
 ```bash
-git submodule sync --recursive
-git submodule update --init third_party/mace third_party/graph_electrostatics third_party/ddX
-pixi install -e gpu-full
+git submodule update --init third_party/boltz third_party/plumed2
+pip install -e ".[boltz,dev,cli,allatom,analysis]"
+pip install -e third_party/boltz
+export BOLTZ_CACHE="${BOLTZ_CACHE:-$PWD/.cache/boltz}"
 ```
 
-> **Note**: MACE/ddX/graph_longrange energy teacher dependencies have been temporarily deprecated. The migration instructions above reference the legacy setup. For current setup, only `openmm` and `boltz` runtime submodules are required.# tps-cofolding
+## Enhanced sampling (PLUMED2)
+
+TPS proposal moves drive a live PLUMED kernel: **one accepted/rejected MC step = one PLUMED tick** (kMC time). GPU-computed CVs are passed through PLUMED's **`EXTRACV`** interface — no dummy atoms. See [`docs/plumed_bias.md`](docs/plumed_bias.md) for full bias YAML examples.
+
+Configure enhanced sampling in the campaign YAML under a unified **`bias:`** block (replaces scattered `opes:` keys and CLI flags such as `--barrier`, `--biasfactor`, `--opes-pace`):
+
+```yaml
+bias:
+  engine: plumed          # plumed (default) | torch
+  method: opes_metad      # opes_metad | opes_explore | metad | restraint
+  kbt: 2.4943398
+  pace: 1                 # deposit every N MC steps (use 1 for eval)
+  cvs: [rg, rmsd]
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+```
+
+- **`engine: plumed`** — delegates bias math to PLUMED (any supported method). OPES actions require the compiled plugin (below).
+- **`engine: torch`** — GPU-native **`TorchOPESBias`** / harmonic umbrella; dependency-free **fallback and numerical-parity oracle** when PLUMED is unavailable or for regression checks.
+- **Method swap** — e.g. OPES → umbrella: change `method: restraint` and `params: {at: 0.0, kappa: 500.0}` (one-line config change; see [`docs/plumed_bias.md`](docs/plumed_bias.md)).
+
+**OPES plugin** (once per environment; conda-forge `plumed` does not ship the upstream `opes` module):
+
+```bash
+pixi run -e plumed-build bash scripts/build_plumed_opes.sh
+# -> .cache/plumed_modules/Opes.so (or $TPS_COFOLDING_PLUMED_OPES_LIB)
+```
+
+**Environment check:**
+
+```bash
+pixi run doctor          # required: package, submodules, boltz; optional: PLUMED kernel, CUDA
+pixi run doctor --strict # fail if PLUMED or CUDA missing
+```
+
+## Quickstart (TorchMD — smallest demo)
+
+```bash
+# 1) Download reference MD + build native X1 cache
+tps-cofolding prep torchmd --target chignolin
+
+# 2) MD reference FES
+tps-cofolding ref-fes torchmd --target chignolin -o outputs/ref_fes/chignolin
+
+# 3) TPS+OPES model FES (Boltz-2 only)
+tps-cofolding eval torchmd --target chignolin \
+  --yaml data/campaigns/eval/torchmd_tps_boltz_eval.yaml \
+  --reference-fes outputs/ref_fes/chignolin/fes_rg_rmsd.npz \
+  -o outputs/tps_fes/chignolin
+```
+
+## GB99dms (ubiquitin)
+
+```bash
+# Download Zenodo trajectories (see scripts/download_gb99dms_zenodo.sh)
+tps-cofolding prep gb99dms --target ubiquitin --skip-msa
+tps-cofolding ref-fes gb99dms --target ubiquitin -o outputs/ref_fes/ubiquitin
+tps-cofolding eval gb99dms --target ubiquitin \
+  --yaml data/campaigns/eval/gb99dms_tps_boltz_eval.yaml \
+  --reference-fes outputs/ref_fes/ubiquitin/fes_rg_rmsd.npz \
+  -o outputs/tps_fes/ubiquitin
+```
+
+## MDD (1a9u)
+
+```bash
+tps-cofolding prep mdd --target 1a9u
+tps-cofolding ref-fes mdd --target 1a9u -o outputs/ref_fes/1a9u
+tps-cofolding eval mdd --target 1a9u \
+  --yaml data/campaigns/eval/mdd_tps_boltz_eval.yaml \
+  --boltz-yaml data/boltz_yamls/mdd/tps_panel/1a9u.yaml \
+  --reference-fes outputs/ref_fes/1a9u/fes_ligand_rmsd_ligand_contacts.npz \
+  -o outputs/tps_fes/1a9u
+```
+
+Legacy thin wrappers remain under `scripts/` (e.g. `eval_gb99dms_tps_fes.py`).
+
+## Tests
+
+CPU/mock tests (no Zenodo data required):
+
+```bash
+source scripts/pixi/env.sh
+pixi run test
+# or: pytest tests/ -m "not integration and not cuda"
+```
+
+GPU tests (skipped automatically when CUDA is unavailable):
+
+```bash
+pixi run test-cuda
+```
+
+Integration tests gated on `TPS_COFOLDING_ZENODO_DATA=1`.
+
+## Scope (v1)
+
+- Pretrained **Boltz-2 only** — no adjoint/BM checkpoint loading
+- Forward kernel: `BoltzHeunKernel` only (no fine-tuned controller)
+- Benchmarks: GB99dms, MDD, TorchMD
+
+Extracted from [cofolding-boltzmann](https://github.com/) via `scripts/extract_from_monorepo.sh`.

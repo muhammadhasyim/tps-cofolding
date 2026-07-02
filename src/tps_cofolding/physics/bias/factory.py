@@ -1,0 +1,331 @@
+"""Config-driven ``EnhancedSamplingBias`` factory.
+
+Turns a ``bias:`` YAML block into a bias object, so swapping OPES for
+umbrella sampling, standard metadynamics, OPES-explore, etc. is a config
+change rather than new code::
+
+    bias:
+      engine: plumed            # plumed | torch
+      method: opes_metad        # opes_metad | opes_explore | opes_multithermal | metad | restraint
+      kbt: 2.4943398
+      pace: 1
+      params: {barrier: 50.0, biasfactor: 10.0}   # or {at: 0.0, kappa: 500.0}
+      cvs: [rg, rmsd]
+
+``engine: torch`` uses :class:`~tps_cofolding.physics.bias.opes_gpu.TorchOPESBias`
+(or :class:`~tps_cofolding.physics.bias.umbrella.HarmonicUmbrellaBias` for
+``method: restraint``) -- the GPU-native, dependency-free fallback and
+numerical-parity oracle. ``engine: plumed`` uses
+:class:`~tps_cofolding.physics.bias.plumed_bias.PlumedBias`, delegating the
+bias math to a live PLUMED kernel so any PLUMED sampling method is
+available for free (only the input-line template needs updating, see
+:func:`tps_cofolding.physics.bias.plumed_bias.build_plumed_input_line`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from tps_cofolding.physics.bias import EnhancedSamplingBias
+from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
+from tps_cofolding.physics.bias.walls import (
+    CompositeBias,
+    WallSpec,
+    build_wall_biases,
+    wall_specs_from_dicts,
+)
+
+__all__ = [
+    "BiasConfig",
+    "WallSpec",
+    "bias_config_from_campaign",
+    "build_bias",
+    "build_bias_from_config",
+    "composite_cv_names_for_bias",
+    "load_bias_from_campaign_yaml",
+    "replica_configs_from_campaign",
+    "resolve_bias_config_from_campaign",
+]
+
+_TORCH_OPES_METHODS = {"opes_metad", "opes_explore"}
+
+
+@dataclass(frozen=True)
+class BiasConfig:
+    """Parsed form of a ``bias:`` YAML block."""
+
+    engine: str = "torch"
+    method: str = "opes_metad"
+    cvs: tuple[str, ...] = ()
+    kbt: float = 2.4943398
+    pace: int = 1
+    params: dict[str, Any] = field(default_factory=dict)
+    walls: tuple[WallSpec, ...] = ()
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BiasConfig":
+        walls_raw = data.get("walls")
+        walls: tuple[WallSpec, ...] = ()
+        if walls_raw is not None:
+            if not isinstance(walls_raw, list):
+                raise ValueError("bias config 'walls' must be a list")
+            walls = wall_specs_from_dicts(walls_raw)
+        return cls(
+            engine=str(data.get("engine", "torch")).strip().lower(),
+            method=str(data.get("method", "opes_metad")).strip().lower(),
+            cvs=tuple(str(c) for c in data.get("cvs", ())),
+            kbt=float(data.get("kbt", 2.4943398)),
+            pace=int(data.get("pace", 1)),
+            params=dict(data.get("params") or {}),
+            walls=walls,
+        )
+
+
+def build_bias(
+    cvs: Sequence[str],
+    *,
+    engine: str = "torch",
+    method: str = "opes_metad",
+    kbt: float,
+    pace: int = 1,
+    params: dict[str, Any] | None = None,
+    walls: Sequence[WallSpec] | None = None,
+    device: str = "cpu",
+    **engine_kwargs: Any,
+) -> EnhancedSamplingBias:
+    """Build an :class:`EnhancedSamplingBias` for ``method`` on ``cvs``.
+
+    Parameters
+    ----------
+    cvs
+        Names of the collective variables the bias acts on (order matters:
+        it is the ``ARG=`` order for ``engine=plumed``, and fixes ``ndim``
+        for ``engine=torch``).
+    engine
+        ``"torch"`` (GPU-native :class:`TorchOPESBias` / :class:`HarmonicUmbrellaBias`,
+        the default/fallback) or ``"plumed"`` (delegate to a live PLUMED kernel).
+    method
+        ``"opes_metad"``, ``"opes_explore"``, ``"opes_multithermal"``, ``"metad"``, or ``"restraint"``.
+        ``engine=torch`` only implements ``opes_metad``/``opes_explore``/``restraint``
+        (no torch-native standard metadynamics or multithermal; use ``engine=plumed``).
+    params
+        Method-specific keyword parameters, e.g. ``{"barrier": 50.0, "biasfactor": 10.0}``
+        for OPES/metadynamics, or ``{"at": 0.0, "kappa": 500.0}`` for restraint.
+    walls
+        Optional one-sided walls ``[{cv, at, kappa, kind: upper|lower}, ...]``.
+    device
+        Torch device for ``engine=torch``; ignored for ``engine=plumed`` (CPU-only kernel).
+    **engine_kwargs
+        Passed through to the underlying engine constructor (e.g.
+        ``opes_module_path=...`` / ``log_file=...`` for ``engine=plumed``).
+    """
+    engine = engine.strip().lower()
+    method = method.strip().lower()
+    params = dict(params or {})
+    wall_specs = tuple(walls or ())
+    cv_names = tuple(cvs)
+    ndim = len(cv_names)
+    if ndim == 0:
+        raise ValueError("build_bias requires at least one CV name")
+    composite_cv_names = tuple(
+        dict.fromkeys([*cv_names, *(spec.cv for spec in wall_specs)]),
+    )
+
+    if engine == "torch":
+        if method == "restraint":
+            if ndim != 1:
+                raise ValueError(
+                    f"engine=torch method=restraint supports a single scalar CV, got {list(cvs)!r}",
+                )
+            main: EnhancedSamplingBias = HarmonicUmbrellaBias(
+                center=float(params.get("at", params.get("center", 0.0))),
+                kappa=float(params.get("kappa", 1.0)),
+                kbt=float(kbt),
+            )
+        elif method == "opes_multithermal":
+            raise ValueError(
+                "engine=torch does not implement opes_multithermal (OPES_EXPANDED + ECV_MULTITHERMAL); "
+                "use engine=plumed",
+            )
+        elif method not in _TORCH_OPES_METHODS:
+            raise ValueError(
+                f"engine=torch supports methods {sorted({*_TORCH_OPES_METHODS, 'restraint'})}, got {method!r} "
+                "(use engine=plumed for metad or other PLUMED-only methods)",
+            )
+        else:
+            opes_kwargs: dict[str, Any] = dict(engine_kwargs)
+            if "epsilon" in params:
+                opes_kwargs["epsilon"] = float(params["epsilon"])
+            if "compression_threshold" in params:
+                opes_kwargs["compression_threshold"] = float(params["compression_threshold"])
+            if "fixed_sigma" in params:
+                opes_kwargs["fixed_sigma"] = params["fixed_sigma"]
+            elif "sigma" in params:
+                opes_kwargs["fixed_sigma"] = params["sigma"]
+            if "sigma_min" in params:
+                opes_kwargs["sigma_min"] = params["sigma_min"]
+            if "no_zed" in params:
+                opes_kwargs["no_zed"] = bool(params["no_zed"])
+            if "deposition_mode" in params:
+                opes_kwargs["deposition_mode"] = str(params["deposition_mode"])
+            if "max_bias_height_kbt" in params:
+                opes_kwargs["max_bias_height_kbt"] = float(params["max_bias_height_kbt"])
+            if "cv_period" in params:
+                opes_kwargs["cv_period"] = params["cv_period"]
+            if "kernel_cutoff" in params:
+                opes_kwargs["kernel_cutoff"] = float(params["kernel_cutoff"])
+            if "nlist_distance" in params:
+                opes_kwargs["nlist_distance"] = float(params["nlist_distance"])
+            main = TorchOPESBias(
+                ndim=ndim,
+                kbt=float(kbt),
+                barrier=float(params.get("barrier", 5.0)),
+                biasfactor=float(params.get("biasfactor", 10.0)),
+                pace=int(pace),
+                explore=(method == "opes_explore"),
+                device=device,
+                **opes_kwargs,
+            )
+        if not wall_specs:
+            return main
+        return CompositeBias(
+            main,
+            build_wall_biases(wall_specs, composite_cv_names, kbt=float(kbt)),
+            cv_names=composite_cv_names,
+            main_ndim=ndim,
+        )
+
+    if engine == "plumed":
+        from tps_cofolding.physics.bias.plumed_bias import PlumedBias
+
+        plumed_cvs = composite_cv_names if wall_specs else cv_names
+        if method == "opes_multithermal" and len(plumed_cvs) == 0:
+            plumed_cvs = (str(params.get("energy_cv", "ene")),)
+        return PlumedBias(
+            plumed_cvs,
+            kbt=float(kbt),
+            method=method,
+            params=params,
+            pace=int(pace),
+            walls=wall_specs,
+            **engine_kwargs,
+        )
+
+    raise ValueError(f"Unknown bias engine {engine!r}; choose 'torch' or 'plumed'"        )
+
+
+def composite_cv_names_for_bias(bias_cfg: BiasConfig) -> tuple[str, ...]:
+    """CV evaluation order: OPES bias CVs plus any wall-only derived CVs."""
+    names = list(bias_cfg.cvs)
+    for wall in bias_cfg.walls:
+        if wall.cv not in names:
+            names.append(wall.cv)
+    return tuple(names)
+
+
+def build_bias_from_config(
+    config: dict[str, Any] | BiasConfig,
+    *,
+    device: str = "cpu",
+    **engine_kwargs: Any,
+) -> EnhancedSamplingBias:
+    """Build a bias from a parsed ``bias:`` YAML block (dict or :class:`BiasConfig`)."""
+    cfg = config if isinstance(config, BiasConfig) else BiasConfig.from_dict(config)
+    return build_bias(
+        cfg.cvs,
+        engine=cfg.engine,
+        method=cfg.method,
+        kbt=cfg.kbt,
+        pace=cfg.pace,
+        params=cfg.params,
+        walls=cfg.walls,
+        device=device,
+        **engine_kwargs,
+    )
+
+
+def bias_config_from_campaign(cfg: dict[str, Any]) -> BiasConfig:
+    """Parse ``bias:`` from a campaign config, falling back to legacy ``opes:``."""
+    bias = cfg.get("bias")
+    if bias is not None:
+        if not isinstance(bias, dict):
+            raise ValueError("campaign config 'bias' must be a mapping")
+        return BiasConfig.from_dict(bias)
+
+    opes = cfg.get("opes") or {}
+    if not opes:
+        return BiasConfig()
+
+    params: dict[str, Any] = {}
+    if "barrier" in opes:
+        params["barrier"] = opes["barrier"]
+    if "biasfactor" in opes:
+        params["biasfactor"] = opes["biasfactor"]
+    cvs = opes.get("bias_cv") or opes.get("cvs") or ()
+    return BiasConfig(
+        kbt=float(opes.get("kbt", 2.4943398)),
+        pace=int(opes.get("pace", 1)),
+        cvs=tuple(str(c) for c in cvs),
+        params=params,
+    )
+
+
+def _merge_bias_cli_overrides(
+    base: BiasConfig,
+    cli_overrides: dict[str, Any],
+) -> BiasConfig:
+    if not cli_overrides:
+        return base
+    data: dict[str, Any] = {
+        "engine": base.engine,
+        "method": base.method,
+        "cvs": list(base.cvs),
+        "kbt": base.kbt,
+        "pace": base.pace,
+        "params": dict(base.params),
+        "walls": [
+            {"cv": w.cv, "at": w.at, "kappa": w.kappa, "kind": w.kind}
+            for w in base.walls
+        ],
+    }
+    for key in ("engine", "method", "kbt", "pace"):
+        if key in cli_overrides and cli_overrides[key] is not None:
+            data[key] = cli_overrides[key]
+    if "cvs" in cli_overrides and cli_overrides["cvs"] is not None:
+        data["cvs"] = list(cli_overrides["cvs"])
+    extra_params = cli_overrides.get("params")
+    if extra_params:
+        data["params"] = {**data["params"], **extra_params}
+    return BiasConfig.from_dict(data)
+
+
+def resolve_bias_config_from_campaign(
+    cfg: dict[str, Any],
+    cli_overrides: dict[str, Any] | None = None,
+) -> BiasConfig:
+    """Resolve a :class:`BiasConfig` from campaign YAML with optional CLI overrides."""
+    return _merge_bias_cli_overrides(bias_config_from_campaign(cfg), cli_overrides or {})
+
+
+def load_bias_from_campaign_yaml(
+    cfg: dict[str, Any],
+    *,
+    device: str = "cpu",
+    cli_overrides: dict[str, Any] | None = None,
+    **engine_kwargs: Any,
+) -> EnhancedSamplingBias:
+    """Build a bias from campaign YAML (``bias:`` or legacy ``opes:``) plus CLI overrides."""
+    resolved = resolve_bias_config_from_campaign(cfg, cli_overrides)
+    return build_bias_from_config(resolved, device=device, **engine_kwargs)
+
+
+def replica_configs_from_campaign(cfg: dict[str, Any]):
+    """Parse ``replicas:`` from a campaign YAML (delegates to replica_config)."""
+    from tps_cofolding.evaluation.tps.replica_config import (
+        replica_configs_from_campaign as _parse,
+    )
+
+    return _parse(cfg)

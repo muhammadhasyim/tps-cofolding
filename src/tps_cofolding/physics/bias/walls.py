@@ -1,0 +1,211 @@
+"""One-sided harmonic walls (PLUMED UPPER_WALLS / LOWER_WALLS style).
+
+Wall potentials on a scalar collective variable:
+
+    upper: V(x) = 0.5 * kappa * max(0, x - at)^2
+    lower: V(x) = 0.5 * kappa * max(0, at - x)^2
+
+Metropolis acceptance uses the same exp(-Delta V / kBT) form as
+:class:`~tps_cofolding.physics.bias.umbrella.HarmonicUmbrellaBias`.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+import torch
+
+from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
+
+__all__ = [
+    "CompositeBias",
+    "OneSidedWallBias",
+    "WallSpec",
+    "lower_wall_energy",
+    "upper_wall_energy",
+    "wall_specs_from_dicts",
+]
+
+_LOG_OVERFLOW_GUARD = 700.0
+
+
+def upper_wall_energy(cv: float, *, at: float, kappa: float) -> float:
+    """Return 0.5 * kappa * max(0, cv - at)^2."""
+    delta = max(0.0, float(cv) - float(at))
+    return 0.5 * float(kappa) * delta * delta
+
+
+def lower_wall_energy(cv: float, *, at: float, kappa: float) -> float:
+    """Return 0.5 * kappa * max(0, at - cv)^2."""
+    delta = max(0.0, float(at) - float(cv))
+    return 0.5 * float(kappa) * delta * delta
+
+
+@dataclass(frozen=True)
+class WallSpec:
+    """One wall on a named scalar CV."""
+
+    cv: str
+    at: float
+    kappa: float
+    kind: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "WallSpec":
+        kind = str(data["kind"]).strip().lower()
+        if kind not in {"upper", "lower"}:
+            raise ValueError(f"wall kind must be 'upper' or 'lower', got {kind!r}")
+        return cls(
+            cv=str(data["cv"]),
+            at=float(data["at"]),
+            kappa=float(data["kappa"]),
+            kind=kind,
+        )
+
+
+def wall_specs_from_dicts(items: Sequence[dict[str, Any]] | None) -> tuple[WallSpec, ...]:
+    if not items:
+        return ()
+    return tuple(WallSpec.from_dict(item) for item in items)
+
+
+def _scalar_cv_at(cv: CVValue, index: int) -> float:
+    if isinstance(cv, torch.Tensor):
+        flat = cv.detach().reshape(-1)
+        if flat.numel() <= index:
+            raise ValueError(f"CV tensor has {flat.numel()} values, need index {index}")
+        return float(flat[index].item())
+    if isinstance(cv, (list, tuple)):
+        return float(cv[index])
+    if index != 0:
+        raise ValueError(f"scalar CV value cannot satisfy wall index {index}")
+    return float(cv)
+
+
+@dataclass
+class OneSidedWallBias:
+    """Fixed one-sided wall on one scalar CV dimension."""
+
+    cv_index: int
+    at: float
+    kappa: float
+    kind: str
+    kbt: float
+
+    def wall_energy(self, cv: float) -> float:
+        if self.kind == "upper":
+            return upper_wall_energy(cv, at=self.at, kappa=self.kappa)
+        if self.kind == "lower":
+            return lower_wall_energy(cv, at=self.at, kappa=self.kappa)
+        raise ValueError(f"unknown wall kind {self.kind!r}")
+
+    def compute_acceptance_factor(
+        self,
+        cv_old: CVValue,
+        cv_new: CVValue,
+    ) -> torch.Tensor:
+        old = _scalar_cv_at(cv_old, self.cv_index)
+        new = _scalar_cv_at(cv_new, self.cv_index)
+        v_old = self.wall_energy(old)
+        v_new = self.wall_energy(new)
+        exponent = -(v_new - v_old) / float(self.kbt)
+        exponent = max(-_LOG_OVERFLOW_GUARD, min(_LOG_OVERFLOW_GUARD, exponent))
+        return torch.exp(torch.tensor(exponent, dtype=torch.float64))
+
+    def update(self, cv_committed: CVValue, mc_step: int) -> None:
+        """Walls are static; nothing to advance per kMC tick."""
+
+
+def _coerce_factor(value: float | torch.Tensor) -> torch.Tensor:
+    if isinstance(value, torch.Tensor):
+        return value
+    return torch.tensor(float(value), dtype=torch.float64)
+
+
+def _slice_cv_for_main(cv: CVValue, main_ndim: int) -> CVValue:
+    """Return the leading ``main_ndim`` components for the primary OPES bias."""
+    if isinstance(cv, torch.Tensor):
+        flat = cv.reshape(-1)
+        if flat.numel() < main_ndim:
+            raise ValueError(
+                f"CV tensor has {flat.numel()} values, need {main_ndim} for main bias",
+            )
+        return flat[:main_ndim]
+    if isinstance(cv, (list, tuple)):
+        return cv[:main_ndim]
+    if main_ndim != 1:
+        raise ValueError(f"scalar CV value cannot satisfy main_ndim={main_ndim}")
+    return cv
+
+
+@dataclass
+class CompositeBias:
+    """Combine a primary enhanced-sampling bias with static one-sided walls."""
+
+    main: EnhancedSamplingBias
+    walls: list[OneSidedWallBias]
+    cv_names: tuple[str, ...]
+    main_ndim: int
+
+    def compute_acceptance_factor(
+        self,
+        cv_old: CVValue,
+        cv_new: CVValue,
+    ) -> torch.Tensor:
+        cv_old_main = _slice_cv_for_main(cv_old, self.main_ndim)
+        cv_new_main = _slice_cv_for_main(cv_new, self.main_ndim)
+        factor = _coerce_factor(
+            self.main.compute_acceptance_factor(cv_old_main, cv_new_main),
+        )
+        for wall in self.walls:
+            factor = factor * wall.compute_acceptance_factor(cv_old, cv_new)
+        return factor
+
+    def update(self, cv_committed: CVValue, mc_step: int) -> None:
+        self.main.update(_slice_cv_for_main(cv_committed, self.main_ndim), mc_step)
+        for wall in self.walls:
+            wall.update(cv_committed, mc_step)
+
+    @property
+    def n_kernels(self) -> int:
+        """Delegate to the primary bias (OPES/metad); walls are static."""
+        return int(getattr(self.main, "n_kernels", 0))
+
+    @property
+    def kbt(self) -> float:
+        return float(getattr(self.main, "kbt", 1.0))
+
+    def evaluate(self, cv: CVValue) -> torch.Tensor:
+        """Bias potential at ``cv`` from the primary bias only (walls are static)."""
+        if not hasattr(self.main, "evaluate"):
+            raise AttributeError(
+                f"{type(self.main).__name__} has no evaluate(); required for COLVAR recording",
+            )
+        return self.main.evaluate(_slice_cv_for_main(cv, self.main_ndim))  # type: ignore[attr-defined]
+
+
+def build_wall_biases(
+    walls: Sequence[WallSpec],
+    cv_names: Sequence[str],
+    *,
+    kbt: float,
+) -> list[OneSidedWallBias]:
+    name_to_index = {name: idx for idx, name in enumerate(cv_names)}
+    built: list[OneSidedWallBias] = []
+    for spec in walls:
+        if spec.cv not in name_to_index:
+            raise ValueError(
+                f"wall CV {spec.cv!r} not in bias CV list {list(cv_names)!r}",
+            )
+        built.append(
+            OneSidedWallBias(
+                cv_index=name_to_index[spec.cv],
+                at=spec.at,
+                kappa=spec.kappa,
+                kind=spec.kind,
+                kbt=float(kbt),
+            ),
+        )
+    return built

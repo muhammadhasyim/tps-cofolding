@@ -1,0 +1,133 @@
+"""Tests for architecture-agnostic TPS loop."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import torch
+
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.loop import run_tps, tps_step
+from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+
+
+@dataclass
+class LoopFakeKernel:
+    n_steps: int = 4
+    terminal_shift: float = 0.0
+
+    @property
+    def device(self) -> torch.device:
+        return torch.device("cpu")
+
+    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+        L = self.n_steps
+        base = torch.linspace(10.0, 0.1, L + 1).view(L + 1, 1, 1, 1)
+        traj = base.expand(L + 1, batch_size, 2, 3).clone()
+        traj[-1, :, 0, 0] = 1.0 + self.terminal_shift
+        sigmas = torch.linspace(10.0, 0.1, L + 1)
+        return TPSPath(trajectory=traj, sigmas=sigmas)
+
+    def generate_suffix(
+        self,
+        x_k: torch.Tensor,
+        start_step: int,
+        *,
+        batch_size: int | None = None,
+    ) -> TPSPath:
+        del batch_size
+        L = self.n_steps
+        n_suffix = L - start_step
+        frames = [x_k.unsqueeze(0)]
+        for j in range(n_suffix):
+            frame = x_k.clone()
+            frame[..., 0, 0] = float(start_step + j + 1)
+            frames.append(frame.unsqueeze(0))
+        traj = torch.cat(frames, dim=0)
+        sigmas = torch.linspace(5.0, 0.1, n_suffix + 1)
+        return TPSPath(trajectory=traj, sigmas=sigmas)
+
+
+class _TrackingOPES(TorchOPESBias):
+    def __init__(self) -> None:
+        super().__init__(ndim=1, kbt=1.0, biasfactor=10.0, device="cpu")
+        self.update_calls: list[float] = []
+
+    def update(self, cv_accepted, mc_step: int, *, defer: bool = False) -> None:
+        del defer
+        val = float(cv_accepted.reshape(()).item()) if isinstance(cv_accepted, torch.Tensor) else float(cv_accepted)
+        self.update_calls.append(val)
+        super().update(cv_accepted, mc_step)
+
+
+def _always_reactive(_sigmas: list[float]) -> bool:
+    return True
+
+
+def _terminal_x_cv(x: torch.Tensor) -> torch.Tensor:
+    return x[0, 0, 0].reshape(())
+
+
+def test_tps_step_accepts_reactive_suffix_without_opes() -> None:
+    kernel = LoopFakeKernel()
+    init = kernel.generate_path(batch_size=1)
+    new_path, accepted, log_ratio, cv_committed = tps_step(
+        kernel,
+        init,
+        None,
+        None,
+        shoot_index=2,
+        reactivity_fn=_always_reactive,
+    )
+    assert accepted is True
+    assert log_ratio == 0.0
+    assert new_path.trajectory.shape == init.trajectory.shape
+    assert cv_committed is None
+
+
+def test_run_tps_opes_update_every_proposal_move_kmc_time() -> None:
+    """PLUMED-style kMC time: the bias advances on every proposal move,
+    accepted or rejected, keyed on the *committed* (possibly held) CV."""
+    torch.manual_seed(0)
+    kernel = LoopFakeKernel()
+    init = kernel.generate_path(batch_size=1)
+    opes = _TrackingOPES()
+
+    def cv_fn(x: torch.Tensor) -> torch.Tensor:
+        return _terminal_x_cv(x)
+
+    _, _, stats = run_tps(
+        kernel,
+        init_path=init,
+        n_rounds=5,
+        opes_bias=opes,
+        cv_fn=cv_fn,
+        reactivity_fn=_always_reactive,
+        reshuffle_prob=0.0,
+    )
+    n_accepted = sum(1 for s in stats if s["accepted"])
+    # update() ticks once per round regardless of acceptance (kMC time).
+    assert len(opes.update_calls) == len(stats) == 5
+    assert n_accepted >= 1
+    # On rejected rounds, the deposited CV is the held (previous committed)
+    # value, not a freshly-recomputed one -- i.e. it repeats the prior tick's
+    # committed value.
+    for i, s in enumerate(stats):
+        if not s["accepted"] and i > 0:
+            assert opes.update_calls[i] == opes.update_calls[i - 1]
+
+
+def test_run_tps_reshuffle_move_runs_with_seed() -> None:
+    torch.manual_seed(42)
+    kernel = LoopFakeKernel()
+    init = kernel.generate_path(batch_size=1)
+    _, _, stats = run_tps(
+        kernel,
+        init_path=init,
+        n_rounds=8,
+        reactivity_fn=_always_reactive,
+        reshuffle_prob=1.0,
+    )
+    assert all(s["move"] == "reshuffle" for s in stats)
+    assert len(stats) == 8

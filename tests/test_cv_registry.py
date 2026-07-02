@@ -1,0 +1,118 @@
+"""Unit tests for the on-device PLUMED-parity CV registry."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from tps_cofolding.backends.boltz.cv_geometric import (
+    distance_from_coords,
+    radius_of_gyration_from_coords,
+    rmsd_to_reference_from_coords,
+    torsion_from_coords,
+)
+from tps_cofolding.physics.bias.cv_registry import (
+    build_cv,
+    build_multi_cv,
+    cv_names,
+    make_gpu_cv_fn_from_specs,
+)
+
+
+def _square_coords(side: float = 2.0) -> torch.Tensor:
+    """Four coplanar points forming a unit square in the xy plane."""
+    return torch.tensor(
+        [
+            [0.0, 0.0, 0.0],
+            [side, 0.0, 0.0],
+            [side, side, 0.0],
+            [0.0, side, 0.0],
+        ],
+        dtype=torch.float64,
+    )
+
+
+def test_build_cv_rg_matches_geometric_helper() -> None:
+    coords = _square_coords()
+    ref = coords.clone()
+    mask = torch.ones(coords.shape[0], dtype=torch.bool)
+    rg_fn = build_cv("rg", reference_coords=ref, atom_mask=mask)
+    expected = radius_of_gyration_from_coords(coords, mask)
+    out = rg_fn(coords)
+    assert out.shape == ()
+    torch.testing.assert_close(out, expected)
+
+
+def test_build_cv_distance() -> None:
+    coords = _square_coords()
+    dist_fn = build_cv({"type": "distance", "atoms": [0, 2]})
+    expected = distance_from_coords(coords, 0, 2)
+    out = dist_fn(coords)
+    torch.testing.assert_close(out, expected)
+    assert float(out.item()) == pytest.approx(math.sqrt(8.0), rel=1e-6)
+
+
+def test_build_cv_torsion_right_angle() -> None:
+    coords = torch.tensor(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0],
+        ],
+        dtype=torch.float64,
+    )
+    torsion_fn = build_cv({"type": "torsion", "atoms": [0, 1, 2, 3]})
+    out = torsion_fn(coords)
+    assert abs(float(out.item())) == pytest.approx(math.pi / 2.0, abs=1e-5)
+
+
+def test_build_multi_cv_vector_and_names() -> None:
+    coords = _square_coords()
+    ref = coords.clone()
+    mask = torch.ones(coords.shape[0], dtype=torch.bool)
+    specs = ["rg", {"type": "distance", "name": "d02", "atoms": [0, 2]}]
+    cv_fn, ndim = build_multi_cv(specs, reference_coords=ref, atom_mask=mask)
+    assert ndim == 2
+    assert cv_names(specs) == ["rg", "d02"]
+    out = cv_fn(coords)
+    assert out.shape == (2,)
+    torch.testing.assert_close(out[0], radius_of_gyration_from_coords(coords, mask))
+    torch.testing.assert_close(out[1], distance_from_coords(coords, 0, 2))
+
+
+def test_build_multi_cv_scalar_ndim_one() -> None:
+    coords = _square_coords()
+    cv_fn, ndim = build_multi_cv([{"type": "distance", "atoms": [0, 1]}])
+    assert ndim == 1
+    out = cv_fn(coords)
+    assert out.shape == ()
+
+
+def test_make_gpu_cv_fn_from_specs_ca_mask_and_nm_scale() -> None:
+    coords = _square_coords()
+    ref = coords.numpy()
+    ca_idx = np.arange(coords.shape[0], dtype=np.int64)
+    cv_fn, names, ndim = make_gpu_cv_fn_from_specs(
+        ["rg", "rmsd"],
+        reference_coords=ref,
+        ca_indices=ca_idx,
+        scale_distance_to_nm=True,
+    )
+    assert names == ["rg", "rmsd"]
+    assert ndim == 2
+    out = cv_fn(coords.unsqueeze(0))
+    assert out.shape == (2,)
+    assert out.device == coords.device
+    rg_nm = radius_of_gyration_from_coords(coords) * 0.1
+    rmsd_nm = rmsd_to_reference_from_coords(coords, coords) * 0.1
+    torch.testing.assert_close(out[0], rg_nm)
+    torch.testing.assert_close(out[1], rmsd_nm)
+
+
+def test_torsion_requires_four_atoms() -> None:
+    with pytest.raises(ValueError, match="exactly 4 atom indices"):
+        build_cv({"type": "torsion", "atoms": [0, 1, 2]})

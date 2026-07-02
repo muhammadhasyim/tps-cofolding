@@ -1,0 +1,31 @@
+[submodule "third_party/boltz"]
+	path = third_party/boltz
+	url = https://github.com/jwohlwend/boltz.git
+[submodule "third_party/plumed2"]
+	path = third_party/plumed2
+	url = https://github.com/plumed/plumed2.git
+	branch = v2.10
+[submodule "third_party/openfold-3"]
+	path = third_party/openfold-3
+	url = https://github.com/aqlaboratory/openfold-3.git
+[submodule "third_party/decaf"]
+	path = third_party/decaf
+	url = https://github.com/genesistherapeutics/decaf
+[submodule "third_party/Protenix"]
+	path = third_party/Protenix
+	url = https://github.com/bytedance/Protenix
+[submodule "third_party/amaro"]
+	path = third_party/amaro
+	url = https://github.com/compsciencelab/amaro
+[submodule "third_party/plumed_studies/funnel-masterclass-22-1"]
+	path = third_party/plumed_studies/funnel-masterclass-22-1
+	url = https://github.com/h2nch2co2h/masterclass-22-1
+[submodule "third_party/plumed_studies/opes-and-opes-explore"]
+	path = third_party/plumed_studies/opes-and-opes-explore
+	url = https://github.com/dhimanray/OPES_and_OPES-EXPLORE
+[submodule "third_party/plumed_studies/vmetad-tutorial"]
+	path = third_party/plumed_studies/vmetad-tutorial
+	url = https://github.com/compsb-unimi/VMetaD-tutorial
+[submodule "third_party/plumed_studies/oneopes"]
+	path = third_party/plumed_studies/oneopes
+	url = https://github.com/valeriorizzi/OneOPES

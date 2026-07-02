@@ -1,0 +1,540 @@
+"""GPU-native Boltz-2 diffusion stepping (no OpenPathSampling imports).
+
+:class:`BoltzSamplerCore` exposes the **forward** step path used by TPS
+production: :meth:`single_forward_step`, :meth:`single_forward_step_trainable`,
+:meth:`generate_segment`, and the deterministic-augmentation variant
+:meth:`single_forward_step_deterministic_identity`.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from math import sqrt
+from typing import Any
+
+
+
+import torch
+import torch.nn.functional as F
+
+from boltz.model.loss.diffusionv2 import weighted_rigid_align
+from boltz.model.modules.utils import compute_random_augmentation
+
+from tps_cofolding.backends.boltz.network_kwargs import (
+    boltz_network_kwargs as _kwargs_for_preconditioned_forward,
+)
+from tps_cofolding.utils.einsum import einsum
+
+logger = logging.getLogger(__name__)
+
+
+def _cuda_h_include_search_dirs() -> list[str]:
+    """Ordered directories that may contain ``cuda.h`` (Triton JIT helper build)."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    def add(path: str) -> None:
+        p = os.path.normpath(os.path.expanduser(path))
+        if p and p not in seen:
+            seen.add(p)
+            ordered.append(p)
+
+    for key in ("CUDA_HOME", "CUDA_PATH"):
+        v = os.environ.get(key)
+        if v:
+            add(os.path.join(v, "include"))
+    nvcc = shutil.which("nvcc")
+    if nvcc:
+        root = os.path.dirname(os.path.dirname(os.path.realpath(nvcc)))
+        add(os.path.join(root, "include"))
+    add("/usr/local/cuda/include")
+    add("/usr/lib/cuda/include")
+    prefix = sys.prefix
+    add(os.path.join(prefix, "targets/x86_64-linux/include"))
+    add(os.path.join(prefix, "include"))
+    return ordered
+
+
+def _first_dir_with_cuda_h() -> str | None:
+    for d in _cuda_h_include_search_dirs():
+        if os.path.isfile(os.path.join(d, "cuda.h")):
+            return d
+    return None
+
+
+def _prepend_cpath_for_cuda_toolkit(include_dir: str) -> None:
+    """Prepend *include_dir* to CPATH / C_INCLUDE_PATH for subprocess gcc (Triton)."""
+    for var in ("CPATH", "C_INCLUDE_PATH"):
+        prev = os.environ.get(var, "")
+        if prev:
+            os.environ[var] = include_dir + os.pathsep + prev
+        else:
+            os.environ[var] = include_dir
+
+@dataclass(frozen=True)
+class StepSchedule:
+    """One sampling step: sigma_tm -> sigma_t with gamma on the upper index."""
+
+    sigma_tm: float
+    sigma_t: float
+    gamma: float
+    t_hat: float
+    noise_var: float
+
+
+class BoltzSamplerCore:
+    """Wraps :class:`boltz.model.modules.diffusionv2.AtomDiffusion` for TPS.
+
+    An explicit :meth:`build_schedule` length is preserved until :meth:`build_schedule`
+    is called again; :meth:`sample_initial_noise` does not reset the step count to
+    the checkpoint default.
+
+    ``quotient_space_sampling=True`` applies the horizontal projection in a
+    mask-centered coordinate frame, removing rotational vertical motion.  The
+    Boltz random translation is kept as an auxiliary stochastic draw in the
+    extended path state rather than projected out as a CoM-free SE(3)
+    coordinate.
+
+    The production TPS path uses the evaluation driver in
+    :mod:`tps_cofolding.evaluation.tps` (``BoltzHeunKernel`` / ``run_tps``) plus a
+    global reshuffle move and optional OPES terminal tilt.
+    """
+
+    def __init__(
+        self,
+        diffusion_module: Any,
+        atom_mask: torch.Tensor,
+        network_condition_kwargs: dict[str, Any],
+        multiplicity: int = 1,
+        compile_model: bool = False,
+        compile_mode: str = "reduce-overhead",
+        n_fixed_point: int = 4,
+        inference_dtype: "torch.dtype | None" = None,
+        quotient_space_sampling: bool = False,
+        score_provider: Any | None = None,
+        sampling_solver: str = "euler",
+    ) -> None:
+        """
+        Parameters
+        ----------
+        score_provider : optional object with
+            ``compute_denoiser(x_noisy, sigma, ...)`` → x̂_0.
+            When set, replaces the frozen Boltz-2 ``preconditioned_network_forward``
+            in every diffusion step.  Adjoint SDE rollouts leave this unset
+            (Boltz-only); the parameter remains for legacy TPS driver hooks.
+        """
+        self.compile_model = compile_model
+        self.compile_mode = compile_mode
+        self.n_fixed_point = n_fixed_point
+        self.inference_dtype = inference_dtype
+        self.quotient_space_sampling = quotient_space_sampling
+        if quotient_space_sampling:
+            raise NotImplementedError(
+                "quotient_space_sampling=True was requested but the horizontal "
+                "P_x projection is not wired into the reverse-diffusion step. "
+                "Previously this flag was silently ignored, so sampling ran with "
+                "the standard (non-quotient) Boltz update while callers believed "
+                "quotient-space sampling was active. Until a validated horizontal "
+                "projection matching the true-quotient training objective is "
+                "implemented in single_forward_step, run with "
+                "quotient_space_sampling=False (standard Boltz sampling), or gate "
+                "it off in quotient_space_sampling_for_checkpoint() for "
+                "true-quotient checkpoints."
+            )
+        self.diffusion = diffusion_module
+        self.score_provider = score_provider
+        self.sampling_solver = str(sampling_solver or "euler").lower()
+        # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
+        # When compile_model=True, use the compiled wrapper only while grad is disabled
+        # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
+        pfn_raw = self.diffusion.preconditioned_network_forward
+        self._preconditioned_pfn_uncompiled: Any = pfn_raw
+        self._preconditioned_pfn_compiled: Any | None = None
+        if compile_model:
+            # torch.compile → inductor → Triton compiles driver.c with #include "cuda.h".
+            # Conda PyTorch envs often lack toolkit headers under sys.prefix; system CUDA is
+            # typically /usr/local/cuda/include — expose it to gcc via CPATH.
+            cuda_inc = _first_dir_with_cuda_h()
+            if cuda_inc is not None:
+                _prepend_cpath_for_cuda_toolkit(cuda_inc)
+                logger.debug("torch.compile: prepended CPATH for CUDA headers: %s", cuda_inc)
+            elif torch.cuda.is_available():
+                logger.warning(
+                    "compile_model=True but cuda.h was not found in CUDA_HOME, nvcc parent, "
+                    "/usr/local/cuda/include, or conda targets/*/include. "
+                    "torch.compile may fail when Triton builds GPU helpers; "
+                    "install the CUDA toolkit dev headers or set CUDA_HOME."
+                )
+            self._preconditioned_pfn_compiled = torch.compile(
+                pfn_raw,
+                mode=compile_mode,
+            )
+        # Keep masks on the same device as the score network (required for rigid align / batching).
+        self.atom_mask = atom_mask.to(device=self.diffusion.device)
+        self.network_condition_kwargs = network_condition_kwargs
+        self.multiplicity = multiplicity
+        self._schedule: list[StepSchedule] | None = None
+        self._num_sampling_steps: int | None = None
+
+    def _call_preconditioned_network_forward(
+        self,
+        x_noisy: torch.Tensor,
+        sigma_t_hat: torch.Tensor,
+        *,
+        network_condition_kwargs: dict,
+    ) -> torch.Tensor:
+        """Route to compiled denoiser only under inference (no autograd)."""
+        if self._preconditioned_pfn_compiled is not None and not torch.is_grad_enabled():
+            return self._preconditioned_pfn_compiled(
+                x_noisy, sigma_t_hat, network_condition_kwargs=network_condition_kwargs
+            )
+        return self._preconditioned_pfn_uncompiled(
+            x_noisy, sigma_t_hat, network_condition_kwargs=network_condition_kwargs
+        )
+
+    def build_schedule(self, num_sampling_steps: int | None = None) -> None:
+        n = num_sampling_steps if num_sampling_steps is not None else self.diffusion.num_sampling_steps
+        self._num_sampling_steps = n
+        sigmas = self.diffusion.sample_schedule(n)
+        gammas = torch.where(sigmas > self.diffusion.gamma_min, self.diffusion.gamma_0, 0.0)
+        sigmas_cpu = sigmas.detach().cpu().tolist()
+        gammas_cpu = gammas.detach().cpu().tolist()
+        triples = list(zip(sigmas_cpu[:-1], sigmas_cpu[1:], gammas_cpu[1:]))
+        self._schedule = []
+        eta = self.diffusion.noise_scale
+        for s_tm, s_t, g in triples:
+            t_hat = s_tm * (1.0 + g)
+            noise_var = float((eta**2) * (t_hat**2 - s_tm**2))
+            self._schedule.append(
+                StepSchedule(
+                    sigma_tm=s_tm,
+                    sigma_t=s_t,
+                    gamma=g,
+                    t_hat=t_hat,
+                    noise_var=noise_var,
+                )
+            )
+
+    @property
+    def num_sampling_steps(self) -> int:
+        if self._num_sampling_steps is None:
+            raise RuntimeError("Call build_schedule() first.")
+        return self._num_sampling_steps
+
+    @property
+    def schedule(self) -> list[StepSchedule]:
+        if self._schedule is None:
+            raise RuntimeError("Call build_schedule() first.")
+        return self._schedule
+
+    def _shape(self) -> tuple[int, ...]:
+        m = self.atom_mask.shape[1]
+        return (self.multiplicity, m, 3)
+
+    def _assert_coords_device(self, atom_coords: torch.Tensor) -> None:
+        expected = self.diffusion.device
+        if atom_coords.device != expected:
+            raise ValueError(
+                f"atom_coords must be on diffusion device {expected}, got {atom_coords.device}"
+            )
+
+    def _batched_atom_mask(self, batch_size: int, device: torch.device) -> torch.Tensor:
+        """Return atom mask with leading dimension matching the current batch."""
+        mask = self.atom_mask.to(device=device)
+        if mask.dim() == 1:
+            mask = mask.unsqueeze(0)
+        if mask.shape[0] == batch_size:
+            return mask
+        if mask.shape[0] == 1:
+            return mask.expand(batch_size, -1)
+        raise ValueError(
+            f"atom_mask batch dimension {mask.shape[0]} cannot broadcast to {batch_size}"
+        )
+
+    def _masked_center(self, atom_coords: torch.Tensor) -> torch.Tensor:
+        """Center real atoms with the mask-normalized COM and zero padded atoms."""
+        mask = self.atom_mask.to(device=atom_coords.device, dtype=atom_coords.dtype)
+        mask_3 = mask.unsqueeze(-1)
+        center = self._masked_center_of_mass(atom_coords)
+        return (atom_coords - center) * mask_3
+
+    def _masked_center_of_mass(self, atom_coords: torch.Tensor) -> torch.Tensor:
+        """Mask-normalized center of mass over real atoms."""
+        mask = self.atom_mask.to(device=atom_coords.device, dtype=atom_coords.dtype)
+        mask_3 = mask.unsqueeze(-1)
+        denom = mask.sum(dim=1, keepdim=True).clamp(min=1.0).unsqueeze(-1)
+        return (atom_coords * mask_3).sum(dim=1, keepdim=True) / denom
+
+    def sample_initial_noise(self) -> torch.Tensor:
+        """Gaussian noise scaled by σ at schedule start (uses current schedule if set)."""
+        if self._schedule is None:
+            self.build_schedule()
+        init_sigma = self._schedule[0].sigma_tm
+        shape = self._shape()
+        return init_sigma * torch.randn(shape, device=self.diffusion.device, dtype=torch.float32)
+
+    def _call_denoiser(
+        self,
+        x_noisy: torch.Tensor,
+        sigma: torch.Tensor | float,
+        *,
+        batch_size: int,
+    ) -> torch.Tensor:
+        """Single denoiser evaluation at ``(x_noisy, sigma)``."""
+        sample_ids = torch.arange(batch_size, device=x_noisy.device)
+        if isinstance(sigma, (int, float)):
+            sigma_t = torch.full(
+                (batch_size,),
+                float(sigma),
+                device=x_noisy.device,
+                dtype=x_noisy.dtype,
+            )
+        else:
+            sigma_t = sigma.to(device=x_noisy.device, dtype=x_noisy.dtype).reshape(-1)
+            if sigma_t.shape[0] == 1 and batch_size > 1:
+                sigma_t = sigma_t.expand(batch_size)
+        if self.score_provider is not None:
+            kw = dict(self.network_condition_kwargs)
+            kw.pop("steering_args", None)
+            kw.pop("multiplicity", None)
+            kwargs = dict(multiplicity=sample_ids.numel(), **kw)
+            with torch.no_grad():
+                if hasattr(self.score_provider, "denoiser_x_hat_forward"):
+                    return self.score_provider.denoiser_x_hat_forward(
+                        x_noisy,
+                        sigma_t,
+                        network_condition_kwargs=kwargs,
+                    ).to(x_noisy.dtype)
+                return self.score_provider.compute_denoiser(
+                    x_noisy,
+                    sigma_t,
+                    atom_mask=self._batched_atom_mask(batch_size, x_noisy.device),
+                    network_condition_kwargs=kwargs,
+                ).to(x_noisy.dtype)
+        kw = _kwargs_for_preconditioned_forward(dict(self.network_condition_kwargs))
+        kw.pop("multiplicity", None)
+        kwargs = dict(multiplicity=sample_ids.numel(), **kw)
+        if self.inference_dtype is not None and x_noisy.device.type == "cuda":
+            with torch.autocast("cuda", dtype=self.inference_dtype):
+                out = self._call_preconditioned_network_forward(
+                    x_noisy, sigma_t, network_condition_kwargs=kwargs
+                )
+            return out.to(x_noisy.dtype)
+        return self._call_preconditioned_network_forward(
+            x_noisy, sigma_t, network_condition_kwargs=kwargs
+        )
+
+    def _velocity_from_denoise(
+        self,
+        x_noisy: torch.Tensor,
+        atom_coords_denoised: torch.Tensor,
+        sigma: float,
+    ) -> torch.Tensor:
+        from tps_cofolding.backends.boltz.edm_sampler import boltz_denoised_velocity
+
+        return boltz_denoised_velocity(x_noisy, atom_coords_denoised, sigma)
+
+    def _single_forward_step_core(
+        self,
+        atom_coords: torch.Tensor,
+        step_idx: int,
+        eps: torch.Tensor | None = None,
+        *,
+        deterministic_identity: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """Shared forward-step implementation (with or without autograd).
+
+        When ``eps`` is ``None``, samples Gaussian noise with variance ``noise_var``.
+        Otherwise uses the provided noise tensor (trajectory replay for RL).
+
+        When ``deterministic_identity`` is ``True``, the SE(3) augmentation is the
+        identity (``R = I``, ``translation = 0``) instead of the random Haar
+        rotation + translation, so the map is a deterministic function of
+        coordinates.  The denoiser evaluation and the Euler/Heun update
+        (including ``sampling_solver == "heun"``) are shared with the stochastic
+        path.
+
+        Returns
+        -------
+        x_next, eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
+            ``x_noisy`` is the noisy state fed into the denoiser after any
+            ``alignment_reverse_diff``. ``atom_coords_denoised`` is the network
+            output before the EDM update to ``x_next``.
+        """
+        self._assert_coords_device(atom_coords)
+        if self._schedule is None:
+            self.build_schedule()
+        sch = self.schedule[step_idx]
+        b = atom_coords.shape[0]
+        if deterministic_identity:
+            eye = torch.eye(
+                3, device=atom_coords.device, dtype=atom_coords.dtype
+            ).unsqueeze(0).expand(b, 3, 3)
+            random_r = eye.contiguous()
+            random_tr = torch.zeros(
+                (b, 1, 3), device=atom_coords.device, dtype=atom_coords.dtype
+            )
+        else:
+            random_r, random_tr = compute_random_augmentation(
+                b, device=atom_coords.device, dtype=atom_coords.dtype
+            )
+        center_mean = self._masked_center_of_mass(atom_coords)
+        x = self._masked_center(atom_coords)
+        x = einsum("bmd,bds->bms", x, random_r) + random_tr
+
+        noise_var = sch.noise_var
+        if eps is None:
+            eps = sqrt(noise_var) * torch.randn(x.shape, device=x.device, dtype=x.dtype)
+        else:
+            if eps.shape != x.shape:
+                raise ValueError(f"eps shape {eps.shape} != expected {x.shape}")
+        x_noisy = x + eps
+
+        t_hat = sch.t_hat
+        atom_coords_denoised = self._call_denoiser(x_noisy, t_hat, batch_size=b)
+
+        if self.diffusion.alignment_reverse_diff:
+            x_noisy = weighted_rigid_align(
+                x_noisy.float(),
+                atom_coords_denoised.float(),
+                self.atom_mask.float(),
+                self.atom_mask.float(),
+            )
+            x_noisy = x_noisy.to(atom_coords_denoised)
+
+        step_scale = self.diffusion.step_scale
+        sigma_t = sch.sigma_t
+        use_heun = (
+            self.sampling_solver == "heun"
+            and step_idx < self.num_sampling_steps - 1
+            and float(sigma_t) > 0.0
+        )
+
+        if use_heun:
+            from tps_cofolding.backends.boltz.edm_sampler import heun_velocity_blend
+
+            d_cur = self._velocity_from_denoise(
+                x_noisy, atom_coords_denoised, t_hat,
+            )
+            sigma_mid = 0.5 * (float(t_hat) + float(sigma_t))
+            x_mid = x_noisy + step_scale * (sigma_mid - float(t_hat)) * d_cur
+            denoised_mid = self._call_denoiser(x_mid, sigma_mid, batch_size=b)
+            if self.diffusion.alignment_reverse_diff:
+                x_mid = weighted_rigid_align(
+                    x_mid.float(),
+                    denoised_mid.float(),
+                    self.atom_mask.float(),
+                    self.atom_mask.float(),
+                ).to(denoised_mid.dtype)
+            d_prime = self._velocity_from_denoise(
+                x_mid, denoised_mid, sigma_mid,
+            )
+            denoised_over_sigma = heun_velocity_blend(d_cur, d_prime)
+            x_next = x_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
+        else:
+            # Euler update. ``alignment_reverse_diff`` only affects ``x_noisy``
+            # (handled above); the reverse step itself is identical either way.
+            denoised_over_sigma = (x_noisy - atom_coords_denoised) / t_hat
+            x_next = x_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
+
+        meta = {
+            "sigma_tm": sch.sigma_tm,
+            "sigma_t": sigma_t,
+            "t_hat": t_hat,
+            "noise_var": noise_var,
+            "step_scale": float(step_scale),
+            "center_mean": center_mean,
+        }
+        return x_next, eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
+
+    def single_forward_step_deterministic_identity(
+        self,
+        atom_coords: torch.Tensor,
+        step_idx: int,
+        *,
+        eps: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """Same physics as :meth:`single_forward_step` but with **identity** SE(3) aug.
+
+        Uses ``R = I`` and ``translation = 0`` instead of random Haar/translation.
+        Intended for probability-flow / Jacobian post-processing where the map
+        must be a deterministic function of coordinates (no extra stochastic draws).
+
+        Parameters
+        ----------
+        atom_coords
+            (B, M, 3) coordinates before this step.
+        step_idx
+            Index into the sampling loop ``0 .. num_sampling_steps - 1``.
+        eps
+            Optional churn noise matching ``noise_var`` for this step.  If ``None``,
+            draws the same Gaussian churn as the stochastic forward step.
+
+        Returns
+        -------
+        Same tuple as :meth:`_single_forward_step_core`.
+        """
+        return self._single_forward_step_core(
+            atom_coords, step_idx, eps=eps, deterministic_identity=True
+        )
+
+    def single_forward_step(
+        self,
+        atom_coords: torch.Tensor,
+        step_idx: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        """One Boltz-2 reverse step (denoise toward lower sigma).
+
+        Parameters
+        ----------
+        atom_coords
+            (B, M, 3) coordinates before this step (B = multiplicity).
+        step_idx
+            Index into the sampling loop ``0 .. num_sampling_steps - 1``.
+        """
+        x_next, eps, random_r, random_tr, meta, _, _ = self._single_forward_step_core(
+            atom_coords, step_idx, eps=None
+        )
+        return x_next, eps, random_r, random_tr, meta
+
+    def single_forward_step_trainable(
+        self,
+        atom_coords: torch.Tensor,
+        step_idx: int,
+        eps: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """Forward step with autograd through the score network (RL fine-tuning).
+
+        Callers should run rollout under ``torch.no_grad`` and replay with stored
+        ``eps`` and detached ``x_prev`` as appropriate.
+        """
+        return self._single_forward_step_core(atom_coords, step_idx, eps=eps)
+
+
+    @torch.inference_mode()
+    def generate_segment(
+        self,
+        atom_coords: torch.Tensor,
+        start_step: int,
+        end_step: int,
+    ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
+        """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
+        traj = [atom_coords]
+        eps_list: list[torch.Tensor] = []
+        r_list: list[torch.Tensor] = []
+        t_list: list[torch.Tensor] = []
+        meta_list: list[dict[str, Any]] = []
+        x = atom_coords
+        for s in range(start_step, end_step):
+            x, eps, rr, tr, meta = self.single_forward_step(x, s)
+            traj.append(x)
+            eps_list.append(eps)
+            r_list.append(rr)
+            t_list.append(tr)
+            meta_list.append(meta)
+        return traj, eps_list, r_list, t_list, meta_list

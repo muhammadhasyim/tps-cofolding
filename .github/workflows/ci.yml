@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment: |
+            channels:
+              - conda-forge
+            dependencies:
+              - python=3.11
+              - plumed=2.10
+      - name: Install package
+        run: pip install -e ".[dev,plumed]"
+      - name: Run CPU tests
+        run: |
+          export PLUMED_KERNEL="$CONDA_PREFIX/lib/libplumedKernel.so"
+          pytest tests/ -m "not integration and not cuda" -q
