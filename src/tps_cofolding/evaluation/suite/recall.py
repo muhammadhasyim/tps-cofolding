@@ -157,7 +157,7 @@ def weighted_success_at_b(
 
     w_sum = float(np.sum(w))
     if w_sum <= 0.0:
-        return weighted_success_at_b(hits, np.ones(n), b, n_boot=n_boot, seed=seed)
+        return _bootstat_from_samples(np.full(n_boot, np.nan, dtype=np.float64))
 
     probs = w / w_sum
     rng = np.random.default_rng(seed)

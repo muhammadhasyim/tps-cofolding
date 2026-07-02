@@ -423,13 +423,17 @@ def _run_tps_collect(
     if bias_kbt_arr.size == 0:
         bias_kbt_arr = np.zeros(coords.shape[0], dtype=np.float64)
 
-    reweight = compute_unbiased_weights_from_bias(
-        opes_bias,
-        sample_cvs,
-        sample_times,
-        bias_kbt_arr,
-    )
-    weights = reweight.weights
+    if opes_bias is not None and cv_fn is None:
+        weights = np.ones(coords.shape[0], dtype=np.float64)
+        reweight = ReweightResult(weights=weights, reweight_method="uniform")
+    else:
+        reweight = compute_unbiased_weights_from_bias(
+            opes_bias,
+            sample_cvs,
+            sample_times,
+            bias_kbt_arr,
+        )
+        weights = reweight.weights
 
     if ck_root is not None:
         ck_root.mkdir(parents=True, exist_ok=True)

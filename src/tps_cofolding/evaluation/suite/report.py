@@ -70,10 +70,22 @@ def compute_case_metrics(
     reference FES npz (both via existing helpers).
     """
     references = _basins.load_case_references(case, repo_root=repo_root)
-    computed_cvs = _basins.compute_case_cv_values(terminal_coords_ang, case, references)
+    terminal = np.asarray(terminal_coords_ang, dtype=np.float64)
+    if terminal.ndim == 2:
+        terminal = terminal[None]
+    n = int(terminal.shape[0])
+
+    computed_cvs = _basins.compute_case_cv_values(terminal, case, references)
     stored_cvs: dict[str, np.ndarray] | None = None
     if sample_cvs is not None and cv_names is not None:
-        stored_cvs = _basins.cv_values_from_stored_sample_cvs(sample_cvs, cv_names)
+        cvs = np.asarray(sample_cvs, dtype=np.float64)
+        if cvs.ndim == 1:
+            cvs = cvs.reshape(-1, 1)
+        if cvs.shape[0] != n:
+            raise ValueError(
+                f"sample_cvs rows {cvs.shape[0]} != n_terminal {n}"
+            )
+        stored_cvs = _basins.cv_values_from_stored_sample_cvs(cvs, cv_names)
     cv_values = _basins.merge_stored_and_computed_cvs(stored_cvs, computed_cvs)
     basin_masks = _basins.basin_membership(cv_values, case.basins)
 
@@ -82,7 +94,7 @@ def compute_case_metrics(
         from tps_cofolding.evaluation.suite import validity as _validity
 
         validity_out = _validity.compute_validity_arrays(
-            terminal_coords_ang,
+            terminal,
             case,
             references,
             repo_root=repo_root,
@@ -92,11 +104,6 @@ def compute_case_metrics(
         skipped = validity_out.get("validity_skipped")
         if skipped:
             validity_meta = {"skipped": list(skipped)}
-
-    terminal = np.asarray(terminal_coords_ang, dtype=np.float64)
-    if terminal.ndim == 2:
-        terminal = terminal[None]
-    n = int(terminal.shape[0])
 
     b = int(case.budget.get("b", 10))
     b_precision = int(case.budget.get("b_precision", b))
@@ -199,38 +206,35 @@ def compute_case_metrics(
             "fes_rmse_kbt": _landscape.fes_rmse_kbt(opes_fes, ref_path),
         }
         if case.basins and len(case.basins) >= 2:
-            try:
-                landscape["population_js"] = _landscape.population_js_from_fes(
-                    opes_fes,
-                    ref_path,
-                    case.basins,
-                )
-                basin_names = sorted(case.basins)[:2]
-                a_ranges = case.basins[basin_names[0]]
-                b_ranges = case.basins[basin_names[1]]
+            landscape["population_js"] = _landscape.population_js_from_fes(
+                opes_fes,
+                ref_path,
+                case.basins,
+            )
+            basin_names = sorted(case.basins)[:2]
+            a_ranges = case.basins[basin_names[0]]
+            b_ranges = case.basins[basin_names[1]]
 
-                def _centroid(ranges: dict) -> tuple[float, float]:
-                    if opes_fes.cv_x in ranges:
-                        lo, hi = ranges[opes_fes.cv_x]
-                        cx = (float(lo) + float(hi)) / 2.0
-                    else:
-                        cx = float(np.mean(opes_fes.x_centres))
-                    if opes_fes.cv_y in ranges:
-                        lo, hi = ranges[opes_fes.cv_y]
-                        cy = (float(lo) + float(hi)) / 2.0
-                    else:
-                        cy = float(np.mean(opes_fes.y_centres))
-                    return cx, cy
+            def _centroid(ranges: dict) -> tuple[float, float]:
+                if opes_fes.cv_x in ranges:
+                    lo, hi = ranges[opes_fes.cv_x]
+                    cx = (float(lo) + float(hi)) / 2.0
+                else:
+                    cx = float(np.mean(opes_fes.x_centres))
+                if opes_fes.cv_y in ranges:
+                    lo, hi = ranges[opes_fes.cv_y]
+                    cy = (float(lo) + float(hi)) / 2.0
+                else:
+                    cy = float(np.mean(opes_fes.y_centres))
+                return cx, cy
 
-                barrier = _landscape.barrier_error(
-                    opes_fes,
-                    ref_path,
-                    _centroid(a_ranges),
-                    _centroid(b_ranges),
-                )
-                landscape["barrier_error_kbt"] = barrier.get("error_kbt")
-            except (ValueError, KeyError, TypeError):
-                pass
+            barrier = _landscape.barrier_error(
+                opes_fes,
+                ref_path,
+                _centroid(a_ranges),
+                _centroid(b_ranges),
+            )
+            landscape["barrier_error_kbt"] = barrier.get("error_kbt")
     metrics["landscape"] = landscape
 
     if reweighting is not None:

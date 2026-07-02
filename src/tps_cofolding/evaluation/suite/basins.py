@@ -13,6 +13,7 @@ import numpy as np
 from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.core.bridge import kabsch_rmsd_aligned_numpy
 from tps_cofolding.evaluation.asbs_sampler_evaluator import compute_generated_cv_samples
+from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
 from tps_cofolding.evaluation.suite.config import BenchmarkCase, ReferenceSpec
 from tps_cofolding.paths import repo_root as get_repo_root
 from tps_cofolding.paths import resolve_repo_path
@@ -147,10 +148,13 @@ def compute_case_cv_values(
     n_frames = terminal.shape[0]
     out: dict[str, np.ndarray] = {}
 
-    if case.cv:
+    generic_cv_names = [
+        name for name in case.cv if not is_rmsd_to_state_cv_name(name)
+    ]
+    if generic_cv_names:
         if case.cv_reference_state is None:
             raise ValueError(
-                "case.cv is non-empty but cv_reference_state is not set"
+                "case.cv includes generic CV names but cv_reference_state is not set",
             )
         if case.cv_reference_state not in references:
             raise ValueError(
@@ -160,7 +164,7 @@ def compute_case_cv_values(
         generic = compute_generated_cv_samples(
             terminal,
             references[case.cv_reference_state],
-            case.cv,
+            generic_cv_names,
             ca_indices=np.asarray(case.ca_indices) if case.ca_indices else None,
             topo_npz=case.topo_npz,
         )
@@ -189,12 +193,19 @@ def basin_membership(
     if not basins:
         return {}
 
-    n = None
-    for arr in cv_values.values():
-        n = len(np.asarray(arr).ravel())
-        break
-    if n is None:
+    lengths = {
+        name: len(np.asarray(arr, dtype=np.float64).ravel())
+        for name, arr in cv_values.items()
+    }
+    if not lengths:
         return {name: np.array([], dtype=bool) for name in basins}
+    unique_lengths = set(lengths.values())
+    if len(unique_lengths) != 1:
+        detail = ", ".join(f"{name}={length}" for name, length in sorted(lengths.items()))
+        raise ValueError(
+            f"all CV arrays must have the same length; got mismatched lengths: {detail}"
+        )
+    n = next(iter(unique_lengths))
 
     result: dict[str, np.ndarray] = {}
     for basin_name, cv_ranges in basins.items():
@@ -206,6 +217,10 @@ def basin_membership(
                     f"available: {sorted(cv_values)}"
                 )
             vals = np.asarray(cv_values[cv_name], dtype=np.float64).ravel()
+            if len(vals) != n:
+                raise ValueError(
+                    f"CV {cv_name!r} length {len(vals)} != expected n={n}"
+                )
             mask &= (vals >= lo) & (vals <= hi)
         result[basin_name] = mask
     return result
