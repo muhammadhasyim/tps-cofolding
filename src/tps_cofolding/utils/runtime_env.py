@@ -84,6 +84,8 @@ def configure_runtime_defaults() -> dict[str, str]:
     """
     applied: dict[str, str] = {}
     for name, default in _CONVENIENCE_DEFAULTS:
+        if name == "PYTORCH_CUDA_ALLOC_CONF" and _cuda_alloc_conf_already_set():
+            continue
         if name not in os.environ:
             os.environ[name] = default
             applied[name] = default

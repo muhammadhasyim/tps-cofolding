@@ -243,8 +243,15 @@ def load_any_opes_biases_from_checkpoint(
     """Return ``{target_key -> bias state}`` for pool or single-target checkpoints."""
     ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
     pool_state = ckpt.get("per_target_opes_state")
-    if pool_state and isinstance(pool_state, dict) and pool_state.get("biases"):
-        return dict(pool_state["biases"])
+    if pool_state and isinstance(pool_state, dict):
+        biases = pool_state.get("biases")
+        if biases:
+            if not isinstance(biases, dict):
+                raise ValueError(
+                    "per_target_opes_state['biases'] must be a dict, "
+                    f"got {type(biases).__name__}"
+                )
+            return dict(biases)
     single = ckpt.get("opes_bias_state")
     if single:
         return {"single": single}
@@ -266,6 +273,11 @@ def load_pool_biases_from_checkpoint(
             f"No per_target_opes_state in {checkpoint}; use an FKC+OPES pool checkpoint."
         )
     biases = pool_state["biases"]
+    if not isinstance(biases, dict):
+        raise ValueError(
+            "per_target_opes_state['biases'] must be a dict, "
+            f"got {type(biases).__name__}"
+        )
     if not biases:
         raise ValueError("Checkpoint has empty OPES biases dict.")
     return dict(biases), outer_round

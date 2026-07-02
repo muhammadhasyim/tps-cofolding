@@ -11,7 +11,7 @@ import torch
 def seed_all(seed: int) -> None:
     """Seed Python, NumPy, PyTorch CPU, and all CUDA devices."""
     random.seed(seed)
-    np.random.seed(seed % (2**32 - 1))
+    np.random.seed(seed % (2**32))
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)

@@ -22,6 +22,16 @@ _DEFAULT_WEIGHTED_ALL_INNER_CHUNK = 32
 
 DenoiserVariantName = Literal["vanilla", "fa", "equiformer", "ipa", "diffdock"]
 
+_DENOISER_VARIANTS = frozenset({"vanilla", "fa", "equiformer", "ipa", "diffdock"})
+
+
+def _validate_denoiser_variant(variant: Any) -> DenoiserVariantName:
+    if not isinstance(variant, str) or not variant.strip():
+        raise ValueError(f"denoiser variant must be a non-empty string, got {variant!r}")
+    if variant not in _DENOISER_VARIANTS:
+        raise ValueError(f"Unknown denoiser variant: {variant!r}")
+    return variant  # type: ignore[return-value]
+
 
 class ScoreModelLike(Protocol):
     """Matches ``DiffusionModule.forward`` signature."""
@@ -361,9 +371,11 @@ def parse_denoiser_variant_config(
     if isinstance(raw, DenoiserVariantConfig):
         return raw
     if isinstance(raw, str):
-        return DenoiserVariantConfig(variant=raw)  # type: ignore[arg-type]
+        return DenoiserVariantConfig(variant=_validate_denoiser_variant(raw))
     if isinstance(raw, dict):
-        variant = raw.get("variant", raw.get("denoiser_variant", "vanilla"))
+        variant = _validate_denoiser_variant(
+            raw.get("variant", raw.get("denoiser_variant", "vanilla"))
+        )
         fa_method = raw.get("fa_method", "se3-weighted")
         wf_num_average = int(raw.get("wf_num_average", 1))
         co_rotate_ref_pos = bool(raw.get("co_rotate_ref_pos", False))
@@ -419,5 +431,13 @@ def resolve_denoiser_variant(sys_cfg: dict[str, Any]) -> Any:
     ipa = sys_cfg.get("boltz_ipa_endpoint")
     if not ipa:
         return None
-    ipa_args = {} if ipa is True else dict(ipa)
+    if ipa is True:
+        ipa_args: dict[str, Any] = {}
+    elif isinstance(ipa, dict):
+        ipa_args = dict(ipa)
+    else:
+        raise ValueError(
+            "boltz_ipa_endpoint must be true or a dict of IPA config fields, "
+            f"got {type(ipa).__name__}"
+        )
     return {"variant": "ipa", "ipa": ipa_args}

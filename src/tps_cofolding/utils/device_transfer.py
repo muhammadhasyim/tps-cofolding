@@ -41,7 +41,8 @@ def write_forces_into_pinned_buffer(
 ) -> None:
     """Fill a pinned ``(B, N, 3)`` buffer from per-structure force arrays."""
     forces_np_view[:] = 0.0
-    for i, f_i in enumerate(forces_list):
+    batch = min(len(forces_list), forces_np_view.shape[0])
+    for i, f_i in enumerate(forces_list[:batch]):
         f_arr = np.asarray(f_i, dtype=np.float32)
         if not np.isfinite(f_arr).all():
             f_arr = np.zeros_like(f_arr)
