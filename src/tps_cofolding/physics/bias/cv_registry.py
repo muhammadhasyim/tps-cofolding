@@ -35,8 +35,14 @@ CVSpec = "str | Mapping[str, Any]"
 # CV names handled directly by this module's parameterized primitives, on
 # top of everything already in cv_factory.SINGLE_CV_NAMES (rg, rmsd,
 # ligand_rmsd, ligand_contacts, ...).
-PARAMETERIZED_CV_TYPES: tuple[str, ...] = ("distance", "coordination", "torsion")
+PARAMETERIZED_CV_TYPES: tuple[str, ...] = (
+    "distance",
+    "coordination",
+    "torsion",
+    "rmsd_to_state",
+)
 
+_RMSD_TO_STATE_PREFIX = "rmsd_to_"
 _ANGSTROM_TO_NM = 0.1
 _NM_DISTANCE_CV_TYPES: frozenset[str] = frozenset(
     {
@@ -53,9 +59,25 @@ _NM_DISTANCE_CV_TYPES: frozenset[str] = frozenset(
     },
 )
 
+ReferenceStateTensors = tuple[torch.Tensor, torch.Tensor | None]
+
+
+def is_rmsd_to_state_cv_name(name: str) -> bool:
+    """True when ``name`` is a per-reference Kabsch RMSD CV (``rmsd_to_{state}``)."""
+    return name.startswith(_RMSD_TO_STATE_PREFIX) and len(name) > len(_RMSD_TO_STATE_PREFIX)
+
+
+def rmsd_to_state_from_cv_name(name: str) -> str:
+    """Return reference-state key from ``rmsd_to_{state}`` CV name."""
+    if not is_rmsd_to_state_cv_name(name):
+        raise ValueError(f"not an rmsd_to_* CV name: {name!r}")
+    return name[len(_RMSD_TO_STATE_PREFIX) :]
+
 
 def _spec_type(spec: CVSpec) -> str:
     if isinstance(spec, str):
+        if is_rmsd_to_state_cv_name(spec):
+            return "rmsd_to_state"
         return spec
     return str(spec["type"])
 
@@ -65,6 +87,32 @@ def spec_name(spec: CVSpec) -> str:
     if isinstance(spec, str):
         return spec
     return str(spec.get("name") or spec["type"])
+
+
+def _is_nm_distance_spec(spec: CVSpec) -> bool:
+    cv_type = _spec_type(spec)
+    if cv_type == "rmsd_to_state":
+        return True
+    return cv_type in _NM_DISTANCE_CV_TYPES
+
+
+def _coords_batch_3d(coords: torch.Tensor) -> torch.Tensor:
+    if coords.dim() == 2:
+        return coords.unsqueeze(0)
+    if coords.dim() == 3:
+        return coords
+    raise ValueError(f"coords must be (N, 3) or (B, N, 3); got shape {tuple(coords.shape)}")
+
+
+def _region_atom_mask(
+    region_atom_indices: tuple[int, ...] | None,
+    n_atoms: int,
+) -> torch.Tensor | None:
+    if region_atom_indices is None:
+        return None
+    mask = torch.zeros(n_atoms, dtype=torch.bool)
+    mask[list(region_atom_indices)] = True
+    return mask
 
 
 def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], torch.Tensor]:
@@ -137,6 +185,36 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
             return rmsd_to_reference_from_coords(coords, reference_coords, atom_mask)
 
         return _rmsd
+
+    if cv_type == "rmsd_to_state":
+        if isinstance(spec, str):
+            state_name = rmsd_to_state_from_cv_name(spec)
+        else:
+            assert isinstance(spec, Mapping)
+            state_name = str(spec["state"])
+        reference_states: dict[str, ReferenceStateTensors] | None = factory_kwargs.get(
+            "reference_states",
+        )
+        if reference_states is None or state_name not in reference_states:
+            raise ValueError(
+                f"rmsd_to_state CV {state_name!r} requires reference_states[{state_name!r}]",
+            )
+        ref_coords, atom_mask = reference_states[state_name]
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        def _rmsd_to_state(coords: torch.Tensor) -> torch.Tensor:
+            mobile = _coords_batch_3d(coords)
+            ref = ref_coords.to(device=mobile.device, dtype=mobile.dtype)
+            ref_b = ref.unsqueeze(0).expand(mobile.shape[0], -1, -1)
+            mask = atom_mask
+            if mask is not None:
+                mask = mask.to(device=mobile.device)
+                if mask.dim() == 1:
+                    mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
+            rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
+            return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
+
+        return _rmsd_to_state
 
     from tps_cofolding.backends.boltz.cv_factory import make_cv_function  # noqa: PLC0415
 
@@ -255,7 +333,7 @@ def make_gpu_cv_fn_from_specs(
         return _cast, names, ndim
 
     scales = [
-        _ANGSTROM_TO_NM if _spec_type(spec) in _NM_DISTANCE_CV_TYPES else 1.0
+        _ANGSTROM_TO_NM if _is_nm_distance_spec(spec) else 1.0
         for spec in specs
     ]
 
@@ -272,9 +350,12 @@ def make_gpu_cv_fn_from_specs(
 __all__ = [
     "PARAMETERIZED_CV_TYPES",
     "CVSpec",
+    "ReferenceStateTensors",
     "build_cv",
     "build_multi_cv",
     "cv_names",
+    "is_rmsd_to_state_cv_name",
     "make_gpu_cv_fn_from_specs",
+    "rmsd_to_state_from_cv_name",
     "spec_name",
 ]

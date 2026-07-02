@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from tps_cofolding.backends.boltz.cv_factory import SINGLE_CV_NAMES
+from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
 
 # Campaign-only placeholders not yet implemented as GPU CVs.
 _CAMPAIGN_CV_ALLOWLIST: frozenset[str] = frozenset({"hlda"})
@@ -37,7 +38,7 @@ def test_study_campaign_bias_cvs_are_registered(yaml_path: Path) -> None:
     if not isinstance(bias, dict):
         pytest.skip(f"{yaml_path.name} has no bias block")
     for cv_name in _collect_bias_cv_names(bias):
-        assert cv_name in _VALID_CAMPAIGN_CVS, (
+        assert cv_name in _VALID_CAMPAIGN_CVS or is_rmsd_to_state_cv_name(cv_name), (
             f"{yaml_path.name}: unknown bias CV {cv_name!r}; "
             f"expected one of registered SINGLE_CV_NAMES (or allowlist {_CAMPAIGN_CV_ALLOWLIST})"
         )

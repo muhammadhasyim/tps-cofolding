@@ -264,6 +264,8 @@ class TorchOPESBias:
         # None until the first accepted move deposits a kernel update.
         self.last_accepted_cv: torch.Tensor | None = None
         self._last_committed_cv: torch.Tensor | None = None
+        self.saved_bias_cv: str | None = None
+        self.saved_bias_cv_names: list[str] | None = None
 
     @property
     def n_merges(self) -> int:
@@ -754,7 +756,10 @@ class TorchOPESBias:
         c_i = c.unsqueeze(1)    # (N, 1, D)
         c_j = c.unsqueeze(0)    # (1, N, D)
         s_j = s.unsqueeze(0)    # (1, N, D)
-        delta = (c_i - c_j) / s_j   # (N, N, D)
+        delta_raw = c_i - c_j
+        if self.cv_period is not None:
+            delta_raw = _apply_min_image(delta_raw, self.cv_period)
+        delta = delta_raw / s_j   # (N, N, D)
         norm2 = (delta * delta).sum(dim=2)   # (N, N)
 
         mask = (norm2 < self.cutoff2).to(self.dtype)

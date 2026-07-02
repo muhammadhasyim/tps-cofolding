@@ -12,6 +12,7 @@ Metropolis acceptance uses the same exp(-Delta V / kBT) form as
 from __future__ import annotations
 
 import math
+import inspect
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -163,8 +164,14 @@ class CompositeBias:
             factor = factor * wall.compute_acceptance_factor(cv_old, cv_new)
         return factor
 
-    def update(self, cv_committed: CVValue, mc_step: int) -> None:
-        self.main.update(_slice_cv_for_main(cv_committed, self.main_ndim), mc_step)
+    def update(self, cv_committed: CVValue, mc_step: int, **kwargs: Any) -> None:
+        main_cv = _slice_cv_for_main(cv_committed, self.main_ndim)
+        accepted = {
+            name: value
+            for name, value in kwargs.items()
+            if name in inspect.signature(self.main.update).parameters
+        }
+        self.main.update(main_cv, mc_step, **accepted)
         for wall in self.walls:
             wall.update(cv_committed, mc_step)
 

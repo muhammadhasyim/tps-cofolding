@@ -214,7 +214,7 @@ def build_bias(
             **engine_kwargs,
         )
 
-    raise ValueError(f"Unknown bias engine {engine!r}; choose 'torch' or 'plumed'"        )
+    raise ValueError(f"Unknown bias engine {engine!r}; choose 'torch' or 'plumed'")
 
 
 def composite_cv_names_for_bias(bias_cfg: BiasConfig) -> tuple[str, ...]:
@@ -296,6 +296,8 @@ def _merge_bias_cli_overrides(
             data[key] = cli_overrides[key]
     if "cvs" in cli_overrides and cli_overrides["cvs"] is not None:
         data["cvs"] = list(cli_overrides["cvs"])
+    if "walls" in cli_overrides and cli_overrides["walls"] is not None:
+        data["walls"] = list(cli_overrides["walls"])
     extra_params = cli_overrides.get("params")
     if extra_params:
         data["params"] = {**data["params"], **extra_params}

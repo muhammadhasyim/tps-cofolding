@@ -101,7 +101,14 @@ class HarmonicUmbrellaBias:
     def clear_samples(self) -> None:
         self._samples.clear()
 
-    def _scalar_cv(self, v: Union[float, np.ndarray]) -> float:
+    def _scalar_cv(self, v: Union[float, np.ndarray, torch.Tensor]) -> float:
+        if isinstance(v, torch.Tensor):
+            flat = v.detach().reshape(-1)
+            if flat.numel() != 1:
+                raise ValueError(
+                    "HarmonicUmbrellaBias currently supports scalar CV values only.",
+                )
+            return float(flat.item())
         arr = np.asarray(v, dtype=np.float64).ravel()
         if arr.size != 1:
             raise ValueError(

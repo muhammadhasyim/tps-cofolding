@@ -69,7 +69,11 @@ def resolve_bias_method_engine(
         return inner.method, "plumed", dict(inner.params)
     if isinstance(inner, TorchOPESBias):
         method = "opes_explore" if inner.explore else "opes_metad"
-        return method, "torch", {"biasfactor": inner.biasfactor}
+        return method, "torch", {
+            "biasfactor": inner.biasfactor,
+            "barrier": inner.barrier,
+            "deposition_mode": inner.deposition_mode,
+        }
     if isinstance(inner, HarmonicUmbrellaBias):
         return "restraint", "torch", {"center": inner.center, "kappa": inner.kappa}
     method = getattr(inner, "method", None)

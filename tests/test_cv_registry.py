@@ -116,3 +116,21 @@ def test_make_gpu_cv_fn_from_specs_ca_mask_and_nm_scale() -> None:
 def test_torsion_requires_four_atoms() -> None:
     with pytest.raises(ValueError, match="exactly 4 atom indices"):
         build_cv({"type": "torsion", "atoms": [0, 1, 2]})
+
+
+def test_build_cv_rmsd_to_state_kabsch_nm_scale() -> None:
+    ref = _square_coords()
+    mobile = ref.clone()
+    reference_states = {
+        "A": (ref, None),
+    }
+    cv_fn, names, ndim = make_gpu_cv_fn_from_specs(
+        ["rmsd_to_A"],
+        reference_states=reference_states,
+        scale_distance_to_nm=True,
+    )
+    assert names == ["rmsd_to_A"]
+    assert ndim == 1
+    out = cv_fn(mobile)
+    assert out.shape == ()
+    assert float(out.item()) < 1e-4
