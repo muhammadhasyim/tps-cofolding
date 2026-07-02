@@ -257,11 +257,3 @@ def score_baseline_run(
     out_dir = Path(output_dir) if output_dir is not None else Path(run_dir)
     metrics_path = write_case_metrics_json(metrics, out_dir)
     return metrics, metrics_path
-
-
-def resolve_md_reference_fes(case: BenchmarkCase, repo_root: Path | None = None) -> Path | None:
-    """Resolve optional ``md_reference_fes`` from a benchmark manifest."""
-    if case.md_reference_fes is None:
-        return None
-    root = repo_root if repo_root is not None else default_repo_root()
-    return resolve_repo_path(case.md_reference_fes, root=root)

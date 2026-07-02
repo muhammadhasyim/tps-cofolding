@@ -476,16 +476,14 @@ def compute_asbs_sampler_metrics(
     if reference_cv_npz is not None:
         if cv_names is not None:
             names = [str(n).strip().lower() for n in cv_names if str(n).strip()]
+            ref_cv = load_reference_cv_npz(reference_cv_npz, cv_names=names)
         elif ca_indices is not None and np.asarray(ca_indices).size > 0:
             names = ["rg", "rmsd"]
-        else:
-            names = [
-                name
-                for name in _STANDARD_CV_KEYS
-                if name in np.load(Path(reference_cv_npz), allow_pickle=False).files
-            ]
-        if names:
             ref_cv = load_reference_cv_npz(reference_cv_npz, cv_names=names)
+        else:
+            ref_cv = load_reference_cv_npz(reference_cv_npz)
+            names = list(ref_cv.keys())
+        if names:
             ref_native = ref[0]
             gen_cv = compute_generated_cv_samples(
                 gen,

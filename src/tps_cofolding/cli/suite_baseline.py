@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -32,8 +31,6 @@ from tps_cofolding.evaluation.suite.cv_builder import (
 )
 from tps_cofolding.paths import repo_root as default_repo_root
 from tps_cofolding.paths import resolve_repo_path
-
-logger = logging.getLogger(__name__)
 
 
 def _build_eval_context(

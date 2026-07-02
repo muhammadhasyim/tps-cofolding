@@ -34,3 +34,14 @@ def expand_atom_mask(
     raise ValueError(
         f"atom_mask batch dim {atom_mask.shape[0]} incompatible with batch_size {batch_size}"
     )
+
+
+def atom_mask_3d(
+    atom_mask: torch.Tensor | None,
+    coords: torch.Tensor,
+) -> torch.Tensor | None:
+    """Broadcast ``(N,)`` / ``(1, N)`` masks to ``(B, N, 1)`` for ``coords``."""
+    if atom_mask is None:
+        return None
+    mask_bn = expand_atom_mask(atom_mask, coords.shape[0])
+    return mask_bn.unsqueeze(-1).to(coords.dtype)

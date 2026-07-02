@@ -124,13 +124,9 @@ def _atom_mask_3d(
     atom_mask: torch.Tensor | None,
     coords: torch.Tensor,
 ) -> torch.Tensor | None:
-    """Broadcast ``(N,)`` / ``(1, N)`` masks to ``(B, N, 1)`` for ``coords``."""
-    if atom_mask is None:
-        return None
-    from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+    from tps_cofolding.training.shared.atom_mask import atom_mask_3d
 
-    mask_bn = expand_atom_mask(atom_mask, coords.shape[0])
-    return mask_bn.unsqueeze(-1).to(coords.dtype)
+    return atom_mask_3d(atom_mask, coords)
 
 
 def _tensor_rms(u: torch.Tensor, atom_mask: torch.Tensor | None) -> torch.Tensor:
