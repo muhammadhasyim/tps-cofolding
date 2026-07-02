@@ -52,13 +52,20 @@ def load_manifest_records(
     n_shards: int | None = None,
 ) -> list[dict[str, Any]]:
     """Load and optionally filter manifest JSON records."""
-    records: list[dict[str, Any]] = json.loads(
-        Path(manifest_path).read_text(encoding="utf-8")
-    )
+    raw = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError(
+            f"manifest must be a JSON array, got {type(raw).__name__}"
+        )
+    records: list[dict[str, Any]] = [
+        r for r in raw if isinstance(r, dict) and r.get("name")
+    ]
     if shard_id is not None and n_shards is not None:
+        if n_shards <= 0:
+            raise ValueError("n_shards must be positive")
         records = records[shard_id :: n_shards]
     if only:
-        records = [r for r in records if str(r["name"]) in only]
+        records = [r for r in records if str(r.get("name", "")) in only]
     if limit is not None:
         records = records[: max(0, int(limit))]
     return records

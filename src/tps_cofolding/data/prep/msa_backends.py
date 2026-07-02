@@ -82,9 +82,7 @@ def _colabfold_cache_class(preset_name: str) -> type:
         from tps_cofolding.data.plinder_msa import PlinderMsaCache
 
         return PlinderMsaCache
-    from tps_cofolding.data.plinder_msa import PlinderMsaCache
-
-    return PlinderMsaCache
+    raise ValueError(f"Unknown colabfold MSA preset {preset_name!r}")
 
 
 __all__ = ["run_msa_step"]

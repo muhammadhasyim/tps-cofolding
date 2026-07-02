@@ -42,8 +42,13 @@ class PoolSpec:
     preset: str | None = None
 
     def yaml_path_for(self, record: dict[str, Any]) -> Path:
-        yaml_name = str(record.get("yaml", f"{record['name']}.yaml"))
-        return self.yaml_dir / yaml_name
+        yaml_name = record.get("yaml")
+        if yaml_name is not None:
+            return self.yaml_dir / str(yaml_name)
+        name = record.get("name")
+        if not name:
+            raise ValueError("manifest record requires 'name' or 'yaml'")
+        return self.yaml_dir / f"{name}.yaml"
 
     def boltz_prep_dir_for(self, name: str) -> Path:
         return self.prep_root / f"boltz_prep_{name}"

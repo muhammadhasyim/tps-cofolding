@@ -248,9 +248,10 @@ def _build_queue(
     for comp in components:
         entries = url_data.get(comp, [])
         for entry in entries:
-            protein = entry.get("protein")
-            if protein_filter and protein and protein not in protein_filter:
-                continue
+            if protein_filter:
+                protein = entry.get("protein")
+                if protein not in protein_filter:
+                    continue
             queue.append({**entry, "_component": comp})
     return queue
 
