@@ -44,6 +44,8 @@ def check_reactive(
         ``sigmas[-1] in B`` (or vice versa if both orderings are checked
         upstream).
     """
+    if sigmas.numel() == 0:
+        return torch.tensor(False, device=sigmas.device, dtype=torch.bool)
     s0 = sigmas[0]
     sL = sigmas[-1]
     a_lo, a_hi = sigma_a_range

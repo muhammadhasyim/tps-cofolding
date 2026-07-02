@@ -139,7 +139,7 @@ def compute_cvs(
     structure, n_struct = load_topo(Path(topo_npz))
     n_s = int(n_struct)
     ref_np = reference_coords[:n_s].astype(np.float32)
-    ref_t = torch.tensor(reference_coords, dtype=torch.float32)
+    ref_t = torch.tensor(reference_coords[:n_atoms_coords], dtype=torch.float32)
 
     mask_arr = _normalize_atom_mask_for_compute_cvs(
         atom_mask_np,
@@ -181,7 +181,8 @@ def compute_simple_cvs(structures: np.ndarray, ref_coords: np.ndarray) -> dict[s
     """Lightweight CVs without full Boltz topology (ligand channels zeroed)."""
     from tps_cofolding.backends.boltz.snapshot import BoltzSnapshot  # noqa: PLC0415
 
-    ref_t = torch.tensor(ref_coords, dtype=torch.float32)
+    n_atoms_coords = int(structures.shape[1])
+    ref_t = torch.tensor(ref_coords[:n_atoms_coords], dtype=torch.float32)
     results: dict[str, list[float]] = {
         cv: []
         for cv in ["rmsd", "rg", "contact_order", "clash_count", "ligand_rmsd", "ligand_pocket_dist"]

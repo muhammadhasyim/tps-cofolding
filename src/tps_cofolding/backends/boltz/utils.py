@@ -24,7 +24,8 @@ def default_steering_args() -> dict[str, Any]:
 def build_network_condition_kwargs(bundle: dict[str, Any]) -> dict[str, Any]:
     """Merge bundle tensors with default steering for ``AtomDiffusion.sample``."""
     # Do not use ``.get(k, default())`` — the default is evaluated eagerly in Python.
-    steering = bundle["steering_args"] if "steering_args" in bundle else default_steering_args()
+    raw_steering = bundle.get("steering_args")
+    steering = default_steering_args() if raw_steering is None else raw_steering
     out = {
         "s_trunk": bundle["s_trunk"],
         "s_inputs": bundle["s_inputs"],

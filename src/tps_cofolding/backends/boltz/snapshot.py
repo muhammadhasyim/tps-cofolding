@@ -66,7 +66,10 @@ class BoltzSnapshot:
         defer_numpy_coords: bool = False,
         edge_latents: BoltzEdgeLatents | None = None,
     ) -> None:
-        self._coordinates = np.asarray(coordinates, dtype=np.float32) if not defer_numpy_coords else None
+        if defer_numpy_coords and tensor_coords_gpu is not None:
+            self._coordinates = None
+        else:
+            self._coordinates = np.asarray(coordinates, dtype=np.float32)
         self.topology = topology
         self._tensor_coords_gpu = tensor_coords_gpu
         self.step_index = int(step_index)
@@ -193,7 +196,11 @@ class BoltzSnapshot:
             defer_numpy_coords=False,
             edge_latents=self.edge_latents,
         )
-        rev._numpy_coords_cache = self._numpy_coords_cache
+        rev._numpy_coords_cache = (
+            self._numpy_coords_cache.copy()
+            if self._numpy_coords_cache is not None
+            else None
+        )
         rev._defer_numpy_coords = False
         rev._reversed = self  # type: ignore[attr-defined]
         self._reversed = rev  # type: ignore[attr-defined]
@@ -216,7 +223,11 @@ class BoltzSnapshot:
             defer_numpy_coords=False,
             edge_latents=None,
         )
-        clone._numpy_coords_cache = self._numpy_coords_cache
+        clone._numpy_coords_cache = (
+            self._numpy_coords_cache.copy()
+            if self._numpy_coords_cache is not None
+            else None
+        )
         clone._defer_numpy_coords = False
         analytic_eps = getattr(self, "analytic_eps", None)
         if analytic_eps is not None:
