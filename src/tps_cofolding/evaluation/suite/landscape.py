@@ -35,9 +35,9 @@ from pathlib import Path
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 from scipy.ndimage import map_coordinates
-from scipy.stats import entropy
 
 from tps_cofolding.evaluation.gb99dms_fes import load_reference_fes_npz
+from tps_cofolding.evaluation.suite.stats import jensen_shannon
 from tps_cofolding.evaluation.tps.opes_fes_estimate import OpesKernelFesResult
 
 __all__ = [
@@ -49,9 +49,6 @@ __all__ = [
     "first_passage_kmc_times",
     "population_js_from_fes",
 ]
-
-_EPS = 1e-12
-
 
 def _interp_ref_onto_model(
     ref_x: np.ndarray,
@@ -103,23 +100,6 @@ def _load_ref_fes_on_model_grid(
         np.asarray(model.y_centres, dtype=np.float64),
     )
     return model_fes, ref_on_model
-
-
-def _normalize_distribution(p: np.ndarray) -> np.ndarray:
-    # Epsilon floor: numerical safety against log(0) in the KL/entropy terms
-    # below when a basin population is exactly zero; harmless otherwise.
-    p = np.asarray(p, dtype=np.float64) + _EPS
-    total = float(np.sum(p))
-    if total <= 0.0:
-        return np.full(p.shape, 1.0 / p.size, dtype=np.float64)
-    return p / total
-
-
-def _jensen_shannon(p: np.ndarray, q: np.ndarray) -> float:
-    p_norm = _normalize_distribution(p)
-    q_norm = _normalize_distribution(q)
-    m = 0.5 * (p_norm + q_norm)
-    return float(0.5 * entropy(p_norm, m) + 0.5 * entropy(q_norm, m))
 
 
 def _nearest_index(centres: np.ndarray, value: float) -> int:
@@ -456,7 +436,7 @@ def population_js_from_fes(
     ref_pops = _basin_populations_from_fes(
         ref_fes, x_centres, y_centres, basins, model.cv_x, model.cv_y
     )
-    return _jensen_shannon(model_pops, ref_pops)
+    return jensen_shannon(model_pops, ref_pops)
 
 
 def estimate_metad_fes_from_hills(
@@ -502,14 +482,14 @@ def estimate_metad_fes_from_hills(
             biasfactor=bf,
         )
 
-    gx, gy = np.meshgrid(x_centres, y_centres, indexing="ij")
+    gx, gy = np.meshgrid(x_centres, y_centres, indexing="xy")
     grid = np.column_stack([gx.ravel(), gy.ravel()])
     v_final = metad_bias_on_grid(hills, grid, t_max=float(np.max(hills.times)))
     if bf is not None and math.isfinite(bf) and bf > 1.0:
         fes_energy = -(bf / (bf - 1.0)) * v_final
     else:
         fes_energy = -v_final
-    fes_2d_kbt = (fes_energy / float(kbt)).reshape(len(x_centres), len(y_centres))
+    fes_2d_kbt = (fes_energy / float(kbt)).reshape(len(y_centres), len(x_centres))
     if mintozero:
         fes_2d_kbt = fes_2d_kbt - np.min(fes_2d_kbt)
     fes_x_kbt = -np.log(np.sum(np.exp(-fes_2d_kbt), axis=1))
@@ -560,13 +540,13 @@ def estimate_umbrella_fes_from_samples(
     x_centres = np.linspace(lo[0] - pad[0], hi[0] + pad[0], n_grid_points)
     if cvs.shape[1] >= 2:
         y_centres = np.linspace(lo[1] - pad[1], hi[1] + pad[1], n_grid_points)
-        gx, gy = np.meshgrid(x_centres, y_centres, indexing="ij")
+        gx, gy = np.meshgrid(x_centres, y_centres, indexing="xy")
         grid = np.column_stack([gx.ravel(), gy.ravel()])
         sig = np.asarray(sigma, dtype=np.float64)
         if sig.size == 1:
             sig = np.full(2, float(sig))
         fes_flat = fes_reweight_grid_cpu(grid, cvs[:, :2], bias_kbt, sig, kbt, mintozero=mintozero)
-        fes_2d_kbt = (fes_flat / float(kbt)).reshape(len(x_centres), len(y_centres))
+        fes_2d_kbt = (fes_flat / float(kbt)).reshape(len(y_centres), len(x_centres))
     else:
         y_centres = np.array([0.0])
         grid = x_centres.reshape(-1, 1)

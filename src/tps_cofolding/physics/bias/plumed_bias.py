@@ -106,15 +106,6 @@ def _merge_plumed_io_params(
     return merged
 
 
-def _merge_opes_io_params(
-    method: str,
-    params: dict[str, Any] | None,
-    work_dir: Path,
-) -> dict[str, Any]:
-    """Backward-compatible alias for OPES I/O injection."""
-    return _merge_plumed_io_params(method, params, work_dir)
-
-
 def build_plumed_ecv_multithermal_line(
     label: str,
     energy_cv: str,

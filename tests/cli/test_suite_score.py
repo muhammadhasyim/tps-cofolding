@@ -168,6 +168,67 @@ class TestSuiteScoreCli:
         cleaned_output = re.sub(r"[\s│╭╮╰╯─]+", "", result.output)
         assert missing_scores_npz.name in cleaned_output
 
+    def test_score_with_full_npz_metadata(self, tmp_path: Path) -> None:
+        manifest_path, run_dir, output_dir, n = _build_synthetic_run(tmp_path)
+        rng = np.random.default_rng(42)
+        sample_cvs = rng.standard_normal((n, 2))
+        np.savez(
+            run_dir / "tps_terminal_ensemble.npz",
+            coords=np.load(run_dir / "tps_terminal_ensemble.npz")["coords"],
+            weights=np.linspace(1.0, 2.0, n),
+            sample_cvs=sample_cvs,
+            cv_names=np.array(["cv_x", "cv_y"]),
+            reweight_method=np.array("metad_tiwary_parrinello"),
+            bias_method=np.array("metad"),
+            bias_engine=np.array("plumed"),
+        )
+
+        result = CliRunner().invoke(
+            app,
+            [
+                "suite",
+                "score",
+                "--manifest",
+                str(manifest_path),
+                "--run-dir",
+                str(run_dir),
+                "--output",
+                str(output_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+
+        metrics = json.loads((output_dir / "metrics.json").read_text(encoding="utf-8"))
+        assert metrics["reweighting"]["method"] == "metad_tiwary_parrinello"
+        assert metrics["reweighting"]["bias_method"] == "metad"
+        assert metrics["reweighting"]["bias_engine"] == "plumed"
+
+    def test_sample_cvs_without_cv_names_raises(self, tmp_path: Path) -> None:
+        manifest_path, run_dir, output_dir, n = _build_synthetic_run(tmp_path)
+        data = np.load(run_dir / "tps_terminal_ensemble.npz")
+        np.savez(
+            run_dir / "tps_terminal_ensemble.npz",
+            coords=data["coords"],
+            weights=data["weights"],
+            sample_cvs=np.zeros((n, 1)),
+        )
+
+        result = CliRunner().invoke(
+            app,
+            [
+                "suite",
+                "score",
+                "--manifest",
+                str(manifest_path),
+                "--run-dir",
+                str(run_dir),
+                "--output",
+                str(output_dir),
+            ],
+        )
+        assert result.exit_code != 0
+        assert "cv_names" in result.output
+
     def test_missing_manifest_exits_nonzero(self, tmp_path: Path) -> None:
         _, run_dir, output_dir, _ = _build_synthetic_run(tmp_path)
         missing_manifest = tmp_path / "missing_case.yaml"

@@ -78,10 +78,7 @@ def read_plumed_hills(path: Path | str) -> MetadHills:
     ]
     sigma_cols = [i for i, n in enumerate(names) if n.startswith("sigma")]
     if not sigma_cols:
-        # Fallback: columns after CVs and before height
-        n_cv = len([n for n in names if n not in reserved and not n.startswith("sigma")])
-        sigma_start = 1 + n_cv
-        sigma_cols = list(range(sigma_start, sigma_start + n_cv))
+        raise ValueError(f"HILLS file missing sigma columns: {names}")
 
     centers = data[:, cv_cols]
     sigmas = data[:, sigma_cols]
@@ -165,5 +162,7 @@ def tiwary_parrinello_c_t(
     numer = np.sum(np.exp(beta * v_grid_t))
     denom = np.sum(np.exp(beta * (v_grid_t - f_hat)))
     if denom <= 0.0 or numer <= 0.0:
-        return 0.0
+        raise ValueError(
+            "Tiwary-Parrinello c(t) log-sum-exp denominator or numerator is non-positive"
+        )
     return float(kbt * np.log(numer / denom))

@@ -23,13 +23,17 @@ from tps_cofolding.evaluation.tps.opes_fes_estimate import (
 )
 from tps_cofolding.physics.bias.cv_registry import make_gpu_cv_fn_from_specs
 from tps_cofolding.physics.bias import EnhancedSamplingBias
+from tps_cofolding.physics.bias.introspection import (
+    as_plumed_opes_bias,
+    as_torch_opes_bias,
+    resolve_bias_method_engine,
+)
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.colvar import OpesColvarRecorder
 from tps_cofolding.physics.bias.reweighting import (
     ReweightResult,
     compute_unbiased_weights_from_bias,
     evaluate_bias_kbt,
-    resolve_bias_method_engine,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,30 +41,12 @@ logger = logging.getLogger(__name__)
 
 def _torch_opes_bias(bias: EnhancedSamplingBias | None) -> TorchOPESBias | None:
     """Return the inner :class:`TorchOPESBias` when wrapped in :class:`CompositeBias`."""
-    if bias is None:
-        return None
-    if isinstance(bias, TorchOPESBias):
-        return bias
-    from tps_cofolding.physics.bias.walls import CompositeBias
-
-    if isinstance(bias, CompositeBias) and isinstance(bias.main, TorchOPESBias):
-        return bias.main
-    return None
+    return as_torch_opes_bias(bias)
 
 
 def _plumed_bias(bias: EnhancedSamplingBias | None) -> Any | None:
     """Return inner :class:`PlumedBias` for OPES methods when wrapped in :class:`CompositeBias`."""
-    if bias is None:
-        return None
-    from tps_cofolding.physics.bias.plumed_bias import PlumedBias, _OPES_MODULE_METHODS
-    from tps_cofolding.physics.bias.walls import CompositeBias
-
-    if isinstance(bias, PlumedBias) and bias.method in _OPES_MODULE_METHODS:
-        return bias
-    if isinstance(bias, CompositeBias) and isinstance(bias.main, PlumedBias):
-        if bias.main.method in _OPES_MODULE_METHODS:
-            return bias.main
-    return None
+    return as_plumed_opes_bias(bias)
 
 
 def estimate_kernel_fes_from_bias(

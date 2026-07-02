@@ -10,6 +10,8 @@ import pytest
 
 from tps_cofolding.evaluation.suite.landscape import (
     barrier_error,
+    estimate_metad_fes_from_hills,
+    estimate_umbrella_fes_from_samples,
     fes_rmse_kbt,
     population_js_from_fes,
 )
@@ -188,3 +190,52 @@ class TestPopulationJsFromFes:
         js_identical = population_js_from_fes(model, ref_same, basins)
         assert js_identical == pytest.approx(0.0, abs=1e-10)
         assert not math.isclose(js_diff, js_identical)
+
+
+class TestMetadFesGridOrientation:
+    def test_peak_index_matches_xy_convention(self, tmp_path: Path) -> None:
+        hills_path = tmp_path / "HILLS"
+        hills_path.write_text(
+            "#! FIELDS time cv1 cv2 sigma_cv1 sigma_cv2 height biasfactor\n"
+            "1.0 1.0 20.0 0.2 0.2 5.0 6.0\n",
+            encoding="utf-8",
+        )
+        result = estimate_metad_fes_from_hills(
+            hills_path,
+            "target",
+            "cv1",
+            "cv2",
+            kbt=1.0,
+            biasfactor=6.0,
+            n_grid_points=5,
+        )
+        assert result.fes_2d_kbt.shape == (5, 5)
+        iy, ix = np.unravel_index(
+            int(np.argmin(result.fes_2d_kbt)),
+            result.fes_2d_kbt.shape,
+        )
+        assert abs(result.x_centres[ix] - 1.0) < 0.5
+        assert abs(result.y_centres[iy] - 20.0) < 5.0
+
+
+class TestUmbrellaFesGridOrientation:
+    def test_weighted_peak_at_sample_location(self) -> None:
+        sample_cvs = np.array([[1.0, 20.0], [1.05, 20.1], [0.95, 19.9]])
+        weights = np.array([10.0, 10.0, 10.0])
+        result = estimate_umbrella_fes_from_samples(
+            sample_cvs,
+            weights,
+            "target",
+            "cv1",
+            "cv2",
+            kbt=1.0,
+            sigma=0.5,
+            n_grid_points=5,
+        )
+        assert result.fes_2d_kbt.shape == (5, 5)
+        iy, ix = np.unravel_index(
+            int(np.argmin(result.fes_2d_kbt)),
+            result.fes_2d_kbt.shape,
+        )
+        assert abs(result.x_centres[ix] - 1.0) < 0.5
+        assert abs(result.y_centres[iy] - 20.0) < 5.0

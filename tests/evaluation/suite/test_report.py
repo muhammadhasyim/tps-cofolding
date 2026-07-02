@@ -378,6 +378,89 @@ class TestComputeCaseMetrics:
         assert precision["basin_membership_counts"]["bound"] == k_hand
         assert precision["per_state_precision"] == pytest.approx(k_hand / n)
 
+    def test_weighted_metrics_with_stored_cvs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        terminal, references, n, k_expected = _synthetic_terminal_and_refs()
+        sample_cvs = np.column_stack(
+            [
+                np.linspace(0.0, 1.0, n),
+                np.linspace(2.0, 3.0, n),
+            ]
+        )
+        weights = np.linspace(1.0, 2.0, n)
+
+        case = BenchmarkCase(
+            id="weighted_stored_cv",
+            tier="multistate",
+            references={
+                "A": ReferenceSpec(native_x1_npz="dummy/a.npz"),
+                "B": ReferenceSpec(native_x1_npz="dummy/b.npz"),
+            },
+            basins={
+                "low_x": {"cv_x": (0.0, 0.5)},
+                "high_x": {"cv_x": (0.5, 1.0)},
+            },
+            target_state="A",
+            budget={"b": 3, "n_boot": 100},
+            thresholds={"tau_rmsd_nm": 0.25},
+        )
+        monkeypatch.setattr(
+            report._basins,
+            "load_case_references",
+            lambda _case, repo_root=None: references,
+        )
+
+        metrics = report.compute_case_metrics(
+            case,
+            terminal,
+            opes_weights=weights,
+            sample_cvs=sample_cvs,
+            cv_names=["cv_x", "cv_y"],
+            reweighting={
+                "method": "metad_tiwary_parrinello",
+                "bias_method": "metad",
+                "bias_engine": "plumed",
+            },
+        )
+
+        recall = metrics["recall"]
+        assert recall is not None
+        assert "weighted_success_at_b" in recall
+        assert math.isfinite(recall["weighted_success_at_b"])
+
+        precision = metrics["precision"]
+        assert "weighted_per_state_precision" in precision
+        assert "thermodynamic_populations" in precision
+        assert set(precision["thermodynamic_populations"]) == {"high_x", "low_x"}
+        assert metrics["reweighting"]["method"] == "metad_tiwary_parrinello"
+
+    def test_thermodynamic_populations_without_explicit_weights(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        terminal, references, n, _k_expected = _synthetic_terminal_and_refs()
+
+        case = BenchmarkCase(
+            id="implicit_weights_thermo",
+            tier="multistate",
+            references={
+                "A": ReferenceSpec(native_x1_npz="dummy/a.npz"),
+                "B": ReferenceSpec(native_x1_npz="dummy/b.npz"),
+            },
+            basins={
+                "A": {"rmsd_to_A": (0.0, 0.1)},
+                "B": {"rmsd_to_B": (0.0, 0.1)},
+            },
+            target_state="A",
+            budget={"b": 3},
+        )
+        monkeypatch.setattr(
+            report._basins,
+            "load_case_references",
+            lambda _case, repo_root=None: references,
+        )
+
+        metrics = report.compute_case_metrics(case, terminal)
+        assert "thermodynamic_populations" in metrics["precision"]
+
 
 class TestWriteCaseMetricsJson:
     def test_round_trip(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

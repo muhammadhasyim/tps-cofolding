@@ -30,7 +30,8 @@ TPS-OPES Evaluation Suite plan, Section 2.2 (precision / population metrics).
 from __future__ import annotations
 
 import numpy as np
-from scipy.stats import entropy
+
+from tps_cofolding.evaluation.suite.stats import jensen_shannon
 
 __all__ = [
     "basin_purity",
@@ -40,28 +41,6 @@ __all__ = [
     "population_error",
     "thermodynamic_populations",
 ]
-
-_EPS = 1e-12
-
-
-def _normalize_distribution(p: np.ndarray) -> np.ndarray:
-    """Normalize to a probability vector; uniform fallback if sum is zero."""
-    # Epsilon floor: numerical safety against log(0) in the KL/entropy terms
-    # of population_error's JS divergence when an input entry is exactly
-    # zero; harmless on well-formed (strictly positive) inputs.
-    p = np.asarray(p, dtype=np.float64) + _EPS
-    total = float(np.sum(p))
-    if total <= 0.0:
-        return np.full(p.shape, 1.0 / p.size, dtype=np.float64)
-    return p / total
-
-
-def _jensen_shannon(p: np.ndarray, q: np.ndarray) -> float:
-    p_norm = _normalize_distribution(p)
-    q_norm = _normalize_distribution(q)
-    m = 0.5 * (p_norm + q_norm)
-    return float(0.5 * entropy(p_norm, m) + 0.5 * entropy(q_norm, m))
-
 
 def basin_purity(rmsd_by_state: np.ndarray, taus: np.ndarray) -> float:
     """Fraction of samples within tau of at least one reference state.
@@ -194,7 +173,7 @@ def population_error(pi_hat: np.ndarray, pi_ref: np.ndarray) -> dict[str, float]
     if hat.shape != ref.shape:
         raise ValueError(f"pi_hat shape {hat.shape} != pi_ref shape {ref.shape}")
     l1 = float(np.mean(np.abs(hat - ref)))
-    js = _jensen_shannon(hat, ref)
+    js = jensen_shannon(hat, ref)
     return {"l1": l1, "js": js}
 
 

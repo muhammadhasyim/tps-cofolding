@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -12,9 +13,11 @@ import torch
 from tps_cofolding.physics.bias.plumed_hills import MetadHills, metad_bias_at_points
 from tps_cofolding.physics.bias.reweighting import (
     compute_unbiased_weights,
+    evaluate_bias_kbt,
     is_uniform_weights,
 )
 from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
+from tps_cofolding.physics.bias.walls import CompositeBias, OneSidedWallBias
 
 
 class TestUniformWeights:
@@ -49,6 +52,24 @@ class TestRestraintReweight:
         assert result.reweight_method == "restraint_static"
         assert result.weights[0] == pytest.approx(1.0)
         assert result.weights[1] > 1.0
+
+
+class TestColvarLengthValidation:
+    def test_mismatched_bias_kbt_raises(self) -> None:
+        colvar = {
+            "cv": np.array([[0.0], [0.5]]),
+            "bias_kbt": np.array([0.0, 0.1, 0.2]),
+        }
+        with pytest.raises(ValueError, match="bias_kbt length"):
+            compute_unbiased_weights(method="opes_metad", kbt=1.0, colvar=colvar)
+
+    def test_mismatched_time_raises(self) -> None:
+        colvar = {
+            "cv": np.array([[0.0], [0.5]]),
+            "time": np.array([1.0, 2.0, 3.0]),
+        }
+        with pytest.raises(ValueError, match="time length"):
+            compute_unbiased_weights(method="metad", kbt=1.0, colvar=colvar)
 
 
 class TestMetadHills:
@@ -94,9 +115,33 @@ class TestMetadTiwaryParrinello:
 
 class TestEvaluateBiasKbt:
     def test_harmonic_umbrella(self) -> None:
-        from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
-
         bias = HarmonicUmbrellaBias(center=0.0, kappa=500.0, kbt=2.494)
         cv = torch.tensor([0.1], dtype=torch.float64)
         bk = evaluate_bias_kbt(bias, cv)
         assert bk > 0.0
+
+    def test_composite_umbrella(self) -> None:
+        main = HarmonicUmbrellaBias(center=0.0, kappa=500.0, kbt=2.494)
+        wall = OneSidedWallBias(
+            cv_index=0,
+            at=2.0,
+            kappa=100.0,
+            kind="upper",
+            kbt=2.494,
+        )
+        composite = CompositeBias(main, [wall], cv_names=("cv",), main_ndim=1)
+        cv = torch.tensor([0.1], dtype=torch.float64)
+        expected = evaluate_bias_kbt(main, cv)
+        assert evaluate_bias_kbt(composite, cv) == pytest.approx(expected)
+
+    def test_composite_plumed_dispatches_step(self) -> None:
+        from tps_cofolding.physics.bias.plumed_bias import PlumedBias
+
+        main = MagicMock(spec=PlumedBias)
+        main.kbt = 2.5
+        main.evaluate.return_value = 12.5
+        composite = CompositeBias(main, [], cv_names=("cv",), main_ndim=1)
+        cv = torch.tensor([0.3], dtype=torch.float64)
+        bk = evaluate_bias_kbt(composite, cv, mc_step=7)
+        main.evaluate.assert_called_once_with(cv, step=7)
+        assert bk == pytest.approx(5.0)

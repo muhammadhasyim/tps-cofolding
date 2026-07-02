@@ -13,6 +13,10 @@ import numpy as np
 import torch
 
 from tps_cofolding.physics.bias import EnhancedSamplingBias
+from tps_cofolding.physics.bias.introspection import (
+    resolve_bias_method_engine,
+    unwrap_main_bias,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,38 +43,6 @@ class ReweightResult:
     n_colvar_rows: int = 0
 
 
-def resolve_bias_method_engine(
-    bias: EnhancedSamplingBias | None,
-) -> tuple[str | None, str | None, dict[str, Any]]:
-    """Return ``(method, engine, params)`` for a bias object."""
-    if bias is None:
-        return None, None, {}
-    from tps_cofolding.physics.bias.plumed_bias import PlumedBias
-    from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
-    from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
-    from tps_cofolding.physics.bias.walls import CompositeBias
-
-    inner = bias.main if isinstance(bias, CompositeBias) else bias
-    if isinstance(inner, PlumedBias):
-        return inner.method, "plumed", dict(inner.params)
-    if isinstance(inner, TorchOPESBias):
-        method = "opes_explore" if inner.explore else "opes_metad"
-        return method, "torch", {"biasfactor": inner.biasfactor}
-    if isinstance(inner, HarmonicUmbrellaBias):
-        return "restraint", "torch", {"center": inner.center, "kappa": inner.kappa}
-    method = getattr(inner, "method", None)
-    engine = getattr(inner, "engine", None)
-    return (str(method) if method is not None else None, str(engine) if engine else None, {})
-
-
-def _unwrap_main_bias(bias: EnhancedSamplingBias) -> EnhancedSamplingBias:
-    from tps_cofolding.physics.bias.walls import CompositeBias
-
-    if isinstance(bias, CompositeBias):
-        return bias.main
-    return bias
-
-
 def evaluate_bias_kbt(
     bias: EnhancedSamplingBias | None,
     cv: torch.Tensor | float,
@@ -83,16 +55,8 @@ def evaluate_bias_kbt(
     from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
     from tps_cofolding.physics.bias.plumed_bias import PlumedBias
     from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
-    from tps_cofolding.physics.bias.walls import CompositeBias
 
-    if isinstance(bias, CompositeBias):
-        if not hasattr(bias.main, "evaluate"):
-            return 0.0
-        v = bias.main.evaluate(cv)  # type: ignore[attr-defined]
-        kbt = float(getattr(bias.main, "kbt", 1.0))
-        return float(v.reshape(()).item()) / kbt if isinstance(v, torch.Tensor) else float(v) / kbt
-
-    inner = bias
+    inner = unwrap_main_bias(bias)
     if isinstance(inner, TorchOPESBias):
         v = inner.evaluate(cv).reshape(()).item()
         return float(v) / float(inner.kbt)
@@ -119,8 +83,21 @@ def _colvar_from_dict(colvar: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, n
     cv = np.asarray(colvar["cv"], dtype=np.float64)
     if cv.ndim == 1:
         cv = cv.reshape(-1, 1)
+    n = cv.shape[0]
     bias_kbt = np.asarray(colvar.get("bias_kbt", colvar.get("bias", 0.0)), dtype=np.float64).ravel()
-    time = np.asarray(colvar.get("time", np.arange(cv.shape[0])), dtype=np.float64).ravel()
+    time = np.asarray(colvar.get("time", np.arange(n)), dtype=np.float64).ravel()
+    if bias_kbt.size not in (1, n):
+        raise ValueError(
+            f"bias_kbt length {bias_kbt.size} != number of CV rows {n}"
+        )
+    if time.size not in (1, n):
+        raise ValueError(
+            f"time length {time.size} != number of CV rows {n}"
+        )
+    if bias_kbt.size == 1 and n > 1:
+        bias_kbt = np.full(n, float(bias_kbt[0]))
+    if time.size == 1 and n > 1:
+        time = np.full(n, float(time[0]))
     return cv, bias_kbt, time
 
 
@@ -168,7 +145,7 @@ def _metad_tiwary_parrinello_weights(
     else:
         xs = np.linspace(lo[0], hi[0], 40)
         ys = np.linspace(lo[1], hi[1], 40)
-        gx, gy = np.meshgrid(xs, ys, indexing="ij")
+        gx, gy = np.meshgrid(xs, ys, indexing="xy")
         grid = np.column_stack([gx.ravel(), gy.ravel()])
 
     unique_times = np.unique(hills.times)
@@ -284,7 +261,7 @@ def compute_unbiased_weights(
             )
             return ReweightResult(
                 weights=np.ones(n, dtype=np.float64),
-                reweight_method="uniform_fallback",
+                reweight_method="uniform_degraded",
                 bias_method=method_norm,
                 bias_engine=engine,
                 biasfactor=bf,
@@ -307,7 +284,7 @@ def compute_unbiased_weights(
         except (ValueError, OSError) as exc:
             logger.warning("MetaD reweighting failed (%s); uniform fallback", exc)
             weights = np.ones(n, dtype=np.float64)
-            tag = "uniform_fallback"
+            tag = "uniform_degraded"
         return ReweightResult(
             weights=weights,
             reweight_method=tag,
@@ -348,11 +325,11 @@ def compute_unbiased_weights_from_bias(
 ) -> ReweightResult:
     """Convenience wrapper using bias introspection + terminal COLVAR rows."""
     method, engine, params = resolve_bias_method_engine(bias)
-    kbt = float(getattr(_unwrap_main_bias(bias), "kbt", 2.4943398)) if bias is not None else 2.4943398
+    kbt = float(getattr(unwrap_main_bias(bias), "kbt", 2.4943398)) if bias is not None else 2.4943398
     if hills_path is None and bias is not None:
         from tps_cofolding.physics.bias.plumed_bias import PlumedBias
 
-        inner = _unwrap_main_bias(bias)
+        inner = unwrap_main_bias(bias)
         if isinstance(inner, PlumedBias) and inner.method == "metad":
             hills_path = inner.hills_file
 

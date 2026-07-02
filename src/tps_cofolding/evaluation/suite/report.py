@@ -150,10 +150,10 @@ def compute_case_metrics(
                 hit_mask, weights
             )
 
-    if len(case.basins) >= 2 and opes_weights is not None:
+    if len(case.basins) >= 2:
         basin_names = sorted(case.basins)
         mask_2d = np.column_stack([basin_masks[name] for name in basin_names])
-        pops = _precision.thermodynamic_populations(mask_2d, opes_weights)
+        pops = _precision.thermodynamic_populations(mask_2d, weights)
         precision["thermodynamic_populations"] = {
             name: float(v) for name, v in zip(basin_names, pops)
         }

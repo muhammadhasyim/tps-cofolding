@@ -98,6 +98,11 @@ def score(
             sample_cvs = np.asarray(data["sample_cvs"], dtype=np.float64)
         if "cv_names" in data:
             cv_names = [str(x) for x in np.asarray(data["cv_names"]).tolist()]
+        if sample_cvs is not None and cv_names is None:
+            raise typer.BadParameter(
+                "terminal ensemble NPZ contains sample_cvs but no cv_names; "
+                "re-run TPS with CV recording enabled or omit sample_cvs"
+            )
 
         reweighting: dict[str, Any] | None = None
         if "reweight_method" in data:
