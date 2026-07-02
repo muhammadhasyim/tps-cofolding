@@ -144,6 +144,10 @@ def _atomic_number_from_structure_atom(atom: Any) -> int:
 
 
 _ORGANIC_ELEMENTS_1LETTER = frozenset({"C", "N", "O", "S", "P", "H"})
+# Second character in standard protein atom names (CA, ND, OG, …).
+_PROTEIN_BRANCH_SECOND = frozenset("ABGDEZXH")
+# Two-letter element symbols that must not lose to organic 1-letter fallback.
+_TWO_LETTER_ELEMENT_PRIORITY = frozenset({"CL", "BR", "NA", "MG", "FE", "ZN", "MN", "CU", "CO", "NI", "K", "SE"})
 
 
 def _infer_atomic_number_from_name(atom_name: str) -> int:
@@ -163,6 +167,20 @@ def _infer_atomic_number_from_name(atom_name: str) -> int:
     if not stem:
         stem = name
     table = _symbol_to_z_table()
+    if len(stem) >= 2:
+        sym2 = stem[:2]
+        if sym2 in table:
+            first = stem[:1]
+            second = stem[1:2]
+            if sym2 in _TWO_LETTER_ELEMENT_PRIORITY:
+                return table[sym2]
+            if (
+                first in _ORGANIC_ELEMENTS_1LETTER
+                and second in _PROTEIN_BRANCH_SECOND
+                and first in table
+            ):
+                return table[first]
+            return table[sym2]
     first = stem[:1]
     if first in _ORGANIC_ELEMENTS_1LETTER and first in table:
         return table[first]
@@ -229,9 +247,9 @@ def validate_heavy_inventory(
     n_batch = int((pad[0] > 0).sum().item())
     n_topo = topo.n_batch_slots
     n_map = int(topo.heavy_to_all_index.shape[0])
-    if n_batch == n_topo == n_map:
-        return
     n_struct = len(boltz_atom_keys_from_structure(structure))
+    if n_batch == n_topo == n_map == n_struct:
+        return
     raise ValueError(
         "Boltz heavy-atom inventory mismatch: "
         f"structure slots={n_struct}, batch atom_pad_mask={n_batch}, "

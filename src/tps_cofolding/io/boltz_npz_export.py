@@ -133,6 +133,11 @@ def coords_frame_from_npz(npz, *, frame_idx: int, n_struct: int) -> np.ndarray:
     if raw.ndim == 3:
         t_frames = raw.shape[0]
         idx = frame_idx if frame_idx >= 0 else t_frames + frame_idx
+        if idx < 0 or idx >= t_frames:
+            raise ValueError(
+                f"frame_idx {frame_idx} out of range for trajectory with "
+                f"{t_frames} frame(s) (resolved index {idx})"
+            )
         fc = np.asarray(raw[int(idx)], dtype=np.float32)[:n_keep]
         return fc
 
