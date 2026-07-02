@@ -804,6 +804,11 @@ def build_boltz_inference_bundle_given_model(
     if param_dev != device:
         model.to(device)
 
+    predict_args = getattr(model, "predict_args", None)
+    if isinstance(predict_args, dict):
+        predict_args["recycling_steps"] = recycling_steps
+        predict_args["sampling_steps"] = diffusion_steps
+
     atom_mask, network_kwargs = boltz2_trunk_to_network_kwargs(
         model, batch, recycling_steps=recycling_steps
     )

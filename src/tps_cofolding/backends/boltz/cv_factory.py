@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.cv_geometric import (
+    _residue_index_for_masked_points,
     ca_contact_count,
     clash_count,
     contact_order,
@@ -196,17 +197,25 @@ def make_cv_function(
     masked coordinate selection) so separation is computed from residue numbers.
     """
 
-    def _seq_sep(n: int, device: torch.device) -> torch.Tensor:
+    def _seq_sep(
+        n: int,
+        device: torch.device,
+        *,
+        masked: bool = True,
+    ) -> torch.Tensor:
         """Pairwise sequence separation; positional unless ``residue_index`` given."""
-        if residue_index is None:
+        ri = residue_index
+        mask_for_sep = atom_mask if masked and residue_index is not None else None
+        if ri is None:
             idx = torch.arange(n, device=device)
         else:
-            idx = residue_index.to(device=device).reshape(-1).long()
-            if idx.shape[0] != n:
-                raise ValueError(
-                    f"residue_index length {idx.shape[0]} does not match the "
-                    f"number of (masked) points {n}."
-                )
+            idx = _residue_index_for_masked_points(
+                n,
+                mask_for_sep,
+                ri,
+                device=device,
+            )
+            assert idx is not None
         return (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
 
     def _cv_rmsd(coords: torch.Tensor) -> torch.Tensor:
@@ -676,6 +685,7 @@ def make_multi_cv_function(
 def build_diagnostic_cv_functions(
     names_csv: str | None,
     backbone_indices: "torch.Tensor | None" = None,
+    residue_index: "torch.Tensor | None" = None,
 ) -> dict[str, Callable[[torch.Tensor], torch.Tensor]] | None:
     """Map comma-separated diagnostic CV names to GPU-native callables on tensors.
 
@@ -687,6 +697,9 @@ def build_diagnostic_cv_functions(
         Optional ``(N_res, 3)`` int tensor of ``[N, CA, C]`` indices into the
         coordinate array, required for ``ramachandran_outlier`` to return a
         non-zero value.
+    residue_index:
+        Optional per-point residue indices for sequence-separation CVs when
+        coordinates are not ordered Cα (e.g. all-atom tensors).
     """
     if not names_csv:
         return None
@@ -695,36 +708,13 @@ def build_diagnostic_cv_functions(
         rmsd_to_reference_from_coords as _rmsd_coords,
     )
 
+    seq_sep_kwargs = {"residue_index": residue_index}
+
     def _contact_order_fn(coords: torch.Tensor) -> torch.Tensor:
-        """Fraction of long-range Cα pairs within 8 Å (contact order, dimensionless in [0,1])."""
-        x = coords[0] if coords.dim() == 3 else coords
-        n = x.shape[0]
-        if n < 2:
-            return torch.zeros((), device=x.device, dtype=x.dtype)
-        dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]
-        idx = torch.arange(n, device=x.device)
-        sep = (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
-        eligible = sep >= 6
-        # int() for the denominator is an intentional host sync (cold-path denominator guard)
-        n_eligible = int(eligible.sum().item())
-        if n_eligible == 0:
-            return torch.zeros((), device=x.device, dtype=x.dtype)
-        contacts = (dists < 8.0) & eligible
-        return contacts.sum().to(x.dtype) / n_eligible
+        return make_cv_function("contact_order", **seq_sep_kwargs)(coords)
 
     def _ca_contact_count_fn(coords: torch.Tensor) -> torch.Tensor:
-        """Number of long-range Cα pairs within 8 Å (integer count, not a fraction)."""
-        x = coords[0] if coords.dim() == 3 else coords
-        n = x.shape[0]
-        if n < 2:
-            return torch.zeros((), device=x.device, dtype=x.dtype)
-        dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]
-        idx = torch.arange(n, device=x.device)
-        sep = (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
-        eligible = sep >= 6
-        contacts = (dists < 8.0) & eligible
-        # Return count (upper triangle only to avoid double-counting)
-        return contacts.triu(diagonal=1).sum().to(x.dtype)
+        return make_cv_function("ca_contact_count", **seq_sep_kwargs)(coords)
 
     def _clash_count_fn(coords: torch.Tensor) -> torch.Tensor:
         x = coords[0] if coords.dim() == 3 else coords

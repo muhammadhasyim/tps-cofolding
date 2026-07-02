@@ -124,10 +124,33 @@ def end_to_end_distance(snapshot, atom_mask: torch.Tensor | None = None) -> torc
         return torch.linalg.norm(pts[0] - pts[n - 1])
 
 
+def _residue_index_for_masked_points(
+    n: int,
+    atom_mask: torch.Tensor | None,
+    residue_index: torch.Tensor | None,
+    *,
+    device: torch.device,
+) -> torch.Tensor | None:
+    """Align per-point ``residue_index`` with a masked coordinate selection."""
+    if residue_index is None:
+        return None
+    idx = residue_index.to(device=device).reshape(-1).long()
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+        idx = idx[m.bool()]
+    if idx.shape[0] != n:
+        raise ValueError(
+            f"residue_index length {idx.shape[0]} does not match the number "
+            f"of (masked) points {n}."
+        )
+    return idx
+
+
 def _sequence_separation_matrix(
     n: int,
     device: torch.device,
     residue_index: torch.Tensor | None,
+    atom_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Pairwise sequence separation ``|res_i - res_j|`` for ``n`` points.
 
@@ -137,15 +160,16 @@ def _sequence_separation_matrix(
     are used, which is required whenever the points are not exactly one ordered
     Cα per residue (e.g. all-atom coordinates or a masked subset).
     """
-    if residue_index is None:
+    aligned = _residue_index_for_masked_points(
+        n,
+        atom_mask,
+        residue_index,
+        device=device,
+    )
+    if aligned is None:
         idx = torch.arange(n, device=device)
     else:
-        idx = residue_index.to(device=device).reshape(-1).long()
-        if idx.shape[0] != n:
-            raise ValueError(
-                f"residue_index length {idx.shape[0]} does not match the number "
-                f"of (masked) points {n}."
-            )
+        idx = aligned
     return (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
 
 
@@ -171,7 +195,7 @@ def ca_contact_count(
         return torch.zeros((), device=x.device, dtype=torch.float32)
     with torch.no_grad():
         dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]
-        sep = _sequence_separation_matrix(n, x.device, residue_index)
+        sep = _sequence_separation_matrix(n, x.device, residue_index, atom_mask)
         upper = torch.triu(
             (sep >= seq_sep) & (dists < dist_threshold), diagonal=1
         )
@@ -547,7 +571,7 @@ def contact_order(
         return torch.zeros((), device=x.device, dtype=x.dtype)
     with torch.no_grad():
         dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]  # (N, N)
-        sep = _sequence_separation_matrix(n, x.device, residue_index)
+        sep = _sequence_separation_matrix(n, x.device, residue_index, atom_mask)
         eligible = sep >= seq_sep
         n_eligible = eligible.sum().to(dists.dtype)
         zero = torch.zeros((), device=x.device, dtype=dists.dtype)

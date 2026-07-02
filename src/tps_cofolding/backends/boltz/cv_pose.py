@@ -61,6 +61,10 @@ def _nonfinite_cv_penalty(x: torch.Tensor, *, scale: float = 1e3) -> torch.Tenso
     return torch.full((), scale, device=x.device, dtype=x.dtype)
 
 
+def _zero_cv(x: torch.Tensor) -> torch.Tensor:
+    return torch.zeros((), device=x.device, dtype=x.dtype)
+
+
 def _kabsch_rotation_torch(
     mobile: torch.Tensor,
     reference: torch.Tensor,
@@ -551,6 +555,9 @@ def _ligand_pose_rmsd_from_coords(
 
     Returns a scalar tensor on the same device as *x*.
     """
+    if len(indexer.ligand_idx) == 0:
+        return _zero_cv(x)
+
     dev = x.device
     dtype = x.dtype
 
@@ -591,7 +598,8 @@ def ligand_pose_rmsd(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
     Returns a scalar tensor on the snapshot's device.
     """
     if len(indexer.ligand_idx) == 0:
-        return torch.zeros(())
+        x = _coords_torch(snapshot)[0]
+        return _zero_cv(x)
     x = _coords_torch(snapshot)[0]
     if not torch.isfinite(x).all():
         return torch.tensor(1e3, device=x.device, dtype=x.dtype)
@@ -620,7 +628,7 @@ def _ligand_pocket_distance_from_coords(
 ) -> torch.Tensor:
     """Distance between ligand COM and binding-site heavy-atom COM (Å)."""
     if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
-        return torch.zeros((), device=x.device, dtype=x.dtype)
+        return _zero_cv(x)
     dev = x.device
     lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)
     site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)
@@ -636,7 +644,8 @@ def ligand_pocket_distance(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
     + ``DISTANCE`` between the two virtual atoms.
     """
     if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
-        return torch.zeros(())
+        x = _coords_torch(snapshot)[0]
+        return _zero_cv(x)
     x = _coords_torch(snapshot)[0]
     if not torch.isfinite(x).all():
         return torch.tensor(1e3, device=x.device, dtype=x.dtype)
@@ -665,6 +674,8 @@ def _prot_lig_contacts_from_coords(
     r0: float = 3.5,
 ) -> torch.Tensor:
     """GPU-native protein-ligand contacts from a ``(M, 3)`` tensor."""
+    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+        return _zero_cv(x)
     dev = x.device
     prot_coords = x[torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)]
     lig_coords = x[torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)]
@@ -686,7 +697,8 @@ def protein_ligand_contacts(
 ) -> torch.Tensor:
     """PLUMED COORDINATION-style contact count as a scalar tensor on the snapshot's device."""
     if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
-        return torch.zeros(())
+        x = _coords_torch(snapshot)[0]
+        return _zero_cv(x)
     x = _coords_torch(snapshot)[0]
     return _prot_lig_contacts_from_coords(x, indexer, r0)
 
@@ -716,7 +728,8 @@ def protein_ligand_hbond_count(
 ) -> torch.Tensor:
     """H-bond proxy count as a scalar tensor on the snapshot's device."""
     if len(indexer.ligand_no_idx) == 0 or len(indexer.pocket_no_idx) == 0:
-        return torch.zeros(())
+        x = _coords_torch(snapshot)[0]
+        return _zero_cv(x)
 
     x = _coords_torch(snapshot)[0]
     dev = x.device
