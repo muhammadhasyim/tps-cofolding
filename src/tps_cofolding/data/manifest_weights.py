@@ -11,8 +11,10 @@ __all__ = ["compute_cluster_weights", "effective_cluster_id"]
 def effective_cluster_id(entry: dict[str, Any]) -> str:
     """Return the cluster key used for weighting and cluster counts."""
     cluster_id = entry.get("cluster_id")
+    if cluster_id is not None:
+        cluster_id = str(cluster_id).strip()
     if cluster_id:
-        return str(cluster_id)
+        return cluster_id
     return f"_singleton_{entry['name']}"
 
 

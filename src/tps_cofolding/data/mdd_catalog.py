@@ -289,7 +289,7 @@ def _ligand_smiles_from_gro(gro_path: Path, resname: str) -> str:
             continue
         pdb_lines.append(
             f"HETATM{serial:5d} {atom.atomname:>4s} {resname:>3s} A{atom.resseq:4d}    "
-            f"{atom.x:8.3f}{atom.y:8.3f}{atom.z:8.3f}  1.00  0.00           C  "
+            f"{atom.x * 10.0:8.3f}{atom.y * 10.0:8.3f}{atom.z * 10.0:8.3f}  1.00  0.00           C  "
         )
         serial += 1
     if serial == 1:

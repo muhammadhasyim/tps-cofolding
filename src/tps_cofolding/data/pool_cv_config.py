@@ -130,7 +130,11 @@ def resolve_sampler_eval_cv_names(
     default from ``mlip_backend``.  Returns ``None`` when neither is available.
     """
     if opes_cv_names:
-        return tuple(str(x).strip().lower() for x in opes_cv_names)
+        normalized = tuple(
+            name for x in opes_cv_names if (name := str(x).strip().lower())
+        )
+        if normalized:
+            return normalized
     if mlip_backend:
         try:
             return fes_cv_names_for_backend(mlip_backend)
