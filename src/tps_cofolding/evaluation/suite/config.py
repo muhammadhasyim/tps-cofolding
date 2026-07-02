@@ -203,7 +203,7 @@ def load_benchmark_case(path: str | Path) -> BenchmarkCase:
     if md_reference_fes is not None:
         md_reference_fes = str(md_reference_fes).strip() or None
 
-    return BenchmarkCase(
+    case = BenchmarkCase(
         id=case_id,
         tier=tier,
         references=references,
@@ -219,3 +219,7 @@ def load_benchmark_case(path: str | Path) -> BenchmarkCase:
         md_reference_fes=md_reference_fes,
         manifest_path=str(resolved),
     )
+    from tps_cofolding.evaluation.suite.cv_builder import validate_case_cv_entries
+
+    validate_case_cv_entries(case)
+    return case
