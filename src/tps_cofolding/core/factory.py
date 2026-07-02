@@ -683,14 +683,14 @@ def maybe_build_control_adapter(
 ) -> nn.Module | None:
     """Construct a control adapter from YAML config, or None."""
     adapter_cfg = cfg.get("control_adapter")
-    if adapter_cfg is None or not adapter_cfg.get("enabled", False):
+    if adapter_cfg is None:
         return None
 
     merged_adapter_cfg = dict(adapter_cfg)
-    if str(merged_adapter_cfg.get("control_param", "")).lower() == "edm_bare":
-        merged_adapter_cfg.setdefault("enabled", True)
     if str(cfg.get("ram_loss_mode", "")).lower() == "endpoint_adjoint":
         merged_adapter_cfg = ram_endpoint_adapter_defaults(merged_adapter_cfg)
+    if not merged_adapter_cfg.get("enabled", False):
+        return None
     if "use_edm_preconditioning" not in merged_adapter_cfg:
         merged_adapter_cfg["use_edm_preconditioning"] = bool(
             cfg.get("use_edm_preconditioning", True),

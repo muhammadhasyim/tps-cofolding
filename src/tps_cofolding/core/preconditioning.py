@@ -23,6 +23,19 @@ PrecondForwardMode = Literal["edm", "bms"]
 BmsCOutMode = Literal["min", "empirical"]
 
 
+def _atom_mask_3d(
+    atom_mask: torch.Tensor | None,
+    coords: torch.Tensor,
+) -> torch.Tensor | None:
+    """Broadcast ``(N,)`` / ``(1, N)`` masks to ``(B, N, 1)`` for ``coords``."""
+    if atom_mask is None:
+        return None
+    from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+    mask_bn = expand_atom_mask(atom_mask, coords.shape[0])
+    return mask_bn.unsqueeze(-1).to(coords.dtype)
+
+
 @dataclass(frozen=True)
 class EdmCoeffs:
     """Karras preconditioning scalars at noise level ``sigma``."""
@@ -154,10 +167,6 @@ def estimate_c_xg_batch(
     """
     x = subtract_com(x1.detach(), atom_mask)
     g = subtract_com(grad_e_over_tau.detach(), atom_mask)
-    if atom_mask is not None:
-        mask = atom_mask.unsqueeze(-1).to(x.dtype)
-        x = x * mask
-        g = g * mask
     batch_size = x.shape[0]
     x_flat = x.reshape(batch_size, -1)
     g_flat = g.reshape(batch_size, -1)
@@ -176,9 +185,6 @@ def estimate_sigma_e_sq_batch(
 ) -> float:
     """Per-coordinate ``Var(nabla E(X_1)/tau)`` trace average for z-hat BMS precond."""
     g = subtract_com(grad_e_over_tau.detach(), atom_mask)
-    if atom_mask is not None:
-        mask = atom_mask.unsqueeze(-1).to(g.dtype)
-        g = g * mask
     batch_size = g.shape[0]
     g_flat = g.reshape(batch_size, -1)
     g_center = g_flat - g_flat.mean(dim=0, keepdim=True)
@@ -198,7 +204,10 @@ def _per_sample_n_real(
     dtype: torch.dtype,
 ) -> torch.Tensor:
     if atom_mask is not None:
-        return atom_mask.float().sum(dim=1).clamp(min=1.0) * float(n_dims)
+        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+        mask_bn = expand_atom_mask(atom_mask, batch_size)
+        return mask_bn.float().sum(dim=1).clamp(min=1.0) * float(n_dims)
     return torch.full(
         (batch_size,),
         float(n_atoms * n_dims),
@@ -217,9 +226,6 @@ def estimate_sigma_e_sq_per_sample(
     (cross-sample Var). For single-conformer overfit, batch Var is correctly zero.
     """
     g = subtract_com(grad_e_over_tau.detach(), atom_mask)
-    if atom_mask is not None:
-        mask = atom_mask.unsqueeze(-1).to(g.dtype)
-        g = g * mask
     batch_size = g.shape[0]
     n_real = _per_sample_n_real(
         batch_size,
@@ -245,10 +251,6 @@ def estimate_c_xg_per_sample(
     """
     x = subtract_com(x1.detach(), atom_mask)
     g = subtract_com(grad_e_over_tau.detach(), atom_mask)
-    if atom_mask is not None:
-        mask = atom_mask.unsqueeze(-1).to(x.dtype)
-        x = x * mask
-        g = g * mask
     batch_size = x.shape[0]
     n_real = _per_sample_n_real(
         batch_size,
@@ -384,10 +386,12 @@ def bms_target_residual_rms_sq(
 ) -> torch.Tensor:
     """Per-sample ``(1/d) ||residual||^2`` for ``c_out`` EMA updates."""
     res = residual.detach()
-    if atom_mask is not None:
-        mask = atom_mask.unsqueeze(-1).to(res.dtype)
-        res = res * mask
-        n_atoms = atom_mask.float().sum(dim=1).clamp(min=1.0)
+    mask_3d = _atom_mask_3d(atom_mask, res)
+    if mask_3d is not None:
+        res = res * mask_3d
+        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+        n_atoms = expand_atom_mask(atom_mask, res.shape[0]).float().sum(dim=1).clamp(min=1.0)
         per_sample = (res.pow(2).sum(dim=(1, 2))) / (n_atoms * 3.0)
     else:
         per_sample = res.pow(2).mean(dim=(1, 2))
@@ -829,12 +833,19 @@ def compute_bms_control_batch_stats(
     """
     x = x_t.detach().float()
     zt = z.detach().float()
-    if atom_mask is not None:
-        mask_3d = atom_mask.unsqueeze(-1).float().to(x.device)
+    mask_3d = _atom_mask_3d(atom_mask, x)
+    if mask_3d is not None:
         x = x * mask_3d
         zt = zt * mask_3d
-        n_elem = atom_mask.float().sum(dim=1).clamp(min=1.0) * 3.0
-        mask_flat = mask_3d.reshape(x.shape[0], -1)
+        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+        n_elem = (
+            expand_atom_mask(atom_mask, x.shape[0]).float().sum(dim=1).clamp(min=1.0) * 3.0
+        )
+        mask_bn = expand_atom_mask(atom_mask, x.shape[0])
+        mask_flat = (
+            mask_bn.unsqueeze(-1).expand(-1, -1, x.shape[2]).reshape(x.shape[0], -1).float()
+        )
     else:
         b, n, d = x.shape
         n_elem = torch.full((b,), float(n * d), device=x.device, dtype=torch.float32)

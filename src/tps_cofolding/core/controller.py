@@ -120,6 +120,39 @@ def _is_edm_bare_mode(controller: "BoltzAdjointController") -> bool:
     return str(getattr(cfg, "control_param", "")).lower() == "edm_bare"
 
 
+def _atom_mask_3d(
+    atom_mask: torch.Tensor | None,
+    coords: torch.Tensor,
+) -> torch.Tensor | None:
+    """Broadcast ``(N,)`` / ``(1, N)`` masks to ``(B, N, 1)`` for ``coords``."""
+    if atom_mask is None:
+        return None
+    from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+
+    mask_bn = expand_atom_mask(atom_mask, coords.shape[0])
+    return mask_bn.unsqueeze(-1).to(coords.dtype)
+
+
+def _tensor_rms(u: torch.Tensor, atom_mask: torch.Tensor | None) -> torch.Tensor:
+    """Root-mean-square norm of a vector field, optionally masked."""
+    field = u
+    mask_3d = _atom_mask_3d(atom_mask, u)
+    if mask_3d is not None:
+        field = field * mask_3d
+    return field.pow(2).mean(dim=(1, 2)).sqrt().mean()
+
+
+def _com_fraction(u: torch.Tensor, atom_mask: torch.Tensor | None) -> torch.Tensor:
+    """Fraction of control RMS in the center-of-mass subspace."""
+    total = _tensor_rms(u, atom_mask).clamp(min=1e-12)
+    com = subtract_com(u, atom_mask)
+    return _tensor_rms(com, atom_mask) / total
+
+
+def _noncom_fraction(u: torch.Tensor, atom_mask: torch.Tensor | None) -> torch.Tensor:
+    return 1.0 - _com_fraction(u, atom_mask)
+
+
 import os as _os
 
 _ASBS_NAN_DEBUG = bool(_os.environ.get("ASBS_NAN_DEBUG"))
@@ -432,8 +465,8 @@ class BoltzAdjointController(nn.Module):
         }
 
         u = subtract_com(u, atom_mask)
-        if atom_mask is not None:
-            mask_3d = atom_mask.unsqueeze(-1).to(u.dtype)
+        mask_3d = _atom_mask_3d(atom_mask, u)
+        if mask_3d is not None:
             u = u * mask_3d
             z_hat = z_hat * mask_3d
 
@@ -580,6 +613,8 @@ class BoltzAdjointController(nn.Module):
         t = state.t.to(device=x_t.device, dtype=x_t.dtype)
         a_t = state.a.clamp(min=self.a_min, max=self.a_max)
         sigma_edm = sigma.to(device=x_t.device, dtype=x_t.dtype)
+        if self.sigma_edm_max is not None:
+            sigma_edm = sigma_edm.clamp(max=self.sigma_edm_max)
 
         a_3d = a_t.float().view(-1, 1, 1)
         # Option B (EDM-consistent): recentred y_t = (X_t - (1-a) X_0) / a.
@@ -715,15 +750,13 @@ class BoltzAdjointController(nn.Module):
             # elif s_atom is not None:
             #     u = self.control_adapter(u, t, s_atom, atom_mask=atom_mask)
 
-        if atom_mask is not None:
-            mask_3d = atom_mask.unsqueeze(-1).to(u.dtype)
+        mask_3d = _atom_mask_3d(atom_mask, u)
+        if mask_3d is not None:
             u = u * mask_3d
         u_raw = u
         u = subtract_com(u, atom_mask)
-        if atom_mask is not None:
+        if mask_3d is not None:
             u = u * mask_3d
-
-        from tps_cofolding.training.adapter_probe import com_fraction, noncom_fraction, tensor_rms
 
         adapter = getattr(self, "control_adapter", None)
         probe: dict[str, torch.Tensor] = {}
@@ -739,10 +772,10 @@ class BoltzAdjointController(nn.Module):
         if getattr(self, "control_probe_enabled", False) and getattr(self, "control_adapter", None) is not None:
             self._last_bm_control_stats = {
                 **(getattr(self, "_last_bm_control_stats", None) or {}),
-                "u_raw_rms": tensor_rms(u_raw, atom_mask),
-                "u_control_rms": tensor_rms(u, atom_mask),
-                "controller_com_fraction": com_fraction(u_raw, atom_mask),
-                "controller_noncom_fraction": noncom_fraction(u_raw, atom_mask),
+                "u_raw_rms": _tensor_rms(u_raw, atom_mask),
+                "u_control_rms": _tensor_rms(u, atom_mask),
+                "controller_com_fraction": _com_fraction(u_raw, atom_mask),
+                "controller_noncom_fraction": _noncom_fraction(u_raw, atom_mask),
             }
 
         if return_x1_hat:  # returns x_hat_t (denoiser estimate at time t)
@@ -795,6 +828,8 @@ class BoltzAdjointController(nn.Module):
         state = bridge_state_from_sigma(sigma, self.schedule, self.h1)
         a_t = state.a.clamp(min=self.a_min, max=self.a_max)
         sigma_edm = sigma.to(device=x_t.device, dtype=x_t.dtype)
+        if self.sigma_edm_max is not None:
+            sigma_edm = sigma_edm.clamp(max=self.sigma_edm_max)
         a_3d = a_t.float().view(-1, 1, 1)
         _x0 = getattr(self, "_x0_for_recentring", None)
         if _x0 is not None:
@@ -823,9 +858,10 @@ class BoltzAdjointController(nn.Module):
             x_hat, x_t, sigma_edm, self.schedule, self.h1,
         )
         if atom_mask is not None:
-            mask_3d = atom_mask.unsqueeze(-1).to(u_bm.dtype)
-            u_bm = u_bm * mask_3d
-            x_hat = x_hat * mask_3d
+            mask_3d = _atom_mask_3d(atom_mask, u_bm)
+            if mask_3d is not None:
+                u_bm = u_bm * mask_3d
+                x_hat = x_hat * mask_3d
         return u_bm, x_hat
 
     def ram_endpoint_adjoint_forward(
