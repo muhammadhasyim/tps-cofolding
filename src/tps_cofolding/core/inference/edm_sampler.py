@@ -8,6 +8,7 @@ affects trajectory integration.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import warnings
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 import torch
 from torch import nn
 
+from tps_cofolding.core.boltz_interface import network_condition_kwargs_for_rollout_eval
 from tps_cofolding.core.bridge import AdjointNoiseSchedule, subtract_com
 from tps_cofolding.core.controller import x0_for_recentring
 from tps_cofolding.core.preconditioning import edm_sigma_ladder, t_from_sigma_edm
@@ -423,6 +425,14 @@ def girsanov_log_increment_kappa(
     return dot - 0.5 * (sq_ctrl - sq_ref) * delta_kappa
 
 
+def _align_network_condition_kwargs_for_coords(
+    network_condition_kwargs: dict[str, Any] | None,
+    coords: torch.Tensor,
+) -> dict[str, Any] | None:
+    """Slice expanded trunk tensors and set ``multiplicity`` for ``coords`` batch."""
+    return network_condition_kwargs_for_rollout_eval(network_condition_kwargs, coords)
+
+
 def _make_ufn_controller(u_fn: Any) -> nn.Module:
     """Wrap a plain callable ``u_fn(x_t, sigma) -> u`` into an nn.Module."""
 
@@ -593,6 +603,7 @@ def noise_level_rollout(
     """
     ctrl = _make_ufn_controller(u_fn)
     x_t = x0.clone()
+    nck = _align_network_condition_kwargs_for_coords(network_condition_kwargs, x_t)
     n_steps = len(sigma_ladder) - 1
     for i in range(n_steps):
         sigma_from = sigma_ladder[i].expand(x_t.shape[0])
@@ -609,7 +620,7 @@ def noise_level_rollout(
             integrator=integrator,
             stochastic=stochastic,
             atom_mask=atom_mask,
-            network_condition_kwargs=network_condition_kwargs,
+            network_condition_kwargs=nck,
         )
         x_t = step.x_next
     return x_t
@@ -639,6 +650,7 @@ def noise_level_rollout_with_path(
     """
     ctrl = _make_ufn_controller(u_fn)
     x_t = x0.clone()
+    nck = _align_network_condition_kwargs_for_coords(network_condition_kwargs, x_t)
     n_steps = len(sigma_ladder) - 1
 
     noise_draws: list[torch.Tensor] = []
@@ -661,7 +673,7 @@ def noise_level_rollout_with_path(
             integrator=integrator,
             stochastic=stochastic,
             atom_mask=atom_mask,
-            network_condition_kwargs=network_condition_kwargs,
+            network_condition_kwargs=nck,
         )
         x_t = step.x_next
         noise_draws.append(step.noise_draw)
@@ -726,6 +738,7 @@ def integrate_sigma_segment(
         rho=7.0,
         device=x_t.device,
     )
+    nck = _align_network_condition_kwargs_for_coords(network_condition_kwargs, x_t)
     path = noise_level_rollout_with_path(
         x_t,
         sigma_ladder,
@@ -735,7 +748,7 @@ def integrate_sigma_segment(
         integrator=integrator,
         stochastic=stochastic,
         atom_mask=atom_mask,
-        network_condition_kwargs=network_condition_kwargs,
+        network_condition_kwargs=nck,
     )
     return path.x_final, path
 
@@ -899,7 +912,10 @@ def edm_bridge_rollout(
         if hasattr(raw_ctrl, "reset_rollout_self_conditioning"):
             raw_ctrl.reset_rollout_self_conditioning()
         with x0_for_recentring(controller, x0):
-            nck_step: dict | None = dict(network_condition_kwargs) if network_condition_kwargs else None
+            nck_step = _align_network_condition_kwargs_for_coords(
+                network_condition_kwargs,
+                x0,
+            )
 
             x_t = x0.clone()
             per_step_rmsd: list[float] = []
@@ -1002,6 +1018,10 @@ def run_controller_rollout(
     """
     name = str(sampler or "edm_bridge").strip().lower()
     rollout_cfg = kwargs.pop("rollout_cfg", None)
+    stochastic = kwargs.pop("stochastic", None)
+    if stochastic is not None:
+        base = rollout_cfg or EdmBridgeRolloutConfig()
+        rollout_cfg = dataclasses.replace(base, stochastic=bool(stochastic))
     kwargs.pop("time_grid_scheme", None)
     if name in ("edm_bridge", "edm", "edm_churn"):
         if name == "edm_churn":
@@ -1024,7 +1044,6 @@ def run_controller_rollout(
         kwargs.pop("t_start", None)
         kwargs.pop("use_compiled", None)
         kwargs.pop("compile_mode", None)
-        kwargs.pop("stochastic", None)
         return edm_bridge_rollout(
             controller,
             x0,
@@ -1101,6 +1120,10 @@ def edm_bridge_rollout_config_from_dict(
         experimental_edm_churn=bool(_get("experimental_edm_churn", base.experimental_edm_churn)),
         t_start=float(_get("t_start", base.t_start)),
         source_cfg=source_cfg,
+        record_per_step_rmsd=bool(
+            _get("record_per_step_rmsd", base.record_per_step_rmsd)
+        ),
+        check_finite=bool(_get("check_finite", base.check_finite)),
     )
 
 
