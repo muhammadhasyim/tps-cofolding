@@ -3,7 +3,7 @@
 # SuCOS-pocket score 0.18 in memorization panel → low training similarity (Boltz-2 leakage).
 system:
   boltz_yaml: data/boltz_yamls/mdd/tps_panel/1a9u.yaml
-  boltz_all_atom: false
+  boltz_all_atom: true
   boltz_model: boltz-2
   boltz_prep_dir: cache/boltz_prep/mdd
   mlip_backend: amber_gb_cuda
