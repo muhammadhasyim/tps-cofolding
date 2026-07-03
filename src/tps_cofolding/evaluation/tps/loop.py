@@ -75,6 +75,39 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     return TPSPath(trajectory=trajectory, sigmas=sigmas)
 
 
+def _record_step_diag(
+    step_diag: dict[str, Any] | None,
+    *,
+    reject_reason: str,
+    delta_u_kj_mol: float | None = None,
+    u_old_kj_mol: float | None = None,
+    u_new_kj_mol: float | None = None,
+    clash_count: int | None = None,
+) -> None:
+    if step_diag is None:
+        return
+    step_diag["reject_reason"] = reject_reason
+    if delta_u_kj_mol is not None:
+        step_diag["delta_u_kj_mol"] = float(delta_u_kj_mol)
+    if u_old_kj_mol is not None:
+        step_diag["u_old_kj_mol"] = float(u_old_kj_mol)
+    if u_new_kj_mol is not None:
+        step_diag["u_new_kj_mol"] = float(u_new_kj_mol)
+    if clash_count is not None:
+        step_diag["clash_count"] = int(clash_count)
+
+
+def _terminal_clash_count(terminal: torch.Tensor) -> int:
+    from tps_cofolding.backends.boltz.cv_geometric import clash_count
+
+    frame = terminal.detach()
+    if frame.ndim == 3 and frame.shape[0] == 1:
+        frame = frame.squeeze(0)
+    shim = type("_CoordShim", (), {})()
+    shim.coordinates = frame.cpu().numpy()
+    return int(clash_count(shim).reshape(()).item())
+
+
 def tps_step(
     kernel: TPSForwardKernel,
     current_path: TPSPath,
@@ -95,6 +128,7 @@ def tps_step(
     aux_bias: EnhancedSamplingBias | None = None,
     energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     kbt: float | None = None,
+    step_diag: dict[str, Any] | None = None,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting TPS step with optional bias terminal tilt.
 
@@ -141,15 +175,25 @@ def tps_step(
     ):
         if use_bias:
             opes_bias.update(cv_old, mc_step)
+        _record_step_diag(step_diag, reject_reason="non_reactive")
         return current_path, False, float("-inf"), cv_old
 
     if basin_fn is not None and not basin_fn(candidate.terminal):
         if use_bias:
             opes_bias.update(cv_old, mc_step)
+        _record_step_diag(
+            step_diag,
+            reject_reason="basin",
+            clash_count=_terminal_clash_count(candidate.terminal),
+        )
         return current_path, False, float("-inf"), cv_old
 
     log_ratio = 0.0
     cv_new: CVValue | None = None
+    clash_new = _terminal_clash_count(candidate.terminal)
+    delta_u: float | None = None
+    u_old_val: float | None = None
+    u_new_val: float | None = None
     if use_bias:
         cv_new = cv_fn(candidate.terminal)
         opes_factor = opes_bias.compute_acceptance_factor(cv_old, cv_new)
@@ -158,6 +202,9 @@ def tps_step(
                 raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
             u_old = energy_fn(current_path.terminal).reshape(())
             u_new = energy_fn(candidate.terminal).reshape(())
+            u_old_val = float(u_old.detach().cpu().item())
+            u_new_val = float(u_new.detach().cpu().item())
+            delta_u = u_new_val - u_old_val
             energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
             opes_factor = opes_factor * energy_factor
         if aux_bias is not None:
@@ -172,10 +219,22 @@ def tps_step(
             raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
         u_old = energy_fn(current_path.terminal).reshape(())
         u_new = energy_fn(candidate.terminal).reshape(())
+        u_old_val = float(u_old.detach().cpu().item())
+        u_new_val = float(u_new.detach().cpu().item())
+        delta_u = u_new_val - u_old_val
         energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
         accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
     else:
         accepted = True
+
+    _record_step_diag(
+        step_diag,
+        reject_reason="accept" if accepted else "metropolis",
+        delta_u_kj_mol=delta_u,
+        u_old_kj_mol=u_old_val,
+        u_new_kj_mol=u_new_val,
+        clash_count=clash_new,
+    )
 
     result = candidate if accepted else current_path
     committed_cv = (cv_new if accepted else cv_old) if use_bias else None
@@ -255,6 +314,7 @@ def run_tps(
 
             if do_reshuffle:
                 move = "reshuffle"
+                step_diag: dict[str, Any] = {}
                 candidate = kernel.generate_path(batch_size=current_path.terminal.shape[0])
                 candidate_sigmas = _sigmas_list(candidate)
                 cv_new: CVValue | None = None
@@ -267,26 +327,61 @@ def run_tps(
                     if basin_fn is not None and not basin_fn(candidate.terminal):
                         accepted = False
                         log_ratio = float("-inf")
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="basin",
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
                     elif use_bias:
                         cv_new = cv_fn(candidate.terminal)
                         opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
+                        delta_u = None
+                        u_old_val = None
+                        u_new_val = None
                         if energy_fn is not None:
                             if kbt is None or kbt <= 0:
                                 raise ValueError("energy_fn requires positive kbt")
                             u_old = energy_fn(current_path.terminal).reshape(())
                             u_new = energy_fn(candidate.terminal).reshape(())
+                            u_old_val = float(u_old.detach().cpu().item())
+                            u_new_val = float(u_new.detach().cpu().item())
+                            delta_u = u_new_val - u_old_val
                             opes_factor = opes_factor * torch.exp(-(u_new - u_old) / float(kbt))
                         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="accept" if accepted else "metropolis",
+                            delta_u_kj_mol=delta_u,
+                            u_old_kj_mol=u_old_val,
+                            u_new_kj_mol=u_new_val,
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
                     elif energy_fn is not None:
                         if kbt is None or kbt <= 0:
                             raise ValueError("energy_fn requires positive kbt")
                         u_old = energy_fn(current_path.terminal).reshape(())
                         u_new = energy_fn(candidate.terminal).reshape(())
+                        u_old_val = float(u_old.detach().cpu().item())
+                        u_new_val = float(u_new.detach().cpu().item())
+                        delta_u = u_new_val - u_old_val
                         energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
                         accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="accept" if accepted else "metropolis",
+                            delta_u_kj_mol=delta_u,
+                            u_old_kj_mol=u_old_val,
+                            u_new_kj_mol=u_new_val,
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
                     else:
                         accepted = True
                         log_ratio = 0.0
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="accept",
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
                     if accepted:
                         current_path = candidate
                         sigmas_cache[0] = candidate_sigmas
@@ -295,11 +390,13 @@ def run_tps(
                 else:
                     accepted = False
                     log_ratio = float("-inf")
+                    _record_step_diag(step_diag, reject_reason="non_reactive")
 
                 if use_bias:
                     cv_committed = cv_new if accepted else cv_committed
                     opes_bias.update(cv_committed, mc_step)
             else:
+                step_diag = {}
                 def _pre_update(path: TPSPath) -> None:
                     if terminal_callback is not None:
                         terminal_callback(mc_step, path.terminal, True)
@@ -321,6 +418,7 @@ def run_tps(
                     pre_opes_update_callback=_pre_update,
                     energy_fn=energy_fn,
                     kbt=kbt,
+                    step_diag=step_diag,
                 )
 
             elapsed_s = time.perf_counter() - step_t0
@@ -331,6 +429,16 @@ def run_tps(
                 "log_ratio": log_ratio,
                 "elapsed_s": round(elapsed_s, 3),
             }
+            if step_diag:
+                for key in (
+                    "reject_reason",
+                    "delta_u_kj_mol",
+                    "u_old_kj_mol",
+                    "u_new_kj_mol",
+                    "clash_count",
+                ):
+                    if key in step_diag:
+                        entry[key] = step_diag[key]
             if opes_bias is not None:
                 entry["n_kernels"] = int(getattr(opes_bias, "n_kernels", 0))
             stats.append(entry)
