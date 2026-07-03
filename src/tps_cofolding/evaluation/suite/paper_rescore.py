@@ -6,14 +6,58 @@ from pathlib import Path
 
 import numpy as np
 
-from tps_cofolding.evaluation.suite.config import load_benchmark_case
+from tps_cofolding.evaluation.suite.config import BenchmarkCase, load_benchmark_case
 from tps_cofolding.evaluation.suite.report import compute_case_metrics, write_case_metrics_json
-from tps_cofolding.evaluation.tps.opes_fes_estimate import load_opes_kernel_fes_npz
+from tps_cofolding.evaluation.tps.opes_fes_estimate import (
+    load_opes_kernel_fes_npz,
+    postprocess_opes_kernel_fes_from_dir,
+)
 from tps_cofolding.paths import repo_root as default_repo_root
+from tps_cofolding.paths import resolve_repo_path
 
 TERMINAL_ENSEMBLE = "tps_terminal_ensemble.npz"
+OPES_STATE = "opes_state.dat"
 
 __all__ = ["find_model_fes_npz", "rescore_run_dir"]
+
+
+def _resolve_opes_fes(
+    case: BenchmarkCase,
+    run_dir: Path,
+    *,
+    repo_root: Path,
+) -> object | None:
+    """Rebuild OPES kernel FES from STATE when possible; else load saved NPZ."""
+    state_path = run_dir / OPES_STATE
+    cv_names = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")
+    if len(cv_names) < 2:
+        cv_names = ("ligand_rmsd", "ligand_contacts")
+    cv_x, cv_y = str(cv_names[0]), str(cv_names[1])
+
+    reference_fes = None
+    if case.md_reference_fes is not None:
+        ref_path = resolve_repo_path(case.md_reference_fes, root=repo_root)
+        if ref_path.is_file():
+            reference_fes = ref_path
+
+    if state_path.is_file():
+        try:
+            return postprocess_opes_kernel_fes_from_dir(
+                run_dir,
+                target_name=case.id,
+                cv_x=cv_x,
+                cv_y=cv_y,
+                cv_names=(cv_x, cv_y),
+                reference_fes=reference_fes,
+                write_plots=False,
+            )
+        except (RuntimeError, ValueError, FileNotFoundError, KeyError):
+            pass
+
+    fes_npz = find_model_fes_npz(run_dir)
+    if fes_npz is not None:
+        return load_opes_kernel_fes_npz(fes_npz)
+    return None
 
 
 def find_model_fes_npz(run_dir: Path) -> Path | None:
@@ -58,11 +102,9 @@ def rescore_run_dir(
         reweighting["n_colvar_rows"] = int(data["coords"].shape[0])
 
     opes_fes = None
-    fes_npz = find_model_fes_npz(run_dir)
-    if fes_npz is not None:
-        opes_fes = load_opes_kernel_fes_npz(fes_npz)
-
     case = load_benchmark_case(manifest)
+    opes_fes = _resolve_opes_fes(case, run_dir, repo_root=root)
+
     metrics = compute_case_metrics(
         case,
         terminal_coords_ang,

@@ -1478,7 +1478,7 @@ def make_live_opes_fes_plot_callback(
 
 def _resolve_plumed_state_path(output_dir: Path) -> Path:
     """Pick STATE or KERNELS artifact written during a TPS+OPES run."""
-    for name in ("STATE", "KERNELS"):
+    for name in ("STATE", "KERNELS", "opes_state.dat"):
         candidate = output_dir / name
         if candidate.is_file() and candidate.stat().st_size > 0:
             return candidate
