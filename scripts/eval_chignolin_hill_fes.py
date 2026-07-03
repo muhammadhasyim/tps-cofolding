@@ -251,15 +251,27 @@ def _run_one_target(args: argparse.Namespace) -> None:
     else:
         ca_indices = np.array([hill_indices.asp3_n], dtype=np.int64)
 
-    native_ang = load_native_coords_angstrom(
-        target_name,
-        cache_dir=args.native_cache_dir,
-        repo_root=root,
-    )
+    try:
+        native_ang = load_native_coords_angstrom(
+            target_name,
+            cache_dir=args.native_cache_dir,
+            repo_root=root,
+        )
+    except FileNotFoundError:
+        init_path = kernel.generate_path(batch_size=1)
+        native_ang = init_path.terminal.detach().cpu().numpy().astype(np.float64)
+        if native_ang.ndim == 3:
+            native_ang = native_ang[0]
+        logger.warning(
+            "Native X1 cache missing (%s); using Boltz initial structure for native_cv",
+            args.native_cache_dir / f"{target_name}_native_x1.npz",
+        )
     native_cv = native_hill_cv(native_ang, hill_indices)
     logger.info("Native Hill CV (Å): %s=%.3f %s=%.3f", CV_X, native_cv[0], CV_Y, native_cv[1])
 
-    opes_bias = build_bias_from_config(bias_cfg, device=session.device)
+    opes_bias = build_bias_from_config(
+        bias_cfg, device=session.device, work_dir=output_dir
+    )
     capability = capability_for_eval_session(session, backend_name)
     amaro_beads = None
     if aa_topo is None:

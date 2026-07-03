@@ -11,6 +11,7 @@ import torch
 from tps_cofolding.backends.base import CofoldBackendCapability
 from tps_cofolding.evaluation.tps.boltzmann import effective_sample_size, summarize_reweight_diagnostics
 from tps_cofolding.evaluation.tps.backend_setup import (
+    assign_amaro_bead_types_from_boltz_feats,
     build_boltzmann_energy_fn,
     default_energy_artifact_path,
     resolve_cli_backend,
@@ -84,6 +85,30 @@ def test_amber_gb_energy_finite_on_random_coords(target: str) -> None:
     u = energy_fn(coords)
     assert u.shape == (1,)
     assert torch.isfinite(u).all()
+
+
+def test_assign_amaro_bead_types_from_boltz_feats_masks_padding() -> None:
+    """Padded atom slots must not be scored as heavy AMARO atoms.
+
+    Regression for a bug where Boltz's zero-padded ``ref_element`` slots
+    (argmax index 0 -> empty-string element) were classified as heavy atoms
+    with an invalid AMARO bead type, feeding an out-of-range embedding index
+    into the AMARO TensorNet model and producing NaN energies on ~roughly a
+    quarter of a 200-step Boltz-2 trajectory.
+    """
+    # 3 real atoms (N, C, O) followed by 2 padded slots (ref_element index 0).
+    ref_element = torch.zeros(1, 5, 19)
+    ref_element[0, 0, 7] = 1.0  # N
+    ref_element[0, 1, 6] = 1.0  # C
+    ref_element[0, 2, 8] = 1.0  # O
+    # slots 3, 4 stay all-zero -> argmax index 0 ("" placeholder)
+    atom_pad_mask = torch.tensor([[1.0, 1.0, 1.0, 0.0, 0.0]])
+
+    assignment = assign_amaro_bead_types_from_boltz_feats(
+        {"ref_element": ref_element, "atom_pad_mask": atom_pad_mask}
+    )
+    assert assignment.heavy_mask.tolist() == [True, True, True, False, False]
+    assert int(assignment.heavy_mask.sum()) == 3
 
 
 def test_build_boltzmann_energy_none() -> None:

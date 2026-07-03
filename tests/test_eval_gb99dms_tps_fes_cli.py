@@ -100,6 +100,7 @@ def test_build_opes_bias_rg_rmsd_2d() -> None:
         biasfactor=10.0,
         barrier=50.0,
         pace=100,
+        engine="torch",
     )
     assert bias.ndim == 2
     assert bias.kbt == pytest.approx(2.5)
@@ -115,6 +116,7 @@ def test_build_opes_bias_rejects_unknown_combo() -> None:
             biasfactor=10.0,
             barrier=50.0,
             pace=500,
+            engine="torch",
         )
 
 

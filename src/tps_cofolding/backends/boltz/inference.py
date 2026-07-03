@@ -295,6 +295,7 @@ def build_boltz_inference_session(
     denoiser_variant: str | dict[str, Any] | None = None,
     sampling_solver: str = "euler",
     boltz_all_atom: bool = False,
+    extend_all_atom: bool | None = None,
 ) -> BoltzInferenceBundle:
     """Load Boltz-2 from checkpoint, preprocess ``yaml_path``, and build a :class:`BoltzSamplerCore`.
 
@@ -414,8 +415,6 @@ def build_boltz_inference_session(
             boltz2=True,
             preprocessing_threads=1,
         )
-        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
-    elif rank == 0:
         _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     if dist_ready:
         dist.barrier()
@@ -543,7 +542,10 @@ def build_boltz_inference_session(
         boltz_run_dir=boltz_run_dir,
         topo_npz=topo_npz,
     )
-    if boltz_all_atom:
+    do_extend = (
+        extend_all_atom if extend_all_atom is not None else boltz_all_atom
+    )
+    if do_extend:
         bundle = apply_all_atom_extension(bundle, device=device)
     return bundle
 
@@ -735,6 +737,7 @@ def build_boltz_inference_bundle_given_model(
     boltz_prep_disk_max_entries: int = 0,
     sampling_solver: str = "euler",
     boltz_all_atom: bool = False,
+    extend_all_atom: bool | None = None,
 ) -> BoltzInferenceBundle:
     """Build a :class:`BoltzInferenceBundle` for ``yaml_path`` using an existing Boltz-2 model.
 
@@ -791,8 +794,6 @@ def build_boltz_inference_bundle_given_model(
             boltz2=True,
             preprocessing_threads=1,
         )
-        _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
-    elif rank == 0:
         _finalize_boltz_prep(boltz_run_dir, boltz_all_atom=boltz_all_atom)
     if dist_ready:
         dist.barrier()
@@ -868,7 +869,10 @@ def build_boltz_inference_bundle_given_model(
         boltz_run_dir=boltz_run_dir,
         topo_npz=topo_npz,
     )
-    if boltz_all_atom:
+    do_extend = (
+        extend_all_atom if extend_all_atom is not None else boltz_all_atom
+    )
+    if do_extend:
         bundle = apply_all_atom_extension(bundle, device=device)
     return bundle
 

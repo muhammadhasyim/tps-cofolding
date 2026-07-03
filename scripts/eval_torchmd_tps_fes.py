@@ -45,7 +45,6 @@ from tps_cofolding.evaluation.tps.opes_fes_estimate import (
 )
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias import build_bias, build_bias_from_config, resolve_bias_config_from_campaign
-from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.paths import repo_root
 
 logger = logging.getLogger(__name__)
@@ -120,23 +119,28 @@ def build_opes_bias(
     biasfactor: float,
     barrier: float,
     pace: int,
-) -> TorchOPESBias:
+    engine: str = "plumed",
+    work_dir: Path | None = None,
+):
     """Build OPES bias for TorchMD Rg/RMSD CVs (nm).
 
-    Thin wrapper over :func:`tps_cofolding.physics.bias.build_bias`
-    (``engine="torch"``); kept as a named entry point so the CLI/tests don't
-    need to know about the generic factory's config shape.
+    Thin wrapper over :func:`tps_cofolding.physics.bias.build_bias`; kept as a
+    named entry point so the CLI/tests don't need the generic factory shape.
     """
     del cv_fn
     _validate_opes_cv(opes_cv)
+    kwargs: dict = {}
+    if work_dir is not None:
+        kwargs["work_dir"] = work_dir
     return build_bias(
         opes_cv,
-        engine="torch",
+        engine=engine,
         method="opes_metad",
         kbt=float(kbt),
         params={"barrier": float(barrier), "biasfactor": float(biasfactor)},
         pace=int(pace),
         device=device,
+        **kwargs,
     )
 
 
@@ -331,7 +335,9 @@ def _run_one_target(args: argparse.Namespace) -> None:
         repo_root=root,
     )
     cv_fn = make_ca_rg_rmsd_cv_fn(native_ang, ca_indices)
-    opes_bias = build_bias_from_config(bias_cfg, device=session.device)
+    opes_bias = build_bias_from_config(
+        bias_cfg, device=session.device, work_dir=output_dir
+    )
     kernel = build_tps_kernel(
         session,
         args.kernel,

@@ -57,7 +57,7 @@ _TORCH_OPES_METHODS = {"opes_metad", "opes_explore"}
 class BiasConfig:
     """Parsed form of a ``bias:`` YAML block."""
 
-    engine: str = "torch"
+    engine: str = "plumed"
     method: str = "opes_metad"
     cvs: tuple[str, ...] = ()
     kbt: float = 2.4943398
@@ -74,7 +74,7 @@ class BiasConfig:
                 raise ValueError("bias config 'walls' must be a list")
             walls = wall_specs_from_dicts(walls_raw)
         return cls(
-            engine=str(data.get("engine", "torch")).strip().lower(),
+            engine=str(data.get("engine", "plumed")).strip().lower(),
             method=str(data.get("method", "opes_metad")).strip().lower(),
             cvs=tuple(str(c) for c in data.get("cvs", ())),
             kbt=float(data.get("kbt", 2.4943398)),
@@ -87,7 +87,7 @@ class BiasConfig:
 def build_bias(
     cvs: Sequence[str],
     *,
-    engine: str = "torch",
+    engine: str = "plumed",
     method: str = "opes_metad",
     kbt: float,
     pace: int = 1,

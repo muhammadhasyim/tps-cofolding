@@ -35,6 +35,21 @@ def boltz_all_atom_enabled(cfg: dict[str, Any] | None = None) -> bool:
     return False
 
 
+def amber_all_atom_mode_enabled(cfg: dict[str, Any] | None = None) -> bool:
+    """Return whether AMBER/GB runs with explicit hydrogens (``amber.all_atom_mode``)."""
+    if cfg is None:
+        return False
+    amber = cfg.get("amber")
+    if isinstance(amber, dict):
+        return bool(amber.get("all_atom_mode", False))
+    return False
+
+
+def boltz_inference_needs_all_atom_extension(cfg: dict[str, Any] | None = None) -> bool:
+    """True when Boltz inference must expand heavy-atom prep to explicit-H coordinates."""
+    return boltz_all_atom_enabled(cfg) or amber_all_atom_mode_enabled(cfg)
+
+
 def configure_boltz_all_atom_env(cfg: dict[str, Any] | None = None) -> bool:
     """Set or clear ``BOLTZ_ALL_ATOM`` for Boltz preprocessing."""
     enabled = boltz_all_atom_enabled(cfg)
@@ -88,7 +103,9 @@ def validate_mace_polar_requires_all_atom(cfg: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "amber_all_atom_mode_enabled",
     "boltz_all_atom_enabled",
+    "boltz_inference_needs_all_atom_extension",
     "configure_amber_yaml_for_all_atom",
     "configure_amoeba_yaml_for_all_atom",
     "configure_boltz_all_atom_env",

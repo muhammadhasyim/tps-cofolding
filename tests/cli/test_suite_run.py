@@ -215,8 +215,10 @@ class TestSuiteRunCli:
         output_dir = tmp_path / "run_out"
         collection = _synthetic_collection(n=6)
 
+        ref = _reference_coords()
         session = SimpleNamespace(
             device="cpu",
+            atom_mask=np.ones((1, len(ref)), dtype=np.float32),
             controller=SimpleNamespace(
                 enable_boltz_denoiser_compile=MagicMock(),
             ),
@@ -250,9 +252,9 @@ class TestSuiteRunCli:
                 return_value=MagicMock(),
             ),
             patch(
-                "tps_cofolding.cli.suite_run._lazy_build_opes_bias",
+                "tps_cofolding.cli.suite_run.build_bias_from_config",
                 return_value=MagicMock(),
-            ),
+            ) as mock_bias,
             patch(
                 "tps_cofolding.cli.suite_run._lazy_build_tps_kernel",
                 return_value=MagicMock(),

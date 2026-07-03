@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -28,7 +29,8 @@ from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.evaluation.tps.opes_fes_estimate import save_opes_kernel_fes_npz
 from tps_cofolding.paths import repo_root as default_repo_root
 from tps_cofolding.paths import resolve_repo_path
-from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+from tps_cofolding.physics.bias import EnhancedSamplingBias, build_bias_from_config
+from tps_cofolding.physics.bias.factory import resolve_bias_config_from_campaign
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,42 @@ def _resolve_native_reference_state(
     return state
 
 
+def _native_atom_count(native_ang: np.ndarray) -> int:
+    native = np.asarray(native_ang, dtype=np.float64)
+    if native.ndim == 3:
+        return int(native.shape[1])
+    if native.ndim == 2:
+        return int(native.shape[0])
+    raise ValueError(f"native coords must be (N,3) or (1,N,3); got shape {native.shape}")
+
+
+def _kernel_atom_count(session: object) -> int:
+    atom_mask = getattr(session, "atom_mask", None)  # type: ignore[attr-defined]
+    if atom_mask is not None:
+        return int(atom_mask.shape[-1])
+    bundle = session.bundle  # type: ignore[attr-defined]
+    aa_topo = getattr(bundle, "all_atom_topology", None)
+    if aa_topo is not None:
+        return int(getattr(aa_topo, "n_all", 0))
+    return int(getattr(session, "n_real", 0))  # type: ignore[attr-defined]
+
+
+def assert_kernel_native_atom_consistency(
+    session: object,
+    native_ang: np.ndarray,
+    *,
+    target: str,
+) -> None:
+    """Fail fast when TPS kernel atom width disagrees with native reference caches."""
+    n_native = _native_atom_count(native_ang)
+    n_kernel = _kernel_atom_count(session)
+    if n_kernel != n_native:
+        raise RuntimeError(
+            f"Atom-count mismatch for {target}: kernel={n_kernel} native_x1={n_native}. "
+            "Check boltz_prep stamps/inventory and amber.all_atom_mode extension."
+        )
+
+
 def _lazy_build_boltz_eval_session(*args: Any, **kwargs: Any) -> Any:
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
 
@@ -91,25 +129,19 @@ def _import_eval_mdd_tps_fes() -> Any:
         sys.path.insert(0, root_str)
     from scripts.eval_mdd_tps_fes import (  # noqa: PLC0415
         _resolve_eval_n_sde_steps,
-        build_opes_bias,
         build_tps_kernel,
     )
 
-    return build_opes_bias, build_tps_kernel, _resolve_eval_n_sde_steps
-
-
-def _lazy_build_opes_bias(*args: Any, **kwargs: Any) -> TorchOPESBias:
-    build_opes_bias, _, _ = _import_eval_mdd_tps_fes()
-    return build_opes_bias(*args, **kwargs)
+    return build_tps_kernel, _resolve_eval_n_sde_steps
 
 
 def _lazy_build_tps_kernel(*args: Any, **kwargs: Any) -> TPSForwardKernel:
-    _, build_tps_kernel, _ = _import_eval_mdd_tps_fes()
+    build_tps_kernel, _ = _import_eval_mdd_tps_fes()
     return build_tps_kernel(*args, **kwargs)
 
 
 def _lazy_resolve_eval_n_sde_steps(session: object, n_sde_steps: int | None) -> int:
-    _, _, resolve = _import_eval_mdd_tps_fes()
+    _, resolve = _import_eval_mdd_tps_fes()
     return resolve(session, n_sde_steps)
 
 
@@ -137,7 +169,7 @@ def run_benchmark_case_mdd(
     *,
     topo_npz: Path,
     output_dir: Path,
-    opes_bias: TorchOPESBias,
+    opes_bias: EnhancedSamplingBias,
     cv_fn: Callable,
     n_mc_steps: int = 200,
     reference_fes: Path | None = None,
@@ -249,6 +281,8 @@ def _execute_suite_run(
     from tps_cofolding.config.yaml_config import load_yaml
     from tps_cofolding.evaluation.mdd_fes import _KBT_300K_KJ_MOL
 
+    campaign_cfg = load_yaml(yaml.resolve())
+
     resolved_boltz_yaml = boltz_yaml
     if resolved_boltz_yaml is None:
         resolved_boltz_yaml = _lazy_boltz_yaml_for_mdd_target(target_name, repo_root=root)
@@ -259,7 +293,7 @@ def _execute_suite_run(
         device=device,
         cache=cache,
         boltz_yaml_override=resolved_boltz_yaml,
-        cfg=load_yaml(yaml.resolve()),
+        cfg=campaign_cfg,
     )
     if compile_denoiser:
         try:
@@ -276,17 +310,29 @@ def _execute_suite_run(
     references = load_case_references(case, repo_root=root)
     native_ref_state = _resolve_native_reference_state(case, references)
     native_ang = references[native_ref_state]
+    assert_kernel_native_atom_consistency(
+        session, native_ang, target=target_name
+    )
 
-    opes_cv = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")
+    default_opes_cv = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")
+    cli_bias_overrides: dict[str, Any] = {
+        "pace": int(opes_pace),
+        "params": {
+            "barrier": float(barrier),
+            "biasfactor": float(biasfactor),
+        },
+    }
+    if kbt is not None:
+        cli_bias_overrides["kbt"] = float(kbt)
+    bias_cfg = resolve_bias_config_from_campaign(campaign_cfg, cli_bias_overrides)
+    if not bias_cfg.cvs:
+        bias_cfg = replace(bias_cfg, cvs=default_opes_cv)
+    opes_cv = bias_cfg.cvs
     cv_fn = make_mdd_ligand_cv_fn(native_ang, topo_npz, cv_names=opes_cv)
-    opes_bias = _lazy_build_opes_bias(
-        opes_cv=opes_cv,
-        cv_fn=cv_fn,
+    opes_bias = build_bias_from_config(
+        bias_cfg,
         device=session.device,
-        kbt=float(kbt if kbt is not None else _KBT_300K_KJ_MOL),
-        biasfactor=float(biasfactor),
-        barrier=float(barrier),
-        pace=int(opes_pace),
+        work_dir=output_dir,
     )
     kernel = _lazy_build_tps_kernel(
         session,

@@ -106,7 +106,18 @@ _BOLTZ_ELEMENT_SYMBOLS = (
 
 
 def assign_amaro_bead_types_from_boltz_feats(feats: dict) -> AmaroBeadAssignment:
-    """Build AMARO bead assignment from a Boltz featurizer ``feats`` dict."""
+    """Build AMARO bead assignment from a Boltz featurizer ``feats`` dict.
+
+    Boltz pads every batch to a fixed atom-slot count; padded slots have
+    ``ref_element`` argmax to index ``0`` (the empty-string placeholder in
+    ``_BOLTZ_ELEMENT_SYMBOLS``).  ``assign_amaro_bead_types`` treats any
+    element string not in ``{"H", "D"}`` as heavy, so without masking these
+    padding slots are misclassified as heavy atoms with an invalid AMARO
+    bead type -- feeding an out-of-range embedding index into the AMARO
+    TensorNet model and producing ``NaN`` energies.  Explicitly zeroing the
+    ``heavy_mask`` for non-real slots keeps AMARO scoring restricted to the
+    atoms Boltz actually placed.
+    """
     ref_el = feats["ref_element"]
     if ref_el.ndim == 3:
         el_idx = ref_el.argmax(dim=-1).reshape(-1).cpu().numpy()
@@ -119,7 +130,14 @@ def assign_amaro_bead_types_from_boltz_feats(feats: dict) -> AmaroBeadAssignment
         ],
         dtype=str,
     )
-    return assign_amaro_bead_types(elements=elements)
+    assignment = assign_amaro_bead_types(elements=elements)
+
+    pad = feats.get("atom_pad_mask")
+    if pad is not None:
+        pad_np = pad.reshape(-1).detach().cpu().numpy().astype(bool)
+        if pad_np.shape[0] == assignment.heavy_mask.shape[0]:
+            assignment.heavy_mask[~pad_np] = False
+    return assignment
 
 
 def _amaro_bead_assignment_from_topology(topo: Any) -> AmaroBeadAssignment:

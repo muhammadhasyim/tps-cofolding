@@ -64,6 +64,18 @@ def _check_plumed_kernel() -> tuple[bool, str]:
     return True, "plumed kernel: OK (plumed.Plumed() constructed)"
 
 
+def _check_opes_plugin() -> tuple[bool, str]:
+    from tps_cofolding.physics.bias.plumed_md import default_opes_module_path
+
+    path = default_opes_module_path()
+    if path.is_file():
+        return True, f"plumed OPES plugin: OK ({path})"
+    return False, (
+        f"plumed OPES plugin: MISSING at {path}. "
+        "Build once with: pixi run -e plumed-build bash scripts/build_plumed_opes.sh"
+    )
+
+
 def _check_cuda() -> tuple[bool, str]:
     try:
         import torch
@@ -127,6 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     ok, msg = _check_plumed_kernel()
     optional_ok &= ok
     lines.append(("PLUMED", ok, msg))
+
+    ok, msg = _check_opes_plugin()
+    optional_ok &= ok
+    lines.append(("OPES", ok, msg))
 
     ok, msg = _check_cuda()
     optional_ok &= ok

@@ -77,6 +77,18 @@ def _fmt_plumed_value(value: Any) -> str:
     return str(value)
 
 
+def _default_opes_sigma(cv_names: Sequence[str]) -> float | list[float]:
+    """Conservative fixed SIGMA defaults when campaign YAML omits them."""
+    names = tuple(cv_names)
+    if names == ("ligand_rmsd", "ligand_contacts"):
+        return [0.05, 2.0]
+    if set(names) == {"rg", "rmsd"}:
+        return [0.05, 0.05]
+    if len(names) == 1:
+        return 0.1
+    return [0.1 for _ in names]
+
+
 def _merge_plumed_io_params(
     method: str,
     params: dict[str, Any] | None,
@@ -271,9 +283,14 @@ class PlumedBias:
         self.kbt = float(kbt)
         self.method = method
         self.work_dir = Path(work_dir) if work_dir is not None else Path(".")
+        raw_params = dict(params or {})
+        if method in _OPES_MODULE_METHODS:
+            keys_lower = {k.lower() for k in raw_params}
+            if "sigma" not in keys_lower and "fixed_sigma" not in keys_lower:
+                raw_params["sigma"] = _default_opes_sigma(self.cv_names)
         self.params: dict[str, Any] = _merge_plumed_io_params(
             method,
-            params,
+            raw_params,
             self.work_dir,
         )
         self.pace = int(pace)

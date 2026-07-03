@@ -153,9 +153,13 @@ def build_boltz_eval_session(
     boltz_inference_dtype = getattr(torch, boltz_inference_dtype_str, None)
 
     logger.info("Building Boltz inference session from %s ...", boltz_yaml_path)
-    from tps_cofolding.config.boltz_all_atom import boltz_all_atom_enabled
+    from tps_cofolding.config.boltz_all_atom import (
+        boltz_all_atom_enabled,
+        boltz_inference_needs_all_atom_extension,
+    )
 
     boltz_all_atom = boltz_all_atom_enabled(cfg)
+    extend_all_atom = boltz_inference_needs_all_atom_extension(cfg)
     bundle = build_boltz_inference_session(
         yaml_path=boltz_yaml_path,
         cache=cache,
@@ -169,6 +173,9 @@ def build_boltz_eval_session(
         compile_mode=str(sys_cfg.get("boltz_compile_mode", "reduce-overhead")),
         denoiser_variant=resolve_denoiser_variant(sys_cfg),
         boltz_all_atom=boltz_all_atom,
+        extend_all_atom=extend_all_atom,
+        use_msa_server=bool(sys_cfg.get("use_msa_server", False)),
+        msa_server_url=str(sys_cfg.get("msa_server_url", "https://api.colabfold.com")),
     )
 
     z_np = atomic_numbers_from_boltz_batch(bundle.batch)

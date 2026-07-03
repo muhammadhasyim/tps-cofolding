@@ -40,7 +40,7 @@ rollout:
   edm_rho: 7.0
   stochastic: true
 bias:
-  engine: torch
+  engine: plumed
   method: opes_explore
   kbt: 2.4943398
   pace: 1

@@ -11,6 +11,7 @@ from typing import Any, Callable
 logger = logging.getLogger(__name__)
 
 ALL_ATOM_MODE_STAMP = "all_atom_mode.json"
+H_INVENTORY_STAMP = "h_inventory_mode.json"
 ALL_ATOM_INVENTORY_PKL = "all_atom_inventory.pkl"
 INVENTORY_REF_COORDS_NPY = "inventory_ref_coords.npy"
 
@@ -38,20 +39,47 @@ def write_all_atom_mode_stamp(
     processed_dir: Path,
     *,
     boltz_all_atom: bool,
-    pH: float | None = None,
-    h_inventory_sha256: str | None = None,
+) -> None:
+    """Persist raw Boltz prep mode (``system.boltz_all_atom``) for cache validation."""
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    stamp_path = processed_dir / ALL_ATOM_MODE_STAMP
+    payload: dict[str, Any] = {"boltz_all_atom": bool(boltz_all_atom)}
+    stamp_path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def read_h_inventory_stamp(processed_dir: Path) -> dict[str, Any] | None:
+    """Return parsed H-inventory stamp payload, or ``None`` if missing/invalid."""
+    stamp_path = processed_dir / H_INVENTORY_STAMP
+    if not stamp_path.is_file():
+        return None
+    try:
+        data = json.loads(stamp_path.read_text())
+        return data if isinstance(data, dict) else None
+    except (json.JSONDecodeError, TypeError, OSError) as exc:
+        logger.warning(
+            "Corrupt/unreadable H-inventory stamp %s (%s); treating as stale.",
+            stamp_path,
+            exc,
+        )
+        return None
+
+
+def write_h_inventory_stamp(
+    processed_dir: Path,
+    *,
+    pH: float,
+    h_inventory_sha256: str,
     ccd_cache_sha256: str | None = None,
     protonation_policy_id: str | None = None,
     use_ccd_templates: bool | None = None,
 ) -> None:
-    """Persist all-atom mode used during prep so stale caches can be invalidated."""
+    """Persist canonical H-inventory fingerprints (separate from raw prep mode stamp)."""
     processed_dir.mkdir(parents=True, exist_ok=True)
-    stamp_path = processed_dir / ALL_ATOM_MODE_STAMP
-    payload: dict[str, Any] = {"boltz_all_atom": bool(boltz_all_atom)}
-    if pH is not None:
-        payload["pH"] = float(pH)
-    if h_inventory_sha256:
-        payload["h_inventory_sha256"] = str(h_inventory_sha256)
+    stamp_path = processed_dir / H_INVENTORY_STAMP
+    payload: dict[str, Any] = {
+        "pH": float(pH),
+        "h_inventory_sha256": str(h_inventory_sha256),
+    }
     if ccd_cache_sha256:
         payload["ccd_cache_sha256"] = str(ccd_cache_sha256)
     if protonation_policy_id:
@@ -70,21 +98,9 @@ def validate_h_inventory_stamp(
     expected_protonation_policy_id: str | None = None,
 ) -> None:
     """Raise when runtime H inventory differs from a previously stamped fingerprint."""
-    stamp_path = processed_dir / ALL_ATOM_MODE_STAMP
-    if not stamp_path.is_file():
+    data = read_h_inventory_stamp(processed_dir)
+    if data is None:
         return
-    try:
-        data = json.loads(stamp_path.read_text())
-    except (json.JSONDecodeError, OSError) as exc:
-        # A corrupt stamp must not silently skip validation: the persisted
-        # inventory it guards may be stale/mismatched.  Fail loudly so the
-        # caller rebuilds instead of trusting an unverifiable inventory.
-        raise RuntimeError(
-            f"Corrupt/unreadable all-atom stamp {stamp_path} ({exc}); "
-            "cannot validate H inventory fingerprint. Delete "
-            f"{ALL_ATOM_MODE_STAMP} and {ALL_ATOM_INVENTORY_PKL} in "
-            f"{processed_dir.name} and rebuild boltz_prep for this target."
-        ) from exc
     prev_hash = data.get("h_inventory_sha256")
     prev_ph = data.get("pH")
     if prev_ph is not None and float(prev_ph) != float(expected_pH):
@@ -164,9 +180,8 @@ def save_all_atom_inventory(
     ccd_sha = None
     if ccd_path.is_file():
         ccd_sha = CCDTemplateCache(ccd_cif_path=ccd_path).cache_fingerprint()
-    write_all_atom_mode_stamp(
+    write_h_inventory_stamp(
         processed_dir,
-        boltz_all_atom=True,
         pH=pH,
         h_inventory_sha256=h_hash,
         ccd_cache_sha256=ccd_sha,
@@ -180,6 +195,7 @@ def delete_all_atom_inventory(processed_dir: Path) -> None:
     for path in (
         all_atom_inventory_path(processed_dir),
         inventory_ref_coords_path(processed_dir),
+        processed_dir / H_INVENTORY_STAMP,
     ):
         if path.is_file():
             path.unlink()

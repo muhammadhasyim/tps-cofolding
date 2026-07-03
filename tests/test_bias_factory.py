@@ -66,7 +66,7 @@ def test_bias_config_from_campaign_legacy_opes() -> None:
             }
         }
     )
-    assert cfg.engine == "torch"
+    assert cfg.engine == "plumed"
     assert cfg.method == "opes_metad"
     assert cfg.kbt == pytest.approx(3.0)
     assert cfg.pace == 2

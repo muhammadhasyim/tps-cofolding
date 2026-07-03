@@ -1,4 +1,5 @@
 # Boltz-2 + AMARO TPS+OPES eval for chignolin Hill CVs (Asp3N–Gly7O × Asp3N–Thr8O).
+# system.* diffusion/recycling match upstream ``boltz predict`` defaults (200 / 3).
 system:
   boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
   boltz_all_atom: false
@@ -6,11 +7,13 @@ system:
   boltz_prep_dir: cache/boltz_prep/torchmd
   mlip_backend: amber_gb_cuda
   device: cuda:0
-  diffusion_steps: 32
+  diffusion_steps: 200
   recycling_steps: 3
-  boltz_inference_dtype: bfloat16
+  boltz_inference_dtype: float32
   boltz_activation_checkpointing: true
   boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
   name: chignolin_hill_boltz_amaro
 amber:
   ff_name: ff99SBildn
@@ -22,10 +25,10 @@ amber:
 adjoint_sde:
   training_mode: bms
   schedule_type: geometric
-  schedule_sigma_min: 0.032
-  sigma_max: 32.0
+  schedule_sigma_min: 0.0001
+  sigma_max: 160.0
   sigma_data: 16.0
-  n_sde_steps: 32
+  n_sde_steps: 200
   time_grid_scheme: karras_kappa
   control_adapter:
     enabled: false
@@ -33,13 +36,13 @@ adjoint_sde:
   train_control_adapter: false
 rollout:
   sampler: edm_bridge
-  n_sde_steps: 32
+  n_sde_steps: 200
   time_grid_scheme: karras_kappa
-  integrator: heun
+  integrator: euler
   edm_rho: 7.0
   stochastic: true
 bias:
-  engine: torch
+  engine: plumed
   method: opes_metad
   kbt: 2.4943398
   pace: 1

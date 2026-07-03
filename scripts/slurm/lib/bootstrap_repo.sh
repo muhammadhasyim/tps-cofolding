@@ -48,4 +48,10 @@ fi
 echo "Running doctor ..."
 pixi run --frozen -e "${TPS_COFOLDING_PIXI_ENV}" doctor
 
+OPES_LIB="${TPS_COFOLDING_PLUMED_OPES_LIB:-${ROOT}/.cache/plumed_modules/Opes.so}"
+if [[ ! -f "${OPES_LIB}" ]]; then
+    echo "OPES plugin missing at ${OPES_LIB}; building via plumed-build env ..."
+    pixi run --frozen -e plumed-build bash "${ROOT}/scripts/build_plumed_opes.sh"
+fi
+
 echo "bootstrap complete: $(date)"

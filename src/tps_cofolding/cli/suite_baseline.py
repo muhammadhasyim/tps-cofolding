@@ -9,6 +9,7 @@ import typer
 
 from tps_cofolding.cli.suite_run import (
     _execute_suite_run,
+    assert_kernel_native_atom_consistency,
     _lazy_build_tps_kernel,
     _lazy_resolve_eval_n_sde_steps,
     _resolve_native_reference_state,
@@ -102,6 +103,9 @@ def _build_eval_context(
             )
     native_ref_state = _resolve_native_reference_state(case, references)
     native_ang = references[native_ref_state]
+    assert_kernel_native_atom_consistency(
+        session, native_ang, target=target_name
+    )
 
     opes_cv = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")
     if case.cv:
