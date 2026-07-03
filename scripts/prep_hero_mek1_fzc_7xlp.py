@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Prepare hero MEK1/FZC (7XLP) Boltz caches and native reference structures."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BOLTZ_YAML = REPO_ROOT / "data/boltz_yamls/hero/mek1_fzc_7xlp.yaml"
+HERO_CAMPAIGN = REPO_ROOT / "data/campaigns/studies/hero_mek1_fzc_7xlp.yaml"
+CIF_SOURCE = Path(
+    "/scratch/mh7373/cofolding-boltzmann/data/campaigns/tps_diagnostic/reference_structures/7XLP.cif"
+)
+NATIVE_DIR = REPO_ROOT / "cache/bm_targets/hero"
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument(
+        "--skip-boltz-prep",
+        action="store_true",
+        help="Only symlink basin natives from bound X1 (prep already done)",
+    )
+    return parser.parse_args()
+
+
+def _ensure_stub_msa(yaml_path: Path) -> None:
+    with yaml_path.open(encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    protein = data["sequences"][0]["protein"]
+    msa_path = REPO_ROOT / protein["msa"]
+    if msa_path.is_file():
+        return
+    msa_path.parent.mkdir(parents=True, exist_ok=True)
+    msa_path.write_text(f">query\n{protein['sequence']}\n", encoding="utf-8")
+    print(f"Wrote query-only stub MSA -> {msa_path}")
+
+
+def _run_prep(device: str) -> int:
+    import yaml
+
+    _ensure_stub_msa(BOLTZ_YAML)
+    from tps_cofolding.config.yaml_config import load_yaml
+    from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
+
+    out_dir = REPO_ROOT / "outputs/hero_prep/mek1_fzc_7xlp"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    session = build_boltz_eval_session(
+        HERO_CAMPAIGN,
+        out_dir=out_dir,
+        device=device,
+        boltz_yaml_override=BOLTZ_YAML,
+        cfg=load_yaml(HERO_CAMPAIGN),
+    )
+    _ = session.bundle
+    return 0
+
+
+def _write_bound_native() -> Path:
+    bound_npz = NATIVE_DIR / "mek1_fzc_7xlp_bound_native_x1.npz"
+    prep_struct = (
+        REPO_ROOT
+        / "cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz"
+    )
+    alt_struct = REPO_ROOT / "cache/boltz_prep/hero/mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz"
+    struct_path = prep_struct if prep_struct.is_file() else alt_struct
+    if not struct_path.is_file():
+        raise FileNotFoundError(f"Boltz structure NPZ not found: {struct_path}")
+
+    data = np.load(struct_path)
+    coords = np.asarray(data["coords"], dtype=np.float64)
+    if coords.ndim == 3:
+        coords = coords[0]
+    NATIVE_DIR.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(bound_npz, coords=coords)
+    return bound_npz
+
+
+def _symlink_basin_natives(bound_npz: Path) -> None:
+    """Until MD-clustered basin poses exist, alias B1–B3 to bound for pipeline smoke tests."""
+    for basin in ("basin_b1", "basin_b2", "basin_b3"):
+        target = NATIVE_DIR / f"mek1_fzc_7xlp_{basin}_native_x1.npz"
+        if target.exists() or target.is_symlink():
+            target.unlink()
+        target.symlink_to(bound_npz.resolve())
+
+
+def main() -> int:
+    args = _parse_args()
+    if not BOLTZ_YAML.is_file():
+        print(f"ERROR: missing Boltz YAML {BOLTZ_YAML}", file=sys.stderr)
+        return 1
+    if not args.skip_boltz_prep:
+        code = _run_prep(args.device)
+        if code != 0:
+            return code
+    try:
+        bound = _write_bound_native()
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    _symlink_basin_natives(bound)
+    print(f"Hero prep complete: bound native -> {bound}")
+    if CIF_SOURCE.is_file():
+        dest = REPO_ROOT / "data/external/hero/7XLP.cif"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            shutil.copy2(CIF_SOURCE, dest)
+            print(f"Copied reference CIF -> {dest}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

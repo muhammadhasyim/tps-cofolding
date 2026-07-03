@@ -17,7 +17,7 @@ budget:
   b: 10
   b_precision: 25
   n_boot: 1000
-md_reference_fes: outputs/mdd_fes/benzamidine/fes_ligand_rmsd_ligand_contacts.npz
+md_reference_fes: outputs/trypsin_fes/benzamidine/fes_ligand_rmsd_ligand_contacts.npz
 stratification:
   sucos_pocket: 0.85
 notes: |

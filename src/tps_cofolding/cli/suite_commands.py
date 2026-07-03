@@ -179,6 +179,8 @@ def score(
             reweighting=reweighting,
             repo_root=repo_root,
         )
+        if opes_fes is not None:
+            metrics["baseline_mode"] = "enhanced_tps"
         output_dir = output if output is not None else run_dir
         written_path = write_case_metrics_json(metrics, output_dir)
     except (ValueError, FileNotFoundError, KeyError) as exc:

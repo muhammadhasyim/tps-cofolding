@@ -1,0 +1,32 @@
+# Figure 6 concrete pilot: chignolin folded vs extended (TorchMD reference MD).
+# Placeholder kinase/cryptic manifests remain deferred until real structures exist.
+id: pilot_chignolin_multistate
+tier: multistate
+references:
+  folded:
+    native_x1_npz: cache/bm_targets/torchmd_all_atom/chignolin_native_x1.npz
+cv: [rg, rmsd]
+cv_reference_state: folded
+basins:
+  folded:
+    rg: [0.0, 0.35]
+    rmsd: [0.0, 0.15]
+  extended:
+    rg: [0.35, 0.55]
+    rmsd: [0.15, 0.45]
+target_state: extended
+thresholds:
+  tau_rmsd_nm: 0.25
+budget:
+  b: 10
+  b_precision: 25
+  n_boot: 1000
+md_reference_fes: outputs/torchmd_fes/chignolin/fes_rg_rmsd.npz
+stratification:
+  sucos_pocket: null
+  alternate_state: folded
+  recall_mode: both_states_coverage
+notes: |
+  Runnable F6 pilot using existing chignolin Boltz prep and TorchMD reference FES.
+  Run with ``data/campaigns/eval/torchmd_tps_boltz_eval.yaml`` and
+  ``scripts/paper_run_transfer_pilots.py --only chignolin_multistate``.

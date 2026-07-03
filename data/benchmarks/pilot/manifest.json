@@ -1,15 +1,27 @@
 {
   "description": "Figure 6 transfer pilots (ConforNets-style alternate functional states)",
+  "status": {
+    "pilot_chignolin_multistate": "runnable",
+    "pilot_kinase_dfg_in_out": "deferred",
+    "pilot_cryptic_apo_holo": "deferred"
+  },
   "cases": [
+    {
+      "id": "pilot_chignolin_multistate",
+      "yaml": "chignolin_multistate.yaml",
+      "eval_campaign": "data/campaigns/eval/torchmd_tps_boltz_eval.yaml"
+    },
     {
       "id": "pilot_kinase_dfg_in_out",
       "yaml": "kinase_dfg_in_out.yaml",
-      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
+      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml",
+      "status": "deferred"
     },
     {
       "id": "pilot_cryptic_apo_holo",
       "yaml": "cryptic_apo_holo.yaml",
-      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
+      "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml",
+      "status": "deferred"
     }
   ]
 }

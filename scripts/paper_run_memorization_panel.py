@@ -22,6 +22,11 @@ def main() -> int:
     parser.add_argument("--n-mc-steps", type=int, default=200)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
+        "--score-only",
+        action="store_true",
+        help="Rescore existing run dirs and rewrite stratification report",
+    )
+    parser.add_argument(
         "--only",
         "--cases",
         dest="only",
@@ -34,45 +39,48 @@ def main() -> int:
     if args.only:
         allowed = {s.strip() for s in args.only.split(",") if s.strip()}
         manifests = [p for p in manifests if p.stem in allowed]
-    for manifest in manifests:
-        out = args.output_root / manifest.stem
-        cmd = [
-            "pixi",
-            "run",
-            "tps-cofolding",
-            "suite",
-            "baseline",
-            "enhanced",
-            "--manifest",
-            str(manifest),
-            "--yaml",
-            str(args.campaign),
-            "--output",
-            str(out),
-            "--n-mc-steps",
-            str(args.n_mc_steps),
-            "--device",
-            args.device,
-        ]
-        print(" ".join(cmd))
-        if not args.dry_run:
-            code = subprocess.call(cmd, cwd=REPO_ROOT)
-            if code != 0:
-                return code
-            score_cmd = [
+
+    if args.score_only:
+        from tps_cofolding.evaluation.suite.paper_rescore import rescore_run_dir
+
+        for manifest in manifests:
+            out = args.output_root / manifest.stem
+            if not out.is_dir():
+                print(f"skip rescore (no dir): {out}", file=sys.stderr)
+                continue
+            print(f"rescore memorization: {manifest.stem}")
+            if not args.dry_run:
+                try:
+                    rescore_run_dir(manifest, out, repo_root=REPO_ROOT)
+                except (FileNotFoundError, ValueError, KeyError) as exc:
+                    print(f"ERROR rescore {manifest.stem}: {exc}", file=sys.stderr)
+                    return 1
+    else:
+        for manifest in manifests:
+            out = args.output_root / manifest.stem
+            cmd = [
                 "pixi",
                 "run",
                 "tps-cofolding",
                 "suite",
-                "score",
+                "baseline",
+                "enhanced",
                 "--manifest",
                 str(manifest),
-                "--run-dir",
+                "--yaml",
+                str(args.campaign),
+                "--output",
                 str(out),
+                "--n-mc-steps",
+                str(args.n_mc_steps),
+                "--device",
+                args.device,
             ]
-            code = subprocess.call(score_cmd, cwd=REPO_ROOT)
-            if code != 0:
-                return code
+            print(" ".join(cmd))
+            if not args.dry_run:
+                code = subprocess.call(cmd, cwd=REPO_ROOT)
+                if code != 0:
+                    return code
 
     if args.dry_run:
         return 0

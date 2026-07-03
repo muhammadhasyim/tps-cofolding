@@ -16,6 +16,7 @@ from tps_cofolding.evaluation.suite.basins import (
     sigma_reactivity_fn_from_thresholds,
 )
 from tps_cofolding.evaluation.suite.config import BenchmarkCase, load_benchmark_case
+from tps_cofolding.evaluation.suite.cv_builder import make_benchmark_case_cv_fn
 from tps_cofolding.evaluation.suite.report import (
     compute_case_metrics,
     write_case_metrics_json,
@@ -52,6 +53,8 @@ def build_reactivity_fn_from_case(
 def infer_target_from_case(case: BenchmarkCase) -> str:
     """Infer protein-ligand target name from ``case.id`` or reference cache paths."""
     parts = case.id.split("_")
+    if parts[0] == "hero" and len(parts) >= 2:
+        return "_".join(parts[1:]).lower()
     if len(parts) >= 2 and parts[0] in {"mdd", "trypsin"}:
         return parts[1].lower()
     for spec in case.references.values():
@@ -328,7 +331,10 @@ def _execute_suite_run(
     if not bias_cfg.cvs:
         bias_cfg = replace(bias_cfg, cvs=default_opes_cv)
     opes_cv = bias_cfg.cvs
-    cv_fn = make_mdd_ligand_cv_fn(native_ang, topo_npz, cv_names=opes_cv)
+    if case.cv:
+        cv_fn, opes_cv, _ndim = make_benchmark_case_cv_fn(case, references)
+    else:
+        cv_fn = make_mdd_ligand_cv_fn(native_ang, topo_npz, cv_names=opes_cv)
     opes_bias = build_bias_from_config(
         bias_cfg,
         device=session.device,
@@ -395,6 +401,7 @@ def _execute_suite_run(
         opes_fes=collection.opes_fes,
         repo_root=root,
     )
+    metrics["baseline_mode"] = "enhanced_tps"
     metrics_path = write_case_metrics_json(metrics, output_dir)
 
     typer.echo(f"case_id: {metrics['case_id']}")

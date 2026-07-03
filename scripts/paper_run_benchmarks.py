@@ -13,8 +13,11 @@ Dry-run command plan for MDD panel:
 
 Score existing outputs only:
 
-    pixi run python scripts/paper_run_benchmarks.py --score-only \\
-        --results-root outputs/paper/benchmarks
+    pixi run python scripts/paper_run_benchmarks.py --score-only
+
+Rescore enhanced runs with OPES kernel FES + reference landscapes:
+
+    pixi run python scripts/paper_run_benchmarks.py --score-only --rescore-enhanced
 """
 
 from __future__ import annotations
@@ -63,6 +66,11 @@ def _parse_args() -> argparse.Namespace:
         "--score-only",
         action="store_true",
         help="Skip sampling; aggregate + plot coverage from existing metrics.json",
+    )
+    parser.add_argument(
+        "--rescore-enhanced",
+        action="store_true",
+        help="Recompute metrics.json for enhanced run dirs (OPES FES + landscape)",
     )
     parser.add_argument(
         "--only",
@@ -116,10 +124,39 @@ def _filter_manifests(manifests: list[Path], only: str | None) -> list[Path]:
     return filtered
 
 
+def _rescore_enhanced_runs(
+    manifests: list[Path],
+    output_root: Path,
+    *,
+    dry_run: bool,
+) -> int:
+    from tps_cofolding.evaluation.suite.paper_rescore import rescore_run_dir
+
+    for manifest in manifests:
+        run_dir = output_root / "enhanced" / manifest.stem
+        if not run_dir.is_dir():
+            print(f"skip rescore (no dir): {run_dir}", file=sys.stderr)
+            continue
+        print(f"rescore enhanced: {manifest.stem} -> {run_dir}")
+        if dry_run:
+            continue
+        try:
+            rescore_run_dir(manifest, run_dir, repo_root=REPO_ROOT)
+        except (FileNotFoundError, ValueError, KeyError) as exc:
+            print(f"ERROR rescore {manifest.stem}: {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
 def main() -> int:
     args = _parse_args()
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     manifests = _filter_manifests(_manifests_for_set(args.manifest_set), args.only)
+
+    if args.score_only and args.rescore_enhanced:
+        code = _rescore_enhanced_runs(manifests, args.output_root, dry_run=args.dry_run)
+        if code != 0:
+            return code
 
     if not args.score_only:
         for manifest in manifests:
@@ -176,21 +213,6 @@ def main() -> int:
                         "--device",
                         args.device,
                     ]
-                    code = _run_cmd(cmd, dry_run=args.dry_run)
-                    if code != 0 and not args.dry_run:
-                        return code
-                    score_cmd = _cli_base() + [
-                        "suite",
-                        "score",
-                        "--manifest",
-                        str(manifest),
-                        "--run-dir",
-                        str(out),
-                    ]
-                    code = _run_cmd(score_cmd, dry_run=args.dry_run)
-                    if code != 0 and not args.dry_run:
-                        return code
-                    continue
                 else:
                     print(f"unknown mode {mode!r}; skipping", file=sys.stderr)
                     continue

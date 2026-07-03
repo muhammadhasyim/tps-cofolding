@@ -123,9 +123,24 @@ def study_funnel_metad(
         f"zcc_a={study_cfg.zcc_a} rcyl_a={study_cfg.rcyl_a} "
         f"n_mc_steps={n_mc_steps} device={device} -> {out_dir}",
     )
+    from tps_cofolding.config.yaml_config import load_yaml
+    from tps_cofolding.evaluation.tps.studies.funnel_metad_driver import (
+        run_funnel_metad_from_campaign,
+    )
+
+    try:
+        result = run_funnel_metad_from_campaign(
+            load_yaml(campaign_path.resolve()),
+            yaml_path=campaign_path.resolve(),
+            output_dir=out_dir,
+            target=target,
+            device=device,
+            n_mc_steps=n_mc_steps,
+        )
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
     typer.echo(
-        "Full TPS execution requires prepared Boltz caches; "
-        f"call run_funnel_metad_study() from an eval driver or extend this CLI.",
+        f"Funnel MetaD complete: dG_std={result.dg_standard_kj_mol} kJ/mol -> {out_dir}",
     )
 
 
