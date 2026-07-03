@@ -52,6 +52,7 @@ from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     plot_opes_kernel_fes_compare,
     plot_opes_kernel_fes_with_native,
+    postprocess_opes_kernel_fes_from_dir,
 )
 from tps_cofolding.physics.bias import build_bias_from_config, resolve_bias_config_from_campaign
 from tps_cofolding.paths import repo_root
@@ -293,42 +294,68 @@ def _run_one_target(args: argparse.Namespace) -> None:
     axis_bounds = (float(args.fes_grid_min), float(args.fes_grid_max))
     mc_log_path = output_dir / "tps_mc.jsonl"
     colvar_path = output_dir / "opes_colvar.dat" if args.fes_reweight else None
-    _legacy, samples, collection = run_tps_fes(
-        kernel,
-        native_ang,
-        ca_indices,
-        target_name,
-        n_mc_steps=int(args.n_mc_steps),
-        opes_bias=opes_bias,
-        cv_fn=cv_fn,
-        output_dir=output_dir,
-        kbt=float(bias_cfg.kbt),
-        cv_x=CV_X,
-        cv_y=CV_Y,
-        cv_names=opes_cv,  # type: ignore[arg-type]
-        reshuffle_prob=float(args.reshuffle_prob),
-        checkpoint_root=output_dir,
-        log_path=mc_log_path,
-        reference_fes=args.reference_fes,
-        min_kernels=int(args.min_kernels),
-        n_grid_points=int(args.n_grid_points),
-        fes_reweight=bool(args.fes_reweight),
-        colvar_path=colvar_path,
-        device=session.device,
-        native_cv=native_cv,
-        energy_fn=energy_fn,
-        amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
-        axis_x_bounds=axis_bounds,
-        axis_y_bounds=axis_bounds,
-    )
+    collection = None
+    samples = None
+    try:
+        _legacy, samples, collection = run_tps_fes(
+            kernel,
+            native_ang,
+            ca_indices,
+            target_name,
+            n_mc_steps=int(args.n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            output_dir=output_dir,
+            kbt=float(bias_cfg.kbt),
+            cv_x=CV_X,
+            cv_y=CV_Y,
+            cv_names=opes_cv,  # type: ignore[arg-type]
+            reshuffle_prob=float(args.reshuffle_prob),
+            checkpoint_root=output_dir,
+            log_path=mc_log_path,
+            reference_fes=args.reference_fes,
+            min_kernels=int(args.min_kernels),
+            n_grid_points=int(args.n_grid_points),
+            fes_reweight=bool(args.fes_reweight),
+            colvar_path=colvar_path,
+            device=session.device,
+            native_cv=native_cv,
+            energy_fn=energy_fn,
+            amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
+            axis_x_bounds=axis_bounds,
+            axis_y_bounds=axis_bounds,
+        )
+    except RuntimeError as exc:
+        if mc_log_path.is_file():
+            logger.warning(
+                "TPS FES pipeline raised %s; post-processing OPES kernel FES from artifacts",
+                exc,
+            )
+        else:
+            raise
 
-    opes_fes = collection.opes_fes
+    opes_fes = collection.opes_fes if collection is not None else None
     if opes_fes is None:
-        raise RuntimeError("TPS run did not produce OPES kernel FES")
+        opes_fes = postprocess_opes_kernel_fes_from_dir(
+            output_dir,
+            target_name=target_name,
+            cv_x=CV_X,
+            cv_y=CV_Y,
+            cv_names=opes_cv,  # type: ignore[arg-type]
+            min_kernels=1,
+            n_grid_points=int(args.n_grid_points),
+            axis_x_bounds=axis_bounds,
+            axis_y_bounds=axis_bounds,
+            native_cv=native_cv,
+            reference_fes=args.reference_fes,
+            device=session.device,
+        )
 
     finite = opes_fes.fes_2d_kbt[np.isfinite(opes_fes.fes_2d_kbt)]
     min_f = float(finite.min()) if finite.size else float("nan")
-    n_accepted = int(collection.terminal_coords_ang.shape[0])
+    n_accepted = int(collection.terminal_coords_ang.shape[0]) if collection is not None else 0
+    if collection is None and (output_dir / "tps_terminal_ensemble.npz").is_file():
+        n_accepted = int(np.load(output_dir / "tps_terminal_ensemble.npz")["n_accepted"])
     logger.info(
         "OPES kernel FES: n_accepted=%d n_kernels=%d min(F/kBT)=%.3f -> %s",
         n_accepted,
@@ -338,24 +365,25 @@ def _run_one_target(args: argparse.Namespace) -> None:
     )
 
     stem = f"opes_fes_{opes_fes.cv_x}_{opes_fes.cv_y}"
-    plot_opes_kernel_fes_with_native(
-        opes_fes,
-        output_dir / f"{stem}_native.png",
-        native_cv=native_cv,
-    )
-    if args.reference_fes is not None:
-        compare_png = output_dir / f"{stem}_compare.png"
-        plot_opes_kernel_fes_compare(
+    if collection is not None:
+        plot_opes_kernel_fes_with_native(
             opes_fes,
-            args.reference_fes,
-            compare_png,
-            opes_bias=opes_bias,
+            output_dir / f"{stem}_native.png",
             native_cv=native_cv,
-            model_panel_title="Boltz-2+AMARO TPS+OPES",
         )
-        logger.info("Wrote compare plot: %s", compare_png)
+        if args.reference_fes is not None:
+            compare_png = output_dir / f"{stem}_compare.png"
+            plot_opes_kernel_fes_compare(
+                opes_fes,
+                args.reference_fes,
+                compare_png,
+                opes_bias=opes_bias,
+                native_cv=native_cv,
+                model_panel_title="Boltz-2+AMARO TPS+OPES",
+            )
+            logger.info("Wrote compare plot: %s", compare_png)
 
-    _ = samples, _legacy
+    _ = samples if collection is not None else None
 
 
 def main(argv: list[str] | None = None) -> None:

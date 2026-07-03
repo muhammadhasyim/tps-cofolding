@@ -32,6 +32,7 @@ __all__ = [
     "plot_opes_kernel_fes_with_native",
     "plot_opes_reference_fes_hybrid",
     "plot_opes_tps_fes_rich",
+    "postprocess_opes_kernel_fes_from_dir",
     "resolve_cv_axes",
     "resolve_cv_axes_from_state",
     "save_opes_kernel_fes_npz",
@@ -582,14 +583,14 @@ def _mask_tps_opes_plateau(
     margin_kbt: float = TPS_OPES_PLATEAU_MARGIN_KBT,
 ) -> np.ndarray:
     """Hide TPS+OPES values within ``margin_kbt`` of the finite maximum (white)."""
-    masked = np.asarray(fes_kbt, dtype=np.float64, copy=True)
+    masked = np.array(fes_kbt, dtype=np.float64, copy=True)
     finite = np.isfinite(masked)
     if not finite.any():
         return masked
     ceiling = float(np.max(masked[finite]))
     masked[finite & (masked >= ceiling - margin_kbt)] = np.nan
     if not np.isfinite(masked).any():
-        return np.asarray(fes_kbt, dtype=np.float64, copy=True)
+        return np.array(fes_kbt, dtype=np.float64, copy=True)
     return masked
 
 
@@ -1471,6 +1472,121 @@ def make_live_opes_fes_plot_callback(
             )
 
     return cb
+
+
+def _resolve_plumed_state_path(output_dir: Path) -> Path:
+    """Pick STATE or KERNELS artifact written during a TPS+OPES run."""
+    for name in ("STATE", "KERNELS"):
+        candidate = output_dir / name
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    raise FileNotFoundError(
+        f"no PLUMED OPES STATE/KERNELS artifact in {output_dir} "
+        "(expected STATE or KERNELS after TPS+OPES sampling)",
+    )
+
+
+def postprocess_opes_kernel_fes_from_dir(
+    output_dir: Path | str,
+    *,
+    target_name: str,
+    cv_x: str,
+    cv_y: str,
+    cv_names: tuple[str, str] | None = None,
+    n_grid_points: int = 80,
+    min_kernels: int = 1,
+    axis_x_bounds: tuple[float, float] | None = None,
+    axis_y_bounds: tuple[float, float] | None = None,
+    native_cv: tuple[float, float] | None = None,
+    reference_fes: Path | str | None = None,
+    device: torch.device | str | None = "cpu",
+    write_plots: bool = True,
+) -> OpesKernelFesResult:
+    """Build OPES kernel STATE FES from saved PLUMED artifacts after MC sampling.
+
+    Use when ``run_tps_fes`` finishes MC steps but FES finalization fails (e.g.
+    ``min_kernels`` threshold), or to regenerate plots from an existing run dir.
+    """
+    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+    from tps_cofolding.physics.bias.opes_postprocess.fes_state import fes_state_grid_2d
+
+    out = Path(output_dir)
+    state_path = _resolve_plumed_state_path(out)
+    state = read_plumed_kernels_state(state_path)
+    n_kernels = len(state.get("kernels") or [])
+    if n_kernels < min_kernels:
+        raise RuntimeError(
+            f"OPES kernel STATE FES requires at least {min_kernels} deposited kernels; "
+            f"got {n_kernels} in {state_path}. Increase --n-mc-steps and/or set --opes-pace 1.",
+        )
+
+    names = cv_names if cv_names is not None else (cv_x, cv_y)
+    ensemble_path = out / "tps_terminal_ensemble.npz"
+    sample_cvs: np.ndarray | None = None
+    if ensemble_path.is_file():
+        ens = np.load(ensemble_path)
+        if "sample_cvs" in ens:
+            sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+
+    axis_x, axis_y = resolve_cv_axes_from_state(
+        state,
+        (str(names[0]), str(names[1])),
+        n_points=n_grid_points,
+        sample_cvs=sample_cvs,
+        native_cv=native_cv,
+        axis_x_bounds=axis_x_bounds,
+        axis_y_bounds=axis_y_bounds,
+    )
+    if reference_fes is not None:
+        _reference_fes_overlap_warning(axis_x, axis_y, reference_fes, cv_x=cv_x, cv_y=cv_y)
+
+    fes_2d_kbt = fes_state_grid_2d(
+        state,
+        axis_x,
+        axis_y,
+        device=device if device is not None else "cpu",
+        mintozero=True,
+    )
+    fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
+    kbt = float(state.get("kbt", 2.4943398))
+    bf = state.get("biasfactor", 0.0)
+    import math
+
+    result = OpesKernelFesResult(
+        target_name=target_name,
+        cv_x=str(cv_x),
+        cv_y=str(cv_y),
+        x_centres=axis_x,
+        y_centres=axis_y,
+        fes_2d_kbt=fes_2d_kbt,
+        fes_x_kbt=fes_x_kbt,
+        fes_y_kbt=fes_y_kbt,
+        kbt=kbt,
+        n_kernels=n_kernels,
+        method="opes_state",
+        zed=float(state.get("zed", 0.0)),
+        biasfactor=(
+            None
+            if bf == "inf" or (isinstance(bf, float) and math.isinf(bf))
+            else float(bf)
+        ),
+    )
+    stem = f"opes_fes_{result.cv_x}_{result.cv_y}"
+    save_opes_kernel_fes_npz(result, out / f"{stem}.npz")
+    if write_plots:
+        write_opes_fes_plot_artifacts(
+            result,
+            out,
+            reference_fes=reference_fes,
+            native_cv=native_cv,
+            sample_cvs=sample_cvs,
+        )
+        plot_opes_kernel_fes_with_native(
+            result,
+            out / f"{stem}_native.png",
+            native_cv=native_cv,
+        )
+    return result
 
 
 def save_opes_kernel_fes_npz(result: OpesKernelFesResult, path: Path | str) -> None:
