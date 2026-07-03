@@ -241,7 +241,26 @@ def _build_mdd_style_ligand_indexer(
         "protein_heavy_idx": protein_heavy,
         "ligand_heavy_idx": ligand_heavy,
         "ref_ligand_heavy": ref_ligand_heavy,
+        "pocket_heavy_idx": np.asarray(indexer.pocket_heavy_idx, dtype=np.int64),
     }
+
+
+def _ligand_pocket_dist_nm(
+    coords_ang: np.ndarray,
+    *,
+    ligand_heavy_idx: np.ndarray,
+    pocket_heavy_idx: np.ndarray,
+) -> float:
+    """Ligand COM to binding-site heavy-atom COM distance (nm)."""
+    lig_idx = np.asarray(ligand_heavy_idx, dtype=np.int64)
+    pocket_idx = np.asarray(pocket_heavy_idx, dtype=np.int64)
+    if lig_idx.size == 0 or pocket_idx.size == 0:
+        return float("nan")
+    mobile = np.asarray(coords_ang, dtype=np.float64)
+    lig_com = mobile[lig_idx].mean(axis=0)
+    pocket_com = mobile[pocket_idx].mean(axis=0)
+    dist_ang = float(np.linalg.norm(lig_com - pocket_com))
+    return dist_ang * _ANGSTROM_TO_NM
 
 
 def compute_generated_cv_samples(
@@ -255,8 +274,8 @@ def compute_generated_cv_samples(
     """Compute pooled CV samples for generated structures ``(G, N, 3)`` in Å.
 
     Returns arrays keyed by CV name.  ``rg`` / ``rmsd`` use Cα indices (nm).
-    ``ligand_rmsd`` / ``ligand_contacts`` follow MDD FES definitions and require
-    ``topo_npz``.
+    ``ligand_rmsd`` / ``ligand_contacts`` / ``ligand_pocket_dist`` follow MDD /
+    Boltz pose CV definitions and require ``topo_npz``.
     """
     gen = np.asarray(generated, dtype=np.float64)
     if gen.ndim == 2:
@@ -267,7 +286,9 @@ def compute_generated_cv_samples(
         return {}
 
     ligand_ctx: dict[str, np.ndarray] | None = None
-    needs_ligand = any(n in {"ligand_rmsd", "ligand_contacts"} for n in names)
+    needs_ligand = any(
+        n in {"ligand_rmsd", "ligand_contacts", "ligand_pocket_dist"} for n in names
+    )
     if needs_ligand:
         if topo_npz is None:
             raise ValueError(
@@ -306,6 +327,15 @@ def compute_generated_cv_samples(
                         frame,
                         protein_heavy_idx=ligand_ctx["protein_heavy_idx"],
                         ligand_heavy_idx=ligand_ctx["ligand_heavy_idx"],
+                    )
+                )
+            elif name == "ligand_pocket_dist":
+                assert ligand_ctx is not None
+                out[name].append(
+                    _ligand_pocket_dist_nm(
+                        frame,
+                        ligand_heavy_idx=ligand_ctx["ligand_heavy_idx"],
+                        pocket_heavy_idx=ligand_ctx["pocket_heavy_idx"],
                     )
                 )
             else:

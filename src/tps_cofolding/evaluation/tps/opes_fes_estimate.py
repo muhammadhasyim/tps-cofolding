@@ -1351,6 +1351,7 @@ def _latex_cv_name(cv_name: str) -> str:
     _NAMES: dict[str, str] = {
         "ligand_rmsd": r"\mathrm{RMSD}_\mathrm{lig}",
         "ligand_contacts": r"N_\mathrm{contacts}",
+        "ligand_pocket_dist": r"d_\mathrm{pocket}",
         "rmsd": r"\mathrm{RMSD}",
         "rg": r"R_g",
     }
@@ -1362,6 +1363,7 @@ def _pretty_cv_label(cv_name: str) -> str:
     _LABELS: dict[str, str] = {
         "ligand_rmsd": r"$\mathrm{RMSD}_\mathrm{lig}$ (nm)",
         "ligand_contacts": r"$N_\mathrm{contacts}$",
+        "ligand_pocket_dist": r"$d_\mathrm{pocket}$ (nm)",
         "rmsd": r"$\mathrm{RMSD}$ (nm)",
         "rg": r"$R_g$ (nm)",
     }

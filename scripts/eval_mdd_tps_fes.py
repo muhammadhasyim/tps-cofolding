@@ -60,7 +60,7 @@ def _parse_opes_cv(raw: str) -> tuple[str, ...]:
     names = tuple(part.strip().lower() for part in raw.split(",") if part.strip())
     if not names:
         raise argparse.ArgumentTypeError("opes-cv must list at least one CV")
-    allowed = {"ligand_rmsd", "ligand_contacts"}
+    allowed = {"ligand_rmsd", "ligand_contacts", "ligand_pocket_dist"}
     unknown = [name for name in names if name not in allowed]
     if unknown:
         raise argparse.ArgumentTypeError(
@@ -106,10 +106,15 @@ def _validate_opes_cv(opes_cv: tuple[str, ...]) -> None:
     ndim = len(opes_cv)
     if ndim == 1:
         return
-    if ndim == 2 and opes_cv == ("ligand_rmsd", "ligand_contacts"):
+    if ndim == 2 and opes_cv in {
+        ("ligand_rmsd", "ligand_contacts"),
+        ("ligand_pocket_dist", "ligand_rmsd"),
+        ("ligand_rmsd", "ligand_pocket_dist"),
+    }:
         return
     raise ValueError(
-        "MDD TPS FES supports ligand_rmsd,ligand_contacts (2D) or a single CV; "
+        "MDD TPS FES supports ligand_rmsd×ligand_contacts, "
+        "ligand_pocket_dist×ligand_rmsd (2D), or a single CV; "
         f"got {opes_cv!r}"
     )
 
@@ -254,12 +259,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kbt", type=float, default=None)
     parser.add_argument(
         "--cv-x",
-        choices=("ligand_rmsd", "ligand_contacts"),
+        choices=("ligand_rmsd", "ligand_contacts", "ligand_pocket_dist"),
         default="ligand_rmsd",
     )
     parser.add_argument(
         "--cv-y",
-        choices=("ligand_rmsd", "ligand_contacts"),
+        choices=("ligand_rmsd", "ligand_contacts", "ligand_pocket_dist"),
         default="ligand_contacts",
     )
     parser.add_argument("--repo-root", type=Path, default=None)
@@ -319,6 +324,8 @@ def _run_one_target(args: argparse.Namespace) -> None:
         bias_cfg = replace(bias_cfg, cvs=("ligand_rmsd", "ligand_contacts"))
     _validate_opes_cv(bias_cfg.cvs)
     opes_cv = bias_cfg.cvs
+    cv_x = str(opes_cv[0]) if len(opes_cv) >= 1 else args.cv_x
+    cv_y = str(opes_cv[1]) if len(opes_cv) >= 2 else args.cv_y
 
     session = build_boltz_eval_session(
         args.yaml.resolve(),
@@ -382,7 +389,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
         topo_npz=topo_npz,
     )
     logger.info(
-        "Native holo CV marker (%s): %s=%.4f, %s=%.1f",
+        "Native holo CV marker (%s): %s=%.4f, %s=%.4f",
         target_name,
         opes_cv[0],
         native_cv[0],
@@ -399,8 +406,8 @@ def _run_one_target(args: argparse.Namespace) -> None:
         cv_fn=cv_fn,
         output_dir=output_dir,
         kbt=float(bias_cfg.kbt),
-        cv_x=args.cv_x,
-        cv_y=args.cv_y,
+        cv_x=cv_x,
+        cv_y=cv_y,
         cv_names=opes_cv,
         reshuffle_prob=float(args.reshuffle_prob),
         checkpoint_root=output_dir,

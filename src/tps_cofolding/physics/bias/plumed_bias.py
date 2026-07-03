@@ -82,6 +82,8 @@ def _default_opes_sigma(cv_names: Sequence[str]) -> float | list[float]:
     names = tuple(cv_names)
     if names == ("ligand_rmsd", "ligand_contacts"):
         return [0.05, 2.0]
+    if names in {("ligand_pocket_dist", "ligand_rmsd"), ("ligand_rmsd", "ligand_pocket_dist")}:
+        return [0.15, 0.05]
     if set(names) == {"rg", "rmsd"}:
         return [0.05, 0.05]
     if len(names) == 1:
