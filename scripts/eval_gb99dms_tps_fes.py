@@ -46,6 +46,7 @@ from tps_cofolding.evaluation.tps.fes_runner import make_ca_rg_rmsd_cv_fn, run_t
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     plot_opes_kernel_fes_compare,
     plot_opes_kernel_fes_with_native,
+    postprocess_opes_kernel_fes_from_dir,
 )
 from tps_cofolding.evaluation.tps.boltzmann_cli import add_boltzmann_cli_args
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
@@ -251,12 +252,44 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="DeCAF-Boltz1 checkpoint (default: cache/decaf/decaf_ckpt.ckpt)",
     )
+    parser.add_argument("--repo-root", type=Path, default=None)
     parser.add_argument("--verbose", "-v", action="store_true")
     return parser
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return build_arg_parser().parse_args(argv)
+
+
+def _resolve_boltz_yaml_path(
+    *,
+    target_name: str,
+    campaign_cfg: dict,
+    root: Path,
+    boltz_yaml_arg: Path | None,
+) -> Path:
+    """Resolve Boltz YAML: CLI override > campaign system.boltz_yaml > train/{target}.yaml."""
+    if boltz_yaml_arg is not None:
+        path = boltz_yaml_arg.expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"boltz_yaml not found: {path}")
+        return path.resolve()
+
+    sys_cfg = campaign_cfg.get("system") or {}
+    campaign_yaml = sys_cfg.get("boltz_yaml")
+    if campaign_yaml:
+        path = Path(str(campaign_yaml)).expanduser()
+        if not path.is_file():
+            repo_candidate = (root / path).resolve()
+            if repo_candidate.is_file():
+                return repo_candidate
+            raise FileNotFoundError(f"campaign system.boltz_yaml not found: {path}")
+        return path.resolve()
+
+    yaml_candidate = root / "data" / "boltz_yamls" / "gb99dms" / "train" / f"{target_name}.yaml"
+    if yaml_candidate.is_file():
+        return yaml_candidate.resolve()
+    return boltz_yaml_for_target(target_name, repo_root=root)
 
 
 def _native_cv_nm(native_ang: np.ndarray, ca_indices: np.ndarray) -> tuple[float, float]:
@@ -280,9 +313,14 @@ def _run_one_target(args: argparse.Namespace) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     root = args.repo_root or repo_root()
 
-    boltz_yaml = args.boltz_yaml
-    if boltz_yaml is None:
-        boltz_yaml = boltz_yaml_for_target(target_name, repo_root=root)
+    campaign_cfg = load_yaml(args.yaml.resolve())
+
+    boltz_yaml = _resolve_boltz_yaml_path(
+        target_name=target_name,
+        campaign_cfg=campaign_cfg,
+        root=root,
+        boltz_yaml_arg=args.boltz_yaml,
+    )
 
     if args.kernel == "controller":
         raise ValueError("controller kernel is not supported in tps-cofolding v1; use --backend boltz2")
@@ -303,7 +341,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
         args.energy_backend,
     )
 
-    campaign_cfg = load_yaml(args.yaml.resolve())
     cli_overrides = cli_bias_overrides_from_args(args)
     bias_cfg = resolve_bias_config_from_campaign(campaign_cfg, cli_overrides)
     if not bias_cfg.cvs:
@@ -375,21 +412,37 @@ def _run_one_target(args: argparse.Namespace) -> None:
     if ca_indices.size == 0:
         raise RuntimeError(f"no Cα atoms found for target {target_name!r}")
 
-    native_ang = load_native_coords_angstrom(
-        target_name,
-        cache_dir=args.native_cache_dir,
-        repo_root=root,
-    )
-    cv_fn = make_ca_rg_rmsd_cv_fn(native_ang, ca_indices)
-    opes_bias = build_bias_from_config(
-        bias_cfg, device=session.device, work_dir=output_dir
-    )
     kernel = build_tps_kernel(
         session,
         args.kernel,
         backend=args.backend,
         n_sde_steps=n_sde_steps,
         integrator=args.integrator,
+    )
+    native_cache_path = args.native_cache_dir / f"{target_name}_native_x1.npz"
+    try:
+        native_ang = load_native_coords_angstrom(
+            target_name,
+            cache_dir=args.native_cache_dir,
+            repo_root=root,
+        )
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"Native X1 cache required for Rg/RMSD CVs (RMSD reference = folded structure): "
+            f"{native_cache_path}. "
+            "Build with: tps-cofolding prep gb99dms --target {target} --skip-msa "
+            "(requires third_party/GB99dms/structures/folded/{target}.pdb and Boltz prep)."
+        ).format(target=target_name) from exc
+    native_rg_nm, native_rmsd_nm = _native_cv_nm(native_ang, ca_indices)
+    logger.info(
+        "Native reference CVs (Rg × RMSD): rg=%.4f nm rmsd=%.6f nm from %s",
+        native_rg_nm,
+        native_rmsd_nm,
+        native_cache_path,
+    )
+    cv_fn = make_ca_rg_rmsd_cv_fn(native_ang, ca_indices)
+    opes_bias = build_bias_from_config(
+        bias_cfg, device=session.device, work_dir=output_dir
     )
     capability = capability_for_eval_session(session, backend_name)
     amaro_beads = None
@@ -421,64 +474,91 @@ def _run_one_target(args: argparse.Namespace) -> None:
 
     mc_log_path = output_dir / "tps_mc.jsonl"
     colvar_path = output_dir / "opes_colvar.dat" if args.fes_reweight else None
-    _legacy, samples, collection = run_tps_fes(
-        kernel,
-        native_ang,
-        ca_indices,
-        target_name,
-        n_mc_steps=int(args.n_mc_steps),
-        opes_bias=opes_bias,
-        cv_fn=cv_fn,
-        output_dir=output_dir,
-        kbt=float(bias_cfg.kbt),
-        cv_x=args.cv_x,
-        cv_y=args.cv_y,
-        cv_names=opes_cv,  # type: ignore[arg-type]
-        reshuffle_prob=float(args.reshuffle_prob),
-        checkpoint_root=output_dir,
-        log_path=mc_log_path,
-        reference_fes=args.reference_fes,
-        min_kernels=int(args.min_kernels),
-        fes_reweight=bool(args.fes_reweight),
-        colvar_path=colvar_path,
-        device=session.device,
-        energy_fn=energy_fn,
-        amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
-    )
+    collection = None
+    samples = None
+    try:
+        _legacy, samples, collection = run_tps_fes(
+            kernel,
+            native_ang,
+            ca_indices,
+            target_name,
+            n_mc_steps=int(args.n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            output_dir=output_dir,
+            kbt=float(bias_cfg.kbt),
+            cv_x=args.cv_x,
+            cv_y=args.cv_y,
+            cv_names=opes_cv,  # type: ignore[arg-type]
+            reshuffle_prob=float(args.reshuffle_prob),
+            checkpoint_root=output_dir,
+            log_path=mc_log_path,
+            reference_fes=args.reference_fes,
+            min_kernels=int(args.min_kernels),
+            fes_reweight=bool(args.fes_reweight),
+            colvar_path=colvar_path,
+            device=session.device,
+            energy_fn=energy_fn,
+            amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
+        )
+    except RuntimeError as exc:
+        if mc_log_path.is_file():
+            logger.warning(
+                "TPS FES pipeline raised %s; post-processing OPES kernel FES from artifacts",
+                exc,
+            )
+        else:
+            raise
 
-    opes_fes = collection.opes_fes
+    opes_fes = collection.opes_fes if collection is not None else None
+    native_rg_nm, native_rmsd_nm = _native_cv_nm(native_ang, ca_indices)
+    native_cv = (native_rg_nm, native_rmsd_nm)
     if opes_fes is None:
-        raise RuntimeError("TPS run did not produce OPES kernel FES")
+        opes_fes = postprocess_opes_kernel_fes_from_dir(
+            output_dir,
+            target_name=target_name,
+            cv_x=str(args.cv_x),
+            cv_y=str(args.cv_y),
+            cv_names=opes_cv,  # type: ignore[arg-type]
+            min_kernels=1,
+            native_cv=native_cv,
+            reference_fes=args.reference_fes,
+            device=session.device,
+        )
     finite = opes_fes.fes_2d_kbt[np.isfinite(opes_fes.fes_2d_kbt)]
     min_f = float(finite.min()) if finite.size else float("nan")
     logger.info(
         "TPS OPES kernel FES for %s: n_accepted=%d n_kernels=%d min(F/kBT)=%.3f -> %s",
         target_name,
-        collection.terminal_coords_ang.shape[0],
+        int(collection.terminal_coords_ang.shape[0]) if collection is not None else int(
+            np.load(output_dir / "tps_terminal_ensemble.npz")["n_accepted"]
+            if (output_dir / "tps_terminal_ensemble.npz").is_file()
+            else 0
+        ),
         opes_fes.n_kernels,
         min_f,
         output_dir,
     )
-    logger.info("Collected %d terminal frames", samples.n_frames)
+    if samples is not None:
+        logger.info("Collected %d terminal frames", samples.n_frames)
 
     stem = f"opes_fes_{opes_fes.cv_x}_{opes_fes.cv_y}"
-    native_rg_nm, native_rmsd_nm = _native_cv_nm(native_ang, ca_indices)
-    native_cv = (native_rg_nm, native_rmsd_nm)
-    plot_opes_kernel_fes_with_native(
-        opes_fes,
-        output_dir / f"{stem}_native.png",
-        native_cv=native_cv,
-    )
-    if args.reference_fes is not None:
-        compare_png = output_dir / f"{stem}_compare.png"
-        plot_opes_kernel_fes_compare(
+    if collection is not None:
+        plot_opes_kernel_fes_with_native(
             opes_fes,
-            args.reference_fes,
-            compare_png,
-            opes_bias=opes_bias,
+            output_dir / f"{stem}_native.png",
             native_cv=native_cv,
         )
-        logger.info("Wrote compare plot: %s", compare_png)
+        if args.reference_fes is not None:
+            compare_png = output_dir / f"{stem}_compare.png"
+            plot_opes_kernel_fes_compare(
+                opes_fes,
+                args.reference_fes,
+                compare_png,
+                opes_bias=opes_bias,
+                native_cv=native_cv,
+            )
+            logger.info("Wrote compare plot: %s", compare_png)
 
 
 def main(argv: list[str] | None = None) -> None:

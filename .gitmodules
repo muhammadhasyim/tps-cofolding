@@ -29,3 +29,6 @@
 [submodule "third_party/plumed_studies/oneopes"]
 	path = third_party/plumed_studies/oneopes
 	url = https://github.com/valeriorizzi/OneOPES
+[submodule "third_party/GB99dms"]
+	path = third_party/GB99dms
+	url = https://github.com/greener-group/GB99dms.git
