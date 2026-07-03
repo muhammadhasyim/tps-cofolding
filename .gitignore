@@ -10,6 +10,15 @@ pixi.lock
 .venv/
 outputs/
 cache/
+logs/
 data/external/
+# TorchMD benchmark data (download via: tps-cofolding prep torchmd)
+data/torchmd_protein_thermodynamics/reference_trajectories/
+data/torchmd_protein_thermodynamics/training_data/
+data/torchmd_protein_thermodynamics/cg_trajectories/
+data/torchmd_protein_thermodynamics/mutants/
+data/torchmd_protein_thermodynamics/zenodo/
 *.pt
 *.ckpt
+# Ad-hoc paper/supplement archives at repo root
+s41594-*.zip
