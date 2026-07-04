@@ -118,6 +118,38 @@ def test_run_tps_opes_update_every_proposal_move_kmc_time() -> None:
             assert opes.update_calls[i] == opes.update_calls[i - 1]
 
 
+def test_run_tps_shoot_min_frac_restricts_shoot_index_to_late_path() -> None:
+    """``shoot_min_frac`` should bias sampled shoot points toward the path
+    end, shrinking the regenerated suffix (the classic TPS acceptance lever)."""
+    kernel = LoopFakeKernel(n_steps=20)
+    init = kernel.generate_path(batch_size=1)
+
+    captured_k: list[int] = []
+    real_generate_suffix = kernel.generate_suffix
+
+    def _tracking_generate_suffix(x_k, start_step, **kwargs):
+        captured_k.append(int(start_step))
+        return real_generate_suffix(x_k, start_step, **kwargs)
+
+    kernel.generate_suffix = _tracking_generate_suffix  # type: ignore[method-assign]
+
+    rng = __import__("random").Random(7)
+    _, _, stats = run_tps(
+        kernel,
+        init_path=init,
+        n_rounds=50,
+        reactivity_fn=_always_reactive,
+        reshuffle_prob=0.0,
+        shoot_min_frac=0.75,
+        rng=rng,
+    )
+    assert len(stats) == 50
+    L = kernel.n_steps
+    lo = max(1, -(-int(0.75 * (L - 1)) // 1))  # ceil
+    assert all(k >= lo for k in captured_k)
+    assert all(1 <= k <= L - 1 for k in captured_k)
+
+
 def test_run_tps_reshuffle_move_runs_with_seed() -> None:
     torch.manual_seed(42)
     kernel = LoopFakeKernel()

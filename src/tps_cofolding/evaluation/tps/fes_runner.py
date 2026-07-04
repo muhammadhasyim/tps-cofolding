@@ -185,7 +185,10 @@ def make_ca_rg_rmsd_cv_fn(
     native_ang: np.ndarray,
     ca_indices: np.ndarray,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
-    """Return ``(B,N,3) -> (2,)`` CV function with Rg/RMSD in nm."""
+    """Return ``(B,N,3) -> (2,)`` CV function with Rg/RMSD in nm.
+
+    RMSD uses Kabsch-aligned Cα superposition, matching GB99dms reference FES.
+    """
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
         ["rg", "rmsd"],
         reference_coords=native_ang,
@@ -320,6 +323,7 @@ def _run_tps_collect(
     log_path: Path | str | None,
     checkpoint_interval: int,
     colvar_recorder: OpesColvarRecorder | None,
+    shoot_min_frac: float = 0.0,
     colvar_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     cv_names: tuple[str, ...] | None = None,
     fes_plot_interval: int = 0,
@@ -444,6 +448,7 @@ def _run_tps_collect(
         opes_bias=opes_bias,
         cv_fn=cv_fn,
         reshuffle_prob=reshuffle_prob,
+        shoot_min_frac=shoot_min_frac,
         reactivity_fn=reactivity_fn,
         terminal_callback=_terminal_cb,
         step_callback=step_callback,
@@ -620,6 +625,7 @@ def run_tps_fes(
     cv_y: str = "rmsd",
     cv_names: tuple[str, str] | None = None,
     reshuffle_prob: float = 0.20,
+    shoot_min_frac: float = 0.0,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     checkpoint_root: Path | str | None = None,
     log_path: Path | str | None = None,
@@ -683,6 +689,7 @@ def run_tps_fes(
         cv_fn=cv_fn,
         init_path=init_path,
         reshuffle_prob=reshuffle_prob,
+        shoot_min_frac=shoot_min_frac,
         reactivity_fn=reactivity_fn,
         checkpoint_root=checkpoint_root,
         log_path=log_path,
@@ -768,6 +775,7 @@ def run_mdd_tps_fes(
     cv_y: str = "ligand_contacts",
     cv_names: tuple[str, str] | None = None,
     reshuffle_prob: float = 0.20,
+    shoot_min_frac: float = 0.0,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     checkpoint_root: Path | str | None = None,
     log_path: Path | str | None = None,
@@ -829,6 +837,7 @@ def run_mdd_tps_fes(
         cv_fn=cv_fn,
         init_path=init_path,
         reshuffle_prob=reshuffle_prob,
+        shoot_min_frac=shoot_min_frac,
         reactivity_fn=reactivity_fn,
         checkpoint_root=checkpoint_root,
         log_path=log_path,
