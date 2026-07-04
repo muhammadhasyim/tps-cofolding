@@ -144,6 +144,27 @@ def test_gpr_isocontour_mask_1d_spans_gap_in_component() -> None:
     assert valid[2]
 
 
+def test_gpr_isocontour_mask_uses_valid_minimum_not_extrapolated() -> None:
+    from tps_cofolding.evaluation.fes_smoothing import _build_gpr_isocontour_valid_mask
+
+    hist = np.concatenate([np.zeros(8), np.ones(57), np.zeros(15)])
+    centres = np.linspace(0.125, 19.875, 80)
+    fes = np.linspace(1.0, 4.0, 80)
+    fes[5] = 0.0
+    std = np.zeros(80)
+    valid = _build_gpr_isocontour_valid_mask(
+        fes,
+        std,
+        hist,
+        kbt=1.0,
+        std_mask_kbt=3.0,
+        dist_margin_scale=1.0,
+        centres=centres,
+    )
+    assert valid.any()
+    assert not valid[5]
+
+
 def test_gpr_isocontour_mask_single_component() -> None:
     from scipy import ndimage
 

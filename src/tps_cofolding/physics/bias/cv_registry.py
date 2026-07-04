@@ -180,9 +180,22 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
         if reference_coords is None:
             raise ValueError("RMSD CV requires reference_coords.")
         atom_mask = factory_kwargs.get("atom_mask")
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        ref = _reference_coords_tensor(reference_coords)
 
         def _rmsd(coords: torch.Tensor) -> torch.Tensor:
-            return rmsd_to_reference_from_coords(coords, reference_coords, atom_mask)
+            mobile = _coords_batch_3d(coords)
+            ref_b = ref.to(device=mobile.device, dtype=mobile.dtype).unsqueeze(0).expand(
+                mobile.shape[0], -1, -1,
+            )
+            mask = atom_mask
+            if mask is not None:
+                mask = mask.to(device=mobile.device)
+                if mask.dim() == 1:
+                    mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
+            rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
+            return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
 
         return _rmsd
 

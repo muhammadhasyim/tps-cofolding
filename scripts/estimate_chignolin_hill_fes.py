@@ -148,6 +148,8 @@ def estimate_chignolin_hill_fes(
         x_max=float(grid_max),
         y_min=float(grid_min),
         y_max=float(grid_max),
+        gpr_std_mask_kbt=5.0,
+        gpr_support_close_iterations=3,
     )
     result = TargetFesResult(
         target_name=target.name,
@@ -181,6 +183,7 @@ def estimate_chignolin_hill_fes(
             bundle=bundle,
             artifact_stem=stem,
             plot_title_suffix=f" ({n_traj} trajectories)",
+            gpr_std_mask_kbt=5.0,
         )
         np.savez_compressed(
             out / f"{stem}_samples.npz",

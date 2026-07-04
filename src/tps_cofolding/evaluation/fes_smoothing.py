@@ -283,10 +283,11 @@ def _distance_to_occupied_bins_2d(
 
 
 def _connected_component_around_min(valid: np.ndarray, fes: np.ndarray) -> np.ndarray:
-    """Keep the valid connected component that contains the global FES minimum."""
+    """Keep the valid connected component that contains the lowest FES among valid cells."""
     if not np.any(valid):
         return np.zeros_like(valid, dtype=bool)
-    min_idx = np.unravel_index(np.nanargmin(fes), fes.shape)
+    fes_valid = np.where(valid, fes, np.inf)
+    min_idx = np.unravel_index(np.argmin(fes_valid), fes.shape)
     if valid.ndim == 1:
         structure = np.ones(3, dtype=bool)
     else:
@@ -464,7 +465,7 @@ def _fit_gpr_1d(
     gpr = GaussianProcessRegressor(
         kernel=kernel,
         alpha=alpha,
-        normalize_y=True,
+        normalize_y=False,
         n_restarts_optimizer=3,
         random_state=0,
     )
@@ -505,7 +506,7 @@ def _fit_gpr_2d(
     gpr = GaussianProcessRegressor(
         kernel=kernel,
         alpha=alpha,
-        normalize_y=True,
+        normalize_y=False,
         n_restarts_optimizer=3,
         random_state=0,
     )
