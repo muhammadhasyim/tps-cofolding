@@ -30,23 +30,23 @@ from tps_cofolding.utils.runtime_env import configure_runtime_defaults  # noqa: 
 RUNS = (
     {
         "label": "chignolin",
-        "output": REPO / "outputs/chignolin_hill_fes/explore_opesonly",
+        "output": REPO / "outputs/chignolin_hill_fes/explore_opesonly_60k",
         "target": "chignolin",
         "cv_x": "d_asp3n_gly7o",
         "cv_y": "d_asp3n_thr8o",
         "native_cv": (6.856, 3.127),
-        "n_mc_target": 2000,
+        "n_mc_target": 60000,
         "axis": (0.0, 30.0),
         "reference_fes": REPO / "outputs/torchmd_fes/chignolin/fes_d_asp3n_gly7o_d_asp3n_thr8o.npz",
     },
     {
         "label": "ubiquitin",
-        "output": REPO / "outputs/tps_fes/ubiquitin/explore_opesonly",
+        "output": REPO / "outputs/tps_fes/ubiquitin/explore_opesonly_60k",
         "target": "ubiquitin",
         "cv_x": "rg",
         "cv_y": "rmsd",
         "native_cv": (1.1634, 0.0),
-        "n_mc_target": 1000,
+        "n_mc_target": 60000,
         "axis": None,
         "reference_fes": REPO / "outputs/ref_fes/ubiquitin/fes_rg_rmsd.npz",
     },
@@ -332,7 +332,10 @@ def build_report(*, report_num: int) -> str:
 
     # process liveness
     lines.append("### Job liveness\n")
-    for pat in ("eval_chignolin_hill_fes.py.*explore_opesonly", "eval_gb99dms_tps_fes.py.*explore_opesonly"):
+    for pat in (
+        "eval_chignolin_hill_fes.py.*explore_opesonly_60k",
+        "eval_gb99dms_tps_fes.py.*explore_opesonly_60k",
+    ):
         import subprocess
 
         r = subprocess.run(["pgrep", "-af", pat], capture_output=True, text=True, check=False)

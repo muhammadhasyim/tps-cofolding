@@ -22,7 +22,7 @@
 #                                 # climb higher to cross tall barriers.
 #
 # Recommended launch (see scripts/eval_chignolin_hill_fes.py --help):
-#   --n-mc-steps 2000             # give exploration room to deposit kernels.
+#   --n-mc-steps 60000            # production explore budget (60k MC steps).
 #   --reshuffle-prob 0.5          # aggressive path decorrelation: reshuffle
 #                                 # regenerates the whole path, jumping far from
 #                                 # the current (near-native) trajectory.

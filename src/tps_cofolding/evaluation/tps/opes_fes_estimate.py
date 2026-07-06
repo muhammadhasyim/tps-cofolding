@@ -529,9 +529,18 @@ def _kernel_centres_from_bias(
     opes_bias: TorchOPESBias | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     """Return (centres_x, centres_2d) from deposited OPES kernels."""
-    if opes_bias is None or int(opes_bias.n_kernels) <= 0:
+    if opes_bias is None or int(getattr(opes_bias, "n_kernels", 0)) <= 0:
         return None, None
-    kernels = opes_bias.state_dict().get("kernels") or []
+    kernels: list[dict[str, Any]]
+    if hasattr(opes_bias, "state_dict"):
+        kernels = opes_bias.state_dict().get("kernels") or []
+    else:
+        from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+
+        kernels_path = getattr(opes_bias, "kernels_file", None)
+        if kernels_path is None or not Path(kernels_path).is_file():
+            return None, None
+        kernels = read_plumed_kernels_state(kernels_path).get("kernels") or []
     if not kernels:
         return None, None
     centers = np.asarray([k["center"] for k in kernels], dtype=np.float64)
