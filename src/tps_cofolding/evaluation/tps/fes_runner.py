@@ -203,6 +203,7 @@ def make_mdd_ligand_cv_fn(
     topo_npz: str | Path,
     *,
     cv_names: tuple[str, str] = ("ligand_rmsd", "ligand_contacts"),
+    all_atom_topology: Any | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
     """Return ``(B,N,3) -> (2,)`` CV function with ligand RMSD (nm) and contacts."""
     names = tuple(str(n).strip().lower() for n in cv_names)
@@ -210,6 +211,7 @@ def make_mdd_ligand_cv_fn(
         list(names),
         reference_coords=native_ang,
         topo_npz=topo_npz,
+        all_atom_topology=all_atom_topology,
         scale_distance_to_nm=True,
     )
     return cv_fn

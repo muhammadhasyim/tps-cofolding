@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -791,6 +791,7 @@ def native_boltz_cv_values(
     cv_names: tuple[str, ...] | list[str],
     *,
     topo_npz: str | Path,
+    all_atom_topology: Any | None = None,
 ) -> tuple[float, ...]:
     """CV values for Boltz X1* in the same frame as TPS/OPES (self-RMSD ≈ 0)."""
     from tps_cofolding.evaluation.asbs_sampler_evaluator import compute_generated_cv_samples
@@ -804,6 +805,7 @@ def native_boltz_cv_values(
         native_np,
         names,
         topo_npz=topo_npz,
+        all_atom_topology=all_atom_topology,
     )
     return tuple(float(cv[name][0]) for name in names)
 
