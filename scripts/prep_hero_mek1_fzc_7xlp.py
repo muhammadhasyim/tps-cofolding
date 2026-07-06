@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import torch
 import yaml
+from boltz.data.types import StructureV2
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BOLTZ_YAML = REPO_ROOT / "data/boltz_yamls/hero/mek1_fzc_7xlp.yaml"
@@ -74,12 +76,27 @@ def _write_bound_native() -> Path:
     if not struct_path.is_file():
         raise FileNotFoundError(f"Boltz structure NPZ not found: {struct_path}")
 
-    data = np.load(struct_path)
-    coords = np.asarray(data["coords"], dtype=np.float64)
+    from tps_cofolding.training.bm_target_pdb import save_x1_cache
+
+    structure = StructureV2.load(struct_path).remove_invalid_chains()
+    coords = np.asarray(structure.coords["coords"], dtype=np.float64)
     if coords.ndim == 3:
         coords = coords[0]
-    NATIVE_DIR.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(bound_npz, coords=coords)
+    n_atoms = int(structure.atoms.shape[0])
+    if coords.shape[0] != n_atoms:
+        raise ValueError(
+            f"Structure coords rows {coords.shape[0]} != topology atoms {n_atoms}"
+        )
+
+    x1 = torch.from_numpy(coords).unsqueeze(0)
+    atom_mask = torch.ones(n_atoms, dtype=torch.float32)
+    save_x1_cache(
+        x1,
+        atom_mask,
+        bound_npz,
+        x1_source="boltz_prep_structure",
+        target_name="mek1_fzc_7xlp",
+    )
     return bound_npz
 
 
