@@ -1628,6 +1628,7 @@ def load_native_x1_boltz_predict_bundle_keyed(
     all_atom_topology: AllAtomTopology | None = None,
     target_name: str = "",
     torch_amber_artifact: str | Path | None = None,
+    heavy_coords_np: Any | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Explicit boltz_predict path: heavy predict + bundle-keyed OpenMM H."""
     from tps_cofolding.backends.boltz.inference import predict_sample_atom_coords_numpy
@@ -1638,7 +1639,10 @@ def load_native_x1_boltz_predict_bundle_keyed(
             "all_atom_topology is required for boltz_predict all-atom X_1*."
         )
 
-    xyz = predict_sample_atom_coords_numpy(bundle)
+    if heavy_coords_np is not None:
+        xyz = np.asarray(heavy_coords_np, dtype=np.float32)
+    else:
+        xyz = predict_sample_atom_coords_numpy(bundle)
     inv_keys = _inventory_keys_from_structure(structure)
     if xyz.shape[0] != len(inv_keys):
         raise ValueError(
@@ -1660,12 +1664,19 @@ def load_native_x1_boltz_predict_bundle_keyed(
             f"got {heavy_np.shape[0]} from structure walk."
         )
 
-    omm_h = _openmm_h_coords_for_protein(
-        structure,
-        protein_heavy_coords=heavy_np,
-        structure_walk_coords=xyz,
-        all_atom_topology=aa_topo,
-    )
+    try:
+        omm_h = _openmm_h_coords_for_protein(
+            structure,
+            protein_heavy_coords=heavy_np,
+            structure_walk_coords=xyz,
+            all_atom_topology=aa_topo,
+        )
+    except ModuleNotFoundError:
+        logger.warning(
+            "OpenMM unavailable for %s; falling back to CCD template H placement",
+            target_name or "bundle-keyed native",
+        )
+        omm_h = {}
     for i, key in enumerate(aa_topo.atom_keys):
         if bool(aa_topo.heavy_atom_mask[i]):
             continue

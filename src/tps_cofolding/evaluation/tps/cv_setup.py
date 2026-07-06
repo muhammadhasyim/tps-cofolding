@@ -79,6 +79,85 @@ def _resolve_holo_pdb_for_target(
     raise FileNotFoundError(f"No holo reference PDB/CIF for target {name!r}")
 
 
+_HERO_BOLTZ_NATIVE_TARGETS = frozenset({"mek1_fzc_7xlp"})
+
+
+def _rebuild_all_atom_native_x1_cache(
+    *,
+    name: str,
+    session: object,
+    bundle: object,
+    aa_topo: Any,
+    topo_npz: Path,
+    cache_dir: Path,
+    n_kernel: int,
+    holo_pdb: Path | None,
+    repo_root: Path,
+) -> None:
+    """Rebuild native X1* when heavy-atom cache width disagrees with all-atom kernel."""
+    import torch
+
+    from tps_cofolding.io.boltz_npz_export import load_topo
+    from tps_cofolding.training.bm_target_pdb import save_x1_cache
+
+    atom_mask = getattr(bundle, "atom_mask", None)
+    if atom_mask is None:
+        atom_mask = torch.zeros(1, n_kernel, dtype=torch.float32)
+        atom_mask[0, : int(getattr(session, "n_real", n_kernel))] = 1.0
+
+    cache_path = cache_dir / f"{name}_native_x1.npz"
+    structure, _ = load_topo(topo_npz)
+
+    if name in _HERO_BOLTZ_NATIVE_TARGETS:
+        from tps_cofolding.backends.boltz.boltz_prep_validation import inventory_ref_coords_path
+        from tps_cofolding.training.bm_target_holo import load_native_x1_boltz_predict_bundle_keyed
+
+        processed_dir = getattr(bundle, "processed_dir", None)
+        if processed_dir is None:
+            raise ValueError(
+                f"bundle for {name!r} missing processed_dir; cannot load inventory_ref_coords"
+            )
+        heavy_np = np.load(inventory_ref_coords_path(Path(processed_dir)))
+        x1, mask = load_native_x1_boltz_predict_bundle_keyed(
+            bundle,
+            structure=structure,
+            atom_mask=atom_mask,
+            all_atom_topology=aa_topo,
+            target_name=name,
+            heavy_coords_np=heavy_np,
+        )
+        save_x1_cache(
+            x1,
+            mask,
+            cache_path,
+            x1_source="boltz_predict_bundle_keyed",
+            target_name=name,
+        )
+        return
+
+    from tps_cofolding.data.mdd_build_caches import ensure_mdd_native_x1_cache
+
+    pdb_path = holo_pdb if holo_pdb is not None else _resolve_holo_pdb_for_target(
+        name,
+        repo_root=repo_root,
+    )
+    holo_bundle = bundle
+    if getattr(holo_bundle, "atom_mask", None) is None:
+        holo_bundle = type("_BundleShim", (), {
+            "all_atom_topology": aa_topo,
+            "topo_npz": topo_npz,
+            "atom_mask": atom_mask,
+            "processed_dir": getattr(bundle, "processed_dir", None),
+        })()
+    ensure_mdd_native_x1_cache(
+        name=name,
+        pdb_path=pdb_path,
+        bundle=holo_bundle,
+        cache_dir=cache_dir,
+        force_rebuild=True,
+    )
+
+
 def resolve_mdd_tps_cv_context(
     session: object,
     target_name: str,
@@ -104,36 +183,22 @@ def resolve_mdd_tps_cv_context(
         native = native[0]
 
     if int(native.shape[0]) != n_kernel and aa_topo is not None:
-        from tps_cofolding.data.mdd_build_caches import ensure_mdd_native_x1_cache
-
-        pdb_path = Path(holo_pdb) if holo_pdb is not None else _resolve_holo_pdb_for_target(
-            name,
-            repo_root=root,
-        )
         logger.warning(
             "Rebuilding all-atom native X1* for %s (cache=%d atoms, kernel=%d atoms)",
             name,
             int(native.shape[0]),
             n_kernel,
         )
-        holo_bundle = bundle
-        if getattr(holo_bundle, "atom_mask", None) is None:
-            import torch
-
-            mask = torch.zeros(1, n_kernel, dtype=torch.float32)
-            mask[0, : int(getattr(session, "n_real", n_kernel))] = 1.0
-            holo_bundle = type("_BundleShim", (), {
-                "all_atom_topology": aa_topo,
-                "topo_npz": topo_npz,
-                "atom_mask": mask,
-                "processed_dir": getattr(bundle, "processed_dir", None),
-            })()
-        ensure_mdd_native_x1_cache(
+        _rebuild_all_atom_native_x1_cache(
             name=name,
-            pdb_path=pdb_path,
-            bundle=holo_bundle,
+            session=session,
+            bundle=bundle,
+            aa_topo=aa_topo,
+            topo_npz=Path(topo_npz),
             cache_dir=Path(cache_dir),
-            force_rebuild=True,
+            n_kernel=n_kernel,
+            holo_pdb=Path(holo_pdb) if holo_pdb is not None else None,
+            repo_root=root,
         )
         native = load_native_coords_angstrom(name, cache_dir=cache_dir, repo_root=root)
         if native.ndim == 3:
