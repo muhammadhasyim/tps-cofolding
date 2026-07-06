@@ -19,6 +19,8 @@ pip = "*"
 # the kernel from conda-forge and the wrapper from PyPI (see pyproject.toml
 # "plumed" extra) rather than the older conda-forge "py-plumed" (2.9.x only).
 plumed = "2.10.*"
+pymol-open-source = ">=3.1.0,<4"
+ffmpeg = ">=8.1.2,<9"
 
 [pypi-dependencies]
 tps-cofolding = { path = ".", editable = true }
