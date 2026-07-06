@@ -37,6 +37,7 @@ from typing import Literal
 from dataclasses import replace
 
 import numpy as np
+import torch
 
 from tps_cofolding.evaluation.mdd_fes import boltz_yaml_for_mdd_target
 from tps_cofolding.evaluation.tps.cv_setup import resolve_mdd_tps_cv_context
