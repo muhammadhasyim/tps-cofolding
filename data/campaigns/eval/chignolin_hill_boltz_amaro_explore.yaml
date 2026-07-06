@@ -33,6 +33,19 @@
 #   --fes-grid-max 30.0 --n-grid-points 120   # widen the FES grid so newly
 #                                 # discovered basins are actually visible
 #                                 # (default grid is 0-20 A).
+#
+# IMPORTANT -- energy backend for *actual* exploration:
+#   Run with --energy-backend none for a pure-OPES-explore scout. Empirically,
+#   with --energy-backend amaro the AMARO physical-energy Metropolis term rejects
+#   essentially every exit from the native basin (delta-U on rejected moves is
+#   ~360 kJ/mol >> kBT), and it CANNOT be overcome by OPES: the explore-mode bias
+#   is capped at V_max ~= barrier (because epsilon = exp(-barrier/((gamma-1)*kbt))),
+#   so at barrier=120 kJ/mol the bias tops out at ~120 kJ/mol << 360 kJ/mol and
+#   the CV stays frozen near native. With --energy-backend none the Metropolis
+#   ratio is pure OPES tilt -> ~80% acceptance and the CVs spread out immediately.
+#   To instead force escape *with* AMARO, barrier must exceed the physical barrier
+#   (raise it to ~400 kJ/mol for chignolin); ubiquitin's AMARO barriers
+#   (~2.4 MJ/mol) make energy-backend none the only practical route.
 system:
   boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
   boltz_all_atom: false

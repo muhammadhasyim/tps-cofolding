@@ -29,6 +29,18 @@
 #   --min-kernels 1               # finalize FES even from a short scout run.
 # The Rg/RMSD FES grid is auto-centered on the deposited kernels, so no explicit
 # grid flags are needed (unlike the fixed-grid chignolin Hill eval).
+#
+# IMPORTANT -- energy backend for *actual* exploration:
+#   Run with --energy-backend none for a pure-OPES-explore scout. Empirically,
+#   with --energy-backend amaro the AMARO physical-energy Metropolis term rejects
+#   essentially every exit from the native basin (delta-U on rejected moves is
+#   ~2.4 MJ/mol >> kBT) and the CV stays frozen near native; OPES cannot overcome
+#   it, since the explore-mode bias is capped at V_max ~= barrier (because
+#   epsilon = exp(-barrier/((gamma-1)*kbt))). With --energy-backend none the
+#   Metropolis ratio is pure OPES tilt -> ~98% acceptance and the sampler moves
+#   freely off the native fold. (Ubiquitin's Rg/RMSD still widen more slowly than
+#   chignolin's because the Boltz-2 generative proposals for this larger, stably
+#   folded protein stay closer to native -- give it the full step budget.)
 system:
   boltz_yaml: data/boltz_yamls/gb99dms/train/ubiquitin_colabfold.yaml
   boltz_all_atom: false
