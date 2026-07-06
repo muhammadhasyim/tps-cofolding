@@ -1,0 +1,89 @@
+# Boltz-2 + AMARO TPS+OPES for ubiquitin (GB99dms panel), 64 SDE steps via CLI.
+#
+# "_explore" variant: identical model config to
+# gb99dms_ubiquitin_boltz_amaro_sde64_tuned.yaml, but switches the OPES bias to
+# *exploration* mode (PLUMED OPES_METAD_EXPLORE) with aggressive well-tempered
+# parameters, to force the sampler out of the narrow native basin and surface
+# other metastable states.
+#
+# Why explore mode (PLUMED OPES_METAD_EXPLORE docs):
+#   - Estimates the well-tempered *target* p^WT(s) ~ P(s)^(1/gamma) on-the-fly
+#     (kernels unweighted, height = 1) instead of the reweighted unbiased P(s).
+#   - "Allows the bias to vary significantly, thus enhancing exploration"; the
+#     recommended mode "for simulating a new system with an unknown BARRIER".
+#   - Convergence of the reweighted FES is slower than plain OPES_METAD -- this is
+#     a fast "what basins are out there" scout, not a converged-FES production run.
+#
+# Aggressiveness levers (vs the opes_metad tuned config):
+#   - method: opes_explore        # OPES_METAD_EXPLORE
+#   - biasfactor 20 -> 50         # flatter target P^(1/gamma); explore mode also
+#                                 # widens the initial sigma by sqrt(gamma).
+#   - barrier 50 -> 120 (kJ/mol)  # sets EPSILON / KERNEL_CUTOFF; lets the bias
+#                                 # climb higher to cross tall barriers.
+#
+# Recommended launch (see scripts/eval_gb99dms_tps_fes.py --help):
+#   --n-mc-steps 1000             # give exploration room to deposit kernels.
+#   --reshuffle-prob 0.5          # aggressive path decorrelation: reshuffle
+#                                 # regenerates the whole path, jumping far from
+#                                 # the current (near-native) trajectory.
+#   --min-kernels 1               # finalize FES even from a short scout run.
+# The Rg/RMSD FES grid is auto-centered on the deposited kernels, so no explicit
+# grid flags are needed (unlike the fixed-grid chignolin Hill eval).
+system:
+  boltz_yaml: data/boltz_yamls/gb99dms/train/ubiquitin_colabfold.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/gb99dms
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 64
+  recycling_steps: 3
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: gb99dms_ubiquitin_boltz_amaro_sde64_explore
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 32.0
+  sigma_data: 16.0
+  n_sde_steps: 64
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 64
+  time_grid_scheme: karras_kappa
+  integrator: heun
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: plumed
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 120.0
+    biasfactor: 50.0
+  cvs: [rg, rmsd]
+opes:
+  kbt: 2.4943398
+  barrier: 120.0
+  biasfactor: 50.0
+  pace: 1
+  bias_cv:
+  - rg
+  - rmsd

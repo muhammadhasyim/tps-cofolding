@@ -1,0 +1,93 @@
+# Boltz-2 + AMARO TPS+OPES eval for chignolin Hill CVs (Asp3N-Gly7O x Asp3N-Thr8O).
+# system.* diffusion/recycling match upstream ``boltz predict`` defaults (200 / 3).
+#
+# "_explore" variant: identical model config to chignolin_hill_boltz_amaro_tuned.yaml,
+# but switches the OPES bias to *exploration* mode (PLUMED OPES_METAD_EXPLORE) with
+# aggressive well-tempered parameters, to force the sampler out of the narrow native
+# basin and surface other metastable states.
+#
+# Why explore mode (PLUMED OPES_METAD_EXPLORE docs):
+#   - Estimates the well-tempered *target* p^WT(s) ~ P(s)^(1/gamma) on-the-fly
+#     (kernels unweighted, height = 1) instead of the reweighted unbiased P(s).
+#   - "Allows the bias to vary significantly, thus enhancing exploration"; the
+#     recommended mode "for simulating a new system with an unknown BARRIER".
+#   - Convergence of the reweighted FES is slower than plain OPES_METAD -- this is
+#     a fast "what basins are out there" scout, not a converged-FES production run.
+#
+# Aggressiveness levers (vs the opes_metad tuned config):
+#   - method: opes_explore        # OPES_METAD_EXPLORE
+#   - biasfactor 20 -> 50         # flatter target P^(1/gamma); explore mode also
+#                                 # widens the initial sigma by sqrt(gamma).
+#   - barrier 50 -> 120 (kJ/mol)  # sets EPSILON / KERNEL_CUTOFF; lets the bias
+#                                 # climb higher to cross tall barriers.
+#
+# Recommended launch (see scripts/eval_chignolin_hill_fes.py --help):
+#   --n-mc-steps 2000             # give exploration room to deposit kernels.
+#   --reshuffle-prob 0.5          # aggressive path decorrelation: reshuffle
+#                                 # regenerates the whole path, jumping far from
+#                                 # the current (near-native) trajectory.
+#   --shoot-min-frac 0.0          # allow early shooting points -> larger path
+#                                 # perturbations (opposite of the convergence
+#                                 # tuning, which biases shooting to the path end).
+#   --min-kernels 1               # finalize FES even from a short scout run.
+#   --fes-grid-max 30.0 --n-grid-points 120   # widen the FES grid so newly
+#                                 # discovered basins are actually visible
+#                                 # (default grid is 0-20 A).
+system:
+  boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/torchmd
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 200
+  recycling_steps: 3
+  boltz_inference_dtype: float32
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: chignolin_hill_boltz_amaro_explore
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.0001
+  sigma_max: 160.0
+  sigma_data: 16.0
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  integrator: euler
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: plumed
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 120.0
+    biasfactor: 50.0
+  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+opes:
+  kbt: 2.4943398
+  barrier: 120.0
+  biasfactor: 50.0
+  pace: 1
+  bias_cv:
+  - d_asp3n_gly7o
+  - d_asp3n_thr8o
