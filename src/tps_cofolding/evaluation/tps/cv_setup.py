@@ -69,13 +69,13 @@ def _resolve_holo_pdb_for_target(
     holo_pdb = resolve_repo_path(Path(structures_dir) / f"{name}.pdb", repo_root=repo_root)
     if holo_pdb.is_file():
         return holo_pdb
+    cif = repo_root / "data/external/hero/7XLP.cif"
+    if name == "mek1_fzc_7xlp" and cif.is_file():
+        return cif
     target = find_target(name, repo_root=repo_root)
     holo_pdb = resolve_repo_path(target.pdb_path, repo_root=repo_root)
     if holo_pdb.is_file():
         return holo_pdb
-    cif = repo_root / "data/external/hero/7XLP.cif"
-    if name == "mek1_fzc_7xlp" and cif.is_file():
-        return cif
     raise FileNotFoundError(f"No holo reference PDB/CIF for target {name!r}")
 
 
