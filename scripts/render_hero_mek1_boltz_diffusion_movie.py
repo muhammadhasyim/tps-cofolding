@@ -241,6 +241,35 @@ def _ligand_atom_mask(
     return mask
 
 
+def _setup_ligand_front_view(
+    cmd: object,
+    *,
+    obj: str,
+    lig_sel: str,
+    prot_sel: str,
+    turn_y_deg: float = -60.0,
+    turn_x_deg: float = -15.0,
+    ligand_zoom_buffer: float = 6.0,
+    pocket_zoom_buffer: float = 2.0,
+    pocket_shell_ang: float = 10.0,
+) -> tuple[float, ...]:
+    """Orient toward the binding pocket so the ligand faces the camera."""
+    lig_obj = f"({lig_sel}) and {obj}"
+    prot_obj = f"({prot_sel}) and {obj}"
+    pocket_sel = f"lig_view or (prot_view within {pocket_shell_ang:.1f} of lig_view)"
+    cmd.select("lig_view", lig_obj)
+    cmd.select("prot_view", prot_obj)
+    cmd.select("pocket_view", pocket_sel)
+    cmd.orient("lig_view")
+    cmd.zoom("lig_view", float(ligand_zoom_buffer))
+    if turn_y_deg:
+        cmd.turn("y", float(turn_y_deg))
+    if turn_x_deg:
+        cmd.turn("x", float(turn_x_deg))
+    cmd.zoom("pocket_view", float(pocket_zoom_buffer))
+    return cmd.get_view()
+
+
 def render_protein_ligand_frames(
     pdb_paths: list[Path],
     frames_dir: Path,
@@ -250,6 +279,8 @@ def render_protein_ligand_frames(
     ligand_chains: tuple[str, ...] = DEFAULT_LIGAND_CHAINS,
     protein_color: str = "marine",
     rotate_y_deg: float = 0.0,
+    camera_mode: str = "ligand_front",
+    view_reference: Path | None = None,
 ) -> list[Path]:
     """Cartoon protein + all-atom ball-and-stick ligand PyMOL snapshots."""
     try:
@@ -259,8 +290,16 @@ def render_protein_ligand_frames(
             "PyMOL is required. Install with: pixi add pymol-open-source"
         ) from exc
 
+    if not pdb_paths:
+        return []
+
     frames_dir.mkdir(parents=True, exist_ok=True)
     rendered: list[Path] = []
+    lig_sel = " or ".join(f"chain {c}" for c in ligand_chains)
+    prot_sel = f"not ({lig_sel})" if lig_sel else "all"
+    ref_pdb = view_reference or pdb_paths[-1]
+
+    saved_view: tuple[float, ...] | None = None
     cmd.reinitialize()
     cmd.set("ray_opaque_background", 1)
     cmd.set("antialias", 2)
@@ -270,10 +309,17 @@ def render_protein_ligand_frames(
     cmd.set("stick_quality", 20)
     cmd.set("sphere_quality", 2)
 
-    lig_sel = " or ".join(f"chain {c}" for c in ligand_chains)
-    prot_sel = f"not ({lig_sel})" if lig_sel else "all"
+    if str(camera_mode).strip().lower() in {"ligand_front", "pocket", "front"}:
+        cmd.load(str(ref_pdb.resolve()), "view_ref")
+        cmd.hide("everything", "view_ref")
+        saved_view = _setup_ligand_front_view(
+            cmd,
+            obj="view_ref",
+            lig_sel=lig_sel,
+            prot_sel=prot_sel,
+        )
+        cmd.delete("view_ref")
 
-    saved_view: tuple[float, ...] | None = None
     for idx, pdb_path in enumerate(pdb_paths, start=1):
         obj = f"frame_{idx:04d}"
         cmd.load(str(pdb_path.resolve()), obj)
@@ -289,18 +335,18 @@ def render_protein_ligand_frames(
             cmd.set("stick_radius", 0.20, "lig_obj")
             cmd.set("stick_ball", "on", "lig_obj")
             cmd.util.cnc("lig_obj")
+
         if saved_view is None:
             cmd.orient(obj)
             saved_view = cmd.get_view()
-        else:
-            cmd.set_view(saved_view)
+        cmd.set_view(saved_view)
         if rotate_y_deg:
             cmd.turn("y", rotate_y_deg * idx)
         out_png = frames_dir / f"frame_{idx:04d}.png"
         cmd.png(str(out_png.resolve()), width=width, height=height, ray=0)
         cmd.delete(obj)
         rendered.append(out_png)
-        print(f"[PyMOL] rendered {out_png.name}", flush=True)
+        print(f"[PyMOL] rendered {out_png.name} ({camera_mode})", flush=True)
     return rendered
 
 
@@ -399,6 +445,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "grows with physical Rg (proportional), or disable (none)"
         ),
     )
+    parser.add_argument(
+        "--camera-mode",
+        choices=("ligand_front", "whole"),
+        default="ligand_front",
+        help="PyMOL camera: ligand_front (pocket-facing, default) or whole-structure orient",
+    )
+    parser.add_argument(
+        "--reuse-pdbs",
+        action="store_true",
+        help="Skip PDB export when work-dir/pdbs already contains denoise_*.pdb",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
 
@@ -426,65 +483,73 @@ def main(argv: list[str] | None = None) -> int:
     frames_dir = work_dir / "frames"
     ligand_chains = tuple(c.strip() for c in str(args.ligand_chains).split(",") if c.strip())
 
-    traj: torch.Tensor
-    if args.trajectory_npz is not None or args.skip_rollout:
-        if not traj_npz.is_file():
-            raise SystemExit(f"Trajectory NPZ not found: {traj_npz}")
-        with np.load(traj_npz) as data:
-            arr = np.asarray(data["coords"], dtype=np.float32)
-        traj = torch.from_numpy(arr).unsqueeze(1)
-        logger.info("Loaded trajectory NPZ %s shape=%s", traj_npz, tuple(traj.shape))
+    existing_pdbs = sorted(pdb_dir.glob("denoise_*.pdb")) if pdb_dir.is_dir() else []
+    traj: torch.Tensor | None = None
+    if not (args.reuse_pdbs and existing_pdbs):
+        if args.trajectory_npz is not None or args.skip_rollout:
+            if not traj_npz.is_file():
+                raise SystemExit(f"Trajectory NPZ not found: {traj_npz}")
+            with np.load(traj_npz) as data:
+                arr = np.asarray(data["coords"], dtype=np.float32)
+            traj = torch.from_numpy(arr).unsqueeze(1)
+            logger.info("Loaded trajectory NPZ %s shape=%s", traj_npz, tuple(traj.shape))
+        else:
+            campaign = args.campaign_yaml.resolve()
+            boltz_yaml = args.boltz_yaml.resolve()
+            if not campaign.is_file():
+                raise SystemExit(f"Campaign YAML not found: {campaign}")
+            if not boltz_yaml.is_file():
+                raise SystemExit(f"Boltz YAML not found: {boltz_yaml}")
+
+            prep_out = work_dir / "boltz_session"
+            prep_out.mkdir(parents=True, exist_ok=True)
+            cfg = load_yaml(campaign)
+            cfg = dict(cfg)
+            sys_block = dict(cfg.get("system") or {})
+            sys_block["diffusion_steps"] = int(args.n_sde_steps)
+            cfg["system"] = sys_block
+            rollout_block = dict(cfg.get("rollout") or {})
+            rollout_block["n_sde_steps"] = int(args.n_sde_steps)
+            cfg["rollout"] = rollout_block
+
+            session = build_boltz_eval_session(
+                campaign,
+                out_dir=prep_out,
+                device=str(args.device),
+                boltz_yaml_override=boltz_yaml,
+                cfg=cfg,
+                seed=int(args.seed) if args.seed is not None else None,
+            )
+            traj, _sigmas = rollout_diffusion_trajectory(
+                session,
+                n_steps=int(args.n_sde_steps),
+                seed=int(args.seed) if args.seed is not None else None,
+            )
+            traj_npz.parent.mkdir(parents=True, exist_ok=True)
+            if write_tps_checkpoint_npz(traj, traj_npz, mc_step=0):
+                logger.info("Wrote trajectory NPZ -> %s", traj_npz)
+
+    if args.reuse_pdbs and existing_pdbs:
+        pdb_paths = existing_pdbs
+        logger.info("Reusing %d PDB(s) from %s", len(pdb_paths), pdb_dir)
     else:
-        campaign = args.campaign_yaml.resolve()
-        boltz_yaml = args.boltz_yaml.resolve()
-        if not campaign.is_file():
-            raise SystemExit(f"Campaign YAML not found: {campaign}")
-        if not boltz_yaml.is_file():
-            raise SystemExit(f"Boltz YAML not found: {boltz_yaml}")
-
-        prep_out = work_dir / "boltz_session"
-        prep_out.mkdir(parents=True, exist_ok=True)
-        cfg = load_yaml(campaign)
-        cfg = dict(cfg)
-        sys_block = dict(cfg.get("system") or {})
-        sys_block["diffusion_steps"] = int(args.n_sde_steps)
-        cfg["system"] = sys_block
-        rollout_block = dict(cfg.get("rollout") or {})
-        rollout_block["n_sde_steps"] = int(args.n_sde_steps)
-        cfg["rollout"] = rollout_block
-
-        session = build_boltz_eval_session(
-            campaign,
-            out_dir=prep_out,
-            device=str(args.device),
-            boltz_yaml_override=boltz_yaml,
-            cfg=cfg,
-            seed=int(args.seed) if args.seed is not None else None,
+        if traj is None:
+            raise SystemExit("Trajectory required for PDB export (omit --reuse-pdbs or provide --trajectory-npz)")
+        pdb_paths = export_diffusion_pdbs(
+            traj,
+            topo_npz,
+            pdb_dir,
+            stride=int(args.stride),
+            align_to_final=not args.no_align_to_final,
+            rg_mode=str(args.rg_rescale_mode),
+            ligand_chains=ligand_chains,
         )
-        traj, _sigmas = rollout_diffusion_trajectory(
-            session,
-            n_steps=int(args.n_sde_steps),
-            seed=int(args.seed) if args.seed is not None else None,
+        logger.info(
+            "Exported %d PDB(s) -> %s (align_to_final=%s)",
+            len(pdb_paths),
+            pdb_dir,
+            not args.no_align_to_final,
         )
-        traj_npz.parent.mkdir(parents=True, exist_ok=True)
-        if write_tps_checkpoint_npz(traj, traj_npz, mc_step=0):
-            logger.info("Wrote trajectory NPZ -> %s", traj_npz)
-
-    pdb_paths = export_diffusion_pdbs(
-        traj,
-        topo_npz,
-        pdb_dir,
-        stride=int(args.stride),
-        align_to_final=not args.no_align_to_final,
-        rg_mode=str(args.rg_rescale_mode),
-        ligand_chains=ligand_chains,
-    )
-    logger.info(
-        "Exported %d PDB(s) -> %s (align_to_final=%s)",
-        len(pdb_paths),
-        pdb_dir,
-        not args.no_align_to_final,
-    )
     if args.skip_render:
         return 0
 
@@ -495,6 +560,8 @@ def main(argv: list[str] | None = None) -> int:
         height=int(args.height),
         ligand_chains=ligand_chains,
         rotate_y_deg=float(args.rotate_y_deg),
+        camera_mode=str(args.camera_mode),
+        view_reference=pdb_paths[-1] if pdb_paths else None,
     )
     frames_to_mp4(frames_dir, out_mp4, fps=float(args.fps))
     logger.info("Wrote %s", out_mp4)
