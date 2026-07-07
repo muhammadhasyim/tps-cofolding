@@ -65,8 +65,37 @@ def _run_prep(device: str) -> int:
     return 0
 
 
-def _write_bound_native() -> Path:
+def _write_bound_native(device: str) -> Path:
+    """Write bound native X1* from 7XLP holo deposition (not Boltz prep placeholders)."""
     bound_npz = NATIVE_DIR / "mek1_fzc_7xlp_bound_native_x1.npz"
+    holo_cif = REPO_ROOT / "data/external/hero/7XLP.cif"
+    if not holo_cif.is_file() and CIF_SOURCE.is_file():
+        holo_cif.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(CIF_SOURCE, holo_cif)
+
+    from tps_cofolding.config.yaml_config import load_yaml
+    from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
+    from tps_cofolding.data.mdd_build_caches import ensure_mdd_native_x1_cache
+
+    out_dir = REPO_ROOT / "outputs/hero_prep/mek1_fzc_7xlp"
+    session = build_boltz_eval_session(
+        HERO_CAMPAIGN,
+        out_dir=out_dir,
+        device=device,
+        boltz_yaml_override=BOLTZ_YAML,
+        cfg=load_yaml(HERO_CAMPAIGN),
+    )
+    bundle = session.bundle
+    if holo_cif.is_file():
+        return ensure_mdd_native_x1_cache(
+            name="mek1_fzc_7xlp",
+            pdb_path=holo_cif,
+            bundle=bundle,
+            cache_dir=NATIVE_DIR,
+            force_rebuild=True,
+        )
+
+    # Fallback: heavy-only prep structure (legacy; pocket CVs will be unreliable).
     prep_struct = (
         REPO_ROOT
         / "cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz"
@@ -119,7 +148,7 @@ def main() -> int:
         if code != 0:
             return code
     try:
-        bound = _write_bound_native()
+        bound = _write_bound_native(args.device)
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -1620,6 +1620,195 @@ def load_native_x1_holo_all_atom(
     return x1, mask, h_prov
 
 
+def load_native_x1_holo_all_atom_with_fallback(
+    pdb_path: Path,
+    *,
+    fallback_coords_ang: np.ndarray,
+    pdb_text: str | None = None,
+    structure: Any,
+    atom_mask: torch.Tensor,
+    all_atom_topology: AllAtomTopology,
+    target_name: str = "",
+    pH: float = 7.0,
+    torch_amber_artifact: str | Path | None = None,
+    mol_dirs: Sequence[Path] | None = None,
+    use_openmm_protein_h: bool = True,
+    use_rdkit_ligand_h: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor, str]:
+    """Holo-deposited native with Boltz-rollout fallback for unmapped inventory slots.
+
+    Hero MEK1/FZC uses a 7XLP construct whose residue numbering differs from the
+    Boltz inventory; direct holo mapping leaves N-terminal and sidechain gaps.
+    *fallback_coords_ang* (typically a representative Boltz terminal frame in
+    bundle order) fills any atom keys still missing after holo overlay.
+    """
+    from tps_cofolding.training.h_placement_provenance import HPlacementProvenance
+
+    holo_coords = parse_pdb_holo_records(pdb_path, pdb_text=pdb_text)
+    heavy_np, _n_miss, inv_keys, aligned_plut = map_heavy_coords_from_holo(
+        structure,
+        holo_coords,
+        target_name=target_name,
+    )
+
+    coord_by_key: dict[tuple[str, int, str], list[float]] = {}
+    ligand_lookups = _fill_coords_from_deposited_holo(
+        inv_keys=inv_keys,
+        holo_coords=holo_coords,
+        aligned_protein_lookup=aligned_plut,
+        coord_by_key=coord_by_key,
+    )
+
+    _remap_inventory_ligand_heavy_from_deposited_holo(
+        structure=structure,
+        inv_keys=inv_keys,
+        holo_coords=holo_coords,
+        coord_by_key=coord_by_key,
+        mol_dirs=mol_dirs,
+    )
+
+    fallback = np.asarray(fallback_coords_ang, dtype=np.float64)
+    if fallback.ndim == 3:
+        fallback = fallback[0]
+    if fallback.shape[0] < int(all_atom_topology.n_all):
+        raise ValueError(
+            f"fallback coords rows {fallback.shape[0]} < n_all {all_atom_topology.n_all}"
+        )
+    fallback = fallback[: int(all_atom_topology.n_all)]
+    n_filled = 0
+    for i, key in enumerate(all_atom_topology.atom_keys):
+        if key not in coord_by_key:
+            coord_by_key[key] = list(fallback[i])
+            n_filled += 1
+    if n_filled:
+        logger.info(
+            "Holo native overlay [%s]: filled %d atom slot(s) from Boltz fallback coords",
+            target_name or pdb_path.stem,
+            n_filled,
+        )
+
+    omm_h: dict[tuple[str, int, str], list[float]] = {}
+    if use_openmm_protein_h:
+        heavy_rows = [
+            np.asarray(coord_by_key[key], dtype=np.float64)
+            for i, key in enumerate(all_atom_topology.atom_keys)
+            if bool(all_atom_topology.heavy_atom_mask[i]) and key in coord_by_key
+        ]
+        heavy_np_fb = np.asarray(heavy_rows, dtype=np.float64)
+        try:
+            omm_h = _openmm_h_coords_for_protein(
+                structure,
+                protein_heavy_coords=heavy_np_fb,
+                all_atom_topology=all_atom_topology,
+                pH=pH,
+            )
+            _fill_protein_h_slots_from_openmm(
+                all_atom_topology,
+                coord_by_key,
+                omm_h,
+                inv_keys=inv_keys,
+            )
+        except ModuleNotFoundError:
+            logger.warning(
+                "OpenMM unavailable for %s holo+fallback; using CCD template H",
+                target_name or pdb_path.stem,
+            )
+            omm_h = {}
+
+    from tps_cofolding.io.allatom.holo_coords import fill_hydrogen_coords_from_templates
+
+    ccd_h = fill_hydrogen_coords_from_templates(
+        all_atom_topology,
+        coord_by_key,
+        pH=pH,
+        strict=False,
+    )
+    for key, xyz in ccd_h.items():
+        if key not in coord_by_key:
+            coord_by_key[key] = xyz
+
+    _fill_ligand_h_coords(
+        structure=structure,
+        all_atom_topology=all_atom_topology,
+        coord_by_key=coord_by_key,
+        heavy_np=heavy_np,
+        holo_coords=holo_coords,
+        mol_dirs=mol_dirs,
+        use_rdkit_fallback=use_rdkit_ligand_h,
+    )
+
+    evict_only_ligand = bool(omm_h) if use_openmm_protein_h else True
+    _evict_h_clashing_with_heavy(
+        all_atom_topology,
+        coord_by_key,
+        only_ligand=evict_only_ligand,
+    )
+    n_missing_h = sum(
+        1
+        for i, key in enumerate(all_atom_topology.atom_keys)
+        if not bool(all_atom_topology.heavy_atom_mask[i]) and key not in coord_by_key
+    )
+    geometric_repair = False
+    if n_missing_h > 0:
+        ccd_gap = fill_hydrogen_coords_from_templates(
+            all_atom_topology,
+            coord_by_key,
+            pH=pH,
+            strict=False,
+        )
+        for key, xyz in ccd_gap.items():
+            if key not in coord_by_key:
+                coord_by_key[key] = xyz
+        n_missing_h = sum(
+            1
+            for i, key in enumerate(all_atom_topology.atom_keys)
+            if not bool(all_atom_topology.heavy_atom_mask[i]) and key not in coord_by_key
+        )
+        if n_missing_h > 0:
+            _repair_coincident_h_coords(all_atom_topology, coord_by_key)
+            _repair_close_hh_siblings(all_atom_topology, coord_by_key)
+            _evict_h_clashing_with_heavy(
+                all_atom_topology,
+                coord_by_key,
+                only_ligand=evict_only_ligand,
+            )
+            geometric_repair = True
+
+    x1, mask = scatter_coords_on_bundle_topology(
+        all_atom_topology=all_atom_topology,
+        coord_by_key=coord_by_key,
+        atom_mask=atom_mask,
+        target_name=target_name,
+    )
+    from tps_cofolding.training.hydrogen_relaxation import finalize_native_all_atom_x1
+
+    x1 = finalize_native_all_atom_x1(
+        x1,
+        mask,
+        all_atom_topology=all_atom_topology,
+        torch_amber_artifact=torch_amber_artifact,
+        target_name=target_name,
+    )
+    polish = "lbfgs" if torch_amber_artifact is not None else "none"
+    protein_h = "openmm" if omm_h else "holo+fallback"
+    h_prov = HPlacementProvenance(
+        protein_h=protein_h,
+        ligand_h="holo_or_rdkit",
+        polish=polish,
+        geometric_repair=geometric_repair,
+        openmm_success=bool(omm_h),
+    ).as_string()
+    logger.info(
+        "Loaded holo+fallback native X_1* from %s%s: n_all=%d padded=%d h_provenance=%s",
+        pdb_path.name,
+        f" [{target_name}]" if target_name else "",
+        all_atom_topology.n_all,
+        int(atom_mask.shape[-1]),
+        h_prov,
+    )
+    return x1, mask, h_prov
+
+
 def load_native_x1_boltz_predict_bundle_keyed(
     bundle: Any,
     *,
@@ -1753,6 +1942,7 @@ __all__ = [
     "X1_CACHE_VERSION",
     "load_native_x1_boltz_predict_bundle_keyed",
     "load_native_x1_holo_all_atom",
+    "load_native_x1_holo_all_atom_with_fallback",
     "map_heavy_coords_from_holo",
     "parse_pdb_holo_records",
     "scatter_coords_on_bundle_topology",
