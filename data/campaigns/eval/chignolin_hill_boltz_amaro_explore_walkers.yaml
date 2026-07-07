@@ -1,0 +1,77 @@
+# Chignolin Hill CVs TPS+OPES — OPES_EXPLORE, MULTI-WALKER.
+#
+# Multi-walker variant of chignolin_hill_boltz_amaro_explore.yaml. Independent
+# TPS chains are batched into one Boltz rollout per step (system.tps_walkers)
+# with GPU-native OPES (bias.engine: torch) and denoiser torch.compile enabled.
+# Chignolin is tiny (~175 atoms) but uses 200 diffusion steps, so batching many
+# walkers is the main lever to fill the GPU; R can be relatively large. Run with
+# --energy-backend none (pure OPES-explore scout). Override R via --n-walkers.
+#
+# NOTE: this keeps the single-walker config's diffusion_steps: 200 + float32 for
+# sampling-fidelity parity; those are the other big cost drivers but changing
+# them is a separate physics decision (out of scope for the batching change).
+#
+# Recommended launch (scripts/eval_chignolin_hill_fes.py):
+#   --energy-backend none --n-mc-steps 60000 --reshuffle-prob 0.5
+#   --shoot-min-frac 0.0 --min-kernels 1
+#   --fes-grid-max 30.0 --n-grid-points 120
+#   --n-walkers 8
+system:
+  boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/torchmd
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 200
+  recycling_steps: 3
+  boltz_inference_dtype: float32
+  boltz_activation_checkpointing: true
+  boltz_compile: true
+  tps_walkers: 8
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: chignolin_hill_boltz_amaro_explore_walkers
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.0001
+  sigma_max: 160.0
+  sigma_data: 16.0
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  integrator: euler
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 120.0
+    biasfactor: 50.0
+  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+opes:
+  kbt: 2.4943398
+  barrier: 120.0
+  biasfactor: 50.0
+  pace: 1
+  bias_cv:
+  - d_asp3n_gly7o
+  - d_asp3n_thr8o
