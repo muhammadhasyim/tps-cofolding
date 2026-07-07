@@ -58,18 +58,75 @@ DEFAULT_LIGAND_CHAINS = ("B",)
 PDB_COORD_LIMIT_ANG = 900.0
 
 
+def rg_angstrom(coords: np.ndarray) -> float:
+    """Mass-unweighted radius of gyration (Å) for ``(N, 3)`` coordinates."""
+    fc = np.asarray(coords, dtype=np.float64)
+    if fc.ndim != 2 or fc.shape[1] != 3 or fc.shape[0] == 0:
+        raise ValueError(f"Expected (N, 3) coordinates, got {fc.shape}")
+    com = fc.mean(axis=0)
+    return float(np.sqrt(np.mean(np.sum((fc - com) ** 2, axis=1)) + 1e-12))
+
+
+def rescale_coords_to_target_rg(
+    coords: np.ndarray,
+    *,
+    target_rg: float,
+    mode: str = "match_final",
+) -> tuple[np.ndarray, float, float]:
+    """Rescale centered coords so displayed Rg follows *target_rg* (terminal holo).
+
+    Modes
+    -----
+    match_final:
+        Scale each frame to ``target_rg`` (``s = target_rg / Rg_frame``). The noisy
+        spaghetti cloud occupies the same visual envelope as the final holo while
+        internal geometry sharpens over denoising.
+    proportional:
+        Scale by ``Rg_frame / target_rg`` so apparent size grows as the physical
+        Rg approaches the holo value.
+    none:
+        No Rg rescaling (only COM removal and PDB-range guard).
+    """
+    fc = np.asarray(coords, dtype=np.float64)
+    fc = fc - fc.mean(axis=0, keepdims=True)
+    rg_before = rg_angstrom(fc)
+    mode_key = str(mode).strip().lower()
+    if mode_key == "none":
+        scale = 1.0
+    elif mode_key == "proportional":
+        scale = rg_before / max(float(target_rg), 1e-12)
+    elif mode_key == "match_final":
+        scale = float(target_rg) / max(rg_before, 1e-12)
+    else:
+        raise ValueError(f"Unknown rg rescale mode {mode!r}")
+    fc = fc * scale
+    rg_after = rg_angstrom(fc)
+    return fc.astype(np.float32), rg_before, rg_after
+
+
 def prepare_coords_for_pdb_export(
     coords: np.ndarray,
     *,
+    target_rg: float | None = None,
+    rg_mode: str = "match_final",
     pdb_limit: float = PDB_COORD_LIMIT_ANG,
 ) -> np.ndarray:
-    """COM-center and, if needed, uniformly scale so coords fit PDB ``8.3f`` columns."""
-    fc = np.asarray(coords, dtype=np.float64)
-    fc = fc - fc.mean(axis=0, keepdims=True)
-    peak = float(np.max(np.abs(fc)))
+    """COM-center, optional Rg rescale, then clamp to PDB ``8.3f`` range if needed."""
+    if target_rg is not None and str(rg_mode).strip().lower() != "none":
+        fc, _rg_before, _rg_after = rescale_coords_to_target_rg(
+            coords,
+            target_rg=float(target_rg),
+            mode=rg_mode,
+        )
+        fc64 = np.asarray(fc, dtype=np.float64)
+    else:
+        fc64 = np.asarray(coords, dtype=np.float64)
+        fc64 = fc64 - fc64.mean(axis=0, keepdims=True)
+
+    peak = float(np.max(np.abs(fc64)))
     if peak > pdb_limit:
-        fc = fc * (pdb_limit / peak)
-    fc32, _com = coords_centered_for_pdb_export(fc.astype(np.float32))
+        fc64 = fc64 * (pdb_limit / peak)
+    fc32, _com = coords_centered_for_pdb_export(fc64.astype(np.float32))
     return fc32
 
 
@@ -116,6 +173,8 @@ def export_diffusion_pdbs(
     *,
     stride: int = 1,
     align_to_final: bool = True,
+    rg_mode: str = "match_final",
+    ligand_chains: tuple[str, ...] = DEFAULT_LIGAND_CHAINS,
 ) -> list[Path]:
     """Write one PDB per denoising frame (heavy-atom Boltz topology)."""
     structure, n_struct = load_topo(topo_npz)
@@ -125,8 +184,11 @@ def export_diffusion_pdbs(
 
     indices = list(range(0, coords.shape[0], max(1, int(stride))))
     ref_coords: np.ndarray | None = None
+    target_rg: float | None = None
     if align_to_final and indices:
         ref_coords = np.asarray(coords[indices[-1], :n_struct], dtype=np.float32)
+        ref_aligned = kabsch_superpose_onto_reference(ref_coords, ref_coords)
+        target_rg = rg_angstrom(ref_aligned)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -134,12 +196,49 @@ def export_diffusion_pdbs(
         fc = np.asarray(coords[src_idx, :n_struct], dtype=np.float32)
         if ref_coords is not None:
             fc = kabsch_superpose_onto_reference(fc, ref_coords)
-        fc = prepare_coords_for_pdb_export(fc)
+        fc = prepare_coords_for_pdb_export(
+            fc,
+            target_rg=target_rg,
+            rg_mode=rg_mode,
+        )
         pdb_body = boltz_coords_to_pdb_string(structure, n_struct, fc)
         out_pdb = out_dir / f"denoise_{out_idx:04d}.pdb"
         out_pdb.write_text(pdb_body)
         written.append(out_pdb)
+        if out_idx in {1, len(indices)} or (out_idx % max(1, len(indices) // 4) == 0):
+            lig_mask = _ligand_atom_mask(structure, n_struct, ligand_chains)
+            rg_all = rg_angstrom(fc)
+            rg_lig = rg_angstrom(fc[lig_mask]) if lig_mask.any() else float("nan")
+            logger.info(
+                "frame %d/%d: Rg_all=%.2f Å Rg_ligand=%.2f Å (target=%.2f Å, mode=%s)",
+                out_idx,
+                len(indices),
+                rg_all,
+                rg_lig,
+                float(target_rg or 0.0),
+                rg_mode,
+            )
     return written
+
+
+def _ligand_atom_mask(
+    structure: object,
+    n_struct: int,
+    ligand_chains: tuple[str, ...],
+) -> np.ndarray:
+    """Boolean mask over topology atoms belonging to *ligand_chains*."""
+    chain_ids = {str(c).strip().upper() for c in ligand_chains}
+    mask = np.zeros(int(n_struct), dtype=bool)
+    for chain in structure.chains:
+        name = chain["name"]
+        if isinstance(name, bytes):
+            name = name.decode()
+        if str(name).strip().upper() not in chain_ids:
+            continue
+        start = int(chain["atom_idx"])
+        end = start + int(chain["atom_num"])
+        mask[start:end] = True
+    return mask
 
 
 def render_protein_ligand_frames(
@@ -152,7 +251,7 @@ def render_protein_ligand_frames(
     protein_color: str = "marine",
     rotate_y_deg: float = 0.0,
 ) -> list[Path]:
-    """Cartoon protein + stick ligand PyMOL snapshots with a fixed camera."""
+    """Cartoon protein + all-atom ball-and-stick ligand PyMOL snapshots."""
     try:
         from pymol import cmd
     except ImportError as exc:  # pragma: no cover
@@ -168,6 +267,8 @@ def render_protein_ligand_frames(
     cmd.set("depth_cue", 0)
     cmd.bg_color("white")
     cmd.set("cartoon_smooth_loops", 1)
+    cmd.set("stick_quality", 20)
+    cmd.set("sphere_quality", 2)
 
     lig_sel = " or ".join(f"chain {c}" for c in ligand_chains)
     prot_sel = f"not ({lig_sel})" if lig_sel else "all"
@@ -177,16 +278,17 @@ def render_protein_ligand_frames(
         obj = f"frame_{idx:04d}"
         cmd.load(str(pdb_path.resolve()), obj)
         cmd.hide("everything", obj)
-        cmd.select("protein", f"({prot_sel}) and {obj}")
-        cmd.select("ligand", f"({lig_sel}) and {obj}")
-        cmd.show("cartoon", "protein")
-        cmd.color(protein_color, "protein")
+        cmd.select("prot_obj", f"({prot_sel}) and {obj}")
+        cmd.select("lig_obj", f"({lig_sel}) and {obj}")
+        cmd.show("cartoon", "prot_obj")
+        cmd.color(protein_color, "prot_obj")
         if lig_sel:
-            cmd.show("sticks", "ligand")
-            cmd.show("spheres", "ligand")
-            cmd.set("sphere_scale", 0.22, "ligand")
-            cmd.set("stick_radius", 0.14, "ligand")
-            cmd.util.cnc("ligand")
+            cmd.show("sticks", "lig_obj")
+            cmd.show("spheres", "lig_obj")
+            cmd.set("sphere_scale", 0.30, "lig_obj")
+            cmd.set("stick_radius", 0.20, "lig_obj")
+            cmd.set("stick_ball", "on", "lig_obj")
+            cmd.util.cnc("lig_obj")
         if saved_view is None:
             cmd.orient(obj)
             saved_view = cmd.get_view()
@@ -288,6 +390,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip Kabsch alignment of each frame onto the terminal structure",
     )
+    parser.add_argument(
+        "--rg-rescale-mode",
+        choices=("match_final", "proportional", "none"),
+        default="match_final",
+        help=(
+            "Rescale each frame so Rg matches the holo envelope (match_final, default), "
+            "grows with physical Rg (proportional), or disable (none)"
+        ),
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
 
@@ -365,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
         pdb_dir,
         stride=int(args.stride),
         align_to_final=not args.no_align_to_final,
+        rg_mode=str(args.rg_rescale_mode),
+        ligand_chains=ligand_chains,
     )
     logger.info(
         "Exported %d PDB(s) -> %s (align_to_final=%s)",
