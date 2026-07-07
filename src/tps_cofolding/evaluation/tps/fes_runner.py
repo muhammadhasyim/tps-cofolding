@@ -141,6 +141,23 @@ class TpsFesCollection:
     boltzmann_diagnostics: dict[str, float | str | bool] | None = None
 
 
+def _effective_checkpoint_interval(base: int, n_collected: int) -> int:
+    """Grow the partial-checkpoint interval with ensemble size.
+
+    Re-serializing the whole ensemble every ``base`` accepted frames makes the
+    total partial-write volume O(N^2) and leaves the GPU idle for seconds late
+    in long runs. Growing the interval geometrically keeps that write volume
+    ~O(N) (roughly a fixed number of partial checkpoints per size decade) while
+    still snapshotting often enough for crash recovery.
+    """
+    if base <= 0:
+        return base
+    scale = 1
+    while base * scale * 20 < max(int(n_collected), 0):
+        scale *= 10
+    return base * scale
+
+
 def _save_terminal_ensemble_npz(
     path: Path,
     *,
@@ -155,6 +172,7 @@ def _save_terminal_ensemble_npz(
     bias_engine: str | None = None,
     terminal_energies_kj_mol: np.ndarray | None = None,
     n_eff: float | None = None,
+    compress: bool = True,
 ) -> None:
     payload: dict[str, Any] = {
         "coords": coords.astype(np.float32),
@@ -178,7 +196,15 @@ def _save_terminal_ensemble_npz(
         payload["bias_method"] = np.array(bias_method)
     if bias_engine is not None:
         payload["bias_engine"] = np.array(bias_engine)
-    np.savez_compressed(path, **payload)
+    # Write to a temp path then atomically rename so concurrent readers never
+    # observe a half-written (BadZipFile) archive. ``np.savez`` appends ".npz"
+    # to a path without that suffix, so write to an explicit "<path>.tmp.npz".
+    tmp_path = path.with_name(path.name + ".tmp.npz")
+    save_fn = np.savez_compressed if compress else np.savez
+    save_fn(tmp_path, **payload)
+    import os
+
+    os.replace(tmp_path, path)
 
 
 def make_ca_rg_rmsd_cv_fn(
@@ -333,6 +359,7 @@ def _run_tps_collect(
     energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     kbt: float | None = None,
     amaro_uncalibrated: bool = False,
+    n_walkers: int = 1,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, ReweightResult, TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]], np.ndarray | None, dict[str, float | str | bool]]:
     collected_gpu: list[torch.Tensor] = []
     collected_cvs_gpu: list[torch.Tensor] = []
@@ -373,6 +400,8 @@ def _run_tps_collect(
             if collected_energies
             else None
         )
+        # Partial checkpoints are crash-recovery snapshots; skip zlib so the
+        # write does not block the GPU on a growing single-threaded compress.
         _save_terminal_ensemble_npz(
             ck_root / "tps_terminal_ensemble.npz",
             coords=coords_partial,
@@ -386,11 +415,17 @@ def _run_tps_collect(
             bias_engine=bias_engine,
             terminal_energies_kj_mol=energies_partial,
             n_eff=n_eff_partial,
+            compress=False,
         )
+
+    last_checkpoint_len = [0]
 
     def _terminal_cb(mc_step: int, terminal: torch.Tensor, accepted: bool) -> None:
         if accepted:
-            frame = terminal.detach()
+            # Keep collected frames on the host so accepted-frame accumulation
+            # does not grow GPU VRAM over a long run (each terminal is small,
+            # but thousands of them add up on-device).
+            frame = terminal.detach().to("cpu")
             if frame.ndim == 3 and frame.shape[0] == 1:
                 frame = frame.squeeze(0)
             collected_gpu.append(frame)
@@ -417,8 +452,13 @@ def _run_tps_collect(
             if energy_fn is not None:
                 u = float(energy_fn(terminal).reshape(()).detach().cpu().item())
                 collected_energies.append(u)
-            if checkpoint_interval > 0 and len(collected_gpu) % int(checkpoint_interval) == 0:
-                _write_partial_checkpoint()
+            if checkpoint_interval > 0:
+                eff_interval = _effective_checkpoint_interval(
+                    int(checkpoint_interval), len(collected_gpu)
+                )
+                if len(collected_gpu) - last_checkpoint_len[0] >= eff_interval:
+                    _write_partial_checkpoint()
+                    last_checkpoint_len[0] = len(collected_gpu)
 
     mc_log = Path(log_path) if log_path is not None else None
     step_callback = None
@@ -443,21 +483,41 @@ def _run_tps_collect(
             sample_cvs_getter=_cvs_getter,
             **fes_plot_config,
         )
-    final_path, opes_bias, stats = run_tps(
-        kernel,
-        init_path=init_path,
-        n_rounds=int(n_mc_steps),
-        opes_bias=opes_bias,
-        cv_fn=cv_fn,
-        reshuffle_prob=reshuffle_prob,
-        shoot_min_frac=shoot_min_frac,
-        reactivity_fn=reactivity_fn,
-        terminal_callback=_terminal_cb,
-        step_callback=step_callback,
-        log_path=mc_log,
-        energy_fn=energy_fn,
-        kbt=kbt,
-    )
+    if int(n_walkers) > 1:
+        from tps_cofolding.evaluation.tps.loop import run_tps_walkers
+
+        final_path, opes_bias, stats = run_tps_walkers(
+            kernel,
+            int(n_walkers),
+            init_path=init_path,
+            n_rounds=int(n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            reshuffle_prob=reshuffle_prob,
+            shoot_min_frac=shoot_min_frac,
+            reactivity_fn=reactivity_fn,
+            terminal_callback=_terminal_cb,
+            step_callback=step_callback,
+            log_path=mc_log,
+            energy_fn=energy_fn,
+            kbt=kbt,
+        )
+    else:
+        final_path, opes_bias, stats = run_tps(
+            kernel,
+            init_path=init_path,
+            n_rounds=int(n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            reshuffle_prob=reshuffle_prob,
+            shoot_min_frac=shoot_min_frac,
+            reactivity_fn=reactivity_fn,
+            terminal_callback=_terminal_cb,
+            step_callback=step_callback,
+            log_path=mc_log,
+            energy_fn=energy_fn,
+            kbt=kbt,
+        )
 
     if colvar_recorder is not None:
         colvar_recorder.finalize()
@@ -644,6 +704,7 @@ def run_tps_fes(
     amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    n_walkers: int = 1,
 ) -> tuple[Any, Any, TpsFesCollection]:
     """Run TPS+OPES and estimate primary FES from OPES kernel STATE."""
     if cv_fn is None:
@@ -703,6 +764,7 @@ def run_tps_fes(
         energy_fn=energy_fn,
         kbt=kbt,
         amaro_uncalibrated=amaro_uncalibrated,
+        n_walkers=n_walkers,
     )
 
     legacy, opes_fes, reweight_fes = _finalize_opes_fes(
@@ -794,6 +856,7 @@ def run_mdd_tps_fes(
     amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    n_walkers: int = 1,
 ) -> tuple[Any, Any, TpsFesCollection]:
     """Run TPS+OPES on MDD ligand CVs; primary FES from OPES kernel STATE."""
     if cv_fn is None:
@@ -851,6 +914,7 @@ def run_mdd_tps_fes(
         energy_fn=energy_fn,
         kbt=kbt,
         amaro_uncalibrated=amaro_uncalibrated,
+        n_walkers=n_walkers,
     )
 
     legacy, opes_fes, reweight_fes = _finalize_opes_fes(

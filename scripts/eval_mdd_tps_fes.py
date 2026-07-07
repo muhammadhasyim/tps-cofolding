@@ -180,6 +180,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="SDE ladder steps (default: min(system.diffusion_steps, rollout.n_sde_steps))",
     )
     parser.add_argument(
+        "--n-walkers",
+        type=int,
+        default=None,
+        help=(
+            "Number of parallel TPS walkers batched into one rollout "
+            "(multiplicity). Default: system.tps_walkers or 1. Values >1 raise "
+            "GPU utilization and samples/step; requires --bias-engine torch."
+        ),
+    )
+    parser.add_argument(
         "--integrator",
         choices=("heun", "euler"),
         default="heun",
@@ -332,7 +342,9 @@ def _run_one_target(args: argparse.Namespace) -> None:
         cache=args.cache,
         boltz_yaml_override=boltz_yaml,
         cfg=campaign_cfg,
+        multiplicity=args.n_walkers,
     )
+    n_walkers = int(getattr(session.bundle.core, "multiplicity", 1))
     if args.compile_denoiser:
         try:
             import torch._inductor.config as inductor_config
@@ -348,12 +360,13 @@ def _run_one_target(args: argparse.Namespace) -> None:
 
     n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
     logger.info(
-        "Session ready: n_atoms=%d n_sde_steps=%d (rollout=%d) integrator=%s compile=%s",
+        "Session ready: n_atoms=%d n_sde_steps=%d (rollout=%d) integrator=%s compile=%s n_walkers=%d",
         int(session.n_real),
         n_sde_steps,
         int(session.n_sde_steps),
         args.integrator,
         bool(args.compile_denoiser),
+        n_walkers,
     )
 
     topo_npz = _resolve_topo_npz(session)
@@ -435,6 +448,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
         device=session.device,
         fes_plot_interval=int(args.fes_plot_interval),
         native_cv=native_cv,
+        n_walkers=n_walkers,
     )
 
     opes_fes = collection.opes_fes

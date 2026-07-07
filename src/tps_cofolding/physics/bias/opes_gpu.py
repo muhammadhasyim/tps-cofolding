@@ -538,6 +538,40 @@ class TorchOPESBias:
         exponent = exponent.clamp(-_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
         return torch.exp(exponent)
 
+    def compute_acceptance_factor_batch(
+        self,
+        cv_old: torch.Tensor,
+        cv_new: torch.Tensor,
+    ) -> torch.Tensor:
+        """Batched ``exp(-(V_new - V_old)/kbt)`` for ``(R, D)`` walker CVs.
+
+        Returns a ``(R,)`` tensor on device. Mirrors the single-point
+        :meth:`compute_acceptance_factor` math (``prob = KDE/kde_norm``;
+        ``V = kbt*prefactor*log(prob/zed + epsilon)``) but evaluates all R
+        walkers in two batched KDE passes instead of ``2R`` scalar calls, so a
+        multi-walker step does not serialize the OPES evaluation. Walkers with
+        non-finite CVs get factor 1.0 (rejected downstream only by Metropolis).
+        """
+        old = cv_old.to(device=self.device, dtype=self.dtype)
+        new = cv_new.to(device=self.device, dtype=self.dtype)
+        if old.dim() == 1:
+            old = old.unsqueeze(1)
+        if new.dim() == 1:
+            new = new.unsqueeze(1)
+        n = old.shape[0]
+        if not self._has_kernels:
+            return torch.ones(n, device=self.device, dtype=self.dtype)
+        prob_old = self._raw_kde_batch(old) / self.kde_norm
+        prob_new = self._raw_kde_batch(new) / self.kde_norm
+        v_old = self.kbt * self.bias_prefactor * torch.log(prob_old / self.zed + self.epsilon)
+        v_new = self.kbt * self.bias_prefactor * torch.log(prob_new / self.zed + self.epsilon)
+        exponent = (-(v_new - v_old) / self.kbt).clamp(
+            -_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD
+        )
+        factor = torch.exp(exponent)
+        finite = torch.isfinite(old).all(dim=1) & torch.isfinite(new).all(dim=1)
+        return torch.where(finite, factor, torch.ones_like(factor))
+
     # ------------------------------------------------------------------
     # Welford online variance (adaptive sigma)
     # ------------------------------------------------------------------
