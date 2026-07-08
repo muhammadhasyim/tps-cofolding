@@ -1,0 +1,71 @@
+# MEK1/FZC TPS+OPES — aggressive OPES_METAD_EXPLORE for basin crossing.
+#
+# Based on chignolin/ubiquitin explore configs and Invernizzi et al. (JCTC 2022):
+#   - OPES-explore targets well-tempered p^WT(s) ~ P(s)^(1/gamma) on-the-fly
+#     and "allows the bias to vary significantly" vs OPES-METAD (PLUMED docs).
+#   - Higher BIASFACTOR (gamma) flattens the target → more uniform CV sampling.
+#   - Higher BARRIER sets epsilon/kernel cutoff; explore bias can reach ~2× BARRIER.
+#
+# Launch via scripts/run_hero_mek1_fzc_explore_aggressive.sh:
+#   reshuffle-prob 0.75   # path decorrelation (jump away from current trajectory)
+#   shoot-min-frac 0.0    # allow early shooting → larger TPS perturbations
+#   --fes-reweight        # sample-based FES diagnostic alongside kernel FES
+system:
+  boltz_yaml: data/boltz_yamls/hero/mek1_fzc_7xlp.yaml
+  boltz_all_atom: true
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/hero
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 3
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: hero_mek1_fzc_opes_explore_aggressive
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  ligand_ff: gaff-2.11
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 32.0
+  sigma_data: 16.0
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 32
+  time_grid_scheme: karras_kappa
+  integrator: heun
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: plumed
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 200.0
+    biasfactor: 80.0
+  cvs: [ligand_rmsd, ligand_pocket_dist]
+opes:
+  kbt: 2.4943398
+  barrier: 200.0
+  biasfactor: 80.0
+  pace: 1
+  bias_cv:
+  - ligand_rmsd
+  - ligand_pocket_dist
