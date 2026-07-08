@@ -41,6 +41,16 @@ LOCAL_PREFIXES = (
 )
 
 
+def _is_local_gpu_run(rel: str) -> bool:
+    if rel.startswith("chignolin_hill_fes"):
+        return True
+    if rel.startswith("hero/mek1_fzc_7xlp"):
+        return True
+    if rel.startswith("tps_fes/ubiquitin"):
+        return True
+    return False
+
+
 @dataclass(frozen=True)
 class RunSpec:
     rel_dir: str
@@ -62,56 +72,56 @@ def _default_specs() -> list[RunSpec]:
 
     specs: list[RunSpec] = []
     outputs = REPO / "outputs"
-    for prefix in LOCAL_PREFIXES:
-        base = outputs / prefix
-        if not base.is_dir():
+    if not outputs.is_dir():
+        return specs
+    for state_path in sorted(outputs.rglob("KERNELS")) + sorted(outputs.rglob("STATE")):
+        run_dir = state_path.parent
+        rel = str(run_dir.relative_to(outputs))
+        if not _is_local_gpu_run(rel):
             continue
-        for state_path in sorted(base.rglob("KERNELS")) + sorted(base.rglob("STATE")):
-            run_dir = state_path.parent
-            rel = str(run_dir.relative_to(outputs))
-            if rel.endswith("/viz") or "/viz/" in rel:
-                continue
-            if any(s.rel_dir == rel for s in specs):
-                continue
-            if not _has_opes_state(run_dir):
-                continue
+        if rel.endswith("/viz") or "/viz/" in rel:
+            continue
+        if any(s.rel_dir == rel for s in specs):
+            continue
+        if not _has_opes_state(run_dir):
+            continue
 
-            if rel.startswith("chignolin_hill_fes"):
-                specs.append(
-                    RunSpec(
-                        rel_dir=rel,
-                        target="chignolin",
-                        cv_x="d_asp3n_gly7o",
-                        cv_y="d_asp3n_thr8o",
-                        native_cv=chig_native,
-                        axis_bounds=chig_axis,
-                        reference_fes=chig_ref if chig_ref.is_file() else None,
-                    ),
-                )
-            elif rel.startswith("tps_fes/ubiquitin"):
-                specs.append(
-                    RunSpec(
-                        rel_dir=rel,
-                        target="ubiquitin",
-                        cv_x="rg",
-                        cv_y="rmsd",
-                        native_cv=ubiq_native,
-                        axis_bounds=None,
-                        reference_fes=ubiq_ref if ubiq_ref.is_file() else None,
-                    ),
-                )
-            elif rel.startswith("hero/mek1_fzc_7xlp"):
-                specs.append(
-                    RunSpec(
-                        rel_dir=rel,
-                        target="mek1_fzc_7xlp",
-                        cv_x=hero_cvs[0],
-                        cv_y=hero_cvs[1],
-                        native_cv=None,
-                        axis_bounds=None,
-                        reference_fes=None,
-                    ),
-                )
+        if rel.startswith("chignolin_hill_fes"):
+            specs.append(
+                RunSpec(
+                    rel_dir=rel,
+                    target="chignolin",
+                    cv_x="d_asp3n_gly7o",
+                    cv_y="d_asp3n_thr8o",
+                    native_cv=chig_native,
+                    axis_bounds=chig_axis,
+                    reference_fes=chig_ref if chig_ref.is_file() else None,
+                ),
+            )
+        elif rel.startswith("tps_fes/ubiquitin"):
+            specs.append(
+                RunSpec(
+                    rel_dir=rel,
+                    target="ubiquitin",
+                    cv_x="rg",
+                    cv_y="rmsd",
+                    native_cv=ubiq_native,
+                    axis_bounds=None,
+                    reference_fes=ubiq_ref if ubiq_ref.is_file() else None,
+                ),
+            )
+        elif rel.startswith("hero/mek1_fzc_7xlp"):
+            specs.append(
+                RunSpec(
+                    rel_dir=rel,
+                    target="mek1_fzc_7xlp",
+                    cv_x=hero_cvs[0],
+                    cv_y=hero_cvs[1],
+                    native_cv=None,
+                    axis_bounds=None,
+                    reference_fes=None,
+                ),
+            )
     return sorted(specs, key=lambda s: s.rel_dir)
 
 
@@ -132,7 +142,7 @@ def _cv_names_from_ensemble(run_dir: Path, spec: RunSpec) -> tuple[str, str]:
                 names = [str(x) for x in np.asarray(data["cv_names"]).tolist()]
                 if len(names) >= 2:
                     return names[0], names[1]
-        except (OSError, ValueError):
+        except Exception:
             pass
     return spec.cv_x, spec.cv_y
 

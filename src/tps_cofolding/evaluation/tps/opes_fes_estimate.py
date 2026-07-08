@@ -1498,6 +1498,59 @@ def _resolve_plumed_state_path(output_dir: Path) -> Path:
     )
 
 
+def _load_opes_fes_state_from_dir(output_dir: Path) -> dict[str, Any]:
+    """Load OPES kernel state for FES post-processing from a TPS output dir.
+
+    PLUMED explore runs write the full deposited kernel list to ``KERNELS`` while
+    ``STATE`` / ``bck.last.STATE`` hold accumulator scalars.  Merge both when present.
+    """
+    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+
+    out = Path(output_dir)
+    kernels_path = out / "KERNELS"
+    scalar_path: Path | None = None
+    for name in ("bck.last.STATE", "STATE", "opes_state.dat"):
+        candidate = out / name
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            scalar_path = candidate
+            break
+
+    if kernels_path.is_file() and kernels_path.stat().st_size > 0:
+        state = read_plumed_kernels_state(kernels_path)
+        if scalar_path is not None and scalar_path.resolve() != kernels_path.resolve():
+            scalars = read_plumed_kernels_state(scalar_path)
+            for key in (
+                "zed",
+                "counter",
+                "sum_weights",
+                "sum_weights2",
+                "biasfactor",
+                "explore",
+                "bias_prefactor",
+                "kbt",
+                "barrier",
+                "epsilon",
+                "kernel_cutoff",
+                "compression_threshold",
+            ):
+                if key in scalars:
+                    state[key] = scalars[key]
+            if bool(state.get("explore", False)):
+                state["kde_norm"] = float(
+                    state.get("counter", len(state.get("kernels") or [])),
+                )
+            else:
+                state["kde_norm"] = float(state.get("sum_weights", 1.0))
+        return state
+
+    if scalar_path is None:
+        raise FileNotFoundError(
+            f"no PLUMED OPES STATE/KERNELS artifact in {out} "
+            "(expected KERNELS and/or STATE after TPS+OPES sampling)",
+        )
+    return read_plumed_kernels_state(scalar_path)
+
+
 def postprocess_opes_kernel_fes_from_dir(
     output_dir: Path | str,
     *,
@@ -1519,26 +1572,27 @@ def postprocess_opes_kernel_fes_from_dir(
     Use when ``run_tps_fes`` finishes MC steps but FES finalization fails (e.g.
     ``min_kernels`` threshold), or to regenerate plots from an existing run dir.
     """
-    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
     from tps_cofolding.physics.bias.opes_postprocess.fes_state import fes_state_grid_2d
 
     out = Path(output_dir)
-    state_path = _resolve_plumed_state_path(out)
-    state = read_plumed_kernels_state(state_path)
+    state = _load_opes_fes_state_from_dir(out)
     n_kernels = len(state.get("kernels") or [])
     if n_kernels < min_kernels:
         raise RuntimeError(
             f"OPES kernel STATE FES requires at least {min_kernels} deposited kernels; "
-            f"got {n_kernels} in {state_path}. Increase --n-mc-steps and/or set --opes-pace 1.",
+            f"got {n_kernels} in {out}. Increase --n-mc-steps and/or set --opes-pace 1.",
         )
 
     names = cv_names if cv_names is not None else (cv_x, cv_y)
     ensemble_path = out / "tps_terminal_ensemble.npz"
     sample_cvs: np.ndarray | None = None
     if ensemble_path.is_file():
-        ens = np.load(ensemble_path)
-        if "sample_cvs" in ens:
-            sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        try:
+            ens = np.load(ensemble_path)
+            if "sample_cvs" in ens:
+                sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        except (OSError, ValueError, Exception):
+            sample_cvs = None
 
     axis_x, axis_y = resolve_cv_axes_from_state(
         state,
@@ -1679,7 +1733,13 @@ def postprocess_opes_reweight_fes_from_dir(
             raise FileNotFoundError(
                 f"sample reweight FES requires {colvar_path.name} or {ensemble_path.name} in {out}",
             )
-        ens = np.load(ensemble_path)
+        try:
+            ens = np.load(ensemble_path)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"cannot read terminal ensemble {ensemble_path} (partial/corrupt checkpoint?); "
+                "kernel FES may still be valid from KERNELS/STATE",
+            ) from exc
         sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
         weights = np.asarray(ens["weights"], dtype=np.float64).ravel()
         if sample_cvs.shape[0] != weights.size:
