@@ -33,6 +33,7 @@ __all__ = [
     "plot_opes_reference_fes_hybrid",
     "plot_opes_tps_fes_rich",
     "postprocess_opes_kernel_fes_from_dir",
+    "postprocess_opes_reweight_fes_from_dir",
     "resolve_cv_axes",
     "resolve_cv_axes_from_state",
     "save_opes_kernel_fes_npz",
@@ -1597,6 +1598,144 @@ def postprocess_opes_kernel_fes_from_dir(
             out / f"{stem}_native.png",
             native_cv=native_cv,
         )
+    return result
+
+
+def _mean_kernel_sigma_from_state(state: dict[str, Any]) -> np.ndarray:
+    """Return per-dimension mean deposited kernel bandwidth from PLUMED STATE/KERNELS."""
+    kernels = state.get("kernels") or []
+    if not kernels:
+        ndim = int(state.get("ndim", 2))
+        return np.full(ndim, 0.5, dtype=np.float64)
+    sigmas = np.asarray([k["sigma"] for k in kernels], dtype=np.float64)
+    if sigmas.ndim == 1:
+        sigmas = sigmas.reshape(-1, 1)
+    mean = np.mean(sigmas, axis=0)
+    return np.maximum(mean, 1e-3)
+
+
+def postprocess_opes_reweight_fes_from_dir(
+    output_dir: Path | str,
+    *,
+    target_name: str,
+    cv_x: str,
+    cv_y: str,
+    cv_names: tuple[str, str] | None = None,
+    axis_x: np.ndarray | None = None,
+    axis_y: np.ndarray | None = None,
+    kbt: float | None = None,
+    device: torch.device | str | None = "cpu",
+    write_plots: bool = True,
+    native_cv: tuple[float, float] | None = None,
+    reference_fes: Path | str | None = None,
+) -> OpesKernelFesResult:
+    """Build sample-reweighted FES from saved COLVAR or terminal ensemble.
+
+    When ``opes_colvar.dat`` exists (``--fes-reweight`` runs), uses PLUMED-style
+    COLVAR reweighting.  Otherwise falls back to accepted terminal samples in
+    ``tps_terminal_ensemble.npz`` with stored importance weights.
+    """
+    out = Path(output_dir)
+    names = cv_names if cv_names is not None else (cv_x, cv_y)
+    colvar_path = out / "opes_colvar.dat"
+    state = _load_opes_fes_state_from_dir(out)
+    kbt_val = float(kbt if kbt is not None else state.get("kbt", 2.4943398))
+    sigma = _mean_kernel_sigma_from_state(state)
+    ensemble_path = out / "tps_terminal_ensemble.npz"
+    sample_cvs: np.ndarray | None = None
+    if ensemble_path.is_file():
+        try:
+            ens = np.load(ensemble_path)
+            if "sample_cvs" in ens:
+                sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        except (OSError, ValueError):
+            sample_cvs = None
+
+    if axis_x is None or axis_y is None:
+        axis_x, axis_y = resolve_cv_axes_from_state(
+            state,
+            (str(names[0]), str(names[1])),
+            n_points=80,
+            sample_cvs=sample_cvs,
+            native_cv=native_cv,
+        )
+
+    if colvar_path.is_file():
+        result = estimate_opes_reweight_fes(
+            colvar_path,
+            (str(names[0]), str(names[1])),
+            target_name,
+            cv_x,
+            cv_y,
+            axis_x=axis_x,
+            axis_y=axis_y,
+            sigma=sigma,
+            kbt=kbt_val,
+            output_dir=None,
+            device=device if device is not None else "cpu",
+        )
+    else:
+        if not ensemble_path.is_file():
+            raise FileNotFoundError(
+                f"sample reweight FES requires {colvar_path.name} or {ensemble_path.name} in {out}",
+            )
+        ens = np.load(ensemble_path)
+        sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        weights = np.asarray(ens["weights"], dtype=np.float64).ravel()
+        if sample_cvs.shape[0] != weights.size:
+            raise ValueError(
+                f"sample_cvs rows {sample_cvs.shape[0]} != weights length {weights.size} in {ensemble_path}",
+            )
+        if sample_cvs.shape[0] == 0:
+            raise RuntimeError(f"terminal ensemble in {ensemble_path} has zero accepted samples")
+
+        from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
+
+        flat, shape = meshgrid_2d(axis_x, axis_y)
+        grid_t = torch.as_tensor(flat, device=device, dtype=torch.float64)
+        sample_t = torch.as_tensor(sample_cvs, device=device, dtype=torch.float64)
+        bias_kbt = torch.as_tensor(np.log(np.maximum(weights, 1e-300)), device=device, dtype=torch.float64)
+        sig_t = torch.as_tensor(sigma, device=device, dtype=torch.float64)
+        fes_flat = fes_reweight_grid_kbt(
+            grid_t,
+            sample_t,
+            bias_kbt,
+            sig_t,
+            mintozero=True,
+        )
+        fes_2d_kbt = fes_flat.detach().cpu().numpy().reshape(shape)
+        fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
+        result = OpesKernelFesResult(
+            target_name=target_name,
+            cv_x=str(cv_x),
+            cv_y=str(cv_y),
+            x_centres=axis_x,
+            y_centres=axis_y,
+            fes_2d_kbt=fes_2d_kbt,
+            fes_x_kbt=fes_x_kbt,
+            fes_y_kbt=fes_y_kbt,
+            kbt=kbt_val,
+            n_kernels=int(sample_cvs.shape[0]),
+            method="opes_reweight",
+        )
+
+    stem = f"opes_fes_reweight_{result.cv_x}_{result.cv_y}"
+    save_opes_kernel_fes_npz(result, out / f"{stem}.npz")
+    if write_plots:
+        plot_stem = f"model_fes_reweight_{result.cv_x}_{result.cv_y}"
+        plot_opes_tps_fes_rich(
+            result,
+            out / f"{plot_stem}.png",
+            sample_cvs=sample_cvs,
+            native_cv=native_cv,
+        )
+        if reference_fes is not None:
+            plot_opes_kernel_fes_compare(
+                result,
+                reference_fes,
+                out / f"{plot_stem}_compare.png",
+                native_cv=native_cv,
+            )
     return result
 
 
