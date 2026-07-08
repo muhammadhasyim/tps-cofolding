@@ -64,7 +64,13 @@ def _first_atom_x_cv(x: torch.Tensor) -> torch.Tensor:
 
 
 def _make_opes() -> TorchOPESBias:
-    return TorchOPESBias(ndim=1, kbt=1.0, biasfactor=10.0, device="cpu")
+    return TorchOPESBias(
+        ndim=1,
+        kbt=1.0,
+        biasfactor=10.0,
+        fixed_sigma=0.1,
+        device="cpu",
+    )
 
 
 def test_batched_acceptance_factor_matches_scalar() -> None:
@@ -122,8 +128,8 @@ def test_run_tps_walkers_shapes_and_stats() -> None:
     # Every collected terminal corresponds to one accepted walker.
     total_accepted = sum(s["n_accepted_walkers"] for s in stats)
     assert len(collected) == total_accepted
-    # OPES received one deposition per walker per step.
-    assert int(bias.counter) == 6 * R
+    # OPES received one deposition per walker per step (step 1 skipped like PLUMED).
+    assert int(bias.counter) == 1 + 5 * R
 
 
 def test_run_tps_walkers_requires_batched_bias() -> None:
@@ -230,3 +236,27 @@ def test_single_walker_run_tps_unchanged_smoke() -> None:
         reshuffle_prob=0.0,
     )
     assert len(stats) == 4
+
+
+def test_update_batch_matches_sequential_explore() -> None:
+    """Batched OPES deposition matches R sequential updates in explore mode."""
+    torch.manual_seed(42)
+    mc_step = 4
+    cvs = torch.tensor([[0.2], [0.5], [0.8], [0.3]])
+
+    seq = TorchOPESBias(ndim=1, kbt=1.0, biasfactor=10.0, device="cpu", explore=True, pace=1)
+    bat = TorchOPESBias(ndim=1, kbt=1.0, biasfactor=10.0, device="cpu", explore=True, pace=1)
+
+    for i in range(3):
+        seq.update(torch.tensor([0.1 + 0.1 * i]), mc_step=i + 1)
+        bat.update_batch(torch.tensor([[0.1 + 0.1 * i]]), mc_step=i + 1)
+
+    for i in range(cvs.shape[0]):
+        seq.update(cvs[i], mc_step=mc_step)
+    bat.update_batch(cvs, mc_step=mc_step)
+
+    assert seq.n_kernels == bat.n_kernels
+    assert torch.allclose(seq.centers[: seq.n_kernels], bat.centers[: bat.n_kernels], atol=1e-4)
+    assert torch.allclose(seq.heights[: seq.n_kernels], bat.heights[: bat.n_kernels], atol=1e-4)
+    assert torch.allclose(seq.sigmas[: seq.n_kernels], bat.sigmas[: bat.n_kernels], atol=1e-4)
+    assert seq.counter == bat.counter

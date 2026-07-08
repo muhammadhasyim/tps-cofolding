@@ -1,0 +1,15 @@
+#! FIELDS time cv sigma_cv height
+#! SET action OPES_METAD_EXPLORE_state
+#! SET biasfactor                      10
+#! SET epsilon      0.8003337163800871
+#! SET kernel_cutoff       2.002267931811713
+#! SET compression_threshold                       1
+#! SET zed       1.259135648016839
+#! SET sum_weights       1323.579742062159
+#! SET sum_weights2       199873.6861686647
+#! SET counter  12
+#! SET adaptive_counter  20
+#! SET sigma0_cv      0.1887061207274422
+#! SET av_cv_cv         0.3183880299543
+#! SET av_M2_cv      0.4350564594135304
+                    999     0.3533498310036862     0.1329140241681042      17.46217503144405

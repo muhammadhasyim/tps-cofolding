@@ -57,6 +57,7 @@ plumed-build = ["plumed-build"]
 install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed,amaro]' && python -m pip install -e third_party/boltz"
 test = "pytest tests/ -m 'not integration and not cuda' -q"
 test-cuda = "pytest tests/ -m cuda -q"
+test-parity = "pytest tests/parity/ -m parity -q"
 doctor = "python scripts/doctor.py"
 
 [activation.env]

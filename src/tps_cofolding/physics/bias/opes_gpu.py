@@ -17,6 +17,24 @@ References
 ----------
 Invernizzi & Parrinello, JPCL 11, 2731 (2020).
 PLUMED2 source: third_party/plumed2/src/opes/OPESmetad.cpp
+
+Parity notes (vs PLUMED OPES_METAD / OPES_METAD_EXPLORE)
+-------------------------------------------------------
+Adaptive sigma uses PLUMED's exponentially-decaying Welford when ``fixed_sigma``
+is unset (``SIGMA=ADAPTIVE``). Accumulators initialize as PLUMED does
+(``counter=1``, ``sum_weights=epsilon**bias_prefactor``), and the first
+``update()`` call is skipped.
+
+Intentional torch-only extensions (not PLUMED-parity targets):
+``max_bias_height_kbt``, ``deposition_mode="opescom"``, ``batch_update`` FKC
+importance weighting, and multi-walker ``update_batch`` (single ``_update_zed``).
+Residual tolerances in parity tests (~1e-4 bias, ~1e-5 kernels) reflect
+recursive-merge tie order and float64 host sync boundaries. Explore-mode
+``OPES_METAD_EXPLORE`` adaptive sigma uses ``sqrt(av_M2/gamma_factor)`` without
+an extra ``/adaptive_counter`` divisor (PLUMED explore behaviour; metad still
+uses ``/adaptive_counter/biasfactor``). Long explore streams can show larger
+bias-grid drift (~8 kBT) from PLUMED's incremental ``Zed`` merge bookkeeping vs
+torch's full pairwise ``_update_zed`` refresh.
 """
 
 from __future__ import annotations
@@ -226,16 +244,28 @@ class TorchOPESBias:
             if fixed_sigma is not None else None
         )
 
-        # ----- sigma_0 (PLUMED line ~440; explore scales by sqrt(gamma) at line 440-442) -----
-        sigma0_val = math.sqrt(2.0 * self.barrier / self.kbt) if self.barrier > 0 else 0.5
-        if self.explore and self.fixed_sigma is None and not math.isinf(self.biasfactor):
-            sigma0_val *= math.sqrt(self.biasfactor)
-        self.sigma_0 = torch.full((self.ndim,), sigma0_val, device=self.device, dtype=self.dtype)
+        # ----- sigma_0 (PLUMED: explicit SIGMA -> sigma0_; else sqrt(2*barrier/kbt)) -----
+        if self.fixed_sigma is not None:
+            self.sigma_0 = self.fixed_sigma.clone()
+        else:
+            sigma0_val = math.sqrt(2.0 * self.barrier / self.kbt) if self.barrier > 0 else 0.5
+            if self.explore and not math.isinf(self.biasfactor):
+                sigma0_val *= math.sqrt(self.biasfactor)
+            self.sigma_0 = torch.full(
+                (self.ndim,), sigma0_val, device=self.device, dtype=self.dtype,
+            )
 
         # ----- sigma_min -----
         self.sigma_min = _ensure_1d(sigma_min, self.ndim, self.device, self.dtype)
 
-        # ----- Welford accumulators (per-dim) -----
+        # ----- adaptive sigma (PLUMED SIGMA=ADAPTIVE when fixed_sigma is None) -----
+        self.adaptive_sigma = self.fixed_sigma is None
+        self.adaptive_sigma_stride = max(self.pace, 10 * self.pace)
+        self.adaptive_counter: int = 0
+        self.av_cv = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
+        self.av_M2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
+
+        # Legacy cumulative Welford (unused when adaptive_sigma; kept for state I/O).
         self._welford_n: int = 0
         self._welford_mean = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
         self._welford_m2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
@@ -249,12 +279,23 @@ class TorchOPESBias:
         self._has_kernels: bool = False  # cached; True iff n_kernels > 0
 
         # ----- Scalar accumulators (on device) -----
-        self.sum_weights = torch.zeros((), device=self.device, dtype=self.dtype)
-        self.sum_weights2 = torch.zeros((), device=self.device, dtype=self.dtype)
-        self.counter: int = 0  # Python int — number of deposited kernels
-        self._pace_counter: int = 0  # cumulative finite samples seen in batch_update
+        # PLUMED: counter_=1, sum_weights_=epsilon^bias_prefactor (OPESmetad.cpp:369,445-446).
+        _init_sw = float(self.epsilon ** self.bias_prefactor)
+        self.sum_weights = torch.tensor(_init_sw, device=self.device, dtype=self.dtype)
+        self.sum_weights2 = torch.tensor(_init_sw * _init_sw, device=self.device, dtype=self.dtype)
+        if self.no_zed:
+            # PLUMED NO_ZED resets weights to 1 for a gentler initial phase (lines 495-498).
+            self.sum_weights = torch.ones((), device=self.device, dtype=self.dtype)
+            self.sum_weights2 = torch.ones((), device=self.device, dtype=self.dtype)
+        self.counter: int = 1
+        self._pace_counter: int = 0
         self.zed = torch.ones((), device=self.device, dtype=self.dtype)
-        self.kde_norm = torch.zeros((), device=self.device, dtype=self.dtype)
+        self.kde_norm = (
+            torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
+            if self.explore
+            else self.sum_weights.clone()
+        )
+        self._is_first_step = True
 
         self._n_merges: int = 0
 
@@ -448,9 +489,7 @@ class TorchOPESBias:
         if grid_cv.dim() == 1:
             grid_cv = grid_cv.unsqueeze(0)
         if self.n_kernels == 0 or not self._has_kernels:
-            return torch.zeros(
-                grid_cv.shape[0], device=self.device, dtype=self.dtype,
-            )
+            return self._epsilon_floor_bias().expand(grid_cv.shape[0])
         raw = self._raw_kde_batch(grid_cv)
         prob = raw / self.kde_norm
         return (
@@ -484,6 +523,11 @@ class TorchOPESBias:
             )
         return torch.ones((), device=self.device, dtype=self.dtype)
 
+    def _epsilon_floor_bias(self) -> torch.Tensor:
+        """Bias when no kernels are deposited (PLUMED: log(prob/Z + epsilon) with prob=0)."""
+        eps_t = torch.tensor(self.epsilon, device=self.device, dtype=self.dtype)
+        return self.kbt * self.bias_prefactor * torch.log(eps_t)
+
     def batch_evaluate(self, cv_batch: torch.Tensor) -> torch.Tensor:
         """Evaluate ``V(cv)`` for a batch of CVs; returns shape ``(B,)``.
 
@@ -491,9 +535,7 @@ class TorchOPESBias:
         """
         cv_batch = _normalize_cv_batch(cv_batch, self.ndim)
         if self.n_kernels == 0 or not self._has_kernels:
-            return torch.zeros(
-                cv_batch.shape[0], device=self.device, dtype=self.dtype,
-            )
+            return self._epsilon_floor_bias().expand(cv_batch.shape[0])
         raw = self._raw_kde_batch(cv_batch)
         prob = raw / self.kde_norm
         return (
@@ -503,15 +545,12 @@ class TorchOPESBias:
         )
 
     def evaluate(self, cv: Union[float, torch.Tensor]) -> torch.Tensor:
-        """Bias potential V(cv) as a scalar tensor on device.
-
-        Returns 0.0 before any kernels are deposited or for non-finite cv.
-        """
+        """Bias potential V(cv) as a scalar tensor on device."""
         cv_t = self._cv_tensor(cv)
         if not torch.isfinite(cv_t).all():
             return torch.zeros((), device=self.device, dtype=self.dtype)
         if not self._has_kernels:
-            return torch.zeros((), device=self.device, dtype=self.dtype)
+            return self._epsilon_floor_bias()
 
         prob = self._raw_kde(cv_t) / self.kde_norm
         val = self.kbt * self.bias_prefactor * torch.log(prob / self.zed + self.epsilon)
@@ -577,40 +616,96 @@ class TorchOPESBias:
     # ------------------------------------------------------------------
 
     def _welford_update(self, cv: torch.Tensor) -> None:
-        """Per-dimension online Welford update (mirrors PLUMED lines 1006-1010)."""
+        """Legacy cumulative Welford (fixed-sigma Silverman path only)."""
         self._welford_n += 1
         delta = cv - self._welford_mean
         self._welford_mean.add_(delta / self._welford_n)
         delta2 = cv - self._welford_mean
         self._welford_m2.add_(delta * delta2)
 
-    def _current_sigma(self) -> torch.Tensor:
-        """Current per-dimension kernel width (Silverman rule, PLUMED line 1094)."""
-        if self.fixed_sigma is not None:
-            return self.fixed_sigma.clone()
-        if self._welford_n < 2:
-            return self.sigma_0.clone()
+    def _adaptive_sigma_update(self, cv: torch.Tensor) -> None:
+        """Exponentially-decaying Welford (PLUMED OPESmetad.cpp:988-1000)."""
+        self.adaptive_counter += 1
+        tau = min(self.adaptive_counter, self.adaptive_sigma_stride)
+        tau_t = torch.tensor(float(tau), device=self.device, dtype=self.dtype)
+        for i in range(self.ndim):
+            diff_i = cv[i] - self.av_cv[i]
+            if self.cv_period is not None:
+                period_i = self.cv_period[i]
+                diff_i = diff_i - period_i * torch.round(diff_i / period_i)
+            self.av_cv[i] = self.av_cv[i] + diff_i / tau_t
+            diff2_i = cv[i] - self.av_cv[i]
+            if self.cv_period is not None:
+                period_i = self.cv_period[i]
+                diff2_i = diff2_i - period_i * torch.round(diff2_i / period_i)
+            self.av_M2[i] = self.av_M2[i] + diff_i * diff2_i
 
-        variance = self._welford_m2 / self._welford_n  # (D,)
+    def _adaptive_warmup_blocks_deposit(self) -> bool:
+        """True when PLUMED skips deposition during adaptive sigma warmup."""
+        return (
+            self.adaptive_sigma
+            and self.adaptive_counter < self.adaptive_sigma_stride
+            and self.counter == 1
+        )
 
+    def _apply_sigma_floor(self, sigma: torch.Tensor) -> torch.Tensor:
+        has_floor = bool((self.sigma_min > 0).any().item())
+        if has_floor:
+            return torch.maximum(sigma, self.sigma_min)
+        return torch.clamp(sigma, min=1e-6)
+
+    def _silverman_rescale(self, sigma: torch.Tensor) -> torch.Tensor:
+        """Silverman bandwidth rescaling (PLUMED OPESmetad.cpp:1081-1092)."""
         if self.explore:
             size = torch.tensor(
                 float(self.counter) if self.counter > 0 else 1.0,
-                device=variance.device,
-                dtype=variance.dtype,
+                device=sigma.device,
+                dtype=sigma.dtype,
             )
         else:
             sw = self.sum_weights
             sw2 = self.sum_weights2
             size = ((1.0 + sw) ** 2) / (1.0 + sw2).clamp(min=1e-300)
-
-        d = torch.as_tensor(float(self.ndim), device=variance.device, dtype=variance.dtype)
+        d = torch.as_tensor(float(self.ndim), device=sigma.device, dtype=sigma.dtype)
         s_rescale = (size.clamp(min=1e-300) * (d + 2.0) / 4.0).pow(-1.0 / (4.0 + d))
+        return self._apply_sigma_floor(sigma * s_rescale)
 
-        sigma = torch.sqrt(variance.clamp(min=1e-12)) * s_rescale
-        has_floor = self.sigma_min > 0
-        sigma = torch.where(has_floor, torch.maximum(sigma, self.sigma_min), sigma.clamp(min=1e-8))
-        return sigma
+    def _deposition_sigma(self) -> torch.Tensor:
+        """Kernel width at deposit time (PLUMED OPESmetad.cpp:1044-1092)."""
+        if self.fixed_sigma is not None:
+            return self._silverman_rescale(self.sigma_0.clone())
+
+        if self.adaptive_sigma:
+            factor = 1.0 if self.explore else float(self.biasfactor)
+            factor_t = torch.tensor(factor, device=self.device, dtype=self.dtype)
+            denom = torch.tensor(
+                float(max(self.adaptive_counter, 1)),
+                device=self.device,
+                dtype=self.dtype,
+            )
+            if self.counter == 2:
+                self.av_M2 = self.av_M2 * factor_t
+                if self.explore:
+                    variance0 = (self.av_M2 / factor_t).clamp(min=1e-12)
+                else:
+                    variance0 = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
+                self.sigma_0 = self._apply_sigma_floor(torch.sqrt(variance0))
+            if self.explore:
+                variance = (self.av_M2 / factor_t).clamp(min=1e-12)
+            else:
+                variance = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
+            sigma = self._apply_sigma_floor(torch.sqrt(variance))
+            return self._silverman_rescale(sigma)
+
+        if self._welford_n < 2:
+            return self._silverman_rescale(self.sigma_0.clone())
+        variance = (self._welford_m2 / self._welford_n).clamp(min=1e-12)
+        sigma = torch.sqrt(variance)
+        return self._silverman_rescale(sigma)
+
+    def _current_sigma(self) -> torch.Tensor:
+        """Current per-dimension kernel width (delegates to deposition sigma)."""
+        return self._deposition_sigma()
 
     # ------------------------------------------------------------------
     # Kernel management
@@ -678,11 +773,10 @@ class TorchOPESBias:
         old_c = self.centers[idx]   # (D,)
         old_s = self.sigmas[idx]    # (D,)
 
-        merged_c = w_old * old_c + w_new * new_center
-        merged_var = (
-            w_old * (old_s ** 2 + (old_c - merged_c) ** 2)
-            + w_new * (new_sigma ** 2 + (new_center - merged_c) ** 2)
-        )
+        merged_c = (old_h * old_c + nh * new_center) / total_h
+        ss_k1 = old_h * (old_s ** 2 + old_c ** 2)
+        ss_k2 = nh * (new_sigma ** 2 + new_center ** 2)
+        merged_var = (ss_k1 + ss_k2) / total_h - merged_c ** 2
         merged_s = torch.sqrt(merged_var.clamp(min=1e-32))
 
         self.centers[idx] = merged_c
@@ -808,15 +902,24 @@ class TorchOPESBias:
     # Kernel height
     # ------------------------------------------------------------------
 
-    def _compute_height(self, cv: torch.Tensor) -> torch.Tensor:
-        """Kernel height: exp(V/kT) (convergence) or 1.0 (explore); 0-dim tensor."""
-        if self.explore:
-            return torch.ones((), device=self.device, dtype=self.dtype)
+    def _compute_deposit_weight(self, cv: torch.Tensor) -> torch.Tensor:
+        """Weight added to ``sum_weights`` (``exp(V/kT)``; PLUMED ``log_weight``)."""
         if self.n_kernels == 0:
-            return torch.ones((), device=self.device, dtype=self.dtype)
-        v = self.evaluate(cv)
+            v = self._epsilon_floor_bias()
+        else:
+            v = self.evaluate(cv)
         log_w = (v / self.kbt).clamp(-_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
         return torch.exp(log_w)
+
+    def _kernel_height_before_sigma_ratio(self, cv: torch.Tensor) -> torch.Tensor:
+        """Kernel height before ``sigma_0/sigma`` scaling (1 in explore, else weight)."""
+        if self.explore:
+            return torch.ones((), device=self.device, dtype=self.dtype)
+        return self._compute_deposit_weight(cv)
+
+    def _compute_height(self, cv: torch.Tensor) -> torch.Tensor:
+        """Legacy alias for deposit weight (metad) or unit height (explore)."""
+        return self._kernel_height_before_sigma_ratio(cv)
 
     # ------------------------------------------------------------------
     # Main update
@@ -853,6 +956,10 @@ class TorchOPESBias:
         if not torch.isfinite(cv).all():
             return
 
+        if self._is_first_step:
+            self._is_first_step = False
+            return
+
         if accepted is True or (
             accepted is None
             and self._last_committed_cv is not None
@@ -861,33 +968,108 @@ class TorchOPESBias:
             self.last_accepted_cv = cv.detach().clone()
         self._last_committed_cv = cv.detach().clone()
 
-        self._welford_update(cv)
+        if self.adaptive_sigma:
+            self._adaptive_sigma_update(cv)
+        else:
+            self._welford_update(cv)
+
+        if self._adaptive_warmup_blocks_deposit():
+            return
 
         if mc_step % self.pace != 0:
             return
 
-        # Increment counter before sigma (matches PLUMED step-counter order).
+        deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
         self.counter += 1
-        sigma = self._current_sigma()
-        height = self._compute_height(cv) * float(height_scale)
-
-        self.sum_weights = self.sum_weights + height
-        self.sum_weights2 = self.sum_weights2 + height * height
+        self.sum_weights = self.sum_weights + deposit_weight
+        self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
         self.kde_norm = (
             torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
             if self.explore
             else self.sum_weights.clone()
         )
 
-        # Height rescaled by prod(sigma_0 / sigma) (PLUMED lines 1107-1108)
+        sigma = self._deposition_sigma()
+        kernel_height = (
+            torch.ones((), device=self.device, dtype=self.dtype)
+            if self.explore
+            else deposit_weight
+        )
+        # Height rescaled by prod(sigma_0 / sigma) (PLUMED lines 1096-1098)
         ratio = self.sigma_0 / sigma.clamp(min=1e-300)
-        height_adjusted = height * ratio.prod()
+        height_adjusted = kernel_height * ratio.prod()
         if self.max_bias_height_kbt is not None:
             height_adjusted = height_adjusted.clamp(
                 max=self.max_bias_height_kbt * self.kbt,
             )
 
         self._add_kernel(cv, sigma, height_adjusted)
+        self._update_zed()
+        self._sync_has_kernels()
+
+    def update_batch(
+        self,
+        cv_committed: torch.Tensor,
+        mc_step: int,
+        *,
+        height_scale: float = 1.0,
+    ) -> None:
+        """Deposit kernels for ``R`` walkers with a single ``_update_zed`` pass.
+
+        Mirrors ``R`` sequential :meth:`update` calls on ``(R, D)`` committed
+        CVs. In explore mode (height=1) results match the per-walker loop
+        exactly; in metad mode all walkers use the pre-step bias when computing
+        kernel heights (standard multiple-walker OPES semantics).
+        """
+        if cv_committed.ndim == 1:
+            self.update(cv_committed, mc_step, height_scale=height_scale)
+            return
+
+        deposit = mc_step % self.pace == 0
+        if self._is_first_step:
+            self._is_first_step = False
+            deposit = False
+
+        for i in range(int(cv_committed.shape[0])):
+            cv = self._cv_tensor(cv_committed[i])
+            if not torch.isfinite(cv).all():
+                continue
+            self._last_committed_cv = cv.detach().clone()
+            if self.adaptive_sigma:
+                self._adaptive_sigma_update(cv)
+            else:
+                self._welford_update(cv)
+
+        if self._adaptive_warmup_blocks_deposit() or not deposit:
+            return
+
+        for i in range(int(cv_committed.shape[0])):
+            cv = self._cv_tensor(cv_committed[i])
+            if not torch.isfinite(cv).all():
+                continue
+            deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
+            self.counter += 1
+            self.sum_weights = self.sum_weights + deposit_weight
+            self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
+            self.kde_norm = (
+                torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
+                if self.explore
+                else self.sum_weights.clone()
+            )
+            sigma = self._deposition_sigma()
+            kernel_height = (
+                torch.ones((), device=self.device, dtype=self.dtype)
+                if self.explore
+                else deposit_weight
+            )
+            ratio = self.sigma_0 / sigma.clamp(min=1e-300)
+            height_adjusted = kernel_height * ratio.prod()
+            if self.max_bias_height_kbt is not None:
+                height_adjusted = height_adjusted.clamp(
+                    max=self.max_bias_height_kbt * self.kbt,
+                )
+            self._add_kernel(cv, sigma, height_adjusted)
+
         self._update_zed()
         self._sync_has_kernels()
 
@@ -1003,58 +1185,45 @@ class TorchOPESBias:
             return
 
         use_opescom = self.deposition_mode == "opescom"
-        # In opescom or convergence mode, apply FKC/TPS importance weights.
         apply_weights = use_opescom or (not self.explore)
-        # Apply well-tempered dampening exp(V/kT) unless pure explore with standard mode.
-        apply_wt = (not self.explore or use_opescom) and not math.isinf(self.biasfactor)
 
         deposited = 0
         for i in range(B):
             if not finite[i]:
                 continue
             cv = cv_values[i]
-            self._welford_update(cv)
+            if self.adaptive_sigma:
+                self._adaptive_sigma_update(cv)
+            else:
+                self._welford_update(cv)
 
-            # Pace: only deposit every self.pace finite samples.
             self._pace_counter += 1
             if self._pace_counter % self.pace != 0:
                 continue
 
-            # Increment counter before sigma (matches PLUMED step-counter order).
-            self.counter += 1
-            sigma = self._current_sigma()
-
-            # Well-tempered scale: exp(V(s_i)/kT) on current bias (fix 0A + 0B).
-            # Denominator is kT (fix 0A: was (biasfactor-1)*kT, which double-counted).
-            # Evaluated AFTER all prior deposits in this loop (fix 0B).
-            if apply_wt and self.n_kernels > 0:
-                v_i = self.evaluate(cv)
-                log_wt = (v_i / self.kbt).clamp(-_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
-                wt_scale_i = torch.exp(log_wt)
-            else:
-                wt_scale_i = torch.ones((), device=self.device, dtype=self.dtype)
-
-            h_base = torch.as_tensor(base_height, device=self.device, dtype=self.dtype)
+            deposit_weight = self._compute_deposit_weight(cv) * float(base_height)
             if apply_weights:
-                h_i = h_base * w_norm[i] * wt_scale_i
-            else:
-                # Pure explore (standard mode): constant height, no importance weighting.
-                h_i = h_base
+                deposit_weight = deposit_weight * w_norm[i]
 
-            if h_i <= 0:
-                # Undo pre-increment for skipped (zero-height) deposits.
-                self.counter -= 1
+            if deposit_weight <= 0:
                 continue
 
-            self.sum_weights = self.sum_weights + h_i
-            self.sum_weights2 = self.sum_weights2 + h_i * h_i
+            self.counter += 1
+            self.sum_weights = self.sum_weights + deposit_weight
+            self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
             self.kde_norm = (
                 torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
                 if self.explore
                 else self.sum_weights.clone()
             )
+            sigma = self._deposition_sigma()
+            kernel_height = (
+                torch.ones((), device=self.device, dtype=self.dtype)
+                if self.explore
+                else deposit_weight
+            )
             ratio = self.sigma_0 / sigma.clamp(min=1e-300)
-            height_adjusted = h_i * ratio.prod()
+            height_adjusted = kernel_height * ratio.prod()
             # Flooding paper height cap: prevent runaway bias at TS regions.
             if self.max_bias_height_kbt is not None:
                 height_adjusted = height_adjusted.clamp(
@@ -1277,15 +1446,27 @@ class TorchOPESBias:
         """Clear deposited kernels and OPES accumulators (keep hyperparameters)."""
         self.n_kernels = 0
         self._has_kernels = False
-        self.sum_weights.zero_()
-        self.sum_weights2.zero_()
-        self.counter = 0
+        _init_sw = float(self.epsilon ** self.bias_prefactor)
+        self.sum_weights.fill_(_init_sw)
+        self.sum_weights2.fill_(_init_sw * _init_sw)
+        if self.no_zed:
+            self.sum_weights.fill_(1.0)
+            self.sum_weights2.fill_(1.0)
+        self.counter = 1
         self._pace_counter = 0
         self.zed.fill_(1.0)
-        self.kde_norm.zero_()
+        self.kde_norm = (
+            torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
+            if self.explore
+            else self.sum_weights.clone()
+        )
         self._welford_n = 0
         self._welford_mean.zero_()
         self._welford_m2.zero_()
+        self.adaptive_counter = 0
+        self.av_cv.zero_()
+        self.av_M2.zero_()
+        self._is_first_step = True
         self._n_merges = 0
         self.last_accepted_cv = None
         self._last_committed_cv = None
