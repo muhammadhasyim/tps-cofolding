@@ -17,10 +17,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 __all__ = [
+    "AMAROPotential",
+    "AmberGBPotential",
     "BoltzSamplerCore",
     "BoltzSnapshot",
-    "TrajFrame",
+    "Model",
+    "System",
+    "TPSIntegrator",
     "TorchOPESBias",
+    "TorchOPESPotential",
+    "TrajFrame",
+    "WallPotential",
     "boltz_snapshot_descriptor",
     "models",
     "run_tps_gpu",
@@ -28,8 +35,28 @@ __all__ = [
     "training",
 ]
 
+_API_EXPORTS = {
+    "Model",
+    "System",
+    "TPSIntegrator",
+    "TorchOPESPotential",
+    "WallPotential",
+    "AmberGBPotential",
+    "AMAROPotential",
+    "Potential",
+    "Topology",
+}
+
 
 def __getattr__(name: str) -> Any:
+    if name == "Topology":
+        from tps_cofolding.api.topology import Topology
+
+        return Topology
+    if name in _API_EXPORTS:
+        from tps_cofolding import api as _api
+
+        return getattr(_api, name)
     if name in (
         "BoltzSamplerCore",
         "BoltzSnapshot",
@@ -66,6 +93,15 @@ def __getattr__(name: str) -> Any:
 
 
 if TYPE_CHECKING:
+    from tps_cofolding.api import (
+        AMAROPotential,
+        AmberGBPotential,
+        Model,
+        System,
+        TPSIntegrator,
+        TorchOPESPotential,
+        WallPotential,
+    )
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
     from tps_cofolding.backends.boltz.snapshot import BoltzSnapshot, TrajFrame, boltz_snapshot_descriptor
     from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
