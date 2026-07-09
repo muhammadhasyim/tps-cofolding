@@ -1,0 +1,7 @@
+# Alanine dipeptide (ACE-ALA-NME proxy) for OneOPES φ/ψ Ramachandran benchmarks.
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: AA
+      msa: empty

@@ -1,0 +1,52 @@
+# OneOPES alanine dipeptide (paper: bias ψ only, SIGMA=0.2, PACE=5000).
+# Reference: third_party/plumed_studies/oneopes/Alanine/OneOPES/
+name: oneopes_alanine
+system:
+  benchmark: alanine
+  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine
+  diffusion_steps: 32
+  energy_backend: openmm
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  native_cache_dir: cache/bm_targets/alanine
+  native_pdb: third_party/plumed_studies/oneopes/Alanine/OneOPES/0/input.ala2.pdb
+  fes:
+    reweight_cv: phi
+    cv_names: [phi, psi]
+    grid_min: -3.14
+    grid_max: 3.14
+    n_bins: 100
+    burnin_fraction: 0.1
+    period: 6.283185307179586
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 5000
+  cvs: [psi]
+  params:
+    barrier: 50.0
+    sigma: 0.2
+replicas:
+  exchange_interval: 500
+  configs:
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+      multithermal_temp_max: 600
+    - kbt: 2.4943398
+      multithermal_temp_max: 600
+    - kbt: 2.4943398
+      multithermal_temp_max: 600
+    - kbt: 2.4943398
+      multithermal_temp_max: 600
