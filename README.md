@@ -12,6 +12,27 @@ Primary model FES metric: **OPES kernel STATE** (PLUMED `FES_from_State` parity)
 
 **Boltzmann sampling** (physical `U(x)` in TPS Metropolis + bias undo) is documented in [`docs/boltzmann_sampling.md`](docs/boltzmann_sampling.md).
 
+## OpenMM-style API (recommended)
+
+Script TPS+OPES MCMC with an OpenMM-shaped surface (`Model` → `System.addPotential` → `Simulation.step`). See [`docs/openmm_style_api.md`](docs/openmm_style_api.md).
+
+```python
+from tps_cofolding import Model, TPSIntegrator, TorchOPESPotential
+from tps_cofolding.app import Simulation, Topology, StateDataReporter
+
+topology = Topology.from_yaml("data/boltz_yamls/torchmd/chignolin.yaml")
+model = Model("boltz-2")
+system = model.createSystem(topology, device="cuda:0")
+system.setCollectiveVariables(["rg", "rmsd"], reference_coords=native, ca_indices=ca)
+system.addPotential(TorchOPESPotential(cvs=("rg", "rmsd"), barrier=50.0, biasfactor=10.0))
+sim = Simulation(topology, system, TPSIntegrator(temperature=300.0))
+sim.step(1000)
+```
+
+Dry-run without GPU: `python examples/openmm_style_tps.py --dry-run`.
+
+The campaign YAML / `run_tps_fes` path remains available for benchmark suite automation (advanced/internal).
+
 ### Backend / Boltzmann capability matrix
 
 | Backend | Explicit H | Boltzmann energy (auto) | Status |
