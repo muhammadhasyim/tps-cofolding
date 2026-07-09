@@ -32,3 +32,6 @@
 [submodule "third_party/GB99dms"]
 	path = third_party/GB99dms
 	url = https://github.com/greener-group/GB99dms.git
+[submodule "third_party/openmm-plumed"]
+	path = third_party/openmm-plumed
+	url = https://github.com/openmm/openmm-plumed.git
