@@ -61,8 +61,15 @@ def test_read_plumed_state_reference() -> None:
     assert float(state["zed"]) > 0.0
 
 
+def test_kernels_only_load_requires_explicit_defaults() -> None:
+    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+
+    with pytest.raises(ValueError, match="missing required OPES scalars"):
+        read_plumed_kernels_state(_KERNELS_REF, assume_defaults=False)
+
+
 def test_read_plumed_kernels_reference() -> None:
-    state = read_plumed_kernels_state(_KERNELS_REF)
+    state = read_plumed_kernels_state(_KERNELS_REF, assume_defaults=True)
     assert state["explore"] is False
     assert len(state["kernels"]) >= 1
     assert state["cv_names"] == ["phi", "psi"]

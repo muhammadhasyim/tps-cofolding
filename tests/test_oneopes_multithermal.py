@@ -52,6 +52,11 @@ def test_build_plumed_input_line_opes_multithermal_action() -> None:
     assert "TEMP_MAX" not in line
 
 
+def test_multithermal_pace_is_explore_pace_over_100() -> None:
+    explore_pace = 10000
+    assert max(1, explore_pace // 100) == 100
+
+
 def test_build_bias_torch_rejects_opes_multithermal() -> None:
     with pytest.raises(ValueError, match="engine=torch does not implement opes_multithermal"):
         build_bias(

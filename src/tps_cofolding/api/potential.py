@@ -28,7 +28,7 @@ class TorchOPESPotential(Potential):
         *,
         cvs: tuple[str, ...] | None = None,
         barrier: float = 5.0,
-        biasfactor: float = 10.0,
+        biasfactor: float | None = None,
         pace: int = 1,
         sigma: Any = None,
         explore: bool = False,
@@ -39,7 +39,9 @@ class TorchOPESPotential(Potential):
         self.pace = int(pace)
         self.explore = bool(explore)
         self.kbt = kbt
-        self._params: dict[str, Any] = {"barrier": barrier, "biasfactor": biasfactor, **params}
+        self._params: dict[str, Any] = {"barrier": barrier, **params}
+        if biasfactor is not None:
+            self._params["biasfactor"] = biasfactor
         if sigma is not None:
             self._params["sigma"] = sigma
 

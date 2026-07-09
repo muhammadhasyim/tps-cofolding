@@ -162,8 +162,7 @@ def test_stage_d_torch_vs_golden() -> None:
         v_torch,
         golden["bias_grid"],
         label="golden bias grid stage_d",
-        rtol=0.15,
-        atol=8.0,
+        **TOL_BIAS,
     )
 
 
@@ -199,8 +198,30 @@ def test_stage_d_explore_live_parity(tmp_path: Path) -> None:
         v_torch = bias_grid_torch(torch_bias, grid)
         v_plumed = bias_grid_plumed(plumed_bias, grid)
 
-    # Explore merge/Zed bookkeeping can drift on long streams; see opes_gpu docstring.
-    assert_arrays_close(v_plumed, v_torch, label="bias grid stage_d", rtol=0.15, atol=8.0)
+    # Explore merge/Zed bookkeeping can drift slightly on long streams; see opes_gpu docstring.
+    assert_arrays_close(v_plumed, v_torch, label="bias grid stage_d", **TOL_BIAS)
+
+
+@requires_opes
+def test_stage_d_explore_strict_live_parity(tmp_path: Path) -> None:
+    """Stage D explore adaptive: strict parity (atol<=0.5 kBT) vs live PLUMED."""
+    scenario = _scenario("stage_d_explore_adaptive")
+    torch_bias = build_torch_bias(scenario)
+    drive_cv_stream_torch(torch_bias, scenario)
+
+    with build_plumed_bias(scenario, tmp_path) as plumed_bias:
+        drive_cv_stream_plumed(plumed_bias, scenario)
+        grid = make_bias_grid_1d(0.05, 0.45, 41)
+        v_torch = bias_grid_torch(torch_bias, grid)
+        v_plumed = bias_grid_plumed(plumed_bias, grid)
+
+    assert_arrays_close(
+        v_plumed,
+        v_torch,
+        label="bias grid stage_d strict",
+        rtol=TOL_BIAS["rtol"],
+        atol=0.5,
+    )
 
 
 @requires_opes
@@ -220,6 +241,74 @@ def test_stage_e_state_fes_roundtrip(tmp_path: Path) -> None:
     fes_torch = fes_state_grid_2d(torch_bias.state_dict(), xs, ys)
     fes_plumed = estimate_fes_from_plumed_state(state_path, xs, ys)
     assert_arrays_close(fes_plumed, fes_torch, label="FES from STATE", rtol=1e-3, atol=0.05)
+
+
+def test_default_biasfactor_is_barrier_over_kbt() -> None:
+    """Default biasfactor matches PLUMED OPESmetad.cpp:388 (BARRIER/kBT)."""
+    kbt = 2.4943398
+    barrier = 5.0
+    bias = TorchOPESBias(barrier=barrier, kbt=kbt, device="cpu")
+    assert bias.biasfactor == pytest.approx(barrier / kbt, rel=1e-6, abs=1e-3)
+
+
+def test_merge_kernel_at_uses_min_image_for_periodic_cvs() -> None:
+    """Periodic merge uses min-image center (PLUMED OPESmetad.cpp:1685-1697)."""
+    import math
+
+    bias = TorchOPESBias(
+        ndim=1,
+        kbt=1.0,
+        biasfactor=10.0,
+        compression_threshold=2.0,
+        cv_period=2 * math.pi,
+        device="cpu",
+    )
+    c_near_pi = torch.tensor([math.pi - 0.05], dtype=torch.float64)
+    c_near_neg_pi = torch.tensor([-math.pi + 0.05], dtype=torch.float64)
+    sigma = torch.tensor([0.5], dtype=torch.float64)
+    bias._add_kernel(c_near_pi, sigma, 1.0)
+    bias._merge_kernel_at(0, c_near_neg_pi, sigma, 1.0)
+    merged = float(bias.centers[0, 0])
+    assert abs(merged - (math.pi - 0.05)) < 0.15 or abs(merged + (math.pi - 0.05)) < 0.15
+
+
+def test_fixed_sigma_no_shrink_skips_silverman() -> None:
+    """FIXED_SIGMA skips Silverman rescaling (PLUMED OPESmetad.cpp:1081-1091)."""
+    bias = TorchOPESBias(
+        ndim=1,
+        kbt=1.0,
+        barrier=5.0,
+        biasfactor=10.0,
+        fixed_sigma=0.2,
+        fixed_sigma_no_shrink=True,
+        device="cpu",
+    )
+    sigma = bias._deposition_sigma()
+    assert float(sigma[0]) == pytest.approx(0.2, rel=1e-6, abs=1e-9)
+
+
+def test_save_load_roundtrip_adaptive_state(tmp_path: Path) -> None:
+    """Adaptive sigma accumulators survive save/load restart."""
+    bias = TorchOPESBias(
+        ndim=1,
+        kbt=2.4943398,
+        barrier=5.0,
+        biasfactor=10.0,
+        device="cpu",
+    )
+    for step, cv_val in enumerate([0.1, 0.2, 0.25, 0.3], start=1):
+        bias.update(torch.tensor([cv_val], dtype=torch.float64), step)
+    assert bias.adaptive_counter > 0
+    assert float(bias.av_M2.sum()) > 0.0
+    sigma_before = bias.sigma_0.clone()
+
+    path = tmp_path / "adaptive_state.json"
+    bias.save_state(path)
+    restored = TorchOPESBias.load_state(path, device="cpu")
+    assert restored.adaptive_counter == bias.adaptive_counter
+    assert restored.av_cv.tolist() == pytest.approx(bias.av_cv.tolist())
+    assert restored.av_M2.tolist() == pytest.approx(bias.av_M2.tolist())
+    assert restored.sigma_0.tolist() == pytest.approx(sigma_before.tolist())
 
 
 def test_golden_files_committed() -> None:

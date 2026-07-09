@@ -148,13 +148,20 @@ def _parse_state_block(lines: Sequence[str], start: int, end: int) -> dict[str, 
     return meta
 
 
-def _parse_kernels_block(lines: Sequence[str], start: int, end: int) -> dict[str, Any]:
+def _parse_kernels_block(
+    lines: Sequence[str],
+    start: int,
+    end: int,
+    *,
+    assume_defaults: bool = False,
+) -> dict[str, Any]:
     """Parse one OPES ``*_kernels`` block (PLUMED ``FILE=KERNELS`` format)."""
     header = lines[start]
     if len(header.split()) < 7:
         raise ValueError(f"unsupported KERNELS FIELDS header: {header!r}")
     ncv, cv_names = _infer_ndim_from_fields_header(header)
     explore = False
+    explicit_scalars: set[str] = set()
     meta: dict[str, Any] = {
         "ndim": ncv,
         "cv_names": cv_names,
@@ -174,6 +181,11 @@ def _parse_kernels_block(lines: Sequence[str], start: int, end: int) -> dict[str
                 explore = "EXPLORE" in val.upper()
             elif key == "biasfactor":
                 meta[key] = math.inf if val.lower() == "inf" else float(val)
+                explicit_scalars.add(key)
+            elif key in {"zed", "counter", "sum_weights", "sum_weights2"}:
+                parsed = _parse_float_value(val)
+                meta[key] = parsed if isinstance(parsed, str) else float(parsed)
+                explicit_scalars.add(key)
             else:
                 parsed = _parse_float_value(val)
                 meta[key] = parsed if isinstance(parsed, str) else float(parsed)
@@ -217,6 +229,13 @@ def _parse_kernels_block(lines: Sequence[str], start: int, end: int) -> dict[str
         meta.setdefault("sum_weights", float(sum(k["height"] for k in kernels)) or 1.0)
     meta.setdefault("sum_weights2", meta["sum_weights"])
     meta.setdefault("zed", 1.0)
+    required = {"zed", "counter", "sum_weights"}
+    missing = required - explicit_scalars
+    if missing and not assume_defaults:
+        raise ValueError(
+            "KERNELS block missing required OPES scalars "
+            f"{sorted(missing)}; pass assume_defaults=True to use approximate values",
+        )
     meta.setdefault("sigma_min", [0.0] * ncv)
     meta.setdefault("welford_n", 0)
     meta.setdefault("welford_mean", [0.0] * ncv)
@@ -236,7 +255,11 @@ def _parse_kernels_block(lines: Sequence[str], start: int, end: int) -> dict[str
     return meta
 
 
-def read_plumed_kernels_state(path: Path | str) -> dict[str, Any]:
+def read_plumed_kernels_state(
+    path: Path | str,
+    *,
+    assume_defaults: bool = False,
+) -> dict[str, Any]:
     """Parse a PLUMED OPES ``STATE_WFILE`` or ``FILE=KERNELS`` artifact.
 
     Returns a dict compatible with :meth:`TorchOPESBias.load_state_dict` /
@@ -260,7 +283,9 @@ def read_plumed_kernels_state(path: Path | str) -> dict[str, Any]:
         "",
     )
     if "_kernels" in action_line:
-        return _parse_kernels_block(text, start, end)
+        return _parse_kernels_block(
+            text, start, end, assume_defaults=assume_defaults,
+        )
     if "_state" in action_line:
         return _parse_state_block(text, start, end)
 

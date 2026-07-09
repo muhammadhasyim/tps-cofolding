@@ -165,6 +165,8 @@ def build_bias(
                 opes_kwargs["fixed_sigma"] = params["fixed_sigma"]
             elif "sigma" in params:
                 opes_kwargs["fixed_sigma"] = params["sigma"]
+            if "fixed_sigma_no_shrink" in params:
+                opes_kwargs["fixed_sigma_no_shrink"] = bool(params["fixed_sigma_no_shrink"])
             if "sigma_min" in params:
                 opes_kwargs["sigma_min"] = params["sigma_min"]
             if "no_zed" in params:
@@ -179,11 +181,18 @@ def build_bias(
                 opes_kwargs["kernel_cutoff"] = float(params["kernel_cutoff"])
             if "nlist_distance" in params:
                 opes_kwargs["nlist_distance"] = float(params["nlist_distance"])
+            barrier = float(params.get("barrier", 5.0))
+            biasfactor_raw = params.get("biasfactor")
+            biasfactor = (
+                float(biasfactor_raw)
+                if biasfactor_raw is not None
+                else barrier / float(kbt)
+            )
             main = TorchOPESBias(
                 ndim=ndim,
                 kbt=float(kbt),
-                barrier=float(params.get("barrier", 5.0)),
-                biasfactor=float(params.get("biasfactor", 10.0)),
+                barrier=barrier,
+                biasfactor=biasfactor,
                 pace=int(pace),
                 explore=(method == "opes_explore"),
                 device=device,
@@ -202,6 +211,31 @@ def build_bias(
         from tps_cofolding.physics.bias.plumed_bias import PlumedBias
 
         plumed_cvs = composite_cv_names if wall_specs else cv_names
+        if method == "oneopes_composite":
+            from tps_cofolding.physics.bias.plumed_composite import build_oneopes_plumed_bias
+
+            rep_idx = int(params.get("replica_index", 0))
+            return build_oneopes_plumed_bias(
+                rep_idx,
+                explore_cvs=plumed_cvs,
+                explore_params={k: v for k, v in params.items() if k not in {
+                    "replica_index", "multithermal_temp_max", "walkers_mpi", "oneopes_mode",
+                }},
+                explore_pace=int(pace),
+                walls=wall_specs,
+                multithermal_temp_max=params.get("multithermal_temp_max"),
+                multithermal_pace=params.get("multithermal_pace"),
+                aux_cvs=params.get("aux_cvs"),
+                aux_params=params.get("aux_params"),
+                mode=str(params.get("oneopes_mode", "oneopes_multicv" if params.get("aux_cvs") else "oneopes")),
+                walkers_mpi=bool(params.get("walkers_mpi", False)),
+                kbt=float(kbt),
+                work_dir=engine_kwargs.get("work_dir"),
+                opes_module_path=engine_kwargs.get("opes_module_path"),
+                kernel=engine_kwargs.get("kernel"),
+                log_file=engine_kwargs.get("log_file"),
+                mpi_comm=engine_kwargs.get("mpi_comm"),
+            )
         if method == "opes_multithermal" and len(plumed_cvs) == 0:
             plumed_cvs = (str(params.get("energy_cv", "ene")),)
         return PlumedBias(

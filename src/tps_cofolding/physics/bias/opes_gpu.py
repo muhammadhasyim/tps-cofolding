@@ -29,12 +29,9 @@ Intentional torch-only extensions (not PLUMED-parity targets):
 ``max_bias_height_kbt``, ``deposition_mode="opescom"``, ``batch_update`` FKC
 importance weighting, and multi-walker ``update_batch`` (single ``_update_zed``).
 Residual tolerances in parity tests (~1e-4 bias, ~1e-5 kernels) reflect
-recursive-merge tie order and float64 host sync boundaries. Explore-mode
-``OPES_METAD_EXPLORE`` adaptive sigma uses ``sqrt(av_M2/gamma_factor)`` without
-an extra ``/adaptive_counter`` divisor (PLUMED explore behaviour; metad still
-uses ``/adaptive_counter/biasfactor``). Long explore streams can show larger
-bias-grid drift (~8 kBT) from PLUMED's incremental ``Zed`` merge bookkeeping vs
-torch's full pairwise ``_update_zed`` refresh.
+recursive-merge tie order and float64 host sync boundaries. Long explore streams
+can show modest bias-grid drift from PLUMED's incremental ``Zed`` merge bookkeeping
+vs torch's full pairwise ``_update_zed`` refresh.
 """
 
 from __future__ import annotations
@@ -74,6 +71,12 @@ def _ensure_1d(v: Union[float, torch.Tensor, Sequence[float]], ndim: int, device
     if t.shape != (ndim,):
         raise ValueError(f"Expected CV of shape ({ndim},), got {t.shape}")
     return t
+
+
+def _bring_back_in_pbc(center: torch.Tensor, period: torch.Tensor) -> torch.Tensor:
+    """Map periodic CV coordinates into the primary cell (PLUMED bringBackInPbc)."""
+    period = period.to(device=center.device, dtype=center.dtype)
+    return center - period * torch.round(center / period)
 
 
 def _apply_min_image(delta: torch.Tensor, period: torch.Tensor) -> torch.Tensor:
@@ -157,13 +160,14 @@ class TorchOPESBias:
         ndim: int = 1,
         kbt: float = 1.0,
         barrier: float = 5.0,
-        biasfactor: float = 10.0,
+        biasfactor: float | None = None,
         epsilon: float | None = None,
         kernel_cutoff: float | None = None,
         compression_threshold: float = 1.0,
         pace: int = 1,
         sigma_min: float | torch.Tensor = 0.0,
         fixed_sigma: float | torch.Tensor | None = None,
+        fixed_sigma_no_shrink: bool = False,
         explore: bool = False,
         cv_period: float | torch.Tensor | None = None,
         no_zed: bool = False,
@@ -177,7 +181,12 @@ class TorchOPESBias:
         self.ndim = max(1, int(ndim))
         self.kbt = float(kbt)
         self.barrier = float(barrier)
-        self.biasfactor = float(biasfactor)
+        if biasfactor is None:
+            if self.kbt <= 0:
+                raise ValueError("kbt must be positive when biasfactor is omitted")
+            self.biasfactor = self.barrier / self.kbt
+        else:
+            self.biasfactor = float(biasfactor)
         self.explore = bool(explore)
         self.device = torch.device(device)
         self.dtype = dtype
@@ -243,6 +252,7 @@ class TorchOPESBias:
             _ensure_1d(fixed_sigma, self.ndim, self.device, self.dtype)
             if fixed_sigma is not None else None
         )
+        self.fixed_sigma_no_shrink = bool(fixed_sigma_no_shrink)
 
         # ----- sigma_0 (PLUMED: explicit SIGMA -> sigma0_; else sqrt(2*barrier/kbt)) -----
         if self.fixed_sigma is not None:
@@ -673,34 +683,41 @@ class TorchOPESBias:
     def _deposition_sigma(self) -> torch.Tensor:
         """Kernel width at deposit time (PLUMED OPESmetad.cpp:1044-1092)."""
         if self.fixed_sigma is not None:
-            return self._silverman_rescale(self.sigma_0.clone())
+            sigma = self._apply_sigma_floor(self.sigma_0.clone())
+            if self.fixed_sigma_no_shrink:
+                return sigma
+            return self._silverman_rescale(sigma)
 
         if self.adaptive_sigma:
             factor = 1.0 if self.explore else float(self.biasfactor)
             factor_t = torch.tensor(factor, device=self.device, dtype=self.dtype)
+            bf_t = torch.tensor(float(self.biasfactor), device=self.device, dtype=self.dtype)
             denom = torch.tensor(
                 float(max(self.adaptive_counter, 1)),
                 device=self.device,
                 dtype=self.dtype,
             )
             if self.counter == 2:
-                self.av_M2 = self.av_M2 * factor_t
-                if self.explore:
-                    variance0 = (self.av_M2 / factor_t).clamp(min=1e-12)
-                else:
-                    variance0 = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
+                # PLUMED OPESmetad.cpp:1047-1056 — first deposit scales av_M2 by
+                # biasfactor even in explore mode (factor=1 for sigma divisor).
+                self.av_M2 = self.av_M2 * bf_t
+                variance0 = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
                 self.sigma_0 = self._apply_sigma_floor(torch.sqrt(variance0))
-            if self.explore:
-                variance = (self.av_M2 / factor_t).clamp(min=1e-12)
-            else:
-                variance = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
+            variance = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
             sigma = self._apply_sigma_floor(torch.sqrt(variance))
+            if self.fixed_sigma_no_shrink:
+                return sigma
             return self._silverman_rescale(sigma)
 
         if self._welford_n < 2:
-            return self._silverman_rescale(self.sigma_0.clone())
+            sigma = self._silverman_rescale(self.sigma_0.clone())
+            if self.fixed_sigma_no_shrink:
+                return self._apply_sigma_floor(self.sigma_0.clone())
+            return sigma
         variance = (self._welford_m2 / self._welford_n).clamp(min=1e-12)
         sigma = torch.sqrt(variance)
+        if self.fixed_sigma_no_shrink:
+            return self._apply_sigma_floor(sigma)
         return self._silverman_rescale(sigma)
 
     def _current_sigma(self) -> torch.Tensor:
@@ -770,14 +787,21 @@ class TorchOPESBias:
         w_old = old_h / total_h
         w_new = nh / total_h
 
-        old_c = self.centers[idx]   # (D,)
+        old_c = self.centers[idx].clone()   # (D,)
         old_s = self.sigmas[idx]    # (D,)
+
+        if self.cv_period is not None:
+            delta = _apply_min_image(old_c - new_center, self.cv_period)
+            old_c = new_center + delta
 
         merged_c = (old_h * old_c + nh * new_center) / total_h
         ss_k1 = old_h * (old_s ** 2 + old_c ** 2)
         ss_k2 = nh * (new_sigma ** 2 + new_center ** 2)
         merged_var = (ss_k1 + ss_k2) / total_h - merged_c ** 2
         merged_s = torch.sqrt(merged_var.clamp(min=1e-32))
+
+        if self.cv_period is not None:
+            merged_c = _bring_back_in_pbc(merged_c, self.cv_period)
 
         self.centers[idx] = merged_c
         self.sigmas[idx] = merged_s
@@ -1302,6 +1326,10 @@ class TorchOPESBias:
             "pace": self.pace,
             "sigma_min": self.sigma_min.cpu().tolist(),
             "fixed_sigma": self.fixed_sigma.cpu().tolist() if self.fixed_sigma is not None else None,
+            "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
+            "adaptive_counter": self.adaptive_counter,
+            "av_cv": self.av_cv.cpu().tolist(),
+            "av_M2": self.av_M2.cpu().tolist(),
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,
@@ -1383,6 +1411,7 @@ class TorchOPESBias:
             deposition_mode=state.get("deposition_mode", "standard"),
             max_bias_height_kbt=state.get("max_bias_height_kbt", None),
             no_zed=bool(state.get("no_zed", False)),
+            fixed_sigma_no_shrink=bool(state.get("fixed_sigma_no_shrink", False)),
             cv_period=state.get("cv_period"),
             nlist_distance=state.get("nlist_distance"),
             device=device,
@@ -1413,6 +1442,12 @@ class TorchOPESBias:
         # sigma_0 from saved state
         s0 = _load_list("sigma_0", [math.sqrt(2.0 * float(state["barrier"]) / float(state["kbt"]))] * ndim)
         bias.sigma_0 = torch.tensor(s0, device=bias.device, dtype=dtype)
+
+        bias.adaptive_counter = int(state.get("adaptive_counter", 0))
+        av_cv = _load_list("av_cv", [0.0] * ndim)
+        av_m2 = _load_list("av_M2", [0.0] * ndim)
+        bias.av_cv = torch.tensor(av_cv, device=bias.device, dtype=dtype)
+        bias.av_M2 = torch.tensor(av_m2, device=bias.device, dtype=dtype)
 
         # Restore kernels
         kernels = state.get("kernels", [])
@@ -1490,6 +1525,10 @@ class TorchOPESBias:
                 self.fixed_sigma.detach().cpu().tolist()
                 if self.fixed_sigma is not None else None
             ),
+            "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
+            "adaptive_counter": self.adaptive_counter,
+            "av_cv": self.av_cv.detach().cpu().tolist(),
+            "av_M2": self.av_M2.detach().cpu().tolist(),
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,

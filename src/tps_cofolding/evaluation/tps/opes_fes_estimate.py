@@ -232,10 +232,17 @@ def _reference_fes_overlap_warning(
     return msg
 
 
-def _marginals_from_2d_kbt(fes_2d_kbt: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Minimum-projection marginals (shape ``(ny, nx)`` grid from meshgrid xy)."""
-    fes_x_kbt = np.min(fes_2d_kbt, axis=0)
-    fes_y_kbt = np.min(fes_2d_kbt, axis=1)
+def _marginals_from_2d_kbt(
+    fes_2d_kbt: np.ndarray,
+    *,
+    mintozero: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Boltzmann marginalization (shape ``(ny, nx)`` grid from meshgrid xy)."""
+    fes_x_kbt = -np.logaddexp.reduce(-fes_2d_kbt, axis=0)
+    fes_y_kbt = -np.logaddexp.reduce(-fes_2d_kbt, axis=1)
+    if mintozero:
+        fes_x_kbt = fes_x_kbt - np.min(fes_x_kbt)
+        fes_y_kbt = fes_y_kbt - np.min(fes_y_kbt)
     return fes_x_kbt, fes_y_kbt
 
 
@@ -1655,17 +1662,16 @@ def postprocess_opes_kernel_fes_from_dir(
     return result
 
 
-def _mean_kernel_sigma_from_state(state: dict[str, Any]) -> np.ndarray:
-    """Return per-dimension mean deposited kernel bandwidth from PLUMED STATE/KERNELS."""
+def _last_kernel_sigma_from_state(state: dict[str, Any]) -> np.ndarray:
+    """Return per-dimension bandwidth of the last deposited kernel (PLUMED reweighting)."""
     kernels = state.get("kernels") or []
     if not kernels:
         ndim = int(state.get("ndim", 2))
         return np.full(ndim, 0.5, dtype=np.float64)
-    sigmas = np.asarray([k["sigma"] for k in kernels], dtype=np.float64)
-    if sigmas.ndim == 1:
-        sigmas = sigmas.reshape(-1, 1)
-    mean = np.mean(sigmas, axis=0)
-    return np.maximum(mean, 1e-3)
+    sig = np.asarray(kernels[-1]["sigma"], dtype=np.float64)
+    if sig.ndim == 0:
+        sig = sig.reshape(1)
+    return np.maximum(sig, 1e-3)
 
 
 def postprocess_opes_reweight_fes_from_dir(
@@ -1694,7 +1700,7 @@ def postprocess_opes_reweight_fes_from_dir(
     colvar_path = out / "opes_colvar.dat"
     state = _load_opes_fes_state_from_dir(out)
     kbt_val = float(kbt if kbt is not None else state.get("kbt", 2.4943398))
-    sigma = _mean_kernel_sigma_from_state(state)
+    sigma = _last_kernel_sigma_from_state(state)
     ensemble_path = out / "tps_terminal_ensemble.npz"
     sample_cvs: np.ndarray | None = None
     if ensemble_path.is_file():

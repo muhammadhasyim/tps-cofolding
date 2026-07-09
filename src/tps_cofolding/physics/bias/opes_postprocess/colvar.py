@@ -80,10 +80,13 @@ def read_plumed_colvar(
     out["cv"] = arr[:, cv_cols]
     if bias_field in name_to_col:
         out["bias_kbt"] = arr[:, name_to_col[bias_field]]
-    elif "bias" in name_to_col:
+    elif "bias" in name_to_col and bias_field == "opes.bias":
         out["bias_kbt"] = arr[:, name_to_col["bias"]]
     else:
-        out["bias_kbt"] = np.zeros(arr.shape[0])
+        raise ValueError(
+            f"bias column {bias_field!r} not found in {path}; "
+            f"available columns: {names}",
+        )
     if "time" in name_to_col:
         out["time"] = arr[:, name_to_col["time"]]
     return out

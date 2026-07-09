@@ -152,6 +152,7 @@ def dump_plumed_kernels(
     explore = bias.explore
     tag = "OPES_METAD_EXPLORE_kernels" if explore else "OPES_METAD_kernels"
     sigma_labels = [f"sigma_{n}" for n in cv_names]
+    state = bias.state_dict()
     header = (
         "#! FIELDS "
         + " ".join(["time"] + cv_names + sigma_labels + ["height"])
@@ -164,9 +165,11 @@ def dump_plumed_kernels(
         f"#! SET epsilon {bias.epsilon:g}\n"
         f"#! SET kernel_cutoff {bias.kernel_cutoff:g}\n"
         f"#! SET compression_threshold {bias.compression_threshold:g}\n"
+        f"#! SET zed {float(state.get('zed', 1.0)):g}\n"
+        f"#! SET counter {int(state.get('counter', 1))}\n"
+        f"#! SET sum_weights {float(state.get('sum_weights', 1.0)):g}\n"
     )
     rows = []
-    state = bias.state_dict()
     for k in state.get("kernels", []):
         row = ["0.0"] + [f"{c:.8g}" for c in k["center"]]
         row += [f"{s:.8g}" for s in k["sigma"]]

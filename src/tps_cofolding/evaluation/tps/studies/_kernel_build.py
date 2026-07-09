@@ -63,6 +63,10 @@ def _resolve_benchmark(campaign_cfg: dict[str, Any]) -> str:
     benchmark = str(system.get("benchmark", "mdd")).strip().lower()
     if benchmark in {"trypsin", "trypsin_benzamidine", "benzamidine"}:
         return "trypsin"
+    if benchmark in {"chignolin", "torchmd_chignolin"}:
+        return "chignolin"
+    if benchmark in {"alanine", "ala2", "alanine_dipeptide"}:
+        return "alanine"
     return benchmark
 
 
@@ -125,6 +129,30 @@ def build_study_cv_fn_with_context(
     resolved_target = target or _resolve_target_name(campaign_cfg)
     study = _study_block(campaign_cfg)
 
+    if benchmark == "chignolin":
+        from tps_cofolding.evaluation.chignolin_hill_cvs import make_chignolin_hill_cv_fn
+
+        if kernel_context is None or kernel_context.get("session") is None:
+            raise ValueError("chignolin CV build requires kernel_context with session")
+        session = kernel_context["session"]
+        aa_topo = getattr(session.bundle, "all_atom_topology", None)
+        if aa_topo is None:
+            raise RuntimeError("all_atom_topology required for chignolin Hill CVs")
+        from tps_cofolding.evaluation.chignolin_hill_cvs import atom_keys_from_boltz_bundle
+
+        atom_keys = atom_keys_from_boltz_bundle(session.bundle)
+        return make_chignolin_hill_cv_fn(atom_keys)
+
+    if benchmark == "alanine":
+        from tps_cofolding.evaluation.alanine_dipeptide_cvs import make_alanine_ramachandran_cv_fn
+
+        if kernel_context is None or kernel_context.get("session") is None:
+            raise ValueError("alanine CV build requires kernel_context with session")
+        session = kernel_context["session"]
+        aa_topo = getattr(session.bundle, "all_atom_topology", None)
+        atom_keys = aa_topo.atom_keys if aa_topo is not None else []
+        return make_alanine_ramachandran_cv_fn(atom_keys)
+
     if benchmark == "torchmd":
         from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
         from tps_cofolding.evaluation.torchmd_fes import load_native_coords_angstrom
@@ -164,21 +192,32 @@ def build_study_energy_fn(
     campaign_cfg: dict[str, Any],
     replica_cfg: ReplicaExchangeConfig,
 ) -> Callable[[torch.Tensor], torch.Tensor] | None:
-    """Return OpenMM energy CV fn when any replica uses multithermal expansion."""
+    """Return a physical-energy CV fn when any replica uses multithermal expansion."""
     if not any(rep.multithermal_temp_max is not None for rep in replica_cfg.replicas):
         return None
 
-    topo_npz = _resolve_topo_npz(campaign_cfg)
-    pytest_import = __import__("importlib").import_module
-    try:
-        pytest_import("openmm")
-    except ImportError as exc:
-        raise ValueError(
-            "multithermal OneOPES requires OpenMM for openmm_energy CV",
-        ) from exc
-
-    energy_fn, _, _ = make_gpu_cv_fn_from_specs(
-        ["openmm_energy"],
-        topo_npz=topo_npz,
+    energy_backend = (
+        campaign_cfg.get("energy_backend")
+        or (campaign_cfg.get("system") or {}).get("energy_backend")
     )
-    return energy_fn
+    topo_npz = _resolve_topo_npz(campaign_cfg)
+
+    if energy_backend in (None, "openmm", "openmm_energy"):
+        pytest_import = __import__("importlib").import_module
+        try:
+            pytest_import("openmm")
+        except ImportError as exc:
+            raise ValueError(
+                "multithermal OneOPES requires a physical energy backend (OpenMM/Amber/GB); "
+                "install OpenMM or set system.energy_backend to a supported backend",
+            ) from exc
+        energy_fn, _, _ = make_gpu_cv_fn_from_specs(
+            ["openmm_energy"],
+            topo_npz=topo_npz,
+        )
+        return energy_fn
+
+    raise ValueError(
+        f"multithermal OneOPES requires a resolvable physical energy backend; "
+        f"got {energy_backend!r}",
+    )
