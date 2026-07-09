@@ -81,6 +81,17 @@ def default_scenarios() -> list[ParityScenario]:
             torch_extra={"explore": True},
         ),
         ParityScenario(
+            name="stage_e_explore_fixed_sigma",
+            kbt=2.4943398,
+            barrier=50.0,
+            biasfactor=50.0 / 2.4943398,
+            explore=True,
+            fixed_sigma=0.2,
+            cv_stream=stream_1d,
+            plumed_extra={"sigma": 0.2},
+            torch_extra={"explore": True, "fixed_sigma": 0.2, "barrier": 50.0},
+        ),
+        ParityScenario(
             name="stage_b_2d_fixed_sigma",
             ndim=2,
             cv_names=("cv0", "cv1"),
@@ -120,6 +131,8 @@ def build_torch_bias(scenario: ParityScenario, *, device: str = "cpu") -> TorchO
     )
     if scenario.fixed_sigma is not None:
         kw["fixed_sigma"] = scenario.fixed_sigma
+    if scenario.adaptive_sigma:
+        kw["adaptive_sigma"] = True
     if scenario.no_zed:
         kw["no_zed"] = True
     kw.update(scenario.torch_extra)

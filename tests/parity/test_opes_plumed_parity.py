@@ -225,6 +225,22 @@ def test_stage_d_explore_strict_live_parity(tmp_path: Path) -> None:
 
 
 @requires_opes
+def test_stage_e_explore_fixed_sigma_live_parity(tmp_path: Path) -> None:
+    """Stage E: explore fixed SIGMA (alanine regime) parity vs PLUMED."""
+    scenario = _scenario("stage_e_explore_fixed_sigma")
+    torch_bias = build_torch_bias(scenario)
+    drive_cv_stream_torch(torch_bias, scenario)
+
+    with build_plumed_bias(scenario, tmp_path) as plumed_bias:
+        drive_cv_stream_plumed(plumed_bias, scenario)
+        grid = make_bias_grid_1d(0.05, 0.45, 41)
+        v_torch = bias_grid_torch(torch_bias, grid)
+        v_plumed = bias_grid_plumed(plumed_bias, grid)
+
+    assert_arrays_close(v_plumed, v_torch, label="bias grid stage_e_explore_fixed_sigma", **TOL_BIAS)
+
+
+@requires_opes
 def test_stage_e_state_fes_roundtrip(tmp_path: Path) -> None:
     """Stage E: PLUMED STATE export -> parse -> torch FES grid."""
     scenario = _scenario("stage_b_fixed_sigma_no_zed")
@@ -294,6 +310,7 @@ def test_save_load_roundtrip_adaptive_state(tmp_path: Path) -> None:
         kbt=2.4943398,
         barrier=5.0,
         biasfactor=10.0,
+        adaptive_sigma=True,
         device="cpu",
     )
     for step, cv_val in enumerate([0.1, 0.2, 0.25, 0.3], start=1):

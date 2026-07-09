@@ -20,8 +20,9 @@ PLUMED2 source: third_party/plumed2/src/opes/OPESmetad.cpp
 
 Parity notes (vs PLUMED OPES_METAD / OPES_METAD_EXPLORE)
 -------------------------------------------------------
-Adaptive sigma uses PLUMED's exponentially-decaying Welford when ``fixed_sigma``
-is unset (``SIGMA=ADAPTIVE``). Accumulators initialize as PLUMED does
+Adaptive sigma uses PLUMED's exponentially-decaying Welford when
+``adaptive_sigma=True`` (``SIGMA=ADAPTIVE`` from factory). When
+``fixed_sigma`` is set, no Welford accumulation runs on update.
 (``counter=1``, ``sum_weights=epsilon**bias_prefactor``), and the first
 ``update()`` call is skipped.
 
@@ -52,6 +53,15 @@ _LOG_OVERFLOW_GUARD = 700.0
 
 # Initial kernel buffer capacity; doubles when full
 _INITIAL_CAPACITY = 512
+
+
+@dataclass
+class _DeltaKernel:
+    """Kernel added/removed during one deposit (PLUMED ``delta_kernels_``)."""
+
+    center: torch.Tensor
+    sigma: torch.Tensor
+    height: float
 
 
 # ---------------------------------------------------------------------------
@@ -168,12 +178,17 @@ class TorchOPESBias:
         sigma_min: float | torch.Tensor = 0.0,
         fixed_sigma: float | torch.Tensor | None = None,
         fixed_sigma_no_shrink: bool = False,
+        adaptive_sigma: bool = False,
         explore: bool = False,
         cv_period: float | torch.Tensor | None = None,
         no_zed: bool = False,
         nlist_distance: float | None = None,
         deposition_mode: str = "standard",
         max_bias_height_kbt: float | None = None,
+        extra_bias_fn: Callable[[torch.Tensor], float] | None = None,
+        excluded_region_fn: Callable[[torch.Tensor], bool] | None = None,
+        calc_work: bool = False,
+        num_walkers: int = 1,
         device: torch.device | str = "cpu",
         dtype: torch.dtype = torch.float64,
         capacity: int = _INITIAL_CAPACITY,
@@ -257,6 +272,8 @@ class TorchOPESBias:
         # ----- sigma_0 (PLUMED: explicit SIGMA -> sigma0_; else sqrt(2*barrier/kbt)) -----
         if self.fixed_sigma is not None:
             self.sigma_0 = self.fixed_sigma.clone()
+            if self.explore and not math.isinf(self.biasfactor):
+                self.sigma_0 = self.sigma_0 * math.sqrt(self.biasfactor)
         else:
             sigma0_val = math.sqrt(2.0 * self.barrier / self.kbt) if self.barrier > 0 else 0.5
             if self.explore and not math.isinf(self.biasfactor):
@@ -268,8 +285,8 @@ class TorchOPESBias:
         # ----- sigma_min -----
         self.sigma_min = _ensure_1d(sigma_min, self.ndim, self.device, self.dtype)
 
-        # ----- adaptive sigma (PLUMED SIGMA=ADAPTIVE when fixed_sigma is None) -----
-        self.adaptive_sigma = self.fixed_sigma is None
+        # ----- adaptive sigma (PLUMED SIGMA=ADAPTIVE; explicit flag from factory) -----
+        self.adaptive_sigma = bool(adaptive_sigma)
         self.adaptive_sigma_stride = max(self.pace, 10 * self.pace)
         self.adaptive_counter: int = 0
         self.av_cv = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
@@ -307,6 +324,18 @@ class TorchOPESBias:
         )
         self._is_first_step = True
 
+        self.extra_bias_fn = extra_bias_fn
+        self.excluded_region_fn = excluded_region_fn
+        self.calc_work = bool(calc_work)
+        self.num_walkers = max(1, int(num_walkers))
+        self.work: float = 0.0
+
+        self._delta_kernels: list[_DeltaKernel] = []
+        self._track_delta_kernels: bool = False
+        self._old_zed = self.zed.detach().clone()
+        self._old_kde_norm = self.kde_norm.detach().clone()
+        self._old_nker: int = 0
+
         self._n_merges: int = 0
 
         # Last accepted CV value — updated by update() on each accepted TPS step.
@@ -322,6 +351,11 @@ class TorchOPESBias:
     def n_merges(self) -> int:
         """Total number of kernel merge operations performed (public accessor)."""
         return self._n_merges
+
+    @property
+    def work_tensor(self) -> torch.Tensor:
+        """Accumulated OPES work (0-dim tensor); use :attr:`work` for host float."""
+        return torch.tensor(self.work, device=self.device, dtype=self.dtype)
 
     # ------------------------------------------------------------------
     # Buffer management
@@ -477,22 +511,13 @@ class TorchOPESBias:
         grid_cv: torch.Tensor,
         reach_mult: float,
     ) -> torch.Tensor | None:
-        """Kernel indices within reach of the CV grid bounding box."""
-        if self.n_kernels == 0:
-            return None
-        c = self._active_centers()
-        s = self._active_sigmas()
-        gmin = grid_cv.min(dim=0).values
-        gmax = grid_cv.max(dim=0).values
-        reach = reach_mult * s.max(dim=1).values * self.kernel_cutoff
-        in_box = (
-            (c >= gmin.unsqueeze(0) - reach.unsqueeze(1)).all(dim=1)
-            & (c <= gmax.unsqueeze(0) + reach.unsqueeze(1)).all(dim=1)
-        )
-        idx = torch.nonzero(in_box, as_tuple=False).squeeze(-1)
-        if idx.numel() == 0 or idx.numel() == self.n_kernels:
-            return None
-        return idx
+        """Kernel indices within reach of the CV grid bounding box.
+
+        Disabled: the bounding-box subset was incorrect vs PLUMED NLIST; always
+        evaluate the full active kernel set.
+        """
+        del grid_cv, reach_mult
+        return None
 
     def bias_grid(self, grid_cv: torch.Tensor) -> torch.Tensor:
         """Bias potential ``V(s)`` at each grid point, shape ``(P,)``."""
@@ -697,7 +722,7 @@ class TorchOPESBias:
                 device=self.device,
                 dtype=self.dtype,
             )
-            if self.counter == 2:
+            if self.counter == 1 + self.num_walkers:
                 # PLUMED OPESmetad.cpp:1047-1056 — first deposit scales av_M2 by
                 # biasfactor even in explore mode (factor=1 for sigma divisor).
                 self.av_M2 = self.av_M2 * bf_t
@@ -727,6 +752,52 @@ class TorchOPESBias:
     # ------------------------------------------------------------------
     # Kernel management
     # ------------------------------------------------------------------
+
+    def _record_delta_kernel(
+        self,
+        center: torch.Tensor,
+        sigma: torch.Tensor,
+        height: Union[float, torch.Tensor],
+    ) -> None:
+        if not self._track_delta_kernels:
+            return
+        h = float(height.item() if isinstance(height, torch.Tensor) else height)
+        self._delta_kernels.append(
+            _DeltaKernel(
+                center=center.detach().clone(),
+                sigma=sigma.detach().clone(),
+                height=h,
+            )
+        )
+
+    def _begin_deposit_zed_bookkeeping(self) -> None:
+        """Snapshot Zed state and clear per-deposit delta kernels (PLUMED update)."""
+        self._delta_kernels.clear()
+        self._track_delta_kernels = True
+        self._old_zed = self.zed.detach().clone()
+        self._old_kde_norm = self.kde_norm.detach().clone()
+        self._old_nker = self.n_kernels
+
+    def _end_deposit_zed_bookkeeping(self) -> None:
+        self._track_delta_kernels = False
+
+    def _single_kernel_value(
+        self,
+        center: torch.Tensor,
+        sigma: torch.Tensor,
+        height: float,
+        at_cv: torch.Tensor,
+    ) -> torch.Tensor:
+        """Truncated Gaussian kernel contribution at ``at_cv``."""
+        delta_raw = at_cv - center
+        if self.cv_period is not None:
+            delta_raw = _apply_min_image(delta_raw, self.cv_period)
+        delta = delta_raw / sigma
+        norm2 = (delta * delta).sum()
+        if float(norm2.item()) >= self.cutoff2:
+            return torch.zeros((), device=self.device, dtype=self.dtype)
+        gauss = torch.exp(-0.5 * norm2) - self.cutoff_value
+        return torch.as_tensor(height, device=self.device, dtype=self.dtype) * gauss
 
     def _find_mergeable(self, center: torch.Tensor, sigma: torch.Tensor) -> int:
         """Return index of closest mergeable kernel, or -1 if none.
@@ -784,11 +855,11 @@ class TorchOPESBias:
         total_h = old_h + nh
         if total_h.item() <= 0:  # intentional sync: guard against degenerate merge
             return
-        w_old = old_h / total_h
-        w_new = nh / total_h
 
         old_c = self.centers[idx].clone()   # (D,)
-        old_s = self.sigmas[idx]    # (D,)
+        old_s = self.sigmas[idx].clone()    # (D,)
+        w_old = old_h / total_h
+        w_new = nh / total_h
 
         if self.cv_period is not None:
             delta = _apply_min_image(old_c - new_center, self.cv_period)
@@ -834,10 +905,18 @@ class TorchOPESBias:
             self.heights[self.n_kernels] = h_val
             self.n_kernels += 1
             self._sync_has_kernels()
+            self._record_delta_kernel(center, sigma, h_val)
             return
 
-        # First merge
+        # First merge (PLUMED delta_kernels_: remove old, add merged)
+        old_c = self.centers[merge_idx].clone()
+        old_s = self.sigmas[merge_idx].clone()
+        old_h = self.heights[merge_idx]
+        self._record_delta_kernel(old_c, old_s, -float(old_h.item()))
         self._merge_kernel_at(merge_idx, center, sigma, h_val)
+        self._record_delta_kernel(
+            self.centers[merge_idx], self.sigmas[merge_idx], self.heights[merge_idx],
+        )
 
         # Recursive merges (PLUMED recursive_merge_ = true by default)
         while True:
@@ -865,13 +944,22 @@ class TorchOPESBias:
                 break
             next_idx = int(next_idx_raw)
 
-            # Merge into lower index, remove higher index
+            # Merge into lower index, remove higher index (PLUMED delta bookkeeping)
             taker = min(merge_idx, next_idx)
             giver = max(merge_idx, next_idx)
+            if self._delta_kernels:
+                self._delta_kernels.pop()
+            taker_c = self.centers[taker].clone()
+            taker_s = self.sigmas[taker].clone()
+            taker_h = self.heights[taker]
+            self._record_delta_kernel(taker_c, taker_s, -float(taker_h.item()))
             giver_c = self.centers[giver].clone()
             giver_s = self.sigmas[giver].clone()
             giver_h = self.heights[giver]
             self._merge_kernel_at(taker, giver_c, giver_s, giver_h)
+            self._record_delta_kernel(
+                self.centers[taker], self.sigmas[taker], self.heights[taker],
+            )
 
             # Remove giver by swapping with last and shrinking
             last = self.n_kernels - 1
@@ -888,9 +976,10 @@ class TorchOPESBias:
     # ------------------------------------------------------------------
 
     def _update_zed(self) -> None:
-        """Z = mean of P(c_i) over kernel centers (PLUMED lines 1175-1193).
+        """Z = mean of P(c_i) over kernel centers (PLUMED lines 1175-1228).
 
-        O(N^2) pairwise KDE — vectorised as batched broadcast on GPU.
+        Uses full O(N^2) recompute when few kernels; otherwise incremental delta
+        bookkeeping matching PLUMED's ``delta_kernels_`` path.
         """
         n = self.n_kernels
         if n == 0 or not self._has_kernels:
@@ -899,26 +988,49 @@ class TorchOPESBias:
         if self.no_zed:
             return
 
-        c = self._active_centers()   # (N, D)
-        s = self._active_sigmas()    # (N, D)
-        h = self._active_heights()   # (N,)
+        ds = len(self._delta_kernels)
+        few_kernels = n * n < (3 * n * ds + 2 * ds * ds + 100)
 
-        # Pairwise: for each kernel center c_i, evaluate KDE summed over all kernels
-        # delta[i, j, d] = (c_i[d] - c_j[d]) / s_j[d]
-        c_i = c.unsqueeze(1)    # (N, 1, D)
-        c_j = c.unsqueeze(0)    # (1, N, D)
-        s_j = s.unsqueeze(0)    # (1, N, D)
-        delta_raw = c_i - c_j
-        if self.cv_period is not None:
-            delta_raw = _apply_min_image(delta_raw, self.cv_period)
-        delta = delta_raw / s_j   # (N, N, D)
-        norm2 = (delta * delta).sum(dim=2)   # (N, N)
+        if few_kernels or ds == 0:
+            c = self._active_centers()   # (N, D)
+            s = self._active_sigmas()    # (N, D)
+            h = self._active_heights()   # (N,)
 
-        mask = (norm2 < self.cutoff2).to(self.dtype)
-        gauss = (torch.exp(-0.5 * norm2) - self.cutoff_value) * mask   # (N, N)
-        # row i: sum over j of h_j * gauss[i,j]
-        prob_at_centers = (gauss * h.unsqueeze(0)).sum(dim=1)   # (N,)
-        sum_uprob = prob_at_centers.sum()
+            c_i = c.unsqueeze(1)    # (N, 1, D)
+            c_j = c.unsqueeze(0)    # (1, N, D)
+            s_j = s.unsqueeze(0)    # (1, N, D)
+            delta_raw = c_i - c_j
+            if self.cv_period is not None:
+                delta_raw = _apply_min_image(delta_raw, self.cv_period)
+            delta = delta_raw / s_j   # (N, N, D)
+            norm2 = (delta * delta).sum(dim=2)   # (N, N)
+
+            mask = (norm2 < self.cutoff2).to(self.dtype)
+            gauss = (torch.exp(-0.5 * norm2) - self.cutoff_value) * mask   # (N, N)
+            prob_at_centers = (gauss * h.unsqueeze(0)).sum(dim=1)   # (N,)
+            sum_uprob = prob_at_centers.sum()
+        else:
+            c = self._active_centers()
+            delta_sum = torch.zeros((), device=self.device, dtype=self.dtype)
+            for d_ker in self._delta_kernels:
+                sign = -1.0 if d_ker.height < 0 else 1.0
+                for k_idx in range(n):
+                    delta_sum = delta_sum + self._single_kernel_value(
+                        d_ker.center, d_ker.sigma, abs(d_ker.height), c[k_idx],
+                    )
+                    delta_sum = delta_sum + sign * self._single_kernel_value(
+                        c[k_idx], self.sigmas[k_idx], float(self.heights[k_idx].item()),
+                        d_ker.center,
+                    )
+            for i, d_ker in enumerate(self._delta_kernels):
+                sign_i = -1.0 if d_ker.height < 0 else 1.0
+                for dd_ker in self._delta_kernels:
+                    delta_sum = delta_sum - sign_i * self._single_kernel_value(
+                        dd_ker.center, dd_ker.sigma, abs(dd_ker.height), d_ker.center,
+                    )
+            sum_uprob = (
+                self._old_zed * self._old_kde_norm * float(self._old_nker) + delta_sum
+            )
 
         self.zed = sum_uprob / self.kde_norm / n
 
@@ -933,6 +1045,8 @@ class TorchOPESBias:
         else:
             v = self.evaluate(cv)
         log_w = (v / self.kbt).clamp(-_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
+        if self.extra_bias_fn is not None:
+            log_w = log_w + float(self.extra_bias_fn(cv))
         return torch.exp(log_w)
 
     def _kernel_height_before_sigma_ratio(self, cv: torch.Tensor) -> torch.Tensor:
@@ -948,6 +1062,53 @@ class TorchOPESBias:
     # ------------------------------------------------------------------
     # Main update
     # ------------------------------------------------------------------
+
+    def _increment_counter_on_deposit(self, n_deposited: int = 1) -> None:
+        """Advance OPES counter after kernel deposition (PLUMED multi-walker)."""
+        if self.num_walkers > 1:
+            self.counter += self.num_walkers
+        else:
+            self.counter += n_deposited
+
+    def _deposit_kernel_at(
+        self,
+        cv: torch.Tensor,
+        *,
+        height_scale: float = 1.0,
+        old_bias: torch.Tensor | None = None,
+        update_zed: bool = True,
+    ) -> None:
+        """Deposit one kernel at ``cv`` and refresh Zed / work."""
+        deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
+        self.sum_weights = self.sum_weights + deposit_weight
+        self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
+        self.kde_norm = (
+            torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
+            if self.explore
+            else self.sum_weights.clone()
+        )
+
+        sigma = self._deposition_sigma()
+        kernel_height = (
+            torch.ones((), device=self.device, dtype=self.dtype)
+            if self.explore
+            else deposit_weight
+        )
+        ratio = self.sigma_0 / sigma.clamp(min=1e-300)
+        height_adjusted = kernel_height * ratio.prod()
+        if self.max_bias_height_kbt is not None:
+            height_adjusted = height_adjusted.clamp(
+                max=self.max_bias_height_kbt * self.kbt,
+            )
+
+        self._add_kernel(cv, sigma, height_adjusted)
+        if update_zed:
+            self._update_zed()
+        self._sync_has_kernels()
+
+        if self.calc_work and old_bias is not None:
+            new_bias = self.evaluate(cv)
+            self.work += float((new_bias - old_bias).item())
 
     def update(
         self,
@@ -994,7 +1155,7 @@ class TorchOPESBias:
 
         if self.adaptive_sigma:
             self._adaptive_sigma_update(cv)
-        else:
+        elif self.fixed_sigma is None:
             self._welford_update(cv)
 
         if self._adaptive_warmup_blocks_deposit():
@@ -1003,33 +1164,16 @@ class TorchOPESBias:
         if mc_step % self.pace != 0:
             return
 
-        deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
-        self.counter += 1
-        self.sum_weights = self.sum_weights + deposit_weight
-        self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
-        self.kde_norm = (
-            torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
-            if self.explore
-            else self.sum_weights.clone()
-        )
+        if self.excluded_region_fn is not None and self.excluded_region_fn(cv):
+            return
 
-        sigma = self._deposition_sigma()
-        kernel_height = (
-            torch.ones((), device=self.device, dtype=self.dtype)
-            if self.explore
-            else deposit_weight
-        )
-        # Height rescaled by prod(sigma_0 / sigma) (PLUMED lines 1096-1098)
-        ratio = self.sigma_0 / sigma.clamp(min=1e-300)
-        height_adjusted = kernel_height * ratio.prod()
-        if self.max_bias_height_kbt is not None:
-            height_adjusted = height_adjusted.clamp(
-                max=self.max_bias_height_kbt * self.kbt,
-            )
-
-        self._add_kernel(cv, sigma, height_adjusted)
-        self._update_zed()
-        self._sync_has_kernels()
+        old_bias = self.evaluate(cv) if self.calc_work else None
+        self._begin_deposit_zed_bookkeeping()
+        self._increment_counter_on_deposit()
+        try:
+            self._deposit_kernel_at(cv, height_scale=height_scale, old_bias=old_bias)
+        finally:
+            self._end_deposit_zed_bookkeeping()
 
     def update_batch(
         self,
@@ -1049,53 +1193,60 @@ class TorchOPESBias:
             self.update(cv_committed, mc_step, height_scale=height_scale)
             return
 
-        deposit = mc_step % self.pace == 0
-        if self._is_first_step:
-            self._is_first_step = False
-            deposit = False
-
-        for i in range(int(cv_committed.shape[0])):
-            cv = self._cv_tensor(cv_committed[i])
-            if not torch.isfinite(cv).all():
-                continue
-            self._last_committed_cv = cv.detach().clone()
-            if self.adaptive_sigma:
-                self._adaptive_sigma_update(cv)
-            else:
-                self._welford_update(cv)
-
-        if self._adaptive_warmup_blocks_deposit() or not deposit:
+        if cv_committed.ndim == 1:
+            self.update(cv_committed, mc_step, height_scale=height_scale)
             return
 
-        for i in range(int(cv_committed.shape[0])):
-            cv = self._cv_tensor(cv_committed[i])
-            if not torch.isfinite(cv).all():
-                continue
-            deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
-            self.counter += 1
-            self.sum_weights = self.sum_weights + deposit_weight
-            self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
-            self.kde_norm = (
-                torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
-                if self.explore
-                else self.sum_weights.clone()
-            )
-            sigma = self._deposition_sigma()
-            kernel_height = (
-                torch.ones((), device=self.device, dtype=self.dtype)
-                if self.explore
-                else deposit_weight
-            )
-            ratio = self.sigma_0 / sigma.clamp(min=1e-300)
-            height_adjusted = kernel_height * ratio.prod()
-            if self.max_bias_height_kbt is not None:
-                height_adjusted = height_adjusted.clamp(
-                    max=self.max_bias_height_kbt * self.kbt,
-                )
-            self._add_kernel(cv, sigma, height_adjusted)
+        if self._is_first_step:
+            self._is_first_step = False
+            return
 
-        self._update_zed()
-        self._sync_has_kernels()
+        deposit = mc_step % self.pace == 0
+        if self._adaptive_warmup_blocks_deposit():
+            for i in range(int(cv_committed.shape[0])):
+                cv = self._cv_tensor(cv_committed[i])
+                if not torch.isfinite(cv).all():
+                    continue
+                self._last_committed_cv = cv.detach().clone()
+                if self.adaptive_sigma:
+                    self._adaptive_sigma_update(cv)
+                elif self.fixed_sigma is None:
+                    self._welford_update(cv)
+            return
+
+        self._begin_deposit_zed_bookkeeping()
+        n_deposited = 0
+        try:
+            if self.num_walkers > 1:
+                self._increment_counter_on_deposit()
+            for i in range(int(cv_committed.shape[0])):
+                cv = self._cv_tensor(cv_committed[i])
+                if not torch.isfinite(cv).all():
+                    continue
+                self._last_committed_cv = cv.detach().clone()
+                if self.adaptive_sigma:
+                    self._adaptive_sigma_update(cv)
+                elif self.fixed_sigma is None:
+                    self._welford_update(cv)
+                if not deposit:
+                    continue
+                if self.excluded_region_fn is not None and self.excluded_region_fn(cv):
+                    continue
+                if self.num_walkers == 1:
+                    self._increment_counter_on_deposit()
+                old_bias = self.evaluate(cv) if self.calc_work else None
+                self._deposit_kernel_at(
+                    cv,
+                    height_scale=height_scale,
+                    old_bias=old_bias,
+                    update_zed=False,
+                )
+                n_deposited += 1
+            if n_deposited > 0:
+                self._update_zed()
+                self._sync_has_kernels()
+        finally:
+            self._end_deposit_zed_bookkeeping()
 
     def evaluate_with_grad(
         self,
@@ -1218,7 +1369,7 @@ class TorchOPESBias:
             cv = cv_values[i]
             if self.adaptive_sigma:
                 self._adaptive_sigma_update(cv)
-            else:
+            elif self.fixed_sigma is None:
                 self._welford_update(cv)
 
             self._pace_counter += 1
@@ -1351,6 +1502,10 @@ class TorchOPESBias:
             "welford_mean": self._welford_mean.cpu().tolist(),
             "welford_m2": self._welford_m2.cpu().tolist(),
             "n_merges": self._n_merges,
+            "adaptive_sigma": self.adaptive_sigma,
+            "calc_work": self.calc_work,
+            "work": self.work,
+            "num_walkers": self.num_walkers,
             "kernels": [
                 {"center": c[i], "sigma": s[i], "height": h[i]}
                 for i in range(self.n_kernels)
@@ -1412,6 +1567,9 @@ class TorchOPESBias:
             max_bias_height_kbt=state.get("max_bias_height_kbt", None),
             no_zed=bool(state.get("no_zed", False)),
             fixed_sigma_no_shrink=bool(state.get("fixed_sigma_no_shrink", False)),
+            adaptive_sigma=bool(
+                state.get("adaptive_sigma", fixed_sigma_list is None),
+            ),
             cv_period=state.get("cv_period"),
             nlist_distance=state.get("nlist_distance"),
             device=device,
@@ -1438,6 +1596,10 @@ class TorchOPESBias:
         bias._welford_m2 = torch.tensor(wm2, device=bias.device, dtype=dtype)
 
         bias._n_merges = int(state.get("n_merges", 0))
+        bias.adaptive_sigma = bool(state.get("adaptive_sigma", bias.adaptive_sigma))
+        bias.calc_work = bool(state.get("calc_work", False))
+        bias.work = float(state.get("work", 0.0))
+        bias.num_walkers = max(1, int(state.get("num_walkers", 1)))
 
         # sigma_0 from saved state
         s0 = _load_list("sigma_0", [math.sqrt(2.0 * float(state["barrier"]) / float(state["kbt"]))] * ndim)
@@ -1503,6 +1665,8 @@ class TorchOPESBias:
         self.av_M2.zero_()
         self._is_first_step = True
         self._n_merges = 0
+        self.work = 0.0
+        self._delta_kernels.clear()
         self.last_accepted_cv = None
         self._last_committed_cv = None
 
@@ -1550,6 +1714,10 @@ class TorchOPESBias:
             "welford_mean": self._welford_mean.detach().cpu().tolist(),
             "welford_m2": self._welford_m2.detach().cpu().tolist(),
             "n_merges": self._n_merges,
+            "adaptive_sigma": self.adaptive_sigma,
+            "calc_work": self.calc_work,
+            "work": self.work,
+            "num_walkers": self.num_walkers,
             "kernels": [
                 {"center": c[i], "sigma": s[i], "height": h[i]}
                 for i in range(self.n_kernels)

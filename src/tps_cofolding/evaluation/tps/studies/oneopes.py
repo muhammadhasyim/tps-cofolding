@@ -1,4 +1,4 @@
-"""OneOPES study driver (shared explore bias + replica exchange)."""
+"""OneOPES study driver (per-replica local bias stacks + replica exchange)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,12 @@ from typing import Any
 
 import yaml
 
+from tps_cofolding.evaluation.tps.oneopes_cadence import (
+    expected_exchange_interval,
+    expected_multithermal_pace,
+    validate_oneopes_cadence,
+)
+from tps_cofolding.evaluation.tps.oneopes_fes import compute_replica0_reweight_fes
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     replica_configs_from_campaign,
@@ -17,10 +23,13 @@ from tps_cofolding.evaluation.tps.replica_config import (
 from tps_cofolding.evaluation.tps.replica_exchange import run_oneopes, run_oneopes_batched
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_boltz_kernel,
+    build_oneopes_study_cv_fn,
     build_study_cv_fn_with_context,
     build_study_energy_fn,
 )
 from tps_cofolding.physics.bias.factory import build_bias_from_config, resolve_bias_config_from_campaign
+from tps_cofolding.physics.bias.plumed_composite import multicv_aux_count_for_replica
+from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +94,87 @@ def _build_multithermal_biases(
     return biases
 
 
+def _build_torch_per_replica_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    explore_params: dict[str, Any],
+    aux_cvs: tuple[str, ...],
+    explore_mode: str,
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+    walkers_mpi: bool,
+) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+    """Build per-replica leading explore, multithermal, and aux bias stacks."""
+    use_multicv = explore_mode == "oneopes_multicv" and len(aux_cvs) > 0
+    aux_barrier = float(explore_params.get("aux_barrier", 3.0))
+    aux_pace = max(1, 2 * int(explore_cfg["pace"]))
+    leading_ndim = len(explore_cfg["cvs"])
+
+    explore_biases: list[Any] = []
+    multithermal_biases: list[Any | None] = []
+    auxiliary_lists: list[tuple[Any, ...]] = []
+
+    for idx, rep in enumerate(replica_cfg.replicas):
+        rep_dir = work_dir / f"replica_{idx}"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        explore_biases.append(
+            build_bias_from_config(
+                explore_cfg,
+                device=device,
+                work_dir=rep_dir / "explore",
+                mpi_comm=mpi_comm,
+            ),
+        )
+
+        mt_bias = None
+        if rep.multithermal_temp_max is not None:
+            mt_bias = build_bias_from_config(
+                {
+                    "engine": explore_cfg["engine"],
+                    "method": "opes_multithermal",
+                    "kbt": rep.kbt,
+                    "pace": max(1, int(explore_cfg["pace"] // 100)),
+                    "cvs": [],
+                    "params": {
+                        "temp_max": rep.multithermal_temp_max,
+                        **({"walkers_mpi": True} if walkers_mpi else {}),
+                    },
+                },
+                device=device,
+                work_dir=rep_dir / "multithermal",
+                mpi_comm=mpi_comm,
+            )
+        multithermal_biases.append(mt_bias)
+
+        aux_biases: list[Any] = []
+        if use_multicv:
+            n_aux = multicv_aux_count_for_replica(idx, len(aux_cvs))
+            for aux_idx in range(n_aux):
+                aux_cv = aux_cvs[aux_idx]
+                aux_sigma = explore_params.get("aux_sigma", 0.1)
+                inner = build_bias_from_config(
+                    {
+                        "engine": explore_cfg["engine"],
+                        "method": "opes_explore",
+                        "cvs": [aux_cv],
+                        "kbt": rep.kbt,
+                        "pace": aux_pace,
+                        "params": {"barrier": aux_barrier, "sigma": aux_sigma},
+                    },
+                    device=device,
+                    work_dir=rep_dir / f"aux_opesE{aux_idx + 1}",
+                    mpi_comm=mpi_comm,
+                )
+                aux_biases.append(
+                    SliceCVBias(inner=inner, cv_index=leading_ndim + aux_idx),
+                )
+        auxiliary_lists.append(tuple(aux_biases))
+
+    return explore_biases, multithermal_biases, auxiliary_lists
+
+
 def run_oneopes_study(
     campaign: dict[str, Any],
     *,
@@ -108,16 +198,27 @@ def run_oneopes_study(
     has_multithermal = any(
         rep.multithermal_temp_max is not None for rep in replica_cfg.replicas
     )
-    if int(n_walkers) > 1 and has_multithermal:
-        raise ValueError(
-            "n_walkers>1 with multithermal OneOPES replicas is not supported: "
-            "batched shooting does not deposit aux_bias or apply energy_fn. "
-            "Use n_walkers=1 for multithermal campaigns, or torch-only explore "
-            "without multithermal replicas.",
-        )
     explore_params = dict(bias_cfg.params)
     if walkers_mpi:
         explore_params["walkers_mpi"] = True
+    explore_mode = str(explore_params.pop("oneopes_mode", "oneopes"))
+    aux_cvs_raw = explore_params.pop("aux_cvs", None)
+    aux_cvs = tuple(str(c) for c in (aux_cvs_raw or ()))
+    shared_explore = explore_mode == "multiple_walkers"
+    if shared_explore and bias_cfg.engine == "torch":
+        raise ValueError(
+            "oneopes_mode: multiple_walkers is not supported with engine=torch; "
+            "each replica must maintain its own explore bias. "
+            "Use engine=plumed for PLUMED WALKERS_MPI.",
+        )
+    if shared_explore:
+        explore_mode = "oneopes"
+    if int(n_walkers) > 1 and has_multithermal:
+        raise ValueError(
+            "n_walkers>1 with multithermal OneOPES replicas is not supported: "
+            "batched shooting does not deposit auxiliary or multithermal biases. "
+            "Use n_walkers=1 for multithermal campaigns.",
+        )
     explore_cfg = {
         "engine": bias_cfg.engine,
         "method": "opes_explore",
@@ -144,11 +245,24 @@ def run_oneopes_study(
             integrator=integrator,
         )
         if cv_fn is None:
-            cv_fn = build_study_cv_fn_with_context(
-                campaign,
-                bias_cfg,
-                kernel_context=kernel_context,
-            )
+            if aux_cvs and bias_cfg.engine == "torch":
+                cv_fn, leading_ndim, aux_names = build_oneopes_study_cv_fn(
+                    campaign,
+                    bias_cfg,
+                    aux_cvs=aux_cvs,
+                    kernel_context=kernel_context,
+                )
+            else:
+                cv_fn = build_study_cv_fn_with_context(
+                    campaign,
+                    bias_cfg,
+                    kernel_context=kernel_context,
+                )
+                leading_ndim = len(bias_cfg.cvs)
+                aux_names = aux_cvs
+    else:
+        leading_ndim = len(bias_cfg.cvs)
+        aux_names = aux_cvs
 
     if energy_fn is None:
         energy_fn = build_study_energy_fn(campaign, replica_cfg)
@@ -157,9 +271,6 @@ def run_oneopes_study(
             "OneOPES multithermal replicas require a physical energy backend; "
             "none could be resolved from the campaign configuration",
         )
-
-    explore_mode = str(explore_params.pop("oneopes_mode", "oneopes"))
-    aux_cvs = explore_params.pop("aux_cvs", None)
 
     if bias_cfg.engine == "plumed":
         from tps_cofolding.physics.bias.plumed_composite import build_oneopes_plumed_bias
@@ -185,33 +296,42 @@ def run_oneopes_study(
         explore_bias = None
         explore_biases = per_replica_biases
         multithermal_biases = [None] * len(replica_cfg.replicas)
+        auxiliary_biases_list = None
     else:
-        explore_bias = build_bias_from_config(
-            explore_cfg,
-            device=device,
-            work_dir=out / "explore",
-            mpi_comm=mpi_comm,
+        explore_bias = None
+        explore_biases, multithermal_biases, auxiliary_biases_list = (
+            _build_torch_per_replica_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                explore_params=explore_params,
+                aux_cvs=aux_cvs,
+                explore_mode=explore_mode if aux_cvs else "oneopes",
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+                walkers_mpi=walkers_mpi,
+            )
         )
-        explore_biases = None
-        multithermal_biases = _build_multithermal_biases(
-            replica_cfg,
-            explore_pace=bias_cfg.pace,
-            device=device,
-            work_dir=out,
-            mpi_comm=mpi_comm,
-            walkers_mpi=walkers_mpi,
-        )
+        if shared_explore and explore_biases:
+            explore_bias = explore_biases[0]
 
-    expected_exchange = max(1, bias_cfg.pace * 10)
-    if replica_cfg.exchange_interval != expected_exchange:
-        logger.warning(
-            "exchange_interval=%s differs from leading_pace/10≈%s (paper OneOPES mapping)",
-            replica_cfg.exchange_interval,
-            expected_exchange,
+    expected_exchange = expected_exchange_interval(bias_cfg.pace)
+    try:
+        validate_oneopes_cadence(
+            leading_pace=bias_cfg.pace,
+            exchange_interval=replica_cfg.exchange_interval,
+            multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
+            if has_multithermal
+            else None,
         )
+    except ValueError as exc:
+        logger.warning("%s", exc)
     logger.info(
-        "MultiThermal PACE=%s (leading_pace/100)",
-        max(1, bias_cfg.pace // 100),
+        "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) multithermal_pace=%s",
+        bias_cfg.pace,
+        replica_cfg.exchange_interval,
+        expected_exchange,
+        expected_multithermal_pace(bias_cfg.pace) if has_multithermal else "n/a",
     )
 
     runner = run_oneopes_batched if int(n_walkers) > 1 else run_oneopes
@@ -224,13 +344,76 @@ def run_oneopes_study(
         explore_bias=explore_bias,
         multithermal_biases=multithermal_biases,
         energy_fn=energy_fn,
+        leading_ndim=leading_ndim,
+        aux_cv_names=tuple(aux_names),
     )
     if explore_biases is not None:
         runner_kwargs["explore_biases"] = explore_biases
-        runner_kwargs["shared_explore"] = False
+        runner_kwargs["shared_explore"] = shared_explore
+    if auxiliary_biases_list is not None:
+        runner_kwargs["auxiliary_biases_list"] = auxiliary_biases_list
     if int(n_walkers) > 1:
         runner_kwargs["n_walkers_per_replica"] = int(n_walkers)
     result = runner(**runner_kwargs)
+
+    fes_summary: dict[str, Any] | None = None
+    if result.replica0_samples:
+        study = campaign.get("study") or {}
+        fes_cfg = study.get("fes") or {}
+        reweight_cv = str(fes_cfg.get("reweight_cv", "phi"))
+        cv_names_for_fes = list(bias_cfg.cvs)
+        for name in aux_names:
+            if name not in cv_names_for_fes:
+                cv_names_for_fes.append(str(name))
+        sample_cv_len = len(result.replica0_samples[0].cv)
+        study_cv_names = (study.get("fes") or {}).get("cv_names")
+        if isinstance(study_cv_names, list):
+            cv_names_for_fes = [str(n) for n in study_cv_names]
+        elif sample_cv_len > len(cv_names_for_fes):
+            if reweight_cv == "phi" and "phi" not in cv_names_for_fes:
+                cv_names_for_fes = ["phi", *cv_names_for_fes]
+        cv_index = 0
+        if reweight_cv in cv_names_for_fes:
+            cv_index = cv_names_for_fes.index(reweight_cv)
+        elif len(result.replica0_samples[0].cv) > len(bias_cfg.cvs):
+            cv_index = len(bias_cfg.cvs)
+        sigma_param = explore_params.get("sigma", 0.2)
+        if isinstance(sigma_param, (list, tuple)):
+            sigma = float(sigma_param[0]) if cv_index == 0 else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
+        else:
+            sigma = float(sigma_param)
+        grid_min = float(fes_cfg.get("grid_min", -3.14))
+        grid_max = float(fes_cfg.get("grid_max", 3.14))
+        try:
+            fes_summary = compute_replica0_reweight_fes(
+                result.replica0_samples,
+                cv_index=cv_index,
+                kbt=float(bias_cfg.kbt),
+                sigma=sigma,
+                grid_min=grid_min,
+                grid_max=grid_max,
+                n_bins=int(fes_cfg.get("n_bins", 100)),
+                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
+                period=float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None,
+            )
+            fes_path = out / "replica0_reweight_fes.json"
+            with fes_path.open("w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        k: v.tolist() if hasattr(v, "tolist") else v
+                        for k, v in fes_summary.items()
+                    },
+                    fh,
+                    indent=2,
+                )
+            logger.info(
+                "Replica-0 reweighted FES: n_samples=%s ess=%.2f cv_index=%s",
+                fes_summary.get("n_samples"),
+                fes_summary.get("effective_sample_size", 0.0),
+                cv_index,
+            )
+        except Exception as exc:
+            logger.warning("Replica-0 FES reweighting failed: %s", exc)
 
     summary = {
         "n_replicas": len(replica_cfg.replicas),
@@ -242,7 +425,14 @@ def run_oneopes_study(
         "n_exchange_accepted": sum(
             1 for s in result.stats if s.get("move") == "exchange" and s.get("accepted")
         ),
+        "n_replica0_samples": len(result.replica0_samples),
     }
+    if fes_summary is not None:
+        summary["replica0_fes"] = {
+            "n_samples": fes_summary.get("n_samples"),
+            "effective_sample_size": fes_summary.get("effective_sample_size"),
+            "cv_index": fes_summary.get("cv_index"),
+        }
     summary_path = out / "oneopes_summary.json"
     with summary_path.open("w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)

@@ -101,7 +101,8 @@ def test_combined_bias_energy_sums_explore_and_multithermal() -> None:
         energy_fn=_terminal_x_cv,
         evaluate_fn=lambda b, cv: b.evaluate(cv),
     )
-    assert energy == pytest.approx(2.0 + 1.0)
+    # Ū = U(2.0) + V_explore(2.0) + V_multithermal(U=2.0) = 2.0 + 2.0 + 1.0
+    assert energy == pytest.approx(5.0)
 
 
 def test_attempt_replica_swap_exchanges_paths_on_accept() -> None:
@@ -176,7 +177,7 @@ def test_eq3_identical_biases_always_accept() -> None:
 
 
 def test_eq3_hand_computed_log_accept() -> None:
-    """Toy 2-replica check against OneOPES Eq. 3 cross terms."""
+    """Toy 2-replica check against OneOPES Eq. 3 cross terms (bias-only, no energy_fn)."""
     kbt = 2.0
     beta = 1.0 / kbt
     bias_i = MockBias(scale=1.0)
@@ -197,6 +198,42 @@ def test_eq3_hand_computed_log_accept() -> None:
         right,
         explore_bias=None,
         cv_fn=_terminal_x_cv,
+        evaluate_fn=lambda b, cv: b.evaluate(cv),
+        rng=random.Random(0),
+    )
+    assert log_accept == pytest.approx(expected)
+
+
+def test_exchange_includes_physical_energy() -> None:
+    """Eq. 3 acceptance uses Ū = U + V_TOT when energy_fn is provided."""
+    kbt = 2.0
+    beta = 1.0 / kbt
+    bias_i = MockBias(scale=1.0)
+    bias_j = MockBias(scale=2.0)
+    left = ReplicaState(config=ReplicaConfig(kbt=kbt), path=_make_path(1.0), explore_bias=bias_i)
+    right = ReplicaState(config=ReplicaConfig(kbt=kbt), path=_make_path(3.0), explore_bias=bias_j)
+    x_i = _make_path(1.0).terminal
+    x_j = _make_path(3.0).terminal
+    cv_i = _terminal_x_cv(x_i)
+    cv_j = _terminal_x_cv(x_j)
+
+    def physical_energy(x: torch.Tensor) -> float:
+        return float(x.reshape(-1)[0].item())
+
+    u_phys_i = physical_energy(x_i)
+    u_phys_j = physical_energy(x_j)
+    ubar_i_xi = u_phys_i + bias_i.evaluate(cv_i)
+    ubar_i_xj = u_phys_j + bias_i.evaluate(cv_j)
+    ubar_j_xi = u_phys_i + bias_j.evaluate(cv_i)
+    ubar_j_xj = u_phys_j + bias_j.evaluate(cv_j)
+    expected = beta * (-ubar_i_xj + ubar_i_xi - ubar_j_xi + ubar_j_xj)
+
+    _, log_accept = attempt_replica_swap(
+        left,
+        right,
+        explore_bias=None,
+        cv_fn=_terminal_x_cv,
+        energy_fn=physical_energy,
         evaluate_fn=lambda b, cv: b.evaluate(cv),
         rng=random.Random(0),
     )
