@@ -303,6 +303,7 @@ def _prepare_factory_kwargs(
     reference_coords: np.ndarray | torch.Tensor | None = None,
     ca_indices: np.ndarray | torch.Tensor | None = None,
     topo_npz: str | Path | None = None,
+    all_atom_topology: Any | None = None,
     **factory_kwargs: Any,
 ) -> dict[str, Any]:
     """Normalize TPS-loop kwargs into :func:`build_multi_cv` factory arguments."""
@@ -314,6 +315,8 @@ def _prepare_factory_kwargs(
             kwargs["atom_mask"] = _ca_indices_atom_mask(ca_indices, int(ref_t.shape[0]))
     if topo_npz is not None:
         kwargs["topo_npz"] = Path(topo_npz)
+    if all_atom_topology is not None:
+        kwargs["all_atom_topology"] = all_atom_topology
     return kwargs
 
 
@@ -323,6 +326,7 @@ def make_gpu_cv_fn_from_specs(
     reference_coords: np.ndarray | torch.Tensor | None = None,
     ca_indices: np.ndarray | torch.Tensor | None = None,
     topo_npz: str | Path | None = None,
+    all_atom_topology: Any | None = None,
     scale_distance_to_nm: bool = False,
     dtype: torch.dtype = torch.float64,
     return_stateful_evaluators: bool = False,
@@ -342,6 +346,7 @@ def make_gpu_cv_fn_from_specs(
         reference_coords=reference_coords,
         ca_indices=ca_indices,
         topo_npz=topo_npz,
+        all_atom_topology=all_atom_topology,
         **factory_kwargs,
     )
     stateful: list[Any] = []

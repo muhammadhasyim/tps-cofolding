@@ -32,6 +32,8 @@ from tps_cofolding.backends.boltz.cv_geometric import (
 )
 from tps_cofolding.backends.boltz.cv_pose import (
     PoseCVIndexer,
+    build_pose_cv_indexer,
+    validate_pose_coords_width,
     ligand_pose_rmsd,
     ligand_pocket_distance,
     protein_ligand_contacts,
@@ -158,6 +160,7 @@ def make_cv_function(
     reference_coords: torch.Tensor | None = None,
     atom_mask: torch.Tensor | None = None,
     topo_npz: Path | None = None,
+    all_atom_topology: Any | None = None,
     openmm_platform: str = "CUDA",
     openmm_max_iter: int = 500,
     openmm_device_index: int | None = None,
@@ -220,7 +223,15 @@ def make_cv_function(
 
     def _cv_rmsd(coords: torch.Tensor) -> torch.Tensor:
         assert reference_coords is not None
-        return rmsd_to_reference_from_coords(coords, reference_coords, atom_mask)
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        mobile = coords.unsqueeze(0) if coords.dim() == 2 else coords
+        ref_b = reference_coords.unsqueeze(0).expand(mobile.shape[0], -1, -1)
+        mask = atom_mask
+        if mask is not None and mask.dim() == 1:
+            mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
+        rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
+        return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
 
     def _cv_rg(coords: torch.Tensor) -> torch.Tensor:
         return radius_of_gyration_from_coords(coords, atom_mask)
@@ -467,9 +478,10 @@ def make_cv_function(
                 if isinstance(funnel_axis, torch.Tensor)
                 else np.asarray(funnel_axis)
             )
-        indexer = PoseCVIndexer(
-            structure,
+        indexer = build_pose_cv_indexer(
             ref_np,
+            structure=structure,
+            all_atom_topology=all_atom_topology,
             pocket_radius=pocket_radius,
             funnel_anchor=anchor_np,
             funnel_axis=axis_np,
@@ -565,6 +577,7 @@ def make_multi_cv_function(
     reference_coords: torch.Tensor | None = None,
     atom_mask: torch.Tensor | None = None,
     topo_npz: Path | None = None,
+    all_atom_topology: Any | None = None,
     openmm_platform: str = "CUDA",
     openmm_max_iter: int = 500,
     openmm_device_index: int | None = None,
@@ -636,6 +649,7 @@ def make_multi_cv_function(
                 reference_coords=reference_coords,
                 atom_mask=atom_mask,
                 topo_npz=topo_npz,
+                all_atom_topology=all_atom_topology,
                 openmm_platform=openmm_platform,
                 openmm_max_iter=openmm_max_iter,
                 openmm_device_index=openmm_device_index,

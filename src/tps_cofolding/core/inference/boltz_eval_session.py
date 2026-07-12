@@ -114,7 +114,7 @@ def build_boltz_eval_session(
     boltz_yaml_override: Path | None = None,
     cfg: dict[str, Any] | None = None,
     seed: int | None = None,
-    multiplicity: int = 1,
+    multiplicity: int | None = None,
 ) -> BoltzEvalSession:
     """Build a Boltz-2 session for TPS+OPES evaluation (no checkpoint required)."""
     from tps_cofolding.backends.boltz.cache_paths import default_boltz_cache_dir
@@ -153,6 +153,16 @@ def build_boltz_eval_session(
     boltz_inference_dtype_str = str(sys_cfg.get("boltz_inference_dtype", "float32"))
     boltz_inference_dtype = getattr(torch, boltz_inference_dtype_str, None)
 
+    # Number of parallel TPS walkers batched into one rollout (multiplicity).
+    # An explicit ``multiplicity`` arg (e.g. from a --n-walkers CLI flag) wins
+    # over ``system.tps_walkers``; default is 1 (unchanged single-chain path).
+    if multiplicity is not None:
+        tps_walkers = int(multiplicity)
+    else:
+        tps_walkers = int(sys_cfg.get("tps_walkers", 1))
+    if tps_walkers < 1:
+        raise ValueError(f"tps_walkers/multiplicity must be >= 1, got {tps_walkers}")
+
     logger.info("Building Boltz inference session from %s ...", boltz_yaml_path)
     from tps_cofolding.config.boltz_all_atom import (
         boltz_all_atom_enabled,
@@ -177,7 +187,7 @@ def build_boltz_eval_session(
         extend_all_atom=extend_all_atom,
         use_msa_server=bool(sys_cfg.get("use_msa_server", False)),
         msa_server_url=str(sys_cfg.get("msa_server_url", "https://api.colabfold.com")),
-        multiplicity=int(multiplicity),
+        multiplicity=tps_walkers,
     )
 
     z_np = atomic_numbers_from_boltz_batch(bundle.batch)

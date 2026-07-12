@@ -81,40 +81,11 @@ def _resolve_native_reference_state(
     return state
 
 
-def _native_atom_count(native_ang: np.ndarray) -> int:
-    native = np.asarray(native_ang, dtype=np.float64)
-    if native.ndim == 3:
-        return int(native.shape[1])
-    if native.ndim == 2:
-        return int(native.shape[0])
-    raise ValueError(f"native coords must be (N,3) or (1,N,3); got shape {native.shape}")
-
-
-def _kernel_atom_count(session: object) -> int:
-    atom_mask = getattr(session, "atom_mask", None)  # type: ignore[attr-defined]
-    if atom_mask is not None:
-        return int(atom_mask.shape[-1])
-    bundle = session.bundle  # type: ignore[attr-defined]
-    aa_topo = getattr(bundle, "all_atom_topology", None)
-    if aa_topo is not None:
-        return int(getattr(aa_topo, "n_all", 0))
-    return int(getattr(session, "n_real", 0))  # type: ignore[attr-defined]
-
-
-def assert_kernel_native_atom_consistency(
-    session: object,
-    native_ang: np.ndarray,
-    *,
-    target: str,
-) -> None:
-    """Fail fast when TPS kernel atom width disagrees with native reference caches."""
-    n_native = _native_atom_count(native_ang)
-    n_kernel = _kernel_atom_count(session)
-    if n_kernel != n_native:
-        raise RuntimeError(
-            f"Atom-count mismatch for {target}: kernel={n_kernel} native_x1={n_native}. "
-            "Check boltz_prep stamps/inventory and amber.all_atom_mode extension."
-        )
+from tps_cofolding.evaluation.tps.cv_setup import (
+    assert_kernel_native_atom_consistency,
+    kernel_atom_count,
+    native_atom_count,
+)
 
 
 def _lazy_build_boltz_eval_session(*args: Any, **kwargs: Any) -> Any:

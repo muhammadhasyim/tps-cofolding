@@ -175,6 +175,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="SDE ladder steps (default: min(system.diffusion_steps, rollout.n_sde_steps))",
     )
     parser.add_argument(
+        "--n-walkers",
+        type=int,
+        default=None,
+        help=(
+            "Number of parallel TPS walkers batched into one rollout "
+            "(multiplicity). Default: system.tps_walkers or 1. Values >1 raise "
+            "GPU utilization and samples/step; requires bias.engine: torch."
+        ),
+    )
+    parser.add_argument(
         "--integrator",
         choices=("heun", "euler"),
         default="heun",
@@ -361,6 +371,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
 
     cache_dir = args.cache or (root / ".cache" / "boltz")
     aa_topo = None
+    n_walkers = 1
     if backend_name == "boltz2":
         session = build_boltz_eval_session(
             args.yaml.resolve(),
@@ -369,6 +380,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
             cache=cache_dir,
             boltz_yaml_override=boltz_yaml,
             cfg=campaign_cfg,
+            multiplicity=args.n_walkers,
         )
         if args.compile_denoiser:
             try:
@@ -384,6 +396,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
             )
         n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
         aa_topo = getattr(session.bundle, "all_atom_topology", None)
+        n_walkers = int(getattr(session.bundle.core, "multiplicity", 1))
     elif backend_name == "decaf_boltz1":
         from tps_cofolding.backends.boltz.session import boltz_results_run_dir
         from tps_cofolding.backends.decaf.session import build_decaf_session
@@ -512,6 +525,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
             device=session.device,
             energy_fn=energy_fn,
             amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
+            n_walkers=n_walkers,
         )
     except RuntimeError as exc:
         if mc_log_path.is_file():

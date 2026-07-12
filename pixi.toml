@@ -86,6 +86,7 @@ build-plumed-opes = "bash scripts/build_plumed_opes.sh"
 build-plumed-mpi = "bash scripts/build_plumed_mpi.sh"
 test = "pytest tests/ -m 'not integration and not cuda' -q"
 test-cuda = "pytest tests/ -m cuda -q"
+test-parity = "pytest tests/parity/ -m parity -q"
 doctor = "python scripts/doctor.py"
 
 [activation.env]

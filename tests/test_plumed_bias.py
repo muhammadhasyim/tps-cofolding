@@ -29,7 +29,6 @@ _OPES_PARAMS = {
     "biasfactor": 10.0,
     "sigma": 0.1,
     "no_zed": True,
-    "fixed_sigma": True,
 }
 
 
@@ -92,13 +91,13 @@ def test_opes_parity_acceptance_and_bias_differences(tmp_path) -> None:
                 [cv_a],
                 step=99,
             )
-            assert delta_plumed == pytest.approx(delta_torch, abs=1.0)
+            assert delta_plumed == pytest.approx(delta_torch, rel=1e-5, abs=1e-4)
 
         factor_pairs = [(0.30, 0.35), (0.25, 0.20), (0.33, 0.40)]
         for cv_old, cv_new in factor_pairs:
             f_torch = float(torch_opes.compute_acceptance_factor(cv_old, cv_new).item())
             f_plumed = float(plumed_opes.compute_acceptance_factor(cv_old, cv_new).item())
-            assert f_plumed == pytest.approx(f_torch, rel=0.6)
+            assert f_plumed == pytest.approx(f_torch, rel=1e-4, abs=1e-4)
 
 
 @requires_opes

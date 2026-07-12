@@ -511,6 +511,25 @@ def fix_pdb_in_memory(
     return pdb_text
 
 
+def cif_to_pdb_text(cif_path: Path) -> str:
+    """Convert mmCIF/mmcif deposition to canonical PDB ATOM records via gemmi."""
+    import tempfile
+
+    import gemmi
+
+    cif_path = Path(cif_path).resolve()
+    if not cif_path.is_file():
+        raise FileNotFoundError(cif_path)
+    structure = gemmi.read_structure(str(cif_path))
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".pdb", delete=False) as fh:
+        tmp_path = Path(fh.name)
+    try:
+        structure.write_pdb(str(tmp_path))
+        return tmp_path.read_text(encoding="utf-8")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def resolve_bm_pdb_text(
     pdb_path: Path,
     *,
@@ -525,6 +544,33 @@ def resolve_bm_pdb_text(
     pdb_path = Path(pdb_path).resolve()
     if not pdb_path.is_file():
         raise FileNotFoundError(pdb_path)
+
+    suffix = pdb_path.suffix.lower()
+    if suffix in {".cif", ".mmcif"}:
+        pdb_text = cif_to_pdb_text(pdb_path)
+        if use_pdbfixer and _pdbfixer_available():
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                suffix=".pdb",
+                delete=False,
+                encoding="utf-8",
+            ) as fh:
+                tmp_pdb = Path(fh.name)
+                fh.write(pdb_text)
+            try:
+                return fix_pdb_in_memory(
+                    tmp_pdb,
+                    keep_ligands=keep_ligands,
+                    fix_missing=fix_missing,
+                    remove_heterogens=remove_heterogens,
+                    remove_water=remove_water,
+                    clean_ops=clean_ops,
+                )
+            finally:
+                tmp_pdb.unlink(missing_ok=True)
+        return apply_bm_pdb_clean_ops(pdb_text, clean_ops)
 
     if use_pdbfixer and _pdbfixer_available():
         try:

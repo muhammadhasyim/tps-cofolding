@@ -22,6 +22,9 @@ _NONPOLYMER_MOL_TYPE: int = NONPOLYMER_MOL_TYPE
 
 __all__ = [
     "PoseCVIndexer",
+    "build_pose_cv_indexer",
+    "is_heavy_atom_name",
+    "validate_pose_coords_width",
     "_binding_site_touching_protein_atoms",
     "_kabsch_rotation_torch",
     "funnel_proj_from_coords",
@@ -63,6 +66,76 @@ def _nonfinite_cv_penalty(x: torch.Tensor, *, scale: float = 1e3) -> torch.Tenso
 
 def _zero_cv(x: torch.Tensor) -> torch.Tensor:
     return torch.zeros((), device=x.device, dtype=x.dtype)
+
+
+def is_heavy_atom_name(atom_name: str) -> bool:
+    """Return True for non-hydrogen atoms (PDB name convention)."""
+    return not str(atom_name).strip().upper().startswith("H")
+
+
+def _heavy_atom_indices_from_structure(
+    structure: Any,
+    atom_indices: np.ndarray,
+) -> np.ndarray:
+    """Filter global atom indices to non-hydrogen atoms using Boltz metadata."""
+    atoms = structure.atoms
+    heavy: list[int] = []
+    for idx in np.asarray(atom_indices, dtype=np.int64).reshape(-1):
+        name = str(atoms[int(idx)]["name"]).strip()
+        if is_heavy_atom_name(name):
+            heavy.append(int(idx))
+    return np.asarray(heavy, dtype=np.int64)
+
+
+def validate_pose_coords_width(
+    coords: torch.Tensor,
+    indexer: "PoseCVIndexer",
+    *,
+    label: str = "coords",
+) -> None:
+    """Raise when coordinate width disagrees with the pose indexer layout."""
+    if coords.dim() == 3:
+        n_coords = int(coords.shape[1])
+    elif coords.dim() == 2:
+        n_coords = int(coords.shape[0])
+    else:
+        raise ValueError(
+            f"{label} must be (N,3) or (B,N,3); got shape {tuple(coords.shape)}"
+        )
+    if n_coords != int(indexer.n_atoms):
+        raise ValueError(
+            f"{label} atom count {n_coords} != pose indexer {indexer.n_atoms}. "
+            "Check all-atom native reference and topo_npz alignment."
+        )
+
+
+def build_pose_cv_indexer(
+    ref_coords: np.ndarray,
+    *,
+    structure: Any | None = None,
+    all_atom_topology: Any | None = None,
+    pocket_radius: float = 6.0,
+    funnel_anchor: np.ndarray | None = None,
+    funnel_axis: np.ndarray | None = None,
+) -> "PoseCVIndexer":
+    """Build a :class:`PoseCVIndexer` for heavy-atom or all-atom coordinate layouts."""
+    if all_atom_topology is not None:
+        return PoseCVIndexer.from_all_atom_topology(
+            all_atom_topology,
+            ref_coords,
+            pocket_radius=pocket_radius,
+            funnel_anchor=funnel_anchor,
+            funnel_axis=funnel_axis,
+        )
+    if structure is None:
+        raise ValueError("build_pose_cv_indexer requires structure or all_atom_topology")
+    return PoseCVIndexer(
+        structure,
+        ref_coords,
+        pocket_radius=pocket_radius,
+        funnel_anchor=funnel_anchor,
+        funnel_axis=funnel_axis,
+    )
 
 
 def _kabsch_rotation_torch(
@@ -290,12 +363,20 @@ class PoseCVIndexer:
             ana = int(res["atom_num"])
             for kk in range(ana):
                 ai = a0 + kk
+                atom_name = str(atoms[ai]["name"]).strip()
+                if not is_heavy_atom_name(atom_name):
+                    continue
                 pocket_heavy_list.append(ai)
-                if str(atoms[ai]["name"]).strip() == "CA":
+                if atom_name == "CA":
                     pocket_ca_list.append(ai)
 
         self.pocket_ca_idx = np.asarray(pocket_ca_list, dtype=np.int64)
         self.pocket_heavy_idx = np.asarray(pocket_heavy_list, dtype=np.int64)
+        self.ligand_heavy_idx = _heavy_atom_indices_from_structure(
+            structure,
+            self.ligand_idx,
+        )
+        self.n_atoms = int(ref.shape[0])
 
         # H-bond proxy: N/O atoms on ligand and pocket protein
         def _no_mask(idx_arr: np.ndarray) -> np.ndarray:
@@ -328,7 +409,7 @@ class PoseCVIndexer:
             self.ref_pocket_ca = np.empty((0, 3), dtype=np.float64)
 
         if len(self.ligand_idx) > 0:
-            self.ref_ligand: np.ndarray = ref[self.ligand_idx].copy()
+            self.ref_ligand: np.ndarray = ref[self.ligand_heavy_idx].copy()
         else:
             self.ref_ligand = np.empty((0, 3), dtype=np.float64)
 
@@ -343,6 +424,140 @@ class PoseCVIndexer:
             self.funnel_axis = axis / norm if norm > 0.0 else np.array([0.0, 0.0, 1.0])
         else:
             self.funnel_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+    @classmethod
+    def from_all_atom_topology(
+        cls,
+        all_atom_topology: Any,
+        ref_coords: np.ndarray,
+        pocket_radius: float = 6.0,
+        *,
+        funnel_anchor: np.ndarray | None = None,
+        funnel_axis: np.ndarray | None = None,
+    ) -> "PoseCVIndexer":
+        """Build pose CV indices aligned with extended all-atom Boltz ordering."""
+        from tps_cofolding.io.all_atom_topology import _is_ligand_residue_name
+
+        ref = np.asarray(ref_coords, dtype=np.float64)
+        n_all = int(all_atom_topology.n_all)
+        if ref.shape[0] < n_all:
+            raise ValueError(
+                f"reference coords rows {ref.shape[0]} < all_atom_topology.n_all {n_all}"
+            )
+        ref = ref[:n_all]
+
+        protein_idx_list: list[int] = []
+        ligand_idx_list: list[int] = []
+        protein_ca_list: list[int] = []
+        ligand_heavy_list: list[int] = []
+        heavy_mask = np.asarray(all_atom_topology.heavy_atom_mask, dtype=bool)
+        residue_names = dict(getattr(all_atom_topology, "residue_names", {}) or {})
+
+        for i, key in enumerate(all_atom_topology.atom_keys):
+            chain, resseq, atom_name = key
+            res_name = str(residue_names.get((chain, resseq), "")).strip().upper()
+            is_lig = _is_ligand_residue_name(res_name)
+            is_heavy = bool(heavy_mask[i])
+            if is_lig:
+                ligand_idx_list.append(i)
+                if is_heavy:
+                    ligand_heavy_list.append(i)
+            else:
+                protein_idx_list.append(i)
+                if is_heavy and atom_name == "CA":
+                    protein_ca_list.append(i)
+
+        indexer = cls.__new__(cls)
+        indexer.protein_idx = np.asarray(protein_idx_list, dtype=np.int64)
+        indexer.ligand_idx = np.asarray(ligand_idx_list, dtype=np.int64)
+        indexer.ligand_heavy_idx = np.asarray(ligand_heavy_list, dtype=np.int64)
+        indexer.protein_ca_idx = np.asarray(protein_ca_list, dtype=np.int64)
+        indexer.n_atoms = n_all
+
+        if len(indexer.ligand_heavy_idx) > 0:
+            indexer._ligand_com_ref = ref[indexer.ligand_heavy_idx].mean(axis=0)
+        elif len(indexer.ligand_idx) > 0:
+            indexer._ligand_com_ref = ref[indexer.ligand_idx].mean(axis=0)
+        else:
+            indexer._ligand_com_ref = np.zeros(3, dtype=np.float64)
+
+        protein_heavy = np.asarray(
+            [i for i in protein_idx_list if heavy_mask[i]],
+            dtype=np.int64,
+        )
+        ligand_heavy = indexer.ligand_heavy_idx
+        touching = _binding_site_touching_protein_atoms(
+            ref,
+            ligand_heavy,
+            protein_heavy,
+            cutoff_angstrom=float(pocket_radius),
+        )
+        pocket_res_keys: set[tuple[str, int]] = set()
+        for ai in touching.tolist():
+            key = all_atom_topology.atom_keys[int(ai)]
+            pocket_res_keys.add((key[0], key[1]))
+
+        pocket_ca_list: list[int] = []
+        pocket_heavy_list: list[int] = []
+        for i, key in enumerate(all_atom_topology.atom_keys):
+            if (key[0], key[1]) not in pocket_res_keys:
+                continue
+            if not heavy_mask[i]:
+                continue
+            pocket_heavy_list.append(i)
+            if key[2] == "CA":
+                pocket_ca_list.append(i)
+
+        indexer.pocket_ca_idx = np.asarray(pocket_ca_list, dtype=np.int64)
+        indexer.pocket_heavy_idx = np.asarray(pocket_heavy_list, dtype=np.int64)
+
+        def _no_mask(idx_arr: np.ndarray) -> np.ndarray:
+            names = [str(all_atom_topology.atom_keys[i][2]) for i in idx_arr]
+            return np.array(
+                [n.startswith("N") or n.startswith("O") for n in names],
+                dtype=bool,
+            )
+
+        if len(indexer.ligand_idx) > 0:
+            indexer.ligand_no_idx = indexer.ligand_idx[_no_mask(indexer.ligand_idx)]
+        else:
+            indexer.ligand_no_idx = np.array([], dtype=np.int64)
+
+        if len(indexer.pocket_heavy_idx) > 0:
+            indexer.pocket_no_idx = indexer.pocket_heavy_idx[
+                _no_mask(indexer.pocket_heavy_idx)
+            ]
+        else:
+            indexer.pocket_no_idx = np.array([], dtype=np.int64)
+
+        if len(indexer.protein_ca_idx) > 0:
+            indexer.ref_protein_ca = ref[indexer.protein_ca_idx].copy()
+        else:
+            indexer.ref_protein_ca = np.empty((0, 3), dtype=np.float64)
+
+        if len(indexer.pocket_ca_idx) > 0:
+            indexer.ref_pocket_ca = ref[indexer.pocket_ca_idx].copy()
+        else:
+            indexer.ref_pocket_ca = np.empty((0, 3), dtype=np.float64)
+
+        if len(indexer.ligand_heavy_idx) > 0:
+            indexer.ref_ligand = ref[indexer.ligand_heavy_idx].copy()
+        else:
+            indexer.ref_ligand = np.empty((0, 3), dtype=np.float64)
+
+        if funnel_anchor is not None:
+            indexer.funnel_anchor = np.asarray(funnel_anchor, dtype=np.float64)
+        else:
+            indexer.funnel_anchor = indexer._ligand_com_ref.copy()
+
+        if funnel_axis is not None:
+            axis = np.asarray(funnel_axis, dtype=np.float64)
+            norm = float(np.linalg.norm(axis))
+            indexer.funnel_axis = axis / norm if norm > 0.0 else np.array([0.0, 0.0, 1.0])
+        else:
+            indexer.funnel_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+        return indexer
 
 
 # --- Funnel CVs (OneOPES plumed.dat: d1.z / radius) -------------------------
@@ -555,21 +770,25 @@ def _ligand_pose_rmsd_from_coords(
 
     Returns a scalar tensor on the same device as *x*.
     """
-    if len(indexer.ligand_idx) == 0:
+    if len(getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))) == 0 and len(
+        indexer.ligand_idx,
+    ) == 0:
         return _zero_cv(x)
 
     dev = x.device
     dtype = x.dtype
 
-    lig_idx_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)
-    lig_cur = x[lig_idx_t]   # (L, 3)
-    ref_lig_t = torch.as_tensor(indexer.ref_ligand, dtype=dtype, device=dev)   # (L, 3)
+    lig_idx = (
+        indexer.ligand_heavy_idx
+        if len(getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))) > 0
+        else indexer.ligand_idx
+    )
+    lig_idx_t = torch.as_tensor(lig_idx, dtype=torch.long, device=dev)
+    lig_cur = x[lig_idx_t]
+    ref_lig_t = torch.as_tensor(indexer.ref_ligand, dtype=dtype, device=dev)
 
-    # Choose alignment atoms (pocket Cα preferred, fall back to all protein Cα)
-    if len(indexer.pocket_ca_idx) >= 3:
-        ca_idx = indexer.pocket_ca_idx
-        ref_ca = indexer.ref_pocket_ca
-    elif len(indexer.protein_ca_idx) >= 3:
+    # Kabsch-align on all protein Cα (MDD / reference-FES convention).
+    if len(indexer.protein_ca_idx) >= 3:
         ca_idx = indexer.protein_ca_idx
         ref_ca = indexer.ref_protein_ca
     else:
@@ -626,11 +845,14 @@ def _ligand_pocket_distance_from_coords(
     x: torch.Tensor,
     indexer: PoseCVIndexer,
 ) -> torch.Tensor:
-    """Distance between ligand COM and binding-site heavy-atom COM (Å)."""
-    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+    """Distance between ligand heavy-atom COM and binding-site heavy-atom COM (Å)."""
+    lig_idx = getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))
+    if len(lig_idx) == 0:
+        lig_idx = indexer.ligand_idx
+    if len(lig_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
         return _zero_cv(x)
     dev = x.device
-    lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)
+    lig_t = torch.as_tensor(lig_idx, dtype=torch.long, device=dev)
     site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)
     lig_com = x[lig_t].mean(dim=0)
     site_com = x[site_t].mean(dim=0)
@@ -674,11 +896,14 @@ def _prot_lig_contacts_from_coords(
     r0: float = 3.5,
 ) -> torch.Tensor:
     """GPU-native protein-ligand contacts from a ``(M, 3)`` tensor."""
-    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+    lig_idx = getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))
+    if len(lig_idx) == 0:
+        lig_idx = indexer.ligand_idx
+    if len(lig_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
         return _zero_cv(x)
     dev = x.device
     prot_coords = x[torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)]
-    lig_coords = x[torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=dev)]
+    lig_coords = x[torch.as_tensor(lig_idx, dtype=torch.long, device=dev)]
     dists = torch.cdist(prot_coords.unsqueeze(0), lig_coords.unsqueeze(0))[0]
     ratio = dists / r0
     r6 = ratio.pow(6)

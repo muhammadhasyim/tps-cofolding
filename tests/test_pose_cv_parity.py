@@ -1,0 +1,185 @@
+"""Live GPU CV path must match posthoc numpy recompute (MDD ligand CVs)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import torch
+
+from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
+from tps_cofolding.backends.boltz.cv_pose import (
+    PoseCVIndexer,
+    _ligand_pocket_distance_from_coords,
+    _ligand_pose_rmsd_from_coords,
+    build_pose_cv_indexer,
+    make_ligand_pocket_distance_cv,
+    make_ligand_pose_rmsd_cv,
+    make_protein_ligand_contacts_cv,
+)
+from tps_cofolding.evaluation.asbs_sampler_evaluator import (
+    _ligand_pocket_dist_nm,
+    _ligand_rmsd_mdd_style_nm,
+)
+from tps_cofolding.io.all_atom_topology import AllAtomTopology
+
+_ANGSTROM_TO_NM = 0.1
+
+
+def _make_test_structure(ref_coords: np.ndarray, *, n_protein_ca: int = 4):
+    from types import SimpleNamespace
+
+    n_atoms = ref_coords.shape[0]
+    n_ligand = max(0, n_atoms - n_protein_ca)
+    atoms = [{"name": "CA" if i < n_protein_ca else "C1"} for i in range(n_atoms)]
+    prot_chain = {
+        "mol_type": PROTEIN_MOL_TYPE,
+        "atom_idx": 0,
+        "atom_num": n_protein_ca,
+        "res_idx": 0,
+        "res_num": n_protein_ca,
+    }
+    lig_chain = {
+        "mol_type": NONPOLYMER_MOL_TYPE,
+        "atom_idx": n_protein_ca,
+        "atom_num": n_ligand,
+        "res_idx": n_protein_ca,
+        "res_num": 1,
+    }
+    residues = [{"atom_idx": i, "atom_num": 1} for i in range(n_protein_ca)]
+    if n_ligand > 0:
+        residues.append({"atom_idx": n_protein_ca, "atom_num": n_ligand})
+    return SimpleNamespace(chains=[prot_chain, lig_chain], atoms=atoms, residues=residues)
+
+
+def _make_all_atom_topology(ref_coords: np.ndarray) -> AllAtomTopology:
+    n = ref_coords.shape[0]
+    keys = [("A", i + 1, "CA" if i < 4 else "C1") for i in range(n)]
+    heavy_mask = np.array([not k[2].startswith("H") for k in keys], dtype=bool)
+    parents = np.arange(n, dtype=np.int64)
+    return AllAtomTopology(
+        atom_keys=tuple(keys),
+        atomic_numbers=np.full(n, 6, dtype=np.int64),
+        heavy_atom_mask=heavy_mask,
+        parent_heavy_index=parents,
+        heavy_to_all_index=np.arange(n, dtype=np.int64),
+        residue_names={("A", i + 1): ("ALA" if i < 4 else "LIG") for i in range(n)},
+    )
+
+
+def _live_nm_vector(coords: np.ndarray, indexer) -> np.ndarray:
+    x = torch.as_tensor(coords, dtype=torch.float64)
+    return np.array(
+        [
+            float(_ligand_pose_rmsd_from_coords(x, indexer)) * _ANGSTROM_TO_NM,
+            float(_ligand_pocket_distance_from_coords(x, indexer)) * _ANGSTROM_TO_NM,
+        ],
+        dtype=np.float64,
+    )
+
+
+def _posthoc_nm_vector(coords: np.ndarray, ref: np.ndarray, indexer) -> np.ndarray:
+    return np.array(
+        [
+            _ligand_rmsd_mdd_style_nm(
+                coords,
+                ref,
+                protein_ca_idx=indexer.protein_ca_idx,
+                ligand_heavy_idx=indexer.ligand_heavy_idx,
+                ref_ligand_heavy=ref[indexer.ligand_heavy_idx],
+            ),
+            _ligand_pocket_dist_nm(
+                coords,
+                ligand_heavy_idx=indexer.ligand_heavy_idx,
+                pocket_heavy_idx=indexer.pocket_heavy_idx,
+            ),
+        ],
+        dtype=np.float64,
+    )
+
+
+def test_live_cv_fn_matches_posthoc_on_synthetic_pose() -> None:
+    ref = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [11.4, 0.0, 0.0],
+            [12.0, 1.0, 0.5],
+            [13.0, 0.5, -0.5],
+        ],
+        dtype=np.float64,
+    )
+    perturbed = ref.copy()
+    perturbed[4:] += np.array([0.5, 0.2, -0.1])
+    structure = _make_test_structure(ref)
+    indexer = build_pose_cv_indexer(ref, structure=structure)
+
+    live = _live_nm_vector(perturbed, indexer)
+    post = _posthoc_nm_vector(perturbed, ref, indexer)
+    np.testing.assert_allclose(live, post, rtol=0, atol=1e-5)
+
+
+def test_pose_cv_invariant_under_rigid_motion() -> None:
+    ref = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [11.4, 0.0, 0.0],
+            [12.0, 1.0, 0.5],
+        ],
+        dtype=np.float64,
+    )
+    structure = _make_test_structure(ref)
+    indexer = build_pose_cv_indexer(ref, structure=structure)
+
+    rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    trans = np.array([5.0, -2.0, 3.0], dtype=np.float64)
+    moved = (ref @ rot.T) + trans
+
+    x_ref = torch.as_tensor(ref, dtype=torch.float64)
+    x_mov = torch.as_tensor(moved, dtype=torch.float64)
+    rmsd_ref = float(_ligand_pose_rmsd_from_coords(x_ref, indexer))
+    rmsd_mov = float(_ligand_pose_rmsd_from_coords(x_mov, indexer))
+    dist_ref = float(_ligand_pocket_distance_from_coords(x_ref, indexer))
+    dist_mov = float(_ligand_pocket_distance_from_coords(x_mov, indexer))
+    assert rmsd_ref == pytest.approx(rmsd_mov, abs=1e-5)
+    assert dist_ref == pytest.approx(dist_mov, abs=1e-5)
+
+
+def test_all_atom_indexer_exposes_heavy_ligand_indices() -> None:
+    ref = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [11.4, 0.0, 0.0],
+            [12.0, 1.0, 0.5],
+        ],
+        dtype=np.float64,
+    )
+    aa_topo = _make_all_atom_topology(ref)
+    all_indexer = PoseCVIndexer.from_all_atom_topology(aa_topo, ref)
+    assert len(all_indexer.ligand_heavy_idx) == 1
+    assert len(all_indexer.protein_ca_idx) == 4
+    assert all_indexer.n_atoms == ref.shape[0]
+
+
+def test_direct_pose_cvs_are_finite_at_reference() -> None:
+    ref = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [11.4, 0.0, 0.0],
+            [12.0, 1.0, 0.5],
+        ],
+        dtype=np.float64,
+    )
+    structure = _make_test_structure(ref)
+    indexer = build_pose_cv_indexer(ref, structure=structure)
+    x = torch.as_tensor(ref, dtype=torch.float64)
+    rmsd_a = float(make_ligand_pose_rmsd_cv("ligand_rmsd", indexer)(x)) * _ANGSTROM_TO_NM
+    dist_a = float(make_ligand_pocket_distance_cv("ligand_pocket_dist", indexer)(x)) * _ANGSTROM_TO_NM
+    assert rmsd_a == pytest.approx(0.0, abs=1e-6)
+    assert dist_a >= 0.0

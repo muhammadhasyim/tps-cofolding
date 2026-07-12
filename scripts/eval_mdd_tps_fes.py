@@ -37,12 +37,10 @@ from typing import Literal
 from dataclasses import replace
 
 import numpy as np
+import torch
 
-from tps_cofolding.evaluation.mdd_fes import (
-    boltz_yaml_for_mdd_target,
-    load_native_coords_angstrom,
-    native_boltz_cv_values,
-)
+from tps_cofolding.evaluation.mdd_fes import boltz_yaml_for_mdd_target
+from tps_cofolding.evaluation.tps.cv_setup import resolve_mdd_tps_cv_context
 from tps_cofolding.evaluation.tps.bias_config import cli_bias_overrides_from_args
 from tps_cofolding.evaluation.tps.fes_runner import make_mdd_ligand_cv_fn, run_mdd_tps_fes
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
@@ -180,6 +178,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="SDE ladder steps (default: min(system.diffusion_steps, rollout.n_sde_steps))",
+    )
+    parser.add_argument(
+        "--n-walkers",
+        type=int,
+        default=None,
+        help=(
+            "Number of parallel TPS walkers batched into one rollout "
+            "(multiplicity). Default: system.tps_walkers or 1. Values >1 raise "
+            "GPU utilization and samples/step; requires --bias-engine torch."
+        ),
     )
     parser.add_argument(
         "--integrator",
@@ -341,7 +349,9 @@ def _run_one_target(args: argparse.Namespace) -> None:
         cache=args.cache,
         boltz_yaml_override=boltz_yaml,
         cfg=campaign_cfg,
+        multiplicity=args.n_walkers,
     )
+    n_walkers = int(getattr(session.bundle.core, "multiplicity", 1))
     if args.compile_denoiser:
         try:
             import torch._inductor.config as inductor_config
@@ -357,21 +367,30 @@ def _run_one_target(args: argparse.Namespace) -> None:
 
     n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
     logger.info(
-        "Session ready: n_atoms=%d n_sde_steps=%d (rollout=%d) integrator=%s compile=%s",
+        "Session ready: n_atoms=%d n_sde_steps=%d (rollout=%d) integrator=%s compile=%s n_walkers=%d",
         int(session.n_real),
         n_sde_steps,
         int(session.n_sde_steps),
         args.integrator,
         bool(args.compile_denoiser),
+        n_walkers,
     )
 
     topo_npz = _resolve_topo_npz(session)
-    native_ang = load_native_coords_angstrom(
+    cv_ctx = resolve_mdd_tps_cv_context(
+        session,
         target_name,
+        topo_npz=topo_npz,
         cache_dir=args.native_cache_dir,
         repo_root=root,
     )
-    cv_fn = make_mdd_ligand_cv_fn(native_ang, topo_npz, cv_names=opes_cv)
+    native_ang = cv_ctx.native_ang
+    cv_fn = make_mdd_ligand_cv_fn(
+        native_ang,
+        topo_npz,
+        cv_names=opes_cv,
+        all_atom_topology=cv_ctx.all_atom_topology,
+    )
     opes_bias = build_bias_from_config(
         bias_cfg, device=session.device, work_dir=output_dir
     )
@@ -390,10 +409,20 @@ def _run_one_target(args: argparse.Namespace) -> None:
 
     mc_log_path = output_dir / "tps_mc.jsonl"
     colvar_path = output_dir / "opes_colvar.dat" if args.fes_reweight else None
+    from tps_cofolding.evaluation.mdd_fes import native_boltz_cv_values
+    from tps_cofolding.physics.bias.cv_contract import validate_cv_bias_contract
+
+    validate_cv_bias_contract(
+        opes_cv,
+        opes_bias,
+        cv_fn,
+        reference_coords=torch.as_tensor(native_ang, dtype=torch.float64),
+    )
     native_cv = native_boltz_cv_values(
         native_ang,
         opes_cv,
         topo_npz=topo_npz,
+        all_atom_topology=cv_ctx.all_atom_topology,
     )
     logger.info(
         "Native holo CV marker (%s): %s=%.4f, %s=%.4f",
@@ -427,6 +456,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
         device=session.device,
         fes_plot_interval=int(args.fes_plot_interval),
         native_cv=native_cv,
+        n_walkers=n_walkers,
     )
 
     opes_fes = collection.opes_fes

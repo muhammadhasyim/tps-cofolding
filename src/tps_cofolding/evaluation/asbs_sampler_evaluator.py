@@ -224,16 +224,35 @@ def _ligand_contacts_mdd_style(
 def _build_mdd_style_ligand_indexer(
     topo_npz: str | Path,
     reference_ang: np.ndarray,
+    *,
+    all_atom_topology: Any | None = None,
 ) -> dict[str, np.ndarray]:
     """Build heavy-atom index arrays for MDD-compatible ligand CV evaluation."""
-    from tps_cofolding.backends.boltz.cv_pose import PoseCVIndexer
+    from tps_cofolding.backends.boltz.cv_pose import (
+        _heavy_atom_indices_from_structure,
+        build_pose_cv_indexer,
+    )
     from tps_cofolding.io.boltz_npz_export import load_topo
 
-    structure, _ = load_topo(Path(topo_npz))
     ref = np.asarray(reference_ang, dtype=np.float64)
-    indexer = PoseCVIndexer(structure, ref)
-    protein_heavy = _heavy_atom_indices_from_structure(structure, indexer.protein_idx)
-    ligand_heavy = _heavy_atom_indices_from_structure(structure, indexer.ligand_idx)
+    structure = None
+    if all_atom_topology is None:
+        structure, _ = load_topo(Path(topo_npz))
+        indexer = build_pose_cv_indexer(ref, structure=structure)
+    else:
+        indexer = build_pose_cv_indexer(ref, all_atom_topology=all_atom_topology)
+        structure, _ = load_topo(Path(topo_npz))
+
+    if all_atom_topology is not None:
+        heavy_mask = np.asarray(all_atom_topology.heavy_atom_mask, dtype=bool)
+        protein_heavy = np.asarray(
+            [i for i in indexer.protein_idx if heavy_mask[int(i)]],
+            dtype=np.int64,
+        )
+    else:
+        protein_heavy = _heavy_atom_indices_from_structure(structure, indexer.protein_idx)
+
+    ligand_heavy = np.asarray(indexer.ligand_heavy_idx, dtype=np.int64)
     protein_ca = np.asarray(indexer.protein_ca_idx, dtype=np.int64)
     ref_ligand_heavy = ref[ligand_heavy] if ligand_heavy.size else np.zeros((0, 3))
     return {
@@ -270,6 +289,7 @@ def compute_generated_cv_samples(
     *,
     ca_indices: np.ndarray | None = None,
     topo_npz: str | Path | None = None,
+    all_atom_topology: Any | None = None,
 ) -> dict[str, np.ndarray]:
     """Compute pooled CV samples for generated structures ``(G, N, 3)`` in Å.
 
@@ -294,7 +314,11 @@ def compute_generated_cv_samples(
             raise ValueError(
                 "ligand CV evaluation requires topo_npz (Boltz processed structure)."
             )
-        ligand_ctx = _build_mdd_style_ligand_indexer(topo_npz, ref)
+        ligand_ctx = _build_mdd_style_ligand_indexer(
+            topo_npz,
+            ref,
+            all_atom_topology=all_atom_topology,
+        )
 
     out: dict[str, list[float]] = {name: [] for name in names}
     for frame in gen:

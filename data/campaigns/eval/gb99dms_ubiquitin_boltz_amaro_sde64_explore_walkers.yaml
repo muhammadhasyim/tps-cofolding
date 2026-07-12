@@ -1,0 +1,73 @@
+# Ubiquitin (GB99dms) TPS+OPES — OPES_EXPLORE, MULTI-WALKER.
+#
+# Multi-walker variant of gb99dms_ubiquitin_boltz_amaro_sde64_explore.yaml.
+# Independent TPS chains are batched into one Boltz rollout per step
+# (system.tps_walkers) with GPU-native OPES (bias.engine: torch) and denoiser
+# torch.compile enabled, to raise GPU utilization and samples/step. Run with
+# --energy-backend none (pure OPES-explore scout), as in the single-walker YAML.
+# tps_walkers is VRAM-tuned; ubiquitin is smaller than MEK1 so R can be larger.
+# Override via --n-walkers.
+#
+# Recommended launch (scripts/eval_gb99dms_tps_fes.py):
+#   --target ubiquitin --backend boltz2 --energy-backend none
+#   --n-mc-steps 60000 --reshuffle-prob 0.5 --min-kernels 1
+#   --n-walkers 8
+system:
+  boltz_yaml: data/boltz_yamls/gb99dms/train/ubiquitin_colabfold.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/gb99dms
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 64
+  recycling_steps: 3
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: true
+  tps_walkers: 8
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: gb99dms_ubiquitin_boltz_amaro_sde64_explore_walkers
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 32.0
+  sigma_data: 16.0
+  n_sde_steps: 64
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 64
+  time_grid_scheme: karras_kappa
+  integrator: heun
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 120.0
+    biasfactor: 50.0
+  cvs: [rg, rmsd]
+opes:
+  kbt: 2.4943398
+  barrier: 120.0
+  biasfactor: 50.0
+  pace: 1
+  bias_cv:
+  - rg
+  - rmsd

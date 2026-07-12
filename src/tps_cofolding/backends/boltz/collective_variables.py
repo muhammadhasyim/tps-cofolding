@@ -163,7 +163,17 @@ def compute_cvs(
         coords_t = torch.tensor(coords, dtype=torch.float32).unsqueeze(0)
         snap = BoltzSnapshot.from_gpu_batch(coords_t, step_index=0, defer_numpy_coords=True)
 
-        results["rmsd"].append(float(rmsd_to_reference(snap, ref_t, mask_t)))
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        mobile = coords_t[0]
+        ref_aligned = ref_t.to(device=mobile.device, dtype=mobile.dtype)
+        mask = mask_t.to(device=mobile.device) if mask_t is not None else None
+        rmsd_val = kabsch_rmsd_aligned_torch(
+            mobile.unsqueeze(0),
+            ref_aligned.unsqueeze(0),
+            mask=mask.unsqueeze(0) if mask is not None else None,
+        )[0]
+        results["rmsd"].append(float(rmsd_val))
         results["rg"].append(float(radius_of_gyration(snap, mask_t)))
         results["contact_order"].append(float(contact_order(snap)))
         results["clash_count"].append(float(clash_count(snap)))
@@ -190,7 +200,14 @@ def compute_simple_cvs(structures: np.ndarray, ref_coords: np.ndarray) -> dict[s
     for coords in structures:
         ct = torch.tensor(coords, dtype=torch.float32).unsqueeze(0)
         snap = BoltzSnapshot.from_gpu_batch(ct, step_index=0, defer_numpy_coords=True)
-        results["rmsd"].append(float(rmsd_to_reference(snap, ref_t)))
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        mobile = ct[0]
+        rmsd_val = kabsch_rmsd_aligned_torch(
+            mobile.unsqueeze(0),
+            ref_t.to(device=mobile.device, dtype=mobile.dtype).unsqueeze(0),
+        )[0]
+        results["rmsd"].append(float(rmsd_val))
         results["rg"].append(float(radius_of_gyration(snap)))
         results["contact_order"].append(float(contact_order(snap)))
         results["clash_count"].append(float(clash_count(snap)))

@@ -63,6 +63,7 @@ def test_update_applies_max_bias_height_kbt_cap() -> None:
         barrier=5.0,
         biasfactor=10.0,
         max_bias_height_kbt=0.01,
+        fixed_sigma=0.1,
         device="cpu",
     )
     cv = torch.tensor([0.0], dtype=torch.float64)
@@ -83,7 +84,8 @@ def test_save_load_state_includes_no_zed_cv_period_nlist(tmp_path: Path) -> None
         device="cpu",
     )
     cv = torch.tensor([0.1, -0.2], dtype=torch.float64)
-    bias.update(cv, 1)
+    bias.update(cv, 1)  # first-step skip
+    bias.update(cv, 2)
 
     path = tmp_path / "state.json"
     bias.save_state(path)

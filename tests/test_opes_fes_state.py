@@ -262,7 +262,13 @@ def test_plot_opes_reference_fes_hybrid_writes_png(tmp_path) -> None:
 def _bias_with_kernels_at_rmsd_12(**kwargs) -> TorchOPESBias:
     """Explore bias with kernels near ligand_rmsd ~ 1.2 nm (MDD-like scale)."""
     defaults = dict(
-        ndim=2, kbt=1.0, barrier=5.0, biasfactor=10.0, explore=True, device="cpu",
+        ndim=2,
+        kbt=1.0,
+        barrier=5.0,
+        biasfactor=10.0,
+        explore=True,
+        fixed_sigma=[0.12, 18.0],
+        device="cpu",
     )
     defaults.update(kwargs)
     bias = TorchOPESBias(**defaults)
