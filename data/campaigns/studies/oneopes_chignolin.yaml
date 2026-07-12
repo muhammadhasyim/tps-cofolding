@@ -1,30 +1,31 @@
-# OneOPES Chignolin (8 replicas: 4 low-T + 4 multithermal expanded).
-# Reference: third_party/plumed_studies/oneopes/Chignolin/OneOPES/
+# OneOPES Chignolin Hill CVs (Asp3N-Gly7O × Asp3N-Thr8O; no HLDA / no water).
+# Reference: third_party/plumed_studies/oneopes/Chignolin/OneOPES/ (Hill distances track).
 name: oneopes_chignolin
 system:
   benchmark: chignolin
   boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+  boltz_prep_dir: cache/boltz_prep/torchmd
 bias:
-  engine: plumed
+  engine: torch
   method: opes_explore
   kbt: 2.4943398
   pace: 1
-  cvs: [hlda]
+  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
   params:
     barrier: 50.0
-    sigma: 0.04
+    sigma: [0.04, 0.04]
 replicas:
-  exchange_interval: 100
+  exchange_interval: 10000
   configs:
     - kbt: 2.4943398
     - kbt: 2.4943398
     - kbt: 2.4943398
     - kbt: 2.4943398
     - kbt: 2.4943398
-      multithermal_temp_max: 310
-    - kbt: 2.4943398
-      multithermal_temp_max: 330
-    - kbt: 2.4943398
       multithermal_temp_max: 350
     - kbt: 2.4943398
-      multithermal_temp_max: 370
+      multithermal_temp_max: 365
+    - kbt: 2.4943398
+      multithermal_temp_max: 380
+    - kbt: 2.4943398
+      multithermal_temp_max: 400

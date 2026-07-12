@@ -114,6 +114,7 @@ def build_boltz_eval_session(
     boltz_yaml_override: Path | None = None,
     cfg: dict[str, Any] | None = None,
     seed: int | None = None,
+    multiplicity: int = 1,
 ) -> BoltzEvalSession:
     """Build a Boltz-2 session for TPS+OPES evaluation (no checkpoint required)."""
     from tps_cofolding.backends.boltz.cache_paths import default_boltz_cache_dir
@@ -176,6 +177,7 @@ def build_boltz_eval_session(
         extend_all_atom=extend_all_atom,
         use_msa_server=bool(sys_cfg.get("use_msa_server", False)),
         msa_server_url=str(sys_cfg.get("msa_server_url", "https://api.colabfold.com")),
+        multiplicity=int(multiplicity),
     )
 
     z_np = atomic_numbers_from_boltz_batch(bundle.batch)

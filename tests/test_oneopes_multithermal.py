@@ -36,14 +36,14 @@ def test_build_plumed_multithermal_lines_includes_expanded() -> None:
     assert "/tmp/oneopes/DeltaFs.data" in lines[1]
 
 
-def test_build_plumed_input_line_opes_multithermal_action() -> None:
+def test_build_plumed_input_line_opes_multithermal_action(tmp_path: Path) -> None:
     line = build_plumed_input_line(
         "opesX",
         ["ecv.*"],
         method="opes_multithermal",
         pace=500,
         params={"temp_max": 330, "calc_work": True},
-        work_dir=Path("."),
+        work_dir=tmp_path,
     )
     assert line.startswith("opesX: OPES_EXPANDED")
     assert "ARG=ecv.*" in line
@@ -52,15 +52,23 @@ def test_build_plumed_input_line_opes_multithermal_action() -> None:
     assert "TEMP_MAX" not in line
 
 
-def test_build_bias_torch_rejects_opes_multithermal() -> None:
-    with pytest.raises(ValueError, match="engine=torch does not implement opes_multithermal"):
-        build_bias(
-            ("ene",),
-            engine="torch",
-            method="opes_multithermal",
-            kbt=2.4943398,
-            params={"temp_max": 310},
-        )
+def test_multithermal_pace_is_explore_pace_over_100() -> None:
+    explore_pace = 10000
+    assert max(1, explore_pace // 100) == 100
+
+
+def test_build_bias_torch_opes_multithermal() -> None:
+    bias = build_bias(
+        ("ene",),
+        engine="torch",
+        method="opes_multithermal",
+        kbt=2.4943398,
+        params={"temp_max": 310},
+        device="cpu",
+    )
+    from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
+
+    assert isinstance(bias, TorchOPESExpanded)
 
 
 def test_unknown_plumed_method_raises() -> None:

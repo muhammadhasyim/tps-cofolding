@@ -18,6 +18,7 @@ def test_run_oneopes_study_smoke(tmp_path: Path) -> None:
     campaign = load_campaign_yaml(
         repo_root() / "data/campaigns/studies/oneopes_trypsin.yaml",
     )
+    campaign.setdefault("study", {})["checkpoint"] = {"enabled": False}
     kernel = LoopFakeKernel()
     explore = MockBias(scale=0.0)
 
@@ -30,6 +31,9 @@ def test_run_oneopes_study_smoke(tmp_path: Path) -> None:
     with patch(
         "tps_cofolding.evaluation.tps.studies.oneopes.build_bias_from_config",
         side_effect=_fake_build_bias,
+    ), patch(
+        "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
+        side_effect=lambda *a, **k: explore,
     ):
         summary = run_oneopes_study(
             campaign,

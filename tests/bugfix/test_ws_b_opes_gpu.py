@@ -66,7 +66,8 @@ def test_update_applies_max_bias_height_kbt_cap() -> None:
         device="cpu",
     )
     cv = torch.tensor([0.0], dtype=torch.float64)
-    bias.update(cv, 1)
+    bias.update(cv, 1)  # PLUMED skips first update
+    bias.update(cv, 2)
     assert float(bias._active_heights()[0]) <= 0.01 * 2.0 + 1e-12
 
 

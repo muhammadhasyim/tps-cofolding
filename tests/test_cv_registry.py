@@ -11,7 +11,6 @@ import torch
 from tps_cofolding.backends.boltz.cv_geometric import (
     distance_from_coords,
     radius_of_gyration_from_coords,
-    rmsd_to_reference_from_coords,
     torsion_from_coords,
 )
 from tps_cofolding.physics.bias.cv_registry import (
@@ -108,9 +107,49 @@ def test_make_gpu_cv_fn_from_specs_ca_mask_and_nm_scale() -> None:
     assert out.shape == (2,)
     assert out.device == coords.device
     rg_nm = radius_of_gyration_from_coords(coords) * 0.1
-    rmsd_nm = rmsd_to_reference_from_coords(coords, coords) * 0.1
     torch.testing.assert_close(out[0], rg_nm)
-    torch.testing.assert_close(out[1], rmsd_nm)
+    assert float(out[1].item()) < 1e-4
+
+
+def test_rmsd_cv_kabsch_invariant_under_rigid_rotation() -> None:
+    coords = _square_coords(side=3.0)
+    ref = coords.numpy()
+    ca_idx = np.arange(coords.shape[0], dtype=np.int64)
+    cv_fn, _, _ = make_gpu_cv_fn_from_specs(
+        ["rmsd"],
+        reference_coords=ref,
+        ca_indices=ca_idx,
+        scale_distance_to_nm=True,
+    )
+    theta = math.pi / 5.0
+    rot = torch.tensor(
+        [
+            [math.cos(theta), -math.sin(theta), 0.0],
+            [math.sin(theta), math.cos(theta), 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=torch.float64,
+    )
+    rotated = coords @ rot.T
+    out = cv_fn(rotated.unsqueeze(0))
+    assert float(out.item()) < 1e-4
+
+
+def test_rmsd_cv_matches_numpy_kabsch_helper() -> None:
+    from tps_cofolding.evaluation.asbs_sampler_evaluator import rmsd_ca_to_reference_nm
+
+    coords = _square_coords(side=2.5)
+    ref = coords.numpy()
+    ca_idx = np.arange(coords.shape[0], dtype=np.int64)
+    cv_fn, _, _ = make_gpu_cv_fn_from_specs(
+        ["rmsd"],
+        reference_coords=ref,
+        ca_indices=ca_idx,
+        scale_distance_to_nm=True,
+    )
+    out_nm = float(cv_fn(coords.unsqueeze(0)).item())
+    expected_nm = rmsd_ca_to_reference_nm(ref, ref, ca_idx)
+    assert out_nm == pytest.approx(expected_nm, abs=1e-5)
 
 
 def test_torsion_requires_four_atoms() -> None:

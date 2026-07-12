@@ -20,9 +20,41 @@ from tps_cofolding.physics.bias.opes_postprocess.state_io import (
 )
 
 
+from tps_cofolding.evaluation.tps.opes_fes_estimate import _marginals_from_2d_kbt, _last_kernel_sigma_from_state
+
+
+def test_marginals_from_2d_use_boltzmann_not_min() -> None:
+    """1-D marginals marginalize exp(-F), not min-projection."""
+    fes_2d = np.array([[0.0, 4.0], [4.0, 0.0]], dtype=np.float64)
+    fes_x, fes_y = _marginals_from_2d_kbt(fes_2d, mintozero=False)
+    expected_x = -np.logaddexp.reduce(-fes_2d, axis=0)
+    expected_y = -np.logaddexp.reduce(-fes_2d, axis=1)
+    assert not np.allclose(fes_x, np.min(fes_2d, axis=0))
+    assert fes_x == pytest.approx(expected_x)
+    assert fes_y == pytest.approx(expected_y)
+
+
+def test_last_kernel_sigma_uses_final_deposit() -> None:
+    state = {
+        "ndim": 2,
+        "kernels": [
+            {"center": [0.0, 0.0], "sigma": [0.5, 0.5], "height": 1.0},
+            {"center": [1.0, 1.0], "sigma": [0.2, 0.3], "height": 1.0},
+        ],
+    }
+    sig = _last_kernel_sigma_from_state(state)
+    assert sig.tolist() == pytest.approx([0.2, 0.3])
+
+
 def _explore_bias(**kwargs) -> TorchOPESBias:
     defaults = dict(
-        ndim=2, kbt=1.0, barrier=5.0, biasfactor=10.0, explore=True, device="cpu",
+        ndim=2,
+        kbt=1.0,
+        barrier=5.0,
+        biasfactor=10.0,
+        explore=True,
+        adaptive_sigma=True,
+        device="cpu",
     )
     defaults.update(kwargs)
     bias = TorchOPESBias(**defaults)
@@ -71,6 +103,28 @@ def test_plumed_state_roundtrip(tmp_path) -> None:
     assert loaded.n_kernels == len(state["kernels"])
     cv = torch.tensor([8.0, 11.0], dtype=torch.float64)
     assert torch.isfinite(loaded.evaluate(cv))
+
+
+def test_fes_state_periodic_min_image() -> None:
+    """Periodic CV min-image in CPU STATE FES reference."""
+    import math
+
+    state = {
+        "ndim": 1,
+        "explore": False,
+        "biasfactor": 5.0,
+        "zed": 1.0,
+        "kde_norm": 1.0,
+        "epsilon": 1e-10,
+        "kernel_cutoff": 6.0,
+        "kernels": [
+            {"center": [0.0], "sigma": [0.2], "height": 1.0},
+        ],
+    }
+    period = np.array([2.0 * math.pi])
+    grid = np.array([[0.1], [2.0 * math.pi - 0.1]], dtype=np.float64)
+    fes = fes_state_grid_cpu(state, grid, period=period, mintozero=True)
+    assert float(fes[0]) == pytest.approx(float(fes[1]), abs=0.05)
 
 
 def test_explore_sf_is_gamma() -> None:

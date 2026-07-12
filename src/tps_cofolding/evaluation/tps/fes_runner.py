@@ -185,7 +185,10 @@ def make_ca_rg_rmsd_cv_fn(
     native_ang: np.ndarray,
     ca_indices: np.ndarray,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
-    """Return ``(B,N,3) -> (2,)`` CV function with Rg/RMSD in nm."""
+    """Return ``(B,N,3) -> (2,)`` CV function with Rg/RMSD in nm.
+
+    RMSD uses Kabsch-aligned Cα superposition, matching GB99dms reference FES.
+    """
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
         ["rg", "rmsd"],
         reference_coords=native_ang,
@@ -320,6 +323,7 @@ def _run_tps_collect(
     log_path: Path | str | None,
     checkpoint_interval: int,
     colvar_recorder: OpesColvarRecorder | None,
+    shoot_min_frac: float = 0.0,
     colvar_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     cv_names: tuple[str, ...] | None = None,
     fes_plot_interval: int = 0,
@@ -327,6 +331,7 @@ def _run_tps_collect(
     energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     kbt: float | None = None,
     amaro_uncalibrated: bool = False,
+    n_walkers: int = 1,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, ReweightResult, TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]], np.ndarray | None, dict[str, float | str | bool]]:
     collected_gpu: list[torch.Tensor] = []
     collected_cvs_gpu: list[torch.Tensor] = []
@@ -437,20 +442,41 @@ def _run_tps_collect(
             sample_cvs_getter=_cvs_getter,
             **fes_plot_config,
         )
-    final_path, opes_bias, stats = run_tps(
-        kernel,
-        init_path=init_path,
-        n_rounds=int(n_mc_steps),
-        opes_bias=opes_bias,
-        cv_fn=cv_fn,
-        reshuffle_prob=reshuffle_prob,
-        reactivity_fn=reactivity_fn,
-        terminal_callback=_terminal_cb,
-        step_callback=step_callback,
-        log_path=mc_log,
-        energy_fn=energy_fn,
-        kbt=kbt,
-    )
+    if int(n_walkers) > 1:
+        from tps_cofolding.evaluation.tps.loop import run_tps_walkers
+
+        final_path, opes_bias, stats = run_tps_walkers(
+            kernel,
+            int(n_walkers),
+            init_path=init_path,
+            n_rounds=int(n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            reshuffle_prob=reshuffle_prob,
+            shoot_min_frac=shoot_min_frac,
+            reactivity_fn=reactivity_fn,
+            terminal_callback=_terminal_cb,
+            step_callback=step_callback,
+            log_path=mc_log,
+            energy_fn=energy_fn,
+            kbt=kbt,
+        )
+    else:
+        final_path, opes_bias, stats = run_tps(
+            kernel,
+            init_path=init_path,
+            n_rounds=int(n_mc_steps),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            reshuffle_prob=reshuffle_prob,
+            shoot_min_frac=shoot_min_frac,
+            reactivity_fn=reactivity_fn,
+            terminal_callback=_terminal_cb,
+            step_callback=step_callback,
+            log_path=mc_log,
+            energy_fn=energy_fn,
+            kbt=kbt,
+        )
 
     if colvar_recorder is not None:
         colvar_recorder.finalize()
@@ -578,9 +604,13 @@ def _finalize_opes_fes(
 
         colvar_data = read_plumed_colvar(colvar_path, cv_names=list(names))
         if torch_opes is not None:
-            if torch_opes.n_kernels > 0:
+            if torch_opes.fixed_sigma is not None:
+                sig = torch_opes.fixed_sigma.detach().cpu().numpy()
+            elif hasattr(torch_opes, "sigma_0"):
+                sig = torch_opes.sigma_0.detach().cpu().numpy()
+            elif torch_opes.n_kernels > 0:
                 sig = (
-                    torch_opes._active_sigmas().mean(dim=0).detach().cpu().numpy()  # noqa: SLF001
+                    torch_opes._active_sigmas()[-1].detach().cpu().numpy()  # noqa: SLF001
                 )
             else:
                 sig = np.full(int(torch_opes.ndim), 0.5, dtype=np.float64)
@@ -620,6 +650,7 @@ def run_tps_fes(
     cv_y: str = "rmsd",
     cv_names: tuple[str, str] | None = None,
     reshuffle_prob: float = 0.20,
+    shoot_min_frac: float = 0.0,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     checkpoint_root: Path | str | None = None,
     log_path: Path | str | None = None,
@@ -636,6 +667,7 @@ def run_tps_fes(
     amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    n_walkers: int = 1,
 ) -> tuple[Any, Any, TpsFesCollection]:
     """Run TPS+OPES and estimate primary FES from OPES kernel STATE."""
     if cv_fn is None:
@@ -683,6 +715,7 @@ def run_tps_fes(
         cv_fn=cv_fn,
         init_path=init_path,
         reshuffle_prob=reshuffle_prob,
+        shoot_min_frac=shoot_min_frac,
         reactivity_fn=reactivity_fn,
         checkpoint_root=checkpoint_root,
         log_path=log_path,
@@ -694,6 +727,7 @@ def run_tps_fes(
         energy_fn=energy_fn,
         kbt=kbt,
         amaro_uncalibrated=amaro_uncalibrated,
+        n_walkers=n_walkers,
     )
 
     legacy, opes_fes, reweight_fes = _finalize_opes_fes(
@@ -768,6 +802,7 @@ def run_mdd_tps_fes(
     cv_y: str = "ligand_contacts",
     cv_names: tuple[str, str] | None = None,
     reshuffle_prob: float = 0.20,
+    shoot_min_frac: float = 0.0,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     checkpoint_root: Path | str | None = None,
     log_path: Path | str | None = None,
@@ -784,6 +819,7 @@ def run_mdd_tps_fes(
     amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    n_walkers: int = 1,
 ) -> tuple[Any, Any, TpsFesCollection]:
     """Run TPS+OPES on MDD ligand CVs; primary FES from OPES kernel STATE."""
     if cv_fn is None:
@@ -829,6 +865,7 @@ def run_mdd_tps_fes(
         cv_fn=cv_fn,
         init_path=init_path,
         reshuffle_prob=reshuffle_prob,
+        shoot_min_frac=shoot_min_frac,
         reactivity_fn=reactivity_fn,
         checkpoint_root=checkpoint_root,
         log_path=log_path,
@@ -840,6 +877,7 @@ def run_mdd_tps_fes(
         energy_fn=energy_fn,
         kbt=kbt,
         amaro_uncalibrated=amaro_uncalibrated,
+        n_walkers=n_walkers,
     )
 
     legacy, opes_fes, reweight_fes = _finalize_opes_fes(

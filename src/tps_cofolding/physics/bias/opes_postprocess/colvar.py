@@ -45,6 +45,8 @@ def read_plumed_colvar(
     *,
     cv_names: list[str] | None = None,
     bias_field: str = "opes.bias",
+    kbt: float | None = None,
+    bias_in_energy_units: bool = False,
 ) -> dict[str, Any]:
     """Read PLUMED COLVAR into arrays for reweighting."""
     with path.open(encoding="utf-8") as f:
@@ -79,11 +81,19 @@ def read_plumed_colvar(
     out["cv_names"] = cv_names
     out["cv"] = arr[:, cv_cols]
     if bias_field in name_to_col:
-        out["bias_kbt"] = arr[:, name_to_col[bias_field]]
-    elif "bias" in name_to_col:
-        out["bias_kbt"] = arr[:, name_to_col["bias"]]
+        raw_bias = arr[:, name_to_col[bias_field]]
+    elif "bias" in name_to_col and bias_field == "opes.bias":
+        raw_bias = arr[:, name_to_col["bias"]]
     else:
-        out["bias_kbt"] = np.zeros(arr.shape[0])
+        raise ValueError(
+            f"bias column {bias_field!r} not found in {path}; "
+            f"available columns: {names}",
+        )
+    out["bias_kbt"] = raw_bias
+    if bias_in_energy_units:
+        if kbt is None or kbt <= 0:
+            raise ValueError("bias_in_energy_units requires positive kbt")
+        out["bias_kbt"] = raw_bias / float(kbt)
     if "time" in name_to_col:
         out["time"] = arr[:, name_to_col["time"]]
     return out

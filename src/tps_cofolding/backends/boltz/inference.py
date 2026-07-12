@@ -296,6 +296,7 @@ def build_boltz_inference_session(
     sampling_solver: str = "euler",
     boltz_all_atom: bool = False,
     extend_all_atom: bool | None = None,
+    multiplicity: int = 1,
 ) -> BoltzInferenceBundle:
     """Load Boltz-2 from checkpoint, preprocess ``yaml_path``, and build a :class:`BoltzSamplerCore`.
 
@@ -520,7 +521,7 @@ def build_boltz_inference_session(
         diffusion,
         atom_mask,
         network_kwargs,
-        multiplicity=1,
+        multiplicity=multiplicity,
         quotient_space_sampling=quotient_space_sampling,
         inference_dtype=inference_dtype,
         compile_model=compile_model,
@@ -738,6 +739,7 @@ def build_boltz_inference_bundle_given_model(
     sampling_solver: str = "euler",
     boltz_all_atom: bool = False,
     extend_all_atom: bool | None = None,
+    multiplicity: int = 1,
 ) -> BoltzInferenceBundle:
     """Build a :class:`BoltzInferenceBundle` for ``yaml_path`` using an existing Boltz-2 model.
 
@@ -847,7 +849,7 @@ def build_boltz_inference_bundle_given_model(
         diffusion,
         atom_mask,
         network_kwargs,
-        multiplicity=1,
+        multiplicity=multiplicity,
         quotient_space_sampling=quotient_space_sampling,
         inference_dtype=inference_dtype,
         compile_model=compile_model,

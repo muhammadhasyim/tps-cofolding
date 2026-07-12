@@ -26,6 +26,7 @@ __all__ = [
     "OpesKernelFesResult",
     "estimate_opes_kernel_fes",
     "estimate_opes_reweight_fes",
+    "estimate_oneopes_replica0_reweight_fes",
     "load_opes_kernel_fes_npz",
     "make_live_opes_fes_plot_callback",
     "plot_opes_kernel_fes_compare",
@@ -33,6 +34,7 @@ __all__ = [
     "plot_opes_reference_fes_hybrid",
     "plot_opes_tps_fes_rich",
     "postprocess_opes_kernel_fes_from_dir",
+    "postprocess_opes_reweight_fes_from_dir",
     "resolve_cv_axes",
     "resolve_cv_axes_from_state",
     "save_opes_kernel_fes_npz",
@@ -231,10 +233,17 @@ def _reference_fes_overlap_warning(
     return msg
 
 
-def _marginals_from_2d_kbt(fes_2d_kbt: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Minimum-projection marginals (shape ``(ny, nx)`` grid from meshgrid xy)."""
-    fes_x_kbt = np.min(fes_2d_kbt, axis=0)
-    fes_y_kbt = np.min(fes_2d_kbt, axis=1)
+def _marginals_from_2d_kbt(
+    fes_2d_kbt: np.ndarray,
+    *,
+    mintozero: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Boltzmann marginalization (shape ``(ny, nx)`` grid from meshgrid xy)."""
+    fes_x_kbt = -np.logaddexp.reduce(-fes_2d_kbt, axis=0)
+    fes_y_kbt = -np.logaddexp.reduce(-fes_2d_kbt, axis=1)
+    if mintozero:
+        fes_x_kbt = fes_x_kbt - np.min(fes_x_kbt)
+        fes_y_kbt = fes_y_kbt - np.min(fes_y_kbt)
     return fes_x_kbt, fes_y_kbt
 
 
@@ -255,6 +264,7 @@ def estimate_opes_kernel_fes(
     native_cv: tuple[float, float] | None = None,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    cv_period: np.ndarray | None = None,
 ) -> OpesKernelFesResult:
     """Primary TPS+OPES FES from deposited OPES kernels (PLUMED FES_from_State)."""
     if opes_bias is None:
@@ -285,6 +295,7 @@ def estimate_opes_kernel_fes(
         axis_y,
         device=dev,
         mintozero=mintozero,
+        cv_period=cv_period,
     )
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
     kbt = float(opes_bias.kbt)
@@ -331,23 +342,36 @@ def estimate_opes_reweight_fes(
     output_dir: Path | str | None = None,
     mintozero: bool = True,
     device: torch.device | str = "cpu",
+    period: np.ndarray | None = None,
+    bias_in_energy_units: bool = False,
 ) -> OpesKernelFesResult:
     """Optional diagnostic FES from COLVAR reweighting (PLUMED FES_from_Reweighting)."""
     from tps_cofolding.physics.bias.opes_postprocess.colvar import read_plumed_colvar
     from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 
-    colvar = read_plumed_colvar(Path(colvar_path), cv_names=list(cv_names))
+    colvar = read_plumed_colvar(
+        Path(colvar_path),
+        cv_names=list(cv_names),
+        kbt=kbt,
+        bias_in_energy_units=bias_in_energy_units,
+    )
     sample_cv = torch.as_tensor(colvar["cv"], device=device, dtype=torch.float64)
     bias_kbt = torch.as_tensor(colvar["bias_kbt"], device=device, dtype=torch.float64)
     flat, shape = meshgrid_2d(axis_x, axis_y)
     grid_t = torch.as_tensor(flat, device=device, dtype=torch.float64)
     sig_t = torch.as_tensor(sigma, device=device, dtype=torch.float64)
+    period_t = (
+        torch.as_tensor(period, device=device, dtype=torch.float64)
+        if period is not None
+        else None
+    )
     fes_flat = fes_reweight_grid_kbt(
         grid_t,
         sample_cv,
         bias_kbt,
         sig_t,
         mintozero=mintozero,
+        period=period_t,
     )
     fes_2d_kbt = fes_flat.detach().cpu().numpy().reshape(shape)
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
@@ -380,6 +404,92 @@ def estimate_opes_reweight_fes(
             n_samples=result.n_kernels,
         )
     return result
+
+
+def estimate_oneopes_replica0_reweight_fes(
+    colvar_path: Path | str,
+    cv_names: tuple[str, str],
+    target_name: str,
+    cv_x: str,
+    cv_y: str,
+    *,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    sigma: np.ndarray | float,
+    kbt: float,
+    burnin_fraction: float = 0.1,
+    period: np.ndarray | None = None,
+    output_dir: Path | str | None = None,
+    device: torch.device | str = "cpu",
+    bias_in_energy_units: bool = False,
+) -> OpesKernelFesResult:
+    """Replica-0 COLVAR reweight FES discarding the first ``burnin_fraction`` (paper ΔF)."""
+    import math
+
+    from tps_cofolding.physics.bias.opes_postprocess.colvar import read_plumed_colvar
+
+    colvar = read_plumed_colvar(
+        Path(colvar_path),
+        cv_names=list(cv_names),
+        kbt=kbt,
+        bias_in_energy_units=bias_in_energy_units,
+    )
+    cv = np.asarray(colvar["cv"], dtype=np.float64)
+    bias = np.asarray(colvar["bias_kbt"], dtype=np.float64)
+    n = cv.shape[0]
+    start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+    if start >= n:
+        raise ValueError(
+            f"burn-in discard ({burnin_fraction:.0%}) leaves no samples from {n} rows",
+        )
+    cv = cv[start:]
+    bias = bias[start:]
+    tmp_path = Path(output_dir) / "_replica0_burnin_colvar.tmp" if output_dir else None
+    if tmp_path is not None:
+        from tps_cofolding.physics.bias.opes_postprocess.colvar import (
+            append_plumed_colvar_rows,
+            write_plumed_colvar_header,
+        )
+
+        tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        write_plumed_colvar_header(tmp_path, list(cv_names), extra_fields=["opes.bias"])
+        rows = np.column_stack(
+            [np.arange(cv.shape[0], dtype=np.float64), cv, bias],
+        )
+        append_plumed_colvar_rows(tmp_path, rows, append=False)
+        colvar_path = tmp_path
+    else:
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".colvar", delete=False) as fh:
+            from tps_cofolding.physics.bias.opes_postprocess.colvar import (
+                append_plumed_colvar_rows,
+                write_plumed_colvar_header,
+            )
+
+            tmp = Path(fh.name)
+            write_plumed_colvar_header(tmp, list(cv_names), extra_fields=["opes.bias"])
+            rows = np.column_stack(
+                [np.arange(cv.shape[0], dtype=np.float64), cv, bias],
+            )
+            append_plumed_colvar_rows(tmp, rows, append=False)
+            colvar_path = tmp
+
+    return estimate_opes_reweight_fes(
+        colvar_path,
+        cv_names,
+        target_name,
+        cv_x,
+        cv_y,
+        axis_x=axis_x,
+        axis_y=axis_y,
+        sigma=sigma,
+        kbt=kbt,
+        output_dir=output_dir,
+        period=period,
+        device=device,
+        bias_in_energy_units=False,
+    )
 
 
 def _save_opes_kernel_artifacts(
@@ -529,9 +639,18 @@ def _kernel_centres_from_bias(
     opes_bias: TorchOPESBias | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     """Return (centres_x, centres_2d) from deposited OPES kernels."""
-    if opes_bias is None or int(opes_bias.n_kernels) <= 0:
+    if opes_bias is None or int(getattr(opes_bias, "n_kernels", 0)) <= 0:
         return None, None
-    kernels = opes_bias.state_dict().get("kernels") or []
+    kernels: list[dict[str, Any]]
+    if hasattr(opes_bias, "state_dict"):
+        kernels = opes_bias.state_dict().get("kernels") or []
+    else:
+        from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+
+        kernels_path = getattr(opes_bias, "kernels_file", None)
+        if kernels_path is None or not Path(kernels_path).is_file():
+            return None, None
+        kernels = read_plumed_kernels_state(kernels_path).get("kernels") or []
     if not kernels:
         return None, None
     centers = np.asarray([k["center"] for k in kernels], dtype=np.float64)
@@ -1488,6 +1607,59 @@ def _resolve_plumed_state_path(output_dir: Path) -> Path:
     )
 
 
+def _load_opes_fes_state_from_dir(output_dir: Path) -> dict[str, Any]:
+    """Load OPES kernel state for FES post-processing from a TPS output dir.
+
+    PLUMED explore runs write the full deposited kernel list to ``KERNELS`` while
+    ``STATE`` / ``bck.last.STATE`` hold accumulator scalars.  Merge both when present.
+    """
+    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
+
+    out = Path(output_dir)
+    kernels_path = out / "KERNELS"
+    scalar_path: Path | None = None
+    for name in ("bck.last.STATE", "STATE", "opes_state.dat"):
+        candidate = out / name
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            scalar_path = candidate
+            break
+
+    if kernels_path.is_file() and kernels_path.stat().st_size > 0:
+        state = read_plumed_kernels_state(kernels_path)
+        if scalar_path is not None and scalar_path.resolve() != kernels_path.resolve():
+            scalars = read_plumed_kernels_state(scalar_path)
+            for key in (
+                "zed",
+                "counter",
+                "sum_weights",
+                "sum_weights2",
+                "biasfactor",
+                "explore",
+                "bias_prefactor",
+                "kbt",
+                "barrier",
+                "epsilon",
+                "kernel_cutoff",
+                "compression_threshold",
+            ):
+                if key in scalars:
+                    state[key] = scalars[key]
+            if bool(state.get("explore", False)):
+                state["kde_norm"] = float(
+                    state.get("counter", len(state.get("kernels") or [])),
+                )
+            else:
+                state["kde_norm"] = float(state.get("sum_weights", 1.0))
+        return state
+
+    if scalar_path is None:
+        raise FileNotFoundError(
+            f"no PLUMED OPES STATE/KERNELS artifact in {out} "
+            "(expected KERNELS and/or STATE after TPS+OPES sampling)",
+        )
+    return read_plumed_kernels_state(scalar_path)
+
+
 def postprocess_opes_kernel_fes_from_dir(
     output_dir: Path | str,
     *,
@@ -1509,26 +1681,27 @@ def postprocess_opes_kernel_fes_from_dir(
     Use when ``run_tps_fes`` finishes MC steps but FES finalization fails (e.g.
     ``min_kernels`` threshold), or to regenerate plots from an existing run dir.
     """
-    from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
     from tps_cofolding.physics.bias.opes_postprocess.fes_state import fes_state_grid_2d
 
     out = Path(output_dir)
-    state_path = _resolve_plumed_state_path(out)
-    state = read_plumed_kernels_state(state_path)
+    state = _load_opes_fes_state_from_dir(out)
     n_kernels = len(state.get("kernels") or [])
     if n_kernels < min_kernels:
         raise RuntimeError(
             f"OPES kernel STATE FES requires at least {min_kernels} deposited kernels; "
-            f"got {n_kernels} in {state_path}. Increase --n-mc-steps and/or set --opes-pace 1.",
+            f"got {n_kernels} in {out}. Increase --n-mc-steps and/or set --opes-pace 1.",
         )
 
     names = cv_names if cv_names is not None else (cv_x, cv_y)
     ensemble_path = out / "tps_terminal_ensemble.npz"
     sample_cvs: np.ndarray | None = None
     if ensemble_path.is_file():
-        ens = np.load(ensemble_path)
-        if "sample_cvs" in ens:
-            sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        try:
+            ens = np.load(ensemble_path)
+            if "sample_cvs" in ens:
+                sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        except (OSError, ValueError, Exception):
+            sample_cvs = None
 
     axis_x, axis_y = resolve_cv_axes_from_state(
         state,
@@ -1548,6 +1721,9 @@ def postprocess_opes_kernel_fes_from_dir(
         axis_y,
         device=device if device is not None else "cpu",
         mintozero=True,
+        cv_period=np.asarray(state["cv_period"], dtype=np.float64)
+        if state.get("cv_period") is not None
+        else None,
     )
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
     kbt = float(state.get("kbt", 2.4943398))
@@ -1588,6 +1764,149 @@ def postprocess_opes_kernel_fes_from_dir(
             out / f"{stem}_native.png",
             native_cv=native_cv,
         )
+    return result
+
+
+def _last_kernel_sigma_from_state(state: dict[str, Any]) -> np.ndarray:
+    """Return per-dimension bandwidth of the last deposited kernel (PLUMED reweighting)."""
+    kernels = state.get("kernels") or []
+    if not kernels:
+        ndim = int(state.get("ndim", 2))
+        return np.full(ndim, 0.5, dtype=np.float64)
+    sig = np.asarray(kernels[-1]["sigma"], dtype=np.float64)
+    if sig.ndim == 0:
+        sig = sig.reshape(1)
+    return np.maximum(sig, 1e-3)
+
+
+def postprocess_opes_reweight_fes_from_dir(
+    output_dir: Path | str,
+    *,
+    target_name: str,
+    cv_x: str,
+    cv_y: str,
+    cv_names: tuple[str, str] | None = None,
+    axis_x: np.ndarray | None = None,
+    axis_y: np.ndarray | None = None,
+    kbt: float | None = None,
+    device: torch.device | str | None = "cpu",
+    write_plots: bool = True,
+    native_cv: tuple[float, float] | None = None,
+    reference_fes: Path | str | None = None,
+) -> OpesKernelFesResult:
+    """Build sample-reweighted FES from saved COLVAR or terminal ensemble.
+
+    When ``opes_colvar.dat`` exists (``--fes-reweight`` runs), uses PLUMED-style
+    COLVAR reweighting.  Otherwise falls back to accepted terminal samples in
+    ``tps_terminal_ensemble.npz`` with stored importance weights.
+    """
+    out = Path(output_dir)
+    names = cv_names if cv_names is not None else (cv_x, cv_y)
+    colvar_path = out / "opes_colvar.dat"
+    state = _load_opes_fes_state_from_dir(out)
+    kbt_val = float(kbt if kbt is not None else state.get("kbt", 2.4943398))
+    sigma = _last_kernel_sigma_from_state(state)
+    ensemble_path = out / "tps_terminal_ensemble.npz"
+    sample_cvs: np.ndarray | None = None
+    if ensemble_path.is_file():
+        try:
+            ens = np.load(ensemble_path)
+            if "sample_cvs" in ens:
+                sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        except (OSError, ValueError):
+            sample_cvs = None
+
+    if axis_x is None or axis_y is None:
+        axis_x, axis_y = resolve_cv_axes_from_state(
+            state,
+            (str(names[0]), str(names[1])),
+            n_points=80,
+            sample_cvs=sample_cvs,
+            native_cv=native_cv,
+        )
+
+    if colvar_path.is_file():
+        result = estimate_opes_reweight_fes(
+            colvar_path,
+            (str(names[0]), str(names[1])),
+            target_name,
+            cv_x,
+            cv_y,
+            axis_x=axis_x,
+            axis_y=axis_y,
+            sigma=sigma,
+            kbt=kbt_val,
+            output_dir=None,
+            device=device if device is not None else "cpu",
+        )
+    else:
+        if not ensemble_path.is_file():
+            raise FileNotFoundError(
+                f"sample reweight FES requires {colvar_path.name} or {ensemble_path.name} in {out}",
+            )
+        try:
+            ens = np.load(ensemble_path)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"cannot read terminal ensemble {ensemble_path} (partial/corrupt checkpoint?); "
+                "kernel FES may still be valid from KERNELS/STATE",
+            ) from exc
+        sample_cvs = np.asarray(ens["sample_cvs"], dtype=np.float64)
+        weights = np.asarray(ens["weights"], dtype=np.float64).ravel()
+        if sample_cvs.shape[0] != weights.size:
+            raise ValueError(
+                f"sample_cvs rows {sample_cvs.shape[0]} != weights length {weights.size} in {ensemble_path}",
+            )
+        if sample_cvs.shape[0] == 0:
+            raise RuntimeError(f"terminal ensemble in {ensemble_path} has zero accepted samples")
+
+        from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
+
+        flat, shape = meshgrid_2d(axis_x, axis_y)
+        grid_t = torch.as_tensor(flat, device=device, dtype=torch.float64)
+        sample_t = torch.as_tensor(sample_cvs, device=device, dtype=torch.float64)
+        bias_kbt = torch.as_tensor(np.log(np.maximum(weights, 1e-300)), device=device, dtype=torch.float64)
+        sig_t = torch.as_tensor(sigma, device=device, dtype=torch.float64)
+        fes_flat = fes_reweight_grid_kbt(
+            grid_t,
+            sample_t,
+            bias_kbt,
+            sig_t,
+            mintozero=True,
+        )
+        fes_2d_kbt = fes_flat.detach().cpu().numpy().reshape(shape)
+        fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
+        result = OpesKernelFesResult(
+            target_name=target_name,
+            cv_x=str(cv_x),
+            cv_y=str(cv_y),
+            x_centres=axis_x,
+            y_centres=axis_y,
+            fes_2d_kbt=fes_2d_kbt,
+            fes_x_kbt=fes_x_kbt,
+            fes_y_kbt=fes_y_kbt,
+            kbt=kbt_val,
+            n_kernels=int(sample_cvs.shape[0]),
+            method="opes_reweight",
+        )
+
+    stem = f"opes_fes_reweight_{result.cv_x}_{result.cv_y}"
+    save_opes_kernel_fes_npz(result, out / f"{stem}.npz")
+    if write_plots:
+        plot_stem = f"model_fes_reweight_{result.cv_x}_{result.cv_y}"
+        plot_opes_tps_fes_rich(
+            result,
+            out / f"{plot_stem}.png",
+            sample_cvs=sample_cvs,
+            native_cv=native_cv,
+        )
+        if reference_fes is not None:
+            plot_opes_kernel_fes_compare(
+                result,
+                reference_fes,
+                out / f"{plot_stem}_compare.png",
+                native_cv=native_cv,
+            )
     return result
 
 

@@ -1,0 +1,88 @@
+# Boltz-2 + AMARO TPS+OPES eval for chignolin Hill CVs (Asp3N-Gly7O x Asp3N-Thr8O).
+# system.* diffusion/recycling match upstream ``boltz predict`` defaults (200 / 3).
+#
+# "_tuned" variant: identical model/bias config to chignolin_hill_boltz_amaro.yaml,
+# but intended to be launched with extra CLI flags that address the low
+# acceptance-rate diagnosis (see outputs/chignolin_hill_fes/boltz2_amaro_prod_1M
+# diagnostics: 2.8% overall acceptance, p50 delta-U on rejects ~360 kJ/mol >>
+# kBT=2.49 kJ/mol).
+#
+# Recommended launch (see scripts/eval_chignolin_hill_fes.py --help):
+#   --reshuffle-prob 0.02        # near-zero; reshuffle regenerates the whole
+#                                 # path from scratch and is essentially
+#                                 # always rejected by the AMARO Metropolis
+#                                 # term.
+#   --shoot-min-frac 0.75         # bias the TPS shooting point k towards the
+#                                 # *end* of the path (k ~ Uniform[0.75*(L-1),
+#                                 # L-1]) so shooting regenerates a short
+#                                 # suffix instead of most of the trajectory.
+#                                 # Standard TPS "shooting point selection"
+#                                 # lever (Bolhuis et al.; JCTC 2025
+#                                 # reactivity-biased shooting); Metropolis
+#                                 # correction remains exact for any
+#                                 # shoot-index proposal distribution, so this
+#                                 # does not bias the sampled ensemble.
+#   --biasfactor 20               # unchanged from the current production run.
+#   --integrator heun             # unchanged.
+#
+# Empirically re-tune --shoot-min-frac from the pilot run acceptance rate
+# (target ~25%) before committing to a long production run; see
+# scripts/diagnose_tps_mc.py <run_dir> for live diagnostics.
+system:
+  boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/torchmd
+  mlip_backend: amber_gb_cuda
+  device: cuda:0
+  diffusion_steps: 200
+  recycling_steps: 3
+  boltz_inference_dtype: float32
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: chignolin_hill_boltz_amaro_tuned
+amber:
+  ff_name: ff99SBildn
+  gb_model: GBNeck2
+  platform: CUDA
+  use_cuda_bridge: true
+  all_atom_mode: true
+  constraints_h_bonds: false
+adjoint_sde:
+  training_mode: bms
+  schedule_type: geometric
+  schedule_sigma_min: 0.0001
+  sigma_max: 160.0
+  sigma_data: 16.0
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  control_adapter:
+    enabled: false
+  train_boltz_denoiser: false
+  train_control_adapter: false
+rollout:
+  sampler: edm_bridge
+  n_sde_steps: 200
+  time_grid_scheme: karras_kappa
+  integrator: euler
+  edm_rho: 7.0
+  stochastic: true
+bias:
+  engine: plumed
+  method: opes_metad
+  kbt: 2.4943398
+  pace: 1
+  params:
+    barrier: 50.0
+    biasfactor: 20.0
+  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+opes:
+  kbt: 2.4943398
+  barrier: 50.0
+  biasfactor: 20.0
+  pace: 1
+  bias_cv:
+  - d_asp3n_gly7o
+  - d_asp3n_thr8o

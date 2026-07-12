@@ -57,6 +57,13 @@ def evaluate_bias_kbt(
     from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
 
     inner = unwrap_main_bias(bias)
+    from tps_cofolding.evaluation.tps.replica_exchange import (
+        KbtRescaledBias,
+        ScaledExploreBias,
+    )
+
+    if isinstance(bias, (ScaledExploreBias, KbtRescaledBias)):
+        return evaluate_bias_kbt(bias.inner, cv, mc_step=mc_step)
     if isinstance(inner, TorchOPESBias):
         v = inner.evaluate(cv).reshape(()).item()
         return float(v) / float(inner.kbt)

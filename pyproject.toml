@@ -77,6 +77,7 @@ pythonpath = ["src"]
 markers = [
   "cuda: test requires a CUDA device",
   "plumed: test requires the plumed python package and PLUMED kernel",
+  "parity: Torch vs PLUMED numerical parity (live Opes.so)",
   "slow: long-running test",
   "integration: requires external MD data",
 ]

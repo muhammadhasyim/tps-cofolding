@@ -1,0 +1,103 @@
+"""Tests for OneOPES multi-CV diagnostic dump."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
+    compute_replica0_cv_dump,
+    parse_dump_cvs,
+    resolve_dump_cv_indices,
+    stored_replica0_cv_names,
+    validate_dump_cvs_known,
+    write_replica0_cv_dump_json,
+    write_replica0_cv_dump_png,
+)
+from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample
+
+
+def test_stored_replica0_cv_names_bias_subset_of_dump() -> None:
+    assert stored_replica0_cv_names(["psi"], (), dump_cvs=["phi", "psi"]) == [
+        "psi",
+        "phi",
+    ]
+
+
+def test_stored_replica0_cv_names_with_aux() -> None:
+    assert stored_replica0_cv_names(
+        ["psi"],
+        ["d1"],
+        dump_cvs=["phi", "psi"],
+    ) == ["psi", "phi", "d1"]
+
+
+def test_parse_dump_cvs_requires_two() -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        parse_dump_cvs({"dump_cvs": ["psi"]})
+    assert parse_dump_cvs({}) == ()
+    assert parse_dump_cvs({"dump_cvs": ["phi", "psi"]}) == ("phi", "psi")
+
+
+def test_validate_dump_cvs_unknown_raises() -> None:
+    with pytest.raises(ValueError, match="unknown CV"):
+        validate_dump_cvs_known(
+            ["phi", "not_a_cv"],
+            bias_cvs=["psi"],
+            aux_names=(),
+            benchmark="alanine",
+        )
+
+
+def test_resolve_dump_cv_indices_order() -> None:
+    assert resolve_dump_cv_indices(["phi", "psi"], ["psi", "phi"]) == [1, 0]
+
+
+def test_compute_replica0_cv_dump_shapes(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    samples = [
+        Replica0Sample(
+            mc_step=i,
+            cv=(float(psi), float(phi)),
+            explore_bias_kbt=0.1 * float(i % 3),
+        )
+        for i, (psi, phi) in enumerate(
+            zip(rng.normal(0.0, 0.8, 40), rng.normal(0.5, 0.6, 40), strict=True),
+        )
+    ]
+    out = compute_replica0_cv_dump(
+        samples,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["psi", "phi"],
+        sigma=[0.2, 0.2],
+        grid_min=[-3.0, -3.0],
+        grid_max=[3.0, 3.0],
+        n_bins=[20, 24],
+        burnin_fraction=0.1,
+        period=[6.283185307179586, 6.283185307179586],
+    )
+    assert out["diagnostic_only"] is True
+    assert out["dump_cvs"] == ["phi", "psi"]
+    assert out["density"].shape == (24, 20)
+    assert out["fes_kbt"].shape == (24, 20)
+    assert out["n_samples"] == 36
+    assert out["n_total"] == 40
+    assert out["effective_sample_size"] > 0.0
+    assert np.isfinite(out["fes_kbt"]).all()
+    assert not np.allclose(out["fes_kbt"], 0.0)
+
+    json_path = tmp_path / "replica0_cv_dump.json"
+    png_path = tmp_path / "replica0_cv_dump.png"
+    write_replica0_cv_dump_json(json_path, out)
+    write_replica0_cv_dump_png(png_path, out)
+    assert json_path.is_file()
+    assert png_path.is_file()
+    assert png_path.stat().st_size > 0
+
+
+def test_stored_names_psi_only_unchanged() -> None:
+    """Non-regression: no dump_cvs keeps prior leading+aux behavior."""
+    assert stored_replica0_cv_names(["psi"], ()) == ["psi"]
+    assert stored_replica0_cv_names(["psi"], ["d1"]) == ["psi", "d1"]

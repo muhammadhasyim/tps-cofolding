@@ -220,6 +220,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reshuffle-prob", type=float, default=0.20)
     parser.add_argument(
+        "--shoot-min-frac",
+        type=float,
+        default=0.0,
+        help="Minimum shoot index as fraction of path length (0=anywhere; "
+        "higher biases shooting toward path end for convergence)",
+    )
+    parser.add_argument(
         "--min-kernels",
         type=int,
         default=3,
@@ -410,6 +417,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
         cv_y=cv_y,
         cv_names=opes_cv,
         reshuffle_prob=float(args.reshuffle_prob),
+        shoot_min_frac=float(args.shoot_min_frac),
         checkpoint_root=output_dir,
         log_path=mc_log_path,
         reference_fes=args.reference_fes,

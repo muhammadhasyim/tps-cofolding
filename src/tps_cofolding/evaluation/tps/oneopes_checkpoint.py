@@ -1,0 +1,928 @@
+"""Continuation-equivalent OneOPES checkpoint bundles (manifest schema v1)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import signal
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState
+from tps_cofolding.physics.bias.checkpoint import (
+    BiasGraphCheckpoint,
+    BiasNodeRecord,
+    build_bias_graph_checkpoint,
+    restore_bias_graph_checkpoint,
+    attach_bias_graph_to_replicas,
+)
+from tps_cofolding.physics.bias.plumed_restart import (
+    archive_plumed_states,
+    pack_plumed_checkpoint_payload,
+    restore_plumed_biases_from_checkpoint,
+)
+from tps_cofolding.utils.rng_state import (
+    RNGSnapshot,
+    capture_rng,
+    configure_exact_runtime,
+    restore_rng,
+)
+
+try:
+    from tps_cofolding.evaluation.tps.replica_exchange import (
+        OneOPESProgress as _ImportedOneOPESProgress,
+        OneOPESRunState as _ImportedOneOPESRunState,
+    )
+
+    OneOPESProgress = _ImportedOneOPESProgress
+    OneOPESRunState = _ImportedOneOPESRunState
+except ImportError:
+    @dataclass
+    class OneOPESProgress:
+        n_shoot: int = 0
+        n_shoot_accepted: int = 0
+        n_exchange: int = 0
+        n_exchange_accepted: int = 0
+        per_replica: list[dict[str, int]] = field(default_factory=list)
+
+    @dataclass
+    class OneOPESRunState:
+        replicas: list[ReplicaState]
+        completed_round: int
+        exchange_round: int
+        replica0_terminals: list[torch.Tensor]
+        replica0_samples: list[Replica0Sample]
+        progress: OneOPESProgress
+        event_stats: list[dict[str, Any]] | None = None
+
+__all__ = [
+    "CheckpointError",
+    "CompatibilitySpec",
+    "CheckpointRuntime",
+    "CheckpointRoundHooks",
+    "OneOPESCheckpointManager",
+    "OneOPESProgress",
+    "OneOPESRunState",
+    "pack_run_state_payload",
+    "unpack_run_state_payload",
+    "restore_run_state_from_checkpoint",
+    "restore_or_replay_plumed",
+    "validate_resume_target",
+    "synchronize_used_cuda_devices",
+    "reduce_checkpoint_signal_flags",
+]
+
+FORMAT_ID = "oneopes_checkpoint_v1"
+SCHEMA_VERSION = 1
+LATEST_FILENAME = "LATEST"
+STAGING_PREFIX = ".staging-"
+
+
+class CheckpointError(RuntimeError):
+    """Raised when checkpoint data is incompatible or corrupt."""
+
+
+@dataclass(frozen=True)
+class CompatibilitySpec:
+    """Canonical resolved dynamics spec for continuation-equivalent restart."""
+
+    oneopes_mode: str
+    n_replicas: int
+    replica_configs: tuple[dict[str, Any], ...]
+    exchange_interval: int
+    n_walkers_per_replica: int
+    master_seed: int
+    world_size: int
+    collect_replica0_interval: int = 1
+    shared_explore: bool = False
+    leading_ndim: int | None = None
+    aux_cv_names: tuple[str, ...] = ()
+    dump_cv_names: tuple[str, ...] = ()
+    path_shape: tuple[int, ...] | None = None
+    bias_engine: str | None = None
+    leading_pace: int | None = None
+    deterministic: bool = False
+
+    def canonical_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dict with stable key ordering."""
+        return {
+            "aux_cv_names": list(self.aux_cv_names),
+            "bias_engine": self.bias_engine,
+            "collect_replica0_interval": int(self.collect_replica0_interval),
+            "deterministic": bool(self.deterministic),
+            "dump_cv_names": list(self.dump_cv_names),
+            "exchange_interval": int(self.exchange_interval),
+            "leading_ndim": self.leading_ndim,
+            "leading_pace": self.leading_pace,
+            "master_seed": int(self.master_seed),
+            "n_replicas": int(self.n_replicas),
+            "n_walkers_per_replica": int(self.n_walkers_per_replica),
+            "oneopes_mode": str(self.oneopes_mode),
+            "path_shape": list(self.path_shape) if self.path_shape is not None else None,
+            "replica_configs": [
+                {
+                    "bias_scale": float(cfg.get("bias_scale", 1.0)),
+                    "kbt": float(cfg["kbt"]),
+                    "multithermal_temp_max": cfg.get("multithermal_temp_max"),
+                }
+                for cfg in self.replica_configs
+            ],
+            "shared_explore": bool(self.shared_explore),
+            "world_size": int(self.world_size),
+        }
+
+    @classmethod
+    def from_canonical_dict(cls, data: dict[str, Any]) -> CompatibilitySpec:
+        path_shape = data.get("path_shape")
+        return cls(
+            oneopes_mode=str(data["oneopes_mode"]),
+            n_replicas=int(data["n_replicas"]),
+            replica_configs=tuple(data["replica_configs"]),
+            exchange_interval=int(data["exchange_interval"]),
+            n_walkers_per_replica=int(data["n_walkers_per_replica"]),
+            master_seed=int(data["master_seed"]),
+            world_size=int(data["world_size"]),
+            collect_replica0_interval=int(data.get("collect_replica0_interval", 1)),
+            shared_explore=bool(data.get("shared_explore", False)),
+            leading_ndim=data.get("leading_ndim"),
+            aux_cv_names=tuple(data.get("aux_cv_names", ())),
+            dump_cv_names=tuple(data.get("dump_cv_names", ())),
+            path_shape=tuple(path_shape) if path_shape is not None else None,
+            bias_engine=data.get("bias_engine"),
+            leading_pace=data.get("leading_pace"),
+            deterministic=bool(data.get("deterministic", False)),
+        )
+
+    def fingerprint(self) -> str:
+        """SHA-256 fingerprint of the canonical compatibility object."""
+        return OneOPESCheckpointManager.build_compatibility_fingerprint(self)
+
+    def validate_against(self, other: CompatibilitySpec) -> None:
+        """Raise :class:`CheckpointError` when fields differ."""
+        left = self.canonical_dict()
+        right = other.canonical_dict()
+        diffs: list[str] = []
+        for key in sorted(set(left) | set(right)):
+            if left.get(key) != right.get(key):
+                diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
+        if diffs:
+            raise CheckpointError(
+                "compatibility mismatch between checkpoint and runtime:\n  "
+                + "\n  ".join(diffs),
+            )
+
+
+def validate_resume_target(*, completed_round: int, target_rounds: int) -> None:
+    """Ensure absolute target is not below the completed round."""
+    if int(target_rounds) < int(completed_round):
+        raise CheckpointError(
+            f"target_rounds={target_rounds} < completed_round={completed_round}",
+        )
+
+
+def synchronize_used_cuda_devices() -> None:
+    """Flush CUDA device state before checkpoint capture."""
+    if torch.cuda.is_available():
+        for idx in range(torch.cuda.device_count()):
+            torch.cuda.synchronize(idx)
+
+
+def _get_mpi_comm() -> Any | None:
+    try:
+        from mpi4py import MPI  # noqa: PLC0415
+
+        return MPI.COMM_WORLD
+    except ImportError:
+        return None
+
+
+def reduce_checkpoint_signal_flags(*, world_size: int = 1) -> tuple[bool, bool]:
+    """Combine checkpoint/exit flags across MPI ranks (OR reduction)."""
+    ckpt = OneOPESCheckpointManager.request_checkpoint
+    exit_req = OneOPESCheckpointManager.request_exit
+    if world_size <= 1:
+        return ckpt, exit_req
+    comm = _get_mpi_comm()
+    if comm is None:
+        return ckpt, exit_req
+    import numpy as np  # noqa: PLC0415
+
+    flags = np.array([int(ckpt), int(exit_req)], dtype=np.int32)
+    comm.Allreduce(flags, flags, op=comm.Get_op("sum"))
+    return bool(flags[0]), bool(flags[1])
+
+
+def restore_or_replay_plumed(
+    explore_biases: Sequence[Any],
+    generation_dir: Path,
+    payload: dict[str, Any],
+    *,
+    completed_round: int,
+) -> None:
+    """Native-restart or replay PLUMED sessions before RNG restoration."""
+    plumed_payload = payload.get("plumed", [])
+    if not plumed_payload:
+        return
+    restore_plumed_biases_from_checkpoint(
+        explore_biases,
+        generation_dir,
+        plumed_payload,
+        completed_round=completed_round,
+    )
+
+
+def restore_run_state_from_checkpoint(
+    payload: dict[str, Any],
+    *,
+    device: str = "cpu",
+    bias_engine: str | None = None,
+) -> tuple[OneOPESRunState, RNGSnapshot | None]:
+    """Unpack rank state; restore Torch bias graph when engine is torch."""
+    run_state, bias_graph = unpack_run_state_payload(payload)
+    if bias_engine != "plumed":
+        built = restore_bias_graph_checkpoint(bias_graph, device=device)
+        attach_bias_graph_to_replicas(run_state.replicas, bias_graph, built)
+    rng_raw = payload.get("rng")
+    rng_snapshot = RNGSnapshot.from_dict(rng_raw) if isinstance(rng_raw, dict) else None
+    return run_state, rng_snapshot
+
+
+class CheckpointRoundHooks:
+    """Runner hooks that arm PLUMED dumps and publish atomic checkpoints."""
+
+    def __init__(
+        self,
+        manager: "OneOPESCheckpointManager",
+        runtime: CheckpointRuntime,
+        *,
+        interval_rounds: int,
+        target_rounds: int,
+        plumed_biases: Sequence[Any] | None = None,
+        on_checkpoint: Any | None = None,
+    ) -> None:
+        self.manager = manager
+        self.runtime = runtime
+        self.interval_rounds = max(0, int(interval_rounds))
+        self.target_rounds = int(target_rounds)
+        self.plumed_biases = list(plumed_biases or [])
+        self.on_checkpoint = on_checkpoint
+        self._pending_dump_step: int | None = None
+
+    def _should_checkpoint(self, completed_round: int, *, is_final: bool) -> bool:
+        if OneOPESCheckpointManager.request_checkpoint:
+            return True
+        if is_final or completed_round == self.target_rounds:
+            return True
+        if self.interval_rounds > 0 and completed_round % self.interval_rounds == 0:
+            return True
+        return False
+
+    def before_round(self, mc_step: int, is_final: bool) -> None:
+        ckpt, exit_req = reduce_checkpoint_signal_flags(
+            world_size=int(self.manager.world_size),
+        )
+        OneOPESCheckpointManager.request_checkpoint = ckpt
+        OneOPESCheckpointManager.request_exit = exit_req
+        if self._should_checkpoint(mc_step - 1, is_final=is_final) or self._should_checkpoint(
+            mc_step,
+            is_final=is_final,
+        ):
+            self._pending_dump_step = int(mc_step)
+            for bias in self.plumed_biases:
+                if hasattr(bias, "request_state_dump"):
+                    bias.request_state_dump(mc_step)
+
+    def after_round(self, state: OneOPESRunState, rng: random.Random) -> None:
+        completed = int(state.completed_round)
+        is_final = completed >= self.target_rounds
+        if not self._should_checkpoint(completed, is_final=is_final):
+            return
+        self.runtime.driver_rng = rng
+        self.runtime.explore_biases = self.plumed_biases
+        gen_dir = self.manager.save_generation(state, self.runtime)
+        if self.on_checkpoint is not None:
+            self.on_checkpoint(gen_dir, state)
+        self._pending_dump_step = None
+        OneOPESCheckpointManager.request_checkpoint = False
+        if OneOPESCheckpointManager.request_exit:
+            raise SystemExit(130)
+
+
+def _cpu_tensor(value: torch.Tensor | None) -> torch.Tensor | None:
+    if value is None:
+        return None
+    return value.detach().cpu().clone()
+
+
+def _cv_to_payload(cv: Any) -> list[float] | None:
+    if cv is None:
+        return None
+    if isinstance(cv, torch.Tensor):
+        return [float(v) for v in cv.detach().reshape(-1).tolist()]
+    if isinstance(cv, (list, tuple)):
+        return [float(v) for v in cv]
+    return [float(cv)]
+
+
+def _cv_from_payload(payload: list[float] | None) -> torch.Tensor | None:
+    if payload is None:
+        return None
+    return torch.tensor(payload, dtype=torch.float64)
+
+
+def _serialize_bias_graph(checkpoint: BiasGraphCheckpoint) -> dict[str, Any]:
+    return {
+        "nodes": {
+            node_id: {
+                "node_id": record.node_id,
+                "node_type": record.node_type,
+                "state": record.state,
+                "inner_id": record.inner_id,
+                "replica_kbt": record.replica_kbt,
+                "bias_scale": record.bias_scale,
+                "cv_index": record.cv_index,
+            }
+            for node_id, record in checkpoint.nodes.items()
+        },
+        "replica_slots": checkpoint.replica_slots,
+    }
+
+
+def _deserialize_bias_graph(data: dict[str, Any]) -> BiasGraphCheckpoint:
+    nodes = {
+        node_id: BiasNodeRecord(**record)
+        for node_id, record in data.get("nodes", {}).items()
+    }
+    return BiasGraphCheckpoint(
+        nodes=nodes,
+        replica_slots=list(data.get("replica_slots", [])),
+    )
+
+
+def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
+    return {
+        "kbt": float(config.kbt),
+        "bias_scale": float(config.bias_scale),
+        "multithermal_temp_max": config.multithermal_temp_max,
+    }
+
+
+def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
+    temp_max = data.get("multithermal_temp_max")
+    return ReplicaConfig(
+        kbt=float(data["kbt"]),
+        multithermal_temp_max=float(temp_max) if temp_max is not None else None,
+        bias_scale=float(data.get("bias_scale", 1.0)),
+    )
+
+
+def _serialize_progress(progress: OneOPESProgress) -> dict[str, Any]:
+    return {
+        "n_shoot": int(progress.n_shoot),
+        "n_shoot_accepted": int(progress.n_shoot_accepted),
+        "n_exchange": int(progress.n_exchange),
+        "n_exchange_accepted": int(progress.n_exchange_accepted),
+        "per_replica": list(progress.per_replica),
+    }
+
+
+def _deserialize_progress(data: dict[str, Any]) -> OneOPESProgress:
+    return OneOPESProgress(
+        n_shoot=int(data.get("n_shoot", 0)),
+        n_shoot_accepted=int(data.get("n_shoot_accepted", 0)),
+        n_exchange=int(data.get("n_exchange", 0)),
+        n_exchange_accepted=int(data.get("n_exchange_accepted", 0)),
+        per_replica=list(data.get("per_replica", [])),
+    )
+
+
+def pack_run_state_payload(
+    run_state: OneOPESRunState,
+    *,
+    rng_snapshot: RNGSnapshot | None = None,
+    bias_graph: BiasGraphCheckpoint | None = None,
+    explore_biases: Sequence[Any] | None = None,
+    evaluator_caches: Sequence[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Pack run state into a ``state.pt``-safe dict (CPU tensors and primitives)."""
+    if bias_graph is None:
+        bias_graph = build_bias_graph_checkpoint(run_state.replicas)
+
+    replicas_payload: list[dict[str, Any]] = []
+    for replica in run_state.replicas:
+        replicas_payload.append(
+            {
+                "config": _serialize_replica_config(replica.config),
+                "trajectory": _cpu_tensor(replica.path.trajectory),
+                "sigmas": _cpu_tensor(replica.path.sigmas),
+                "cv_committed": _cv_to_payload(replica.cv_committed),
+            },
+        )
+
+    samples_payload = [
+        {
+            "mc_step": int(sample.mc_step),
+            "cv": list(sample.cv),
+            "explore_bias_kbt": float(sample.explore_bias_kbt),
+        }
+        for sample in run_state.replica0_samples
+    ]
+
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "completed_round": int(run_state.completed_round),
+        "exchange_round": int(run_state.exchange_round),
+        "replicas": replicas_payload,
+        "replica0_terminals": [_cpu_tensor(t) for t in run_state.replica0_terminals],
+        "replica0_samples": samples_payload,
+        "progress": _serialize_progress(run_state.progress),
+        "bias_graph": _serialize_bias_graph(bias_graph),
+    }
+    if run_state.event_stats is not None:
+        payload["event_stats"] = list(run_state.event_stats)
+    if rng_snapshot is not None:
+        payload["rng"] = rng_snapshot.to_dict()
+    if explore_biases is not None:
+        payload["plumed"] = pack_plumed_checkpoint_payload(explore_biases)
+    if evaluator_caches:
+        payload["evaluator_caches"] = list(evaluator_caches)
+    return payload
+
+
+def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, BiasGraphCheckpoint]:
+    """Restore :class:`OneOPESRunState` and bias graph from a checkpoint payload."""
+    schema = int(payload.get("schema_version", 0))
+    if schema != SCHEMA_VERSION:
+        raise CheckpointError(f"unsupported state.pt schema_version={schema}")
+
+    replicas: list[ReplicaState] = []
+    for rep_data in payload.get("replicas", []):
+        traj = rep_data["trajectory"]
+        sigmas = rep_data["sigmas"]
+        if not isinstance(traj, torch.Tensor):
+            traj = torch.as_tensor(traj)
+        if not isinstance(sigmas, torch.Tensor):
+            sigmas = torch.as_tensor(sigmas)
+        replicas.append(
+            ReplicaState(
+                config=_deserialize_replica_config(rep_data["config"]),
+                path=TPSPath(trajectory=traj, sigmas=sigmas),
+                cv_committed=_cv_from_payload(rep_data.get("cv_committed")),
+            ),
+        )
+
+    samples = [
+        Replica0Sample(
+            mc_step=int(item["mc_step"]),
+            cv=tuple(float(v) for v in item["cv"]),
+            explore_bias_kbt=float(item["explore_bias_kbt"]),
+        )
+        for item in payload.get("replica0_samples", [])
+    ]
+
+    terminals_raw = payload.get("replica0_terminals", [])
+    terminals = [
+        t if isinstance(t, torch.Tensor) else torch.as_tensor(t)
+        for t in terminals_raw
+    ]
+
+    run_state = OneOPESRunState(
+        replicas=replicas,
+        completed_round=int(payload["completed_round"]),
+        exchange_round=int(payload["exchange_round"]),
+        replica0_terminals=terminals,
+        replica0_samples=samples,
+        progress=_deserialize_progress(payload.get("progress", {})),
+        event_stats=payload.get("event_stats"),
+    )
+    bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
+    return run_state, bias_graph
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+    _atomic_write_bytes(path, encoded)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    _atomic_write_bytes(path, text.encode("utf-8"))
+
+
+def _generation_dir_name(completed_round: int, generation_id: str) -> str:
+    return f"step_{int(completed_round):012d}-{generation_id}"
+
+
+@dataclass
+class CheckpointRuntime:
+    """Live runtime context passed to :meth:`OneOPESCheckpointManager.save_generation`."""
+
+    driver_rng: random.Random | None = None
+    rank: int = 0
+    world_size: int = 1
+    master_seed: int | None = None
+    rank_seed: int | None = None
+    target_rounds: int | None = None
+    plumed_artifacts: dict[str, str] | None = None
+    explore_biases: Sequence[Any] | None = None
+    evaluator_caches: Sequence[dict[str, Any]] | None = None
+    exact_runtime: bool = False
+
+
+class OneOPESCheckpointManager:
+    """Atomic generation-based checkpoint publisher for OneOPES campaigns."""
+
+    request_checkpoint: bool = False
+    request_exit: bool = False
+
+    def __init__(
+        self,
+        output_dir: Path,
+        *,
+        compatibility: CompatibilitySpec,
+        rank: int = 0,
+        world_size: int = 1,
+        keep_last: int = 3,
+    ) -> None:
+        self.output_dir = Path(output_dir)
+        self.checkpoint_root = self.output_dir / "checkpoints"
+        self.compatibility = compatibility
+        self.rank = int(rank)
+        self.world_size = int(world_size)
+        self.keep_last = max(1, int(keep_last))
+
+    @classmethod
+    def install_signal_handlers(cls) -> None:
+        """Install handlers that set class-level request flags only."""
+
+        def _usr1_handler(_signum: int, _frame: object | None) -> None:
+            cls.request_checkpoint = True
+
+        def _term_handler(_signum: int, _frame: object | None) -> None:
+            cls.request_checkpoint = True
+            cls.request_exit = True
+
+        signal.signal(signal.SIGUSR1, _usr1_handler)
+        signal.signal(signal.SIGTERM, _term_handler)
+        signal.signal(signal.SIGINT, _term_handler)
+
+    @classmethod
+    def reset_signal_flags(cls) -> None:
+        cls.request_checkpoint = False
+        cls.request_exit = False
+
+    @staticmethod
+    def build_compatibility_fingerprint(spec: CompatibilitySpec) -> str:
+        canonical = json.dumps(spec.canonical_dict(), sort_keys=True, separators=(",", ":"))
+        return _sha256_bytes(canonical.encode("utf-8"))
+
+    @property
+    def latest_path(self) -> Path:
+        return self.checkpoint_root / LATEST_FILENAME
+
+    def discover_latest(self) -> Path | None:
+        """Return the newest fully valid generation directory, or ``None``."""
+        if not self.checkpoint_root.is_dir():
+            return None
+
+        candidates: list[tuple[int, str, Path]] = []
+        latest_name: str | None = None
+        if self.latest_path.is_file():
+            latest_name = self.latest_path.read_text(encoding="utf-8").strip()
+
+        if latest_name:
+            latest_dir = self.checkpoint_root / latest_name
+            try:
+                self.validate_manifest(latest_dir)
+                return latest_dir
+            except CheckpointError:
+                pass
+
+        for child in self.checkpoint_root.iterdir():
+            if not child.is_dir():
+                continue
+            if child.name.startswith(STAGING_PREFIX):
+                continue
+            manifest = child / "manifest.json"
+            if not manifest.is_file():
+                continue
+            try:
+                manifest_data = self.validate_manifest(child)
+            except CheckpointError:
+                continue
+            candidates.append(
+                (
+                    int(manifest_data.get("completed_round", -1)),
+                    child.name,
+                    child,
+                ),
+            )
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        return candidates[-1][2]
+
+    def discover_generation(self, generation_name: str) -> Path:
+        gen_dir = self.checkpoint_root / generation_name
+        if not gen_dir.is_dir():
+            raise CheckpointError(f"generation directory not found: {gen_dir}")
+        self.validate_manifest(gen_dir)
+        return gen_dir
+
+    def validate_manifest(
+        self,
+        generation_dir: Path,
+        *,
+        runtime_spec: CompatibilitySpec | None = None,
+    ) -> dict[str, Any]:
+        manifest_path = generation_dir / "manifest.json"
+        if not manifest_path.is_file():
+            raise CheckpointError(f"missing manifest.json in {generation_dir}")
+
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise CheckpointError(f"invalid manifest JSON: {manifest_path}") from exc
+
+        if manifest.get("format_id") != FORMAT_ID:
+            raise CheckpointError(
+                f"unsupported format_id={manifest.get('format_id')!r}",
+            )
+        if int(manifest.get("schema_version", 0)) != SCHEMA_VERSION:
+            raise CheckpointError(
+                f"unsupported schema_version={manifest.get('schema_version')}",
+            )
+
+        for entry in manifest.get("files", []):
+            rel = entry.get("path")
+            expected_hash = entry.get("sha256")
+            expected_bytes = entry.get("bytes")
+            if not rel or not expected_hash:
+                raise CheckpointError("manifest file entry missing path or sha256")
+            file_path = generation_dir / rel
+            if not file_path.is_file():
+                raise CheckpointError(f"manifest references missing file: {rel}")
+            actual_bytes = file_path.stat().st_size
+            if expected_bytes is not None and int(expected_bytes) != actual_bytes:
+                raise CheckpointError(
+                    f"byte count mismatch for {rel}: "
+                    f"expected {expected_bytes}, got {actual_bytes}",
+                )
+            actual_hash = _sha256_file(file_path)
+            if actual_hash != expected_hash:
+                raise CheckpointError(
+                    f"checksum mismatch for {rel}: expected {expected_hash}, got {actual_hash}",
+                )
+
+        if runtime_spec is not None:
+            stored = manifest.get("compatibility")
+            if stored is None:
+                raise CheckpointError("manifest missing compatibility block")
+            checkpoint_spec = CompatibilitySpec.from_canonical_dict(stored)
+            checkpoint_spec.validate_against(runtime_spec)
+
+        return manifest
+
+    def save_generation(
+        self,
+        run_state: OneOPESRunState,
+        runtime: CheckpointRuntime | dict[str, Any],
+        hooks_context: dict[str, Any] | None = None,
+    ) -> Path:
+        """Publish one immutable generation with atomic staging."""
+        if isinstance(runtime, dict):
+            runtime = CheckpointRuntime(**runtime)
+
+        synchronize_used_cuda_devices()
+        comm = _get_mpi_comm()
+        generation_id: str
+        if self.rank == 0:
+            generation_id = uuid.uuid4().hex[:12]
+        else:
+            generation_id = ""
+        if comm is not None and self.world_size > 1:
+            generation_id = comm.bcast(generation_id if self.rank == 0 else None, root=0)
+        elif self.rank == 0:
+            generation_id = generation_id or uuid.uuid4().hex[:12]
+        else:
+            generation_id = uuid.uuid4().hex[:12]
+
+        completed_round = int(run_state.completed_round)
+        final_name = _generation_dir_name(completed_round, generation_id)
+        staging_dir = self.checkpoint_root / f"{STAGING_PREFIX}{generation_id}"
+        final_dir = self.checkpoint_root / final_name
+
+        frozen_rng = capture_rng(
+            runtime.driver_rng,
+            master_seed=runtime.master_seed,
+            rank_seed=runtime.rank_seed,
+            rank=self.rank,
+            include_exact_runtime=runtime.exact_runtime,
+        )
+        try:
+            staging_dir.mkdir(parents=True, exist_ok=True)
+
+            rng_snapshot = frozen_rng
+            bias_graph = build_bias_graph_checkpoint(run_state.replicas)
+            explore_biases = list(runtime.explore_biases or [])
+            payload = pack_run_state_payload(
+                run_state,
+                rng_snapshot=rng_snapshot,
+                bias_graph=bias_graph,
+                explore_biases=explore_biases or None,
+                evaluator_caches=runtime.evaluator_caches,
+            )
+
+            rank_dir = staging_dir / f"rank_{self.rank:03d}"
+            rank_dir.mkdir(parents=True, exist_ok=True)
+            state_path = rank_dir / "state.pt"
+            tmp_state = state_path.with_suffix(".pt.tmp")
+            torch.save(payload, tmp_state)
+            os.replace(tmp_state, state_path)
+            with state_path.open("rb") as fh:
+                os.fsync(fh.fileno())
+
+            file_entries: list[dict[str, Any]] = []
+            rel_state = f"rank_{self.rank:03d}/state.pt"
+            file_entries.append(
+                {
+                    "path": rel_state,
+                    "bytes": state_path.stat().st_size,
+                    "sha256": _sha256_file(state_path),
+                    "rank": self.rank,
+                },
+            )
+
+            if hooks_context:
+                hooks_path = rank_dir / "hooks.json"
+                hooks_payload = json.dumps(hooks_context, sort_keys=True).encode("utf-8")
+                _atomic_write_bytes(hooks_path, hooks_payload)
+                file_entries.append(
+                    {
+                        "path": f"rank_{self.rank:03d}/hooks.json",
+                        "bytes": hooks_path.stat().st_size,
+                        "sha256": _sha256_file(hooks_path),
+                        "rank": self.rank,
+                    },
+                )
+
+            plumed_artifacts: dict[str, str] = {}
+            if explore_biases and self.rank == 0:
+                plumed_artifacts = archive_plumed_states(
+                    explore_biases,
+                    staging_dir,
+                    rank=self.rank,
+                )
+                for rel, _ in plumed_artifacts.items():
+                    artifact_path = staging_dir / rel
+                    if artifact_path.is_file():
+                        file_entries.append(
+                            {
+                                "path": rel,
+                                "bytes": artifact_path.stat().st_size,
+                                "sha256": _sha256_file(artifact_path),
+                                "rank": self.rank,
+                            },
+                        )
+
+            if comm is not None and self.world_size > 1:
+                gathered = comm.allgather(file_entries)
+                if self.rank == 0:
+                    merged_files: list[dict[str, Any]] = []
+                    for rank_entries in gathered:
+                        merged_files.extend(rank_entries)
+                    file_entries = merged_files
+                comm.Barrier()
+
+            if self.rank == 0:
+                manifest: dict[str, Any] = {
+                    "format_id": FORMAT_ID,
+                    "schema_version": SCHEMA_VERSION,
+                    "generation_id": generation_id,
+                    "generation_name": final_name,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "completed_round": completed_round,
+                    "exchange_round": int(run_state.exchange_round),
+                    "target_rounds": runtime.target_rounds,
+                    "world_size": self.world_size,
+                    "master_seed": runtime.master_seed,
+                    "compatibility": self.compatibility.canonical_dict(),
+                    "compatibility_fingerprint": self.compatibility.fingerprint(),
+                    "files": file_entries,
+                }
+                if plumed_artifacts:
+                    manifest["plumed_artifacts"] = dict(plumed_artifacts)
+                _atomic_write_json(staging_dir / "manifest.json", manifest)
+                os.replace(staging_dir, final_dir)
+                _atomic_write_text(self.latest_path, final_name)
+                self.prune_old_generations(self.keep_last)
+                if comm is not None and self.world_size > 1:
+                    comm.Barrier()
+                return final_dir
+
+            if comm is not None and self.world_size > 1:
+                comm.Barrier()
+            if staging_dir.exists() and self.rank != 0:
+                import shutil
+
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            return staging_dir
+        except Exception:
+            if staging_dir.exists() and self.rank == 0:
+                import shutil
+
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+        finally:
+            restore_rng(frozen_rng, runtime.driver_rng)
+
+    def load_rank_state(
+        self,
+        rank: int,
+        *,
+        generation: Path | None = None,
+    ) -> dict[str, Any]:
+        """Load one rank shard with ``weights_only=True``."""
+        gen_dir = generation or self.discover_latest()
+        if gen_dir is None:
+            raise CheckpointError("no valid checkpoint generation found")
+        self.validate_manifest(gen_dir, runtime_spec=self.compatibility)
+
+        state_path = gen_dir / f"rank_{int(rank):03d}" / "state.pt"
+        if not state_path.is_file():
+            raise CheckpointError(f"missing rank state: {state_path}")
+
+        payload = torch.load(state_path, map_location="cpu", weights_only=True)
+        if not isinstance(payload, dict):
+            raise CheckpointError(f"rank state must be a dict, got {type(payload)!r}")
+        return payload
+
+    def prune_old_generations(self, keep_last: int) -> None:
+        """Remove old valid generations, keeping the newest ``keep_last``."""
+        if self.rank != 0:
+            return
+        if not self.checkpoint_root.is_dir():
+            return
+
+        valid: list[tuple[int, str, Path]] = []
+        for child in self.checkpoint_root.iterdir():
+            if not child.is_dir() or child.name.startswith(STAGING_PREFIX):
+                continue
+            manifest_path = child / "manifest.json"
+            if not manifest_path.is_file():
+                continue
+            try:
+                manifest = self.validate_manifest(child)
+            except CheckpointError:
+                continue
+            valid.append(
+                (
+                    int(manifest.get("completed_round", -1)),
+                    child.name,
+                    child,
+                ),
+            )
+
+        valid.sort(key=lambda item: (item[0], item[1]))
+        to_remove = valid[:-max(1, int(keep_last))] if valid else []
+        import shutil
+
+        for _, _, path in to_remove:
+            shutil.rmtree(path, ignore_errors=True)

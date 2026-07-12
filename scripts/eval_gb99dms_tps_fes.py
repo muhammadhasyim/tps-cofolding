@@ -213,6 +213,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reshuffle-prob", type=float, default=0.20)
     parser.add_argument(
+        "--shoot-min-frac",
+        type=float,
+        default=0.0,
+        help=(
+            "Bias the shooting point k to the late fraction of the path, "
+            "k ~ Uniform[ceil(frac*(L-1)), L-1] (default: 0.0, i.e. legacy "
+            "uniform-over-full-path shooting). Larger values shrink the "
+            "regenerated suffix and typically raise Metropolis acceptance."
+        ),
+    )
+    parser.add_argument(
         "--min-kernels",
         type=int,
         default=3,
@@ -491,6 +502,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
             cv_y=args.cv_y,
             cv_names=opes_cv,  # type: ignore[arg-type]
             reshuffle_prob=float(args.reshuffle_prob),
+            shoot_min_frac=float(args.shoot_min_frac),
             checkpoint_root=output_dir,
             log_path=mc_log_path,
             reference_fes=args.reference_fes,

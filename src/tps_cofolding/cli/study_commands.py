@@ -150,6 +150,23 @@ def study_oneopes(
     output: Annotated[Path, typer.Option("--output", "-o")] = Path("outputs/oneopes"),
     n_rounds: Annotated[int, typer.Option("--n-rounds")] = 10,
     device: Annotated[str, typer.Option("--device")] = "cpu",
+    seed: Annotated[int | None, typer.Option("--seed", help="Master RNG seed")] = None,
+    checkpoint_interval: Annotated[
+        int | None,
+        typer.Option("--checkpoint-interval", help="Checkpoint every N outer rounds"),
+    ] = None,
+    checkpoint_keep_last: Annotated[
+        int | None,
+        typer.Option("--checkpoint-keep-last", help="Retain N valid checkpoint generations"),
+    ] = None,
+    resume: Annotated[
+        str | None,
+        typer.Option("--resume", help="Resume policy: auto | required | never"),
+    ] = None,
+    resume_from: Annotated[
+        Path | None,
+        typer.Option("--resume-from", help="Explicit checkpoint generation directory"),
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Validate YAML and print replica layout only"),
@@ -168,6 +185,16 @@ def study_oneopes(
         "--device",
         device,
     ]
+    if seed is not None:
+        argv.extend(["--seed", str(seed)])
+    if checkpoint_interval is not None:
+        argv.extend(["--checkpoint-interval", str(checkpoint_interval)])
+    if checkpoint_keep_last is not None:
+        argv.extend(["--checkpoint-keep-last", str(checkpoint_keep_last)])
+    if resume is not None:
+        argv.extend(["--resume", resume])
+    if resume_from is not None:
+        argv.extend(["--resume-from", str(resume_from)])
     if dry_run:
         argv.append("--dry-run")
     try:

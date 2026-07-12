@@ -180,9 +180,22 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
         if reference_coords is None:
             raise ValueError("RMSD CV requires reference_coords.")
         atom_mask = factory_kwargs.get("atom_mask")
+        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+
+        ref = _reference_coords_tensor(reference_coords)
 
         def _rmsd(coords: torch.Tensor) -> torch.Tensor:
-            return rmsd_to_reference_from_coords(coords, reference_coords, atom_mask)
+            mobile = _coords_batch_3d(coords)
+            ref_b = ref.to(device=mobile.device, dtype=mobile.dtype).unsqueeze(0).expand(
+                mobile.shape[0], -1, -1,
+            )
+            mask = atom_mask
+            if mask is not None:
+                mask = mask.to(device=mobile.device)
+                if mask.dim() == 1:
+                    mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
+            rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
+            return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
 
         return _rmsd
 
@@ -312,8 +325,14 @@ def make_gpu_cv_fn_from_specs(
     topo_npz: str | Path | None = None,
     scale_distance_to_nm: bool = False,
     dtype: torch.dtype = torch.float64,
+    return_stateful_evaluators: bool = False,
     **factory_kwargs: Any,
-) -> tuple[Callable[[torch.Tensor], torch.Tensor], list[str], int]:
+) -> tuple[Callable[[torch.Tensor], torch.Tensor], list[str], int] | tuple[
+    Callable[[torch.Tensor], torch.Tensor],
+    list[str],
+    int,
+    list[Any],
+]:
     """Build a multi-CV GPU function for TPS / bias engines from named specs.
 
     Returns ``(cv_fn, cv_names, ndim)`` where ``cv_fn(coords)`` evaluates all
@@ -325,15 +344,26 @@ def make_gpu_cv_fn_from_specs(
         topo_npz=topo_npz,
         **factory_kwargs,
     )
+    stateful: list[Any] = []
+    if return_stateful_evaluators:
+        from tps_cofolding.backends.boltz.cv_factory import make_cv_function
+
+        for spec in specs:
+            name = spec_name(spec)
+            if name in {"openmm_energy", "openmm"}:
+                owner = make_cv_function(name, **kwargs)
+                stateful.append(owner)
     cv_fn, ndim = build_multi_cv(list(specs), **kwargs)
     names = cv_names(specs)
 
     if not scale_distance_to_nm:
         def _cast(coords: torch.Tensor) -> torch.Tensor:
             out = cv_fn(coords)
-            return out.to(device=coords.device, dtype=dtype)
+            if isinstance(out, torch.Tensor):
+                return out.to(device=coords.device, dtype=dtype)
+            return torch.tensor(float(out), device=coords.device, dtype=dtype)
 
-        return _cast, names, ndim
+        return (_cast, names, ndim, stateful) if return_stateful_evaluators else (_cast, names, ndim)
 
     scales = [
         _ANGSTROM_TO_NM if _is_nm_distance_spec(spec) else 1.0
@@ -347,7 +377,7 @@ def make_gpu_cv_fn_from_specs(
         scale_t = torch.tensor(scales, device=out.device, dtype=out.dtype)
         return (out * scale_t).to(device=coords.device, dtype=dtype)
 
-    return _scaled, names, ndim
+    return (_scaled, names, ndim, stateful) if return_stateful_evaluators else (_scaled, names, ndim)
 
 
 __all__ = [
