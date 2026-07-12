@@ -74,8 +74,15 @@ def _is_reactive(
 
 def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     k = int(shoot_index)
-    trajectory = torch.cat([prefix.trajectory[:k], suffix.trajectory], dim=0)
-    sigmas = torch.cat([prefix.sigmas[:k], suffix.sigmas], dim=0)
+    device = prefix.trajectory.device
+    trajectory = torch.cat(
+        [prefix.trajectory[:k], suffix.trajectory.to(device=device)],
+        dim=0,
+    )
+    sigmas = torch.cat(
+        [prefix.sigmas[:k].to(device=device), suffix.sigmas.to(device=device)],
+        dim=0,
+    )
     return TPSPath(trajectory=trajectory, sigmas=sigmas)
 
 
@@ -152,6 +159,23 @@ def _aux_dict_from_cv(
         if col < len(flat):
             out[str(name)] = float(flat[col])
     return out or None
+
+
+def _leading_cv_for_bias(cv: CVValue, leading_ndim: int | None) -> CVValue:
+    """Return the leading CV prefix used by OPES bias deposition/acceptance."""
+    if leading_ndim is None:
+        return cv
+    n_lead = int(leading_ndim)
+    if isinstance(cv, torch.Tensor):
+        flat = cv.detach().reshape(-1)
+        if flat.numel() <= n_lead:
+            return cv
+        return flat[:n_lead]
+    if isinstance(cv, (list, tuple)):
+        if len(cv) <= n_lead:
+            return cv
+        return tuple(cv[:n_lead])
+    return cv
 
 
 def _physical_energy_scalar(
@@ -238,13 +262,13 @@ def tps_step(
         reactivity_fn=reactivity_fn,
     ):
         if use_bias:
-            opes_bias.update(cv_old, mc_step)
+            opes_bias.update(_leading_cv_for_bias(cv_old, leading_ndim), mc_step)
         _record_step_diag(step_diag, reject_reason="non_reactive")
         return current_path, False, float("-inf"), cv_old
 
     if basin_fn is not None and not basin_fn(candidate.terminal):
         if use_bias:
-            opes_bias.update(cv_old, mc_step)
+            opes_bias.update(_leading_cv_for_bias(cv_old, leading_ndim), mc_step)
         _record_step_diag(
             step_diag,
             reject_reason="basin",
@@ -278,7 +302,10 @@ def tps_step(
                 aux_new=aux_new,
             )
         else:
-            opes_factor = opes_bias.compute_acceptance_factor(cv_old, cv_new)
+            opes_factor = opes_bias.compute_acceptance_factor(
+                _leading_cv_for_bias(cv_old, leading_ndim),
+                _leading_cv_for_bias(cv_new, leading_ndim),
+            )
         if energy_fn is not None and not is_composite:
             if kbt is None or kbt <= 0:
                 raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
@@ -340,7 +367,7 @@ def tps_step(
                 aux_values=aux_commit,
             )
         else:
-            opes_bias.update(committed_cv, mc_step)
+            opes_bias.update(_leading_cv_for_bias(committed_cv, leading_ndim), mc_step)
         for aux in aux_stack:
             aux.update(committed_cv, mc_step)
         if aux_bias is not None:

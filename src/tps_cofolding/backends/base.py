@@ -74,6 +74,8 @@ def sigmas_for_segment(
     schedule: list[Any] | None,
     start_step: int,
     meta_list: list[dict[str, Any]],
+    *,
+    device: torch.device | str | None = None,
 ) -> torch.Tensor:
     """Build a sigma ladder for one ``generate_segment`` call."""
     values: list[float] = []
@@ -92,7 +94,7 @@ def sigmas_for_segment(
         values.append(0.0)
     for meta in meta_list:
         values.append(float(meta.get("sigma_t", meta.get("t_hat", 0.0))))
-    return torch.tensor(values, dtype=torch.float32)
+    return torch.tensor(values, dtype=torch.float32, device=device)
 
 
 def path_from_segment(
@@ -105,5 +107,10 @@ def path_from_segment(
     from tps_cofolding.evaluation.tps.kernel import TPSPath
 
     trajectory = torch.stack(traj_frames, dim=0)
-    sigmas = sigmas_for_segment(schedule, start_step, meta_list)
+    sigmas = sigmas_for_segment(
+        schedule,
+        start_step,
+        meta_list,
+        device=trajectory.device,
+    )
     return TPSPath(trajectory=trajectory, sigmas=sigmas)
