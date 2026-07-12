@@ -267,7 +267,6 @@ def _bias_with_kernels_at_rmsd_12(**kwargs) -> TorchOPESBias:
         barrier=5.0,
         biasfactor=10.0,
         explore=True,
-        fixed_sigma=[0.12, 18.0],
         device="cpu",
     )
     defaults.update(kwargs)
