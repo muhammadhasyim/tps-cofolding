@@ -6,7 +6,7 @@ import math
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import torch
 
@@ -18,13 +18,19 @@ from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
 
 __all__ = [
+    "OneOPESProgress",
     "OneOPESResult",
+    "OneOPESRunState",
     "KbtRescaledBias",
+    "RoundHooks",
+    "ScaledExploreBias",
     "Replica0Sample",
     "ReplicaConfig",
     "ReplicaState",
+    "advance_oneopes_round",
     "attempt_replica_swap",
     "combined_bias_energy",
+    "init_oneopes_state",
     "replica_total_bias",
     "run_oneopes",
     "run_oneopes_batched",
@@ -42,6 +48,11 @@ def _rescale_acceptance_factor(
         return factor
     ratio = bias_kbt / replica_kbt
     return factor ** ratio
+
+
+def _replica_pair_can_exchange(left: ReplicaState, right: ReplicaState) -> bool:
+    """Hamiltonian replica exchange (Eq. 3) requires matched replica kBT."""
+    return math.isclose(float(left.config.kbt), float(right.config.kbt))
 
 
 @dataclass
@@ -96,6 +107,54 @@ class KbtRescaledBias:
 
 
 @dataclass
+class ScaledExploreBias:
+    """Wrap a shared explore bias with per-replica scale (CV-space tempering)."""
+
+    inner: EnhancedSamplingBias
+    bias_scale: float = 1.0
+
+    def evaluate(self, cv: CVValue) -> float:
+        val = self.inner.evaluate(cv)  # type: ignore[attr-defined]
+        if isinstance(val, torch.Tensor):
+            return float((float(self.bias_scale) * val).reshape(()).item())
+        return float(self.bias_scale) * float(val)
+
+    def compute_acceptance_factor(
+        self,
+        cv_old: CVValue,
+        cv_new: CVValue,
+    ) -> torch.Tensor:
+        factor = self.inner.compute_acceptance_factor(cv_old, cv_new)
+        if not isinstance(factor, torch.Tensor):
+            factor = torch.tensor(float(factor), dtype=torch.float64)
+        return factor ** float(self.bias_scale)
+
+    def compute_acceptance_factor_batch(
+        self,
+        cv_old: torch.Tensor,
+        cv_new: torch.Tensor,
+    ) -> torch.Tensor:
+        batch_fn = getattr(self.inner, "compute_acceptance_factor_batch", None)
+        if batch_fn is None:
+            raise RuntimeError(
+                "ScaledExploreBias batch acceptance requires torch OPES inner bias",
+            )
+        factor = batch_fn(cv_old, cv_new)
+        return factor ** float(self.bias_scale)
+
+    def update(self, cv_committed: CVValue, mc_step: int) -> None:
+        self.inner.update(cv_committed, mc_step)
+
+    @property
+    def n_kernels(self) -> int:
+        return int(getattr(self.inner, "n_kernels", 0))
+
+    @property
+    def kbt(self) -> float:
+        return float(getattr(self.inner, "kbt", 1.0))
+
+
+@dataclass
 class ReplicaState:
     """One replica's TPS path and thermodynamic target."""
 
@@ -107,6 +166,39 @@ class ReplicaState:
     auxiliary_biases: tuple[EnhancedSamplingBias, ...] = field(default_factory=tuple)
 
 
+@dataclass
+class OneOPESProgress:
+    """Aggregated OneOPES move counters (shoot + exchange)."""
+
+    n_shoot: int
+    n_shoot_accepted: int
+    n_exchange: int
+    n_exchange_accepted: int
+    per_replica: list[dict[str, int]]
+
+
+@dataclass
+class OneOPESRunState:
+    """Checkpointable OneOPES runner state between MC rounds."""
+
+    replicas: list[ReplicaState]
+    completed_round: int
+    exchange_round: int
+    replica0_terminals: list[torch.Tensor]
+    replica0_samples: list[Replica0Sample]
+    progress: OneOPESProgress
+    event_stats: list[dict[str, Any]] | None = None
+
+
+@runtime_checkable
+class RoundHooks(Protocol):
+    """Optional callbacks invoked around each OneOPES MC round."""
+
+    def before_round(self, mc_step: int, is_final: bool) -> None: ...
+
+    def after_round(self, state: OneOPESRunState, rng: random.Random) -> None: ...
+
+
 @dataclass(frozen=True)
 class OneOPESResult:
     """Collected OneOPES replica-exchange outputs."""
@@ -116,6 +208,7 @@ class OneOPESResult:
     stats: list[dict[str, Any]]
     explore_bias: EnhancedSamplingBias | None
     replica0_samples: tuple[Replica0Sample, ...] = ()
+    progress: OneOPESProgress | None = None
 
 
 def _side_effect_free_evaluate(
@@ -455,6 +548,419 @@ def _exchange_pair_starts(n_replicas: int, *, exchange_round: int) -> range:
     return range(offset, n_replicas - 1, 2)
 
 
+def _empty_oneopes_progress(n_replicas: int) -> OneOPESProgress:
+    return OneOPESProgress(
+        n_shoot=0,
+        n_shoot_accepted=0,
+        n_exchange=0,
+        n_exchange_accepted=0,
+        per_replica=[{"n_shoot": 0, "n_shoot_accepted": 0} for _ in range(n_replicas)],
+    )
+
+
+def _resolve_explore_list(
+    configs: Sequence[ReplicaConfig],
+    *,
+    explore_bias: EnhancedSamplingBias | None,
+    explore_biases: Sequence[EnhancedSamplingBias | None] | None,
+    shared_explore: bool,
+) -> tuple[EnhancedSamplingBias | None, ...]:
+    n_replicas = len(configs)
+    if explore_biases is None:
+        if shared_explore and explore_bias is not None:
+            return tuple(explore_bias for _ in configs)
+        if explore_bias is not None:
+            return tuple(explore_bias for _ in configs)
+        return tuple(None for _ in configs)
+    explore_list = tuple(explore_biases)
+    if len(explore_list) != n_replicas:
+        raise ValueError(
+            f"explore_biases length {len(explore_list)} != n_replicas {n_replicas}",
+        )
+    return explore_list
+
+
+def _resolve_multithermal_biases(
+    configs: Sequence[ReplicaConfig],
+    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None,
+) -> tuple[EnhancedSamplingBias | None, ...]:
+    if multithermal_biases is None:
+        return tuple(None for _ in configs)
+    mt_list = list(multithermal_biases)
+    if len(mt_list) != len(configs):
+        raise ValueError(
+            f"multithermal_biases length {len(mt_list)} != n_replicas {len(configs)}",
+        )
+    return tuple(mt_list)
+
+
+def _resolve_auxiliary_biases_list(
+    configs: Sequence[ReplicaConfig],
+    auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None,
+) -> tuple[tuple[EnhancedSamplingBias, ...], ...]:
+    if auxiliary_biases_list is None:
+        return tuple(() for _ in configs)
+    aux_list = tuple(tuple(aux) for aux in auxiliary_biases_list)
+    if len(aux_list) != len(configs):
+        raise ValueError(
+            f"auxiliary_biases_list length {len(aux_list)} != n_replicas {len(configs)}",
+        )
+    return aux_list
+
+
+def _shooting_bias_for_replica(
+    replica: ReplicaState,
+    explore_bias: EnhancedSamplingBias | None,
+) -> EnhancedSamplingBias | None:
+    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
+
+    if explore_bias is None:
+        return None
+    if isinstance(explore_bias, PlumedCompositeBias):
+        return explore_bias
+    return KbtRescaledBias(explore_bias, replica.config.kbt)
+
+
+def _record_shoot_event(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    replica_idx: int,
+    accepted: bool,
+    log_ratio: float | None,
+    n_walkers: int = 1,
+) -> None:
+    progress = state.progress
+    progress.n_shoot += 1
+    if accepted:
+        progress.n_shoot_accepted += 1
+    per_rep = progress.per_replica[replica_idx]
+    per_rep["n_shoot"] += 1
+    if accepted:
+        per_rep["n_shoot_accepted"] += 1
+    if state.event_stats is not None:
+        event: dict[str, Any] = {
+            "step": mc_step,
+            "replica": replica_idx,
+            "accepted": accepted,
+            "move": "shoot",
+        }
+        if log_ratio is not None:
+            event["log_ratio"] = log_ratio
+        if n_walkers != 1:
+            event["n_walkers"] = n_walkers
+        state.event_stats.append(event)
+
+
+def _record_exchange_event(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    pair_start: int,
+    accepted: bool,
+    log_accept: float,
+) -> None:
+    progress = state.progress
+    progress.n_exchange += 1
+    if accepted:
+        progress.n_exchange_accepted += 1
+    if state.event_stats is not None:
+        state.event_stats.append(
+            {
+                "step": mc_step,
+                "replica_pair": (pair_start, pair_start + 1),
+                "accepted": accepted,
+                "move": "exchange",
+                "log_ratio": log_accept,
+            },
+        )
+
+
+def _maybe_collect_replica0(
+    state: OneOPESRunState,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    *,
+    mc_step: int,
+    collect_replica0_interval: int,
+    leading_ndim: int | None,
+) -> None:
+    if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
+        return
+    state.replica0_terminals.append(state.replicas[0].path.terminal.detach().cpu())
+    _record_replica0_sample(
+        state.replicas[0],
+        cv_fn,
+        mc_step=mc_step,
+        leading_ndim=leading_ndim,
+        out=state.replica0_samples,
+    )
+
+
+def _oneopes_result_from_state(
+    state: OneOPESRunState,
+    *,
+    explore_bias: EnhancedSamplingBias | None,
+    shared_explore: bool,
+) -> OneOPESResult:
+    explore_list = tuple(r.explore_bias for r in state.replicas)
+    return OneOPESResult(
+        replicas=tuple(state.replicas),
+        replica0_terminals=list(state.replica0_terminals),
+        stats=list(state.event_stats or []),
+        explore_bias=explore_bias if shared_explore else explore_list[0],
+        replica0_samples=tuple(state.replica0_samples),
+        progress=state.progress,
+    )
+
+
+def init_oneopes_state(
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    replica_configs: Sequence[ReplicaConfig],
+    *,
+    explore_bias: EnhancedSamplingBias | None = None,
+    explore_biases: Sequence[EnhancedSamplingBias | None] | None = None,
+    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None = None,
+    auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
+    init_paths: Sequence[TPSPath] | None = None,
+    shared_explore: bool = False,
+    n_walkers_per_replica: int = 1,
+) -> OneOPESRunState:
+    """Initialize replica paths and return a fresh OneOPES checkpoint state."""
+    configs = tuple(replica_configs)
+    if not configs:
+        raise ValueError("replica_configs must be non-empty")
+
+    n_replicas = len(configs)
+    W = int(n_walkers_per_replica)
+    if W < 1:
+        raise ValueError("n_walkers_per_replica must be >= 1")
+
+    explore_list = _resolve_explore_list(
+        configs,
+        explore_bias=explore_bias,
+        explore_biases=explore_biases,
+        shared_explore=shared_explore,
+    )
+    mt_biases = _resolve_multithermal_biases(configs, multithermal_biases)
+    aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
+
+    if init_paths is None:
+        init_paths = tuple(kernel.generate_path(batch_size=W) for _ in range(n_replicas))
+    elif len(init_paths) != n_replicas:
+        raise ValueError(
+            f"init_paths length {len(init_paths)} != n_replicas {n_replicas}",
+        )
+
+    replicas: list[ReplicaState] = []
+    for cfg, path, exp_bias, mt_bias, aux_biases in zip(
+        configs, init_paths, explore_list, mt_biases, aux_list, strict=True,
+    ):
+        cv0 = cv_fn(path.terminal) if exp_bias is not None else None
+        replicas.append(
+            ReplicaState(
+                config=cfg,
+                path=path,
+                cv_committed=cv0,
+                explore_bias=exp_bias,
+                multithermal_bias=mt_bias,
+                auxiliary_biases=aux_biases,
+            ),
+        )
+
+    return OneOPESRunState(
+        replicas=replicas,
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        progress=_empty_oneopes_progress(n_replicas),
+        event_stats=[],
+    )
+
+
+def advance_oneopes_round(
+    state: OneOPESRunState,
+    mc_step: int,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    exchange_interval: int,
+    *,
+    explore_bias: EnhancedSamplingBias | None = None,
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    basin_fn: Callable[[torch.Tensor], bool] | None = None,
+    reactivity_fn: Callable[[list[float]], bool] | None = None,
+    reshuffle_prob: float = 0.0,
+    rng: random.Random,
+    collect_replica0_interval: int = 1,
+    shared_explore: bool = False,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+    n_walkers_per_replica: int = 1,
+) -> None:
+    """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
+    if exchange_interval < 1:
+        raise ValueError("exchange_interval must be >= 1")
+    expected = state.completed_round + 1
+    if mc_step != expected:
+        raise ValueError(
+            f"mc_step {mc_step} must equal completed_round + 1 ({expected})",
+        )
+
+    n_replicas = len(state.replicas)
+    W = int(n_walkers_per_replica)
+    shared_for_exchange = explore_bias if shared_explore else None
+
+    for r_idx, replica in enumerate(state.replicas):
+        exp_bias = replica.explore_bias
+        shooting_bias = _shooting_bias_for_replica(replica, exp_bias)
+        if shooting_bias is None and W > 1:
+            continue
+        if W == 1:
+            replica.path, accepted, log_ratio, replica.cv_committed = tps_step(
+                kernel,
+                replica.path,
+                shooting_bias,
+                cv_fn,
+                basin_fn=basin_fn,
+                reactivity_fn=reactivity_fn,
+                mc_step=mc_step,
+                cv_committed=replica.cv_committed,
+                rng=rng,
+                auxiliary_biases=replica.auxiliary_biases,
+                aux_bias=replica.multithermal_bias,
+                energy_fn=energy_fn,
+                kbt=replica.config.kbt,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+            )
+            _record_shoot_event(
+                state,
+                mc_step=mc_step,
+                replica_idx=r_idx,
+                accepted=accepted,
+                log_ratio=log_ratio,
+            )
+        else:
+            replica.path, _, _ = run_tps_walkers(
+                kernel,
+                W,
+                init_path=replica.path,
+                n_rounds=1,
+                opes_bias=shooting_bias,
+                cv_fn=cv_fn,
+                basin_fn=basin_fn,
+                reactivity_fn=reactivity_fn,
+                reshuffle_prob=reshuffle_prob,
+                mc_step_start=mc_step - 1,
+                rng=rng,
+                energy_fn=energy_fn,
+            )
+            if exp_bias is not None:
+                from tps_cofolding.evaluation.tps.loop import _cv_batch
+
+                replica.cv_committed = _cv_batch(cv_fn, replica.path.terminal)
+            _record_shoot_event(
+                state,
+                mc_step=mc_step,
+                replica_idx=r_idx,
+                accepted=True,
+                log_ratio=None,
+                n_walkers=W,
+            )
+
+    if mc_step % exchange_interval == 0:
+        for pair_start in _exchange_pair_starts(n_replicas, exchange_round=state.exchange_round):
+            left = state.replicas[pair_start]
+            right = state.replicas[pair_start + 1]
+            if not _replica_pair_can_exchange(left, right):
+                continue
+            swapped, log_accept = attempt_replica_swap(
+                left,
+                right,
+                explore_bias=shared_for_exchange,
+                cv_fn=cv_fn,
+                energy_fn=energy_fn,
+                evaluate_fn=evaluate_fn,
+                rng=rng,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+            )
+            _record_exchange_event(
+                state,
+                mc_step=mc_step,
+                pair_start=pair_start,
+                accepted=swapped,
+                log_accept=log_accept,
+            )
+        state.exchange_round += 1
+
+    _maybe_collect_replica0(
+        state,
+        cv_fn,
+        mc_step=mc_step,
+        collect_replica0_interval=collect_replica0_interval,
+        leading_ndim=leading_ndim,
+    )
+    state.completed_round = mc_step
+
+
+def _run_oneopes_rounds(
+    state: OneOPESRunState,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    n_rounds: int,
+    exchange_interval: int,
+    *,
+    explore_bias: EnhancedSamplingBias | None = None,
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    basin_fn: Callable[[torch.Tensor], bool] | None = None,
+    reactivity_fn: Callable[[list[float]], bool] | None = None,
+    reshuffle_prob: float = 0.0,
+    rng: random.Random,
+    collect_replica0_interval: int = 1,
+    shared_explore: bool = False,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+    n_walkers_per_replica: int = 1,
+    hooks: RoundHooks | None = None,
+) -> OneOPESRunState:
+    if n_rounds < 0:
+        raise ValueError("n_rounds must be >= 0")
+    if n_rounds == 0:
+        return state
+    start = state.completed_round
+    end = start + n_rounds
+    for mc_step in range(start + 1, end + 1):
+        is_final = mc_step == end
+        if hooks is not None:
+            hooks.before_round(mc_step, is_final)
+        advance_oneopes_round(
+            state,
+            mc_step,
+            kernel,
+            cv_fn,
+            exchange_interval,
+            explore_bias=explore_bias,
+            energy_fn=energy_fn,
+            evaluate_fn=evaluate_fn,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            reshuffle_prob=reshuffle_prob,
+            rng=rng,
+            collect_replica0_interval=collect_replica0_interval,
+            shared_explore=shared_explore,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            n_walkers_per_replica=n_walkers_per_replica,
+        )
+        if hooks is not None:
+            hooks.after_round(state, rng)
+    return state
+
+
 def run_oneopes(
     kernel: TPSForwardKernel,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -478,10 +984,10 @@ def run_oneopes(
     shared_explore: bool = False,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
+    initial_state: OneOPESRunState | None = None,
+    hooks: RoundHooks | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
-    if n_rounds < 1:
-        raise ValueError("n_rounds must be >= 1")
     if exchange_interval < 1:
         raise ValueError("exchange_interval must be >= 1")
     configs = tuple(replica_configs)
@@ -489,155 +995,50 @@ def run_oneopes(
         raise ValueError("replica_configs must be non-empty")
 
     rng = rng if rng is not None else random.Random(seed)
-    n_replicas = len(configs)
 
-    if explore_biases is None:
-        if shared_explore and explore_bias is not None:
-            explore_list: tuple[EnhancedSamplingBias | None, ...] = tuple(
-                explore_bias for _ in configs
-            )
-        elif explore_bias is not None:
-            explore_list = tuple(explore_bias for _ in configs)
-        else:
-            explore_list = tuple(None for _ in configs)
-    else:
-        explore_list = tuple(explore_biases)
-        if len(explore_list) != n_replicas:
-            raise ValueError(
-                f"explore_biases length {len(explore_list)} != n_replicas {n_replicas}",
-            )
-
-    if multithermal_biases is None:
-        mt_biases: tuple[EnhancedSamplingBias | None, ...] = tuple(None for _ in configs)
-    else:
-        mt_list = list(multithermal_biases)
-        if len(mt_list) != n_replicas:
-            raise ValueError(
-                f"multithermal_biases length {len(mt_list)} != n_replicas {n_replicas}",
-            )
-        mt_biases = tuple(mt_list)
-
-    if auxiliary_biases_list is None:
-        aux_list: tuple[tuple[EnhancedSamplingBias, ...], ...] = tuple(
-            () for _ in configs
+    if initial_state is None:
+        state = init_oneopes_state(
+            kernel,
+            cv_fn,
+            configs,
+            explore_bias=explore_bias,
+            explore_biases=explore_biases,
+            multithermal_biases=multithermal_biases,
+            auxiliary_biases_list=auxiliary_biases_list,
+            init_paths=init_paths,
+            shared_explore=shared_explore,
         )
     else:
-        aux_list = tuple(tuple(aux) for aux in auxiliary_biases_list)
-        if len(aux_list) != n_replicas:
+        state = initial_state
+        if len(state.replicas) != len(configs):
             raise ValueError(
-                f"auxiliary_biases_list length {len(aux_list)} != n_replicas {n_replicas}",
+                f"initial_state has {len(state.replicas)} replicas != "
+                f"{len(configs)} replica_configs",
             )
 
-    if init_paths is None:
-        init_paths = tuple(kernel.generate_path(batch_size=1) for _ in range(n_replicas))
-    else:
-        if len(init_paths) != n_replicas:
-            raise ValueError(
-                f"init_paths length {len(init_paths)} != n_replicas {n_replicas}",
-            )
-
-    replicas: list[ReplicaState] = []
-    for idx, (cfg, path, exp_bias, mt_bias, aux_biases) in enumerate(
-        zip(configs, init_paths, explore_list, mt_biases, aux_list, strict=True),
-    ):
-        cv0 = cv_fn(path.terminal) if exp_bias is not None else None
-        replicas.append(
-            ReplicaState(
-                config=cfg,
-                path=path,
-                cv_committed=cv0,
-                explore_bias=exp_bias,
-                multithermal_bias=mt_bias,
-                auxiliary_biases=aux_biases,
-            ),
-        )
-
-    stats: list[dict[str, Any]] = []
-    replica0_terminals: list[torch.Tensor] = []
-    replica0_samples: list[Replica0Sample] = []
-    exchange_round = 0
-    shared_for_exchange = explore_bias if shared_explore else None
-
-    for mc_step in range(1, n_rounds + 1):
-        for r_idx, replica in enumerate(replicas):
-            exp_bias = explore_list[r_idx]
-            from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
-
-            if isinstance(exp_bias, PlumedCompositeBias):
-                shooting_bias = exp_bias
-            else:
-                shooting_bias = (
-                    KbtRescaledBias(exp_bias, replica.config.kbt)
-                    if exp_bias is not None
-                    else None
-                )
-            replica.path, accepted, log_ratio, replica.cv_committed = tps_step(
-                kernel,
-                replica.path,
-                shooting_bias,
-                cv_fn,
-                basin_fn=basin_fn,
-                reactivity_fn=reactivity_fn,
-                mc_step=mc_step,
-                cv_committed=replica.cv_committed,
-                rng=rng,
-                auxiliary_biases=replica.auxiliary_biases,
-                aux_bias=replica.multithermal_bias,
-                energy_fn=energy_fn,
-                kbt=replica.config.kbt,
-                leading_ndim=leading_ndim,
-                aux_cv_names=aux_cv_names,
-            )
-            stats.append(
-                {
-                    "step": mc_step,
-                    "replica": r_idx,
-                    "accepted": accepted,
-                    "move": "shoot",
-                    "log_ratio": log_ratio,
-                },
-            )
-
-        if mc_step % exchange_interval == 0:
-            for pair_start in _exchange_pair_starts(n_replicas, exchange_round=exchange_round):
-                swapped, log_accept = attempt_replica_swap(
-                    replicas[pair_start],
-                    replicas[pair_start + 1],
-                    explore_bias=shared_for_exchange,
-                    cv_fn=cv_fn,
-                    energy_fn=energy_fn,
-                    evaluate_fn=evaluate_fn,
-                    rng=rng,
-                    leading_ndim=leading_ndim,
-                    aux_cv_names=aux_cv_names,
-                )
-                stats.append(
-                    {
-                        "step": mc_step,
-                        "replica_pair": (pair_start, pair_start + 1),
-                        "accepted": swapped,
-                        "move": "exchange",
-                        "log_ratio": log_accept,
-                    },
-                )
-            exchange_round += 1
-
-        if collect_replica0_interval > 0 and mc_step % collect_replica0_interval == 0:
-            replica0_terminals.append(replicas[0].path.terminal.detach().clone())
-            _record_replica0_sample(
-                replicas[0],
-                cv_fn,
-                mc_step=mc_step,
-                leading_ndim=leading_ndim,
-                out=replica0_samples,
-            )
-
-    return OneOPESResult(
-        replicas=tuple(replicas),
-        replica0_terminals=replica0_terminals,
-        stats=stats,
-        explore_bias=explore_list[0] if not shared_explore else explore_bias,
-        replica0_samples=tuple(replica0_samples),
+    _run_oneopes_rounds(
+        state,
+        kernel,
+        cv_fn,
+        n_rounds,
+        exchange_interval,
+        explore_bias=explore_bias,
+        energy_fn=energy_fn,
+        evaluate_fn=evaluate_fn,
+        basin_fn=basin_fn,
+        reactivity_fn=reactivity_fn,
+        reshuffle_prob=reshuffle_prob,
+        rng=rng,
+        collect_replica0_interval=collect_replica0_interval,
+        shared_explore=shared_explore,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+        hooks=hooks,
+    )
+    return _oneopes_result_from_state(
+        state,
+        explore_bias=explore_bias,
+        shared_explore=shared_explore,
     )
 
 
@@ -665,6 +1066,8 @@ def run_oneopes_batched(
     shared_explore: bool = False,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
+    initial_state: OneOPESRunState | None = None,
+    hooks: RoundHooks | None = None,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -693,56 +1096,17 @@ def run_oneopes_batched(
             shared_explore=shared_explore,
             leading_ndim=leading_ndim,
             aux_cv_names=aux_cv_names,
+            initial_state=initial_state,
+            hooks=hooks,
         )
 
     configs = tuple(replica_configs)
-    n_replicas = len(configs)
+    if not configs:
+        raise ValueError("replica_configs must be non-empty")
     rng = rng if rng is not None else random.Random(seed)
 
-    if explore_biases is None:
-        if shared_explore and explore_bias is not None:
-            explore_list: tuple[EnhancedSamplingBias | None, ...] = tuple(
-                explore_bias for _ in configs
-            )
-        elif explore_bias is not None:
-            explore_list = tuple(explore_bias for _ in configs)
-        else:
-            explore_list = tuple(None for _ in configs)
-    else:
-        explore_list = tuple(explore_biases)
-        if len(explore_list) != n_replicas:
-            raise ValueError(
-                f"explore_biases length {len(explore_list)} != n_replicas {n_replicas}",
-            )
-
-    if multithermal_biases is None:
-        mt_biases: tuple[EnhancedSamplingBias | None, ...] = tuple(None for _ in configs)
-    else:
-        mt_list = list(multithermal_biases)
-        if len(mt_list) != n_replicas:
-            raise ValueError(
-                f"multithermal_biases length {len(mt_list)} != n_replicas {n_replicas}",
-            )
-        mt_biases = tuple(mt_list)
-
-    if auxiliary_biases_list is None:
-        aux_list: tuple[tuple[EnhancedSamplingBias, ...], ...] = tuple(
-            () for _ in configs
-        )
-    else:
-        aux_list = tuple(tuple(aux) for aux in auxiliary_biases_list)
-        if len(aux_list) != n_replicas:
-            raise ValueError(
-                f"auxiliary_biases_list length {len(aux_list)} != n_replicas {n_replicas}",
-            )
-
-    if init_paths is None:
-        init_paths = tuple(kernel.generate_path(batch_size=W) for _ in range(n_replicas))
-    elif len(init_paths) != n_replicas:
-        raise ValueError(
-            f"init_paths length {len(init_paths)} != n_replicas {n_replicas}",
-        )
-
+    mt_biases = _resolve_multithermal_biases(configs, multithermal_biases)
+    aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
     has_aux_or_mt = any(mt is not None for mt in mt_biases) or any(aux_list)
     if has_aux_or_mt and W > 1:
         raise ValueError(
@@ -750,138 +1114,49 @@ def run_oneopes_batched(
             "tps_step (not implemented in batched walkers); use n_walkers=1",
         )
 
-    replicas: list[ReplicaState] = []
-    for idx, (cfg, path, exp_bias, mt_bias, aux_biases) in enumerate(
-        zip(configs, init_paths, explore_list, mt_biases, aux_list, strict=True),
-    ):
-        cv0 = cv_fn(path.terminal) if exp_bias is not None else None
-        replicas.append(
-            ReplicaState(
-                config=cfg,
-                path=path,
-                cv_committed=cv0,
-                explore_bias=exp_bias,
-                multithermal_bias=mt_bias,
-                auxiliary_biases=aux_biases,
-            ),
+    if initial_state is None:
+        state = init_oneopes_state(
+            kernel,
+            cv_fn,
+            configs,
+            explore_bias=explore_bias,
+            explore_biases=explore_biases,
+            multithermal_biases=multithermal_biases,
+            auxiliary_biases_list=auxiliary_biases_list,
+            init_paths=init_paths,
+            shared_explore=shared_explore,
+            n_walkers_per_replica=W,
         )
-
-    stats: list[dict[str, Any]] = []
-    replica0_terminals: list[torch.Tensor] = []
-    replica0_samples: list[Replica0Sample] = []
-    exchange_round = 0
-
-    for mc_step in range(1, n_rounds + 1):
-        for r_idx, replica in enumerate(replicas):
-            from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
-
-            exp_bias = explore_list[r_idx]
-            if isinstance(exp_bias, PlumedCompositeBias):
-                shooting_bias = exp_bias
-            else:
-                shooting_bias = (
-                    KbtRescaledBias(exp_bias, replica.config.kbt)
-                    if exp_bias is not None
-                    else None
-                )
-            if shooting_bias is None:
-                continue
-            if W == 1:
-                replica.path, accepted, log_ratio, replica.cv_committed = tps_step(
-                    kernel,
-                    replica.path,
-                    shooting_bias,
-                    cv_fn,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
-                    mc_step=mc_step,
-                    cv_committed=replica.cv_committed,
-                    rng=rng,
-                    auxiliary_biases=replica.auxiliary_biases,
-                    aux_bias=replica.multithermal_bias,
-                    energy_fn=energy_fn,
-                    kbt=replica.config.kbt,
-                    leading_ndim=leading_ndim,
-                    aux_cv_names=aux_cv_names,
-                )
-                stats.append(
-                    {
-                        "step": mc_step,
-                        "replica": r_idx,
-                        "accepted": accepted,
-                        "move": "shoot",
-                        "log_ratio": log_ratio,
-                        "n_walkers": 1,
-                    },
-                )
-            else:
-                replica.path, _, _ = run_tps_walkers(
-                    kernel,
-                    W,
-                    init_path=replica.path,
-                    n_rounds=1,
-                    opes_bias=shooting_bias,
-                    cv_fn=cv_fn,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
-                    reshuffle_prob=reshuffle_prob,
-                    mc_step_start=mc_step - 1,
-                    rng=rng,
-                    energy_fn=energy_fn,
-                )
-                if explore_list[r_idx] is not None:
-                    from tps_cofolding.evaluation.tps.loop import _cv_batch
-
-                    replica.cv_committed = _cv_batch(cv_fn, replica.path.terminal)
-                stats.append(
-                    {
-                        "step": mc_step,
-                        "replica": r_idx,
-                        "accepted": True,
-                        "move": "shoot",
-                        "n_walkers": W,
-                    },
-                )
-
-        if mc_step % exchange_interval == 0:
-            for pair_start in _exchange_pair_starts(n_replicas, exchange_round=exchange_round):
-                swapped, log_accept = attempt_replica_swap(
-                    replicas[pair_start],
-                    replicas[pair_start + 1],
-                    explore_bias=explore_bias if shared_explore else None,
-                    cv_fn=cv_fn,
-                    energy_fn=energy_fn,
-                    evaluate_fn=evaluate_fn,
-                    rng=rng,
-                    leading_ndim=leading_ndim,
-                    aux_cv_names=aux_cv_names,
-                )
-                stats.append(
-                    {
-                        "step": mc_step,
-                        "replica_pair": (pair_start, pair_start + 1),
-                        "accepted": swapped,
-                        "move": "exchange",
-                        "log_ratio": log_accept,
-                    },
-                )
-            exchange_round += 1
-
-        if collect_replica0_interval > 0 and mc_step % collect_replica0_interval == 0:
-            replica0_terminals.append(replicas[0].path.terminal.detach().clone())
-            _record_replica0_sample(
-                replicas[0],
-                cv_fn,
-                mc_step=mc_step,
-                leading_ndim=leading_ndim,
-                out=replica0_samples,
+    else:
+        state = initial_state
+        if len(state.replicas) != len(configs):
+            raise ValueError(
+                f"initial_state has {len(state.replicas)} replicas != "
+                f"{len(configs)} replica_configs",
             )
 
-    shared_explore_bias = explore_bias if shared_explore else explore_list[0]
-    return OneOPESResult(
-        replicas=tuple(replicas),
-        replica0_terminals=replica0_terminals,
-        stats=stats,
-        explore_bias=shared_explore_bias,
-        replica0_samples=tuple(replica0_samples),
+    _run_oneopes_rounds(
+        state,
+        kernel,
+        cv_fn,
+        n_rounds,
+        exchange_interval,
+        explore_bias=explore_bias,
+        energy_fn=energy_fn,
+        evaluate_fn=evaluate_fn,
+        basin_fn=basin_fn,
+        reactivity_fn=reactivity_fn,
+        reshuffle_prob=reshuffle_prob,
+        rng=rng,
+        collect_replica0_interval=collect_replica0_interval,
+        shared_explore=shared_explore,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+        n_walkers_per_replica=W,
+        hooks=hooks,
+    )
+    return _oneopes_result_from_state(
+        state,
+        explore_bias=explore_bias,
+        shared_explore=shared_explore,
     )

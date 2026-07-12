@@ -21,6 +21,7 @@ pip = "*"
 plumed = "2.10.*"
 pymol-open-source = ">=3.1.0,<4"
 ffmpeg = ">=8.1.2,<9"
+mpi4py = "*"
 
 [pypi-dependencies]
 tps-cofolding = { path = ".", editable = true }
@@ -43,6 +44,31 @@ cuda-version = "12.9.*"
 gxx_linux-64 = "14.*"
 gcc_linux-64 = "14.*"
 plumed = "2.10.*"
+openmpi = "*"
+make = "*"
+
+# Self-contained single-node MPI + PLUMED: conda OpenMPI, GCC 14, and mpi4py share
+# one prefix so libplumedKernel.so and mpi4py load the same libmpi.so. Build the
+# MPI kernel once via `pixi run -e mpi build-plumed-mpi`.
+[feature.mpi.dependencies]
+gxx_linux-64 = "14.*"
+gcc_linux-64 = "14.*"
+make = "*"
+openmpi = "*"
+plumed = "2.10.*"
+mpi4py = "*"
+
+[feature.mpi.pypi-dependencies]
+plumed = ">=2.9,<2.11"
+
+[feature.mpi.activation.env]
+PLUMED_KERNEL = "$PIXI_PROJECT_ROOT/.cache/plumed_mpi/lib/libplumedKernel.so"
+MPICXX = "$CONDA_PREFIX/bin/mpicxx"
+MPICC = "$CONDA_PREFIX/bin/mpicc"
+OMPI_MCA_plm = "isolated"
+OMPI_MCA_pml = "ob1"
+OMPI_MCA_btl = "self,vader"
+OMPI_MCA_rmaps_base_oversubscribe = "true"
 
 [feature.amaro.pypi-dependencies]
 torchmd-net = ">=2.0,<4"
@@ -52,9 +78,12 @@ huggingface_hub = ">=0.20"
 default = ["gpu", "amaro"]
 gpu = ["gpu", "amaro"]
 plumed-build = ["plumed-build"]
+mpi = ["gpu", "amaro", "mpi"]
 
 [tasks]
 install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed,amaro]' && python -m pip install -e third_party/boltz"
+build-plumed-opes = "bash scripts/build_plumed_opes.sh"
+build-plumed-mpi = "bash scripts/build_plumed_mpi.sh"
 test = "pytest tests/ -m 'not integration and not cuda' -q"
 test-cuda = "pytest tests/ -m cuda -q"
 doctor = "python scripts/doctor.py"

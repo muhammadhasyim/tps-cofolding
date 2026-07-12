@@ -325,8 +325,14 @@ def make_gpu_cv_fn_from_specs(
     topo_npz: str | Path | None = None,
     scale_distance_to_nm: bool = False,
     dtype: torch.dtype = torch.float64,
+    return_stateful_evaluators: bool = False,
     **factory_kwargs: Any,
-) -> tuple[Callable[[torch.Tensor], torch.Tensor], list[str], int]:
+) -> tuple[Callable[[torch.Tensor], torch.Tensor], list[str], int] | tuple[
+    Callable[[torch.Tensor], torch.Tensor],
+    list[str],
+    int,
+    list[Any],
+]:
     """Build a multi-CV GPU function for TPS / bias engines from named specs.
 
     Returns ``(cv_fn, cv_names, ndim)`` where ``cv_fn(coords)`` evaluates all
@@ -338,15 +344,26 @@ def make_gpu_cv_fn_from_specs(
         topo_npz=topo_npz,
         **factory_kwargs,
     )
+    stateful: list[Any] = []
+    if return_stateful_evaluators:
+        from tps_cofolding.backends.boltz.cv_factory import make_cv_function
+
+        for spec in specs:
+            name = spec_name(spec)
+            if name in {"openmm_energy", "openmm"}:
+                owner = make_cv_function(name, **kwargs)
+                stateful.append(owner)
     cv_fn, ndim = build_multi_cv(list(specs), **kwargs)
     names = cv_names(specs)
 
     if not scale_distance_to_nm:
         def _cast(coords: torch.Tensor) -> torch.Tensor:
             out = cv_fn(coords)
-            return out.to(device=coords.device, dtype=dtype)
+            if isinstance(out, torch.Tensor):
+                return out.to(device=coords.device, dtype=dtype)
+            return torch.tensor(float(out), device=coords.device, dtype=dtype)
 
-        return _cast, names, ndim
+        return (_cast, names, ndim, stateful) if return_stateful_evaluators else (_cast, names, ndim)
 
     scales = [
         _ANGSTROM_TO_NM if _is_nm_distance_spec(spec) else 1.0
@@ -360,7 +377,7 @@ def make_gpu_cv_fn_from_specs(
         scale_t = torch.tensor(scales, device=out.device, dtype=out.dtype)
         return (out * scale_t).to(device=coords.device, dtype=dtype)
 
-    return _scaled, names, ndim
+    return (_scaled, names, ndim, stateful) if return_stateful_evaluators else (_scaled, names, ndim)
 
 
 __all__ = [

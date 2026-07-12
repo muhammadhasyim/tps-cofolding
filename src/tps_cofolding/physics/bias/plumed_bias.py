@@ -56,11 +56,11 @@ _OPES_MODULE_METHODS = {"opes_metad", "opes_explore", "opes_multithermal"}
 _OPES_IO_DEFAULTS: dict[str, Any] = {
     "file": "KERNELS",
     "state_wfile": "STATE",
-    "state_wstride": 1,
 }
 
 _OPES_EXPANDED_IO_DEFAULTS: dict[str, Any] = {
     "file": "DeltaFs.data",
+    "state_wfile": "STATE",
 }
 
 # PLUMED METAD requires FILE= (HILLS trajectory).
@@ -201,6 +201,7 @@ def build_plumed_input_line(
         resolved_params,
         Path(work_dir) if work_dir is not None else Path("."),
     )
+    walkers_mpi = bool(resolved_params.pop("walkers_mpi", False))
     flags: list[str] = []
     for key, value in resolved_params.items():
         keyword = key.upper()
@@ -209,6 +210,8 @@ def build_plumed_input_line(
                 flags.append(keyword)
             continue
         tokens.append(f"{keyword}={_fmt_plumed_value(value)}")
+    if walkers_mpi:
+        flags.append("WALKERS_MPI")
     tokens.extend(flags)
     return " ".join(tokens)
 
@@ -276,6 +279,10 @@ class PlumedBias:
         log_file: str | Path | None = None,
         work_dir: str | Path | None = None,
         session: PlumedMDSession | None = None,
+        restart: bool = False,
+        state_rfile: str | Path | None = None,
+        mpi_comm: Any | None = None,
+        mpi_multisim_comm: Any | None = None,
     ) -> None:
         if method not in _METHOD_ACTIONS:
             raise ValueError(
@@ -285,7 +292,10 @@ class PlumedBias:
         self.kbt = float(kbt)
         self.method = method
         self.work_dir = Path(work_dir) if work_dir is not None else Path(".")
+        self.work_dir.mkdir(parents=True, exist_ok=True)
         raw_params = dict(params or {})
+        if restart and state_rfile is not None:
+            raw_params["state_rfile"] = str(state_rfile)
         if method in _OPES_MODULE_METHODS:
             keys_lower = {k.lower() for k in raw_params}
             if "sigma" not in keys_lower and "fixed_sigma" not in keys_lower:
@@ -311,6 +321,9 @@ class PlumedBias:
             timestep=timestep,
             kernel=kernel,
             log_file=log_file,
+            restart=restart,
+            mpi_comm=mpi_comm,
+            mpi_multisim_comm=mpi_multisim_comm,
         )
 
         if method in _OPES_MODULE_METHODS:
@@ -462,6 +475,18 @@ class PlumedBias:
     def state_wfile(self) -> Path:
         """Path configured for PLUMED ``STATE_WFILE`` (OPES methods only)."""
         return self._state_wfile
+
+    def request_state_dump(self, step: int) -> None:
+        """Arm a PLUMED STATE flush on the next :meth:`update` at ``step``."""
+        self._session.request_state_dump(step)
+
+    @property
+    def last_committed_values(self) -> list[float] | None:
+        return self._session.last_committed_values
+
+    @property
+    def last_committed_step(self) -> int | None:
+        return self._session.last_committed_step
 
     def save_state(self, path: str | Path) -> Path:
         """Copy the live PLUMED OPES STATE checkpoint to ``path``."""

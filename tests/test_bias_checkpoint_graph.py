@@ -1,0 +1,61 @@
+"""Bias graph checkpoint tests."""
+
+from __future__ import annotations
+
+import torch
+
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState, ScaledExploreBias
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.physics.bias.checkpoint import (
+    attach_bias_graph_to_replicas,
+    build_bias_graph_checkpoint,
+    restore_bias_graph_checkpoint,
+)
+from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+
+
+def _make_path() -> TPSPath:
+    traj = torch.zeros(3, 1, 2, 3)
+    sigmas = torch.ones(3)
+    return TPSPath(trajectory=traj, sigmas=sigmas)
+
+
+def test_shared_cv_tempering_inner_deduplicated() -> None:
+    shared = TorchOPESBias(ndim=1, kbt=2.5, barrier=5.0, explore=True, device="cpu")
+    rep0 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=0.5),
+        path=_make_path(),
+        explore_bias=ScaledExploreBias(shared, bias_scale=0.5),
+    )
+    rep1 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=1.5),
+        path=_make_path(),
+        explore_bias=ScaledExploreBias(shared, bias_scale=1.5),
+    )
+
+    ckpt = build_bias_graph_checkpoint([rep0, rep1])
+    torch_nodes = [n for n in ckpt.nodes.values() if n.node_type == "TorchOPESBias"]
+    assert len(torch_nodes) == 1
+
+    built = restore_bias_graph_checkpoint(ckpt, device="cpu")
+    replicas = [
+        ReplicaState(config=rep0.config, path=rep0.path),
+        ReplicaState(config=rep1.config, path=rep1.path),
+    ]
+    attach_bias_graph_to_replicas(replicas, ckpt, built)
+
+    inner0 = replicas[0].explore_bias.inner  # type: ignore[attr-defined]
+    inner1 = replicas[1].explore_bias.inner  # type: ignore[attr-defined]
+    assert inner0 is inner1
+
+
+def test_opes_is_first_step_roundtrip() -> None:
+    bias = TorchOPESBias(ndim=1, kbt=2.5, barrier=5.0, explore=True, device="cpu")
+    bias._is_first_step = False
+    bias._last_committed_cv = torch.tensor([1.2], dtype=torch.float64)
+    state = bias.state_dict()
+    restored = TorchOPESBias.from_state_dict(state, device="cpu")
+    assert restored._is_first_step is False
+    assert restored._last_committed_cv is not None
+    assert float(restored._last_committed_cv.item()) == 1.2

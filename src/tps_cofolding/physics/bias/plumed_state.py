@@ -226,7 +226,10 @@ def _parse_kernels_block(
             sum(math.exp(k["logweight"]) for k in kernels if "logweight" in k),
         ) or 1.0
     else:
-        meta.setdefault("sum_weights", float(sum(k["height"] for k in kernels)) or 1.0)
+        meta.setdefault(
+            "sum_weights",
+            float(meta.get("counter", len(kernels))) or 1.0,
+        )
     meta.setdefault("sum_weights2", meta["sum_weights"])
     meta.setdefault("zed", 1.0)
     required = {"zed", "counter", "sum_weights"}

@@ -32,29 +32,38 @@ def mock_plumed_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Magi
     return session
 
 
-def test_build_oneopes_plumed_bias_requires_explicit_temp_max(mock_plumed_session: MagicMock) -> None:
+def test_build_oneopes_plumed_bias_requires_explicit_temp_max(
+    mock_plumed_session: MagicMock,
+    tmp_path: Path,
+) -> None:
     with pytest.raises(ValueError, match="multithermal_temp_max"):
         build_oneopes_plumed_bias(
             5,
             explore_cvs=("cv1", "cv2"),
             explore_params={"barrier": 30.0},
-            work_dir=Path("."),
+            work_dir=tmp_path,
         )
 
 
-def test_build_oneopes_plumed_bias_multithermal_explicit(mock_plumed_session: MagicMock) -> None:
+def test_build_oneopes_plumed_bias_multithermal_explicit(
+    mock_plumed_session: MagicMock,
+    tmp_path: Path,
+) -> None:
     bias = build_oneopes_plumed_bias(
         5,
         explore_cvs=("cv1", "cv2"),
         explore_params={"barrier": 30.0},
         multithermal_temp_max=330.0,
-        work_dir=Path("."),
+        work_dir=tmp_path,
     )
     assert bias.spec.multithermal_temp_max == pytest.approx(330.0)
     assert mock_plumed_session.load_module.called
 
 
-def test_multicv_progressive_aux_blocks(mock_plumed_session: MagicMock) -> None:
+def test_multicv_progressive_aux_blocks(
+    mock_plumed_session: MagicMock,
+    tmp_path: Path,
+) -> None:
     aux = ("cv_aux1", "cv_aux2", "cv_aux3")
     counts = []
     action_lines: list[str] = []
@@ -67,7 +76,7 @@ def test_multicv_progressive_aux_blocks(mock_plumed_session: MagicMock) -> None:
             explore_params={"barrier": 30.0},
             aux_cvs=aux,
             mode="oneopes_multicv",
-            work_dir=Path(f"rep{rep}"),
+            work_dir=tmp_path / f"rep{rep}",
         )
         if rep >= 4:
             kwargs["multithermal_temp_max"] = 310.0 + 20.0 * (rep - 4)
@@ -83,7 +92,10 @@ def test_multicv_progressive_aux_blocks(mock_plumed_session: MagicMock) -> None:
     assert multicv_aux_count_for_replica(7, 3) == 3
 
 
-def test_multicv_aux_pace_and_barrier(mock_plumed_session: MagicMock) -> None:
+def test_multicv_aux_pace_and_barrier(
+    mock_plumed_session: MagicMock,
+    tmp_path: Path,
+) -> None:
     action_lines: list[str] = []
     mock_plumed_session.add_action.side_effect = lambda line: action_lines.append(line)
     build_oneopes_plumed_bias(
@@ -93,7 +105,7 @@ def test_multicv_aux_pace_and_barrier(mock_plumed_session: MagicMock) -> None:
         explore_params={"barrier": 30.0},
         aux_cvs=("aux1", "aux2", "aux3"),
         mode="oneopes_multicv",
-        work_dir=Path("."),
+        work_dir=tmp_path,
     )
     aux_lines = [ln for ln in action_lines if "opesE" in ln]
     assert len(aux_lines) == 3
@@ -112,12 +124,15 @@ def test_unique_cv_names_includes_energy() -> None:
     assert names.index("a") < names.index("ene")
 
 
-def test_multithermal_evaluate_requires_energy(mock_plumed_session: MagicMock) -> None:
+def test_multithermal_evaluate_requires_energy(
+    mock_plumed_session: MagicMock,
+    tmp_path: Path,
+) -> None:
     bias = build_oneopes_plumed_bias(
         4,
         explore_cvs=("cv1",),
         multithermal_temp_max=350.0,
-        work_dir=Path("."),
+        work_dir=tmp_path,
     )
     with pytest.raises(ValueError, match="requires physical energy"):
         bias.evaluate([0.5])

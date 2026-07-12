@@ -128,7 +128,7 @@ def build_bias(
     wall_specs = tuple(walls or ())
     cv_names = tuple(cvs)
     ndim = len(cv_names)
-    if ndim == 0:
+    if ndim == 0 and method != "opes_multithermal":
         raise ValueError("build_bias requires at least one CV name")
     composite_cv_names = tuple(
         dict.fromkeys([*cv_names, *(spec.cv for spec in wall_specs)]),
@@ -146,9 +146,30 @@ def build_bias(
                 kbt=float(kbt),
             )
         elif method == "opes_multithermal":
-            raise ValueError(
-                "engine=torch does not implement opes_multithermal (OPES_EXPANDED + ECV_MULTITHERMAL); "
-                "use engine=plumed",
+            from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
+
+            temp_set_all = params.get("temp_set_all", params.get("TEMP_SET_ALL"))
+            if temp_set_all is not None:
+                temp_set_all = [float(t) for t in temp_set_all]
+            temp_min_raw = params.get("temp_min", params.get("TEMP_MIN"))
+            temp_min = float(temp_min_raw) if temp_min_raw is not None else None
+            temp_max = float(params.get("temp_max", params.get("TEMP_MAX", 1000.0)))
+            temp_steps = int(params.get("temp_steps", params.get("TEMP_STEPS", 0)))
+            observation_steps = int(
+                params.get("observation_steps", params.get("OBSERVATION_STEPS", 100)),
+            )
+            no_geom = bool(params.get("no_geom_spacing", params.get("NO_GEOM_SPACING", False)))
+            main = TorchOPESExpanded(
+                kbt=float(kbt),
+                temp_max=temp_max,
+                temp_min=temp_min,
+                temp_set_all=temp_set_all,
+                pace=int(pace),
+                temp_steps=temp_steps,
+                geom_spacing=not no_geom,
+                observation_steps=observation_steps,
+                device=device,
+                mpi_comm=engine_kwargs.get("mpi_comm"),
             )
         elif method not in _TORCH_OPES_METHODS:
             raise ValueError(
@@ -157,14 +178,23 @@ def build_bias(
             )
         else:
             opes_kwargs: dict[str, Any] = dict(engine_kwargs)
+            opes_kwargs.pop("work_dir", None)
+            opes_kwargs.pop("mpi_comm", None)
             if "epsilon" in params:
                 opes_kwargs["epsilon"] = float(params["epsilon"])
             if "compression_threshold" in params:
                 opes_kwargs["compression_threshold"] = float(params["compression_threshold"])
-            if "fixed_sigma" in params:
-                opes_kwargs["fixed_sigma"] = params["fixed_sigma"]
+            sigma_raw = params.get("sigma")
+            if sigma_raw == "ADAPTIVE" or params.get("adaptive_sigma"):
+                opes_kwargs["adaptive_sigma"] = True
             elif "sigma" in params:
                 opes_kwargs["fixed_sigma"] = params["sigma"]
+            elif "fixed_sigma" in params:
+                opes_kwargs["fixed_sigma"] = params["fixed_sigma"]
+            else:
+                raise ValueError(
+                    "engine=torch OPES requires params['sigma'] (numeric) or 'ADAPTIVE'",
+                )
             if "fixed_sigma_no_shrink" in params:
                 opes_kwargs["fixed_sigma_no_shrink"] = bool(params["fixed_sigma_no_shrink"])
             if "sigma_min" in params:
@@ -181,6 +211,14 @@ def build_bias(
                 opes_kwargs["kernel_cutoff"] = float(params["kernel_cutoff"])
             if "nlist_distance" in params:
                 opes_kwargs["nlist_distance"] = float(params["nlist_distance"])
+            if params.get("calc_work"):
+                opes_kwargs["calc_work"] = True
+            if "num_walkers" in params:
+                opes_kwargs["num_walkers"] = int(params["num_walkers"])
+            if "extra_bias_fn" in params:
+                opes_kwargs["extra_bias_fn"] = params["extra_bias_fn"]
+            if "excluded_region_fn" in params:
+                opes_kwargs["excluded_region_fn"] = params["excluded_region_fn"]
             barrier = float(params.get("barrier", 5.0))
             biasfactor_raw = params.get("biasfactor")
             biasfactor = (
@@ -235,6 +273,9 @@ def build_bias(
                 kernel=engine_kwargs.get("kernel"),
                 log_file=engine_kwargs.get("log_file"),
                 mpi_comm=engine_kwargs.get("mpi_comm"),
+                mpi_multisim_comm=engine_kwargs.get("mpi_multisim_comm"),
+                restart=bool(engine_kwargs.get("restart", False)),
+                restart_state_files=engine_kwargs.get("restart_state_files"),
             )
         if method == "opes_multithermal" and len(plumed_cvs) == 0:
             plumed_cvs = (str(params.get("energy_cv", "ene")),)

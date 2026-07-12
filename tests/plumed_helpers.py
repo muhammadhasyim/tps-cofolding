@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tps_cofolding.physics.bias.plumed_md import default_opes_module_path
+from tps_cofolding.physics.bias.plumed_md import default_opes_module_path, plumed_kernel_has_mpi
 
 _OPES_SO = default_opes_module_path()
 
@@ -24,6 +24,26 @@ def opes_available() -> bool:
     return plumed_available() and _OPES_SO.is_file()
 
 
+def plumed_mpi_available() -> bool:
+    """True when the active PLUMED kernel was compiled with MPI support."""
+    if not plumed_available():
+        return False
+    try:
+        from mpi4py import MPI  # noqa: PLC0415
+    except ImportError:
+        return False
+    if not plumed_kernel_has_mpi():
+        return False
+    try:
+        from tps_cofolding.physics.bias.plumed_md import PlumedMDSession
+
+        session = PlumedMDSession(("cv",), kbt=2.5, n_atoms=0, mpi_comm=MPI.COMM_SELF)
+        session.finalize()
+        return True
+    except Exception:
+        return False
+
+
 requires_plumed = pytest.mark.skipif(
     not plumed_available(),
     reason="plumed python package not installed",
@@ -31,6 +51,10 @@ requires_plumed = pytest.mark.skipif(
 requires_opes = pytest.mark.skipif(
     not opes_available(),
     reason=f"Opes.so not found at {_OPES_SO}",
+)
+requires_plumed_mpi = pytest.mark.skipif(
+    not plumed_mpi_available(),
+    reason="PLUMED kernel lacks MPI support (rebuild with --enable-mpi) or mpi4py missing",
 )
 pytestmark_plumed = pytest.mark.plumed
 

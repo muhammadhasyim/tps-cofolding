@@ -1531,6 +1531,16 @@ class TorchOPESBias:
         :class:`TorchOPESBias` (same JSON schema).
         """
         state = json.loads(Path(path).read_text())
+        return cls._load_from_parsed_state(state, device=device, dtype=dtype)
+
+    @classmethod
+    def _load_from_parsed_state(
+        cls,
+        state: dict[str, Any],
+        *,
+        device: torch.device | str = "cpu",
+        dtype: torch.dtype = torch.float64,
+    ) -> "TorchOPESBias":
 
         ndim = int(state.get("ndim", 1))
 
@@ -1637,7 +1647,28 @@ class TorchOPESBias:
         bias.saved_bias_cv_names = (
             [str(x) for x in bnames] if isinstance(bnames, list) else None
         )
+        bias._is_first_step = bool(state.get("is_first_step", False))
+        bias._restore_committed_cvs(state)
         return bias
+
+    def _tensor_to_checkpoint_list(self, tensor: torch.Tensor | None) -> list[float] | None:
+        if tensor is None:
+            return None
+        return [float(v) for v in tensor.detach().cpu().reshape(-1).tolist()]
+
+    def _restore_committed_cvs(self, state: dict[str, Any]) -> None:
+        lac = state.get("last_accepted_cv")
+        lcc = state.get("last_committed_cv")
+        device = self.device
+        dtype = self.dtype
+        if lac is not None:
+            self.last_accepted_cv = torch.tensor(lac, device=device, dtype=dtype)
+        else:
+            self.last_accepted_cv = None
+        if lcc is not None:
+            self._last_committed_cv = torch.tensor(lcc, device=device, dtype=dtype)
+        else:
+            self._last_committed_cv = None
 
     def reset_kernels(self) -> None:
         """Clear deposited kernels and OPES accumulators (keep hyperparameters)."""
@@ -1722,6 +1753,10 @@ class TorchOPESBias:
                 {"center": c[i], "sigma": s[i], "height": h[i]}
                 for i in range(self.n_kernels)
             ],
+            "is_first_step": self._is_first_step,
+            "last_committed_cv": self._tensor_to_checkpoint_list(self._last_committed_cv),
+            "last_accepted_cv": self._tensor_to_checkpoint_list(self.last_accepted_cv),
+            "checkpoint_schema_version": 2,
         }
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
@@ -1746,7 +1781,16 @@ class TorchOPESBias:
         self._welford_m2 = restored._welford_m2
         self._n_merges = restored._n_merges
         self.sigma_0 = restored.sigma_0
-        self.last_accepted_cv = None
+        self.adaptive_counter = restored.adaptive_counter
+        self.av_cv = restored.av_cv
+        self.av_M2 = restored.av_M2
+        self.adaptive_sigma = restored.adaptive_sigma
+        self.calc_work = restored.calc_work
+        self.work = restored.work
+        self.num_walkers = restored.num_walkers
+        self._is_first_step = restored._is_first_step
+        self.last_accepted_cv = restored.last_accepted_cv
+        self._last_committed_cv = restored._last_committed_cv
 
     @classmethod
     def from_state_dict(
@@ -1757,17 +1801,18 @@ class TorchOPESBias:
         dtype: torch.dtype = torch.float64,
     ) -> "TorchOPESBias":
         """Build a TorchOPESBias from a :meth:`state_dict` payload."""
-        import tempfile
+        return cls._from_parsed_state(state, device=device, dtype=dtype)
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False,
-        ) as fh:
-            json.dump(state, fh)
-            tmp_path = Path(fh.name)
-        try:
-            return cls.load_state(tmp_path, device=device, dtype=dtype)
-        finally:
-            tmp_path.unlink(missing_ok=True)
+    @classmethod
+    def _from_parsed_state(
+        cls,
+        state: dict[str, Any],
+        *,
+        device: torch.device | str = "cpu",
+        dtype: torch.dtype = torch.float64,
+    ) -> "TorchOPESBias":
+        """Restore from an already-parsed state dict without JSON round-trip."""
+        return cls._load_from_parsed_state(state, device=device, dtype=dtype)
 
     # ------------------------------------------------------------------
     # Snapshot (safe frozen copy for importance-weight computation)

@@ -48,7 +48,13 @@ def test_last_kernel_sigma_uses_final_deposit() -> None:
 
 def _explore_bias(**kwargs) -> TorchOPESBias:
     defaults = dict(
-        ndim=2, kbt=1.0, barrier=5.0, biasfactor=10.0, explore=True, device="cpu",
+        ndim=2,
+        kbt=1.0,
+        barrier=5.0,
+        biasfactor=10.0,
+        explore=True,
+        adaptive_sigma=True,
+        device="cpu",
     )
     defaults.update(kwargs)
     bias = TorchOPESBias(**defaults)
@@ -97,6 +103,28 @@ def test_plumed_state_roundtrip(tmp_path) -> None:
     assert loaded.n_kernels == len(state["kernels"])
     cv = torch.tensor([8.0, 11.0], dtype=torch.float64)
     assert torch.isfinite(loaded.evaluate(cv))
+
+
+def test_fes_state_periodic_min_image() -> None:
+    """Periodic CV min-image in CPU STATE FES reference."""
+    import math
+
+    state = {
+        "ndim": 1,
+        "explore": False,
+        "biasfactor": 5.0,
+        "zed": 1.0,
+        "kde_norm": 1.0,
+        "epsilon": 1e-10,
+        "kernel_cutoff": 6.0,
+        "kernels": [
+            {"center": [0.0], "sigma": [0.2], "height": 1.0},
+        ],
+    }
+    period = np.array([2.0 * math.pi])
+    grid = np.array([[0.1], [2.0 * math.pi - 0.1]], dtype=np.float64)
+    fes = fes_state_grid_cpu(state, grid, period=period, mintozero=True)
+    assert float(fes[0]) == pytest.approx(float(fes[1]), abs=0.05)
 
 
 def test_explore_sf_is_gamma() -> None:

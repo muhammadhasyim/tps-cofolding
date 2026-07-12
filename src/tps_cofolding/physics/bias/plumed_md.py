@@ -52,10 +52,11 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
-__all__ = ["PlumedMDSession", "default_opes_module_path"]
+__all__ = ["PlumedMDSession", "default_opes_module_path", "plumed_kernel_config_path", "plumed_kernel_has_mpi"]
 
 
 def default_opes_module_path() -> Path:
@@ -77,6 +78,33 @@ def default_opes_module_path() -> Path:
             "TPS_COFOLDING_PLUMED_OPES_LIB",
             cache_root / "plumed_modules" / "Opes.so",
         ),
+    )
+
+
+def plumed_kernel_config_path() -> Path | None:
+    """Return ``config.txt`` for the kernel selected by ``PLUMED_KERNEL`` (or conda env)."""
+    kernel_env = os.environ.get("PLUMED_KERNEL")
+    if kernel_env:
+        kernel = Path(kernel_env)
+        cfg = kernel.parent.parent / "lib/plumed/src/config/config.txt"
+        if cfg.is_file():
+            return cfg
+    for prefix in (os.environ.get("CONDA_PREFIX"), os.environ.get("PIXI_ENVIRONMENT_PATH")):
+        if prefix:
+            cfg = Path(prefix) / "lib/plumed/src/config/config.txt"
+            if cfg.is_file():
+                return cfg
+    return None
+
+
+def plumed_kernel_has_mpi() -> bool:
+    """True when the active PLUMED kernel reports ``has mpi on``."""
+    cfg = plumed_kernel_config_path()
+    if cfg is None:
+        return False
+    return any(
+        line.strip().lower() == "has mpi on"
+        for line in cfg.read_text(encoding="utf-8").splitlines()
     )
 
 
@@ -123,6 +151,8 @@ class PlumedMDSession:
         log_file: str | Path | None = None,
         engine_name: str = "tps-cofolding",
         restart: bool = False,
+        mpi_comm: Any | None = None,
+        mpi_multisim_comm: Any | None = None,
     ) -> None:
         if len(cv_names) == 0:
             raise ValueError("PlumedMDSession requires at least one CV name")
@@ -136,6 +166,12 @@ class PlumedMDSession:
         self.n_atoms = int(n_atoms)
         self._last_step: int | None = None
         self._updated_this_step = False
+        self._mpi_comm: Any | None = mpi_comm
+        self._mpi_multisim_comm: Any | None = mpi_multisim_comm
+        self._checkpoint_step: int | None = None
+        self._last_committed_values: list[float] | None = None
+        self._last_committed_step: int | None = None
+        self._initialized = False
 
         kwargs = {} if kernel is None else {"kernel": str(kernel)}
         self._p = plumed.Plumed(**kwargs)
@@ -147,7 +183,12 @@ class PlumedMDSession:
         self._p.cmd("setLogFile", str(log_file) if log_file is not None else os.devnull)
         if restart:
             self._p.cmd("setRestart", 1)
+        if self._mpi_comm is not None:
+            self._p.cmd("setMPIComm", self._mpi_comm)
+        if self._mpi_multisim_comm is not None:
+            self._p.cmd("setMPImultiSimComm", self._mpi_multisim_comm)
         self._p.cmd("init")
+        self._initialized = True
 
         # Preallocated float64 buffers, reused every tick in place (no
         # per-move allocation; see perf-sync notes in loop.py). One value
@@ -177,6 +218,36 @@ class PlumedMDSession:
     def load_module(self, path: str | Path) -> None:
         """``LOAD FILE=<path>`` a compiled PLUMED plugin (e.g. the opes module)."""
         self._p.cmd("readInputLine", f"LOAD FILE={path}")
+
+    def set_mpi_comm(self, comm: Any) -> None:
+        """Register mpi4py communicator; only valid via ``__init__(mpi_comm=...)`` before init."""
+        if getattr(self, "_initialized", False):
+            raise RuntimeError(
+                "set_mpi_comm cannot be called after PlumedMDSession.init(); "
+                "pass mpi_comm= to the constructor instead",
+            )
+        self._mpi_comm = comm
+
+    def set_mpi_multisim_comm(self, comm: Any) -> None:
+        """Register mpi4py multi-simulation communicator before init."""
+        if getattr(self, "_initialized", False):
+            raise RuntimeError(
+                "set_mpi_multisim_comm cannot be called after PlumedMDSession.init(); "
+                "pass mpi_multisim_comm= to the constructor instead",
+            )
+        self._mpi_multisim_comm = comm
+
+    def request_state_dump(self, step: int) -> None:
+        """Arm a checkpoint flush on the next :meth:`commit` at ``step``."""
+        self._checkpoint_step = int(step)
+
+    @property
+    def last_committed_values(self) -> list[float] | None:
+        return None if self._last_committed_values is None else list(self._last_committed_values)
+
+    @property
+    def last_committed_step(self) -> int | None:
+        return self._last_committed_step
 
     def add_action(self, line: str) -> None:
         """Append one PLUMED input line (bias action, PRINT, etc.)."""
@@ -264,46 +335,46 @@ class PlumedMDSession:
         return float(self._bias_buf[0])
 
     def commit(self, cv_values: Sequence[float], step: int) -> float:
-        """Evaluate at the committed CV for tick ``step``, then deposit.
-
-        Call this exactly once per TPS proposal move, on the committed
-        (accepted-or-held) CV -- ``update()`` (and therefore any
-        PACE-gated deposition) advances in the same kMC time series as
-        :meth:`evaluate`'s ``step`` argument.
-        """
-        v = self.evaluate(cv_values, step)
-        self._p.cmd("update")
-        self._updated_this_step = True
-        return v
+        """Evaluate at the committed CV for tick ``step``, then deposit."""
+        checkpoint = self._checkpoint_step is not None and int(step) == int(self._checkpoint_step)
+        cpt_on = np.ones(1, dtype=np.int32)
+        cpt_off = np.zeros(1, dtype=np.int32)
+        if checkpoint:
+            self._p.cmd("doCheckPoint", cpt_on)
+        try:
+            v = self.evaluate(cv_values, step)
+            self._p.cmd("update")
+            self._updated_this_step = True
+            self._last_committed_values = [float(x) for x in cv_values]
+            self._last_committed_step = int(step)
+            return v
+        finally:
+            if checkpoint:
+                self._p.cmd("doCheckPoint", cpt_off)
+                self._checkpoint_step = None
 
     @property
     def step(self) -> int | None:
         return self._last_step
 
     def trigger_checkpoint(self) -> None:
-        """Signal a CPT event and flush OPES output files without re-depositing.
-
-        Uses the CV values and step from the most recent :meth:`evaluate` /
-        :meth:`commit`. When ``commit`` already ran ``update()`` for this step,
-        only the CPT ``update()`` tail is invoked (no ``prepareCalc``), which
-        flushes buffered ``FILE=KERNELS`` / ``STATE_WFILE`` output without
-        evaluating the bias again. When no ``commit`` has occurred yet, runs
-        the full ``prepareCalc`` + ``update`` path.
-        """
+        """Legacy CPT flush; prefer :meth:`request_state_dump` on commit."""
         if self._last_step is None:
             raise RuntimeError(
                 "trigger_checkpoint requires a staged step; call evaluate/commit first",
             )
-        cpt = np.ones(1, dtype=np.int32)
-        self._p.cmd("doCheckPoint", cpt)
-        if self._updated_this_step:
-            # Flush buffered OPES OFiles via update()'s CPT tail without
-            # prepareCalc (avoids re-evaluating CVs and depositing again).
-            self._p.cmd("update")
-        else:
-            self._p.cmd("prepareCalc")
-            self._p.cmd("update")
-            self._updated_this_step = True
+        cpt_on = np.ones(1, dtype=np.int32)
+        cpt_off = np.zeros(1, dtype=np.int32)
+        self._p.cmd("doCheckPoint", cpt_on)
+        try:
+            if self._updated_this_step:
+                self._p.cmd("update")
+            else:
+                self._p.cmd("prepareCalc")
+                self._p.cmd("update")
+                self._updated_this_step = True
+        finally:
+            self._p.cmd("doCheckPoint", cpt_off)
 
     def finalize(self) -> None:
         """Explicitly finalize the underlying PLUMED kernel (flush outputs)."""

@@ -58,6 +58,31 @@ def test_getter_refresh_matches_test_run_pattern() -> None:
 
 
 @pytest.mark.skipif(not plumed_available(), reason="plumed python package not installed")
+def test_commit_tracks_last_committed_values() -> None:
+    """commit records the staged vector separately from evaluate staging."""
+    with PlumedMDSession(["cv"], kbt=1.0) as session:
+        session.add_action("bias: RESTRAINT ARG=cv AT=0.0 KAPPA=50.0")
+        session.commit([0.3], step=1)
+        assert session.last_committed_values == pytest.approx([0.3])
+        assert session.last_committed_step == 1
+        session.evaluate([0.9], step=2)
+        assert session.last_committed_values == pytest.approx([0.3])
+
+
+@requires_plumed
+def test_request_state_dump_clears_after_commit() -> None:
+    """Checkpoint-on-commit arms CPT only for the matching step."""
+    with PlumedMDSession(["cv"], kbt=2.4943398) as session:
+        session.add_action("bias: RESTRAINT ARG=cv AT=0.0 KAPPA=50.0")
+        session.request_state_dump(1)
+        session.commit([0.2], step=1)
+        assert session.last_committed_step == 1
+        session.commit([0.25], step=2)
+        assert session.last_committed_step == 2
+        assert session.last_committed_values == pytest.approx([0.25])
+
+
+@pytest.mark.skipif(not plumed_available(), reason="plumed python package not installed")
 def test_real_atom_passthrough_smoke() -> None:
     """Optional ``n_atoms > 0`` path: positions/box staging does not crash."""
     n_atoms = 3

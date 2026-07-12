@@ -9,6 +9,11 @@ __pycache__/
 pixi.lock
 .venv/
 outputs/
+# OneOPES per-replica PLUMED workdirs (tests used to write these to repo root)
+/rep[0-9]*/
+/aux_opesE*/
+/explore/
+/multithermal/
 cache/
 logs/
 data/external/

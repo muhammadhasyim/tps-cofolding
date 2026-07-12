@@ -604,7 +604,11 @@ def _finalize_opes_fes(
 
         colvar_data = read_plumed_colvar(colvar_path, cv_names=list(names))
         if torch_opes is not None:
-            if torch_opes.n_kernels > 0:
+            if torch_opes.fixed_sigma is not None:
+                sig = torch_opes.fixed_sigma.detach().cpu().numpy()
+            elif hasattr(torch_opes, "sigma_0"):
+                sig = torch_opes.sigma_0.detach().cpu().numpy()
+            elif torch_opes.n_kernels > 0:
                 sig = (
                     torch_opes._active_sigmas()[-1].detach().cpu().numpy()  # noqa: SLF001
                 )

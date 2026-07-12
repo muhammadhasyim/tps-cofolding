@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import torch
@@ -20,7 +20,7 @@ from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 def fes_scale_factor_from_state(bias_state: dict[str, Any]) -> float:
     """``sf = gamma`` (explore) or ``1`` (convergence)."""
     bf = bias_state.get("biasfactor", 1.0)
-    if bf == "inf":
+    if bf == "inf" or (isinstance(bf, float) and math.isinf(bf)):
         return 1.0
     if bool(bias_state.get("explore", False)):
         return float(bf)
@@ -52,12 +52,11 @@ def _kernel_sum_cpu(
         sigmas = sigmas.reshape(-1, 1)
     cutoff = float(bias_state["kernel_cutoff"])
     val_at_cutoff = math.exp(-0.5 * cutoff * cutoff)
-    delta = (points[:, np.newaxis, :] - centers[np.newaxis, :, :]) / sigmas[
-        np.newaxis, :, :
-    ]
+    delta = points[:, np.newaxis, :] - centers[np.newaxis, :, :]
     if period is not None:
         ad = np.abs(delta)
         delta = np.minimum(ad, period.reshape(1, 1, -1) - ad)
+    delta = delta / sigmas[np.newaxis, :, :]
     norm2 = (delta * delta).sum(axis=2)
     mask = norm2 < cutoff * cutoff
     gauss = np.exp(-0.5 * norm2) - val_at_cutoff
@@ -161,11 +160,26 @@ def fes_state_grid_2d(
     device: torch.device | str = "cpu",
     dtype: torch.dtype = torch.float64,
     mintozero: bool = True,
+    cv_period: np.ndarray | Sequence[float] | None = None,
 ) -> np.ndarray:
     """Evaluate 2D FES; one GPU pass then single ``.cpu().numpy()``."""
     flat, shape = meshgrid_2d(axis0, axis1)
     grid_t = torch.as_tensor(flat, device=device, dtype=dtype)
-    fes = fes_state_grid(bias, grid_t, mintozero=mintozero)
+    period_t: torch.Tensor | None = None
+    if cv_period is not None:
+        period_t = torch.as_tensor(cv_period, device=device, dtype=dtype)
+    elif isinstance(bias, dict):
+        raw_period = bias.get("cv_period")
+        if raw_period is not None:
+            period_t = torch.as_tensor(raw_period, device=device, dtype=dtype)
+    elif hasattr(bias, "cv_period") and bias.cv_period is not None:
+        period_t = torch.as_tensor(bias.cv_period, device=device, dtype=dtype)
+    fes = fes_state_grid(
+        bias,
+        grid_t,
+        mintozero=mintozero,
+        period=period_t,
+    )
     return fes.detach().cpu().numpy().reshape(shape)
 
 

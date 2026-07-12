@@ -24,6 +24,9 @@
 # Usage:
 #   pixi run -e plumed-build bash scripts/build_plumed_opes.sh
 #
+# Note: under the pixi "mpi" env, opes is compiled into the MPI kernel via
+# scripts/build_plumed_mpi.sh (--enable-modules=all); Opes.so is not needed.
+#
 # Output: $TPS_COFOLDING_PLUMED_OPES_LIB (default:
 #   $TPS_COFOLDING_CACHE_ROOT/plumed_modules/Opes.so), picked up automatically
 # by PlumedMDSession for the opes_metad / opes_explore methods.
@@ -51,10 +54,24 @@ fi
 # against are the runtime env's (default: the "gpu" env actually used to run
 # tps-cofolding), which may differ from CONDA_PREFIX when this script is
 # invoked via `pixi run -e plumed-build` (a separate env/prefix from "gpu").
-RUNTIME_PREFIX="${TPS_COFOLDING_PLUMED_RUNTIME_PREFIX:-${REPO_ROOT}/.pixi/envs/gpu}"
-if [ ! -d "${RUNTIME_PREFIX}" ]; then
-  echo "ERROR: runtime PLUMED prefix not found at ${RUNTIME_PREFIX}" >&2
-  echo "Set TPS_COFOLDING_PLUMED_RUNTIME_PREFIX to the pixi env that runs tps-cofolding." >&2
+RUNTIME_PREFIX="${TPS_COFOLDING_PLUMED_RUNTIME_PREFIX:-${REPO_ROOT}/.cache/plumed_mpi}"
+if [ ! -f "${RUNTIME_PREFIX}/lib/libplumedKernel.so" ]; then
+  RUNTIME_PREFIX="${REPO_ROOT}/.pixi/envs/default"
+fi
+if [ -n "${PLUMED_KERNEL:-}" ] && [ -f "${PLUMED_KERNEL}" ]; then
+  PLUMED_KERNEL_LIB="${PLUMED_KERNEL}"
+  RUNTIME_PREFIX="$(dirname "$(dirname "${PLUMED_KERNEL}")")"
+else
+  PLUMED_KERNEL_LIB="${RUNTIME_PREFIX}/lib/libplumedKernel.so"
+fi
+if [ ! -f "${PLUMED_KERNEL_LIB}" ]; then
+  echo "ERROR: PLUMED kernel not found at ${PLUMED_KERNEL_LIB}" >&2
+  exit 1
+fi
+PLUMED_INCLUDEDIR="${RUNTIME_PREFIX}/include"
+COMPILE_OPTS_SH="${RUNTIME_PREFIX}/lib/plumed/src/config/compile_options.sh"
+if [ ! -f "${COMPILE_OPTS_SH}" ]; then
+  echo "ERROR: ${COMPILE_OPTS_SH} not found; is PLUMED installed at ${RUNTIME_PREFIX}?" >&2
   exit 1
 fi
 
@@ -74,18 +91,6 @@ fi
 if [ -z "${MATCHED_CXX}" ] || [ ! -x "${MATCHED_CXX}" ]; then
   echo "ERROR: could not find the ABI-matched compiler (x86_64-conda-linux-gnu-g++)." >&2
   echo "Run this script via: pixi run -e plumed-build bash scripts/build_plumed_opes.sh" >&2
-  exit 1
-fi
-
-PLUMED_KERNEL_LIB="${RUNTIME_PREFIX}/lib/libplumedKernel.so"
-if [ ! -f "${PLUMED_KERNEL_LIB}" ]; then
-  echo "ERROR: PLUMED kernel not found at ${PLUMED_KERNEL_LIB}" >&2
-  exit 1
-fi
-PLUMED_INCLUDEDIR="${RUNTIME_PREFIX}/include"
-COMPILE_OPTS_SH="${RUNTIME_PREFIX}/lib/plumed/src/config/compile_options.sh"
-if [ ! -f "${COMPILE_OPTS_SH}" ]; then
-  echo "ERROR: ${COMPILE_OPTS_SH} not found; is 'plumed' installed in ${RUNTIME_PREFIX}?" >&2
   exit 1
 fi
 
@@ -123,7 +128,8 @@ link_cmd="$(printf '%s' "${link_installed}" | sed "s|^[^ ]*|${MATCHED_CXX}|")"
 link_cmd="${link_cmd% "${PLUMED_KERNEL_LIB}"}"
 
 mkdir -p "$(dirname "${OUT_LIB}")"
-eval "${link_cmd}" "${objs[@]}" -Wl,--no-as-needed "${PLUMED_KERNEL_LIB}" -o "${OUT_LIB}"
+eval "${link_cmd}" "${objs[@]}" -Wl,--no-as-needed "${PLUMED_KERNEL_LIB}" \
+  -Wl,-rpath,"$(dirname "${PLUMED_KERNEL_LIB}")" -o "${OUT_LIB}"
 
 echo "== Built ${OUT_LIB} =="
 ldd "${OUT_LIB}" | grep -i plumed || true

@@ -98,7 +98,7 @@ def test_build_bias_torch_opes_2d() -> None:
         engine="torch",
         method="opes_metad",
         kbt=2.5,
-        params={"barrier": 50.0, "biasfactor": 10.0},
+        params={"barrier": 50.0, "biasfactor": 10.0, "sigma": "ADAPTIVE"},
         pace=100,
         device="cpu",
     )
@@ -132,7 +132,7 @@ def test_build_bias_from_config_dict() -> None:
             "method": "opes_metad",
             "cvs": ["rg"],
             "kbt": 2.0,
-            "params": {"barrier": 10.0, "biasfactor": 7.0},
+            "params": {"barrier": 10.0, "biasfactor": 7.0, "sigma": "ADAPTIVE"},
         },
         device="cpu",
     )
@@ -147,7 +147,7 @@ def test_load_bias_from_campaign_yaml() -> None:
                 "engine": "torch",
                 "method": "opes_metad",
                 "cvs": ["rg", "rmsd"],
-                "params": {"barrier": 50.0, "biasfactor": 10.0},
+                "params": {"barrier": 50.0, "biasfactor": 10.0, "sigma": "ADAPTIVE"},
             }
         },
         device="cpu",

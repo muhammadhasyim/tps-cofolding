@@ -1,0 +1,27 @@
+# Boltz TPS+OPES explore on alanine φ/ψ (empirical Ramachandran FES; not MD ΔF).
+name: alanine_opes_explore
+system:
+  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine
+  boltz_model: boltz-2
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 1
+  tps_walkers: 1
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 1
+  cvs: [phi, psi]
+  params:
+    barrier: 50.0
+    sigma: [0.35, 0.35]
+opes:
+  bias_cv: [phi, psi]
+  barrier: 50.0
+  biasfactor: 10.0
+  pace: 1

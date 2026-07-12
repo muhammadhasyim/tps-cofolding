@@ -153,7 +153,10 @@ class PlumedCompositeBias:
         kernel: str | Path | None = None,
         log_file: str | Path | None = None,
         session: PlumedMDSession | None = None,
+        restart: bool = False,
+        restart_state_files: dict[str, str | Path] | None = None,
         mpi_comm: Any | None = None,
+        mpi_multisim_comm: Any | None = None,
     ) -> None:
         self.spec = spec
         self.replica_index = int(replica_index)
@@ -164,13 +167,17 @@ class PlumedCompositeBias:
         self._explore_cvs = spec.explore_cvs
         self._aux_labels: tuple[str, ...] = ()
         self._mc_step = 0
+        self._action_state_files: dict[str, Path] = {}
+        self._replay_log: list[dict[str, Any]] = []
 
         self._session = session or PlumedMDSession(
             self.cv_names,
             kbt=self.kbt,
             kernel=kernel,
             log_file=log_file,
+            restart=restart,
             mpi_comm=mpi_comm,
+            mpi_multisim_comm=mpi_multisim_comm,
         )
 
         module_path = Path(opes_module_path) if opes_module_path is not None else default_opes_module_path()
@@ -184,6 +191,8 @@ class PlumedCompositeBias:
         explore_params = dict(spec.explore_params)
         if spec.walkers_mpi:
             explore_params["walkers_mpi"] = True
+        if restart and restart_state_files and spec.explore_label in restart_state_files:
+            explore_params["state_rfile"] = str(restart_state_files[spec.explore_label])
         explore_dir = self.work_dir / "explore"
         explore_dir.mkdir(parents=True, exist_ok=True)
         explore_line = build_plumed_input_line(
@@ -195,6 +204,7 @@ class PlumedCompositeBias:
             work_dir=explore_dir,
         )
         self._session.add_action(explore_line)
+        self._action_state_files[spec.explore_label] = explore_dir / "STATE"
 
         aux_pace = max(1, 2 * int(spec.explore_pace))
         aux_barrier = float(spec.aux_params.get("barrier", 3.0))
@@ -211,15 +221,19 @@ class PlumedCompositeBias:
                 sigma_val = spec.aux_params.get(f"sigma_{aux_cv}", 0.1)
             aux_dir = self.work_dir / f"aux_{label}"
             aux_dir.mkdir(parents=True, exist_ok=True)
+            aux_line_params: dict[str, Any] = {"barrier": aux_barrier, "sigma": sigma_val}
+            if restart and restart_state_files and label in restart_state_files:
+                aux_line_params["state_rfile"] = str(restart_state_files[label])
             aux_line = build_plumed_input_line(
                 label,
                 [aux_cv],
                 method="opes_explore",
                 pace=aux_pace,
-                params={"barrier": aux_barrier, "sigma": sigma_val},
+                params=aux_line_params,
                 work_dir=aux_dir,
             )
             self._session.add_action(aux_line)
+            self._action_state_files[label] = aux_dir / "STATE"
         self._aux_labels = tuple(aux_labels)
 
         for idx, wall in enumerate(spec.walls):
@@ -233,6 +247,8 @@ class PlumedCompositeBias:
                 mt_params["walkers_mpi"] = True
             mt_dir = self.work_dir / "multithermal"
             mt_dir.mkdir(parents=True, exist_ok=True)
+            if restart and restart_state_files and spec.multithermal_label in restart_state_files:
+                mt_params["state_rfile"] = str(restart_state_files[spec.multithermal_label])
             for line in build_plumed_multithermal_lines(
                 spec.multithermal_label,
                 ecv_label=spec.ecv_label,
@@ -243,6 +259,7 @@ class PlumedCompositeBias:
                 work_dir=mt_dir,
             ):
                 self._session.add_action(line)
+            self._action_state_files[spec.multithermal_label] = mt_dir / "STATE"
 
         try:
             self._n_kernels_getter = self._session.add_getter(f"{spec.explore_label}.nker")
@@ -314,6 +331,15 @@ class PlumedCompositeBias:
         exponent = max(-_LOG_OVERFLOW_GUARD, min(_LOG_OVERFLOW_GUARD, exponent))
         return torch.exp(torch.tensor(exponent, dtype=torch.float64))
 
+    def _expanded_state_ready(self) -> bool:
+        if not self._has_multithermal:
+            return True
+        state_path = self._action_state_files.get(self._multithermal_label)
+        if state_path is None or not state_path.is_file() or state_path.stat().st_size == 0:
+            return False
+        text = state_path.read_text(encoding="utf-8", errors="ignore")
+        return "#! FIELDS" in text
+
     def update(
         self,
         cv_committed: Union[float, torch.Tensor],
@@ -323,10 +349,17 @@ class PlumedCompositeBias:
         aux_values: dict[str, float] | None = None,
     ) -> None:
         self._mc_step = int(mc_step)
-        self._session.commit(
-            self._stage_values(cv_committed, energy=energy, aux_values=aux_values),
-            self._mc_step,
-        )
+        staged = self._stage_values(cv_committed, energy=energy, aux_values=aux_values)
+        self._session.commit(staged, self._mc_step)
+        if self._has_multithermal and not self._expanded_state_ready():
+            self._replay_log.append(
+                {
+                    "mc_step": int(mc_step),
+                    "values": staged,
+                    "energy": energy,
+                    "aux_values": aux_values,
+                },
+            )
 
     @property
     def n_kernels(self) -> int:
@@ -339,8 +372,32 @@ class PlumedCompositeBias:
         return self._session
 
     @property
+    def last_committed_values(self) -> list[float] | None:
+        return self._session.last_committed_values
+
+    @property
+    def last_committed_step(self) -> int | None:
+        return self._session.last_committed_step
+
+    @property
     def auxiliary_labels(self) -> tuple[str, ...]:
         return self._aux_labels
+
+    def request_state_dump(self, step: int) -> None:
+        """Arm a PLUMED STATE flush on the next :meth:`update` at ``step``."""
+        self._session.request_state_dump(step)
+
+    def save_state(self, dest_dir: str | Path) -> dict[str, Path]:
+        """Copy every tracked OPES action STATE file into ``dest_dir``."""
+        from tps_cofolding.physics.bias.plumed_state import write_plumed_checkpoint
+
+        dest_root = Path(dest_dir)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        copied: dict[str, Path] = {}
+        for label, live_state in self._action_state_files.items():
+            out = dest_root / f"{label}.state"
+            copied[label] = write_plumed_checkpoint(self._session, live_state, dest=out)
+        return copied
 
     def finalize(self) -> None:
         self._session.finalize()

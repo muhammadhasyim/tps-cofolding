@@ -26,6 +26,7 @@ __all__ = [
     "OpesKernelFesResult",
     "estimate_opes_kernel_fes",
     "estimate_opes_reweight_fes",
+    "estimate_oneopes_replica0_reweight_fes",
     "load_opes_kernel_fes_npz",
     "make_live_opes_fes_plot_callback",
     "plot_opes_kernel_fes_compare",
@@ -263,6 +264,7 @@ def estimate_opes_kernel_fes(
     native_cv: tuple[float, float] | None = None,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
+    cv_period: np.ndarray | None = None,
 ) -> OpesKernelFesResult:
     """Primary TPS+OPES FES from deposited OPES kernels (PLUMED FES_from_State)."""
     if opes_bias is None:
@@ -293,6 +295,7 @@ def estimate_opes_kernel_fes(
         axis_y,
         device=dev,
         mintozero=mintozero,
+        cv_period=cv_period,
     )
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
     kbt = float(opes_bias.kbt)
@@ -339,23 +342,36 @@ def estimate_opes_reweight_fes(
     output_dir: Path | str | None = None,
     mintozero: bool = True,
     device: torch.device | str = "cpu",
+    period: np.ndarray | None = None,
+    bias_in_energy_units: bool = False,
 ) -> OpesKernelFesResult:
     """Optional diagnostic FES from COLVAR reweighting (PLUMED FES_from_Reweighting)."""
     from tps_cofolding.physics.bias.opes_postprocess.colvar import read_plumed_colvar
     from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 
-    colvar = read_plumed_colvar(Path(colvar_path), cv_names=list(cv_names))
+    colvar = read_plumed_colvar(
+        Path(colvar_path),
+        cv_names=list(cv_names),
+        kbt=kbt,
+        bias_in_energy_units=bias_in_energy_units,
+    )
     sample_cv = torch.as_tensor(colvar["cv"], device=device, dtype=torch.float64)
     bias_kbt = torch.as_tensor(colvar["bias_kbt"], device=device, dtype=torch.float64)
     flat, shape = meshgrid_2d(axis_x, axis_y)
     grid_t = torch.as_tensor(flat, device=device, dtype=torch.float64)
     sig_t = torch.as_tensor(sigma, device=device, dtype=torch.float64)
+    period_t = (
+        torch.as_tensor(period, device=device, dtype=torch.float64)
+        if period is not None
+        else None
+    )
     fes_flat = fes_reweight_grid_kbt(
         grid_t,
         sample_cv,
         bias_kbt,
         sig_t,
         mintozero=mintozero,
+        period=period_t,
     )
     fes_2d_kbt = fes_flat.detach().cpu().numpy().reshape(shape)
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
@@ -388,6 +404,92 @@ def estimate_opes_reweight_fes(
             n_samples=result.n_kernels,
         )
     return result
+
+
+def estimate_oneopes_replica0_reweight_fes(
+    colvar_path: Path | str,
+    cv_names: tuple[str, str],
+    target_name: str,
+    cv_x: str,
+    cv_y: str,
+    *,
+    axis_x: np.ndarray,
+    axis_y: np.ndarray,
+    sigma: np.ndarray | float,
+    kbt: float,
+    burnin_fraction: float = 0.1,
+    period: np.ndarray | None = None,
+    output_dir: Path | str | None = None,
+    device: torch.device | str = "cpu",
+    bias_in_energy_units: bool = False,
+) -> OpesKernelFesResult:
+    """Replica-0 COLVAR reweight FES discarding the first ``burnin_fraction`` (paper ΔF)."""
+    import math
+
+    from tps_cofolding.physics.bias.opes_postprocess.colvar import read_plumed_colvar
+
+    colvar = read_plumed_colvar(
+        Path(colvar_path),
+        cv_names=list(cv_names),
+        kbt=kbt,
+        bias_in_energy_units=bias_in_energy_units,
+    )
+    cv = np.asarray(colvar["cv"], dtype=np.float64)
+    bias = np.asarray(colvar["bias_kbt"], dtype=np.float64)
+    n = cv.shape[0]
+    start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+    if start >= n:
+        raise ValueError(
+            f"burn-in discard ({burnin_fraction:.0%}) leaves no samples from {n} rows",
+        )
+    cv = cv[start:]
+    bias = bias[start:]
+    tmp_path = Path(output_dir) / "_replica0_burnin_colvar.tmp" if output_dir else None
+    if tmp_path is not None:
+        from tps_cofolding.physics.bias.opes_postprocess.colvar import (
+            append_plumed_colvar_rows,
+            write_plumed_colvar_header,
+        )
+
+        tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        write_plumed_colvar_header(tmp_path, list(cv_names), extra_fields=["opes.bias"])
+        rows = np.column_stack(
+            [np.arange(cv.shape[0], dtype=np.float64), cv, bias],
+        )
+        append_plumed_colvar_rows(tmp_path, rows, append=False)
+        colvar_path = tmp_path
+    else:
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".colvar", delete=False) as fh:
+            from tps_cofolding.physics.bias.opes_postprocess.colvar import (
+                append_plumed_colvar_rows,
+                write_plumed_colvar_header,
+            )
+
+            tmp = Path(fh.name)
+            write_plumed_colvar_header(tmp, list(cv_names), extra_fields=["opes.bias"])
+            rows = np.column_stack(
+                [np.arange(cv.shape[0], dtype=np.float64), cv, bias],
+            )
+            append_plumed_colvar_rows(tmp, rows, append=False)
+            colvar_path = tmp
+
+    return estimate_opes_reweight_fes(
+        colvar_path,
+        cv_names,
+        target_name,
+        cv_x,
+        cv_y,
+        axis_x=axis_x,
+        axis_y=axis_y,
+        sigma=sigma,
+        kbt=kbt,
+        output_dir=output_dir,
+        period=period,
+        device=device,
+        bias_in_energy_units=False,
+    )
 
 
 def _save_opes_kernel_artifacts(
@@ -1619,6 +1721,9 @@ def postprocess_opes_kernel_fes_from_dir(
         axis_y,
         device=device if device is not None else "cpu",
         mintozero=True,
+        cv_period=np.asarray(state["cv_period"], dtype=np.float64)
+        if state.get("cv_period") is not None
+        else None,
     )
     fes_x_kbt, fes_y_kbt = _marginals_from_2d_kbt(fes_2d_kbt)
     kbt = float(state.get("kbt", 2.4943398))

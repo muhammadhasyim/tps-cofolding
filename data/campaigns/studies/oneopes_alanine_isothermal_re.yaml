@@ -1,0 +1,49 @@
+# Alanine: 8 isothermal Boltz TPS+OPES explore replicas (no force field).
+# All replicas share the same kBT so Hamiltonian replica exchange (Eq. 3) can run.
+# exchange_interval is set for short MC campaigns (e.g. 200 rounds).
+name: oneopes_alanine_isothermal_re
+system:
+  benchmark: alanine
+  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine
+  diffusion_steps: 32
+  energy_backend: none
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  native_cache_dir: cache/bm_targets/alanine
+  native_pdb: third_party/plumed_studies/oneopes/Alanine/OneOPES/0/input.ala2.pdb
+  fes:
+    reweight_cv: psi
+    cv_names: [phi, psi]
+    grid_min: -3.14
+    grid_max: 3.14
+    n_bins: 100
+    burnin_fraction: 0.1
+    period: 6.283185307179586
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 5000
+  cvs: [psi]
+  params:
+    barrier: 50.0
+    sigma: 0.2
+replicas:
+  exchange_interval: 20
+  configs:
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398
+    - kbt: 2.4943398

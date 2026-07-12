@@ -19,7 +19,7 @@ from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["run_tps", "tps_step"]
+__all__ = ["run_tps", "run_tps_walkers", "tps_step"]
 
 _DEFAULT_SIGMA_A = (2.0, 1e6)
 _DEFAULT_SIGMA_B = (0.0, 0.5)
@@ -43,6 +43,10 @@ def _metropolis_accept_from_factor(
 
 def _sigmas_list(path: TPSPath) -> list[float]:
     return [float(s) for s in path.sigmas.detach().cpu().tolist()]
+
+
+def _sigmas_list_from_tensor(sigmas: torch.Tensor) -> list[float]:
+    return [float(s) for s in sigmas.detach().cpu().tolist()]
 
 
 def _splice_sigmas_list(prefix: list[float], suffix: list[float], shoot_index: int) -> list[float]:
@@ -128,6 +132,38 @@ def _sample_shoot_index(L: int, rng: random.Random, *, shoot_min_frac: float = 0
     return rng.randint(lo, L - 1)
 
 
+def _aux_dict_from_cv(
+    cv: CVValue,
+    *,
+    leading_ndim: int,
+    aux_cv_names: tuple[str, ...],
+) -> dict[str, float] | None:
+    if not aux_cv_names:
+        return None
+    if isinstance(cv, torch.Tensor):
+        flat = cv.detach().reshape(-1).tolist()
+    elif isinstance(cv, (list, tuple)):
+        flat = [float(v) for v in cv]
+    else:
+        return None
+    out: dict[str, float] = {}
+    for idx, name in enumerate(aux_cv_names):
+        col = leading_ndim + idx
+        if col < len(flat):
+            out[str(name)] = float(flat[col])
+    return out or None
+
+
+def _physical_energy_scalar(
+    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None,
+    terminal: torch.Tensor,
+) -> float | None:
+    if energy_fn is None:
+        return None
+    energy_cv = energy_fn(terminal).reshape(())
+    return float(energy_cv.detach().cpu().item())
+
+
 def tps_step(
     kernel: TPSForwardKernel,
     current_path: TPSPath,
@@ -147,8 +183,11 @@ def tps_step(
     sigmas_cache: list[list[float] | None] | None = None,
     pre_opes_update_callback: Callable[[TPSPath], None] | None = None,
     aux_bias: EnhancedSamplingBias | None = None,
+    auxiliary_biases: tuple[EnhancedSamplingBias, ...] | None = None,
     energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     kbt: float | None = None,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
     step_diag: dict[str, Any] | None = None,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting TPS step with optional bias terminal tilt.
@@ -176,6 +215,10 @@ def tps_step(
         k = int(shoot_index)
 
     use_bias = opes_bias is not None and cv_fn is not None
+    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
+
+    is_composite = isinstance(opes_bias, PlumedCompositeBias)
+    aux_stack = tuple(auxiliary_biases or ())
     cv_old: CVValue | None = cv_committed
     if use_bias and cv_old is None:
         cv_old = cv_fn(current_path.terminal)
@@ -217,8 +260,26 @@ def tps_step(
     u_new_val: float | None = None
     if use_bias:
         cv_new = cv_fn(candidate.terminal)
-        opes_factor = opes_bias.compute_acceptance_factor(cv_old, cv_new)
-        if energy_fn is not None:
+        if is_composite:
+            e_old = _physical_energy_scalar(energy_fn, current_path.terminal)
+            e_new = _physical_energy_scalar(energy_fn, candidate.terminal)
+            aux_old = _aux_dict_from_cv(
+                cv_old, leading_ndim=leading_ndim or 1, aux_cv_names=aux_cv_names,
+            )
+            aux_new = _aux_dict_from_cv(
+                cv_new, leading_ndim=leading_ndim or 1, aux_cv_names=aux_cv_names,
+            )
+            opes_factor = opes_bias.compute_acceptance_factor(  # type: ignore[union-attr]
+                cv_old,
+                cv_new,
+                energy_old=e_old,
+                energy_new=e_new,
+                aux_old=aux_old,
+                aux_new=aux_new,
+            )
+        else:
+            opes_factor = opes_bias.compute_acceptance_factor(cv_old, cv_new)
+        if energy_fn is not None and not is_composite:
             if kbt is None or kbt <= 0:
                 raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
             u_old = energy_fn(current_path.terminal).reshape(())
@@ -228,6 +289,8 @@ def tps_step(
             delta_u = u_new_val - u_old_val
             energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
             opes_factor = opes_factor * energy_factor
+        for aux in aux_stack:
+            opes_factor = opes_factor * aux.compute_acceptance_factor(cv_old, cv_new)
         if aux_bias is not None:
             if energy_fn is None:
                 raise ValueError("aux_bias requires energy_fn for multithermal acceptance")
@@ -263,7 +326,23 @@ def tps_step(
     if accepted and pre_opes_update_callback is not None:
         pre_opes_update_callback(result)
     if use_bias:
-        opes_bias.update(committed_cv, mc_step)
+        if is_composite:
+            e_commit = _physical_energy_scalar(energy_fn, result.terminal)
+            aux_commit = _aux_dict_from_cv(
+                committed_cv,
+                leading_ndim=leading_ndim or 1,
+                aux_cv_names=aux_cv_names,
+            )
+            opes_bias.update(  # type: ignore[union-attr]
+                committed_cv,
+                mc_step,
+                energy=e_commit,
+                aux_values=aux_commit,
+            )
+        else:
+            opes_bias.update(committed_cv, mc_step)
+        for aux in aux_stack:
+            aux.update(committed_cv, mc_step)
         if aux_bias is not None:
             if energy_fn is None:
                 raise ValueError("aux_bias requires energy_fn for multithermal deposition")
@@ -486,3 +565,249 @@ def run_tps(
             log_fh.close()
 
     return current_path, opes_bias, stats
+
+
+def _cv_batch(
+    cv_fn: Callable[[torch.Tensor], torch.Tensor],
+    terminals: torch.Tensor,
+) -> torch.Tensor:
+    """Evaluate ``cv_fn`` on each walker's terminal ``(R, N, 3) -> (R, D)``."""
+    outs = [cv_fn(terminals[i]).reshape(-1) for i in range(terminals.shape[0])]
+    return torch.stack(outs, dim=0)
+
+
+def _walker_accept_factors(
+    opes_bias: EnhancedSamplingBias,
+    cv_old: torch.Tensor,
+    cv_new: torch.Tensor,
+) -> torch.Tensor:
+    """Per-walker OPES acceptance factors ``(R,)``.
+
+    Uses the bias's batched evaluator when available (torch OPES) so all R
+    walkers are scored in one KDE pass; otherwise falls back to R scalar calls.
+    """
+    batch_fn = getattr(opes_bias, "compute_acceptance_factor_batch", None)
+    if batch_fn is not None:
+        return batch_fn(cv_old, cv_new).reshape(-1)
+    factors = [
+        opes_bias.compute_acceptance_factor(cv_old[i], cv_new[i]).reshape(())
+        for i in range(cv_old.shape[0])
+    ]
+    return torch.stack(factors)
+
+
+def _metropolis_mask(
+    factors: torch.Tensor,
+    rng: random.Random,
+) -> tuple[list[bool], list[float]]:
+    """Per-walker Metropolis decisions from acceptance factors (host-side)."""
+    vals = factors.detach().cpu().tolist()
+    accepted: list[bool] = []
+    log_ratios: list[float] = []
+    for f in vals:
+        if f > 0.0:
+            lr = math.log(f)
+        else:
+            lr = float("-inf")
+        log_ratios.append(lr)
+        accepted.append(_metropolis_accept_log_ratio(lr, rng))
+    return accepted, log_ratios
+
+
+def run_tps_walkers(
+    kernel: TPSForwardKernel,
+    n_walkers: int,
+    init_path: TPSPath | None = None,
+    n_rounds: int = 1,
+    *,
+    opes_bias: EnhancedSamplingBias | None = None,
+    cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    basin_fn: Callable[[torch.Tensor], bool] | None = None,
+    sigma_a_range: tuple[float, float] = _DEFAULT_SIGMA_A,
+    sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
+    reactivity_fn: Callable[[list[float]], bool] | None = None,
+    reshuffle_prob: float = 0.20,
+    shoot_min_frac: float = 0.0,
+    log_path: Path | None = None,
+    step_callback: Callable[[int, dict[str, Any]], None] | None = None,
+    terminal_callback: Callable[[int, torch.Tensor, bool], None] | None = None,
+    mc_step_start: int = 0,
+    seed: int | None = None,
+    rng: random.Random | None = None,
+    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    kbt: float | None = None,
+) -> tuple[TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]]]:
+    """Run TPS+OPES with ``R = n_walkers`` independent chains batched per step.
+
+    All R walkers share one shoot index per step so a single batched Boltz
+    rollout advances every chain (raising GPU occupancy and samples/step), but
+    accept/reject and OPES deposition are per-walker (multiple-walkers OPES).
+    """
+    del kbt
+    R = int(n_walkers)
+    if R < 1:
+        raise ValueError(f"n_walkers must be >= 1, got {R}")
+    if energy_fn is not None:
+        raise NotImplementedError(
+            "run_tps_walkers does not support the Boltzmann energy_fn term; "
+            "use n_walkers=1 (run_tps) for energy-backed acceptance."
+        )
+    use_bias = opes_bias is not None and cv_fn is not None
+    if use_bias and getattr(opes_bias, "compute_acceptance_factor_batch", None) is None:
+        raise RuntimeError(
+            "n_walkers>1 requires the torch OPES bias engine "
+            "(set bias.engine: torch); the configured bias does not support "
+            "batched multi-walker acceptance/deposition."
+        )
+
+    rng = rng if rng is not None else random.Random(seed)
+
+    if init_path is None:
+        n_kernel_steps = getattr(kernel, "n_steps", None)
+        logger.info(
+            "TPS init path (multi-walker): batch=%d, n_sde_steps=%s, n_mc_rounds=%d",
+            R,
+            n_kernel_steps,
+            int(n_rounds),
+        )
+        init_t0 = time.perf_counter()
+        init_path = kernel.generate_path(batch_size=R)
+        logger.info(
+            "TPS init path done in %.1f s (%d frames, %d walkers)",
+            time.perf_counter() - init_t0,
+            int(init_path.trajectory.shape[0]),
+            R,
+        )
+
+    current_traj = init_path.trajectory  # (L+1, R, N, 3)
+    if current_traj.shape[1] != R:
+        raise ValueError(
+            f"init_path walker dim {current_traj.shape[1]} != n_walkers {R}",
+        )
+    current_sigmas = init_path.sigmas
+
+    cv_committed: torch.Tensor | None = None
+    if use_bias:
+        cv_committed = _cv_batch(cv_fn, current_traj[-1])  # (R, D)
+
+    stats: list[dict[str, Any]] = []
+    log_fh = open(log_path, "a") if log_path is not None else None
+
+    try:
+        for mc_step in range(mc_step_start + 1, mc_step_start + n_rounds + 1):
+            step_t0 = time.perf_counter()
+            do_reshuffle = reshuffle_prob > 0.0 and rng.random() < reshuffle_prob
+            move = "reshuffle" if do_reshuffle else "shoot"
+
+            if do_reshuffle:
+                candidate = kernel.generate_path(batch_size=R)
+                cand_traj = candidate.trajectory
+                cand_sigmas_list = _sigmas_list(candidate)
+            else:
+                L = int(current_traj.shape[0]) - 1
+                k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac) if L > 1 else max(L, 0)
+                x_k = current_traj[k]  # (R, N, 3)
+                suffix = kernel.generate_suffix(x_k, start_step=k)
+                cand_traj = torch.cat([current_traj[:k], suffix.trajectory], dim=0)
+                cand_sigmas_list = _splice_sigmas_list(
+                    _sigmas_list_from_tensor(current_sigmas),
+                    _sigmas_list(suffix),
+                    k,
+                )
+
+            reactive = _is_reactive(
+                cand_sigmas_list,
+                sigma_a_range=sigma_a_range,
+                sigma_b_range=sigma_b_range,
+                reactivity_fn=reactivity_fn,
+            )
+
+            accepted_mask = [False] * R
+            log_ratios = [float("-inf")] * R
+            cand_terminals = cand_traj[-1]  # (R, N, 3)
+
+            if reactive:
+                basin_ok = [True] * R
+                if basin_fn is not None:
+                    basin_ok = [
+                        bool(basin_fn(cand_terminals[i : i + 1])) for i in range(R)
+                    ]
+                if use_bias:
+                    cv_new = _cv_batch(cv_fn, cand_terminals)  # (R, D)
+                    factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
+                    metro, log_ratios = _metropolis_mask(factors, rng)
+                    accepted_mask = [
+                        bool(metro[i] and basin_ok[i]) for i in range(R)
+                    ]
+                else:
+                    accepted_mask = list(basin_ok)
+                    log_ratios = [0.0 if basin_ok[i] else float("-inf") for i in range(R)]
+
+            mask_t = torch.tensor(
+                accepted_mask, device=current_traj.device, dtype=torch.bool,
+            )
+            if reactive and bool(mask_t.any()):
+                current_traj = torch.where(
+                    mask_t.view(1, R, 1, 1), cand_traj, current_traj,
+                )
+                current_sigmas = torch.as_tensor(
+                    cand_sigmas_list,
+                    device=current_sigmas.device,
+                    dtype=current_sigmas.dtype,
+                )
+                if use_bias:
+                    cv_committed = torch.where(mask_t.view(R, 1), cv_new, cv_committed)
+
+            if use_bias and mc_step > 1:
+                for i in range(R):
+                    opes_bias.update(cv_committed[i], mc_step)
+
+            n_accepted = int(sum(1 for a in accepted_mask if a))
+            if terminal_callback is not None and n_accepted > 0:
+                terminals_now = current_traj[-1]
+                for i in range(R):
+                    if accepted_mask[i]:
+                        terminal_callback(
+                            mc_step, terminals_now[i : i + 1], True,
+                        )
+
+            finite_lr = [lr for lr in log_ratios if lr != float("-inf")]
+            mean_log_ratio = (
+                float(sum(finite_lr) / len(finite_lr)) if finite_lr else float("-inf")
+            )
+            elapsed_s = time.perf_counter() - step_t0
+            entry: dict[str, Any] = {
+                "step": mc_step,
+                "accepted": bool(n_accepted > 0),
+                "move": move,
+                "log_ratio": mean_log_ratio,
+                "elapsed_s": round(elapsed_s, 3),
+                "n_walkers": R,
+                "n_accepted_walkers": n_accepted,
+            }
+            if opes_bias is not None:
+                entry["n_kernels"] = int(getattr(opes_bias, "n_kernels", 0))
+            stats.append(entry)
+
+            if mc_step <= 3 or mc_step % 10 == 0 or n_accepted > 0:
+                logger.info(
+                    "TPS MC step %d: move=%s accepted=%d/%d elapsed=%.1fs log_ratio=%.3f",
+                    mc_step,
+                    move,
+                    n_accepted,
+                    R,
+                    elapsed_s,
+                    mean_log_ratio,
+                )
+
+            if step_callback is not None:
+                step_callback(mc_step, entry)
+            if log_fh is not None:
+                log_fh.write(json.dumps(entry) + "\n")
+                log_fh.flush()
+    finally:
+        if log_fh is not None:
+            log_fh.close()
+
+    final_path = TPSPath(trajectory=current_traj, sigmas=current_sigmas)
+    return final_path, opes_bias, stats
