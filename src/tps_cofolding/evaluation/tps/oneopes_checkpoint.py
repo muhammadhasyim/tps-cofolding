@@ -168,11 +168,18 @@ class CompatibilitySpec:
         return OneOPESCheckpointManager.build_compatibility_fingerprint(self)
 
     def validate_against(self, other: CompatibilitySpec) -> None:
-        """Raise :class:`CheckpointError` when fields differ."""
+        """Raise :class:`CheckpointError` when dynamics-affecting fields differ.
+
+        ``collect_replica0_interval`` is observational (logging cadence only) and
+        may change across resume without invalidating the run state.
+        """
+        ignore = frozenset({"collect_replica0_interval"})
         left = self.canonical_dict()
         right = other.canonical_dict()
         diffs: list[str] = []
         for key in sorted(set(left) | set(right)):
+            if key in ignore:
+                continue
             if left.get(key) != right.get(key):
                 diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
         if diffs:
