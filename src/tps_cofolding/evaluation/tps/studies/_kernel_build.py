@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,6 +18,7 @@ BenchmarkName = Literal["torchmd", "trypsin", "mdd"]
 __all__ = [
     "BenchmarkName",
     "build_live_boltz_kernel",
+    "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
     "build_study_energy_fn",
 ]
@@ -30,6 +31,8 @@ def build_live_boltz_kernel(
     device: str,
     n_sde_steps: int | None = None,
     integrator: str = "heun",
+    multiplicity: int = 1,
+    seed: int | None = None,
 ) -> tuple[TPSForwardKernel, dict[str, Any]]:
     """Build a :class:`BoltzHeunKernel` and session context from campaign YAML."""
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
@@ -40,6 +43,8 @@ def build_live_boltz_kernel(
         out_dir=Path("."),
         device=device,
         cfg=campaign_cfg,
+        multiplicity=multiplicity,
+        seed=seed,
     )
     sys_cfg = campaign_cfg.get("system") or {}
     diffusion_steps = int(sys_cfg.get("diffusion_steps", 32))
@@ -144,14 +149,34 @@ def build_study_cv_fn_with_context(
         return make_chignolin_hill_cv_fn(atom_keys)
 
     if benchmark == "alanine":
-        from tps_cofolding.evaluation.alanine_dipeptide_cvs import make_alanine_ramachandran_cv_fn
+        from tps_cofolding.evaluation.alanine_dipeptide_cvs import (
+            make_alanine_oneopes_cv_fn,
+            make_alanine_ramachandran_cv_fn,
+        )
 
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("alanine CV build requires kernel_context with session")
         session = kernel_context["session"]
         aa_topo = getattr(session.bundle, "all_atom_topology", None)
         atom_keys = aa_topo.atom_keys if aa_topo is not None else []
-        return make_alanine_ramachandran_cv_fn(atom_keys)
+        leading = composite_cv_names_for_bias(bias_cfg)
+        aux = [n for n in cv_names if n not in leading]
+        if aux:
+            return make_alanine_oneopes_cv_fn(atom_keys, aux_cvs=aux)
+        full_cv_fn = make_alanine_ramachandran_cv_fn(atom_keys)
+        if tuple(leading) == ("phi", "psi"):
+            return full_cv_fn
+        from tps_cofolding.evaluation.alanine_dipeptide_cvs import CV_PHI, CV_PSI
+
+        name_to_idx = {CV_PHI: 0, CV_PSI: 1}
+        indices = [name_to_idx[str(n)] for n in leading]
+
+        def _slice_leading(coords: torch.Tensor) -> torch.Tensor:
+            vals = full_cv_fn(coords)
+            picked = vals[indices] if len(indices) > 1 else vals[indices[0] : indices[0] + 1]
+            return picked.reshape(-1)
+
+        return _slice_leading
 
     if benchmark == "torchmd":
         from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
@@ -186,6 +211,48 @@ def build_study_cv_fn_with_context(
         scale_distance_to_nm=True,
     )
     return cv_fn
+
+
+def build_oneopes_study_cv_fn(
+    campaign_cfg: dict[str, Any],
+    bias_cfg: BiasConfig,
+    *,
+    aux_cvs: Sequence[str] | None = None,
+    dump_cvs: Sequence[str] | None = None,
+    kernel_context: dict[str, Any] | None = None,
+) -> tuple[Callable[[torch.Tensor], torch.Tensor], int, tuple[str, ...]]:
+    """Build CV fn returning leading + dump extras + auxiliary CVs.
+
+    Stored order is ``bias.cvs`` then dump CVs not already present then aux.
+    ``leading_ndim`` remains ``len(bias.cvs)`` so OPES bias still sees only
+    the leading prefix.
+    """
+    leading_names = composite_cv_names_for_bias(bias_cfg)
+    aux = tuple(str(c) for c in (aux_cvs or ()))
+    dump = tuple(str(c) for c in (dump_cvs or ()))
+    all_names = list(leading_names)
+    for name in dump:
+        if name not in all_names:
+            all_names.append(name)
+    for name in aux:
+        if name not in all_names:
+            all_names.append(name)
+
+    extended_cfg = BiasConfig(
+        engine=bias_cfg.engine,
+        method=bias_cfg.method,
+        cvs=tuple(all_names),
+        kbt=bias_cfg.kbt,
+        pace=bias_cfg.pace,
+        params=dict(bias_cfg.params),
+        walls=bias_cfg.walls,
+    )
+    cv_fn = build_study_cv_fn_with_context(
+        campaign_cfg,
+        extended_cfg,
+        kernel_context=kernel_context,
+    )
+    return cv_fn, len(leading_names), aux
 
 
 def build_study_energy_fn(
