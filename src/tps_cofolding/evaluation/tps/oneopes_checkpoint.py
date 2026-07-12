@@ -256,6 +256,13 @@ def restore_run_state_from_checkpoint(
 ) -> tuple[OneOPESRunState, RNGSnapshot | None]:
     """Unpack rank state; restore Torch bias graph when engine is torch."""
     run_state, bias_graph = unpack_run_state_payload(payload)
+    target = torch.device(device)
+    for replica in run_state.replicas:
+        traj = replica.path.trajectory.to(device=target)
+        sigmas = replica.path.sigmas.to(device=target)
+        replica.path = TPSPath(trajectory=traj, sigmas=sigmas)
+        if replica.cv_committed is not None and isinstance(replica.cv_committed, torch.Tensor):
+            replica.cv_committed = replica.cv_committed.to(device=target)
     if bias_engine != "plumed":
         built = restore_bias_graph_checkpoint(bias_graph, device=device)
         attach_bias_graph_to_replicas(run_state.replicas, bias_graph, built)
