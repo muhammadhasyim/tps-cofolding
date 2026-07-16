@@ -444,20 +444,25 @@ def pack_run_state_payload(
             },
         )
 
-    samples_payload = [
-        {
+    def _sample_fields(sample: Any) -> dict[str, Any]:
+        payload = {
             "mc_step": int(sample.mc_step),
             "cv": list(sample.cv),
             "explore_bias_kbt": float(sample.explore_bias_kbt),
         }
-        for sample in run_state.replica0_samples
-    ]
+        pe = getattr(sample, "physical_energy", None)
+        rk = getattr(sample, "replica_kbt", None)
+        if pe is not None:
+            payload["physical_energy"] = float(pe)
+        if rk is not None:
+            payload["replica_kbt"] = float(rk)
+        return payload
+
+    samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
     all_samples_payload = [
         {
             "replica_idx": int(sample.replica_idx),
-            "mc_step": int(sample.mc_step),
-            "cv": list(sample.cv),
-            "explore_bias_kbt": float(sample.explore_bias_kbt),
+            **_sample_fields(sample),
         }
         for sample in run_state.all_replica_samples
     ]
@@ -506,11 +511,17 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             ),
         )
 
+    def _optional_float(item: dict[str, Any], key: str) -> float | None:
+        val = item.get(key)
+        return float(val) if val is not None else None
+
     samples = [
         Replica0Sample(
             mc_step=int(item["mc_step"]),
             cv=tuple(float(v) for v in item["cv"]),
             explore_bias_kbt=float(item["explore_bias_kbt"]),
+            physical_energy=_optional_float(item, "physical_energy"),
+            replica_kbt=_optional_float(item, "replica_kbt"),
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -521,6 +532,8 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             mc_step=int(item["mc_step"]),
             cv=tuple(float(v) for v in item["cv"]),
             explore_bias_kbt=float(item["explore_bias_kbt"]),
+            physical_energy=_optional_float(item, "physical_energy"),
+            replica_kbt=_optional_float(item, "replica_kbt"),
         )
         for item in payload.get("all_replica_samples", [])
     ]

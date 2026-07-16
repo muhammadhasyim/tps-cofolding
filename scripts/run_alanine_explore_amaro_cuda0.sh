@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# OneOPES alanine + AMARO + exact pathwise MH (LaTeX α) on physical GPU 0.
+# OneOPES alanine + AMARO + thermal tempering + exact pathwise MH on GPU 0.
 #
-# Fresh OUTPUT with RESUME=never so all_replica_samples is logged from the start
-# (hexbin plots: --samples all). YAML has study.pathwise_mh: true.
+# Full-Hamiltonian ladder: β_i = β_0/λ_i on (U+V); T-RE swaps; all-replica
+# Boltzmann reweight. Fresh OUTPUT with RESUME=never.
 #
 # Usage:
 #   bash scripts/run_alanine_explore_amaro_cuda0.sh
@@ -22,8 +22,8 @@ N_WALKERS="${N_WALKERS:-1}"
 RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.2}"
 GPU="${GPU:-0}"
 YAML="${YAML:-data/campaigns/studies/oneopes_alanine_cv_tempering_amaro.yaml}"
-OUTPUT="${OUTPUT:-outputs/oneopes/alanine_explore_amaro_exact_cuda${GPU}}"
-LOG_DIR="${LOG_DIR:-logs/oneopes/alanine_explore_amaro_exact_cuda${GPU}}"
+OUTPUT="${OUTPUT:-outputs/oneopes/alanine_explore_amaro_thermal_cuda${GPU}}"
+LOG_DIR="${LOG_DIR:-logs/oneopes/alanine_explore_amaro_thermal_cuda${GPU}}"
 LOG_FILE="${LOG_DIR}/study.log"
 PID_FILE="${LOG_DIR}/study.pid"
 RUN_TAG="${RUN_TAG:-$(date +%Y%m%d_%H%M%S)}"

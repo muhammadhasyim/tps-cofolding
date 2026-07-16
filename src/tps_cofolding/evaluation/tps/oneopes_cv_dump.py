@@ -139,7 +139,11 @@ def _as_pair_int(value: Any, *, default: int) -> tuple[int, int]:
 
 
 def compute_replica0_cv_dump(
-    samples: tuple[Replica0Sample, ...] | list[Replica0Sample],
+    samples: (
+        tuple[Replica0Sample, ...]
+        | list[Replica0Sample]
+        | Sequence[ReplicaCVSample | Replica0Sample]
+    ),
     *,
     dump_cvs: Sequence[str],
     stored_cv_names: Sequence[str],
@@ -150,6 +154,7 @@ def compute_replica0_cv_dump(
     burnin_fraction: float = 0.1,
     period: Sequence[float] | float | None = None,
     mintozero: bool = True,
+    log_weights: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Build 2D sample density + OPES-reweighted F/kBT diagnostic dump."""
     dump_names = [str(c) for c in dump_cvs]
@@ -163,6 +168,11 @@ def compute_replica0_cv_dump(
     start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
     cv = cv[start:]
     bias_kbt = bias_kbt[start:]
+    if log_weights is not None:
+        lw = np.asarray(log_weights, dtype=np.float64).ravel()
+        if int(lw.shape[0]) != n:
+            raise ValueError(f"log_weights length {lw.shape[0]} != n_samples {n}")
+        bias_kbt = lw[start:]
     if cv.shape[0] == 0:
         raise ValueError(f"burn-in ({burnin_fraction:.0%}) discards all {n} samples")
 
@@ -298,7 +308,11 @@ def write_replica0_cv_dump_png(path: Path, payload: dict[str, Any]) -> None:
 
 
 def try_write_replica0_cv_dump(
-    samples: tuple[Replica0Sample, ...] | list[Replica0Sample],
+    samples: (
+        tuple[Replica0Sample, ...]
+        | list[Replica0Sample]
+        | Sequence[ReplicaCVSample | Replica0Sample]
+    ),
     *,
     out_json: Path,
     out_png: Path | None,
@@ -306,6 +320,7 @@ def try_write_replica0_cv_dump(
     stored_cv_names: Sequence[str],
     fes_cfg: dict[str, Any],
     bias_sigma: Any = 0.2,
+    log_weights: np.ndarray | None = None,
 ) -> dict[str, Any] | None:
     """Compute and write dump; log warnings on failure. Returns payload or None."""
     if len(dump_cvs) < 2:
@@ -325,6 +340,7 @@ def try_write_replica0_cv_dump(
             n_bins=fes_cfg.get("dump_n_bins", (72, 72)),
             burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
             period=fes_cfg.get("dump_period", fes_cfg.get("period")),
+            log_weights=log_weights,
         )
         write_replica0_cv_dump_json(out_json, payload)
         logger.info(

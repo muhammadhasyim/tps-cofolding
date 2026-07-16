@@ -1,7 +1,10 @@
-# Alanine dipeptide: CV-tempering OneOPES + AMARO + exact pathwise MH (LaTeX α).
-# Metropolis: α = A min(1, exp[-β(ΔU+ΔV) + Δlog q_fwd + Δlog K_rev])
-# with K_rev = churn × SE(3) translation (Haar cancels). See
-# notes/pathwise_boltzmann_tps_mh.tex.
+# Alanine dipeptide: full-Hamiltonian thermal tempering + AMARO + exact pathwise MH.
+#
+# Ladder: bias_scale λ_i = T_i / T_0  →  β_i = β_0 / λ_i
+# Target: π_i ∝ exp[-β_i (U + V)]
+# Shoot:  α = A min(1, exp[-β_i(ΔU+ΔV) + Δlog q_fwd + Δlog K_rev])
+# Swap:   log α = (β_i − β_j)(H_i − H_j),  H = U + V
+# See notes/pathwise_boltzmann_tps_mh.tex
 name: oneopes_alanine_cv_tempering_amaro
 system:
   benchmark: alanine
@@ -59,9 +62,10 @@ bias:
     sigma: [0.2, 0.2]
     cv_period: [6.283185307179586, 6.283185307179586]
 replicas:
-  mode: cv_tempering
+  mode: thermal_tempering
   exchange_interval: 1
   configs:
+    # Nominal kbt is k_B T_0; bias_scale λ_i = T_i/T_0 (effective kBT_i = λ_i * kbt).
     - kbt: 2.4943398
       bias_scale: 1.0
     - kbt: 2.4943398

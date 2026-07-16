@@ -68,9 +68,16 @@ def _rescale_acceptance_factor(
     return factor ** ratio
 
 
-def _replica_pair_can_exchange(left: ReplicaState, right: ReplicaState) -> bool:
-    """Hamiltonian replica exchange (Eq. 3) requires matched replica kBT."""
-    return math.isclose(float(left.config.kbt), float(right.config.kbt))
+def _replica_pair_can_exchange(
+    left: ReplicaState,
+    right: ReplicaState,
+    *,
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
+) -> bool:
+    """Allow isothermal Eq. 3 swaps, or temperature RE when ``energy_fn`` is set."""
+    if math.isclose(float(left.config.kbt), float(right.config.kbt)):
+        return True
+    return energy_fn is not None
 
 
 @dataclass
@@ -394,6 +401,18 @@ def _replica0_explore_bias_kbt(
     return _cv_tuple(cv_full), float(bias_kbt)
 
 
+def _physical_energy_at_terminal(
+    replica: ReplicaState,
+    energy_fn: Callable[[torch.Tensor], CVValue] | None,
+) -> float | None:
+    if energy_fn is None:
+        return None
+    energy_cv = energy_fn(_exchange_terminal(replica.path))
+    if isinstance(energy_cv, torch.Tensor):
+        return float(energy_cv.reshape(-1)[0].detach().cpu().item())
+    return float(energy_cv)
+
+
 def _record_replica_sample(
     replica: ReplicaState,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -402,6 +421,7 @@ def _record_replica_sample(
     mc_step: int,
     leading_ndim: int | None,
     out: list[ReplicaCVSample],
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
 ) -> None:
     cv_tuple, bias_kbt = _replica0_explore_bias_kbt(
         replica,
@@ -415,6 +435,8 @@ def _record_replica_sample(
             mc_step=int(mc_step),
             cv=cv_tuple,
             explore_bias_kbt=float(bias_kbt),
+            physical_energy=_physical_energy_at_terminal(replica, energy_fn),
+            replica_kbt=float(replica.config.kbt),
         ),
     )
 
@@ -426,6 +448,7 @@ def _record_replica0_sample(
     mc_step: int,
     leading_ndim: int | None,
     out: list[Replica0Sample],
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
 ) -> None:
     cv_tuple, bias_kbt = _replica0_explore_bias_kbt(
         replica,
@@ -438,6 +461,8 @@ def _record_replica0_sample(
             mc_step=int(mc_step),
             cv=cv_tuple,
             explore_bias_kbt=float(bias_kbt),
+            physical_energy=_physical_energy_at_terminal(replica, energy_fn),
+            replica_kbt=float(replica.config.kbt),
         ),
     )
 
@@ -541,47 +566,77 @@ def attempt_replica_swap(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
 ) -> tuple[bool, float]:
-    """Metropolis swap using OneOPES Eq. 3 cross-term acceptance."""
+    """Metropolis swap: isothermal Eq. 3, or temperature RE on ``H=U+V``."""
     rng = rng or random.Random()
-    kbt = float(left.config.kbt)
-    if not math.isclose(kbt, float(right.config.kbt)):
-        raise ValueError(
-            "OneOPES Eq. 3 exchange expects equal kBT replicas; "
-            f"got {left.config.kbt} and {right.config.kbt}",
-        )
-    beta = 1.0 / kbt
-
+    kbt_left = float(left.config.kbt)
+    kbt_right = float(right.config.kbt)
     x_left = _exchange_terminal(left.path)
     x_right = _exchange_terminal(right.path)
 
-    u_left_at_left = replica_total_bias(
-        left, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-    )
-    u_left_at_right = replica_total_bias(
-        left, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-    )
-    u_right_at_left = replica_total_bias(
-        right, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-    )
-    u_right_at_right = replica_total_bias(
-        right, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-    )
+    if not math.isclose(kbt_left, kbt_right):
+        if energy_fn is None:
+            raise ValueError(
+                "Temperature replica exchange (unequal kBT) requires energy_fn; "
+                f"got kbt={kbt_left} and {kbt_right}",
+            )
+        if kbt_left <= 0.0 or kbt_right <= 0.0:
+            raise ValueError(
+                f"replica kBT must be positive; got {kbt_left} and {kbt_right}",
+            )
+        # Same Hamiltonian H=U+V for both rungs; β_i = 1/k_B T_i.
+        h_left = replica_total_bias(
+            left,
+            x_left,
+            cv_fn=cv_fn,
+            energy_fn=energy_fn,
+            evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        h_right = replica_total_bias(
+            left,
+            x_right,
+            cv_fn=cv_fn,
+            energy_fn=energy_fn,
+            evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        beta_left = 1.0 / kbt_left
+        beta_right = 1.0 / kbt_right
+        log_accept = (beta_left - beta_right) * (h_left - h_right)
+    else:
+        beta = 1.0 / kbt_left
+        u_left_at_left = replica_total_bias(
+            left, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_left_at_right = replica_total_bias(
+            left, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_right_at_left = replica_total_bias(
+            right, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_right_at_right = replica_total_bias(
+            right, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        log_accept = beta * (
+            -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
+        )
 
-    log_accept = beta * (
-        -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
-    )
     if log_accept >= 0.0:
         accepted = True
     else:
@@ -757,6 +812,22 @@ def _shared_scaled_explore_inner(
     return None
 
 
+def _shared_explore_inner(
+    replicas: Sequence[ReplicaState],
+) -> EnhancedSamplingBias | None:
+    """Shared explore bias for CV-tempering (scaled wrappers) or thermal tempering."""
+    scaled = _shared_scaled_explore_inner(replicas)
+    if scaled is not None:
+        return scaled
+    biases = [rep.explore_bias for rep in replicas]
+    if not biases or any(b is None for b in biases):
+        return None
+    first = biases[0]
+    if first is not None and all(b is first for b in biases):
+        return first
+    return None
+
+
 def _leading_cv_tensor(
     cv: CVValue,
     *,
@@ -786,7 +857,7 @@ def _deposit_shared_explore_batch(
     all replica committed CVs.
     """
     global _SHARED_BATCH_DEPOSIT_LOGGED
-    inner = _shared_scaled_explore_inner(replicas)
+    inner = _shared_explore_inner(replicas)
     if inner is None:
         return False
 
@@ -802,7 +873,7 @@ def _deposit_shared_explore_batch(
     cv_batch = torch.stack(rows, dim=0)
     if not _SHARED_BATCH_DEPOSIT_LOGGED:
         logger.info(
-            "OneOPES CV-tempering: shared explore deposit via update_batch "
+            "OneOPES shared explore deposit via update_batch "
             "(n_replicas=%d, one pace tick per MC round)",
             len(replicas),
         )
@@ -834,7 +905,7 @@ def _shoot_replicas_cross_batched(
     global _BATCHED_REPLICA_SHOOT_LOGGED
     replicas = state.replicas
     r = len(replicas)
-    shared_deposit = _shared_scaled_explore_inner(replicas) is not None
+    shared_deposit = _shared_explore_inner(replicas) is not None
     if not _BATCHED_REPLICA_SHOOT_LOGGED:
         logger.info(
             "OneOPES: batching cross-replica generate_suffix (n_replicas=%d, shared shoot index)",
@@ -1031,6 +1102,7 @@ def _maybe_collect_replica0(
     mc_step: int,
     collect_replica0_interval: int,
     leading_ndim: int | None,
+    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
 ) -> None:
     if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
         return
@@ -1041,6 +1113,7 @@ def _maybe_collect_replica0(
         mc_step=mc_step,
         leading_ndim=leading_ndim,
         out=state.replica0_samples,
+        energy_fn=energy_fn,
     )
     if len(state.replicas) > 1:
         for r_idx, replica in enumerate(state.replicas):
@@ -1051,6 +1124,7 @@ def _maybe_collect_replica0(
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
                 out=state.all_replica_samples,
+                energy_fn=energy_fn,
             )
 
 
@@ -1174,7 +1248,7 @@ def advance_oneopes_round(
     W = int(n_walkers_per_replica)
     shared_for_exchange = explore_bias if shared_explore else None
     do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
-    shared_deposit = _shared_scaled_explore_inner(state.replicas) is not None
+    shared_deposit = _shared_explore_inner(state.replicas) is not None
 
     if (
         not do_reshuffle
@@ -1272,7 +1346,7 @@ def advance_oneopes_round(
         for pair_start in _exchange_pair_starts(n_replicas, exchange_round=state.exchange_round):
             left = state.replicas[pair_start]
             right = state.replicas[pair_start + 1]
-            if not _replica_pair_can_exchange(left, right):
+            if not _replica_pair_can_exchange(left, right, energy_fn=energy_fn):
                 continue
             swapped, log_accept = attempt_replica_swap(
                 left,
@@ -1300,6 +1374,7 @@ def advance_oneopes_round(
         mc_step=mc_step,
         collect_replica0_interval=collect_replica0_interval,
         leading_ndim=leading_ndim,
+        energy_fn=energy_fn,
     )
     state.completed_round = mc_step
 

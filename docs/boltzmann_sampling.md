@@ -21,15 +21,31 @@ centering / Heun / `alignment_reverse_diff` are deterministic `F`). See
 `notes/pathwise_boltzmann_tps_mh.tex` and
 `tps_cofolding.evaluation.tps.pathwise_mh`.
 
-Under exact pathwise MH, terminal frames target `∝ exp(-β (U + V))`.
-Importance weights
+Under exact pathwise MH at a single temperature, terminal frames target
+`∝ exp(-β (U + V))`. Importance weights `w = exp(+β V)` recover expectations
+under `∝ exp(-β U)`.
+
+### Full-Hamiltonian thermal tempering (`replicas.mode: thermal_tempering`)
+
+The AMARO alanine campaign ladders **both** `U` and `V` with
+`λ_i = bias_scale = T_i/T_0`:
 
 ```
-w_i = exp(+β V(s_i))
+β_i = β_0 / λ_i
+π_i(x) ∝ exp(-β_i (U(x) + V(s(x))))
 ```
 
-(already computed as `opes_unbiased_reweights`) recover expectations under the
-true Boltzmann distribution `∝ exp(-β U)`.
+- **Shoot:** `α ∝ exp(-β_i (ΔU+ΔV) + pathwise log-ratios)` (pathwise terms are
+  dimensionless; only `U+V` uses `β_i`).
+- **Swap:** temperature RE on `H=U+V`:
+  `log α = (β_i − β_j)(H(x_i) − H(x_j))` — bare `U` does **not** cancel.
+- **Reweight (all replicas)** to base Boltzmann `∝ exp(-β_0 U)`:
+  `w ∝ exp(β_i V + (β_i − β_0) U)`.
+
+Legacy `cv_tempering` scales only `V` at fixed `β_0` (`π_i ∝ exp(-β_0(U+λ_i V))`);
+isothermal Eq. 3 then cancels bare `U`. Prefer `thermal_tempering` when energy
+should follow the same temperature ladder as the bias. Details:
+`notes/pathwise_boltzmann_tps_mh.tex`.
 
 ## Architecture
 

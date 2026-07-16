@@ -24,6 +24,8 @@ __all__ = [
     "compute_replica0_reweight_fes",
     "filter_replica_samples",
     "samples_to_arrays",
+    "thermal_tempering_log_weights",
+    "thermal_tempering_weights",
 ]
 
 
@@ -35,6 +37,8 @@ class ReplicaCVSample:
     mc_step: int
     cv: tuple[float, ...]
     explore_bias_kbt: float
+    physical_energy: float | None = None
+    replica_kbt: float | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,8 @@ class Replica0Sample:
     mc_step: int
     cv: tuple[float, ...]
     explore_bias_kbt: float
+    physical_energy: float | None = None
+    replica_kbt: float | None = None
 
 
 def filter_replica_samples(
@@ -62,13 +68,19 @@ def filter_replica_samples(
                 mc_step=item.mc_step,
                 cv=item.cv,
                 explore_bias_kbt=item.explore_bias_kbt,
+                physical_energy=item.physical_energy,
+                replica_kbt=item.replica_kbt,
             )
         elif isinstance(item, dict):
+            pe = item.get("physical_energy")
+            rk = item.get("replica_kbt")
             row = ReplicaCVSample(
                 replica_idx=int(item.get("replica_idx", 0)),
                 mc_step=int(item["mc_step"]),
                 cv=tuple(float(v) for v in item["cv"]),
                 explore_bias_kbt=float(item["explore_bias_kbt"]),
+                physical_energy=float(pe) if pe is not None else None,
+                replica_kbt=float(rk) if rk is not None else None,
             )
         else:
             continue
@@ -100,8 +112,57 @@ def samples_to_arrays(
     return times, cv, bias
 
 
+def thermal_tempering_log_weights(
+    explore_bias_kbt: np.ndarray | Sequence[float],
+    physical_energy: np.ndarray | Sequence[float],
+    replica_kbt: np.ndarray | Sequence[float],
+    *,
+    kbt0: float,
+) -> np.ndarray:
+    """Log-weights to ``π_U ∝ e^{-β_0 U}`` from thermal-ladder samples.
+
+    Samples from ``π_i ∝ exp(-β_i (U+V))`` with ``β_i = 1/k_B T_i`` and
+    ``explore_bias_kbt = V / k_B T_0`` (shared OPES at base ``kbt0``):
+
+    ``log w = β_i V + (β_i - β_0) U``.
+    """
+    if float(kbt0) <= 0.0:
+        raise ValueError(f"kbt0 must be positive; got {kbt0}")
+    v_over_kbt0 = np.asarray(explore_bias_kbt, dtype=np.float64).ravel()
+    u = np.asarray(physical_energy, dtype=np.float64).ravel()
+    kbt_i = np.asarray(replica_kbt, dtype=np.float64).ravel()
+    if not (v_over_kbt0.shape == u.shape == kbt_i.shape):
+        raise ValueError(
+            "explore_bias_kbt, physical_energy, and replica_kbt must share shape; "
+            f"got {v_over_kbt0.shape}, {u.shape}, {kbt_i.shape}",
+        )
+    if np.any(kbt_i <= 0.0):
+        raise ValueError("replica_kbt must be positive for all samples")
+    v = v_over_kbt0 * float(kbt0)
+    beta_i = 1.0 / kbt_i
+    beta_0 = 1.0 / float(kbt0)
+    return beta_i * v + (beta_i - beta_0) * u
+
+
+def thermal_tempering_weights(
+    explore_bias_kbt: np.ndarray | Sequence[float],
+    physical_energy: np.ndarray | Sequence[float],
+    replica_kbt: np.ndarray | Sequence[float],
+    *,
+    kbt0: float,
+) -> np.ndarray:
+    """Boltzmann reweight factors; see :func:`thermal_tempering_log_weights`."""
+    log_w = thermal_tempering_log_weights(
+        explore_bias_kbt,
+        physical_energy,
+        replica_kbt,
+        kbt0=kbt0,
+    )
+    return np.exp(np.clip(log_w, -700.0, 700.0))
+
+
 def compute_replica0_reweight_fes(
-    samples: tuple[Replica0Sample, ...] | list[Replica0Sample],
+    samples: tuple[Replica0Sample, ...] | list[Replica0Sample] | Sequence[ReplicaCVSample],
     *,
     cv_index: int,
     kbt: float,
@@ -114,8 +175,13 @@ def compute_replica0_reweight_fes(
     mintozero: bool = True,
     delta_f_at: float | None = None,
     n_blocks: int | None = None,
+    log_weights: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Build 1D reweighted FES over ``cv_index`` (paper replica-0 analysis)."""
+    """Build 1D reweighted FES over ``cv_index`` (paper replica-0 analysis).
+
+    When ``log_weights`` is provided (e.g. thermal-tempering all-replica weights),
+    it replaces ``explore_bias_kbt`` as the reweighting log-factor.
+    """
     _, cv, bias_kbt = samples_to_arrays(samples)
     n = cv.shape[0]
     if n == 0:
@@ -123,6 +189,13 @@ def compute_replica0_reweight_fes(
     start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
     cv = cv[start:]
     bias_kbt = bias_kbt[start:]
+    if log_weights is not None:
+        lw = np.asarray(log_weights, dtype=np.float64).ravel()
+        if lw.shape[0] != n:
+            raise ValueError(
+                f"log_weights length {lw.shape[0]} != n_samples {n}",
+            )
+        bias_kbt = lw[start:]
     if cv.shape[0] == 0:
         raise ValueError(f"burn-in ({burnin_fraction:.0%}) discards all {n} samples")
 

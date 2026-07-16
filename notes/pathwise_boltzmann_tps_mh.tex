@@ -504,20 +504,94 @@ Under Phase~1 approximate MH, reweighted \(F\) remains a heuristic estimator.
 \end{remark}
 
 %----------------------------------------------------------------------
-\section{CV-tempering and replica exchange}
+\section{Replica ladders: CV-tempering vs.\ thermal tempering}
 \label{sec:cv-tempering}
 
-Replica \(i\) uses a scaled explore bias \(V_i=\lambda_i V\)
-(\code{bias_scale}):
+\subsection*{Isothermal CV-tempering (legacy \texttt{cv\_tempering})}
+
+Replica \(i\) uses a scaled explore bias \(V_i=\lambda_i V\) at fixed
+\(\beta_0\):
 \begin{equation}
-\alpha_i \propto
-\bigl[e^{-\beta(V(s')-V(s))}\bigr]^{\lambda_i}.
+\pi_i(x)\propto e^{-\beta_0\bigl(U(x)+\lambda_i V(s(x))\bigr)},
+\qquad
+\alpha_{\mathrm{shoot}}
+\propto
+e^{-\beta_0\Delta U}
+\bigl[e^{-\beta_0\Delta V}\bigr]^{\lambda_i}.
 \end{equation}
-Exchanges mix the ladder.
-For exactness with a physical \(U\), swap acceptance should use the total
-\(\bar U=U+V_{\mathrm{TOT}}\).
-Bias-only exchange (omitting bare \(U\)) is incomplete whenever
-\(U(x_i)\neq U(x_j)\).
+Hamiltonian replica exchange at common \(\beta_0\) with
+\(\bar U_i=U+\lambda_i V\) yields OneOPES Eq.~3. Expanding the cross terms,
+the bare \(U(x_i)\) and \(U(x_j)\) \emph{cancel} when every replica shares the
+same physical \(U(\cdot)\). Including \(U\) in \(\bar U_i\) is still correct
+bookkeeping; it is algebraically redundant for isothermal same-\(U\) swaps.
+
+\subsection*{Full-Hamiltonian thermal tempering (AMARO target)}
+\label{sec:thermal-tempering}
+
+The AMARO alanine study uses \texttt{replicas.mode: thermal\_tempering}.
+YAML \code{bias\_scale} is the temperature scale \(\lambda_i=T_i/T_0\ge 1\),
+so
+\begin{equation}
+\label{eq:thermal-beta}
+\beta_i=\beta_0/\lambda_i,
+\qquad
+k_{\mathrm{B}}T_i=\lambda_i\,k_{\mathrm{B}}T_0.
+\end{equation}
+Both physical energy and OPES bias ride the same ladder:
+\begin{equation}
+\label{eq:thermal-pi}
+\pi_i(x)\propto
+\exp\bigl(-\beta_i\bigl(U(x)+V(s(x))\bigr)\bigr).
+\end{equation}
+Define the shared Hamiltonian \(H(x)=U(x)+V(s(x))\).
+
+\paragraph{Shooting.}
+With pathwise MH terms from~\eqref{eq:alpha-boxed},
+\begin{equation}
+\label{eq:thermal-shoot}
+\alpha_{\mathrm{shoot}}
+=
+A(\mathbf{X}')
+\min\Bigl(1,
+\exp\bigl[
+-\beta_i(\Delta U+\Delta V)
++\Delta\log q_{\mathrm{fwd}}
++\Delta\log K^{\mathrm{rev}}
+\bigr]
+\Bigr).
+\end{equation}
+The pathwise log-densities are dimensionless and are \emph{not} divided by
+\(\lambda_i\); only the Boltzmann factor of \(U+V\) uses \(\beta_i\).
+
+\paragraph{Replica exchange.}
+Swapping configurations \(x_i\leftrightarrow x_j\) between rungs \(i\) and \(j\)
+is standard temperature REMD on \(H\):
+\begin{equation}
+\label{eq:thermal-swap}
+\log\alpha_{\mathrm{ex}}
+=
+(\beta_i-\beta_j)\bigl(H(x_i)-H(x_j)\bigr).
+\end{equation}
+Bare \(U\) \emph{does not} cancel: energy differences between replicas enter
+explicitly whenever \(\beta_i\neq\beta_j\).
+
+\paragraph{All-replica reweighting to \(\pi_U\propto e^{-\beta_0 U}\).}
+A sample from rung \(i\) has importance weight
+\begin{equation}
+\label{eq:thermal-weight}
+w
+\propto
+\exp\bigl(
+\beta_i V+(\beta_i-\beta_0)U
+\bigr)
+=
+\exp\Bigl(
+\frac{V}{k_{\mathrm{B}}T_i}
++U\Bigl(\frac{1}{k_{\mathrm{B}}T_i}-\frac{1}{k_{\mathrm{B}}T_0}\Bigr)
+\Bigr).
+\end{equation}
+Replica \(0\) (\(\lambda_0=1\)) recovers the usual \(w=e^{\beta_0 V}\).
+Pooled estimators use every replica's terminals with~\eqref{eq:thermal-weight}.
 
 %----------------------------------------------------------------------
 \section{Implementation mapping to \texttt{tps-cofolding}}
@@ -541,7 +615,12 @@ Reactive \(A\) & Case~A in \code{tps\_step} \\
 \(U\) / \(V\) & AMARO \code{energy\_fn} / \code{TorchOPESBias} \\
 \(q^{\mathrm{fwd}}\) & auxiliary VE ladder (\code{log\_ve\_forward\_path}) \\
 Exact \(\alpha\) API & \code{make\_exact\_pathwise\_log\_ratio\_fn} \\
-Enable & \code{study.pathwise\_mh: true} \\
+Enable pathwise MH & \code{study.pathwise\_mh: true} \\
+Thermal ladder & \code{replicas.mode: thermal\_tempering} \\
+Effective \(k_{\mathrm{B}}T_i\) & \code{expand\_thermal\_tempering\_config} \\
+Bias at \(T_i\) & \code{KbtRescaledBias} (factor\(^{T_0/T_i}\)) \\
+T-RE swap & \code{attempt\_replica\_swap} (unequal \code{kbt}) \\
+All-replica weights & \code{thermal\_tempering\_log\_weights} \\
 \bottomrule
 \end{tabular}
 \end{center}
