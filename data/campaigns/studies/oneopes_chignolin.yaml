@@ -15,7 +15,7 @@ bias:
     barrier: 50.0
     sigma: [0.04, 0.04]
 replicas:
-  exchange_interval: 10000
+  exchange_interval: 1
   configs:
     - kbt: 2.4943398
     - kbt: 2.4943398

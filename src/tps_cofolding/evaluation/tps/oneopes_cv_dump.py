@@ -15,7 +15,12 @@ from typing import Any, Sequence
 import numpy as np
 import torch
 
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, samples_to_arrays
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    Replica0Sample,
+    ReplicaCVSample,
+    filter_replica_samples,
+    samples_to_arrays,
+)
 from tps_cofolding.evaluation.tps_runner import atomic_write_json
 from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     effective_sample_size_np,
@@ -27,12 +32,15 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "compute_replica0_cv_dump",
+    "compute_all_replicas_cv_dump",
     "parse_dump_cvs",
     "resolve_dump_cv_indices",
     "stored_replica0_cv_names",
     "try_write_replica0_cv_dump",
+    "try_write_all_replicas_cv_dump",
     "validate_dump_cvs_known",
     "write_replica0_cv_dump_json",
+    "write_all_replicas_cv_dump_json",
     "write_replica0_cv_dump_png",
 ]
 
@@ -332,4 +340,143 @@ def try_write_replica0_cv_dump(
         return payload
     except Exception as exc:
         logger.warning("Replica-0 CV dump failed: %s", exc)
+        return None
+
+
+def compute_all_replicas_cv_dump(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    dump_cvs: Sequence[str],
+    stored_cv_names: Sequence[str],
+    sigma: Sequence[float] | float,
+    grid_min: Sequence[float] | float = (-3.14, -3.14),
+    grid_max: Sequence[float] | float = (3.14, 3.14),
+    n_bins: Sequence[int] | int = (72, 72),
+    burnin_fraction: float = 0.1,
+    period: Sequence[float] | float | None = None,
+    mintozero: bool = True,
+) -> dict[str, Any]:
+    """Pooled + per-replica 2D sample density for multi-replica OneOPES runs."""
+    rows = filter_replica_samples(samples)
+    if not rows:
+        raise ValueError("no all-replica samples for CV dump")
+
+    replica_indices = sorted({row.replica_idx for row in rows})
+    n_replicas = len(replica_indices)
+    by_replica: dict[int, list[ReplicaCVSample]] = {idx: [] for idx in replica_indices}
+    for row in rows:
+        by_replica[row.replica_idx].append(row)
+
+    pooled_payload = compute_replica0_cv_dump(
+        rows,
+        dump_cvs=dump_cvs,
+        stored_cv_names=stored_cv_names,
+        sigma=sigma,
+        grid_min=grid_min,
+        grid_max=grid_max,
+        n_bins=n_bins,
+        burnin_fraction=burnin_fraction,
+        period=period,
+        mintozero=mintozero,
+    )
+
+    per_replica_density: dict[str, list[list[float]]] = {}
+    per_replica_counts: dict[str, int] = {}
+    dump_names = [str(c) for c in dump_cvs]
+    indices = resolve_dump_cv_indices(dump_names, [str(c) for c in stored_cv_names])
+    g0_min, g1_min = _as_pair_float(grid_min, default=-3.14)
+    g0_max, g1_max = _as_pair_float(grid_max, default=3.14)
+    n0, n1 = _as_pair_int(n_bins, default=72)
+    edges0 = np.linspace(g0_min, g0_max, n0 + 1)
+    edges1 = np.linspace(g1_min, g1_max, n1 + 1)
+
+    for idx, rep_rows in by_replica.items():
+        n_total = len(rep_rows)
+        start = min(n_total, max(0, int(math.ceil(float(burnin_fraction) * n_total))))
+        kept = rep_rows[start:]
+        per_replica_counts[str(idx)] = len(kept)
+        if not kept:
+            per_replica_density[str(idx)] = np.zeros((n1, n0), dtype=np.float64).tolist()
+            continue
+        cv = np.asarray([s.cv for s in kept], dtype=np.float64)
+        sample_2d = cv[:, indices]
+        hist, _, _ = np.histogram2d(
+            sample_2d[:, 0],
+            sample_2d[:, 1],
+            bins=[edges0, edges1],
+            density=True,
+        )
+        per_replica_density[str(idx)] = hist.T.tolist()
+
+    return {
+        **pooled_payload,
+        "scope": "all_replicas",
+        "n_replicas": n_replicas,
+        "replica_indices": replica_indices,
+        "n_samples_total": int(pooled_payload.get("n_total", 0)),
+        "n_samples_pooled": int(pooled_payload.get("n_samples", 0)),
+        "per_replica_n_samples": per_replica_counts,
+        "per_replica_density": per_replica_density,
+        "samples": [
+            {
+                "replica_idx": int(row.replica_idx),
+                "mc_step": int(row.mc_step),
+                "cv": list(row.cv),
+                "explore_bias_kbt": float(row.explore_bias_kbt),
+            }
+            for row in rows
+        ],
+    }
+
+
+def write_all_replicas_cv_dump_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomically write all-replica dump payload."""
+    serializable = {
+        k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in payload.items()
+    }
+    atomic_write_json(path, serializable)
+
+
+def try_write_all_replicas_cv_dump(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    out_json: Path,
+    dump_cvs: Sequence[str],
+    stored_cv_names: Sequence[str],
+    fes_cfg: dict[str, Any],
+    bias_sigma: Any = 0.2,
+    n_replicas: int,
+) -> dict[str, Any] | None:
+    """Write pooled all-replica CV dump when ``n_replicas > 1``."""
+    if int(n_replicas) <= 1:
+        return None
+    if len(dump_cvs) < 2:
+        return None
+    if not samples:
+        logger.warning("Skipping all-replica CV dump: no samples")
+        return None
+    try:
+        sigma = fes_cfg.get("dump_sigma", bias_sigma)
+        payload = compute_all_replicas_cv_dump(
+            samples,
+            dump_cvs=dump_cvs,
+            stored_cv_names=stored_cv_names,
+            sigma=sigma,
+            grid_min=fes_cfg.get("dump_grid_min", (-3.14, -3.14)),
+            grid_max=fes_cfg.get("dump_grid_max", (3.14, 3.14)),
+            n_bins=fes_cfg.get("dump_n_bins", (72, 72)),
+            burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
+            period=fes_cfg.get("dump_period", fes_cfg.get("period")),
+        )
+        write_all_replicas_cv_dump_json(out_json, payload)
+        logger.info(
+            "All-replica CV dump JSON: %s n_replicas=%s n_pooled=%s dump_cvs=%s",
+            out_json,
+            payload.get("n_replicas"),
+            payload.get("n_samples_pooled"),
+            list(dump_cvs),
+        )
+        return payload
+    except Exception as exc:
+        logger.warning("All-replica CV dump failed: %s", exc)
         return None

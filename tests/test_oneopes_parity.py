@@ -54,12 +54,33 @@ def test_cadence_rejects_inverted_exchange() -> None:
         validate_oneopes_cadence(leading_pace=5000, exchange_interval=5000)
 
 
-def test_alanine_campaign_paper_cadence() -> None:
+def test_alanine_campaign_boltz_tps_cadence() -> None:
     campaign = load_campaign_yaml(repo_root() / "data/campaigns/studies/oneopes_alanine.yaml")
-    assert campaign["bias"]["cvs"] == ["psi"]
-    assert campaign["bias"]["params"]["sigma"] == pytest.approx(0.2)
-    assert campaign["bias"]["pace"] == 5000
-    assert campaign["replicas"]["exchange_interval"] == 500
+    assert campaign["bias"]["cvs"] == ["phi", "psi"]
+    assert campaign["bias"]["pace"] == 1
+    assert campaign["bias"]["params"]["biasfactor"] == pytest.approx(10.0)
+    # pace=1 → paper-relative exchange_interval = pace//10 = 1
+    assert campaign["replicas"]["exchange_interval"] == 1
+    validate_oneopes_cadence(
+        leading_pace=campaign["bias"]["pace"],
+        exchange_interval=campaign["replicas"]["exchange_interval"],
+    )
+
+
+def test_alanine_cv_tempering_boltz_tps_cadence() -> None:
+    campaign = load_campaign_yaml(
+        repo_root() / "data/campaigns/studies/oneopes_alanine_cv_tempering.yaml",
+    )
+    assert campaign["bias"]["cvs"] == ["phi", "psi"]
+    assert campaign["bias"]["pace"] == 10
+    assert campaign["bias"]["params"]["biasfactor"] == pytest.approx(10.0)
+    assert campaign["replicas"]["exchange_interval"] == 1
+    assert float(campaign["study"]["reshuffle_prob"]) == pytest.approx(0.2)
+    assert campaign["study"]["fes"]["cv_names"] == ["phi", "psi"]
+    validate_oneopes_cadence(
+        leading_pace=campaign["bias"]["pace"],
+        exchange_interval=campaign["replicas"]["exchange_interval"],
+    )
 
 
 def test_alanine_multicv_campaign_has_aux_cvs() -> None:
@@ -87,6 +108,8 @@ def test_replica0_sample_collection_and_fes() -> None:
         collect_replica0_interval=1,
     )
     assert len(result.replica0_samples) == 6
+    assert len(result.all_replica_samples) == 12
+    assert {s.replica_idx for s in result.all_replica_samples} == {0, 1}
     samples = [
         Replica0Sample(mc_step=i, cv=(float(i) * 0.1,), explore_bias_kbt=0.5 + 0.01 * i)
         for i in range(100)
@@ -220,7 +243,7 @@ def test_shared_explore_rejected_for_torch_oneopes() -> None:
     """multiple_walkers mode shares explore bias and is invalid for torch OneOPES."""
     campaign = {
         "name": "test_oneopes_mw",
-        "system": {"benchmark": "alanine", "boltz_yaml": "data/boltz_yamls/alanine/ala2.yaml"},
+        "system": {"benchmark": "alanine", "boltz_yaml": "data/boltz_yamls/alanine/alanine_dipeptide.yaml"},
         "bias": {
             "engine": "torch",
             "method": "opes_explore",

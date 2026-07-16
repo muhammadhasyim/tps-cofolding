@@ -69,7 +69,7 @@ class BoltzHeunKernel:
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")
-        traj_frames, _, _, _, meta_list = self._core.generate_segment(
+        traj_frames, eps_list, r_list, t_list, meta_list = self._core.generate_segment(
             x_k,
             start_step,
             L,
@@ -79,4 +79,7 @@ class BoltzHeunKernel:
             meta_list,
             self._core._schedule,
             start_step,
+            eps_list=eps_list,
+            rot_list=r_list,
+            trans_list=t_list,
         )

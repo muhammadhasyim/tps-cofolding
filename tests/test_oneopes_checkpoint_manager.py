@@ -22,7 +22,7 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     unpack_run_state_payload,
     validate_resume_target,
 )
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample
+from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState
 
@@ -50,6 +50,20 @@ def _make_run_state(*, completed_round: int = 10) -> OneOPESRunState:
         replica0_terminals=[replicas[0].path.terminal.detach().clone()],
         replica0_samples=[
             Replica0Sample(mc_step=completed_round, cv=(0.5,), explore_bias_kbt=0.1),
+        ],
+        all_replica_samples=[
+            ReplicaCVSample(
+                replica_idx=0,
+                mc_step=completed_round,
+                cv=(0.5,),
+                explore_bias_kbt=0.1,
+            ),
+            ReplicaCVSample(
+                replica_idx=1,
+                mc_step=completed_round,
+                cv=(1.5,),
+                explore_bias_kbt=0.2,
+            ),
         ],
         progress=OneOPESProgress(
             n_shoot=20,
@@ -113,6 +127,8 @@ def test_pack_unpack_roundtrip() -> None:
     assert restored.exchange_round == 1
     assert len(restored.replicas) == 2
     assert restored.replica0_samples[0].explore_bias_kbt == pytest.approx(0.1)
+    assert len(restored.all_replica_samples) == 2
+    assert restored.all_replica_samples[1].replica_idx == 1
     torch.testing.assert_close(
         restored.replicas[0].path.trajectory,
         run_state.replicas[0].path.trajectory,

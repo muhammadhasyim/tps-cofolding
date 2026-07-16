@@ -60,6 +60,9 @@ def _assert_states_match(full: OneOPESRunState, split: OneOPESRunState) -> None:
     assert len(full.replica0_samples) == len(split.replica0_samples)
     for left, right in zip(full.replica0_samples, split.replica0_samples, strict=True):
         assert left == right
+    assert len(full.all_replica_samples) == len(split.all_replica_samples)
+    for left, right in zip(full.all_replica_samples, split.all_replica_samples, strict=True):
+        assert left == right
     assert len(full.replicas) == len(split.replicas)
     for left_rep, right_rep in zip(full.replicas, split.replicas, strict=True):
         assert torch.equal(_terminal_tensor(left_rep), _terminal_tensor(right_rep))

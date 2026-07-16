@@ -167,10 +167,16 @@ def build_boltzmann_energy_fn(
     amaro_bead_assignment: AmaroBeadAssignment | None = None,
     all_atom_topology: Any | None = None,
     device: str | object = "cpu",
+    amaro_device: str | object | None = None,
     cache_dir: Path | str | None = None,
     repo: Path | None = None,
 ) -> tuple[Any | None, dict[str, Any]]:
-    """Build optional ``energy_fn`` and metadata for Boltzmann-sampling TPS."""
+    """Build optional ``energy_fn`` and metadata for Boltzmann-sampling TPS.
+
+    AMARO scoring uses ``amaro_device`` when set, otherwise ``device`` (no longer
+    forced to CPU). Pass ``amaro_device="cpu"`` to restore the previous default
+    on nodes where torchmd-net GPU kernels are unavailable.
+    """
     resolved = resolve_energy_backend(energy_backend, capability)
     meta: dict[str, Any] = {
         "energy_backend_requested": energy_backend,
@@ -197,7 +203,9 @@ def build_boltzmann_energy_fn(
             raise ValueError("AMARO energy backend requires all_atom_topology or amaro_bead_assignment")
         beads = _amaro_bead_assignment_from_topology(all_atom_topology)
 
-    energy_device: str | object = "cpu" if resolved == "amaro" else device
+    energy_device: str | object = (
+        amaro_device if (resolved == "amaro" and amaro_device is not None) else device
+    )
 
     energy_fn = build_energy_fn(
         capability,

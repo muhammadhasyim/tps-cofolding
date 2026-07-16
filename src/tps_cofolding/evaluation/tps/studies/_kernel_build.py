@@ -18,6 +18,7 @@ BenchmarkName = Literal["torchmd", "trypsin", "mdd"]
 __all__ = [
     "BenchmarkName",
     "build_live_boltz_kernel",
+    "build_oneopes_boltzmann_energy_fn",
     "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
     "build_study_energy_fn",
@@ -150,6 +151,7 @@ def build_study_cv_fn_with_context(
 
     if benchmark == "alanine":
         from tps_cofolding.evaluation.alanine_dipeptide_cvs import (
+            atom_keys_from_boltz_bundle,
             make_alanine_oneopes_cv_fn,
             make_alanine_ramachandran_cv_fn,
         )
@@ -157,8 +159,7 @@ def build_study_cv_fn_with_context(
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("alanine CV build requires kernel_context with session")
         session = kernel_context["session"]
-        aa_topo = getattr(session.bundle, "all_atom_topology", None)
-        atom_keys = aa_topo.atom_keys if aa_topo is not None else []
+        atom_keys = atom_keys_from_boltz_bundle(session.bundle)
         leading = composite_cv_names_for_bias(bias_cfg)
         aux = [n for n in cv_names if n not in leading]
         if aux:
@@ -288,3 +289,57 @@ def build_study_energy_fn(
         f"multithermal OneOPES requires a resolvable physical energy backend; "
         f"got {energy_backend!r}",
     )
+
+
+def build_oneopes_boltzmann_energy_fn(
+    campaign_cfg: dict[str, Any],
+    kernel_context: dict[str, Any] | None,
+    *,
+    device: str | None = None,
+) -> tuple[Callable[[torch.Tensor], torch.Tensor] | None, dict[str, Any]]:
+    """Build AMARO/GB Boltzmann ``energy_fn`` for non-multithermal OneOPES studies.
+
+    Returns ``(None, meta)`` when ``system.energy_backend`` is missing or ``none``.
+    Requires ``kernel_context["session"]`` for Boltz bead assignment / capability.
+    """
+    system = campaign_cfg.get("system") or {}
+    requested = campaign_cfg.get("energy_backend") or system.get("energy_backend")
+    meta: dict[str, Any] = {
+        "energy_backend_requested": requested,
+        "energy_backend_resolved": None,
+    }
+    if requested is None or str(requested).strip().lower() in {"", "none"}:
+        return None, meta
+
+    if kernel_context is None or kernel_context.get("session") is None:
+        raise ValueError(
+            "build_oneopes_boltzmann_energy_fn requires kernel_context with a Boltz session "
+            f"(energy_backend={requested!r})",
+        )
+
+    from tps_cofolding.evaluation.tps.backend_setup import (
+        assign_amaro_bead_types_from_boltz_feats,
+        build_boltzmann_energy_fn,
+        capability_for_eval_session,
+    )
+    from tps_cofolding.paths import repo_root
+
+    session = kernel_context["session"]
+    capability = capability_for_eval_session(session, "boltz2")
+    amaro_beads = assign_amaro_bead_types_from_boltz_feats(session.bundle.batch)
+    resolved_device = (
+        str(system["amaro_device"])
+        if system.get("amaro_device") is not None
+        else (device or str(getattr(session, "device", "cpu")))
+    )
+    energy_fn, energy_meta = build_boltzmann_energy_fn(
+        capability,
+        energy_backend=str(requested).strip().lower(),  # type: ignore[arg-type]
+        amaro_bead_assignment=amaro_beads,
+        all_atom_topology=getattr(session.bundle, "all_atom_topology", None),
+        device=resolved_device,
+        amaro_device=resolved_device,
+        repo=repo_root(),
+    )
+    meta.update(energy_meta)
+    return energy_fn, meta

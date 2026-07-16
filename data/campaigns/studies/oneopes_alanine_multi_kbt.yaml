@@ -9,8 +9,8 @@
 name: oneopes_alanine_multi_kbt
 system:
   benchmark: alanine
-  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
-  boltz_prep_dir: cache/boltz_prep/alanine
+  boltz_yaml: data/boltz_yamls/alanine/alanine_dipeptide.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine_capped
   diffusion_steps: 32
   energy_backend: none
 rollout:
@@ -36,15 +36,17 @@ bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 5000
-  cvs: [psi]
+  pace: 1
+  cvs: [phi, psi]
   params:
     barrier: 50.0
-    sigma: 0.2
+    biasfactor: 10.0
+    sigma: [0.2, 0.2]
+    cv_period: [6.283185307179586, 6.283185307179586]
 replicas:
   # Heterogeneous kBT: Eq. 3 swaps are skipped (see replica_exchange.py).
   # Also exchange_interval=500 > typical n_rounds, so swaps won't fire in short runs.
-  exchange_interval: 500
+  exchange_interval: 1
   configs:
     - kbt: 2.4943398
     - kbt: 2.5193398

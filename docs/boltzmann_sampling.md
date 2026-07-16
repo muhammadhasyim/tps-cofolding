@@ -9,7 +9,20 @@ a classical or neural potential:
 log_ratio = -(ΔU)/kBT + log(exp(-(ΔV)/kBT))
 ```
 
-The terminal frames are distributed `∝ exp(-β (U + V))`. Importance weights
+**Approximate MH** (`study.pathwise_mh: false`): terminal acceptance
+`α = min(1, exp(-β(ΔU+ΔV)))` with Case-A reactive reject and no proposal
+ratio — physics-weighted generative MCMC, not exact `π_U`.
+
+**Exact pathwise MH** (`study.pathwise_mh: true`, default on the AMARO alanine
+study): extended-state acceptance
+`α = A(X') min(1, exp(-β(ΔU+ΔV) + Δlog q_fwd + Δlog K_rev))` where
+`K_rev` scores Boltz churn ε and SE(3) translation t (Haar rotation cancels;
+centering / Heun / `alignment_reverse_diff` are deterministic `F`). See
+`notes/pathwise_boltzmann_tps_mh.tex` and
+`tps_cofolding.evaluation.tps.pathwise_mh`.
+
+Under exact pathwise MH, terminal frames target `∝ exp(-β (U + V))`.
+Importance weights
 
 ```
 w_i = exp(+β V(s_i))
@@ -116,8 +129,9 @@ python scripts/smoke_decaf_amaro_tps.py \\
 
 DeCAF checkpoint: Hugging Face `genesisml/decaf` → `.cache/decaf/decaf_ckpt.ckpt`.
 Install AMARO deps: ``pixi install`` (includes ``torchmd-net``, ``huggingface_hub``).
-AMARO scoring defaults to **CPU** (avoids torchmd-net Triton compile requirements on
-some GPU nodes); the cofolding kernel may still run on GPU.
+AMARO scoring uses the study/eval ``device`` by default (or ``system.amaro_device`` /
+``amaro_device=``). Pass ``amaro_device=cpu`` if torchmd-net GPU kernels fail on a
+node; the cofolding kernel may still run on GPU.
 
 ### Chignolin Hill-CV FES (Asp3N–Gly7O × Asp3N–Thr8O)
 

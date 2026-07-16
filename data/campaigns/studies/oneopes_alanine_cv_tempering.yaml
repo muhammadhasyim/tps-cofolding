@@ -1,13 +1,21 @@
 # Alanine dipeptide: CV-space parallel tempering on the Boltz generative model.
 # One shared OPES-Explore bias V(s); replicas differ by bias_scale (effective
-# temperature) at uniform kBT. Eq. 3 replica exchange mixes paths across scales.
+# temperature) at uniform kBT.
+#
+# Prior-exploration cadence (not MD PACE=5000):
+#   - pace=10: one multi-walker deposit tick every 10 MC rounds (avoids ε-freeze)
+#   - exchange_interval = pace//10 = 1 (paper-relative: exchange ≥ deposit rate)
+#   - reshuffle_prob=0.2: independence moves recover i.i.d. prior jumps
+#   - shared bias uses update_batch (num_walkers=n_replicas), not 8× pace ticks
 name: oneopes_alanine_cv_tempering
 system:
   benchmark: alanine
-  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
-  boltz_prep_dir: cache/boltz_prep/alanine
+  boltz_yaml: data/boltz_yamls/alanine/alanine_dipeptide.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine_capped
   diffusion_steps: 32
   energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
 rollout:
   n_sde_steps: 32
   integrator: heun
@@ -18,6 +26,8 @@ adjoint_sde:
   schedule_sigma_min: 0.032
 study:
   seed: 20260710
+  reshuffle_prob: 0.2
+  shoot_min_frac: 0.0
   checkpoint:
     enabled: true
     interval_rounds: 10000
@@ -27,8 +37,8 @@ study:
   native_cache_dir: cache/bm_targets/alanine
   native_pdb: third_party/plumed_studies/oneopes/Alanine/OneOPES/0/input.ala2.pdb
   fes:
-    reweight_cv: psi
-    cv_names: [psi]
+    reweight_cv: phi
+    cv_names: [phi, psi]
     dump_cvs: [phi, psi]
     dump_grid_min: [-3.14, -3.14]
     dump_grid_max: [3.14, 3.14]
@@ -44,14 +54,16 @@ bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 5000
-  cvs: [psi]
+  pace: 10
+  cvs: [phi, psi]
   params:
     barrier: 50.0
-    sigma: 0.2
+    biasfactor: 10.0
+    sigma: [0.2, 0.2]
+    cv_period: [6.283185307179586, 6.283185307179586]
 replicas:
   mode: cv_tempering
-  exchange_interval: 10
+  exchange_interval: 1
   configs:
     - kbt: 2.4943398
       bias_scale: 1.0

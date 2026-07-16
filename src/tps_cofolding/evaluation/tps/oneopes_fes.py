@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import torch
@@ -20,9 +20,21 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
 
 __all__ = [
     "Replica0Sample",
+    "ReplicaCVSample",
     "compute_replica0_reweight_fes",
+    "filter_replica_samples",
     "samples_to_arrays",
 ]
+
+
+@dataclass(frozen=True)
+class ReplicaCVSample:
+    """One replica terminal-CV observation (any replica index)."""
+
+    replica_idx: int
+    mc_step: int
+    cv: tuple[float, ...]
+    explore_bias_kbt: float
 
 
 @dataclass(frozen=True)
@@ -34,21 +46,57 @@ class Replica0Sample:
     explore_bias_kbt: float
 
 
+def filter_replica_samples(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    replica_idx: int | None = None,
+) -> list[ReplicaCVSample]:
+    """Return :class:`ReplicaCVSample` rows, optionally filtered by replica."""
+    out: list[ReplicaCVSample] = []
+    for item in samples:
+        if isinstance(item, ReplicaCVSample):
+            row = item
+        elif isinstance(item, Replica0Sample):
+            row = ReplicaCVSample(
+                replica_idx=0,
+                mc_step=item.mc_step,
+                cv=item.cv,
+                explore_bias_kbt=item.explore_bias_kbt,
+            )
+        elif isinstance(item, dict):
+            row = ReplicaCVSample(
+                replica_idx=int(item.get("replica_idx", 0)),
+                mc_step=int(item["mc_step"]),
+                cv=tuple(float(v) for v in item["cv"]),
+                explore_bias_kbt=float(item["explore_bias_kbt"]),
+            )
+        else:
+            continue
+        if replica_idx is None or row.replica_idx == replica_idx:
+            out.append(row)
+    return out
+
+
 def samples_to_arrays(
-    samples: tuple[Replica0Sample, ...] | list[Replica0Sample],
+    samples: (
+        tuple[Replica0Sample | ReplicaCVSample, ...]
+        | list[Replica0Sample | ReplicaCVSample]
+        | Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]]
+    ),
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(times, cv, bias_kbt)`` arrays from replica-0 samples."""
-    if not samples:
+    """Return ``(times, cv, bias_kbt)`` arrays from replica CV samples."""
+    rows = filter_replica_samples(list(samples))
+    if not rows:
         return (
             np.empty(0, dtype=np.float64),
             np.empty((0, 0), dtype=np.float64),
             np.empty(0, dtype=np.float64),
         )
-    times = np.asarray([s.mc_step for s in samples], dtype=np.float64)
-    cv = np.asarray([s.cv for s in samples], dtype=np.float64)
+    times = np.asarray([s.mc_step for s in rows], dtype=np.float64)
+    cv = np.asarray([s.cv for s in rows], dtype=np.float64)
     if cv.ndim == 1:
         cv = cv.reshape(-1, 1)
-    bias = np.asarray([s.explore_bias_kbt for s in samples], dtype=np.float64)
+    bias = np.asarray([s.explore_bias_kbt for s in rows], dtype=np.float64)
     return times, cv, bias
 
 

@@ -16,7 +16,7 @@ from typing import Any, Sequence
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample
+from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState
 from tps_cofolding.physics.bias.checkpoint import (
@@ -62,6 +62,7 @@ except ImportError:
         exchange_round: int
         replica0_terminals: list[torch.Tensor]
         replica0_samples: list[Replica0Sample]
+        all_replica_samples: list[ReplicaCVSample]
         progress: OneOPESProgress
         event_stats: list[dict[str, Any]] | None = None
 
@@ -451,6 +452,15 @@ def pack_run_state_payload(
         }
         for sample in run_state.replica0_samples
     ]
+    all_samples_payload = [
+        {
+            "replica_idx": int(sample.replica_idx),
+            "mc_step": int(sample.mc_step),
+            "cv": list(sample.cv),
+            "explore_bias_kbt": float(sample.explore_bias_kbt),
+        }
+        for sample in run_state.all_replica_samples
+    ]
 
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -459,6 +469,7 @@ def pack_run_state_payload(
         "replicas": replicas_payload,
         "replica0_terminals": [_cpu_tensor(t) for t in run_state.replica0_terminals],
         "replica0_samples": samples_payload,
+        "all_replica_samples": all_samples_payload,
         "progress": _serialize_progress(run_state.progress),
         "bias_graph": _serialize_bias_graph(bias_graph),
     }
@@ -504,6 +515,16 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         for item in payload.get("replica0_samples", [])
     ]
 
+    all_samples = [
+        ReplicaCVSample(
+            replica_idx=int(item["replica_idx"]),
+            mc_step=int(item["mc_step"]),
+            cv=tuple(float(v) for v in item["cv"]),
+            explore_bias_kbt=float(item["explore_bias_kbt"]),
+        )
+        for item in payload.get("all_replica_samples", [])
+    ]
+
     terminals_raw = payload.get("replica0_terminals", [])
     terminals = [
         t if isinstance(t, torch.Tensor) else torch.as_tensor(t)
@@ -516,6 +537,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         exchange_round=int(payload["exchange_round"]),
         replica0_terminals=terminals,
         replica0_samples=samples,
+        all_replica_samples=all_samples,
         progress=_deserialize_progress(payload.get("progress", {})),
         event_stats=payload.get("event_stats"),
     )

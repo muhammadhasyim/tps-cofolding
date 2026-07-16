@@ -102,6 +102,10 @@ def path_from_segment(
     meta_list: list[dict[str, Any]],
     schedule: list[Any] | None,
     start_step: int,
+    *,
+    eps_list: list[torch.Tensor] | None = None,
+    rot_list: list[torch.Tensor] | None = None,
+    trans_list: list[torch.Tensor] | None = None,
 ) -> "TPSPath":
     """Convert sampler-core segment output to :class:`TPSPath`."""
     from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -113,4 +117,36 @@ def path_from_segment(
         meta_list,
         device=trajectory.device,
     )
-    return TPSPath(trajectory=trajectory, sigmas=sigmas)
+    step_eps = None
+    step_noise_var = None
+    step_rot = None
+    step_trans = None
+    if eps_list is not None and meta_list:
+        if len(eps_list) != len(meta_list):
+            raise ValueError(
+                f"eps_list length {len(eps_list)} != meta_list length {len(meta_list)}",
+            )
+        step_eps = torch.stack(eps_list, dim=0)
+        step_noise_var = torch.tensor(
+            [float(m.get("noise_var", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
+    if rot_list is not None and trans_list is not None:
+        if len(rot_list) != len(meta_list) or len(trans_list) != len(meta_list):
+            raise ValueError(
+                "rot_list/trans_list length must match meta_list "
+                f"(got {len(rot_list)}, {len(trans_list)}, {len(meta_list)})",
+            )
+        step_rot = torch.stack(rot_list, dim=0)
+        step_trans = torch.stack(trans_list, dim=0)
+    elif rot_list is not None or trans_list is not None:
+        raise ValueError("rot_list and trans_list must both be set or both None")
+    return TPSPath(
+        trajectory=trajectory,
+        sigmas=sigmas,
+        step_eps=step_eps,
+        step_noise_var=step_noise_var,
+        step_rot=step_rot,
+        step_trans=step_trans,
+    )

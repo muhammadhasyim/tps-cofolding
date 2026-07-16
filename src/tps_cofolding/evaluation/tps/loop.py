@@ -83,7 +83,42 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         [prefix.sigmas[:k].to(device=device), suffix.sigmas.to(device=device)],
         dim=0,
     )
-    return TPSPath(trajectory=trajectory, sigmas=sigmas)
+    step_eps = None
+    step_noise_var = None
+    step_rot = None
+    step_trans = None
+    if prefix.step_eps is not None and suffix.step_eps is not None:
+        # Prefix contributes steps 0..k-1; suffix contributes its own steps.
+        step_eps = torch.cat(
+            [prefix.step_eps[:k].to(device=device), suffix.step_eps.to(device=device)],
+            dim=0,
+        )
+        assert prefix.step_noise_var is not None and suffix.step_noise_var is not None
+        step_noise_var = torch.cat(
+            [
+                prefix.step_noise_var[:k].to(device=device),
+                suffix.step_noise_var.to(device=device),
+            ],
+            dim=0,
+        )
+    if prefix.step_rot is not None and suffix.step_rot is not None:
+        assert prefix.step_trans is not None and suffix.step_trans is not None
+        step_rot = torch.cat(
+            [prefix.step_rot[:k].to(device=device), suffix.step_rot.to(device=device)],
+            dim=0,
+        )
+        step_trans = torch.cat(
+            [prefix.step_trans[:k].to(device=device), suffix.step_trans.to(device=device)],
+            dim=0,
+        )
+    return TPSPath(
+        trajectory=trajectory,
+        sigmas=sigmas,
+        step_eps=step_eps,
+        step_noise_var=step_noise_var,
+        step_rot=step_rot,
+        step_trans=step_trans,
+    )
 
 
 def _record_step_diag(
@@ -213,8 +248,11 @@ def tps_step(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
     step_diag: dict[str, Any] | None = None,
+    reshuffle: bool = False,
+    deposit_bias: bool = True,
+    path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
-    """One forward-shooting TPS step with optional bias terminal tilt.
+    """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
     kMC semantics: ``mc_step`` is one proposal-move time tick regardless of
     whether the move is accepted. If a bias + ``cv_fn`` are given,
@@ -224,19 +262,16 @@ def tps_step(
     internal step/PACE counter in lockstep with proposal-move time. Pass the
     previous call's returned ``cv_committed`` back in as ``cv_committed`` to
     avoid recomputing ``cv_fn`` on the held (unchanged) state when rejecting.
+
+    When ``reshuffle=True``, regenerates a full independence path instead of
+    forward-shooting from a random index.
+
+    When ``path_mh_log_ratio_fn`` is set, its return value
+    ``Δlog q_fwd + Δlog K_rev`` is added to the Metropolis log-ratio (exact
+    pathwise MH; see ``pathwise_mh`` and ``notes/pathwise_boltzmann_tps_mh.tex``).
     """
     L = current_path.n_steps
     rng = rng or random.Random()
-
-    if shoot_index is None:
-        if L == 0:
-            k = 0
-        elif L == 1:
-            k = 1
-        else:
-            k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
-    else:
-        k = int(shoot_index)
 
     use_bias = opes_bias is not None and cv_fn is not None
     from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
@@ -247,13 +282,30 @@ def tps_step(
     if use_bias and cv_old is None:
         cv_old = cv_fn(current_path.terminal)
 
-    x_k = current_path.trajectory[k]
-    suffix = kernel.generate_suffix(x_k, start_step=k)
-    candidate = _splice_path(current_path, suffix, k)
-    if current_sigmas is not None:
-        candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
-    else:
+    shoot_k = 0
+    if reshuffle:
+        candidate = kernel.generate_path(batch_size=current_path.terminal.shape[0])
         candidate_sigmas = _sigmas_list(candidate)
+        shoot_k = 0
+    else:
+        if shoot_index is None:
+            if L == 0:
+                k = 0
+            elif L == 1:
+                k = 1
+            else:
+                k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
+        else:
+            k = int(shoot_index)
+        shoot_k = k
+
+        x_k = current_path.trajectory[k]
+        suffix = kernel.generate_suffix(x_k, start_step=k)
+        candidate = _splice_path(current_path, suffix, k)
+        if current_sigmas is not None:
+            candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
+        else:
+            candidate_sigmas = _sigmas_list(candidate)
 
     if not _is_reactive(
         candidate_sigmas,
@@ -261,24 +313,31 @@ def tps_step(
         sigma_b_range=sigma_b_range,
         reactivity_fn=reactivity_fn,
     ):
-        if use_bias:
+        if use_bias and deposit_bias:
             opes_bias.update(_leading_cv_for_bias(cv_old, leading_ndim), mc_step)
         _record_step_diag(step_diag, reject_reason="non_reactive")
         return current_path, False, float("-inf"), cv_old
 
     if basin_fn is not None and not basin_fn(candidate.terminal):
-        if use_bias:
+        if use_bias and deposit_bias:
             opes_bias.update(_leading_cv_for_bias(cv_old, leading_ndim), mc_step)
         _record_step_diag(
             step_diag,
             reject_reason="basin",
-            clash_count=_terminal_clash_count(candidate.terminal),
+            clash_count=(
+                _terminal_clash_count(candidate.terminal)
+                if step_diag is not None
+                else None
+            ),
         )
         return current_path, False, float("-inf"), cv_old
 
     log_ratio = 0.0
     cv_new: CVValue | None = None
-    clash_new = _terminal_clash_count(candidate.terminal)
+    # Clash count is diagnostic-only; skip the host sync on the hot path.
+    clash_new = (
+        _terminal_clash_count(candidate.terminal) if step_diag is not None else None
+    )
     delta_u: float | None = None
     u_old_val: float | None = None
     u_new_val: float | None = None
@@ -324,6 +383,16 @@ def tps_step(
             e_old = energy_fn(current_path.terminal)
             e_new = energy_fn(candidate.terminal)
             opes_factor = opes_factor * aux_bias.compute_acceptance_factor(e_old, e_new)
+        if path_mh_log_ratio_fn is not None:
+            path_log = float(
+                path_mh_log_ratio_fn(current_path, candidate, shoot_k),
+            )
+            path_log = max(min(path_log, 80.0), -80.0)
+            opes_factor = opes_factor * torch.exp(
+                torch.tensor(path_log, device=opes_factor.device, dtype=opes_factor.dtype),
+            )
+            if step_diag is not None:
+                step_diag["path_mh_log_ratio"] = path_log
         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
     elif energy_fn is not None:
         if kbt is None or kbt <= 0:
@@ -334,7 +403,27 @@ def tps_step(
         u_new_val = float(u_new.detach().cpu().item())
         delta_u = u_new_val - u_old_val
         energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
+        if path_mh_log_ratio_fn is not None:
+            path_log = float(
+                path_mh_log_ratio_fn(current_path, candidate, shoot_k),
+            )
+            path_log = max(min(path_log, 80.0), -80.0)
+            energy_factor = energy_factor * torch.exp(
+                torch.tensor(
+                    path_log,
+                    device=energy_factor.device,
+                    dtype=energy_factor.dtype,
+                ),
+            )
+            if step_diag is not None:
+                step_diag["path_mh_log_ratio"] = path_log
         accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
+    elif path_mh_log_ratio_fn is not None:
+        path_log = float(path_mh_log_ratio_fn(current_path, candidate, shoot_k))
+        if step_diag is not None:
+            step_diag["path_mh_log_ratio"] = path_log
+        accepted = _metropolis_accept_log_ratio(path_log, rng)
+        log_ratio = path_log
     else:
         accepted = True
 
@@ -352,7 +441,7 @@ def tps_step(
 
     if accepted and pre_opes_update_callback is not None:
         pre_opes_update_callback(result)
-    if use_bias:
+    if use_bias and deposit_bias:
         if is_composite:
             e_commit = _physical_energy_scalar(energy_fn, result.terminal)
             aux_commit = _aux_dict_from_cv(
@@ -598,8 +687,14 @@ def _cv_batch(
     cv_fn: Callable[[torch.Tensor], torch.Tensor],
     terminals: torch.Tensor,
 ) -> torch.Tensor:
-    """Evaluate ``cv_fn`` on each walker's terminal ``(R, N, 3) -> (R, D)``."""
-    outs = [cv_fn(terminals[i]).reshape(-1) for i in range(terminals.shape[0])]
+    """Evaluate ``cv_fn`` on each walker's terminal ``(R, N, 3) -> (R, D)``.
+
+    Passes ``(1, N, 3)`` slices so CV functions match serial ``tps_step``
+    (which receives ``path.terminal`` with an explicit batch axis).
+    """
+    outs = [
+        cv_fn(terminals[i : i + 1]).reshape(-1) for i in range(terminals.shape[0])
+    ]
     return torch.stack(outs, dim=0)
 
 

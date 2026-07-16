@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import random
 import secrets
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import compute_replica0_reweight_f
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
+    try_write_all_replicas_cv_dump,
     try_write_replica0_cv_dump,
     validate_dump_cvs_known,
 )
@@ -49,6 +51,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_boltz_kernel,
+    build_oneopes_boltzmann_energy_fn,
     build_oneopes_study_cv_fn,
     build_study_cv_fn_with_context,
     build_study_energy_fn,
@@ -102,6 +105,74 @@ def _resolve_master_seed(
     generated = secrets.randbits(63)
     logger.info("Generated master seed (record before sampling): %s", generated)
     return generated
+
+
+def _parse_cpu_list(raw: str) -> int:
+    """Parse Linux CPU list syntax (``0-3,8``) into a core count."""
+    n = 0
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            n += int(hi) - int(lo) + 1
+        else:
+            n += 1
+    return n
+
+
+def _effective_cpu_budget() -> int:
+    """Best-effort CPU count for this process (cgroup / affinity, else os.cpu_count).
+
+    Note: ``/proc/self/cpuset`` is a *cgroup path*, not a CPU list. Prefer
+    ``Cpus_allowed_list`` from ``/proc/self/status`` and cgroup v2
+    ``cpuset.cpus.effective``.
+    """
+    try:
+        status = Path("/proc/self/status")
+        if status.is_file():
+            for line in status.read_text(encoding="utf-8").splitlines():
+                if line.startswith("Cpus_allowed_list:"):
+                    n = _parse_cpu_list(line.split(":", 1)[1].strip())
+                    if n > 0:
+                        return n
+    except (OSError, ValueError):
+        pass
+
+    try:
+        cgroup_path = Path("/proc/self/cpuset")
+        if cgroup_path.is_file():
+            rel = cgroup_path.read_text(encoding="utf-8").strip()
+            for base in (Path("/sys/fs/cgroup"), Path("/sys/fs/cgroup/cpuset")):
+                for name in ("cpuset.cpus.effective", "cpuset.cpus"):
+                    candidate = base / rel.lstrip("/") / name if rel else base / name
+                    if not candidate.is_file():
+                        candidate = base / name
+                    if candidate.is_file():
+                        text = candidate.read_text(encoding="utf-8").strip()
+                        if text:
+                            n = _parse_cpu_list(text)
+                            if n > 0:
+                                return n
+    except (OSError, ValueError):
+        pass
+
+    return int(os.cpu_count() or 1)
+
+
+def _warn_cpu_oversubscription(n_replicas: int, n_walkers: int) -> None:
+    cpus = _effective_cpu_budget()
+    workers = max(1, int(n_replicas)) * max(1, int(n_walkers))
+    if cpus < workers:
+        logger.warning(
+            "CPU budget (%d cores in cpuset/cpu_count) is smaller than OneOPES "
+            "parallelism (%d replicas × %d walkers). Set OMP_NUM_THREADS=1 and "
+            "run a single study per GPU to avoid livelock.",
+            cpus,
+            n_replicas,
+            n_walkers,
+        )
 
 
 def _build_compatibility_spec(
@@ -493,17 +564,28 @@ def _build_cv_tempering_stacks(
     kbt0 = next(iter(kbts))
     shared_dir = work_dir / "shared_explore"
     shared_dir.mkdir(parents=True, exist_ok=True)
+    n = len(replica_cfg.replicas)
+    # Multi-walker bookkeeping: one pace tick deposits all replica CVs together.
+    explore_cfg_shared = {
+        **explore_cfg,
+        "kbt": kbt0,
+        "params": {
+            **dict(explore_cfg.get("params") or {}),
+            "num_walkers": int(n),
+        },
+    }
     shared = build_bias_from_config(
-        {**explore_cfg, "kbt": kbt0},
+        explore_cfg_shared,
         device=device,
         work_dir=shared_dir,
         mpi_comm=mpi_comm,
     )
+    if hasattr(shared, "num_walkers"):
+        shared.num_walkers = int(n)
     explore_biases = [
         ScaledExploreBias(shared, bias_scale=float(rep.bias_scale))
         for rep in replica_cfg.replicas
     ]
-    n = len(replica_cfg.replicas)
     return explore_biases, [None] * n, [()] * n
 
 
@@ -528,12 +610,20 @@ def run_oneopes_study(
     checkpoint_keep_last: int | None = None,
     resume: str | None = None,
     resume_from: str | Path | None = None,
+    reshuffle_prob: float | None = None,
     rank: int = 0,
     world_size: int = 1,
 ) -> dict[str, Any]:
     """Execute OneOPES replica exchange from a parsed campaign YAML."""
     replica_cfg = replica_configs_from_campaign(campaign)
+    _warn_cpu_oversubscription(len(replica_cfg.replicas), int(n_walkers))
     bias_cfg = resolve_bias_config_from_campaign(campaign)
+    study_block_early = campaign.get("study") or {}
+    if reshuffle_prob is None:
+        reshuffle_prob = float(study_block_early.get("reshuffle_prob", 0.0))
+    else:
+        reshuffle_prob = float(reshuffle_prob)
+    shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
 
     has_multithermal = any(
         rep.multithermal_temp_max is not None for rep in replica_cfg.replicas
@@ -672,6 +762,7 @@ def run_oneopes_study(
             benchmark=benchmark,
         )
 
+    energy_meta: dict[str, Any] = {}
     if energy_fn is None:
         energy_fn = build_study_energy_fn(campaign, replica_cfg)
         if energy_fn is not None:
@@ -684,6 +775,18 @@ def run_oneopes_study(
                 return_stateful_evaluators=True,
             )
             evaluator_owners.extend(owners)
+        else:
+            energy_fn, energy_meta = build_oneopes_boltzmann_energy_fn(
+                campaign,
+                kernel_context,
+                device=device,
+            )
+            if energy_fn is not None:
+                logger.info(
+                    "Boltzmann energy_fn enabled: resolved=%s amaro_device=%s",
+                    energy_meta.get("energy_backend_resolved"),
+                    energy_meta.get("amaro_device"),
+                )
     if has_multithermal and energy_fn is None:
         raise ValueError(
             "OneOPES multithermal replicas require a physical energy backend; "
@@ -728,22 +831,22 @@ def run_oneopes_study(
             explore_bias = explore_biases[0]
 
     expected_exchange = expected_exchange_interval(bias_cfg.pace)
-    try:
-        validate_oneopes_cadence(
-            leading_pace=bias_cfg.pace,
-            exchange_interval=replica_cfg.exchange_interval,
-            multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
-            if has_multithermal
-            else None,
-        )
-    except ValueError as exc:
-        logger.warning("%s", exc)
+    validate_oneopes_cadence(
+        leading_pace=bias_cfg.pace,
+        exchange_interval=replica_cfg.exchange_interval,
+        multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
+        if has_multithermal
+        else None,
+    )
     logger.info(
-        "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) multithermal_pace=%s",
+        "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
+        "multithermal_pace=%s reshuffle_prob=%s shoot_min_frac=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange,
         expected_multithermal_pace(bias_cfg.pace) if has_multithermal else "n/a",
+        reshuffle_prob,
+        shoot_min_frac,
     )
 
     if collect_replica0_interval is None:
@@ -863,6 +966,21 @@ def run_oneopes_study(
 
     additional_rounds = max(0, target_rounds - (initial_state.completed_round if initial_state else 0))
 
+    path_mh_log_ratio_fn = None
+    study_block = campaign.get("study") or {}
+    if bool(study_block.get("pathwise_mh", False)):
+        from tps_cofolding.evaluation.tps.pathwise_mh import (
+            make_exact_pathwise_log_ratio_fn,
+        )
+
+        path_mh_log_ratio_fn = make_exact_pathwise_log_ratio_fn()
+        logger.info(
+            "Exact pathwise MH enabled (study.pathwise_mh=true): "
+            "α = A min(1, exp[-β(ΔU+ΔV) + Δlog q_fwd + Δlog K_rev]) "
+            "with K_rev = churn × SE(3) translation (Haar cancels; "
+            "centering/Heun/align in F). See notes/pathwise_boltzmann_tps_mh.tex",
+        )
+
     runner_kwargs: dict[str, Any] = dict(
         kernel=kernel,
         cv_fn=cv_fn,
@@ -876,7 +994,11 @@ def run_oneopes_study(
         aux_cv_names=tuple(aux_names),
         rng=driver_rng,
         collect_replica0_interval=int(collect_replica0_interval),
+        reshuffle_prob=float(reshuffle_prob),
+        shoot_min_frac=float(shoot_min_frac),
     )
+    if path_mh_log_ratio_fn is not None:
+        runner_kwargs["path_mh_log_ratio_fn"] = path_mh_log_ratio_fn
     if explore_biases is not None:
         runner_kwargs["explore_biases"] = explore_biases
         runner_kwargs["shared_explore"] = shared_explore
@@ -913,17 +1035,46 @@ def run_oneopes_study(
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
-            if not dump_cvs:
-                return
-            try_write_replica0_cv_dump(
-                state.replica0_samples,
-                out_json=Path(gen_dir) / "replica0_cv_dump.json",
-                out_png=None,
-                dump_cvs=dump_cvs,
-                stored_cv_names=stored_cv_names_live,
-                fes_cfg=fes_cfg_live if isinstance(fes_cfg_live, dict) else {},
-                bias_sigma=explore_params.get("sigma", 0.2),
-            )
+            if dump_cvs:
+                try_write_replica0_cv_dump(
+                    state.replica0_samples,
+                    out_json=Path(gen_dir) / "replica0_cv_dump.json",
+                    out_png=None,
+                    dump_cvs=dump_cvs,
+                    stored_cv_names=stored_cv_names_live,
+                    fes_cfg=fes_cfg_live if isinstance(fes_cfg_live, dict) else {},
+                    bias_sigma=explore_params.get("sigma", 0.2),
+                )
+                try_write_all_replicas_cv_dump(
+                    state.all_replica_samples,
+                    out_json=Path(gen_dir) / "all_replicas_cv_dump.json",
+                    dump_cvs=dump_cvs,
+                    stored_cv_names=stored_cv_names_live,
+                    fes_cfg=fes_cfg_live if isinstance(fes_cfg_live, dict) else {},
+                    bias_sigma=explore_params.get("sigma", 0.2),
+                    n_replicas=len(state.replicas),
+                )
+            # Warn when explore bias has collapsed to the ε floor (no drive left).
+            try:
+                from tps_cofolding.evaluation.tps.prior_explore_metrics import (
+                    bias_v_contrast_kbt,
+                    warn_if_bias_saturated,
+                )
+                from tps_cofolding.evaluation.tps.replica_exchange import (
+                    ScaledExploreBias,
+                )
+
+                probe = None
+                if explore_biases:
+                    b0 = explore_biases[0]
+                    probe = b0.inner if isinstance(b0, ScaledExploreBias) else b0
+                if probe is not None and hasattr(probe, "evaluate"):
+                    _, _, contrast = bias_v_contrast_kbt(probe, n_bins=24)
+                    msg = warn_if_bias_saturated(contrast)
+                    if msg:
+                        logger.warning("%s (checkpoint=%s)", msg, Path(gen_dir).name)
+            except Exception as exc:  # noqa: BLE001 — diagnostic only
+                logger.debug("bias saturation check skipped: %s", exc)
 
         hooks = CheckpointRoundHooks(
             checkpoint_manager,
@@ -931,7 +1082,7 @@ def run_oneopes_study(
             interval_rounds=interval,
             target_rounds=target_rounds,
             plumed_biases=_collect_plumed_biases(explore_biases),
-            on_checkpoint=_on_checkpoint if dump_cvs else None,
+            on_checkpoint=_on_checkpoint,
         )
         runner_kwargs["hooks"] = hooks
 
@@ -973,6 +1124,7 @@ def run_oneopes_study(
 
     fes_summary: dict[str, Any] | None = None
     cv_dump_summary: dict[str, Any] | None = None
+    all_cv_dump_summary: dict[str, Any] | None = None
     if result.replica0_samples:
         study = campaign.get("study") or {}
         fes_cfg = study.get("fes") or {}
@@ -1040,6 +1192,22 @@ def run_oneopes_study(
                     "effective_sample_size": dump_payload.get("effective_sample_size"),
                     "dump_cvs": dump_payload.get("dump_cvs"),
                 }
+            all_dump_payload = try_write_all_replicas_cv_dump(
+                result.all_replica_samples,
+                out_json=out / "all_replicas_cv_dump.json",
+                dump_cvs=dump_cvs,
+                stored_cv_names=stored_cv_names,
+                fes_cfg=fes_cfg if isinstance(fes_cfg, dict) else {},
+                bias_sigma=explore_params.get("sigma", 0.2),
+                n_replicas=len(replica_cfg.replicas),
+            )
+            if all_dump_payload is not None:
+                all_cv_dump_summary = {
+                    "n_replicas": all_dump_payload.get("n_replicas"),
+                    "n_samples_pooled": all_dump_payload.get("n_samples_pooled"),
+                    "per_replica_n_samples": all_dump_payload.get("per_replica_n_samples"),
+                    "dump_cvs": all_dump_payload.get("dump_cvs"),
+                }
 
     progress = result.progress
     summary = {
@@ -1049,6 +1217,7 @@ def run_oneopes_study(
         "exchange_interval": replica_cfg.exchange_interval,
         "n_replica0_terminals": len(result.replica0_terminals),
         "n_replica0_samples": len(result.replica0_samples),
+        "n_all_replica_samples": len(result.all_replica_samples),
         "seed": master_seed,
         "rank_seed": rank_seed,
         "resumed_from": resumed_from,
@@ -1076,6 +1245,8 @@ def run_oneopes_study(
         }
     if cv_dump_summary is not None:
         summary["replica0_cv_dump"] = cv_dump_summary
+    if all_cv_dump_summary is not None:
+        summary["all_replicas_cv_dump"] = all_cv_dump_summary
     summary_path = out / "oneopes_summary.json"
     atomic_write_json(summary_path, summary)
     logger.info("OneOPES study complete: %s", summary)
@@ -1123,6 +1294,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Record replica-0 samples every N MC steps (default: 1 if n_rounds<=10k else n_rounds//1000)",
     )
     parser.add_argument(
+        "--reshuffle-prob",
+        type=float,
+        default=None,
+        help="TPS reshuffle probability (overrides study.reshuffle_prob; default 0)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Validate campaign YAML and print replica layout without running TPS",
@@ -1168,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint_keep_last=args.checkpoint_keep_last,
         resume=args.resume,
         resume_from=args.resume_from,
+        reshuffle_prob=args.reshuffle_prob,
     )
     return 0
 

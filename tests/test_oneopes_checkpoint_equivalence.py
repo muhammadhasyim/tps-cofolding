@@ -131,6 +131,7 @@ def test_torch_cv_tempering_disk_checkpoint_equivalence(tmp_path: Path) -> None:
         exchange_round=exchange_round,
         replica0_terminals=list(first.replica0_terminals),
         replica0_samples=list(first.replica0_samples),
+        all_replica_samples=list(first.all_replica_samples),
         progress=first.progress,
         event_stats=None,
     )
@@ -291,6 +292,7 @@ def test_torch_explore_disk_checkpoint_equivalence(tmp_path: Path) -> None:
         exchange_round=0,
         replica0_terminals=list(first.replica0_terminals),
         replica0_samples=list(first.replica0_samples),
+        all_replica_samples=list(first.all_replica_samples),
         progress=first.progress,
         event_stats=None,
     )
@@ -368,6 +370,7 @@ def test_cv_tempering_full_path_equivalence(tmp_path: Path) -> None:
             exchange_round=2,
             replica0_terminals=list(first.replica0_terminals),
             replica0_samples=list(first.replica0_samples),
+            all_replica_samples=list(first.all_replica_samples),
             progress=first.progress,
             event_stats=None,
         ),
@@ -418,6 +421,7 @@ def test_evaluator_cache_packed_in_checkpoint_payload() -> None:
         exchange_round=0,
         replica0_terminals=[],
         replica0_samples=[],
+        all_replica_samples=[],
         progress=OneOPESProgress(
             n_shoot=0,
             n_shoot_accepted=0,

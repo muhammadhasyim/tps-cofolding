@@ -18,9 +18,13 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     KbtRescaledBias,
     OneOPESResult,
     ReplicaState,
+    ScaledExploreBias,
     _exchange_pair_starts,
+    advance_oneopes_round,
     attempt_replica_swap,
+    can_batch_cross_replica_shoots,
     combined_bias_energy,
+    init_oneopes_state,
     replica_total_bias,
     run_oneopes,
 )
@@ -36,10 +40,13 @@ class MockBias:
 
     scale: float = 1.0
     updates: list[float] | None = None
+    batch_updates: list[tuple[torch.Tensor, int]] | None = None
 
     def __post_init__(self) -> None:
         if self.updates is None:
             self.updates = []
+        if self.batch_updates is None:
+            self.batch_updates = []
 
     def evaluate(self, cv: CVValue) -> float:
         if isinstance(cv, torch.Tensor):
@@ -54,6 +61,14 @@ class MockBias:
         assert self.updates is not None
         val = float(cv_committed.reshape(-1)[0].item()) if isinstance(cv_committed, torch.Tensor) else float(cv_committed)
         self.updates.append(val)
+
+    def update_batch(self, cv_committed: torch.Tensor, mc_step: int) -> None:
+        """Shared CV-tempering path: one deposit tick for all replica CVs."""
+        assert self.batch_updates is not None
+        self.batch_updates.append((cv_committed.detach().clone(), int(mc_step)))
+        # Also record per-row updates for legacy assertions that only look at ``updates``.
+        for i in range(int(cv_committed.shape[0])):
+            self.update(cv_committed[i], mc_step)
 
     @property
     def n_kernels(self) -> int:
@@ -347,3 +362,72 @@ def test_run_oneopes_collects_replica0_terminals() -> None:
     assert len(result.replicas) == 2
     assert any(s.get("move") == "exchange" for s in result.stats)
     assert len(explore.updates or []) == 4 * 2
+
+
+def test_can_batch_cross_replica_shoots_eligibility() -> None:
+    kernel = LoopFakeKernel()
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        (ReplicaConfig(kbt=1.0), ReplicaConfig(kbt=1.0)),
+        explore_biases=(MockBias(scale=0.1), MockBias(scale=0.2)),
+    )
+    assert can_batch_cross_replica_shoots(state) is True
+    assert can_batch_cross_replica_shoots(state, n_walkers_per_replica=2) is False
+    # Nonzero reshuffle_prob must not disable structural batch eligibility;
+    # advance_oneopes_round skips batching only on actual reshuffle rounds.
+    assert can_batch_cross_replica_shoots(state, reshuffle_prob=0.1) is True
+    assert can_batch_cross_replica_shoots(
+        state,
+        energy_fn=_terminal_x_cv,
+    ) is False
+    state.replicas[0].multithermal_bias = MockBias(scale=0.0)
+    assert can_batch_cross_replica_shoots(state) is False
+
+
+def test_advance_oneopes_round_batches_replica_shoots() -> None:
+    """Shared shoot index: one generate_suffix call covers all replicas."""
+    kernel = LoopFakeKernel()
+    calls: list[tuple[int, int]] = []
+    orig = kernel.generate_suffix
+
+    def tracking_suffix(x_k, start_step, *, batch_size=None):
+        calls.append((int(x_k.shape[0]), int(start_step)))
+        return orig(x_k, start_step, batch_size=batch_size)
+
+    kernel.generate_suffix = tracking_suffix  # type: ignore[method-assign]
+
+    shared = MockBias(scale=0.1)
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        (
+            ReplicaConfig(kbt=1.0, bias_scale=1.0),
+            ReplicaConfig(kbt=1.0, bias_scale=2.0),
+            ReplicaConfig(kbt=1.0, bias_scale=3.0),
+        ),
+        explore_biases=(
+            ScaledExploreBias(shared, bias_scale=1.0),
+            ScaledExploreBias(shared, bias_scale=2.0),
+            ScaledExploreBias(shared, bias_scale=3.0),
+        ),
+    )
+    advance_oneopes_round(
+        state,
+        mc_step=1,
+        kernel=kernel,
+        cv_fn=_terminal_x_cv,
+        exchange_interval=10,
+        reactivity_fn=_always_reactive,
+        rng=random.Random(0),
+        collect_replica0_interval=1,
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == 3  # batch = n_replicas
+    assert state.completed_round == 1
+    assert state.progress.n_shoot == 3
+    # Shared ScaledExploreBias → one update_batch (not 3 independent pace ticks).
+    assert len(shared.batch_updates or []) == 1
+    assert shared.batch_updates[0][0].shape[0] == 3
+    assert len(shared.updates or []) == 3
+

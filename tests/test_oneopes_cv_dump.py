@@ -8,15 +8,24 @@ import numpy as np
 import pytest
 
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
+    compute_all_replicas_cv_dump,
     compute_replica0_cv_dump,
     parse_dump_cvs,
     resolve_dump_cv_indices,
     stored_replica0_cv_names,
+    try_write_all_replicas_cv_dump,
     validate_dump_cvs_known,
     write_replica0_cv_dump_json,
     write_replica0_cv_dump_png,
 )
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample
+from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
+
+
+def test_stored_replica0_cv_names_phi_psi_bias() -> None:
+    assert stored_replica0_cv_names(["phi", "psi"], (), dump_cvs=["phi", "psi"]) == [
+        "phi",
+        "psi",
+    ]
 
 
 def test_stored_replica0_cv_names_bias_subset_of_dump() -> None:
@@ -100,4 +109,51 @@ def test_compute_replica0_cv_dump_shapes(tmp_path: Path) -> None:
 def test_stored_names_psi_only_unchanged() -> None:
     """Non-regression: no dump_cvs keeps prior leading+aux behavior."""
     assert stored_replica0_cv_names(["psi"], ()) == ["psi"]
+
+
+def test_compute_all_replicas_cv_dump_pooled_and_per_replica(tmp_path: Path) -> None:
+    rows = [
+        ReplicaCVSample(replica_idx=r, mc_step=i, cv=(float(i) * 0.1, float(r)), explore_bias_kbt=0.1)
+        for r in range(3)
+        for i in range(20)
+    ]
+    out = compute_all_replicas_cv_dump(
+        rows,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        sigma=[0.2, 0.2],
+        burnin_fraction=0.1,
+    )
+    assert out["scope"] == "all_replicas"
+    assert out["n_replicas"] == 3
+    assert out["n_samples_pooled"] == 54
+    assert set(out["per_replica_n_samples"].keys()) == {"0", "1", "2"}
+    assert sum(int(v) for v in out["per_replica_n_samples"].values()) == 54
+    assert len(out["samples"]) == 60
+    assert "0" in out["per_replica_density"]
+
+    payload = try_write_all_replicas_cv_dump(
+        rows,
+        out_json=tmp_path / "all_replicas_cv_dump.json",
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        fes_cfg={"burnin_fraction": 0.1},
+        n_replicas=3,
+    )
+    assert payload is not None
+    assert (tmp_path / "all_replicas_cv_dump.json").is_file()
+
+
+def test_try_write_all_replicas_cv_dump_skips_single_replica() -> None:
+    assert (
+        try_write_all_replicas_cv_dump(
+            [],
+            out_json=Path("unused.json"),
+            dump_cvs=["phi", "psi"],
+            stored_cv_names=["phi", "psi"],
+            fes_cfg={},
+            n_replicas=1,
+        )
+        is None
+    )
     assert stored_replica0_cv_names(["psi"], ["d1"]) == ["psi", "d1"]

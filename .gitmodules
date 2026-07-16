@@ -35,3 +35,6 @@
 [submodule "third_party/openmm-plumed"]
 	path = third_party/openmm-plumed
 	url = https://github.com/openmm/openmm-plumed.git
+[submodule "third_party/OneOPES"]
+	path = third_party/OneOPES
+	url = https://github.com/valeriorizzi/OneOPES

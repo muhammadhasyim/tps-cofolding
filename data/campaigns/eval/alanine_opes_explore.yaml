@@ -1,8 +1,8 @@
 # Boltz TPS+OPES explore on alanine φ/ψ (empirical Ramachandran FES; not MD ΔF).
 name: alanine_opes_explore
 system:
-  boltz_yaml: data/boltz_yamls/alanine/ala2.yaml
-  boltz_prep_dir: cache/boltz_prep/alanine
+  boltz_yaml: data/boltz_yamls/alanine/alanine_dipeptide.yaml
+  boltz_prep_dir: cache/boltz_prep/alanine_capped
   boltz_model: boltz-2
   device: cuda:0
   diffusion_steps: 32
@@ -19,6 +19,7 @@ bias:
   cvs: [phi, psi]
   params:
     barrier: 50.0
+    biasfactor: 10.0
     sigma: [0.35, 0.35]
 opes:
   bias_cv: [phi, psi]

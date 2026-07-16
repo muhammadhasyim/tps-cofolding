@@ -32,8 +32,8 @@ if [[ ! -f "${YAML}" ]]; then
   exit 1
 fi
 
-if [[ ! -d "cache/boltz_prep/alanine" ]]; then
-  echo "ERROR: missing cache/boltz_prep/alanine; run scripts/prep_alanine_oneopes.py first" >&2
+if [[ ! -d "cache/boltz_prep/alanine_capped" ]]; then
+  echo "ERROR: missing cache/boltz_prep/alanine_capped; run scripts/prep_alanine_oneopes.py first" >&2
   exit 1
 fi
 
