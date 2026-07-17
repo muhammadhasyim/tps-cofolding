@@ -11,6 +11,8 @@ import torch
 __all__ = [
     "BoltzReverseSDECore",
     "ScoreTemperingStepStats",
+    "build_effective_sigmas",
+    "sigmas_from_meta",
     "tempering_schedule_c",
     "score_tempering_log_weight_from_stats",
 ]
@@ -23,6 +25,46 @@ class ScoreTemperingStepStats:
     linear: torch.Tensor
     quadratic: torch.Tensor
     h_k: float
+
+
+def _dedupe_strict_decrease(values: list[float]) -> list[float]:
+    out: list[float] = []
+    for v in values:
+        f = float(v)
+        if not out:
+            out.append(f)
+        elif f < out[-1] - 1e-12:
+            out.append(f)
+    return out
+
+
+def build_effective_sigmas(
+    schedule: list[Any],
+    *,
+    sigma_min_stop: float | None,
+) -> list[float]:
+    """Build a strictly decreasing sigma ladder, truncated at ``sigma_min_stop``."""
+    if not schedule:
+        raise ValueError("schedule must be non-empty")
+    raw = [float(schedule[0].sigma_tm)] + [float(step.sigma_t) for step in schedule]
+    if sigma_min_stop is None:
+        return _dedupe_strict_decrease(raw)
+    stop = float(sigma_min_stop)
+    stochastic = [s for s in raw if s > stop + 1e-12]
+    return _dedupe_strict_decrease(stochastic + [stop])
+
+
+def sigmas_from_meta(
+    initial_sigma: float,
+    meta_list: list[dict[str, Any]],
+    *,
+    device: torch.device | str | None = None,
+) -> torch.Tensor:
+    """Build a sigma ladder aligned with one segment's ``meta_list``."""
+    values = [float(initial_sigma)]
+    for meta in meta_list:
+        values.append(float(meta.get("sigma_t", 0.0)))
+    return torch.tensor(values, dtype=torch.float32, device=device)
 
 
 def tempering_schedule_c(
@@ -51,11 +93,13 @@ def score_tempering_log_weight_from_stats(
     score_scale: float,
 ) -> float:
     """Evaluate ``log W_gamma = sum_k [-(gamma-1)L_k + 0.5(gamma-1)^2 Q_k]``."""
-    if linear is None or quadratic is None:
-        return 0.0
     delta = float(score_scale) - 1.0
     if abs(delta) < 1e-15:
         return 0.0
+    if linear is None or quadratic is None:
+        raise RuntimeError(
+            f"score-tempering stats required for score_scale={score_scale}; got None",
+        )
     value = -delta * linear + 0.5 * delta * delta * quadratic
     return float(value.sum().detach().cpu().item())
 
@@ -75,32 +119,38 @@ class BoltzReverseSDECore:
         self._n_steps_override = n_steps
         self._schedule_power = float(schedule_power)
         self._sigma_min_stop = sigma_min_stop
+        self._effective_sigmas: list[float] | None = None
 
     @property
     def device(self) -> torch.device:
         return self._core.diffusion.device
 
+    def _ensure_schedule(self) -> None:
+        if self._core._schedule is None:
+            self._core.build_schedule(self._n_steps_override)
+        if self._effective_sigmas is None:
+            self._effective_sigmas = build_effective_sigmas(
+                self._core.schedule,
+                sigma_min_stop=self._sigma_min_stop,
+            )
+
+    @property
+    def effective_sigmas(self) -> list[float]:
+        self._ensure_schedule()
+        assert self._effective_sigmas is not None
+        return self._effective_sigmas
+
     @property
     def n_steps(self) -> int:
-        if self._n_steps_override is not None:
-            return int(self._n_steps_override)
-        if self._core._schedule is None:
-            self._core.build_schedule()
-        return int(self._core.num_sampling_steps)
+        """Total transitions in a full path (stochastic + terminal denoise)."""
+        return len(self.effective_sigmas)
 
     def _schedule_sigmas(self) -> tuple[float, float]:
-        if self._core._schedule is None:
-            self._core.build_schedule(self._n_steps_override)
-        sch = self._core.schedule
-        sigma_max = float(sch[0].sigma_tm)
-        sigma_min = float(sch[-1].sigma_t)
-        if self._sigma_min_stop is not None:
-            sigma_min = max(float(self._sigma_min_stop), sigma_min)
-        return sigma_max, sigma_min
+        eff = self.effective_sigmas
+        return float(eff[0]), float(eff[-1])
 
     def sample_initial_noise(self) -> torch.Tensor:
-        if self._core._schedule is None:
-            self._core.build_schedule(self._n_steps_override)
+        self._ensure_schedule()
         return self._core.sample_initial_noise()
 
     def _masked_center(self, atom_coords: torch.Tensor) -> torch.Tensor:
@@ -131,6 +181,12 @@ class BoltzReverseSDECore:
             h_k=h,
         )
 
+    def _zero_stats(self, x: torch.Tensor) -> ScoreTemperingStepStats:
+        batch = int(x.shape[0])
+        dev = x.device
+        z = torch.zeros(batch, dtype=torch.float64, device=dev)
+        return ScoreTemperingStepStats(linear=z, quadratic=z, h_k=0.0)
+
     @torch.inference_mode()
     def generate_segment(
         self,
@@ -145,68 +201,79 @@ class BoltzReverseSDECore:
         list[torch.Tensor],
         list[torch.Tensor],
     ]:
-        """Integrate reverse-SDE steps ``start_step .. end_step - 1`` inclusive."""
-        if self._core._schedule is None:
-            self._core.build_schedule(self._n_steps_override)
-        sigma_max, sigma_min = self._schedule_sigmas()
+        """Integrate effective-ladder transitions ``start_step .. end_step - 1``."""
+        self._ensure_schedule()
+        eff = self.effective_sigmas
+        sigma_max, sigma_min = float(eff[0]), float(eff[-1])
         gamma = float(score_scale)
+        n_trans = len(eff)
+        if start_step < 0 or start_step > n_trans:
+            raise ValueError(f"start_step={start_step} out of range [0, {n_trans}]")
+        if end_step < start_step or end_step > n_trans:
+            raise ValueError(f"end_step={end_step} invalid for start_step={start_step}")
+
         traj = [atom_coords]
         meta_list: list[dict[str, Any]] = []
         linear_list: list[torch.Tensor] = []
         quadratic_list: list[torch.Tensor] = []
         x = atom_coords
-        for step_idx in range(start_step, end_step):
-            sch = self._core.schedule[step_idx]
-            sigma_k = float(sch.sigma_tm)
-            sigma_kp1 = float(sch.sigma_t)
-            if sigma_k <= sigma_kp1 + 1e-12:
-                raise ValueError(
-                    f"reverse-SDE requires decreasing sigma; got {sigma_k} -> {sigma_kp1}",
+
+        for trans_idx in range(start_step, end_step):
+            if trans_idx < len(eff) - 1:
+                sigma_k = float(eff[trans_idx])
+                sigma_kp1 = float(eff[trans_idx + 1])
+                if sigma_k <= sigma_kp1 + 1e-12:
+                    raise ValueError(
+                        f"reverse-SDE requires decreasing sigma; got {sigma_k} -> {sigma_kp1}",
+                    )
+                h_k = sigma_k * sigma_k - sigma_kp1 * sigma_kp1
+                if h_k <= 0.0:
+                    raise ValueError(f"non-positive variance increment h_k={h_k}")
+
+                x = self._masked_center(x)
+                s_k = self._score_at(x, sigma_k)
+                c_k = tempering_schedule_c(
+                    sigma_k,
+                    sigma_max=sigma_max,
+                    sigma_min=sigma_min,
+                    power=self._schedule_power,
                 )
-            h_k = sigma_k * sigma_k - sigma_kp1 * sigma_kp1
-            if h_k <= 0.0:
-                raise ValueError(f"non-positive variance increment h_k={h_k}")
-
-            x = self._masked_center(x)
-            s_k = self._score_at(x, sigma_k)
-            c_k = tempering_schedule_c(
-                sigma_k,
-                sigma_max=sigma_max,
-                sigma_min=sigma_min,
-                power=self._schedule_power,
-            )
-            d_k = c_k * h_k * s_k
-            mu_base = x + h_k * s_k
-            mu_gamma = mu_base + (gamma - 1.0) * d_k
-            z_k = torch.randn_like(x)
-            x_next = mu_gamma + math.sqrt(h_k) * z_k
-            r_k = x_next - mu_base
-            stats = self._step_stats(r_k, d_k, h_k)
-            linear_list.append(stats.linear)
-            quadratic_list.append(stats.quadratic)
-            meta_list.append(
-                {
-                    "sigma_tm": sigma_k,
-                    "sigma_t": sigma_kp1,
-                    "h_k": h_k,
-                    "score_scale": gamma,
-                    "tempering_c": c_k,
-                },
-            )
-            x = x_next
-            traj.append(x)
-
-        if end_step >= self.n_steps and sigma_min > 0.0:
-            x = self._masked_center(x)
-            denoised = self._core._call_denoiser(x, sigma_min, batch_size=x.shape[0])
-            traj.append(denoised)
-            meta_list.append(
-                {
-                    "sigma_tm": sigma_min,
-                    "sigma_t": 0.0,
-                    "h_k": 0.0,
-                    "terminal_denoise": True,
-                },
-            )
+                d_k = c_k * h_k * s_k
+                mu_base = x + h_k * s_k
+                mu_gamma = mu_base + (gamma - 1.0) * d_k
+                z_k = torch.randn_like(x)
+                x_next = mu_gamma + math.sqrt(h_k) * z_k
+                r_k = x_next - mu_base
+                stats = self._step_stats(r_k, d_k, h_k)
+                linear_list.append(stats.linear)
+                quadratic_list.append(stats.quadratic)
+                meta_list.append(
+                    {
+                        "sigma_tm": sigma_k,
+                        "sigma_t": sigma_kp1,
+                        "h_k": h_k,
+                        "score_scale": gamma,
+                        "tempering_c": c_k,
+                    },
+                )
+                x = x_next
+                traj.append(x)
+            elif trans_idx == len(eff) - 1 and sigma_min > 0.0:
+                x = self._masked_center(x)
+                denoised = self._core._call_denoiser(x, sigma_min, batch_size=x.shape[0])
+                zero = self._zero_stats(x)
+                linear_list.append(zero.linear)
+                quadratic_list.append(zero.quadratic)
+                traj.append(denoised)
+                meta_list.append(
+                    {
+                        "sigma_tm": sigma_min,
+                        "sigma_t": 0.0,
+                        "h_k": 0.0,
+                        "terminal_denoise": True,
+                    },
+                )
+            else:
+                break
 
         return traj, meta_list, linear_list, quadratic_list

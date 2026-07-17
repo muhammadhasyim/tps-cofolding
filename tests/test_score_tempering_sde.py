@@ -9,7 +9,10 @@ import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
-from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    build_effective_sigmas,
+    tempering_schedule_c,
+)
 from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.loop import _splice_path
@@ -34,6 +37,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESRunState,
     ReplicaState,
     _score_tempering_swap_log_path,
+    attempt_replica_swap,
     init_oneopes_state,
 )
 from tests.mock_boltz_diffusion import MockDiffusion
@@ -94,8 +98,8 @@ def test_splice_preserves_score_stats() -> None:
     prefix = TPSPath(
         trajectory=torch.zeros(4, 1, 2, 3),
         sigmas=torch.linspace(1.0, 0.1, 4),
-        step_score_linear=torch.tensor([0.1, 0.2], dtype=torch.float64),
-        step_score_quadratic=torch.tensor([1.0, 1.1], dtype=torch.float64),
+        step_score_linear=torch.tensor([0.1, 0.2, 0.25], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([1.0, 1.1, 1.15], dtype=torch.float64),
     )
     suffix = TPSPath(
         trajectory=torch.ones(3, 1, 2, 3),
@@ -107,7 +111,7 @@ def test_splice_preserves_score_stats() -> None:
     assert merged.step_score_linear is not None
     assert torch.allclose(
         merged.step_score_linear,
-        torch.tensor([0.1, 0.3, 0.4], dtype=torch.float64),
+        torch.tensor([0.1, 0.2, 0.3, 0.4], dtype=torch.float64),
     )
 
 
@@ -179,6 +183,7 @@ def test_score_tempering_fes_uses_combined_log_weights() -> None:
             explore_bias_kbt=0.4,
             log_path_weight=0.2,
             replica_score_scale=1.0,
+            tempering_mode="score_tempering",
         ),
         ReplicaCVSample(
             replica_idx=1,
@@ -187,6 +192,7 @@ def test_score_tempering_fes_uses_combined_log_weights() -> None:
             explore_bias_kbt=0.5,
             log_path_weight=-0.1,
             replica_score_scale=0.99,
+            tempering_mode="score_tempering",
         ),
     ]
     assert has_score_tempering_metadata(rows)
@@ -254,6 +260,92 @@ def test_init_paths_use_per_replica_score_scale() -> None:
         score_tempering=True,
     )
     assert len(state.replicas) == 2
+
+
+def test_sigma_min_stop_truncates_and_terminal_zero_stats() -> None:
+    mock = MockDiffusion(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, 4, dtype=torch.float32)
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1, sampling_solver="euler")
+    core.build_schedule(3)
+    stop = 0.5
+    eff = build_effective_sigmas(core.schedule, sigma_min_stop=stop)
+    assert eff[-1] == stop
+    assert all(s > stop for s in eff[:-1])
+
+    denoise_sigmas: list[float] = []
+
+    def _track_denoise(x, sigma, batch_size=1):
+        denoise_sigmas.append(float(sigma))
+        return core._call_denoiser.__wrapped__(core, x, sigma, batch_size=batch_size)  # type: ignore[attr-defined]
+
+    # Patch instance method directly
+    original = core._call_denoiser
+
+    def _wrapped(x, sigma, batch_size=1):
+        denoise_sigmas.append(float(sigma))
+        return original(x, sigma, batch_size=batch_size)
+
+    core._call_denoiser = _wrapped  # type: ignore[method-assign]
+
+    kernel = BoltzReverseSDEKernel(core, n_steps=3, sigma_min_stop=stop)
+    path = kernel.generate_path(batch_size=1, score_scale=1.0)
+
+    assert path.step_score_linear is not None
+    assert path.step_score_quadratic is not None
+    assert int(path.step_score_linear.shape[0]) == path.n_steps
+    assert int(path.trajectory.shape[0]) == path.n_steps + 1
+    assert float(path.step_score_linear[-1]) == 0.0
+    assert float(path.step_score_quadratic[-1]) == 0.0
+    assert float(path.sigmas[-2]) == stop
+    assert all(float(s) >= stop - 1e-6 or s == 0.0 for s in path.sigmas.tolist())
+    assert denoise_sigmas
+    assert all(s >= stop - 1e-6 for s in denoise_sigmas)
+    assert math.isclose(denoise_sigmas[-1], stop, rel_tol=1e-5)
+
+
+def test_missing_score_stats_raises_on_cross_gamma_swap() -> None:
+    path = TPSPath(
+        trajectory=torch.zeros(2, 1, 1, 3),
+        sigmas=torch.tensor([1.0, 0.0]),
+    )
+    left = ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=1.0), path=path)
+    right = ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=0.99), path=path)
+    try:
+        _score_tempering_swap_log_path(left, right)
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError:
+        pass
+
+
+def test_attempt_replica_swap_includes_cross_gamma_path_ratio() -> None:
+    path_i = TPSPath(
+        trajectory=torch.zeros(2, 1, 1, 3),
+        sigmas=torch.tensor([1.0, 0.0]),
+        step_score_linear=torch.tensor([0.5], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([2.0], dtype=torch.float64),
+    )
+    path_j = TPSPath(
+        trajectory=torch.ones(2, 1, 1, 3),
+        sigmas=torch.tensor([1.0, 0.0]),
+        step_score_linear=torch.tensor([-0.2], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([1.5], dtype=torch.float64),
+    )
+    left = ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=1.0), path=path_i)
+    right = ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=0.99), path=path_j)
+
+    def cv_fn(x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros(1)
+
+    rng = random.Random(0)
+    expected_path = _score_tempering_swap_log_path(left, right)
+    _, log_accept = attempt_replica_swap(
+        left,
+        right,
+        explore_bias=MockBias(scale=0.0),
+        cv_fn=cv_fn,
+        rng=rng,
+    )
+    assert math.isclose(log_accept, expected_path, rel_tol=1e-9)
 
 
 def test_tempering_schedule_endpoints() -> None:

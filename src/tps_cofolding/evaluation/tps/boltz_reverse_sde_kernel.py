@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from tps_cofolding.backends.base import sigmas_for_segment
-from tps_cofolding.backends.boltz.reverse_sde_sampler import BoltzReverseSDECore
+from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    BoltzReverseSDECore,
+    sigmas_from_meta,
+)
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 if TYPE_CHECKING:
@@ -55,16 +57,16 @@ class BoltzReverseSDEKernel:
         quadratic_list: list[torch.Tensor],
     ) -> TPSPath:
         trajectory = torch.stack(traj_frames, dim=0)
-        sigmas = sigmas_for_segment(
-            self._sde._core._schedule,
-            start_step,
+        eff = self._sde.effective_sigmas
+        initial_sigma = eff[start_step] if start_step < len(eff) else eff[-1]
+        sigmas = sigmas_from_meta(
+            initial_sigma,
             meta_list,
             device=trajectory.device,
         )
-        n_stoch = len(linear_list)
         step_score_linear = None
         step_score_quadratic = None
-        if n_stoch > 0:
+        if linear_list:
             step_score_linear = torch.stack(
                 [t.reshape(-1)[0] for t in linear_list],
                 dim=0,

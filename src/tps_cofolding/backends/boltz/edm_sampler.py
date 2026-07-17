@@ -51,6 +51,8 @@ def boltz_denoised_velocity(
 def noise_tempering_log_increment(
     z_real: torch.Tensor,
     noise_scale: float,
+    *,
+    n_real: int | torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Exact log importance weight for variance-tempered churn noise on real atoms.
 
@@ -68,7 +70,12 @@ def noise_tempering_log_increment(
         batch = z_real.shape[0]
         return torch.zeros(batch, device=z_real.device, dtype=z_real.dtype)
     z_sq = (z_real * z_real).reshape(z_real.shape[0], -1).sum(dim=-1)
-    d = z_real[0].numel()
+    if n_real is None:
+        d = float(z_real[0].numel())
+    elif isinstance(n_real, torch.Tensor):
+        d = 3.0 * n_real.to(dtype=z_sq.dtype, device=z_sq.device)
+    else:
+        d = 3.0 * float(n_real)
     return d * math.log(c) + 0.5 * (1.0 - c * c) * z_sq
 
 

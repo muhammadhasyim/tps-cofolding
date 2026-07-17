@@ -98,6 +98,10 @@ class TPSPath:
             )
         if self.step_score_linear is not None:
             n_stats = int(self.step_score_linear.shape[0])
+            if n_stats != n_steps:
+                raise ValueError(
+                    f"step_score_linear length {n_stats} != n_steps {n_steps}",
+                )
             if self.step_score_quadratic is not None and int(self.step_score_quadratic.shape[0]) != n_stats:
                 raise ValueError("step_score_linear and step_score_quadratic length mismatch")
 

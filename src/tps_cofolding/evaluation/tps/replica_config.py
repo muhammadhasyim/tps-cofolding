@@ -145,6 +145,11 @@ def validate_noise_tempering_config(cfg: ReplicaExchangeConfig) -> None:
         raise ValueError(
             "noise_tempering_edm requires at least one replica with noise_scale != 1.0",
         )
+    if int(cfg.exchange_interval) != 0:
+        raise ValueError(
+            "noise_tempering_edm requires exchange_interval==0 until cross-c rescoring exists; "
+            f"got {cfg.exchange_interval}",
+        )
 
 
 def validate_score_tempering_config(

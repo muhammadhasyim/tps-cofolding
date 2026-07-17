@@ -804,6 +804,15 @@ def run_oneopes_study(
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
+    tempering_mode = (
+        "score_tempering"
+        if score_tempering
+        else "noise_tempering_edm"
+        if noise_tempering
+        else "thermal_tempering"
+        if thermal_tempering
+        else None
+    )
     if noise_tempering:
         validate_noise_tempering_config(replica_cfg)
     if score_tempering:
@@ -1265,6 +1274,10 @@ def run_oneopes_study(
         runner_kwargs["n_walkers_per_replica"] = int(n_walkers)
     if score_tempering:
         runner_kwargs["score_tempering"] = True
+    if noise_tempering:
+        runner_kwargs["noise_tempering"] = True
+    if tempering_mode is not None:
+        runner_kwargs["tempering_mode"] = tempering_mode
     if initial_state is not None:
         runner_kwargs["initial_state"] = initial_state
 
@@ -1356,6 +1369,7 @@ def run_oneopes_study(
                 auxiliary_biases_list=auxiliary_biases_list,
                 shared_explore=shared_explore,
                 score_tempering=score_tempering,
+                noise_tempering=noise_tempering,
             )
             gen0 = checkpoint_manager.save_generation(
                 fresh_state,
@@ -1423,20 +1437,20 @@ def run_oneopes_study(
             except Exception as exc:
                 logger.warning("Thermal-tempering log-weights failed: %s", exc)
         score_log_w = None
-        if score_tempering:
+        path_log_w = None
+        if score_tempering or noise_tempering:
             try:
-                score_log_w = reweight_log_weights_for_samples(
+                path_log_w = reweight_log_weights_for_samples(
                     fes_samples,
                     kbt0=float(bias_cfg.kbt if thermal_kbt0 is None else thermal_kbt0),
+                    tempering_mode=tempering_mode,
                 )
             except Exception as exc:
-                logger.warning("Score-tempering log-weights failed: %s", exc)
+                logger.warning("Path-tempering log-weights failed: %s", exc)
         combined_log_w = (
             thermal_log_w
             if thermal_tempering
-            else score_log_w
-            if score_tempering
-            else None
+            else path_log_w
         )
         try:
             fes_summary = compute_replica0_reweight_fes(

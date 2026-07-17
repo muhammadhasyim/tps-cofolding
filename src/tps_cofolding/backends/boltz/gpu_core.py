@@ -401,25 +401,28 @@ class BoltzSamplerCore:
         c = float(noise_scale)
         if eps is None:
             z = torch.randn(x.shape, device=x.device, dtype=x.dtype)
-            eps = sqrt(noise_var) * z
+            base_eps = sqrt(noise_var) * z
         else:
             if eps.shape != x.shape:
                 raise ValueError(f"eps shape {eps.shape} != expected {x.shape}")
+            base_eps = eps
             if noise_var > 0.0:
-                z = eps / float(sqrt(noise_var))
+                z = base_eps / float(sqrt(noise_var))
             else:
-                z = torch.zeros_like(eps)
+                z = torch.zeros_like(base_eps)
 
         log_w_k: float | torch.Tensor = 0.0
+        actual_eps = base_eps
         if c != 1.0 and noise_var > 0.0:
             from tps_cofolding.backends.boltz.edm_sampler import noise_tempering_log_increment
 
             z_real = z * mask_3
-            log_w_tensor = noise_tempering_log_increment(z_real, c)
-            eps = eps + (c - 1.0) * mask_3 * eps
+            n_real = mask.sum(dim=-1)
+            log_w_tensor = noise_tempering_log_increment(z_real, c, n_real=n_real)
+            actual_eps = base_eps + (c - 1.0) * mask_3 * base_eps
             log_w_k = log_w_tensor if b > 1 else float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
 
-        x_noisy = x + eps
+        x_noisy = x + actual_eps
 
         t_hat = sch.t_hat
         atom_coords_denoised = self._call_denoiser(x_noisy, t_hat, batch_size=b)
@@ -480,7 +483,7 @@ class BoltzSamplerCore:
             "log_w_k": log_w_k,
             "noise_scale": float(c),
         }
-        return x_next, eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
+        return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
 
     def single_forward_step_deterministic_identity(
         self,
@@ -488,6 +491,7 @@ class BoltzSamplerCore:
         step_idx: int,
         *,
         eps: torch.Tensor | None = None,
+        noise_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Same physics as :meth:`single_forward_step` but with **identity** SE(3) aug.
 
@@ -510,7 +514,11 @@ class BoltzSamplerCore:
         Same tuple as :meth:`_single_forward_step_core`.
         """
         return self._single_forward_step_core(
-            atom_coords, step_idx, eps=eps, deterministic_identity=True
+            atom_coords,
+            step_idx,
+            eps=eps,
+            deterministic_identity=True,
+            noise_scale=float(noise_scale),
         )
 
     def single_forward_step(

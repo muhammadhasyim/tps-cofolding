@@ -131,7 +131,7 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     step_score_linear = None
     step_score_quadratic = None
     if prefix.has_score_tempering_stats or suffix.has_score_tempering_stats:
-        n_pref_stats = max(0, k - 1)
+        n_pref_stats = k
         pref_l = prefix.step_score_linear
         pref_q = prefix.step_score_quadratic
         suff_l = suffix.step_score_linear

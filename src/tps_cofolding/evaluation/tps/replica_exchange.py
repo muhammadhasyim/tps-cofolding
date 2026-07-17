@@ -518,10 +518,20 @@ def _path_log_weight_for_sample(
 
 
 def _score_tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
-    if not left.path.has_score_tempering_stats or not right.path.has_score_tempering_stats:
-        return 0.0
     gi = float(left.config.score_scale)
     gj = float(right.config.score_scale)
+    if math.isclose(gi, gj, rel_tol=0.0, abs_tol=1e-12):
+        return 0.0
+    needs_stats = (
+        not math.isclose(gi, 1.0, rel_tol=0.0, abs_tol=1e-12)
+        or not math.isclose(gj, 1.0, rel_tol=0.0, abs_tol=1e-12)
+    )
+    if needs_stats:
+        if not left.path.has_score_tempering_stats or not right.path.has_score_tempering_stats:
+            raise RuntimeError(
+                "score-tempering replica exchange requires rescorable path statistics "
+                f"when score_scale differs ({gi}, {gj})",
+            )
     w_ii = left.path.score_tempering_log_weight(gi)
     w_ij = left.path.score_tempering_log_weight(gj)
     w_ji = right.path.score_tempering_log_weight(gi)
@@ -539,6 +549,7 @@ def _record_replica_sample(
     out: list[ReplicaCVSample],
     energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> None:
     cv_tuple, bias_kbt = _replica0_explore_bias_kbt(
         replica,
@@ -558,6 +569,7 @@ def _record_replica_sample(
                 replica, score_tempering=score_tempering,
             ),
             replica_score_scale=float(replica.config.score_scale),
+            tempering_mode=tempering_mode,
         ),
     )
 
@@ -571,6 +583,7 @@ def _record_replica0_sample(
     out: list[Replica0Sample],
     energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> None:
     cv_tuple, bias_kbt = _replica0_explore_bias_kbt(
         replica,
@@ -589,6 +602,7 @@ def _record_replica0_sample(
                 replica, score_tempering=score_tempering,
             ),
             replica_score_scale=float(replica.config.score_scale),
+            tempering_mode=tempering_mode,
         ),
     )
 
@@ -1241,6 +1255,7 @@ def _maybe_collect_replica0(
     leading_ndim: int | None,
     energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> None:
     if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
         return
@@ -1253,6 +1268,7 @@ def _maybe_collect_replica0(
         out=state.replica0_samples,
         energy_fn=energy_fn,
         score_tempering=score_tempering,
+        tempering_mode=tempering_mode,
     )
     if len(state.replicas) > 1:
         for r_idx, replica in enumerate(state.replicas):
@@ -1265,6 +1281,7 @@ def _maybe_collect_replica0(
                 out=state.all_replica_samples,
                 energy_fn=energy_fn,
                 score_tempering=score_tempering,
+                tempering_mode=tempering_mode,
             )
 
 
@@ -1299,6 +1316,7 @@ def init_oneopes_state(
     shared_explore: bool = False,
     n_walkers_per_replica: int = 1,
     score_tempering: bool = False,
+    noise_tempering: bool = False,
 ) -> OneOPESRunState:
     """Initialize replica paths and return a fresh OneOPES checkpoint state."""
     configs = tuple(replica_configs)
@@ -1325,6 +1343,14 @@ def init_oneopes_state(
                 kernel.generate_path(
                     batch_size=W,
                     score_scale=float(cfg.score_scale),
+                )
+                for cfg in configs
+            )
+        elif noise_tempering:
+            init_paths = tuple(
+                kernel.generate_path(
+                    batch_size=W,
+                    noise_scale=float(cfg.noise_scale),
                 )
                 for cfg in configs
             )
@@ -1385,6 +1411,7 @@ def advance_oneopes_round(
     shoot_min_frac: float = 0.0,
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
     score_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -1529,6 +1556,7 @@ def advance_oneopes_round(
         leading_ndim=leading_ndim,
         energy_fn=energy_fn,
         score_tempering=score_tempering,
+        tempering_mode=tempering_mode,
     )
     state.completed_round = mc_step
 
@@ -1556,6 +1584,7 @@ def _run_oneopes_rounds(
     hooks: RoundHooks | None = None,
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
     score_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -1589,6 +1618,7 @@ def _run_oneopes_rounds(
             shoot_min_frac=shoot_min_frac,
             path_mh_log_ratio_fn=path_mh_log_ratio_fn,
             score_tempering=score_tempering,
+            tempering_mode=tempering_mode,
         )
         if hooks is not None:
             hooks.after_round(state, rng)
@@ -1650,6 +1680,8 @@ def run_oneopes(
     hooks: RoundHooks | None = None,
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
     score_tempering: bool = False,
+    noise_tempering: bool = False,
+    tempering_mode: str | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -1672,6 +1704,7 @@ def run_oneopes(
             init_paths=init_paths,
             shared_explore=shared_explore,
             score_tempering=score_tempering,
+            noise_tempering=noise_tempering,
         )
     else:
         state = initial_state
@@ -1702,6 +1735,7 @@ def run_oneopes(
         hooks=hooks,
         path_mh_log_ratio_fn=path_mh_log_ratio_fn,
         score_tempering=score_tempering,
+        tempering_mode=tempering_mode,
     )
     return _oneopes_result_from_state(
         state,

@@ -147,7 +147,17 @@ Swapping paths between \(c_i\neq c_j\) requires cross-likelihood ratios:
 W_{c_i}(\mathbf X_i)+W_{c_j}(\mathbf X_j)-W_{c_i}(\mathbf X_j)-W_{c_j}(\mathbf X_i).
 \]
 
-v1 uses `exchange_interval: 0` (independent replicas).
+v1 uses `exchange_interval: 0` (independent replicas). The validator rejects
+non-zero exchange intervals until cross-\(c\) rescoring exists.
+
+## 7. Reverse-SDE score tempering (implemented)
+
+Score tempering uses `BoltzReverseSDEKernel` with an **effective sigma ladder**
+truncated at `adjoint_sde.schedule_sigma_min`. Native `adjoint_sde.sigma_max` is
+**not** used (Boltz's native schedule supplies \(\sigma_{\max}\)). Stochastic
+integration stops at \(\sigma_{\min}\); a shared deterministic terminal denoise
+follows with \(L=Q=0\). Paths store rescorable \((L_k,Q_k)\) statistics for
+cross-\(\gamma\) replica exchange.
 
 ## 6. Code map
 

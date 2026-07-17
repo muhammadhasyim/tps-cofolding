@@ -27,7 +27,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     validate_noise_tempering_config,
 )
-from tps_cofolding.evaluation.tps.replica_exchange import OneOPESProgress, OneOPESRunState, ReplicaState
+from tps_cofolding.evaluation.tps.replica_exchange import OneOPESProgress, OneOPESRunState, ReplicaState, init_oneopes_state
 
 
 def test_noise_tempering_log_increment_identity_at_c_one() -> None:
@@ -109,6 +109,39 @@ def test_checkpoint_roundtrip_step_logw() -> None:
     )
 
 
+def test_noise_tempering_log_increment_uses_real_atom_count() -> None:
+    c = 1.1
+    z = torch.randn(1, 6, 3)
+    mask = torch.tensor([[1.0, 1.0, 0.0, 0.0, 0.0, 0.0]])
+    z_real = z * mask.unsqueeze(-1)
+    n_real = int(mask.sum().item())
+    log_w = float(noise_tempering_log_increment(z_real, c, n_real=n_real).item())
+    z_sq = float((z_real * z_real).sum().item())
+    d = 3.0 * n_real
+    expected = d * math.log(c) + 0.5 * (1.0 - c * c) * z_sq
+    wrong = z.numel() * math.log(c) + 0.5 * (1.0 - c * c) * z_sq
+    assert math.isclose(log_w, expected, rel_tol=1e-6)
+    assert not math.isclose(log_w, wrong, rel_tol=1e-3)
+
+
+def test_noise_tempering_replay_matches_fresh_at_c_not_one() -> None:
+    mock = MockDiffusion(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, 4, dtype=torch.float32)
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1)
+    core.build_schedule(3)
+    x0 = core.sample_initial_noise()
+    c = 1.05
+
+    torch.manual_seed(42)
+    x_fresh, base_eps, _, _, _, _, _ = core.single_forward_step_deterministic_identity(
+        x0, 0, eps=None, noise_scale=c,
+    )
+    x_replay, _, _, _, _, _, _ = core.single_forward_step_deterministic_identity(
+        x0, 0, eps=base_eps, noise_scale=c,
+    )
+    assert torch.allclose(x_fresh, x_replay, atol=1e-5)
+
+
 def test_noise_tempering_fes_reweight_mode() -> None:
     rows = [
         ReplicaCVSample(
@@ -117,6 +150,7 @@ def test_noise_tempering_fes_reweight_mode() -> None:
             cv=(0.1, 0.2),
             explore_bias_kbt=0.5,
             log_path_weight=0.2,
+            tempering_mode="noise_tempering_edm",
         ),
         ReplicaCVSample(
             replica_idx=1,
@@ -124,6 +158,7 @@ def test_noise_tempering_fes_reweight_mode() -> None:
             cv=(0.3, 0.4),
             explore_bias_kbt=0.6,
             log_path_weight=-0.1,
+            tempering_mode="noise_tempering_edm",
         ),
     ]
     assert has_noise_tempering_metadata(rows)
@@ -174,3 +209,39 @@ def test_validate_noise_tempering_config() -> None:
         },
     )
     validate_noise_tempering_config(cfg)
+    bad = ReplicaExchangeConfig.from_dict(
+        {
+            "mode": "noise_tempering_edm",
+            "exchange_interval": 10,
+            "configs": [
+                {"kbt": 2.5, "noise_scale": 1.0},
+                {"kbt": 2.5, "noise_scale": 1.05},
+            ],
+        },
+    )
+    try:
+        validate_noise_tempering_config(bad)
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
+def test_init_paths_use_per_replica_noise_scale() -> None:
+    mock = MockDiffusion(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, 4, dtype=torch.float32)
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1)
+    from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+
+    kernel = BoltzHeunKernel(core, n_steps=3)
+    configs = [
+        ReplicaConfig(kbt=2.5, noise_scale=1.0),
+        ReplicaConfig(kbt=2.5, noise_scale=1.05),
+    ]
+    state = init_oneopes_state(
+        kernel,
+        lambda x: torch.zeros(1),
+        configs,
+        noise_tempering=True,
+    )
+    assert len(state.replicas) == 2
+    assert state.replicas[1].path.step_logw is not None
