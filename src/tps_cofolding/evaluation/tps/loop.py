@@ -111,6 +111,23 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
             [prefix.step_trans[:k].to(device=device), suffix.step_trans.to(device=device)],
             dim=0,
         )
+    step_logw = None
+    if prefix.step_logw is not None or suffix.step_logw is not None:
+        pref = prefix.step_logw
+        suff = suffix.step_logw
+        if pref is None:
+            pref = torch.zeros(k, dtype=torch.float64, device=device)
+        else:
+            pref = pref[:k].to(device=device, dtype=torch.float64)
+        if suff is None:
+            raise ValueError("suffix must carry step_logw when prefix has step_logw")
+        step_logw = torch.cat([pref, suff.to(device=device, dtype=torch.float64)], dim=0)
+    elif suffix.step_logw is not None:
+        pref_zeros = torch.zeros(k, dtype=torch.float64, device=device)
+        step_logw = torch.cat(
+            [pref_zeros, suffix.step_logw.to(device=device, dtype=torch.float64)],
+            dim=0,
+        )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -118,6 +135,7 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_logw=step_logw,
     )
 
 
@@ -251,6 +269,7 @@ def tps_step(
     reshuffle: bool = False,
     deposit_bias: bool = True,
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
+    score_scale: float = 1.0,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
@@ -274,17 +293,32 @@ def tps_step(
     rng = rng or random.Random()
 
     use_bias = opes_bias is not None and cv_fn is not None
-    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
+    from tps_cofolding.evaluation.tps.replica_exchange import (
+        _has_static_funnel_walls,
+        _is_plumed_composite_bias,
+    )
 
-    is_composite = isinstance(opes_bias, PlumedCompositeBias)
+    is_composite = _is_plumed_composite_bias(opes_bias) if opes_bias is not None else False
+    needs_full_cv = _has_static_funnel_walls(opes_bias) if opes_bias is not None else False
     aux_stack = tuple(auxiliary_biases or ())
     cv_old: CVValue | None = cv_committed
     if use_bias and cv_old is None:
         cv_old = cv_fn(current_path.terminal)
+    elif use_bias and needs_full_cv and cv_old is not None:
+        flat = (
+            cv_old.reshape(-1)
+            if isinstance(cv_old, torch.Tensor)
+            else torch.as_tensor(cv_old).reshape(-1)
+        )
+        if int(flat.numel()) <= int(leading_ndim or 0):
+            cv_old = cv_fn(current_path.terminal)
 
     shoot_k = 0
     if reshuffle:
-        candidate = kernel.generate_path(batch_size=current_path.terminal.shape[0])
+        candidate = kernel.generate_path(
+            batch_size=current_path.terminal.shape[0],
+            score_scale=float(score_scale),
+        )
         candidate_sigmas = _sigmas_list(candidate)
         shoot_k = 0
     else:
@@ -300,7 +334,7 @@ def tps_step(
         shoot_k = k
 
         x_k = current_path.trajectory[k]
-        suffix = kernel.generate_suffix(x_k, start_step=k)
+        suffix = kernel.generate_suffix(x_k, start_step=k, score_scale=float(score_scale))
         candidate = _splice_path(current_path, suffix, k)
         if current_sigmas is not None:
             candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
@@ -361,10 +395,9 @@ def tps_step(
                 aux_new=aux_new,
             )
         else:
-            opes_factor = opes_bias.compute_acceptance_factor(
-                _leading_cv_for_bias(cv_old, leading_ndim),
-                _leading_cv_for_bias(cv_new, leading_ndim),
-            )
+            old_cv = cv_old if needs_full_cv else _leading_cv_for_bias(cv_old, leading_ndim)
+            new_cv = cv_new if needs_full_cv else _leading_cv_for_bias(cv_new, leading_ndim)
+            opes_factor = opes_bias.compute_acceptance_factor(old_cv, new_cv)
         if energy_fn is not None and not is_composite:
             if kbt is None or kbt <= 0:
                 raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")

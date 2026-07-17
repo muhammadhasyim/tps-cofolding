@@ -11,7 +11,14 @@ from typing import Protocol, runtime_checkable
 
 import torch
 
-__all__ = ["TPSForwardKernel", "TPSPath"]
+__all__ = ["TPSForwardKernel", "TPSPath", "cumulative_log_path_weight"]
+
+
+def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
+    """Sum per-step Girsanov log-weights along a path."""
+    if step_logw is None:
+        return 0.0
+    return float(step_logw.sum().detach().cpu().item())
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,8 @@ class TPSPath:
         Optional ``(L, B, 3, 3)`` SE(3) rotations (Haar) per reverse step.
     step_trans:
         Optional ``(L, B, 1, 3)`` SE(3) translations per reverse step.
+    step_logw:
+        Optional ``(L,)`` per-step score-tempering Girsanov log-weights.
     """
 
     trajectory: torch.Tensor
@@ -40,6 +49,7 @@ class TPSPath:
     step_noise_var: torch.Tensor | None = None
     step_rot: torch.Tensor | None = None
     step_trans: torch.Tensor | None = None
+    step_logw: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -86,6 +96,11 @@ class TPSPath:
                 )
         if (self.step_rot is None) ^ (self.step_trans is None):
             raise ValueError("step_rot and step_trans must both be set or both None")
+        if self.step_logw is not None:
+            if self.step_logw.ndim != 1 or int(self.step_logw.shape[0]) != n_steps:
+                raise ValueError(
+                    f"step_logw must be (L,) with L={n_steps}, got {tuple(self.step_logw.shape)}",
+                )
         # Exact pathwise MH requires the full latent bundle together.
         has_churn = self.step_eps is not None
         has_se3 = self.step_rot is not None
@@ -108,6 +123,11 @@ class TPSPath:
         return self.trajectory.device
 
     @property
+    def log_path_weight(self) -> float:
+        """Cumulative Girsanov log-weight for score-tempered paths."""
+        return cumulative_log_path_weight(self.step_logw)
+
+    @property
     def has_exact_path_latents(self) -> bool:
         """True when churn + SE(3) latents are present for exact pathwise MH."""
         return (
@@ -127,7 +147,7 @@ class TPSForwardKernel(Protocol):
         """Device where trajectories are generated."""
         ...
 
-    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+    def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0) -> TPSPath:
         """Draw a full path from the model prior (noise -> structure)."""
         ...
 
@@ -137,6 +157,7 @@ class TPSForwardKernel(Protocol):
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
     ) -> TPSPath:
         """Integrate forward from shooting frame ``start_step`` with fresh noise.
 

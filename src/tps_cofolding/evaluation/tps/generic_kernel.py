@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -64,7 +64,7 @@ class GenericSamplerKernel:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
 
-    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+    def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0) -> TPSPath:
         multiplicity = getattr(self._core, "multiplicity", batch_size)
         if batch_size != multiplicity:
             raise ValueError(
@@ -73,7 +73,7 @@ class GenericSamplerKernel:
         if getattr(self._core, "_schedule", None) is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
         init = self._core.sample_initial_noise()
-        return self.generate_suffix(init, start_step=0)
+        return self.generate_suffix(init, start_step=0, score_scale=float(score_scale))
 
     def generate_suffix(
         self,
@@ -81,6 +81,7 @@ class GenericSamplerKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
     ) -> TPSPath:
         del batch_size
         if getattr(self._core, "_schedule", None) is None:
@@ -88,7 +89,10 @@ class GenericSamplerKernel:
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")
-        raw = self._core.generate_segment(x_k, start_step, L)
+        seg_kwargs: dict[str, Any] = {}
+        if "score_scale" in self._core.generate_segment.__code__.co_varnames:
+            seg_kwargs["score_scale"] = float(score_scale)
+        raw = self._core.generate_segment(x_k, start_step, L, **seg_kwargs)
         if len(raw) == 2:
             traj_frames, meta_list = raw
         elif len(raw) >= 5:

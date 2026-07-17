@@ -27,6 +27,8 @@ def validate_oneopes_cadence(
 ) -> None:
     """Raise if cadence ordering violates the paper's relative frequencies."""
     pace = max(1, int(leading_pace))
+    if int(exchange_interval) <= 0:
+        return
     ex = max(1, int(exchange_interval))
     expected_ex = expected_exchange_interval(pace)
     if ex != expected_ex:

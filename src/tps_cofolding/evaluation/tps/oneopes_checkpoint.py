@@ -388,6 +388,7 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
     return {
         "kbt": float(config.kbt),
         "bias_scale": float(config.bias_scale),
+        "score_scale": float(config.score_scale),
         "multithermal_temp_max": config.multithermal_temp_max,
     }
 
@@ -398,6 +399,7 @@ def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
         kbt=float(data["kbt"]),
         multithermal_temp_max=float(temp_max) if temp_max is not None else None,
         bias_scale=float(data.get("bias_scale", 1.0)),
+        score_scale=float(data.get("score_scale", 1.0)),
     )
 
 
@@ -435,12 +437,17 @@ def pack_run_state_payload(
 
     replicas_payload: list[dict[str, Any]] = []
     for replica in run_state.replicas:
+        path_payload: dict[str, Any] = {
+            "trajectory": _cpu_tensor(replica.path.trajectory),
+            "sigmas": _cpu_tensor(replica.path.sigmas),
+            "cv_committed": _cv_to_payload(replica.cv_committed),
+        }
+        if replica.path.step_logw is not None:
+            path_payload["step_logw"] = _cpu_tensor(replica.path.step_logw)
         replicas_payload.append(
             {
                 "config": _serialize_replica_config(replica.config),
-                "trajectory": _cpu_tensor(replica.path.trajectory),
-                "sigmas": _cpu_tensor(replica.path.sigmas),
-                "cv_committed": _cv_to_payload(replica.cv_committed),
+                **path_payload,
             },
         )
 
@@ -452,10 +459,13 @@ def pack_run_state_payload(
         }
         pe = getattr(sample, "physical_energy", None)
         rk = getattr(sample, "replica_kbt", None)
+        lpw = getattr(sample, "log_path_weight", None)
         if pe is not None:
             payload["physical_energy"] = float(pe)
         if rk is not None:
             payload["replica_kbt"] = float(rk)
+        if lpw is not None:
+            payload["log_path_weight"] = float(lpw)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -503,10 +513,18 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             traj = torch.as_tensor(traj)
         if not isinstance(sigmas, torch.Tensor):
             sigmas = torch.as_tensor(sigmas)
+        step_logw_raw = rep_data.get("step_logw")
+        step_logw = None
+        if step_logw_raw is not None:
+            step_logw = (
+                step_logw_raw
+                if isinstance(step_logw_raw, torch.Tensor)
+                else torch.as_tensor(step_logw_raw, dtype=torch.float64)
+            )
         replicas.append(
             ReplicaState(
                 config=_deserialize_replica_config(rep_data["config"]),
-                path=TPSPath(trajectory=traj, sigmas=sigmas),
+                path=TPSPath(trajectory=traj, sigmas=sigmas, step_logw=step_logw),
                 cv_committed=_cv_from_payload(rep_data.get("cv_committed")),
             ),
         )
@@ -522,6 +540,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             explore_bias_kbt=float(item["explore_bias_kbt"]),
             physical_energy=_optional_float(item, "physical_energy"),
             replica_kbt=_optional_float(item, "replica_kbt"),
+            log_path_weight=_optional_float(item, "log_path_weight"),
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -534,6 +553,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             explore_bias_kbt=float(item["explore_bias_kbt"]),
             physical_energy=_optional_float(item, "physical_energy"),
             replica_kbt=_optional_float(item, "replica_kbt"),
+            log_path_weight=_optional_float(item, "log_path_weight"),
         )
         for item in payload.get("all_replica_samples", [])
     ]

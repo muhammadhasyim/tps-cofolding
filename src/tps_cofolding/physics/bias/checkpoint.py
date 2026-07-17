@@ -122,6 +122,33 @@ def _register_node(
         )
         return node_id
 
+    from tps_cofolding.physics.bias.walls import CompositeBias
+
+    if isinstance(bias, CompositeBias):
+        main_id = _register_node(bias.main, nodes=nodes, registry=registry)
+        node_id = _serialize_bias(bias, registry)
+        if node_id not in nodes:
+            nodes[node_id] = BiasNodeRecord(
+                node_id=node_id,
+                node_type="CompositeBias",
+                inner_id=main_id,
+                state={
+                    "walls": [
+                        {
+                            "cv_index": int(w.cv_index),
+                            "at": float(w.at),
+                            "kappa": float(w.kappa),
+                            "kind": str(w.kind),
+                            "kbt": float(w.kbt),
+                        }
+                        for w in bias.walls
+                    ],
+                    "cv_names": list(bias.cv_names),
+                    "main_ndim": int(bias.main_ndim),
+                },
+            )
+        return node_id
+
     from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
 
     if isinstance(bias, PlumedCompositeBias):
@@ -213,6 +240,29 @@ def restore_bias_graph_checkpoint(
                 built[record.inner_id],
                 cv_index=int(record.cv_index or 0),
             )
+        elif record.node_type == "CompositeBias":
+            from tps_cofolding.physics.bias.walls import CompositeBias, OneSidedWallBias
+
+            if record.inner_id is None or record.inner_id not in built:
+                raise CheckpointError(f"CompositeBias {node_id} missing main")
+            if record.state is None:
+                raise CheckpointError(f"CompositeBias {node_id} missing state payload")
+            walls = [
+                OneSidedWallBias(
+                    cv_index=int(w["cv_index"]),
+                    at=float(w["at"]),
+                    kappa=float(w["kappa"]),
+                    kind=str(w["kind"]),
+                    kbt=float(w["kbt"]),
+                )
+                for w in record.state["walls"]
+            ]
+            built[node_id] = CompositeBias(
+                main=built[record.inner_id],
+                walls=walls,
+                cv_names=tuple(record.state["cv_names"]),
+                main_ndim=int(record.state["main_ndim"]),
+            )
         elif record.node_type == "PlumedCompositeBias":
             raise CheckpointError(
                 "PlumedCompositeBias must be rebuilt via native PLUMED restart path",
@@ -231,6 +281,11 @@ def restore_bias_graph_checkpoint(
             continue
         if isinstance(obj, (ScaledExploreBias, KbtRescaledBias, SliceCVBias)):
             if obj.inner is not inner:
+                raise CheckpointError(f"alias mismatch rebuilding node {node_id}")
+        from tps_cofolding.physics.bias.walls import CompositeBias
+
+        if isinstance(obj, CompositeBias):
+            if obj.main is not inner:
                 raise CheckpointError(f"alias mismatch rebuilding node {node_id}")
 
     return built

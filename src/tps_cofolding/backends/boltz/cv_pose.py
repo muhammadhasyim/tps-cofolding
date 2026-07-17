@@ -413,17 +413,13 @@ class PoseCVIndexer:
         else:
             self.ref_ligand = np.empty((0, 3), dtype=np.float64)
 
-        if funnel_anchor is not None:
-            self.funnel_anchor = np.asarray(funnel_anchor, dtype=np.float64)
-        else:
-            self.funnel_anchor = self._ligand_com_ref.copy()
-
-        if funnel_axis is not None:
-            axis = np.asarray(funnel_axis, dtype=np.float64)
-            norm = float(np.linalg.norm(axis))
-            self.funnel_axis = axis / norm if norm > 0.0 else np.array([0.0, 0.0, 1.0])
-        else:
-            self.funnel_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        self.funnel_anchor, self.funnel_axis = _resolve_funnel_frame(
+            ref,
+            pocket_heavy_idx=self.pocket_heavy_idx,
+            ligand_com=self._ligand_com_ref,
+            funnel_anchor=funnel_anchor,
+            funnel_axis=funnel_axis,
+        )
 
     @classmethod
     def from_all_atom_topology(
@@ -545,19 +541,52 @@ class PoseCVIndexer:
         else:
             indexer.ref_ligand = np.empty((0, 3), dtype=np.float64)
 
-        if funnel_anchor is not None:
-            indexer.funnel_anchor = np.asarray(funnel_anchor, dtype=np.float64)
-        else:
-            indexer.funnel_anchor = indexer._ligand_com_ref.copy()
-
-        if funnel_axis is not None:
-            axis = np.asarray(funnel_axis, dtype=np.float64)
-            norm = float(np.linalg.norm(axis))
-            indexer.funnel_axis = axis / norm if norm > 0.0 else np.array([0.0, 0.0, 1.0])
-        else:
-            indexer.funnel_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        indexer.funnel_anchor, indexer.funnel_axis = _resolve_funnel_frame(
+            ref,
+            pocket_heavy_idx=indexer.pocket_heavy_idx,
+            ligand_com=indexer._ligand_com_ref,
+            funnel_anchor=funnel_anchor,
+            funnel_axis=funnel_axis,
+        )
 
         return indexer
+
+
+def _resolve_funnel_frame(
+    ref: np.ndarray,
+    *,
+    pocket_heavy_idx: np.ndarray,
+    ligand_com: np.ndarray,
+    funnel_anchor: np.ndarray | None,
+    funnel_axis: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Funnel origin + exit axis for vacuum Boltz (no FIT_TO_TEMPLATE).
+
+    Defaults match OneOPES funnel intent without explicit solvent: anchor at the
+    pocket heavy-atom COM and axis from pocket toward the ligand COM so
+    ``funnel_proj`` increases on unbinding. Falls back to ligand COM + +z.
+    """
+    lig = np.asarray(ligand_com, dtype=np.float64).reshape(3)
+    pocket = np.asarray(pocket_heavy_idx, dtype=np.int64)
+    if funnel_anchor is not None:
+        anchor = np.asarray(funnel_anchor, dtype=np.float64).reshape(3)
+    elif pocket.size > 0:
+        anchor = np.asarray(ref[pocket], dtype=np.float64).mean(axis=0)
+    else:
+        anchor = lig.copy()
+
+    if funnel_axis is not None:
+        axis = np.asarray(funnel_axis, dtype=np.float64).reshape(3)
+    elif pocket.size > 0:
+        axis = lig - anchor
+    else:
+        axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    norm = float(np.linalg.norm(axis))
+    if norm <= 1e-8:
+        axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    else:
+        axis = axis / norm
+    return anchor, axis
 
 
 # --- Funnel CVs (OneOPES plumed.dat: d1.z / radius) -------------------------

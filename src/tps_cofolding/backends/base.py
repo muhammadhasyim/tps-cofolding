@@ -106,6 +106,7 @@ def path_from_segment(
     eps_list: list[torch.Tensor] | None = None,
     rot_list: list[torch.Tensor] | None = None,
     trans_list: list[torch.Tensor] | None = None,
+    logw_list: list[float] | None = None,
 ) -> "TPSPath":
     """Convert sampler-core segment output to :class:`TPSPath`."""
     from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -142,6 +143,23 @@ def path_from_segment(
         step_trans = torch.stack(trans_list, dim=0)
     elif rot_list is not None or trans_list is not None:
         raise ValueError("rot_list and trans_list must both be set or both None")
+    step_logw = None
+    if logw_list is not None:
+        if len(logw_list) != len(meta_list):
+            raise ValueError(
+                f"logw_list length {len(logw_list)} != meta_list length {len(meta_list)}",
+            )
+        step_logw = torch.tensor(
+            [float(v) for v in logw_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
+    elif meta_list and any("log_w_k" in m for m in meta_list):
+        step_logw = torch.tensor(
+            [float(m.get("log_w_k", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -149,4 +167,5 @@ def path_from_segment(
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_logw=step_logw,
     )

@@ -175,6 +175,21 @@ class CompositeBias:
         for wall in self.walls:
             wall.update(cv_committed, mc_step)
 
+    def update_batch(self, cv_committed: torch.Tensor, mc_step: int) -> None:
+        """Deposit into the primary bias once for a multi-walker CV batch."""
+        batch_fn = getattr(self.main, "update_batch", None)
+        if not callable(batch_fn):
+            for i in range(int(cv_committed.shape[0])):
+                self.update(cv_committed[i], mc_step)
+            return
+        main = cv_committed
+        if main.ndim >= 2 and int(main.shape[-1]) > int(self.main_ndim):
+            main = main[..., : int(self.main_ndim)]
+        batch_fn(main, mc_step)
+        for wall in self.walls:
+            for i in range(int(cv_committed.shape[0])):
+                wall.update(cv_committed[i], mc_step)
+
     @property
     def n_kernels(self) -> int:
         """Delegate to the primary bias (OPES/metad); walls are static."""

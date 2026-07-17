@@ -1,7 +1,6 @@
-# OneOPES Trypsin + benzamidine (8 replicas: 4 low-T + 4 multithermal expanded).
-# Reference: third_party/plumed_studies/oneopes/Trypsin/OneOPES/
-# Paper: OPES PACE=10000, BARRIER=30, SIGMA=0.02; exchange ~PACE/10; multithermal PACE=100.
-# Water MultiCV (NV9/NH/NG) intentionally omitted (no solvent in Boltz).
+# Legacy paper-multithermal sketch (needs physical ENERGY for TEMP_MAX rungs).
+# For Boltz-2 prior exploration without energy, use:
+#   data/campaigns/studies/oneopes_trypsin_cv_tempering.yaml
 name: oneopes_trypsin
 system:
   benchmark: trypsin

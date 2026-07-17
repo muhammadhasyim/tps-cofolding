@@ -46,4 +46,34 @@ def boltz_denoised_velocity(
     return (x_noisy - atom_coords_denoised) / sig_b.view(-1, *([1] * (x_noisy.ndim - 1)))
 
 
-__all__ = ["boltz_denoised_velocity", "heun_velocity_blend"]
+def girsanov_log_increment_edm(
+    noise_draw: torch.Tensor,
+    delta_mu: torch.Tensor,
+    sigma_k: float | torch.Tensor,
+) -> torch.Tensor:
+    """EDM ancestral Girsanov log-weight increment for one reverse step.
+
+    With shared per-step noise ``noise_draw = sigma_k * z`` and mean shift
+    ``Delta_mu = mu^gamma - mu`` (score scaling applied only to the denoise
+    correction), the log importance weight is
+
+    ``log W_k = -(z·Delta_mu)/sigma_k - ||Delta_mu||^2/(2 sigma_k^2)``.
+
+    See ``docs/score_tempering_reweighting.md``.
+    """
+    if isinstance(sigma_k, torch.Tensor):
+        sig = sigma_k.reshape(-1).clamp(min=1e-12)
+        if sig.numel() == 1:
+            sig_sq = sig * sig
+            dot = (noise_draw * delta_mu).sum(dim=(-2, -1))
+            sq = (delta_mu * delta_mu).sum(dim=(-2, -1))
+            return -(dot / sig_sq + 0.5 * sq / sig_sq)
+        raise ValueError("batched sigma_k not supported for girsanov_log_increment_edm")
+    sig = max(float(sigma_k), 1e-12)
+    sig_sq = sig * sig
+    dot = (noise_draw * delta_mu).sum(dim=(-2, -1))
+    sq = (delta_mu * delta_mu).sum(dim=(-2, -1))
+    return -(dot / sig_sq + 0.5 * sq / sig_sq)
+
+
+__all__ = ["boltz_denoised_velocity", "girsanov_log_increment_edm", "heun_velocity_blend"]

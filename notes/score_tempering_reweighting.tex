@@ -1,0 +1,66 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+
+\title{Score Tempering with Path-Space Reweighting\\
+\large tps-cofolding notes}
+\author{tps-cofolding notes}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+This note mirrors \texttt{docs/score_tempering\_reweighting.md}. See that file
+for the full derivation; here we record the implementation-facing formulas.
+
+\section{Path-space importance weight}
+
+For ancestral Gaussian steps with shared covariance $\sigma_k^2 I$,
+\[
+\log W = -\tfrac12\sum_k \frac{1}{\sigma_k^2}
+\Big(\|X_{k+1}-\mu_k\|^2 - \|X_{k+1}-\mu_k^{\gamma}\|^2\Big).
+\]
+
+\section{Boltz EDM churn step}
+
+With $a=\sigma_t/\hat t$, pre-churn state $x_k$, denoiser $D$, and churn noise
+$\epsilon$,
+\[
+\mu_k = x_k + (1-a)(D-x_k),\quad
+\mu_k^{\gamma} = x_k + \gamma(1-a)(D-x_k),\quad
+\sigma_k = a\sqrt{\texttt{noise\_var}}.
+\]
+The scaled process generates $X_{k+1}=\mu_k^{\gamma}+\sigma_k z$ with
+$z=\epsilon/\sqrt{\texttt{noise\_var}}$. The per-step increment implemented as
+\texttt{girsanov\_log\_increment\_edm} is
+\[
+\log W_k = -\frac{z\cdot\Delta\mu_k}{\sigma_k}
+          -\frac{\|\Delta\mu_k\|^2}{2\sigma_k^2},
+\qquad \Delta\mu_k = (\gamma-1)(1-a)(D-x_k).
+\]
+
+\section{TPS target and FES reweight}
+
+Suffix proposals from $K^{\gamma}$ with pure OPES/reactivity acceptance give
+\[
+\pi_i(\text{path}) \propto P^{\gamma_i}(\text{path})\cdot(\text{OPES bias})\cdot\mathbb 1_{\text{react}}.
+\]
+Pool endpoint samples with
+\[
+\log w^{(i)} = V_i/k_BT_0 + \log W_i
+\]
+to estimate the base-model FES ($p_\theta$, not physical Boltzmann).
+
+\section{Code map}
+
+\begin{itemize}
+  \item \texttt{backends/boltz/gpu\_core.py}: ancestral score scaling + \texttt{log\_w\_k} meta
+  \item \texttt{backends/boltz/edm\_sampler.py}: \texttt{girsanov\_log\_increment\_edm}
+  \item \texttt{evaluation/tps/kernel.py}: \texttt{TPSPath.step\_logw}
+  \item \texttt{evaluation/tps/oneopes\_fes.py}: \texttt{reweight\_log\_weights\_for\_samples}
+  \item \texttt{evaluation/tps/studies/oneopes.py}: \texttt{score\_tempering} mode
+\end{itemize}
+
+\end{document}

@@ -3,20 +3,19 @@
 
 Left:   histogram FES from FAB Zenodo alanine MD (φ/ψ).
 Middle: histogram FES from unbiased Boltz i.i.d. samples.
-Right:  OneOPES FES from either:
-  - ``state`` (default): OPES kernels / ``FES_from_State`` on the shared explore bias
-  - ``reweight``: replica-0 sample reweighting (``FES_from_Reweighting``)
+Right:  OneOPES FES from State (kernels) by default — the deposited explore bias.
+  Use ``--method reweight`` only for an optional sample-reweighted diagnostic.
 
 MD is shown in the **PLUMED-aligned** frame by default: φ_PLUMED ≈ −φ_mdtraj and
 ψ_PLUMED ≈ −ψ_mdtraj on the same ACE–ALA–NME atom labels, so the left panel is
 comparable to Boltz / OneOPES (middle and right).
 
 Explore-mode ``FES_from_State`` saturates at a low ε-floor (~1–2 kBT early on).
-Unexplored cells (prob ≈ ε) are masked grey; the state panel uses its own
-vmax by default so basin structure is visible.
+Unexplored cells (prob ≈ ε) are masked grey. Non-AMARO runs use vmax=8 kBT on
+the state panel to match MD / Boltz; AMARO thermal runs auto-scale.
 
 Usage:
-  pixi run python scripts/plot_alanine_md_vs_oneopes_2panel.py --method state
+  pixi run python scripts/plot_alanine_md_vs_oneopes_2panel.py
   pixi run python scripts/plot_alanine_md_vs_oneopes_2panel.py --method reweight
   pixi run python scripts/plot_alanine_md_vs_oneopes_2panel.py --md-convention mdtraj
 """
@@ -36,8 +35,13 @@ import numpy as np
 import torch
 from scipy.ndimage import gaussian_filter
 
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, samples_to_arrays
-from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import fes_reweight_grid_kbt
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    Replica0Sample,
+    ReplicaCVSample,
+    compute_samples_reweight_fes_2d,
+    filter_replica_samples,
+    has_thermal_tempering_metadata,
+)
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
     fes_state_grid_2d,
     meshgrid_2d,
@@ -46,6 +50,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
 from tps_cofolding.paths import repo_root
 
 PERIOD = 2.0 * math.pi
+COMPARE_VMAX_KBT = 8.0  # shared MD / Boltz / non-AMARO OneOPES comparison scale
 
 
 def _wrap_pi(angles: np.ndarray) -> np.ndarray:
@@ -72,6 +77,11 @@ def _load_checkpoint(checkpoint_dir: Path) -> tuple[dict[str, Any], str]:
     return st, gen
 
 
+def _optional_float(item: dict[str, Any], key: str) -> float | None:
+    val = item.get(key)
+    return float(val) if val is not None else None
+
+
 def _replica0_samples(st: dict[str, Any]) -> tuple[list[Replica0Sample], int]:
     samples: list[Replica0Sample] = []
     for item in st.get("replica0_samples") or []:
@@ -83,9 +93,22 @@ def _replica0_samples(st: dict[str, Any]) -> tuple[list[Replica0Sample], int]:
                     mc_step=int(item["mc_step"]),
                     cv=tuple(float(v) for v in item["cv"]),
                     explore_bias_kbt=float(item["explore_bias_kbt"]),
+                    physical_energy=_optional_float(item, "physical_energy"),
+                    replica_kbt=_optional_float(item, "replica_kbt"),
                 ),
             )
     return samples, int(st.get("completed_round", 0))
+
+
+def _samples_for_reweight(st: dict[str, Any]) -> tuple[list[ReplicaCVSample], str]:
+    """Prefer pooled all-replica samples when thermal metadata is present."""
+    all_rows = filter_replica_samples(st.get("all_replica_samples") or [])
+    if all_rows and has_thermal_tempering_metadata(all_rows):
+        return all_rows, "all replicas (thermal)"
+    replica0_rows = filter_replica_samples(st.get("replica0_samples") or [], replica_idx=0)
+    if replica0_rows:
+        return replica0_rows, "replica 0"
+    return [], "none"
 
 
 def _shared_explore_state_dict(st: dict[str, Any]) -> dict[str, Any]:
@@ -185,42 +208,22 @@ def _iid_fes_phi_psi(
 
 
 def _oneopes_reweight_fes(
-    samples: list[Replica0Sample],
+    samples: list[ReplicaCVSample] | list[Replica0Sample],
     *,
+    kbt0: float,
     n_bins: int,
     sigma: float,
     burnin_fraction: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
-    _, cv, bias = samples_to_arrays(samples)
-    n_total = int(cv.shape[0])
-    start = min(n_total, max(0, int(math.ceil(float(burnin_fraction) * n_total))))
-    cv = cv[start:]
-    bias = bias[start:]
-    if cv.shape[0] == 0:
-        raise ValueError("burn-in discarded all replica-0 samples")
-    if cv.shape[1] < 2:
-        raise ValueError("need φ and ψ in replica-0 samples")
-
-    axis = np.linspace(-np.pi, np.pi, n_bins)
-    flat, shape = meshgrid_2d(axis, axis)
-    grid_t = torch.as_tensor(flat, dtype=torch.float64)
-    sample_t = torch.as_tensor(cv[:, :2], dtype=torch.float64)
-    bias_t = torch.as_tensor(bias, dtype=torch.float64)
-    sigma_t = torch.tensor([sigma, sigma], dtype=torch.float64)
-    period_t = torch.tensor([PERIOD, PERIOD], dtype=torch.float64)
-    fes_flat = fes_reweight_grid_kbt(
-        grid_t,
-        sample_t,
-        bias_t,
-        sigma_t,
-        period=period_t,
+    x, y, fes, meta = compute_samples_reweight_fes_2d(
+        samples,
+        kbt0=float(kbt0),
+        n_bins=n_bins,
+        sigma=sigma,
+        burnin_fraction=burnin_fraction,
         mintozero=True,
     )
-    fes = fes_flat.detach().cpu().numpy().reshape(shape)
-    w = np.exp(np.clip(bias, -700.0, 700.0))
-    ess = float((w.sum() ** 2) / max((w * w).sum(), 1e-300))
-    meta = {"n_used": int(cv.shape[0]), "ess": ess, "n_total": n_total}
-    return axis, axis, fes, meta
+    return x, y, fes, meta
 
 
 def _mask_epsilon_floor(
@@ -375,6 +378,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Color scale max for OneOPES state panel; default=auto from supported F",
     )
     parser.add_argument(
+        "--reweight-vmax",
+        type=float,
+        default=None,
+        help="Color scale max for OneOPES reweight panel; default=auto from FES",
+    )
+    parser.add_argument(
         "--no-mask-epsilon",
         action="store_true",
         help="Do not grey-out ε-floor (unexplored) cells on the state panel",
@@ -397,6 +406,17 @@ def main(argv: list[str] | None = None) -> int:
 
     st, gen = _load_checkpoint(args.checkpoint_dir)
     samples, completed_round = _replica0_samples(st)
+    reweight_samples, reweight_label = _samples_for_reweight(st)
+    bias_state_for_kbt = None
+    try:
+        bias_state_for_kbt = _shared_explore_state_dict(st)
+    except ValueError:
+        pass
+    kbt0 = float((bias_state_for_kbt or {}).get("kbt") or 2.4943398)
+    thermal_run = has_thermal_tempering_metadata(
+        filter_replica_samples(st.get("all_replica_samples") or [])
+        or filter_replica_samples(st.get("replica0_samples") or []),
+    )
 
     x_md, y_md, fes_md, n_md, md_subtitle = _md_fes_phi_psi(
         args.md_h5,
@@ -423,6 +443,8 @@ def main(argv: list[str] | None = None) -> int:
         f_sup = meta.get("f_max_supported", float("nan"))
         if args.state_vmax is not None:
             vmax_op = float(args.state_vmax)
+        elif not thermal_run:
+            vmax_op = COMPARE_VMAX_KBT
         elif np.isfinite(f_sup) and f_sup > 0:
             # Pad slightly; keep at least 1 kBT so tiny runs don't oversaturate.
             vmax_op = max(1.0, float(math.ceil(f_sup * 20.0) / 20.0))
@@ -442,22 +464,35 @@ def main(argv: list[str] | None = None) -> int:
             f"f_max_supported={f_sup:.4g} vmax_op={vmax_op:.4g}",
         )
     else:
-        if not samples:
-            raise SystemExit(f"No replica-0 samples at round {completed_round}")
+        if not reweight_samples:
+            raise SystemExit(f"No samples for reweighting at round {completed_round}")
         x_op, y_op, fes_op, meta = _oneopes_reweight_fes(
-            samples,
+            reweight_samples,
+            kbt0=kbt0,
             n_bins=args.n_bins,
             sigma=args.sigma,
             burnin_fraction=args.burnin_fraction,
         )
-        vmax_op = float(args.vmax)
+        f_rw_max = float(np.nanmax(fes_op)) if np.isfinite(fes_op).any() else float("nan")
+        if args.reweight_vmax is not None:
+            vmax_op = float(args.reweight_vmax)
+        elif not thermal_run:
+            vmax_op = COMPARE_VMAX_KBT
+        elif np.isfinite(f_rw_max) and f_rw_max > 0:
+            vmax_op = max(1.0, float(math.ceil(f_rw_max * 20.0) / 20.0))
+        else:
+            vmax_op = float(args.vmax)
+        mode_label = meta.get("reweight_mode", "cv_tempering")
         right_title = (
-            f"OneOPES replica-0 reweight\n"
-            f"round={completed_round}  n={meta['n_used']}  ESS={meta['ess']:.1f}"
+            f"OneOPES sample reweight ({reweight_label})\n"
+            f"round={completed_round}  n={meta['n_used']}  "
+            f"ESS={meta['ess']:.1f}  mode={mode_label}\n"
+            f"vmax={vmax_op:.2g} (raw max≈{f_rw_max:.2g})"
         )
         print(
             f"OneOPES REWEIGHT FES: round={completed_round} "
-            f"n_total={meta['n_total']} n_used={meta['n_used']} ESS={meta['ess']:.1f}",
+            f"n_total={meta['n_total']} n_used={meta['n_used']} "
+            f"ESS={meta['ess']:.1f} mode={mode_label} vmax_op={vmax_op:.4g}",
         )
 
     try:

@@ -17,12 +17,17 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid_kbt,
     fes_reweight_running_stride,
 )
+from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 
 __all__ = [
     "Replica0Sample",
     "ReplicaCVSample",
     "compute_replica0_reweight_fes",
+    "compute_samples_reweight_fes_2d",
     "filter_replica_samples",
+    "has_score_tempering_metadata",
+    "has_thermal_tempering_metadata",
+    "reweight_log_weights_for_samples",
     "samples_to_arrays",
     "thermal_tempering_log_weights",
     "thermal_tempering_weights",
@@ -39,6 +44,7 @@ class ReplicaCVSample:
     explore_bias_kbt: float
     physical_energy: float | None = None
     replica_kbt: float | None = None
+    log_path_weight: float | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,7 @@ class Replica0Sample:
     explore_bias_kbt: float
     physical_energy: float | None = None
     replica_kbt: float | None = None
+    log_path_weight: float | None = None
 
 
 def filter_replica_samples(
@@ -70,10 +77,12 @@ def filter_replica_samples(
                 explore_bias_kbt=item.explore_bias_kbt,
                 physical_energy=item.physical_energy,
                 replica_kbt=item.replica_kbt,
+                log_path_weight=item.log_path_weight,
             )
         elif isinstance(item, dict):
             pe = item.get("physical_energy")
             rk = item.get("replica_kbt")
+            lpw = item.get("log_path_weight")
             row = ReplicaCVSample(
                 replica_idx=int(item.get("replica_idx", 0)),
                 mc_step=int(item["mc_step"]),
@@ -81,6 +90,7 @@ def filter_replica_samples(
                 explore_bias_kbt=float(item["explore_bias_kbt"]),
                 physical_energy=float(pe) if pe is not None else None,
                 replica_kbt=float(rk) if rk is not None else None,
+                log_path_weight=float(lpw) if lpw is not None else None,
             )
         else:
             continue
@@ -159,6 +169,123 @@ def thermal_tempering_weights(
         kbt0=kbt0,
     )
     return np.exp(np.clip(log_w, -700.0, 700.0))
+
+
+def has_thermal_tempering_metadata(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+) -> bool:
+    """True when every sample carries ``physical_energy`` and ``replica_kbt``."""
+    rows = filter_replica_samples(samples)
+    return bool(rows) and all(
+        row.physical_energy is not None and row.replica_kbt is not None
+        for row in rows
+    )
+
+
+def has_score_tempering_metadata(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+) -> bool:
+    """True when any sample carries a score-tempering path log-weight."""
+    rows = filter_replica_samples(samples)
+    return bool(rows) and any(row.log_path_weight is not None for row in rows)
+
+
+def reweight_log_weights_for_samples(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+) -> np.ndarray:
+    """Log-weights for unbiased ``π_U ∝ e^{-β_0 U}`` at base temperature ``kbt0``.
+
+    Uses :func:`thermal_tempering_log_weights` when thermal metadata is present;
+    adds :attr:`ReplicaCVSample.log_path_weight` for score-tempering samples;
+    otherwise falls back to CV-tempering ``explore_bias_kbt = V/k_B T_0``.
+    """
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return np.empty(0, dtype=np.float64)
+    if has_thermal_tempering_metadata(rows):
+        return thermal_tempering_log_weights(
+            [float(row.explore_bias_kbt) for row in rows],
+            [float(row.physical_energy) for row in rows],  # type: ignore[arg-type]
+            [float(row.replica_kbt) for row in rows],  # type: ignore[arg-type]
+            kbt0=float(kbt0),
+        )
+    if has_score_tempering_metadata(rows):
+        return np.asarray(
+            [
+                float(row.explore_bias_kbt)
+                + float(row.log_path_weight if row.log_path_weight is not None else 0.0)
+                for row in rows
+            ],
+            dtype=np.float64,
+        )
+    return np.asarray(
+        [float(row.explore_bias_kbt) for row in rows],
+        dtype=np.float64,
+    )
+
+
+def compute_samples_reweight_fes_2d(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    n_bins: int = 100,
+    sigma: float | Sequence[float] = 0.2,
+    burnin_fraction: float = 0.1,
+    mintozero: bool = True,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    """Build a 2D reweighted FES over the first two CV dimensions."""
+    rows = filter_replica_samples(samples)
+    n_total = len(rows)
+    if n_total == 0:
+        raise ValueError("no samples for 2D reweighting")
+    start = min(n_total, max(0, int(math.ceil(float(burnin_fraction) * n_total))))
+    rows = rows[start:]
+    if not rows:
+        raise ValueError(f"burn-in ({burnin_fraction:.0%}) discards all {n_total} samples")
+
+    _, cv, _ = samples_to_arrays(rows)
+    if cv.shape[1] < 2:
+        raise ValueError("need φ and ψ (or two CVs) for 2D reweighting")
+
+    log_w = reweight_log_weights_for_samples(rows, kbt0=float(kbt0))
+    axis = np.linspace(-math.pi, math.pi, int(n_bins))
+    flat, shape = meshgrid_2d(axis, axis)
+    grid_t = torch.as_tensor(flat, dtype=torch.float64)
+    sample_t = torch.as_tensor(cv[:, :2], dtype=torch.float64)
+    bias_t = torch.as_tensor(log_w, dtype=torch.float64)
+    sig = np.asarray(sigma, dtype=np.float64).reshape(-1)
+    if sig.size == 1:
+        sig_arr = np.repeat(sig, 2)
+    else:
+        sig_arr = sig[:2] if sig.size >= 2 else np.repeat(sig[:1], 2)
+    sigma_t = torch.as_tensor(sig_arr, dtype=torch.float64)
+    period_t = torch.tensor([2.0 * math.pi, 2.0 * math.pi], dtype=torch.float64)
+    fes_flat = fes_reweight_grid_kbt(
+        grid_t,
+        sample_t,
+        bias_t,
+        sigma_t,
+        period=period_t,
+        mintozero=mintozero,
+    )
+    fes = fes_flat.detach().cpu().numpy().reshape(shape)
+    w = np.exp(np.clip(log_w, -700.0, 700.0))
+    ess = effective_sample_size_np(w)
+    return axis, axis, fes, {
+        "n_used": int(cv.shape[0]),
+        "n_total": n_total,
+        "ess": ess,
+        "reweight_mode": (
+            "thermal"
+            if has_thermal_tempering_metadata(rows)
+            else "score_tempering"
+            if has_score_tempering_metadata(rows)
+            else "cv_tempering"
+        ),
+        "kbt0": float(kbt0),
+    }
 
 
 def compute_replica0_reweight_fes(

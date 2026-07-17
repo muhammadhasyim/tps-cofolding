@@ -10,6 +10,7 @@ __all__ = [
     "ReplicaExchangeConfig",
     "expand_thermal_tempering_config",
     "replica_configs_from_campaign",
+    "validate_score_tempering_config",
 ]
 
 
@@ -20,15 +21,18 @@ class ReplicaConfig:
     kbt: float
     multithermal_temp_max: float | None = None
     bias_scale: float = 1.0
+    score_scale: float = 1.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaConfig":
         temp_max = data.get("multithermal_temp_max", data.get("temp_max"))
         bias_scale = data.get("bias_scale", 1.0)
+        score_scale = data.get("score_scale", 1.0)
         return cls(
             kbt=float(data["kbt"]),
             multithermal_temp_max=float(temp_max) if temp_max is not None else None,
             bias_scale=float(bias_scale),
+            score_scale=float(score_scale),
         )
 
 
@@ -49,8 +53,8 @@ class ReplicaExchangeConfig:
             raise ValueError("replicas configs must be a non-empty list")
         configs = tuple(ReplicaConfig.from_dict(item) for item in raw)
         interval = int(data.get("exchange_interval", 1))
-        if interval < 1:
-            raise ValueError("exchange_interval must be >= 1")
+        if interval < 0:
+            raise ValueError("exchange_interval must be >= 0 (0 disables exchange)")
         mode_raw = data.get("mode")
         mode = str(mode_raw).strip().lower() if mode_raw is not None else None
         return cls(replicas=configs, exchange_interval=interval, mode=mode)
@@ -115,3 +119,19 @@ def expand_thermal_tempering_config(
         ),
         kbt0,
     )
+
+
+def validate_score_tempering_config(cfg: ReplicaExchangeConfig) -> None:
+    """Require uniform ``kbt`` and at least one non-unity ``score_scale`` ladder."""
+    if cfg.mode != "score_tempering":
+        raise ValueError(
+            f"validate_score_tempering_config requires mode=score_tempering; got {cfg.mode!r}",
+        )
+    kbts = {float(rep.kbt) for rep in cfg.replicas}
+    if len(kbts) != 1:
+        raise ValueError(
+            "score_tempering requires uniform kbt across replicas; "
+            f"got {sorted(kbts)}",
+        )
+    if float(next(iter(kbts))) <= 0.0:
+        raise ValueError("score_tempering kbt must be positive")

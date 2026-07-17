@@ -47,6 +47,22 @@ isothermal Eq. 3 then cancels bare `U`. Prefer `thermal_tempering` when energy
 should follow the same temperature ladder as the bias. Details:
 `notes/pathwise_boltzmann_tps_mh.tex`.
 
+### Score tempering (`replicas.mode: score_tempering`)
+
+Each replica scales the Boltz diffusion **score** by `score_scale = γ_i` during
+path generation (Boltz EDM ancestral update; see
+`docs/score_tempering_reweighting.md` and `notes/score_tempering_reweighting.tex`).
+
+- **Shoot:** pure OPES/reactivity acceptance (tempered target
+  `π_i(path) ∝ P^{γ_i}(path) · bias · reactive`).
+- **Reweight (pool all replicas)** back to the base generative model `p_θ`:
+  `log w = V/k_BT + log W[path]` where `log W` is the cumulative per-step
+  Girsanov log-weight (`girsanov_log_increment_edm` in `backends/boltz/edm_sampler.py`).
+- **Exchange:** v1 uses `exchange_interval: 0` (independent replicas); cross-γ
+  swaps are a follow-up.
+
+Campaign example: `data/campaigns/studies/oneopes_trypsin_score_tempering.yaml`.
+
 ## Architecture
 
 | Layer | Module | Role |

@@ -59,6 +59,9 @@ def _run_boltz_prep(device: str) -> int:
 
 
 def _write_native_x1() -> Path:
+    from tps_cofolding.io.boltz_npz_export import coords_frame_from_npz, load_topo
+    from tps_cofolding.training.bm_target_pdb import save_x1_cache
+
     candidates = [
         REPO_ROOT
         / "cache/boltz_prep/trypsin/boltz_prep_benzamidine/processed/structures/benzamidine.npz",
@@ -69,13 +72,25 @@ def _write_native_x1() -> Path:
         raise FileNotFoundError(
             "Boltz structure NPZ not found; run without --skip-boltz-prep first.",
         )
+    _, n_struct = load_topo(struct_path)
     data = np.load(struct_path)
-    coords = np.asarray(data["coords"], dtype=np.float64)
-    if coords.ndim == 3:
-        coords = coords[0]
+    coords = np.asarray(
+        coords_frame_from_npz(data, frame_idx=0, n_struct=n_struct),
+        dtype=np.float64,
+    )
+    import torch
+
+    x1 = torch.from_numpy(coords).float().unsqueeze(0)
+    atom_mask = torch.ones(1, coords.shape[0], dtype=torch.float32)
     native_path = NATIVE_DIR / "benzamidine_native_x1.npz"
     NATIVE_DIR.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(native_path, coords=coords)
+    save_x1_cache(
+        x1,
+        atom_mask,
+        native_path,
+        x1_source="boltz_structure_npz",
+        target_name="benzamidine",
+    )
     return native_path
 
 

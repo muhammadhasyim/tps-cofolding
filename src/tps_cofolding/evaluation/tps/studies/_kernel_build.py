@@ -101,16 +101,34 @@ def _resolve_topo_npz(campaign_cfg: dict[str, Any]) -> Path:
     system = campaign_cfg.get("system") or {}
     prep_dir = system.get("boltz_prep_dir")
     boltz_yaml = system.get("boltz_yaml")
+    candidates: list[Path] = []
     if prep_dir and boltz_yaml:
         stem = Path(str(boltz_yaml)).stem
-        return Path(str(prep_dir)) / stem / "processed" / "structures" / f"{stem}.npz"
+        root = Path(str(prep_dir))
+        candidates.extend(
+            [
+                root / f"boltz_prep_{stem}" / "processed" / "structures" / f"{stem}.npz",
+                root / stem / "processed" / "structures" / f"{stem}.npz",
+            ],
+        )
     if boltz_yaml:
         yaml_path = Path(str(boltz_yaml))
         stem = yaml_path.stem
         parts = yaml_path.parts
         if len(parts) >= 3 and parts[0] == "data" and parts[1] in {"benchmarks", "boltz_yamls"}:
             bench = parts[2]
-            return Path("cache/boltz_prep") / bench / stem / "processed" / "structures" / f"{stem}.npz"
+            root = Path("cache/boltz_prep") / bench
+            candidates.extend(
+                [
+                    root / f"boltz_prep_{stem}" / "processed" / "structures" / f"{stem}.npz",
+                    root / stem / "processed" / "structures" / f"{stem}.npz",
+                ],
+            )
+    for path in candidates:
+        if path.is_file():
+            return path
+    if candidates:
+        return candidates[0]
     raise ValueError(
         "Cannot resolve topo_npz: set study.topo_npz or system.boltz_prep_dir + boltz_yaml",
     )
@@ -136,18 +154,17 @@ def build_study_cv_fn_with_context(
     study = _study_block(campaign_cfg)
 
     if benchmark == "chignolin":
-        from tps_cofolding.evaluation.chignolin_hill_cvs import make_chignolin_hill_cv_fn
+        from tps_cofolding.evaluation.chignolin_hill_cvs import (
+            atom_keys_from_boltz_bundle,
+            make_chignolin_hill_cv_fn,
+        )
 
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("chignolin CV build requires kernel_context with session")
         session = kernel_context["session"]
-        aa_topo = getattr(session.bundle, "all_atom_topology", None)
-        if aa_topo is None:
-            raise RuntimeError("all_atom_topology required for chignolin Hill CVs")
-        from tps_cofolding.evaluation.chignolin_hill_cvs import atom_keys_from_boltz_bundle
-
         atom_keys = atom_keys_from_boltz_bundle(session.bundle)
-        return make_chignolin_hill_cv_fn(atom_keys)
+        cv_fn, _, _ = make_chignolin_hill_cv_fn(atom_keys)
+        return cv_fn
 
     if benchmark == "alanine":
         from tps_cofolding.evaluation.alanine_dipeptide_cvs import (
@@ -205,13 +222,36 @@ def build_study_cv_fn_with_context(
     cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)
     native_ang = load_native_coords_angstrom(resolved_target, cache_dir=cache_dir)
     topo_npz = _resolve_topo_npz(campaign_cfg)
+    funnel_kwargs = _funnel_factory_kwargs(study)
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
         list(cv_names),
         reference_coords=native_ang,
         topo_npz=topo_npz,
         scale_distance_to_nm=True,
+        **funnel_kwargs,
     )
     return cv_fn
+
+
+def _funnel_factory_kwargs(study: dict[str, Any]) -> dict[str, Any]:
+    """Optional ``study.funnel:`` overrides for trypsin-style funnel CVs (Å)."""
+    block = study.get("funnel")
+    if not isinstance(block, dict):
+        return {}
+    out: dict[str, Any] = {}
+    if block.get("anchor") is not None:
+        out["funnel_anchor"] = block["anchor"]
+    if block.get("axis") is not None:
+        out["funnel_axis"] = block["axis"]
+    if block.get("alpha") is not None:
+        out["funnel_alpha"] = float(block["alpha"])
+    if block.get("zcc_a") is not None:
+        out["funnel_zcc_a"] = float(block["zcc_a"])
+    if block.get("rcyl_a") is not None:
+        out["funnel_rcyl_a"] = float(block["rcyl_a"])
+    if block.get("cone_offset_a") is not None:
+        out["funnel_cone_offset_a"] = float(block["cone_offset_a"])
+    return out
 
 
 def build_oneopes_study_cv_fn(
@@ -253,7 +293,7 @@ def build_oneopes_study_cv_fn(
         extended_cfg,
         kernel_context=kernel_context,
     )
-    return cv_fn, len(leading_names), aux
+    return cv_fn, len(bias_cfg.cvs), aux
 
 
 def build_study_energy_fn(

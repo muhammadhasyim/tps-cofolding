@@ -133,7 +133,12 @@ class KbtRescaledBias:
 
 @dataclass
 class ScaledExploreBias:
-    """Wrap a shared explore bias with per-replica scale (CV-space tempering)."""
+    """Wrap a shared explore bias with per-replica scale (CV-space tempering).
+
+    When ``inner`` is a :class:`~tps_cofolding.physics.bias.walls.CompositeBias`,
+    only the OPES/main factor is raised to ``bias_scale``; static walls stay at
+    base ``kBT`` (restraining funnel / z walls must not be tempered).
+    """
 
     inner: EnhancedSamplingBias
     bias_scale: float = 1.0
@@ -149,23 +154,64 @@ class ScaledExploreBias:
         cv_old: CVValue,
         cv_new: CVValue,
     ) -> torch.Tensor:
+        from tps_cofolding.physics.bias.walls import CompositeBias
+
+        scale = float(self.bias_scale)
+        if isinstance(self.inner, CompositeBias):
+            main_old = cv_old
+            main_new = cv_new
+            if isinstance(cv_old, torch.Tensor):
+                main_old = cv_old.reshape(-1)[: int(self.inner.main_ndim)]
+            if isinstance(cv_new, torch.Tensor):
+                main_new = cv_new.reshape(-1)[: int(self.inner.main_ndim)]
+            factor = self.inner.main.compute_acceptance_factor(main_old, main_new)
+            if not isinstance(factor, torch.Tensor):
+                factor = torch.tensor(float(factor), dtype=torch.float64)
+            factor = factor ** scale
+            for wall in self.inner.walls:
+                factor = factor * wall.compute_acceptance_factor(cv_old, cv_new)
+            return factor
+
         factor = self.inner.compute_acceptance_factor(cv_old, cv_new)
         if not isinstance(factor, torch.Tensor):
             factor = torch.tensor(float(factor), dtype=torch.float64)
-        return factor ** float(self.bias_scale)
+        return factor ** scale
 
     def compute_acceptance_factor_batch(
         self,
         cv_old: torch.Tensor,
         cv_new: torch.Tensor,
     ) -> torch.Tensor:
+        from tps_cofolding.physics.bias.walls import CompositeBias
+
+        scale = float(self.bias_scale)
+        if isinstance(self.inner, CompositeBias):
+            # Batch path is explore-only; walls applied per-row if needed.
+            main_old = cv_old[..., : int(self.inner.main_ndim)]
+            main_new = cv_new[..., : int(self.inner.main_ndim)]
+            batch_fn = getattr(self.inner.main, "compute_acceptance_factor_batch", None)
+            if batch_fn is None:
+                raise RuntimeError(
+                    "ScaledExploreBias batch acceptance requires torch OPES main bias",
+                )
+            factor = batch_fn(main_old, main_new) ** scale
+            if self.inner.walls:
+                wall_factors = []
+                for i in range(int(cv_old.shape[0])):
+                    wf = torch.tensor(1.0, dtype=torch.float64)
+                    for wall in self.inner.walls:
+                        wf = wf * wall.compute_acceptance_factor(cv_old[i], cv_new[i])
+                    wall_factors.append(wf)
+                factor = factor * torch.stack(wall_factors)
+            return factor
+
         batch_fn = getattr(self.inner, "compute_acceptance_factor_batch", None)
         if batch_fn is None:
             raise RuntimeError(
                 "ScaledExploreBias batch acceptance requires torch OPES inner bias",
             )
         factor = batch_fn(cv_old, cv_new)
-        return factor ** float(self.bias_scale)
+        return factor ** scale
 
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         self.inner.update(cv_committed, mc_step)
@@ -259,10 +305,52 @@ def _is_multithermal_bias(bias: EnhancedSamplingBias) -> bool:
     return False
 
 
-def _is_composite_bias(bias: EnhancedSamplingBias) -> bool:
+def _unwrap_to_composite_bias(
+    bias: EnhancedSamplingBias,
+) -> "CompositeBias | None":
+    from tps_cofolding.physics.bias.walls import CompositeBias
+
+    current: EnhancedSamplingBias | None = bias
+    for _ in range(8):
+        if current is None:
+            return None
+        if isinstance(current, CompositeBias):
+            return current
+        if isinstance(current, ScaledExploreBias):
+            current = current.inner
+            continue
+        if isinstance(current, KbtRescaledBias):
+            current = current.inner
+            continue
+        break
+    return None
+
+
+def _is_plumed_composite_bias(bias: EnhancedSamplingBias) -> bool:
     from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
 
     return isinstance(bias, PlumedCompositeBias)
+
+
+def _has_static_funnel_walls(bias: EnhancedSamplingBias) -> bool:
+    comp = _unwrap_to_composite_bias(bias)
+    return comp is not None and bool(comp.walls)
+
+
+def _is_composite_bias(bias: EnhancedSamplingBias) -> bool:
+    return _is_plumed_composite_bias(bias) or _has_static_funnel_walls(bias)
+
+
+def _cv_for_shoot_bias(
+    bias: EnhancedSamplingBias,
+    cv: CVValue,
+    *,
+    leading_ndim: int | None,
+) -> CVValue:
+    """Return CV values passed to ``compute_acceptance_factor`` during shoots."""
+    if _is_composite_bias(bias):
+        return cv
+    return _leading_cv_for_bias(cv, leading_ndim=leading_ndim)
 
 
 def _aux_values_from_cv(
@@ -298,10 +386,12 @@ def _bias_energy(
 ) -> float:
     if bias is None or cv is None:
         return 0.0
-    if _is_composite_bias(bias):
+    if _is_plumed_composite_bias(bias):
         return float(
             bias.evaluate(cv, energy=energy, aux_values=aux_values),  # type: ignore[attr-defined]
         )
+    if _has_static_funnel_walls(bias):
+        return float(bias.evaluate(cv))  # type: ignore[attr-defined]
     if _is_multithermal_bias(bias):
         if energy is None:
             raise ValueError("multithermal bias requires physical energy for evaluation")
@@ -413,6 +503,14 @@ def _physical_energy_at_terminal(
     return float(energy_cv)
 
 
+def _path_log_weight_for_sample(replica: "ReplicaState") -> float | None:
+    """Return stored path log-weight when score tempering is active."""
+    lpw = float(replica.path.log_path_weight)
+    if abs(lpw) > 1e-12 or float(replica.config.score_scale) != 1.0:
+        return lpw
+    return None
+
+
 def _record_replica_sample(
     replica: ReplicaState,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -437,6 +535,7 @@ def _record_replica_sample(
             explore_bias_kbt=float(bias_kbt),
             physical_energy=_physical_energy_at_terminal(replica, energy_fn),
             replica_kbt=float(replica.config.kbt),
+            log_path_weight=_path_log_weight_for_sample(replica),
         ),
     )
 
@@ -463,6 +562,7 @@ def _record_replica0_sample(
             explore_bias_kbt=float(bias_kbt),
             physical_energy=_physical_energy_at_terminal(replica, energy_fn),
             replica_kbt=float(replica.config.kbt),
+            log_path_weight=_path_log_weight_for_sample(replica),
         ),
     )
 
@@ -753,6 +853,9 @@ def can_batch_cross_replica_shoots(
     replicas = state.replicas
     if len(replicas) < 2:
         return False
+    score_scales = {float(rep.config.score_scale) for rep in replicas}
+    if len(score_scales) != 1:
+        return False
     L0 = replicas[0].path.n_steps
     for replica in replicas:
         if replica.path.trajectory.shape[1] != 1:
@@ -781,8 +884,8 @@ def _replica_accept_factors(
         if bias is None:
             factors.append(torch.ones((), dtype=torch.float64, device=cv_old.device))
             continue
-        old_i = _leading_cv_for_bias(cv_old[i], leading_ndim=leading_ndim)
-        new_i = _leading_cv_for_bias(cv_new[i], leading_ndim=leading_ndim)
+        old_i = _cv_for_shoot_bias(bias, cv_old[i], leading_ndim=leading_ndim)
+        new_i = _cv_for_shoot_bias(bias, cv_new[i], leading_ndim=leading_ndim)
         factor = bias.compute_acceptance_factor(old_i, new_i)
         if not isinstance(factor, torch.Tensor):
             factor = torch.tensor(float(factor), dtype=torch.float64, device=cv_old.device)
@@ -947,9 +1050,15 @@ def _shoot_replicas_cross_batched(
         if bias is None:
             cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
             continue
+        needs_full = _is_composite_bias(bias)
         if rep.cv_committed is None:
-            cv0 = cv_fn(rep.path.terminal)
-            rep.cv_committed = cv0
+            rep.cv_committed = cv_fn(rep.path.terminal)
+        elif needs_full:
+            flat = rep.cv_committed.reshape(-1) if isinstance(
+                rep.cv_committed, torch.Tensor,
+            ) else torch.as_tensor(rep.cv_committed).reshape(-1)
+            if int(flat.numel()) <= int(leading_ndim or 0):
+                rep.cv_committed = cv_fn(rep.path.terminal)
         cv_t = rep.cv_committed
         if not isinstance(cv_t, torch.Tensor):
             cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
@@ -1236,8 +1345,8 @@ def advance_oneopes_round(
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
-    if exchange_interval < 1:
-        raise ValueError("exchange_interval must be >= 1")
+    if exchange_interval < 0:
+        raise ValueError("exchange_interval must be >= 0")
     expected = state.completed_round + 1
     if mc_step != expected:
         raise ValueError(
@@ -1298,6 +1407,7 @@ def advance_oneopes_round(
                     shoot_min_frac=shoot_min_frac,
                     deposit_bias=not shared_deposit,
                     path_mh_log_ratio_fn=path_mh_log_ratio_fn,
+                    score_scale=float(replica.config.score_scale),
                 )
                 _record_shoot_event(
                     state,
@@ -1342,7 +1452,7 @@ def advance_oneopes_round(
                 leading_ndim=leading_ndim,
             )
 
-    if mc_step % exchange_interval == 0:
+    if exchange_interval > 0 and mc_step % exchange_interval == 0:
         for pair_start in _exchange_pair_starts(n_replicas, exchange_round=state.exchange_round):
             left = state.replicas[pair_start]
             right = state.replicas[pair_start + 1]
@@ -1495,8 +1605,8 @@ def run_oneopes(
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
-    if exchange_interval < 1:
-        raise ValueError("exchange_interval must be >= 1")
+    if exchange_interval < 0:
+        raise ValueError("exchange_interval must be >= 0")
     configs = tuple(replica_configs)
     if not configs:
         raise ValueError("replica_configs must be non-empty")

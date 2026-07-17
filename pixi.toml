@@ -73,6 +73,7 @@ OMPI_MCA_rmaps_base_oversubscribe = "true"
 [feature.amaro.pypi-dependencies]
 torchmd-net = ">=2.0,<4"
 huggingface_hub = ">=0.20"
+ase = ">=3.22"
 
 [environments]
 default = ["gpu", "amaro"]

@@ -1,5 +1,6 @@
-# OneOPES Chignolin Hill CVs (Asp3N-Gly7O × Asp3N-Thr8O; no HLDA / no water).
-# Reference: third_party/plumed_studies/oneopes/Chignolin/OneOPES/ (Hill distances track).
+# Legacy paper-multithermal sketch (needs physical ENERGY for TEMP_MAX rungs).
+# For Boltz-2 prior exploration without energy, use:
+#   data/campaigns/studies/oneopes_chignolin_cv_tempering.yaml
 name: oneopes_chignolin
 system:
   benchmark: chignolin
@@ -13,7 +14,7 @@ bias:
   cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
   params:
     barrier: 50.0
-    sigma: [0.04, 0.04]
+    sigma: [0.5, 0.5]
 replicas:
   exchange_interval: 1
   configs:

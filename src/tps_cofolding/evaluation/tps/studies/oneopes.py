@@ -47,6 +47,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     expand_thermal_tempering_config,
     replica_configs_from_campaign,
+    validate_score_tempering_config,
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
@@ -545,9 +546,13 @@ def _is_thermal_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "thermal_tempering"
 
 
+def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    return replica_cfg.mode == "score_tempering"
+
+
 def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True when replicas use a shared explore bias with per-replica scale."""
-    if replica_cfg.mode == "thermal_tempering":
+    if replica_cfg.mode in {"thermal_tempering", "score_tempering"}:
         return False
     if replica_cfg.mode == "cv_tempering":
         return True
@@ -618,6 +623,31 @@ def _build_cv_tempering_stacks(
         ScaledExploreBias(shared, bias_scale=float(rep.bias_scale))
         for rep in replica_cfg.replicas
     ]
+    return explore_biases, [None] * n, [()] * n
+
+
+def _build_score_tempering_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+    """Shared OPES explore; per-replica score scaling happens in the diffusion kernel."""
+    validate_score_tempering_config(replica_cfg)
+    kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
+    kbt0 = float(next(iter(kbts)))
+    n = len(replica_cfg.replicas)
+    shared = _build_shared_explore_bias(
+        replica_cfg,
+        explore_cfg=explore_cfg,
+        device=device,
+        work_dir=work_dir,
+        mpi_comm=mpi_comm,
+        kbt0=kbt0,
+    )
+    explore_biases = [shared for _ in range(n)]
     return explore_biases, [None] * n, [()] * n
 
 
@@ -740,6 +770,9 @@ def run_oneopes_study(
             "Use n_walkers=1 for multithermal campaigns.",
         )
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
+    score_tempering = _is_score_tempering_mode(replica_cfg)
+    if score_tempering:
+        validate_score_tempering_config(replica_cfg)
     if thermal_tempering and has_multithermal:
         raise ValueError(
             "thermal_tempering cannot be combined with multithermal replicas",
@@ -756,6 +789,14 @@ def run_oneopes_study(
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
+        )
+    if score_tempering and has_multithermal:
+        raise ValueError(
+            "score_tempering cannot be combined with multithermal replicas",
+        )
+    if score_tempering and aux_cvs:
+        raise ValueError(
+            "score_tempering does not support auxiliary MultiCV replicas yet",
         )
     explore_cfg = {
         "engine": bias_cfg.engine,
@@ -917,6 +958,23 @@ def run_oneopes_study(
         logger.info(
             "Thermal tempering MH: π_i ∝ exp[-β_i(U+V)] with β_i=β_0/λ_i; "
             "swaps use log α = (β_i-β_j)(H_i-H_j), H=U+V",
+        )
+    elif score_tempering:
+        explore_bias = None
+        explore_biases, multithermal_biases, auxiliary_biases_list = (
+            _build_score_tempering_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+            )
+        )
+        shared_explore = False
+        logger.info(
+            "Score tempering: per-replica diffusion score_scale ladder=%s; "
+            "reweight with explore_bias_kbt + log_path_weight",
+            [float(r.score_scale) for r in replica_cfg.replicas],
         )
     elif cv_tempering:
         explore_bias = None
@@ -1245,7 +1303,7 @@ def run_oneopes_study(
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
         result.all_replica_samples
-        if thermal_tempering and result.all_replica_samples
+        if (thermal_tempering or score_tempering) and result.all_replica_samples
         else result.replica0_samples
     )
     if fes_samples:
@@ -1296,6 +1354,8 @@ def run_oneopes_study(
             fes_name = (
                 "all_replicas_thermal_reweight_fes.json"
                 if thermal_tempering
+                else "all_replicas_score_reweight_fes.json"
+                if score_tempering
                 else "replica0_reweight_fes.json"
             )
             fes_path = out / fes_name
@@ -1308,7 +1368,11 @@ def run_oneopes_study(
             )
             logger.info(
                 "%s reweighted FES: n_samples=%s ess=%.2f cv_index=%s",
-                "All-replica thermal" if thermal_tempering else "Replica-0",
+                "All-replica thermal"
+                if thermal_tempering
+                else "All-replica score"
+                if score_tempering
+                else "Replica-0",
                 fes_summary.get("n_samples"),
                 fes_summary.get("effective_sample_size", 0.0),
                 cv_index,

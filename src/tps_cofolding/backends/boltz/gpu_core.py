@@ -348,6 +348,7 @@ class BoltzSamplerCore:
         eps: torch.Tensor | None = None,
         *,
         deterministic_identity: bool = False,
+        score_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Shared forward-step implementation (with or without autograd).
 
@@ -446,6 +447,28 @@ class BoltzSamplerCore:
             )
             x_next = x_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
 
+        gamma = float(score_scale)
+        log_w_k = 0.0
+        t_hat_f = float(t_hat)
+        sigma_t_f = float(sigma_t)
+        if (
+            gamma != 1.0
+            and noise_var > 0.0
+            and t_hat_f > 1e-12
+            and sigma_t_f > 0.0
+        ):
+            from tps_cofolding.backends.boltz.edm_sampler import girsanov_log_increment_edm
+
+            a_blend = sigma_t_f / t_hat_f
+            corr = float(step_scale) * (1.0 - a_blend)
+            d_eff = x_noisy - t_hat_f * denoised_over_sigma
+            delta_mu = (gamma - 1.0) * corr * (d_eff - x)
+            sigma_k = a_blend * float(sqrt(noise_var))
+            noise_draw = a_blend * eps
+            log_w_tensor = girsanov_log_increment_edm(noise_draw, delta_mu, sigma_k)
+            log_w_k = float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
+            x_next = x + gamma * corr * (d_eff - x) + noise_draw
+
         meta = {
             "sigma_tm": sch.sigma_tm,
             "sigma_t": sigma_t,
@@ -453,6 +476,8 @@ class BoltzSamplerCore:
             "noise_var": noise_var,
             "step_scale": float(step_scale),
             "center_mean": center_mean,
+            "log_w_k": float(log_w_k),
+            "score_scale": float(gamma),
         }
         return x_next, eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
 
@@ -491,6 +516,8 @@ class BoltzSamplerCore:
         self,
         atom_coords: torch.Tensor,
         step_idx: int,
+        *,
+        score_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         """One Boltz-2 reverse step (denoise toward lower sigma).
 
@@ -500,9 +527,11 @@ class BoltzSamplerCore:
             (B, M, 3) coordinates before this step (B = multiplicity).
         step_idx
             Index into the sampling loop ``0 .. num_sampling_steps - 1``.
+        score_scale
+            Per-replica score tempering factor ``gamma`` (1.0 = base model).
         """
         x_next, eps, random_r, random_tr, meta, _, _ = self._single_forward_step_core(
-            atom_coords, step_idx, eps=None
+            atom_coords, step_idx, eps=None, score_scale=float(score_scale),
         )
         return x_next, eps, random_r, random_tr, meta
 
@@ -511,13 +540,17 @@ class BoltzSamplerCore:
         atom_coords: torch.Tensor,
         step_idx: int,
         eps: torch.Tensor | None = None,
+        *,
+        score_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Forward step with autograd through the score network (RL fine-tuning).
 
         Callers should run rollout under ``torch.no_grad`` and replay with stored
         ``eps`` and detached ``x_prev`` as appropriate.
         """
-        return self._single_forward_step_core(atom_coords, step_idx, eps=eps)
+        return self._single_forward_step_core(
+            atom_coords, step_idx, eps=eps, score_scale=float(score_scale),
+        )
 
 
     @torch.inference_mode()
@@ -526,6 +559,8 @@ class BoltzSamplerCore:
         atom_coords: torch.Tensor,
         start_step: int,
         end_step: int,
+        *,
+        score_scale: float = 1.0,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
         traj = [atom_coords]
@@ -535,7 +570,9 @@ class BoltzSamplerCore:
         meta_list: list[dict[str, Any]] = []
         x = atom_coords
         for s in range(start_step, end_step):
-            x, eps, rr, tr, meta = self.single_forward_step(x, s)
+            x, eps, rr, tr, meta = self.single_forward_step(
+                x, s, score_scale=float(score_scale),
+            )
             traj.append(x)
             eps_list.append(eps)
             r_list.append(rr)

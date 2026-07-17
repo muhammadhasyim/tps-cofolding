@@ -10,9 +10,19 @@ import yaml
 from tps_cofolding.backends.boltz.cv_factory import SINGLE_CV_NAMES
 from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
 
-# Campaign-only placeholders not yet implemented as GPU CVs.
+# Campaign-only CVs resolved outside SINGLE_CV_NAMES (alanine dihedrals,
+# chignolin Hill distances, paper HLDA placeholder).
 _CAMPAIGN_CV_ALLOWLIST: frozenset[str] = frozenset(
-    {"hlda", "phi", "psi", "d1", "d2", "d3"},
+    {
+        "hlda",
+        "phi",
+        "psi",
+        "d1",
+        "d2",
+        "d3",
+        "d_asp3n_gly7o",
+        "d_asp3n_thr8o",
+    },
 )
 
 _VALID_CAMPAIGN_CVS: frozenset[str] = frozenset(SINGLE_CV_NAMES) | _CAMPAIGN_CV_ALLOWLIST

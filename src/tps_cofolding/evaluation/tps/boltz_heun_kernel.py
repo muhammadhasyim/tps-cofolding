@@ -43,7 +43,7 @@ class BoltzHeunKernel:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
 
-    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+    def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0) -> TPSPath:
         """Full Boltz-2 denoising path from the Gaussian prior."""
         if batch_size != self._core.multiplicity:
             raise ValueError(
@@ -53,7 +53,7 @@ class BoltzHeunKernel:
         if self._core._schedule is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
         init = self._core.sample_initial_noise()
-        return self.generate_suffix(init, start_step=0)
+        return self.generate_suffix(init, start_step=0, score_scale=float(score_scale))
 
     def generate_suffix(
         self,
@@ -61,6 +61,7 @@ class BoltzHeunKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh stochastic draws."""
         del batch_size
@@ -73,6 +74,7 @@ class BoltzHeunKernel:
             x_k,
             start_step,
             L,
+            score_scale=float(score_scale),
         )
         return path_from_boltz_segment(
             traj_frames,

@@ -442,6 +442,7 @@ def make_cv_function(
         "ligand_hbonds",
         "funnel_proj",
         "funnel_radial",
+        "funnel_wall",
         "ligand_rho",
         "ligand_theta",
         "ligand_phi",
