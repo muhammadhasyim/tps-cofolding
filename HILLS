@@ -1,7 +1,0 @@
-#! FIELDS time cv0 sigma_cv0 height biasf
-#! SET multivariate false
-#! SET kerneltype stretched-gaussian
-                      2                   0.02                    0.1                      1                     -1
-                      3                   0.03                    0.1                      1                     -1
-                      4                   0.04                    0.1                      1                     -1
-                      5                   0.05                    0.1                      1                     -1

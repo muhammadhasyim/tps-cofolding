@@ -155,8 +155,14 @@ def path_from_segment(
             device=trajectory.device,
         )
     elif meta_list and any("log_w_k" in m for m in meta_list):
+        def _meta_log_w_k(meta: dict[str, Any]) -> float:
+            lw = meta.get("log_w_k", 0.0)
+            if isinstance(lw, torch.Tensor):
+                return float(lw.reshape(-1)[0].detach().cpu().item())
+            return float(lw)
+
         step_logw = torch.tensor(
-            [float(m.get("log_w_k", 0.0)) for m in meta_list],
+            [_meta_log_w_k(m) for m in meta_list],
             dtype=torch.float64,
             device=trajectory.device,
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,6 +11,7 @@ __all__ = [
     "ReplicaExchangeConfig",
     "expand_thermal_tempering_config",
     "replica_configs_from_campaign",
+    "validate_noise_tempering_config",
     "validate_score_tempering_config",
 ]
 
@@ -22,17 +24,20 @@ class ReplicaConfig:
     multithermal_temp_max: float | None = None
     bias_scale: float = 1.0
     score_scale: float = 1.0
+    noise_scale: float = 1.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaConfig":
         temp_max = data.get("multithermal_temp_max", data.get("temp_max"))
         bias_scale = data.get("bias_scale", 1.0)
         score_scale = data.get("score_scale", 1.0)
+        noise_scale = data.get("noise_scale", 1.0)
         return cls(
             kbt=float(data["kbt"]),
             multithermal_temp_max=float(temp_max) if temp_max is not None else None,
             bias_scale=float(bias_scale),
             score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
         )
 
 
@@ -121,8 +126,33 @@ def expand_thermal_tempering_config(
     )
 
 
-def validate_score_tempering_config(cfg: ReplicaExchangeConfig) -> None:
-    """Require uniform ``kbt`` and at least one non-unity ``score_scale`` ladder."""
+def validate_noise_tempering_config(cfg: ReplicaExchangeConfig) -> None:
+    """Require uniform ``kbt`` and at least one non-unity ``noise_scale`` ladder."""
+    if cfg.mode != "noise_tempering_edm":
+        raise ValueError(
+            f"validate_noise_tempering_config requires mode=noise_tempering_edm; got {cfg.mode!r}",
+        )
+    kbts = {float(rep.kbt) for rep in cfg.replicas}
+    if len(kbts) != 1:
+        raise ValueError(
+            "noise_tempering_edm requires uniform kbt across replicas; "
+            f"got {sorted(kbts)}",
+        )
+    if float(next(iter(kbts))) <= 0.0:
+        raise ValueError("noise_tempering_edm kbt must be positive")
+    scales = {float(rep.noise_scale) for rep in cfg.replicas}
+    if len(scales) == 1 and abs(next(iter(scales)) - 1.0) < 1e-12:
+        raise ValueError(
+            "noise_tempering_edm requires at least one replica with noise_scale != 1.0",
+        )
+
+
+def validate_score_tempering_config(
+    cfg: ReplicaExchangeConfig,
+    *,
+    n_walkers_per_replica: int = 1,
+) -> None:
+    """Validate reverse-SDE score-tempering replica ladder."""
     if cfg.mode != "score_tempering":
         raise ValueError(
             f"validate_score_tempering_config requires mode=score_tempering; got {cfg.mode!r}",
@@ -133,5 +163,18 @@ def validate_score_tempering_config(cfg: ReplicaExchangeConfig) -> None:
             "score_tempering requires uniform kbt across replicas; "
             f"got {sorted(kbts)}",
         )
-    if float(next(iter(kbts))) <= 0.0:
+    kbt0 = float(next(iter(kbts)))
+    if kbt0 <= 0.0:
         raise ValueError("score_tempering kbt must be positive")
+    scales = [float(rep.score_scale) for rep in cfg.replicas]
+    if any(not math.isfinite(s) or s <= 0.0 for s in scales):
+        raise ValueError(f"score_scale must be finite and positive; got {scales}")
+    if not any(abs(s - 1.0) < 1e-12 for s in scales):
+        raise ValueError("score_tempering requires one replica with score_scale=1.0")
+    if all(abs(s - 1.0) < 1e-12 for s in scales):
+        raise ValueError("score_tempering requires at least one non-unity score_scale")
+    if int(n_walkers_per_replica) != 1:
+        raise ValueError(
+            "score_tempering requires n_walkers_per_replica==1 for now; "
+            f"got {n_walkers_per_replica}",
+        )

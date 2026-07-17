@@ -36,7 +36,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     ReplicaCVSample,
     compute_samples_reweight_fes_2d,
     filter_replica_samples,
-    has_score_tempering_metadata,
+    has_noise_tempering_metadata,
     has_thermal_tempering_metadata,
     reweight_log_weights_for_samples,
     samples_to_arrays,
@@ -138,22 +138,22 @@ def _load_cv_samples(
     if cv.shape[0] == 0 or cv.shape[1] < 2:
         return np.empty(0), np.empty(0), None, 0, n_total, label, "none"
     thermal = has_thermal_tempering_metadata(rows)
-    score = has_score_tempering_metadata(rows)
+    noise = has_noise_tempering_metadata(rows)
     reweight_mode = (
         "thermal"
         if thermal
-        else "score_tempering"
-        if score
+        else "noise_tempering_edm"
+        if noise
         else "cv_tempering"
     )
     weights: np.ndarray | None = None
-    if thermal or score:
+    if thermal or noise:
         log_w = reweight_log_weights_for_samples(rows, kbt0=float(kbt0))
         weights = np.exp(np.clip(log_w, -700.0, 700.0))
         label = (
             f"{label}, thermal-reweighted"
             if thermal
-            else f"{label}, score-reweighted"
+            else f"{label}, noise-reweighted"
         )
     return cv[:, 0], cv[:, 1], weights, int(cv.shape[0]), n_total, label, reweight_mode
 

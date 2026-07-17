@@ -348,7 +348,7 @@ class BoltzSamplerCore:
         eps: torch.Tensor | None = None,
         *,
         deterministic_identity: bool = False,
-        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Shared forward-step implementation (with or without autograd).
 
@@ -391,11 +391,34 @@ class BoltzSamplerCore:
         x = einsum("bmd,bds->bms", x, random_r) + random_tr
 
         noise_var = sch.noise_var
+        mask = self.atom_mask.to(device=x.device, dtype=x.dtype)
+        if mask.dim() == 1:
+            mask = mask.unsqueeze(0)
+        if mask.shape[0] == 1 and b > 1:
+            mask = mask.expand(b, -1)
+        mask_3 = mask.unsqueeze(-1)
+
+        c = float(noise_scale)
         if eps is None:
-            eps = sqrt(noise_var) * torch.randn(x.shape, device=x.device, dtype=x.dtype)
+            z = torch.randn(x.shape, device=x.device, dtype=x.dtype)
+            eps = sqrt(noise_var) * z
         else:
             if eps.shape != x.shape:
                 raise ValueError(f"eps shape {eps.shape} != expected {x.shape}")
+            if noise_var > 0.0:
+                z = eps / float(sqrt(noise_var))
+            else:
+                z = torch.zeros_like(eps)
+
+        log_w_k: float | torch.Tensor = 0.0
+        if c != 1.0 and noise_var > 0.0:
+            from tps_cofolding.backends.boltz.edm_sampler import noise_tempering_log_increment
+
+            z_real = z * mask_3
+            log_w_tensor = noise_tempering_log_increment(z_real, c)
+            eps = eps + (c - 1.0) * mask_3 * eps
+            log_w_k = log_w_tensor if b > 1 else float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
+
         x_noisy = x + eps
 
         t_hat = sch.t_hat
@@ -447,28 +470,6 @@ class BoltzSamplerCore:
             )
             x_next = x_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
 
-        gamma = float(score_scale)
-        log_w_k = 0.0
-        t_hat_f = float(t_hat)
-        sigma_t_f = float(sigma_t)
-        if (
-            gamma != 1.0
-            and noise_var > 0.0
-            and t_hat_f > 1e-12
-            and sigma_t_f > 0.0
-        ):
-            from tps_cofolding.backends.boltz.edm_sampler import girsanov_log_increment_edm
-
-            a_blend = sigma_t_f / t_hat_f
-            corr = float(step_scale) * (1.0 - a_blend)
-            d_eff = x_noisy - t_hat_f * denoised_over_sigma
-            delta_mu = (gamma - 1.0) * corr * (d_eff - x)
-            sigma_k = a_blend * float(sqrt(noise_var))
-            noise_draw = a_blend * eps
-            log_w_tensor = girsanov_log_increment_edm(noise_draw, delta_mu, sigma_k)
-            log_w_k = float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
-            x_next = x + gamma * corr * (d_eff - x) + noise_draw
-
         meta = {
             "sigma_tm": sch.sigma_tm,
             "sigma_t": sigma_t,
@@ -476,8 +477,8 @@ class BoltzSamplerCore:
             "noise_var": noise_var,
             "step_scale": float(step_scale),
             "center_mean": center_mean,
-            "log_w_k": float(log_w_k),
-            "score_scale": float(gamma),
+            "log_w_k": log_w_k,
+            "noise_scale": float(c),
         }
         return x_next, eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
 
@@ -517,7 +518,7 @@ class BoltzSamplerCore:
         atom_coords: torch.Tensor,
         step_idx: int,
         *,
-        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         """One Boltz-2 reverse step (denoise toward lower sigma).
 
@@ -527,11 +528,11 @@ class BoltzSamplerCore:
             (B, M, 3) coordinates before this step (B = multiplicity).
         step_idx
             Index into the sampling loop ``0 .. num_sampling_steps - 1``.
-        score_scale
-            Per-replica score tempering factor ``gamma`` (1.0 = base model).
+        noise_scale
+            Per-replica churn-noise variance scale ``c`` (1.0 = base model).
         """
         x_next, eps, random_r, random_tr, meta, _, _ = self._single_forward_step_core(
-            atom_coords, step_idx, eps=None, score_scale=float(score_scale),
+            atom_coords, step_idx, eps=None, noise_scale=float(noise_scale),
         )
         return x_next, eps, random_r, random_tr, meta
 
@@ -541,7 +542,7 @@ class BoltzSamplerCore:
         step_idx: int,
         eps: torch.Tensor | None = None,
         *,
-        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Forward step with autograd through the score network (RL fine-tuning).
 
@@ -549,7 +550,7 @@ class BoltzSamplerCore:
         ``eps`` and detached ``x_prev`` as appropriate.
         """
         return self._single_forward_step_core(
-            atom_coords, step_idx, eps=eps, score_scale=float(score_scale),
+            atom_coords, step_idx, eps=eps, noise_scale=float(noise_scale),
         )
 
 
@@ -560,7 +561,7 @@ class BoltzSamplerCore:
         start_step: int,
         end_step: int,
         *,
-        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
         traj = [atom_coords]
@@ -571,7 +572,7 @@ class BoltzSamplerCore:
         x = atom_coords
         for s in range(start_step, end_step):
             x, eps, rr, tr, meta = self.single_forward_step(
-                x, s, score_scale=float(score_scale),
+                x, s, noise_scale=float(noise_scale),
             )
             traj.append(x)
             eps_list.append(eps)

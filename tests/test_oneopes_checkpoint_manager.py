@@ -175,7 +175,7 @@ def test_weights_only_loading(tmp_path: Path) -> None:
     gen_dir = _save(manager, _make_run_state(completed_round=12))
     payload = manager.load_rank_state(0, generation=gen_dir)
     assert isinstance(payload, dict)
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2
     assert isinstance(payload["replicas"][0]["trajectory"], torch.Tensor)
     restored, _ = unpack_run_state_payload(payload)
     assert restored.completed_round == 12
@@ -250,7 +250,7 @@ def test_manifest_schema_and_fingerprint(tmp_path: Path) -> None:
     gen_dir = _save(manager, _make_run_state(completed_round=15))
     manifest = json.loads((gen_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["format_id"] == "oneopes_checkpoint_v1"
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == 2
     assert manifest["compatibility_fingerprint"] == spec.fingerprint()
     assert manifest["completed_round"] == 15
 

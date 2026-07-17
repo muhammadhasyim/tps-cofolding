@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 
 
@@ -46,34 +48,28 @@ def boltz_denoised_velocity(
     return (x_noisy - atom_coords_denoised) / sig_b.view(-1, *([1] * (x_noisy.ndim - 1)))
 
 
-def girsanov_log_increment_edm(
-    noise_draw: torch.Tensor,
-    delta_mu: torch.Tensor,
-    sigma_k: float | torch.Tensor,
+def noise_tempering_log_increment(
+    z_real: torch.Tensor,
+    noise_scale: float,
 ) -> torch.Tensor:
-    """EDM ancestral Girsanov log-weight increment for one reverse step.
+    """Exact log importance weight for variance-tempered churn noise on real atoms.
 
-    With shared per-step noise ``noise_draw = sigma_k * z`` and mean shift
-    ``Delta_mu = mu^gamma - mu`` (score scaling applied only to the denoise
-    correction), the log importance weight is
+    Base draws ``Z ~ N(0, I)``; tempered replica uses ``eps = c sqrt(h) Z`` on
+    masked atoms (map ``F_theta`` unchanged). With ``d = 3 n_real``,
 
-    ``log W_k = -(z·Delta_mu)/sigma_k - ||Delta_mu||^2/(2 sigma_k^2)``.
+    ``log W_k = d log(c) + 0.5 (c^{-2} - 1) |Z_k|^2`` where ``Z_k = c Z``.
+
+    Equivalently ``log W_k = d log(c) + 0.5 (1 - c^2) sum_real Z^2``.
 
     See ``docs/score_tempering_reweighting.md``.
     """
-    if isinstance(sigma_k, torch.Tensor):
-        sig = sigma_k.reshape(-1).clamp(min=1e-12)
-        if sig.numel() == 1:
-            sig_sq = sig * sig
-            dot = (noise_draw * delta_mu).sum(dim=(-2, -1))
-            sq = (delta_mu * delta_mu).sum(dim=(-2, -1))
-            return -(dot / sig_sq + 0.5 * sq / sig_sq)
-        raise ValueError("batched sigma_k not supported for girsanov_log_increment_edm")
-    sig = max(float(sigma_k), 1e-12)
-    sig_sq = sig * sig
-    dot = (noise_draw * delta_mu).sum(dim=(-2, -1))
-    sq = (delta_mu * delta_mu).sum(dim=(-2, -1))
-    return -(dot / sig_sq + 0.5 * sq / sig_sq)
+    c = float(noise_scale)
+    if c == 1.0:
+        batch = z_real.shape[0]
+        return torch.zeros(batch, device=z_real.device, dtype=z_real.dtype)
+    z_sq = (z_real * z_real).reshape(z_real.shape[0], -1).sum(dim=-1)
+    d = z_real[0].numel()
+    return d * math.log(c) + 0.5 * (1.0 - c * c) * z_sq
 
 
-__all__ = ["boltz_denoised_velocity", "girsanov_log_increment_edm", "heun_velocity_blend"]
+__all__ = ["boltz_denoised_velocity", "heun_velocity_blend", "noise_tempering_log_increment"]

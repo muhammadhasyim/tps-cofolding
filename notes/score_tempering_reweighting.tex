@@ -1,66 +1,66 @@
-\documentclass[11pt,a4paper]{article}
-
-\usepackage[margin=1in]{geometry}
+\documentclass[11pt]{article}
 \usepackage{amsmath,amssymb}
 \usepackage{hyperref}
+\usepackage[margin=1in]{geometry}
 
-\title{Score Tempering with Path-Space Reweighting\\
-\large tps-cofolding notes}
+\title{Path reweighting for tempered Boltz sampling}
 \author{tps-cofolding notes}
-\date{\today}
+\date{}
 
 \begin{document}
 \maketitle
 
-This note mirrors \texttt{docs/score_tempering\_reweighting.md}. See that file
-for the full derivation; here we record the implementation-facing formulas.
+This note mirrors \texttt{docs/score\_tempering\_reweighting.md}. See that file
+for the canonical version; build PDF via \texttt{make score-tempering-notes} in
+\texttt{notes/}.
 
-\section{Path-space importance weight}
+\section{Valid core: Gaussian transition ratios}
 
-For ancestral Gaussian steps with shared covariance $\sigma_k^2 I$,
+If base and modified samplers share Gaussian Markov kernels with the same
+covariance,
 \[
-\log W = -\tfrac12\sum_k \frac{1}{\sigma_k^2}
-\Big(\|X_{k+1}-\mu_k\|^2 - \|X_{k+1}-\mu_k^{\gamma}\|^2\Big).
+K_k(y\mid x)=\mathcal N(y;\mu_k(x),\Sigma_k),\qquad
+K_k^{(\gamma)}(y\mid x)=\mathcal N(y;\mu_k^{(\gamma)}(x),\Sigma_k),
 \]
-
-\section{Boltz EDM churn step}
-
-With $a=\sigma_t/\hat t$, pre-churn state $x_k$, denoiser $D$, and churn noise
-$\epsilon$,
+then
 \[
-\mu_k = x_k + (1-a)(D-x_k),\quad
-\mu_k^{\gamma} = x_k + \gamma(1-a)(D-x_k),\quad
-\sigma_k = a\sqrt{\texttt{noise\_var}}.
+W[\mathbf X]=\prod_k \frac{K_k(X_{k+1}\mid X_k)}{K_k^{(\gamma)}(X_{k+1}\mid X_k)}.
 \]
-The scaled process generates $X_{k+1}=\mu_k^{\gamma}+\sigma_k z$ with
-$z=\epsilon/\sqrt{\texttt{noise\_var}}$. The per-step increment implemented as
-\texttt{girsanov\_log\_increment\_edm} is
+With $\Delta\mu_k=\mu_k^{(\gamma)}-\mu_k$ and $X_{k+1}=\mu_k^{(\gamma)}+\sigma_k z_k$,
 \[
-\log W_k = -\frac{z\cdot\Delta\mu_k}{\sigma_k}
-          -\frac{\|\Delta\mu_k\|^2}{2\sigma_k^2},
-\qquad \Delta\mu_k = (\gamma-1)(1-a)(D-x_k).
+\log W_k = -\frac{z_k\cdot\Delta\mu_k}{\sigma_k}-\frac{\|\Delta\mu_k\|^2}{2\sigma_k^2}.
 \]
+Exact only when the mean depends on $x_k$ alone (score evaluated before fresh noise).
 
-\section{TPS target and FES reweight}
+\section{Why churn-recast score scaling fails}
 
-Suffix proposals from $K^{\gamma}$ with pure OPES/reactivity acceptance give
+Production EDM churn: $x_{\mathrm{noisy}}=x_k+\epsilon$,
+$D=D_\theta(x_{\mathrm{noisy}},t_{\hat{}})$,
+$x_{k+1}=a(x_k+\epsilon)+(1-a)D$. Conditional on $x_k$, $x_{k+1}=F(\epsilon;x_k)$
+is a nonlinear pushforward of a Gaussian. Scaling $\gamma\nabla\log p_t$ in
+reverse diffusion does not generally yield endpoint $p_0^\gamma$.
+
+\section{Implemented: \texttt{noise\_tempering\_edm}}
+
+Keep $X_{k+1}=F_\theta(X_k,Z_k)$ identical; temper only the churn-noise proposal
+on real atoms: $Z\sim\mathcal N(0,c^2 I)$ vs.\ base $\mathcal N(0,I)$.
 \[
-\pi_i(\text{path}) \propto P^{\gamma_i}(\text{path})\cdot(\text{OPES bias})\cdot\mathbb 1_{\text{react}}.
+\boxed{\log W_k = d\log c + \tfrac12(c^{-2}-1)\|Z_k\|^2.}
 \]
-Pool endpoint samples with
+Steps with zero churn variance contribute $\log W_k=0$. At $c=1$, production parity.
+
+\section{TPS, OPES, FES}
+
+Fixed bias: suffix path probability cancels in shooting acceptance.
 \[
-\log w^{(i)} = V_i/k_BT_0 + \log W_i
+\boxed{\log w = V_i/k_BT + \log W_{c_i}(\mathbf X)}.
 \]
-to estimate the base-model FES ($p_\theta$, not physical Boltzmann).
+Adaptive OPES requires freezing $V$ before production accumulation. Cross-$c$
+replica exchange deferred.
 
-\section{Code map}
+\section{Deferred: \texttt{score\_tempering\_sde}}
 
-\begin{itemize}
-  \item \texttt{backends/boltz/gpu\_core.py}: ancestral score scaling + \texttt{log\_w\_k} meta
-  \item \texttt{backends/boltz/edm\_sampler.py}: \texttt{girsanov\_log\_increment\_edm}
-  \item \texttt{evaluation/tps/kernel.py}: \texttt{TPSPath.step\_logw}
-  \item \texttt{evaluation/tps/oneopes\_fes.py}: \texttt{reweight\_log\_weights\_for\_samples}
-  \item \texttt{evaluation/tps/studies/oneopes.py}: \texttt{score\_tempering} mode
-\end{itemize}
+Reverse-SDE drift scaling with score before noise injection; exact Gaussian
+kernels but non-production base law.
 
 \end{document}

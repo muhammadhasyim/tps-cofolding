@@ -25,6 +25,7 @@ __all__ = [
     "compute_replica0_reweight_fes",
     "compute_samples_reweight_fes_2d",
     "filter_replica_samples",
+    "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
     "has_thermal_tempering_metadata",
     "reweight_log_weights_for_samples",
@@ -45,6 +46,7 @@ class ReplicaCVSample:
     physical_energy: float | None = None
     replica_kbt: float | None = None
     log_path_weight: float | None = None
+    replica_score_scale: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Replica0Sample:
     physical_energy: float | None = None
     replica_kbt: float | None = None
     log_path_weight: float | None = None
+    replica_score_scale: float | None = None
 
 
 def filter_replica_samples(
@@ -83,6 +86,7 @@ def filter_replica_samples(
             pe = item.get("physical_energy")
             rk = item.get("replica_kbt")
             lpw = item.get("log_path_weight")
+            rss = item.get("replica_score_scale")
             row = ReplicaCVSample(
                 replica_idx=int(item.get("replica_idx", 0)),
                 mc_step=int(item["mc_step"]),
@@ -91,6 +95,7 @@ def filter_replica_samples(
                 physical_energy=float(pe) if pe is not None else None,
                 replica_kbt=float(rk) if rk is not None else None,
                 log_path_weight=float(lpw) if lpw is not None else None,
+                replica_score_scale=float(rss) if rss is not None else None,
             )
         else:
             continue
@@ -185,7 +190,20 @@ def has_thermal_tempering_metadata(
 def has_score_tempering_metadata(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
 ) -> bool:
-    """True when any sample carries a score-tempering path log-weight."""
+    """True when every sample carries rescorable score-tempering metadata."""
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return False
+    return all(
+        row.log_path_weight is not None and row.replica_score_scale is not None
+        for row in rows
+    )
+
+
+def has_noise_tempering_metadata(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+) -> bool:
+    """True when any sample carries a noise-tempering path log-weight."""
     rows = filter_replica_samples(samples)
     return bool(rows) and any(row.log_path_weight is not None for row in rows)
 
@@ -198,7 +216,7 @@ def reweight_log_weights_for_samples(
     """Log-weights for unbiased ``π_U ∝ e^{-β_0 U}`` at base temperature ``kbt0``.
 
     Uses :func:`thermal_tempering_log_weights` when thermal metadata is present;
-    adds :attr:`ReplicaCVSample.log_path_weight` for score-tempering samples;
+    adds :attr:`ReplicaCVSample.log_path_weight` for noise-tempering samples;
     otherwise falls back to CV-tempering ``explore_bias_kbt = V/k_B T_0``.
     """
     rows = filter_replica_samples(samples)
@@ -212,6 +230,15 @@ def reweight_log_weights_for_samples(
             kbt0=float(kbt0),
         )
     if has_score_tempering_metadata(rows):
+        return np.asarray(
+            [
+                float(row.explore_bias_kbt)
+                + float(row.log_path_weight if row.log_path_weight is not None else 0.0)
+                for row in rows
+            ],
+            dtype=np.float64,
+        )
+    if has_noise_tempering_metadata(rows):
         return np.asarray(
             [
                 float(row.explore_bias_kbt)
@@ -282,6 +309,8 @@ def compute_samples_reweight_fes_2d(
             if has_thermal_tempering_metadata(rows)
             else "score_tempering"
             if has_score_tempering_metadata(rows)
+            else "noise_tempering_edm"
+            if has_noise_tempering_metadata(rows)
             else "cv_tempering"
         ),
         "kbt0": float(kbt0),

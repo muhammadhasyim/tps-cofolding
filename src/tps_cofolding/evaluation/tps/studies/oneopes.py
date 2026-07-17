@@ -34,6 +34,7 @@ from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     compute_replica0_reweight_fes,
     filter_replica_samples,
+    reweight_log_weights_for_samples,
     thermal_tempering_log_weights,
 )
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
@@ -47,6 +48,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     expand_thermal_tempering_config,
     replica_configs_from_campaign,
+    validate_noise_tempering_config,
     validate_score_tempering_config,
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
@@ -57,6 +59,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_boltz_kernel,
+    build_live_boltz_score_tempering_kernel,
     build_oneopes_boltzmann_energy_fn,
     build_oneopes_study_cv_fn,
     build_study_cv_fn_with_context,
@@ -205,7 +208,8 @@ def _build_compatibility_spec(
             {
                 "kbt": float(rep.kbt),
                 "bias_scale": float(rep.bias_scale),
-                "multithermal_temp_max": rep.multithermal_temp_max,
+                "score_scale": float(rep.score_scale),
+                "noise_scale": float(rep.noise_scale),
             }
             for rep in replica_cfg.replicas
         ),
@@ -546,13 +550,17 @@ def _is_thermal_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "thermal_tempering"
 
 
+def _is_noise_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    return replica_cfg.mode == "noise_tempering_edm"
+
+
 def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "score_tempering"
 
 
 def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True when replicas use a shared explore bias with per-replica scale."""
-    if replica_cfg.mode in {"thermal_tempering", "score_tempering"}:
+    if replica_cfg.mode in {"thermal_tempering", "noise_tempering_edm", "score_tempering"}:
         return False
     if replica_cfg.mode == "cv_tempering":
         return True
@@ -633,9 +641,33 @@ def _build_score_tempering_stacks(
     device: str,
     work_dir: Path,
     mpi_comm: Any | None,
+    n_walkers_per_replica: int,
 ) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
-    """Shared OPES explore; per-replica score scaling happens in the diffusion kernel."""
-    validate_score_tempering_config(replica_cfg)
+    validate_score_tempering_config(replica_cfg, n_walkers_per_replica=n_walkers_per_replica)
+    kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
+    kbt0 = float(next(iter(kbts)))
+    n = len(replica_cfg.replicas)
+    shared = _build_shared_explore_bias(
+        replica_cfg,
+        explore_cfg=explore_cfg,
+        device=device,
+        work_dir=work_dir,
+        mpi_comm=mpi_comm,
+        kbt0=kbt0,
+    )
+    return [shared for _ in range(n)], [None] * n, [()] * n
+
+
+def _build_noise_tempering_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+    """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
+    validate_noise_tempering_config(replica_cfg)
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
     kbt0 = float(next(iter(kbts)))
     n = len(replica_cfg.replicas)
@@ -770,9 +802,20 @@ def run_oneopes_study(
             "Use n_walkers=1 for multithermal campaigns.",
         )
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
+    noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
+    if noise_tempering:
+        validate_noise_tempering_config(replica_cfg)
     if score_tempering:
-        validate_score_tempering_config(replica_cfg)
+        validate_score_tempering_config(replica_cfg, n_walkers_per_replica=int(n_walkers))
+        if str(integrator).lower() == "heun":
+            raise ValueError(
+                "score_tempering requires reverse-SDE Euler kernel; "
+                "set rollout.integrator to euler or use score_tempering mode "
+                "which selects BoltzReverseSDEKernel automatically",
+            )
+        if int(n_walkers) > 1:
+            raise ValueError("score_tempering requires n_walkers=1")
     if thermal_tempering and has_multithermal:
         raise ValueError(
             "thermal_tempering cannot be combined with multithermal replicas",
@@ -790,6 +833,14 @@ def run_oneopes_study(
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
         )
+    if noise_tempering and has_multithermal:
+        raise ValueError(
+            "noise_tempering_edm cannot be combined with multithermal replicas",
+        )
+    if noise_tempering and aux_cvs:
+        raise ValueError(
+            "noise_tempering_edm does not support auxiliary MultiCV replicas yet",
+        )
     if score_tempering and has_multithermal:
         raise ValueError(
             "score_tempering cannot be combined with multithermal replicas",
@@ -798,6 +849,8 @@ def run_oneopes_study(
         raise ValueError(
             "score_tempering does not support auxiliary MultiCV replicas yet",
         )
+    if score_tempering and (thermal_tempering or cv_tempering or noise_tempering):
+        raise ValueError("score_tempering cannot be combined with other replica modes")
     explore_cfg = {
         "engine": bias_cfg.engine,
         "method": "opes_explore",
@@ -855,15 +908,25 @@ def run_oneopes_study(
     kernel_context: dict[str, Any] | None = None
     if kernel is None or cv_fn is None:
         resolved_yaml = _resolve_yaml_path(campaign, Path(yaml_path) if yaml_path else None)
-        kernel, kernel_context = build_live_boltz_kernel(
-            campaign,
-            yaml_path=resolved_yaml,
-            device=device,
-            n_sde_steps=n_sde_steps,
-            integrator=integrator,
-            multiplicity=max(1, int(n_walkers)),
-            seed=rank_seed,
-        )
+        if score_tempering:
+            kernel, kernel_context = build_live_boltz_score_tempering_kernel(
+                campaign,
+                yaml_path=resolved_yaml,
+                device=device,
+                n_sde_steps=n_sde_steps,
+                multiplicity=max(1, int(n_walkers)),
+                seed=rank_seed,
+            )
+        else:
+            kernel, kernel_context = build_live_boltz_kernel(
+                campaign,
+                yaml_path=resolved_yaml,
+                device=device,
+                n_sde_steps=n_sde_steps,
+                integrator=integrator,
+                multiplicity=max(1, int(n_walkers)),
+                seed=rank_seed,
+            )
         if cv_fn is None:
             need_extended = bool(aux_cvs) or bool(dump_cvs)
             if need_extended:
@@ -968,13 +1031,31 @@ def run_oneopes_study(
                 device=device,
                 work_dir=out,
                 mpi_comm=mpi_comm,
+                n_walkers_per_replica=int(n_walkers),
             )
         )
         shared_explore = False
         logger.info(
-            "Score tempering: per-replica diffusion score_scale ladder=%s; "
-            "reweight with explore_bias_kbt + log_path_weight",
+            "Score tempering (reverse-SDE): per-replica score_scale ladder=%s; "
+            "reweight with explore_bias_kbt + rescorable path weight",
             [float(r.score_scale) for r in replica_cfg.replicas],
+        )
+    elif noise_tempering:
+        explore_bias = None
+        explore_biases, multithermal_biases, auxiliary_biases_list = (
+            _build_noise_tempering_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+            )
+        )
+        shared_explore = False
+        logger.info(
+            "Noise tempering (EDM): per-replica noise_scale ladder=%s; "
+            "reweight with explore_bias_kbt + log_path_weight",
+            [float(r.noise_scale) for r in replica_cfg.replicas],
         )
     elif cv_tempering:
         explore_bias = None
@@ -1182,6 +1263,8 @@ def run_oneopes_study(
         runner_kwargs["auxiliary_biases_list"] = auxiliary_biases_list
     if int(n_walkers) > 1:
         runner_kwargs["n_walkers_per_replica"] = int(n_walkers)
+    if score_tempering:
+        runner_kwargs["score_tempering"] = True
     if initial_state is not None:
         runner_kwargs["initial_state"] = initial_state
 
@@ -1272,6 +1355,7 @@ def run_oneopes_study(
                 multithermal_biases=multithermal_biases,
                 auxiliary_biases_list=auxiliary_biases_list,
                 shared_explore=shared_explore,
+                score_tempering=score_tempering,
             )
             gen0 = checkpoint_manager.save_generation(
                 fresh_state,
@@ -1303,7 +1387,7 @@ def run_oneopes_study(
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
         result.all_replica_samples
-        if (thermal_tempering or score_tempering) and result.all_replica_samples
+        if (thermal_tempering or noise_tempering or score_tempering) and result.all_replica_samples
         else result.replica0_samples
     )
     if fes_samples:
@@ -1338,6 +1422,22 @@ def run_oneopes_study(
                 )
             except Exception as exc:
                 logger.warning("Thermal-tempering log-weights failed: %s", exc)
+        score_log_w = None
+        if score_tempering:
+            try:
+                score_log_w = reweight_log_weights_for_samples(
+                    fes_samples,
+                    kbt0=float(bias_cfg.kbt if thermal_kbt0 is None else thermal_kbt0),
+                )
+            except Exception as exc:
+                logger.warning("Score-tempering log-weights failed: %s", exc)
+        combined_log_w = (
+            thermal_log_w
+            if thermal_tempering
+            else score_log_w
+            if score_tempering
+            else None
+        )
         try:
             fes_summary = compute_replica0_reweight_fes(
                 fes_samples,
@@ -1349,13 +1449,15 @@ def run_oneopes_study(
                 n_bins=int(fes_cfg.get("n_bins", 100)),
                 burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
                 period=float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None,
-                log_weights=thermal_log_w,
+                log_weights=combined_log_w,
             )
             fes_name = (
                 "all_replicas_thermal_reweight_fes.json"
                 if thermal_tempering
                 else "all_replicas_score_reweight_fes.json"
                 if score_tempering
+                else "all_replicas_noise_reweight_fes.json"
+                if noise_tempering
                 else "replica0_reweight_fes.json"
             )
             fes_path = out / fes_name
@@ -1372,6 +1474,8 @@ def run_oneopes_study(
                 if thermal_tempering
                 else "All-replica score"
                 if score_tempering
+                else "All-replica noise"
+                if noise_tempering
                 else "Replica-0",
                 fes_summary.get("n_samples"),
                 fes_summary.get("effective_sample_size", 0.0),

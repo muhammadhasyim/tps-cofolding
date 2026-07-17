@@ -84,7 +84,7 @@ __all__ = [
 ]
 
 FORMAT_ID = "oneopes_checkpoint_v1"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LATEST_FILENAME = "LATEST"
 STAGING_PREFIX = ".staging-"
 
@@ -259,9 +259,7 @@ def restore_run_state_from_checkpoint(
     run_state, bias_graph = unpack_run_state_payload(payload)
     target = torch.device(device)
     for replica in run_state.replicas:
-        traj = replica.path.trajectory.to(device=target)
-        sigmas = replica.path.sigmas.to(device=target)
-        replica.path = TPSPath(trajectory=traj, sigmas=sigmas)
+        replica.path = replica.path.to(target)
         if replica.cv_committed is not None and isinstance(replica.cv_committed, torch.Tensor):
             replica.cv_committed = replica.cv_committed.to(device=target)
     if bias_engine != "plumed":
@@ -389,6 +387,7 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
         "kbt": float(config.kbt),
         "bias_scale": float(config.bias_scale),
         "score_scale": float(config.score_scale),
+        "noise_scale": float(config.noise_scale),
         "multithermal_temp_max": config.multithermal_temp_max,
     }
 
@@ -400,6 +399,7 @@ def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
         multithermal_temp_max=float(temp_max) if temp_max is not None else None,
         bias_scale=float(data.get("bias_scale", 1.0)),
         score_scale=float(data.get("score_scale", 1.0)),
+        noise_scale=float(data.get("noise_scale", 1.0)),
     )
 
 
@@ -423,6 +423,55 @@ def _deserialize_progress(data: dict[str, Any]) -> OneOPESProgress:
     )
 
 
+def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "trajectory": _cpu_tensor(path.trajectory),
+        "sigmas": _cpu_tensor(path.sigmas),
+    }
+    for key in (
+        "step_logw",
+        "step_score_linear",
+        "step_score_quadratic",
+        "step_eps",
+        "step_noise_var",
+        "step_rot",
+        "step_trans",
+    ):
+        val = getattr(path, key)
+        if val is not None:
+            payload[key] = _cpu_tensor(val)
+    return payload
+
+
+def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
+    traj = rep_data["trajectory"]
+    sigmas = rep_data["sigmas"]
+    if not isinstance(traj, torch.Tensor):
+        traj = torch.as_tensor(traj)
+    if not isinstance(sigmas, torch.Tensor):
+        sigmas = torch.as_tensor(sigmas)
+
+    def _optional_tensor(key: str) -> torch.Tensor | None:
+        raw = rep_data.get(key)
+        if raw is None:
+            return None
+        if isinstance(raw, torch.Tensor):
+            return raw
+        return torch.as_tensor(raw, dtype=torch.float64)
+
+    return TPSPath(
+        trajectory=traj,
+        sigmas=sigmas,
+        step_eps=_optional_tensor("step_eps"),
+        step_noise_var=_optional_tensor("step_noise_var"),
+        step_rot=_optional_tensor("step_rot"),
+        step_trans=_optional_tensor("step_trans"),
+        step_logw=_optional_tensor("step_logw"),
+        step_score_linear=_optional_tensor("step_score_linear"),
+        step_score_quadratic=_optional_tensor("step_score_quadratic"),
+    )
+
+
 def pack_run_state_payload(
     run_state: OneOPESRunState,
     *,
@@ -438,12 +487,9 @@ def pack_run_state_payload(
     replicas_payload: list[dict[str, Any]] = []
     for replica in run_state.replicas:
         path_payload: dict[str, Any] = {
-            "trajectory": _cpu_tensor(replica.path.trajectory),
-            "sigmas": _cpu_tensor(replica.path.sigmas),
+            **_path_payload_from_replica_path(replica.path),
             "cv_committed": _cv_to_payload(replica.cv_committed),
         }
-        if replica.path.step_logw is not None:
-            path_payload["step_logw"] = _cpu_tensor(replica.path.step_logw)
         replicas_payload.append(
             {
                 "config": _serialize_replica_config(replica.config),
@@ -466,6 +512,9 @@ def pack_run_state_payload(
             payload["replica_kbt"] = float(rk)
         if lpw is not None:
             payload["log_path_weight"] = float(lpw)
+        rss = getattr(sample, "replica_score_scale", None)
+        if rss is not None:
+            payload["replica_score_scale"] = float(rss)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -507,24 +556,10 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
 
     replicas: list[ReplicaState] = []
     for rep_data in payload.get("replicas", []):
-        traj = rep_data["trajectory"]
-        sigmas = rep_data["sigmas"]
-        if not isinstance(traj, torch.Tensor):
-            traj = torch.as_tensor(traj)
-        if not isinstance(sigmas, torch.Tensor):
-            sigmas = torch.as_tensor(sigmas)
-        step_logw_raw = rep_data.get("step_logw")
-        step_logw = None
-        if step_logw_raw is not None:
-            step_logw = (
-                step_logw_raw
-                if isinstance(step_logw_raw, torch.Tensor)
-                else torch.as_tensor(step_logw_raw, dtype=torch.float64)
-            )
         replicas.append(
             ReplicaState(
                 config=_deserialize_replica_config(rep_data["config"]),
-                path=TPSPath(trajectory=traj, sigmas=sigmas, step_logw=step_logw),
+                path=_path_from_payload(rep_data),
                 cv_committed=_cv_from_payload(rep_data.get("cv_committed")),
             ),
         )
@@ -541,6 +576,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             physical_energy=_optional_float(item, "physical_energy"),
             replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
+            replica_score_scale=_optional_float(item, "replica_score_scale"),
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -554,6 +590,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             physical_energy=_optional_float(item, "physical_energy"),
             replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
+            replica_score_scale=_optional_float(item, "replica_score_scale"),
         )
         for item in payload.get("all_replica_samples", [])
     ]

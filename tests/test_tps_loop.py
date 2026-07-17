@@ -21,7 +21,8 @@ class LoopFakeKernel:
     def device(self) -> torch.device:
         return torch.device("cpu")
 
-    def generate_path(self, *, batch_size: int = 1) -> TPSPath:
+    def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0, noise_scale: float = 1.0) -> TPSPath:
+        del score_scale, noise_scale
         L = self.n_steps
         base = torch.linspace(10.0, 0.1, L + 1).view(L + 1, 1, 1, 1)
         traj = base.expand(L + 1, batch_size, 2, 3).clone()
@@ -35,7 +36,10 @@ class LoopFakeKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
+        del score_scale, noise_scale
         del batch_size
         L = self.n_steps
         n_suffix = L - start_step

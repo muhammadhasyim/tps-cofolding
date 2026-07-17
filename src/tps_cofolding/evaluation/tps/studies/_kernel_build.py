@@ -18,6 +18,7 @@ BenchmarkName = Literal["torchmd", "trypsin", "mdd"]
 __all__ = [
     "BenchmarkName",
     "build_live_boltz_kernel",
+    "build_live_boltz_score_tempering_kernel",
     "build_oneopes_boltzmann_energy_fn",
     "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
@@ -59,6 +60,52 @@ def build_live_boltz_kernel(
     context = {
         "session": session,
         "integrator": integrator,
+        "n_sde_steps": resolved_steps,
+    }
+    return kernel, context
+
+
+def build_live_boltz_score_tempering_kernel(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    device: str,
+    n_sde_steps: int | None = None,
+    multiplicity: int = 1,
+    seed: int | None = None,
+    schedule_power: float = 2.0,
+) -> tuple[TPSForwardKernel, dict[str, Any]]:
+    """Build :class:`BoltzReverseSDEKernel` for score-tempering OneOPES."""
+    from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
+    from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel
+
+    session = build_boltz_eval_session(
+        yaml_path,
+        out_dir=Path("."),
+        device=device,
+        cfg=campaign_cfg,
+        multiplicity=multiplicity,
+        seed=seed,
+    )
+    sys_cfg = campaign_cfg.get("system") or {}
+    diffusion_steps = int(sys_cfg.get("diffusion_steps", 32))
+    rollout_steps = int(session.n_sde_steps)
+    resolved_steps = (
+        int(n_sde_steps)
+        if n_sde_steps is not None
+        else min(diffusion_steps, rollout_steps)
+    )
+    adjoint = campaign_cfg.get("adjoint_sde") or {}
+    sigma_min_stop = adjoint.get("schedule_sigma_min")
+    kernel = BoltzReverseSDEKernel(
+        session.bundle.core,
+        n_steps=resolved_steps,
+        schedule_power=float(schedule_power),
+        sigma_min_stop=float(sigma_min_stop) if sigma_min_stop is not None else None,
+    )
+    context = {
+        "session": session,
+        "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
     }
     return kernel, context

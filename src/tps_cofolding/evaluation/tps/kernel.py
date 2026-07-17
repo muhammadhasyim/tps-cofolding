@@ -1,21 +1,29 @@
 """Architecture-agnostic TPS path and forward-kernel protocol.
 
 The TPS loop depends only on :class:`TPSForwardKernel`, not on a specific
-sampler (Boltz-2 native EDM Heun, ASBS/BMS κ-Heun controller, etc.).
+sampler (Boltz-2 native EDM Heun, reverse-SDE Euler, ASBS/BMS κ-Heun, etc.).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
 import torch
 
-__all__ = ["TPSForwardKernel", "TPSPath", "cumulative_log_path_weight"]
+from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    score_tempering_log_weight_from_stats,
+)
+
+__all__ = [
+    "TPSForwardKernel",
+    "TPSPath",
+    "cumulative_log_path_weight",
+]
 
 
 def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
-    """Sum per-step Girsanov log-weights along a path."""
+    """Sum per-step Girsanov log-weights along a path (legacy noise-tempering)."""
     if step_logw is None:
         return 0.0
     return float(step_logw.sum().detach().cpu().item())
@@ -23,25 +31,7 @@ def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
 
 @dataclass(frozen=True)
 class TPSPath:
-    """One denoising trajectory with an EDM-style sigma ladder.
-
-    Attributes
-    ----------
-    trajectory:
-        ``(L+1, B, N, 3)`` coordinates from high noise to denoised terminal.
-    sigmas:
-        ``(L+1,)`` noise levels aligned with ``trajectory`` frames.
-    step_eps:
-        Optional ``(L, B, N, 3)`` churn noises for pathwise MH (one per step).
-    step_noise_var:
-        Optional ``(L,)`` per-step churn variances matching ``step_eps``.
-    step_rot:
-        Optional ``(L, B, 3, 3)`` SE(3) rotations (Haar) per reverse step.
-    step_trans:
-        Optional ``(L, B, 1, 3)`` SE(3) translations per reverse step.
-    step_logw:
-        Optional ``(L,)`` per-step score-tempering Girsanov log-weights.
-    """
+    """One denoising trajectory with an EDM-style sigma ladder."""
 
     trajectory: torch.Tensor
     sigmas: torch.Tensor
@@ -50,6 +40,8 @@ class TPSPath:
     step_rot: torch.Tensor | None = None
     step_trans: torch.Tensor | None = None
     step_logw: torch.Tensor | None = None
+    step_score_linear: torch.Tensor | None = None
+    step_score_quadratic: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -84,10 +76,6 @@ class TPSPath:
                     f"step_rot must be (L, B, 3, 3) with L={n_steps}, "
                     f"got {tuple(self.step_rot.shape)}"
                 )
-            if tuple(self.step_rot.shape[-2:]) != (3, 3):
-                raise ValueError(
-                    f"step_rot trailing dims must be (3, 3), got {tuple(self.step_rot.shape)}"
-                )
         if self.step_trans is not None:
             if self.step_trans.ndim != 4 or int(self.step_trans.shape[0]) != n_steps:
                 raise ValueError(
@@ -96,26 +84,29 @@ class TPSPath:
                 )
         if (self.step_rot is None) ^ (self.step_trans is None):
             raise ValueError("step_rot and step_trans must both be set or both None")
-        if self.step_logw is not None:
-            if self.step_logw.ndim != 1 or int(self.step_logw.shape[0]) != n_steps:
-                raise ValueError(
-                    f"step_logw must be (L,) with L={n_steps}, got {tuple(self.step_logw.shape)}",
-                )
-        # Exact pathwise MH requires the full latent bundle together.
-        has_churn = self.step_eps is not None
-        has_se3 = self.step_rot is not None
-        if has_churn != has_se3 and (has_churn or has_se3):
-            # Allow churn-only for backward-compatible tests; exact MH hard-fails later.
-            pass
+        for name, tensor in (
+            ("step_logw", self.step_logw),
+            ("step_score_linear", self.step_score_linear),
+            ("step_score_quadratic", self.step_score_quadratic),
+        ):
+            if tensor is not None:
+                if tensor.ndim != 1:
+                    raise ValueError(f"{name} must be 1-D, got {tuple(tensor.shape)}")
+        if (self.step_score_linear is None) ^ (self.step_score_quadratic is None):
+            raise ValueError(
+                "step_score_linear and step_score_quadratic must both be set or both None",
+            )
+        if self.step_score_linear is not None:
+            n_stats = int(self.step_score_linear.shape[0])
+            if self.step_score_quadratic is not None and int(self.step_score_quadratic.shape[0]) != n_stats:
+                raise ValueError("step_score_linear and step_score_quadratic length mismatch")
 
     @property
     def n_steps(self) -> int:
-        """Number of integration steps (``L``)."""
         return int(self.trajectory.shape[0]) - 1
 
     @property
     def terminal(self) -> torch.Tensor:
-        """Terminal frame ``(B, N, 3)``."""
         return self.trajectory[-1]
 
     @property
@@ -123,13 +114,47 @@ class TPSPath:
         return self.trajectory.device
 
     @property
+    def has_score_tempering_stats(self) -> bool:
+        return (
+            self.step_score_linear is not None
+            and self.step_score_quadratic is not None
+        )
+
+    def score_tempering_log_weight(self, score_scale: float) -> float:
+        """``log W_gamma = log P^1 / P^gamma`` from stored ``(L_k, Q_k)``."""
+        return score_tempering_log_weight_from_stats(
+            self.step_score_linear,
+            self.step_score_quadratic,
+            score_scale,
+        )
+
+    @property
     def log_path_weight(self) -> float:
-        """Cumulative Girsanov log-weight for score-tempered paths."""
+        """Legacy cumulative weight (noise-tempering; stale after exchange)."""
         return cumulative_log_path_weight(self.step_logw)
+
+    def to(self, device: torch.device | str) -> TPSPath:
+        """Move all tensors to ``device``, preserving optional fields."""
+        target = torch.device(device)
+
+        def _mv(t: torch.Tensor | None) -> torch.Tensor | None:
+            return None if t is None else t.to(device=target)
+
+        return replace(
+            self,
+            trajectory=self.trajectory.to(device=target),
+            sigmas=self.sigmas.to(device=target),
+            step_eps=_mv(self.step_eps),
+            step_noise_var=_mv(self.step_noise_var),
+            step_rot=_mv(self.step_rot),
+            step_trans=_mv(self.step_trans),
+            step_logw=_mv(self.step_logw),
+            step_score_linear=_mv(self.step_score_linear),
+            step_score_quadratic=_mv(self.step_score_quadratic),
+        )
 
     @property
     def has_exact_path_latents(self) -> bool:
-        """True when churn + SE(3) latents are present for exact pathwise MH."""
         return (
             self.step_eps is not None
             and self.step_noise_var is not None
@@ -140,15 +165,19 @@ class TPSPath:
 
 @runtime_checkable
 class TPSForwardKernel(Protocol):
-    """Forward path generator for TPS (Karras-style Heun integrator family)."""
+    """Forward path generator for TPS."""
 
     @property
     def device(self) -> torch.device:
-        """Device where trajectories are generated."""
         ...
 
-    def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0) -> TPSPath:
-        """Draw a full path from the model prior (noise -> structure)."""
+    def generate_path(
+        self,
+        *,
+        batch_size: int = 1,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
+    ) -> TPSPath:
         ...
 
     def generate_suffix(
@@ -158,16 +187,6 @@ class TPSForwardKernel(Protocol):
         *,
         batch_size: int | None = None,
         score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
-        """Integrate forward from shooting frame ``start_step`` with fresh noise.
-
-        Parameters
-        ----------
-        x_k:
-            ``(B, N, 3)`` coordinates at the shooting point.
-        start_step:
-            Integer index into the sigma ladder (0-based).
-        batch_size:
-            Optional batch override when ``x_k`` is ``(N, 3)``.
-        """
         ...

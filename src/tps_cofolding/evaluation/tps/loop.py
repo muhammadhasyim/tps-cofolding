@@ -128,6 +128,32 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
             [pref_zeros, suffix.step_logw.to(device=device, dtype=torch.float64)],
             dim=0,
         )
+    step_score_linear = None
+    step_score_quadratic = None
+    if prefix.has_score_tempering_stats or suffix.has_score_tempering_stats:
+        n_pref_stats = max(0, k - 1)
+        pref_l = prefix.step_score_linear
+        pref_q = prefix.step_score_quadratic
+        suff_l = suffix.step_score_linear
+        suff_q = suffix.step_score_quadratic
+        if pref_l is None:
+            pref_l = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
+            pref_q = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
+        else:
+            pref_l = pref_l[:n_pref_stats].to(device=device, dtype=torch.float64)
+            pref_q = pref_q[:n_pref_stats].to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
+        if suff_l is None or suff_q is None:
+            raise ValueError(
+                "suffix must carry score-tempering stats when prefix has them",
+            )
+        step_score_linear = torch.cat(
+            [pref_l, suff_l.to(device=device, dtype=torch.float64)],
+            dim=0,
+        )
+        step_score_quadratic = torch.cat(
+            [pref_q, suff_q.to(device=device, dtype=torch.float64)],
+            dim=0,
+        )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -136,6 +162,8 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_rot=step_rot,
         step_trans=step_trans,
         step_logw=step_logw,
+        step_score_linear=step_score_linear,
+        step_score_quadratic=step_score_quadratic,
     )
 
 
@@ -269,6 +297,7 @@ def tps_step(
     reshuffle: bool = False,
     deposit_bias: bool = True,
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
+    noise_scale: float = 1.0,
     score_scale: float = 1.0,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
@@ -317,6 +346,7 @@ def tps_step(
     if reshuffle:
         candidate = kernel.generate_path(
             batch_size=current_path.terminal.shape[0],
+            noise_scale=float(noise_scale),
             score_scale=float(score_scale),
         )
         candidate_sigmas = _sigmas_list(candidate)
@@ -334,7 +364,12 @@ def tps_step(
         shoot_k = k
 
         x_k = current_path.trajectory[k]
-        suffix = kernel.generate_suffix(x_k, start_step=k, score_scale=float(score_scale))
+        suffix = kernel.generate_suffix(
+            x_k,
+            start_step=k,
+            noise_scale=float(noise_scale),
+            score_scale=float(score_scale),
+        )
         candidate = _splice_path(current_path, suffix, k)
         if current_sigmas is not None:
             candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)

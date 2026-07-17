@@ -8,7 +8,7 @@ LATEX ?= $(shell command -v tectonic 2>/dev/null || command -v pdflatex 2>/dev/n
 
 all: $(NOTES)
 
-score-tempering_reweighting.pdf: score_tempering_reweighting.tex
+score_tempering_reweighting.pdf: score_tempering_reweighting.tex
 ifeq ($(notdir $(LATEX)),tectonic)
 	tectonic -X compile score_tempering_reweighting.tex
 else ifneq ($(LATEX),)
