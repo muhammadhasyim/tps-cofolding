@@ -114,11 +114,13 @@ class BoltzReverseSDECore:
         n_steps: int | None = None,
         schedule_power: float = 2.0,
         sigma_min_stop: float | None = None,
+        sigma_tempering_max: float | None = None,
     ) -> None:
         self._core = boltz_core
         self._n_steps_override = n_steps
         self._schedule_power = float(schedule_power)
         self._sigma_min_stop = sigma_min_stop
+        self._sigma_tempering_max = sigma_tempering_max
         self._effective_sigmas: list[float] | None = None
 
     @property
@@ -142,12 +144,28 @@ class BoltzReverseSDECore:
 
     @property
     def n_steps(self) -> int:
-        """Total transitions in a full path (stochastic + terminal denoise)."""
-        return len(self.effective_sigmas)
+        """Total transitions in a full path (stochastic + optional terminal denoise)."""
+        eff = self.effective_sigmas
+        if not eff:
+            return 0
+        n_stoch = max(0, len(eff) - 1)
+        if float(eff[-1]) > 0.0:
+            return n_stoch + 1
+        return n_stoch
+
+    def _tempering_sigma_max(self) -> float:
+        eff = self.effective_sigmas
+        native_max = float(eff[0])
+        if self._sigma_tempering_max is None:
+            return native_max
+        configured = float(self._sigma_tempering_max)
+        if configured <= 0.0:
+            return native_max
+        return min(native_max, configured)
 
     def _schedule_sigmas(self) -> tuple[float, float]:
         eff = self.effective_sigmas
-        return float(eff[0]), float(eff[-1])
+        return self._tempering_sigma_max(), float(eff[-1])
 
     def sample_initial_noise(self) -> torch.Tensor:
         self._ensure_schedule()
@@ -204,9 +222,9 @@ class BoltzReverseSDECore:
         """Integrate effective-ladder transitions ``start_step .. end_step - 1``."""
         self._ensure_schedule()
         eff = self.effective_sigmas
-        sigma_max, sigma_min = float(eff[0]), float(eff[-1])
+        sigma_tempering_max, sigma_min = self._schedule_sigmas()
         gamma = float(score_scale)
-        n_trans = len(eff)
+        n_trans = self.n_steps
         if start_step < 0 or start_step > n_trans:
             raise ValueError(f"start_step={start_step} out of range [0, {n_trans}]")
         if end_step < start_step or end_step > n_trans:
@@ -234,7 +252,7 @@ class BoltzReverseSDECore:
                 s_k = self._score_at(x, sigma_k)
                 c_k = tempering_schedule_c(
                     sigma_k,
-                    sigma_max=sigma_max,
+                    sigma_max=sigma_tempering_max,
                     sigma_min=sigma_min,
                     power=self._schedule_power,
                 )

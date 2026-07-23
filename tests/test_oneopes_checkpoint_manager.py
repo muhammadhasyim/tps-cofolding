@@ -75,13 +75,33 @@ def _make_run_state(*, completed_round: int = 10) -> OneOPESRunState:
     )
 
 
-def _make_spec(*, master_seed: int = 42, kbt: float = 2.5, world_size: int = 1) -> CompatibilitySpec:
+def _make_spec(
+    *,
+    master_seed: int = 42,
+    kbt: float = 2.5,
+    world_size: int = 1,
+    score_scale: float = 1.0,
+    replica_tempering_mode: str | None = None,
+    kernel_integrator: str | None = None,
+) -> CompatibilitySpec:
     return CompatibilitySpec(
         oneopes_mode="torch",
         n_replicas=2,
         replica_configs=(
-            {"kbt": kbt, "bias_scale": 1.0, "multithermal_temp_max": None},
-            {"kbt": kbt, "bias_scale": 1.0, "multithermal_temp_max": None},
+            {
+                "kbt": kbt,
+                "bias_scale": 1.0,
+                "multithermal_temp_max": None,
+                "score_scale": score_scale,
+                "noise_scale": 1.0,
+            },
+            {
+                "kbt": kbt,
+                "bias_scale": 1.0,
+                "multithermal_temp_max": None,
+                "score_scale": score_scale * 0.95,
+                "noise_scale": 1.0,
+            },
         ),
         exchange_interval=1,
         n_walkers_per_replica=1,
@@ -89,6 +109,11 @@ def _make_spec(*, master_seed: int = 42, kbt: float = 2.5, world_size: int = 1) 
         world_size=world_size,
         collect_replica0_interval=1,
         path_shape=(4, 1, 2, 3),
+        replica_tempering_mode=replica_tempering_mode,
+        kernel_integrator=kernel_integrator,
+        schedule_power=2.0,
+        sigma_min_stop=0.032,
+        sigma_tempering_max=1.0,
     )
 
 
@@ -187,6 +212,9 @@ def test_weights_only_loading(tmp_path: Path) -> None:
         ("kbt", lambda spec: _make_spec(kbt=3.0)),
         ("seed", lambda spec: _make_spec(master_seed=99)),
         ("world_size", lambda spec: _make_spec(world_size=2)),
+        ("score_scale", lambda spec: _make_spec(score_scale=0.9)),
+        ("tempering_mode", lambda spec: _make_spec(replica_tempering_mode="noise_tempering_edm")),
+        ("integrator", lambda spec: _make_spec(kernel_integrator="edm_heun")),
     ],
 )
 def test_compatibility_rejection(
@@ -245,7 +273,7 @@ def test_prune_old_generations(tmp_path: Path) -> None:
 
 
 def test_manifest_schema_and_fingerprint(tmp_path: Path) -> None:
-    spec = _make_spec()
+    spec = _make_spec(replica_tempering_mode="score_tempering", kernel_integrator="reverse_sde_euler")
     manager = _manager(tmp_path, spec=spec)
     gen_dir = _save(manager, _make_run_state(completed_round=15))
     manifest = json.loads((gen_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -253,6 +281,11 @@ def test_manifest_schema_and_fingerprint(tmp_path: Path) -> None:
     assert manifest["schema_version"] == 2
     assert manifest["compatibility_fingerprint"] == spec.fingerprint()
     assert manifest["completed_round"] == 15
+    canonical = spec.canonical_dict()
+    assert canonical["replica_tempering_mode"] == "score_tempering"
+    assert canonical["kernel_integrator"] == "reverse_sde_euler"
+    assert canonical["replica_configs"][0]["score_scale"] == 1.0
+    assert canonical["sigma_tempering_max"] == 1.0
 
 
 def test_signal_flags_set_by_handlers() -> None:

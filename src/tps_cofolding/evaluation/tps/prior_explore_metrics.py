@@ -84,26 +84,135 @@ def phi_neg_rate(phi: np.ndarray) -> float:
     return float((phi < 0.0).mean())
 
 
+def _probe_grid_bounds(
+    bias: Any,
+    *,
+    grid_min: Sequence[float] | np.ndarray | None = None,
+    grid_max: Sequence[float] | np.ndarray | None = None,
+    pad_sigma: float = 3.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Infer a CV probe box for ``bias_v_contrast_kbt``.
+
+    Priority:
+    1. Explicit ``grid_min`` / ``grid_max`` (campaign dump ranges).
+    2. Kernel-center bounding box expanded by ``pad_sigma * sigma``.
+    3. ``cv_period`` (periodic CVs, e.g. φ/ψ → ``[-π, π]``).
+    4. Fallback: ``[-π, π]`` per dimension (alanine-compatible default).
+    """
+    ndim = int(getattr(bias, "ndim", 2) or 2)
+    ndim = max(1, ndim)
+
+    if grid_min is not None and grid_max is not None:
+        lo = np.asarray(grid_min, dtype=np.float64).ravel()
+        hi = np.asarray(grid_max, dtype=np.float64).ravel()
+        if lo.size == 1 and ndim > 1:
+            lo = np.full(ndim, float(lo[0]), dtype=np.float64)
+        if hi.size == 1 and ndim > 1:
+            hi = np.full(ndim, float(hi[0]), dtype=np.float64)
+        if lo.size != ndim or hi.size != ndim:
+            raise ValueError(
+                f"grid_min/grid_max must have length {ndim}; got {lo.size}, {hi.size}",
+            )
+        if np.any(hi <= lo):
+            raise ValueError(f"grid_max must exceed grid_min; got lo={lo}, hi={hi}")
+        return lo, hi
+
+    n_kernels = int(getattr(bias, "n_kernels", 0) or 0)
+    centers = getattr(bias, "centers", None)
+    sigmas = getattr(bias, "sigmas", None)
+    if n_kernels > 0 and centers is not None:
+        c = centers[:n_kernels]
+        if isinstance(c, torch.Tensor):
+            c = c.detach().cpu().numpy()
+        c = np.asarray(c, dtype=np.float64)
+        if c.ndim == 1:
+            c = c.reshape(-1, 1)
+        pad = np.zeros(c.shape[1], dtype=np.float64)
+        if sigmas is not None:
+            s = sigmas[:n_kernels]
+            if isinstance(s, torch.Tensor):
+                s = s.detach().cpu().numpy()
+            s = np.asarray(s, dtype=np.float64)
+            if s.ndim == 1:
+                s = s.reshape(-1, 1)
+            pad = float(pad_sigma) * np.max(s, axis=0)
+        lo = c.min(axis=0) - pad
+        hi = c.max(axis=0) + pad
+        # Degenerate single-kernel / zero-sigma: give a small finite width.
+        for i in range(lo.size):
+            if hi[i] <= lo[i]:
+                mid = 0.5 * (hi[i] + lo[i])
+                lo[i] = mid - 0.5
+                hi[i] = mid + 0.5
+        return lo.astype(np.float64), hi.astype(np.float64)
+
+    cv_period = getattr(bias, "cv_period", None)
+    if cv_period is not None:
+        if isinstance(cv_period, torch.Tensor):
+            period = cv_period.detach().cpu().numpy().astype(np.float64).ravel()
+        else:
+            period = np.asarray(cv_period, dtype=np.float64).ravel()
+        if period.size == 1 and ndim > 1:
+            period = np.full(ndim, float(period[0]), dtype=np.float64)
+        lo = -0.5 * period
+        hi = 0.5 * period
+        return lo, hi
+
+    lo = np.full(ndim, -math.pi, dtype=np.float64)
+    hi = np.full(ndim, math.pi, dtype=np.float64)
+    return lo, hi
+
+
 def bias_v_contrast_kbt(
     bias: Any,
     *,
     n_bins: int = 36,
+    grid_min: Sequence[float] | np.ndarray | None = None,
+    grid_max: Sequence[float] | np.ndarray | None = None,
 ) -> tuple[float, float, float]:
-    """Return ``(v_min, v_max, contrast)`` in units of kBT on a φ/ψ grid."""
+    """Return ``(v_min, v_max, contrast)`` in units of kBT on a CV probe grid.
+
+    The probe box is CV-range-aware (kernel centers / ``cv_period`` / explicit
+    bounds). Hardcoding ``[-π, π]`` for every system falsely reports
+    ε-saturation for nm/Å CVs whose kernels live far from that box.
+    """
     kbt = float(getattr(bias, "kbt", 1.0) or 1.0)
-    axis = np.linspace(-math.pi, math.pi, int(n_bins))
+    ndim = int(getattr(bias, "ndim", 2) or 2)
+    ndim = max(1, ndim)
+    lo, hi = _probe_grid_bounds(bias, grid_min=grid_min, grid_max=grid_max)
+    # Probe at most the first two CV dimensions (matches 2-D FES dumps); for
+    # 1-D biases evaluate a single axis.
+    probe_ndim = min(2, ndim, int(lo.size))
+    axes = [
+        np.linspace(float(lo[i]), float(hi[i]), int(n_bins))
+        for i in range(probe_ndim)
+    ]
     vals: list[float] = []
-    for psi in axis:
-        for phi in axis:
-            cv = torch.tensor([phi, psi], dtype=torch.float64)
+    if probe_ndim == 1:
+        for x0 in axes[0]:
+            cv_vals = [float(x0)] + [0.0] * (ndim - 1)
+            cv = torch.tensor(cv_vals[:ndim], dtype=torch.float64)
             v = bias.evaluate(cv)
             if isinstance(v, torch.Tensor):
                 vals.append(float(v.detach().cpu().reshape(-1)[0].item()) / kbt)
             else:
                 vals.append(float(v) / kbt)
+    else:
+        for x1 in axes[1]:
+            for x0 in axes[0]:
+                cv_vals = [float(x0), float(x1)] + [0.0] * (ndim - 2)
+                cv = torch.tensor(cv_vals[:ndim], dtype=torch.float64)
+                v = bias.evaluate(cv)
+                if isinstance(v, torch.Tensor):
+                    vals.append(float(v.detach().cpu().reshape(-1)[0].item()) / kbt)
+                else:
+                    vals.append(float(v) / kbt)
     arr = np.asarray(vals, dtype=np.float64)
-    v_min = float(np.min(arr))
-    v_max = float(np.max(arr))
+    if arr.size == 0 or not np.isfinite(arr).any():
+        return float("nan"), float("nan"), float("nan")
+    finite = arr[np.isfinite(arr)]
+    v_min = float(np.min(finite))
+    v_max = float(np.max(finite))
     return v_min, v_max, float(v_max - v_min)
 
 

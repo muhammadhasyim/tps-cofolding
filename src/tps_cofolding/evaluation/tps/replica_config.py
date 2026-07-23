@@ -11,6 +11,7 @@ __all__ = [
     "ReplicaExchangeConfig",
     "expand_thermal_tempering_config",
     "replica_configs_from_campaign",
+    "validate_cv_umbrella_config",
     "validate_noise_tempering_config",
     "validate_score_tempering_config",
 ]
@@ -25,6 +26,8 @@ class ReplicaConfig:
     bias_scale: float = 1.0
     score_scale: float = 1.0
     noise_scale: float = 1.0
+    umbrella_center: float | None = None
+    umbrella_kappa: float | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaConfig":
@@ -32,12 +35,16 @@ class ReplicaConfig:
         bias_scale = data.get("bias_scale", 1.0)
         score_scale = data.get("score_scale", 1.0)
         noise_scale = data.get("noise_scale", 1.0)
+        umb_c = data.get("umbrella_center")
+        umb_k = data.get("umbrella_kappa")
         return cls(
             kbt=float(data["kbt"]),
             multithermal_temp_max=float(temp_max) if temp_max is not None else None,
             bias_scale=float(bias_scale),
             score_scale=float(score_scale),
             noise_scale=float(noise_scale),
+            umbrella_center=float(umb_c) if umb_c is not None else None,
+            umbrella_kappa=float(umb_k) if umb_k is not None else None,
         )
 
 
@@ -141,6 +148,12 @@ def validate_noise_tempering_config(cfg: ReplicaExchangeConfig) -> None:
     if float(next(iter(kbts))) <= 0.0:
         raise ValueError("noise_tempering_edm kbt must be positive")
     scales = {float(rep.noise_scale) for rep in cfg.replicas}
+    for scale in scales:
+        if not math.isfinite(scale) or scale <= 0.0:
+            raise ValueError(
+                "noise_tempering_edm requires finite positive noise_scale values; "
+                f"got {sorted(scales)} (noise_scale is a std-dev multiplier, variance scales as c^2)",
+            )
     if len(scales) == 1 and abs(next(iter(scales)) - 1.0) < 1e-12:
         raise ValueError(
             "noise_tempering_edm requires at least one replica with noise_scale != 1.0",
@@ -182,4 +195,46 @@ def validate_score_tempering_config(
         raise ValueError(
             "score_tempering requires n_walkers_per_replica==1 for now; "
             f"got {n_walkers_per_replica}",
+        )
+
+
+def validate_cv_umbrella_config(cfg: ReplicaExchangeConfig) -> None:
+    """Validate CV-window umbrella ladder (shared OPES + per-replica restraint)."""
+    if cfg.mode != "cv_umbrella":
+        raise ValueError(
+            f"validate_cv_umbrella_config requires mode=cv_umbrella; got {cfg.mode!r}",
+        )
+    kbts = {float(rep.kbt) for rep in cfg.replicas}
+    if len(kbts) != 1:
+        raise ValueError(
+            "cv_umbrella requires uniform kbt across replicas; "
+            f"got {sorted(kbts)}",
+        )
+    if float(next(iter(kbts))) <= 0.0:
+        raise ValueError("cv_umbrella kbt must be positive")
+    centers: list[float] = []
+    for i, rep in enumerate(cfg.replicas):
+        if rep.umbrella_center is None or rep.umbrella_kappa is None:
+            raise ValueError(
+                f"cv_umbrella replica {i} requires umbrella_center and umbrella_kappa",
+            )
+        if not math.isfinite(float(rep.umbrella_center)):
+            raise ValueError(
+                f"cv_umbrella replica {i} umbrella_center must be finite; "
+                f"got {rep.umbrella_center}",
+            )
+        if not math.isfinite(float(rep.umbrella_kappa)) or float(rep.umbrella_kappa) <= 0.0:
+            raise ValueError(
+                f"cv_umbrella replica {i} umbrella_kappa must be positive; "
+                f"got {rep.umbrella_kappa}",
+            )
+        if abs(float(rep.score_scale) - 1.0) > 1e-12:
+            raise ValueError("cv_umbrella does not support score_scale != 1.0")
+        if abs(float(rep.noise_scale) - 1.0) > 1e-12:
+            raise ValueError("cv_umbrella does not support noise_scale != 1.0")
+        centers.append(float(rep.umbrella_center))
+    if len(set(centers)) < 2:
+        raise ValueError(
+            "cv_umbrella requires at least two distinct umbrella_center values; "
+            f"got {centers}",
         )

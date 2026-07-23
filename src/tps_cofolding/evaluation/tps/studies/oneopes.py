@@ -48,6 +48,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     expand_thermal_tempering_config,
     replica_configs_from_campaign,
+    validate_cv_umbrella_config,
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
@@ -69,6 +70,7 @@ from tps_cofolding.evaluation.tps_runner import atomic_write_json
 from tps_cofolding.physics.bias.factory import build_bias_from_config, resolve_bias_config_from_campaign
 from tps_cofolding.physics.bias.plumed_composite import multicv_aux_count_for_replica
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
+from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
 from tps_cofolding.utils.random_seeds import seed_rank
 from tps_cofolding.utils.rng_state import configure_exact_runtime, restore_rng
 
@@ -200,6 +202,10 @@ def _build_compatibility_spec(
     aux_names: tuple[str, ...],
     dump_names: tuple[str, ...] = (),
     deterministic: bool,
+    kernel_integrator: str | None = None,
+    schedule_power: float | None = None,
+    sigma_min_stop: float | None = None,
+    sigma_tempering_max: float | None = None,
 ) -> CompatibilitySpec:
     return CompatibilitySpec(
         oneopes_mode=explore_mode,
@@ -210,6 +216,7 @@ def _build_compatibility_spec(
                 "bias_scale": float(rep.bias_scale),
                 "score_scale": float(rep.score_scale),
                 "noise_scale": float(rep.noise_scale),
+                "multithermal_temp_max": rep.multithermal_temp_max,
             }
             for rep in replica_cfg.replicas
         ),
@@ -225,6 +232,11 @@ def _build_compatibility_spec(
         bias_engine=str(bias_engine),
         leading_pace=int(leading_pace),
         deterministic=bool(deterministic),
+        replica_tempering_mode=replica_cfg.mode,
+        kernel_integrator=kernel_integrator,
+        schedule_power=schedule_power,
+        sigma_min_stop=sigma_min_stop,
+        sigma_tempering_max=sigma_tempering_max,
     )
 
 
@@ -558,9 +570,18 @@ def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "score_tempering"
 
 
+def _is_cv_umbrella_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    return replica_cfg.mode == "cv_umbrella"
+
+
 def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True when replicas use a shared explore bias with per-replica scale."""
-    if replica_cfg.mode in {"thermal_tempering", "noise_tempering_edm", "score_tempering"}:
+    if replica_cfg.mode in {
+        "thermal_tempering",
+        "noise_tempering_edm",
+        "score_tempering",
+        "cv_umbrella",
+    }:
         return False
     if replica_cfg.mode == "cv_tempering":
         return True
@@ -656,6 +677,40 @@ def _build_score_tempering_stacks(
         kbt0=kbt0,
     )
     return [shared for _ in range(n)], [None] * n, [()] * n
+
+
+def _build_cv_umbrella_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+    umbrella_cv_index: int = 0,
+) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+    """Shared OPES-Explore plus per-replica harmonic umbrella on one leading CV."""
+    validate_cv_umbrella_config(replica_cfg)
+    kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
+    kbt0 = float(next(iter(kbts)))
+    n = len(replica_cfg.replicas)
+    shared = _build_shared_explore_bias(
+        replica_cfg,
+        explore_cfg=explore_cfg,
+        device=device,
+        work_dir=work_dir,
+        mpi_comm=mpi_comm,
+        kbt0=kbt0,
+    )
+    explore_biases = [shared for _ in range(n)]
+    aux_list: list[tuple[Any, ...]] = []
+    for rep in replica_cfg.replicas:
+        umb = HarmonicUmbrellaBias(
+            center=float(rep.umbrella_center),
+            kappa=float(rep.umbrella_kappa),
+            kbt=float(kbt0),
+        )
+        aux_list.append((SliceCVBias(umb, cv_index=int(umbrella_cv_index)),))
+    return explore_biases, [None] * n, aux_list
 
 
 def _build_noise_tempering_stacks(
@@ -802,8 +857,16 @@ def run_oneopes_study(
             "Use n_walkers=1 for multithermal campaigns.",
         )
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
+    cv_umbrella = _is_cv_umbrella_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
+    rollout_block = campaign.get("rollout") or {}
+    yaml_integrator = rollout_block.get("integrator")
+    if yaml_integrator is not None and str(integrator).lower() == "heun":
+        integrator = str(yaml_integrator)
+    if score_tempering and str(integrator).lower() == "heun":
+        integrator = "euler"
+        logger.info("score_tempering: defaulting integrator to euler (reverse-SDE kernel)")
     tempering_mode = (
         "score_tempering"
         if score_tempering
@@ -858,8 +921,14 @@ def run_oneopes_study(
         raise ValueError(
             "score_tempering does not support auxiliary MultiCV replicas yet",
         )
-    if score_tempering and (thermal_tempering or cv_tempering or noise_tempering):
+    if score_tempering and (thermal_tempering or cv_tempering or noise_tempering or cv_umbrella):
         raise ValueError("score_tempering cannot be combined with other replica modes")
+    if cv_umbrella and (thermal_tempering or cv_tempering or noise_tempering or score_tempering):
+        raise ValueError("cv_umbrella cannot be combined with other replica modes")
+    if cv_umbrella and has_multithermal:
+        raise ValueError("cv_umbrella cannot be combined with multithermal replicas")
+    if cv_umbrella and aux_cvs:
+        raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
     explore_cfg = {
         "engine": bias_cfg.engine,
         "method": "opes_explore",
@@ -1078,6 +1147,26 @@ def run_oneopes_study(
             )
         )
         shared_explore = False
+    elif cv_umbrella:
+        validate_cv_umbrella_config(replica_cfg)
+        explore_bias = None
+        explore_biases, multithermal_biases, auxiliary_biases_list = (
+            _build_cv_umbrella_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+                umbrella_cv_index=0,
+            )
+        )
+        shared_explore = False
+        logger.info(
+            "CV umbrella ladder: centers=%s kappa=%s (leading CV index 0); "
+            "reweight with explore_bias_kbt including umbrella V/kBT",
+            [float(r.umbrella_center) for r in replica_cfg.replicas],
+            [float(r.umbrella_kappa) for r in replica_cfg.replicas],
+        )
     else:
         explore_bias = None
         explore_biases, multithermal_biases, auxiliary_biases_list = (
@@ -1097,19 +1186,20 @@ def run_oneopes_study(
             explore_bias = explore_biases[0]
 
     expected_exchange = expected_exchange_interval(bias_cfg.pace)
-    validate_oneopes_cadence(
-        leading_pace=bias_cfg.pace,
-        exchange_interval=replica_cfg.exchange_interval,
-        multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
-        if has_multithermal
-        else None,
-    )
+    if not score_tempering:
+        validate_oneopes_cadence(
+            leading_pace=bias_cfg.pace,
+            exchange_interval=replica_cfg.exchange_interval,
+            multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
+            if has_multithermal
+            else None,
+        )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
         "multithermal_pace=%s reshuffle_prob=%s shoot_min_frac=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
-        expected_exchange,
+        expected_exchange if not score_tempering else "n/a (score_tempering)",
         expected_multithermal_pace(bias_cfg.pace) if has_multithermal else "n/a",
         reshuffle_prob,
         shoot_min_frac,
@@ -1140,6 +1230,26 @@ def run_oneopes_study(
         aux_names=tuple(aux_names),
         dump_names=tuple(dump_cvs),
         deterministic=ckpt_settings.exact,
+        kernel_integrator=(
+            str(kernel_context.get("integrator"))
+            if kernel_context and kernel_context.get("integrator") is not None
+            else str(integrator)
+        ),
+        schedule_power=(
+            float(kernel_context["schedule_power"])
+            if kernel_context and kernel_context.get("schedule_power") is not None
+            else None
+        ),
+        sigma_min_stop=(
+            float(kernel_context["sigma_min_stop"])
+            if kernel_context and kernel_context.get("sigma_min_stop") is not None
+            else None
+        ),
+        sigma_tempering_max=(
+            float(kernel_context["sigma_tempering_max"])
+            if kernel_context and kernel_context.get("sigma_tempering_max") is not None
+            else None
+        ),
     )
 
     if do_resume and not ckpt_settings.enabled:
@@ -1341,7 +1451,15 @@ def run_oneopes_study(
                     b0 = explore_biases[0]
                     probe = b0.inner if isinstance(b0, ScaledExploreBias) else b0
                 if probe is not None and hasattr(probe, "evaluate"):
-                    _, _, contrast = bias_v_contrast_kbt(probe, n_bins=24)
+                    fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
+                    g_min = fes_live.get("dump_grid_min")
+                    g_max = fes_live.get("dump_grid_max")
+                    _, _, contrast = bias_v_contrast_kbt(
+                        probe,
+                        n_bins=24,
+                        grid_min=g_min,
+                        grid_max=g_max,
+                    )
                     msg = warn_if_bias_saturated(contrast)
                     if msg:
                         logger.warning("%s (checkpoint=%s)", msg, Path(gen_dir).name)
@@ -1659,10 +1777,16 @@ def main(argv: list[str] | None = None) -> int:
                 "kbt": r.kbt,
                 "multithermal_temp_max": r.multithermal_temp_max,
                 "bias_scale": r.bias_scale,
+                "score_scale": r.score_scale,
+                "noise_scale": r.noise_scale,
+                "umbrella_center": r.umbrella_center,
+                "umbrella_kappa": r.umbrella_kappa,
             }
             for r in replica_cfg.replicas
         ],
         "mode": replica_cfg.mode,
+        "energy_backend": (campaign.get("system") or {}).get("energy_backend"),
+        "integrator": (campaign.get("rollout") or {}).get("integrator"),
     }
     print(json.dumps(layout, indent=2))
 

@@ -1,0 +1,79 @@
+# Chignolin: aggressive reverse-SDE score tempering + OPES Explore (model-only).
+#
+# Goal: escape the single folded pocket and populate multiple metastable basins
+# in the Hill CV plane (Asp3N–Gly7O × Asp3N–Thr8O, Å).
+#
+# Canonical model law = reverse-SDE Euler (γ=1). Reweight to P_model via
+#   log w = V_explore/kBT + log W_γ
+#
+# Launch: bash scripts/run_chignolin_score_tempering_cuda1.sh
+name: oneopes_chignolin_score_tempering_aggressive
+system:
+  benchmark: chignolin
+  boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
+  boltz_prep_dir: cache/boltz_prep/torchmd
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+rollout:
+  n_sde_steps: 32
+  integrator: euler
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260722
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 5000
+    keep_last: 4
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/torchmd_all_atom
+  fes:
+    reweight_cv: d_asp3n_gly7o
+    cv_names: [d_asp3n_gly7o, d_asp3n_thr8o]
+    dump_cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+    dump_grid_min: [0.0, 0.0]
+    dump_grid_max: [20.0, 20.0]
+    dump_n_bins: [72, 72]
+    dump_sigma: [0.5, 0.5]
+    grid_min: 0.0
+    grid_max: 20.0
+    n_bins: 100
+    burnin_fraction: 0.1
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+  params:
+    barrier: 80.0
+    biasfactor: 15.0
+    sigma: [0.5, 0.5]
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+    - kbt: 2.4943398
+      score_scale: 1.000
+    - kbt: 2.4943398
+      score_scale: 0.950
+    - kbt: 2.4943398
+      score_scale: 0.900
+    - kbt: 2.4943398
+      score_scale: 0.850
+    - kbt: 2.4943398
+      score_scale: 0.800
+    - kbt: 2.4943398
+      score_scale: 0.750
+    - kbt: 2.4943398
+      score_scale: 0.700
+    - kbt: 2.4943398
+      score_scale: 0.600

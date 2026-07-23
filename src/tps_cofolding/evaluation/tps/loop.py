@@ -19,10 +19,36 @@ from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["run_tps", "run_tps_walkers", "tps_step"]
+__all__ = ["batched_suffix_for_replica", "run_tps", "run_tps_walkers", "tps_step"]
 
 _DEFAULT_SIGMA_A = (2.0, 1e6)
 _DEFAULT_SIGMA_B = (0.0, 0.5)
+
+
+def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
+    """Slice a batched ``generate_suffix`` path to one walker/replica."""
+    r = int(replica_idx)
+
+    def _slice_batch_dim(t: torch.Tensor | None, *, batch_dim: int) -> torch.Tensor | None:
+        if t is None:
+            return None
+        if int(t.shape[batch_dim]) <= 1:
+            return t
+        sl = [slice(None)] * t.ndim
+        sl[batch_dim] = slice(r, r + 1)
+        return t[tuple(sl)].contiguous()
+
+    return TPSPath(
+        trajectory=suffix.trajectory[:, r : r + 1].contiguous(),
+        sigmas=suffix.sigmas,
+        step_eps=_slice_batch_dim(suffix.step_eps, batch_dim=1),
+        step_noise_var=suffix.step_noise_var,
+        step_rot=_slice_batch_dim(suffix.step_rot, batch_dim=1),
+        step_trans=_slice_batch_dim(suffix.step_trans, batch_dim=1),
+        step_logw=suffix.step_logw,
+        step_score_linear=suffix.step_score_linear,
+        step_score_quadratic=suffix.step_score_quadratic,
+    )
 
 
 def _metropolis_accept_log_ratio(log_ratio: float, rng: random.Random) -> bool:
@@ -113,21 +139,22 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         )
     step_logw = None
     if prefix.step_logw is not None or suffix.step_logw is not None:
+        # Either side may omit step_logw (e.g. checkpointed prefix + non-tempering
+        # suffix). Fill missing halves with zeros so the spliced path stays
+        # well-formed; only steps that actually recorded a weight contribute.
+        # Suffix step_logw length matches n_steps = n_frames - 1 of the suffix.
         pref = prefix.step_logw
         suff = suffix.step_logw
+        n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
         if pref is None:
             pref = torch.zeros(k, dtype=torch.float64, device=device)
         else:
             pref = pref[:k].to(device=device, dtype=torch.float64)
         if suff is None:
-            raise ValueError("suffix must carry step_logw when prefix has step_logw")
-        step_logw = torch.cat([pref, suff.to(device=device, dtype=torch.float64)], dim=0)
-    elif suffix.step_logw is not None:
-        pref_zeros = torch.zeros(k, dtype=torch.float64, device=device)
-        step_logw = torch.cat(
-            [pref_zeros, suffix.step_logw.to(device=device, dtype=torch.float64)],
-            dim=0,
-        )
+            suff = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+        else:
+            suff = suff.to(device=device, dtype=torch.float64)
+        step_logw = torch.cat([pref, suff], dim=0)
     step_score_linear = None
     step_score_quadratic = None
     if prefix.has_score_tempering_stats or suffix.has_score_tempering_stats:

@@ -30,6 +30,7 @@ __all__ = [
     "funnel_proj_from_coords",
     "funnel_radial_from_coords",
     "funnel_wall_from_coords",
+    "funnel_wall_radius_boundary",
     "funnel_wall_value",
     "ligand_phi_from_coords",
     "ligand_pose_rmsd",
@@ -633,6 +634,28 @@ def funnel_wall_value(
     cone = r + alpha * (-cone_offset + z)
     cyl = r - rcyl
     return torch.where(z < zcc, cone, cyl)
+
+
+def funnel_wall_radius_boundary(
+    z: torch.Tensor,
+    *,
+    alpha: float = 0.5,
+    zcc: float = 1.2,
+    rcyl: float = 0.2,
+    cone_offset: float = 1.6,
+    at: float = 0.0,
+) -> torch.Tensor:
+    """Radial coordinate where ``funnel_wall_value(r, z) == at``.
+
+    This is the soft-constraint contour plotted in funnel_proj × funnel_radial
+    space (cone for ``z < zcc``, cylinder beyond). Units of ``z`` / returned
+    ``r`` must match ``zcc``, ``rcyl``, and ``cone_offset`` (nm in OneOPES
+    trypsin plots; Å inside raw pose CVs before ``scale_distance_to_nm``).
+    """
+    z_t = torch.as_tensor(z)
+    r_cone = float(at) - float(alpha) * (-float(cone_offset) + z_t)
+    r_cyl = float(at) + float(rcyl)
+    return torch.where(z_t < float(zcc), r_cone, torch.full_like(z_t, r_cyl, dtype=z_t.dtype))
 
 
 def make_funnel_proj_cv(name: str, indexer: PoseCVIndexer) -> Callable:

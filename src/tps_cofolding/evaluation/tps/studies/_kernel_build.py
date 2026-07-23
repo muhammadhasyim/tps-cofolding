@@ -97,16 +97,25 @@ def build_live_boltz_score_tempering_kernel(
     )
     adjoint = campaign_cfg.get("adjoint_sde") or {}
     sigma_min_stop = adjoint.get("schedule_sigma_min")
+    sigma_tempering_max = adjoint.get("sigma_max")
     kernel = BoltzReverseSDEKernel(
         session.bundle.core,
         n_steps=resolved_steps,
         schedule_power=float(schedule_power),
         sigma_min_stop=float(sigma_min_stop) if sigma_min_stop is not None else None,
+        sigma_tempering_max=(
+            float(sigma_tempering_max) if sigma_tempering_max is not None else None
+        ),
     )
     context = {
         "session": session,
         "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
+        "schedule_power": float(schedule_power),
+        "sigma_min_stop": float(sigma_min_stop) if sigma_min_stop is not None else None,
+        "sigma_tempering_max": (
+            float(sigma_tempering_max) if sigma_tempering_max is not None else None
+        ),
     }
     return kernel, context
 

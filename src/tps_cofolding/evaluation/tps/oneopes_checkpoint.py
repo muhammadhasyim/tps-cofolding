@@ -113,6 +113,11 @@ class CompatibilitySpec:
     bias_engine: str | None = None
     leading_pace: int | None = None
     deterministic: bool = False
+    replica_tempering_mode: str | None = None
+    kernel_integrator: str | None = None
+    schedule_power: float | None = None
+    sigma_min_stop: float | None = None
+    sigma_tempering_max: float | None = None
 
     def canonical_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict with stable key ordering."""
@@ -123,6 +128,7 @@ class CompatibilitySpec:
             "deterministic": bool(self.deterministic),
             "dump_cv_names": list(self.dump_cv_names),
             "exchange_interval": int(self.exchange_interval),
+            "kernel_integrator": self.kernel_integrator,
             "leading_ndim": self.leading_ndim,
             "leading_pace": self.leading_pace,
             "master_seed": int(self.master_seed),
@@ -135,10 +141,16 @@ class CompatibilitySpec:
                     "bias_scale": float(cfg.get("bias_scale", 1.0)),
                     "kbt": float(cfg["kbt"]),
                     "multithermal_temp_max": cfg.get("multithermal_temp_max"),
+                    "noise_scale": float(cfg.get("noise_scale", 1.0)),
+                    "score_scale": float(cfg.get("score_scale", 1.0)),
                 }
                 for cfg in self.replica_configs
             ],
+            "replica_tempering_mode": self.replica_tempering_mode,
+            "schedule_power": self.schedule_power,
             "shared_explore": bool(self.shared_explore),
+            "sigma_min_stop": self.sigma_min_stop,
+            "sigma_tempering_max": self.sigma_tempering_max,
             "world_size": int(self.world_size),
         }
 
@@ -162,6 +174,11 @@ class CompatibilitySpec:
             bias_engine=data.get("bias_engine"),
             leading_pace=data.get("leading_pace"),
             deterministic=bool(data.get("deterministic", False)),
+            replica_tempering_mode=data.get("replica_tempering_mode"),
+            kernel_integrator=data.get("kernel_integrator"),
+            schedule_power=data.get("schedule_power"),
+            sigma_min_stop=data.get("sigma_min_stop"),
+            sigma_tempering_max=data.get("sigma_tempering_max"),
         )
 
     def fingerprint(self) -> str:
@@ -515,6 +532,9 @@ def pack_run_state_payload(
         rss = getattr(sample, "replica_score_scale", None)
         if rss is not None:
             payload["replica_score_scale"] = float(rss)
+        tm = getattr(sample, "tempering_mode", None)
+        if tm is not None:
+            payload["tempering_mode"] = str(tm)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -577,6 +597,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
+            tempering_mode=item.get("tempering_mode"),
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -591,6 +612,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
+            tempering_mode=item.get("tempering_mode"),
         )
         for item in payload.get("all_replica_samples", [])
     ]

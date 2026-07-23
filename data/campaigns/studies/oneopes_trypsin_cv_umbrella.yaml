@@ -1,0 +1,112 @@
+# Trypsin–benzamidine: CV-window umbrella ladder + shared OPES Explore (model-only).
+#
+# Each replica is restrained to a funnel_proj window from bound (~0.3 nm) to
+# unbound (~2.2 nm). Cross-replica exchange (isothermal Eq. 3) mixes windows;
+# OPES flattens residual barriers inside each window. Reweight to P_model via
+#   log w = (V_explore + V_umbrella) / kBT
+# (no Boltzmann / no path tempering).
+#
+# IMPORTANT: umbrellas only tilt ACCEPTANCE. If the Boltz prior never proposes
+# unbound poses (IID max funnel_proj ≈ 1.2 nm), outer windows stay empty.
+# Prefer oneopes_trypsin_score_tempering_aggressive.yaml to drive the
+# generative proposal; use this ladder as a safety net once proposals reach
+# the corridor, or combine later with score tempering.
+#
+# Launch: bash scripts/run_trypsin_cv_umbrella_cuda0.sh
+name: oneopes_trypsin_cv_umbrella
+system:
+  benchmark: trypsin
+  boltz_yaml: data/boltz_yamls/trypsin/benzamidine.yaml
+  boltz_prep_dir: cache/boltz_prep/trypsin
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260722
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 5000
+    keep_last: 4
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/trypsin
+  funnel:
+    alpha: 0.5
+    zcc_a: 12.0
+    rcyl_a: 2.0
+    cone_offset_a: 16.0
+  fes:
+    reweight_cv: funnel_proj
+    cv_names: [funnel_proj, funnel_radial]
+    dump_cvs: [funnel_proj, funnel_radial]
+    dump_grid_min: [0.0, 0.0]
+    dump_grid_max: [2.5, 1.0]
+    dump_n_bins: [72, 72]
+    dump_sigma: [0.02, 0.02]
+    grid_min: 0.0
+    grid_max: 2.5
+    n_bins: 100
+    burnin_fraction: 0.1
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs: [funnel_proj, funnel_radial]
+  params:
+    barrier: 30.0
+    biasfactor: 10.0
+    sigma: [0.02, 0.02]
+  walls:
+    - cv: funnel_proj
+      at: 2.5
+      kappa: 4000.0
+      kind: upper
+    - cv: funnel_proj
+      at: 0.05
+      kappa: 5000.0
+      kind: lower
+    - cv: funnel_wall
+      at: 0.0
+      kappa: 10000.0
+      kind: upper
+replicas:
+  mode: cv_umbrella
+  exchange_interval: 1
+  configs:
+    # funnel_proj centers (nm): bound → unbound corridor
+    - kbt: 2.4943398
+      umbrella_center: 0.30
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 0.60
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 0.90
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 1.20
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 1.50
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 1.80
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 2.10
+      umbrella_kappa: 200.0
+    - kbt: 2.4943398
+      umbrella_center: 2.30
+      umbrella_kappa: 200.0

@@ -37,12 +37,14 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESRunState,
     ReplicaState,
     _score_tempering_swap_log_path,
+    advance_oneopes_round,
     attempt_replica_swap,
+    can_batch_cross_replica_shoots,
     init_oneopes_state,
 )
 from tests.mock_boltz_diffusion import MockDiffusion
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
 
 def _gaussian_log_weight(delta: float, linear: float, quadratic: float) -> float:
@@ -351,3 +353,258 @@ def test_attempt_replica_swap_includes_cross_gamma_path_ratio() -> None:
 def test_tempering_schedule_endpoints() -> None:
     assert tempering_schedule_c(100.0, sigma_max=100.0, sigma_min=1.0) == 0.0
     assert tempering_schedule_c(1.0, sigma_max=100.0, sigma_min=1.0) == 1.0
+    assert tempering_schedule_c(75.0, sigma_max=50.0, sigma_min=1.0) == 0.0
+    assert tempering_schedule_c(10.0, sigma_max=50.0, sigma_min=1.0) > 0.0
+
+
+class ScoreTemperingFakeKernel:
+    """Minimal kernel with rescorable stats for OneOPES integration tests."""
+
+    n_steps: int = 2
+
+    def __init__(self) -> None:
+        self.suffix_calls: list[tuple[int, float]] = []
+
+    @property
+    def device(self) -> torch.device:
+        return torch.device("cpu")
+
+    def _make_path(self, *, start: float, n_trans: int) -> TPSPath:
+        frames = [torch.full((1, 1, 3), start + float(j)) for j in range(n_trans + 1)]
+        traj = torch.stack(frames, dim=0)
+        sigmas = torch.linspace(1.0, 0.1, n_trans + 1)
+        return TPSPath(
+            trajectory=traj,
+            sigmas=sigmas,
+            step_score_linear=torch.zeros(n_trans, dtype=torch.float64),
+            step_score_quadratic=torch.ones(n_trans, dtype=torch.float64),
+        )
+
+    def generate_path(
+        self,
+        *,
+        batch_size: int = 1,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
+    ) -> TPSPath:
+        del batch_size, noise_scale
+        return self.generate_suffix(
+            torch.zeros(1, 1, 3),
+            start_step=0,
+            score_scale=float(score_scale),
+        )
+
+    def generate_suffix(
+        self,
+        x_k: torch.Tensor,
+        start_step: int,
+        *,
+        batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
+    ) -> TPSPath:
+        del noise_scale
+        batch = int(x_k.shape[0]) if batch_size is None else int(batch_size)
+        self.suffix_calls.append((batch, float(score_scale)))
+        n_trans = self.n_steps - int(start_step)
+        return self._make_path(start=float(x_k.reshape(-1)[0].item()), n_trans=n_trans)
+
+
+def _score_path_with_stats(*, n_steps: int = 2) -> TPSPath:
+    traj = torch.zeros(n_steps + 1, 1, 1, 3)
+    return TPSPath(
+        trajectory=traj,
+        sigmas=torch.linspace(1.0, 0.1, n_steps + 1),
+        step_score_linear=torch.zeros(n_steps, dtype=torch.float64),
+        step_score_quadratic=torch.ones(n_steps, dtype=torch.float64),
+    )
+
+
+def test_can_batch_disabled_for_score_tempering() -> None:
+    path = _score_path_with_stats()
+    state = OneOPESRunState(
+        replicas=[
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+                path=path,
+                cv_committed=torch.zeros(1),
+            ),
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=0.95),
+                path=path,
+                cv_committed=torch.zeros(1),
+            ),
+        ],
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=OneOPESProgress(
+            n_shoot=0,
+            n_shoot_accepted=0,
+            n_exchange=0,
+            n_exchange_accepted=0,
+            per_replica=[{"shoot": 0, "accepted": 0}, {"shoot": 0, "accepted": 0}],
+        ),
+    )
+    assert can_batch_cross_replica_shoots(state) is False
+
+    same_scale = OneOPESRunState(
+        replicas=[
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+                path=path,
+                cv_committed=torch.zeros(1),
+            ),
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+                path=path,
+                cv_committed=torch.zeros(1),
+            ),
+        ],
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=OneOPESProgress(
+            n_shoot=0,
+            n_shoot_accepted=0,
+            n_exchange=0,
+            n_exchange_accepted=0,
+            per_replica=[{"shoot": 0, "accepted": 0}, {"shoot": 0, "accepted": 0}],
+        ),
+    )
+    assert can_batch_cross_replica_shoots(same_scale) is False
+
+
+def test_advance_oneopes_round_score_tempering_per_replica_shoots() -> None:
+    kernel = ScoreTemperingFakeKernel()
+    configs = (
+        ReplicaConfig(kbt=2.5, score_scale=1.0),
+        ReplicaConfig(kbt=2.5, score_scale=0.95),
+    )
+    state = init_oneopes_state(
+        kernel,
+        lambda x: torch.zeros(1),
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        score_tempering=True,
+    )
+    assert can_batch_cross_replica_shoots(state) is False
+    kernel.suffix_calls.clear()
+
+    advance_oneopes_round(
+        state,
+        mc_step=1,
+        kernel=kernel,
+        cv_fn=lambda x: torch.zeros(1),
+        exchange_interval=1,
+        reactivity_fn=_always_reactive,
+        rng=random.Random(0),
+        score_tempering=True,
+        tempering_mode="score_tempering",
+    )
+
+    assert state.completed_round == 1
+    assert kernel.suffix_calls
+    assert all(batch == 1 for batch, _ in kernel.suffix_calls)
+    assert {scale for _, scale in kernel.suffix_calls} == {1.0, 0.95}
+    for replica in state.replicas:
+        assert replica.path.has_score_tempering_stats
+
+
+def test_sigma_tempering_max_caps_schedule() -> None:
+    mock = MockDiffusion(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, 4, dtype=torch.float32)
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1, sampling_solver="euler")
+    core.build_schedule(3)
+    eff = build_effective_sigmas(core.schedule, sigma_min_stop=None)
+    native_max = float(eff[0])
+    configured = native_max * 0.5
+    kernel = BoltzReverseSDEKernel(
+        core,
+        n_steps=3,
+        sigma_tempering_max=configured,
+    )
+    assert math.isclose(kernel._sde._tempering_sigma_max(), configured, rel_tol=1e-6)
+    assert tempering_schedule_c(native_max, sigma_max=configured, sigma_min=float(eff[-1])) == 0.0
+
+
+def test_n_steps_excludes_terminal_when_sigma_min_zero() -> None:
+    mock = MockDiffusion(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, 4, dtype=torch.float32)
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1, sampling_solver="euler")
+    core.build_schedule(3)
+    eff = build_effective_sigmas(core.schedule, sigma_min_stop=None)
+    kernel = BoltzReverseSDEKernel(core, n_steps=3, sigma_min_stop=None)
+    if float(eff[-1]) <= 0.0:
+        assert kernel.n_steps == max(0, len(eff) - 1)
+
+
+def test_missing_path_weight_raises_for_non_base_score_replica() -> None:
+    rows = [
+        ReplicaCVSample(
+            replica_idx=0,
+            mc_step=1,
+            cv=(0.5,),
+            explore_bias_kbt=0.0,
+            log_path_weight=0.0,
+            replica_score_scale=1.0,
+            tempering_mode="score_tempering",
+        ),
+        ReplicaCVSample(
+            replica_idx=1,
+            mc_step=1,
+            cv=(0.6,),
+            explore_bias_kbt=0.0,
+            log_path_weight=None,
+            replica_score_scale=0.95,
+            tempering_mode="score_tempering",
+        ),
+    ]
+    try:
+        reweight_log_weights_for_samples(rows, kbt0=2.5, tempering_mode="score_tempering")
+        raise AssertionError("expected ValueError")
+    except ValueError as exc:
+        assert "missing log_path_weight" in str(exc)
+
+
+def test_checkpoint_roundtrip_preserves_tempering_mode() -> None:
+    run_state = OneOPESRunState(
+        replicas=[
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+                path=_score_path_with_stats(),
+                cv_committed=torch.zeros(1),
+            ),
+        ],
+        completed_round=1,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[
+            ReplicaCVSample(
+                replica_idx=0,
+                mc_step=1,
+                cv=(0.5,),
+                explore_bias_kbt=0.1,
+                log_path_weight=0.0,
+                replica_score_scale=1.0,
+                tempering_mode="score_tempering",
+            ),
+        ],
+        all_replica_samples=[],
+        progress=OneOPESProgress(
+            n_shoot=1,
+            n_shoot_accepted=1,
+            n_exchange=0,
+            n_exchange_accepted=0,
+            per_replica=[{"shoot": 1, "accepted": 1}],
+        ),
+    )
+    payload = pack_run_state_payload(run_state)
+    restored, _ = unpack_run_state_payload(payload)
+    sample = restored.replica0_samples[0]
+    assert sample.tempering_mode == "score_tempering"
+    assert sample.replica_score_scale == 1.0

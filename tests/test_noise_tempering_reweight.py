@@ -80,6 +80,31 @@ def test_splice_path_accumulates_step_logw() -> None:
     assert math.isclose(merged.log_path_weight, 3.3, rel_tol=1e-12)
 
 
+def test_splice_path_fills_missing_suffix_step_logw() -> None:
+    """Resume/shoot from a path that tracks step_logw onto a suffix that does not.
+
+    Prefix may carry step_logw after checkpoint restore while a non-tempering
+    kernel suffix omits it; fill zeros so the path remains well-formed.
+    """
+    prefix = TPSPath(
+        trajectory=torch.zeros(4, 1, 2, 3),
+        sigmas=torch.linspace(1.0, 0.1, 4),
+        step_logw=torch.tensor([0.1, 0.2, 0.3], dtype=torch.float64),
+    )
+    suffix = TPSPath(
+        trajectory=torch.ones(3, 1, 2, 3),
+        sigmas=torch.linspace(0.5, 0.0, 3),
+        step_logw=None,
+    )
+    merged = _splice_path(prefix, suffix, shoot_index=2)
+    assert merged.step_logw is not None
+    assert torch.allclose(
+        merged.step_logw,
+        torch.tensor([0.1, 0.2, 0.0, 0.0], dtype=torch.float64),
+    )
+    assert math.isclose(merged.log_path_weight, 0.3, rel_tol=1e-12)
+
+
 def test_checkpoint_roundtrip_step_logw() -> None:
     traj = torch.randn(3, 1, 2, 3)
     sigmas = torch.tensor([1.0, 0.5, 0.0])
@@ -224,6 +249,22 @@ def test_validate_noise_tempering_config() -> None:
         raise AssertionError("expected ValueError")
     except ValueError:
         pass
+    for bad_scale in (0.0, -0.1, float("nan")):
+        invalid = ReplicaExchangeConfig.from_dict(
+            {
+                "mode": "noise_tempering_edm",
+                "exchange_interval": 0,
+                "configs": [
+                    {"kbt": 2.5, "noise_scale": 1.0},
+                    {"kbt": 2.5, "noise_scale": bad_scale},
+                ],
+            },
+        )
+        try:
+            validate_noise_tempering_config(invalid)
+            raise AssertionError(f"expected ValueError for noise_scale={bad_scale}")
+        except ValueError as exc:
+            assert "finite positive noise_scale" in str(exc)
 
 
 def test_init_paths_use_per_replica_noise_scale() -> None:

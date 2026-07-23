@@ -52,8 +52,12 @@ class HarmonicUmbrellaBias:
         d = float(cv) - float(self.center)
         return 0.5 * float(self.kappa) * d * d
 
+    def evaluate(self, cv: float | np.ndarray | torch.Tensor) -> float:
+        """Side-effect-free bias energy V(φ) for replica-exchange bookkeeping."""
+        return self.bias_potential(self._scalar_cv(cv))
+
     def compute_acceptance_factor(
-        self, cv_old: float | np.ndarray, cv_new: float | np.ndarray
+        self, cv_old: float | np.ndarray | torch.Tensor, cv_new: float | np.ndarray | torch.Tensor
     ) -> torch.Tensor:
         """Return exp(-(V_new - V_old) / kBT) as a 0-dim tensor. Supports scalar CV only."""
         o = self._scalar_cv(cv_old)

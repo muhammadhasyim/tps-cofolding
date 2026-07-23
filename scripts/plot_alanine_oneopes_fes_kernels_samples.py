@@ -10,10 +10,17 @@ Default (4 panels, state method):
 Optional extras via flags:
   --include-reweight-panel  add sample-reweighted FES panel (2×3 layout)
   --include-coverage-panel  add raw unweighted sample scatter (2×3 layout)
+  --show-funnel-walls       overlay funnel soft-wall contours (trypsin-style)
 
 Usage:
   pixi run python scripts/plot_alanine_oneopes_fes_kernels_samples.py \\
     --checkpoint-dir outputs/oneopes/alanine_explore_v2_cuda1/checkpoints
+
+  pixi run python scripts/plot_alanine_oneopes_fes_kernels_samples.py \\
+    --checkpoint-dir outputs/oneopes/trypsin_score_tempering_prod_cuda0/checkpoints \\
+    --show-funnel-walls \\
+    --campaign-yaml data/campaigns/studies/oneopes_trypsin_score_tempering_aggressive.yaml \\
+    --grid-x-min 0 --grid-x-max 2.5 --grid-y-min 0 --grid-y-max 1.0
 """
 
 from __future__ import annotations
@@ -30,7 +37,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import yaml
 
+from tps_cofolding.backends.boltz.cv_pose import funnel_wall_radius_boundary
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     Replica0Sample,
     ReplicaCVSample,
@@ -48,8 +57,139 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
 )
 from tps_cofolding.paths import repo_root
 
+_ANGSTROM_TO_NM = 0.1
+
 PERIOD = 2.0 * math.pi
 COMPARE_VMAX_KBT = 8.0  # MD / Boltz i.i.d. reference scale for non-AMARO runs
+
+
+def _funnel_wall_overlay_from_campaign(
+    yaml_path: Path | None,
+    *,
+    alpha: float | None,
+    zcc_nm: float | None,
+    rcyl_nm: float | None,
+    cone_offset_nm: float | None,
+    wall_at: float | None,
+    proj_lo: float | None,
+    proj_hi: float | None,
+) -> dict[str, Any]:
+    """Resolve funnel soft-wall overlay params (nm) from CLI and optional campaign YAML."""
+    cfg: dict[str, Any] = {
+        "alpha": 0.5 if alpha is None else float(alpha),
+        "zcc_nm": 1.2 if zcc_nm is None else float(zcc_nm),
+        "rcyl_nm": 0.2 if rcyl_nm is None else float(rcyl_nm),
+        "cone_offset_nm": 1.6 if cone_offset_nm is None else float(cone_offset_nm),
+        "wall_at": 0.0 if wall_at is None else float(wall_at),
+        "proj_lo": proj_lo,
+        "proj_hi": proj_hi,
+    }
+    if yaml_path is None:
+        return cfg
+
+    raw = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+    funnel = (raw.get("study") or {}).get("funnel") or {}
+    if alpha is None and funnel.get("alpha") is not None:
+        cfg["alpha"] = float(funnel["alpha"])
+    if zcc_nm is None and funnel.get("zcc_a") is not None:
+        cfg["zcc_nm"] = float(funnel["zcc_a"]) * _ANGSTROM_TO_NM
+    if rcyl_nm is None and funnel.get("rcyl_a") is not None:
+        cfg["rcyl_nm"] = float(funnel["rcyl_a"]) * _ANGSTROM_TO_NM
+    if cone_offset_nm is None and funnel.get("cone_offset_a") is not None:
+        cfg["cone_offset_nm"] = float(funnel["cone_offset_a"]) * _ANGSTROM_TO_NM
+
+    walls = (raw.get("bias") or {}).get("walls") or []
+    proj_bounds: list[float] = []
+    for wall in walls:
+        if not isinstance(wall, dict):
+            continue
+        cv = str(wall.get("cv") or "")
+        if cv == "funnel_wall" and wall.get("at") is not None and wall_at is None:
+            cfg["wall_at"] = float(wall["at"])
+        if cv == "funnel_proj" and wall.get("at") is not None:
+            proj_bounds.append(float(wall["at"]))
+    if proj_bounds:
+        if proj_lo is None:
+            cfg["proj_lo"] = min(proj_bounds)
+        if proj_hi is None:
+            cfg["proj_hi"] = max(proj_bounds)
+    return cfg
+
+
+def _overlay_funnel_soft_walls(
+    ax,
+    *,
+    x_min: float,
+    x_max: float,
+    y_min: float,
+    y_max: float,
+    alpha: float,
+    zcc_nm: float,
+    rcyl_nm: float,
+    cone_offset_nm: float,
+    wall_at: float,
+    proj_lo: float | None,
+    proj_hi: float | None,
+    with_label: bool = False,
+) -> None:
+    """Draw funnel soft-constraint contours on a funnel_proj × funnel_radial panel."""
+    z = np.linspace(float(x_min), float(x_max), 400, dtype=np.float64)
+    r = (
+        funnel_wall_radius_boundary(
+            torch.as_tensor(z, dtype=torch.float64),
+            alpha=float(alpha),
+            zcc=float(zcc_nm),
+            rcyl=float(rcyl_nm),
+            cone_offset=float(cone_offset_nm),
+            at=float(wall_at),
+        )
+        .detach()
+        .cpu()
+        .numpy()
+    )
+    inside = (r >= float(y_min)) & (r <= float(y_max))
+    label = "funnel wall" if with_label else None
+    if np.any(inside):
+        ax.plot(
+            z[inside],
+            r[inside],
+            color="white",
+            linestyle="--",
+            linewidth=1.8,
+            zorder=8,
+            label=label,
+        )
+        ax.plot(
+            z[inside],
+            r[inside],
+            color="#111111",
+            linestyle="--",
+            linewidth=1.0,
+            zorder=9,
+        )
+    if float(x_min) < float(zcc_nm) < float(x_max):
+        ax.axvline(
+            float(zcc_nm),
+            color="#333333",
+            linestyle=":",
+            linewidth=1.0,
+            alpha=0.9,
+            zorder=7,
+            label="zcc" if with_label else None,
+        )
+    for bound, name in ((proj_lo, "proj lower"), (proj_hi, "proj upper")):
+        if bound is None:
+            continue
+        if float(x_min) <= float(bound) <= float(x_max):
+            ax.axvline(
+                float(bound),
+                color="#222222",
+                linestyle="-.",
+                linewidth=1.1,
+                alpha=0.85,
+                zorder=7,
+                label=name if with_label else None,
+            )
 
 
 def _load_checkpoint(checkpoint_dir: Path) -> tuple[dict[str, Any], str]:
@@ -340,6 +480,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cv-x-label", default=r"$\phi$ (rad)")
     parser.add_argument("--cv-y-label", default=r"$\psi$ (rad)")
     parser.add_argument(
+        "--show-funnel-walls",
+        action="store_true",
+        help="Overlay funnel soft-wall contours (cone/cylinder + optional proj walls)",
+    )
+    parser.add_argument(
+        "--campaign-yaml",
+        type=Path,
+        default=None,
+        help="Campaign YAML used to fill funnel wall params (study.funnel / bias.walls)",
+    )
+    parser.add_argument("--funnel-alpha", type=float, default=None)
+    parser.add_argument("--funnel-zcc-nm", type=float, default=None)
+    parser.add_argument("--funnel-rcyl-nm", type=float, default=None)
+    parser.add_argument("--funnel-cone-offset-nm", type=float, default=None)
+    parser.add_argument("--funnel-wall-at", type=float, default=None)
+    parser.add_argument("--funnel-proj-lo", type=float, default=None)
+    parser.add_argument("--funnel-proj-hi", type=float, default=None)
+    parser.add_argument(
         "--checkpoint-step",
         default=None,
         help="Optional checkpoint generation name (default: read LATEST)",
@@ -488,6 +646,31 @@ def main(argv: list[str] | None = None) -> int:
             cmap=cmap,
             **panel_kw,
         )
+
+    funnel_overlay = None
+    if args.show_funnel_walls:
+        funnel_overlay = _funnel_wall_overlay_from_campaign(
+            args.campaign_yaml,
+            alpha=args.funnel_alpha,
+            zcc_nm=args.funnel_zcc_nm,
+            rcyl_nm=args.funnel_rcyl_nm,
+            cone_offset_nm=args.funnel_cone_offset_nm,
+            wall_at=args.funnel_wall_at,
+            proj_lo=args.funnel_proj_lo,
+            proj_hi=args.funnel_proj_hi,
+        )
+        wall_axes = [ax_a, ax_b, ax_hist, ax_hex]
+        for i, ax in enumerate(wall_axes):
+            _overlay_funnel_soft_walls(
+                ax,
+                x_min=args.grid_x_min,
+                x_max=args.grid_x_max,
+                y_min=args.grid_y_min,
+                y_max=args.grid_y_max,
+                with_label=(i == 0),
+                **funnel_overlay,
+            )
+        ax_a.legend(fontsize=7, loc="upper right", framealpha=0.85)
 
     if args.include_reweight_panel and ax_rw_slot is not None:
         rw_mode = reweight_meta.get("reweight_mode", reweight_mode)
@@ -682,6 +865,26 @@ def main(argv: list[str] | None = None) -> int:
     elif ax_cov_slot is not None:
         ax_cov_slot.axis("off")
 
+    if funnel_overlay is not None:
+        if args.include_reweight_panel and ax_rw_slot is not None and fes_rw is not None:
+            _overlay_funnel_soft_walls(
+                ax_rw_slot,
+                x_min=args.grid_x_min,
+                x_max=args.grid_x_max,
+                y_min=args.grid_y_min,
+                y_max=args.grid_y_max,
+                **funnel_overlay,
+            )
+        if args.include_coverage_panel and ax_cov_slot is not None:
+            _overlay_funnel_soft_walls(
+                ax_cov_slot,
+                x_min=args.grid_x_min,
+                x_max=args.grid_x_max,
+                y_min=args.grid_y_min,
+                y_max=args.grid_y_max,
+                **funnel_overlay,
+            )
+
     state_axes = [ax_a, ax_b, ax_hist, ax_hex]
     cbar = fig.colorbar(im_fes, ax=state_axes, shrink=0.92, pad=0.02)
     cbar.set_label(r"$F / k_{\mathrm{B}}T$ (OPES state)")
@@ -712,6 +915,7 @@ def main(argv: list[str] | None = None) -> int:
         "vmax_plot": vmax,
         "vmax_reweight": vmax_rw if np.isfinite(vmax_rw) else None,
         "reweight_fes_meta": reweight_meta,
+        "funnel_wall_overlay": funnel_overlay,
         "output": str(args.output),
     }
     summary_path = args.output.with_suffix(".json")

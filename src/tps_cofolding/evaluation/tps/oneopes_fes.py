@@ -83,6 +83,8 @@ def filter_replica_samples(
                 physical_energy=item.physical_energy,
                 replica_kbt=item.replica_kbt,
                 log_path_weight=item.log_path_weight,
+                replica_score_scale=item.replica_score_scale,
+                tempering_mode=item.tempering_mode,
             )
         elif isinstance(item, dict):
             pe = item.get("physical_energy")
@@ -247,14 +249,23 @@ def reweight_log_weights_for_samples(
             kbt0=float(kbt0),
         )
     if mode in {"score_tempering", "noise_tempering_edm"}:
-        return np.asarray(
-            [
-                float(row.explore_bias_kbt)
-                + float(row.log_path_weight if row.log_path_weight is not None else 0.0)
-                for row in rows
-            ],
-            dtype=np.float64,
-        )
+        weights: list[float] = []
+        for row in rows:
+            if row.log_path_weight is None:
+                if mode == "score_tempering":
+                    scale = row.replica_score_scale
+                    if scale is not None and abs(float(scale) - 1.0) > 1e-12:
+                        raise ValueError(
+                            "score_tempering sample missing log_path_weight for "
+                            f"non-base replica (score_scale={scale})",
+                        )
+                elif mode == "noise_tempering_edm":
+                    raise ValueError(
+                        "noise_tempering_edm sample missing log_path_weight",
+                    )
+            path_w = 0.0 if row.log_path_weight is None else float(row.log_path_weight)
+            weights.append(float(row.explore_bias_kbt) + path_w)
+        return np.asarray(weights, dtype=np.float64)
     return np.asarray(
         [float(row.explore_bias_kbt) for row in rows],
         dtype=np.float64,

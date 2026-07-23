@@ -14,6 +14,7 @@ from tps_cofolding.physics.bias import EnhancedSamplingBias
 from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
+from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
 
 __all__ = [
     "BiasGraphCheckpoint",
@@ -121,6 +122,20 @@ def _register_node(
             cv_index=int(bias.cv_index),
         )
         return node_id
+    if isinstance(bias, HarmonicUmbrellaBias):
+        node_id = _serialize_bias(bias, registry)
+        if node_id not in nodes:
+            nodes[node_id] = BiasNodeRecord(
+                node_id=node_id,
+                node_type="HarmonicUmbrellaBias",
+                state={
+                    "center": float(bias.center),
+                    "kappa": float(bias.kappa),
+                    "kbt": float(bias.kbt),
+                    "samples": list(bias.samples),
+                },
+            )
+        return node_id
 
     from tps_cofolding.physics.bias.walls import CompositeBias
 
@@ -214,6 +229,16 @@ def restore_bias_graph_checkpoint(
                 built[node_id] = TorchOPESBias.from_state_dict(record.state, device=device)
             else:
                 built[node_id] = TorchOPESExpanded.from_state_dict(record.state, device=device)
+        elif record.node_type == "HarmonicUmbrellaBias":
+            if record.state is None:
+                raise CheckpointError(f"node {node_id} missing state payload")
+            umb = HarmonicUmbrellaBias(
+                center=float(record.state["center"]),
+                kappa=float(record.state["kappa"]),
+                kbt=float(record.state["kbt"]),
+            )
+            umb._samples = list(record.state.get("samples") or [])
+            built[node_id] = umb
 
     # Wrappers second.
     for node_id, record in nodes.items():

@@ -23,6 +23,7 @@ from tps_cofolding.evaluation.tps.loop import (
     _sigmas_list,
     _splice_path,
     _splice_sigmas_list,
+    batched_suffix_for_replica,
     run_tps_walkers,
     tps_step,
 )
@@ -474,20 +475,29 @@ def _replica0_explore_bias_kbt(
     mc_step: int,
     leading_ndim: int | None = None,
 ) -> tuple[tuple[float, ...], float]:
-    """Instantaneous leading OPES-Explore bias at replica 0 (paper reweighting weight)."""
+    """Instantaneous bias for reweighting: explore V/kBT plus any auxiliary restraints.
+
+    Auxiliary harmonic umbrellas (``cv_umbrella``) must be included so
+    ``log w = explore_bias_kbt (+ path weight)`` recovers the model marginal.
+    """
     cv_full = cv_fn(_exchange_terminal(replica.path))
     cv_leading = _leading_cv_for_bias(cv_full, leading_ndim=leading_ndim)
     explore = replica.explore_bias
-    if explore is None:
-        return _cv_tuple(cv_full), 0.0
-    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
+    bias_kbt = 0.0
+    if explore is not None:
+        from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
 
-    if isinstance(explore, PlumedCompositeBias):
-        bias_kbt = float(explore.evaluate(cv_leading, step=mc_step)) / float(explore.kbt)
-    elif hasattr(explore, "evaluate"):
-        bias_kbt = evaluate_bias_kbt(explore, cv_leading, mc_step=mc_step)
-    else:
-        bias_kbt = 0.0
+        if isinstance(explore, PlumedCompositeBias):
+            bias_kbt = float(explore.evaluate(cv_leading, step=mc_step)) / float(explore.kbt)
+        elif hasattr(explore, "evaluate"):
+            bias_kbt = evaluate_bias_kbt(explore, cv_leading, mc_step=mc_step)
+    for aux in replica.auxiliary_biases:
+        if hasattr(aux, "evaluate"):
+            v = float(aux.evaluate(cv_full))  # type: ignore[attr-defined]
+            kbt_aux = float(getattr(aux, "kbt", getattr(explore, "kbt", 1.0)) or 1.0)
+            if kbt_aux <= 0.0:
+                raise ValueError(f"auxiliary bias kbt must be positive; got {kbt_aux}")
+            bias_kbt += v / kbt_aux
     return _cv_tuple(cv_full), float(bias_kbt)
 
 
@@ -898,6 +908,11 @@ def can_batch_cross_replica_shoots(
     noise_scales = {float(rep.config.noise_scale) for rep in replicas}
     if len(noise_scales) != 1:
         return False
+    score_scales = {float(rep.config.score_scale) for rep in replicas}
+    if len(score_scales) != 1:
+        return False
+    if any(rep.path.has_score_tempering_stats for rep in replicas):
+        return False
     L0 = replicas[0].path.n_steps
     for replica in replicas:
         if replica.path.trajectory.shape[1] != 1:
@@ -1131,10 +1146,7 @@ def _shoot_replicas_cross_batched(
 
     candidates: list[TPSPath] = []
     for r_idx, rep in enumerate(replicas):
-        suffix_i = TPSPath(
-            trajectory=suffix.trajectory[:, r_idx : r_idx + 1].contiguous(),
-            sigmas=suffix.sigmas,
-        )
+        suffix_i = batched_suffix_for_replica(suffix, r_idx)
         candidates.append(_splice_path(rep.path, suffix_i, k))
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)  # (R, N, 3)

@@ -18,6 +18,7 @@ from tps_cofolding.backends.boltz.cv_pose import (
     funnel_proj_from_coords,
     funnel_radial_from_coords,
     funnel_wall_from_coords,
+    funnel_wall_radius_boundary,
     funnel_wall_value,
     ligand_phi_from_coords,
     ligand_rho_from_coords,
@@ -187,6 +188,41 @@ def test_funnel_wall_value_matches_oneopes_formula() -> None:
                 torch.tensor(z, dtype=torch.float64),
             )
             assert float(out.item()) == pytest.approx(expected, rel=1e-6, abs=1e-6)
+
+
+def test_funnel_wall_radius_boundary_is_zero_contour() -> None:
+    alpha, zcc, rcyl, cone_offset = 0.5, 1.2, 0.2, 1.6
+    z = torch.tensor([0.0, 0.8, 1.2, 1.5, 2.5], dtype=torch.float64)
+    r_wall = funnel_wall_radius_boundary(
+        z,
+        alpha=alpha,
+        zcc=zcc,
+        rcyl=rcyl,
+        cone_offset=cone_offset,
+        at=0.0,
+    )
+    expected = torch.tensor(
+        [
+            alpha * (cone_offset - 0.0),
+            alpha * (cone_offset - 0.8),
+            rcyl,  # z == zcc uses cylinder branch (z < zcc is strict)
+            rcyl,
+            rcyl,
+        ],
+        dtype=torch.float64,
+    )
+    assert torch.allclose(r_wall, expected, rtol=1e-6, atol=1e-6)
+    for zi, ri in zip(z.tolist(), r_wall.tolist(), strict=True):
+        assert float(
+            funnel_wall_value(
+                torch.tensor(ri, dtype=torch.float64),
+                torch.tensor(zi, dtype=torch.float64),
+                alpha=alpha,
+                zcc=zcc,
+                rcyl=rcyl,
+                cone_offset=cone_offset,
+            ).item()
+        ) == pytest.approx(0.0, abs=1e-6)
 
 
 def test_ligand_spherical_coords_match_vmetad_tutorial() -> None:

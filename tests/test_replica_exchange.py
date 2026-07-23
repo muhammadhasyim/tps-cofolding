@@ -384,6 +384,17 @@ def test_can_batch_cross_replica_shoots_eligibility() -> None:
     state.replicas[0].multithermal_bias = MockBias(scale=0.0)
     assert can_batch_cross_replica_shoots(state) is False
 
+    score_path = TPSPath(
+        trajectory=torch.zeros(3, 1, 1, 3),
+        sigmas=torch.linspace(1.0, 0.1, 3),
+        step_score_linear=torch.zeros(2, dtype=torch.float64),
+        step_score_quadratic=torch.ones(2, dtype=torch.float64),
+    )
+    state.replicas[0].multithermal_bias = None
+    state.replicas[0].path = score_path
+    state.replicas[1].path = score_path
+    assert can_batch_cross_replica_shoots(state) is False
+
 
 def test_advance_oneopes_round_batches_replica_shoots() -> None:
     """Shared shoot index: one generate_suffix call covers all replicas."""

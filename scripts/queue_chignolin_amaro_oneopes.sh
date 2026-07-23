@@ -13,6 +13,7 @@ _gpu_busy() {
   local pf pid
   for pf in \
     "logs/oneopes/trypsin_explore_cuda${gpu}/study.pid" \
+    "logs/oneopes/trypsin_score_tempering_cuda${gpu}/study.pid" \
     "logs/oneopes/chignolin_explore_cuda${gpu}/study.pid" \
     "logs/oneopes/chignolin_explore_amaro_thermal_cuda${gpu}/study.pid"; do
     if [[ -f "${pf}" ]]; then
