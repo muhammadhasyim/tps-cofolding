@@ -9,7 +9,6 @@ from typing import Any
 __all__ = [
     "ReplicaConfig",
     "ReplicaExchangeConfig",
-    "expand_thermal_tempering_config",
     "replica_configs_from_campaign",
     "validate_cv_umbrella_config",
     "validate_noise_tempering_config",
@@ -80,57 +79,6 @@ def replica_configs_from_campaign(cfg: dict[str, Any]) -> ReplicaExchangeConfig:
     if not isinstance(block, dict):
         raise ValueError("campaign config 'replicas' must be a mapping")
     return ReplicaExchangeConfig.from_dict(block)
-
-
-def expand_thermal_tempering_config(
-    cfg: ReplicaExchangeConfig,
-) -> tuple[ReplicaExchangeConfig, float]:
-    """Expand ``thermal_tempering`` ladder: ``kbt_i = λ_i * kbt_0``.
-
-    YAML lists a uniform nominal ``kbt`` (= ``k_B T_0``) and ``bias_scale``
-    ``λ_i = T_i / T_0``. Returns the expanded config and base ``kbt_0``.
-    """
-    if cfg.mode != "thermal_tempering":
-        raise ValueError(
-            f"expand_thermal_tempering_config requires mode=thermal_tempering; "
-            f"got {cfg.mode!r}",
-        )
-    kbts = {float(rep.kbt) for rep in cfg.replicas}
-    if len(kbts) != 1:
-        raise ValueError(
-            "thermal_tempering requires uniform nominal kbt (= k_B T_0) across "
-            f"replicas before expansion; got {sorted(kbts)}",
-        )
-    kbt0 = float(next(iter(kbts)))
-    if kbt0 <= 0.0:
-        raise ValueError(f"thermal_tempering kbt_0 must be positive; got {kbt0}")
-    expanded: list[ReplicaConfig] = []
-    for rep in cfg.replicas:
-        lam = float(rep.bias_scale)
-        if lam < 1.0 - 1e-12:
-            raise ValueError(
-                "thermal_tempering bias_scale (λ = T_i/T_0) must be >= 1; "
-                f"got {lam}",
-            )
-        if rep.multithermal_temp_max is not None:
-            raise ValueError(
-                "thermal_tempering cannot be combined with multithermal_temp_max",
-            )
-        expanded.append(
-            ReplicaConfig(
-                kbt=float(kbt0 * lam),
-                multithermal_temp_max=None,
-                bias_scale=lam,
-            ),
-        )
-    return (
-        ReplicaExchangeConfig(
-            replicas=tuple(expanded),
-            exchange_interval=int(cfg.exchange_interval),
-            mode=cfg.mode,
-        ),
-        kbt0,
-    )
 
 
 def validate_noise_tempering_config(cfg: ReplicaExchangeConfig) -> None:

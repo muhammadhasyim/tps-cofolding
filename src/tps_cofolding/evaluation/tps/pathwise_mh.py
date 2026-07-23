@@ -1,11 +1,9 @@
-"""Exact pathwise Metropolis–Hastings (LaTeX α) for Boltzmann TPS.
-
-See ``notes/pathwise_boltzmann_tps_mh.tex``.
+"""Exact pathwise Metropolis–Hastings (LaTeX α) for path-density TPS.
 
 Exact acceptance (Case A reactive filter)::
 
     alpha = A(X') * min(1, exp(
-        -beta (Delta U + Delta V)
+        -beta Delta V
         + Delta log q_fwd
         + Delta log K_rev
     ))
@@ -136,7 +134,6 @@ BOLTZ_HEUN_INVENTORY: tuple[dict[str, Any], ...] = (
 class PathDensityComponents:
     """Additive pieces of ``log R_MH`` (excluding the Metropolis min)."""
 
-    delta_u: float = 0.0
     delta_v: float = 0.0
     kbt: float = 1.0
     delta_log_q_fwd: float = 0.0
@@ -146,11 +143,14 @@ class PathDensityComponents:
 
 
 def assemble_pathwise_log_mh_ratio(comp: PathDensityComponents) -> float:
-    """Return ``log R_MH`` for exact pathwise acceptance (before ``min(1,·)``)."""
+    """Return ``log R_MH`` for exact pathwise acceptance (before ``min(1,·)``).
+
+    Bias-only (``-ΔV / kBT``) plus path-density terms; no physical ``ΔU``.
+    """
     if comp.kbt <= 0.0:
         raise ValueError("kbt must be positive")
     return (
-        -(comp.delta_u + comp.delta_v) / float(comp.kbt)
+        -float(comp.delta_v) / float(comp.kbt)
         + float(comp.delta_log_q_fwd)
         + float(comp.delta_log_k_rev)
         + float(comp.log_rho_ratio)

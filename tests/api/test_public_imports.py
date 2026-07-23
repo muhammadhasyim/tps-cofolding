@@ -3,8 +3,6 @@
 
 def test_core_namespace_exports() -> None:
     from tps_cofolding import (
-        AMAROPotential,
-        AmberGBPotential,
         Model,
         System,
         TPSIntegrator,

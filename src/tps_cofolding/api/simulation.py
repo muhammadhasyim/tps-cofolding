@@ -83,7 +83,7 @@ class Simulation:
         self._reactivity_fn = reactivity_fn
         self._basin_fn = basin_fn
         self._kbt = kbt_from_temperature(integrator.temperature)
-        self._bias, self._cv_fn, self._energy_fn = system._compose(kbt=self._kbt)
+        self._bias, self._cv_fn = system._compose(kbt=self._kbt)
         self._rng = random.Random(integrator.seed)
 
     def step(self, n: int) -> None:
@@ -98,8 +98,6 @@ class Simulation:
             n_rounds=int(n),
             opes_bias=self._bias,
             cv_fn=self._cv_fn,
-            energy_fn=self._energy_fn,
-            kbt=self._kbt if self._energy_fn is not None else None,
             reshuffle_prob=self.integrator.reshuffle_prob,
             shoot_min_frac=self.integrator.shoot_min_frac,
             reactivity_fn=self._reactivity_fn,

@@ -32,10 +32,20 @@ def test_build_arg_parser_requires_target_and_kernel() -> None:
     )
     assert args.target == "ubiquitin"
     assert args.kernel == "boltz"
+    assert args.backend is None
     assert args.opes_cv is None
     assert args.n_mc_steps == 200
     assert args.opes_pace is None
     assert args.bias_engine is None
+    # Physical-energy Boltzmann CLI hooks removed (OPES-only Metropolis).
+    option_strings = {
+        opt
+        for action in parser._actions
+        for opt in action.option_strings
+    }
+    assert "--energy-backend" not in option_strings
+    assert "--energy-artifact" not in option_strings
+    assert "--amaro-checkpoint" not in option_strings
 
 
 def test_cli_bias_overrides_from_args_collects_explicit_flags() -> None:

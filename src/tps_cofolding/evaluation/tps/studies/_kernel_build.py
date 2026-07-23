@@ -9,7 +9,6 @@ from typing import Any, Literal
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
-from tps_cofolding.evaluation.tps.replica_config import ReplicaExchangeConfig
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
 from tps_cofolding.physics.bias.cv_registry import make_gpu_cv_fn_from_specs
 
@@ -19,10 +18,8 @@ __all__ = [
     "BenchmarkName",
     "build_live_boltz_kernel",
     "build_live_boltz_score_tempering_kernel",
-    "build_oneopes_boltzmann_energy_fn",
     "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
-    "build_study_energy_fn",
 ]
 
 
@@ -350,92 +347,3 @@ def build_oneopes_study_cv_fn(
         kernel_context=kernel_context,
     )
     return cv_fn, len(bias_cfg.cvs), aux
-
-
-def build_study_energy_fn(
-    campaign_cfg: dict[str, Any],
-    replica_cfg: ReplicaExchangeConfig,
-) -> Callable[[torch.Tensor], torch.Tensor] | None:
-    """Return a physical-energy CV fn when any replica uses multithermal expansion."""
-    if not any(rep.multithermal_temp_max is not None for rep in replica_cfg.replicas):
-        return None
-
-    energy_backend = (
-        campaign_cfg.get("energy_backend")
-        or (campaign_cfg.get("system") or {}).get("energy_backend")
-    )
-    topo_npz = _resolve_topo_npz(campaign_cfg)
-
-    if energy_backend in (None, "openmm", "openmm_energy"):
-        pytest_import = __import__("importlib").import_module
-        try:
-            pytest_import("openmm")
-        except ImportError as exc:
-            raise ValueError(
-                "multithermal OneOPES requires a physical energy backend (OpenMM/Amber/GB); "
-                "install OpenMM or set system.energy_backend to a supported backend",
-            ) from exc
-        energy_fn, _, _ = make_gpu_cv_fn_from_specs(
-            ["openmm_energy"],
-            topo_npz=topo_npz,
-        )
-        return energy_fn
-
-    raise ValueError(
-        f"multithermal OneOPES requires a resolvable physical energy backend; "
-        f"got {energy_backend!r}",
-    )
-
-
-def build_oneopes_boltzmann_energy_fn(
-    campaign_cfg: dict[str, Any],
-    kernel_context: dict[str, Any] | None,
-    *,
-    device: str | None = None,
-) -> tuple[Callable[[torch.Tensor], torch.Tensor] | None, dict[str, Any]]:
-    """Build AMARO/GB Boltzmann ``energy_fn`` for non-multithermal OneOPES studies.
-
-    Returns ``(None, meta)`` when ``system.energy_backend`` is missing or ``none``.
-    Requires ``kernel_context["session"]`` for Boltz bead assignment / capability.
-    """
-    system = campaign_cfg.get("system") or {}
-    requested = campaign_cfg.get("energy_backend") or system.get("energy_backend")
-    meta: dict[str, Any] = {
-        "energy_backend_requested": requested,
-        "energy_backend_resolved": None,
-    }
-    if requested is None or str(requested).strip().lower() in {"", "none"}:
-        return None, meta
-
-    if kernel_context is None or kernel_context.get("session") is None:
-        raise ValueError(
-            "build_oneopes_boltzmann_energy_fn requires kernel_context with a Boltz session "
-            f"(energy_backend={requested!r})",
-        )
-
-    from tps_cofolding.evaluation.tps.backend_setup import (
-        assign_amaro_bead_types_from_boltz_feats,
-        build_boltzmann_energy_fn,
-        capability_for_eval_session,
-    )
-    from tps_cofolding.paths import repo_root
-
-    session = kernel_context["session"]
-    capability = capability_for_eval_session(session, "boltz2")
-    amaro_beads = assign_amaro_bead_types_from_boltz_feats(session.bundle.batch)
-    resolved_device = (
-        str(system["amaro_device"])
-        if system.get("amaro_device") is not None
-        else (device or str(getattr(session, "device", "cpu")))
-    )
-    energy_fn, energy_meta = build_boltzmann_energy_fn(
-        capability,
-        energy_backend=str(requested).strip().lower(),  # type: ignore[arg-type]
-        amaro_bead_assignment=amaro_beads,
-        all_atom_topology=getattr(session.bundle, "all_atom_topology", None),
-        device=resolved_device,
-        amaro_device=resolved_device,
-        repo=repo_root(),
-    )
-    meta.update(energy_meta)
-    return energy_fn, meta

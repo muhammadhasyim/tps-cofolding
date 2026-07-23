@@ -1,4 +1,4 @@
-"""Potentials contributing to the Metropolis acceptance (bias or energy)."""
+"""Potentials contributing to the Metropolis acceptance (bias or wall)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,11 @@ __all__ = [
     "Potential",
     "TorchOPESPotential",
     "WallPotential",
-    "AmberGBPotential",
-    "AMAROPotential",
 ]
 
 
 class Potential:
-    role: ClassVar[str] = "bias"  # "bias" | "energy" | "wall"
+    role: ClassVar[str] = "bias"  # "bias" | "wall"
 
 
 class TorchOPESPotential(Potential):
@@ -42,8 +40,8 @@ class TorchOPESPotential(Potential):
         self._params: dict[str, Any] = {"barrier": barrier, **params}
         if biasfactor is not None:
             self._params["biasfactor"] = biasfactor
-        if sigma is not None:
-            self._params["sigma"] = sigma
+        # Torch OPES factory requires sigma; default to adaptive bandwidth.
+        self._params["sigma"] = sigma if sigma is not None else "ADAPTIVE"
 
     def _build_bias(self, system: Any, *, kbt: float) -> Any:
         cvs = self.cvs or system.cv_names
@@ -74,52 +72,3 @@ class WallPotential(Potential):
         kind: str = "upper",
     ) -> None:
         self.spec = WallSpec(cv=cv, at=float(at), kappa=float(kappa), kind=kind)
-
-
-class AmberGBPotential(Potential):
-    role = "energy"
-
-    def __init__(
-        self,
-        *,
-        artifact_path: str | Any,
-        backend: str = "gb99dms",
-    ) -> None:
-        self.artifact_path = artifact_path
-        self.backend = backend
-
-    def _build_energy(self, system: Any, *, kbt: float) -> Any:
-        from tps_cofolding.physics.forcefield import build_energy_fn
-
-        return build_energy_fn(
-            system.capability,
-            energy_backend=self.backend,
-            artifact_path=self.artifact_path,
-            device=system.device,
-        )
-
-
-class AMAROPotential(Potential):
-    role = "energy"
-
-    def __init__(
-        self,
-        *,
-        checkpoint: str | Any | None = None,
-        bead_assignment: Any | None = None,
-    ) -> None:
-        self.checkpoint = checkpoint
-        self.bead_assignment = bead_assignment
-
-    def _build_energy(self, system: Any, *, kbt: float) -> Any:
-        from tps_cofolding.evaluation.tps.backend_setup import build_boltzmann_energy_fn
-
-        energy_fn, _ = build_boltzmann_energy_fn(
-            system.capability,
-            energy_backend="amaro",
-            amaro_checkpoint=self.checkpoint,
-            amaro_bead_assignment=self.bead_assignment,
-            all_atom_topology=system.all_atom_topology,
-            device=system.device,
-        )
-        return energy_fn

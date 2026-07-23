@@ -55,16 +55,13 @@ class System:
         self.cv_fn = cv_fn
         self.cv_names = tuple(names)
 
-    def _compose(self, *, kbt: float) -> tuple[Any | None, Any | None, Any | None]:
+    def _compose(self, *, kbt: float) -> tuple[Any | None, Any | None]:
         from tps_cofolding.physics.bias.walls import CompositeBias, build_wall_biases
 
         sampling = [p for p in self.potentials if getattr(p, "role", None) == "bias"]
         walls = [p.spec for p in self.potentials if getattr(p, "role", None) == "wall"]
-        energies = [p for p in self.potentials if getattr(p, "role", None) == "energy"]
         if len(sampling) > 1:
             raise ValueError("v1 supports at most one sampling bias potential")
-        if len(energies) > 1:
-            raise ValueError("v1 supports at most one energy potential")
         main = sampling[0]._build_bias(self, kbt=kbt) if sampling else None
         if walls:
             if main is None:
@@ -76,5 +73,4 @@ class System:
                 cv_names=names,
                 main_ndim=len(self.cv_names),
             )
-        energy_fn = energies[0]._build_energy(self, kbt=kbt) if energies else None
-        return main, self.cv_fn, energy_fn
+        return main, self.cv_fn

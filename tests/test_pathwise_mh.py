@@ -72,14 +72,13 @@ def test_inventory_closed_for_exact_terms() -> None:
 
 def test_assemble_matches_latex_formula() -> None:
     comp = PathDensityComponents(
-        delta_u=2.0,
         delta_v=1.0,
         kbt=2.0,
         delta_log_q_fwd=0.5,
         delta_log_k_rev=-0.25,
     )
     log_r = assemble_pathwise_log_mh_ratio(comp)
-    assert log_r == pytest.approx(-(2.0 + 1.0) / 2.0 + 0.5 - 0.25)
+    assert log_r == pytest.approx(-1.0 / 2.0 + 0.5 - 0.25)
     assert pathwise_mh_factor(comp) == pytest.approx(math.exp(log_r))
 
 
@@ -198,7 +197,6 @@ def test_toy_path_mh_detailed_balance_identity() -> None:
     d_k = log_k(x0, x1) - log_k(x0_p, x1)
     log_r = assemble_pathwise_log_mh_ratio(
         PathDensityComponents(
-            delta_u=0.0,
             delta_v=0.0,
             kbt=1.0,
             delta_log_q_fwd=d_q,
@@ -207,7 +205,6 @@ def test_toy_path_mh_detailed_balance_identity() -> None:
     )
     log_r_rev = assemble_pathwise_log_mh_ratio(
         PathDensityComponents(
-            delta_u=0.0,
             delta_v=0.0,
             kbt=1.0,
             delta_log_q_fwd=-d_q,
@@ -216,12 +213,12 @@ def test_toy_path_mh_detailed_balance_identity() -> None:
     )
     assert log_r + log_r_rev == pytest.approx(0.0)
 
+    # Toy "potential" folded into delta_v (kBT=1): cancels path densities for exact MH.
     u = lambda z0, z1: -log_k(z0, z1) + log_q(z0, z1)
-    d_u = u(x0_p, x1) - u(x0, x1)
+    d_v = u(x0_p, x1) - u(x0, x1)
     log_r_exact = assemble_pathwise_log_mh_ratio(
         PathDensityComponents(
-            delta_u=d_u,
-            delta_v=0.0,
+            delta_v=d_v,
             kbt=1.0,
             delta_log_q_fwd=d_q,
             delta_log_k_rev=d_k,
@@ -238,8 +235,7 @@ def test_toy_path_mh_histogram_near_standard_normal() -> None:
         x0_p = float(rng.normal())
         log_r = assemble_pathwise_log_mh_ratio(
             PathDensityComponents(
-                delta_u=0.5 * (x0_p * x0_p - x0 * x0),
-                delta_v=0.0,
+                delta_v=0.5 * (x0_p * x0_p - x0 * x0),
                 kbt=1.0,
                 delta_log_q_fwd=0.0,
                 delta_log_k_rev=0.5 * (x0_p * x0_p - x0 * x0),

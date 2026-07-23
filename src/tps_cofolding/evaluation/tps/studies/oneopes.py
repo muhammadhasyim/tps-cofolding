@@ -17,7 +17,6 @@ import yaml
 
 from tps_cofolding.evaluation.tps.oneopes_cadence import (
     expected_exchange_interval,
-    expected_multithermal_pace,
     validate_oneopes_cadence,
 )
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
@@ -33,9 +32,7 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     compute_replica0_reweight_fes,
-    filter_replica_samples,
     reweight_log_weights_for_samples,
-    thermal_tempering_log_weights,
 )
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
@@ -46,7 +43,6 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
 )
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
-    expand_thermal_tempering_config,
     replica_configs_from_campaign,
     validate_cv_umbrella_config,
     validate_noise_tempering_config,
@@ -61,10 +57,8 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_boltz_kernel,
     build_live_boltz_score_tempering_kernel,
-    build_oneopes_boltzmann_energy_fn,
     build_oneopes_study_cv_fn,
     build_study_cv_fn_with_context,
-    build_study_energy_fn,
 )
 from tps_cofolding.evaluation.tps_runner import atomic_write_json
 from tps_cofolding.physics.bias.factory import build_bias_from_config, resolve_bias_config_from_campaign
@@ -216,7 +210,6 @@ def _build_compatibility_spec(
                 "bias_scale": float(rep.bias_scale),
                 "score_scale": float(rep.score_scale),
                 "noise_scale": float(rep.noise_scale),
-                "multithermal_temp_max": rep.multithermal_temp_max,
             }
             for rep in replica_cfg.replicas
         ),
@@ -322,7 +315,7 @@ def _build_plumed_explore_biases(
 
     local_comm, multisim_comm = _plumed_mpi_comms(mpi_comm, walkers_mpi=walkers_mpi)
     per_replica_biases: list[Any] = []
-    for idx, rep in enumerate(replica_cfg.replicas):
+    for idx in range(len(replica_cfg.replicas)):
         restart_files = (
             _plumed_restart_state_files(restart_gen_dir, idx)
             if restart and restart_gen_dir is not None
@@ -335,8 +328,6 @@ def _build_plumed_explore_biases(
                 explore_params=dict(explore_params),
                 explore_pace=bias_cfg.pace,
                 walls=bias_cfg.walls,
-                multithermal_temp_max=rep.multithermal_temp_max,
-                multithermal_pace=max(1, bias_cfg.pace // 100),
                 aux_cvs=aux_cvs,
                 mode=explore_mode,
                 kbt=bias_cfg.kbt,
@@ -346,6 +337,8 @@ def _build_plumed_explore_biases(
                 restart_state_files=restart_files,
                 mpi_comm=local_comm,
                 mpi_multisim_comm=multisim_comm,
+                # Disable auto-multithermal requirement (physical energy removed).
+                multithermal_start_replica=10**9,
             ),
         )
     return per_replica_biases
@@ -411,46 +404,6 @@ def _resolve_yaml_path(campaign: dict[str, Any], yaml_path: Path | None) -> Path
     return Path(str(boltz_yaml))
 
 
-def _build_multithermal_biases(
-    replica_cfg: ReplicaExchangeConfig,
-    *,
-    explore_pace: int,
-    device: str,
-    work_dir: Path,
-    mpi_comm: Any | None = None,
-    walkers_mpi: bool = False,
-) -> list[Any]:
-    biases: list[Any] = []
-    for idx, rep in enumerate(replica_cfg.replicas):
-        if rep.multithermal_temp_max is None:
-            biases.append(None)
-            continue
-        rep_dir = work_dir / f"replica_{idx}_multithermal"
-        rep_dir.mkdir(parents=True, exist_ok=True)
-        biases.append(
-            build_bias_from_config(
-                {
-                    "engine": "plumed",
-                    "method": "opes_multithermal",
-                    "kbt": rep.kbt,
-                    "pace": max(1, int(explore_pace // 100)),
-                    "cvs": [],
-                    "params": {
-                        "temp_max": rep.multithermal_temp_max,
-                        "energy_cv": "ene",
-                        "ecv_label": "ecv",
-                        **({"walkers_mpi": True} if walkers_mpi else {}),
-                    },
-                },
-                device=device,
-                work_dir=rep_dir,
-                label="opesX",
-                mpi_comm=mpi_comm,
-            ),
-        )
-    return biases
-
-
 def _build_torch_per_replica_stacks(
     replica_cfg: ReplicaExchangeConfig,
     *,
@@ -462,15 +415,15 @@ def _build_torch_per_replica_stacks(
     work_dir: Path,
     mpi_comm: Any | None,
     walkers_mpi: bool,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
-    """Build per-replica leading explore, multithermal, and aux bias stacks."""
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
+    """Build per-replica leading explore and aux bias stacks."""
+    _ = walkers_mpi  # formerly used for multithermal; kept for call-site compatibility
     use_multicv = explore_mode == "oneopes_multicv" and len(aux_cvs) > 0
     aux_barrier = float(explore_params.get("aux_barrier", 3.0))
     aux_pace = max(1, 2 * int(explore_cfg["pace"]))
     leading_ndim = len(explore_cfg["cvs"])
 
     explore_biases: list[Any] = []
-    multithermal_biases: list[Any | None] = []
     auxiliary_lists: list[tuple[Any, ...]] = []
 
     for idx, rep in enumerate(replica_cfg.replicas):
@@ -484,26 +437,6 @@ def _build_torch_per_replica_stacks(
                 mpi_comm=mpi_comm,
             ),
         )
-
-        mt_bias = None
-        if rep.multithermal_temp_max is not None:
-            mt_bias = build_bias_from_config(
-                {
-                    "engine": explore_cfg["engine"],
-                    "method": "opes_multithermal",
-                    "kbt": rep.kbt,
-                    "pace": max(1, int(explore_cfg["pace"] // 100)),
-                    "cvs": [],
-                    "params": {
-                        "temp_max": rep.multithermal_temp_max,
-                        **({"walkers_mpi": True} if walkers_mpi else {}),
-                    },
-                },
-                device=device,
-                work_dir=rep_dir / "multithermal",
-                mpi_comm=mpi_comm,
-            )
-        multithermal_biases.append(mt_bias)
 
         aux_biases: list[Any] = []
         if use_multicv:
@@ -529,7 +462,7 @@ def _build_torch_per_replica_stacks(
                 )
         auxiliary_lists.append(tuple(aux_biases))
 
-    return explore_biases, multithermal_biases, auxiliary_lists
+    return explore_biases, auxiliary_lists
 
 
 def _resolve_reweight_cv_index(
@@ -558,10 +491,6 @@ def _resolve_reweight_cv_index(
     return idx
 
 
-def _is_thermal_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    return replica_cfg.mode == "thermal_tempering"
-
-
 def _is_noise_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "noise_tempering_edm"
 
@@ -577,7 +506,6 @@ def _is_cv_umbrella_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
 def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True when replicas use a shared explore bias with per-replica scale."""
     if replica_cfg.mode in {
-        "thermal_tempering",
         "noise_tempering_edm",
         "score_tempering",
         "cv_umbrella",
@@ -630,7 +558,7 @@ def _build_cv_tempering_stacks(
     device: str,
     work_dir: Path,
     mpi_comm: Any | None,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
     """One shared OPES-Explore bias with per-replica ScaledExploreBias wrappers."""
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
     if len(kbts) != 1:
@@ -652,7 +580,7 @@ def _build_cv_tempering_stacks(
         ScaledExploreBias(shared, bias_scale=float(rep.bias_scale))
         for rep in replica_cfg.replicas
     ]
-    return explore_biases, [None] * n, [()] * n
+    return explore_biases, [()] * n
 
 
 def _build_score_tempering_stacks(
@@ -663,7 +591,7 @@ def _build_score_tempering_stacks(
     work_dir: Path,
     mpi_comm: Any | None,
     n_walkers_per_replica: int,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
     validate_score_tempering_config(replica_cfg, n_walkers_per_replica=n_walkers_per_replica)
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
     kbt0 = float(next(iter(kbts)))
@@ -676,7 +604,7 @@ def _build_score_tempering_stacks(
         mpi_comm=mpi_comm,
         kbt0=kbt0,
     )
-    return [shared for _ in range(n)], [None] * n, [()] * n
+    return [shared for _ in range(n)], [()] * n
 
 
 def _build_cv_umbrella_stacks(
@@ -687,7 +615,7 @@ def _build_cv_umbrella_stacks(
     work_dir: Path,
     mpi_comm: Any | None,
     umbrella_cv_index: int = 0,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
     """Shared OPES-Explore plus per-replica harmonic umbrella on one leading CV."""
     validate_cv_umbrella_config(replica_cfg)
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
@@ -710,7 +638,7 @@ def _build_cv_umbrella_stacks(
             kbt=float(kbt0),
         )
         aux_list.append((SliceCVBias(umb, cv_index=int(umbrella_cv_index)),))
-    return explore_biases, [None] * n, aux_list
+    return explore_biases, aux_list
 
 
 def _build_noise_tempering_stacks(
@@ -720,7 +648,7 @@ def _build_noise_tempering_stacks(
     device: str,
     work_dir: Path,
     mpi_comm: Any | None,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
     """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
     validate_noise_tempering_config(replica_cfg)
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
@@ -735,52 +663,7 @@ def _build_noise_tempering_stacks(
         kbt0=kbt0,
     )
     explore_biases = [shared for _ in range(n)]
-    return explore_biases, [None] * n, [()] * n
-
-
-def _build_thermal_tempering_stacks(
-    replica_cfg: ReplicaExchangeConfig,
-    *,
-    explore_cfg: dict[str, Any],
-    device: str,
-    work_dir: Path,
-    mpi_comm: Any | None,
-    kbt0: float,
-) -> tuple[list[Any], list[Any | None], list[tuple[Any, ...]]]:
-    """Shared OPES at ``kbt0``; each replica uses the same bias object (T-RE ladder)."""
-    n = len(replica_cfg.replicas)
-    shared = _build_shared_explore_bias(
-        replica_cfg,
-        explore_cfg=explore_cfg,
-        device=device,
-        work_dir=work_dir,
-        mpi_comm=mpi_comm,
-        kbt0=float(kbt0),
-    )
-    explore_biases = [shared for _ in range(n)]
-    return explore_biases, [None] * n, [()] * n
-
-
-def _thermal_log_weights_from_samples(
-    samples: Sequence[Any],
-    *,
-    kbt0: float,
-) -> Any:
-    """Build thermal-tempering log-weights; raises if U / kbt metadata missing."""
-    rows = filter_replica_samples(list(samples))
-    if not rows:
-        raise ValueError("no samples for thermal-tempering reweighting")
-    if any(r.physical_energy is None or r.replica_kbt is None for r in rows):
-        raise ValueError(
-            "thermal_tempering reweighting requires physical_energy and "
-            "replica_kbt on every sample",
-        )
-    return thermal_tempering_log_weights(
-        [float(r.explore_bias_kbt) for r in rows],
-        [float(r.physical_energy) for r in rows],  # type: ignore[arg-type]
-        [float(r.replica_kbt) for r in rows],  # type: ignore[arg-type]
-        kbt0=float(kbt0),
-    )
+    return explore_biases, [()] * n
 
 
 def run_oneopes_study(
@@ -788,7 +671,6 @@ def run_oneopes_study(
     *,
     kernel: Any | None = None,
     cv_fn: Any | None = None,
-    energy_fn: Any | None = None,
     n_rounds: int = 10,
     output_dir: str | Path | None = None,
     device: str = "cpu",
@@ -810,16 +692,6 @@ def run_oneopes_study(
 ) -> dict[str, Any]:
     """Execute OneOPES replica exchange from a parsed campaign YAML."""
     replica_cfg = replica_configs_from_campaign(campaign)
-    thermal_tempering = _is_thermal_tempering_mode(replica_cfg)
-    thermal_kbt0: float | None = None
-    if thermal_tempering:
-        replica_cfg, thermal_kbt0 = expand_thermal_tempering_config(replica_cfg)
-        logger.info(
-            "Thermal tempering enabled: kbt_0=%.6g  λ ladder=%s  effective kBT=%s",
-            thermal_kbt0,
-            [float(r.bias_scale) for r in replica_cfg.replicas],
-            [float(r.kbt) for r in replica_cfg.replicas],
-        )
     _warn_cpu_oversubscription(len(replica_cfg.replicas), int(n_walkers))
     bias_cfg = resolve_bias_config_from_campaign(campaign)
     study_block_early = campaign.get("study") or {}
@@ -829,9 +701,6 @@ def run_oneopes_study(
         reshuffle_prob = float(reshuffle_prob)
     shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
 
-    has_multithermal = any(
-        rep.multithermal_temp_max is not None for rep in replica_cfg.replicas
-    )
     explore_params = dict(bias_cfg.params)
     if walkers_mpi:
         explore_params["walkers_mpi"] = True
@@ -850,12 +719,6 @@ def run_oneopes_study(
         )
     if shared_explore:
         explore_mode = "oneopes"
-    if int(n_walkers) > 1 and has_multithermal:
-        raise ValueError(
-            "n_walkers>1 with multithermal OneOPES replicas is not supported: "
-            "batched shooting does not deposit auxiliary or multithermal biases. "
-            "Use n_walkers=1 for multithermal campaigns.",
-        )
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
     cv_umbrella = _is_cv_umbrella_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
@@ -872,8 +735,6 @@ def run_oneopes_study(
         if score_tempering
         else "noise_tempering_edm"
         if noise_tempering
-        else "thermal_tempering"
-        if thermal_tempering
         else None
     )
     if noise_tempering:
@@ -888,45 +749,22 @@ def run_oneopes_study(
             )
         if int(n_walkers) > 1:
             raise ValueError("score_tempering requires n_walkers=1")
-    if thermal_tempering and has_multithermal:
-        raise ValueError(
-            "thermal_tempering cannot be combined with multithermal replicas",
-        )
-    if thermal_tempering and aux_cvs:
-        raise ValueError(
-            "thermal_tempering does not support auxiliary MultiCV replicas yet",
-        )
-    if cv_tempering and has_multithermal:
-        raise ValueError(
-            "cv_tempering cannot be combined with multithermal replicas; "
-            "use uniform kbt + bias_scale ladder instead",
-        )
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
-        )
-    if noise_tempering and has_multithermal:
-        raise ValueError(
-            "noise_tempering_edm cannot be combined with multithermal replicas",
         )
     if noise_tempering and aux_cvs:
         raise ValueError(
             "noise_tempering_edm does not support auxiliary MultiCV replicas yet",
         )
-    if score_tempering and has_multithermal:
-        raise ValueError(
-            "score_tempering cannot be combined with multithermal replicas",
-        )
     if score_tempering and aux_cvs:
         raise ValueError(
             "score_tempering does not support auxiliary MultiCV replicas yet",
         )
-    if score_tempering and (thermal_tempering or cv_tempering or noise_tempering or cv_umbrella):
+    if score_tempering and (cv_tempering or noise_tempering or cv_umbrella):
         raise ValueError("score_tempering cannot be combined with other replica modes")
-    if cv_umbrella and (thermal_tempering or cv_tempering or noise_tempering or score_tempering):
+    if cv_umbrella and (cv_tempering or noise_tempering or score_tempering):
         raise ValueError("cv_umbrella cannot be combined with other replica modes")
-    if cv_umbrella and has_multithermal:
-        raise ValueError("cv_umbrella cannot be combined with multithermal replicas")
     if cv_umbrella and aux_cvs:
         raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
     explore_cfg = {
@@ -1039,78 +877,21 @@ def run_oneopes_study(
             benchmark=benchmark,
         )
 
-    energy_meta: dict[str, Any] = {}
-    if energy_fn is None:
-        energy_fn = build_study_energy_fn(campaign, replica_cfg)
-        if energy_fn is not None:
-            from tps_cofolding.physics.bias.cv_registry import make_gpu_cv_fn_from_specs
-
-            topo = (campaign.get("system") or {}).get("boltz_prep_dir")
-            _efn, _, _, owners = make_gpu_cv_fn_from_specs(
-                ["openmm_energy"],
-                topo_npz=topo,
-                return_stateful_evaluators=True,
-            )
-            evaluator_owners.extend(owners)
-        else:
-            energy_fn, energy_meta = build_oneopes_boltzmann_energy_fn(
-                campaign,
-                kernel_context,
-                device=device,
-            )
-            if energy_fn is not None:
-                logger.info(
-                    "Boltzmann energy_fn enabled: resolved=%s amaro_device=%s",
-                    energy_meta.get("energy_backend_resolved"),
-                    energy_meta.get("amaro_device"),
-                )
-    if has_multithermal and energy_fn is None:
-        raise ValueError(
-            "OneOPES multithermal replicas require a physical energy backend; "
-            "none could be resolved from the campaign configuration",
-        )
-    if thermal_tempering and energy_fn is None:
-        raise ValueError(
-            "thermal_tempering requires a physical energy backend (e.g. AMARO); "
-            "none could be resolved from the campaign configuration",
-        )
-
     resume_gen_dir: Path | None = None
 
     if bias_cfg.engine == "plumed":
         explore_bias = None
         explore_biases = None  # built after checkpoint manager when resume dir is known
-        multithermal_biases = [None] * len(replica_cfg.replicas)
         auxiliary_biases_list = None
-    elif thermal_tempering:
-        assert thermal_kbt0 is not None
-        explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_thermal_tempering_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-                kbt0=float(thermal_kbt0),
-            )
-        )
-        shared_explore = False
-        logger.info(
-            "Thermal tempering MH: π_i ∝ exp[-β_i(U+V)] with β_i=β_0/λ_i; "
-            "swaps use log α = (β_i-β_j)(H_i-H_j), H=U+V",
-        )
     elif score_tempering:
         explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_score_tempering_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-                n_walkers_per_replica=int(n_walkers),
-            )
+        explore_biases, auxiliary_biases_list = _build_score_tempering_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+            n_walkers_per_replica=int(n_walkers),
         )
         shared_explore = False
         logger.info(
@@ -1120,14 +901,12 @@ def run_oneopes_study(
         )
     elif noise_tempering:
         explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_noise_tempering_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-            )
+        explore_biases, auxiliary_biases_list = _build_noise_tempering_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
         )
         shared_explore = False
         logger.info(
@@ -1137,28 +916,24 @@ def run_oneopes_study(
         )
     elif cv_tempering:
         explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_cv_tempering_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-            )
+        explore_biases, auxiliary_biases_list = _build_cv_tempering_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
         )
         shared_explore = False
     elif cv_umbrella:
         validate_cv_umbrella_config(replica_cfg)
         explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_cv_umbrella_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-                umbrella_cv_index=0,
-            )
+        explore_biases, auxiliary_biases_list = _build_cv_umbrella_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+            umbrella_cv_index=0,
         )
         shared_explore = False
         logger.info(
@@ -1169,18 +944,16 @@ def run_oneopes_study(
         )
     else:
         explore_bias = None
-        explore_biases, multithermal_biases, auxiliary_biases_list = (
-            _build_torch_per_replica_stacks(
-                replica_cfg,
-                explore_cfg=explore_cfg,
-                explore_params=explore_params,
-                aux_cvs=aux_cvs,
-                explore_mode=explore_mode if aux_cvs else "oneopes",
-                device=device,
-                work_dir=out,
-                mpi_comm=mpi_comm,
-                walkers_mpi=walkers_mpi,
-            )
+        explore_biases, auxiliary_biases_list = _build_torch_per_replica_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            explore_params=explore_params,
+            aux_cvs=aux_cvs,
+            explore_mode=explore_mode if aux_cvs else "oneopes",
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+            walkers_mpi=walkers_mpi,
         )
         if shared_explore and explore_biases:
             explore_bias = explore_biases[0]
@@ -1190,17 +963,13 @@ def run_oneopes_study(
         validate_oneopes_cadence(
             leading_pace=bias_cfg.pace,
             exchange_interval=replica_cfg.exchange_interval,
-            multithermal_pace=expected_multithermal_pace(bias_cfg.pace)
-            if has_multithermal
-            else None,
         )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
-        "multithermal_pace=%s reshuffle_prob=%s shoot_min_frac=%s",
+        "reshuffle_prob=%s shoot_min_frac=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange if not score_tempering else "n/a (score_tempering)",
-        expected_multithermal_pace(bias_cfg.pace) if has_multithermal else "n/a",
         reshuffle_prob,
         shoot_min_frac,
     )
@@ -1328,7 +1097,6 @@ def run_oneopes_study(
             attach_plumed_to_replicas(initial_state.replicas, explore_biases)
         elif explore_biases is not None:
             explore_biases = [rep.explore_bias for rep in initial_state.replicas]
-            multithermal_biases = [rep.multithermal_bias for rep in initial_state.replicas]
             auxiliary_biases_list = [rep.auxiliary_biases for rep in initial_state.replicas]
         if rng_snapshot is not None:
             restore_rng(rng_snapshot, driver_rng)
@@ -1364,8 +1132,6 @@ def run_oneopes_study(
         n_rounds=additional_rounds,
         exchange_interval=replica_cfg.exchange_interval,
         explore_bias=explore_bias,
-        multithermal_biases=multithermal_biases,
-        energy_fn=energy_fn,
         leading_ndim=leading_ndim,
         aux_cv_names=tuple(aux_names),
         rng=driver_rng,
@@ -1483,7 +1249,6 @@ def run_oneopes_study(
                 replica_cfg.replicas,
                 explore_bias=explore_bias,
                 explore_biases=explore_biases,
-                multithermal_biases=multithermal_biases,
                 auxiliary_biases_list=auxiliary_biases_list,
                 shared_explore=shared_explore,
                 score_tempering=score_tempering,
@@ -1519,7 +1284,7 @@ def run_oneopes_study(
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
         result.all_replica_samples
-        if (thermal_tempering or noise_tempering or score_tempering) and result.all_replica_samples
+        if (noise_tempering or score_tempering) and result.all_replica_samples
         else result.replica0_samples
     )
     if fes_samples:
@@ -1544,49 +1309,31 @@ def run_oneopes_study(
             sigma = float(sigma_param)
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
-        thermal_log_w = None
-        if thermal_tempering:
-            try:
-                assert thermal_kbt0 is not None
-                thermal_log_w = _thermal_log_weights_from_samples(
-                    fes_samples,
-                    kbt0=float(thermal_kbt0),
-                )
-            except Exception as exc:
-                logger.warning("Thermal-tempering log-weights failed: %s", exc)
-        score_log_w = None
         path_log_w = None
         if score_tempering or noise_tempering:
             try:
                 path_log_w = reweight_log_weights_for_samples(
                     fes_samples,
-                    kbt0=float(bias_cfg.kbt if thermal_kbt0 is None else thermal_kbt0),
+                    kbt0=float(bias_cfg.kbt),
                     tempering_mode=tempering_mode,
                 )
             except Exception as exc:
                 logger.warning("Path-tempering log-weights failed: %s", exc)
-        combined_log_w = (
-            thermal_log_w
-            if thermal_tempering
-            else path_log_w
-        )
         try:
             fes_summary = compute_replica0_reweight_fes(
                 fes_samples,
                 cv_index=cv_index,
-                kbt=float(bias_cfg.kbt if thermal_kbt0 is None else thermal_kbt0),
+                kbt=float(bias_cfg.kbt),
                 sigma=sigma,
                 grid_min=grid_min,
                 grid_max=grid_max,
                 n_bins=int(fes_cfg.get("n_bins", 100)),
                 burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
                 period=float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None,
-                log_weights=combined_log_w,
+                log_weights=path_log_w,
             )
             fes_name = (
-                "all_replicas_thermal_reweight_fes.json"
-                if thermal_tempering
-                else "all_replicas_score_reweight_fes.json"
+                "all_replicas_score_reweight_fes.json"
                 if score_tempering
                 else "all_replicas_noise_reweight_fes.json"
                 if noise_tempering
@@ -1602,9 +1349,7 @@ def run_oneopes_study(
             )
             logger.info(
                 "%s reweighted FES: n_samples=%s ess=%.2f cv_index=%s",
-                "All-replica thermal"
-                if thermal_tempering
-                else "All-replica score"
+                "All-replica score"
                 if score_tempering
                 else "All-replica noise"
                 if noise_tempering
@@ -1632,23 +1377,6 @@ def run_oneopes_study(
                     "effective_sample_size": dump_payload.get("effective_sample_size"),
                     "dump_cvs": dump_payload.get("dump_cvs"),
                 }
-            if thermal_tempering and thermal_log_w is not None:
-                all_thermal_payload = try_write_replica0_cv_dump(
-                    fes_samples,
-                    out_json=out / "all_replicas_thermal_cv_dump.json",
-                    out_png=out / "all_replicas_thermal_cv_dump.png",
-                    dump_cvs=dump_cvs,
-                    stored_cv_names=stored_cv_names,
-                    fes_cfg=fes_cfg if isinstance(fes_cfg, dict) else {},
-                    bias_sigma=explore_params.get("sigma", 0.2),
-                    log_weights=thermal_log_w,
-                )
-                if all_thermal_payload is not None:
-                    logger.info(
-                        "All-replica thermal CV dump: n=%s ess=%.2f",
-                        all_thermal_payload.get("n_samples"),
-                        all_thermal_payload.get("effective_sample_size", 0.0),
-                    )
             all_dump_payload = try_write_all_replicas_cv_dump(
                 result.all_replica_samples,
                 out_json=out / "all_replicas_cv_dump.json",
@@ -1775,7 +1503,6 @@ def main(argv: list[str] | None = None) -> int:
         "replicas": [
             {
                 "kbt": r.kbt,
-                "multithermal_temp_max": r.multithermal_temp_max,
                 "bias_scale": r.bias_scale,
                 "score_scale": r.score_scale,
                 "noise_scale": r.noise_scale,
@@ -1785,7 +1512,6 @@ def main(argv: list[str] | None = None) -> int:
             for r in replica_cfg.replicas
         ],
         "mode": replica_cfg.mode,
-        "energy_backend": (campaign.get("system") or {}).get("energy_backend"),
         "integrator": (campaign.get("rollout") or {}).get("integrator"),
     }
     print(json.dumps(layout, indent=2))

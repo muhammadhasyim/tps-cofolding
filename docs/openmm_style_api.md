@@ -8,7 +8,7 @@ This document describes the recommended public Python API for running TPS+OPES M
 |--------|---------------|-------|
 | `ForceField` | **`Model`** | Cofolding backend (`"boltz-2"`, `"decaf"`, `"protenix"`) — not a physical force field |
 | `System` | **`System`** | Kernel + `Potential` list + CV wiring |
-| `Force` | **`Potential`** | Bias or Boltzmann energy (MCMC, not MD forces) |
+| `Force` | **`Potential`** | Sampling bias or wall (MCMC, not MD forces) |
 | `Integrator` | **`TPSIntegrator`** | MCMC move policy (shoot/reshuffle, temperature) |
 | `Simulation` | **`Simulation`** | `step(n)` = `n` Metropolis MC moves |
 | `Context` | **`Context`** | Current path, step count, positions |
@@ -54,23 +54,21 @@ opes: OPES_METAD ARG=rg,rmsd PACE=1 BARRIER=50 SIGMA=0.05,0.05 BIASFACTOR=10
 """))
 ```
 
-### Physical energy (optional, at most one)
-
-- **`AmberGBPotential(artifact_path=...)`** — GB99dms / Amber+GB (requires explicit H)
-- **`AMAROPotential(...)`** — AMARO NNP (heavy-atom backends)
-
 ### Walls (any number)
 
 - **`WallPotential(cv=..., at=..., kappa=..., kind="upper"|"lower")`**
 
 Walls are folded into a `CompositeBias` with the primary sampling bias.
 
+> **Note:** Physical-energy Boltzmann potentials (`AmberGBPotential` / `AMAROPotential`)
+> and the `--energy-backend` CLI live on the `boltzmann-reweighting` branch. This
+> tree runs OPES-only Metropolis (bias ± walls).
+
 ## Composition rules (v1)
 
 1. At most **one** sampling bias (`TorchOPESPotential` or `PlumedPotential`).
-2. At most **one** energy potential.
-3. Any number of `WallPotential`s (require a sampling bias).
-4. `kbt` is derived from `TPSIntegrator.temperature` unless a potential sets its own `kbt=`.
+2. Any number of `WallPotential`s (require a sampling bias).
+3. `kbt` is derived from `TPSIntegrator.temperature` unless a potential sets its own `kbt=`.
 
 ## Collective variables
 

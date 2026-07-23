@@ -198,20 +198,11 @@ def _record_step_diag(
     step_diag: dict[str, Any] | None,
     *,
     reject_reason: str,
-    delta_u_kj_mol: float | None = None,
-    u_old_kj_mol: float | None = None,
-    u_new_kj_mol: float | None = None,
     clash_count: int | None = None,
 ) -> None:
     if step_diag is None:
         return
     step_diag["reject_reason"] = reject_reason
-    if delta_u_kj_mol is not None:
-        step_diag["delta_u_kj_mol"] = float(delta_u_kj_mol)
-    if u_old_kj_mol is not None:
-        step_diag["u_old_kj_mol"] = float(u_old_kj_mol)
-    if u_new_kj_mol is not None:
-        step_diag["u_new_kj_mol"] = float(u_new_kj_mol)
     if clash_count is not None:
         step_diag["clash_count"] = int(clash_count)
 
@@ -286,16 +277,6 @@ def _leading_cv_for_bias(cv: CVValue, leading_ndim: int | None) -> CVValue:
     return cv
 
 
-def _physical_energy_scalar(
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-    terminal: torch.Tensor,
-) -> float | None:
-    if energy_fn is None:
-        return None
-    energy_cv = energy_fn(terminal).reshape(())
-    return float(energy_cv.detach().cpu().item())
-
-
 def tps_step(
     kernel: TPSForwardKernel,
     current_path: TPSPath,
@@ -314,10 +295,7 @@ def tps_step(
     current_sigmas: list[float] | None = None,
     sigmas_cache: list[list[float] | None] | None = None,
     pre_opes_update_callback: Callable[[TPSPath], None] | None = None,
-    aux_bias: EnhancedSamplingBias | None = None,
     auxiliary_biases: tuple[EnhancedSamplingBias, ...] | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    kbt: float | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
     step_diag: dict[str, Any] | None = None,
@@ -434,14 +412,9 @@ def tps_step(
     clash_new = (
         _terminal_clash_count(candidate.terminal) if step_diag is not None else None
     )
-    delta_u: float | None = None
-    u_old_val: float | None = None
-    u_new_val: float | None = None
     if use_bias:
         cv_new = cv_fn(candidate.terminal)
         if is_composite:
-            e_old = _physical_energy_scalar(energy_fn, current_path.terminal)
-            e_new = _physical_energy_scalar(energy_fn, candidate.terminal)
             aux_old = _aux_dict_from_cv(
                 cv_old, leading_ndim=leading_ndim or 1, aux_cv_names=aux_cv_names,
             )
@@ -451,8 +424,6 @@ def tps_step(
             opes_factor = opes_bias.compute_acceptance_factor(  # type: ignore[union-attr]
                 cv_old,
                 cv_new,
-                energy_old=e_old,
-                energy_new=e_new,
                 aux_old=aux_old,
                 aux_new=aux_new,
             )
@@ -460,24 +431,8 @@ def tps_step(
             old_cv = cv_old if needs_full_cv else _leading_cv_for_bias(cv_old, leading_ndim)
             new_cv = cv_new if needs_full_cv else _leading_cv_for_bias(cv_new, leading_ndim)
             opes_factor = opes_bias.compute_acceptance_factor(old_cv, new_cv)
-        if energy_fn is not None and not is_composite:
-            if kbt is None or kbt <= 0:
-                raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
-            u_old = energy_fn(current_path.terminal).reshape(())
-            u_new = energy_fn(candidate.terminal).reshape(())
-            u_old_val = float(u_old.detach().cpu().item())
-            u_new_val = float(u_new.detach().cpu().item())
-            delta_u = u_new_val - u_old_val
-            energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
-            opes_factor = opes_factor * energy_factor
         for aux in aux_stack:
             opes_factor = opes_factor * aux.compute_acceptance_factor(cv_old, cv_new)
-        if aux_bias is not None:
-            if energy_fn is None:
-                raise ValueError("aux_bias requires energy_fn for multithermal acceptance")
-            e_old = energy_fn(current_path.terminal)
-            e_new = energy_fn(candidate.terminal)
-            opes_factor = opes_factor * aux_bias.compute_acceptance_factor(e_old, e_new)
         if path_mh_log_ratio_fn is not None:
             path_log = float(
                 path_mh_log_ratio_fn(current_path, candidate, shoot_k),
@@ -489,30 +444,6 @@ def tps_step(
             if step_diag is not None:
                 step_diag["path_mh_log_ratio"] = path_log
         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
-    elif energy_fn is not None:
-        if kbt is None or kbt <= 0:
-            raise ValueError("energy_fn requires positive kbt for Boltzmann acceptance")
-        u_old = energy_fn(current_path.terminal).reshape(())
-        u_new = energy_fn(candidate.terminal).reshape(())
-        u_old_val = float(u_old.detach().cpu().item())
-        u_new_val = float(u_new.detach().cpu().item())
-        delta_u = u_new_val - u_old_val
-        energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
-        if path_mh_log_ratio_fn is not None:
-            path_log = float(
-                path_mh_log_ratio_fn(current_path, candidate, shoot_k),
-            )
-            path_log = max(min(path_log, 80.0), -80.0)
-            energy_factor = energy_factor * torch.exp(
-                torch.tensor(
-                    path_log,
-                    device=energy_factor.device,
-                    dtype=energy_factor.dtype,
-                ),
-            )
-            if step_diag is not None:
-                step_diag["path_mh_log_ratio"] = path_log
-        accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
     elif path_mh_log_ratio_fn is not None:
         path_log = float(path_mh_log_ratio_fn(current_path, candidate, shoot_k))
         if step_diag is not None:
@@ -525,9 +456,6 @@ def tps_step(
     _record_step_diag(
         step_diag,
         reject_reason="accept" if accepted else "metropolis",
-        delta_u_kj_mol=delta_u,
-        u_old_kj_mol=u_old_val,
-        u_new_kj_mol=u_new_val,
         clash_count=clash_new,
     )
 
@@ -538,7 +466,6 @@ def tps_step(
         pre_opes_update_callback(result)
     if use_bias and deposit_bias:
         if is_composite:
-            e_commit = _physical_energy_scalar(energy_fn, result.terminal)
             aux_commit = _aux_dict_from_cv(
                 committed_cv,
                 leading_ndim=leading_ndim or 1,
@@ -547,18 +474,12 @@ def tps_step(
             opes_bias.update(  # type: ignore[union-attr]
                 committed_cv,
                 mc_step,
-                energy=e_commit,
                 aux_values=aux_commit,
             )
         else:
             opes_bias.update(_leading_cv_for_bias(committed_cv, leading_ndim), mc_step)
         for aux in aux_stack:
             aux.update(committed_cv, mc_step)
-        if aux_bias is not None:
-            if energy_fn is None:
-                raise ValueError("aux_bias requires energy_fn for multithermal deposition")
-            energy_cv = energy_fn(result.terminal)
-            aux_bias.update(energy_cv, mc_step)
 
     if sigmas_cache is not None:
         sigmas_cache[0] = candidate_sigmas if accepted else current_sigmas
@@ -584,8 +505,6 @@ def run_tps(
     mc_step_start: int = 0,
     seed: int | None = None,
     rng: random.Random | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    kbt: float | None = None,
 ) -> tuple[TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]]]:
     """Run TPS+OPES for ``n_rounds`` MC steps."""
     if init_path is None:
@@ -647,43 +566,10 @@ def run_tps(
                     elif use_bias:
                         cv_new = cv_fn(candidate.terminal)
                         opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
-                        delta_u = None
-                        u_old_val = None
-                        u_new_val = None
-                        if energy_fn is not None:
-                            if kbt is None or kbt <= 0:
-                                raise ValueError("energy_fn requires positive kbt")
-                            u_old = energy_fn(current_path.terminal).reshape(())
-                            u_new = energy_fn(candidate.terminal).reshape(())
-                            u_old_val = float(u_old.detach().cpu().item())
-                            u_new_val = float(u_new.detach().cpu().item())
-                            delta_u = u_new_val - u_old_val
-                            opes_factor = opes_factor * torch.exp(-(u_new - u_old) / float(kbt))
                         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
                         _record_step_diag(
                             step_diag,
                             reject_reason="accept" if accepted else "metropolis",
-                            delta_u_kj_mol=delta_u,
-                            u_old_kj_mol=u_old_val,
-                            u_new_kj_mol=u_new_val,
-                            clash_count=_terminal_clash_count(candidate.terminal),
-                        )
-                    elif energy_fn is not None:
-                        if kbt is None or kbt <= 0:
-                            raise ValueError("energy_fn requires positive kbt")
-                        u_old = energy_fn(current_path.terminal).reshape(())
-                        u_new = energy_fn(candidate.terminal).reshape(())
-                        u_old_val = float(u_old.detach().cpu().item())
-                        u_new_val = float(u_new.detach().cpu().item())
-                        delta_u = u_new_val - u_old_val
-                        energy_factor = torch.exp(-(u_new - u_old) / float(kbt))
-                        accepted, log_ratio = _metropolis_accept_from_factor(energy_factor, rng)
-                        _record_step_diag(
-                            step_diag,
-                            reject_reason="accept" if accepted else "metropolis",
-                            delta_u_kj_mol=delta_u,
-                            u_old_kj_mol=u_old_val,
-                            u_new_kj_mol=u_new_val,
                             clash_count=_terminal_clash_count(candidate.terminal),
                         )
                     else:
@@ -729,8 +615,6 @@ def run_tps(
                     current_sigmas=sigmas_cache[0],
                     sigmas_cache=sigmas_cache,
                     pre_opes_update_callback=_pre_update,
-                    energy_fn=energy_fn,
-                    kbt=kbt,
                     step_diag=step_diag,
                 )
 
@@ -745,9 +629,6 @@ def run_tps(
             if step_diag:
                 for key in (
                     "reject_reason",
-                    "delta_u_kj_mol",
-                    "u_old_kj_mol",
-                    "u_new_kj_mol",
                     "clash_count",
                 ):
                     if key in step_diag:
@@ -851,8 +732,6 @@ def run_tps_walkers(
     mc_step_start: int = 0,
     seed: int | None = None,
     rng: random.Random | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    kbt: float | None = None,
 ) -> tuple[TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]]]:
     """Run TPS+OPES with ``R = n_walkers`` independent chains batched per step.
 
@@ -860,15 +739,9 @@ def run_tps_walkers(
     rollout advances every chain (raising GPU occupancy and samples/step), but
     accept/reject and OPES deposition are per-walker (multiple-walkers OPES).
     """
-    del kbt
     R = int(n_walkers)
     if R < 1:
         raise ValueError(f"n_walkers must be >= 1, got {R}")
-    if energy_fn is not None:
-        raise NotImplementedError(
-            "run_tps_walkers does not support the Boltzmann energy_fn term; "
-            "use n_walkers=1 (run_tps) for energy-backed acceptance."
-        )
     use_bias = opes_bias is not None and cv_fn is not None
     if use_bias and getattr(opes_bias, "compute_acceptance_factor_batch", None) is None:
         raise RuntimeError(

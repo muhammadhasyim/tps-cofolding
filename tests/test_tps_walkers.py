@@ -154,21 +154,6 @@ def test_run_tps_walkers_requires_batched_bias() -> None:
         )
 
 
-def test_run_tps_walkers_rejects_energy_fn() -> None:
-    kernel = MultiWalkerFakeKernel()
-    with pytest.raises(NotImplementedError):
-        run_tps_walkers(
-            kernel,
-            2,
-            n_rounds=1,
-            opes_bias=_make_opes(),
-            cv_fn=_first_atom_x_cv,
-            reactivity_fn=_always_reactive,
-            energy_fn=lambda x: torch.zeros(()),
-            kbt=1.0,
-        )
-
-
 def test_run_tps_collect_walkers_writes_ensemble(tmp_path) -> None:
     """End-to-end runner path (dispatch + per-walker collection + checkpoint)."""
     import numpy as np

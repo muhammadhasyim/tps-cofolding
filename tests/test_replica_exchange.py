@@ -15,7 +15,6 @@ from tps_cofolding.evaluation.tps.replica_config import (
     replica_configs_from_campaign,
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
-    KbtRescaledBias,
     OneOPESResult,
     ReplicaState,
     ScaledExploreBias,
@@ -23,12 +22,10 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     advance_oneopes_round,
     attempt_replica_swap,
     can_batch_cross_replica_shoots,
-    combined_bias_energy,
     init_oneopes_state,
     replica_total_bias,
     run_oneopes,
 )
-from tps_cofolding.evaluation.tps.loop import tps_step
 from tps_cofolding.physics.bias import CVValue
 
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
@@ -104,22 +101,6 @@ def test_replica_configs_from_campaign_yaml_block() -> None:
     assert cfg.replicas[1].multithermal_temp_max == pytest.approx(310)
 
 
-def test_combined_bias_energy_sums_explore_and_multithermal() -> None:
-    path = _make_path(2.0)
-    explore = MockBias(scale=1.0)
-    multi = MockBias(scale=0.5)
-    energy = combined_bias_energy(
-        explore_bias=explore,
-        multithermal_bias=multi,
-        path=path,
-        cv_fn=_terminal_x_cv,
-        energy_fn=_terminal_x_cv,
-        evaluate_fn=lambda b, cv: b.evaluate(cv),
-    )
-    # Ū = U(2.0) + V_explore(2.0) + V_multithermal(U=2.0) = 2.0 + 2.0 + 1.0
-    assert energy == pytest.approx(5.0)
-
-
 def test_attempt_replica_swap_exchanges_paths_on_accept() -> None:
     left = ReplicaState(config=ReplicaConfig(kbt=1.0), path=_make_path(1.0), cv_committed=1.0)
     right = ReplicaState(config=ReplicaConfig(kbt=1.0), path=_make_path(3.0), cv_committed=3.0)
@@ -131,7 +112,6 @@ def test_attempt_replica_swap_exchanges_paths_on_accept() -> None:
         right,
         explore_bias=MockBias(scale=0.0),
         cv_fn=_terminal_x_cv,
-        energy_fn=_terminal_x_cv,
         evaluate_fn=lambda b, cv: b.evaluate(cv),
         rng=random.Random(0),
     )
@@ -219,42 +199,6 @@ def test_eq3_hand_computed_log_accept() -> None:
     assert log_accept == pytest.approx(expected)
 
 
-def test_exchange_includes_physical_energy() -> None:
-    """Eq. 3 acceptance uses Ū = U + V_TOT when energy_fn is provided."""
-    kbt = 2.0
-    beta = 1.0 / kbt
-    bias_i = MockBias(scale=1.0)
-    bias_j = MockBias(scale=2.0)
-    left = ReplicaState(config=ReplicaConfig(kbt=kbt), path=_make_path(1.0), explore_bias=bias_i)
-    right = ReplicaState(config=ReplicaConfig(kbt=kbt), path=_make_path(3.0), explore_bias=bias_j)
-    x_i = _make_path(1.0).terminal
-    x_j = _make_path(3.0).terminal
-    cv_i = _terminal_x_cv(x_i)
-    cv_j = _terminal_x_cv(x_j)
-
-    def physical_energy(x: torch.Tensor) -> float:
-        return float(x.reshape(-1)[0].item())
-
-    u_phys_i = physical_energy(x_i)
-    u_phys_j = physical_energy(x_j)
-    ubar_i_xi = u_phys_i + bias_i.evaluate(cv_i)
-    ubar_i_xj = u_phys_j + bias_i.evaluate(cv_j)
-    ubar_j_xi = u_phys_i + bias_j.evaluate(cv_i)
-    ubar_j_xj = u_phys_j + bias_j.evaluate(cv_j)
-    expected = beta * (-ubar_i_xj + ubar_i_xi - ubar_j_xi + ubar_j_xj)
-
-    _, log_accept = attempt_replica_swap(
-        left,
-        right,
-        explore_bias=None,
-        cv_fn=_terminal_x_cv,
-        energy_fn=physical_energy,
-        evaluate_fn=lambda b, cv: b.evaluate(cv),
-        rng=random.Random(0),
-    )
-    assert log_accept == pytest.approx(expected)
-
-
 def test_exchange_pair_starts_alternate_odd_even() -> None:
     assert list(_exchange_pair_starts(8, exchange_round=0)) == [0, 2, 4, 6]
     assert list(_exchange_pair_starts(8, exchange_round=1)) == [1, 3, 5]
@@ -307,38 +251,6 @@ def test_campaign_yaml_oneopes_chignolin_temp_max() -> None:
     ]
 
 
-def test_kbt_rescaled_bias_rescales_acceptance() -> None:
-    explore = MockBias(scale=1.0)
-    explore.kbt = 2.0  # type: ignore[attr-defined]
-    wrapped = KbtRescaledBias(explore, replica_kbt=1.0)
-    factor_inner = explore.compute_acceptance_factor(0.0, 1.0)
-    factor_wrapped = wrapped.compute_acceptance_factor(0.0, 1.0)
-    expected = factor_inner ** (2.0 / 1.0)
-    assert float(factor_wrapped.item()) == pytest.approx(float(expected.item()))
-
-
-def test_tps_step_applies_multithermal_aux_bias() -> None:
-    kernel = LoopFakeKernel()
-    path = kernel.generate_path(batch_size=1)
-    explore = MockBias(scale=0.0)
-    multi = MockBias(scale=0.5)
-    multi.kbt = 1.0  # type: ignore[attr-defined]
-
-    _, accepted, _, _ = tps_step(
-        kernel,
-        path,
-        explore,
-        _terminal_x_cv,
-        reactivity_fn=_always_reactive,
-        aux_bias=multi,
-        energy_fn=_terminal_x_cv,
-        kbt=1.0,
-        rng=random.Random(0),
-    )
-    assert isinstance(accepted, bool)
-    assert len(multi.updates or []) == 1
-
-
 def test_run_oneopes_collects_replica0_terminals() -> None:
     kernel = LoopFakeKernel()
     configs = (
@@ -377,12 +289,6 @@ def test_can_batch_cross_replica_shoots_eligibility() -> None:
     # Nonzero reshuffle_prob must not disable structural batch eligibility;
     # advance_oneopes_round skips batching only on actual reshuffle rounds.
     assert can_batch_cross_replica_shoots(state, reshuffle_prob=0.1) is True
-    assert can_batch_cross_replica_shoots(
-        state,
-        energy_fn=_terminal_x_cv,
-    ) is False
-    state.replicas[0].multithermal_bias = MockBias(scale=0.0)
-    assert can_batch_cross_replica_shoots(state) is False
 
     score_path = TPSPath(
         trajectory=torch.zeros(3, 1, 1, 3),
@@ -390,7 +296,6 @@ def test_can_batch_cross_replica_shoots_eligibility() -> None:
         step_score_linear=torch.zeros(2, dtype=torch.float64),
         step_score_quadratic=torch.ones(2, dtype=torch.float64),
     )
-    state.replicas[0].multithermal_bias = None
     state.replicas[0].path = score_path
     state.replicas[1].path = score_path
     assert can_batch_cross_replica_shoots(state) is False
@@ -441,4 +346,3 @@ def test_advance_oneopes_round_batches_replica_shoots() -> None:
     assert len(shared.batch_updates or []) == 1
     assert shared.batch_updates[0][0].shape[0] == 3
     assert len(shared.updates or []) == 3
-

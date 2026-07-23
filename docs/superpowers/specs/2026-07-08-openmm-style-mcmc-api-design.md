@@ -9,7 +9,12 @@ Give users an OpenMM-shaped Python API that "pretends" to be Molecular Dynamics 
 
 ## Architecture
 
-A thin facade layered on the existing `run_tps` engine (`src/tps_cofolding/evaluation/tps/loop.py`). New classes translate OpenMM's object graph into today's `TPSForwardKernel` + `EnhancedSamplingBias` + `EnergyFunction` primitives. No engine rewrite; the facade composes existing pieces.
+A thin facade layered on the existing `run_tps` engine (`src/tps_cofolding/evaluation/tps/loop.py`). New classes translate OpenMM's object graph into today's `TPSForwardKernel` + `EnhancedSamplingBias` primitives. No engine rewrite; the facade composes existing pieces.
+
+> **Branch note:** Physical-energy Boltzmann potentials (`AmberGBPotential` /
+> `AMAROPotential`), `build_boltzmann_energy_fn`, and `--energy-backend` CLI
+> hooks moved to the `boltzmann-reweighting` branch. This tree is OPES-only
+> Metropolis (sampling bias ± walls).
 
 ## Design Decisions
 
@@ -18,10 +23,9 @@ A thin facade layered on the existing `run_tps` engine (`src/tps_cofolding/evalu
   - `openmm.app` → `tps_cofolding.app` (`Simulation`, `Topology`, reporters)
   - `openmmplumed` → `tps_cofolding.plumed` (`PlumedPotential`)
 - Cofolding model is NOT a "ForceField": it is `Model` (the thing you pick like Amber vs CHARMM).
-- Bias/energy contributions are `Potential`s (NOT "Force" — this is MCMC). Added via `system.addPotential(...)`.
+- Bias contributions are `Potential`s (NOT "Force" — this is MCMC). Added via `system.addPotential(...)`.
 - PLUMED and native Torch OPES are peer `Potential` subclasses: `PlumedPotential(script)` and `TorchOPESPotential(...)`.
 - `simulation.step(n)` = `n` Metropolis MC moves (each move = one TPS proposal: shoot/reshuffle + accept/reject).
-- Physical Boltzmann energy (Amber/GB/AMARO) is also a `Potential` on the `System`; Metropolis uses the sum.
 - New API is the primary public surface; old `run_tps`/`run_tps_fes` remain as the internal engine and are documented as advanced/internal.
 
 ## Class Table (OpenMM mapping)
@@ -30,7 +34,7 @@ A thin facade layered on the existing `run_tps` engine (`src/tps_cofolding/evalu
 |---|---|---|
 | `ForceField` | `Model` | Load cofolding backend (`"boltz-2"`, `"decaf"`, `"protenix"`) |
 | `System` | `System` | Holds generative kernel wiring + list of `Potential`s |
-| `Force` | `Potential` | Bias or physical energy contributing to Metropolis |
+| `Force` | `Potential` | Bias or wall contributing to Metropolis |
 | `Integrator` | `TPSIntegrator` | MCMC move policy (shooting/reshuffle, temperature, SDE steps) |
 | `Simulation` | `Simulation` | High-level driver: `step(n)`, reporters, context |
 | `Context` | `Context` | Current path/positions, step count, evaluate potentials |
@@ -39,7 +43,7 @@ A thin facade layered on the existing `run_tps` engine (`src/tps_cofolding/evalu
 ## Canonical Usage
 
 ```python
-from tps_cofolding import Model, TPSIntegrator, TorchOPESPotential, AmberGBPotential
+from tps_cofolding import Model, TPSIntegrator, TorchOPESPotential
 from tps_cofolding.app import Simulation, Topology, StateDataReporter
 from tps_cofolding.plumed import PlumedPotential
 
@@ -49,7 +53,6 @@ system = model.createSystem(topology, device="cuda:0", n_sde_steps=32)
 system.setCollectiveVariables(["rg", "rmsd"], reference_coords=native, ca_indices=ca)
 
 system.addPotential(TorchOPESPotential(cvs=("rg", "rmsd"), barrier=50.0, biasfactor=10.0, pace=1))
-system.addPotential(AmberGBPotential(artifact_path="data/energy_artifacts/gb99dms/chignolin.pt"))
 # or full PLUMED script instead of TorchOPESPotential:
 # system.addPotential(PlumedPotential("opes: OPES_METAD ARG=rg,rmsd PACE=1 BARRIER=50 SIGMA=0.05,0.05"))
 
@@ -66,7 +69,6 @@ fes = sim.free_energy(cv_x="rg", cv_y="rmsd")
 - `Model.createSystem` → `build_boltz_eval_session` + `build_tps_kernel_from_session` + `capability_for_session`
 - `TorchOPESPotential` / `WallPotential` → `build_bias(...)`
 - `PlumedPotential(script)` → `PlumedScriptBias` over `PlumedMDSession`
-- `AmberGBPotential` / `AMAROPotential` → `build_energy_fn` / `build_boltzmann_energy_fn`
 - `System.setCollectiveVariables` → `make_gpu_cv_fn_from_specs`
 - `Simulation.step` → `run_tps(...)`
 - `Simulation.free_energy` → `estimate_opes_kernel_fes`
@@ -75,13 +77,13 @@ fes = sim.free_energy(cv_x="rg", cv_y="rmsd")
 
 - At most one "sampling" bias potential (`TorchOPESPotential` or `PlumedPotential`). More → `ValueError`.
 - Any number of `WallPotential`s → folded into `CompositeBias`. Walls require a sampling bias present.
-- At most one energy potential (`AmberGBPotential` or `AMAROPotential`). More → `ValueError`.
 - `kbt` derived from `integrator.temperature`: `kbt = 0.00831446261815324 * T_kelvin`. Potentials inherit it (their own `kbt` defaults to `None` = inherit).
 
 ## Scope / Non-Goals (v1)
 
 - **Multi-walker OPES** (`run_tps_walkers`): v1 `Simulation.step` wraps single-chain `run_tps`. Future `TPSIntegrator(n_walkers=R)`.
 - **OneOPES composite PLUMED bias** (`PlumedCompositeBias`): not a drop-in for the 2-arg `EnhancedSamplingBias` protocol. v1 `PlumedPotential(script)` covers single-action explore/metad/opes.
+- **Physical-energy Boltzmann Metropolis** (`AmberGBPotential` / `AMAROPotential`): deferred to `boltzmann-reweighting`.
 
 ## Collective Variables
 

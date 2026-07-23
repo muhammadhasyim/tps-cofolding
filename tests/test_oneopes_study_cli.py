@@ -39,7 +39,6 @@ def test_run_oneopes_study_smoke(tmp_path: Path) -> None:
             campaign,
             kernel=kernel,
             cv_fn=_terminal_x_cv,
-            energy_fn=_terminal_x_cv,
             n_rounds=2,
             output_dir=tmp_path,
             device="cpu",

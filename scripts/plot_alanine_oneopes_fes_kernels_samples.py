@@ -41,12 +41,11 @@ import yaml
 
 from tps_cofolding.backends.boltz.cv_pose import funnel_wall_radius_boundary
 from tps_cofolding.evaluation.tps.oneopes_fes import (
-    Replica0Sample,
     ReplicaCVSample,
     compute_samples_reweight_fes_2d,
     filter_replica_samples,
     has_noise_tempering_metadata,
-    has_thermal_tempering_metadata,
+    has_score_tempering_metadata,
     reweight_log_weights_for_samples,
     samples_to_arrays,
 )
@@ -277,23 +276,23 @@ def _load_cv_samples(
     _, cv, _ = samples_to_arrays(rows)
     if cv.shape[0] == 0 or cv.shape[1] < 2:
         return np.empty(0), np.empty(0), None, 0, n_total, label, "none"
-    thermal = has_thermal_tempering_metadata(rows)
     noise = has_noise_tempering_metadata(rows)
+    score = has_score_tempering_metadata(rows)
     reweight_mode = (
-        "thermal"
-        if thermal
-        else "noise_tempering_edm"
+        "noise_tempering_edm"
         if noise
+        else "score_tempering"
+        if score
         else "cv_tempering"
     )
     weights: np.ndarray | None = None
-    if thermal or noise:
+    if noise or score:
         log_w = reweight_log_weights_for_samples(rows, kbt0=float(kbt0))
         weights = np.exp(np.clip(log_w, -700.0, 700.0))
         label = (
-            f"{label}, thermal-reweighted"
-            if thermal
-            else f"{label}, noise-reweighted"
+            f"{label}, noise-reweighted"
+            if noise
+            else f"{label}, score-reweighted"
         )
     return cv[:, 0], cv[:, 1], weights, int(cv.shape[0]), n_total, label, reweight_mode
 
@@ -537,9 +536,6 @@ def main(argv: list[str] | None = None) -> int:
         sample_rows,
         burnin_fraction=args.burnin_fraction,
     )
-    is_thermal = bool(sample_rows_burned) and has_thermal_tempering_metadata(
-        sample_rows_burned,
-    )
     phi, psi, sample_weights, n_used, _, sample_label, reweight_mode = _load_cv_samples(
         st,
         scope=sample_scope,
@@ -564,13 +560,8 @@ def main(argv: list[str] | None = None) -> int:
                 burnin_fraction=0.0,
                 mintozero=True,
             )
-            f_rw_max = float(np.nanmax(fes_rw)) if np.isfinite(fes_rw).any() else float("nan")
             if args.reweight_vmax is not None:
                 vmax_rw = float(args.reweight_vmax)
-            elif not is_thermal:
-                vmax_rw = COMPARE_VMAX_KBT
-            elif np.isfinite(f_rw_max) and f_rw_max > 0:
-                vmax_rw = max(1.0, float(math.ceil(f_rw_max * 20.0) / 20.0))
             else:
                 vmax_rw = COMPARE_VMAX_KBT
         except ValueError as exc:
@@ -586,13 +577,8 @@ def main(argv: list[str] | None = None) -> int:
         y_max=args.grid_y_max,
     )
 
-    f_sup = meta["f_max_supported"]
     if args.state_vmax is not None:
         vmax = float(args.state_vmax)
-    elif not is_thermal:
-        vmax = COMPARE_VMAX_KBT
-    elif np.isfinite(f_sup) and f_sup > 0:
-        vmax = max(1.0, float(math.ceil(f_sup * 20.0) / 20.0))
     else:
         vmax = COMPARE_VMAX_KBT
 
@@ -753,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
             pad=0.02,
         )
         cbar_s.set_label(
-            "weighted counts" if reweight_mode == "thermal" else "sample counts",
+            "weighted counts" if sample_weights is not None else "sample counts",
             fontsize=8,
         )
 
@@ -824,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
             ax=ax_c,
             fraction=0.035,
             pad=0.02,
-            label="weighted hex" if reweight_mode == "thermal" else "hex counts",
+            label="weighted hex" if sample_weights is not None else "hex counts",
         )
         ax_c.legend(fontsize=7, loc="upper right", markerscale=0.8)
 

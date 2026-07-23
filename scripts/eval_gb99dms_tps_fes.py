@@ -48,7 +48,6 @@ from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     plot_opes_kernel_fes_with_native,
     postprocess_opes_kernel_fes_from_dir,
 )
-from tps_cofolding.evaluation.tps.boltzmann_cli import add_boltzmann_cli_args
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias import build_bias, build_bias_from_config, resolve_bias_config_from_campaign
 
@@ -138,7 +137,11 @@ def build_opes_bias(
         engine=engine,
         method="opes_metad",
         kbt=float(kbt),
-        params={"barrier": float(barrier), "biasfactor": float(biasfactor)},
+        params={
+            "barrier": float(barrier),
+            "biasfactor": float(biasfactor),
+            "sigma": "ADAPTIVE",
+        },
         pace=int(pace),
         device=device,
         **kwargs,
@@ -160,7 +163,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="boltz",
         help="Legacy alias for --backend boltz2 (default: boltz)",
     )
-    add_boltzmann_cli_args(parser)
+    parser.add_argument(
+        "--backend",
+        choices=("boltz2", "decaf_boltz1", "protenix"),
+        default=None,
+        help="Cofolding backend (default: boltz2 or legacy --kernel boltz)",
+    )
     parser.add_argument("--output", type=Path, required=True, help="Artifact output directory")
     parser.add_argument(
         "--n-mc-steps",
@@ -346,20 +354,15 @@ def _run_one_target(args: argparse.Namespace) -> None:
     if args.kernel == "controller":
         raise ValueError("controller kernel is not supported in tps-cofolding v1; use --backend boltz2")
 
-    from tps_cofolding.evaluation.tps.backend_setup import (
-        build_boltzmann_energy_fn,
-        capability_for_eval_session,
-        resolve_cli_backend,
-    )
+    from tps_cofolding.evaluation.tps.backend_setup import resolve_cli_backend
 
     backend_name = resolve_cli_backend(backend=args.backend, kernel=args.kernel)
 
     logger.info(
-        "TPS+OPES FES for %s (backend=%s, n_mc_steps=%d, energy=%s)",
+        "TPS+OPES FES for %s (backend=%s, n_mc_steps=%d)",
         target_name,
         backend_name,
         args.n_mc_steps,
-        args.energy_backend,
     )
 
     cli_overrides = cli_bias_overrides_from_args(args)
@@ -468,27 +471,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
     opes_bias = build_bias_from_config(
         bias_cfg, device=session.device, work_dir=output_dir
     )
-    capability = capability_for_eval_session(session, backend_name)
-    amaro_beads = None
-    if aa_topo is None and args.energy_backend in {"auto", "amaro"}:
-        amaro_beads = assign_amaro_bead_types_from_boltz_feats(session.bundle.batch)
-    energy_fn, energy_meta = build_boltzmann_energy_fn(
-        capability,
-        energy_backend=args.energy_backend,
-        artifact_path=args.energy_artifact,
-        target_name=target_name,
-        amaro_checkpoint=args.amaro_checkpoint,
-        amaro_bead_assignment=amaro_beads,
-        all_atom_topology=aa_topo,
-        device=session.device,
-        repo=root,
-    )
-    if energy_fn is not None:
-        logger.info(
-            "Boltzmann sampling enabled: resolved=%s artifact=%s",
-            energy_meta.get("energy_backend_resolved"),
-            energy_meta.get("energy_artifact", "n/a"),
-        )
     logger.info(
         "TPS kernel built (backend=%s, n_sde_steps=%d, integrator=%s)",
         backend_name,
@@ -510,7 +492,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
             opes_bias=opes_bias,
             cv_fn=cv_fn,
             output_dir=output_dir,
-            kbt=float(bias_cfg.kbt),
             cv_x=args.cv_x,
             cv_y=args.cv_y,
             cv_names=opes_cv,  # type: ignore[arg-type]
@@ -523,8 +504,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
             fes_reweight=bool(args.fes_reweight),
             colvar_path=colvar_path,
             device=session.device,
-            energy_fn=energy_fn,
-            amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
             n_walkers=n_walkers,
         )
     except RuntimeError as exc:

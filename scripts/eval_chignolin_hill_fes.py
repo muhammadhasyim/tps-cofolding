@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TPS+OPES FES for chignolin Hill CVs with Boltz-2 + AMARO energy.
+"""TPS+OPES FES for chignolin Hill CVs with Boltz-2 (OPES-only Metropolis).
 
 Generate reference FES first::
 
@@ -7,12 +7,12 @@ Generate reference FES first::
     python scripts/estimate_chignolin_hill_fes.py --target chignolin \\
         --output outputs/torchmd_fes/chignolin
 
-Then run Boltz-2 + AMARO TPS+OPES (~500 MC steps)::
+Then run Boltz-2 TPS+OPES (~500 MC steps)::
 
     python scripts/eval_chignolin_hill_fes.py \\
         --yaml data/campaigns/eval/chignolin_hill_boltz_amaro.yaml \\
         --reference-fes outputs/torchmd_fes/chignolin/fes_d_asp3n_gly7o_d_asp3n_thr8o.npz \\
-        --output outputs/chignolin_hill_fes/boltz2_amaro
+        --output outputs/chignolin_hill_fes/boltz2_opes
 """
 
 from __future__ import annotations
@@ -39,14 +39,10 @@ from tps_cofolding.evaluation.torchmd_fes import (
     load_native_coords_angstrom,
 )
 from tps_cofolding.evaluation.tps.backend_setup import (
-    assign_amaro_bead_types_from_boltz_feats,
-    build_boltzmann_energy_fn,
     build_eval_tps_kernel,
-    capability_for_eval_session,
     resolve_cli_backend,
 )
 from tps_cofolding.evaluation.tps.bias_config import cli_bias_overrides_from_args
-from tps_cofolding.evaluation.tps.boltzmann_cli import add_boltzmann_cli_args
 from tps_cofolding.evaluation.tps.fes_runner import run_tps_fes
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
@@ -126,7 +122,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="default",
         help="torch.compile mode for denoiser",
     )
-    add_boltzmann_cli_args(parser)
+    parser.add_argument(
+        "--backend",
+        choices=("boltz2", "decaf_boltz1", "protenix"),
+        default=None,
+        help="Cofolding backend (default: boltz2)",
+    )
     parser.add_argument(
         "--bias-engine",
         choices=("torch", "plumed"),
@@ -228,8 +229,10 @@ def _run_one_target(args: argparse.Namespace) -> None:
     _validate_hill_opes_cv(bias_cfg.cvs)
     opes_cv = bias_cfg.cvs
 
+    backend_name = resolve_cli_backend(backend=args.backend)
     logger.info(
-        "Chignolin Hill TPS+OPES (Boltz-2 + AMARO, n_mc_steps=%d, CVs=%s)",
+        "Chignolin Hill TPS+OPES (backend=%s, n_mc_steps=%d, CVs=%s)",
+        backend_name,
         args.n_mc_steps,
         opes_cv,
     )
@@ -254,7 +257,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
         session.controller.enable_boltz_denoiser_compile(mode=str(args.compile_mode))
 
     n_sde_steps = _resolve_eval_n_sde_steps(session, args.n_sde_steps)
-    backend_name = resolve_cli_backend(backend="boltz2")
     kernel: TPSForwardKernel = build_eval_tps_kernel(
         session, backend_name, n_sde_steps=n_sde_steps
     )
@@ -296,23 +298,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
     opes_bias = build_bias_from_config(
         bias_cfg, device=session.device, work_dir=output_dir
     )
-    capability = capability_for_eval_session(session, backend_name)
-    amaro_beads = None
-    if aa_topo is None:
-        amaro_beads = assign_amaro_bead_types_from_boltz_feats(session.bundle.batch)
-    energy_fn, energy_meta = build_boltzmann_energy_fn(
-        capability,
-        energy_backend=args.energy_backend,
-        amaro_bead_assignment=amaro_beads,
-        all_atom_topology=aa_topo,
-        device=session.device,
-        repo=root,
-    )
-    if energy_fn is not None:
-        logger.info(
-            "Boltzmann sampling: resolved=%s",
-            energy_meta.get("energy_backend_resolved"),
-        )
 
     axis_bounds = (float(args.fes_grid_min), float(args.fes_grid_max))
     mc_log_path = output_dir / "tps_mc.jsonl"
@@ -329,7 +314,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
             opes_bias=opes_bias,
             cv_fn=cv_fn,
             output_dir=output_dir,
-            kbt=float(bias_cfg.kbt),
             cv_x=CV_X,
             cv_y=CV_Y,
             cv_names=opes_cv,  # type: ignore[arg-type]
@@ -344,8 +328,6 @@ def _run_one_target(args: argparse.Namespace) -> None:
             colvar_path=colvar_path,
             device=session.device,
             native_cv=native_cv,
-            energy_fn=energy_fn,
-            amaro_uncalibrated=bool(energy_meta.get("amaro_uncalibrated_absolute")),
             axis_x_bounds=axis_bounds,
             axis_y_bounds=axis_bounds,
             n_walkers=n_walkers,
@@ -404,7 +386,7 @@ def _run_one_target(args: argparse.Namespace) -> None:
                 compare_png,
                 opes_bias=opes_bias,
                 native_cv=native_cv,
-                model_panel_title="Boltz-2+AMARO TPS+OPES",
+                model_panel_title="Boltz-2 TPS+OPES",
             )
             logger.info("Wrote compare plot: %s", compare_png)
 

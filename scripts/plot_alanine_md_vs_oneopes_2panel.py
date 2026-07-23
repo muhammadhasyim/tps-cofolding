@@ -11,8 +11,8 @@ MD is shown in the **PLUMED-aligned** frame by default: φ_PLUMED ≈ −φ_mdtr
 comparable to Boltz / OneOPES (middle and right).
 
 Explore-mode ``FES_from_State`` saturates at a low ε-floor (~1–2 kBT early on).
-Unexplored cells (prob ≈ ε) are masked grey. Non-AMARO runs use vmax=8 kBT on
-the state panel to match MD / Boltz; AMARO thermal runs auto-scale.
+Unexplored cells (prob ≈ ε) are masked grey. The state panel uses vmax=8 kBT by
+default to match MD / Boltz.
 
 Usage:
   pixi run python scripts/plot_alanine_md_vs_oneopes_2panel.py
@@ -40,7 +40,6 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     ReplicaCVSample,
     compute_samples_reweight_fes_2d,
     filter_replica_samples,
-    has_thermal_tempering_metadata,
 )
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
     fes_state_grid_2d,
@@ -88,23 +87,25 @@ def _replica0_samples(st: dict[str, Any]) -> tuple[list[Replica0Sample], int]:
         if isinstance(item, Replica0Sample):
             samples.append(item)
         elif isinstance(item, dict):
+            tm = item.get("tempering_mode")
             samples.append(
                 Replica0Sample(
                     mc_step=int(item["mc_step"]),
                     cv=tuple(float(v) for v in item["cv"]),
                     explore_bias_kbt=float(item["explore_bias_kbt"]),
-                    physical_energy=_optional_float(item, "physical_energy"),
-                    replica_kbt=_optional_float(item, "replica_kbt"),
+                    log_path_weight=_optional_float(item, "log_path_weight"),
+                    replica_score_scale=_optional_float(item, "replica_score_scale"),
+                    tempering_mode=str(tm) if tm is not None else None,
                 ),
             )
     return samples, int(st.get("completed_round", 0))
 
 
 def _samples_for_reweight(st: dict[str, Any]) -> tuple[list[ReplicaCVSample], str]:
-    """Prefer pooled all-replica samples when thermal metadata is present."""
+    """Prefer pooled all-replica samples when available."""
     all_rows = filter_replica_samples(st.get("all_replica_samples") or [])
-    if all_rows and has_thermal_tempering_metadata(all_rows):
-        return all_rows, "all replicas (thermal)"
+    if all_rows:
+        return all_rows, "all replicas"
     replica0_rows = filter_replica_samples(st.get("replica0_samples") or [], replica_idx=0)
     if replica0_rows:
         return replica0_rows, "replica 0"
@@ -405,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     st, gen = _load_checkpoint(args.checkpoint_dir)
-    samples, completed_round = _replica0_samples(st)
+    _, completed_round = _replica0_samples(st)
     reweight_samples, reweight_label = _samples_for_reweight(st)
     bias_state_for_kbt = None
     try:
@@ -413,10 +414,6 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         pass
     kbt0 = float((bias_state_for_kbt or {}).get("kbt") or 2.4943398)
-    thermal_run = has_thermal_tempering_metadata(
-        filter_replica_samples(st.get("all_replica_samples") or [])
-        or filter_replica_samples(st.get("replica0_samples") or []),
-    )
 
     x_md, y_md, fes_md, n_md, md_subtitle = _md_fes_phi_psi(
         args.md_h5,
@@ -443,13 +440,8 @@ def main(argv: list[str] | None = None) -> int:
         f_sup = meta.get("f_max_supported", float("nan"))
         if args.state_vmax is not None:
             vmax_op = float(args.state_vmax)
-        elif not thermal_run:
-            vmax_op = COMPARE_VMAX_KBT
-        elif np.isfinite(f_sup) and f_sup > 0:
-            # Pad slightly; keep at least 1 kBT so tiny runs don't oversaturate.
-            vmax_op = max(1.0, float(math.ceil(f_sup * 20.0) / 20.0))
         else:
-            vmax_op = float(args.vmax)
+            vmax_op = COMPARE_VMAX_KBT
         right_title = (
             f"OneOPES FES from State (kernels)\n"
             f"round={completed_round}  n_kernels={meta['n_kernels']}  "
@@ -476,12 +468,8 @@ def main(argv: list[str] | None = None) -> int:
         f_rw_max = float(np.nanmax(fes_op)) if np.isfinite(fes_op).any() else float("nan")
         if args.reweight_vmax is not None:
             vmax_op = float(args.reweight_vmax)
-        elif not thermal_run:
-            vmax_op = COMPARE_VMAX_KBT
-        elif np.isfinite(f_rw_max) and f_rw_max > 0:
-            vmax_op = max(1.0, float(math.ceil(f_rw_max * 20.0) / 20.0))
         else:
-            vmax_op = float(args.vmax)
+            vmax_op = COMPARE_VMAX_KBT
         mode_label = meta.get("reweight_mode", "cv_tempering")
         right_title = (
             f"OneOPES sample reweight ({reweight_label})\n"

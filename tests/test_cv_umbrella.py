@@ -102,7 +102,7 @@ def test_cv_umbrella_stacks_and_roundtrip_checkpoint() -> None:
         "params": {"barrier": 10.0, "biasfactor": 5.0, "sigma": [0.1, 0.1]},
         "walls": [],
     }
-    explore_biases, mt, aux_list = _build_cv_umbrella_stacks(
+    explore_biases, aux_list = _build_cv_umbrella_stacks(
         cfg,
         explore_cfg=explore_cfg,
         device="cpu",
@@ -110,7 +110,6 @@ def test_cv_umbrella_stacks_and_roundtrip_checkpoint() -> None:
         mpi_comm=None,
         umbrella_cv_index=0,
     )
-    assert mt == [None, None, None]
     assert len(explore_biases) == 3
     assert explore_biases[0] is explore_biases[1] is explore_biases[2]
     assert len(aux_list) == 3

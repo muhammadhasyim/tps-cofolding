@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tps_cofolding.evaluation.tps.replica_exchange import (
-    KbtRescaledBias,
     ReplicaState,
     ScaledExploreBias,
 )
@@ -102,16 +101,6 @@ def _register_node(
             bias_scale=float(bias.bias_scale),
         )
         return node_id
-    if isinstance(bias, KbtRescaledBias):
-        inner_id = _register_node(bias.inner, nodes=nodes, registry=registry)
-        node_id = _serialize_bias(bias, registry)
-        nodes[node_id] = BiasNodeRecord(
-            node_id=node_id,
-            node_type="KbtRescaledBias",
-            inner_id=inner_id,
-            replica_kbt=float(bias.replica_kbt),
-        )
-        return node_id
     if isinstance(bias, SliceCVBias):
         inner_id = _register_node(bias.inner, nodes=nodes, registry=registry)
         node_id = _serialize_bias(bias, registry)
@@ -198,10 +187,6 @@ def build_bias_graph_checkpoint(replicas: list[ReplicaState]) -> BiasGraphCheckp
         }
         if rep.explore_bias is not None:
             slot["explore"] = _register_node(rep.explore_bias, nodes=nodes, registry=registry)
-        if rep.multithermal_bias is not None:
-            slot["multithermal"] = _register_node(
-                rep.multithermal_bias, nodes=nodes, registry=registry,
-            )
         aux_ids: list[str] = []
         for aux in rep.auxiliary_biases:
             aux_ids.append(_register_node(aux, nodes=nodes, registry=registry))
@@ -252,11 +237,9 @@ def restore_bias_graph_checkpoint(
                 bias_scale=float(record.bias_scale or 1.0),
             )
         elif record.node_type == "KbtRescaledBias":
-            if record.inner_id is None or record.inner_id not in built:
-                raise CheckpointError(f"KbtRescaledBias {node_id} missing inner")
-            built[node_id] = KbtRescaledBias(
-                built[record.inner_id],
-                replica_kbt=float(record.replica_kbt or 1.0),
+            raise CheckpointError(
+                "thermal KbtRescaledBias checkpoints are unsupported; "
+                "rebuild without multithermal bias wrappers",
             )
         elif record.node_type == "SliceCVBias":
             if record.inner_id is None or record.inner_id not in built:
@@ -304,7 +287,7 @@ def restore_bias_graph_checkpoint(
         inner = built.get(record.inner_id)
         if obj is None or inner is None:
             continue
-        if isinstance(obj, (ScaledExploreBias, KbtRescaledBias, SliceCVBias)):
+        if isinstance(obj, (ScaledExploreBias, SliceCVBias)):
             if obj.inner is not inner:
                 raise CheckpointError(f"alias mismatch rebuilding node {node_id}")
         from tps_cofolding.physics.bias.walls import CompositeBias
@@ -328,7 +311,6 @@ def attach_bias_graph_to_replicas(
     for rep, slot in zip(replicas, checkpoint.replica_slots, strict=True):
         explore_id = slot.get("explore")
         rep.explore_bias = built.get(explore_id) if explore_id else None
-        mt_id = slot.get("multithermal")
-        rep.multithermal_bias = built.get(mt_id) if mt_id else None
+        # Ignore legacy "multithermal" slot if present in older checkpoints.
         aux_ids = slot.get("aux") or []
         rep.auxiliary_biases = tuple(built[aid] for aid in aux_ids if aid in built)

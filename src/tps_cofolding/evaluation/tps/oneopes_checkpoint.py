@@ -520,13 +520,7 @@ def pack_run_state_payload(
             "cv": list(sample.cv),
             "explore_bias_kbt": float(sample.explore_bias_kbt),
         }
-        pe = getattr(sample, "physical_energy", None)
-        rk = getattr(sample, "replica_kbt", None)
         lpw = getattr(sample, "log_path_weight", None)
-        if pe is not None:
-            payload["physical_energy"] = float(pe)
-        if rk is not None:
-            payload["replica_kbt"] = float(rk)
         if lpw is not None:
             payload["log_path_weight"] = float(lpw)
         rss = getattr(sample, "replica_score_scale", None)
@@ -593,8 +587,6 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             mc_step=int(item["mc_step"]),
             cv=tuple(float(v) for v in item["cv"]),
             explore_bias_kbt=float(item["explore_bias_kbt"]),
-            physical_energy=_optional_float(item, "physical_energy"),
-            replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
             tempering_mode=item.get("tempering_mode"),
@@ -608,8 +600,6 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             mc_step=int(item["mc_step"]),
             cv=tuple(float(v) for v in item["cv"]),
             explore_bias_kbt=float(item["explore_bias_kbt"]),
-            physical_energy=_optional_float(item, "physical_energy"),
-            replica_kbt=_optional_float(item, "replica_kbt"),
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
             tempering_mode=item.get("tempering_mode"),

@@ -295,36 +295,6 @@ def test_build_study_cv_fn_torchmd_requires_session_context() -> None:
         _kernel_build.build_study_cv_fn_with_context(cfg, bias_cfg)
 
 
-def test_build_study_energy_fn_none_without_multithermal() -> None:
-    from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig, ReplicaExchangeConfig
-
-    rep_cfg = ReplicaExchangeConfig(replicas=(ReplicaConfig(kbt=1.0),))
-    assert _kernel_build.build_study_energy_fn({"study": {}, "system": {}}, rep_cfg) is None
-
-
-def test_build_study_energy_fn_requires_openmm_when_multithermal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import importlib
-
-    from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig, ReplicaExchangeConfig
-
-    rep_cfg = ReplicaExchangeConfig(
-        replicas=(ReplicaConfig(kbt=1.0, multithermal_temp_max=400.0),),
-    )
-    cfg = {
-        "study": {"topo_npz": "topo.npz"},
-        "system": {},
-    }
-
-    def _missing(name: str, *args, **kwargs):
-        raise ImportError("no openmm")
-
-    monkeypatch.setattr(importlib, "import_module", _missing)
-    with pytest.raises(ValueError, match="requires OpenMM"):
-        _kernel_build.build_study_energy_fn(cfg, rep_cfg)
-
-
 # --- io/atom_naming.py ----------------------------------------------------------
 
 

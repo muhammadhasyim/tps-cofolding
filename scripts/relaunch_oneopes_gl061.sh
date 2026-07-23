@@ -4,8 +4,6 @@
 # Layout (with cofolding-boltzmann DDP also on both GPUs):
 #   GPU 0 — trypsin score-tempering (reverse-SDE, cross-gamma RE)
 #   GPU 1 — chignolin cv-tempering (thermal RE + OPES explore)
-#
-# Chignolin+AMARO thermal is queued separately (scripts/queue_chignolin_amaro_oneopes.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,8 +37,7 @@ for pf in \
   logs/oneopes/trypsin_explore_cuda0/study.pid \
   logs/oneopes/trypsin_explore_cuda1/study.pid \
   logs/oneopes/trypsin_score_tempering_cuda0/study.pid \
-  logs/oneopes/chignolin_explore_cuda1/study.pid \
-  logs/oneopes/chignolin_explore_amaro_thermal_cuda0/study.pid; do
+  logs/oneopes/chignolin_explore_cuda1/study.pid; do
   if [[ -f "${pf}" ]]; then
     _stop_pid "$(cat "${pf}")" "$(basename "$(dirname "${pf}")")"
   fi
@@ -83,5 +80,3 @@ echo
 echo "Monitor:"
 echo "  bash scripts/monitor_oneopes_study.sh logs/oneopes/trypsin_score_tempering_cuda0"
 echo "  bash scripts/monitor_oneopes_study.sh logs/oneopes/chignolin_explore_cuda1"
-echo "Queue chignolin+AMARO when GPU 0 is free:"
-echo "  bash scripts/queue_chignolin_amaro_oneopes.sh"

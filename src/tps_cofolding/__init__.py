@@ -17,8 +17,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 __all__ = [
-    "AMAROPotential",
-    "AmberGBPotential",
     "BoltzSamplerCore",
     "BoltzSnapshot",
     "Model",
@@ -41,8 +39,6 @@ _API_EXPORTS = {
     "TPSIntegrator",
     "TorchOPESPotential",
     "WallPotential",
-    "AmberGBPotential",
-    "AMAROPotential",
     "Potential",
     "Topology",
 }
@@ -94,8 +90,6 @@ def __getattr__(name: str) -> Any:
 
 if TYPE_CHECKING:
     from tps_cofolding.api import (
-        AMAROPotential,
-        AmberGBPotential,
         Model,
         System,
         TPSIntegrator,

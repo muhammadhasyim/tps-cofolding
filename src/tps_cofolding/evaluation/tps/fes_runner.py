@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,12 +32,12 @@ from tps_cofolding.physics.bias.introspection import (
 )
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.colvar import OpesColvarRecorder
+from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import effective_sample_size_np
 from tps_cofolding.physics.bias.reweighting import (
     ReweightResult,
     compute_unbiased_weights_from_bias,
     evaluate_bias_kbt,
 )
-from tps_cofolding.evaluation.tps.boltzmann import effective_sample_size, summarize_reweight_diagnostics
 
 logger = logging.getLogger(__name__)
 
@@ -137,8 +139,6 @@ class TpsFesCollection:
     cv_names: tuple[str, ...] | None = None
     reweight_method: str | None = None
     sample_times: np.ndarray | None = None
-    terminal_energies_kj_mol: np.ndarray | None = None
-    boltzmann_diagnostics: dict[str, float | str | bool] | None = None
 
 
 def _effective_checkpoint_interval(base: int, n_collected: int) -> int:
@@ -170,7 +170,6 @@ def _save_terminal_ensemble_npz(
     partial: bool,
     bias_method: str | None = None,
     bias_engine: str | None = None,
-    terminal_energies_kj_mol: np.ndarray | None = None,
     n_eff: float | None = None,
     compress: bool = True,
 ) -> None:
@@ -183,11 +182,6 @@ def _save_terminal_ensemble_npz(
         "n_accepted": np.int64(coords.shape[0]),
         "partial": np.int8(1 if partial else 0),
     }
-    if terminal_energies_kj_mol is not None and terminal_energies_kj_mol.size:
-        payload["terminal_energies_kj_mol"] = np.asarray(
-            terminal_energies_kj_mol,
-            dtype=np.float64,
-        )
     if n_eff is not None:
         payload["n_eff"] = np.float64(n_eff)
     if cv_names is not None:
@@ -202,8 +196,6 @@ def _save_terminal_ensemble_npz(
     tmp_path = path.with_name(path.name + ".tmp.npz")
     save_fn = np.savez_compressed if compress else np.savez
     save_fn(tmp_path, **payload)
-    import os
-
     os.replace(tmp_path, path)
 
 
@@ -356,16 +348,21 @@ def _run_tps_collect(
     cv_names: tuple[str, ...] | None = None,
     fes_plot_interval: int = 0,
     fes_plot_config: dict[str, Any] | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    kbt: float | None = None,
-    amaro_uncalibrated: bool = False,
     n_walkers: int = 1,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, ReweightResult, TPSPath, EnhancedSamplingBias | None, list[dict[str, Any]], np.ndarray | None, dict[str, float | str | bool]]:
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    ReweightResult,
+    TPSPath,
+    EnhancedSamplingBias | None,
+    list[dict[str, Any]],
+]:
     collected_gpu: list[torch.Tensor] = []
     collected_cvs_gpu: list[torch.Tensor] = []
     collected_times: list[float] = []
     collected_bias_kbt: list[float] = []
-    collected_energies: list[float] = []
     ck_root = Path(checkpoint_root) if checkpoint_root is not None else None
     bias_method, bias_engine, _ = resolve_bias_method_engine(opes_bias)
 
@@ -394,12 +391,7 @@ def _run_tps_collect(
             times_partial,
             bias_partial,
         )
-        n_eff_partial = effective_sample_size(rw.weights)
-        energies_partial = (
-            np.asarray(collected_energies, dtype=np.float64)
-            if collected_energies
-            else None
-        )
+        n_eff_partial = effective_sample_size_np(rw.weights)
         # Partial checkpoints are crash-recovery snapshots; skip zlib so the
         # write does not block the GPU on a growing single-threaded compress.
         _save_terminal_ensemble_npz(
@@ -413,7 +405,6 @@ def _run_tps_collect(
             partial=True,
             bias_method=bias_method,
             bias_engine=bias_engine,
-            terminal_energies_kj_mol=energies_partial,
             n_eff=n_eff_partial,
             compress=False,
         )
@@ -449,9 +440,6 @@ def _run_tps_collect(
                         torch.tensor([bias_kbt], device=device, dtype=dtype),
                         time_offset=float(mc_step),
                     )
-            if energy_fn is not None:
-                u = float(energy_fn(terminal).reshape(()).detach().cpu().item())
-                collected_energies.append(u)
             if checkpoint_interval > 0:
                 eff_interval = _effective_checkpoint_interval(
                     int(checkpoint_interval), len(collected_gpu)
@@ -499,8 +487,6 @@ def _run_tps_collect(
             terminal_callback=_terminal_cb,
             step_callback=step_callback,
             log_path=mc_log,
-            energy_fn=energy_fn,
-            kbt=kbt,
         )
     else:
         final_path, opes_bias, stats = run_tps(
@@ -515,8 +501,6 @@ def _run_tps_collect(
             terminal_callback=_terminal_cb,
             step_callback=step_callback,
             log_path=mc_log,
-            energy_fn=energy_fn,
-            kbt=kbt,
         )
 
     if colvar_recorder is not None:
@@ -550,31 +534,15 @@ def _run_tps_collect(
         )
         weights = reweight.weights
 
-    terminal_energies = (
-        np.asarray(collected_energies, dtype=np.float64)
-        if collected_energies
-        else None
-    )
-    boltzmann_diag = summarize_reweight_diagnostics(
-        weights,
-        energies_kj_mol=terminal_energies,
-        amaro_uncalibrated=amaro_uncalibrated,
-    )
+    n_eff = effective_sample_size_np(weights)
     summary_entry = {
         "summary": True,
         "n_accepted": int(coords.shape[0]),
-        "n_eff": float(boltzmann_diag["n_eff"]),
+        "n_eff": float(n_eff),
         "reweight_method": reweight.reweight_method,
     }
-    if energy_fn is not None:
-        summary_entry["boltzmann_sampling"] = True
-        summary_entry.update(
-            {k: v for k, v in boltzmann_diag.items() if k not in summary_entry}
-        )
     stats.append(summary_entry)
     if mc_log is not None:
-        import json
-
         with mc_log.open("a") as fh:
             fh.write(json.dumps(summary_entry) + "\n")
 
@@ -591,11 +559,10 @@ def _run_tps_collect(
             partial=False,
             bias_method=bias_method,
             bias_engine=bias_engine,
-            terminal_energies_kj_mol=terminal_energies,
-            n_eff=float(boltzmann_diag["n_eff"]),
+            n_eff=float(n_eff),
         )
 
-    return coords, weights, sample_cvs, sample_times, reweight, final_path, opes_bias, stats, terminal_energies, boltzmann_diag
+    return coords, weights, sample_cvs, sample_times, reweight, final_path, opes_bias, stats
 
 
 def _finalize_opes_fes(
@@ -686,7 +653,6 @@ def run_tps_fes(
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     init_path: TPSPath | None = None,
     output_dir: Path | str | None = None,
-    kbt: float | None = None,
     cv_x: str = "rg",
     cv_y: str = "rmsd",
     cv_names: tuple[str, str] | None = None,
@@ -704,8 +670,6 @@ def run_tps_fes(
     device: torch.device | str | None = None,
     fes_plot_interval: int = 0,
     native_cv: tuple[float, float] | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
     n_walkers: int = 1,
@@ -747,8 +711,6 @@ def run_tps_fes(
         final_path,
         opes_bias,
         stats,
-        terminal_energies,
-        boltzmann_diag,
     ) = _run_tps_collect(
         kernel,
         n_mc_steps=n_mc_steps,
@@ -765,9 +727,6 @@ def run_tps_fes(
         cv_names=names,
         fes_plot_interval=fes_plot_interval,
         fes_plot_config=plot_cfg,
-        energy_fn=energy_fn,
-        kbt=kbt,
-        amaro_uncalibrated=amaro_uncalibrated,
         n_walkers=n_walkers,
     )
 
@@ -821,8 +780,6 @@ def run_tps_fes(
         cv_names=names,
         reweight_method=reweight.reweight_method,
         sample_times=sample_times,
-        terminal_energies_kj_mol=terminal_energies,
-        boltzmann_diagnostics=boltzmann_diag,
     )
     return legacy, samples, collection
 
@@ -838,7 +795,6 @@ def run_mdd_tps_fes(
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     init_path: TPSPath | None = None,
     output_dir: Path | str | None = None,
-    kbt: float | None = None,
     cv_x: str = "ligand_rmsd",
     cv_y: str = "ligand_contacts",
     cv_names: tuple[str, str] | None = None,
@@ -856,8 +812,6 @@ def run_mdd_tps_fes(
     device: torch.device | str | None = None,
     fes_plot_interval: int = 0,
     native_cv: tuple[float, float] | None = None,
-    energy_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    amaro_uncalibrated: bool = False,
     axis_x_bounds: tuple[float, float] | None = None,
     axis_y_bounds: tuple[float, float] | None = None,
     n_walkers: int = 1,
@@ -897,8 +851,6 @@ def run_mdd_tps_fes(
         final_path,
         opes_bias,
         stats,
-        terminal_energies,
-        boltzmann_diag,
     ) = _run_tps_collect(
         kernel,
         n_mc_steps=n_mc_steps,
@@ -915,9 +867,6 @@ def run_mdd_tps_fes(
         cv_names=names,
         fes_plot_interval=fes_plot_interval,
         fes_plot_config=plot_cfg,
-        energy_fn=energy_fn,
-        kbt=kbt,
-        amaro_uncalibrated=amaro_uncalibrated,
         n_walkers=n_walkers,
     )
 
@@ -974,7 +923,5 @@ def run_mdd_tps_fes(
         cv_names=names,
         reweight_method=reweight.reweight_method,
         sample_times=sample_times,
-        terminal_energies_kj_mol=terminal_energies,
-        boltzmann_diagnostics=boltzmann_diag,
     )
     return legacy, samples, collection

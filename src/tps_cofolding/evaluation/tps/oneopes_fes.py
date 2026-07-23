@@ -15,7 +15,6 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_block_average,
     fes_reweight_grid,
     fes_reweight_grid_kbt,
-    fes_reweight_running_stride,
 )
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 
@@ -27,11 +26,8 @@ __all__ = [
     "filter_replica_samples",
     "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
-    "has_thermal_tempering_metadata",
     "reweight_log_weights_for_samples",
     "samples_to_arrays",
-    "thermal_tempering_log_weights",
-    "thermal_tempering_weights",
 ]
 
 
@@ -43,8 +39,6 @@ class ReplicaCVSample:
     mc_step: int
     cv: tuple[float, ...]
     explore_bias_kbt: float
-    physical_energy: float | None = None
-    replica_kbt: float | None = None
     log_path_weight: float | None = None
     replica_score_scale: float | None = None
     tempering_mode: str | None = None
@@ -57,8 +51,6 @@ class Replica0Sample:
     mc_step: int
     cv: tuple[float, ...]
     explore_bias_kbt: float
-    physical_energy: float | None = None
-    replica_kbt: float | None = None
     log_path_weight: float | None = None
     replica_score_scale: float | None = None
     tempering_mode: str | None = None
@@ -80,15 +72,11 @@ def filter_replica_samples(
                 mc_step=item.mc_step,
                 cv=item.cv,
                 explore_bias_kbt=item.explore_bias_kbt,
-                physical_energy=item.physical_energy,
-                replica_kbt=item.replica_kbt,
                 log_path_weight=item.log_path_weight,
                 replica_score_scale=item.replica_score_scale,
                 tempering_mode=item.tempering_mode,
             )
         elif isinstance(item, dict):
-            pe = item.get("physical_energy")
-            rk = item.get("replica_kbt")
             lpw = item.get("log_path_weight")
             rss = item.get("replica_score_scale")
             tm = item.get("tempering_mode")
@@ -97,8 +85,6 @@ def filter_replica_samples(
                 mc_step=int(item["mc_step"]),
                 cv=tuple(float(v) for v in item["cv"]),
                 explore_bias_kbt=float(item["explore_bias_kbt"]),
-                physical_energy=float(pe) if pe is not None else None,
-                replica_kbt=float(rk) if rk is not None else None,
                 log_path_weight=float(lpw) if lpw is not None else None,
                 replica_score_scale=float(rss) if rss is not None else None,
                 tempering_mode=str(tm) if tm is not None else None,
@@ -131,63 +117,6 @@ def samples_to_arrays(
         cv = cv.reshape(-1, 1)
     bias = np.asarray([s.explore_bias_kbt for s in rows], dtype=np.float64)
     return times, cv, bias
-
-
-def thermal_tempering_log_weights(
-    explore_bias_kbt: np.ndarray | Sequence[float],
-    physical_energy: np.ndarray | Sequence[float],
-    replica_kbt: np.ndarray | Sequence[float],
-    *,
-    kbt0: float,
-) -> np.ndarray:
-    """Log-weights to ``π_U ∝ e^{-β_0 U}`` from thermal-ladder samples.
-
-    Samples from ``π_i ∝ exp(-β_i (U+V))`` with ``β_i = 1/k_B T_i`` and
-    ``explore_bias_kbt = V / k_B T_0`` (shared OPES at base ``kbt0``):
-
-    ``log w = β_i V + (β_i - β_0) U``.
-    """
-    if float(kbt0) <= 0.0:
-        raise ValueError(f"kbt0 must be positive; got {kbt0}")
-    v_over_kbt0 = np.asarray(explore_bias_kbt, dtype=np.float64).ravel()
-    u = np.asarray(physical_energy, dtype=np.float64).ravel()
-    kbt_i = np.asarray(replica_kbt, dtype=np.float64).ravel()
-    if not (v_over_kbt0.shape == u.shape == kbt_i.shape):
-        raise ValueError(
-            "explore_bias_kbt, physical_energy, and replica_kbt must share shape; "
-            f"got {v_over_kbt0.shape}, {u.shape}, {kbt_i.shape}",
-        )
-    if np.any(kbt_i <= 0.0):
-        raise ValueError("replica_kbt must be positive for all samples")
-    v = v_over_kbt0 * float(kbt0)
-    beta_i = 1.0 / kbt_i
-    beta_0 = 1.0 / float(kbt0)
-    return beta_i * v + (beta_i - beta_0) * u
-
-
-def thermal_tempering_weights(
-    explore_bias_kbt: np.ndarray | Sequence[float],
-    physical_energy: np.ndarray | Sequence[float],
-    replica_kbt: np.ndarray | Sequence[float],
-    *,
-    kbt0: float,
-) -> np.ndarray:
-    """Boltzmann reweight factors; see :func:`thermal_tempering_log_weights`."""
-    log_w = thermal_tempering_log_weights(
-        explore_bias_kbt,
-        physical_energy,
-        replica_kbt,
-        kbt0=kbt0,
-    )
-    return np.exp(np.clip(log_w, -700.0, 700.0))
-
-
-def has_thermal_tempering_metadata(
-    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
-) -> bool:
-    """True when every sample is tagged as thermal tempering."""
-    rows = filter_replica_samples(samples)
-    return bool(rows) and all(row.tempering_mode == "thermal_tempering" for row in rows)
 
 
 def has_score_tempering_metadata(
@@ -234,20 +163,17 @@ def reweight_log_weights_for_samples(
     kbt0: float,
     tempering_mode: str | None = None,
 ) -> np.ndarray:
-    """Log-weights for unbiased ``π_U ∝ e^{-β_0 U}`` at base temperature ``kbt0``."""
+    """Log-weights for unbiased sampling at base temperature ``kbt0``.
+
+    Score/noise path reweighting uses ``explore_bias_kbt + log_path_weight``;
+    ``kbt0`` is retained for call-site compatibility.
+    """
+    if float(kbt0) <= 0.0:
+        raise ValueError(f"kbt0 must be positive; got {kbt0}")
     rows = filter_replica_samples(samples)
     if not rows:
         return np.empty(0, dtype=np.float64)
     mode = tempering_mode or _resolve_tempering_mode(rows)
-    if mode == "thermal_tempering":
-        if not has_thermal_tempering_metadata(rows):
-            raise ValueError("thermal_tempering samples missing required metadata")
-        return thermal_tempering_log_weights(
-            [float(row.explore_bias_kbt) for row in rows],
-            [float(row.physical_energy) for row in rows],  # type: ignore[arg-type]
-            [float(row.replica_kbt) for row in rows],  # type: ignore[arg-type]
-            kbt0=float(kbt0),
-        )
     if mode in {"score_tempering", "noise_tempering_edm"}:
         weights: list[float] = []
         for row in rows:
@@ -324,9 +250,7 @@ def compute_samples_reweight_fes_2d(
         "n_total": n_total,
         "ess": ess,
         "reweight_mode": (
-            "thermal"
-            if has_thermal_tempering_metadata(rows)
-            else "score_tempering"
+            "score_tempering"
             if has_score_tempering_metadata(rows)
             else "noise_tempering_edm"
             if has_noise_tempering_metadata(rows)
@@ -354,8 +278,8 @@ def compute_replica0_reweight_fes(
 ) -> dict[str, Any]:
     """Build 1D reweighted FES over ``cv_index`` (paper replica-0 analysis).
 
-    When ``log_weights`` is provided (e.g. thermal-tempering all-replica weights),
-    it replaces ``explore_bias_kbt`` as the reweighting log-factor.
+    When ``log_weights`` is provided, it replaces ``explore_bias_kbt`` as the
+    reweighting log-factor.
     """
     _, cv, bias_kbt = samples_to_arrays(samples)
     n = cv.shape[0]

@@ -38,7 +38,6 @@ __all__ = [
     "OneOPESProgress",
     "OneOPESResult",
     "OneOPESRunState",
-    "KbtRescaledBias",
     "RoundHooks",
     "ScaledExploreBias",
     "Replica0Sample",
@@ -48,88 +47,11 @@ __all__ = [
     "advance_oneopes_round",
     "attempt_replica_swap",
     "can_batch_cross_replica_shoots",
-    "combined_bias_energy",
     "init_oneopes_state",
     "replica_total_bias",
     "run_oneopes",
     "run_oneopes_batched",
 ]
-
-
-def _rescale_acceptance_factor(
-    factor: torch.Tensor,
-    *,
-    bias_kbt: float,
-    replica_kbt: float,
-) -> torch.Tensor:
-    """Rescale ``exp(-dV/kT_replica)`` from a factor evaluated at ``bias_kbt``."""
-    if bias_kbt == replica_kbt:
-        return factor
-    ratio = bias_kbt / replica_kbt
-    return factor ** ratio
-
-
-def _replica_pair_can_exchange(
-    left: ReplicaState,
-    right: ReplicaState,
-    *,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
-) -> bool:
-    """Allow isothermal Eq. 3 swaps, or temperature RE when ``energy_fn`` is set."""
-    if math.isclose(float(left.config.kbt), float(right.config.kbt)):
-        return True
-    return energy_fn is not None
-
-
-@dataclass
-class KbtRescaledBias:
-    """Wrap a shared explore bias so shooting uses each replica's ``kBT``."""
-
-    inner: EnhancedSamplingBias
-    replica_kbt: float
-
-    def _inner_kbt(self) -> float:
-        return float(getattr(self.inner, "kbt", self.replica_kbt))
-
-    def compute_acceptance_factor(
-        self,
-        cv_old: CVValue,
-        cv_new: CVValue,
-    ) -> torch.Tensor:
-        factor = self.inner.compute_acceptance_factor(cv_old, cv_new)
-        if not isinstance(factor, torch.Tensor):
-            factor = torch.tensor(float(factor), dtype=torch.float64)
-        return _rescale_acceptance_factor(
-            factor,
-            bias_kbt=self._inner_kbt(),
-            replica_kbt=float(self.replica_kbt),
-        )
-
-    def compute_acceptance_factor_batch(
-        self,
-        cv_old: torch.Tensor,
-        cv_new: torch.Tensor,
-    ) -> torch.Tensor:
-        batch_fn = getattr(self.inner, "compute_acceptance_factor_batch", None)
-        if batch_fn is None:
-            raise RuntimeError("KbtRescaledBias batch acceptance requires torch OPES inner bias")
-        factor = batch_fn(cv_old, cv_new)
-        return _rescale_acceptance_factor(
-            factor,
-            bias_kbt=self._inner_kbt(),
-            replica_kbt=float(self.replica_kbt),
-        )
-
-    def update(self, cv_committed: CVValue, mc_step: int) -> None:
-        self.inner.update(cv_committed, mc_step)
-
-    @property
-    def n_kernels(self) -> int:
-        return int(getattr(self.inner, "n_kernels", 0))
-
-    @property
-    def kbt(self) -> float:
-        return float(self.replica_kbt)
 
 
 @dataclass
@@ -234,7 +156,6 @@ class ReplicaState:
     path: TPSPath
     cv_committed: CVValue | None = None
     explore_bias: EnhancedSamplingBias | None = None
-    multithermal_bias: EnhancedSamplingBias | None = None
     auxiliary_biases: tuple[EnhancedSamplingBias, ...] = field(default_factory=tuple)
 
 
@@ -295,17 +216,6 @@ def _side_effect_free_evaluate(
     raise TypeError(f"bias {type(bias)!r} has no side-effect-free evaluate()")
 
 
-def _is_multithermal_bias(bias: EnhancedSamplingBias) -> bool:
-    from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
-    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
-
-    if isinstance(bias, (TorchOPESExpanded, PlumedCompositeBias)):
-        return getattr(bias, "_has_multithermal", False) or isinstance(
-            bias, TorchOPESExpanded,
-        )
-    return False
-
-
 def _unwrap_to_composite_bias(
     bias: EnhancedSamplingBias,
 ) -> "CompositeBias | None":
@@ -318,9 +228,6 @@ def _unwrap_to_composite_bias(
         if isinstance(current, CompositeBias):
             return current
         if isinstance(current, ScaledExploreBias):
-            current = current.inner
-            continue
-        if isinstance(current, KbtRescaledBias):
             current = current.inner
             continue
         break
@@ -393,26 +300,9 @@ def _bias_energy(
         )
     if _has_static_funnel_walls(bias):
         return float(bias.evaluate(cv))  # type: ignore[attr-defined]
-    if _is_multithermal_bias(bias):
-        if energy is None:
-            raise ValueError("multithermal bias requires physical energy for evaluation")
-        if hasattr(bias, "evaluate"):
-            return float(bias.evaluate(energy))  # type: ignore[attr-defined]
     if evaluate_fn is not None:
         return float(evaluate_fn(bias, cv))
     return _side_effect_free_evaluate(bias, cv)
-
-
-def _physical_energy(
-    energy_fn: Callable[[torch.Tensor], CVValue] | None,
-    x: torch.Tensor,
-) -> float:
-    if energy_fn is None:
-        return 0.0
-    energy_cv = energy_fn(x)
-    if isinstance(energy_cv, torch.Tensor):
-        return float(energy_cv.reshape(-1)[0].item())
-    return float(energy_cv)
 
 
 def _replica_bias_stack(
@@ -420,15 +310,13 @@ def _replica_bias_stack(
     *,
     shared_explore_bias: EnhancedSamplingBias | None = None,
 ) -> tuple[EnhancedSamplingBias, ...]:
-    """Ordered per-replica bias stack (explore + auxiliary + multithermal)."""
+    """Ordered per-replica bias stack (explore + auxiliary)."""
     stack: list[EnhancedSamplingBias] = []
     if shared_explore_bias is not None:
         stack.append(shared_explore_bias)
     elif replica.explore_bias is not None:
         stack.append(replica.explore_bias)
     stack.extend(replica.auxiliary_biases)
-    if replica.multithermal_bias is not None:
-        stack.append(replica.multithermal_bias)
     return tuple(stack)
 
 
@@ -501,18 +389,6 @@ def _replica0_explore_bias_kbt(
     return _cv_tuple(cv_full), float(bias_kbt)
 
 
-def _physical_energy_at_terminal(
-    replica: ReplicaState,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None,
-) -> float | None:
-    if energy_fn is None:
-        return None
-    energy_cv = energy_fn(_exchange_terminal(replica.path))
-    if isinstance(energy_cv, torch.Tensor):
-        return float(energy_cv.reshape(-1)[0].detach().cpu().item())
-    return float(energy_cv)
-
-
 def _path_log_weight_for_sample(
     replica: "ReplicaState",
     *,
@@ -557,7 +433,6 @@ def _record_replica_sample(
     mc_step: int,
     leading_ndim: int | None,
     out: list[ReplicaCVSample],
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
 ) -> None:
@@ -573,8 +448,6 @@ def _record_replica_sample(
             mc_step=int(mc_step),
             cv=cv_tuple,
             explore_bias_kbt=float(bias_kbt),
-            physical_energy=_physical_energy_at_terminal(replica, energy_fn),
-            replica_kbt=float(replica.config.kbt),
             log_path_weight=_path_log_weight_for_sample(
                 replica, score_tempering=score_tempering,
             ),
@@ -591,7 +464,6 @@ def _record_replica0_sample(
     mc_step: int,
     leading_ndim: int | None,
     out: list[Replica0Sample],
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
 ) -> None:
@@ -606,8 +478,6 @@ def _record_replica0_sample(
             mc_step=int(mc_step),
             cv=cv_tuple,
             explore_bias_kbt=float(bias_kbt),
-            physical_energy=_physical_energy_at_terminal(replica, energy_fn),
-            replica_kbt=float(replica.config.kbt),
             log_path_weight=_path_log_weight_for_sample(
                 replica, score_tempering=score_tempering,
             ),
@@ -622,22 +492,13 @@ def replica_total_bias(
     x: torch.Tensor,
     *,
     cv_fn: Callable[[torch.Tensor], CVValue],
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     shared_explore_bias: EnhancedSamplingBias | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
 ) -> float:
-    """Return Ū_i(x) = U(x) + V_i^TOT(x) for OneOPES Eq. 3 exchange."""
+    """Return V_i^TOT(x) (explore + auxiliary) for isothermal OneOPES Eq. 3 exchange."""
     cv = cv_fn(x)
-    energy_val: float | None = None
-    if energy_fn is not None:
-        energy_cv = energy_fn(x)
-        energy_val = (
-            float(energy_cv.reshape(-1)[0].item())
-            if isinstance(energy_cv, torch.Tensor)
-            else float(energy_cv)
-        )
     n_leading = leading_ndim
     if n_leading is None and isinstance(cv, torch.Tensor):
         n_leading = int(cv.reshape(-1).numel()) - len(aux_cv_names)
@@ -653,55 +514,20 @@ def replica_total_bias(
     for bias in _replica_bias_stack(replica, shared_explore_bias=shared_explore_bias):
         if _is_composite_bias(bias):
             bias_cv = cv
-        elif bias is replica.multithermal_bias or _is_multithermal_bias(bias):
-            if energy_val is None:
-                raise ValueError(
-                    "multithermal replica requires energy_fn for exchange energies",
-                )
-            if hasattr(bias, "evaluate"):
-                total += float(bias.evaluate(energy_val))  # type: ignore[attr-defined]
-            elif evaluate_fn is not None:
-                total += float(evaluate_fn(bias, energy_val))
-            continue
         else:
             bias_cv = _leading_cv_for_bias(cv, leading_ndim=n_leading)
         total += _bias_energy(
             bias,
             bias_cv,
-            energy=energy_val,
             aux_values=aux_values,
             evaluate_fn=evaluate_fn,
         )
-    if energy_val is not None:
-        total += energy_val
     return total
 
 
-def combined_bias_energy(
-    *,
-    explore_bias: EnhancedSamplingBias | None,
-    multithermal_bias: EnhancedSamplingBias | None,
-    path: TPSPath,
-    cv_fn: Callable[[torch.Tensor], CVValue],
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
-    cv_committed: CVValue | None = None,
-    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
-) -> float:
-    """Legacy helper: explore + multithermal bias at the replica terminal."""
-    replica = ReplicaState(
-        config=ReplicaConfig(kbt=1.0),
-        path=path,
-        cv_committed=cv_committed,
-        multithermal_bias=multithermal_bias,
-    )
-    return replica_total_bias(
-        replica,
-        _exchange_terminal(path),
-        cv_fn=cv_fn,
-        energy_fn=energy_fn,
-        evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-    )
+def _replica_pair_can_exchange(left: ReplicaState, right: ReplicaState) -> bool:
+    """Allow isothermal Eq. 3 swaps only (equal ``kBT``)."""
+    return math.isclose(float(left.config.kbt), float(right.config.kbt))
 
 
 def attempt_replica_swap(
@@ -710,83 +536,53 @@ def attempt_replica_swap(
     *,
     explore_bias: EnhancedSamplingBias | None,
     cv_fn: Callable[[torch.Tensor], CVValue],
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     rng: random.Random | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
 ) -> tuple[bool, float]:
-    """Metropolis swap: isothermal Eq. 3, or temperature RE on ``H=U+V``."""
+    """Metropolis swap under isothermal OneOPES Eq. 3 (+ optional score tempering)."""
     rng = rng or random.Random()
     kbt_left = float(left.config.kbt)
     kbt_right = float(right.config.kbt)
+    if not math.isclose(kbt_left, kbt_right):
+        raise ValueError(
+            "Replica exchange requires equal kBT (isothermal); "
+            f"got kbt={kbt_left} and {kbt_right}",
+        )
+    if kbt_left <= 0.0:
+        raise ValueError(f"replica kBT must be positive; got {kbt_left}")
+
     x_left = _exchange_terminal(left.path)
     x_right = _exchange_terminal(right.path)
-
-    if not math.isclose(kbt_left, kbt_right):
-        if energy_fn is None:
-            raise ValueError(
-                "Temperature replica exchange (unequal kBT) requires energy_fn; "
-                f"got kbt={kbt_left} and {kbt_right}",
-            )
-        if kbt_left <= 0.0 or kbt_right <= 0.0:
-            raise ValueError(
-                f"replica kBT must be positive; got {kbt_left} and {kbt_right}",
-            )
-        # Same Hamiltonian H=U+V for both rungs; β_i = 1/k_B T_i.
-        h_left = replica_total_bias(
-            left,
-            x_left,
-            cv_fn=cv_fn,
-            energy_fn=energy_fn,
-            evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        h_right = replica_total_bias(
-            left,
-            x_right,
-            cv_fn=cv_fn,
-            energy_fn=energy_fn,
-            evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        beta_left = 1.0 / kbt_left
-        beta_right = 1.0 / kbt_right
-        log_accept = (beta_left - beta_right) * (h_left - h_right)
-    else:
-        beta = 1.0 / kbt_left
-        u_left_at_left = replica_total_bias(
-            left, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        u_left_at_right = replica_total_bias(
-            left, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        u_right_at_left = replica_total_bias(
-            right, x_left, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        u_right_at_right = replica_total_bias(
-            right, x_right, cv_fn=cv_fn, energy_fn=energy_fn, evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        log_accept = beta * (
-            -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
-        )
-
+    beta = 1.0 / kbt_left
+    u_left_at_left = replica_total_bias(
+        left, x_left, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+        shared_explore_bias=explore_bias,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+    u_left_at_right = replica_total_bias(
+        left, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+        shared_explore_bias=explore_bias,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+    u_right_at_left = replica_total_bias(
+        right, x_left, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+        shared_explore_bias=explore_bias,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+    u_right_at_right = replica_total_bias(
+        right, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+        shared_explore_bias=explore_bias,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+    log_accept = beta * (
+        -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
+    )
     log_accept += _score_tempering_swap_log_path(left, right)
 
     if log_accept >= 0.0:
@@ -839,20 +635,6 @@ def _resolve_explore_list(
     return explore_list
 
 
-def _resolve_multithermal_biases(
-    configs: Sequence[ReplicaConfig],
-    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None,
-) -> tuple[EnhancedSamplingBias | None, ...]:
-    if multithermal_biases is None:
-        return tuple(None for _ in configs)
-    mt_list = list(multithermal_biases)
-    if len(mt_list) != len(configs):
-        raise ValueError(
-            f"multithermal_biases length {len(mt_list)} != n_replicas {len(configs)}",
-        )
-    return tuple(mt_list)
-
-
 def _resolve_auxiliary_biases_list(
     configs: Sequence[ReplicaConfig],
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None,
@@ -868,29 +650,22 @@ def _resolve_auxiliary_biases_list(
 
 
 def _shooting_bias_for_replica(
-    replica: ReplicaState,
+    _replica: ReplicaState,
     explore_bias: EnhancedSamplingBias | None,
 ) -> EnhancedSamplingBias | None:
-    from tps_cofolding.physics.bias.plumed_composite import PlumedCompositeBias
-
-    if explore_bias is None:
-        return None
-    if isinstance(explore_bias, PlumedCompositeBias):
-        return explore_bias
-    return KbtRescaledBias(explore_bias, replica.config.kbt)
+    return explore_bias
 
 
 def can_batch_cross_replica_shoots(
     state: OneOPESRunState,
     *,
     n_walkers_per_replica: int = 1,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     reshuffle_prob: float = 0.0,
 ) -> bool:
     """True when one round can use a single batched ``generate_suffix``.
 
-    Requires walker dim 1, no energy / multithermal / aux biases, and at least
-    two replicas with matching path lengths.
+    Requires walker dim 1, no auxiliary biases, and at least two replicas with
+    matching path lengths and identical noise/score scales.
 
     ``reshuffle_prob`` is accepted for API compatibility but ignored here:
     callers decide per-round whether to reshuffle (which skips batching) vs
@@ -899,8 +674,6 @@ def can_batch_cross_replica_shoots(
     """
     del reshuffle_prob  # eligibility is structural; reshuffle is per-round
     if int(n_walkers_per_replica) != 1:
-        return False
-    if energy_fn is not None:
         return False
     replicas = state.replicas
     if len(replicas) < 2:
@@ -918,8 +691,6 @@ def can_batch_cross_replica_shoots(
         if replica.path.trajectory.shape[1] != 1:
             return False
         if replica.path.n_steps != L0:
-            return False
-        if replica.multithermal_bias is not None:
             return False
         if replica.auxiliary_biases:
             return False
@@ -975,7 +746,7 @@ def _shared_scaled_explore_inner(
 def _shared_explore_inner(
     replicas: Sequence[ReplicaState],
 ) -> EnhancedSamplingBias | None:
-    """Shared explore bias for CV-tempering (scaled wrappers) or thermal tempering."""
+    """Shared explore bias for CV-tempering (scaled wrappers) or identical explore refs."""
     scaled = _shared_scaled_explore_inner(replicas)
     if scaled is not None:
         return scaled
@@ -1265,7 +1036,6 @@ def _maybe_collect_replica0(
     mc_step: int,
     collect_replica0_interval: int,
     leading_ndim: int | None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
 ) -> None:
@@ -1278,7 +1048,6 @@ def _maybe_collect_replica0(
         mc_step=mc_step,
         leading_ndim=leading_ndim,
         out=state.replica0_samples,
-        energy_fn=energy_fn,
         score_tempering=score_tempering,
         tempering_mode=tempering_mode,
     )
@@ -1291,7 +1060,6 @@ def _maybe_collect_replica0(
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
                 out=state.all_replica_samples,
-                energy_fn=energy_fn,
                 score_tempering=score_tempering,
                 tempering_mode=tempering_mode,
             )
@@ -1322,7 +1090,6 @@ def init_oneopes_state(
     *,
     explore_bias: EnhancedSamplingBias | None = None,
     explore_biases: Sequence[EnhancedSamplingBias | None] | None = None,
-    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None = None,
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
     init_paths: Sequence[TPSPath] | None = None,
     shared_explore: bool = False,
@@ -1346,7 +1113,6 @@ def init_oneopes_state(
         explore_biases=explore_biases,
         shared_explore=shared_explore,
     )
-    mt_biases = _resolve_multithermal_biases(configs, multithermal_biases)
     aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
 
     if init_paths is None:
@@ -1374,8 +1140,8 @@ def init_oneopes_state(
         )
 
     replicas: list[ReplicaState] = []
-    for cfg, path, exp_bias, mt_bias, aux_biases in zip(
-        configs, init_paths, explore_list, mt_biases, aux_list, strict=True,
+    for cfg, path, exp_bias, aux_biases in zip(
+        configs, init_paths, explore_list, aux_list, strict=True,
     ):
         cv0 = cv_fn(path.terminal) if exp_bias is not None else None
         replicas.append(
@@ -1384,7 +1150,6 @@ def init_oneopes_state(
                 path=path,
                 cv_committed=cv0,
                 explore_bias=exp_bias,
-                multithermal_bias=mt_bias,
                 auxiliary_biases=aux_biases,
             ),
         )
@@ -1409,7 +1174,6 @@ def advance_oneopes_round(
     exchange_interval: int,
     *,
     explore_bias: EnhancedSamplingBias | None = None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     basin_fn: Callable[[torch.Tensor], bool] | None = None,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
@@ -1446,7 +1210,6 @@ def advance_oneopes_round(
         and can_batch_cross_replica_shoots(
             state,
             n_walkers_per_replica=W,
-            energy_fn=energy_fn,
         )
     ):
         _shoot_replicas_cross_batched(
@@ -1479,9 +1242,6 @@ def advance_oneopes_round(
                     cv_committed=replica.cv_committed,
                     rng=rng,
                     auxiliary_biases=replica.auxiliary_biases,
-                    aux_bias=replica.multithermal_bias,
-                    energy_fn=energy_fn,
-                    kbt=replica.config.kbt,
                     leading_ndim=leading_ndim,
                     aux_cv_names=aux_cv_names,
                     reshuffle=do_reshuffle,
@@ -1513,7 +1273,6 @@ def advance_oneopes_round(
                     reshuffle_prob=(1.0 if do_reshuffle else float(reshuffle_prob)),
                     mc_step_start=mc_step - 1,
                     rng=rng,
-                    energy_fn=energy_fn,
                     shoot_min_frac=shoot_min_frac,
                 )
                 if exp_bias is not None:
@@ -1538,14 +1297,13 @@ def advance_oneopes_round(
         for pair_start in _exchange_pair_starts(n_replicas, exchange_round=state.exchange_round):
             left = state.replicas[pair_start]
             right = state.replicas[pair_start + 1]
-            if not _replica_pair_can_exchange(left, right, energy_fn=energy_fn):
+            if not _replica_pair_can_exchange(left, right):
                 continue
             swapped, log_accept = attempt_replica_swap(
                 left,
                 right,
                 explore_bias=shared_for_exchange,
                 cv_fn=cv_fn,
-                energy_fn=energy_fn,
                 evaluate_fn=evaluate_fn,
                 rng=rng,
                 leading_ndim=leading_ndim,
@@ -1566,7 +1324,6 @@ def advance_oneopes_round(
         mc_step=mc_step,
         collect_replica0_interval=collect_replica0_interval,
         leading_ndim=leading_ndim,
-        energy_fn=energy_fn,
         score_tempering=score_tempering,
         tempering_mode=tempering_mode,
     )
@@ -1581,7 +1338,6 @@ def _run_oneopes_rounds(
     exchange_interval: int,
     *,
     explore_bias: EnhancedSamplingBias | None = None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     basin_fn: Callable[[torch.Tensor], bool] | None = None,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
@@ -1616,7 +1372,6 @@ def _run_oneopes_rounds(
             cv_fn,
             exchange_interval,
             explore_bias=explore_bias,
-            energy_fn=energy_fn,
             evaluate_fn=evaluate_fn,
             basin_fn=basin_fn,
             reactivity_fn=reactivity_fn,
@@ -1673,9 +1428,7 @@ def run_oneopes(
     *,
     explore_bias: EnhancedSamplingBias | None = None,
     explore_biases: Sequence[EnhancedSamplingBias | None] | None = None,
-    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None = None,
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     init_paths: Sequence[TPSPath] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     basin_fn: Callable[[torch.Tensor], bool] | None = None,
@@ -1711,7 +1464,6 @@ def run_oneopes(
             configs,
             explore_bias=explore_bias,
             explore_biases=explore_biases,
-            multithermal_biases=multithermal_biases,
             auxiliary_biases_list=auxiliary_biases_list,
             init_paths=init_paths,
             shared_explore=shared_explore,
@@ -1733,7 +1485,6 @@ def run_oneopes(
         n_rounds,
         exchange_interval,
         explore_bias=explore_bias,
-        energy_fn=energy_fn,
         evaluate_fn=evaluate_fn,
         basin_fn=basin_fn,
         reactivity_fn=reactivity_fn,
@@ -1766,9 +1517,7 @@ def run_oneopes_batched(
     *,
     explore_bias: EnhancedSamplingBias | None = None,
     explore_biases: Sequence[EnhancedSamplingBias | None] | None = None,
-    multithermal_biases: Sequence[EnhancedSamplingBias | None] | None = None,
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
-    energy_fn: Callable[[torch.Tensor], CVValue] | None = None,
     init_paths: Sequence[TPSPath] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
     basin_fn: Callable[[torch.Tensor], bool] | None = None,
@@ -1797,9 +1546,7 @@ def run_oneopes_batched(
             exchange_interval,
             explore_bias=explore_bias,
             explore_biases=explore_biases,
-            multithermal_biases=multithermal_biases,
             auxiliary_biases_list=auxiliary_biases_list,
-            energy_fn=energy_fn,
             init_paths=init_paths,
             evaluate_fn=evaluate_fn,
             basin_fn=basin_fn,
@@ -1820,12 +1567,10 @@ def run_oneopes_batched(
         raise ValueError("replica_configs must be non-empty")
     rng = rng if rng is not None else random.Random(seed)
 
-    mt_biases = _resolve_multithermal_biases(configs, multithermal_biases)
     aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
-    has_aux_or_mt = any(mt is not None for mt in mt_biases) or any(aux_list)
-    if has_aux_or_mt and W > 1:
+    if any(aux_list) and W > 1:
         raise ValueError(
-            "n_walkers>1 with auxiliary or multithermal biases requires per-walker "
+            "n_walkers>1 with auxiliary biases requires per-walker "
             "tps_step (not implemented in batched walkers); use n_walkers=1",
         )
 
@@ -1836,7 +1581,6 @@ def run_oneopes_batched(
             configs,
             explore_bias=explore_bias,
             explore_biases=explore_biases,
-            multithermal_biases=multithermal_biases,
             auxiliary_biases_list=auxiliary_biases_list,
             init_paths=init_paths,
             shared_explore=shared_explore,
@@ -1857,7 +1601,6 @@ def run_oneopes_batched(
         n_rounds,
         exchange_interval,
         explore_bias=explore_bias,
-        energy_fn=energy_fn,
         evaluate_fn=evaluate_fn,
         basin_fn=basin_fn,
         reactivity_fn=reactivity_fn,
