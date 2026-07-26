@@ -38,3 +38,15 @@
 [submodule "third_party/OneOPES"]
 	path = third_party/OneOPES
 	url = https://github.com/valeriorizzi/OneOPES
+[submodule "third_party/boltz-tps-paper"]
+	path = third_party/boltz-tps-paper
+	url = https://github.com/muhammadhasyim/boltz-tps-paper
+[submodule "third_party/confornets"]
+	path = third_party/confornets
+	url = https://github.com/aqlaboratory/confornets.git
+[submodule "third_party/conformix"]
+	path = third_party/conformix
+	url = https://github.com/drorlab/conformix.git
+[submodule "third_party/afsample3"]
+	path = third_party/afsample3
+	url = https://github.com/wallnerlab/afsample3.git
