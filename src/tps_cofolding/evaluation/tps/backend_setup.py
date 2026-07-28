@@ -28,8 +28,10 @@ def resolve_cli_backend(
             return "decaf_boltz1"
         if name == "protenix":
             return "protenix"
+        if name in {"of3p", "openfold3", "openfold-3"}:
+            return "of3p"
         raise ValueError(
-            f"unknown backend {backend!r}; expected boltz2, decaf_boltz1, or protenix"
+            f"unknown backend {backend!r}; expected boltz2, decaf_boltz1, protenix, or of3p"
         )
     if kernel is not None and str(kernel).strip().lower() == "boltz":
         return "boltz2"

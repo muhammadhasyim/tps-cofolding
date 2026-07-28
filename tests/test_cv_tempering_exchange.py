@@ -6,9 +6,7 @@ import random
 from dataclasses import dataclass
 
 import pytest
-import torch
 
-from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaConfig,
     ReplicaExchangeConfig,
@@ -19,7 +17,6 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
     attempt_replica_swap,
 )
-from tps_cofolding.physics.bias import CVValue
 
 from tests.test_replica_exchange import MockBias, _make_path
 from tests.test_tps_loop import _terminal_x_cv

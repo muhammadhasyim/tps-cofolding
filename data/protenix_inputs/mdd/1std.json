@@ -1,0 +1,20 @@
+[
+  {
+    "name": "1std",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "DEITFSDYLGLMTCVYEWADSYDSKDWDRLRKVIAPTLRIDYRSFLDKLWEAMPAEEFVGMVSSKQVLGDPTLRTQHFIGGTRWEKVSEDEVIGYHQLRVPHQRYKDTTMKEVTMKGHAHSANLHWYKKIDGVWKFAGLKPDIRWGEFDFDRIFEDGRETFG",
+          "count": 1
+        }
+      },
+      {
+        "ligand": {
+          "ligand": "CCD_BFS",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

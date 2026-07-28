@@ -20,6 +20,9 @@ class ProtenixEvalSession:
     capability: CofoldBackendCapability
     n_atoms: int
     cfg: dict[str, Any] | None = None
+    backend_atom_keys: list[tuple[str, int, str]] | None = None
+    boltz_atom_keys: list[tuple[str, int, str]] | None = None
+    use_reverse_sde: bool = False
 
 
 class ProtenixKernel(GenericSamplerKernel):
@@ -41,6 +44,8 @@ def build_protenix_session_from_modules(
     n_atoms: int,
     num_sampling_steps: int = 32,
     multiplicity: int = 1,
+    backend_atom_keys: list[tuple[str, int, str]] | None = None,
+    boltz_atom_keys: list[tuple[str, int, str]] | None = None,
 ) -> ProtenixEvalSession:
     core = ProtenixSamplerCore(
         denoise_net=denoise_net,
@@ -53,4 +58,10 @@ def build_protenix_session_from_modules(
         n_atoms=n_atoms,
         has_explicit_hydrogens=False,
     )
-    return ProtenixEvalSession(core=core, capability=cap, n_atoms=n_atoms)
+    return ProtenixEvalSession(
+        core=core,
+        capability=cap,
+        n_atoms=n_atoms,
+        backend_atom_keys=backend_atom_keys,
+        boltz_atom_keys=boltz_atom_keys,
+    )

@@ -494,7 +494,7 @@ def run_opes_explore_comparison(
     method_results: dict[str, OpesMethodRunResult] = {}
     if benchmark == "torchmd":
         from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
-        from tps_cofolding.evaluation.torchmd_fes import load_native_coords_angstrom
+        from tps_cofolding.evaluation.fes_reference import load_native_coords_angstrom
 
         aa_topo = getattr(session.bundle, "all_atom_topology", None)
         if aa_topo is None:

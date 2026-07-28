@@ -184,6 +184,8 @@ def build_bias(
                 opes_kwargs["epsilon"] = float(params["epsilon"])
             if "compression_threshold" in params:
                 opes_kwargs["compression_threshold"] = float(params["compression_threshold"])
+            if params.get("recursive_merge_off"):
+                opes_kwargs["recursive_merge"] = False
             sigma_raw = params.get("sigma")
             if sigma_raw == "ADAPTIVE" or params.get("adaptive_sigma"):
                 opes_kwargs["adaptive_sigma"] = True
@@ -199,8 +201,21 @@ def build_bias(
                 opes_kwargs["fixed_sigma_no_shrink"] = bool(params["fixed_sigma_no_shrink"])
             if "sigma_min" in params:
                 opes_kwargs["sigma_min"] = params["sigma_min"]
+            stride_raw = params.get("adaptive_sigma_stride", params.get("ADAPTIVE_SIGMA_STRIDE"))
+            if stride_raw is not None:
+                is_adaptive = (
+                    sigma_raw == "ADAPTIVE"
+                    or params.get("adaptive_sigma")
+                )
+                if not is_adaptive:
+                    raise ValueError(
+                        "ADAPTIVE_SIGMA_STRIDE cannot be set when sigma is not ADAPTIVE",
+                    )
+                opes_kwargs["adaptive_sigma_stride"] = int(stride_raw)
             if "no_zed" in params:
                 opes_kwargs["no_zed"] = bool(params["no_zed"])
+            if "update_until" in params and params["update_until"] is not None:
+                opes_kwargs["update_until"] = int(params["update_until"])
             if "deposition_mode" in params:
                 opes_kwargs["deposition_mode"] = str(params["deposition_mode"])
             if "max_bias_height_kbt" in params:
@@ -209,6 +224,14 @@ def build_bias(
                 opes_kwargs["cv_period"] = params["cv_period"]
             if "kernel_cutoff" in params:
                 opes_kwargs["kernel_cutoff"] = float(params["kernel_cutoff"])
+            if params.get("nlist") or params.get("NLIST"):
+                opes_kwargs["nlist"] = True
+            nlist_params = params.get("nlist_parameters", params.get("NLIST_PARAMETERS"))
+            if nlist_params is not None:
+                opes_kwargs["nlist"] = True
+                opes_kwargs["nlist_param"] = tuple(float(x) for x in nlist_params)
+            if params.get("nlist_pace_reset") or params.get("NLIST_PACE_RESET"):
+                opes_kwargs["nlist_pace_reset"] = True
             if "nlist_distance" in params:
                 opes_kwargs["nlist_distance"] = float(params["nlist_distance"])
             if params.get("calc_work"):

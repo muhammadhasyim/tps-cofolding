@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from tps_cofolding.backends.base import CofoldBackendCapability
@@ -14,6 +16,8 @@ from tps_cofolding.backends.decaf.boltz1_trunk import boltz1_trunk_to_network_kw
 from tps_cofolding.backends.decaf.kernel import DeCAFEvalSession
 from tps_cofolding.backends.decaf.sampler_core import DeCAFConditioning, DeCAFSamplerCore
 from tps_cofolding.paths import repo_root
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "DecafEvalSession",
@@ -77,6 +81,9 @@ class DecafEvalSession:
     n_atoms: int
     n_sde_steps: int
     cache: Path | None = None
+    backend_atom_keys: list[tuple[str, int, str]] | None = None
+    boltz_atom_keys: list[tuple[str, int, str]] | None = None
+    use_reverse_sde: bool = False
 
     @property
     def bundle(self) -> Any:
@@ -90,6 +97,10 @@ class DecafEvalSession:
     @property
     def n_real(self) -> int:
         return self.n_atoms
+
+    @property
+    def atom_mask(self) -> torch.Tensor | None:
+        return self.feats.get("atom_pad_mask")
 
 
 def _ensure_ccd_pkl(cache: Path) -> Path:
@@ -151,6 +162,22 @@ def build_decaf_session(
         raise RuntimeError(f"no valid inputs in {yaml_path}")
     mol_dir = cache / "mols"
     mol_dir.mkdir(parents=True, exist_ok=True)
+    boltz_run_dir = Path(boltz_run_dir)
+    processed_dir = boltz_run_dir / "processed"
+    structures_dir = processed_dir / "structures"
+    if structures_dir.is_dir():
+        for npz_path in structures_dir.glob("*.npz"):
+            files = set(np.load(npz_path).files)
+            if "connections" not in files:
+                import shutil
+
+                logger.warning(
+                    "DeCAF prep at %s has Boltz-2 structure %s; wiping processed/",
+                    boltz_run_dir,
+                    npz_path.name,
+                )
+                shutil.rmtree(processed_dir)
+                break
     process_inputs(
         data=data,
         out_dir=boltz_run_dir,
@@ -211,6 +238,7 @@ def build_decaf_session(
         multiplicity=multiplicity,
     )
     n_atoms = int(feats["atom_pad_mask"].shape[-1])
+    atom_keys = _atom_keys_from_decaf_structure(boltz_run_dir, n_atoms=n_atoms)
     core = DeCAFSamplerCore(
         decaf_module=model.decaf_head,
         conditioning=DeCAFConditioning(network_condition_kwargs=nck),
@@ -224,9 +252,16 @@ def build_decaf_session(
         n_atoms=n_atoms,
         has_explicit_hydrogens=False,
     )
-    decaf_session = DeCAFEvalSession(core=core, capability=cap, n_atoms=n_atoms)
+    decaf_session = DeCAFEvalSession(
+        core=core,
+        capability=cap,
+        n_atoms=n_atoms,
+        backend_atom_keys=atom_keys,
+        boltz_atom_keys=atom_keys,
+        use_reverse_sde=True,
+    )
     return DecafEvalSession(
-        cfg={},
+        cfg={"use_reverse_sde": True},
         yaml_path=Path(yaml_path),
         session=decaf_session,
         model=model,
@@ -236,4 +271,37 @@ def build_decaf_session(
         n_atoms=n_atoms,
         n_sde_steps=num_sampling_steps,
         cache=cache,
+        backend_atom_keys=atom_keys,
+        boltz_atom_keys=atom_keys,
+        use_reverse_sde=True,
     )
+
+
+def _atom_keys_from_decaf_structure(
+    boltz_run_dir: Path,
+    *,
+    n_atoms: int,
+) -> list[tuple[str, int, str]]:
+    """Derive Boltz-style atom keys from the DeCAF-preprocessed StructureV2."""
+    from tps_cofolding.io.all_atom_topology import boltz_atom_keys_from_structure
+
+    structures_dir = Path(boltz_run_dir) / "processed" / "structures"
+    candidates = sorted(structures_dir.glob("*.npz")) if structures_dir.is_dir() else []
+    if not candidates:
+        # Fall back to positional placeholder keys — still unique per slot so a
+        # remap against a matching Boltz inventory can be attempted later.
+        return [("A", i + 1, f"X{i}") for i in range(n_atoms)]
+    try:
+        from boltz.data.types import Structure
+
+        structure = Structure.load(candidates[0])
+        keys = boltz_atom_keys_from_structure(structure)
+        if len(keys) == n_atoms:
+            return keys
+        # Padded inventory: extend with synthetic pad keys.
+        out = list(keys)
+        while len(out) < n_atoms:
+            out.append(("PAD", len(out) + 1, "X"))
+        return out[:n_atoms]
+    except Exception:  # noqa: BLE001
+        return [("A", i + 1, f"X{i}") for i in range(n_atoms)]

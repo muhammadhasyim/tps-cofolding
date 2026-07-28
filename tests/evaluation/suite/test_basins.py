@@ -137,6 +137,34 @@ def _make_two_state_case(
 
 
 class TestComputeCaseCvValues:
+    def test_padded_terminal_truncated_to_reference_width(self, tmp_path: Path) -> None:
+        ref_a = _ref_a()
+        path_a = tmp_path / "a.npz"
+        _write_x1_cache(path_a, ref_a)
+        n_ref = ref_a.shape[0]
+        n_pad = n_ref + 9
+        padded = np.zeros((n_pad, 3), dtype=np.float64)
+        padded[:n_ref] = ref_a
+        rng = np.random.default_rng(7)
+        terminal = padded[None] + 0.02 * rng.standard_normal((4, n_pad, 3))
+        case = _make_two_state_case(ref_a, ref_a, path_a=str(path_a), path_b=str(path_a))
+        references = {"A": ref_a}
+        cv_values = compute_case_cv_values(terminal, case, references)
+        assert np.all(np.isfinite(cv_values["rmsd_to_A"]))
+
+    def test_narrow_terminal_padded_to_reference_width(self, tmp_path: Path) -> None:
+        ref_a = _ref_a()
+        path_a = tmp_path / "a.npz"
+        _write_x1_cache(path_a, ref_a)
+        n_ref = ref_a.shape[0]
+        n_term = n_ref - 2
+        rng = np.random.default_rng(11)
+        terminal = ref_a[:n_term][None] + 0.02 * rng.standard_normal((3, n_term, 3))
+        case = _make_two_state_case(ref_a, ref_a, path_a=str(path_a), path_b=str(path_a))
+        references = {"A": ref_a}
+        cv_values = compute_case_cv_values(terminal, case, references)
+        assert np.all(np.isfinite(cv_values["rmsd_to_A"]))
+
     def test_per_state_rmsd_ranks_frames(self, tmp_path: Path) -> None:
         rng = np.random.default_rng(42)
         ref_a = _ref_a()

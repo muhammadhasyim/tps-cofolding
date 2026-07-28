@@ -297,6 +297,8 @@ def build_boltz_inference_session(
     boltz_all_atom: bool = False,
     extend_all_atom: bool | None = None,
     multiplicity: int = 1,
+    feats_perturbation: Any | None = None,
+    z_affine_fn: Any | None = None,
 ) -> BoltzInferenceBundle:
     """Load Boltz-2 from checkpoint, preprocess ``yaml_path``, and build a :class:`BoltzSamplerCore`.
 
@@ -495,7 +497,7 @@ def build_boltz_inference_session(
             apply_score_model_variant,
             parse_denoiser_variant_config,
         )
-        from tps_cofolding.training.denoiser_distillation import snapshot_vanilla_score_model
+        from tps_cofolding.core.inference.vanilla_score_snapshot import snapshot_vanilla_score_model
 
         dv_cfg = parse_denoiser_variant_config(denoiser_variant)
         if dv_cfg.variant == "equiformer":
@@ -505,7 +507,11 @@ def build_boltz_inference_session(
         apply_score_model_variant(model, dv_cfg)
 
     atom_mask, network_kwargs = boltz2_trunk_to_network_kwargs(
-        model, batch, recycling_steps=recycling_steps
+        model,
+        batch,
+        recycling_steps=recycling_steps,
+        feats_perturbation=feats_perturbation,
+        z_affine_fn=z_affine_fn,
     )
     for k, v in list(network_kwargs.items()):
         if hasattr(v, "to"):

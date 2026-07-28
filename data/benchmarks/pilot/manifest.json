@@ -2,8 +2,22 @@
   "description": "Figure 6 transfer pilots (ConforNets-style alternate functional states)",
   "status": {
     "pilot_chignolin_multistate": "runnable",
-    "pilot_kinase_dfg_in_out": "deferred",
-    "pilot_cryptic_apo_holo": "deferred"
+    "pilot_kinase_dfg_in_out": "ready_after_prep",
+    "pilot_cryptic_apo_holo": "ready_after_prep"
+  },
+  "oneopes_score_tempering": {
+    "pilot_kinase_dfg_in_out": {
+      "prep": "scripts/prep_pilot_kinase_dfg.py",
+      "campaign": "data/campaigns/studies/oneopes_kinase_dfg_score_tempering_aggressive.yaml",
+      "launch": "scripts/run_kinase_dfg_score_tempering_cuda0.sh",
+      "pdbs": ["2SRC", "1Y57"]
+    },
+    "pilot_cryptic_apo_holo": {
+      "prep": "scripts/prep_pilot_cryptic_apo_holo.py",
+      "campaign": "data/campaigns/studies/oneopes_cryptic_score_tempering_aggressive.yaml",
+      "launch": "scripts/run_cryptic_score_tempering_cuda1.sh",
+      "pdbs": ["1EXM", "1HA3"]
+    }
   },
   "cases": [
     {
@@ -15,13 +29,15 @@
       "id": "pilot_kinase_dfg_in_out",
       "yaml": "kinase_dfg_in_out.yaml",
       "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml",
-      "status": "deferred"
+      "status": "ready_after_prep",
+      "note": "Run scripts/prep_pilot_kinase_dfg.py before suite TPS or OneOPES launch"
     },
     {
       "id": "pilot_cryptic_apo_holo",
       "yaml": "cryptic_apo_holo.yaml",
       "eval_campaign": "data/campaigns/eval/mdd_tps_boltz_eval.yaml",
-      "status": "deferred"
+      "status": "ready_after_prep",
+      "note": "Run scripts/prep_pilot_cryptic_apo_holo.py before suite TPS or OneOPES launch"
     }
   ]
 }

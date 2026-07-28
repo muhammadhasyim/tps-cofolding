@@ -1,0 +1,23 @@
+[
+  {
+    "system_id": "fs-3ifa_A-5et5_A",
+    "pdb1": "3IFA_A",
+    "pdb2": "5ET5_A",
+    "RMSD": "2.2752342",
+    "TM-score": "0.8397190138509966"
+  },
+  {
+    "system_id": "fs-4nc9_C-4n9w_A",
+    "pdb1": "4NC9_C",
+    "pdb2": "4N9W_A",
+    "RMSD": "6.1794133",
+    "TM-score": "0.8292820364284765"
+  },
+  {
+    "system_id": "fs-4rwn_A-4rwq_B",
+    "pdb1": "4RWN_A",
+    "pdb2": "4RWQ_B",
+    "RMSD": "3.7698925",
+    "TM-score": "0.886683302128092"
+  }
+]

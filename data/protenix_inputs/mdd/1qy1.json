@@ -1,0 +1,20 @@
+[
+  {
+    "name": "1qy1",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "EEASSTGRNFNVEKINGEWHTIILASDKREKIEDNGNFRLFLEQIHVLEKSLVLKFHTVRDEECSELSMVADKTEKAGEYSVTYDGFNTFTIPKTDYDNFLMAHLINEKDGETFQLMGLYGREPDLSSDIKERFAQLCEEHGILRENIIDLSNANRC",
+          "count": 1
+        }
+      },
+      {
+        "ligand": {
+          "ligand": "CCD_PRZ",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

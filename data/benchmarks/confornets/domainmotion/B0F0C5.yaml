@@ -1,0 +1,24 @@
+id: confornets_domainmotion_B0F0C5
+tier: multistate
+description: Imported ConforNets domainmotion / B0F0C5
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: third_party/confornets/assets/domainmotion/test_cases/B0F0C5/reference/6PQN_A.pdb
+  state2:
+    native_x1_npz: third_party/confornets/assets/domainmotion/test_cases/B0F0C5/reference/6PQX_A.pdb
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+thresholds:
+  rmsd_success_a: 3.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    cv: rmsd_to_state1
+    tau_a: 3.0
+  state2:
+    cv: rmsd_to_state2
+    tau_a: 3.0

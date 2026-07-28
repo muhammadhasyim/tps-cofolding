@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -23,7 +22,6 @@ from tests.parity.opes_parity_utils import (  # noqa: E402
     default_scenarios,
     drive_cv_stream_plumed,
     drive_cv_stream_torch,
-    golden_path,
     kernel_arrays_torch,
     make_bias_grid_1d,
     save_golden,

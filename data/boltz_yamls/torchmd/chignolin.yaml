@@ -1,9 +1,1 @@
-# torchmd-protein-thermodynamics benchmark: chignolin (PDB 1UAO, 10 residues)
-# No explicit ``msa`` key: campaigns with ``system.use_msa_server: true`` fetch a
-# ColabFold MSA at prep time (upstream ``boltz predict --use_msa_server`` default
-# behavior). ``msa: empty`` would force single-sequence mode regardless.
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: GYDPETGTWG
+../pilot/chignolin.yaml

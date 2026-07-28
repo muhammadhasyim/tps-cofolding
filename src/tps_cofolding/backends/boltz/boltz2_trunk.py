@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -165,8 +166,21 @@ def boltz2_trunk_to_network_kwargs(
     feats: dict[str, Any],
     *,
     recycling_steps: int = 3,
+    feats_perturbation: Any | None = None,
+    z_affine_fn: Callable[[Tensor], Tensor] | None = None,
 ) -> tuple[Tensor, dict[str, Any]]:
     """Pairformer + ``diffusion_conditioning`` only (mirrors ``Boltz2.forward`` before ``sample``).
+
+    Parameters
+    ----------
+    feats_perturbation
+        Optional :class:`~tps_cofolding.backends.conditioning.ConditioningPerturbation`
+        applied to ``feats`` **before** the trunk (MSA / Pairformer). Required for
+        shallow-MSA and AFsample3-style models so the trunk sees the perturbed
+        conditioning rather than a silent post-hoc no-op.
+    z_affine_fn
+        Optional ``z -> z'`` applied after the MSA module and before Pairformer
+        (ConforNet channel affine). Called once per recycling step on the current ``z``.
 
     Returns
     -------
@@ -176,6 +190,11 @@ def boltz2_trunk_to_network_kwargs(
         Argument for :class:`~tps_cofolding.backends.boltz.gpu_core.BoltzSamplerCore` via
         :func:`~tps_cofolding.backends.boltz.utils.build_network_condition_kwargs`.
     """
+    if feats_perturbation is not None:
+        from tps_cofolding.backends.conditioning import apply_feats_perturbation
+
+        feats = apply_feats_perturbation(feats, feats_perturbation)
+
     model.eval()
     device = next(model.parameters()).device
     feats = transfer_inference_batch_to_device(feats, device)
@@ -217,6 +236,9 @@ def boltz2_trunk_to_network_kwargs(
                     else model.msa_module
                 )
                 z = z + msa_m(z, s_inputs, feats, use_kernels=model.use_kernels)
+                if z_affine_fn is not None:
+                    # ConforNet-style channel affine after MSA, before Pairformer.
+                    z = z_affine_fn(z)
                 pf = (
                     model.pairformer_module._orig_mod
                     if model.is_pairformer_compiled and not model.training

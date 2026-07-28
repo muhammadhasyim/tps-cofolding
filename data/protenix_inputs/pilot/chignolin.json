@@ -1,0 +1,14 @@
+[
+  {
+    "name": "chignolin",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "GYDPETGTWG",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

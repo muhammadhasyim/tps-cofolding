@@ -37,6 +37,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPES_SRC_DIR="${REPO_ROOT}/third_party/plumed2/src/opes"
 CACHE_ROOT="${TPS_COFOLDING_CACHE_ROOT:-${REPO_ROOT}/.cache}"
 OUT_LIB="${TPS_COFOLDING_PLUMED_OPES_LIB:-${CACHE_ROOT}/plumed_modules/Opes.so}"
+DEFAULT_RUNTIME_PREFIX="${REPO_ROOT}/.pixi/envs/default"
 
 if [ -z "${CONDA_PREFIX:-}" ]; then
   echo "ERROR: CONDA_PREFIX is not set. Run this inside the pixi environment that" >&2
@@ -54,9 +55,15 @@ fi
 # against are the runtime env's (default: the "gpu" env actually used to run
 # tps-cofolding), which may differ from CONDA_PREFIX when this script is
 # invoked via `pixi run -e plumed-build` (a separate env/prefix from "gpu").
-RUNTIME_PREFIX="${TPS_COFOLDING_PLUMED_RUNTIME_PREFIX:-${REPO_ROOT}/.cache/plumed_mpi}"
+# Default to the serial gpu env kernel (pixi activation PLUMED_KERNEL), NOT
+# .cache/plumed_mpi — linking against MPI when runtime uses serial causes
+# undefined-symbol failures at plugin load.
+RUNTIME_PREFIX="${TPS_COFOLDING_PLUMED_RUNTIME_PREFIX:-${DEFAULT_RUNTIME_PREFIX}}"
 if [ ! -f "${RUNTIME_PREFIX}/lib/libplumedKernel.so" ]; then
-  RUNTIME_PREFIX="${REPO_ROOT}/.pixi/envs/default"
+  RUNTIME_PREFIX="${REPO_ROOT}/.pixi/envs/gpu"
+fi
+if [ ! -f "${RUNTIME_PREFIX}/lib/libplumedKernel.so" ] && [ -n "${CONDA_PREFIX:-}" ]; then
+  RUNTIME_PREFIX="${CONDA_PREFIX}"
 fi
 if [ -n "${PLUMED_KERNEL:-}" ] && [ -f "${PLUMED_KERNEL}" ]; then
   PLUMED_KERNEL_LIB="${PLUMED_KERNEL}"
@@ -67,6 +74,14 @@ fi
 if [ ! -f "${PLUMED_KERNEL_LIB}" ]; then
   echo "ERROR: PLUMED kernel not found at ${PLUMED_KERNEL_LIB}" >&2
   exit 1
+fi
+PLUMED_CONFIG="${RUNTIME_PREFIX}/lib/plumed/src/config/config.txt"
+if [ -f "${PLUMED_CONFIG}" ]; then
+  if grep -qi '^has mpi on' "${PLUMED_CONFIG}"; then
+    echo "  kernel MPI    : on"
+  else
+    echo "  kernel MPI    : off (serial — matches default pixi gpu env)"
+  fi
 fi
 PLUMED_INCLUDEDIR="${RUNTIME_PREFIX}/include"
 COMPILE_OPTS_SH="${RUNTIME_PREFIX}/lib/plumed/src/config/compile_options.sh"

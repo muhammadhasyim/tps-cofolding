@@ -12,6 +12,8 @@ system:
   boltz_inference_dtype: bfloat16
   boltz_activation_checkpointing: true
   boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
   name: mdd_tps_boltz_eval
 amber:
   ff_name: ff99SBildn

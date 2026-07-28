@@ -62,7 +62,12 @@ class FakeBoltzCore:
         atom_coords: torch.Tensor,
         start_step: int,
         end_step: int,
+        *,
+        noise_scale: float = 1.0,
+        score_scale: float = 1.0,
+        schedule_power: float = 2.0,
     ) -> tuple[list[torch.Tensor], list, list, list, list[dict[str, Any]]]:
+        del noise_scale, score_scale, schedule_power
         if self._schedule is None:
             self.build_schedule()
         traj = [atom_coords.clone()]

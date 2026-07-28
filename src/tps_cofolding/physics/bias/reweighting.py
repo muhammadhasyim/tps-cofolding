@@ -106,8 +106,16 @@ def _colvar_from_dict(colvar: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, n
 
 
 def _opes_on_the_fly_weights(bias_kbt: np.ndarray) -> np.ndarray:
-    w = np.exp(np.clip(bias_kbt, -700.0, 700.0))
-    return w
+    """Stable on-the-fly OPES weights ``w ∝ exp(bias_kbt)``.
+
+    Subtracts ``max(bias_kbt)`` before exponentiating so ESS is invariant to
+    an overall shift (and large positive bias values do not overflow).
+    """
+    logw = np.asarray(bias_kbt, dtype=np.float64).reshape(-1)
+    if logw.size == 0:
+        return logw
+    shifted = logw - float(np.max(logw))
+    return np.exp(np.clip(shifted, -700.0, 0.0))
 
 
 def _restraint_weights(

@@ -1,0 +1,23 @@
+{
+  "queries": {
+    "1dzm": {
+      "chains": [
+        {
+          "molecule_type": "protein",
+          "chain_ids": [
+            "A"
+          ],
+          "sequence": "PFELSGKWITSYIGSSDLEKIGENAPFQVFMRSIEFDDKESKVYLNFFSKENGICEEFSLIGTKQEGNTYDVNYAGNNKFVVSYASETALIISNINVDEEGDKTIMTGLLGKGTDIEDQDLEKFKEVTRENGIPEENIVNIIERDDCPA"
+        },
+        {
+          "molecule_type": "ligand",
+          "chain_ids": [
+            "B"
+          ],
+          "ccd_codes": "BZM"
+        }
+      ],
+      "use_msas": true
+    }
+  }
+}

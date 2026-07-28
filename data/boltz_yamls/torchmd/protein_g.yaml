@@ -1,7 +1,0 @@
-# torchmd-protein-thermodynamics benchmark: protein_g (PDB 1MI0, 56 residues)
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: TTYKLILNGKTLKGETTTEAVDAATAEKVFKQYANDNGVDGEWTYDAATKTFTVTE
-      msa: empty

@@ -1,0 +1,21 @@
+{
+  "n_manifests": 21,
+  "benchmarks": [
+    "crypticpocket",
+    "domainmotion",
+    "foldswitching",
+    "membrane",
+    "ood60",
+    "gpcr",
+    "kinases"
+  ],
+  "tau_a": {
+    "crypticpocket": 1.0,
+    "domainmotion": 3.0,
+    "ood60": 3.0,
+    "membrane": 2.0,
+    "foldswitching": 3.0,
+    "gpcr": 2.0,
+    "kinases": 2.0
+  }
+}

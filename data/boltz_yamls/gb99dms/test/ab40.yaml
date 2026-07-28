@@ -1,7 +1,0 @@
-# GB99dms disordered: ab40 (1 chain(s), 40 residues)
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: DAEFRHDSGYEVHHQKLVFFAEDVGSNKGAIIGLMVGGVV
-      msa: empty

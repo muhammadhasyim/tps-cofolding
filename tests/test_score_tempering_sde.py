@@ -117,6 +117,33 @@ def test_splice_preserves_score_stats() -> None:
     )
 
 
+def test_splice_path_fills_missing_suffix_score_stats() -> None:
+    """Heun score-tempering suffixes may omit (L_k, Q_k) on zero-churn steps."""
+    prefix = TPSPath(
+        trajectory=torch.zeros(4, 1, 2, 3),
+        sigmas=torch.linspace(1.0, 0.1, 4),
+        step_score_linear=torch.tensor([0.1, 0.2, 0.25], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([1.0, 1.1, 1.15], dtype=torch.float64),
+    )
+    suffix = TPSPath(
+        trajectory=torch.ones(3, 1, 2, 3),
+        sigmas=torch.linspace(0.5, 0.0, 3),
+        step_score_linear=None,
+        step_score_quadratic=None,
+    )
+    merged = _splice_path(prefix, suffix, shoot_index=2)
+    assert merged.step_score_linear is not None
+    assert torch.allclose(
+        merged.step_score_linear,
+        torch.tensor([0.1, 0.2, 0.0, 0.0], dtype=torch.float64),
+    )
+    assert merged.step_score_quadratic is not None
+    assert torch.allclose(
+        merged.step_score_quadratic,
+        torch.tensor([1.0, 1.1, 0.0, 0.0], dtype=torch.float64),
+    )
+
+
 def test_replica_exchange_cross_gamma_ratio() -> None:
     path_i = TPSPath(
         trajectory=torch.zeros(2, 1, 1, 3),

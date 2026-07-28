@@ -14,7 +14,7 @@ from typing import Any
 import torch
 
 from tps_cofolding.data.prep.pool_spec import PoolSpec
-from tps_cofolding.training.bm_target_pool import (
+from tps_cofolding.data.native_targets.bm_target_pool import (
     download_rcsb_pdb,
     ensure_native_x1_cache,
     ensure_plinder_native_x1_cache,
@@ -68,7 +68,7 @@ def build_native_x1_cache(
             reference_pdb=str(record.get("reference_pdb", "")),
             force_rebuild=force_rebuild,
         )
-        from tps_cofolding.training.bm_target_pool import assert_native_x1_cache_aligned
+        from tps_cofolding.data.native_targets.bm_target_pool import assert_native_x1_cache_aligned
 
         return assert_native_x1_cache_aligned(
             cache_path=spec.x1_cache_path_for(name),
@@ -81,9 +81,9 @@ def build_native_x1_cache(
             load_bioassembly_for_pdb,
             load_native_x1_from_bioassembly,
         )
-        from tps_cofolding.training.bm_target_pdb import load_x1_cache, save_x1_cache
-        from tps_cofolding.training.bm_target_holo import X1_CACHE_VERSION
-        from tps_cofolding.training.h_placement_provenance import (
+        from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache, save_x1_cache
+        from tps_cofolding.data.native_targets.bm_target_holo import X1_CACHE_VERSION
+        from tps_cofolding.data.native_targets.h_placement_provenance import (
             provenance_for_structure_backend,
         )
 
@@ -109,7 +109,7 @@ def build_native_x1_cache(
             target_name=name,
             h_provenance=provenance_for_structure_backend("protenix_bioassembly"),
         )
-        from tps_cofolding.training.bm_target_pool import assert_native_x1_cache_aligned
+        from tps_cofolding.data.native_targets.bm_target_pool import assert_native_x1_cache_aligned
 
         return assert_native_x1_cache_aligned(
             cache_path=cache_path, bundle=bundle, target_name=name
@@ -127,7 +127,7 @@ def build_native_x1_cache(
             cache_dir=spec.x1_dir,
             force_rebuild=force_rebuild,
         )
-        from tps_cofolding.training.bm_target_pool import assert_native_x1_cache_aligned
+        from tps_cofolding.data.native_targets.bm_target_pool import assert_native_x1_cache_aligned
 
         return assert_native_x1_cache_aligned(
             cache_path=spec.x1_cache_path_for(name),

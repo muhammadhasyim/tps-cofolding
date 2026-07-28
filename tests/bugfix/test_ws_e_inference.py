@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 import torch
 
-from tps_cofolding.backends.boltz import inference as inf
 from tps_cofolding.backends.boltz.inference import (
     BoltzInferenceBundle,
     _move_container_tensors_to_cpu,

@@ -201,7 +201,7 @@ def run_x1_step(
         if spec.amber_artifact_dir is not None and not opts.skip_bake:
             x1_path = cache_path
             if x1_path.is_file():
-                from tps_cofolding.training.bm_target_pdb import load_x1_cache
+                from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
 
                 x1_cached, mask_cached, _, _ = load_x1_cache(x1_path)
                 n_real = int(mask_cached.reshape(-1).sum().item())

@@ -83,8 +83,6 @@ def _resolve_native_reference_state(
 
 from tps_cofolding.evaluation.tps.cv_setup import (
     assert_kernel_native_atom_consistency,
-    kernel_atom_count,
-    native_atom_count,
 )
 
 

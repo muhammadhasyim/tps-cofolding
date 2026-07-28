@@ -101,10 +101,26 @@ def _build_eval_context(
                 f"cv_reference_state {case.cv_reference_state!r} not in references "
                 f"{sorted(references)}"
             )
+    from tps_cofolding.evaluation.tps.cv_setup import ensure_suite_native_references
+
+    references = ensure_suite_native_references(
+        session,
+        case,
+        references,
+        repo_root=root,
+        target=target_name,
+    )
     native_ref_state = _resolve_native_reference_state(case, references)
     native_ang = references[native_ref_state]
+    native_cache_path = resolve_repo_path(
+        case.references[native_ref_state].native_x1_npz,
+        root=root,
+    )
     assert_kernel_native_atom_consistency(
-        session, native_ang, target=target_name
+        session,
+        native_ang,
+        target=target_name,
+        native_cache_path=native_cache_path,
     )
 
     opes_cv = tuple(case.cv) if case.cv else ("ligand_rmsd", "ligand_contacts")

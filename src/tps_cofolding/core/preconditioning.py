@@ -27,7 +27,7 @@ def _atom_mask_3d(
     atom_mask: torch.Tensor | None,
     coords: torch.Tensor,
 ) -> torch.Tensor | None:
-    from tps_cofolding.training.shared.atom_mask import atom_mask_3d
+    from tps_cofolding.core.rollout_support.atom_mask import atom_mask_3d
 
     return atom_mask_3d(atom_mask, coords)
 
@@ -200,7 +200,7 @@ def _per_sample_n_real(
     dtype: torch.dtype,
 ) -> torch.Tensor:
     if atom_mask is not None:
-        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+        from tps_cofolding.core.rollout_support.atom_mask import expand_atom_mask
 
         mask_bn = expand_atom_mask(atom_mask, batch_size)
         return mask_bn.float().sum(dim=1).clamp(min=1.0) * float(n_dims)
@@ -385,7 +385,7 @@ def bms_target_residual_rms_sq(
     mask_3d = _atom_mask_3d(atom_mask, res)
     if mask_3d is not None:
         res = res * mask_3d
-        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+        from tps_cofolding.core.rollout_support.atom_mask import expand_atom_mask
 
         n_atoms = expand_atom_mask(atom_mask, res.shape[0]).float().sum(dim=1).clamp(min=1.0)
         per_sample = (res.pow(2).sum(dim=(1, 2))) / (n_atoms * 3.0)
@@ -833,7 +833,7 @@ def compute_bms_control_batch_stats(
     if mask_3d is not None:
         x = x * mask_3d
         zt = zt * mask_3d
-        from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+        from tps_cofolding.core.rollout_support.atom_mask import expand_atom_mask
 
         n_elem = (
             expand_atom_mask(atom_mask, x.shape[0]).float().sum(dim=1).clamp(min=1.0) * 3.0

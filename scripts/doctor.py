@@ -65,15 +65,28 @@ def _check_plumed_kernel() -> tuple[bool, str]:
 
 
 def _check_opes_plugin() -> tuple[bool, str]:
-    from tps_cofolding.physics.bias.plumed_md import default_opes_module_path
+    from tps_cofolding.physics.bias.plumed_md import (
+        PlumedMDSession,
+        default_opes_module_path,
+    )
 
     path = default_opes_module_path()
-    if path.is_file():
-        return True, f"plumed OPES plugin: OK ({path})"
-    return False, (
-        f"plumed OPES plugin: MISSING at {path}. "
-        "Build once with: pixi run -e plumed-build bash scripts/build_plumed_opes.sh"
-    )
+    if not path.is_file():
+        return False, (
+            f"plumed OPES plugin: MISSING at {path}. "
+            "Build once with: pixi run build-plumed-opes-serial"
+        )
+    try:
+        session = PlumedMDSession(("cv",), kbt=2.5, n_atoms=0)
+        session.load_module(path)
+        session.finalize()
+    except Exception as exc:  # noqa: BLE001
+        return False, (
+            f"plumed OPES plugin: present at {path} but failed to load ({exc}). "
+            "Rebuild with: pixi run build-plumed-opes-serial "
+            "(must link against the same serial kernel as pixi gpu env)"
+        )
+    return True, f"plumed OPES plugin: OK (loads from {path})"
 
 
 def _check_cuda() -> tuple[bool, str]:

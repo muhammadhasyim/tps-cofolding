@@ -32,7 +32,7 @@ def _resolve_target_name(campaign_cfg: dict[str, Any], target: str | None) -> st
 
 def _resolve_native_ang(campaign_cfg: dict[str, Any], target_name: str) -> Any:
     from tps_cofolding.evaluation.mdd_fes import load_native_coords_angstrom
-    from tps_cofolding.evaluation.tps.studies._kernel_build import _resolve_benchmark, _resolve_native_cache_dir, _resolve_topo_npz
+    from tps_cofolding.evaluation.tps.studies._kernel_build import _resolve_benchmark, _resolve_native_cache_dir
 
     benchmark = _resolve_benchmark(campaign_cfg)
     cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)

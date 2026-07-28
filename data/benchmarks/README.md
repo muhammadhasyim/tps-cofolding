@@ -13,6 +13,8 @@ Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchma
 | `hero/mek1_fzc_7xlp.yaml` | Figure 1 hero (MEK1/FZC 7XLP four-basin landscape) |
 | `pilot/*.yaml` | Transfer pilots: kinase DFG-in/out, cryptic apo/holo (Figure 6) |
 | `pilot/chignolin_multistate.yaml` | **Runnable** F6 pilot (chignolin folded/extended; TorchMD CVs) |
+| `pilot/kinase_dfg_in_out.yaml` | Src DFG-in/out (`2SRC`/`1Y57`); prep then OneOPES score tempering |
+| `pilot/cryptic_apo_holo.yaml` | EF-Tu apo/holo (`1EXM`/`1HA3`); prep then OneOPES score tempering |
 | `trypsin/benzamidine.yaml` | Trypsin thermodynamics case (Figure 4 funnel MetaD) |
 
 ## Figure status (paper suite)
@@ -24,7 +26,7 @@ Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchma
 | F3 | MD reference FES | `scripts/paper_generate_reference_fes.py` |
 | F4 | Trypsin funnel MetaD | Prep `scripts/prep_trypsin_benzamidine.py`; run `scripts/paper_run_funnel_metad.py` |
 | F5 | Memorization SuCOS | `scripts/paper_run_memorization_panel.py --score-only` after F3 |
-| F6 | Transfer pilots | **Chignolin multistate runnable**; kinase/cryptic placeholders deferred |
+| F6 | Transfer pilots | **Chignolin multistate runnable**; kinase/cryptic ready after prep (see OneOPES below) |
 
 ## Paper batch scripts
 
@@ -51,6 +53,47 @@ pixi run python scripts/paper_run_hero.py --dry-run
 pixi run python scripts/prep_trypsin_benzamidine.py
 pixi run python scripts/paper_run_funnel_metad.py --dry-run
 ```
+
+## Score-tempering OneOPES (applicability systems)
+
+Replica-exchange score tempering (`replicas.mode: score_tempering`) for kinase DFG,
+cryptic apo/holo, and MEK1/FZC — same production pattern as chignolin/trypsin.
+
+```bash
+# 1) Kinase DFG (Src 2SRC / 1Y57)
+pixi run python scripts/prep_pilot_kinase_dfg.py --device cuda:0
+bash scripts/run_kinase_dfg_score_tempering_cuda0.sh
+# smoke: N_ROUNDS=200 bash scripts/run_kinase_dfg_score_tempering_cuda0.sh
+
+# 2) Cryptic apo/holo (EF-Tu 1EXM / 1HA3)
+pixi run python scripts/prep_pilot_cryptic_apo_holo.py --device cuda:0
+bash scripts/run_cryptic_score_tempering_cuda1.sh
+
+# 3) MEK1/FZC (7XLP)
+pixi run python scripts/prep_hero_mek1_fzc_7xlp.py
+pixi run python scripts/prep_mek1_heavy_native.py
+bash scripts/run_mek1_score_tempering_cuda0.sh
+```
+
+Campaigns live under `data/campaigns/studies/oneopes_*_score_tempering_aggressive.yaml`.
+Offline model FES: `scripts/eval_oneopes_model_cv_fes.py --campaign-yaml ...`.
+
+### SLURM (any free GPU; does not touch local interactive jobs)
+
+```bash
+# Smoke (4h, gpu48) then 7-day production (gpu168) with afterok dependency.
+# Partitions: l40s_public,h200_public,a100_chemistry (same idea as cav-hoomd).
+bash scripts/slurm/submit_oneopes_score_tempering_studies.sh
+
+# Smoke only / dry-run / subset:
+SMOKE_ONLY=1 bash scripts/slurm/submit_oneopes_score_tempering_studies.sh
+DRY_RUN=1 bash scripts/slurm/submit_oneopes_score_tempering_studies.sh
+SYSTEMS="kinase mek1" bash scripts/slurm/submit_oneopes_score_tempering_studies.sh
+
+squeue -u $USER
+ls logs/slurm/oneopes_st_*.out
+```
+
 
 ## Baseline CLI (B0/B1/B2)
 

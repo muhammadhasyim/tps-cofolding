@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 import logging
-import warnings
 from collections.abc import Callable
 from typing import Any
 
 import torch
 import torch.nn as nn
 
-from tps_cofolding.training.adapter_types import (
+from tps_cofolding.core.rollout_support.adapter_types import (
     normalize_control_adapter_type,
     resolve_trunk_amber_mode,
 )
 from tps_cofolding.core.bridge import AdjointNoiseSchedule
 from tps_cofolding.core.controller import BoltzAdjointController
-from tps_cofolding.training.adjoint_symmetry import AdjointSymmetryConfig
+from tps_cofolding.core.rollout_support.adjoint_symmetry import AdjointSymmetryConfig
 
 logger = logging.getLogger(__name__)
 

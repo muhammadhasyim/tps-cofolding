@@ -31,7 +31,16 @@ def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
 
 @dataclass(frozen=True)
 class TPSPath:
-    """One denoising trajectory with an EDM-style sigma ladder."""
+    """One denoising trajectory with an EDM-style sigma ladder.
+
+    Optional Level-C tilt bookkeeping (in addition to legacy score-tempering
+    ``(L_k, Q_k)``):
+
+    * ``step_tilt_logw`` — per-step composite RN increments (shape ``(L,)`` or
+      ``(L, B)``).
+    * ``ancestor_indices`` — cSMC genealogy for Particle-Gibbs shooting,
+      shape ``(n_resample_events, N_particles)``.
+    """
 
     trajectory: torch.Tensor
     sigmas: torch.Tensor
@@ -42,6 +51,8 @@ class TPSPath:
     step_logw: torch.Tensor | None = None
     step_score_linear: torch.Tensor | None = None
     step_score_quadratic: torch.Tensor | None = None
+    step_tilt_logw: torch.Tensor | None = None
+    ancestor_indices: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -104,6 +115,21 @@ class TPSPath:
                 )
             if self.step_score_quadratic is not None and int(self.step_score_quadratic.shape[0]) != n_stats:
                 raise ValueError("step_score_linear and step_score_quadratic length mismatch")
+        if self.step_tilt_logw is not None:
+            if self.step_tilt_logw.ndim not in (1, 2):
+                raise ValueError(
+                    f"step_tilt_logw must be 1-D or 2-D, got {tuple(self.step_tilt_logw.shape)}"
+                )
+            if int(self.step_tilt_logw.shape[0]) != n_steps:
+                raise ValueError(
+                    f"step_tilt_logw length {self.step_tilt_logw.shape[0]} != n_steps {n_steps}",
+                )
+        if self.ancestor_indices is not None:
+            if self.ancestor_indices.ndim != 2:
+                raise ValueError(
+                    f"ancestor_indices must be (n_events, N_particles), "
+                    f"got {tuple(self.ancestor_indices.shape)}"
+                )
 
     @property
     def n_steps(self) -> int:
@@ -155,6 +181,8 @@ class TPSPath:
             step_logw=_mv(self.step_logw),
             step_score_linear=_mv(self.step_score_linear),
             step_score_quadratic=_mv(self.step_score_quadratic),
+            step_tilt_logw=_mv(self.step_tilt_logw),
+            ancestor_indices=_mv(self.ancestor_indices),
         )
 
     @property

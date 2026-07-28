@@ -43,6 +43,6 @@ bias:
   cvs: [rmsd_to_bound, ligand_contacts]
 study:
   native_cache_dir: cache/bm_targets/hero
-  topo_npz: cache/boltz_prep/hero/mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
+  topo_npz: cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
   n_mc_steps: 400
   seed: 42

@@ -7,7 +7,6 @@ import torch
 from tps_cofolding.evaluation.tps.replica_exchange import ScaledExploreBias
 from tps_cofolding.physics.bias.walls import (
     CompositeBias,
-    OneSidedWallBias,
     WallSpec,
     build_wall_biases,
 )

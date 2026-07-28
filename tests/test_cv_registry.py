@@ -11,7 +11,6 @@ import torch
 from tps_cofolding.backends.boltz.cv_geometric import (
     distance_from_coords,
     radius_of_gyration_from_coords,
-    torsion_from_coords,
 )
 from tps_cofolding.physics.bias.cv_registry import (
     build_cv,

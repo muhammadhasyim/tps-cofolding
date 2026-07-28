@@ -30,7 +30,31 @@ def native_atom_count(native_ang: np.ndarray) -> int:
     raise ValueError(f"native coords must be (N,3) or (1,N,3); got shape {native.shape}")
 
 
+def native_real_atom_count(
+    native_ang: np.ndarray,
+    native_cache_path: object | None = None,
+) -> int:
+    """Return the number of real (non-padding) atoms in a native reference."""
+    if native_cache_path is not None:
+        path = Path(native_cache_path)
+        if path.is_file():
+            from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
+
+            _, mask, _, _ = load_x1_cache(path)
+            return int(mask.reshape(-1).sum().item())
+    return native_atom_count(native_ang)
+
+
+def _window_padded_atom_count(n_real: int) -> int:
+    from tps_cofolding.backends.boltz.all_atom_batch import ATOMS_PER_WINDOW
+
+    return ((int(n_real) - 1) // ATOMS_PER_WINDOW + 1) * ATOMS_PER_WINDOW
+
+
 def kernel_atom_count(session: object) -> int:
+    n_real = getattr(session, "n_real", None)
+    if n_real is not None and int(n_real) > 0:
+        return int(n_real)
     atom_mask = getattr(session, "atom_mask", None)  # type: ignore[attr-defined]
     if atom_mask is not None:
         return int(atom_mask.shape[-1])
@@ -46,15 +70,63 @@ def assert_kernel_native_atom_consistency(
     native_ang: np.ndarray,
     *,
     target: str,
+    native_cache_path: object | None = None,
 ) -> None:
     """Fail fast when TPS kernel atom width disagrees with native reference caches."""
-    n_native = native_atom_count(native_ang)
+    n_native_rows = native_atom_count(native_ang)
+    n_native_real = native_real_atom_count(native_ang, native_cache_path)
     n_kernel = kernel_atom_count(session)
-    if n_kernel != n_native:
+    bundle = getattr(session, "bundle", None)
+    aa_topo = getattr(bundle, "all_atom_topology", None) if bundle is not None else None
+    if aa_topo is not None:
+        if n_kernel != n_native_real:
+            raise RuntimeError(
+                f"Atom-count mismatch for {target}: kernel={n_kernel} "
+                f"native_real={n_native_real} native_rows={n_native_rows}. "
+                "Rebuild native X1* with all-atom inventory or disable boltz_all_atom."
+            )
+    elif n_kernel not in {n_native_real, n_native_rows}:
         raise RuntimeError(
-            f"Atom-count mismatch for {target}: kernel={n_kernel} native_x1={n_native}. "
+            f"Atom-count mismatch for {target}: kernel={n_kernel} "
+            f"native_real={n_native_real} native_rows={n_native_rows}. "
             "Rebuild native X1* with all-atom inventory or disable boltz_all_atom."
         )
+    if n_native_rows != n_kernel:
+        expected_pad = _window_padded_atom_count(n_kernel)
+        if n_native_rows not in {n_kernel, expected_pad}:
+            raise RuntimeError(
+                f"Native row width mismatch for {target}: kernel={n_kernel} "
+                f"native_rows={n_native_rows} expected_pad={expected_pad}."
+            )
+    # Optional layout-id check when both sides expose atom keys / sidecar.
+    from tps_cofolding.backends.atom_layout import (
+        layout_fingerprint,
+        read_layout_sidecar,
+        strict_layout_enabled,
+    )
+
+    backend_keys = getattr(session, "backend_atom_keys", None) or getattr(
+        session, "boltz_atom_keys", None
+    )
+    if backend_keys is None:
+        bundle = getattr(session, "bundle", None)
+        aa = getattr(bundle, "all_atom_topology", None) if bundle is not None else None
+        if aa is not None:
+            backend_keys = getattr(aa, "atom_keys", None)
+    if native_cache_path is not None and backend_keys is not None:
+        sidecar = read_layout_sidecar(native_cache_path)  # type: ignore[arg-type]
+        actual = layout_fingerprint(backend_keys)
+        if sidecar is None:
+            if strict_layout_enabled():
+                raise RuntimeError(
+                    f"layout sidecar missing for {target} under TPS_STRICT_LAYOUT"
+                )
+        elif str(sidecar.get("fingerprint", "")) not in {"", actual}:
+            raise RuntimeError(
+                f"layout fingerprint mismatch for {target}: "
+                f"native={str(sidecar.get('fingerprint', ''))[:16]}… "
+                f"kernel={actual[:16]}…"
+            )
 
 
 def _resolve_holo_pdb_for_target(
@@ -66,6 +138,12 @@ def _resolve_holo_pdb_for_target(
     from tps_cofolding.evaluation.mdd_fes import find_target, resolve_repo_path
 
     name = str(target_name).strip().lower()
+    if name == "chignolin":
+        chignolin_ref = (
+            repo_root / "third_party/OneOPES/Chignolin/OneOPES/0/chignolin-ref.pdb"
+        )
+        if chignolin_ref.is_file():
+            return chignolin_ref
     holo_pdb = resolve_repo_path(Path(structures_dir) / f"{name}.pdb", repo_root=repo_root)
     if holo_pdb.is_file():
         return holo_pdb
@@ -165,7 +243,7 @@ def _rebuild_all_atom_native_x1_cache(
     import torch
 
     from tps_cofolding.io.boltz_npz_export import load_topo
-    from tps_cofolding.training.bm_target_pdb import resolve_bm_pdb_text, save_x1_cache
+    from tps_cofolding.data.native_targets.bm_target_pdb import resolve_bm_pdb_text, save_x1_cache
 
     atom_mask = getattr(bundle, "atom_mask", None)
     if atom_mask is None:
@@ -181,7 +259,7 @@ def _rebuild_all_atom_native_x1_cache(
 
     if name in _HERO_NATIVE_TARGETS:
         from tps_cofolding.io.ligand_h_inventory import resolve_mol_dirs_for_bundle
-        from tps_cofolding.training.bm_target_holo import (
+        from tps_cofolding.data.native_targets.bm_target_holo import (
             load_native_x1_holo_all_atom_with_fallback,
         )
 
@@ -314,11 +392,107 @@ def resolve_mdd_tps_cv_context(
     )
 
 
+def ensure_suite_native_references(
+    session: object,
+    case: object,
+    references: dict[str, np.ndarray],
+    *,
+    repo_root: Path,
+    target: str,
+) -> dict[str, np.ndarray]:
+    """Rebuild and reload native references when layout or real-atom counts drift."""
+    from tps_cofolding.backends.atom_layout import layout_fingerprint, read_layout_sidecar
+    from tps_cofolding.evaluation.suite.basins import load_case_references
+    from tps_cofolding.paths import resolve_repo_path
+
+    bundle = getattr(session, "bundle", None)
+    aa_topo = getattr(bundle, "all_atom_topology", None) if bundle is not None else None
+    if aa_topo is None or bundle is None:
+        return references
+
+    ref_state = getattr(case, "cv_reference_state", None) or next(iter(case.references))
+    spec = case.references[ref_state]
+    cache_path = resolve_repo_path(spec.native_x1_npz, root=repo_root)
+    native_ang = references[ref_state]
+    n_kernel = kernel_atom_count(session)
+    n_native_real = native_real_atom_count(native_ang, cache_path)
+
+    needs_rebuild = n_native_real != n_kernel
+    backend_keys = getattr(aa_topo, "atom_keys", None)
+    if cache_path.is_file() and backend_keys is not None:
+        sidecar = read_layout_sidecar(cache_path)
+        if sidecar is None:
+            if not needs_rebuild and n_native_real == n_kernel:
+                from tps_cofolding.backends.atom_layout import write_layout_sidecar
+
+                for _state_name, spec in case.references.items():
+                    state_cache = resolve_repo_path(spec.native_x1_npz, root=repo_root)
+                    write_layout_sidecar(
+                        state_cache,
+                        backend_keys,
+                        source=str(getattr(bundle, "topo_npz", cache_path)),
+                    )
+                return references
+            logger.warning(
+                "Native layout sidecar missing for %s; rebuilding cache",
+                target,
+            )
+            needs_rebuild = True
+        elif not needs_rebuild:
+            actual = layout_fingerprint(backend_keys)
+            fp = str(sidecar.get("fingerprint", ""))
+            if fp not in {"", actual}:
+                logger.warning(
+                    "Native layout fingerprint mismatch for %s; rebuilding cache",
+                    target,
+                )
+                needs_rebuild = True
+
+    if not needs_rebuild:
+        return references
+
+    topo_npz = getattr(bundle, "topo_npz", None)
+    if topo_npz is None:
+        return references
+
+    logger.warning(
+        "Rebuilding native X1* for suite target %s (native_real=%d kernel=%d)",
+        target,
+        n_native_real,
+        n_kernel,
+    )
+    _rebuild_all_atom_native_x1_cache(
+        name=str(target).strip().lower(),
+        session=session,
+        bundle=bundle,
+        aa_topo=aa_topo,
+        topo_npz=Path(topo_npz),
+        cache_dir=cache_path.parent,
+        n_kernel=n_kernel,
+        holo_pdb=None,
+        repo_root=repo_root,
+    )
+    from tps_cofolding.backends.atom_layout import write_layout_sidecar
+
+    backend_keys = getattr(aa_topo, "atom_keys", None)
+    if backend_keys is not None:
+        for state_name, spec in case.references.items():
+            state_cache = resolve_repo_path(spec.native_x1_npz, root=repo_root)
+            write_layout_sidecar(
+                state_cache,
+                backend_keys,
+                source=str(topo_npz),
+            )
+    return load_case_references(case, repo_root=repo_root)
+
+
 __all__ = [
     "MddTpsCvContext",
     "assert_kernel_native_atom_consistency",
+    "ensure_suite_native_references",
     "kernel_atom_count",
     "native_atom_count",
     "native_geometry_sanity_check",
+    "native_real_atom_count",
     "resolve_mdd_tps_cv_context",
 ]

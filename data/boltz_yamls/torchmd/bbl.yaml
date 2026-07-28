@@ -1,7 +1,0 @@
-# torchmd-protein-thermodynamics benchmark: bbl (PDB 2WXC, 47 residues)
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: GSQNNDALSPAIRRLLAEWNLDASAIKGTGVGGRLTREDVEKHLAKA
-      msa: empty

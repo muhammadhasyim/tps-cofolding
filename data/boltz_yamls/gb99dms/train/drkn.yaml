@@ -1,6 +1,0 @@
-version: 1
-sequences:
-- protein:
-    id: A
-    sequence: MEAIAKHDFSATADDELSFRKTQILKILNMEDDSNWYRAELDGKEGLIPSNYIEMKNHD
-    msa: /scratch/mh7373/cofolding-boltzmann/cache/msa/gb99dms/drkn/A.a3m

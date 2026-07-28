@@ -6,7 +6,6 @@ Fails loudly with structured per-residue diagnostics instead of silent fallbacks
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
 import numpy as np
 

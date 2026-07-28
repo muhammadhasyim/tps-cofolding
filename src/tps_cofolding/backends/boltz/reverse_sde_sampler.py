@@ -92,16 +92,16 @@ def score_tempering_log_weight_from_stats(
     quadratic: torch.Tensor | None,
     score_scale: float,
 ) -> float:
-    """Evaluate ``log W_gamma = sum_k [-(gamma-1)L_k + 0.5(gamma-1)^2 Q_k]``."""
-    delta = float(score_scale) - 1.0
-    if abs(delta) < 1e-15:
-        return 0.0
-    if linear is None or quadratic is None:
-        raise RuntimeError(
-            f"score-tempering stats required for score_scale={score_scale}; got None",
-        )
-    value = -delta * linear + 0.5 * delta * delta * quadratic
-    return float(value.sum().detach().cpu().item())
+    """Evaluate ``log W_gamma = sum_k [-(gamma-1)L_k + 0.5(gamma-1)^2 Q_k]``.
+
+    Delegates to :func:`tps_cofolding.physics.tilt.score_tempering_log_weight_from_stats`
+    (unified drift-tilt RN primitive).
+    """
+    from tps_cofolding.physics.tilt import (
+        score_tempering_log_weight_from_stats as _from_tilt,
+    )
+
+    return _from_tilt(linear, quadratic, score_scale)
 
 
 class BoltzReverseSDECore:
@@ -179,6 +179,12 @@ class BoltzReverseSDECore:
         x_k: torch.Tensor,
         sigma_k: float,
     ) -> torch.Tensor:
+        # Prefer DenoiserScoreProvider when the core exposes call_denoiser
+        # (OF3p / Protenix / wrappers); fall back to Boltz _call_denoiser.
+        from tps_cofolding.backends.score_provider import score_from_denoiser
+
+        if hasattr(self._core, "call_denoiser"):
+            return score_from_denoiser(self._core, x_k, float(sigma_k))
         b = x_k.shape[0]
         denoised = self._core._call_denoiser(x_k, sigma_k, batch_size=b)
         sig_sq = max(float(sigma_k) ** 2, 1e-12)

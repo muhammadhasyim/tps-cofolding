@@ -70,25 +70,122 @@ OMPI_MCA_pml = "ob1"
 OMPI_MCA_btl = "self,vader"
 OMPI_MCA_rmaps_base_oversubscribe = "true"
 
-[feature.amaro.pypi-dependencies]
-torchmd-net = ">=2.0,<4"
-huggingface_hub = ">=0.20"
-ase = ">=3.22"
+# ---------------------------------------------------------------------------
+# Multi-model stacks as pixi environments (no-default-feature).
+# Three packages install as ``boltz`` and must never share a prefix; ConforNets
+# needs Python 3.12. Pixi provides the interpreter + CUDA torch; editable
+# third_party installs are done via bootstrap-* tasks (avoids uv solving
+# openfold3's heavy optional tree). See docs/multimodel/BACKENDS.md.
+# ---------------------------------------------------------------------------
+
+[feature.caches.activation.env]
+TPS_COFOLDING_REPO_ROOT = "$PIXI_PROJECT_ROOT"
+TPS_COFOLDING_CACHE_ROOT = "$PIXI_PROJECT_ROOT/.cache"
+BOLTZ_CACHE = "$PIXI_PROJECT_ROOT/.cache/boltz"
+XDG_CACHE_HOME = "$PIXI_PROJECT_ROOT/.cache/xdg"
+TORCH_HOME = "$PIXI_PROJECT_ROOT/.cache/torch"
+HF_HOME = "$PIXI_PROJECT_ROOT/.cache/huggingface"
+TRITON_CACHE_DIR = "$PIXI_PROJECT_ROOT/.cache/triton"
+TORCH_EXTENSIONS_DIR = "$PIXI_PROJECT_ROOT/.cache/torch_extensions"
+WANDB_DIR = "$PIXI_PROJECT_ROOT/.cache/wandb"
+
+[feature.of3p.system-requirements]
+cuda = "12.0"
+
+[feature.of3p.dependencies]
+python = "3.12.*"
+pytorch-gpu = ">=2.10"
+cuda-version = "12.9.*"
+pip = "*"
+setuptools = "*"
+numpy = "*"
+scipy = "*"
+pandas = "*"
+pyyaml = "*"
+
+[feature.of3p.pypi-dependencies]
+opt_einsum = ">=3.3"
+
+[feature.of3p.activation.env]
+OPENFOLD_CACHE = "$PIXI_PROJECT_ROOT/.cache/openfold"
+
+[feature.decaf.system-requirements]
+cuda = "12.0"
+
+[feature.decaf.dependencies]
+python = "3.12.*"
+pytorch-gpu = ">=2.10"
+cuda-version = "12.9.*"
+pip = "*"
+setuptools = "*"
+numpy = ">=2.0,<2.2"
+scipy = "1.13.1.*"
+pandas = "*"
+pyyaml = "*"
+
+[feature.protenix.system-requirements]
+cuda = "12.0"
+
+[feature.protenix.dependencies]
+python = "3.11.*"
+pytorch-gpu = ">=2.10"
+cuda-version = "12.9.*"
+pip = "*"
+setuptools = "*"
+numpy = "*"
+scipy = "*"
+pandas = "*"
+pyyaml = "*"
+
+[feature.protenix.pypi-dependencies]
+opt_einsum = ">=3.3"
+
+[feature.protenix.activation.env]
+PROTENIX_ROOT_DIR = "$PIXI_PROJECT_ROOT/.cache/protenix"
+LAYERNORM_TYPE = "torch_layernorm"
+
+[feature.conformix.system-requirements]
+cuda = "12.0"
+
+[feature.conformix.dependencies]
+python = "3.11.*"
+pytorch-gpu = ">=2.10"
+cuda-version = "12.9.*"
+pip = "*"
+setuptools = "*"
+numpy = "*"
+scipy = "*"
+pandas = "*"
+pyyaml = "*"
+mdtraj = "*"
 
 [environments]
-default = ["gpu", "amaro"]
-gpu = ["gpu", "amaro"]
+default = ["gpu"]
+gpu = ["gpu"]
 plumed-build = ["plumed-build"]
-mpi = ["gpu", "amaro", "mpi"]
+mpi = ["gpu", "mpi"]
+of3p = { features = ["caches", "of3p"], no-default-feature = true }
+decaf = { features = ["caches", "decaf"], no-default-feature = true }
+protenix = { features = ["caches", "protenix"], no-default-feature = true }
+conformix = { features = ["caches", "conformix"], no-default-feature = true }
 
 [tasks]
-install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed,amaro]' && python -m pip install -e third_party/boltz"
+install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed]' && python -m pip install -e third_party/boltz"
+setup-of3p-assets = "bash scripts/setup_of3p_assets.sh"
+fetch-model-weights = "python scripts/fetch_model_weights.py"
+bootstrap-of3p = { cmd = "bash scripts/bootstrap_pixi_stack.sh of3p", cwd = "." }
+bootstrap-decaf = { cmd = "bash scripts/bootstrap_pixi_stack.sh decaf", cwd = "." }
+bootstrap-protenix = { cmd = "bash scripts/bootstrap_pixi_stack.sh protenix", cwd = "." }
+bootstrap-conformix = { cmd = "bash scripts/bootstrap_pixi_stack.sh conformix", cwd = "." }
+bootstrap-multimodel = { cmd = "bash scripts/bootstrap_pixi_stack.sh all", cwd = "." }
 build-plumed-opes = "bash scripts/build_plumed_opes.sh"
+build-plumed-opes-serial = "bash scripts/build_plumed_opes_serial.sh"
 build-plumed-mpi = "bash scripts/build_plumed_mpi.sh"
 test = "pytest tests/ -m 'not integration and not cuda' -q"
 test-cuda = "pytest tests/ -m cuda -q"
 test-parity = "pytest tests/parity/ -m parity -q"
 doctor = "python scripts/doctor.py"
+doctor-multimodel = "python scripts/doctor_multimodel.py"
 
 [activation.env]
 TPS_COFOLDING_REPO_ROOT = "$PIXI_PROJECT_ROOT"

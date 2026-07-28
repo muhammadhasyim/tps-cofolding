@@ -26,9 +26,7 @@ from tps_cofolding.evaluation.suite.config import BenchmarkCase
 from tps_cofolding.evaluation.suite.report import compute_case_metrics, write_case_metrics_json
 from tps_cofolding.evaluation.tps.fes_runner import _run_tps_collect
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
-from tps_cofolding.evaluation.tps_runner import generate_structures
 from tps_cofolding.paths import repo_root as default_repo_root
-from tps_cofolding.paths import resolve_repo_path
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +48,12 @@ class BaselineMode(str, Enum):
     SINGLE_SHOT = "single_shot"
     IID = "iid"
     PLAIN_TPS = "plain_tps"
+    # External / multi-model baselines (emit same NPZ contract via ensemble_adapter).
+    OF3P_IID = "of3p_iid"
+    SHALLOW_MSA = "shallow_msa"
+    AFSAMPLE3 = "afsample3"
+    CONFORNETS = "confornets"
+    CONFORMIX = "conformix"
 
 
 def write_terminal_ensemble_npz(
@@ -104,6 +108,8 @@ def run_iid_baseline(
     mode = BaselineMode(sampling_mode) if isinstance(sampling_mode, str) else sampling_mode
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    from tps_cofolding.evaluation.tps_runner import generate_structures
 
     coords = generate_structures(
         core,  # type: ignore[arg-type]
@@ -214,6 +220,19 @@ def run_plain_tps_baseline(
     return ensemble_path
 
 
+def _reject_placeholder_ensemble(data: Any, path: Path) -> None:
+    """Refuse to score synthetic placeholder ensembles as real science."""
+    if "placeholder" not in data:
+        return
+    flag = np.asarray(data["placeholder"]).reshape(-1)
+    if flag.size and int(flag[0]) != 0:
+        raise ValueError(
+            f"refusing to score placeholder ensemble at {path}; "
+            "re-run with a live sampler (OneOPES / suite external), not "
+            "perturbation_ladder_cell --allow-placeholder"
+        )
+
+
 def score_baseline_run(
     case: BenchmarkCase,
     run_dir: Path | str,
@@ -229,6 +248,7 @@ def score_baseline_run(
         raise FileNotFoundError(f"terminal ensemble not found: {ensemble_path}")
 
     data = np.load(ensemble_path)
+    _reject_placeholder_ensemble(data, ensemble_path)
     terminal_coords_ang = np.asarray(data["coords"], dtype=np.float64)
     opes_weights = np.asarray(data["weights"], dtype=np.float64)
 

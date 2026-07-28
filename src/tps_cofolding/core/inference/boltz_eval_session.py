@@ -20,9 +20,9 @@ from tps_cofolding.core.factory import (
     maybe_build_control_adapter,
 )
 from tps_cofolding.core.inference.edm_sampler import edm_bridge_rollout_config_from_dict
-from tps_cofolding.training.adjoint_symmetry import AdjointSymmetryConfig
-from tps_cofolding.training.asbs_rollout_steps import resolve_n_sde_steps
-from tps_cofolding.training.energy_safety import build_r_safe_matrix
+from tps_cofolding.core.rollout_support.adjoint_symmetry import AdjointSymmetryConfig
+from tps_cofolding.core.rollout_support.asbs_rollout_steps import resolve_n_sde_steps
+from tps_cofolding.core.rollout_support.energy_safety import build_r_safe_matrix
 from tps_cofolding.utils.random_seeds import seed_all
 
 logger = logging.getLogger(__name__)
@@ -115,6 +115,8 @@ def build_boltz_eval_session(
     cfg: dict[str, Any] | None = None,
     seed: int | None = None,
     multiplicity: int | None = None,
+    feats_perturbation: Any | None = None,
+    z_affine_fn: Any | None = None,
 ) -> BoltzEvalSession:
     """Build a Boltz-2 session for TPS+OPES evaluation (no checkpoint required)."""
     from tps_cofolding.backends.boltz.cache_paths import default_boltz_cache_dir
@@ -188,6 +190,8 @@ def build_boltz_eval_session(
         use_msa_server=bool(sys_cfg.get("use_msa_server", False)),
         msa_server_url=str(sys_cfg.get("msa_server_url", "https://api.colabfold.com")),
         multiplicity=tps_walkers,
+        feats_perturbation=feats_perturbation,
+        z_affine_fn=z_affine_fn,
     )
 
     z_np = atomic_numbers_from_boltz_batch(bundle.batch)

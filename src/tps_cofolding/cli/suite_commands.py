@@ -12,11 +12,13 @@ suite_app = typer.Typer(help="Score, run, and aggregate TPS+OPES benchmark cases
 
 from tps_cofolding.cli.suite_aggregate import register_aggregate_command
 from tps_cofolding.cli.suite_baseline import register_baseline_commands
+from tps_cofolding.cli.suite_external import register_external_commands
 from tps_cofolding.cli.suite_plot_coverage import register_plot_coverage_command
 from tps_cofolding.cli.suite_run import register_run_command
 
 register_aggregate_command(suite_app)
 register_baseline_commands(suite_app)
+register_external_commands(suite_app)
 register_plot_coverage_command(suite_app)
 register_run_command(suite_app)
 
@@ -93,6 +95,13 @@ def score(
 
     try:
         data = np.load(ensemble_path)
+        if "placeholder" in data:
+            flag = np.asarray(data["placeholder"]).reshape(-1)
+            if flag.size and int(flag[0]) != 0:
+                raise typer.BadParameter(
+                    f"refusing to score placeholder ensemble at {ensemble_path}; "
+                    "re-run with a live sampler before suite score"
+                )
         terminal_coords_ang = np.asarray(data["coords"], dtype=np.float64)
         opes_weights = np.asarray(data["weights"], dtype=np.float64)
 

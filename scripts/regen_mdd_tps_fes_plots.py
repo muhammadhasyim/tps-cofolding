@@ -27,7 +27,6 @@ from tps_cofolding.evaluation.mdd_fes import (
 )
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     estimate_opes_kernel_fes,
-    write_opes_fes_plot_artifacts,
 )
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.state_io import load_plumed_state

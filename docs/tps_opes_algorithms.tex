@@ -1,0 +1,396 @@
+% =====================================================================
+%  Standalone: Boltz-2 TPS+OPES Boltzmann sampler pseudocode
+%  Compile with:  pdflatex tps_opes_algorithms.tex   (run once; no bib)
+%  Requires the `algorithmicx`/`algpseudocodex` package (TeX Live 2021+).
+% =====================================================================
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocodex}   % numbered lines + right-aligned  comments
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+% ---- ASBS-style colored typewriter subroutines ---------------------
+\definecolor{opblue}{rgb}{0.13,0.33,0.62}
+\newcommand{\op}[1]{{\color{opblue}\texttt{#1}}}   % model / kernel calls
+\newcommand{\accept}{{\color{opblue}\texttt{accept}}}
+
+% ---- Notation ------------------------------------------------------
+\newcommand{\Xpath}{\mathcal{X}}
+\newcommand{\bias}{V}
+\newcommand{\cv}{s}
+\newcommand{\gscore}{\gamma}          % score_scale (replica tempering)
+\newcommand{\gopes}{\gamma_{\mathrm{OPES}}}  % OPES biasfactor
+\newcommand{\Wpath}{W}               % path Radon--Nikodym weight
+\newcommand{\csig}{c}                % tempering ramp c(\sigma)
+
+\begin{document}
+
+\begin{center}
+  {\large\bfseries Boltz-2 as a TPS+OPES model-law sampler}\\[2pt]
+  {\small Transition-path-sampling MCMC over a diffusion model, biased along
+  collective variables with well-tempered OPES.\\[1pt]
+  Target: the Boltz generative model law (no physical energy $U$).
+  Parallel tempering via score rescaling: Algorithms~\ref{alg:oneopes}--\ref{alg:swap}.}
+\end{center}
+
+% =====================================================================
+% Algorithm 1 -- high-level driver
+% =====================================================================
+\begin{algorithm}[t]
+\caption{Boltz-2 as a TPS+OPES model-law sampler}
+\label{alg:tps-opes}
+\begin{algorithmic}[1]
+\Require Boltz-2 EDM denoiser $D_{\theta}$ with Heun integrator and noise ladder
+         $\sigma_0\!>\!\cdots\!>\!\sigma_L\!\approx\!0$; CV map $\cv(x)$;
+         inverse temperature $\beta=1/k_BT$; OPES params $(\gopes,\Delta,\texttt{pace})$;
+         reshuffle probability $p_{\mathrm{rs}}$ (\texttt{reshuffle\_prob}; default $0.2$);
+         shoot restriction $\phi=\texttt{shoot\_min\_frac}$; \#moves $T$
+\Ensure  Terminal ensemble $\{x_L^{(t)}\}$ with model-law unbiasing weights
+         $\{\log w^{(t)}=\bias(\cv(x_L^{(t)}))/k_BT\}$
+\State $\Xpath \gets \op{FullDenoise}()$
+        \Comment{draw full path noise$\to$structure from Boltz-2 prior}
+\State init OPES bias $\bias\gets\varnothing$ (no kernels);\;\; $\cv_{\text{cur}} \gets \cv(x_L)$
+\For{$t = 1,2,\dots,T$}
+    \If{$\op{rand}() < p_{\mathrm{rs}}$}
+        \State $\Xpath',\,\text{acc},\,\cv_{\text{cur}} \gets \op{ReshuffleMove}(\Xpath,\bias)$
+                \Comment{global move: re-denoise entire path}
+    \Else
+        \State $\Xpath',\,\text{acc},\,\cv_{\text{cur}} \gets \op{ShootMove}(\Xpath,\bias)$
+                \Comment{local move: forward shooting (Alg.~\ref{alg:shoot})}
+    \EndIf
+    \State $\Xpath \gets \Xpath'$ \textbf{if} acc \textbf{else} $\Xpath$
+    \State $\bias.\op{Update}(\cv_{\text{cur}},\,t)$
+            \Comment{once per proposal on \emph{committed} CV; pace-gated (Alg.~\ref{alg:opes})}
+    \If{acc}
+        \State record $x_L$,\; $\log w \gets \bias(\cv(x_L))/k_BT$
+                \Comment{unbias to model law $P_0$; include aux.\ umbrellas if present}
+    \EndIf
+\EndFor
+\State \Return $\{x_L^{(t)}\},\,\{\log w^{(t)}\}$
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+% Algorithm 2 -- one forward-shooting TPS move
+% =====================================================================
+\begin{algorithm}[t]
+\caption{$\op{ShootMove}$: one forward-shooting Metropolis step}
+\label{alg:shoot}
+\begin{algorithmic}[1]
+\Require current path $\Xpath=(x_0,\dots,x_L)$ with ladder $(\sigma_0,\dots,\sigma_L)$;
+         OPES bias $\bias$; CV $\cv$; $\beta$; shoot restriction
+         $\phi=\texttt{shoot\_min\_frac}$
+\State $k \sim \op{Uniform}\{\lceil\phi\,(L{-}1)\rceil,\dots,L{-}1\}$
+        \Comment{shooting-point selection (larger $k$ = smaller perturbation)}
+\State $\Xpath_{\text{suf}} \gets \op{ForwardShoot}(x_k,\,k)$
+        \Comment{re-integrate Heun $\sigma_k\!\to\!\sigma_L$ with \emph{fresh} noise}
+\State $\Xpath' \gets (x_0,\dots,x_{k-1}) \,\oplus\, \Xpath_{\text{suf}}$
+        \Comment{splice retained prefix $+$ new suffix}
+\If{$\lnot\,\op{Reactive}(\sigma\text{-ladder}(\Xpath'))$ \textbf{ or } $\lnot\,\op{InBasin}(x_L')$}
+    \State \Return $\Xpath,\ \textsc{false},\ \cv(x_L)$
+            \Comment{reject: $\sigma$-endpoints not in $A\!\to\!B$; \texttt{InBasin} optional}
+\EndIf
+\State $\cv_{\text{old}} \gets \cv(x_L)$;\quad $\cv_{\text{new}} \gets \cv(x_L')$
+\State $\log a \gets -\dfrac{\bias(\cv_{\text{new}})-\bias(\cv_{\text{old}})}{k_BT}$
+        \Comment{OPES bias tilt only (no physical energy $U$)}
+\Statex \hfill{\footnotesize\itshape\color{gray}$\triangleright$\,
+        if \texttt{pathwise\_mh}: add $\Delta\log q_{\mathrm{fwd}}+\Delta\log K_{\mathrm{rev}}$}
+\State $\text{acc} \gets \big[\,\log \op{rand}() < \log a\,\big]$
+        \Comment{$\accept$ with prob.\ $\min(1,e^{\log a})$}
+\State $(\Xpath_{\text{ret}},\cv_{\text{com}}) \gets (\Xpath',\cv_{\text{new}})$
+       \textbf{if} acc \textbf{else} $(\Xpath,\cv_{\text{old}})$
+\State \Return $\Xpath_{\text{ret}},\ \text{acc},\ \cv_{\text{com}}$
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+% Algorithm 3 -- well-tempered OPES kernel update
+% =====================================================================
+\begin{algorithm}[t]
+\caption{$\bias.\op{Update}$: well-tempered OPES deposition (PLUMED \textsc{OPES\_METAD})}
+\label{alg:opes}
+\begin{algorithmic}[1]
+\Require committed CV $\cv$; kMC step $t$; bias factor $\gopes$; \texttt{pace}; $k_BT$;
+         barrier $\Delta$; running kernels $\{(c_i,\Sigma_i,h_i)\}_{i=1}^{n}$,
+         weight sum $W$, norm $Z$; mode $\in\{\textsc{metad},\textsc{explore}\}$
+\Statex \textbf{define} truncated Gaussian
+        $G(\cv;c,\Sigma)=\exp\!\big(-\tfrac12\|\tfrac{\cv-c}{\Sigma}\|^2\big)-\epsilon_{\text{cut}}$,
+        \; $\epsilon_{\text{cut}}=\exp(-\tfrac12\,\texttt{cutoff}^2)$
+\Statex \textbf{define} prefactor
+        $\eta = 1-\tfrac{1}{\gopes}$ (\textsc{metad})
+        \;or\; $\eta = \gopes-1$ (\textsc{explore})
+\State $\op{Welford}(\cv)$ \Comment{online mean/variance for adaptive bandwidth (if adaptive)}
+\If{first step \textbf{or} adaptive warmup incomplete} \State \Return \EndIf
+\If{$t \bmod \texttt{pace} \neq 0$} \State \Return \EndIf
+\State $\Sigma \gets \op{AdaptiveBandwidth}()$ \Comment{Silverman rule from Welford variance}
+\State $w \gets \exp\!\big(\bias(\cv)/k_BT\big)$
+        \Comment{deposit weight (added to $W$; always)}
+\State $h_0 \gets w$ (\textsc{metad}) \;or\; $1$ (\textsc{explore})
+        \Comment{pre-ratio kernel height}
+\State $h \gets h_0 \cdot \textstyle\prod_d (\sigma_{0,d}/\Sigma_d)$ \Comment{PLUMED height rescaling}
+\If{$\exists\, j:\ \|\tfrac{\cv-c_j}{\Sigma_j}\|^2 < \tau^2$}
+    \State merge $(\cv,\Sigma,h)$ into kernel $j$ (height-weighted)
+            \Comment{kernel compression / recursive merge}
+\Else
+    \State append $(c_{n+1},\Sigma_{n+1},h_{n+1}) \gets (\cv,\Sigma,h)$
+\EndIf
+\State $W \gets W + w$;\quad
+       $\texttt{kde\_norm} \gets W$ (\textsc{metad}) \;or\; $\texttt{counter}$ (\textsc{explore});
+       update self-normalization $Z$
+\Statex \textbf{resulting bias:}\quad
+        $\displaystyle \bias(\cv)=\eta\,k_BT\,
+        \log\!\Big(\tfrac{P(\cv)}{Z}+\epsilon\Big),\quad
+        P(\cv)=\tfrac{1}{\texttt{kde\_norm}}\sum_i h_i\,G(\cv;c_i,\Sigma_i)$
+\end{algorithmic}
+\end{algorithm}
+
+\clearpage
+
+% =====================================================================
+% Algorithm 4 -- OneOPES parallel-tempering MC round
+% =====================================================================
+\begin{algorithm}[t]
+\caption{OneOPES MC round: shared-explore TPS + staggered replica exchange}
+\label{alg:oneopes}
+\begin{algorithmic}[1]
+\Require $N$ replicas with uniform $k_BT$ and score-scale ladder
+         $\{\gscore_i\}_{i=0}^{N-1}$ (exactly one $\gscore=1$); shared OPES-Explore
+         bias $\bias$ (multi-walker); exchange interval $\tau_{\mathrm{ex}}$;
+         reshuffle prob.\ $p_{\mathrm{rs}}$; reverse-SDE kernel (Alg.~\ref{alg:sde})
+\Ensure  Updated paths $\{\Xpath_i\}$, committed CVs $\{\cv_i\}$, optional replica-0 samples
+\For{each replica $i=0,\dots,N-1$}
+    \State $r\sim\op{rand}()$
+    \If{$r < p_{\mathrm{rs}}$}
+        \State $\Xpath_i',\,\text{acc}_i,\,\cv_i \gets
+                \op{ReshuffleMove}(\Xpath_i,\bias;\,\gscore_i)$
+    \Else
+        \State $\Xpath_i',\,\text{acc}_i,\,\cv_i \gets
+                \op{ShootMove}(\Xpath_i,\bias;\,\gscore_i)$
+                \Comment{suffix via Alg.~\ref{alg:sde}}
+    \EndIf
+    \State $\Xpath_i \gets \Xpath_i'$ \textbf{if} $\text{acc}_i$
+\EndFor
+\State $\bias.\op{UpdateBatch}(\{\cv_i\}_{i=0}^{N-1},\,t)$
+        \Comment{one pace tick; multi-walker deposit of all committed CVs}
+\If{$t \bmod \tau_{\mathrm{ex}} = 0$}
+    \State $S \gets \{0,2,\dots\}$ \textbf{if} exchange-round even
+           \textbf{else} $\{1,3,\dots\}$
+            \Comment{staggered neighbor pairs}
+    \For{each $i\in S$ with $i{+}1 < N$}
+        \State $(\Xpath_i,\Xpath_{i+1}) \gets
+                \op{AttemptSwap}(i,i{+}1)$
+                \Comment{Alg.~\ref{alg:swap}}
+    \EndFor
+\EndIf
+\If{$t \bmod \texttt{collect\_interval}=0$}
+    \State record replica-$0$ terminal $x_L^{(0)}$,\;
+           $\log w \gets \bias(\cv_0)/k_BT + \log\Wpath_{\gscore_0}(\Xpath_0)$
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+% Algorithm 5 -- reverse-SDE score-tempered suffix
+% =====================================================================
+\begin{algorithm}[t]
+\caption{$\op{ScoreTemperedSuffix}$: reverse-SDE Euler with score scale $\gscore$}
+\label{alg:sde}
+\begin{algorithmic}[1]
+\Require start frame $x_k$ at step $k$; score scale $\gscore$; effective $\sigma$-ladder
+         truncated at $\sigma_{\min}$; tempering ramp $\csig(\sigma)\in[0,1]$ with
+         $\csig(\sigma_{\max})=0$, $\csig(\sigma_{\min})=1$
+\Ensure  suffix path; rescorable stats $\{(L_j,Q_j)\}$
+\For{$j = k,\,k{+}1,\,\dots,\,L{-}1$}
+    \State $s_j \gets \bigl(D_\theta(x_j,\sigma_j)-x_j\bigr)/\sigma_j^2$
+            \Comment{model score (before fresh noise)}
+    \State $h_j \gets \sigma_j^2-\sigma_{j+1}^2$;\quad
+           $\csig_j \gets \csig(\sigma_j)$;\quad
+           $d_j \gets \csig_j\,h_j\,s_j$
+    \State $\mu_j^{\mathrm{base}} \gets x_j + h_j\,s_j$
+    \State $\mu_j^{(\gscore)} \gets \mu_j^{\mathrm{base}} + (\gscore-1)\,d_j$
+            \Comment{effective score mult.\ $1+(\gscore-1)\csig_j$}
+    \State $Z_j\sim\mathcal N(0,I)$;\quad
+           $x_{j+1} \gets \mu_j^{(\gscore)} + \sqrt{h_j}\,Z_j$
+    \State $r_j \gets x_{j+1}-\mu_j^{\mathrm{base}}$
+    \State $L_j \gets (r_j\cdot d_j)/h_j$;\quad
+           $Q_j \gets (d_j\cdot d_j)/h_j$
+            \Comment{rescorable Gaussian stats}
+\EndFor
+\Statex \textbf{path weight:}\quad
+        $\displaystyle \log\Wpath_{\gscore}(\Xpath)
+        =\sum_j\Bigl[-(\gscore-1)\,L_j+\tfrac12(\gscore-1)^2 Q_j\Bigr]
+        =\log\frac{P^{1}(\Xpath)}{P^{(\gscore)}(\Xpath)}$
+\State \Return suffix $(x_k,\dots,x_L)$,\; $\{(L_j,Q_j)\}$
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+% Algorithm 6 -- cross-gamma replica swap
+% =====================================================================
+\begin{algorithm}[t]
+\caption{$\op{AttemptSwap}$: isothermal OneOPES Eq.~3 $+$ cross-$\gscore$ path correction}
+\label{alg:swap}
+\begin{algorithmic}[1]
+\Require neighbor replicas $(i,j)$ with paths $\Xpath_i,\Xpath_j$, score scales
+         $\gscore_i,\gscore_j$, total biases $\bias_i,\bias_j$
+         (shared explore $+$ aux.\ umbrellas; no physical $U$); $\beta=1/k_BT$
+\State $x_i \gets \op{Terminal}(\Xpath_i)$;\quad
+       $x_j \gets \op{Terminal}(\Xpath_j)$
+        \Comment{exchange energy on terminal frame}
+\State $\log\alpha \gets \beta\bigl(
+        -\bias_i(x_j)+\bias_i(x_i)-\bias_j(x_i)+\bias_j(x_j)\bigr)$
+        \Comment{isothermal OneOPES Eq.~3}
+\State $\log\alpha \mathrel{+}=
+        \log\Wpath_{\gscore_i}(\Xpath_i)+\log\Wpath_{\gscore_j}(\Xpath_j)
+        -\log\Wpath_{\gscore_i}(\Xpath_j)-\log\Wpath_{\gscore_j}(\Xpath_i)$
+        \Comment{rescore $(L,Q)$ at swapped $\gscore$}
+\State $\text{acc} \gets \big[\,\log\op{rand}() < \log\alpha\,\big]$
+\If{acc}
+    \State swap $(\Xpath_i,\Xpath_j)$ and committed CVs
+\EndIf
+\State \Return updated $(\Xpath_i,\Xpath_j)$
+\end{algorithmic}
+\end{algorithm}
+
+\clearpage
+
+% =====================================================================
+% Prose: How score scaling works
+% =====================================================================
+\section*{How score scaling works}
+
+\paragraph{Motivation.}
+Acceptance-only OPES (\texttt{cv\_tempering}) only rescales the Metropolis
+factor $\mathrm{e}^{-\bias/k_BT}$. On a peaked cofolding prior the reverse
+diffusion proposal never visits unfolded/unbound terminals, so the bias
+cannot invent those states. Score tempering instead flattens the
+\emph{proposal} along the generative trajectory: each replica $i$ runs a
+tempered path law $P^{(\gscore_i)}$ with score scale $\gscore_i\le 1$,
+while a shared OPES-Explore bias still accelerates CV exploration.
+
+\paragraph{Valid Gaussian kernels.}
+Exact path reweighting requires Gaussian Markov transitions whose mean
+depends on $x_k$ alone (score evaluated \emph{before} fresh noise). The
+production Boltz Heun$+$churn map evaluates the denoiser on the same noise
+it injects, yielding a nonlinear pushforward---not
+$\mathcal N(\mu_k(x_k),\Sigma_k)$. Scaling that churn-recast ``score'' does
+not produce a tractable Girsanov weight. The implemented
+\texttt{score\_tempering} mode therefore replaces the proposal with
+reverse-SDE Euler (Alg.~\ref{alg:sde}), for which
+\[
+\log\Wpath_{\gscore}(\Xpath)
+=\sum_k\Bigl[-(\gscore-1)\,L_k+\tfrac12(\gscore-1)^2 Q_k\Bigr]
+=\log\frac{P^{1}(\Xpath)}{P^{(\gscore)}(\Xpath)}
+\]
+is exact. Stored $(L_k,Q_k)$ also enable cross-$\gscore$ rescoring in
+replica exchange (Alg.~\ref{alg:swap}).
+
+\paragraph{Score scale vs.\ OPES biasfactor.}
+Two distinct $\gamma$ symbols appear:
+\begin{itemize}
+\item $\gscore=\texttt{score\_scale}$ --- per-replica reverse-SDE drift
+  multiplier (Alg.~\ref{alg:sde}). The ramp $\csig(\sigma)$ turns tempering
+  off at high noise ($\csig(\sigma_{\max})=0$) and on at low noise
+  ($\csig(\sigma_{\min})=1$), so the effective multiplier is
+  $1+(\gscore-1)\csig(\sigma)$.
+\item $\gopes=\texttt{biasfactor}$ --- OPES well-tempered factor. In explore
+  mode the deposition bandwidth satisfies
+  $\sigma_0\leftarrow\sigma_0\sqrt{\gopes}$ (PLUMED parity). All score-tempering
+  replicas share one OPES-Explore object at common $k_BT$; there is no
+  per-replica $\bias$-scaling.
+\end{itemize}
+
+\paragraph{Reweighting to the model law.}
+The per-replica target (frozen bias) is
+\[
+\pi_i(\Xpath)\propto P^{(\gscore_i)}(\Xpath)\,
+\mathrm{e}^{-\bias(\cv)/k_BT}\,\mathbf 1_{\mathrm{reactive}}.
+\]
+Recovering the base model law $P_0\equiv P^{(\gscore=1)}$ (reverse-SDE Euler)
+uses
+\[
+\boxed{\log w = \bias_{\mathrm{explore}}/k_BT + \log\Wpath_{\gscore}(\Xpath).}
+\]
+No physical energy $U$ appears. Mild ladders ($\gscore$ near $1$) and ESS
+monitoring are required: high-dimensional path weights can degenerate.
+
+\paragraph{Exchange.}
+Neighbor swaps combine isothermal OneOPES Eq.~3 (cross-evaluated total bias
+on the terminal frame) with the path correction from rescoring $(L,Q)$ at
+the swapped $\gscore$ (Alg.~\ref{alg:swap}). Even/odd staggering avoids
+deadlock. Shoot acceptance itself remains OPES-only: for fixed $\bias$,
+suffix path probabilities cancel under the exact $P^{(\gscore)}$ kernel.
+
+\clearpage
+
+% =====================================================================
+% Unified drift-tilt + Particle Gibbs shooting
+% =====================================================================
+\section*{Unified Level-C drift tilts and Particle-Gibbs shooting}
+
+\paragraph{One Radon--Nikodym primitive.}
+Every Level-C perturbation (score tempering, FKC/OPES steering, ConforMix
+twist) is a drift shift $a_j$ on a shared Gaussian reverse-SDE kernel
+$K_j=\mathcal N(\mu_j,h_j I)$ with $\mu_j=x_j+h_j s_j$ and
+$h_j=\sigma_j^2-\sigma_{j+1}^2$. Writing $\tilde K_j=\mathcal N(\mu_j+a_j,h_j I)$
+and $r_j=x_{j+1}-\mu_j$,
+\[
+\Delta\log w_j
+=\log\frac{dK_j}{d\tilde K_j}(x_{j+1})
+=-\frac{a_j\cdot r_j}{h_j}+\frac{\lVert a_j\rVert^2}{2h_j}.
+\]
+Score tempering uses $a_j=(\gscore-1)\,c_j h_j s_j$; FKC/OPES steering uses
+$a_j=\tfrac12 h_j\lambda_j\nabla_x b$ with $b=-\bias/k_BT$; ConforMix twisting
+uses $a_j=h_j\nabla_{x_j}\log y_\lambda(\hat x_0(x_j))$.
+\textbf{Composition rule:} for $a_j=\sum_m a_j^{(m)}$ evaluate the formula on
+the sum (adding per-component weights drops the cross term
+$a_j^{(1)}\!\cdot a_j^{(2)}/h_j$).
+
+\paragraph{Suffix Feynman--Kac model.}
+Target $\pi(\Xpath)\propto P_0^{c}(\Xpath)\,\mathrm{e}^{-\beta\bias(\cv(x_L))}
+\,\mathbf 1_R(\Xpath)$. Fix shoot index $k$ and prefix $\Xpath_{0:k}$. With
+tilted proposals $\tilde K_j$ and look-ahead potentials
+\[
+G_j=\frac{dK_j}{d\tilde K_j}\,
+\mathrm{e}^{-\beta[\bias(\hat s_{j+1})-\bias(\hat s_j)]},\qquad
+\hat s_j=\cv(\hat x_0(x_j)),\qquad G_L=\mathbf 1_R,
+\]
+the product telescopes to
+$P_0^{c}(\Xpath_{k:L}\mid x_k)\,\mathrm{e}^{-\beta\bias(\cv(x_L))}
+\,\mathrm{e}^{+\beta\bias(\hat s_k)}\mathbf 1_R$, so the FK model targets
+$\pi(\cdot\mid\Xpath_{0:k})$ exactly. The existing FKC per-step $\log w$ is
+the intermediate potential; TPS adds back the terminal
+$\mathrm{e}^{-\beta\bias}$ that RAM deliberately omits.
+
+\begin{algorithm}[t]
+\caption{\texttt{ParticleGibbsShoot} (conditional SMC)}
+\label{alg:pg}
+\begin{algorithmic}[1]
+\Require path $\Xpath$, shoot index $k$, $N$ particles, bias $\bias$, optional tilts
+\State pin particle $1$ to the current suffix $\Xpath_{k:L}$ (immortal reference)
+\State propose particles $2,\dots,N$ from $x_k$ under $\tilde K$
+\State weight by FK potentials $G_j$ (tilt RN + terminal $\mathrm{e}^{-\beta\bias}$)
+\State ESS-gated \emph{conditional} systematic resampling (ancestor of index $1$ forced to $1$)
+\State draw $i^\star\propto w_L^{i}$ and splice; \textbf{no Metropolis accept/reject}
+\Statex \hfill{\footnotesize\itshape\color{gray}$\triangleright$\,
+        $N{=}2$, no tilt, no intermediate resample $\Rightarrow$ Barker rule}
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Generalised swap (perturbation ladder).}
+In addition to Alg.~\ref{alg:swap}'s score-tempering correction, when replicas
+carry distinct conditionings $c_i,c_j$ (shallow MSA, ConforNet $\phi$, \ldots),
+\[
+\Delta\log W_{\mathrm{cond}}
+=\log P_0^{c_i}(\Xpath_j)+\log P_0^{c_j}(\Xpath_i)
+-\log P_0^{c_i}(\Xpath_i)-\log P_0^{c_j}(\Xpath_j).
+\]
+Cross terms cost $2L$ denoiser calls per swap attempt. Designate $c_0$ (full
+MSA, $\phi=\mathrm{id}$) as the target replica so perturbed replicas are
+exploration aids. Do \emph{not} globally importance-reweight
+$P_0^{c_0}/P_0^{c}$ (ESS collapses in $3N$ dimensions).
+
+\end{document}

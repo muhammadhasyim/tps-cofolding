@@ -1,0 +1,33 @@
+id: confornets_membrane_slc39
+tier: multistate
+description: Imported ConforNets membrane / slc39
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: cache/bm_targets/confornets/slc39_state1_native_x1.npz
+  state2:
+    native_x1_npz: cache/bm_targets/confornets/slc39_state2_native_x1.npz
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+cv_reference_state: state1
+thresholds:
+  rmsd_success_a: 2.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    rmsd_to_state1:
+    - 0.0
+    - 0.2
+    rmsd_to_state2:
+    - 0.2
+    - 10.0
+  state2:
+    rmsd_to_state1:
+    - 0.2
+    - 10.0
+    rmsd_to_state2:
+    - 0.0
+    - 0.2

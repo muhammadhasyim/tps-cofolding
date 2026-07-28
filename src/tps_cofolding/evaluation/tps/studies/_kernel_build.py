@@ -6,11 +6,18 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import torch
 
+from tps_cofolding.backends.boltz.cv_factory import cv_names_require_topo_npz
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
-from tps_cofolding.physics.bias.cv_registry import make_gpu_cv_fn_from_specs
+from tps_cofolding.physics.bias.cv_registry import (
+    ReferenceStateTensors,
+    is_rmsd_to_state_cv_name,
+    make_gpu_cv_fn_from_specs,
+    rmsd_to_state_from_cv_name,
+)
 
 BenchmarkName = Literal["torchmd", "trypsin", "mdd"]
 
@@ -18,9 +25,524 @@ __all__ = [
     "BenchmarkName",
     "build_live_boltz_kernel",
     "build_live_boltz_score_tempering_kernel",
+    "build_live_decaf_score_tempering_kernel",
+    "build_live_kernel_for_backend",
+    "build_live_of3p_score_tempering_kernel",
+    "build_live_protenix_score_tempering_kernel",
     "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
 ]
+
+
+def build_live_kernel_for_backend(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    device: str,
+    backend: str = "boltz2",
+    n_sde_steps: int | None = None,
+    multiplicity: int = 1,
+    seed: int | None = None,
+    score_tempering: bool = False,
+    schedule_power: float = 2.0,
+    model_id: str | None = None,
+) -> tuple[TPSForwardKernel, dict[str, Any]]:
+    """Dispatch TPS kernel construction by backend name."""
+    from tps_cofolding.evaluation.tps.backend_setup import resolve_cli_backend
+
+    name = resolve_cli_backend(backend=backend)
+    if name == "boltz2":
+        if score_tempering:
+            return build_live_boltz_score_tempering_kernel(
+                campaign_cfg,
+                yaml_path=yaml_path,
+                device=device,
+                n_sde_steps=n_sde_steps,
+                multiplicity=multiplicity,
+                seed=seed,
+                schedule_power=schedule_power,
+                model_id=model_id,
+            )
+        return build_live_boltz_kernel(
+            campaign_cfg,
+            yaml_path=yaml_path,
+            device=device,
+            n_sde_steps=n_sde_steps,
+            multiplicity=multiplicity,
+            seed=seed,
+        )
+    if name == "decaf_boltz1":
+        return build_live_decaf_score_tempering_kernel(
+            campaign_cfg,
+            yaml_path=yaml_path,
+            device=device,
+            n_sde_steps=n_sde_steps,
+            multiplicity=multiplicity,
+            schedule_power=schedule_power,
+        )
+    if name == "protenix":
+        return build_live_protenix_score_tempering_kernel(
+            campaign_cfg,
+            yaml_path=yaml_path,
+            device=device,
+            n_sde_steps=n_sde_steps,
+            multiplicity=multiplicity,
+            schedule_power=schedule_power,
+        )
+    if name == "of3p":
+        return build_live_of3p_score_tempering_kernel(
+            campaign_cfg,
+            yaml_path=yaml_path,
+            device=device,
+            n_sde_steps=n_sde_steps,
+            multiplicity=multiplicity,
+            schedule_power=schedule_power,
+        )
+    raise NotImplementedError(
+        f"Campaign-driven live kernel for backend={name!r} is not wired yet. "
+        "See docs/multimodel/BACKENDS.md."
+    )
+
+
+def _boltz_keys_from_campaign(campaign_cfg: dict[str, Any]) -> list[tuple[str, int, str]] | None:
+    """Boltz atom-key inventory for layout remapping.
+
+    Precedence: explicit ``study/system.boltz_atom_keys``, else keys loaded from
+    ``study.topo_npz`` (or resolved prep structure). Returns ``None`` only when
+    neither source is available.
+    """
+    study = campaign_cfg.get("study") or {}
+    keys = study.get("boltz_atom_keys") or (campaign_cfg.get("system") or {}).get(
+        "boltz_atom_keys"
+    )
+    if keys is not None:
+        return [(str(c), int(r), str(a).upper()) for c, r, a in keys]
+    try:
+        topo_npz = _resolve_topo_npz(campaign_cfg)
+    except ValueError:
+        return None
+    if not topo_npz.is_file():
+        return None
+    from tps_cofolding.io.all_atom_topology import boltz_atom_keys_from_topo_npz
+
+    try:
+        return boltz_atom_keys_from_topo_npz(topo_npz)
+    except RuntimeError:
+        return None
+
+
+def _resolved_n_steps(
+    campaign_cfg: dict[str, Any],
+    *,
+    n_sde_steps: int | None,
+    default: int,
+) -> int:
+    sys_cfg = campaign_cfg.get("system") or {}
+    diffusion_steps = int(sys_cfg.get("diffusion_steps", default))
+    if n_sde_steps is not None:
+        return int(n_sde_steps)
+    return diffusion_steps
+
+
+def _resolve_decaf_boltz_run_dir(campaign_cfg: dict[str, Any], yaml_path: Path) -> Path:
+    """Resolve DeCAF Boltz-1 preprocessing dir (never reuse Boltz-2 prep caches)."""
+    study = campaign_cfg.get("study") or {}
+    explicit = study.get("decaf_run_dir")
+    if explicit:
+        return Path(str(explicit))
+    system = campaign_cfg.get("system") or {}
+    prep_dir = system.get("boltz_prep_dir")
+    stem = yaml_path.stem
+    if prep_dir:
+        return Path(str(prep_dir)) / f"decaf_boltz_prep_{stem}"
+    return Path(f"outputs/decaf_boltz_prep_{stem}")
+
+
+def build_live_decaf_score_tempering_kernel(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    device: str,
+    n_sde_steps: int | None = None,
+    multiplicity: int = 1,
+    schedule_power: float = 2.0,
+) -> tuple[TPSForwardKernel, dict[str, Any]]:
+    """Build a native DeCAF SDE kernel with churn-style score tempering."""
+    from tps_cofolding.backends.cache_paths import default_decaf_cache
+    from tps_cofolding.backends.decaf.kernel import DeCAFKernel
+    from tps_cofolding.backends.decaf.session import build_decaf_session
+
+    study = campaign_cfg.get("study") or {}
+    cache = Path(study.get("decaf_cache", default_decaf_cache()))
+    run_dir = _resolve_decaf_boltz_run_dir(campaign_cfg, yaml_path)
+    ckpt_raw = study.get("decaf_checkpoint")
+    ckpt_path = Path(str(ckpt_raw)) if ckpt_raw else None
+    resolved_steps = _resolved_n_steps(
+        campaign_cfg, n_sde_steps=n_sde_steps, default=10
+    )
+    system = campaign_cfg.get("system") or {}
+    use_msa_server = bool(system.get("use_msa_server", False))
+    session = build_decaf_session(
+        yaml_path=yaml_path,
+        cache=cache,
+        boltz_run_dir=run_dir,
+        device=torch.device(device),
+        checkpoint=ckpt_path,
+        num_sampling_steps=resolved_steps,
+        multiplicity=multiplicity,
+        use_msa_server=use_msa_server,
+    )
+    boltz_keys = _boltz_keys_from_campaign(campaign_cfg) or session.boltz_atom_keys
+    if boltz_keys is not None:
+        session.boltz_atom_keys = list(boltz_keys)
+    decaf_session = session.session
+    decaf_session.use_reverse_sde = False
+    session.use_reverse_sde = False
+    decaf_session.core.use_sde = True
+    kernel = DeCAFKernel(decaf_session, n_steps=resolved_steps)
+    kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    context = {
+        "session": session,
+        "integrator": "decaf_sde",
+        "n_sde_steps": resolved_steps,
+        "schedule_power": float(schedule_power),
+        "model_id": "decaf",
+        "backend": "decaf_boltz1",
+    }
+    return kernel, context
+
+
+def _matrix_input_candidates(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    kind: Literal["of3p_queries", "protenix_inputs"],
+) -> list[Path]:
+    """Candidate JSON paths under ``data/{kind}/{group}/{tid}.json``."""
+    from tps_cofolding.paths import repo_root
+
+    study = campaign_cfg.get("study") or {}
+    system = campaign_cfg.get("system") or {}
+    tid = str(
+        study.get("target_id")
+        or system.get("target")
+        or yaml_path.stem
+    )
+    group = str(study.get("target_group") or system.get("group") or "")
+    root = repo_root()
+    candidates: list[Path] = []
+    if group:
+        candidates.append(root / "data" / kind / group / f"{tid}.json")
+    for sub in ("pilot", "hero", "mdd", "confornets"):
+        candidates.append(root / "data" / kind / sub / f"{tid}.json")
+    return candidates
+
+
+def _resolve_protenix_json(campaign_cfg: dict[str, Any], yaml_path: Path) -> Path:
+    """Resolve Protenix JSON from study CLI flag or matrix layout (never YAML)."""
+    study = campaign_cfg.get("study") or {}
+    explicit = study.get("protenix_json")
+    if explicit:
+        path = Path(str(explicit))
+        if not path.is_file():
+            raise FileNotFoundError(f"protenix_json not found: {path}")
+        return path
+    for cand in _matrix_input_candidates(
+        campaign_cfg, yaml_path=yaml_path, kind="protenix_inputs"
+    ):
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        "Protenix JSON not found; pass --protenix-json or place under "
+        "data/protenix_inputs/{group}/{target_id}.json"
+    )
+
+
+def _require_layout_from_study(study: dict[str, Any]) -> bool:
+    """Default True for non-Boltz kernels; honor explicit study.strict_layout."""
+    if "strict_layout" in study:
+        return bool(study["strict_layout"])
+    return True
+
+
+def build_live_protenix_score_tempering_kernel(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    device: str,
+    n_sde_steps: int | None = None,
+    multiplicity: int = 1,
+    schedule_power: float = 2.0,
+) -> tuple[TPSForwardKernel, dict[str, Any]]:
+    """Build a Protenix reverse-SDE score-tempering kernel."""
+    from tps_cofolding.backends.cache_paths import default_protenix_checkpoint
+    from tps_cofolding.backends.factory import build_tps_kernel_from_session
+    from tps_cofolding.backends.protenix.session import build_protenix_session
+
+    study = campaign_cfg.get("study") or {}
+    input_path = _resolve_protenix_json(campaign_cfg, yaml_path)
+    ckpt = study.get("checkpoint") or study.get("protenix_checkpoint")
+    ckpt_path = Path(ckpt) if ckpt else default_protenix_checkpoint(
+        model_name=str(
+            study.get("protenix_model_name", "protenix_base_default_v1.0.0")
+        )
+    )
+    resolved_steps = _resolved_n_steps(
+        campaign_cfg, n_sde_steps=n_sde_steps, default=32
+    )
+    cfg = {
+        "use_reverse_sde": True,
+        "boltz_atom_keys": _boltz_keys_from_campaign(campaign_cfg),
+        "model_name": study.get("protenix_model_name", "protenix_base_default_v1.0.0"),
+    }
+    session = build_protenix_session(
+        input_path,
+        checkpoint=ckpt_path,
+        device=device,
+        num_sampling_steps=resolved_steps,
+        multiplicity=multiplicity,
+        cfg=cfg,
+    )
+    kernel = build_tps_kernel_from_session(
+        session,
+        "protenix",
+        n_sde_steps=resolved_steps,
+        boltz_atom_keys=cfg.get("boltz_atom_keys"),
+        require_layout=_require_layout_from_study(study),
+    )
+    if hasattr(kernel, "_schedule_power"):
+        kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
+        kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    context = {
+        "session": session,
+        "integrator": "reverse_sde_euler",
+        "n_sde_steps": resolved_steps,
+        "schedule_power": float(schedule_power),
+        "model_id": "protenix",
+        "backend": "protenix",
+    }
+    return kernel, context
+
+
+def build_live_of3p_score_tempering_kernel(
+    campaign_cfg: dict[str, Any],
+    *,
+    yaml_path: Path,
+    device: str,
+    n_sde_steps: int | None = None,
+    multiplicity: int = 1,
+    schedule_power: float = 2.0,
+) -> tuple[TPSForwardKernel, dict[str, Any]]:
+    """Build an OF3p reverse-SDE score-tempering kernel."""
+    from tps_cofolding.backends.cache_paths import default_of3p_checkpoint
+    from tps_cofolding.backends.factory import build_tps_kernel_from_session
+    from tps_cofolding.backends.of3p.session import build_of3p_session
+
+    study = campaign_cfg.get("study") or {}
+    query_json = study.get("query_json") or study.get("of3p_query_json")
+    if query_json is None:
+        query_json = next(
+            (
+                p
+                for p in _matrix_input_candidates(
+                    campaign_cfg, yaml_path=yaml_path, kind="of3p_queries"
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+    if query_json is None:
+        raise FileNotFoundError(
+            "OF3p query JSON not found; pass --query-json or place under "
+            "data/of3p_queries/{group}/{target_id}.json"
+        )
+    query_json = Path(query_json)
+    ckpt = study.get("checkpoint") or study.get("of3p_checkpoint")
+    ckpt_path = Path(ckpt) if ckpt else default_of3p_checkpoint()
+    resolved_steps = _resolved_n_steps(
+        campaign_cfg, n_sde_steps=n_sde_steps, default=32
+    )
+    cfg = {
+        "use_reverse_sde": True,
+        "boltz_atom_keys": _boltz_keys_from_campaign(campaign_cfg),
+        "num_recycles": int(study.get("num_recycles", 10)),
+        "batch_cache_dir": study.get("of3p_batch_cache"),
+    }
+    session = build_of3p_session(
+        query_json,
+        checkpoint=ckpt_path,
+        device=device,
+        num_sampling_steps=resolved_steps,
+        multiplicity=multiplicity,
+        cfg=cfg,
+    )
+    kernel = build_tps_kernel_from_session(
+        session,
+        "of3p",
+        n_sde_steps=resolved_steps,
+        boltz_atom_keys=cfg.get("boltz_atom_keys"),
+        require_layout=_require_layout_from_study(study),
+    )
+    if hasattr(kernel, "_schedule_power"):
+        kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
+        kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    context = {
+        "session": session,
+        "integrator": "reverse_sde_euler",
+        "n_sde_steps": resolved_steps,
+        "schedule_power": float(schedule_power),
+        "model_id": "of3p",
+        "backend": "of3p",
+    }
+    return kernel, context
+
+
+def _rmsd_to_state_names(cv_names: Sequence[str]) -> list[str]:
+    """Return ordered unique state keys referenced by ``rmsd_to_*`` CV names."""
+    out: list[str] = []
+    for name in cv_names:
+        key = str(name)
+        if not is_rmsd_to_state_cv_name(key):
+            continue
+        state = rmsd_to_state_from_cv_name(key)
+        if state not in out:
+            out.append(state)
+    return out
+
+
+def _coords_from_native_npz(path: Path) -> np.ndarray:
+    coords, _mask = _coords_and_mask_from_native_npz(path)
+    return coords
+
+
+def _reference_atom_mask_from_npz(
+    coords: np.ndarray,
+    atom_mask_np: np.ndarray | None,
+) -> torch.Tensor | None:
+    """Build a boolean atom mask for ``rmsd_to_state`` from cache metadata."""
+    if atom_mask_np is not None:
+        flat = np.asarray(atom_mask_np, dtype=np.float64).reshape(-1)
+        if flat.shape[0] == coords.shape[0]:
+            mask_bool = flat > 0.5
+            if int(mask_bool.sum()) < int(flat.size):
+                return torch.as_tensor(mask_bool, dtype=torch.bool)
+    dist = np.linalg.norm(coords, axis=1)
+    n_zero = int((dist < 1.0).sum())
+    if coords.shape[0] > 0 and (n_zero / float(coords.shape[0])) > 0.05:
+        return torch.as_tensor(dist > 1.0, dtype=torch.bool)
+    return None
+
+
+def _coords_and_mask_from_native_npz(
+    path: Path,
+) -> tuple[np.ndarray, torch.Tensor | None]:
+    from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
+
+    x1, atom_mask, _, _ = load_x1_cache(path)
+    arr = x1.detach().cpu().numpy()
+    mask_np = atom_mask.detach().cpu().numpy()
+    if arr.ndim == 3:
+        arr = arr[0]
+    if mask_np.ndim >= 2:
+        mask_np = mask_np.reshape(-1)
+    coords = np.asarray(arr, dtype=np.float64)
+    mask_t = _reference_atom_mask_from_npz(coords, mask_np)
+    return coords, mask_t
+
+
+def _load_reference_states(
+    campaign_cfg: dict[str, Any],
+    cv_names: Sequence[str],
+) -> dict[str, ReferenceStateTensors]:
+    """Load ``study.reference_states`` for dual-state ``rmsd_to_*`` bias CVs.
+
+    Each entry may be:
+    - a stem resolved under ``study.native_cache_dir`` as ``{stem}_native_x1.npz``
+    - a mapping with ``native_x1_npz`` (absolute or repo-relative path) and optional
+      ``region_atom_indices``
+    """
+    needed = _rmsd_to_state_names(cv_names)
+    if not needed:
+        return {}
+
+    study = _study_block(campaign_cfg)
+    ref_block = study.get("reference_states")
+    if not isinstance(ref_block, dict):
+        raise ValueError(
+            "rmsd_to_* CVs require study.reference_states: {state: stem|path-spec}",
+        )
+
+    from tps_cofolding.evaluation.mdd_fes import load_native_coords_angstrom
+    from tps_cofolding.paths import repo_root
+
+    missing = [state for state in needed if state not in ref_block]
+    if missing:
+        raise ValueError(
+            "missing reference_states for rmsd_to_* CVs: "
+            + ", ".join(repr(s) for s in missing),
+        )
+
+    root = repo_root()
+    cache_dir = Path(str(study.get("native_cache_dir", "cache/bm_targets")))
+    out: dict[str, ReferenceStateTensors] = {}
+
+    for state in needed:
+        spec = ref_block[state]
+        region: tuple[int, ...] | None = None
+        coords: np.ndarray | None = None
+        mask: torch.Tensor | None = None
+
+        if isinstance(spec, str):
+            raw = str(spec).strip()
+            path = Path(raw)
+            if not path.is_absolute():
+                cand = root / path
+                path = cand if cand.is_file() else path
+            if path.suffix == ".npz" and path.is_file():
+                coords, mask = _coords_and_mask_from_native_npz(path)
+            else:
+                from tps_cofolding.data.native_targets.bm_target_pool import resolve_bm_target_cache_path
+
+                npz_path = resolve_bm_target_cache_path(root / cache_dir, raw)
+                if npz_path.is_file():
+                    coords, mask = _coords_and_mask_from_native_npz(npz_path)
+                else:
+                    coords = load_native_coords_angstrom(
+                        raw,
+                        cache_dir=cache_dir,
+                        repo_root=root,
+                    )
+                    mask = _reference_atom_mask_from_npz(coords, None)
+        elif isinstance(spec, dict):
+            npz_raw = spec.get("native_x1_npz") or spec.get("path")
+            if npz_raw is None:
+                raise ValueError(
+                    f"study.reference_states[{state!r}] must set native_x1_npz or path",
+                )
+            path = Path(str(npz_raw))
+            if not path.is_absolute():
+                path = root / path
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            coords, mask = _coords_and_mask_from_native_npz(path)
+            region_raw = spec.get("region_atom_indices")
+            if region_raw is not None:
+                region = tuple(int(i) for i in region_raw)
+        else:
+            raise TypeError(
+                f"study.reference_states[{state!r}] must be a stem string or mapping",
+            )
+
+        assert coords is not None
+        ref_t = torch.as_tensor(coords, dtype=torch.float64)
+        if region is not None:
+            mask = torch.zeros(int(ref_t.shape[0]), dtype=torch.bool)
+            mask[list(region)] = True
+        out[state] = (ref_t, mask)
+
+    return out
 
 
 def build_live_boltz_kernel(
@@ -71,10 +593,51 @@ def build_live_boltz_score_tempering_kernel(
     multiplicity: int = 1,
     seed: int | None = None,
     schedule_power: float = 2.0,
+    model_id: str | None = None,
 ) -> tuple[TPSForwardKernel, dict[str, Any]]:
-    """Build :class:`BoltzReverseSDEKernel` for score-tempering OneOPES."""
+    """Build :class:`BoltzHeunKernel` with churn mean-shift score tempering for OneOPES.
+
+    ``model_id`` selects a Boltz-chassis perturbation baked into the trunk
+    (``boltz2``, ``shallow_msa_8``, ``afsample3_p0.2``, ``confornet_phi``, …).
+    """
+    from tps_cofolding.backends.conditioning import (
+        ConforNetPhi,
+        IdentityConditioning,
+        perturbation_from_id,
+    )
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
-    from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel
+    from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+
+    resolved_model = str(
+        model_id
+        or (campaign_cfg.get("study") or {}).get("model_id")
+        or (campaign_cfg.get("system") or {}).get("model_id")
+        or "boltz2"
+    ).strip()
+    study = campaign_cfg.get("study") or {}
+    confornet_ckpt = study.get("confornet_ckpt") or (campaign_cfg.get("system") or {}).get(
+        "confornet_ckpt"
+    )
+    allow_identity = bool(study.get("allow_confornet_identity", False))
+    if resolved_model.startswith("confornet") and confornet_ckpt is None:
+        from tps_cofolding.config.model_registry import ensure_default_confornet_ckpt
+
+        confornet_ckpt = str(ensure_default_confornet_ckpt())
+    perturbation = perturbation_from_id(
+        resolved_model,
+        confornet_ckpt=confornet_ckpt,
+        allow_confornet_identity=allow_identity,
+    )
+    feats_perturbation = None
+    z_affine_fn = None
+    if not isinstance(perturbation, IdentityConditioning):
+        # MSA-level perturbations must run before the trunk.
+        if hasattr(perturbation, "perturb_feats") and not isinstance(
+            perturbation, ConforNetPhi
+        ):
+            feats_perturbation = perturbation
+        if isinstance(perturbation, ConforNetPhi):
+            z_affine_fn = perturbation.apply_to_z
 
     session = build_boltz_eval_session(
         yaml_path,
@@ -83,6 +646,8 @@ def build_live_boltz_score_tempering_kernel(
         cfg=campaign_cfg,
         multiplicity=multiplicity,
         seed=seed,
+        feats_perturbation=feats_perturbation,
+        z_affine_fn=z_affine_fn,
     )
     sys_cfg = campaign_cfg.get("system") or {}
     diffusion_steps = int(sys_cfg.get("diffusion_steps", 32))
@@ -95,24 +660,20 @@ def build_live_boltz_score_tempering_kernel(
     adjoint = campaign_cfg.get("adjoint_sde") or {}
     sigma_min_stop = adjoint.get("schedule_sigma_min")
     sigma_tempering_max = adjoint.get("sigma_max")
-    kernel = BoltzReverseSDEKernel(
+    del sigma_min_stop, sigma_tempering_max  # Heun path uses full native ladder
+    session.bundle.core._always_record_score_tempering_stats = True
+    kernel = BoltzHeunKernel(
         session.bundle.core,
         n_steps=resolved_steps,
         schedule_power=float(schedule_power),
-        sigma_min_stop=float(sigma_min_stop) if sigma_min_stop is not None else None,
-        sigma_tempering_max=(
-            float(sigma_tempering_max) if sigma_tempering_max is not None else None
-        ),
     )
     context = {
         "session": session,
-        "integrator": "reverse_sde_euler",
+        "integrator": "heun_churn",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
-        "sigma_min_stop": float(sigma_min_stop) if sigma_min_stop is not None else None,
-        "sigma_tempering_max": (
-            float(sigma_tempering_max) if sigma_tempering_max is not None else None
-        ),
+        "model_id": resolved_model,
+        "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
     return kernel, context
 
@@ -207,7 +768,9 @@ def build_study_cv_fn_with_context(
     study = _study_block(campaign_cfg)
 
     if benchmark == "chignolin":
+        from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
         from tps_cofolding.evaluation.chignolin_hill_cvs import (
+            HILL_CV_NAMES,
             atom_keys_from_boltz_bundle,
             make_chignolin_hill_cv_fn,
         )
@@ -215,43 +778,59 @@ def build_study_cv_fn_with_context(
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("chignolin CV build requires kernel_context with session")
         session = kernel_context["session"]
-        atom_keys = atom_keys_from_boltz_bundle(session.bundle)
-        cv_fn, _, _ = make_chignolin_hill_cv_fn(atom_keys)
+        bundle = session.bundle
+        atom_keys = atom_keys_from_boltz_bundle(bundle)
+        extras = [n for n in cv_names if str(n) not in HILL_CV_NAMES]
+        reference_coords = None
+        ca_indices = None
+        needs_reference = any(
+            str(n) in {"rmsd", "native_contacts", "lddt"} or str(n).startswith("rmsd_to_")
+            for n in extras
+        )
+        needs_ca = any(str(n) in {"rg", "end_to_end", "rmsd", "native_contacts"} for n in extras)
+        if needs_ca:
+            aa_topo = getattr(bundle, "all_atom_topology", None)
+            if aa_topo is not None and hasattr(aa_topo, "atom_keys"):
+                ca_indices = ca_indices_from_atom_keys(aa_topo.atom_keys)
+            else:
+                ca_indices = np.asarray(
+                    [i for i, key in enumerate(atom_keys) if str(key[2]).upper() == "CA"],
+                    dtype=np.int64,
+                )
+        if needs_reference:
+            # Must match Boltz rollout atom count, not torchmd_all_atom BM cache.
+            ref = getattr(bundle, "reference_coords_angstrom", None)
+            if ref is None:
+                raise ValueError(
+                    "chignolin dump CVs rmsd/native_contacts require "
+                    "bundle.reference_coords_angstrom matching live atom count "
+                    f"(atom_keys={len(atom_keys)})",
+                )
+            reference_coords = np.asarray(ref, dtype=np.float64)
+            if reference_coords.ndim == 3:
+                reference_coords = reference_coords[0]
+            if int(reference_coords.shape[0]) != len(atom_keys):
+                raise ValueError(
+                    "chignolin reference_coords atom count mismatch: "
+                    f"ref={reference_coords.shape[0]} atom_keys={len(atom_keys)}",
+                )
+        cv_fn, _, _ = make_chignolin_hill_cv_fn(
+            atom_keys,
+            cv_names=cv_names,
+            reference_coords=reference_coords,
+            ca_indices=ca_indices,
+        )
         return cv_fn
 
     if benchmark == "alanine":
-        from tps_cofolding.evaluation.alanine_dipeptide_cvs import (
-            atom_keys_from_boltz_bundle,
-            make_alanine_oneopes_cv_fn,
-            make_alanine_ramachandran_cv_fn,
+        raise ValueError(
+            "alanine dipeptide benchmark support was removed from main; "
+            "use chignolin or MDD campaigns instead.",
         )
-
-        if kernel_context is None or kernel_context.get("session") is None:
-            raise ValueError("alanine CV build requires kernel_context with session")
-        session = kernel_context["session"]
-        atom_keys = atom_keys_from_boltz_bundle(session.bundle)
-        leading = composite_cv_names_for_bias(bias_cfg)
-        aux = [n for n in cv_names if n not in leading]
-        if aux:
-            return make_alanine_oneopes_cv_fn(atom_keys, aux_cvs=aux)
-        full_cv_fn = make_alanine_ramachandran_cv_fn(atom_keys)
-        if tuple(leading) == ("phi", "psi"):
-            return full_cv_fn
-        from tps_cofolding.evaluation.alanine_dipeptide_cvs import CV_PHI, CV_PSI
-
-        name_to_idx = {CV_PHI: 0, CV_PSI: 1}
-        indices = [name_to_idx[str(n)] for n in leading]
-
-        def _slice_leading(coords: torch.Tensor) -> torch.Tensor:
-            vals = full_cv_fn(coords)
-            picked = vals[indices] if len(indices) > 1 else vals[indices[0] : indices[0] + 1]
-            return picked.reshape(-1)
-
-        return _slice_leading
 
     if benchmark == "torchmd":
         from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
-        from tps_cofolding.evaluation.torchmd_fes import load_native_coords_angstrom
+        from tps_cofolding.evaluation.fes_reference import load_native_coords_angstrom
 
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("torchmd CV build requires kernel_context with session")
@@ -272,18 +851,92 @@ def build_study_cv_fn_with_context(
 
     from tps_cofolding.evaluation.mdd_fes import load_native_coords_angstrom
 
-    cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)
-    native_ang = load_native_coords_angstrom(resolved_target, cache_dir=cache_dir)
-    topo_npz = _resolve_topo_npz(campaign_cfg)
+    name_list = [str(n) for n in cv_names]
+    reference_states = _load_reference_states(campaign_cfg, name_list)
+    needs_topo = cv_names_require_topo_npz(name_list)
+    needs_generic_ref = needs_topo or any(
+        n in {"rmsd", "native_contacts", "lddt"} for n in name_list
+    )
+    native_ang = None
+    if needs_generic_ref:
+        cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)
+        native_ang = load_native_coords_angstrom(resolved_target, cache_dir=cache_dir)
+    topo_npz = _resolve_topo_npz(campaign_cfg) if needs_topo else None
+    # Boltz live coords are window-padded; natives are unpadded structure width.
+    n_live = _live_atom_count(kernel_context)
+    if n_live is not None:
+        if reference_states:
+            reference_states = {
+                state: _pad_reference_state(ref, mask, n_live)
+                for state, (ref, mask) in reference_states.items()
+            }
+        if native_ang is not None and int(native_ang.shape[0]) < n_live:
+            padded = np.zeros((n_live, 3), dtype=np.float64)
+            padded[: int(native_ang.shape[0])] = native_ang
+            native_ang = padded
     funnel_kwargs = _funnel_factory_kwargs(study)
+    all_atom_topology = None
+    session = (kernel_context or {}).get("session")
+    if session is not None:
+        bundle = getattr(session, "bundle", session)
+        all_atom_topology = getattr(bundle, "all_atom_topology", None)
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
-        list(cv_names),
+        name_list,
         reference_coords=native_ang,
         topo_npz=topo_npz,
+        all_atom_topology=all_atom_topology,
         scale_distance_to_nm=True,
+        reference_states=reference_states or None,
         **funnel_kwargs,
     )
     return cv_fn
+
+
+def _live_atom_count(kernel_context: dict[str, Any] | None) -> int | None:
+    """Return padded live atom count from the session, if available."""
+    if kernel_context is None:
+        return None
+    session = kernel_context.get("session")
+    if session is None:
+        return None
+    for attr in ("n_atoms",):
+        n = getattr(session, attr, None)
+        if n is not None:
+            return int(n)
+    bundle = getattr(session, "bundle", None)
+    if bundle is not None:
+        atom_mask = getattr(bundle, "atom_mask", None)
+        if atom_mask is not None:
+            return int(atom_mask.shape[-1])
+        n = getattr(bundle, "n_atoms", None)
+        if n is not None:
+            return int(n)
+    return None
+
+
+def _pad_reference_state(
+    ref: torch.Tensor,
+    mask: torch.Tensor | None,
+    n_live: int,
+) -> ReferenceStateTensors:
+    """Pad an unpadded native to Boltz live width; mask keeps only real atoms."""
+    n_ref = int(ref.shape[0])
+    if n_ref == n_live:
+        if mask is None:
+            mask = torch.ones(n_live, dtype=torch.bool)
+        return ref, mask
+    if n_ref > n_live:
+        raise ValueError(
+            f"reference atom count {n_ref} exceeds live Boltz width {n_live}",
+        )
+    padded = torch.zeros((n_live, 3), dtype=ref.dtype)
+    padded[:n_ref] = ref
+    padded_mask = torch.zeros(n_live, dtype=torch.bool)
+    if mask is None:
+        padded_mask[:n_ref] = True
+    else:
+        padded_mask[:n_ref] = mask.to(dtype=torch.bool).reshape(-1)[:n_ref]
+    return padded, padded_mask
 
 
 def _funnel_factory_kwargs(study: dict[str, Any]) -> dict[str, Any]:
@@ -315,11 +968,12 @@ def build_oneopes_study_cv_fn(
     dump_cvs: Sequence[str] | None = None,
     kernel_context: dict[str, Any] | None = None,
 ) -> tuple[Callable[[torch.Tensor], torch.Tensor], int, tuple[str, ...]]:
-    """Build CV fn returning leading + dump extras + auxiliary CVs.
+    """Build CV fn returning wall-aware leading + dump extras + auxiliary CVs.
 
-    Stored order is ``bias.cvs`` then dump CVs not already present then aux.
+    Stored order is ``composite_cv_names_for_bias(bias)`` (bias CVs plus any
+    wall-only derived CVs), then dump CVs not already present, then aux.
     ``leading_ndim`` remains ``len(bias.cvs)`` so OPES bias still sees only
-    the leading prefix.
+    the leading bias-CV prefix (walls consume later columns).
     """
     leading_names = composite_cv_names_for_bias(bias_cfg)
     aux = tuple(str(c) for c in (aux_cvs or ()))

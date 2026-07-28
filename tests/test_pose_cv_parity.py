@@ -14,7 +14,6 @@ from tps_cofolding.backends.boltz.cv_pose import (
     build_pose_cv_indexer,
     make_ligand_pocket_distance_cv,
     make_ligand_pose_rmsd_cv,
-    make_protein_ligand_contacts_cv,
 )
 from tps_cofolding.evaluation.asbs_sampler_evaluator import (
     _ligand_pocket_dist_nm,

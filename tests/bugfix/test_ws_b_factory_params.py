@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 
 import pytest
-import torch
 
 from tps_cofolding.physics.bias.factory import build_bias
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias

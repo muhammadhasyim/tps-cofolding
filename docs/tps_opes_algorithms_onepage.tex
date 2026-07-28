@@ -1,0 +1,158 @@
+% =====================================================================
+%  Standalone one-page (3-column, landscape) version of the
+%  Boltz-2 TPS+OPES sampler pseudocode + OneOPES score tempering.
+%  Compile:  tectonic tps_opes_algorithms_onepage.tex
+%            (or latexmk -pdf ... with a working TeX Live)
+%  May spill to a second landscape page for Algorithms 4--6.
+% =====================================================================
+\documentclass[10pt]{article}
+
+\usepackage[landscape,margin=0.45in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocodex}
+\usepackage{xcolor}
+\pagestyle{empty}
+
+% ---- ASBS-style colored typewriter subroutines ---------------------
+\definecolor{opblue}{rgb}{0.13,0.33,0.62}
+\newcommand{\op}[1]{{\color{opblue}\texttt{#1}}}
+\newcommand{\accept}{{\color{opblue}\texttt{accept}}}
+
+% ---- compact inline gray comments (do not force-align right) -------
+\algrenewcommand{\algorithmiccomment}[1]{\hfill{\footnotesize\itshape\color{gray}$\triangleright$\,#1}}
+\algrenewcommand\algorithmicrequire{\textbf{Require:}}
+
+% ---- non-floating ruled algorithm block for use inside minipages ---
+\newcounter{myalg}
+\newenvironment{alg}[1]{%
+  \par\refstepcounter{myalg}\noindent
+  \rule{\linewidth}{0.9pt}\par\vskip1pt
+  {\bfseries Algorithm \themyalg\ }#1\par\vskip1pt
+  \hrule\vskip2pt
+  \small
+  \begin{algorithmic}[1]
+}{%
+  \end{algorithmic}\vskip1pt
+  \rule{\linewidth}{0.9pt}\par
+}
+
+% ---- notation ------------------------------------------------------
+\newcommand{\Xp}{\mathcal{X}}
+\newcommand{\bias}{V}
+\newcommand{\cv}{s}
+\newcommand{\gscore}{\gamma}
+\newcommand{\gopes}{\gamma_{\mathrm{OPES}}}
+\newcommand{\Wpath}{W}
+\newcommand{\csig}{c}
+
+\begin{document}
+\begin{center}
+  {\large\bfseries Boltz-2 as a TPS+OPES model-law sampler}\\[1pt]
+  {\footnotesize Transition-path-sampling MCMC over a diffusion model, biased with well-tempered OPES.
+  Target: Boltz generative model law (no physical $U$).\;\;
+  $\beta=1/k_BT$;\; $G(\cv;c,\Sigma)=e^{-\frac12\|(\cv-c)/\Sigma\|^2}-\epsilon_{\mathrm{cut}}$.\;\;
+  Score tempering: Algs.\ 4--6.}
+\end{center}
+\vskip3pt
+
+\noindent
+% ================= Column 1: driver =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{Boltz-2 TPS+OPES sampler}
+\Require denoiser $D_\theta$ (Heun, ladder $\sigma_0{>}\!\cdots\!{>}\sigma_L{\approx}0$); CV $\cv$; $\beta$; OPES $(\gopes,\texttt{pace})$; reshuffle $p_{\mathrm{rs}}$; $\phi=\texttt{shoot\_min\_frac}$; \#moves $T$
+\State $\Xp \gets \op{FullDenoise}()$ \Comment{Boltz-2 prior draw}
+\State $\bias\gets\varnothing$;\; $\cv_c \gets \cv(x_L)$
+\For{$t = 1,\dots,T$}
+  \State \textbf{if} $\op{rand}()<p_{\mathrm{rs}}$: $\;\Xp',a,\cv_c \gets \op{Reshuffle}(\Xp,\bias)$ \Comment{global}
+  \State \textbf{else}: $\;\Xp',a,\cv_c \gets \op{Shoot}(\Xp,\bias)$ \Comment{local, Alg.\,2}
+  \State $\Xp \gets \Xp'$ \textbf{if} $a$
+  \State $\bias.\op{Update}(\cv_c,t)$ \Comment{committed CV; Alg.\,3}
+  \State \textbf{if} $a$: save $x_L$, $\log w\gets\bias(\cv)/k_BT$ \Comment{model-law unbias}
+\EndFor
+\State \Return $\{x_L^{(t)}\},\{\log w^{(t)}\}$
+\end{alg}
+\end{minipage}\hfill
+% ================= Column 2: shooting move =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{$\op{Shoot}$: forward-shooting Metropolis step}
+\Require path $\Xp=(x_0,\dots,x_L)$, ladder $\sigma$; bias $\bias$; CV $\cv$; $\beta$; $\phi=\texttt{shoot\_min\_frac}$
+\State $k \sim \op{Unif}\{\lceil\phi(L{-}1)\rceil,\dots,L{-}1\}$ \Comment{shoot point}
+\State $\Xp_{\mathrm{s}} \gets \op{ForwardShoot}(x_k,k)$ \Comment{fresh-noise Heun $\sigma_k{\to}\sigma_L$}
+\State $\Xp' \gets (x_0,\dots,x_{k-1})\oplus\Xp_{\mathrm{s}}$ \Comment{splice}
+\State \textbf{if} $\lnot\op{Reactive}(\Xp')\lor\lnot\op{InBasin}(x_L')$: \Return $\Xp,\textsc{f}$ \Comment{$\sigma$ $A{\to}B$; basin opt.}
+\State $\log a \gets -\beta\,[\bias(\cv(x_L')) - \bias(\cv(x_L))]$ \Comment{OPES only (no $U$)}
+\Statex {\footnotesize\itshape\color{gray}$\triangleright$\,pathwise\_mh: add $\Delta\log q+\Delta\log K$}
+\State $a \gets [\,\log\op{rand}() < \log a\,]$ \Comment{$\accept$}
+\State \Return $(\Xp',\cv(x_L'))$ \textbf{if} $a$ \textbf{else} $(\Xp,\cv(x_L))$
+\end{alg}
+\end{minipage}\hfill
+% ================= Column 3: OPES update =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{$\bias.\op{Update}$: well-tempered OPES}
+\Require CV $\cv$; step $t$; $\gopes,\texttt{pace},\beta$; kernels $\{(c_i,\Sigma_i,h_i)\}$; $W,Z$; mode; $\eta{=}1{-}1/\gopes$ (metad) or $\gopes{-}1$ (explore)
+\State $\op{Welford}(\cv)$ \Comment{adaptive width}
+\State \textbf{if} first step / warmup / $t\bmod\texttt{pace}\neq0$: \Return
+\State $\Sigma \gets \op{Bandwidth}()$ \Comment{Silverman rule}
+\State $w \gets e^{\beta \bias(\cv)}$ \Comment{deposit weight}
+\State $h_0 \gets w$ (metad) or $1$ (explore);\; $h\gets h_0\prod_d\sigma_{0,d}/\Sigma_d$
+\State \textbf{if} $\exists\,j:\ \|(\cv{-}c_j)/\Sigma_j\|^2 < \tau^2$: merge into $j$ \Comment{compress}
+\State \textbf{else} append $(c,\Sigma,h)$
+\State $W\mathrel{+}=w$;\; $\texttt{kde\_norm}{\gets}W$ (metad) or counter (explore); update $Z$
+\Statex bias: $\displaystyle \bias(\cv)=\eta\,k_BT\log\!\big(\tfrac{P}{Z}+\epsilon\big)$,
+\Statex \phantom{bias: } $\displaystyle P=\tfrac1{\texttt{kde\_norm}}\sum_i h_i\,G_i$
+\end{alg}
+\end{minipage}
+
+\vskip10pt
+\begin{center}
+  {\footnotesize\bfseries OneOPES parallel tempering via score rescaling
+  ($\gscore=\texttt{score\_scale}$; shared OPES-Explore; reverse-SDE Euler)}
+\end{center}
+\vskip2pt
+
+\noindent
+% ================= Row 2, Col 1: OneOPES round =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{OneOPES MC round}
+\Require $N$ replicas, ladder $\{\gscore_i\}$ (one $\gscore{=}1$), shared explore $\bias$, $\tau_{\mathrm{ex}}$, $p_{\mathrm{rs}}$
+\For{$i=0,\dots,N{-}1$}
+  \State shoot/reshuffle with $\gscore_i$ (Alg.\,5 suffix)
+  \State commit $\Xp_i$, $\cv_i$
+\EndFor
+\State $\bias.\op{UpdateBatch}(\{\cv_i\},t)$ \Comment{multi-walker, one pace}
+\State \textbf{if} $t\bmod\tau_{\mathrm{ex}}{=}0$: staggered even/odd $\op{AttemptSwap}$ (Alg.\,6)
+\State \textbf{if} collect: save $x_L^{(0)}$, $\log w{=}\bias/k_BT+\log\Wpath_{\gscore_0}$
+\end{alg}
+\end{minipage}\hfill
+% ================= Row 2, Col 2: reverse-SDE =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{$\op{ScoreTemperedSuffix}$: reverse-SDE}
+\Require $x_k$, scale $\gscore$; ramp $\csig(\sigma){\in}[0,1]$ ($\csig(\sigma_{\max}){=}0$, $\csig(\sigma_{\min}){=}1$)
+\For{$j=k,\dots,L{-}1$}
+  \State $s_j{\gets}(D_\theta{-}x_j)/\sigma_j^2$;\; $h_j{\gets}\sigma_j^2{-}\sigma_{j+1}^2$;\; $d_j{\gets}\csig_j h_j s_j$
+  \State $\mu^{\mathrm{base}}{\gets}x_j{+}h_j s_j$;\; $\mu^{(\gscore)}{\gets}\mu^{\mathrm{base}}{+}(\gscore{-}1)d_j$
+  \State $x_{j+1}{\gets}\mu^{(\gscore)}{+}\sqrt{h_j}Z_j$;\; store $L_j{=}(r{\cdot}d)/h$, $Q_j{=}\|d\|^2/h$
+\EndFor
+\Statex $\displaystyle\log\Wpath_{\gscore}{=}\sum_j[-(\gscore{-}1)L_j+\tfrac12(\gscore{-}1)^2 Q_j]=\log\tfrac{P^1}{P^{(\gscore)}}$
+\end{alg}
+\end{minipage}\hfill
+% ================= Row 2, Col 3: swap =================
+\begin{minipage}[t]{0.325\textwidth}
+\begin{alg}{$\op{AttemptSwap}$: Eq.\,3 $+$ cross-$\gscore$}
+\Require neighbors $(i,j)$; paths $\Xp_i,\Xp_j$; scales $\gscore_i,\gscore_j$; total bias $\bias$ (explore$+$aux; no $U$)
+\State $x_i,x_j\gets\op{Terminal}(\Xp_i),\op{Terminal}(\Xp_j)$
+\State $\log\alpha\gets\beta[-\bias_i(x_j){+}\bias_i(x_i){-}\bias_j(x_i){+}\bias_j(x_j)]$ \Comment{Eq.\,3}
+\State $\log\alpha\mathrel{+}= \log\Wpath_i(\Xp_i)+\log\Wpath_j(\Xp_j)$ \Comment{$(L,Q)$}
+\State $\phantom{\log\alpha\mathrel{+}=}{}-\log\Wpath_i(\Xp_j)-\log\Wpath_j(\Xp_i)$ \Comment{cross-$\gscore$}
+\State \textbf{if} $\log\op{rand}(){<}\log\alpha$: swap paths $+$ CVs
+\end{alg}
+\vskip4pt
+{\footnotesize
+\textbf{Reweight:} $\log w=\bias/k_BT+\log\Wpath_{\gscore}$.\;
+$\gscore\neq\gopes$ (explore: $\sigma_0{\leftarrow}\sigma_0\sqrt{\gopes}$).\;
+Base $=$ reverse-SDE at $\gscore{=}1$.
+}
+\end{minipage}
+
+\end{document}

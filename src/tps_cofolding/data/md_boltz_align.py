@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.cache_topology import CacheTopologyBundle
 from tps_cofolding.core.bridge import subtract_com
 from tps_cofolding.io.all_atom_topology import AllAtomTopology
 from tps_cofolding.io.atom_naming import hydrogen_name_aliases, is_hydrogen_atom_name
-from tps_cofolding.training.bm_target_holo import scatter_coords_on_bundle_topology
+from tps_cofolding.data.native_targets.bm_target_holo import scatter_coords_on_bundle_topology
 
 
 def _norm_chain_id(chain_id: str) -> str:
@@ -111,7 +110,7 @@ def map_md_coords_to_boltz_inventory_with_ligands(
     mol_dirs: Any = None,
 ) -> dict[tuple[str, int, str], list[float]]:
     """Map MD coordinates onto Boltz inventory, remapping ligand heavy atoms by CCD graph."""
-    from tps_cofolding.training.bm_target_holo import _remap_inventory_ligand_heavy_from_deposited_holo
+    from tps_cofolding.data.native_targets.bm_target_holo import _remap_inventory_ligand_heavy_from_deposited_holo
 
     coord_by_key = map_md_coords_to_boltz_inventory(all_atom_topology, md_coord_by_key)
     _remap_inventory_ligand_heavy_from_deposited_holo(

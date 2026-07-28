@@ -23,6 +23,8 @@ jobs:
               - plumed=2.10
       - name: Install package
         run: pip install -e ".[dev,plumed]"
+      - name: Ruff import/undefined-name screen
+        run: ruff check src/tps_cofolding scripts tests --select E9,F401,F811,F821,F822
       - name: Run CPU tests
         run: |
           export PLUMED_KERNEL="$CONDA_PREFIX/lib/libplumedKernel.so"

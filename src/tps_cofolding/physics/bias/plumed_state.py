@@ -95,6 +95,16 @@ def _parse_state_block(lines: Sequence[str], start: int, end: int) -> dict[str, 
                 meta[key] = math.inf if val.lower() == "inf" else float(val)
             elif key == "counter":
                 meta[key] = int(float(val))
+            elif key == "pace":
+                meta[key] = int(float(val))
+            elif key == "explore":
+                meta[key] = bool(int(float(val)))
+            elif key == "adaptive_sigma":
+                meta[key] = bool(int(float(val)))
+            elif key == "fixed_sigma":
+                meta[key] = [float(x) for x in line.split()[3:]]
+            elif key == "adaptive_counter":
+                meta[key] = int(float(val))
             else:
                 parsed = _parse_float_value(val)
                 meta[key] = parsed if isinstance(parsed, str) else float(parsed)
@@ -111,16 +121,23 @@ def _parse_state_block(lines: Sequence[str], start: int, end: int) -> dict[str, 
         if not line.strip() or line.startswith("#"):
             continue
         row = [float(x) for x in line.split()]
-        # Optional leading time column in STATE dumps.
-        offset = 1 if len(row) == 2 * ndim + 2 else 0
-        if len(row) - offset != 2 * ndim + 1:
+        # Optional leading time; optional trailing logweight.
+        payload = row
+        if len(row) >= 1 + 2 * ndim + 1:
+            payload = row[1:]
+        if len(payload) == 2 * ndim + 2:
+            payload = payload[:-1]
+        if len(payload) != 2 * ndim + 1:
             continue
-        center = row[offset : offset + ndim]
-        sigma = row[offset + ndim : offset + 2 * ndim]
-        height = row[offset + 2 * ndim]
+        center = payload[:ndim]
+        sigma = payload[ndim : 2 * ndim]
+        height = payload[2 * ndim]
         kernels.append({"center": center, "sigma": sigma, "height": height})
 
     meta["explore"] = explore
+    meta.setdefault("adaptive_sigma", False)
+    if meta.get("fixed_sigma"):
+        meta["adaptive_sigma"] = False
     meta.setdefault("kbt", 1.0)
     meta.setdefault("barrier", 5.0)
     meta.setdefault("pace", 1)

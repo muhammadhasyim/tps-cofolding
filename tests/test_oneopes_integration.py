@@ -6,7 +6,6 @@ import random
 
 import numpy as np
 import pytest
-import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
@@ -16,8 +15,6 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     attempt_replica_swap,
 )
 from tps_cofolding.evaluation.tps.opes_fes_estimate import _marginals_from_2d_kbt
-from tps_cofolding.evaluation.tps.loop import tps_step
-from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 

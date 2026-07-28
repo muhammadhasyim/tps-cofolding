@@ -124,7 +124,7 @@ def _write_bound_native(device: str) -> Path:
     if not struct_path.is_file():
         raise FileNotFoundError(f"Boltz structure NPZ not found: {struct_path}")
 
-    from tps_cofolding.training.bm_target_pdb import save_x1_cache
+    from tps_cofolding.data.native_targets.bm_target_pdb import save_x1_cache
 
     structure = StructureV2.load(struct_path).remove_invalid_chains()
     coords = np.asarray(structure.coords["coords"], dtype=np.float64)

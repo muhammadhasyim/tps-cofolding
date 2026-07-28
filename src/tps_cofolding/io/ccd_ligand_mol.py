@@ -39,7 +39,6 @@ def load_ccd_ligand_mol(
     mol_dirs: Path | str | Sequence[Path | str] | None,
 ) -> Any:
     """Load a heavy-atom RDKit mol from a Boltz ``{CCD}.pkl`` cache file."""
-    from rdkit import Chem  # noqa: PLC0415
 
     code = str(ccd_code).strip().upper()
     dirs = _normalized_molecule_search_dirs(mol_dirs)

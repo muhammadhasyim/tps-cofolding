@@ -1,0 +1,26 @@
+[
+  {
+    "system_id": "P79345",
+    "pdb1": "1NEP_A",
+    "pdb2": "2HKA_C",
+    "ligand_name": "C3S",
+    "holo_pdb": "2HKA_C",
+    "RMSD": "1.07999749481678"
+  },
+  {
+    "system_id": "O74933",
+    "pdb1": "2YQC_A",
+    "pdb2": "2YQS_A",
+    "ligand_name": "UD1",
+    "holo_pdb": "2YQS_A",
+    "RMSD": "2.4745821952819824"
+  },
+  {
+    "system_id": "P0AEX9",
+    "pdb1": "3PUW_A",
+    "pdb2": "1FQC_A",
+    "ligand_name": "GLO",
+    "holo_pdb": "1FQC_A",
+    "RMSD": "3.53515625"
+  }
+]

@@ -7,7 +7,7 @@ from typing import Any
 
 from tps_cofolding.backends.base import CofoldBackendCapability
 from tps_cofolding.backends.decaf.sampler_core import DeCAFConditioning, DeCAFSamplerCore
-from tps_cofolding.evaluation.tps.generic_kernel import GenericSamplerKernel, capability_from_core
+from tps_cofolding.evaluation.tps.generic_kernel import GenericSamplerKernel
 
 __all__ = ["DeCAFEvalSession", "DeCAFKernel"]
 
@@ -20,6 +20,9 @@ class DeCAFEvalSession:
     capability: CofoldBackendCapability
     n_atoms: int
     cfg: dict[str, Any] | None = None
+    backend_atom_keys: list[tuple[str, int, str]] | None = None
+    boltz_atom_keys: list[tuple[str, int, str]] | None = None
+    use_reverse_sde: bool = False
 
 
 class DeCAFKernel(GenericSamplerKernel):
@@ -41,6 +44,8 @@ def build_decaf_session_from_modules(
     n_atoms: int,
     num_sampling_steps: int = 10,
     multiplicity: int = 1,
+    backend_atom_keys: list[tuple[str, int, str]] | None = None,
+    boltz_atom_keys: list[tuple[str, int, str]] | None = None,
 ) -> DeCAFEvalSession:
     """Build a session from an already-loaded DeCAF module + trunk conditioning."""
     core = DeCAFSamplerCore(
@@ -54,4 +59,10 @@ def build_decaf_session_from_modules(
         n_atoms=n_atoms,
         has_explicit_hydrogens=False,
     )
-    return DeCAFEvalSession(core=core, capability=cap, n_atoms=n_atoms)
+    return DeCAFEvalSession(
+        core=core,
+        capability=cap,
+        n_atoms=n_atoms,
+        backend_atom_keys=backend_atom_keys,
+        boltz_atom_keys=boltz_atom_keys or backend_atom_keys,
+    )

@@ -1,0 +1,106 @@
+# MEK1/FZC (7XLP): Stage-A score tempering + OPES Explore (ESS-collapse fix).
+#
+# Ligand-pose plane: ligand_pocket_dist × ligand_contacts.
+# ligand_contacts explored up to ~600 with old sigma=1.0 (~70x too narrow).
+# Prep: scripts/prep_hero_mek1_fzc_7xlp.py && scripts/prep_mek1_heavy_native.py
+# Launch: bash scripts/run_mek1_score_tempering_cuda0.sh
+name: oneopes_mek1_fzc_score_tempering_aggressive
+system:
+  benchmark: mdd
+  boltz_yaml: data/boltz_yamls/hero/mek1_fzc_7xlp.yaml
+  boltz_prep_dir: cache/boltz_prep/hero
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+rollout:
+  n_sde_steps: 32
+  integrator: euler
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 5000
+    keep_last: 4
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/hero
+  topo_npz: cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
+  reference_states:
+    bound:
+      native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_bound_heavy_native_x1.npz
+  fes:
+    reweight_cv: ligand_pocket_dist
+    cv_names: [ligand_pocket_dist, ligand_contacts]
+    dump_cvs:
+      - ligand_pocket_dist
+      - ligand_contacts
+      - ligand_rmsd
+      - rmsd_to_bound
+    dump_grid_min: [0.0, 0.0]
+    dump_grid_max: [5.0, 650.0]
+    dump_n_bins: [80, 80]
+    dump_sigma: [0.15, 40.0]
+    grid_min: 0.0
+    grid_max: 5.0
+    n_bins: 100
+    burnin_fraction: 0.1
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.1
+      profiles_1d:
+        - {cv: ligand_pocket_dist, grid_min: 0.0, grid_max: 5.0, n_bins: 100, sigma: 0.15}
+        - {cv: ligand_contacts, grid_min: 0.0, grid_max: 650.0, n_bins: 80, sigma: 40.0}
+        - {cv: ligand_rmsd, grid_min: 0.0, grid_max: 5.0, n_bins: 80, sigma: 0.15}
+        - {cv: rmsd_to_bound, grid_min: 0.0, grid_max: 3.0, n_bins: 80, sigma: 0.10}
+      profiles_2d:
+        - cvs: [ligand_pocket_dist, ligand_contacts]
+          grid_min: [0.0, 0.0]
+          grid_max: [5.0, 650.0]
+          n_bins: [80, 80]
+          sigma: [0.15, 40.0]
+          label: distance_contacts
+        - cvs: [ligand_rmsd, rmsd_to_bound]
+          grid_min: [0.0, 0.0]
+          grid_max: [5.0, 3.0]
+          n_bins: [72, 72]
+          sigma: [0.15, 0.10]
+          label: pose_rmsd_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 50
+  cvs: [ligand_pocket_dist, ligand_contacts]
+  params:
+    barrier: 30.0
+    biasfactor: 6.0
+    sigma: [0.15, 40.0]
+    sigma_min: [0.05, 10.0]
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+    - kbt: 2.4943398
+      score_scale: 1.000
+    - kbt: 2.4943398
+      score_scale: 0.950
+    - kbt: 2.4943398
+      score_scale: 0.900
+    - kbt: 2.4943398
+      score_scale: 0.850
+    - kbt: 2.4943398
+      score_scale: 0.800
+    - kbt: 2.4943398
+      score_scale: 0.750
+    - kbt: 2.4943398
+      score_scale: 0.700
+    - kbt: 2.4943398
+      score_scale: 0.600

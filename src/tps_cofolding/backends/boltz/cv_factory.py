@@ -13,30 +13,19 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
 import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.cv_geometric import (
     _residue_index_for_masked_points,
-    ca_contact_count,
-    clash_count,
-    contact_order,
-    end_to_end_distance,
-    lddt_to_reference,
     native_contacts_q_from_coords,
     radius_of_gyration_from_coords,
     ramachandran_outlier_fraction,
-    rmsd_to_reference_from_coords,
-    shape_acylindricity,
-    shape_kappa2,
 )
 from tps_cofolding.backends.boltz.cv_pose import (
-    PoseCVIndexer,
     build_pose_cv_indexer,
-    validate_pose_coords_width,
-    ligand_pose_rmsd,
-    ligand_pocket_distance,
-    protein_ligand_contacts,
     make_funnel_proj_cv,
     make_funnel_radial_cv,
     make_funnel_wall_cv,
@@ -720,7 +709,6 @@ def build_diagnostic_cv_functions(
         return None
     from tps_cofolding.backends.boltz.cv_geometric import (  # noqa: PLC0415
         radius_of_gyration_from_coords as _rg,
-        rmsd_to_reference_from_coords as _rmsd_coords,
     )
 
     seq_sep_kwargs = {"residue_index": residue_index}

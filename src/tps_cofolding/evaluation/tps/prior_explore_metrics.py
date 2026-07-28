@@ -17,6 +17,7 @@ __all__ = [
     "compute_prior_explore_kpis",
     "occupancy_secondary_basin",
     "phi_neg_rate",
+    "resolve_probe_n_bins",
     "warn_if_bias_saturated",
 ]
 
@@ -84,6 +85,33 @@ def phi_neg_rate(phi: np.ndarray) -> float:
     return float((phi < 0.0).mean())
 
 
+def resolve_probe_n_bins(
+    *,
+    grid_min: np.ndarray | Sequence[float],
+    grid_max: np.ndarray | Sequence[float],
+    sigma: np.ndarray | Sequence[float] | float | None,
+    n_bins_request: int = 36,
+    max_bins: int = 512,
+) -> int:
+    """Choose probe bins so spacing is at most ``sigma/2`` on every axis."""
+    lo = np.asarray(grid_min, dtype=np.float64).ravel()
+    hi = np.asarray(grid_max, dtype=np.float64).ravel()
+    span = np.maximum(hi - lo, 1e-12)
+    n_req = max(2, int(n_bins_request))
+    if sigma is None:
+        return min(n_req, int(max_bins))
+    sig = np.asarray(sigma, dtype=np.float64).ravel()
+    if sig.size == 1 and span.size > 1:
+        sig = np.full(span.size, float(sig[0]), dtype=np.float64)
+    n_needed = n_req
+    for i in range(min(int(span.size), int(sig.size))):
+        s = max(float(sig[i]), 1e-12)
+        # spacing = span / (n-1) <= s/2  →  n-1 >= 2*span/s
+        n_axis = int(math.ceil(2.0 * float(span[i]) / s)) + 1
+        n_needed = max(n_needed, n_axis)
+    return int(min(max(2, n_needed), int(max_bins)))
+
+
 def _probe_grid_bounds(
     bias: Any,
     *,
@@ -94,28 +122,14 @@ def _probe_grid_bounds(
     """Infer a CV probe box for ``bias_v_contrast_kbt``.
 
     Priority:
-    1. Explicit ``grid_min`` / ``grid_max`` (campaign dump ranges).
-    2. Kernel-center bounding box expanded by ``pad_sigma * sigma``.
+    1. Kernel-center bounding box expanded by ``pad_sigma * sigma``
+       (preferred: YAML dump boxes often exclude the explored data).
+    2. Explicit ``grid_min`` / ``grid_max`` (campaign dump ranges).
     3. ``cv_period`` (periodic CVs, e.g. φ/ψ → ``[-π, π]``).
     4. Fallback: ``[-π, π]`` per dimension (alanine-compatible default).
     """
     ndim = int(getattr(bias, "ndim", 2) or 2)
     ndim = max(1, ndim)
-
-    if grid_min is not None and grid_max is not None:
-        lo = np.asarray(grid_min, dtype=np.float64).ravel()
-        hi = np.asarray(grid_max, dtype=np.float64).ravel()
-        if lo.size == 1 and ndim > 1:
-            lo = np.full(ndim, float(lo[0]), dtype=np.float64)
-        if hi.size == 1 and ndim > 1:
-            hi = np.full(ndim, float(hi[0]), dtype=np.float64)
-        if lo.size != ndim or hi.size != ndim:
-            raise ValueError(
-                f"grid_min/grid_max must have length {ndim}; got {lo.size}, {hi.size}",
-            )
-        if np.any(hi <= lo):
-            raise ValueError(f"grid_max must exceed grid_min; got lo={lo}, hi={hi}")
-        return lo, hi
 
     n_kernels = int(getattr(bias, "n_kernels", 0) or 0)
     centers = getattr(bias, "centers", None)
@@ -145,6 +159,21 @@ def _probe_grid_bounds(
                 lo[i] = mid - 0.5
                 hi[i] = mid + 0.5
         return lo.astype(np.float64), hi.astype(np.float64)
+
+    if grid_min is not None and grid_max is not None:
+        lo = np.asarray(grid_min, dtype=np.float64).ravel()
+        hi = np.asarray(grid_max, dtype=np.float64).ravel()
+        if lo.size == 1 and ndim > 1:
+            lo = np.full(ndim, float(lo[0]), dtype=np.float64)
+        if hi.size == 1 and ndim > 1:
+            hi = np.full(ndim, float(hi[0]), dtype=np.float64)
+        if lo.size != ndim or hi.size != ndim:
+            raise ValueError(
+                f"grid_min/grid_max must have length {ndim}; got {lo.size}, {hi.size}",
+            )
+        if np.any(hi <= lo):
+            raise ValueError(f"grid_max must exceed grid_min; got lo={lo}, hi={hi}")
+        return lo, hi
 
     cv_period = getattr(bias, "cv_period", None)
     if cv_period is not None:
@@ -183,8 +212,31 @@ def bias_v_contrast_kbt(
     # Probe at most the first two CV dimensions (matches 2-D FES dumps); for
     # 1-D biases evaluate a single axis.
     probe_ndim = min(2, ndim, int(lo.size))
+    sigma_probe: np.ndarray | None = None
+    fixed = getattr(bias, "fixed_sigma", None)
+    if fixed is not None:
+        if isinstance(fixed, torch.Tensor):
+            sigma_probe = fixed.detach().cpu().numpy().astype(np.float64).ravel()
+        else:
+            sigma_probe = np.asarray(fixed, dtype=np.float64).ravel()
+    elif int(getattr(bias, "n_kernels", 0) or 0) > 0:
+        sigmas = getattr(bias, "sigmas", None)
+        if sigmas is not None:
+            s = sigmas[: int(bias.n_kernels)]
+            if isinstance(s, torch.Tensor):
+                s = s.detach().cpu().numpy()
+            s = np.asarray(s, dtype=np.float64)
+            if s.ndim == 1:
+                s = s.reshape(-1, 1)
+            sigma_probe = np.max(s, axis=0)
+    n_bins_eff = resolve_probe_n_bins(
+        grid_min=lo[:probe_ndim],
+        grid_max=hi[:probe_ndim],
+        sigma=None if sigma_probe is None else sigma_probe[:probe_ndim],
+        n_bins_request=int(n_bins),
+    )
     axes = [
-        np.linspace(float(lo[i]), float(hi[i]), int(n_bins))
+        np.linspace(float(lo[i]), float(hi[i]), int(n_bins_eff))
         for i in range(probe_ndim)
     ]
     vals: list[float] = []

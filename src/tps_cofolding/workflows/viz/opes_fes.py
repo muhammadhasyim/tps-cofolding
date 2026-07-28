@@ -15,7 +15,6 @@ import torch
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
     fes_state_grid_2d,
     fes_scale_factor_from_state,
-    zed_denominator_from_state,
 )
 
 # Re-export for tests and callers

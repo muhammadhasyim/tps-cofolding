@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 import torch
 
 from tps_cofolding.backends.boltz.edm_sampler import boltz_denoised_velocity

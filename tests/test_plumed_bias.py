@@ -15,7 +15,6 @@ from tps_cofolding.physics.bias.plumed_bias import PlumedBias
 from tests.plumed_helpers import (
     SyncCounter,
     harmonic_restraint_energy,
-    opes_available,
     pytestmark_plumed,
     requires_opes,
     requires_plumed,

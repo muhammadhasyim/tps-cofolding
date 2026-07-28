@@ -50,7 +50,6 @@ def test_boltz1_trunk_to_network_kwargs_keys() -> None:
 @pytest.mark.slow
 def test_build_decaf_session_smoke() -> None:
     pytest.importorskip("huggingface_hub")
-    from pathlib import Path
 
     from tps_cofolding.backends.decaf.session import build_decaf_session
     from tps_cofolding.paths import repo_root
@@ -72,6 +71,11 @@ def test_build_decaf_session_smoke() -> None:
         num_sampling_steps=4,
         multiplicity=1,
     )
-    path = session.core.generate_path(batch_size=1)
+    from tps_cofolding.backends.factory import build_tps_kernel_from_session
+
+    kernel = build_tps_kernel_from_session(
+        session, "decaf_boltz1", n_sde_steps=4, require_layout=False
+    )
+    path = kernel.generate_path(batch_size=1, score_scale=1.0)
     assert path.trajectory.ndim == 4
     assert torch.isfinite(path.terminal).all()

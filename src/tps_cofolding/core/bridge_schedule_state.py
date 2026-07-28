@@ -60,7 +60,7 @@ def schedule_tensors_from_sigma(
     dtype: torch.dtype = torch.float32,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return ``(sigma_sde_t, kappa_1t, bridge_gain_t)`` for EDM ``sigma`` batch."""
-    from tps_cofolding.training.asbs_notation import sigma_over_kappa_1t
+    from tps_cofolding.core.rollout_support.asbs_notation import sigma_over_kappa_1t
 
     state = bridge_state_from_sigma(sigma, schedule, h1)
     sigma_sde = schedule.sigma_t(state.t).view(-1, 1, 1).to(dtype)

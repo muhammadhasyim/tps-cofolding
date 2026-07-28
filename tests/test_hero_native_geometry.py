@@ -21,7 +21,7 @@ def test_hero_native_geometry_is_not_collapsed() -> None:
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
     from tps_cofolding.evaluation.tps.cv_setup import resolve_mdd_tps_cv_context
     from tps_cofolding.paths import repo_root
-    from tps_cofolding.training.bm_target_pdb import load_x1_cache
+    from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
 
     repo = repo_root()
     yaml = repo / "data/campaigns/eval/hero_mek1_fzc_opes_explore.yaml"
@@ -68,7 +68,6 @@ def test_hero_native_geometry_is_not_collapsed() -> None:
 @pytest.mark.skipif(not _7XLP.is_file(), reason="7XLP reference missing")
 def test_collapsed_placeholder_fails_sanity() -> None:
     """Synthetic collapsed coords must trip the sanity gate."""
-    from tps_cofolding.backends.boltz.cv_pose import build_pose_cv_indexer
     from tps_cofolding.config.yaml_config import load_yaml
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
     from tps_cofolding.paths import repo_root

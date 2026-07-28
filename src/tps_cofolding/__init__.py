@@ -1,15 +1,7 @@
 """genai-tps: GPU-native path sampling for generative-model trajectories.
 
-AM-SDE TPS (active):
-- ``AMSDEForwardEngine`` — pure-torch AM-SDE path generation engine
-- ``TorchOPESBias`` — GPU OPES bias (PLUMED-identical)
-- ``run_tps_am_sde`` — AM-SDE TPS loop entry point
-
-Boltz-2 EDM TPS (removed):
-  BoltzForwardEngine and run_tps_gpu have been removed.
-  Use tps_cofolding.evaluation.tps (BoltzHeunKernel, run_tps, run_tps_fes) for
-  architecture-agnostic Heun-TPS evaluation, or tps_cofolding.training.am_sde_tps
-  with AMSDEForwardEngine for training rollouts.
+Use :mod:`tps_cofolding.evaluation.tps` (``BoltzHeunKernel``, ``run_tps``, ``run_tps_fes``)
+for architecture-agnostic Heun-TPS FES evaluation along collective variables.
 """
 
 from __future__ import annotations
@@ -30,7 +22,6 @@ __all__ = [
     "models",
     "run_tps_gpu",
     "sampling",
-    "training",
 ]
 
 _API_EXPORTS = {
@@ -62,12 +53,10 @@ def __getattr__(name: str) -> Any:
         from tps_cofolding.backends import boltz as _boltz_backend
 
         return getattr(_boltz_backend, name)
-    if name in ("BoltzForwardEngine", "run_tps_gpu"):
+    if name in ("BoltzForwardEngine", "run_tps_gpu", "training"):
         raise ImportError(
-            f"{name!r} has been removed. The Boltz-2 EDM TPS driver is deprecated. "
-            "Use tps_cofolding.evaluation.tps (BoltzHeunKernel, run_tps, run_tps_fes) "
-            "for evaluation, or tps_cofolding.training.am_sde_tps.run_tps_am_sde with "
-            "tps_cofolding.training.am_sde_engine.AMSDEForwardEngine for training rollouts."
+            f"{name!r} is not available on main. "
+            "Use tps_cofolding.evaluation.tps for model FES sampling."
         )
     if name == "TorchOPESBias":
         from tps_cofolding.core.sampling.opes import TorchOPESBias
@@ -81,10 +70,6 @@ def __getattr__(name: str) -> Any:
         import tps_cofolding.models as models
 
         return models
-    if name == "training":
-        import tps_cofolding.training as training
-
-        return training
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

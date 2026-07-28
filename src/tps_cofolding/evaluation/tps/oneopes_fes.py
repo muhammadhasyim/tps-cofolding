@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
@@ -17,6 +18,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid_kbt,
 )
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
+from tps_cofolding.utils.atomic_json import atomic_write_json
 
 __all__ = [
     "Replica0Sample",
@@ -26,8 +28,11 @@ __all__ = [
     "filter_replica_samples",
     "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
+    "normalize_log_weights_per_replica",
+    "reweight_ess_summary",
     "reweight_log_weights_for_samples",
     "samples_to_arrays",
+    "write_pooled_reweight_fes",
 ]
 
 
@@ -42,6 +47,10 @@ class ReplicaCVSample:
     log_path_weight: float | None = None
     replica_score_scale: float | None = None
     tempering_mode: str | None = None
+    frozen_bias_kbt: float | None = None
+    clash_count: float | None = None
+    mean_plddt: float | None = None
+    ligand_iptm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,10 @@ class Replica0Sample:
     log_path_weight: float | None = None
     replica_score_scale: float | None = None
     tempering_mode: str | None = None
+    frozen_bias_kbt: float | None = None
+    clash_count: float | None = None
+    mean_plddt: float | None = None
+    ligand_iptm: float | None = None
 
 
 def filter_replica_samples(
@@ -75,11 +88,19 @@ def filter_replica_samples(
                 log_path_weight=item.log_path_weight,
                 replica_score_scale=item.replica_score_scale,
                 tempering_mode=item.tempering_mode,
+                frozen_bias_kbt=item.frozen_bias_kbt,
+                clash_count=item.clash_count,
+                mean_plddt=item.mean_plddt,
+                ligand_iptm=item.ligand_iptm,
             )
         elif isinstance(item, dict):
             lpw = item.get("log_path_weight")
             rss = item.get("replica_score_scale")
             tm = item.get("tempering_mode")
+            fb = item.get("frozen_bias_kbt")
+            cc = item.get("clash_count")
+            mp = item.get("mean_plddt")
+            li = item.get("ligand_iptm")
             row = ReplicaCVSample(
                 replica_idx=int(item.get("replica_idx", 0)),
                 mc_step=int(item["mc_step"]),
@@ -88,6 +109,10 @@ def filter_replica_samples(
                 log_path_weight=float(lpw) if lpw is not None else None,
                 replica_score_scale=float(rss) if rss is not None else None,
                 tempering_mode=str(tm) if tm is not None else None,
+                frozen_bias_kbt=float(fb) if fb is not None else None,
+                clash_count=float(cc) if cc is not None else None,
+                mean_plddt=float(mp) if mp is not None else None,
+                ligand_iptm=float(li) if li is not None else None,
             )
         else:
             continue
@@ -157,16 +182,47 @@ def _resolve_tempering_mode(
     return next(iter(modes)) if modes else None
 
 
+def normalize_log_weights_per_replica(
+    log_weights: np.ndarray,
+    replica_indices: np.ndarray | Sequence[int],
+) -> np.ndarray:
+    """Subtract per-replica ``logsumexp`` so each replica has unit total weight.
+
+    Naive concatenation of tempered replicas multiplies independent weight
+    variances. Equalizing replica mass recovers a pooled estimator that does
+    not let one rung dominate via an absolute free-energy offset.
+    """
+    log_w = np.asarray(log_weights, dtype=np.float64).reshape(-1)
+    ridx = np.asarray(replica_indices, dtype=np.int64).reshape(-1)
+    if log_w.shape[0] != ridx.shape[0]:
+        raise ValueError(
+            f"log_weights length {log_w.shape[0]} != replica_indices {ridx.shape[0]}",
+        )
+    if log_w.size == 0:
+        return log_w.copy()
+    out = log_w.copy()
+    for rid in np.unique(ridx):
+        mask = ridx == rid
+        block = out[mask]
+        out[mask] = block - float(np.logaddexp.reduce(block))
+    return out
+
+
 def reweight_log_weights_for_samples(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
     *,
     kbt0: float,
     tempering_mode: str | None = None,
+    normalize_per_replica: bool = False,
 ) -> np.ndarray:
     """Log-weights for unbiased sampling at base temperature ``kbt0``.
 
     Score/noise path reweighting uses ``explore_bias_kbt + log_path_weight``;
     ``kbt0`` is retained for call-site compatibility.
+
+    When ``normalize_per_replica`` is true (recommended for pooled score/noise
+    FES), each replica's weights are shifted by ``-logsumexp`` so every rung
+    contributes unit total mass before pooling.
     """
     if float(kbt0) <= 0.0:
         raise ValueError(f"kbt0 must be positive; got {kbt0}")
@@ -190,12 +246,79 @@ def reweight_log_weights_for_samples(
                         "noise_tempering_edm sample missing log_path_weight",
                     )
             path_w = 0.0 if row.log_path_weight is None else float(row.log_path_weight)
-            weights.append(float(row.explore_bias_kbt) + path_w)
-        return np.asarray(weights, dtype=np.float64)
-    return np.asarray(
-        [float(row.explore_bias_kbt) for row in rows],
-        dtype=np.float64,
+            # Prefer static frozen bias for production reweighting when present.
+            bias_kbt = (
+                float(row.frozen_bias_kbt)
+                if row.frozen_bias_kbt is not None
+                else float(row.explore_bias_kbt)
+            )
+            weights.append(bias_kbt + path_w)
+        log_w = np.asarray(weights, dtype=np.float64)
+    else:
+        log_w = np.asarray(
+            [
+                float(row.frozen_bias_kbt)
+                if row.frozen_bias_kbt is not None
+                else float(row.explore_bias_kbt)
+                for row in rows
+            ],
+            dtype=np.float64,
+        )
+    if normalize_per_replica and mode in {"score_tempering", "noise_tempering_edm"}:
+        ridx = np.asarray([int(row.replica_idx) for row in rows], dtype=np.int64)
+        log_w = normalize_log_weights_per_replica(log_w, ridx)
+    return log_w
+
+
+def reweight_ess_summary(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    tempering_mode: str | None = None,
+    normalize_per_replica: bool = True,
+) -> dict[str, float | int]:
+    """Report pooled vs replica-0 ESS/n (raw and optionally normalized)."""
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return {
+            "n_pooled": 0,
+            "n_replica0": 0,
+            "ess_over_n_pooled": float("nan"),
+            "ess_over_n_pooled_raw": float("nan"),
+            "ess_over_n_replica0": float("nan"),
+        }
+    raw = reweight_log_weights_for_samples(
+        rows,
+        kbt0=float(kbt0),
+        tempering_mode=tempering_mode,
+        normalize_per_replica=False,
     )
+    pooled = (
+        normalize_log_weights_per_replica(
+            raw,
+            np.asarray([int(r.replica_idx) for r in rows], dtype=np.int64),
+        )
+        if normalize_per_replica
+        else raw
+    )
+    r0_mask = np.asarray([int(r.replica_idx) == 0 for r in rows], dtype=bool)
+    r0 = raw[r0_mask]
+
+    def _ess_over_n(log_w: np.ndarray) -> float:
+        if log_w.size == 0:
+            return float("nan")
+        shifted = log_w - float(np.max(log_w))
+        w = np.exp(np.clip(shifted, -700.0, 0.0))
+        ess = effective_sample_size_np(w)
+        return float(ess / float(log_w.size))
+
+    return {
+        "n_pooled": int(len(rows)),
+        "n_replica0": int(np.count_nonzero(r0_mask)),
+        "ess_over_n_pooled": _ess_over_n(pooled),
+        "ess_over_n_pooled_raw": _ess_over_n(raw),
+        "ess_over_n_replica0": _ess_over_n(r0),
+    }
 
 
 def compute_samples_reweight_fes_2d(
@@ -368,3 +491,66 @@ def compute_replica0_reweight_fes(
         out["block_effective_sample_size"] = blk_ess
         out["n_blocks"] = int(n_blocks)
     return out
+
+
+def write_pooled_reweight_fes(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    out_path: Path | str,
+    cv_index: int,
+    kbt: float,
+    sigma: float | np.ndarray,
+    grid_min: float,
+    grid_max: float,
+    n_bins: int = 100,
+    burnin_fraction: float = 0.1,
+    period: float | None = None,
+    tempering_mode: str | None = None,
+    normalize_per_replica: bool = True,
+) -> dict[str, Any] | None:
+    """Write canonical pooled (or replica-0) 1-D reweight FES JSON.
+
+    Used both at study end and from the checkpoint hook so live runs expose
+    ``all_replicas_*_reweight_fes.json`` without waiting for completion.
+    """
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return None
+    mode = tempering_mode or _resolve_tempering_mode(rows)
+    path_log_w = reweight_log_weights_for_samples(
+        rows,
+        kbt0=float(kbt),
+        tempering_mode=mode,
+        normalize_per_replica=bool(normalize_per_replica)
+        and mode in {"score_tempering", "noise_tempering_edm"},
+    )
+    fes_summary = compute_replica0_reweight_fes(
+        rows,
+        cv_index=int(cv_index),
+        kbt=float(kbt),
+        sigma=sigma,
+        grid_min=float(grid_min),
+        grid_max=float(grid_max),
+        n_bins=int(n_bins),
+        burnin_fraction=float(burnin_fraction),
+        period=float(period) if period is not None else None,
+        log_weights=path_log_w,
+    )
+    ess_meta = reweight_ess_summary(
+        rows,
+        kbt0=float(kbt),
+        tempering_mode=mode,
+        normalize_per_replica=bool(normalize_per_replica),
+    )
+    fes_summary.update(ess_meta)
+    fes_summary["tempering_mode"] = mode
+    fes_summary["normalize_per_replica"] = bool(normalize_per_replica)
+    path = Path(out_path)
+    atomic_write_json(
+        path,
+        {
+            k: v.tolist() if hasattr(v, "tolist") else v
+            for k, v in fes_summary.items()
+        },
+    )
+    return fes_summary

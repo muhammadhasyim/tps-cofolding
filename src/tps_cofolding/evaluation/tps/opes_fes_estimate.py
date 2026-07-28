@@ -551,7 +551,7 @@ def target_fes_result_from_opes_kernel(
             return MddResult(**common)  # type: ignore[arg-type]
     except ImportError:
         pass
-    from tps_cofolding.evaluation.gb99dms_fes import TargetFesResult as Gb99Result
+    from tps_cofolding.evaluation.fes_reference import TargetFesResult as Gb99Result
 
     return Gb99Result(**common)  # type: ignore[arg-type]
 
@@ -600,7 +600,7 @@ def _reference_gpr_fields(
     source: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return GPR FES arrays from a reference NPZ; raise if missing."""
-    from tps_cofolding.evaluation.gb99dms_fes import _require_gpr_fields
+    from tps_cofolding.evaluation.fes_reference import _require_gpr_fields
 
     return _require_gpr_fields(ref, source=source)
 
@@ -991,7 +991,7 @@ def plot_opes_reference_fes_hybrid(
     ``TPS_OPES_PLATEAU_MARGIN_KBT`` of the maximum are hidden (white).
     Bottom row: overlaid 1-D marginals for each CV.
     """
-    from tps_cofolding.evaluation.gb99dms_fes import (
+    from tps_cofolding.evaluation.fes_reference import (
         _viridis_cmap_with_bad,
         load_reference_fes_npz,
     )

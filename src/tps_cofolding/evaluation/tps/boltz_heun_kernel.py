@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -23,9 +23,11 @@ class BoltzHeunKernel:
         core: BoltzSamplerCore,
         *,
         n_steps: int | None = None,
+        schedule_power: float = 2.0,
     ) -> None:
         self._core = core
         self._n_steps_override = n_steps
+        self._schedule_power = float(schedule_power)
 
     @property
     def core(self) -> BoltzSamplerCore:
@@ -59,8 +61,15 @@ class BoltzHeunKernel:
         if self._core._schedule is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
         init = self._core.sample_initial_noise()
-        del score_scale
-        return self.generate_suffix(init, start_step=0, noise_scale=float(noise_scale))
+        return self.generate_suffix(
+            init,
+            start_step=0,
+            score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
+        )
+
+    def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
+        return path.score_tempering_log_weight(score_scale)
 
     def generate_suffix(
         self,
@@ -72,7 +81,7 @@ class BoltzHeunKernel:
         score_scale: float = 1.0,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh stochastic draws."""
-        del batch_size, score_scale
+        del batch_size
         if self._core._schedule is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
         L = self.n_steps
@@ -83,13 +92,15 @@ class BoltzHeunKernel:
             start_step,
             L,
             noise_scale=float(noise_scale),
+            score_scale=float(score_scale),
+            schedule_power=self._schedule_power,
         )
         return path_from_boltz_segment(
             traj_frames,
             meta_list,
             self._core._schedule,
             start_step,
-            eps_list=eps_list,
-            rot_list=r_list,
-            trans_list=t_list,
+            eps_list=eps_list if eps_list else None,
+            rot_list=r_list if r_list else None,
+            trans_list=t_list if t_list else None,
         )

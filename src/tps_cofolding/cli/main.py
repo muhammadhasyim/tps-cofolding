@@ -15,12 +15,12 @@ from tps_cofolding.paths import repo_root
 
 app = typer.Typer(
     name="tps-cofolding",
-    help="TPS+OPES FES evaluation with pretrained Boltz-2 (GB99dms, MDD, Trypsin, TorchMD).",
+    help="TPS+OPES FES evaluation with pretrained co-folding models (MDD panel).",
     no_args_is_help=True,
 )
 prep_app = typer.Typer(help="Download MD data and build Boltz native X1 caches.")
 ref_fes_app = typer.Typer(help="Estimate MD reference free energy landscapes.")
-eval_app = typer.Typer(help="Run TPS+OPES model FES evaluation (Boltz-2 only).")
+eval_app = typer.Typer(help="Run TPS+OPES model FES evaluation.")
 plot_app = typer.Typer(help="Regenerate FES comparison plots from saved artifacts.")
 
 app.add_typer(prep_app, name="prep")
@@ -30,7 +30,7 @@ app.add_typer(plot_app, name="plot")
 app.add_typer(suite_app, name="suite")
 register_study_commands(app)
 
-Benchmark = Annotated[str, typer.Argument(help="Benchmark: gb99dms | mdd | trypsin | torchmd")]
+Benchmark = Annotated[str, typer.Argument(help="Benchmark: mdd")]
 
 
 def _scripts_dir() -> Path:
@@ -49,18 +49,11 @@ def _run_script(script: str, argv: list[str]) -> None:
     raise typer.Exit(_call_script(script, argv))
 
 
-@prep_app.command("gb99dms")
-def prep_gb99dms(
-    target: Annotated[str, typer.Option("--target", "-t", help="Catalog target name")],
-    skip_msa: Annotated[bool, typer.Option("--skip-msa", help="Skip ColabFold MSA generation")] = False,
-) -> None:
-    """Download Zenodo trajectories (if needed) and build native X1 caches."""
-    from tps_cofolding.data.gb99dms_build_caches import main as build_main
-
-    argv = ["--target", target]
-    if skip_msa:
-        argv.append("--skip-msa")
-    raise typer.Exit(build_main(argv))
+def _require_mdd(benchmark: str) -> None:
+    if benchmark.lower() != "mdd":
+        raise typer.BadParameter(
+            f"unknown benchmark {benchmark!r}; only mdd is supported on this branch"
+        )
 
 
 @prep_app.command("mdd")
@@ -90,44 +83,6 @@ def prep_mdd(
     )
 
 
-@prep_app.command("torchmd")
-def prep_torchmd(
-    target: Annotated[str, typer.Option("--target", "-t", help="TorchMD protein name")],
-    components: Annotated[
-        str,
-        typer.Option(
-            "--components",
-            help="Comma-separated prep steps: reference_md, caches (default: reference_md,caches)",
-        ),
-    ] = "reference_md,caches",
-) -> None:
-    """Download TorchMD reference trajectories and build Boltz caches."""
-    _VALID_TORCHMD_COMPONENTS = frozenset({"reference_md", "caches"})
-    steps = {part.strip() for part in components.split(",") if part.strip()}
-    unknown = sorted(steps - _VALID_TORCHMD_COMPONENTS)
-    if unknown:
-        raise typer.BadParameter(
-            f"unknown prep component(s) {unknown!r}; "
-            f"use comma-separated subset of {sorted(_VALID_TORCHMD_COMPONENTS)}",
-        )
-    if not steps:
-        raise typer.BadParameter(
-            f"no prep components selected; use {sorted(_VALID_TORCHMD_COMPONENTS)}",
-        )
-    if "reference_md" in steps:
-        code = _call_script(
-            "download_torchmd_protein_thermodynamics.py",
-            ["--proteins", target],
-        )
-        if code != 0:
-            raise typer.Exit(code)
-    if "caches" in steps:
-        from tps_cofolding.data.torchmd_build_caches import main as build_main
-
-        raise typer.Exit(build_main(["--target", target]))
-    typer.echo(f"TorchMD prep complete for {target!r}")
-
-
 @ref_fes_app.callback(invoke_without_command=True)
 def ref_fes_dispatch(
     ctx: typer.Context,
@@ -136,19 +91,12 @@ def ref_fes_dispatch(
     output: Annotated[Path, typer.Option("--output", "-o", help="Output directory")],
     stride: Annotated[int, typer.Option("--stride", help="Trajectory frame stride")] = 10,
 ) -> None:
-    """Estimate reference MD FES for a benchmark target."""
+    """Estimate reference MD FES for an MDD target."""
     if ctx.invoked_subcommand is not None:
         return
-    script_map = {
-        "gb99dms": "estimate_gb99dms_fes.py",
-        "mdd": "estimate_mdd_fes.py",
-        "torchmd": "estimate_torchmd_fes.py",
-    }
-    script = script_map.get(benchmark.lower())
-    if script is None:
-        raise typer.BadParameter(f"unknown benchmark {benchmark!r}; use gb99dms, mdd, or torchmd")
+    _require_mdd(benchmark)
     _run_script(
-        script,
+        "estimate_mdd_fes.py",
         ["--target", target, "--output", str(output), "--stride", str(stride)],
     )
 
@@ -176,20 +124,10 @@ def eval_dispatch(
     kernel: Annotated[str, typer.Option("--kernel")] = "boltz",
     device: Annotated[str, typer.Option("--device")] = "cuda:0",
 ) -> None:
-    """Run TPS+OPES Boltz-2 FES evaluation."""
+    """Run TPS+OPES co-folding FES evaluation."""
     if ctx.invoked_subcommand is not None:
         return
-    script_map = {
-        "gb99dms": "eval_gb99dms_tps_fes.py",
-        "mdd": "eval_mdd_tps_fes.py",
-        "trypsin": "eval_mdd_tps_fes.py",
-        "torchmd": "eval_torchmd_tps_fes.py",
-    }
-    script = script_map.get(benchmark.lower())
-    if script is None:
-        raise typer.BadParameter(
-            f"unknown benchmark {benchmark!r}; use gb99dms, mdd, trypsin, or torchmd"
-        )
+    _require_mdd(benchmark)
     argv = [
         "--target",
         target,
@@ -209,11 +147,9 @@ def eval_dispatch(
     ]
     if n_sde_steps is not None:
         argv.extend(["--n-sde-steps", str(n_sde_steps)])
-    if benchmark.lower() == "trypsin":
-        argv.extend(["--native-cache-dir", "cache/bm_targets/trypsin"])
     if reference_fes is not None:
         argv.extend(["--reference-fes", str(reference_fes)])
-    _run_script(script, argv)
+    _run_script("eval_mdd_tps_fes.py", argv)
 
 
 @plot_app.callback(invoke_without_command=True)
@@ -227,18 +163,11 @@ def plot_dispatch(
     """Regenerate OPES FES comparison plots from a completed eval run."""
     if ctx.invoked_subcommand is not None:
         return
-    script_map = {
-        "gb99dms": "regen_gb99dms_tps_fes_plots.py",
-        "mdd": "regen_mdd_tps_fes_plots.py",
-        "torchmd": "regen_torchmd_tps_fes_plots.py",
-    }
-    script = script_map.get(benchmark.lower())
-    if script is None:
-        raise typer.BadParameter(f"unknown benchmark {benchmark!r}")
+    _require_mdd(benchmark)
     argv = ["--target", target, "--output-dir", str(run_dir)]
     if reference_fes is not None:
         argv.extend(["--reference-fes", str(reference_fes)])
-    _run_script(script, argv)
+    _run_script("regen_mdd_tps_fes_plots.py", argv)
 
 
 if __name__ == "__main__":

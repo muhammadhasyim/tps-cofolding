@@ -20,12 +20,38 @@ from tps_cofolding.core.boltz_interface import network_condition_kwargs_for_roll
 from tps_cofolding.core.bridge import AdjointNoiseSchedule, subtract_com
 from tps_cofolding.core.controller import x0_for_recentring
 from tps_cofolding.core.preconditioning import edm_sigma_ladder, t_from_sigma_edm
-from tps_cofolding.training.compiled_loss import get_compiled_heun_drift_update
-from tps_cofolding.training.boltz_sigma_bounds import (
+from tps_cofolding.core.rollout_support.compiled_loss import get_compiled_heun_drift_update
+from tps_cofolding.core.rollout_support.boltz_sigma_bounds import (
     boltz_edm_sigma_limits,
     resolve_edm_sigma_bounds,
     uses_boltz_default_sigma_max,
 )
+
+
+def _require_rollout_finite(
+    tensor: torch.Tensor,
+    *,
+    name: str,
+    step_index: int,
+    sigma: float,
+) -> None:
+    if not torch.isfinite(tensor).all():
+        raise ValueError(
+            f"Non-finite rollout tensor {name!r} at step {step_index} (sigma={sigma})"
+        )
+
+
+def _per_step_kabsch_rmsd(
+    x_t: torch.Tensor,
+    reference_x1: torch.Tensor,
+    *,
+    atom_mask: torch.Tensor | None,
+) -> float:
+    from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch
+
+    return float(
+        kabsch_rmsd_aligned_torch(x_t, reference_x1, atom_mask=atom_mask).mean().item()
+    )
 
 
 @dataclass(frozen=True)
@@ -921,20 +947,13 @@ def edm_bridge_rollout(
             per_step_rmsd: list[float] = []
             per_step_sigma: list[float] = []
             check_finite = bool(cfg.check_finite)
-            if check_finite:
-                from tps_cofolding.training.rollout_diagnostics import require_rollout_finite
-
-                require_rollout_finite(
-                    x_t,
-                    name="x0",
-                    step_index=0,
-                    sigma=float(sigmas[0].item()),
+            if check_finite and not torch.isfinite(x_t).all():
+                raise ValueError(
+                    f"Non-finite rollout coordinates at step 0 (sigma={float(sigmas[0].item())})"
                 )
             if record_path:
-                from tps_cofolding.training.rollout_diagnostics import per_step_kabsch_rmsd
-
                 per_step_rmsd.append(
-                    per_step_kabsch_rmsd(x_t, reference_x1, atom_mask=atom_mask)
+                    _per_step_kabsch_rmsd(x_t, reference_x1, atom_mask=atom_mask)
                 )
                 per_step_sigma.append(float(sigmas[0].item()))
 
@@ -953,7 +972,7 @@ def edm_bridge_rollout(
                 else:
                     u = torch.zeros_like(x_t)
                 if check_finite:
-                    require_rollout_finite(
+                    _require_rollout_finite(
                         u,
                         name="control_u",
                         step_index=i,
@@ -986,7 +1005,7 @@ def edm_bridge_rollout(
                 if mask_3d is not None:
                     x_t = x_t * mask_3d
                 if check_finite:
-                    require_rollout_finite(
+                    _require_rollout_finite(
                         x_t,
                         name="x_next",
                         step_index=i + 1,
@@ -994,7 +1013,7 @@ def edm_bridge_rollout(
                     )
                 if record_path:
                     per_step_rmsd.append(
-                        per_step_kabsch_rmsd(x_t, reference_x1, atom_mask=atom_mask)
+                        _per_step_kabsch_rmsd(x_t, reference_x1, atom_mask=atom_mask)
                     )
                     per_step_sigma.append(float(sigmas[i + 1].item()))
 

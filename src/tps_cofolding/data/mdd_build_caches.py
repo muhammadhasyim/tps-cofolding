@@ -6,8 +6,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from tps_cofolding.training.bm_target_holo import X1_CACHE_VERSION
-from tps_cofolding.training.bm_target_pdb import load_x1_cache, resolve_bm_pdb_text, save_x1_cache
+from tps_cofolding.data.native_targets.bm_target_holo import X1_CACHE_VERSION
+from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache, resolve_bm_pdb_text, save_x1_cache
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ def ensure_mdd_native_x1_cache(
 ) -> Path:
     """Build or load native X1* cache for one MDD holo PDB."""
     from tps_cofolding.io.ligand_h_inventory import resolve_mol_dirs_for_bundle
-    from tps_cofolding.training.bm_target_holo import load_native_x1_holo_all_atom
+    from tps_cofolding.data.native_targets.bm_target_holo import load_native_x1_holo_all_atom
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / f"{name}_native_x1.npz"
@@ -62,7 +62,7 @@ def ensure_mdd_native_x1_cache(
         use_openmm_protein_h=False,
         use_rdkit_ligand_h=False,
     )
-    from tps_cofolding.training.h_placement_provenance import provenance_for_structure_backend
+    from tps_cofolding.data.native_targets.h_placement_provenance import provenance_for_structure_backend
 
     save_x1_cache(
         x1,

@@ -1,7 +1,0 @@
-version: gb99dms_v1
-source: third_party/GB99dms + zenodo:8298226
-split_filter:
-  - test
-seed: 42
-n_entries: 29
-n_unique_clusters: 18

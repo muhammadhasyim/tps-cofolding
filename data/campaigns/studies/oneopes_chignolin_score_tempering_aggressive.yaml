@@ -1,12 +1,3 @@
-# Chignolin: aggressive reverse-SDE score tempering + OPES Explore (model-only).
-#
-# Goal: escape the single folded pocket and populate multiple metastable basins
-# in the Hill CV plane (Asp3N–Gly7O × Asp3N–Thr8O, Å).
-#
-# Canonical model law = reverse-SDE Euler (γ=1). Reweight to P_model via
-#   log w = V_explore/kBT + log W_γ
-#
-# Launch: bash scripts/run_chignolin_score_tempering_cuda1.sh
 name: oneopes_chignolin_score_tempering_aggressive
 system:
   benchmark: chignolin
@@ -37,43 +28,98 @@ study:
   native_cache_dir: cache/bm_targets/torchmd_all_atom
   fes:
     reweight_cv: d_asp3n_gly7o
-    cv_names: [d_asp3n_gly7o, d_asp3n_thr8o]
-    dump_cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
-    dump_grid_min: [0.0, 0.0]
-    dump_grid_max: [20.0, 20.0]
-    dump_n_bins: [72, 72]
-    dump_sigma: [0.5, 0.5]
-    grid_min: 0.0
-    grid_max: 20.0
+    cv_names:
+    - d_asp3n_gly7o
+    - d_asp3n_thr8o
+    dump_cvs:
+    - d_asp3n_gly7o
+    - d_asp3n_thr8o
+    - rg
+    - end_to_end
+    dump_grid_min:
+    - 2.5
+    - 2.5
+    dump_grid_max:
+    - 9.0
+    - 9.0
+    dump_n_bins:
+    - 160
+    - 160
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 2.5
+    grid_max: 9.0
     n_bins: 100
     burnin_fraction: 0.1
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.1
+      profiles_1d:
+      - cv: d_asp3n_gly7o
+        grid_min: 2.5
+        grid_max: 9.0
+        n_bins: 160
+        sigma: 0.12
+      - cv: d_asp3n_thr8o
+        grid_min: 2.5
+        grid_max: 9.0
+        n_bins: 160
+        sigma: 0.12
+      profiles_2d:
+      - cvs:
+        - d_asp3n_gly7o
+        - d_asp3n_thr8o
+        grid_min:
+        - 2.5
+        - 2.5
+        grid_max:
+        - 9.0
+        - 9.0
+        n_bins:
+        - 160
+        - 160
+        sigma:
+        - 0.12
+        - 0.12
+        label: calibrated_plane
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 10
-  cvs: [d_asp3n_gly7o, d_asp3n_thr8o]
+  pace: 50
+  cvs:
+  - d_asp3n_gly7o
+  - d_asp3n_thr8o
   params:
-    barrier: 80.0
-    biasfactor: 15.0
-    sigma: [0.5, 0.5]
+    barrier: 20.0
+    biasfactor: 4.0
+    max_bias_height_kbt: 1.0
+    sigma: ADAPTIVE
+    sigma_min:
+    - 0.05
+    - 0.05
+    nlist: true
+    nlist_parameters:
+    - 3.0
+    - 0.5
 replicas:
   mode: score_tempering
   exchange_interval: 1
   configs:
-    - kbt: 2.4943398
-      score_scale: 1.000
-    - kbt: 2.4943398
-      score_scale: 0.950
-    - kbt: 2.4943398
-      score_scale: 0.900
-    - kbt: 2.4943398
-      score_scale: 0.850
-    - kbt: 2.4943398
-      score_scale: 0.800
-    - kbt: 2.4943398
-      score_scale: 0.750
-    - kbt: 2.4943398
-      score_scale: 0.700
-    - kbt: 2.4943398
-      score_scale: 0.600
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+  - kbt: 2.4943398
+    score_scale: 0.9
+  - kbt: 2.4943398
+    score_scale: 0.85
+  - kbt: 2.4943398
+    score_scale: 0.8
+  - kbt: 2.4943398
+    score_scale: 0.75
+  - kbt: 2.4943398
+    score_scale: 0.7
+  - kbt: 2.4943398
+    score_scale: 0.6

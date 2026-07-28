@@ -154,7 +154,6 @@ def _summarize_terminals(run_dir: Path) -> dict[str, Any] | None:
             "p50": float(np.median(e)),
         }
     try:
-        import torch
         from tps_cofolding.backends.boltz.cv_geometric import clash_count
 
         coords = np.asarray(data["coords"], dtype=np.float32)

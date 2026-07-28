@@ -8,6 +8,7 @@ __pycache__/
 .ruff_cache/
 pixi.lock
 .venv/
+.venv-*/
 outputs/
 # OneOPES per-replica PLUMED workdirs (tests used to write these to repo root)
 /rep[0-9]*/

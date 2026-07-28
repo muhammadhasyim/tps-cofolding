@@ -6,8 +6,6 @@ def test_core_namespace_exports() -> None:
         Model,
         System,
         TPSIntegrator,
-        TorchOPESPotential,
-        WallPotential,
     )
 
     assert Model and System and TPSIntegrator

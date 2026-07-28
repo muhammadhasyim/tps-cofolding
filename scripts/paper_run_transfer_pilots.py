@@ -13,6 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PILOT_DIR = REPO_ROOT / "data/benchmarks/pilot"
 DEFAULT_CAMPAIGN = REPO_ROOT / "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
 TORCHMD_CAMPAIGN = REPO_ROOT / "data/campaigns/eval/torchmd_tps_boltz_eval.yaml"
+# Suite TPS still skipped by default until natives exist; OneOPES score-tempering
+# campaigns are separate (see data/benchmarks/README.md).
 DEFERRED_STEMS = frozenset({"kinase_dfg_in_out", "cryptic_apo_holo"})
 
 

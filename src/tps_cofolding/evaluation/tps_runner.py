@@ -6,8 +6,6 @@ denoising checkpoint utilities. No OpenPathSampling dependency.
 
 from __future__ import annotations
 
-import json
-import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -18,14 +16,6 @@ import torch
 
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 from tps_cofolding.utils.random_seeds import seed_all
-
-
-def atomic_write_json(path: Path, payload: dict) -> None:
-    """Write JSON atomically (tmp + replace) for crash-safe incremental outputs."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def write_tps_checkpoint_npz(traj: torch.Tensor, out_npz: Path, *, mc_step: int) -> bool:

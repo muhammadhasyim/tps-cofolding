@@ -8,7 +8,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 
 from tps_cofolding.config.yaml_config import load_yaml
 from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
@@ -16,7 +15,6 @@ from tps_cofolding.evaluation.chignolin_hill_cvs import (
     atom_keys_from_boltz_bundle,
     make_chignolin_hill_cv_fn,
     native_hill_cv,
-    resolve_chignolin_hill_indices,
 )
 from tps_cofolding.evaluation.tps.backend_setup import build_eval_tps_kernel, resolve_cli_backend
 from tps_cofolding.io.boltz_npz_export import coords_centered_for_pdb_export, load_topo

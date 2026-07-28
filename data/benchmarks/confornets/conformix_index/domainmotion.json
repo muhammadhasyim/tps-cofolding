@@ -1,0 +1,23 @@
+[
+  {
+    "system_id": "P03047",
+    "pdb1": "7UBJ_A",
+    "pdb2": "7UBL_A",
+    "RMSD": "8.226466",
+    "TM-score": "0.6273816824618049"
+  },
+  {
+    "system_id": "A0A0H3AFX3",
+    "pdb1": "6PWJ_A",
+    "pdb2": "6PWK_A",
+    "RMSD": "16.317802",
+    "TM-score": "0.636333131719301"
+  },
+  {
+    "system_id": "B0F0C5",
+    "pdb1": "6PQN_A",
+    "pdb2": "6PQX_A",
+    "RMSD": "7.8037233",
+    "TM-score": "0.6424727278946532"
+  }
+]

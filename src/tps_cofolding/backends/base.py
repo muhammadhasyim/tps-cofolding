@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import torch
+
+if TYPE_CHECKING:
+    from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 __all__ = [
     "CofoldBackendCapability",
@@ -166,6 +169,19 @@ def path_from_segment(
             dtype=torch.float64,
             device=trajectory.device,
         )
+    step_score_linear = None
+    step_score_quadratic = None
+    if meta_list and any("score_linear" in m for m in meta_list):
+        step_score_linear = torch.tensor(
+            [float(m.get("score_linear", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
+        step_score_quadratic = torch.tensor(
+            [float(m.get("score_quadratic", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -174,4 +190,6 @@ def path_from_segment(
         step_rot=step_rot,
         step_trans=step_trans,
         step_logw=step_logw,
+        step_score_linear=step_score_linear,
+        step_score_quadratic=step_score_quadratic,
     )

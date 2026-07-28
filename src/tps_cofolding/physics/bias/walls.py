@@ -11,7 +11,6 @@ Metropolis acceptance uses the same exp(-Delta V / kBT) form as
 
 from __future__ import annotations
 
-import math
 import inspect
 from dataclasses import dataclass
 from typing import Any, Sequence

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tps_cofolding.training.bm_target_holo import parse_pdb_holo_records
-from tps_cofolding.training.bm_target_pdb import cif_to_pdb_text, resolve_bm_pdb_text
+from tps_cofolding.data.native_targets.bm_target_holo import parse_pdb_holo_records
+from tps_cofolding.data.native_targets.bm_target_pdb import cif_to_pdb_text, resolve_bm_pdb_text
 
 _7XLP = Path("data/external/hero/7XLP.cif")
 

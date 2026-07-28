@@ -18,7 +18,6 @@ from tps_cofolding.physics.bias.plumed_state import (
 from tests.parity.opes_parity_utils import (
     TOL_ACCEPT,
     TOL_BIAS,
-    TOL_KERNEL,
     TOL_KDE,
     TOL_SCALAR,
     ParityScenario,
@@ -37,7 +36,8 @@ from tests.parity.opes_parity_utils import (
     make_bias_grid_1d,
     plant_kernels_torch,
     scalars_torch,
-    save_golden,
+    _cv_to_plumed,
+    _cv_to_torch,
 )
 from tests.plumed_helpers import opes_available, pytestmark_plumed, requires_opes
 
@@ -238,6 +238,41 @@ def test_stage_e_explore_fixed_sigma_live_parity(tmp_path: Path) -> None:
         v_plumed = bias_grid_plumed(plumed_bias, grid)
 
     assert_arrays_close(v_plumed, v_torch, label="bias grid stage_e_explore_fixed_sigma", **TOL_BIAS)
+
+
+@requires_opes
+def test_stage_f_recursive_merge_off_live_parity(tmp_path: Path) -> None:
+    """RECURSIVE_MERGE_OFF: torch vs live PLUMED kernel counts and bias grid."""
+    scenario = _scenario("stage_f_recursive_merge_off")
+    torch_bias = build_torch_bias(scenario)
+    drive_cv_stream_torch(torch_bias, scenario)
+    with build_plumed_bias(scenario, tmp_path) as plumed_bias:
+        drive_cv_stream_plumed(plumed_bias, scenario)
+        grid = make_bias_grid_1d(0.05, 0.45, 41)
+        v_torch = bias_grid_torch(torch_bias, grid)
+        v_plumed = bias_grid_plumed(plumed_bias, grid)
+    assert torch_bias.n_kernels >= 2
+    assert_arrays_close(v_plumed, v_torch, label="bias grid stage_f_recursive_merge_off", **TOL_BIAS)
+
+
+@requires_opes
+def test_stage_g_nlist_2d_live_parity(tmp_path: Path) -> None:
+    """NLIST on 2-CV explore stream: single-point evaluate parity vs PLUMED."""
+    scenario = _scenario("stage_g_nlist_2d")
+    torch_bias = build_torch_bias(scenario)
+    drive_cv_stream_torch(torch_bias, scenario)
+    with build_plumed_bias(scenario, tmp_path) as plumed_bias:
+        drive_cv_stream_plumed(plumed_bias, scenario)
+        for cv in scenario.cv_stream[-5:]:
+            cv_t = _cv_to_torch(scenario, cv)
+            v_torch = float(torch_bias.evaluate(cv_t).item())
+            v_plumed = plumed_bias.session.evaluate(_cv_to_plumed(scenario, cv), step=999)
+            assert_arrays_close(
+                np.asarray([v_plumed]),
+                np.asarray([v_torch]),
+                label=f"nlist evaluate step cv={cv}",
+                **TOL_BIAS,
+            )
 
 
 @requires_opes

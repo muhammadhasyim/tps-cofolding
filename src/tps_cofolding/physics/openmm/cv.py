@@ -688,24 +688,3 @@ class OpenMMEnergy:
         self._n_calls = int(state.get("n_calls", 0))
         self._n_cache_hits = int(state.get("n_cache_hits", 0))
         self._n_failures = int(state.get("n_failures", 0))
-
-    def cache_state_dict(self) -> dict[str, Any]:
-        return {
-            "cache_keys": list(self._cache.keys()),
-            "cache_values": list(self._cache.values()),
-            "n_calls": self._n_calls,
-            "n_cache_hits": self._n_cache_hits,
-            "n_failures": self._n_failures,
-        }
-
-    def load_cache_state_dict(self, state: dict[str, Any]) -> None:
-        self._cache.clear()
-        for key, value in zip(
-            state.get("cache_keys", []),
-            state.get("cache_values", []),
-            strict=False,
-        ):
-            self._cache[key] = float(value)
-        self._n_calls = int(state.get("n_calls", 0))
-        self._n_cache_hits = int(state.get("n_cache_hits", 0))
-        self._n_failures = int(state.get("n_failures", 0))

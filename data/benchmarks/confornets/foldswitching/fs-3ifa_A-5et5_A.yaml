@@ -1,0 +1,24 @@
+id: confornets_foldswitching_fs_3ifa_A_5et5_A
+tier: multistate
+description: Imported ConforNets foldswitching / fs-3ifa_A-5et5_A
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: third_party/confornets/assets/foldswitching/test_cases/fs-3ifa_A-5et5_A/reference/3IFA_A.pdb
+  state2:
+    native_x1_npz: third_party/confornets/assets/foldswitching/test_cases/fs-3ifa_A-5et5_A/reference/5ET5_A.pdb
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+thresholds:
+  rmsd_success_a: 3.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    cv: rmsd_to_state1
+    tau_a: 3.0
+  state2:
+    cv: rmsd_to_state2
+    tau_a: 3.0

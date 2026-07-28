@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 
@@ -21,7 +20,17 @@ def plumed_available() -> bool:
 
 
 def opes_available() -> bool:
-    return plumed_available() and _OPES_SO.is_file()
+    if not plumed_available() or not _OPES_SO.is_file():
+        return False
+    try:
+        from tps_cofolding.physics.bias.plumed_md import PlumedMDSession
+
+        session = PlumedMDSession(("cv",), kbt=2.5, n_atoms=0)
+        session.load_module(_OPES_SO)
+        session.finalize()
+        return True
+    except Exception:
+        return False
 
 
 def plumed_mpi_available() -> bool:

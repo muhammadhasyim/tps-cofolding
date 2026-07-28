@@ -6,7 +6,6 @@ import math
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
@@ -15,38 +14,79 @@ def _action_tag(explore: bool) -> str:
     return "OPES_METAD_EXPLORE_state" if explore else "OPES_METAD_state"
 
 
+def _kernels_action_tag(explore: bool) -> str:
+    return "OPES_METAD_EXPLORE_kernels" if explore else "OPES_METAD_kernels"
+
+
+def _biasfactor_line(bias: TorchOPESBias) -> str:
+    if math.isinf(bias.biasfactor):
+        return "#! SET biasfactor inf"
+    return f"#! SET biasfactor {bias.biasfactor:g}"
+
+
+def _state_constant_lines(
+    bias: TorchOPESBias,
+    *,
+    cv_names: list[str] | None = None,
+) -> list[str]:
+    if cv_names is None:
+        cv_names = [f"cv{i}" for i in range(bias.ndim)]
+    lines = [
+        f"#! SET action {_action_tag(bias.explore)}",
+        _biasfactor_line(bias),
+        f"#! SET kbt {bias.kbt:g}",
+        f"#! SET barrier {bias.barrier:g}",
+        f"#! SET pace {bias.pace}",
+        f"#! SET explore {1 if bias.explore else 0}",
+        f"#! SET epsilon {bias.epsilon:g}",
+        f"#! SET kernel_cutoff {bias.kernel_cutoff:g}",
+        f"#! SET compression_threshold {bias.compression_threshold:g}",
+        f"#! SET zed {float(bias.zed.item()):g}",
+        f"#! SET sum_weights {float(bias.sum_weights.item()):g}",
+        f"#! SET sum_weights2 {float(bias.sum_weights2.item()):g}",
+        f"#! SET counter {bias.counter}",
+    ]
+    if bias.adaptive_sigma:
+        lines.append(f"#! SET adaptive_sigma 1")
+        lines.append(f"#! SET adaptive_counter {bias.adaptive_counter}")
+        for name, idx in zip(cv_names, range(bias.ndim), strict=True):
+            lines.append(f"#! SET sigma0_{name} {float(bias.sigma_0[idx].item()):g}")
+            lines.append(f"#! SET av_cv_{name} {float(bias.av_cv[idx].item()):g}")
+            lines.append(f"#! SET av_M2_{name} {float(bias.av_M2[idx].item()):g}")
+    elif bias.fixed_sigma is not None:
+        lines.append(
+            "#! SET fixed_sigma "
+            + " ".join(f"{float(s):g}" for s in bias.fixed_sigma.detach().cpu().tolist())
+        )
+    return lines
+
+
 def dump_plumed_state(
     bias: TorchOPESBias,
     path: Path,
     *,
     cv_names: list[str] | None = None,
 ) -> None:
-    """Write PLUMED-compatible STATE for ``FES_from_State.py``."""
+    """Write PLUMED-compatible STATE for ``FES_from_State.py`` / ``STATE_RFILE``."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     ndim = bias.ndim
     if cv_names is None:
         cv_names = [f"cv{i}" for i in range(ndim)]
-    explore = bias.explore
-    lines: list[str] = []
-    cv_fields = " ".join(cv_names)
-    lines.append(f"#! FIELDS . . {cv_fields} . .")
-    lines.append(f"#! SET action {_action_tag(explore)}")
-    lines.append("#! SET biasfactor " + (
-        "inf" if math.isinf(bias.biasfactor) else f"{bias.biasfactor:g}"
-    ))
-    lines.append(f"#! SET epsilon {bias.epsilon:g}")
-    lines.append(f"#! SET kernel_cutoff {bias.kernel_cutoff:g}")
-    lines.append(f"#! SET compression_threshold {bias.compression_threshold:g}")
-    lines.append(f"#! SET zed {float(bias.zed.item()):g}")
-    lines.append(f"#! SET sum_weights {float(bias.sum_weights.item()):g}")
-    lines.append(f"#! SET sum_weights2 {float(bias.sum_weights2.item()):g}")
-    lines.append(f"#! SET counter {bias.counter}")
+    sigma_labels = [f"sigma_{name}" for name in cv_names]
+    lines: list[str] = [
+        "#! FIELDS time " + " ".join(cv_names + sigma_labels + ["height", "logweight"]),
+        *_state_constant_lines(bias, cv_names=cv_names),
+    ]
     state = bias.state_dict()
-    for k in state.get("kernels", []):
-        row = [f"{c:.8g}" for c in k["center"]]
-        row += [f"{s:.8g}" for s in k["sigma"]]
-        row.append(f"{k['height']:.8g}")
+    for kernel in state.get("kernels", []):
+        height = float(kernel["height"])
+        logweight = math.log(max(height, 1e-300))
+        row = ["0.0"]
+        row += [f"{float(c):.8g}" for c in kernel["center"]]
+        row += [f"{float(s):.8g}" for s in kernel["sigma"]]
+        row.append(f"{height:.8g}")
+        row.append(f"{logweight:.8g}")
         lines.append(" ".join(row))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -55,22 +95,26 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
     """Parse PLUMED STATE into a dict compatible with :meth:`TorchOPESBias.load_state_dict`."""
     text = Path(path).read_text(encoding="utf-8").splitlines()
     explore = False
+    adaptive = False
     kernels: list[dict[str, Any]] = []
     meta: dict[str, Any] = {
         "kernels": kernels,
         "ndim": 1,
     }
+    cv_names: list[str] = []
     data_start = 0
     for i, line in enumerate(text):
         if line.startswith("#! FIELDS"):
             parts = line.split()
-            if len(parts) < 6:
-                raise ValueError(f"unsupported FIELDS header: {line!r}")
-            cv_names: list[str] = []
-            idx = 4
-            while idx < len(parts) and parts[idx] != ".":
-                cv_names.append(parts[idx])
-                idx += 1
+            fields = parts[2:]
+            if fields and fields[0] == "time":
+                fields = fields[1:]
+            for name in fields:
+                if name.startswith("sigma_"):
+                    break
+                if name in {"height", "logweight"}:
+                    break
+                cv_names.append(name)
             if not cv_names:
                 raise ValueError(f"no CV names in FIELDS header: {line!r}")
             meta["ndim"] = len(cv_names)
@@ -86,6 +130,11 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
                     meta[key] = math.inf if val.lower() == "inf" else float(val)
                 elif key == "counter":
                     meta[key] = int(float(val))
+                elif key == "adaptive_counter":
+                    adaptive = True
+                    meta[key] = int(float(val))
+                elif key.startswith(("sigma0_", "av_cv_", "av_M2_")):
+                    meta[key] = float(val)
                 else:
                     try:
                         meta[key] = float(val)
@@ -95,6 +144,7 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
             data_start = i
             break
     meta["explore"] = explore
+    meta["adaptive_sigma"] = adaptive
     meta.setdefault("kbt", 1.0)
     meta.setdefault("barrier", 5.0)
     meta.setdefault("pace", 1)
@@ -104,20 +154,36 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
     meta.setdefault("welford_m2", [0.0] * meta["ndim"])
     meta.setdefault("n_merges", 0)
     meta.setdefault("compression_threshold", 1.0)
+    ndim = int(meta["ndim"])
     for line in text[data_start:]:
         if not line.strip() or line.startswith("#"):
             continue
         parts = [float(x) for x in line.split()]
-        # center (ndim) + sigma (ndim) + height (1)
-        d = (len(parts) - 1) // 2
-        if d < 1 or len(parts) != 2 * d + 1:
+        offset = 1 if len(parts) >= 2 * ndim + 3 else 0
+        if len(parts) - offset < 2 * ndim + 1:
             continue
-        meta["ndim"] = d
-        kernels.append({
-            "center": parts[:d],
-            "sigma": parts[d : 2 * d],
-            "height": parts[2 * d],
-        })
+        center = parts[offset : offset + ndim]
+        sigma = parts[offset + ndim : offset + 2 * ndim]
+        height = parts[offset + 2 * ndim]
+        kernel: dict[str, Any] = {
+            "center": center,
+            "sigma": sigma,
+            "height": height,
+        }
+        if len(parts) - offset >= 2 * ndim + 2:
+            kernel["logweight"] = parts[offset + 2 * ndim + 1]
+        kernels.append(kernel)
+    if adaptive and cv_names:
+        meta["sigma_0"] = [
+            float(meta.get(f"sigma0_{name}", meta.get("sigma0_cv0", 0.1)))
+            for name in cv_names
+        ]
+        meta["av_cv"] = [
+            float(meta.get(f"av_cv_{name}", 0.0)) for name in cv_names
+        ]
+        meta["av_M2"] = [
+            float(meta.get(f"av_M2_{name}", 0.0)) for name in cv_names
+        ]
     if explore:
         meta["kde_norm"] = float(meta.get("counter", 1))
     else:
@@ -149,18 +215,14 @@ def dump_plumed_kernels(
     ndim = bias.ndim
     if cv_names is None:
         cv_names = [f"cv{i}" for i in range(ndim)]
-    explore = bias.explore
-    tag = "OPES_METAD_EXPLORE_kernels" if explore else "OPES_METAD_kernels"
     sigma_labels = [f"sigma_{n}" for n in cv_names]
     state = bias.state_dict()
     header = (
         "#! FIELDS "
-        + " ".join(["time"] + cv_names + sigma_labels + ["height"])
-        + f"\n#! SET action {tag}\n"
+        + " ".join(["time"] + cv_names + sigma_labels + ["height", "logweight"])
+        + f"\n#! SET action {_kernels_action_tag(bias.explore)}\n"
     )
-    header += f"#! SET biasfactor {bias.biasfactor:g}\n" if not math.isinf(
-        bias.biasfactor,
-    ) else "#! SET biasfactor inf\n"
+    header += _biasfactor_line(bias) + "\n"
     header += (
         f"#! SET epsilon {bias.epsilon:g}\n"
         f"#! SET kernel_cutoff {bias.kernel_cutoff:g}\n"
@@ -170,10 +232,13 @@ def dump_plumed_kernels(
         f"#! SET sum_weights {float(state.get('sum_weights', 1.0)):g}\n"
     )
     rows = []
-    for k in state.get("kernels", []):
-        row = ["0.0"] + [f"{c:.8g}" for c in k["center"]]
-        row += [f"{s:.8g}" for s in k["sigma"]]
-        row.append(f"{k['height']:.8g}")
+    for kernel in state.get("kernels", []):
+        height = float(kernel["height"])
+        logweight = math.log(max(height, 1e-300))
+        row = ["0.0"] + [f"{float(c):.8g}" for c in kernel["center"]]
+        row += [f"{float(s):.8g}" for s in kernel["sigma"]]
+        row.append(f"{height:.8g}")
+        row.append(f"{logweight:.8g}")
         rows.append(" ".join(row))
     block = header + "\n".join(rows) + "\n"
     if path.exists():

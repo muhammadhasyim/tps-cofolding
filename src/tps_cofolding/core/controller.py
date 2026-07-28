@@ -34,23 +34,19 @@ import torch.nn as nn
 
 from tps_cofolding.core.bridge import (
     AdjointNoiseSchedule,
-    endpoint_to_am_control,
-    endpoint_to_bridge_control,
     endpoint_to_bridge_control_from_sigma,
     subtract_com,
 )
 from tps_cofolding.core.bridge_schedule_state import (
     bridge_state_from_sigma,
-    schedule_tensors_from_sigma,
 )
 from tps_cofolding.core.preconditioning import preconditioned_score_forward
-from tps_cofolding.training.asbs_notation import sigma_over_kappa_1t
 from tps_cofolding.core.bridge import (
     assemble_endpoint_control,
     schedule_tensors,
 )
-from tps_cofolding.training.adjoint_symmetry import AdjointSymmetryConfig
-from tps_cofolding.training.energy_safety import OracleGradMode, oracle_nabla_e, safe_amoeba_call
+from tps_cofolding.core.rollout_support.adjoint_symmetry import AdjointSymmetryConfig
+from tps_cofolding.core.rollout_support.energy_safety import OracleGradMode, oracle_nabla_e, safe_amoeba_call
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +120,7 @@ def _atom_mask_3d(
     atom_mask: torch.Tensor | None,
     coords: torch.Tensor,
 ) -> torch.Tensor | None:
-    from tps_cofolding.training.shared.atom_mask import atom_mask_3d
+    from tps_cofolding.core.rollout_support.atom_mask import atom_mask_3d
 
     return atom_mask_3d(atom_mask, coords)
 
@@ -525,16 +521,22 @@ class BoltzAdjointController(nn.Module):
         b, n, _ = x_t.shape
         nck = getattr(self, "_last_network_condition_kwargs", None)
         if bool(getattr(cfg, "use_boltz_pair_bias", True)):
-            from tps_cofolding.training.adapter_boltz_conditioning import (
-                attach_boltz_pair_edge_to_graph,
-            )
-
-            graph = attach_boltz_pair_edge_to_graph(
-                graph,
-                nck if isinstance(nck, dict) else None,
-                batch_size=b,
-                n_atoms=n,
-            )
+            try:
+                from tps_cofolding.training.adapter_boltz_conditioning import (
+                    attach_boltz_pair_edge_to_graph,
+                )
+            except ModuleNotFoundError:
+                logger.warning(
+                    "use_boltz_pair_bias=True but adapter_boltz_conditioning is unavailable; "
+                    "continuing without Boltz pair bias.",
+                )
+            else:
+                graph = attach_boltz_pair_edge_to_graph(
+                    graph,
+                    nck if isinstance(nck, dict) else None,
+                    batch_size=b,
+                    n_atoms=n,
+                )
         x_hat_com = subtract_com(x_hat_t, atom_mask)
         x_t_com = subtract_com(x_t, atom_mask)
         score = (x_hat_t - x_t) / sigma_edm.view(-1, 1, 1).to(x_t.dtype).pow(2).clamp(
@@ -791,7 +793,7 @@ class BoltzAdjointController(nn.Module):
         if mode == "none":
             return None
         if mode == "trust":
-            from tps_cofolding.training.energy_safety import endpoint_trust_gate
+            from tps_cofolding.core.rollout_support.energy_safety import endpoint_trust_gate
 
             r_safe = self.r_safe_ij if self.r_safe_ij.numel() > 0 else None
             return endpoint_trust_gate(

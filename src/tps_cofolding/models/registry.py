@@ -6,11 +6,9 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-import torch
 from torch import Tensor, nn
 
 from tps_cofolding.models.boltz_extensions import (
-    FrameAveragedScoreModel,
     FaMethod,
     apply_boltz_equivariant_patches,
 )

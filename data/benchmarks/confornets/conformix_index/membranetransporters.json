@@ -1,0 +1,23 @@
+[
+  {
+    "system_id": "TM_0287",
+    "pdbid_if": "3QF4_A",
+    "pdbid_of": "6QV1_C",
+    "RMSD": "5.16",
+    "TM-score": "0.465"
+  },
+  {
+    "system_id": "SLC1A1_out",
+    "pdbid_if": "6S3Q_A",
+    "pdbid_of": "6X3E_A",
+    "RMSD": "4.92",
+    "TM-score": "0.477"
+  },
+  {
+    "system_id": "slc39",
+    "pdbid_if": "6BTX_A",
+    "pdbid_of": "5AYM_A",
+    "RMSD": "5.31",
+    "TM-score": "0.46"
+  }
+]

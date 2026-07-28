@@ -26,7 +26,7 @@ def _replica_configs() -> tuple[ReplicaConfig, ReplicaConfig]:
 
 
 def _advance_kwargs(
-    kernel: LoopFakeKernel | RandomDrawKernel,
+    kernel: LoopFakeKernel,
     explore: MockBias,
     *,
     exchange_interval: int = 2,

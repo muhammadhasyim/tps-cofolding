@@ -10,7 +10,6 @@ import torch
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 from tps_cofolding.backends.boltz.snapshot import BoltzEdgeLatents, BoltzSnapshot
 
-import numpy as np
 
 
 @dataclass

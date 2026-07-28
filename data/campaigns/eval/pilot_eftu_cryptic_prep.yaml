@@ -1,0 +1,26 @@
+# Prep-only campaign for EF-Tu cryptic apo/holo pilot (1EXM / 1HA3).
+system:
+  boltz_yaml: data/boltz_yamls/pilot/eftu_cryptic.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/pilot
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 1
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  use_msa_server: true
+  msa_server_url: https://api.colabfold.com
+  name: pilot_eftu_cryptic_prep
+  benchmark: pilot
+amber:
+  all_atom_mode: false
+adjoint_sde:
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 1.0
+  n_sde_steps: 32
+rollout:
+  n_sde_steps: 32
+  integrator: euler

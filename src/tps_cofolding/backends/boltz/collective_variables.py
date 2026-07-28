@@ -14,6 +14,17 @@ from typing import Any
 import numpy as np
 import torch
 
+from tps_cofolding.backends.boltz.cv_geometric import (
+    clash_count,
+    contact_order,
+    radius_of_gyration,
+)
+from tps_cofolding.backends.boltz.cv_pose import (
+    PoseCVIndexer,
+    ligand_pocket_distance,
+    ligand_pose_rmsd,
+)
+
 _cv_geometric = importlib.import_module("tps_cofolding.backends.boltz.cv_geometric")
 _cv_pose = importlib.import_module("tps_cofolding.backends.boltz.cv_pose")
 

@@ -7,8 +7,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-import pytest
-import yaml
 
 from tps_cofolding.evaluation.suite.baseline_runner import (
     BaselineMode,

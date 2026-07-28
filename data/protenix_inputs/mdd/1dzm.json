@@ -1,0 +1,20 @@
+[
+  {
+    "name": "1dzm",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "PFELSGKWITSYIGSSDLEKIGENAPFQVFMRSIEFDDKESKVYLNFFSKENGICEEFSLIGTKQEGNTYDVNYAGNNKFVVSYASETALIISNINVDEEGDKTIMTGLLGKGTDIEDQDLEKFKEVTRENGIPEENIVNIIERDDCPA",
+          "count": 1
+        }
+      },
+      {
+        "ligand": {
+          "ligand": "CCD_BZM",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

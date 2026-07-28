@@ -9,7 +9,6 @@ import pytest
 
 from tps_cofolding.physics.bias.plumed_hills import (
     MetadHills,
-    metad_bias_at_points,
     metad_bias_on_grid,
     read_plumed_hills,
     tiwary_parrinello_c_t,

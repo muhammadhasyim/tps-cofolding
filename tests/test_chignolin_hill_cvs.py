@@ -63,6 +63,25 @@ def test_make_chignolin_hill_cv_fn_distances() -> None:
     torch.testing.assert_close(out[1], torch.tensor(4.0, dtype=torch.float64))
 
 
+def test_make_chignolin_hill_cv_fn_with_dump_extras() -> None:
+    keys = _synthetic_chignolin_atom_keys()
+    n_atoms = len(keys)
+    coords_np = np.zeros((n_atoms, 3), dtype=np.float64)
+    for i in range(n_atoms):
+        coords_np[i] = (float(i), 0.0, 0.0)
+    ca_idx = np.asarray([i for i, k in enumerate(keys) if k[2] == "CA"], dtype=np.int64)
+    cv_fn, names, _ = make_chignolin_hill_cv_fn(
+        keys,
+        cv_names=(CV_X, CV_Y, "rg", "end_to_end"),
+        ca_indices=ca_idx,
+    )
+    assert names == (CV_X, CV_Y, "rg", "end_to_end")
+    coords = torch.as_tensor(coords_np, dtype=torch.float64)
+    out = cv_fn(coords)
+    assert out.shape == (4,)
+    assert torch.isfinite(out).all()
+
+
 def test_native_hill_cv_matches_pair_distance_helper() -> None:
     keys = _synthetic_chignolin_atom_keys()
     indices = resolve_chignolin_hill_indices(keys)

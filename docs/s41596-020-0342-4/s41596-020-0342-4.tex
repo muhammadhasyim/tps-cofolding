@@ -1,0 +1,1102 @@
+\documentclass[10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage[version=4]{mhchem}
+\usepackage{stmaryrd}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true, linkcolor=blue, filecolor=magenta, urlcolor=cyan,}
+\urlstyle{same}
+\usepackage{caption}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage[export]{adjustbox}
+\graphicspath{ {./images/} }
+
+\title{Ligand binding free-energy calculations with funnel metadynamics }
+
+\author{Stefano Raniolo ${ }^{\text {(1) }}$ and Vittorio Limongelli ${ }^{\text {1 }}$ × ${ }^{\text {1,2 }}$}
+\date{}
+
+
+%New command to display footnote whose markers will always be hidden
+\let\svthefootnote\thefootnote
+\newcommand\blfootnotetext[1]{%
+  \let\thefootnote\relax\footnote{#1}%
+  \addtocounter{footnote}{-1}%
+  \let\thefootnote\svthefootnote%
+}
+
+%Overriding the \footnotetext command to hide the marker if its value is `0`
+\let\svfootnotetext\footnotetext
+\renewcommand\footnotetext[2][?]{%
+  \if\relax#1\relax%
+    \ifnum\value{footnote}=0\blfootnotetext{#2}\else\svfootnotetext{#2}\fi%
+  \else%
+    \if?#1\ifnum\value{footnote}=0\blfootnotetext{#2}\else\svfootnotetext{#2}\fi%
+    \else\svfootnotetext[#1]{#2}\fi%
+  \fi
+}
+
+\def\AA{\mathring{\mathrm{A}}}
+
+\DeclareUnicodeCharacter{00D7}{\ifmmode\times\else{$\times$}\fi}
+\DeclareUnicodeCharacter{25B3}{\ifmmode\triangle\else{$\triangle$}\fi}
+\DeclareUnicodeCharacter{2192}{\ifmmode\rightarrow\else{$\rightarrow$}\fi}
+\DeclareUnicodeCharacter{2605}{\ifmmode\star\else{$\star$}\fi}
+\DeclareUnicodeCharacter{25A1}{\ifmmode\square\else{$\square$}\fi}
+
+\begin{document}
+\maketitle
+\captionsetup{singlelinecheck=false}
+The accurate resolution of the binding mechanism of a ligand to its molecular target is fundamental to develop a successful drug design campaign. Free-energy calculations, which provide the energy value of the ligand-protein binding complex, are essential for resolving the binding mode of the ligand. The accuracy of free-energy calculation methods is counteracted by their poor user-friendliness, which hampers their broad application. Here we present the Funnel-Metadynamics Advanced Protocol (FMAP), which is a flexible and user-friendly graphical user interface (GUI)-based protocol to perform funnel metadynamics, a binding free-energy method that employs a funnel-shape restraint potential to reveal the ligand binding mode and accurately calculate the absolute ligand-protein binding free energy. FMAP guides the user through all phases of the free-energy calculation process, from preparation of the input files, to production simulation, to analysis of the results. FMAP delivers the ligand binding mode and the absolute protein-ligand binding free energy as outputs. Alternative binding modes and the role of waters are also elucidated, providing a detailed description of the ligand binding mechanism. The entire protocol on the paradigmatic system benzamidine-trypsin, composed of \~{}105 k atoms, took \~{}2.8 d using the Cray XC50 piz Daint cluster at the Swiss National Supercomputing Centre.
+
+\section*{Introduction}
+Predicting the thermodynamic properties of the binding mechanism of a drug to its molecular target is of primary relevance to shed light on its mechanism of action and develop new medications. The main outcome of this process is the identification of the ligand binding mode and the calculation of the ligand binding free energy. Several experimental techniques are able to calculate binding thermodynamics and kinetics properties, such as dissociation constant, inhibition constant, half maximal effective concentration (EC50), half inhibitory concentration (IC50) and kinetics rate measurement (i.e., on-rate and off-rate constants) ${ }^{1}$. However, such approaches are typically time demanding and cost inefficient, dissuading pharmaceutical companies from the investment of human and financial resources. As an alternative, recently, in silico techniques have represented an attractive and 'cost-efficient' strategy to provide useful information on protein-ligand binding ${ }^{2-4}$.
+
+Before introducing the FMAP protocol, it is helpful to report the definition of binding site, binding mode and binding mechanism, which are frequently recalled in the document: 1) the binding site is the region of the target molecule to which endogenous and exogenous ligands bind; 2) the ligand binding mode is the representation of the ligand in its binding conformation at the binding site; and 3) the binding mechanism is the route taken by the ligand to approach the binding site. It is important to point out that a ligand might have more than one binding mode and alternative binding mechanisms.
+
+In 2013, we developed funnel metadynamics (FM; see ref. ${ }^{5}$ ), which is a binding free-energy method that simulates the binding process of a ligand from its fully solvated state to the final binding site using a bias potential adaptively constructed as a sum of Gaussian functions in the space of selected degrees of freedom called collective variables (CVs) ${ }^{6}$. This method allows identifying the ligand binding mode and providing an accurate calculation of the absolute protein-ligand binding free energy ${ }^{5}$. In addition, FM provides insight into the dynamics of the ligand binding mechanism, including the presence of alternative ligand binding modes and other energetically relevant states (e.g., binding rate limiting states). A detailed description of FM is provided in the 'Development of the method' and 'Comparison with other methods' sections below.
+
+\footnotetext{${ }^{1}$ Università della Svizzera italiana (USI), Faculty of Biomedical Sciences, Institute of Computational Science, Lugano, Switzerland. ${ }^{2}$ Department of Pharmacy, University of Naples "Federico II", Naples, Italy. ${ }^{\text {}}$ e-mail: \href{mailto:vittoriolimongelli@gmail.com}{vittoriolimongelli@gmail.com}
+}\section*{Development of the method}
+FM combines the metadynamics bias potential with a funnel-shape restraint potential applied to the target structure. The bias potential is adaptively constructed as a sum of Gaussian functions along the system trajectory in the space of selected degrees of freedom (i.e., CVs) ${ }^{6,7}$; the restraint potential is the combination of a cone restraint, that includes the ligand binding site, and a cylindrical restraint that is directed toward the solvent ${ }^{5}$. In FM, the system does not feel the funnel potential when the ligand explores regions inside the funnel area. As the ligand reaches the edge of the funnel, a repulsive bias is applied to the system disfavoring it from visiting regions outside the funnel. If the shape of the funnel is properly chosen, the sampling at the binding site is not affected by the external bias, whereas, in the bulk water, the repulsive potential reduces the space to explore to a cylindrical region. As a result, the sampling is accelerated with the observation of multiple binding and unbinding events that lead to a fast convergence of the free-energy calculation and a quantitatively well-characterized binding free-energy surface (BFES). From the BFES, one can identify the ligand binding mode as the lowest free-energy minimum and compute the absolute protein-ligand binding free energy $\Delta G_{\mathrm{b}}{ }^{0}$ using the following formula:
+
+
+\begin{equation*}
+\Delta G_{\mathrm{b}}^{0}=-k_{\mathrm{B}} T \ln \left(C^{0} K_{\mathrm{b}}\right) . \tag{1}
+\end{equation*}
+
+
+Here, $C^{0}$ is the standard concentration of 1 M for all reacting molecules, useful for comparison with experiments; $k_{\mathrm{B}}$ is the Boltzmann constant; $T$ is the temperature of the system; and $K_{\mathrm{b}}$ is the equilibrium binding constant obtained from the free-energy difference between the bound and unbound state (see the 'Anticipated results' section and ref. ${ }^{5}$ for details). The binding free energy depends exclusively on the free-energy values of these two states, independently of the path that connects one to the other.
+
+From its development, FM has been successfully used by different research groups to study diverse ligand-protein and ligand-DNA binding complexes, identifying binding modes concordant with crystallographic data and predicting with accuracy the experimental binding free energies ${ }^{5,8-17}$. The rapid diffusion of the method and the feedback from users prompted us to develop the FMAP that is presented here.
+
+\section*{Applications of the method}
+FM has proven to be a powerful method to study molecular binding systems ${ }^{4,18-20}$. It has been successfully employed to identify the ligand binding mode and estimate the binding free energy in a wide range of ligand-protein and ligand-DNA systems, including compounds with low molecular weight but also larger 'drug-like' ligands in both solvent exposed and buried binding sites ${ }^{5,8-17}$. Several works by different research groups reported applications of metadynamics and FM to study induced-fit and conformational selection ligand binding mechanisms ${ }^{5,21-26}$. A remarkable example is the binding mode of a coxib drug in cyclooxygenase 1 (COX-1) determined by FM that perfectly predicted the subsequently released crystallographic pose (r.m.s.d. of $1.46 \AA$ computed for the ligand heavy atoms; Supplementary Fig. 1) ${ }^{21}$. Further studies demonstrated that the ligand binding is correctly simulated even in the presence of large-scale conformational changes of the protein (configurational entropy), employing system-specific CVs as in the case of COX and adenosine deaminase ${ }^{5,21,22}$. Applications of the method that merit to be mentioned regard:
+
+\begin{itemize}
+  \item[(i)] Prediction with remarkable accuracy of the binding free energy (within 1.5 kcal/mol) for differently sized ligands in diverse targets (Table 1) ${ }^{5,8-17}$, being able also to discriminate 1 kcal/mol difference in binding free energy for very similar ligands as in the case of pyrocatechol and 4- methylpyrocatechol binding to human peroxiredoxin-5 (ref. ${ }^{9}$ );
+  \item[(ii)] Thorough description of ligand binding mechanism to buried binding sites as in the works on Gprotein-coupled receptors (GPCRs) and COX (refs. ${ }^{5,12,13}$ );
+  \item[(iii)] Characterization of the conformational selection binding mechanism of coxib drug to COX (ref. ${ }^{5}$ );
+  \item[(iv)] Characterization of the induced-fit binding mechanism and long-range allosteric effects exerted by a drug-sized compound in heat shock protein 90 (HSP90; ref. ${ }^{16}$ );
+  \item[(v)] Characterization of the binding mechanism of allosteric ligands as in the case of the purinoceptor $\mathrm{P} 2 \mathrm{Y}_{1}$ and cannabinoid CB1 GPCR (refs. ${ }^{14,15}$ );
+  \item[(vi)] Elucidation of the different binding mechanisms of the neurotransmitter GABA to the pentameric ligand-gated ion channel RDL in the wild type and in its mutant forms ${ }^{10}$;
+  \item[(vii)] Description of the different binding modes of berberine to G-quadruplex DNA (ref. ${ }^{11}$ ).
+\end{itemize}
+
+\begin{table}[h]
+\begin{center}
+\captionsetup{labelformat=empty}
+\caption{Table 1 | FM applications}
+\begin{tabular}{|l|l|l|l|l|}
+\hline
+Target & Ligand & $\boldsymbol{\Delta} \boldsymbol{G}_{\text {exp }} \boldsymbol{(} \mathbf{k c a l} \boldsymbol{/} \mathbf{m o l} \boldsymbol{)}$ & $\boldsymbol{\Delta} \boldsymbol{G}_{\text {calc }} \boldsymbol{(} \mathbf{k c a l} \boldsymbol{/} \mathbf{m o l} \boldsymbol{)}$ & Ref. \\
+\hline
+Trypsin & Benzamidine & -7.2 to -6.3 & $-8.2 \pm 0.5$ & This work \\
+\hline
+COX-2 & SC-558 & \~{}-12 & $-11.1 \pm 1.5$ & 5 \\
+\hline
+G-quadruplex DNA & Berberine & -9.9 to -9.3 & $-10.3 \pm 0.5$ & 11 \\
+\hline
+PRX5 & Catechol & $-3.2 \pm 0.1$ & $-3.0 \pm 0.2$ & 9 \\
+\hline
+PRX5 & 4-Methylcatechol & $-4.1 \pm 0.1$ & $-4.2 \pm 0.2$ & 9 \\
+\hline
+$\mathrm{P} 2 Y_{1} \mathrm{R}$ & BPTU & -11.7 & $-11.5 \pm 0.2$ & 15 \\
+\hline
+$\mathrm{V}_{1 \mathrm{a}} \mathrm{R}$ & Conivaptan & -13.0 & $-11.5 \pm 0.9$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{1 \mathrm{a}} \mathrm{R}$ & Lixivaptan & -10.1 & $-9.5 \pm 1.7$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{1 \mathrm{a}} \mathrm{R}$ & MCF 18 & -9.6 & $-9.1 \pm 1.2$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{2} \mathrm{R}$ & Conivaptan & -12.9 & $-11.4 \pm 0.5$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{2} \mathrm{R}$ & Lixivaptan & -11.9 & $-10.7 \pm 0.2$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{2} \mathrm{R}$ & Satavaptan & -12.7 & $-11.0 \pm 0.7$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{2} \mathrm{R}$ & MCF 18 & -10.5 & $-10.0 \pm 2.3$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{V}_{1 \mathrm{a}} \mathrm{R}$ & Satavaptan & -8.7 & $-9.1 \pm 1.1$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{M}_{2} \mathrm{R}\left(\mathrm{G}_{\alpha \mathrm{i}}\right)$ & Iperoxo & -15.1 & $-15.7 \pm 0.8$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{M}_{2} \mathrm{R}$ (nanobody) & Iperoxo & -13.7 & $-13.4 \pm 0.8$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mathrm{M}_{2} \mathrm{R}$ & Iperoxo & -11.0 & $-11.5 \pm 0.7$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mu \mathrm{OR}\left(\mathrm{G}_{\alpha \mathrm{i}}\right)$ & BU72 & -14.8 & $-14.6 \pm 0.6$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mu \mathrm{OR}$ (nanobody) & BU72 & -15.1 & $-15.5 \pm 0.9$ & $13{ }^{\text {a }}$ \\
+\hline
+$\mu \mathrm{OR}$ & BU72 & -12.8 & $-13.7 \pm 1.1$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & ICI-118551 & -12.8 & $-13.5 \pm 0.2$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & Alprenolol & -12.7 & $-14.1 \pm 0.3$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & Carvedilol & -12.7 & $-13.9 \pm 0.8$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & Isoprenaline & -9.9 & $-11.1 \pm 0.4$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & BI-167107 & -14.3 & $-14.9 \pm 0.6$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 & Adrenaline & -9.8 & $-11.4 \pm 0.1$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 ( $\mathrm{G}_{\alpha \mathrm{s}}$ ) & Isoprenaline & -12.7 & $-13.3 \pm 0.8$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 ( $\mathrm{G}_{\alpha \mathrm{s}}$ ) & Adrenaline & -13.6 & $-15.1 \pm 0.3$ & $13{ }^{\text {a }}$ \\
+\hline
+ADRB2 ( $\mathrm{G}_{\alpha \mathrm{s}}$ ) & ICI-118551 & -11.3 & $-12.0 \pm 1.3$ & $13^{\mathrm{a}}$ \\
+\hline
+$\mathrm{A}_{1} \mathrm{R}$ & ZM241385 & -7.81 & $-8.23 \pm 0.73$ & $17^{\mathrm{a}}$ \\
+\hline
+$\mathrm{A}_{1} \mathrm{R}$ & LUF 5452 & -11.19 (rat) & $-10.34 \pm 0.27$ & $17^{\mathrm{a}}$ \\
+\hline
+$\mathrm{A}_{2 \mathrm{a}} \mathrm{R}$ & ZM241385 & -12.90 & $-11.87 \pm 0.43$ & $17^{\mathrm{a}}$ \\
+\hline
+$\mathrm{A}_{2 \mathrm{a}} \mathrm{R}$ & LUF 5452 & -11.35 (rat) & $-10.57 \pm 0.53$ & $17^{\mathrm{a}}$ \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+${ }^{\text {a }}$ Results obtained through an FM-based approach. The table shows FM applications on different pharmacological systems, reporting the name of the molecular target and the ligand with the corresponding experimental and theoretical (calculated) binding free-energy value. For each entry, the reference manuscript is reported.
+
+All these works highlight the accuracy of the technique, endorsing FM as a suitable technique for structure activity relationship studies and protein allostery investigations and to guide and rationalize mutagenesis experiments. The most relevant applications are reported in Table 1 and discussed in the 'Anticipated results' section.
+
+In addition, FM can be useful in pharmacokinetics studies as an evaluation tool of drug toxicity, in particular in the estimation of the binding affinity of newly designed compounds toward known off-targets (e.g., hERG $\mathrm{K}^{+}$channel). In this case, FM could be used to assess the 30-fold margin between ligand/off-target IC50 and effective ligand unbound plasma concentration, as suggested by the guidelines for drugs in clinical development. The integration of accurate ligand/off-target affinity data with the physico-chemical properties defining the ligand absorption, distribution, metabolism, excretion and toxicity (ADMET) profile might significantly improve the pharmacokinetics prediction models with a consequent effect on the drug design success rate.
+
+In this protocol, we provide advice on how to place the funnel-shape potential on the system under investigation. If the investigator is interested in elucidating the ligand binding mechanism, the ligand binding route should be sampled entirely within the cone region. On the other hand, if the scope
+
+\begin{table}[h]
+\begin{center}
+\begin{tabular}{|l|l|l|l|l|l|l|l|l|l|}
+\hline
+System (atoms) & CVs & Ref. & Image & Zcc (nm) & Alpha (rad) & Rcyl (nm) & Conv. time (ns) & $\Delta G_{\text {exp }}$ (kcal/mol) & $\Delta G_{\text {calc }}$ (kcal/mol) \\
+\hline
+\multirow[t]{2}{*}{\begin{tabular}{l}
+Benzamidine Trypsin \\
+SC-558 COX-2 \\
+\end{tabular}} & Distance & / & \includegraphics[max width=\textwidth, alt={}]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-04_150_205_341_745}
+ & 1.8 & 0.55 & 0.1 & 250 & -7.2 to -6.3 & $-8.2 \pm 0.5$ \\
+\hline
+ & \begin{tabular}{l}
+Distance \\
+Torsion \\
+C-map \\
+\end{tabular} & 5 & \includegraphics[max width=\textwidth, alt={}]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-04_176_216_501_738}
+ & 4.4 & 0.6 & 0.1 & 350 & -12 & $-11.1 \pm 1.5$ \\
+\hline
+\begin{tabular}{l}
+Berberine G4s \\
+28093 \\
+Catechol/ 4-me-catechol peroxiredoxin 5 \\
+\end{tabular} & Distance & 11 & \includegraphics[max width=\textwidth, alt={}]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-04_150_155_687_767}
+ & 1.6 & 0.75 & 0.1 & 450 & -9.9 to -9.3 & $-10.3 \pm 0.5$ \\
+\hline
+ & Distance & 9 & \includegraphics[max width=\textwidth, alt={}]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-04_187_227_841_733}
+ & 1.8 & 0.55 & 0.1 & 300-350 & \begin{tabular}{l}
+$-3.2 \pm 0.1$ \\
+$-4.1 \pm 0.1$ \\
+\end{tabular} & \begin{tabular}{l}
+$-3.0 \pm 0.2$ \\
+$-4.2 \pm 0.2$ \\
+\end{tabular} \\
+\hline
+\end{tabular}
+\captionsetup{labelformat=empty}
+\caption{Fig. 1 | FM setting examples. This figure reports the FM parameters used in different case studies-references are provided in the third column (Ref.). In particular, we report systems in which large-scale conformational changes of the protein occur during ligand binding (SC-558/COX-2), and large 'drug-like' ligands are investigated (SC-558/COX-2 and Berberine/G4s). The user can compare the funnel parameters, the employed CVs and the time necessary to reach the convergence. An image of the funnel with respect to the complex is reported to illustrate how the funnel potential is defined relative to the protein structure. The pictures show in dim gray the protein-DNA, in green the ligand (also highlighted with a red circle) and in orange the funnel-shape restraint potential.}
+\end{center}
+\end{table}
+
+of the study is to identify the ligand binding mode and calculate the ligand binding free energy, the funnel might not necessarily include the correct ligand binding pathway. Indeed, the binding free energy is a state function that exclusively depends on the free-energy value of the endpoint states (bound and unbound) regardless of the route connecting them. In other words, if the funnel potential does not include the lowest energy (most probable) binding route, a quantitative estimate of the binding free energy is still achieved as long as the bound and unbound states are adequately sampled. We provide a more detailed description of the parameters necessary to set the funnel-shape potential in the Procedure, and FM parameters used in successful case studies are reported in Fig. 1.
+
+\section*{Comparison with other methods}
+There exist plenty of computational methods to investigate ligand-protein binding. It is out of the scope of the present protocol manuscript to provide a thorough review of the different methods (interested readers are referred to a very recent review by Limongelli ${ }^{4}$ ), while we focus on their utility in the prediction of ligand binding modes and binding free energies. It is important to note that all the methods have points of strength and limitations, and no method outperforms all. Therefore, the user should carefully choose the method of investigation considering the system under research, the available experimental data and the objective of the study. Among the computational techniques, docking protocols have played a leading role for the ability to evaluate thousands of compounds in a short time ${ }^{27,28}$. However, docking calculations suffer from poor sensitivity and specificity, which means poor ability in identifying active ligands (false negatives) and in excluding weak to inactive ligands (false positives). The main limitation of docking algorithms is the lack of explicit solvent molecules and accurate models for the protein motion. Recent methodological advances have improved the situation, including in the docking calculation of protein side chain flexibility, water molecules mediating the ligand-protein interaction and multiple states of the protein (ensemble docking) ${ }^{29-31}$. Nevertheless, the scoring functions used to rank the ligand binding poses in docking calculations remain inaccurate and poorly correlated to the binding free energy ${ }^{32}$.
+
+More rigorous calculations of the ligand-protein binding affinity are possible using free-energy techniques. These methods are didactically grouped in three categories: 1) end-state methods; 2) alchemical perturbation methods; and 3) physical pathway methods. Representatives of the first\\
+group are linear interaction energy, molecular mechanics Poisson-Boltzmann surface area and molecular mechanics/generalized Born surface area ${ }^{33-35}$. These techniques aim at sorting ligands' activities based on binding free-energy predictions. The latter, however, neglects important energetic contributions such as configurational entropy and enthalpy of waters in the binding site. Therefore, in practice, a minimum number of experimental data are required to calibrate the method. The necessity to know the ligand binding mode before running the calculations further limits their range of application. The latter limitation also affects the alchemical perturbation methods, which include free-energy perturbation (FEP), thermodynamic integration and the Bennett acceptance ratio ${ }^{36-38}$. These methods employ statistical mechanics theories to compute the ligand binding free energy. Their application is limited by the introduction in the simulation of conformational and simulation restraints based on empirical information (i.e., experimental ligand binding mode) ${ }^{39-44}$. As a result, in the cases in which the ligand binding mode is not known, which represents most of the cases in pharmacology, and in the presence of large configurational entropy contribution, such approaches cannot be used. In addition, FEP computes the relative binding free-energy difference between couples of ligands that have to be structurally similar and share the same binding mode, thus further limiting the range of applicability. When applicable, FEP has demonstrated remarkable accuracy in estimating the ligand binding free energy (in the order of 1 kcal/mol), and support to the user is provided by a recent semi-automated protocol ${ }^{45}$. It is important to note that none of the alchemical perturbation methods provides information on the ligand binding mechanism, and the analysis of the simulations is often difficult and tedious ${ }^{44}$, making the whole procedure error prone. The last group contains the physical pathway methods, which include FM and techniques such as umbrella sampling (US) and steered molecular dynamics (SMD) ${ }^{46,47}$. US and SMD can be used to explore the ligand binding route; however, both suffer of convergence and dimensionality issues. Particularly in the case of large and flexible ligands, buried binding sites and large configurational entropy contribution, the most relevant system's degrees of freedom are poorly taken into account by applying a spring constant on the ligand's atoms or a bias potential on one single CV as in the case of SMD and US, respectively. In addition, the convergence of US calculations is hardly reached using more than one CV, and the potential of mean force (PMF), used to estimate the ligand binding free energy, is dependent on the sampled path. As a result, different US calculations on the same system might converge to diverse results ${ }^{48}$. On the other hand, SMD simulations of the forward (unbinding) and backward (binding) reaction might lead to different results due, for instance, to hysteresis issues ${ }^{49,50}$. These limitations hamper the application of these techniques as a predictive tool for ligand binding mode and ligand binding free energy. A more recent technique is accelerated molecular dynamics (aMD) and its variant Gaussian aMD (refs. ${ }^{51,52}$ ), which do not suffer of dimensionality issues but provide only a qualitative description of the free-energy landscape and the ligand binding mechanism.
+
+\section*{Advantages}
+Compared to the available binding free-energy techniques, FM has the following advantages:
+
+\begin{itemize}
+  \item[-] No a priori knowledge on the ligand binding mode is required. The investigator can randomly choose the starting pose of the ligand relative to the protein binding site and let the ligand find its route to the binding site. The ligand binding mode is identified from the analysis of the BFES at the end of the simulation ${ }^{9,13,16}$;
+  \item[-] No structural similarity between the investigated ligands is required, for instance as in the case of FEP. Because FM computes the absolute protein-ligand binding free energy, the investigated ligands can have different chemical structures;
+  \item[-] The ligand, the protein and the solvent molecules are explicit (i.e., physically present in the simulation box) and fully flexible in FM. Therefore, water molecules and protein motion can be carefully investigated and energetically evaluated during the ligand binding. This represents a significant improvement with respect to the other methods because solvation and desolvation effects, conformational selection and induced-fit effects often play a decisive role in the correct identification of the ligand binding mode ${ }^{5,16,22-26,53,54}$;
+  \item[-] The entire ligand binding mechanism can be reproduced. This means that the physical binding pathway of the ligand from its solvated state to its final binding mode in the target structure can be elucidated, and all the ligand binding poses, including poses alternative to the ligand binding mode, are energetically evaluated. These data represent the 'dynamics' of the ligand binding, and their availability marks a significant advance with respect to most methods that evaluate the ligand binding mode from a static representation of the ligand-protein interaction at the binding site;
+\end{itemize}
+
+\begin{itemize}
+  \item[-] FM is self-diagnostic of nonconvergent results. In fact, in FM, as in metadynamics, the free-energy calculation converges only to the correct and exact value ${ }^{55}$. In the case of an inappropriate CVs choice (i.e., there are slow degrees of freedom not accelerated by the technique), the calculation does not converge, and sampling issues (e.g., hysteresis) can be easily detected. In the next sections, we provide guidelines on how to check the convergence of the FM calculation.
+\end{itemize}
+
+\section*{Limitations}
+\section*{Positioning of the funnel}
+As previously reported, no structural information on the ligand binding mode is necessary to perform a successful FM calculation. On the other hand, knowledge of the approximate location of the ligand binding site in the target structure is desirable to properly place the funnel-shape potential and favor the calculation convergence. If no information on the binding site is known and different binding sites with diverse binding routes have to be considered, several independent FM simulations, each targeting one specific binding site and binding route, can be carried out to disclose the energetically favored one.
+
+\section*{CV choice}
+The FMAP is designed to disclose the binding mechanism of ligands to their molecular target. As for any pathway free-energy method, in FM the choice of the CV represents a critical step because a bad CV choice leads to results that fail to converge. The CV has to describe the slowest degrees of freedom of the system during the ligand binding, thus being able to distinguish the different states of the system visited during the simulation. There are many examples of successful applications of FM to study drugs and large-sized drug-like compounds to pharmacological targets with different complexity, including buried and flexible binding sites (Table 1) ${ }^{5,8-17}$. In most of them, standard geometrical descriptors of the ligand-protein interaction (e.g., distances and torsion angles) have been used as CVs (refs. ${ }^{13,15-17}$ ). However, in specific cases in which, for instance, the protein undergoes large-scale conformational changes (e.g., conformational selection or induced-fit ligand binding mechanism), system-specific CVs have to be employed ${ }^{5,21-26}$. In Box 1, we provide guidelines for setting up the CVs and report examples of CV settings in systems with different complexity.
+
+We further note that FM simulations are performed using explicit waters, thus accounting for solvation effects on both ligand and protein. However, in some systems, the water dynamics can be slow and need to be explicitly taken into account with dedicated CV describing the solvation state of the ligand and the binding site ${ }^{22-26}$. In Box 1, we provide examples of CVs taking into account the solvation state of the ligand and the protein. Alternatively, we further show in Box 1 that the ligand and protein solvation can be combined with other general descriptors of the ligand-protein interaction in one single CV following our recent approach based on a variant of time-lagged independent component analysis (TICA) ${ }^{56-58}$.
+
+\section*{Dimensionality issue}
+FMAP is flexible and can be adapted to use any type of CV. However, it is desirable to keep the number of CVs as small as possible because the computational cost to reconstruct the free energy exponentially grows with the number of CVs. If the user identifies in preliminary simulations (Box 1, step 1) several slow degrees of freedom of the system, which implies the use of many CVs, there exist solutions to avoid issues in the convergence of the free energy. The first solution is to use dimensionality reduction approaches such as the path CVs (Box 1, step 2). The second solution is to use the weighted linear combination of several degrees of freedom using a recently developed TICA-variant approach (Box 1, step 3). Alternatively, FM can be combined with enhanced sampling schemes like parallel tempering, bias-exchange metadynamics and parallel-bias metadynamics (Box 1). These approaches have demonstrated to be powerful in dealing with protein motion and several CVs without affecting the convergence of the free-energy calculation ${ }^{17,59-63}$.
+
+\section*{Free-energy convergence}
+In the case of a bad CV choice or when important slow degrees of freedom are neglected, the freeenergy calculation does not converge. In this case, it is important to know that, in FM as well as in metadynamics, the free-energy calculation converges only to the correct and exact value. Therefore, sampling issues in FM (e.g., hysteresis) are easily detected by nonconverged results ${ }^{22,55}$. This is an
+
+Box 1 | CV setup\\
+In complex cases, the use of geometric descriptors as CV (e.g., ligand-protein distance and torsion) is not sufficient to describe the system's slow degrees of freedom, and more specific CVs have to be employed. In this framework, PLUMED offers a wide range of CVs, and we refer the reader to the PLUMED website for a detailed description (\href{https://www.plumed.org/doc-master/user-doc/html/colvarintro.html}{https://www.plumed.org/doc-master/user-doc/html/colvarintro.html}). In the procedure below, we provide guidance to identify the system's slow degrees of freedom and relevant examples in which system-specific CVs have been defined to take into account biologically relevant motions of the systems under investigation.
+
+Procedure - Timing variable
+
+\begin{itemize}
+  \item[1] As a first step, a 'vanguard' metadynamics simulation using as CV geometrical descriptors of the ligand-protein interaction (e.g., the distance between the COM of the ligand and that of the protein's binding site) should be run. These simulations allow identifying the most relevant slow motion of the system during ligand binding that should be described by the CV. Among these are large-scale motion of the protein, slow water dynamics and key ligand-protein contacts. We note that the starting ligand binding mode does not affect the results of this simulation; therefore, in the system's starting state, the ligand can be anywhere in the binding site. For instance, as starting state for the 'vanguard' metadynamics, one can use the binding pose predicted by molecular docking calculations. If the ligand binding mode is known, several SMD simulations can be performed instead of the 'vanguard' metadynamics, which are generally less computationally demanding.
+  \item[2] Once the most relevant slow motion of the system has been identified, the user has to define a CV that is able to take into account such motion. We provide below several examples of CV setup employed to describe complex motion.
+  \begin{itemize}
+    \item[-] Conformational selection using a contact map path CV. This CV has been used to describe the large-scale motion of COX during the binding of the coxib drug SC-558 (refs. ${ }^{5,21}$ ). In detail, a series of residues form the gate of the binding site and undergo large-scale motion passing from the open state to the closed one. The ligand is able to enter into the binding site only when the protein assumes the open state. This motion was characterized by a 'vanguard' metadynamics simulation (Step 1) that allowed identifying a list of atom contacts that describe well the inter-residue interactions involved in the gate opening. Among these is the salt bridge between Arg120 and Glu524 (Fig. 8a) ${ }^{21}$. The 'vanguard' simulation trajectory was employed to generate a path CV connecting the open to the closed state using a residue-residue contact map matrix ${ }^{5,21}$, thus allowing the ligand to choose during the production simulation the preferred conformation to enter the binding pocket (conformational selection). The ligand binding mechanism can be appreciated in the movie available at \href{https://www.youtube.com/watch}{https://www.youtube.com/watch}? v=QZ-D7kaZrHk.
+    \item[-] Induced-fit using an r.m.s.d. path CV. This CV has been used to study the conformational change of the adenosine deaminase enzyme induced by the binding of a drug-like molecule ${ }^{22}$. The structure of this enzyme has been resolved by X-ray crystallography in two different states characterized by the motion of the $\alpha$-helix H3 forming the ligand binding site (Fig. 8b). A path connecting the two states was built in the space of the r.m.s.d. of the $\mathrm{C} \alpha$ atoms of H3, and then the ligand-protein binding mechanism was investigated ${ }^{22}$. The motion of H3 described by the path CV during the simulation allowed identifying a totally new conformation, different from both the original X-ray structures, assumed by the enzyme upon the ligand binding (induced-fit effect). The ligand binding mechanism can be appreciated in the movie available at \href{https://www.youtube.com/watch?v=BSqsta4oKsl}{https://www.youtube.com/watch?v=BSqsta4oKsl}. Similarly to the presented two cases, there are many other examples in the literature in which path CVs have been used to describe large-scale protein motion during ligand binding ${ }^{23-26}$.
+    \item[-] Solvation CV. If the 'vanguard' simulation highlights slow dynamics of water molecules in the binding site during ligand binding, it is necessary to describe such motion with a dedicated CV. In particular, one might use a CV that accounts for the water molecules in contact with both the ligand and the binding site's residues ${ }^{11,22,24}$. In so doing, the water motion in the binding site is accelerated and the solvation/desolvation effect on both the binding site and the ligand is accounted for. As a result, sampling issues related to improper solvation effects, such as steric hindrance to the ligand entry in solvated buried binding sites or collapsing of dry binding cavities upon ligand unbinding, are avoided. An alternative strategy is to include the solvation effect with other descriptors of the ligand-protein interaction in one CV as shown in the next point.
+  \end{itemize}
+  \item[3] Very recently, we employed a new approach called the variational approach to conformational dynamics in metadynamics ${ }^{56,57}$ in which the ligand binding was described using CVs expressed as a weighted linear combination of general descriptors of the ligand-protein interaction (ligand-protein contacts, ligand rotation, binding pocket solvation and ligand solvation) ${ }^{56}$. In detail, using the 'vanguard' metadynamics or FM, the weights are obtained by solving the generalized eigenvalue equation from the time-lagged covariance matrix using a variant of TICA (refs. ${ }^{57,58}$ ). By analyzing the plot of the eigenvalues as a function of lag time, the slowest decaying eigenvalues are identified, and the corresponding eigenvectors are used as CV (see ref. ${ }^{56}$ for details).
+\end{itemize}
+
+If the user has defined more than three CVs, the free-energy convergence can be hardly reached in a reasonable time. In these cases, we suggest combining FM with other enhanced sampling schemes that have demonstrated to be powerful in sampling slow processes involving several degrees of freedom. Among these is parallel tempering in which several replicas, each performed at a different temperature, swap their conformations typically according to the Metropolis criterion ${ }^{61}$. An example is the recent work by Mattedi et al. ${ }^{17}$ in which an FM-based approach was combined with parallel tempering to describe ligand binding to the different adenosine GPCRs. An alternative, yet unexplored, solution is the combination of FM with bias-exchange metadynamics or with parallel bias metadynamics. In the former, several parallel replicas, each with a bias potential applied on a different CV, swap their conformations, finally leading to the convergence of the multidimensional free-energy landscape ${ }^{60}$. In the latter, parallel bias potentials are simultaneously applied on different CVs in one single replica, and the multidimensional free-energy landscape is finally recovered by re-weighting techniques ${ }^{62}$.\\
+important distinction between FM (and metadynamics in general) and the other pathway free-energy methods. In Box 2, we provide guidelines to check the convergence of the calculation and hints to choose the optimal metadynamics setting.
+
+Accuracy\\
+FM has demonstrated to be able to predict experimental binding free energies with accuracy <1.5 kcal/mol. However, one should consider that FM is an MD-based protocol; therefore, the results depend on the accuracy of the force-field parameters used for both the protein ${ }^{64,65}$ and the ligand ${ }^{66-68}$ (estimated \~{}1-2 kcal/mol) as well as the setup of the system (e.g., amino acid-ligand protonation state).
+
+\section*{Box 2 | Checking the convergence of the FM calculation}
+In this box, we describe how to check the convergence of the FM calculation. The procedure consists of computing several BFESs and assessing the free-energy difference between the bound and unbound regions in the BFES as a function of the simulation time. The calculation is converged if, in the considered time interval, the system repeatedly explores both the bound and unbound states in the CV space (Fig. 4) and the BFES changes consistently in the two regions (Fig. 6). Below we describe the protocol for checking the BFES convergence.
+
+Procedure - Timing 0.5-1.0 h
+
+\begin{itemize}
+  \item[1] Plot the exploration of the CV space as a function of the simulation time using your preferred plot graph software (e.g., gnuplot; Fig. 4a).
+  \item[2] Compute the BFES as a function of the simulation time using the 'sum\_hills' command with the flag '-stride' followed by a number that specifies how many lines of HILLS to read to generate each BFES. We suggest creating one BFES every 1 ns. This can be done following Step 24(vi) of the post-processing phase in the main Procedure.
+  \item[3] Plot using the preferred plot graph software (e.g., gnuplot) the BFESs altogether and check their overlap, especially among the ones obtained during the last part of the simulation. If the plots overlap well, go to the next step; otherwise, wait and repeat Steps 2 and 3 after a longer simulation time (e.g., after 50 ns; Fig. 4b).
+  \item[4] Looking at BFES, define the CV intervals identifying the bound and unbound region (Fig. 4b) and compute the free-energy difference between these two regions after Steps 29 and 30 of the main Procedure. Check the convergence of the curve that is reached when the free-energy difference fluctuates around a given value for a relatively long time interval (e.g., 200 ns or more) as described in Step 30.
+  \item[5] In converged free-energy calculations, the system continuously explores the CV space. This condition can be verified by looking at the plot generated at Step 1 of this Box. If the free-energy calculation is not converged and the system is stuck in specific regions in the CV space, the user should consider the following next steps:
+  \begin{itemize}
+    \item[(a)] Change the CV. As reported in Box 1, in complex cases, system-specific CVs might be considered (e.g., torsion angles, water coordination and path CVs) ${ }^{5,21-26,81,82}$. The trajectory obtained from simulations with suboptimal CVs is useful for analysis and identification of the optimal CVs (see Box 1 for details).
+    \item[(b)] Change the metadynamics parameters (e.g., increase the Gaussian function's height and width, use a higher bias factor and reduce the Gaussian function's deposition stride). In the case of benzamidine-trypsin, we used 2.0 kJ/mol as the Gaussian function's height, 0.01 nm as the Gaussian function's width and bias factor equal to 20, and the deposition stride was every 500 time steps. This might be used as a starting setting unless the user has experience with metadynamics and is aware of specific structural and energetics information on the system under investigation.
+  \end{itemize}
+  \item[6] Relaunch the FM simulation with the new setting.
+\end{itemize}
+
+As general advice, check the r.m.s.d. value of the backbone atoms of the secondary structure of the target molecule. If the r.m.s.d. value is >2 Å or shows a drift when computed as a function of the simulation time, check the structural properties of the system and consider either to apply an increased Gaussian function's deposition stride or to apply constraints that preserve the target's secondary structure.
+
+\section*{Computational cost}
+The computational cost of FM remains larger than of docking calculations, which however compromise in terms of results' accuracy and correctness, as previously explained. Nevertheless, the last version of the FM simulation code and the exponential increase of the computing power make possible nowadays to perform the calculation on local machines and high-performance computing (HPC) clusters in a reasonable time. In addition, the possibility to perform parallel production runs by means of the so-called multiple walker (MW) procedure (Box 3) might help in achieving convergent results in an even shorter time. As a test case, we present a system composed of \~{}105 k atoms for which the free-energy convergence was reached after \~{}250-ns simulation in 0.7-d calculations on a Cray-XC HPC system. Given the availability of computational resources, the FMAP can therefore be used to investigate in parallel dozens to hundreds of ligands, making the protocol suitable for drug design studies.
+
+\section*{Overview}
+In the following sections, we introduce the FMAP protocol on the paradigmatic system benzamidine-trypsin, which is used as reference model by the community of developers of ligand binding free-energy methods. In addition, we provide in Box 1 guidelines to set up CVs in more complex systems in which the employment of system-specific CVs is necessary to include relevant slow modes like large-scale protein conformational changes and solvation effects. Finally, in the 'Anticipated results' section, we show the FM results on the benzamidine-trypsin system together with more recent and compelling case studies investigated by FM. Among these are: 1) the binding of a coxib drug to COX through a conformational selection mechanism ${ }^{5,21}$; 2) the interaction between a drug-like compound and the purinoceptor $\mathrm{P} 2 \mathrm{Y}_{1}$ GPCR through an allosteric binding site fully immersed in the membrane bilayer ${ }^{15}$; 3) the binding of a large-sized ligand to HSP90 through an induced-fit mechanism ${ }^{16}$; and 4) the binding of structurally similar ligands to PRX5 (ref. ${ }^{9}$ ).
+
+The FMAP is designed to disclose the drug pharmacodynamics in three phases. FMAP makes use of a GUI that allows interactive preparation of the input files for the FM simulation and analysis of
+
+Box 3 | Employing MW to reduce the real time of the calculation\\
+This box describes how to apply MW to FM (ref. ${ }^{83}$ ). This operation is optional; however, it is useful to reduce the real time to have the free-energy calculation converged. Using MW, several replicas of the system are sampled in parallel and contribute to building the final HILLS file. The software Gromacs is the best MD engine to run MW-FM because the MW routine can be activated simply using the flag -multi in the mdrun command line. The latter allows running in parallel different walkers that interact with one another. MW-FM can also be run using Amber and NAMD; however, in this case, each walker is simulated independently from the others, and the user has to define the frequency, as number of simulation time steps, for the intercommunication of the HILLS file among the replica. More information on MW can be found at \href{https://www.plumed.org/doc-master/user-doc/html/_m_e_t_a_d.html}{https://www.plumed.org/doc-master/user-doc/html/\_m\_e\_t\_a\_d.html}. Examples of PLUMED input files to run MW-FM using Gromacs, Amber and NAMD are provided in Supplementary Data 2.
+
+Procedure - Timing time to achieve free-energy convergence by using one single walker divided by the number of walkers
+
+\begin{itemize}
+  \item[1] Edit the PLUMED input file created at Step 16 of the main Procedure by modifying the METAD line. The modifications depend on the MD engine that will be used. If using Gromacs, follow option A; if using Amber or NAMD, follow option B.
+  \begin{itemize}
+    \item[(A)] MW-FM using Gromacs
+    \begin{itemize}
+      \item[(i)] Add the flag 'WALKERS\_MPI' at the end of the 'METAD' line.
+      \item[(ii)] Add the flag 'WALKERS\_MPI' at the end of the line where the bias 'FUNNEL' is written.
+      \item[(iii)] Run the simulation with Gromacs after Step 19A(ii) adding the flag '-multi' followed by the number of walkers in the Gromacs 'mdrun' line command (e.g., mdrun -deffnm complex -plumed namefile.dat -multi 10). As PLUMED-2 uses message parsing interface (MPI) to run MW, be sure to use the right MPI command when launching the MW-FM job on the cluster of use (e.g.,'mpirun' and 'srun'). ? TROUBLESHOOTING
+      \item[(iv)] Running the simulation will result in one 'HILLS' file and $n$ '\href{http://COLVAR.ID}{COLVAR.ID}' files, where $n$ is the total number of MWs and ID is the identification number of each walker (e.g., 0, 1, 2, 3, etc.).
+    \end{itemize}
+    \item[(B)] MW-FM using Amber and NAMD
+    \begin{itemize}
+      \item[(i)] Add the flags WALKERS\_ID, WALKERS\_N, WALKERS\_DIR and WALKERS\_RSTRIDE at the end of the 'METAD' line. They represent the identification number of each walker, the total number of walkers, the shared folder in which the HILLS file from each walker is stored and the frequency (number of simulation time steps) of the reading of all the HILLS files generated by the walkers, respectively.
+      \item[(ii)] Create a new folder where the FM simulation will run.
+      \item[(iii)] Go to the folder created in the substep above (1B(ii)) and generate $n$ subfolders named as the walker identification number id (e.g., 1, $2,3,4$, etc.) where $n$ is the total number of MWs.
+      \item[(iv)] Copy the PLUMED input file and all the files needed to run the FM simulation in each subfolder.
+      \item[(v)] In the PLUMED input file, set the upper folder as 'WALKERS\_DIR' and replace ID with the walker id number in WALKERS\_ID.
+      \item[(vi)] Launch the simulation as instructed in Step 19B(ii) or 19C(ii) of the main Procedure.
+      \item[(vii)] One 'HILLS' file for each walker is created in the 'WALKERS\_DIR', whereas the 'COLVAR' for each walker is written in the corresponding WALKERS\_ID subfolder.
+      \item[(viii)] To compute the FES, concatenate all the 'HILLS' files and run sum\_hills (Step 24A(vi) of the main Procedure).
+    \end{itemize}
+  \end{itemize}
+\end{itemize}
+
+the results. The GUI assists even the inexpert investigator through a step-by-step procedure that is composed of the following three phases:
+
+\begin{itemize}
+  \item[]
+  \begin{itemize}
+    \item[1] Pre-processing phase. Setup of the funnel-shape potential on the target protein; definition of the FM parameters and preparation of the input files for the FM simulation (standard values are suggested through the GUI and help messages are shown);
+  \end{itemize}
+  \item[2] Simulation phase. The user launches FM with their preferred MD simulation code. A list of commands and troubleshooting information is provided;
+  \item[3] Post-processing phase. Analysis of the FM results and data retrieval tools (i.e., mining of the structure of the ligand binding mode and the additional binding poses, if present; estimation of the absolute protein-ligand binding free energy).
+\end{itemize}
+
+The FMAP GUI is implemented in the Visual Molecular Dynamics (VMD) program, a widely distributed software to visualize structures and simulation trajectories that is free for academic use ${ }^{69}$. The FM simulation code is implemented in PLUMED-v. 2 (ref. ${ }^{70}$ ), which is an open-source plugin to perform free-energy calculations through the most widely used MD software Gromacs, Amber and NAMD (refs. ${ }^{71-73}$ ). As members of the PLUMED Consortium, we recently published the PLUMED-NEST (\href{https://www.plumed-nest.org}{https://www.plumed-nest.org}), which is the PLUMED public repository in which we made available the FM code and input files ${ }^{74}$. We will add FMAP as a new egg to the PLUMED-NEST (plumID: 19.039) upon publication of the present protocol. Inclusion in the PLUMED-NEST framework ensures transparency, easy access, wide diffusion and updates of the FMAP protocol. A detailed description of the three phases is provided in the 'Experimental design' section.
+
+Experimental design\\
+Pre-processing phase\\
+In the pre-processing phase, the user sets the parameters to run the FM calculation. The very first step is the creation of the funnel-shape potential (Steps 1-7). Through the FMAP GUI, the user loads the\\
+starting structure of the system under study. The key step in this phase is the definition of the Cartesian coordinates at which the funnel potential is placed in the system. The structure used to place the funnel is also used as a reference structure to which the target molecule (i.e., protein and DNA) is aligned during the FM simulation (Step 19). This phase finally delivers a PLUMED-2 input file for FM, which can be customized with user-defined options (Steps 14 and 15).
+
+\section*{Simulation phase}
+In the simulation phase, we report guidelines to run the FM simulation using three different MD engines: Gromacs, Amber and NAMD (refs. ${ }^{71,72,73}$ ). In all cases, the MD software has to be patched with the PLUMED-2 plugin to perform the FM calculation ${ }^{70}$. In the simulation folder, the user will find the file 'BIAS' that is automatically created by the FM code and represents the funnel-shape potential as defined in the pre-processing phase (Step 20). During the FM simulation, several ligand-protein binding and unbinding events are observed. We show how to monitor the simulation and check the convergence of the results in Box 2. Potential issues are reported in the 'Troubleshooting' section together with a list of recommendations to speed up the simulation (Box 3). FMAP uses the FM version 2.0, which takes into account the roto-translational entropy of the target molecule. In so doing, the protein is free to move in the Cartesian space, and it is automatically replaced back to the original position through an alignment matrix. This is an important advance with respect to the FM version 1.0 in which the target molecule was constrained in the threedimensional space to allow the application of the funnel potential on the system.
+
+\section*{Post-processing phase}
+In the post-processing phase, the user analyzes the FM results and retrieves structural and energetics data on the ligand-protein binding process. The FMAP GUI allows producing several types of postprocessing data (e.g., creating BFES and collecting statistics on the system; Step 24) and provides several data analysis tools (Steps 25-28). These steps require the use of some PLUMED-2 binaries, which are directly loaded in the GUI. The key step in this phase is the calculation of the BFES, which is automatically displayed in the GUI (Step 25). Through the FMAP GUI, the user can switch interactively between the BFES and the system FM trajectory, performing a series of analyses as follows:
+
+\begin{itemize}
+  \item[-] The user can monitor the evolution of the system through the frames of the trajectory and look interactively at their free-energy values in the BFES;
+  \item[-] The user can define an interval of interest in the BFES and use the right button of the mouse (the middle button in certain operating systems (OS)) to extract all the ligand-protein binding complexes belonging to the selected region in the BFES. This procedure can be used, for instance, to extract the structures related to the lowest free-energy minimum, which represents the ligand binding mode (Step 27);
+  \item[-] The absolute protein-ligand binding free energy is computed by selecting the interval of the bound state and the reference state of the unbound state in the BFES. The final free-energy value is displayed in the GUI and includes the entropy correction due to the use of the funnel-shape potential during the calculation (Step 28);
+  \item[-] The free-energy convergence is directly evaluated through the FMAP GUI by computing the absolute protein-ligand binding free energy as a function of the simulation time (Steps 29-31).\\
+All the steps of the three phases are described in detail in the Procedure (Fig. 2).
+\end{itemize}
+
+\section*{Expertise needed to implement the protocol}
+To use the FMAP GUI, the user needs basic knowledge of the molecular visualization program VMD. Furthermore, the user should know how to set up an MD simulation with the software Gromacs, Amber or NAMD, which are patched with the PLUMED-2 package to perform the FM calculations. Instructions on how to patch PLUMED into the MD engines are found at the PLUMED website (\href{https://www.plumed.org/doc-master/user-doc/html/_installation.html}{https://www.plumed.org/doc-master/user-doc/html/\_installation.html}). Expertise in metadynamics is not required; however, it might help in the identification and resolution of simulation issues. Finally, we encourage the user to become familiar with the PLUMED-2 syntax to understand the input and output files created at the end of the pre-processing and post-processing phase, respectively. For this purpose, useful tutorials are available at \href{https://www.plumed.org/doc-master/user-doc/html/tutorials.html}{https://www.plumed.org/doc-master/user-doc/html/tutorials.html}.
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-11_1270_642_208_904}
+\captionsetup{labelformat=empty}
+\caption{Fig. 2 | The FMAP flow diagram. The FMAP workflow with reference to the steps described in the Procedure.}
+\end{center}
+\end{figure}
+
+Our protocol provides information and instructions through different layers of complexity, also offering solutions to potential problems encountered during the protocol (Boxes 1 and 2). We expect that the learning scheme of the user will be as follows:
+
+\begin{itemize}
+  \item[1] Run the protocol for the reference system benzamidine-trypsin with standard simulation parameters as reported in Table 2;
+  \item[2] Use the information reported in Box 2 and the software tools provided in the GUI to check the convergence of the calculation;
+  \item[3] Understand the applicability, but also the limitations, of the technique from its applications in systems with different complexity reported in the 'Anticipated results' section;
+  \item[4] Use the information and the examples provided in Box 1 to select CVs tailored for the system to investigate.
+\end{itemize}
+
+\section*{Materials}
+Equipment\\
+Starting data
+
+\begin{itemize}
+  \item[-] Coordinate file for the ligand-target complex (in format recognized by VMD; a complete list is reported at \href{http://www.ks.uiuc.edu/Research/vmd/plugins/molfile/}{http://www.ks.uiuc.edu/Research/vmd/plugins/molfile/})
+  \item[-] Topology of the system for the simulation (formats accepted by Gromacs (\href{http://manual.gromacs.org/}{http://manual.gromacs.org/} documentation/2018/user-guide/file-formats.html), Amber (\href{https://ambermd.org/FileFormats.php#}{https://ambermd.org/FileFormats.php\#} topology) or NAMD (\href{https://www.ks.uiuc.edu/Training/Tutorials/namd/namd-tutorial-unix-html/}{https://www.ks.uiuc.edu/Training/Tutorials/namd/namd-tutorial-unix-html/} node24.html))
+\end{itemize}
+
+\begin{table}[h]
+\begin{center}
+\captionsetup{labelformat=empty}
+\caption{Table 2 | FM simulation parameters for the benzamidine-trypsin complex}
+\begin{tabular}{|l|l|l|}
+\hline
+Variable & Description & Value \\
+\hline
+Point A & Defines the origin for the axis of the funnel and should be defined in Cartesian coordinates & 4.724, 5.369 and 4.069 ( $x, y$ and $z$ in nm, respectively) \\
+\hline
+Point B & Defines direction and orientation for the axis of the funnel together with point A. Should be defined in Cartesian coordinates & 4.597, 5.721 and 4.343 ( $x, y$ and $z$ in nm, respectively) \\
+\hline
+Zcc & Represents the switching point between the cone and cylinder region of the funnel & 1.8 nm \\
+\hline
+Alpha & Represents the amplitude of the cone section & 0.55 rad \\
+\hline
+RCyl & The radius of the cylinder section for the unbound region & 0.1 nm \\
+\hline
+Low. wall & The minimum value that can be sampled as projection of the ligand's COM along the funnel axis & -0.3 nm \\
+\hline
+Up. wall & The uppermost value as projection of the ligand's COM along the funnel axis that is sampled & 3.4 nm \\
+\hline
+Min fps.lp & The lowest value for fps.lp, used to construct the funnel-shape restraint potential & -0.5 nm \\
+\hline
+Max fps.lp & The highest value for fps.lp, used to construct the funnel-shape restraint potential & 3.7 nm \\
+\hline
+Anchor point & An atom of the target molecule used to reconstruct the ligand together with it in the same periodic image & 2,472 (atom serial) \\
+\hline
+Wholemolecules & Used to define groups of atoms that should not be split by the periodic boundary conditions & Look at the 'plumed.dat' file at https:// drive.google.com/open?id=1JxK4PzYleH\_cXJurlq4Nu1ep2W9xzD6 \\
+\hline
+Reference & Refers to the file used for the alignment of the target structure when the metadynamics bias is added to the system & Start.pdb \\
+\hline
+K\_funnel & The value for the spring constant of the funnel-shape restraint potential & $35,100 \mathrm{~kJ} /\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right)$ \\
+\hline
+Arg\_meta & The list of CVs that will be enhanced by the metadynamics Gaussian functions during FM & d1 \\
+\hline
+Sigma\_meta & The width of the metadynamics Gaussian functions & 0.01 nm \\
+\hline
+Height\_meta & The height of the metadynamics Gaussian functions & $2.0 \mathrm{~kJ} / \mathrm{mol}$ \\
+\hline
+Pace\_meta & The deposition stride of the metadynamics Gaussians functions as number of simulation steps & 500 steps \\
+\hline
+Biasfactor & The bias factor that is a rescaling factor of the Gaussian function's height when using well-tempered metadynamics & 20 \\
+\hline
+Grid\_min & The lowest value to sample in the CV space & 0.0 nm \\
+\hline
+Grid\_max & The highest value to sample in the CV space & 4.0 nm \\
+\hline
+Grid\_bin & The binning of the grid for each CV & Unspecified \\
+\hline
+K\_uwall & The spring constant for the 'Up. Wall' & $500,000 \mathrm{~kJ} /\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right)$ \\
+\hline
+K\_lwall & The spring constant for the 'Low. Wall' & $500,000 \mathrm{~kJ} /\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right)$ \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+The table shows the simulation parameters employed in the benzamidine-trypsin system for easier accessibility. A short description of the variables is given together with the value employed in the simulation.
+
+Example data
+
+\begin{itemize}
+  \item[-] Coordinates to replicate the analysis of the benzamidine-trypsin system described in 'Anticipated results' (e.g., start.pdb and trj.trr)
+  \item[-] Output files for post-processing (e.g., HILLS\_800ns and COLVAR)
+  \item[-] FESs 1D and 2D for analysis and graphical purposes (e.g., 2D-distance.dat and fes\_\$\$.dat) All files can be downloaded at \href{https://zenodo.org/record/3697115#.XxDWqDNJFPZ}{https://zenodo.org/record/3697115\#.XxDWqDNJFPZ}.
+\end{itemize}
+
+Hardware and software\\
+△ CRITICAL The pre-processing and post-processing phases can be executed on a computer running Linux, Macintosh or Windows OS (for Macintosh systems running Catalina OS or later, VMD will not work until a 64-bit version of the software is developed). For the simulation phase, a Linux-based system (desktop PC, cluster or HPC cluster) is required. The speed of the calculation is variable and depends on the architecture of the machine and the size of the system. The simulations generate gigabytes or terabytes of data; therefore, storage units with a capacity of at least 1 TB are strongly suggested (Supplementary Fig. 2).
+
+Equipment setup\\
+Pre-processing and post-processing phase
+
+\begin{itemize}
+  \item[-] VMD and tooltip library\\
+VMD is available at (\href{https://www.ks.uiuc.edu/Development/Download/download.cgi?PackageName=}{https://www.ks.uiuc.edu/Development/Download/download.cgi?PackageName=} VMD), tooltip package is available at (\href{https://github.com/tcltk/tklib/tree/master/modules/tooltip}{https://github.com/tcltk/tklib/tree/master/modules/tooltip}) and VMD installation guidelines can be found in the README file inside the download package or at \href{https://www.ks.uiuc.edu/Research/vmd/current/ig/ig.html}{https://www.ks.uiuc.edu/Research/vmd/current/ig/ig.html}.
+  \item[-] FMAP GUI\\
+FMAP-1 (funnel.tcl and ffs.tcl) is available at \href{https://github.com/limresgrp/FMAP_v1/tree/master/}{https://github.com/limresgrp/FMAP\_v1/tree/master/} funnel\_gui (see also Supplementary Software 1).\\
+PLUMED binary files are available at \href{https://github.com/limresgrp/FMAP_v1/tree/master/funnel_}{https://github.com/limresgrp/FMAP\_v1/tree/master/funnel\_} code (see also Supplementary Software 2).
+\end{itemize}
+
+Simulation phase
+
+\begin{itemize}
+  \item[-] The FM code\\
+FM was integrated in the PLUMED-master (\href{https://github.com/plumed/plumed2}{https://github.com/plumed/plumed2}). Installation guidelines are provided as Supplementary Software 2. (Interested readers can find the source codes of FM in a separate folder: 'funnel\_code'.)
+  \item[-] MD engine\\
+Gromacs (\href{http://www.gromacs.org/Downloads}{http://www.gromacs.org/Downloads}), Amber (\href{http://ambermd.org/GetAmber.php}{http://ambermd.org/GetAmber.php}) or NAMD (\href{https://www.ks.uiuc.edu/Development/Download/download.cgi?PackageName=NAMD}{https://www.ks.uiuc.edu/Development/Download/download.cgi?PackageName=NAMD}).
+\end{itemize}
+
+Procedure\\
+Pre-processing phase ● Timing: 1.0-2.0 h
+
+\begin{itemize}
+  \item CRITICAL See Supplementary Video 1 from 00:10 to 04:42 for a demonstration of the preprocessing phase.\\
+1 After generating the topology and coordinates file of the system under study with your preferred MD program (see tutorials for Gromacs, Amber or NAMD), open VMD, load the coordinates file and source the plugin named Funnel.tcl. To do so, go to Extension->Tk Console on the main window of VMD, type
+\end{itemize}
+
+\begin{verbatim}
+source /path/to/file/funnel.tcl
+\end{verbatim}
+
+and call the function
+
+\begin{verbatim}
+funnel_tk
+\end{verbatim}
+
+The pre-processing FMAP GUI opens and the funnel potential appears in the visualization window in a default position. The same result can be obtained by typing 'funnel' instead of 'funnel\_tk'.\\
+? TROUBLESHOOTING
+
+\begin{itemize}
+  \item[2] Optimize the position of the funnel potential (in orange) on the target structure by changing the coordinates of points A (in yellow) and B (in green), which define the axis of the funnel. Both points can be modified either by clicking an atom of the system in the visualization window or by typing their Cartesian coordinates. For the former, select one of the two options to pick atoms (Fig. 3a), click on the visualization window of VMD, press the key 'p' and pick an atom of choice. The funnel rearranges accordingly. For the latter, type the coordinates value in $\AA$ of the two points in the boxes or use the arrows to increment or decrement their Cartesian coordinates by $0.1 \AA$ (Fig. 3b). Press 'Enter' to confirm the change. The choice of points A and B is made easier by switching from 'Invisible mode' to 'Transparent mode' (Fig. 3c).\\
+△ CRITICAL STEP It is possible to disable the pick-atom modality by pressing the key 'r'. We suggest to press 'r' after you have chosen the A and B points to check the funnel position on the system by different perspectives. You can go back to the pick-atom modality by pressing again the key 'p'.\\
+? TROUBLESHOOTING
+  \item[3] Change the 'Zcc' value, which represents the switching point between the cone and cylinder region of the funnel, and press 'Enter' (Fig. 3c). The cone region should include the binding site. To ensure
+\end{itemize}
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-14_1361_1260_212_597}
+\captionsetup{labelformat=empty}
+\caption{Fig. 3 | Pre-processing GUI (Funnel.tcl). a, Option keys to change the positions of points A and B interactively (Step 2). $\mathbf{b}$, Boxes displaying the current coordinates of points A and B ; editing the values in the boxes or using the arrows changes the funnel-potential position and orientation (Step 2). c, The shape of the funnel potential can be customized on the target structure by changing the switching point (in Å) from the cone to the cylinder section (zcc); the angle (in radians) defining the amplitude of the cone section and the radius (in $\AA$ ) of the cylinder section (RCyl). The user can switch between the invisible and transparent visualization mode to set optimally the funnel position (Steps 3-5). d, Lower and upper walls applied to the projection of the ligand's COM along the funnel axis (Steps 6 and 7). e, 'Min fps.lp' and 'Max fps.lp' represent the lowest and highest value of the projection of the ligand's COM along the funnel axis used to generate the funnel-shape potential (i.e, the file 'BIAS'; Step 20). f, Set the anchor point on the target structure to avoid issues with the periodic boundary conditions (PBC) during the simulation. This point should be as close as possible to the ligand (Step 10). g, Drop-down menu to select several options to prepare the PLUMED input file. Each entry is reported in the PLUMED input displayed in the canvas below h, using the format and the unit of measure of PLUMED-2 (Steps 11-14). h, An example of PLUMED input. The user might scroll down with the mouse to read the whole text and modify the text as per their convenience. For instance, in our case, we added a distance CV d1 (Step 15). i, Save the PLUMED input in a file using the 'Export' drop-down menu (Step 16). j, Reset option returns the GUI to the default values.}
+\end{center}
+\end{figure}
+
+an exhaustive exploration of the binding site by the ligand, we suggest including in the conical region all the residues surrounding the target binding site. Remember that the funnel potential is applied on the center of mass (COM) of the ligand; thus, only the ligand's COM is kept inside the orange volume during the simulation (large ligands might have part of their structure outside the funnel without feeling any repulsion as long as their COM is within the funnel volume).\\
+? TROUBLESHOOTING
+
+\begin{itemize}
+  \item[4] Change the 'Alpha' parameter, which represents the amplitude of the cone section in radians, and press 'Enter' (Fig. 3c). Greater values increase the explored region of the binding site.\\
+? TROUBLESHOOTING
+\end{itemize}
+
+\begin{itemize}
+  \item[5] Change the 'RCyl' parameter, which is the radius of the cylinder section (in the unbound region), and press 'Enter'. The radius value is set by default to $1 \AA$ (Fig. 3c). In most of the cases, the user does not need to change this value. A larger radius implies a larger volume to explore by the ligand in the unbound state and consequently a more time-consuming calculation.\\
+- CRITICAL STEP The setup of the funnel potential is the key step of the pre-processing phase and must be carried out with the utmost attention. Failing to set up correctly the parameters described in Steps 2-5 will result in poor or no convergence of the calculation. Note that, in the bound region, the ligand should not feel the funnel potential, whereas, at the unbound state, no ligand's atom should interact with any protein's atom. Therefore, it is necessary to set the funnel parameters in such a way that the cone section includes the entire binding site, whereas the cylinder section includes states where the ligand does not interact with the target molecule. This occurs when any atom of the ligand and the protein are farther apart than the cutoff value defined for the short-range non-bonded interatomic potentials (typically 1-1.5 nm).\\
+? TROUBLESHOOTING
+  \item[6] Set 'Low. Wall' value and press 'Enter'. This is the minimum value that can be sampled as projection of the ligand's COM along the funnel axis (Fig. 3d). At that value, an external potential is applied that leads the ligand's COM to explore higher values. The value 0 corresponds to the point A , and negative values allow the ligand's COM to sample positions deeper in the binding site, whereas positive values reduce the sampling to positions closer to the unbound state. This parameter is optional and might be set by the user to limit the sampling in the bound state. A red sphere in the visualization window shows its position relative to points A and B. If the binding mode is not known, 'Low. Wall' should be defined so as to ensure the full exploration of the binding site.\\
+? TROUBLESHOOTING
+  \item[7] Set 'Up. Wall' and press 'Enter'. This is the uppermost value as projection of the ligand's COM along the funnel axis that is sampled (Fig. 3d). At that value, an external potential is applied that leads the ligand's COM to explore lower values. 'Up. Wall' works exactly like 'Low. Wall', but whereas the latter acts in the bound state, the former acts in the unbound state. Unlike 'Low. Wall', 'Up. Wall' is mandatory and is set to reduce the sampling in the unbound state (cylinder section) allowing to reach a faster convergence and to save computational time. However, to have a correct free-energy estimate of the unbound state, the user should set an 'Up. Wall' value that allows the cylinder section to go beyond the cutoff value of the non-bonded long-range interactions. 'Up. Wall' is defined as the distance in Å from point A, and a red sphere in the visualization window shows its position relative to points A and B. 'Up. Wall' does not affect the sampling of the bound region, while it defines the maximum distance sampled by the ligand in the bulk. Therefore, it should be set in the Cartesian space where all the atoms of the ligand are distant from any atom of the protein beyond the cutoff value (typically from 10 to $15 \AA$ ) of the short-range interactions defined in the simulation input file.\\
+? TROUBLESHOOTING
+  \item[8] Set the value of 'Min fps.lp' and press 'Enter' (Fig. 3e). We note that the system cannot visit states at values of the projection of the ligand's COM along the funnel axis lower than 'Min fps.lp'. For this reason, set a 'Min fps.lp' at least $0.5 \AA$ lower than that of 'Low. Wall'.
+  \item[9] Set the value of 'Max fps.lp' and press 'Enter' (Fig. 3e). We note that the system cannot visit states at values of the projection of the ligand's COM along the funnel axis higher than 'Max fps.lp'. For this reason, set a 'Max fps.lp' value at least $0.5 \AA$ higher than that of 'Up. Wall'.
+  \item[10] Click the option to set the anchor point and click on the visualization window of VMD; then press the key 'p' and pick an atom of the target structure that is as close as possible to the ligand both in the bound and in the unbound state (Fig. 3f). This operation has no consequence on the quality of the results but avoids technical issues related to the periodic boundary conditions during the simulation.
+  \item[11] Type in the box to the right of 'ID' the VMD identification number of the structure you loaded (Fig. 3g). This number can be found on the left in the VMD main menu where the structure file of the system is loaded.
+  \item[12] Type at the right of 'Ligand' the selection of atoms that identifies the ligand molecule using the VMD syntax (e.g., 'resname MOL' and 'resid 120'; Fig. 3g).
+  \item[13] Click 'Apply'. A PLUMED input sample appears in the canvas below (Fig. 3h). Check that all the options previously set have been correctly reported in the PLUMED input (Fig. 3g).
+  \item[14] Using the drop-down menu, select the different simulation parameters and type in the box at the right the value for each parameter; press 'Enter' and then 'Apply' to update the PLUMED input with the new data (Fig. 3g). Values used for the simulation presented in the 'Anticipated results' section are reported below in parenthesis and in Table 2 and might be used as starting settings unless the user has
+\end{itemize}
+
+experience with metadynamics and knows specific structural and energetics information on the system under investigation. A short description of all the parameters is presented below:
+
+\begin{itemize}
+  \item[-] wholemolecules. Refers to the WHOLEMOLECULES option of PLUMED-2. This command is optional and is used to define groups of atoms that should not be split by the periodic boundary conditions. Fill with a selection of atoms using the VMD syntax (e.g., 'protein and name CA and structure H E' and 'resid 20 to 100').
+  \item[-] reference. Refers to the file used for the alignment of the target structure when the metadynamics bias is added to the system. Fill with the name of the file created at Step 18.
+  \item[-] k\_funnel. Sets the value for the spring constant of the funnel-shape restraint potential in kJ/ $\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right.$; e.g., 35,100$)$.
+  \item[-] arg\_meta. Type here the CV on which adding the metadynamics Gaussian functions during FM (e.g., fps.lp). In the PLUMED input file shown in the GUI (Fig. 3h), we used a distance between two atoms, one from the ligand and the other from the protein. If necessary, different CVs can be added here (Box 1).
+  \item[-] sigma\_meta. Set the width of the metadynamics Gaussian functions (e.g., 0.01).
+  \item[-] height\_meta. Set the height of the metadynamics Gaussian functions in kJ/mol (e.g., 2.0).
+  \item[-] pace\_meta. Set the deposition stride of the metadynamics Gaussian functions as number of simulation steps (e.g., 500).
+  \item[-] biasfactor. Set the bias factor that is a rescaling factor of the Gaussian functions height when using well-tempered metadynamics (e.g., 15).
+  \item[] -grid\_min. Set the lowest value to sample in the CV space (e.g., 0 for a distance, '-pi' for a torsion). This option creates a grid in which the metadynamics potential is stored, thus speeding up the simulation.
+  \item[] -grid\_max. Set the highest value to sample in the CV space (e.g., max value defined in max fps.lp, '+pi' for a torsion). This option creates a grid in which the metadynamics potential is stored, thus speeding up the simulation.
+  \item[] -grid\_bin. Set the binning of the grid for each CV. Usually, grid\_bin is defined as (grid\_max - grid\_min) / sigma\_meta * 5.
+  \item[-] rct\_ustride. Set the deposition stride of the metadynamics Gaussian functions before updating the reweighting grid. The default value is 1. Increase the default value only if the simulation is slow.
+  \item[-] k\_uwall. Set the spring constant for the 'Up. Wall' in $\mathrm{kJ} /\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right.$; e.g., 35,100).
+  \item[-] k\_lwall. Set the spring constant for the 'Low. Wall' in $\mathrm{kJ} /\left(\mathrm{mol} \cdot \mathrm{nm}^{2}\right.$; e.g., 35,100).
+  \item[-] Check that all the '<fill>' and '<?>' fields are filled in the PLUMED input shown in the canvas. Otherwise, fill these two fields with a user-defined value and file, respectively. As previously reported, the flag 'WHOLEMOLECULES' is optional and can be commented by adding '\#' at the beginning of the line.
+\end{itemize}
+
+15 Edit the PLUMED input directly in the canvas adding options not provided by the GUI (Fig. 3h). △ CRITICAL STEP Manual modifications of the PLUMED input in the canvas should be the last step of the pre-processing phase. We underline that clicking 'Apply' resets the PLUMED input in the canvas with the option defined by the GUI, deleting any manual modification of the input.\\
+16 Click 'Export' and 'Export for Plumed' to create a PLUMED input file including the text shown in the GUI (Fig. 3i).\\
+17 To modify the simulation parameters-for instance, by adding additional CVs or potential restraints-modify the PLUMED input file generated in Step 16 using a text editor.\\
+18 Create the reference pdb file from the target structure used to set up the funnel-shape potential. This can be done by means of VMD or any other molecular visualization software that allows saving a three-dimensional structure as a pdb file. This file will be used for the alignment of the target structure when the metadynamics bias is added to the system. It should contain only atoms of the target molecule or a selection of atoms of the target molecule. It is strongly suggested that the backbone atoms of secondary structures (i.e., alpha helix and beta sheet) be chosen.
+
+\section*{Simulation phase → Timing variable}
+\begin{itemize}
+  \item CRITICAL See Supplementary Video 1 from 04:43 to 06:13 for a demonstration of how to launch the simulation.\\
+19 Perform FM simulations using PLUMED-2. Options A, B and C show how to run FM using Gromacs, Amber and NAMD MD simulation code, respectively.
+\end{itemize}
+
+\begin{itemize}
+  \item[(A)] FM with Gromacs-5.1.4
+  \begin{itemize}
+    \item[(i)] Set up the system for the MD simulation. Check that your system is thermalized and well equilibrated. Basic information on how to prepare a system in Gromacs can be found at \href{http://www.mdtutorials.com/gmx/}{http://www.mdtutorials.com/gmx/}.
+    \item[(ii)] Launch FM with the file you prepared in Step 16. Use the flag '-plumed' in the Gromacs command line mdrun and type the name of your PLUMED input file. Example:
+\begin{verbatim}
+mdrun -deffnm complex -plumed namefile.dat
+\end{verbatim}
+
+
+  \end{itemize}
+  \item[(B)] FM with Amber14
+  \begin{itemize}
+    \item[(i)] Set up the system for the MD simulation. Check that your system is thermalized and well equilibrated. Basic information on how to prepare a system in Amber can be found at \href{https://ambermd.org/tutorials/}{https://ambermd.org/tutorials/}.
+    \item[(ii)] Launch FM with the file you prepared in Step 16. As reported in the PLUMED-2 website (\href{https://plumed.github.io/doc-v2.3/user-doc/html/amber14.html}{https://plumed.github.io/doc-v2.3/user-doc/html/amber14.html}), only the sander module of Amber14 can be used; therefore, no GPU acceleration is supported. To enable PLUMED, add in the Amber14 input file the lines 'plumed=1' and 'plumedfile="namefile.dat". Example:
+\begin{verbatim}
+Example
+&cntrl
+[...]
+plumed=1,
+plumedfile='namefile.dat',
+/
+\end{verbatim}
+
+
+  \end{itemize}
+  \item[(C)] FM with NAMD-2.9
+  \begin{itemize}
+    \item[(i)] Set up the system for the MD simulation. Check that your system is thermalized and well equilibrated. Basic information on how to prepare a system in NAMD can be found at \href{http://www.ks.uiuc.edu/Training/Tutorials/namd-index.html}{http://www.ks.uiuc.edu/Training/Tutorials/namd-index.html}.
+  \end{itemize}
+\end{itemize}
+
+(ii) Launch FM with the file you prepared in Step 16. As reported in the PLUMED-2 website (\href{https://plumed.github.io/doc-v2.4/user-doc/html/namd-2-9.html}{https://plumed.github.io/doc-v2.4/user-doc/html/namd-2-9.html}), modify the.conf input file adding the following two lines: 'plumed on' to activate PLUMED-2 and 'plumedfile namefile.dat'. This allows reading the FM commands prepared in Step 16. Example:
+
+\begin{verbatim}
+# MetaDynamics Configuration
+plumed on
+plumedfile namefile.dat
+\end{verbatim}
+
+Because PLUMED is regularly updated, the user is advised to check the latest instructions on the PLUMED website to patch PLUMED to the MD simulation code. For example, it was recently reported that PLUMED version 2.6 can be used with the pmemd module of Amber 18 suitable for GPU calculations.
+
+\begin{itemize}
+  \item CRITICAL STEP The simulation step will create the HILLS and COLVAR files that will be used for further analysis. We suggest, before launching the calculation with any of the MD engines, to write the HILLS, COLVAR and MD trajectory files with the same frequency. This is possible by setting the same number of simulation steps at which the coordinates of the system and the HILLS and COLVAR files are written. We note that, in the COLVAR file, the user can store statistics of the simulations (CV values and potentials), whereas, in the HILLS file, the Gaussian functions added on the CVs of the system are saved (see Step 14). This setting is useful in the post-processing phase, especially when using algorithms to re-weigh the free energy, which requires computing the Boltzmann distribution of CVs different from those biased in the original simulation.\\
+? TROUBLESHOOTING
+\end{itemize}
+
+\begin{itemize}
+  \item[20] Check that the files 'HILLS', 'COLVAR' and 'BIAS' are created (e.g., type 'ls -lrt'). The 'BIAS' file contains the information of the funnel-shape restraint potential.\\
+■ PAUSE POINT At this point, the user should wait for the termination of the FM simulation. Depending on the simulation setting, this might take from a couple of days to a few weeks. Step 21 and Box 2 provide guidelines to check the FM convergence.\\
+? TROUBLESHOOTING
+\end{itemize}
+
+\begin{itemize}
+  \item[21] Stop the FM simulation once the free-energy calculation reaches convergence. To check the convergence, compute the BFES as a function of the simulation time. This operation can be done while the simulation is ongoing using the 'sum\_hills' module provided within the PLUMED-2 package. The detailed procedure is described in Box 2. As a rule of thumb, the calculation is converged if the system continues exploring the bound and unbound state in the CV space, while the computed BFES as a function of the time does not change significantly. We remark that the simulation time to converge the calculation is variable and depends on several factors, such as the size of the system, the number and types of CVs and metadynamics parameters. In the case of benzamidine-trypsin, the calculation converged after 250 ns. In fact, from 250 to 800 ns the system explored several times the bound and unbound state while the BFES as a function of time grew consistently in the CV space (Fig. 4a).
+\end{itemize}
+
+Post-processing phase ● Timing: 1.5-2.5 h\\
+△ CRITICAL See Supplementary Video 1 from 06:14 to 10:15 for a demonstration of the postprocessing phase.
+
+\begin{itemize}
+  \item[22] Open VMD and load the trajectory produced by the simulation in Step 19. This can be done by loading xtc + gro, crd + prmtop and dcd + pdb files for Gromacs, Amber and NAMD, respectively. It is recommended to load a strided version of the trajectory (e.g., 1 every 100 frames) to avoid problems with the computer memory cache.
+  \item[23] Source the plugin ffs.tcl to start the analysis of the FM trajectory. To do so, go to Extension->Tk Console on the Main window of VMD, type
+\begin{verbatim}
+source /path/to/file/ffs.tcl
+\end{verbatim}
+
+and then\\
+ffs\_tk\\
+The post-processing GUI opens up on the screen (Fig. 5).\\
+? TROUBLESHOOTING
+  \item[24] Two post-processing calculations are available. The first is described as option A and allows the calculation of the BFES through the PLUMED-2 'sum\_hills' command. This is used to check the calculation convergence and reconstruct the BFES as a function of the CVs used in the simulation. The second is reported as option B and uses the PLUMED-2 'driver' command to calculate along the simulation trajectory the values of CVs different from those included in the PLUMED input file of the original simulation. This operation is useful to collect more statistical data on the system and if the user wants to reconstruct the BFES as a function of CVs different from those biased in the simulation after one of the re-weighting procedures reported in the literature ${ }^{75,76}$.
+  \item[(A)] Sum\_hills ● Timing: <0.5 h
+  \begin{itemize}
+    \item[(i)] Click the 'Plumed (bin)' button and select the folder path to the binary file 'plumed' of PLUMED-2 on the user's computer. The name of the selected file is shown to the right of the button (Fig. 5a).
+    \item[(ii)] Click the 'Hills' button and select the folder path to the 'HILLS' file produced in Step 21 (Fig. 5a).
+    \item[(iii)] Decide whether to use the lowest energy minimum as the ground state (0 kJ/mol state) through the 'Min to zero?' drop-down menu (Fig. 5a). This operation facilitates the comparison between states and has no consequence on the computation of the BFES.
+    \item[(iv)] Specify the value of the product between the Boltzmann constant and the temperature in kJ/mol (e.g., 2.479 at 298 K; Fig. 5a).
+    \item[(v)] Click the 'Output' button and select the folder in which you prefer to save the output files (Fig. 5a). The folder name appears to the right of the button.
+    \item[(vi)] Click 'RUN Sum\_hills LR' to compute the BFES using a small bin number (150 points per CV). This is recommended to avoid computer cache memory issues when plotting the BFES in the FMAP GUI (Step 25). Alternatively, click 'RUN Sum\_hills HR' to compute the BFES using a larger bin number, which is useful for the accurate estimate of the ligand binding free energy (Step 28). You can produce several BFESs computed along the simulation time by clicking 'RUN Sum\_hills stride'. The number of BFESs produced
+  \end{itemize}
+\end{itemize}
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-19_1863_1391_215_337}
+\captionsetup{labelformat=empty}
+\caption{Fig. 4 | Checking the convergence of FM. a, Plot of the ligand-protein distance CV as a function of the FM simulation time in the case of the benzamidine-trypsin system. The simulation was performed using ten MWs (see Box 3 for further information) in which several binding and unbinding events are observed. $\mathbf{b}$, Convergence of the BFES. Plots of the evolution of the BFES along the last 200 ns of the FM simulation on the benzamidine-trypsin system. We set the lowest energy minimum as the ground state with a free-energy value equal to 0 kcal/mol. We note that, during this time interval, the overall features of the BFES are maintained, while the system repeatedly explores both the bound and unbound state (see a). We further remark that the BFES is flat in the unbound region, reflecting the presence of different isoenergetic states in which the ligand and the protein are not in contact.}
+\end{center}
+\end{figure}
+
+depends on the stride value specified in the 'stride' entry. 'RUN Sum\_hills stride' is useful for the convergence control and the binding free-energy calculation (Step 29). In all the cases, wait until the calculation is complete. The output of sum\_hills is displayed in the VMD tk console; thus, you can check the progress of the calculation (Fig. 5b).
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-20_1421_1436_210_318}
+\captionsetup{labelformat=empty}
+\caption{Fig. 5 | Post-processing GUI (FFS.tcl). a, Commands to load the PLUMED binary 'plumed', the PLUMED input file, the pdb and the trajectory file of the system (Step 24). b, Commands to run 'Sum\_hills' with a small and large bin size ('RUN Sum\_hills LR' and 'RUN Sum\_hills HR', respectively) and 'Driver' (Steps 24 and 25). c The 'Trace' button allows plotting on the BFES the position of each frame of the simulation trajectory of the system (Step 26). d, The user can hold the right button of the mouse, drawing a selection area in the BFES to extract the structures of the system belonging to the selected region of the BFES as pdb files (Step 27). e, Alternatively, the user can define a selection using the boxes and pressing 'Extract' (Step 27). f, Calculation of the absolute protein-ligand binding free energy in one click. This operation needs the selection of the bound state and the unbound state using the min and max boxes and the 'Wref value at' box, respectively (Step 28). The final value takes into account the entropic correction due to the use of the funnel-shape potential in the unbound state. The 'Reset' button returns the GUI to default values. g, Same command of f, but it is repeated for each BFES generated by the command 'RUN Sum\_hills stride' (Step 24). The result is a time-weighted estimate of the ligand binding free energy and its s.d. The plot of the absolute binding free energy as a function of the simulation time is produced (Step 29). The final value takes into account the entropic correction due to the use of the funnel-shape potential in the unbound state. The binding free energy value computed for each BFES is reported in the tk\_console. h, Check the free-energy convergence using the block bootstrap analysis (Step 31). By clicking 'Block bootstrap' the simulation frames are divided in ten non-overlapping blocks, and the binding free-energy mean value with the standard error is computed for each block. As shown in the figure, a Gaussian-like histogram representation of the binding free-energy values distribution for each block is displayed. All the commands reported in a-h are available for both the 1D and 2D BFES.}
+\end{center}
+\end{figure}
+
+\begin{itemize}
+  \item[(B)] Driver ● Timing: <0.5 h
+  \begin{itemize}
+    \item[(i)] Click the 'Plumed (bin)' button and select the folder path to the binary file 'plumed' of PLUMED-2 on the user's computer. The name of the selected file is shown to the right of the button (Fig. 5a).
+    \item[(ii)] Prepare a PLUMED-2 input file using a text editor and specify the CVs for which the statistics along the simulation should be computed. An example file named driver.dat is provided in the Supplementary Data 1 folder here. To load the file, click the 'Input (.dat)' button. The name of the selected file is shown to the right of the button (Fig. 5a).
+  \end{itemize}
+\end{itemize}
+
+\begin{itemize}
+  \item[]
+  \begin{itemize}
+    \item[(iii)] Click the 'Trajectory' button to select the trajectory on which the Driver command should run (Fig. 5a).\\
+△ CRITICAL STEP In this case, the full (not strided) trajectory of the simulation produced at Step 19 should be used.
+    \item[(iv)] Specify the trajectory format depending on the program used for the FM simulation (i.e., . xtc or .trr for GROMACS, .dcd for NAMD and .crd for Amber, respectively) by using the drop-down menu to the right of 'Trajectory extension' (Fig. 5a).
+    \item[(v)] Click the 'Pdb file' button and specify the.pdb file of the system associated to the trajectory (Fig. 5a). A sample file start.pdb is provided here. In this file, replace the value 1.00 reported in the occupancy and beta-factor columns with the mass and charge of each atom, respectively.
+    \item[(vi)] Click the 'Output' button and select the folder in which you prefer to save the output files (Fig. 5a).
+    \item[(vii)] Click 'RUN Driver' and wait until the calculation is completed. The calculation output of driver is displayed in the VMD tk console, allowing you to check the progress of the calculation (Fig. 5b).\\
+? TROUBLESHOOTING
+  \end{itemize}
+  \item[25] Plot the BFES of the system using the 'Plot FES' button (Fig. 5c). You can plot the BFES created at Step 24A or any other FES in the PLUMED-2 format. You can plot both 1D and 2D FESs. As reported in Step 24A(vi), for this task we recommend creating the FES using 'RUN Sum\_hills LR' to avoid computer cash memory issues.\\
+? TROUBLESHOOTING
+  \item[26] The user can scroll the frames of the simulation trajectory loaded at Step 23 and visualize at the same time their position in the BFES produced at Step 25 by clicking the 'Trace' button (Fig. 5c). To make this option active, click 'Output' and select the folder path to the 'COLVAR' file (Fig. 5a). The COLVAR file should have the same number of frames of the simulation trajectory. To ensure this is the case, if you have not already, create the COLVAR file from the trajectory loaded in VMD using 'Driver' as shown from Step 24B(i) to 24B(vii).\\
+? TROUBLESHOOTING
+  \item[27] You can extract the system structures belonging to a selected region in the BFES (i.e., the binding poses at the lowest free-energy minimum). To do so, click 'Output' and specify the folder path to the 'COLVAR' file that has the same number of frames of the trajectory. If the file is missing, follow Step 24B to create a new 'COLVAR' file. Then, hold the right button of the mouse drawing a selection area in the displayed BFES (Fig. 5d). A pop-up message is displayed to inform the user about the number of structures that will be extracted. A new folder called 'Selected\_structures' is automatically created including the pdb file for each frame extracted. The pdb files are named after the frame number, and a log file reports the list of frame numbers that were extracted. Alternatively, the same result is obtained by typing the CV interval of interest in the FES in the boxes to the right ('min\_x' 'max\_x'; 'min\_y' 'max\_y') and clicking 'Extract' (Fig. 5e). If the displayed FES is 1D, use only the first two boxes ('min\_x' and 'max\_x'); in the case of 2D FESs, all four fields should be filled ('min\_x', 'max\_x', 'min\_y' and 'max\_y').\\
+? TROUBLESHOOTING
+  \item[28] Calculate the absolute protein-ligand binding free energy. To do so, first type the CV interval identifying the bound state in the boxes introduced at Step 27 ('min\_x' and 'max\_x' in the case of 1D BFES; 'min\_x', 'max\_x', 'min\_y' and 'max\_y' in the case of 2D BFES; Fig. 5e). Looking at the BFES, type in 'Wref value at' the reference CV value for the unbound state (i.e., the ligand is far from the protein and the BFES is flat). Specify the radius of the cylinder section (Step 5) used during the FM simulation (Step 19) and click 'Calculate!' (Fig. 5f). The GUI will ask for a BFES file for the calculation. You can provide either the BFES generated by 'RUN Sum\_hills LR' at Step 24A(vi) or a new BFES calculated by clicking 'RUN Sum\_hills HR' (see Step 24A(vi)), which might lead to a more accurate estimate of the ligand binding free energy. Unlike when executing the previous commands, the calculation output is not displayed in the VMD terminal; instead, the final value is shown in kcal/mol to the right of the 'Calculate!' button (Fig. 5f). This estimate already includes the entropy correction due to the presence of the funnel-shape potential.
+  \item[29] The user can compute the ligand binding free energy and its s.d. as a function of the simulation time. This operation is useful to assess the convergence of the FM calculation. Practically, the ligand binding free energy and its s.d. are estimated generating several BFESs computed as time-weighted average along the simulation. The BFES files can be created in Step 24B(vi). Select the folder where
+\end{itemize}
+
+\begin{itemize}
+  \item[] all the BFESs are stored by clicking the 'Output' button (Fig. 5a). Type the CV interval identifying the bound state and the reference CV value for the unbound state as done in Step 28. Finally, type the radius of the cylinder section (Step 5) used during the FM simulation (Step 19) and click 'Convergence' (Fig. 5g). At the end of the job, a graph of the binding free-energy difference as a function of the serial number of BFES is displayed (Fig. 5d). At the same time, the value of the freeenergy difference with the corresponding s.d. computed from each BFES is reported in the tk\_console of VMD. Interested readers can find the algorithm used to make these calculations in the Supplementary Methods section of the Supplementary Information.\\
+? TROUBLESHOOTING
+  \item[30] At the beginning of the simulation, the free-energy calculation has not converged yet; therefore, the graph obtained in Step 29 typically shows large fluctuations. The user can exclude this part of the simulation from the computation of the graph in Step 29 by typing the number of frames to discard in the field on the right of 'Rej. Time' (reject time; Fig. 5f). Then, repeat Step 29 to recompute the ligand binding free energy and its s.d. without considering the initial part of the simulation. The 'Rej. Time' can be easily defined by looking at the graph generated in Step 29 and identifying the converged part in the binding free-energy graph that shows lower fluctuations around a given value.\\
+? TROUBLESHOOTING
+  \item[31] In addition to Step 30, the user can check the convergence of the FM calculation through a block bootstrap analysis performed by clicking the button 'Block bootstrap' ${ }^{77,78}$. Once you have defined the 'Rej. Time' as shown in Step 30, the remaining simulation frames are divided in ten blocks, and for each of them a bootstrap analysis is performed. The user obtains the estimation of the mean of the binding free energy and its standard error and a histogram representation of the values distribution for each block (Fig. 5h). The user should check that the distributions are Gaussian like. The convergence of the calculation is reached when the values of the binding free energy computed in the last blocks are very close (i.e., their difference is <1 kcal/mol). We note that the binding freeenergy value computed in the last block should be very similar to that computed in Step 30. Further information on how to check the binding free-energy convergence is provided in Box 2.\\
+? TROUBLESHOOTING
+\end{itemize}
+
+\section*{Troubleshooting}
+Troubleshooting advice can be found in Table 3. As very general advice, if an FMAP command seems to not be working and the GUI is blocked, we strongly suggest always checking that all the windows are open in your terminal, including pop-ups. This is because in VMD pop-up windows with error messages might be hidden behind the main GUI.
+
+\begin{table}[h]
+\begin{center}
+\captionsetup{labelformat=empty}
+\caption{Table 3 | Troubleshooting table}
+\begin{tabular}{|l|l|l|l|}
+\hline
+Step & Problem & Possible reason & Solution \\
+\hline
+\multirow[t]{2}{*}{1} & \multirow[t]{2}{*}{Pre-processing GUI does not open} & No structure is uploaded & Load the pdb structure of the system before sourcing funnel\_tk \\
+\hline
+ &  & The version of VMD is without 'tooltip' libraries & Download 'tooltip' libraries from the link in the 'Materials' section and place them in the libraries folder of VMD \\
+\hline
+\multirow[t]{2}{*}{2-7} & The shape of the funnel does not change after modification of parameters and pressing 'Enter' & The GUI visualization window is not active & Click on the GUI to make its visualization window active and repeat the operation \\
+\hline
+ &  & The input value is not valid & Each entry has a specific format (i.e., numbers and strings). Check the right format for the parameter to change and repeat the operation \\
+\hline
+\multirow[t]{2}{*}{19} & \multirow[t]{2}{*}{FM crashes at the beginning of the simulation or in the middle of a run} & \multirow[t]{2}{*}{The ligand's starting position is outside of the volume defined by the funnel restraint} & \begin{tabular}{l}
+Check that the coordinates of points A and B in the PLUMED input file are correct \\
+Check that the reference pdb file reported in 'FPS' has the same atom numbers as the topology file used for the FM simulation \\
+Change the ANCHOR atom, choosing another atom of the target close to the ligand. If the problem is not fixed, increase the size of the simulation box \\
+\end{tabular} \\
+\hline
+ &  &  & Table continued \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[h]
+\begin{center}
+\captionsetup{labelformat=empty}
+\caption{Table 3 (continued)}
+\begin{tabular}{|l|l|l|l|}
+\hline
+Step & Problem & Possible reason & Solution \\
+\hline
+ &  & It goes out of the volume defined by the funnel restraint during the simulation (solutions iv and v) & \begin{tabular}{l}
+Ensure that the system does not visit states at values of the projection of the ligand's COM along the funnel axis lower than Min fps.lp and higher than Max fps.lp. If this condition is not met, the user should decrease Min fps.lp and/or increase Max fps.lp or set 'Low. Wall' and 'Up. Wall' values higher and lower than Min fps.lp and Max fps.lp, respectively (Steps 8 and 9) \\
+Change the WHOLEMOLECULES flag (Step 14). A list of atoms should be provided so that reconstruction of periodic boundary conditions does not switch the position of the ligand with one of its periodic images \\
+\end{tabular} \\
+\hline
+20 & FM crashes with many LINCS warnings & The metadynamics bias is perturbing the structure stability of the system & Reduce the height or increase the deposition rate of the Gaussian functions \\
+\hline
+23 & Post-processing GUI does not open and an error message informs that the 'tooltip' libraries are missing & The version of VMD is without 'tooltip' libraries & Download 'tooltip' libraries from the link in the 'Materials' section and place them in the libraries folder of VMD \\
+\hline
+24 & The output file of Driver reports 'nan' instead of values & The masses of the atoms are not correctly reported in the pdb file used with Driver & Ensure that, in the occupancy column of the pdb file used with Driver, the atom mass is reported for each atom \\
+\hline
+25 & Error in the post-processing GUI with message: 'Can't use empty string operator of "★"' & The BFES file is loaded in the wrong format & Load only BFES files generated by PLUMED-2. Any other format should be modified in the PLUMED-2 format \\
+\hline
+26 & Error in the post-processing GUI with message: 'No value in COLVAR for this frame' & The trajectory and the COLVAR file do not have the same number of frames & Run 'Driver' using as input the trajectory loaded in VMD. This ensures that the working trajectory and the COLVAR have the same number of frames (Step 24) \\
+\hline
+27 & Error in the post-processing GUI with message: 'Couldn't change working directory to ""' & No directory in the 'Output' option is provided & Specify a directory containing a 'COLVAR' file before selecting frames from the BFES \\
+\hline
+29,30 & Error in the post-processing GUI with message:'Couldn't open "[...]": no such file or directory' & The folder selected in 'Output' contains a wrong number of fes files & Remove all files that start with fes\_ and repeat the 'RUN Sum\_hills stride' command (Step 24) \\
+\hline
+31 & Message: 'You have too few points to perform block bootstrap analysis. Please consider reducing the stride' & After dividing your simulation time in ten blocks, each block does not have enough data to be statistically relevant & Reduce the stride value to have a larger number of BFES files. Repeat Step 24 and, subsequently, Step 29. Minimum number of BFES is 500 (50 BFES files per block) \\
+\hline
+Box 3, step 1A(iii) & Simulation crashes reporting as error message that the BIAS file is already present & The 'WALKERS\_MPI' flag in the 'FUNNEL' command line of the PLUMED input file is not present or misplaced & Add the 'WALKERS\_MPI' flag in the correct location (Box 3) \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\section*{Timing}
+Steps 1-19, preparing the input files for FM: 1.0-2.0 h\\
+Steps 20-22, launching the FM simulation: variable\\
+Steps 23-31, analysis, extraction of structures and estimate of the absolute binding free energy: 1.5-2.5 h\\
+Box 1, CV setup in different systems: variable\\
+Box 2, checking the convergence of the FM simulation: 0.5-1.0 h\\
+Box 3, setting up and running with MWs: variable (\~{}68 h for 800 ns on a system of 105 k atoms using ten MWs)\\
+Simulations performed on the Daint cluster at the Swiss National Supercomputing Centre (\href{https://www}{https://www}. \href{http://cscs.ch/computers/piz-daint/}{cscs.ch/computers/piz-daint/}) (Intel Xeon E5-2690 v3 and Nvidia Tesla P100)
+
+\section*{Anticipated results}
+The present FMAP protocol assists the investigator through all the phases of FM calculation. It provides the binding mode and an accurate estimate of the absolute binding free energy of a ligand toward its molecular target. We applied the protocol on the paradigmatic case benzamidine-trypsin
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-24_1054_1693_208_185}
+\captionsetup{labelformat=empty}
+\caption{Fig. 6 | Benzamidine-trypsin BFES. a,b, The 1D and 2D BFES of the benzamidine-trypsin complex. The FM calculation on this system was carried out by adding the metadynamics bias to one CV (i.e., a ligand-protein distance). Therefore, the 2D BFES was obtained by reconstructing the free energy through a re-weighting protocol that computes the Boltzmann distribution of a second CV (ref. ${ }^{75}$ ), in this case a torsion that describes the orientation of the ligand relative to the protein binding site. Both the 1D and 2D BFES are flat in the unbound region, reflecting the presence of isoenergetic ligand unbound states as expected. c, The benzamidine binding mode to trypsin representing the lowest energy minimum state (1), and the benzamidine unbound pose representing one of the isoenergetic unbound states extracted from the flat region of the BFES (2).}
+\end{center}
+\end{figure}
+
+(Fig. 6). This system is extensively studied and represents a reference model to compare theoretical and experimental results. Using the FMAP GUI, we obtain the three-dimensional structure of the benzamidine binding mode (Fig. 6c, left), which is the same as revealed by X-ray crystallography with a value of $0.4 \AA$ computed on the ligands' heavy atoms in the FM binding mode with respect to those in the crystallographic pose (Fig. 7a). It is relevant to note that, in the unbound region, the BFES is flat, reflecting the presence of several iso-energetic states in which the ligand is fully solvated and does not interact with the protein (Fig. 6c, right). The absolute trypsin-benzamidine binding free energy calculated through our protocol is $-8.2 \pm 0.5 \mathrm{kcal} / \mathrm{mol}$ and is in agreement with our previous estimate reported in the original article on FM and with those reported in previous theoretical and experimental works ${ }^{5,79,80}$. The precision of the estimate is due to the several back-and-forth transitions between the bound and unbound state that ensure the convergence of the calculation. It is important to underline that the final estimate includes the entropy correction due to the presence of the funnelshape potential in the unbound state (see Step 28). The correction value depends on the cylindrical radius defining the shape of the potential in the unbound state and is reported in the following formula:
+
+
+\begin{equation*}
+K_{\mathrm{b}}=C^{0} \pi R_{\mathrm{cyl}}^{2} \int_{\text {site }} d z e^{-\beta[W(z)-W(\mathrm{ref})]} \tag{2}
+\end{equation*}
+
+
+Here, $C^{0}$ is the standard concentration equal to 1/1,661 per $\AA^{3}, R_{\text {cyl }}$ is the radius of the cylinder, $W(z)$ is the PMF along the axis of the funnel, $W_{\text {ref }}$ is the value of the PMF in the unbound region and $\beta$ is the inverse of the Boltzmann constant $k_{\mathrm{B}}$ multiplied by the simulation temperature $T$. The computed $K_{\mathrm{b}}$ value is used in the formula $\Delta G_{\mathrm{b}}{ }^{0}=-k_{\mathrm{B}} T \ln \left(K_{\mathrm{b}}\right)$ to obtain the final estimate of the absolute protein-ligand binding free energy.
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-25_996_1298_210_575}
+\captionsetup{labelformat=empty}
+\caption{Fig. 7 | Comparison to the X-ray structure of benzamidine/trypsin and characterization of a pre-binding pose. a, The benzamidine binding mode to trypsin obtained from FM as the lowest energy minimum in the BFES (gray) is in full agreement with the crystallographic binding pose (orange; pdb code: 4 i 8 g ) with an r.m.s.d. of $0.4 \AA$ computed on the ligand's heavy atoms. b, The pre-binding state of benzamidine to trypsin found in an energy minimum of the BFES shows that the interaction between the benzamidine diamino group and Asp189 is mediated by a water molecule.}
+\end{center}
+\end{figure}
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-25_455_1292_1498_577}
+\captionsetup{labelformat=empty}
+\caption{Fig. 8 | CV settings in challenging systems. a, Difference between the closed and open conformation of the gate of the COX-2 binding site during the binding of the coxib drug SC-558 (left and right, respectively). A contact map path CV, including the residues forming the gate, allows simulating the motion of the protein from the open to the closed state. The ligand is able to enter the binding site only when the protein assumes the open state (right). Image adapted from Limongelli et al. ${ }^{21}$. b, Superimposition of the different conformations assumed by the helix 3 of adenosine deaminase enzyme in the apo form and upon ligand binding. The motion of helix 3 during ligand binding was simulated using an r.m.s.d. path CV. Image reproduced from ref. ${ }^{22}$.}
+\end{center}
+\end{figure}
+
+We further note that, by using FMAP, the user can thoroughly inspect the BFES, characterizing in detail the ligand binding mechanism. For instance, it is possible to disclose pre-binding states, alternative binding modes and kinetically relevant high-energy states. The solvent role can be also elucidated as done in the case of the benzamidine-trypsin complex in which we have identified a prebinding state characterized by the presence of a water bridge interaction between the benzamidine diamine group and the Asp189 side chain (Fig. 7b). In the case of the benzamidine-trypsin system,\\
+we reached the free-energy convergence after \~{}250 ns (0.7 d of FM simulation). After the convergence criteria reported in Box 2, we stopped the simulation at 800 ns (2.8 d, \~{}68 simulation hours without considering the queue time to launch the simulation job on the HPC cluster) in which we observe that the ligand binding free energy fluctuates around an average estimate with a low error bar, that is computed as the s.d. of the free-energy difference between the bound and unbound state (Supplementary Fig. 3).
+
+In addition to the paradigmatic system benzamidine-trypsin, we provide below more examples of FM applications in more challenging and pharmacologically relevant systems, including drug-like ligands and buried and flexible binding sites.
+
+\begin{itemize}
+  \item[-] Conformational selection. FM was used to investigate the binding of the coxib compound SC-558 to cyclooxygenase $2(\mathrm{COX}-2)^{5}$. In this case, three CVs were employed: a distance and a torsion CV describing the motion and the orientation of the drug-like ligand relative to the protein's binding site, plus a contact map path CV taking into account the large-scale motion of the helices forming the gate to the binding site (Fig. 8; see also Fig. 1 and Box 1). Thanks to the acceleration of FM, the ligand was able to bind several times to the enzyme, entering the binding site when the proper 'open'
+\end{itemize}
+
+\begin{figure}[h]
+\begin{center}
+  \includegraphics[alt={},max width=\textwidth]{c4dd6948-4aa6-4d43-a30b-e5726b2d2479-26_1341_1693_906_185}
+\captionsetup{labelformat=empty}
+\caption{Fig. 9 | FM in challenging case studies. a, Investigation of the binding of a drug-sized compound to HSP90. The binding mechanism is characterized by three binding poses with conformational rearrangement of the gating loop. The r.m.s.f. computed for the residues of the loop (right) highlights the diverse conformations of the protein induced by the different binding (minima) modes (left; induced-fit effect). The two protomers of HSP90 are in green and yellow, and the residues of the loop are in magenta. Images taken from D'annessa et al. ${ }^{16}$. b, Study of the binding interaction between the large-size antagonist compound BPTU and the purinoceptor $\mathrm{GPCR} \mathrm{P2Y}_{1}$. FM allowed identifying three steps during the binding mechanism in which (i) the ligand leaves the aqueous phase to reach the lipid bilayer (Step 1), (ii) the ligand populates different states inside the membrane (Step 2), and (iii) it finally approaches the binding site (Step 3). Image taken from Yuan et al. ${ }^{15}$.}
+\end{center}
+\end{figure}
+
+conformation of the gate was simulated (conformational selection). The ligand binding mechanism can be appreciated in the movie available at \href{https://www.youtube.com/watch?v=QZ-D7kaZrHk}{https://www.youtube.com/watch?v=QZ-D7kaZrHk}. The calculation converged in \~{}350 ns, providing a binding free-energy estimate of $-11.1 \pm 1.5 \mathrm{kcal} / \mathrm{mol}$ in good agreement with the experimental value of \~{} -12 kcal/mol (ref. ${ }^{5}$ ).
+
+\begin{itemize}
+  \item[-] Induced fit. In a very recent study, FM was used to investigate the binding of a drug-sized compound (\~{}310 Da) to HSP90 (ref. ${ }^{16}$ ). Unlike the COX case, here the ligand binding mode was not experimentally known, and we followed the present FMAP protocol employing a distance and a torsion CV to sample the ligand binding. The starting structure was generated by docking calculations, and by means of FM we explored all the possible bound poses. At the end of the calculation, we identified three different binding modes connected by a path characterized by the conformational rearrangement of the gating loop (Fig. 9a). Interestingly, each binding mode is characterized by a specific conformation of the loop, which assumes a further different state in the protein apo (ligandfree) state (induced-fit). The ligand binding mechanism can be appreciated in the movie available at \href{https://www.youtube.com/watch?v=1U5Em9M9JVc&feature=youtu.be}{https://www.youtube.com/watch?v=1U5Em9M9JVc\&feature=youtu.be}. In addition, using cross correlation matrices, we disclosed upon ligand binding a long-range induced-fit effect on the ATPase domain, which is located several nanometers away from the binding site. These data explained the allosteric activity of the ligand on the HSP90 activity ${ }^{16}$.
+  \item[-] Allostery. In the study of the binding interaction between the large-size antagonist compound BPTU (\~{}439 Da) and the purinoceptor GPCR $\mathrm{P} 2 Y_{1}$, we employed FM using as CVs the projection along the funnel axis and the distance from it ${ }^{15}$. The ligand exerts its antagonist activity binding to the extrahelical allosteric site immersed in the membrane. The FM simulations revealed a peculiar binding mechanism that includes three steps: first, the ligand transitions from the aqueous phase to the lipid bilayer; then, the ligand populates different states inside the membrane; and finally, it diffuses to the binding site (Fig. 9b). The free-energy landscape computed by FM indicates a metastable state in which the ligand is suspended in the membrane (Step 2 in Fig. 9b), which can, in turn, work as a depot of the ligand in the vicinity of the receptor as suggested in other studies. The ligand binding mode identified by FM is very similar to the crystal bound pose (r.m.s.d. <2 Å), and the computed binding free energy of $-11.5 \pm 0.2 \mathrm{kcal} / \mathrm{mol}$ is in excellent agreement with the experimental value of -11.7 kcal/mol.
+  \item[-] Drug-like compounds. FM has been successfully used to study the binding of large-size drug-like ligands as in the case of COXs, GPCRs and HSP90 (see also Table 1 and Fig. 1) ${ }^{5,11-17}$. A further example is the study of the binding of berberine to G-quadruplex DNA in which the binding free energy computed by FM (-10.3 ± 0.5 kcal/mol) predicts very well that measured by steady-state fluorescence binding experiments $(-9.9 \pm 0.2 \mathrm{kcal} / \mathrm{mol})^{11}$.
+  \item[-] Binding free-energy calculation for structurally similar ligands. FM has demonstrated the ability to discriminate the strength of binding in the case of structurally similar ligands. An example is the work on human peroxiredoxin-5 in which FM predicts the NMR binding free energies distinguishing the binding of pyrocatechol and 4-methylpyrocathecol that differ by only 1 kcal/mol (ref. ${ }^{9}$ ).\\
+Further examples of FM applications are reported in Table 1.\\
+In conclusion, FM has demonstrated to be powerful in deciphering the ligand binding mechanism in a wide range of pharmacological targets. In this manuscript, we introduced its protocol FMAP, which is flexible, user-friendly and can be tailored for the system under investigation, including, for instance, system-specific CVs as shown in Box 1.
+\end{itemize}
+
+\section*{Reporting Summary}
+Further information on research design is available in the Nature Research Reporting Summary linked to this article.
+
+\section*{Data availability}
+The example data material is freely available (under license CC BY-4.0) without any accession code or identifier at \href{https://zenodo.org/record/3697115#.Xl_mpRdKiqA}{https://zenodo.org/record/3697115\#.Xl\_mpRdKiqA}.
+
+\section*{Code availability}
+The FM code is distributed under a CC BY-NC license. Users are free to download, adapt and use our code as long as it is not for commercial purposes. The source code can be found in the downloadable package at \href{https://github.com/limresgrp/FMAP_v1}{https://github.com/limresgrp/FMAP\_v1} (for further information, see Supplementary Software 1 and 2). The code in this manuscript has been peer reviewed.
+
+\section*{References}
+\begin{itemize}
+  \item[1.] Pollard, T. D. A guide to simple and informative binding assays. Mol. Biol. Cell. 21, 4061-4067 (2010).
+  \item[2.] Huang, N. \& Jacobson, M. P. Physics-based methods for studying protein-ligand interactions. Curr. Opin. Drug Discov. Devel. 10, 325-331 (2007).
+  \item[3.] Broomhead, N. K. \& Soliman, M. E. Can we rely on computational predictions to correctly identify ligand binding sites on novel protein drug targets? Assessment of binding site prediction methods and a protocol for validation of predicted binding sites. Cell Biochem. Biophys. 75, 15-23 (2017).
+  \item[4.] Limongelli, V. Ligand binding free energy and kinetics calculations in 2020. WIREs Comp. Mol. Sci. 10, e1455 (2020).
+  \item[5.] Limongelli, V., Bonomi, M. \& Parrinello, M. Funnel-metadynamics as accurate binding free-energy method. Proc. Natl Acad. Soc. USA 110, 6358-6363 (2013).
+  \item[6.] Laio, A. \& Parrinello, M. Escaping free energy minima. Proc. Natl Acad. Sci. USA 99, 12562-12566 (2002).
+  \item[7.] Barducci, A., Bussi, G. \& Parrinello, M. Well-tempered metadynamics: a smoothly converging and tunable free-energy method. Phys. Rev. Lett. 100, 020603 (2008).
+  \item[8.] Hsiao, Y. \& Soderhjelm, P. Prediction of SAMPL4 host-guest binding affinities using funnel metadynamics. J. Comput. Aided Mol. Des. 28, 443-454 (2014).
+  \item[9.] Troussicot, L., Guillière, F., Limongelli, V., Walker, O. \& Lancelin, J. M. Funnel-metadynamics and solution NMR to estimate protein-ligand affinities. J. Am. Chem. Soc. 137, 1273-1281 (2015).
+  \item[10.] Comitani, F., Limongelli, V. \& Molteni, C. The free-energy landscape of GABA binding to a pentameric ligand-gated ion channel and its disruption by mutations. J. Chem. Theory Comput. 12, 7 (2016).
+  \item[11.] Moraca, F. et al. Ligand binding to telomeric G-quadruplex DNA investigated by funnel-metadynamics simulations. Proc. Natl Acad. Soc. USA 114, E2136-E2145 (2017).
+  \item[12.] Saleh, N. et al. A three-site mechanism for agonist/antagonist selective binding to vasopressin receptors. Angew. Chem. 128, 8140-8144 (2016).
+  \item[13.] Saleh, N. et al. An efficient metadynamics-based protocol to model the binding affinity and the transition state ensemble of G-protein-coupled receptors ligands. J. Chem. Inf. Model. 57, 1210-1217 (2017).
+  \item[14.] Saleh, N. et al. Multiple binding sites contribute to the mechanism of mixed agonistic and positive allosteric modulators of the cannabinoid CB1 receptor. Angew. Chem. Int. Ed. Engl. 57, 2580-2585 (2018).
+  \item[15.] Yuan, X., Raniolo, S., Limongelli, V. \& Xu, Y. The molecular mechanism underlying ligand binding to the membrane-embedded site of a G-protein-coupled receptor. J. Chem. Theory Comput. 14, 2761-2770 (2018).
+  \item[16.] D'annessa, I., Raniolo, S., Limongelli, V., Di Marino, D. \& Colombo, G. Ligand binding, unbinding, and allosteric effects: deciphering small-molecule modulation of HSP90. J. Chem. Theory Comput. 15, 6368-6381 (2019).
+  \item[17.] Mattedi, G., Deflorian, F., Mason, J. S., de Graaf, C. \& Gervasio, F. L. Understanding ligand binding selectivity in a prototypical GPCR family. J. Chem. Inf. Model. 59, 2830-2836 (2019).
+  \item[18.] Frederix, P. W. J. M., Patmanidis, I. \& Marrink, S. J. Molecular simulations of self-assembling bio-inspired supramolecular systems and their connection to experiments. Chem. Soc. Rev. 47, 3470-3489 (2018).
+  \item[19.] Di Leva, F. S., Novellino, E., Cavalli, A., Parrinello, M. \& Limongelli, V. Mechanistic insight into ligand binding to G-quadruplex DNA. Nucleic Acids Res. 42, 5447-5455 (2014).
+  \item[20.] Aldeghi, M., Heifetz, A., Bodkin, M. J., Kanpp, S. \& Biggin, P. C. Accurate calculation of the absolute free energy of binding for drug molecules. Chem. Sci. 7, 207-218 (2016).
+  \item[21.] Limongelli, V. et al. Molecular basis of cyclooxygenase enzymes (COXs) selective inhibition. Proc. Natl Acad. Sci. USA 107, 5411-5416 (2010).
+  \item[22.] Limongelli, V. et al. Sampling protein motion and solvent effect during ligand binding. Proc. Natl Acad. Sci. USA 109, 1467-1472 (2012).
+  \item[23.] Saladino, G., Gauthier, L., Banciotto, M. \& Gervasio, F. L. Assessing the performance of metadynamics and path variables in predicting the binding free energies of p38 inhibitors. J. Chem. Theory Comput. 8, 1165-1170 (2012).
+  \item[24.] Morando, M. A. et al. Conformational selection and inducet fit mechanism in the binding of an anticancer drug to the c-Src kinase. Sci. Rep. 6, 24439 (2016).
+  \item[25.] Haldar, S. et al. A multiscale simulation approach to modeling drug-protein binding kinetics. J. Chem. Theory Comput. 14, 6093-6101 (2018).
+  \item[26.] Hovan, L., Comitani, F. \& Gervasio, F. L. Defining an optimal metric for the path collective variables. J. Chem. Theory Comput. 15, 25-32 (2019).
+  \item[27.] Goodsell, D. S. \& Olson, A. J. Automated docking of substrates to proteins by simulated annealing. Proteins 8, 195-202 (1990).
+  \item[28.] Forli, S. et al. Computational protein-ligand docking and virtual drug screening with the AutoDock suite. Nat. Protoc. 11, 905-919 (2016).
+  \item[29.] Durrant, J. D. \& McCammon, J. A. Molecular dynamics simulations and drug discovery. BMC Biol. 9, 71 (2011).
+  \item[30.] Lemmon, G. \& Meiler, J. Towards ligand docking including explicit interface water molecules. PLoS ONE 8, e67536 (2013).
+  \item[31.] Amaro, R. E. et al. Ensemble docking in drug discovery. Biophys. J. 114, 2271-2278 (2018).
+  \item[32.] Leach, A. R., Shoichet, B. K. \& Peishoff, C. E. Prediction of protein-ligand interactions. Docking and scoring: successes and gaps. J. Med. Chem. 49, 5851-5855 (2006).
+  \item[33.] Aqvist, J., Medina, C. \& Samuelsson, J. E. A new method for predicting binding affinity in computer-aided drug design. Protein Eng. 7, 385-391 (1994).
+\end{itemize}
+
+\begin{itemize}
+  \item[34.] Kollman, P. A. et al. Calculating structures and free energies of complex molecules: combining molecular mechanics and continuum models. Acc. Chem. Res. 33, 889-897 (2000).
+  \item[35.] Kuhn, B. \& Kollman, P. A. Binding of a diverse set of ligands to avidin and streptavidin: an accurate quantitative prediction of their relative affinities by a combination of molecular mechanics and continuum solvent models. J. Med. Chem. 43, 3786-3791 (2000).
+  \item[36.] Zwanzig, R. W. High-temperature equation of state by a perturbation method. J. Chem. Phys. 22, 1420-1426 (1954).
+  \item[37.] Straatsma, T. P. \& McCammon, J. A. Multiconfigurational thermodynamic integration. J. Chem. Phys. 95, 1175-1188 (1991).
+  \item[38.] Bennett, C. H. Efficient estimation of free energy differences from Monte Carlo data. J. Comput. Phys. 22, 245-268 (1976).
+  \item[39.] Hermans, J. \& Wang, L. Inclusion of loss of translational and rotational freedom in theoretical estimates of free energies of binding. Application to a complex of benzene and mutant T4 lysozyme. J. Am. Chem. Soc. 119, 2707-2714 (1997).
+  \item[40.] Woo, H. J. \& Roux, B. Calculation of absolute protein-ligand binding free energy from computer simulations. Proc. Natl Acad. Sci. USA 102, 6825-6830 (2005).
+  \item[41.] Mobley, D. L., Chodera, J. D. \& Dill, K. A. Confine-and-release method: obtaining correct binding free energies in the presence of protein conformational change. J. Chem. Theory Comput. 3, 1231-1235 (2007).
+  \item[42.] Velez-Vega, C. \& Gilson, M. K. Overcoming dissipation in the calculation of standard binding free energies by ligand extraction. J. Comput. Chem. 34, 2360-2371 (2013).
+  \item[43.] Gumbart, J. C., Roux, B. \& Chipot, C. Standard binding free energies from computer simulations: what is the best strategy? J. Chem. Theory Comput. 9, 794-802 (2013).
+  \item[44.] Klimovich, P. V., Shirts, M. R. \& Mobley, D. L. Guidelines for the analyses of free energy calculations. J. Comput. Aided Mol. Des. 29, 397-411 (2015).
+  \item[45.] Wang, L. et al. Accurate and reliable prediction of relative ligand binding potency in prospective drug discovery by way of a modern free-energy calculation protocol and force field. J. Am. Chem. Soc. 137, 2695-2703 (2015).
+  \item[46.] Torrie, G. M. \& Valleau, J. P. Nonphysical sampling distributions in Monte Carlo free-energy estimation: umbrella sampling. J. Comput. Phys. 23, 187-199 (1977).
+  \item[47.] Izrailev, S., Stepanians, S., Balsera, M., Oono, Y. \& Schulten, K. Molecular dynamics study of unbinding of the avidin-biotin complex. Biophys. J. 72, 1568-1581 (1997).
+  \item[48.] Doudou, S., Burton, N. A. \& Henchman, R. H. Standard free energy of binding from a one-dimensional potential of mean force. J. Am. Chem. Soc. 5, 909-918 (2009).
+  \item[49.] Chelli, R. \& Procacci, P. A potential of mean force estimator based on nonequilibrium work exponential averages. Phys. Chem. Chem. Phys. 11, 1152-1158 (2009).
+  \item[50.] Forney, M. W., Janosi, L. \& Kosztin, I. Calculating free-energy profiles in biomolecular systems from fast nonequilibrium processes. Phys. Rev. E 78, 051913 (2008).
+  \item[51.] Hamelberg, D., Mongan, J. \& McCammon, J. A. Accelerated molecular dynamics: a promising and efficient simulation method for biomolecules. J. Chem. Phys. 120, 11919 (2004).
+  \item[52.] Miao, Y., Feher, V. A. \& McCammon, J. A. Gaussian accelerated molecular dynamics: unconstrained enhanced sampling and free energy calculation. J. Chem. Theory Comput. 11, 3584-3595 (2015).
+  \item[53.] Vogt, A. D., Pozzi, N., Chen, Z. \& Di Cera, E. Essential role of conformational selection in ligand binding. Biophys. Chem. 186, 13-21 (2014).
+  \item[54.] Greives, N. \& Zhou, H. X. Both protein dynamics and ligand concentration can shift the binding mechanism between conformational selection and induced fit. Proc. Natl Acad. Sci. USA 111, 10197-10202 (2014).
+  \item[55.] Dama, J. F., Parrinello, M. \& Voth, G. A. Well-tempered metadynamics converges asymptotically. Phys. Rev. Lett. 112, 240602 (2014).
+  \item[56.] Brotzakis, Z. F., Limongelli, V. \& Parrinello, M. Accelerating the calculation of protein-ligand binding free energy and residence times using dynamically optimized collective variables. J. Chem. Theory Comput. 15, 743-750 (2018).
+  \item[57.] McCarty, J. \& Parrinello, M. A variational conformational dynamics approach to the selection of collective variables in metadynamics. J. Chem. Phys. 147, 204109 (2017).
+  \item[58.] Noe, F. \& Nuske, F. A variational approach to modeling slow processes in stochastic dynamical systems. Multiscale Model. Simul. 11, 635-655 (2013).
+  \item[59.] Casasnovas, R., Limongelli, V., Tiwary, P., Carloni, P. \& Parrinello, M. Unbinding kinetics of a p38 MAP kinase type II inhibitor from metadynamics simulations. J. Am. Chem. Soc. 139, 4780-4788 (2017).
+  \item[60.] Piana, S. \& Laio, A. A bias-exchange approach to protein folding. J. Phys. Chem. B 111, 4553-4559 (2007).
+  \item[61.] Bussi, G., Gervasio, F. L., Laio, A. \& Parrinello, M. Free-energy landscape for $\beta$ hairpin folding from combined parallel tempering and metadynamics. J. Am. Chem. Soc. 128, 13435-13441 (2006).
+  \item[62.] Pfaendtner, J. \& Bonomi, M. Efficient sampling of high-dimensional free-energy landscapes with parallel bias metadynamics. J. Chem. Theory Comput. 11, 5062-5067 (2015).
+  \item[63.] Pietrucci, F., Marinelli, F., Carloni, P. \& Laio, A. Substrate binding mechanism of HIV-1 protease from explicit-solvent atomistic simulations. J. Am. Chem. Soc. 131, 11811-11818 (2009).
+  \item[64.] Mackerell, A. D. Jr. Empirical force fields for biological macromolecules: overview and issues. J. Comput. Chem. 25, 1584-1604 (2004).
+  \item[65.] Nerenberg, P. S. \& Head-Gordon, T. New developments in force fields for biomolecular simulations. Curr. Opin. Struct. Biol. 49, 129-138 (2018).
+\end{itemize}
+
+\begin{itemize}
+  \item[66.] Wang, J., Wolf, R. M., Caldwell, J. W., Kollman, P. A. \& Case, D. A. Development and testing of a general Amber force field. J. Comput. Chem. 25, 1157-1174 (2004).
+  \item[67.] Vanommeslaeghe, K. et al. CHARMM general force field: a force field for drug-like molecules compatible with the CHARMM all-atom additive biological force fields. J. Comput. Chem. 31, 671-690 (2010).
+  \item[68.] Harder, E. et al. OPLS3: a force field providing broad coverage of drug-like small molecules and proteins. J. Chem. Theory Comput. 12, 281-296 (2016).
+  \item[69.] Humphrey, W., Dalke, A. \& Schulten, K. VMD - Visual Molecular Dynamics. J. Molec. Graph. 14, 33-38 (1996).
+  \item[70.] Tribello, G. A., Bonomi, M., Branduardi, D., Camilloni, C. \& Bussi, G. PLUMED2: new feathers for an old bird. Comp. Phys. Comm. 185, 604 (2014).
+  \item[71.] Abraham, M. J. et al. GROMACS: high performance molecular simulations through multi-level parallelism from laptops to supercomputers. Softw. X 1-2, 19-25 (2015).
+  \item[72.] Case, D.A. et al. AMBER 14, University of California, San Francisco. (University of California, 2014).
+  \item[73.] Phillips, J. C. et al. Scalable molecular dynamics with NAMD. J. Comput. Chem. 26, 1781-1802 (2005).
+  \item[74.] The PLUMED Consortium. Promoting transparency and reproducibility in enhanced molecular simulations. Nat. Methods 16, 670 (2019).
+  \item[75.] Bonomi, M., Barducci, A. \& Parrinello, M. Reconstructing the equilibrium Boltzmann distribution from well-tempered metadynamics. J. Comput. Chem. 30, 1615-1621 (2009).
+  \item[76.] Pratyush, T. \& Parrinello, M. A time-independent free energy estimator for metadynamics. J. Phys. Chem. B 119, 736-742 (2015).
+  \item[77.] Efron, B. \& Tibshirani, R. An Introduction to the Bootstrap (Chapman \& Hall, 1993).
+  \item[78.] Carlstein, E., Do, K., Hall, P., Hesterberg, T. \& Künsch, H. R. Matched-block bootstrap for dependent data. Bernoulli 4, 305-328 (1998).
+  \item[79.] Talhout, R. \& Engberts, J. B. Thermodynamic analysis of binding of p-substituted benzamidines to trypsin. Eur. J. Biochem. 268, 1554-1560 (2001).
+  \item[80.] Katz, B. A. et al. A novel serine protease inhibition motif involving a multi-centered short hydrogen bonding network at the active site. J. Mol. Biol. 307, 1451-1486 (2001).
+  \item[81.] Prakash, A., Sprenger, K. G. \& Pfaendtner, J. Essential slow degrees of freedom in protein-surface simulations: a metadynamics investigation. Biochem. Biophys. Res. Commun. 498, 274-281 (2018).
+  \item[82.] Perez-Hernandez, G., Paul, F., Giorgino, T., DeFabritiis, G. \& Noe, F. Identification of slow molecular order parameters for Markov model construction. J. Chem. Phys. 139, 015102 (2013).
+  \item[83.] Raiteri, P., Laio, A., Gervasio, F. L., Micheletti, C. \& Parrinello, M. Efficient reconstruction of complex free energy landscapes by multiple walkers metadynamics. J. Phys. Chem. B 110, 3533-3539 (2006).
+\end{itemize}
+
+\section*{Acknowledgements}
+We thank D. Branduardi and F. Papi for providing help in the development of the FM code version 2 and D. Di Marino for useful discussions. We also thank J.-M. Lancelin and F. Moraca for providing data reported in Fig. 1. We acknowledge the support of the Swiss National Science Foundation (project no. 200021\_163281), the Italian MIUR-PRIN 2017 (2017FJZZRC) and the COST action CA15135 (MuTaLig). This work was supported by a grant from the Swiss National Supercomputing Centre (CSCS) under project ID u8. Furthermore, we acknowledge the support of Nvidia Corporation for the donation of the Tesla K40 GPU used in this research.
+
+\section*{Author contributions}
+V.L. designed the research. S.R. wrote the code and performed the benzamidine-trypsin simulation presented in the 'Anticipated results' section. S.R. and V.L. analyzed and discussed the results and wrote the manuscript.
+
+\section*{Competing interests}
+The authors declare no competing interests.
+
+\section*{Additional information}
+Supplementary information is available for this paper at \href{https://doi.org/10.1038/s41596-020-0342-4}{https://doi.org/10.1038/s41596-020-0342-4}.\\
+Correspondence and requests for materials should be addressed to V.L.\\
+Peer review information Nature Protocols thanks Daria Kokh and the other, anonymous, reviewer(s) for their contribution to the peer review of this work.
+
+Reprints and permissions information is available at \href{http://www.nature.com/reprints}{www.nature.com/reprints}.\\
+Publisher's note Springer Nature remains neutral with regard to jurisdictional claims in published maps and institutional affiliations.
+
+Received: 20 October 2018; Accepted: 17 April 2020;\\
+Published online: 19 August 2020
+
+Related links\\
+Key reference using this protocol\\
+Limongelli, V. et al. Proc. Natl Acad. Sci. USA 110, 6358-6363 (2013): \href{https://doi.org/10.1073/pnas}{https://doi.org/10.1073/pnas}. 1303186110
+
+\section*{natureresearch}
+Corresponding author(s): Vittorio Limongelli\\
+Last updated by author(s): Mar 5, 2020
+
+\section*{Reporting Summary}
+Nature Research wishes to improve the reproducibility of the work that we publish. This form provides structure for consistency and transparency in reporting. For further information on Nature Research policies, see Authors \& Referees and the Editorial Policy Checklist.
+
+\section*{Statistics}
+For all statistical analyses, confirm that the following items are present in the figure legend, table legend, main text, or Methods section.\\
+n/a Confirmed
+
+\begin{itemize}
+  \item[□] 
+  \item[□] The exact sample size $(n)$ for each experimental group/condition, given as a discrete number and unit of measurement
+  \item[□] 
+  \item[□] A statement on whether measurements were taken from distinct samples or whether the same sample was measured repeatedly
+  \item[□] 
+  \item[□] The statistical test(s) used AND whether they are one- or two-sided
+  \item[□] 
+  \item[□] A description of all covariates tested
+  \item[□] 
+  \item[□] A description of any assumptions or corrections, such as tests of normality and adjustment for multiple comparisons
+  \item[□] 
+  \item[□] A full description of the statistical parameters including central tendency (e.g. means) or other basic estimates (e.g. regression coefficient) AND variation (e.g. standard deviation) or associated estimates of uncertainty (e.g. confidence intervals)
+  \item[□] □ For null hypothesis testing, the test statistic (e.g. $F, t, r$ ) with confidence intervals, effect sizes, degrees of freedom and $P$ value noted Give $P$ values as exact values whenever suitable.
+  \item[□] □ For Bayesian analysis, information on the choice of priors and Markov chain Monte Carlo settings
+  \item[□] □ For hierarchical and complex designs, identification of the appropriate level for tests and full reporting of outcomes
+  \item[□] □ Estimates of effect sizes (e.g. Cohen's $d$, Pearson's $r$ ), indicating how they were calculated
+\end{itemize}
+
+Our web collection on statistics for biologists contains articles on many of the points above.
+
+\section*{Software and code}
+Policy information about availability of computer code\\
+Data collection\\
+The data presented in the manuscript were collected through open access codes softwares reported in the manuscript. The FM code respects by CC BY-NC license. Users can freely download and adapt it for non-commercial purposes.
+
+Data analysis Analyses are obtained through algorithm freely available and reported in the manuscript and Supplementary Information.
+
+For manuscripts utilizing custom algorithms or software that are central to the research but not yet described in published literature, software must be made available to editors/reviewers. We strongly encourage code deposition in a community repository (e.g. GitHub). See the Nature Research guidelines for submitting code \& software for further information.
+
+\section*{Data}
+Policy information about availability of data\\
+All manuscripts must include a data availability statement. This statement should provide the following information, where applicable:
+
+\begin{itemize}
+  \item[-] Accession codes, unique identifiers, or web links for publicly available datasets
+  \item[-] A list of figures that have associated raw data
+  \item[-] A description of any restrictions on data availability
+\end{itemize}
+
+The example data material is freely available without any accession code or identifier (CC BY-4.0 license). Links are provided in the manuscript and Supplementary Information.
+
+\section*{Field-specific reporting}
+Please select the one below that is the best fit for your research. If you are not sure, read the appropriate sections before making your selection.
+
+\begin{itemize}
+  \item[□] Life sciences □ Behavioural \& social sciences □ Ecological, evolutionary \& environmental sciences
+\end{itemize}
+
+For a reference copy of the document with all sections, see \href{http://nature.com/documents/nr-reporting-summary-flat.pdf}{nature.com/documents/nr-reporting-summary-flat.pdf}
+
+\section*{Life sciences study design}
+All studies must disclose on these points even when the disclosure is negative.
+
+\begin{center}
+\begin{tabular}{|l|l|}
+\hline
+Sample size & n/a \\
+\hline
+Data exclusions & \begin{tabular}{l}
+□ \\
+n/a \\
+\end{tabular} \\
+\hline
+Replication & \begin{tabular}{l}
+□ \\
+n/a \\
+\end{tabular} \\
+\hline
+Randomization & \begin{tabular}{l}
+□ \\
+n/a \\
+\end{tabular} \\
+\hline
+Blinding & \begin{tabular}{l}
+□ \\
+n/a \\
+\end{tabular} \\
+\hline
+\end{tabular}
+\end{center}
+
+\section*{Reporting for specific materials, systems and methods}
+We require information from authors about some types of materials, experimental systems and methods used in many studies. Here, indicate whether each material, system or method listed is relevant to your study. If you are not sure if a list item applies to your research, read the appropriate section before selecting a response.
+
+Materials \& experimental systems\\
+n/a Involved in the study\\
+□\\
+□ Antibodies\\
+□\\
+□ Eukaryotic cell lines\\
+□ Palaeontology\\
+□\\
+□ Animals and other organisms\\
+□\\
+□ Human research participants\\
+□\\
+□ Clinical data
+
+Methods\\
+n/a Involved in the study\\
+□\\
+□ ChIP-seq\\
+□\\
+□ Flow cytometry\\
+□\\
+□ MRI-based neuroimaging
+
+
+\end{document}

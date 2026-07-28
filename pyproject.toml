@@ -26,6 +26,7 @@ dependencies = [
 [project.optional-dependencies]
 boltz = [
   "torch>=2.2",
+  "pytorch-lightning==2.5.0",
   "opt_einsum>=3.3",
   "torchmetrics>=1.0",
   "e3nn==0.4.4",
@@ -57,11 +58,6 @@ cli = [
 plumed = [
   "plumed>=2.9,<2.11",
 ]
-amaro = [
-  "torchmd-net>=2.0",
-  "huggingface_hub>=0.20",
-  "ase>=3.22",
-]
 
 [project.scripts]
 tps-cofolding = "tps_cofolding.cli.main:app"
@@ -82,3 +78,10 @@ markers = [
   "slow: long-running test",
   "integration: requires external MD data",
 ]
+
+[tool.ruff]
+target-version = "py311"
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F401", "F811", "F821", "F822"]

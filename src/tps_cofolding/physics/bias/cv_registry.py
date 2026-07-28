@@ -26,7 +26,6 @@ from tps_cofolding.backends.boltz.cv_geometric import (
     coordination_number_from_coords,
     distance_from_coords,
     radius_of_gyration_from_coords,
-    rmsd_to_reference_from_coords,
     torsion_from_coords,
 )
 

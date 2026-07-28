@@ -25,17 +25,14 @@ from tps_cofolding.paths import resolve_repo_path
 # be on this same nm scale so basin_membership's range checks stay apples-to-apples.
 _ANGSTROM_TO_NM = 0.1
 
-# Known-broken import chains in this workspace's incomplete monorepo extraction:
-# tps_cofolding.training.__init__ imports the missing tps_cofolding.training.pool,
-# and tps_cofolding.training.bm_target_pdb itself imports the missing
-# tps_cofolding.io.atom_naming. Both are pre-existing, unrelated repo issues (not
-# part of this task) — fall back to a direct npz read only for these specific
-# missing-module names; any other ModuleNotFoundError should propagate normally.
+# Known-broken import chains in incomplete workspace extractions: fall back to a
+# direct npz read only for these specific missing-module names.
 _KNOWN_BROKEN_IMPORT_MODULES = frozenset(
-    {"tps_cofolding.training.pool", "tps_cofolding.io.atom_naming"}
+    {"tps_cofolding.io.atom_naming"}
 )
 
 __all__ = [
+    "align_terminal_coords_for_scoring",
     "basin_membership",
     "compute_case_cv_values",
     "cv_values_from_stored_sample_cvs",
@@ -47,10 +44,31 @@ __all__ = [
 ]
 
 
+def align_terminal_coords_for_scoring(
+    terminal_coords_ang: np.ndarray,
+    references: dict[str, np.ndarray],
+) -> np.ndarray:
+    """Truncate window-padded terminal coords to match unpadded reference width."""
+    terminal = np.asarray(terminal_coords_ang, dtype=np.float64)
+    if terminal.ndim == 2:
+        terminal = terminal[None]
+    if not references:
+        return terminal
+    n_ref = max(int(ref.shape[0]) for ref in references.values())
+    n_term = int(terminal.shape[1])
+    if n_term == n_ref:
+        return terminal
+    if n_term > n_ref:
+        return terminal[:, :n_ref, :]
+    padded = np.zeros((terminal.shape[0], n_ref, 3), dtype=np.float64)
+    padded[:, :n_term, :] = terminal
+    return padded
+
+
 def _read_native_x1_coords_angstrom(path: Path) -> np.ndarray:
     """Load native x1 coordinates (Å) from cache, mirroring ``load_x1_cache`` + ``load_native_coords_angstrom``."""
     try:
-        from tps_cofolding.training.bm_target_pdb import load_x1_cache
+        from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
     except ModuleNotFoundError as exc:
         if exc.name not in _KNOWN_BROKEN_IMPORT_MODULES:
             raise
@@ -142,9 +160,7 @@ def compute_case_cv_values(
     of CV are on the same scale for ``basin_membership``'s range checks and for
     comparison against nm-scale manifest thresholds like ``tau_rmsd_nm``).
     """
-    terminal = np.asarray(terminal_coords_ang, dtype=np.float64)
-    if terminal.ndim == 2:
-        terminal = terminal[None]
+    terminal = align_terminal_coords_for_scoring(terminal_coords_ang, references)
     n_frames = terminal.shape[0]
     out: dict[str, np.ndarray] = {}
 

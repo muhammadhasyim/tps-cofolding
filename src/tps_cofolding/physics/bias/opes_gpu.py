@@ -26,6 +26,25 @@ Adaptive sigma uses PLUMED's exponentially-decaying Welford when
 (``counter=1``, ``sum_weights=epsilon**bias_prefactor``), and the first
 ``update()`` call is skipped.
 
+``adaptive_sigma_stride`` (default ``10*pace``, must be ``>= pace``) controls
+how often adaptive sigma is refreshed; exposed via factory ``ADAPTIVE_SIGMA_STRIDE``.
+
+``recursive_merge`` (default ``True``) gates recursive kernel merging in
+``_add_kernel``; set ``recursive_merge_off: true`` in YAML to disable
+(``RECURSIVE_MERGE_OFF``).
+
+``nlist`` with ``nlist_param=(3.0, 0.5)`` and ``nlist_pace_reset`` implements
+PLUMED's drift-based kernel neighbor list on the single-point ``evaluate()``
+path only; grid/batch KDE still sums all kernels. Legacy ``nlist_distance``
+enables NLIST for back-compat.
+
+``dump_plumed_state`` / ``dump_plumed_kernels`` emit PLUMED-compatible
+FIELDS, constant/adaptive SET lines, and ``logweight`` columns for
+``STATE_RFILE`` restart interop (single-walker).
+
+Multi-walker ``WALKERS_MPI`` is emulated via ``num_walkers`` /
+``update_batch`` (no true MPI comms).
+
 Intentional torch-only extensions (not PLUMED-parity targets):
 ``max_bias_height_kbt``, ``deposition_mode="opescom"``, ``batch_update`` FKC
 importance weighting, and multi-walker ``update_batch`` (single ``_update_zed``).
@@ -40,7 +59,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Union
 
@@ -179,9 +198,14 @@ class TorchOPESBias:
         fixed_sigma: float | torch.Tensor | None = None,
         fixed_sigma_no_shrink: bool = False,
         adaptive_sigma: bool = False,
+        adaptive_sigma_stride: int | None = None,
+        recursive_merge: bool = True,
         explore: bool = False,
         cv_period: float | torch.Tensor | None = None,
         no_zed: bool = False,
+        nlist: bool = False,
+        nlist_param: tuple[float, float] | list[float] = (3.0, 0.5),
+        nlist_pace_reset: bool = False,
         nlist_distance: float | None = None,
         deposition_mode: str = "standard",
         max_bias_height_kbt: float | None = None,
@@ -189,6 +213,7 @@ class TorchOPESBias:
         excluded_region_fn: Callable[[torch.Tensor], bool] | None = None,
         calc_work: bool = False,
         num_walkers: int = 1,
+        update_until: int | None = None,
         device: torch.device | str = "cpu",
         dtype: torch.dtype = torch.float64,
         capacity: int = _INITIAL_CAPACITY,
@@ -196,6 +221,10 @@ class TorchOPESBias:
         self.ndim = max(1, int(ndim))
         self.kbt = float(kbt)
         self.barrier = float(barrier)
+        # Freeze deposits after this MC step (inclusive). None = never freeze.
+        self.update_until: int | None = (
+            int(update_until) if update_until is not None else None
+        )
         if biasfactor is None:
             if self.kbt <= 0:
                 raise ValueError("kbt must be positive when biasfactor is omitted")
@@ -238,6 +267,7 @@ class TorchOPESBias:
 
         self.compression_threshold = float(compression_threshold)
         self.threshold2 = self.compression_threshold ** 2
+        self.recursive_merge = bool(recursive_merge)
         self.pace = max(1, int(pace))
         self.no_zed = bool(no_zed)
         _valid_deposition_modes = {"standard", "opescom"}
@@ -257,6 +287,21 @@ class TorchOPESBias:
         self.nlist_distance = (
             float(nlist_distance) if nlist_distance is not None else None
         )
+        self.nlist = bool(nlist) or self.nlist_distance is not None
+        param = tuple(float(x) for x in nlist_param)
+        if len(param) != 2:
+            raise ValueError("nlist_param must have length 2")
+        if param[0] <= 1.0:
+            raise ValueError("nlist_param[0] must be > 1.0")
+        if param[1] <= 0.0:
+            raise ValueError("nlist_param[1] must be > 0.0")
+        self.nlist_param: tuple[float, float] = (param[0], param[1])
+        self.nlist_pace_reset = bool(nlist_pace_reset)
+        self._nlist_index: torch.Tensor | None = None
+        self._nlist_center = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
+        self._nlist_dev2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
+        self._nlist_steps: int = 0
+        self._nlist_update: bool = True
         if cv_period is None:
             self.cv_period: torch.Tensor | None = None
         else:
@@ -287,7 +332,15 @@ class TorchOPESBias:
 
         # ----- adaptive sigma (PLUMED SIGMA=ADAPTIVE; explicit flag from factory) -----
         self.adaptive_sigma = bool(adaptive_sigma)
-        self.adaptive_sigma_stride = max(self.pace, 10 * self.pace)
+        if adaptive_sigma_stride is None:
+            self.adaptive_sigma_stride = max(self.pace, 10 * self.pace)
+        else:
+            stride = int(adaptive_sigma_stride)
+            if stride < self.pace:
+                raise ValueError(
+                    f"adaptive_sigma_stride ({stride}) must be >= pace ({self.pace})",
+                )
+            self.adaptive_sigma_stride = stride
         self.adaptive_counter: int = 0
         self.av_cv = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
         self.av_M2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
@@ -357,6 +410,63 @@ class TorchOPESBias:
         """Accumulated OPES work (0-dim tensor); use :attr:`work` for host float."""
         return torch.tensor(self.work, device=self.device, dtype=self.dtype)
 
+    @property
+    def nlker(self) -> int:
+        """Number of kernels in the current neighbor list (PLUMED ``nlker``)."""
+        if not self.nlist or self._nlist_index is None:
+            return self.n_kernels
+        return int(self._nlist_index.numel())
+
+    @property
+    def nlsteps(self) -> int:
+        """Steps since last neighbor-list rebuild (PLUMED ``nlsteps``)."""
+        return self._nlist_steps
+
+    def _rebuild_nlist(self, cv: torch.Tensor) -> None:
+        """Rebuild kernel neighbor list around ``cv`` (PLUMED ``updateNlist``)."""
+        if self.n_kernels == 0:
+            self._nlist_index = None
+            return
+        c = self._active_centers()
+        s = self._active_sigmas()
+        norm2 = self._delta_norm2(
+            cv.unsqueeze(0), c, s, period=self.cv_period,
+        ).squeeze(0)
+        reach2 = float(self.nlist_param[0]) * self.cutoff2
+        mask = norm2 <= reach2
+        indices = torch.nonzero(mask, as_tuple=False).view(-1)
+        if indices.numel() == 0:
+            self._nlist_index = None
+            self._nlist_dev2 = s[-1] ** 2
+        else:
+            self._nlist_index = indices
+            delta_raw = cv.unsqueeze(0) - c[indices]
+            if self.cv_period is not None:
+                delta_raw = _apply_min_image(delta_raw, self.cv_period)
+            dev2 = (delta_raw * delta_raw).mean(dim=0)
+            fallback = s[indices[-1]] ** 2
+            self._nlist_dev2 = torch.where(dev2 > 0, dev2, fallback)
+        self._nlist_center = cv.detach().clone()
+        self._nlist_steps = 0
+        self._nlist_update = False
+
+    def _maybe_rebuild_nlist(self, cv: torch.Tensor, *, force: bool = False) -> None:
+        if not self.nlist or self.n_kernels == 0:
+            return
+        if force or self._nlist_update or self._nlist_index is None:
+            self._rebuild_nlist(cv)
+            return
+        for dim in range(self.ndim):
+            diff = cv[dim] - self._nlist_center[dim]
+            if self.cv_period is not None:
+                period_i = self.cv_period[dim]
+                diff = diff - period_i * torch.round(diff / period_i)
+            if float(diff.item()) ** 2 > self.nlist_param[1] * float(
+                self._nlist_dev2[dim].item(),
+            ):
+                self._rebuild_nlist(cv)
+                return
+
     # ------------------------------------------------------------------
     # Buffer management
     # ------------------------------------------------------------------
@@ -393,7 +503,7 @@ class TorchOPESBias:
     # KDE evaluation (vectorised over all kernels)
     # ------------------------------------------------------------------
 
-    def _raw_kde(self, cv: torch.Tensor) -> torch.Tensor:
+    def _raw_kde(self, cv: torch.Tensor, *, use_nlist: bool = False) -> torch.Tensor:
         """Unnormalised KDE sum at *cv* (shape ``(ndim,)``).
 
         Vectorised equivalent of PLUMED's ``getProbAndDerivatives``:
@@ -407,9 +517,15 @@ class TorchOPESBias:
         """
         if self.n_kernels == 0:
             return torch.zeros((), device=self.device, dtype=self.dtype)
-        c = self._active_centers()   # (N, D)
-        s = self._active_sigmas()    # (N, D)
-        h = self._active_heights()   # (N,)
+        if use_nlist and self.nlist and self._nlist_index is not None:
+            idx = self._nlist_index
+            c = self.centers[idx]
+            s = self.sigmas[idx]
+            h = self.heights[idx]
+        else:
+            c = self._active_centers()   # (N, D)
+            s = self._active_sigmas()    # (N, D)
+            h = self._active_heights()   # (N,)
 
         # Normalised squared distance per dimension, shape (N, D)
         delta_raw = cv.unsqueeze(0) - c
@@ -587,7 +703,11 @@ class TorchOPESBias:
         if not self._has_kernels:
             return self._epsilon_floor_bias()
 
-        prob = self._raw_kde(cv_t) / self.kde_norm
+        if self.nlist:
+            self._nlist_steps += 1
+            self._maybe_rebuild_nlist(cv_t)
+
+        prob = self._raw_kde(cv_t, use_nlist=self.nlist) / self.kde_norm
         val = self.kbt * self.bias_prefactor * torch.log(prob / self.zed + self.epsilon)
         return val
 
@@ -919,6 +1039,8 @@ class TorchOPESBias:
         )
 
         # Recursive merges (PLUMED recursive_merge_ = true by default)
+        if not self.recursive_merge:
+            return
         while True:
             merged_c = self.centers[merge_idx]
             merged_s = self.sigmas[merge_idx]
@@ -1102,6 +1224,8 @@ class TorchOPESBias:
             )
 
         self._add_kernel(cv, sigma, height_adjusted)
+        if self.nlist and self.nlist_pace_reset:
+            self._nlist_update = True
         if update_zed:
             self._update_zed()
         self._sync_has_kernels()
@@ -1161,6 +1285,9 @@ class TorchOPESBias:
         if self._adaptive_warmup_blocks_deposit():
             return
 
+        if self.update_until is not None and int(mc_step) > int(self.update_until):
+            return
+
         if mc_step % self.pace != 0:
             return
 
@@ -1199,6 +1326,9 @@ class TorchOPESBias:
 
         if self._is_first_step:
             self._is_first_step = False
+            return
+
+        if self.update_until is not None and int(mc_step) > int(self.update_until):
             return
 
         deposit = mc_step % self.pace == 0
@@ -1474,11 +1604,14 @@ class TorchOPESBias:
             "epsilon": self.epsilon,
             "kernel_cutoff": self.kernel_cutoff,
             "compression_threshold": self.compression_threshold,
+            "recursive_merge": self.recursive_merge,
             "pace": self.pace,
+            "update_until": self.update_until,
             "sigma_min": self.sigma_min.cpu().tolist(),
             "fixed_sigma": self.fixed_sigma.cpu().tolist() if self.fixed_sigma is not None else None,
             "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
             "adaptive_counter": self.adaptive_counter,
+            "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.cpu().tolist(),
             "av_M2": self.av_M2.cpu().tolist(),
             "explore": self.explore,
@@ -1490,6 +1623,9 @@ class TorchOPESBias:
                 if self.cv_period is not None else None
             ),
             "nlist_distance": self.nlist_distance,
+            "nlist": self.nlist,
+            "nlist_param": list(self.nlist_param),
+            "nlist_pace_reset": self.nlist_pace_reset,
             "bias_prefactor": self.bias_prefactor,
             "sigma_0": self.sigma_0.cpu().tolist(),
             "sum_weights": float(self.sum_weights.item()),
@@ -1582,6 +1718,11 @@ class TorchOPESBias:
             ),
             cv_period=state.get("cv_period"),
             nlist_distance=state.get("nlist_distance"),
+            update_until=(
+                int(state["update_until"])
+                if state.get("update_until") is not None
+                else None
+            ),
             device=device,
             dtype=dtype,
             capacity=max(_INITIAL_CAPACITY, len(state.get("kernels", [])) * 2 + 16),
@@ -1606,16 +1747,27 @@ class TorchOPESBias:
         bias._welford_m2 = torch.tensor(wm2, device=bias.device, dtype=dtype)
 
         bias._n_merges = int(state.get("n_merges", 0))
+        bias.recursive_merge = bool(state.get("recursive_merge", True))
         bias.adaptive_sigma = bool(state.get("adaptive_sigma", bias.adaptive_sigma))
         bias.calc_work = bool(state.get("calc_work", False))
         bias.work = float(state.get("work", 0.0))
         bias.num_walkers = max(1, int(state.get("num_walkers", 1)))
+
+        bias.nlist = bool(state.get("nlist", bias.nlist))
+        if "nlist_param" in state:
+            p = state["nlist_param"]
+            bias.nlist_param = (float(p[0]), float(p[1]))
+        bias.nlist_pace_reset = bool(state.get("nlist_pace_reset", bias.nlist_pace_reset))
+        bias._nlist_update = True
+        bias._nlist_index = None
 
         # sigma_0 from saved state
         s0 = _load_list("sigma_0", [math.sqrt(2.0 * float(state["barrier"]) / float(state["kbt"]))] * ndim)
         bias.sigma_0 = torch.tensor(s0, device=bias.device, dtype=dtype)
 
         bias.adaptive_counter = int(state.get("adaptive_counter", 0))
+        if "adaptive_sigma_stride" in state:
+            bias.adaptive_sigma_stride = int(state["adaptive_sigma_stride"])
         av_cv = _load_list("av_cv", [0.0] * ndim)
         av_m2 = _load_list("av_M2", [0.0] * ndim)
         bias.av_cv = torch.tensor(av_cv, device=bias.device, dtype=dtype)
@@ -1714,7 +1866,9 @@ class TorchOPESBias:
             "epsilon": self.epsilon,
             "kernel_cutoff": self.kernel_cutoff,
             "compression_threshold": self.compression_threshold,
+            "recursive_merge": self.recursive_merge,
             "pace": self.pace,
+            "update_until": self.update_until,
             "sigma_min": self.sigma_min.detach().cpu().tolist(),
             "fixed_sigma": (
                 self.fixed_sigma.detach().cpu().tolist()
@@ -1722,6 +1876,7 @@ class TorchOPESBias:
             ),
             "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
             "adaptive_counter": self.adaptive_counter,
+            "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.detach().cpu().tolist(),
             "av_M2": self.av_M2.detach().cpu().tolist(),
             "explore": self.explore,
@@ -1733,6 +1888,9 @@ class TorchOPESBias:
                 if self.cv_period is not None else None
             ),
             "nlist_distance": self.nlist_distance,
+            "nlist": self.nlist,
+            "nlist_param": list(self.nlist_param),
+            "nlist_pace_reset": self.nlist_pace_reset,
             "bias_prefactor": self.bias_prefactor,
             "sigma_0": self.sigma_0.detach().cpu().tolist(),
             "sum_weights": float(self.sum_weights.item()),
@@ -1780,8 +1938,10 @@ class TorchOPESBias:
         self._welford_mean = restored._welford_mean
         self._welford_m2 = restored._welford_m2
         self._n_merges = restored._n_merges
+        self.recursive_merge = restored.recursive_merge
         self.sigma_0 = restored.sigma_0
         self.adaptive_counter = restored.adaptive_counter
+        self.adaptive_sigma_stride = restored.adaptive_sigma_stride
         self.av_cv = restored.av_cv
         self.av_M2 = restored.av_M2
         self.adaptive_sigma = restored.adaptive_sigma

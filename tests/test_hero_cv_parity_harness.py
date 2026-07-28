@@ -32,7 +32,7 @@ def test_recorded_sample_cvs_match_live_cv_fn_on_hero_subset() -> None:
     except NpzLoadError:
         pytest.skip("hero ensemble npz is partial/corrupt (run still writing)")
 
-    from tps_cofolding.training.bm_target_pdb import load_x1_cache
+    from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
 
     native, _, _, _ = load_x1_cache(_NATIVE)
     native_np = native.detach().cpu().numpy()

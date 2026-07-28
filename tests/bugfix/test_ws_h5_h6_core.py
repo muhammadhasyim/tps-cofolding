@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +10,7 @@ import torch
 
 from tps_cofolding.core import boltz_interface, factory, time_embed
 from tps_cofolding.core.inference import adjoint_rollout_factory, boltz_eval_session
-from tps_cofolding.training.adjoint_symmetry import AdjointSymmetryConfig
+from tps_cofolding.core.rollout_support.adjoint_symmetry import AdjointSymmetryConfig
 
 
 # --- boltz_interface.py -------------------------------------------------------
@@ -315,18 +314,9 @@ def test_build_opes_rollout_fn_requires_am_sde() -> None:
 
 
 def test_build_opes_rollout_fn_passes_integrator_from_sde_cfg() -> None:
-    mock_bias_cv = MagicMock(return_value=(MagicMock(), MagicMock()))
-    mock_build_tps = MagicMock(return_value=MagicMock())
     cfg = {"rollout": {"use_am_sde": True}}
     sde_cfg = {"integrator": "euler"}
-    with patch.dict(
-        sys.modules,
-        {"tps_cofolding.training.rollout_opes": MagicMock(
-            build_am_sde_tps_rollout_fn=mock_build_tps,
-            build_opes_bias_and_cv_fn=mock_bias_cv,
-            build_am_sde_tube_tps_rollout_fn=MagicMock(),
-        )},
-    ):
+    with pytest.raises(RuntimeError, match="training rollouts were removed"):
         adjoint_rollout_factory.build_opes_rollout_fn_from_cfg(
             cfg=cfg,
             sde_cfg=sde_cfg,
@@ -345,12 +335,10 @@ def test_build_opes_rollout_fn_passes_integrator_from_sde_cfg() -> None:
             schedule=MagicMock(),
             x_dirac=torch.zeros(1, 4, 3),
         )
-    _, kwargs = mock_build_tps.call_args
-    assert kwargs["integrator"] == "euler"
 
 
-def test_mlip_backend_name_defaults_to_amber_gb_cuda() -> None:
-    assert adjoint_rollout_factory._mlip_backend_name({}) == "amber_gb_cuda"
+def test_mlip_backend_name_defaults_to_none() -> None:
+    assert adjoint_rollout_factory._mlip_backend_name({}) == "none"
 
 
 def test_mlip_backend_name_reads_system_block() -> None:

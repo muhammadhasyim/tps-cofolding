@@ -46,10 +46,13 @@ class _DeviceHolder:
 def _build_schedule(self, num_sampling_steps: int | None = None) -> None:
     n = int(num_sampling_steps if num_sampling_steps is not None else self.num_sampling_steps)
     self.num_sampling_steps = n
-    # Karras-like schedule matching Protenix InferenceNoiseScheduler defaults.
+    # Prefer schedule knobs attached from the checkpoint config; else AF3 defaults.
+    cond = self.conditioning
+    rho = float(getattr(cond, "schedule_rho", 7.0))
+    s_max = float(getattr(cond, "schedule_s_max", 160.0))
+    s_min = float(getattr(cond, "schedule_s_min", 4e-4))
+    sigma_data = float(getattr(cond, "schedule_sigma_data", 16.0))
     step_indices = torch.arange(n + 1, dtype=torch.float64)
-    rho = 7.0
-    s_max, s_min, sigma_data = 160.0, 4e-4, 16.0
     step_size = 1.0 / n
     sigmas = (
         sigma_data
@@ -60,10 +63,27 @@ def _build_schedule(self, num_sampling_steps: int | None = None) -> None:
     self._schedule = sigmas
 
 
+def _n_atoms_from_conditioning(cond: ProtenixConditioning) -> int:
+    """Resolve atom count from feature dict or cached encoder states.
+
+    Live Protenix ``p_lm`` / ``c_l`` from ``prepare_cache`` are
+    ``(..., N_atom, c_atom)``; unit-test stubs may use ``(..., N_atom)``.
+    Using ``p_lm.shape[-1]`` alone incorrectly treats the channel width as
+    ``N_atom`` (e.g. 16 vs 77) and breaks denoising.
+    """
+    atom_idx = cond.input_feature_dict.get("atom_to_token_idx")
+    if atom_idx is not None:
+        return int(atom_idx.shape[0] if atom_idx.ndim == 1 else atom_idx.shape[-1])
+    p_lm = cond.p_lm
+    if p_lm.ndim >= 3:
+        return int(p_lm.shape[-2])
+    return int(p_lm.shape[-1])
+
+
 def _sample_initial_noise(self) -> torch.Tensor:
     if self._schedule is None:
         self.build_schedule()
-    n_atoms = int(self.conditioning.p_lm.shape[-1])
+    n_atoms = _n_atoms_from_conditioning(self.conditioning)
     sigma0 = float(self._schedule[0].item())
     return torch.randn(self.multiplicity, n_atoms, 3, device=self.device) * sigma0
 
@@ -133,7 +153,28 @@ def _generate_segment(
     return traj, meta_list
 
 
+def _call_denoiser(self, x: torch.Tensor, sigma: float) -> torch.Tensor:
+    """DenoiserScoreProvider hook wrapping the injected ``denoise_net``."""
+    cond = self.conditioning
+    t_hat = torch.tensor([float(sigma)], device=x.device, dtype=x.dtype)
+    out = self.denoise_net(
+        x_noisy=x,
+        t_hat_noise_level=t_hat,
+        input_feature_dict=cond.input_feature_dict,
+        s_inputs=cond.s_inputs,
+        s_trunk=cond.s_trunk,
+        z_trunk=cond.z_trunk,
+        pair_z=cond.pair_z,
+        p_lm=cond.p_lm,
+        c_l=cond.c_l,
+    )
+    if out.ndim == 4:
+        out = out.squeeze(1)
+    return out
+
+
 ProtenixSamplerCore.device = property(_device)  # type: ignore[method-assign]
 ProtenixSamplerCore.build_schedule = _build_schedule  # type: ignore[method-assign]
 ProtenixSamplerCore.sample_initial_noise = _sample_initial_noise  # type: ignore[method-assign]
 ProtenixSamplerCore.generate_segment = _generate_segment  # type: ignore[method-assign]
+ProtenixSamplerCore.call_denoiser = _call_denoiser  # type: ignore[method-assign]

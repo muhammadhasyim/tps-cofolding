@@ -1,6 +1,0 @@
-# Ubiquitin for Boltz-2 eval with ColabFold MSA at prep time (no local MSA path).
-version: 1
-sequences:
-- protein:
-    id: A
-    sequence: MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG

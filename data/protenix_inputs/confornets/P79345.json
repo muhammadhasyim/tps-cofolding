@@ -1,0 +1,14 @@
+[
+  {
+    "name": "P79345",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "EPVKFKDCGSWVGVIKEVNVSPCPTQPCKLHRGQSYSVNVTFTSNTQSQSSKAVVHGIVMGIPVPFPIPESDGCKSGIRCPIEKDKTYNYVNKLPVKNEYPSIKVVVEWELTDDKNQRFFCWQIPIEVEA",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

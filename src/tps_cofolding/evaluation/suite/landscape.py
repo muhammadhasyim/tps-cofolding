@@ -36,7 +36,7 @@ import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 from scipy.ndimage import map_coordinates
 
-from tps_cofolding.evaluation.gb99dms_fes import load_reference_fes_npz
+from tps_cofolding.evaluation.fes_reference import load_reference_fes_npz
 from tps_cofolding.evaluation.suite.stats import jensen_shannon
 from tps_cofolding.evaluation.tps.opes_fes_estimate import OpesKernelFesResult
 

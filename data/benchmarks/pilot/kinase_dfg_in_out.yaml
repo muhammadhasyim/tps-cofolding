@@ -1,3 +1,4 @@
+# Src DFG-in (2SRC) vs DFG-out (1Y57). Prep: scripts/prep_pilot_kinase_dfg.py
 id: pilot_kinase_dfg_in_out
 tier: multistate
 references:
@@ -5,15 +6,14 @@ references:
     native_x1_npz: cache/bm_targets/pilot/kinase_dfg_in_native_x1.npz
   dfg_out:
     native_x1_npz: cache/bm_targets/pilot/kinase_dfg_out_native_x1.npz
-cv: [rg, rmsd]
-cv_reference_state: dfg_in
+cv: [rmsd_to_dfg_in, rmsd_to_dfg_out]
 basins:
   dfg_in:
-    rg: [1.0, 2.5]
-    rmsd: [0.0, 0.2]
+    rmsd_to_dfg_in: [0.0, 0.25]
+    rmsd_to_dfg_out: [0.25, 1.5]
   dfg_out:
-    rg: [2.5, 4.0]
-    rmsd: [0.2, 0.6]
+    rmsd_to_dfg_in: [0.25, 1.5]
+    rmsd_to_dfg_out: [0.0, 0.25]
 target_state: dfg_out
 thresholds:
   tau_rmsd_nm: 0.25
@@ -21,8 +21,12 @@ budget:
   b: 10
   b_precision: 25
   n_boot: 1000
-md_reference_fes: outputs/pilot_fes/kinase_dfg_in_out/fes_rg_rmsd.npz
+md_reference_fes: outputs/pilot_fes/kinase_dfg_in_out/fes_rmsd_plane.npz
 stratification:
   sucos_pocket: null
   alternate_state: dfg_in
   recall_mode: both_states_coverage
+notes: |
+  ConforNets-style kinase DFG pilot (Src 2SRC / 1Y57).
+  Score-tempering OneOPES:
+  data/campaigns/studies/oneopes_kinase_dfg_score_tempering_aggressive.yaml

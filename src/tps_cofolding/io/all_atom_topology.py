@@ -853,9 +853,46 @@ def h_inventory_fingerprint(topo: AllAtomTopology, *, pH: float = 7.0) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
+def _structure_arrays_from_topo_npz(path: Path) -> object:
+    """Load StructureV2 array fields from a Boltz topo NPZ without importing boltz."""
+    data = np.load(path, allow_pickle=True)
+    if not {"atoms", "chains", "residues"}.issubset(data.files):
+        raise RuntimeError(f"no structure arrays in {path}")
+    return type("_StructureArrays", (), {
+        "atoms": data["atoms"],
+        "chains": data["chains"],
+        "residues": data["residues"],
+    })()
+
+
+def boltz_atom_keys_from_topo_npz(topo_npz: Path | str) -> list[tuple[str, int, str]]:
+    """Load Boltz ``(chain, resseq, atom_name)`` keys from a topology NPZ.
+
+    Prefers a serialized ``atom_keys`` array; otherwise rebuilds from the
+    embedded ``structure`` object via :func:`build_all_atom_topology`.
+    """
+    path = Path(topo_npz)
+    data = np.load(path, allow_pickle=True)
+    if "atom_keys" in data:
+        raw = data["atom_keys"]
+        return [(str(c), int(r), str(a).upper()) for c, r, a in raw.tolist()]
+    structure = data["structure"].item() if "structure" in data else None
+    if structure is None:
+        if {"atoms", "chains", "residues"}.issubset(data.files):
+            structure = _structure_arrays_from_topo_npz(path)
+            return boltz_atom_keys_from_structure(structure)
+        raise RuntimeError(f"no structure/atom_keys in {path}")
+    try:
+        topo = build_all_atom_topology(structure)
+        return list(topo.atom_keys)
+    except Exception:  # noqa: BLE001
+        return boltz_atom_keys_from_structure(structure)
+
+
 __all__ = [
     "AllAtomTopology",
     "boltz_atom_keys_from_structure",
+    "boltz_atom_keys_from_topo_npz",
     "boltz_atom_z_from_structure",
     "build_all_atom_topology",
     "h_inventory_fingerprint",

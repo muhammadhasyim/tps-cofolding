@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
 from tps_cofolding.data.corpus_split import SplitResult, split_targets
 from tps_cofolding.data.export_yaml_mdd import export_targets

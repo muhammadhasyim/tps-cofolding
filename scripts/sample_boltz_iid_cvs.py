@@ -8,6 +8,16 @@ Usage:
   pixi run python scripts/sample_boltz_iid_cvs.py \\
       --yaml data/campaigns/studies/oneopes_trypsin_cv_tempering.yaml \\
       -o outputs/boltz_iid/trypsin_smoke --n-samples 64 --device cuda:0
+
+  # Tempered draw at hottest replica score_scale (for grid calibration):
+  pixi run python scripts/sample_boltz_iid_cvs.py \\
+      --yaml data/campaigns/studies/oneopes_chignolin_score_tempering_aggressive.yaml \\
+      -o outputs/calibration/chignolin/broad --n-samples 256 --score-scale 0.6
+
+  # Long accumulation (resume-safe; ``--n-samples 0`` runs until killed):
+  pixi run python scripts/sample_boltz_iid_cvs.py \\
+      --yaml data/campaigns/studies/oneopes_chignolin_score_tempering_aggressive.yaml \\
+      -o outputs/boltz_iid/chignolin_hill --n-samples 0 --device cuda:0
 """
 
 from __future__ import annotations
@@ -24,15 +34,73 @@ import torch
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_boltz_kernel,
+    build_live_boltz_score_tempering_kernel,
     build_study_cv_fn_with_context,
 )
 from tps_cofolding.paths import repo_root
+from tps_cofolding.physics.bias.calibration import build_iid_cv_summary
 from tps_cofolding.physics.bias.factory import resolve_bias_config_from_campaign
 
 logger = logging.getLogger(__name__)
 
 
-def _predict_iid_coords_batch(bundle: object, batch_size: int) -> np.ndarray:
+def resolve_sample_target(n_samples: int) -> int | None:
+    """Return finite sample budget, or ``None`` for unbounded accumulation."""
+    n = int(n_samples)
+    if n <= 0:
+        return None
+    return n
+
+
+def append_cv_samples(path: Path, new_rows: np.ndarray) -> np.ndarray:
+    """Append CV rows to ``path`` atomically; return the full stacked array."""
+    new = np.asarray(new_rows, dtype=np.float64)
+    if new.ndim != 2:
+        raise ValueError(f"new_rows must be 2-D; got shape {new.shape}")
+    if path.is_file():
+        prev = np.load(path)
+        if prev.ndim != 2 or prev.shape[1] != new.shape[1]:
+            raise ValueError(
+                f"CV width mismatch: stored {getattr(prev, 'shape', None)} vs new {new.shape}",
+            )
+        stacked = np.concatenate([prev, new], axis=0)
+    else:
+        stacked = new
+    tmp = path.with_suffix(".tmp.npy")
+    np.save(tmp, stacked)
+    tmp.replace(path)
+    return stacked
+
+
+def _live_atom_count_from_context(context: dict) -> int | None:
+    session = context.get("session")
+    if session is None:
+        return None
+    bundle = getattr(session, "bundle", session)
+    atom_mask = getattr(bundle, "atom_mask", None)
+    if atom_mask is not None:
+        return int(atom_mask.shape[-1])
+    return getattr(session, "n_atoms", None)
+
+
+def _pad_coords_to_live(coords: np.ndarray, n_live: int | None) -> np.ndarray:
+    """Pad or truncate coordinates to the live Boltz atom window."""
+    c = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
+    if n_live is None or c.shape[0] == n_live:
+        return c
+    if c.shape[0] > n_live:
+        return c[:n_live]
+    out = np.zeros((n_live, 3), dtype=np.float64)
+    out[: c.shape[0]] = c
+    return out
+
+
+def _predict_iid_coords_batch(
+    bundle: object,
+    batch_size: int,
+    *,
+    n_live: int | None = None,
+) -> np.ndarray:
     model = bundle.model  # type: ignore[attr-defined]
     if getattr(bundle, "all_atom_topology", None) is not None:
         batch = bundle.batch  # type: ignore[attr-defined]
@@ -51,8 +119,31 @@ def _predict_iid_coords_batch(bundle: object, batch_size: int) -> np.ndarray:
             run_confidence_sequentially=True,
         )
     coords_b = out["sample_atom_coords"]
-    mask = batch["atom_pad_mask"][0].bool()
-    return np.asarray(coords_b[:, mask].detach().float().cpu().numpy(), dtype=np.float64)
+    rows = [
+        _pad_coords_to_live(
+            np.asarray(coords_b[i].detach().float().cpu().numpy(), dtype=np.float64),
+            n_live,
+        )
+        for i in range(int(coords_b.shape[0]))
+    ]
+    return np.stack(rows, axis=0)
+
+
+def _predict_tempered_coords_batch(
+    kernel: object,
+    batch_size: int,
+    *,
+    score_scale: float,
+    n_live: int | None = None,
+) -> np.ndarray:
+    """Draw i.i.d. structures via reverse-SDE ``generate_path`` at ``score_scale``."""
+    rows: list[np.ndarray] = []
+    n = max(1, int(batch_size))
+    for _ in range(n):
+        path = kernel.generate_path(batch_size=1, score_scale=float(score_scale))  # type: ignore[operator]
+        terminal = path.terminal[0].detach().float().cpu().numpy()
+        rows.append(_pad_coords_to_live(terminal, n_live))
+    return np.stack(rows, axis=0)
 
 
 def _eval_cv_batch(cv_fn: object, coords: np.ndarray, device: torch.device) -> np.ndarray:
@@ -73,8 +164,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", "-o", type=Path, required=True)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--seed", type=int, default=20260722)
-    parser.add_argument("--n-samples", type=int, default=128)
+    parser.add_argument(
+        "--score-scale",
+        type=float,
+        default=1.0,
+        help="Reverse-SDE score scale (1.0 = model predict; !=1 uses generate_path)",
+    )
+    parser.add_argument(
+        "--n-samples",
+        type=int,
+        default=128,
+        help="Target sample count; <=0 means run until killed (resume-safe)",
+    )
     parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=1,
+        help="Write cv_samples.npy / summary every N batches (default: 1)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
 
@@ -83,14 +191,24 @@ def main(argv: list[str] | None = None) -> int:
     bias_cfg = resolve_bias_config_from_campaign(campaign)
     out_dir = args.output.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    score_scale = float(args.score_scale)
 
-    kernel, context = build_live_boltz_kernel(
-        campaign,
-        yaml_path=yaml_path,
-        device=str(args.device),
-        seed=int(args.seed),
-    )
-    del kernel  # IID uses the session bundle only
+    use_tempered = abs(score_scale - 1.0) > 1e-12
+    if use_tempered:
+        kernel, context = build_live_boltz_score_tempering_kernel(
+            campaign,
+            yaml_path=yaml_path,
+            device=str(args.device),
+            seed=int(args.seed),
+        )
+    else:
+        kernel, context = build_live_boltz_kernel(
+            campaign,
+            yaml_path=yaml_path,
+            device=str(args.device),
+            seed=int(args.seed),
+        )
+
     cv_fn = build_study_cv_fn_with_context(
         campaign,
         bias_cfg,
@@ -98,49 +216,68 @@ def main(argv: list[str] | None = None) -> int:
     )
     bundle = context["session"].bundle
     device = torch.device(args.device)
+    n_live = _live_atom_count_from_context(context)
 
-    n_target = max(1, int(args.n_samples))
+    n_target = resolve_sample_target(int(args.n_samples))
     batch_size = max(1, int(args.batch_size))
+    save_every = max(1, int(args.save_every))
     cvs_path = out_dir / "cv_samples.npy"
-    all_cvs: list[np.ndarray] = []
-    if cvs_path.is_file():
-        prev = np.load(cvs_path)
-        all_cvs.append(prev)
-        logger.info("Resuming with %d stored CV samples", int(prev.shape[0]))
+    summary_path = out_dir / "iid_cv_summary.json"
+    n_total = int(np.load(cvs_path).shape[0]) if cvs_path.is_file() else 0
+    if n_total > 0:
+        logger.info("Resuming with %d stored CV samples", n_total)
+    if n_target is not None and n_total >= n_target:
+        logger.info("Already have %d >= target %d; nothing to do", n_total, n_target)
+        return 0
 
-    n_total = int(sum(a.shape[0] for a in all_cvs))
     t0 = time.perf_counter()
-    while n_total < n_target:
-        n_draw = min(batch_size, n_target - n_total)
-        coords = _predict_iid_coords_batch(bundle, n_draw)
-        cvs = _eval_cv_batch(cv_fn, coords, device)
-        all_cvs.append(cvs)
-        n_total += int(cvs.shape[0])
-        logger.info("i.i.d. +%d -> n=%d", n_draw, n_total)
+    batches_since_save = 0
+    stacked = np.load(cvs_path) if cvs_path.is_file() else None
 
-    stacked = np.concatenate(all_cvs, axis=0)[:n_target]
-    np.save(cvs_path, stacked)
-    summary = {
-        "n_samples": int(stacked.shape[0]),
-        "cv_names": list(bias_cfg.cvs),
-        "cv_min": stacked.min(axis=0).tolist(),
-        "cv_max": stacked.max(axis=0).tolist(),
-        "cv_std": stacked.std(axis=0).tolist(),
-        "cv_mean": stacked.mean(axis=0).tolist(),
-        "yaml": str(yaml_path),
-        "elapsed_s": time.perf_counter() - t0,
-        "seed": int(args.seed),
-        "device": str(args.device),
-        "note": (
-            "If IID CV support is confined to the bound/folded pocket, "
-            "acceptance-only OPES cannot invent unbound/unfolded states."
-        ),
-    }
-    (out_dir / "iid_cv_summary.json").write_text(
-        json.dumps(summary, indent=2),
-        encoding="utf-8",
-    )
-    logger.info("Wrote %s and iid_cv_summary.json", cvs_path)
+    def _write_summary(arr: np.ndarray) -> dict[str, object]:
+        summary = build_iid_cv_summary(
+            arr,
+            cv_names=list(bias_cfg.cvs),
+            yaml=str(yaml_path),
+            elapsed_s=time.perf_counter() - t0,
+            seed=int(args.seed),
+            device=str(args.device),
+            n_target=n_target,
+            score_scale=score_scale,
+        )
+        summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        return summary
+
+    while n_target is None or n_total < n_target:
+        n_draw = batch_size
+        if n_target is not None:
+            n_draw = min(batch_size, n_target - n_total)
+        if use_tempered:
+            coords = _predict_tempered_coords_batch(
+                kernel,
+                n_draw,
+                score_scale=score_scale,
+                n_live=n_live,
+            )
+        else:
+            coords = _predict_iid_coords_batch(bundle, n_draw, n_live=n_live)
+        cvs = _eval_cv_batch(cv_fn, coords, device)
+        stacked = append_cv_samples(cvs_path, cvs)
+        n_total = int(stacked.shape[0])
+        batches_since_save += 1
+        logger.info(
+            "i.i.d. +%d (score_scale=%.3f) -> n=%d",
+            n_draw,
+            score_scale,
+            n_total,
+        )
+        if batches_since_save >= save_every or (n_target is not None and n_total >= n_target):
+            _write_summary(stacked)
+            batches_since_save = 0
+
+    assert stacked is not None
+    summary = _write_summary(stacked)
+    logger.info("Wrote %s and %s", cvs_path, summary_path)
     logger.info(
         "CV ranges: min=%s max=%s std=%s",
         summary["cv_min"],

@@ -1,0 +1,23 @@
+system:
+  boltz_yaml: data/boltz_yamls/confornets/O74933.yaml
+  boltz_all_atom: false
+  boltz_model: boltz-2
+  boltz_prep_dir: cache/boltz_prep/confornets
+  device: cuda:0
+  diffusion_steps: 32
+  recycling_steps: 1
+  boltz_inference_dtype: bfloat16
+  boltz_activation_checkpointing: true
+  boltz_compile: false
+  name: confornets_O74933_prep
+  benchmark: pilot
+amber:
+  all_atom_mode: false
+adjoint_sde:
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  sigma_max: 1.0
+  n_sde_steps: 32
+rollout:
+  n_sde_steps: 32
+  integrator: euler

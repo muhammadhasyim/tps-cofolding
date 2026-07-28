@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     clean_ops_map = None
 
     if args.yaml is not None:
-        from tps_cofolding.training.bm_target_pdb import load_manifest_clean_ops_map
+        from tps_cofolding.data.native_targets.bm_target_pdb import load_manifest_clean_ops_map
 
         spec = resolve_pool_spec(campaign_yaml=args.yaml, overrides=overrides or None)
         import json
@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if clean_ops_map is None and spec.manifest_path.is_file():
-        from tps_cofolding.training.bm_target_pdb import load_manifest_clean_ops_map
+        from tps_cofolding.data.native_targets.bm_target_pdb import load_manifest_clean_ops_map
 
         clean_ops_map = load_manifest_clean_ops_map(spec.manifest_path)
 

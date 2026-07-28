@@ -34,7 +34,6 @@ from tps_cofolding.physics.bias.plumed_restart import (
 from tps_cofolding.utils.rng_state import (
     RNGSnapshot,
     capture_rng,
-    configure_exact_runtime,
     restore_rng,
 )
 
@@ -188,10 +187,11 @@ class CompatibilitySpec:
     def validate_against(self, other: CompatibilitySpec) -> None:
         """Raise :class:`CheckpointError` when dynamics-affecting fields differ.
 
-        ``collect_replica0_interval`` is observational (logging cadence only) and
-        may change across resume without invalidating the run state.
+        ``collect_replica0_interval`` and ``dump_cv_names`` are observational
+        (logging / diagnostic dumps only) and may change across resume without
+        invalidating the run state.
         """
-        ignore = frozenset({"collect_replica0_interval"})
+        ignore = frozenset({"collect_replica0_interval", "dump_cv_names"})
         left = self.canonical_dict()
         right = other.canonical_dict()
         diffs: list[str] = []
@@ -449,6 +449,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_logw",
         "step_score_linear",
         "step_score_quadratic",
+        "step_tilt_logw",
+        "ancestor_indices",
         "step_eps",
         "step_noise_var",
         "step_rot",
@@ -486,6 +488,8 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
         step_score_quadratic=_optional_tensor("step_score_quadratic"),
+        step_tilt_logw=_optional_tensor("step_tilt_logw"),
+        ancestor_indices=_optional_tensor("ancestor_indices"),
     )
 
 
@@ -529,6 +533,15 @@ def pack_run_state_payload(
         tm = getattr(sample, "tempering_mode", None)
         if tm is not None:
             payload["tempering_mode"] = str(tm)
+        cc = getattr(sample, "clash_count", None)
+        if cc is not None:
+            payload["clash_count"] = float(cc)
+        mp = getattr(sample, "mean_plddt", None)
+        if mp is not None:
+            payload["mean_plddt"] = float(mp)
+        li = getattr(sample, "ligand_iptm", None)
+        if li is not None:
+            payload["ligand_iptm"] = float(li)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -590,6 +603,9 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
             tempering_mode=item.get("tempering_mode"),
+            clash_count=_optional_float(item, "clash_count"),
+            mean_plddt=_optional_float(item, "mean_plddt"),
+            ligand_iptm=_optional_float(item, "ligand_iptm"),
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -603,6 +619,9 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             log_path_weight=_optional_float(item, "log_path_weight"),
             replica_score_scale=_optional_float(item, "replica_score_scale"),
             tempering_mode=item.get("tempering_mode"),
+            clash_count=_optional_float(item, "clash_count"),
+            mean_plddt=_optional_float(item, "mean_plddt"),
+            ligand_iptm=_optional_float(item, "ligand_iptm"),
         )
         for item in payload.get("all_replica_samples", [])
     ]

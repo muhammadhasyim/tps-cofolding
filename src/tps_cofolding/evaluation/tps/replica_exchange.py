@@ -8,11 +8,14 @@ import random
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
+
+if TYPE_CHECKING:
+    from tps_cofolding.physics.bias.walls import CompositeBias
 from tps_cofolding.evaluation.tps.loop import (
     _DEFAULT_SIGMA_A,
     _DEFAULT_SIGMA_B,
@@ -425,6 +428,68 @@ def _score_tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") 
     return w_ii + w_jj - w_ji - w_ij
 
 
+def _conditioning_swap_log_path(
+    left: "ReplicaState",
+    right: "ReplicaState",
+    *,
+    path_density_fn: Callable[..., float] | None = None,
+) -> float:
+    """Level-A/B cross-conditioning RN correction for replica exchange.
+
+    ``Δlog W_cond = log P^{c_i}(X_j) + log P^{c_j}(X_i)
+                    - log P^{c_i}(X_i) - log P^{c_j}(X_j)``
+
+    When ``conditioning_id`` matches (or ``path_density_fn`` is None), returns 0.
+    Cross terms cost ``2L`` denoiser calls when ``path_density_fn`` is supplied.
+    """
+    ci = str(getattr(left.config, "conditioning_id", "full_msa"))
+    cj = str(getattr(right.config, "conditioning_id", "full_msa"))
+    if ci == cj:
+        return 0.0
+    if path_density_fn is None:
+        raise RuntimeError(
+            "cross-conditioning replica exchange requires path_density_fn when "
+            f"conditioning_id differs ({ci!r} vs {cj!r})",
+        )
+    # Own-terms may be cached on the path; cross terms always need evaluation.
+    log_pii = path_density_fn(left.path, conditioning_id=ci)
+    log_pjj = path_density_fn(right.path, conditioning_id=cj)
+    log_pij = path_density_fn(left.path, conditioning_id=cj)   # X_i under c_j
+    log_pji = path_density_fn(right.path, conditioning_id=ci)  # X_j under c_i
+    return float(log_pij + log_pji - log_pii - log_pjj)
+
+
+def _unwrap_opes_bias(bias: Any) -> Any:
+    """Return the underlying :class:`TorchOPESBias` if wrapped."""
+    from tps_cofolding.physics.bias.walls import CompositeBias
+
+    cur = bias
+    if isinstance(cur, ScaledExploreBias):
+        cur = cur.inner
+    if isinstance(cur, CompositeBias):
+        cur = cur.main
+    return cur
+
+
+def _frozen_bias_kbt_if_static(
+    replica: ReplicaState,
+    *,
+    mc_step: int,
+    live_bias_kbt: float,
+) -> float | None:
+    """Return static bias when deposits are frozen (``update_until`` passed)."""
+    explore = replica.explore_bias
+    if explore is None:
+        return None
+    opes = _unwrap_opes_bias(explore)
+    update_until = getattr(opes, "update_until", None)
+    if update_until is None:
+        return None
+    if int(mc_step) > int(update_until):
+        return float(live_bias_kbt)
+    return None
+
+
 def _record_replica_sample(
     replica: ReplicaState,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -453,6 +518,9 @@ def _record_replica_sample(
             ),
             replica_score_scale=float(replica.config.score_scale),
             tempering_mode=tempering_mode,
+            frozen_bias_kbt=_frozen_bias_kbt_if_static(
+                replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
+            ),
         ),
     )
 
@@ -466,6 +534,9 @@ def _record_replica0_sample(
     out: list[Replica0Sample],
     score_tempering: bool = False,
     tempering_mode: str | None = None,
+    clash_count: float | None = None,
+    mean_plddt: float | None = None,
+    ligand_iptm: float | None = None,
 ) -> None:
     cv_tuple, bias_kbt = _replica0_explore_bias_kbt(
         replica,
@@ -483,6 +554,12 @@ def _record_replica0_sample(
             ),
             replica_score_scale=float(replica.config.score_scale),
             tempering_mode=tempering_mode,
+            frozen_bias_kbt=_frozen_bias_kbt_if_static(
+                replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
+            ),
+            clash_count=clash_count,
+            mean_plddt=mean_plddt,
+            ligand_iptm=ligand_iptm,
         ),
     )
 
@@ -540,8 +617,9 @@ def attempt_replica_swap(
     rng: random.Random | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
+    path_density_fn: Callable[..., float] | None = None,
 ) -> tuple[bool, float]:
-    """Metropolis swap under isothermal OneOPES Eq. 3 (+ optional score tempering)."""
+    """Metropolis swap under isothermal OneOPES Eq. 3 (+ score / conditioning RN)."""
     rng = rng or random.Random()
     kbt_left = float(left.config.kbt)
     kbt_right = float(right.config.kbt)
@@ -584,6 +662,9 @@ def attempt_replica_swap(
         -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
     )
     log_accept += _score_tempering_swap_log_path(left, right)
+    log_accept += _conditioning_swap_log_path(
+        left, right, path_density_fn=path_density_fn
+    )
 
     if log_accept >= 0.0:
         accepted = True
@@ -1038,10 +1119,27 @@ def _maybe_collect_replica0(
     leading_ndim: int | None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
+    record_terminal_clash_count: bool = True,
+    sparse_confidence_collector: Any | None = None,
 ) -> None:
     if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
         return
-    state.replica0_terminals.append(state.replicas[0].path.terminal.detach().cpu())
+    terminal = state.replicas[0].path.terminal.detach().cpu()
+    state.replica0_terminals.append(terminal)
+    clash_val: float | None = None
+    mean_plddt: float | None = None
+    ligand_iptm: float | None = None
+    if record_terminal_clash_count:
+        from tps_cofolding.evaluation.tps.loop import _terminal_clash_count
+
+        clash_val = float(_terminal_clash_count(terminal))
+    if sparse_confidence_collector is not None:
+        sparse_diag = sparse_confidence_collector.maybe_score(terminal)
+        if sparse_diag is not None:
+            mean_plddt = sparse_diag.get("mean_plddt")
+            ligand_iptm = sparse_diag.get("ligand_iptm")
+            if clash_val is None and "clash_count" in sparse_diag:
+                clash_val = float(sparse_diag["clash_count"])
     _record_replica0_sample(
         state.replicas[0],
         cv_fn,
@@ -1050,6 +1148,9 @@ def _maybe_collect_replica0(
         out=state.replica0_samples,
         score_tempering=score_tempering,
         tempering_mode=tempering_mode,
+        clash_count=clash_val,
+        mean_plddt=mean_plddt,
+        ligand_iptm=ligand_iptm,
     )
     if len(state.replicas) > 1:
         for r_idx, replica in enumerate(state.replicas):
@@ -1188,6 +1289,8 @@ def advance_oneopes_round(
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
+    record_terminal_clash_count: bool = True,
+    sparse_confidence_collector: Any | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -1326,6 +1429,8 @@ def advance_oneopes_round(
         leading_ndim=leading_ndim,
         score_tempering=score_tempering,
         tempering_mode=tempering_mode,
+        record_terminal_clash_count=record_terminal_clash_count,
+        sparse_confidence_collector=sparse_confidence_collector,
     )
     state.completed_round = mc_step
 
@@ -1353,6 +1458,8 @@ def _run_oneopes_rounds(
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None = None,
     score_tempering: bool = False,
     tempering_mode: str | None = None,
+    record_terminal_clash_count: bool = True,
+    sparse_confidence_collector: Any | None = None,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -1386,6 +1493,8 @@ def _run_oneopes_rounds(
             path_mh_log_ratio_fn=path_mh_log_ratio_fn,
             score_tempering=score_tempering,
             tempering_mode=tempering_mode,
+            record_terminal_clash_count=record_terminal_clash_count,
+            sparse_confidence_collector=sparse_confidence_collector,
         )
         if hooks is not None:
             hooks.after_round(state, rng)
@@ -1447,6 +1556,8 @@ def run_oneopes(
     score_tempering: bool = False,
     noise_tempering: bool = False,
     tempering_mode: str | None = None,
+    record_terminal_clash_count: bool = True,
+    sparse_confidence_collector: Any | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -1499,6 +1610,8 @@ def run_oneopes(
         path_mh_log_ratio_fn=path_mh_log_ratio_fn,
         score_tempering=score_tempering,
         tempering_mode=tempering_mode,
+        record_terminal_clash_count=record_terminal_clash_count,
+        sparse_confidence_collector=sparse_confidence_collector,
     )
     return _oneopes_result_from_state(
         state,
@@ -1532,6 +1645,8 @@ def run_oneopes_batched(
     shoot_min_frac: float = 0.0,
     initial_state: OneOPESRunState | None = None,
     hooks: RoundHooks | None = None,
+    record_terminal_clash_count: bool = True,
+    sparse_confidence_collector: Any | None = None,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -1560,6 +1675,8 @@ def run_oneopes_batched(
             aux_cv_names=aux_cv_names,
             initial_state=initial_state,
             hooks=hooks,
+            record_terminal_clash_count=record_terminal_clash_count,
+            sparse_confidence_collector=sparse_confidence_collector,
         )
 
     configs = tuple(replica_configs)
@@ -1613,6 +1730,8 @@ def run_oneopes_batched(
         n_walkers_per_replica=W,
         shoot_min_frac=shoot_min_frac,
         hooks=hooks,
+        record_terminal_clash_count=record_terminal_clash_count,
+        sparse_confidence_collector=sparse_confidence_collector,
     )
     return _oneopes_result_from_state(
         state,

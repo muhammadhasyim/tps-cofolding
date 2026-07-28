@@ -100,18 +100,54 @@ def atom_keys_from_boltz_bundle(bundle: Any) -> list[tuple[str, int, str]]:
     raise ValueError("bundle must provide all_atom_topology or topo_npz for Hill CVs")
 
 
+def _hill_distance_specs(indices: ChignolinHillIndices) -> dict[str, dict[str, Any]]:
+    """Named Hill pair-distance specs (Å) keyed by CV name."""
+    return {
+        CV_X: {
+            "type": "distance",
+            "name": CV_X,
+            "atoms": [indices.asp3_n, indices.gly7_o],
+        },
+        CV_Y: {
+            "type": "distance",
+            "name": CV_Y,
+            "atoms": [indices.asp3_n, indices.thr8_o],
+        },
+    }
+
+
 def make_chignolin_hill_cv_fn(
     atom_keys: Sequence[tuple[str, int, str]],
-) -> tuple[Callable[[torch.Tensor], torch.Tensor], tuple[str, str], ChignolinHillIndices]:
-    """Build GPU CV function returning ``(d_asp3n_gly7o, d_asp3n_thr8o)`` in Å."""
+    *,
+    cv_names: Sequence[str] | None = None,
+    reference_coords: np.ndarray | torch.Tensor | None = None,
+    ca_indices: np.ndarray | torch.Tensor | None = None,
+) -> tuple[Callable[[torch.Tensor], torch.Tensor], tuple[str, ...], ChignolinHillIndices]:
+    """Build GPU CV function for Hill distances plus optional dump extras (Å).
+
+    Default ``cv_names`` is the Hill pair. Extra names (e.g. ``rmsd``, ``rg``,
+    ``end_to_end``, ``native_contacts``) are appended for diagnostic dumps and
+    remain in Å (``scale_distance_to_nm=False``).
+    """
     indices = resolve_chignolin_hill_indices(atom_keys)
-    specs = [
-        {"type": "distance", "name": CV_X, "atoms": [indices.asp3_n, indices.gly7_o]},
-        {"type": "distance", "name": CV_Y, "atoms": [indices.asp3_n, indices.thr8_o]},
-    ]
-    cv_fn, names, ndim = make_gpu_cv_fn_from_specs(specs, scale_distance_to_nm=False)
-    if ndim != 2:
-        raise RuntimeError(f"expected 2 Hill CVs, got ndim={ndim}")
+    hill_specs = _hill_distance_specs(indices)
+    requested = tuple(str(n) for n in (cv_names if cv_names is not None else HILL_CV_NAMES))
+    if not requested:
+        raise ValueError("chignolin cv_names must be non-empty")
+    specs: list[Any] = []
+    for name in requested:
+        if name in hill_specs:
+            specs.append(hill_specs[name])
+        else:
+            specs.append(name)
+    cv_fn, names, ndim = make_gpu_cv_fn_from_specs(
+        specs,
+        reference_coords=reference_coords,
+        ca_indices=ca_indices,
+        scale_distance_to_nm=False,
+    )
+    if ndim != len(requested):
+        raise RuntimeError(f"expected {len(requested)} chignolin CVs, got ndim={ndim}")
     return cv_fn, tuple(names), indices
 
 
@@ -141,7 +177,7 @@ def native_hill_cv(
 
 def _mdtraj_topology_path(traj_path: Path, topology_ref: str | None, *, repo_root: Path) -> Path:
     """Prefer PDB over PSF (mdtraj PSF parser fails on TorchMD filtered.psf)."""
-    from tps_cofolding.evaluation.gb99dms_fes import resolve_repo_path
+    from tps_cofolding.evaluation.fes_reference import resolve_repo_path
 
     if topology_ref is not None:
         top_path = resolve_repo_path(topology_ref, repo_root=repo_root)
@@ -172,7 +208,7 @@ def _load_mdtraj_trajectory(
     """Load one TorchMD trajectory with PDB topology fallback."""
     import mdtraj as md
 
-    from tps_cofolding.evaluation.gb99dms_fes import resolve_repo_path
+    from tps_cofolding.evaluation.fes_reference import resolve_repo_path
 
     root = Path(repo_root) if repo_root is not None else Path(".")
     traj_path = resolve_repo_path(ref.path, repo_root=root)

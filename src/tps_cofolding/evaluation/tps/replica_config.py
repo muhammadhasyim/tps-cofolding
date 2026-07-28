@@ -27,6 +27,7 @@ class ReplicaConfig:
     noise_scale: float = 1.0
     umbrella_center: float | None = None
     umbrella_kappa: float | None = None
+    conditioning_id: str = "full_msa"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaConfig":
@@ -36,6 +37,7 @@ class ReplicaConfig:
         noise_scale = data.get("noise_scale", 1.0)
         umb_c = data.get("umbrella_center")
         umb_k = data.get("umbrella_kappa")
+        cond_id = data.get("conditioning_id", data.get("conditioning", "full_msa"))
         return cls(
             kbt=float(data["kbt"]),
             multithermal_temp_max=float(temp_max) if temp_max is not None else None,
@@ -44,6 +46,7 @@ class ReplicaConfig:
             noise_scale=float(noise_scale),
             umbrella_center=float(umb_c) if umb_c is not None else None,
             umbrella_kappa=float(umb_k) if umb_k is not None else None,
+            conditioning_id=str(cond_id),
         )
 
 

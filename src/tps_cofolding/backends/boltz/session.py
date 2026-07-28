@@ -72,6 +72,8 @@ def build_boltz_session(
     use_msa_server: bool = False,
     model_eval_mode: bool = False,
     sampler_core_extra_kwargs: dict[str, Any] | None = None,
+    feats_perturbation: Any | None = None,
+    z_affine_fn: Any | None = None,
 ) -> tuple[Any, Any, Any, Path, Path | None, Path, dict[str, Any]]:
     """Preprocess YAML, load Boltz2, build :class:`BoltzSamplerCore`, return session bundle.
 
@@ -192,7 +194,11 @@ def build_boltz_session(
         model.eval()
 
     atom_mask, network_kwargs = boltz2_trunk_to_network_kwargs(
-        model, batch, recycling_steps=recycling_steps
+        model,
+        batch,
+        recycling_steps=recycling_steps,
+        feats_perturbation=feats_perturbation,
+        z_affine_fn=z_affine_fn,
     )
     for k, v in list(network_kwargs.items()):
         if hasattr(v, "to"):

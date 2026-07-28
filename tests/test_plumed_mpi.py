@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from tests.plumed_helpers import requires_plumed_mpi
 

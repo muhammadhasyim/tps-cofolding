@@ -30,10 +30,7 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     validate_resume_target,
 )
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
-from tps_cofolding.evaluation.tps.oneopes_fes import (
-    compute_replica0_reweight_fes,
-    reweight_log_weights_for_samples,
-)
+from tps_cofolding.evaluation.tps.oneopes_fes import write_pooled_reweight_fes
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
@@ -55,13 +52,16 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     run_oneopes_batched,
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
-    build_live_boltz_kernel,
-    build_live_boltz_score_tempering_kernel,
+    build_live_kernel_for_backend,
     build_oneopes_study_cv_fn,
     build_study_cv_fn_with_context,
 )
-from tps_cofolding.evaluation.tps_runner import atomic_write_json
-from tps_cofolding.physics.bias.factory import build_bias_from_config, resolve_bias_config_from_campaign
+from tps_cofolding.utils.atomic_json import atomic_write_json
+from tps_cofolding.physics.bias.factory import (
+    build_bias_from_config,
+    composite_cv_names_for_bias,
+    resolve_bias_config_from_campaign,
+)
 from tps_cofolding.physics.bias.plumed_composite import multicv_aux_count_for_replica
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
 from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
@@ -604,7 +604,16 @@ def _build_score_tempering_stacks(
         mpi_comm=mpi_comm,
         kbt0=kbt0,
     )
-    return [shared for _ in range(n)], [()] * n
+    # Optional per-replica explore-bias scaling (Stage-B): higher rungs may set
+    # bias_scale > 1 to broaden exploration while keeping a shared kernel deposit.
+    explore_biases: list[Any] = []
+    for rep in replica_cfg.replicas:
+        scale = float(getattr(rep, "bias_scale", 1.0) or 1.0)
+        if abs(scale - 1.0) > 1e-12:
+            explore_biases.append(ScaledExploreBias(shared, bias_scale=scale))
+        else:
+            explore_biases.append(shared)
+    return explore_biases, [()] * n
 
 
 def _build_cv_umbrella_stacks(
@@ -689,8 +698,36 @@ def run_oneopes_study(
     reshuffle_prob: float | None = None,
     rank: int = 0,
     world_size: int = 1,
+    model_id: str | None = None,
+    query_json: Path | str | None = None,
+    protenix_json: Path | str | None = None,
+    checkpoint: Path | str | None = None,
+    strict_layout: bool | None = None,
 ) -> dict[str, Any]:
     """Execute OneOPES replica exchange from a parsed campaign YAML."""
+    study_mut = dict(campaign.get("study") or {})
+    changed = False
+    if model_id is not None:
+        study_mut["model_id"] = str(model_id)
+        changed = True
+    if query_json is not None:
+        study_mut["query_json"] = str(query_json)
+        changed = True
+    if protenix_json is not None:
+        study_mut["protenix_json"] = str(protenix_json)
+        changed = True
+    if checkpoint is not None:
+        study_mut["checkpoint"] = str(checkpoint)
+        changed = True
+    if strict_layout is not None:
+        study_mut["strict_layout"] = bool(strict_layout)
+        changed = True
+        from tps_cofolding.backends.atom_layout import set_strict_layout_override
+
+        set_strict_layout_override(bool(strict_layout))
+    if changed:
+        campaign = dict(campaign)
+        campaign["study"] = study_mut
     replica_cfg = replica_configs_from_campaign(campaign)
     _warn_cpu_oversubscription(len(replica_cfg.replicas), int(n_walkers))
     bias_cfg = resolve_bias_config_from_campaign(campaign)
@@ -781,6 +818,7 @@ def run_oneopes_study(
     }
     out = Path(output_dir) if output_dir is not None else Path("outputs/oneopes")
     out.mkdir(parents=True, exist_ok=True)
+    campaign_yaml_path = _resolve_yaml_path(campaign, Path(yaml_path) if yaml_path else None)
 
     ckpt_settings = _parse_checkpoint_settings(campaign)
     if resume is not None:
@@ -824,25 +862,33 @@ def run_oneopes_study(
     kernel_context: dict[str, Any] | None = None
     if kernel is None or cv_fn is None:
         resolved_yaml = _resolve_yaml_path(campaign, Path(yaml_path) if yaml_path else None)
-        if score_tempering:
-            kernel, kernel_context = build_live_boltz_score_tempering_kernel(
-                campaign,
-                yaml_path=resolved_yaml,
-                device=device,
-                n_sde_steps=n_sde_steps,
-                multiplicity=max(1, int(n_walkers)),
-                seed=rank_seed,
+        resolved_model_id = str(
+            model_id or (campaign.get("study") or {}).get("model_id") or "boltz2"
+        )
+        try:
+            from tps_cofolding.config.model_registry import get_model
+
+            backend_name = get_model(resolved_model_id).backend
+        except Exception:  # noqa: BLE001
+            backend_name = str(
+                (campaign.get("study") or {}).get("backend")
+                or (campaign.get("system") or {}).get("backend")
+                or "boltz2"
             )
-        else:
-            kernel, kernel_context = build_live_boltz_kernel(
-                campaign,
-                yaml_path=resolved_yaml,
-                device=device,
-                n_sde_steps=n_sde_steps,
-                integrator=integrator,
-                multiplicity=max(1, int(n_walkers)),
-                seed=rank_seed,
-            )
+        # Always dispatch by model/backend. The previous non-score-tempering
+        # branch hard-coded Boltz-2, so decaf/of3p/protenix/confornet ``opes``
+        # cells silently ran identical Boltz dynamics.
+        kernel, kernel_context = build_live_kernel_for_backend(
+            campaign,
+            yaml_path=resolved_yaml,
+            device=device,
+            backend=backend_name,
+            n_sde_steps=n_sde_steps,
+            multiplicity=max(1, int(n_walkers)),
+            seed=rank_seed,
+            score_tempering=bool(score_tempering),
+            model_id=resolved_model_id,
+        )
         if cv_fn is None:
             need_extended = bool(aux_cvs) or bool(dump_cvs)
             if need_extended:
@@ -867,6 +913,10 @@ def run_oneopes_study(
     else:
         leading_ndim = len(bias_cfg.cvs)
         aux_names = aux_cvs
+
+    from tps_cofolding.evaluation.nfe_accounting import reset_nfe_counter
+
+    reset_nfe_counter()
 
     if dump_cvs:
         benchmark = str((campaign.get("system") or {}).get("benchmark", "")).strip().lower()
@@ -1154,6 +1204,21 @@ def run_oneopes_study(
         runner_kwargs["noise_tempering"] = True
     if tempering_mode is not None:
         runner_kwargs["tempering_mode"] = tempering_mode
+
+    sparse_interval = int(study_block.get("sparse_confidence_interval", 0) or 0)
+    if sparse_interval > 0 and kernel_context and kernel_context.get("session") is not None:
+        from tps_cofolding.evaluation.confidence_rescore import build_sparse_confidence_collector
+
+        sparse_collector = build_sparse_confidence_collector(
+            kernel_context["session"],
+            interval=sparse_interval,
+        )
+        if sparse_collector is not None:
+            runner_kwargs["sparse_confidence_collector"] = sparse_collector
+            logger.info(
+                "Sparse Boltz confidence enabled every %d replica-0 collections",
+                sparse_interval,
+            )
     if initial_state is not None:
         runner_kwargs["initial_state"] = initial_state
 
@@ -1175,8 +1240,9 @@ def run_oneopes_study(
             if ckpt_settings.interval_rounds > 0
             else max(1, target_rounds)
         )
+        # Match cv_fn column order: bias (+ wall-only CVs) then dump extras then aux.
         stored_cv_names_live = stored_replica0_cv_names(
-            bias_cfg.cvs,
+            composite_cv_names_for_bias(bias_cfg),
             aux_names,
             dump_cvs=dump_cvs,
         )
@@ -1201,7 +1267,69 @@ def run_oneopes_study(
                     fes_cfg=fes_cfg_live if isinstance(fes_cfg_live, dict) else {},
                     bias_sigma=explore_params.get("sigma", 0.2),
                     n_replicas=len(state.replicas),
+                    tempering_mode=tempering_mode,
+                    kbt0=float(bias_cfg.kbt),
                 )
+            # Canonical pooled reweight FES at every checkpoint (score/noise PT).
+            try:
+                fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
+                ckpt_samples = (
+                    state.all_replica_samples
+                    if (score_tempering or noise_tempering) and state.all_replica_samples
+                    else state.replica0_samples
+                )
+                if ckpt_samples:
+                    reweight_cv = str(fes_live.get("reweight_cv", "phi"))
+                    sample_cv_len = len(ckpt_samples[0].cv)
+                    cv_index = _resolve_reweight_cv_index(
+                        reweight_cv,
+                        stored_cv_names=stored_cv_names_live,
+                        sample_cv_len=sample_cv_len,
+                    )
+                    sigma_param = explore_params.get("sigma", 0.2)
+                    if isinstance(sigma_param, (list, tuple)):
+                        sigma_ckpt = (
+                            float(sigma_param[0])
+                            if cv_index == 0
+                            else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
+                        )
+                    else:
+                        sigma_ckpt = float(sigma_param)
+                    fes_name = (
+                        "all_replicas_score_reweight_fes.json"
+                        if score_tempering
+                        else "all_replicas_noise_reweight_fes.json"
+                        if noise_tempering
+                        else "replica0_reweight_fes.json"
+                    )
+                    written = write_pooled_reweight_fes(
+                        ckpt_samples,
+                        out_path=Path(gen_dir) / fes_name,
+                        cv_index=cv_index,
+                        kbt=float(bias_cfg.kbt),
+                        sigma=sigma_ckpt,
+                        grid_min=float(fes_live.get("grid_min", -3.14)),
+                        grid_max=float(fes_live.get("grid_max", 3.14)),
+                        n_bins=int(fes_live.get("n_bins", 100)),
+                        burnin_fraction=float(fes_live.get("burnin_fraction", 0.1)),
+                        period=(
+                            float(fes_live["period"])
+                            if fes_live.get("period") is not None
+                            else None
+                        ),
+                        tempering_mode=tempering_mode,
+                        normalize_per_replica=bool(score_tempering or noise_tempering),
+                    )
+                    if written is not None:
+                        logger.info(
+                            "Checkpoint pooled FES: %s n=%s ess=%.2f ess/n_r0=%.3f",
+                            Path(gen_dir) / fes_name,
+                            written.get("n_samples"),
+                            float(written.get("effective_sample_size", 0.0)),
+                            float(written.get("ess_over_n_replica0", float("nan"))),
+                        )
+            except Exception as exc:  # noqa: BLE001 — diagnostic only
+                logger.warning("Checkpoint pooled FES failed: %s", exc)
             # Warn when explore bias has collapsed to the ε floor (no drive left).
             try:
                 from tps_cofolding.evaluation.tps.prior_explore_metrics import (
@@ -1209,13 +1337,12 @@ def run_oneopes_study(
                     warn_if_bias_saturated,
                 )
                 from tps_cofolding.evaluation.tps.replica_exchange import (
-                    ScaledExploreBias,
+                    _unwrap_opes_bias,
                 )
 
                 probe = None
                 if explore_biases:
-                    b0 = explore_biases[0]
-                    probe = b0.inner if isinstance(b0, ScaledExploreBias) else b0
+                    probe = _unwrap_opes_bias(explore_biases[0])
                 if probe is not None and hasattr(probe, "evaluate"):
                     fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
                     g_min = fes_live.get("dump_grid_min")
@@ -1229,8 +1356,85 @@ def run_oneopes_study(
                     msg = warn_if_bias_saturated(contrast)
                     if msg:
                         logger.warning("%s (checkpoint=%s)", msg, Path(gen_dir).name)
+                    # Persist a frozen snapshot once deposits stop.
+                    update_until = getattr(probe, "update_until", None)
+                    completed = int(getattr(state, "completed_round", 0) or 0)
+                    if (
+                        update_until is not None
+                        and completed > int(update_until)
+                        and hasattr(probe, "snapshot")
+                        and hasattr(probe, "save_state")
+                    ):
+                        snap_path = Path(gen_dir) / "frozen_opes_bias.json"
+                        if not snap_path.is_file():
+                            probe.snapshot().save_state(snap_path)
+                            logger.info(
+                                "Wrote frozen OPES bias snapshot: %s (update_until=%s)",
+                                snap_path,
+                                update_until,
+                            )
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.debug("bias saturation check skipped: %s", exc)
+
+            # ESS control-rule self-report (production diagnostic).
+            try:
+                from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
+                    ess_diagnostics_from_log_weights,
+                )
+                from tps_cofolding.evaluation.tps.oneopes_fes import (
+                    reweight_log_weights_for_samples,
+                )
+
+                if state.all_replica_samples:
+                    logw = reweight_log_weights_for_samples(
+                        state.all_replica_samples,
+                        kbt0=float(bias_cfg.kbt),
+                        tempering_mode=tempering_mode,
+                    )
+                    diag = ess_diagnostics_from_log_weights(logw)
+                    ess_n = float(diag["ess_over_n"])
+                    if ess_n < 0.2:
+                        regime = (
+                            "low ESS/n — bias likely too aggressive if transitions "
+                            "are frequent; suspect CV if transitions are rare"
+                        )
+                    elif ess_n > 0.7:
+                        regime = (
+                            "high ESS/n — target may be too close to unbiased; "
+                            "check that transitions still occur"
+                        )
+                    else:
+                        regime = "ESS/n in useful 0.2–0.7 operating window"
+                    logger.info(
+                        "ESS control rule (%s): ESS=%.2f ESS/n=%.4f "
+                        "std(betaV)=%.3f max_w_ratio=%.3g — %s",
+                        Path(gen_dir).name,
+                        float(diag["ess"]),
+                        ess_n,
+                        float(diag["std_bias_kbt"]),
+                        float(diag["max_weight_ratio"]),
+                        regime,
+                    )
+            except Exception as exc:  # noqa: BLE001 — diagnostic only
+                logger.debug("ESS control-rule report skipped: %s", exc)
+
+            try:
+                from tps_cofolding.evaluation.tps.terminal_ensemble_export import (
+                    export_oneopes_terminals,
+                )
+
+                export_oneopes_terminals(
+                    ck_root=out / "checkpoints",
+                    output_dir=out,
+                    campaign_yaml=campaign_yaml_path,
+                    kbt0=float(bias_cfg.kbt),
+                    tempering_mode=tempering_mode,
+                    partial=True,
+                    compress=False,
+                    generation=Path(gen_dir).name,
+                )
+            except Exception as exc:  # noqa: BLE001 — checkpoint must not fail
+                logger.debug("checkpoint terminal export skipped: %s", exc)
 
         hooks = CheckpointRoundHooks(
             checkpoint_manager,
@@ -1279,6 +1483,20 @@ def run_oneopes_study(
     finally:
         _finalize_plumed_biases(explore_biases)
 
+    try:
+        from tps_cofolding.evaluation.tps.terminal_ensemble_export import export_oneopes_terminals
+
+        export_oneopes_terminals(
+            out / "checkpoints",
+            output_dir=out,
+            campaign_yaml=campaign_yaml_path,
+            kbt0=float(bias_cfg.kbt),
+            tempering_mode=tempering_mode,
+            partial=False,
+        )
+    except Exception as exc:  # noqa: BLE001 — run summary still written
+        logger.warning("terminal ensemble export failed: %s", exc)
+
     fes_summary: dict[str, Any] | None = None
     cv_dump_summary: dict[str, Any] | None = None
     all_cv_dump_summary: dict[str, Any] | None = None
@@ -1292,7 +1510,7 @@ def run_oneopes_study(
         fes_cfg = study.get("fes") or {}
         reweight_cv = str(fes_cfg.get("reweight_cv", "phi"))
         stored_cv_names = stored_replica0_cv_names(
-            bias_cfg.cvs,
+            composite_cv_names_for_bias(bias_cfg),
             aux_names,
             dump_cvs=dump_cvs,
         )
@@ -1309,29 +1527,7 @@ def run_oneopes_study(
             sigma = float(sigma_param)
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
-        path_log_w = None
-        if score_tempering or noise_tempering:
-            try:
-                path_log_w = reweight_log_weights_for_samples(
-                    fes_samples,
-                    kbt0=float(bias_cfg.kbt),
-                    tempering_mode=tempering_mode,
-                )
-            except Exception as exc:
-                logger.warning("Path-tempering log-weights failed: %s", exc)
         try:
-            fes_summary = compute_replica0_reweight_fes(
-                fes_samples,
-                cv_index=cv_index,
-                kbt=float(bias_cfg.kbt),
-                sigma=sigma,
-                grid_min=grid_min,
-                grid_max=grid_max,
-                n_bins=int(fes_cfg.get("n_bins", 100)),
-                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
-                period=float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None,
-                log_weights=path_log_w,
-            )
             fes_name = (
                 "all_replicas_score_reweight_fes.json"
                 if score_tempering
@@ -1339,25 +1535,37 @@ def run_oneopes_study(
                 if noise_tempering
                 else "replica0_reweight_fes.json"
             )
-            fes_path = out / fes_name
-            atomic_write_json(
-                fes_path,
-                {
-                    k: v.tolist() if hasattr(v, "tolist") else v
-                    for k, v in fes_summary.items()
-                },
+            fes_summary = write_pooled_reweight_fes(
+                fes_samples,
+                out_path=out / fes_name,
+                cv_index=cv_index,
+                kbt=float(bias_cfg.kbt),
+                sigma=sigma,
+                grid_min=grid_min,
+                grid_max=grid_max,
+                n_bins=int(fes_cfg.get("n_bins", 100)),
+                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
+                period=(
+                    float(fes_cfg["period"])
+                    if fes_cfg.get("period") is not None
+                    else None
+                ),
+                tempering_mode=tempering_mode,
+                normalize_per_replica=bool(score_tempering or noise_tempering),
             )
-            logger.info(
-                "%s reweighted FES: n_samples=%s ess=%.2f cv_index=%s",
-                "All-replica score"
-                if score_tempering
-                else "All-replica noise"
-                if noise_tempering
-                else "Replica-0",
-                fes_summary.get("n_samples"),
-                fes_summary.get("effective_sample_size", 0.0),
-                cv_index,
-            )
+            if fes_summary is not None:
+                logger.info(
+                    "%s reweighted FES: n_samples=%s ess=%.2f ess/n_r0=%.3f cv_index=%s",
+                    "All-replica score"
+                    if score_tempering
+                    else "All-replica noise"
+                    if noise_tempering
+                    else "Replica-0",
+                    fes_summary.get("n_samples"),
+                    fes_summary.get("effective_sample_size", 0.0),
+                    float(fes_summary.get("ess_over_n_replica0", float("nan"))),
+                    cv_index,
+                )
         except Exception as exc:
             logger.warning("FES reweighting failed: %s", exc)
 
@@ -1432,6 +1640,19 @@ def run_oneopes_study(
         summary["replica0_cv_dump"] = cv_dump_summary
     if all_cv_dump_summary is not None:
         summary["all_replicas_cv_dump"] = all_cv_dump_summary
+    from tps_cofolding.evaluation.nfe_accounting import snapshot_nfe, write_compute_cost_json
+
+    sampler_method = (
+        "tps_opes_pt" if len(replica_cfg.replicas) > 1 else "tps_opes"
+    )
+    cost = snapshot_nfe(
+        method=sampler_method,
+        n_samples=len(result.replica0_samples),
+        n_mc_rounds=int(target_rounds),
+        n_replicas=len(replica_cfg.replicas),
+    )
+    write_compute_cost_json(out / "compute_cost.json", cost)
+    summary["compute_cost"] = cost.to_dict()
     summary_path = out / "oneopes_summary.json"
     atomic_write_json(summary_path, summary)
     logger.info("OneOPES study complete: %s", summary)
@@ -1489,10 +1710,59 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Validate campaign YAML and print replica layout without running TPS",
     )
+    parser.add_argument(
+        "--model-id",
+        type=str,
+        default=None,
+        help=(
+            "Boltz-chassis model id for the perturbation ladder "
+            "(boltz2 | shallow_msa_8 | afsample3_p0.2 | confornet_phi). "
+            "Baked into the trunk before score-tempering TPS."
+        ),
+    )
+    parser.add_argument(
+        "--query-json",
+        type=Path,
+        default=None,
+        help="OF3p InferenceQuerySet JSON (injected into study.query_json)",
+    )
+    parser.add_argument(
+        "--protenix-json",
+        type=Path,
+        default=None,
+        help="Protenix input JSON (injected into study.protenix_json)",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="Override model checkpoint path (OF3p / Protenix / DeCAF)",
+    )
+    parser.add_argument(
+        "--strict-layout",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Require Boltz atom-layout remapping (default: on for non-Boltz)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO)
     campaign = load_campaign_yaml(args.yaml)
+    # Inject CLI overrides into study before dry-run layout / kernel build.
+    study_preview = dict(campaign.get("study") or {})
+    if args.model_id is not None:
+        study_preview["model_id"] = str(args.model_id)
+    if args.query_json is not None:
+        study_preview["query_json"] = str(args.query_json)
+    if args.protenix_json is not None:
+        study_preview["protenix_json"] = str(args.protenix_json)
+    if args.checkpoint is not None:
+        study_preview["checkpoint"] = str(args.checkpoint)
+    if args.strict_layout is not None:
+        study_preview["strict_layout"] = bool(args.strict_layout)
+    if study_preview != dict(campaign.get("study") or {}):
+        campaign = dict(campaign)
+        campaign["study"] = study_preview
     replica_cfg = replica_configs_from_campaign(campaign)
     bias_cfg = resolve_bias_config_from_campaign(campaign)
 
@@ -1535,6 +1805,11 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         resume_from=args.resume_from,
         reshuffle_prob=args.reshuffle_prob,
+        model_id=args.model_id,
+        query_json=args.query_json,
+        protenix_json=args.protenix_json,
+        checkpoint=args.checkpoint,
+        strict_layout=args.strict_layout,
     )
     return 0
 

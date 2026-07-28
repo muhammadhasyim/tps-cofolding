@@ -1,0 +1,16 @@
+{
+  "queries": {
+    "chignolin": {
+      "chains": [
+        {
+          "molecule_type": "protein",
+          "chain_ids": [
+            "A"
+          ],
+          "sequence": "GYDPETGTWG"
+        }
+      ],
+      "use_msas": true
+    }
+  }
+}

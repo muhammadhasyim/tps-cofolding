@@ -1,7 +1,0 @@
-# GB99dms disordered: ash1 (1 chain(s), 83 residues)
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: GASASSSPSPSTPTKSGKMRSRSSSPVRPKAYTPSPRSPNYHRFALDSPPQSPRRSSNSSITKKGSRRSSGSSPTRHTTRVCV
-      msa: empty

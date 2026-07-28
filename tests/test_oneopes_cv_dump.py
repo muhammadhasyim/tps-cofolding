@@ -53,11 +53,81 @@ def test_parse_dump_cvs_requires_two() -> None:
 def test_validate_dump_cvs_unknown_raises() -> None:
     with pytest.raises(ValueError, match="unknown CV"):
         validate_dump_cvs_known(
-            ["phi", "not_a_cv"],
-            bias_cvs=["psi"],
+            ["rg", "not_a_cv"],
+            bias_cvs=["rmsd"],
             aux_names=(),
-            benchmark="alanine",
+            benchmark="chignolin",
         )
+
+
+def test_validate_dump_cvs_allows_pose_extras_for_trypsin() -> None:
+    validate_dump_cvs_known(
+        [
+            "funnel_proj",
+            "funnel_radial",
+            "ligand_pocket_dist",
+            "ligand_contacts",
+            "ligand_rmsd",
+            "ligand_phi",
+        ],
+        bias_cvs=["funnel_proj", "funnel_radial"],
+        aux_names=(),
+        benchmark="trypsin",
+    )
+
+
+def test_validate_dump_cvs_allows_structural_extras_for_chignolin() -> None:
+    validate_dump_cvs_known(
+        [
+            "d_asp3n_gly7o",
+            "d_asp3n_thr8o",
+            "rmsd",
+            "rg",
+            "end_to_end",
+            "native_contacts",
+        ],
+        bias_cvs=["d_asp3n_gly7o", "d_asp3n_thr8o"],
+        aux_names=(),
+        benchmark="chignolin",
+    )
+
+
+def test_compute_replica0_cv_dump_uses_first_two_plot_axes() -> None:
+    samples = [
+        Replica0Sample(
+            mc_step=i,
+            cv=(0.5 + 0.01 * i, 0.2, 1.0 + 0.01 * i, 3.0, 0.4, 0.1),
+            explore_bias_kbt=0.0,
+        )
+        for i in range(30)
+    ]
+    out = compute_replica0_cv_dump(
+        samples,
+        dump_cvs=[
+            "funnel_proj",
+            "funnel_radial",
+            "ligand_pocket_dist",
+            "ligand_contacts",
+            "ligand_rmsd",
+            "ligand_phi",
+        ],
+        stored_cv_names=[
+            "funnel_proj",
+            "funnel_radial",
+            "ligand_pocket_dist",
+            "ligand_contacts",
+            "ligand_rmsd",
+            "ligand_phi",
+        ],
+        sigma=[0.05, 0.05],
+        grid_min=[0.0, 0.0],
+        grid_max=[2.0, 1.0],
+        n_bins=[16, 12],
+        burnin_fraction=0.0,
+    )
+    assert out["dump_cvs"][:2] == ["funnel_proj", "funnel_radial"]
+    assert out["plot_cvs"] == ["funnel_proj", "funnel_radial"]
+    assert np.asarray(out["density"]).shape == (12, 16)
 
 
 def test_resolve_dump_cv_indices_order() -> None:

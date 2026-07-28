@@ -1,7 +1,0 @@
-# GB99dms training: ntl9_conf1 (1 chain(s), 39 residues)
-version: 1
-sequences:
-  - protein:
-      id: A
-      sequence: MKVIFLKDVKGMGKKGEIKNVADGYANNFLFKQGLAIEA
-      msa: empty

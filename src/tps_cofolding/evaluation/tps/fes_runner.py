@@ -757,7 +757,7 @@ def run_tps_fes(
             sample_cvs=sample_cvs,
         )
 
-    from tps_cofolding.evaluation.gb99dms_fes import TargetCvSamples
+    from tps_cofolding.evaluation.fes_reference import TargetCvSamples
 
     sc = np.asarray(sample_cvs, dtype=np.float64) if sample_cvs is not None else np.empty((0, 2))
     if sc.ndim == 1:

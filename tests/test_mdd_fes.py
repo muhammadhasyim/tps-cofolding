@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from tps_cofolding.evaluation.fes_histogram import compute_fes_1d, compute_fes_2d
+from tps_cofolding.evaluation.fes_histogram import compute_fes_1d
 from tps_cofolding.evaluation.mdd_fes import (
     compute_ligand_rmsd_after_superposition,
     compute_protein_ligand_contacts,
@@ -124,7 +124,6 @@ def test_native_holo_cv_values_2nq6_when_data_present() -> None:
 
 
 def test_estimate_target_fes_writes_artifacts(tmp_path: Path) -> None:
-    from tps_cofolding.data.mdd_catalog import LigandSpec, MddTarget, TrajectoryRef
     from tps_cofolding.evaluation.fes_smoothing import compute_multimethod_fes
     from tps_cofolding.evaluation.mdd_fes import TargetCvSamples, TargetFesResult, save_fes_artifacts
 

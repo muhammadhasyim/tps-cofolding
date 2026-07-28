@@ -1,0 +1,24 @@
+id: confornets_gpcr_5HT1B
+tier: multistate
+description: Imported ConforNets gpcr / 5HT1B
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: third_party/confornets/assets/gpcr/test_cases/5HT1B/reference/5V54_A.cif
+  state2:
+    native_x1_npz: third_party/confornets/assets/gpcr/test_cases/5HT1B/reference/6G79_S.cif
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+thresholds:
+  rmsd_success_a: 2.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    cv: rmsd_to_state1
+    tau_a: 2.0
+  state2:
+    cv: rmsd_to_state2
+    tau_a: 2.0

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any
 
 from tps_cofolding.data.prep.pool_spec import PoolSpec

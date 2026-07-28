@@ -1,0 +1,225 @@
+"""OF3p trunk loading adapter (openfold3 / confornet-dependent).
+
+Production path:
+1. Featurize ``query_json`` via ``confornet.preprocess.save_batches``
+2. Load OF3 via ``confornet.core.of3.load_model``
+3. Run trunk via ``confornet.core.trunk.run_trunk_with_confornet``
+4. Bind ``model.diffusion_module`` as a denoise_net matching
+   :meth:`OF3pSamplerCore.call_denoiser`
+"""
+
+from __future__ import annotations
+
+import logging
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
+
+import torch
+
+from tps_cofolding.backends.of3p.sampler_core import OF3pConditioning
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "atom_keys_from_of3p_atom_array",
+    "load_of3p_trunk_and_conditioning",
+]
+
+
+def atom_keys_from_of3p_atom_array(
+    atom_array: Any,
+    *,
+    atom_mask: torch.Tensor | None = None,
+) -> list[tuple[str, int, str]]:
+    """Extract ``(chain_id, res_id, atom_name)`` in OF3 diffusion order."""
+    n = int(len(atom_array))
+    keep = [True] * n
+    if atom_mask is not None:
+        m = atom_mask.detach().cpu().reshape(-1)
+        keep = [bool(m[i].item()) if i < m.numel() else False for i in range(n)]
+    keys: list[tuple[str, int, str]] = []
+    for i in range(n):
+        if not keep[i]:
+            continue
+        keys.append(
+            (
+                str(atom_array.chain_id[i]),
+                int(atom_array.res_id[i]),
+                str(atom_array.atom_name[i]).strip().upper(),
+            )
+        )
+    return keys
+
+
+def _prepare_diffusion_batch(query: Any, device: torch.device) -> dict[str, Any]:
+    """Match OpenFold3 / ConforNets inference layout (sample dim = 1)."""
+    from openfold3.core.utils.tensor_utils import tensor_tree_map
+
+    batch = {
+        k: v.to(device) if isinstance(v, torch.Tensor) else v
+        for k, v in query.batch.items()
+    }
+    ref_space_uid_to_perm = batch.pop("ref_space_uid_to_perm", None)
+    batch = tensor_tree_map(lambda t: t.unsqueeze(1) if t.dim() > 0 else t, batch)
+    if ref_space_uid_to_perm is not None:
+        batch["ref_space_uid_to_perm"] = ref_space_uid_to_perm
+    batch["atom_array"] = [query.atom_array]
+    return batch
+
+
+def load_of3p_trunk_and_conditioning(
+    *,
+    query_json: Path,
+    checkpoint: Path | None,
+    device: str,
+    cfg: dict[str, Any] | None = None,
+) -> tuple[Callable[..., torch.Tensor], OF3pConditioning, int]:
+    """Return ``(denoise_fn, conditioning, n_atoms)`` for OF3p sampling."""
+    try:
+        import openfold3  # noqa: F401
+    except ImportError as exc:
+        raise ImportError(
+            "openfold3 is required for OF3p trunk loading "
+            "(pixi run -e of3p bootstrap-of3p)"
+        ) from exc
+
+    try:
+        from confornet.core.of3 import load_model
+        from confornet.core.trunk import ConforNetMode, run_trunk_with_confornet
+        from confornet.data import PredictionQuery
+        from confornet.preprocess import save_batches
+    except ImportError as exc:
+        raise ImportError(
+            "confornet is required for OF3p trunk loading "
+            "(pixi run -e of3p bootstrap-of3p)"
+        ) from exc
+
+    if checkpoint is None:
+        raise ValueError("checkpoint is required for OF3p trunk loading")
+    checkpoint = Path(checkpoint)
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"OF3p checkpoint not found: {checkpoint}")
+
+    cfg = dict(cfg or {})
+    query_json = Path(query_json)
+    if not query_json.is_file():
+        raise FileNotFoundError(f"OF3p query JSON not found: {query_json}")
+
+    dev = torch.device(device)
+    batch_cache = Path(cfg.get("batch_cache_dir", "")) if cfg.get("batch_cache_dir") else None
+    if batch_cache is None:
+        tmp_ctx: Any = tempfile.TemporaryDirectory(prefix="of3p_batch_")
+        batch_dir = Path(tmp_ctx.__enter__())
+    else:
+        tmp_ctx = None
+        batch_dir = Path(batch_cache)
+        batch_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        save_batches(query_json, batch_dir)
+        batch_paths = sorted(batch_dir.glob("*.pt"))
+        if not batch_paths:
+            raise RuntimeError(f"No OF3 batches produced from {query_json}")
+        query = PredictionQuery.from_batch_file(batch_paths[0], dev)
+
+        model = load_model(str(checkpoint), None, dev)
+        model.eval()
+        diffusion_module = model.diffusion_module
+        noise_cfg = model.config.architecture.noise_schedule
+        sample_cfg = model.config.architecture.sample_diffusion
+        num_recycles = int(
+            cfg.get("num_recycles", model.config.architecture.shared.num_recycles)
+        )
+
+        trunk_batch = {
+            k: v.to(dev) if isinstance(v, torch.Tensor) else v
+            for k, v in query.batch.items()
+        }
+        with torch.no_grad():
+            si_input, si_trunk, zij_trunk = run_trunk_with_confornet(
+                model,
+                trunk_batch,
+                confornet=None,
+                mode=ConforNetMode.PAIR_PRE,
+                num_recycles=num_recycles,
+            )
+            si_input = si_input.unsqueeze(1)
+            si_trunk = si_trunk.unsqueeze(1)
+            zij_trunk = zij_trunk.unsqueeze(1)
+
+        diff_batch = _prepare_diffusion_batch(query, dev)
+        n_atoms = int(query.batch["atom_mask"].shape[-1])
+        atom_keys = atom_keys_from_of3p_atom_array(
+            query.atom_array, atom_mask=query.batch.get("atom_mask")
+        )
+
+        cond = OF3pConditioning(
+            batch=diff_batch,
+            s_inputs=si_input,
+            s=si_trunk,
+            z=zij_trunk,
+            n_atoms=n_atoms,
+            gamma0=float(sample_cfg.gamma_0),
+            gamma_min=float(sample_cfg.gamma_min),
+            noise_scale_lambda=float(sample_cfg.noise_scale),
+            step_scale_eta=float(sample_cfg.step_scale),
+            sigma_data=float(noise_cfg.sigma_data),
+            s_max=float(noise_cfg.s_max),
+            s_min=float(noise_cfg.s_min),
+            rho=float(noise_cfg.p),
+        )
+        # Attach layout metadata for factory remapping.
+        cond.backend_atom_keys = atom_keys  # type: ignore[attr-defined]
+
+        def denoise_net(
+            *,
+            x_noisy: torch.Tensor,
+            t_hat_noise_level: torch.Tensor,
+            conditioning: OF3pConditioning,
+        ) -> torch.Tensor:
+            m = int(x_noisy.shape[0])
+            xl = x_noisy.unsqueeze(0)
+            t = t_hat_noise_level.reshape(1).to(dtype=x_noisy.dtype, device=x_noisy.device)
+            t = t.expand(m).unsqueeze(0)
+
+            si_in = conditioning.s_inputs.expand(-1, m, *conditioning.s_inputs.shape[2:])
+            si = conditioning.s.expand(-1, m, *conditioning.s.shape[2:])
+            zij = conditioning.z.expand(-1, m, *conditioning.z.shape[2:])
+
+            b = conditioning.batch
+            atom_mask = b["atom_mask"]
+            token_mask = b["token_mask"]
+            if atom_mask.shape[1] == 1 and m > 1:
+                atom_mask = atom_mask.expand(-1, m, -1)
+            if token_mask.shape[1] == 1 and m > 1:
+                token_mask = token_mask.expand(-1, m, -1)
+
+            with torch.no_grad():
+                out = diffusion_module(
+                    batch=b,
+                    xl_noisy=xl,
+                    token_mask=token_mask,
+                    atom_mask=atom_mask,
+                    t=t,
+                    si_input=si_in,
+                    si_trunk=si,
+                    zij_trunk=zij,
+                    use_conditioning=True,
+                    use_high_precision_attention=True,
+                    _mask_trans=True,
+                )
+            if out.ndim == 4:
+                out = out.squeeze(0)
+            return out
+
+        logger.info(
+            "Loaded OF3p trunk from %s (n_atoms=%d, recycles=%d)",
+            checkpoint,
+            n_atoms,
+            num_recycles,
+        )
+        return denoise_net, cond, n_atoms
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.__exit__(None, None, None)

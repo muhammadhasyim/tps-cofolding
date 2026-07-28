@@ -1,0 +1,97 @@
+# Focused-paper Stage-B single-replica OPES (derived from score-tempering Stage-B).
+# Frozen OPES (update_until), gentler barrier; fresh output dir.
+name: oneopes_slc39_opes_stage_b
+system:
+  benchmark: confornets
+  boltz_yaml: data/boltz_yamls/confornets/slc39.yaml
+  boltz_prep_dir: cache/boltz_prep/confornets
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+rollout:
+  n_sde_steps: 32
+  integrator: euler
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260728
+  reshuffle_prob: 0.25
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 5000
+    keep_last: 6
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/confornets
+  topo_npz: cache/boltz_prep/confornets/slc39/processed/structures/slc39.npz
+  reference_states:
+    state1: slc39_state1
+    state2: slc39_state2
+  fes:
+    reweight_cv: rmsd_to_state1
+    cv_names: &id001
+    - rmsd_to_state1
+    - rmsd_to_state2
+    dump_cvs: *id001
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 2.5
+    - 2.5
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 0.0
+    grid_max: 2.5
+    n_bins: 100
+    burnin_fraction: 0.2
+    model_fes:
+      tempering_mode: single_replica
+      burnin_fraction: 0.2
+      profiles_2d:
+      - cvs: *id001
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 2.5
+        - 2.5
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: membrane_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 50
+  cvs: *id001
+  params:
+    barrier: 15.0
+    biasfactor: 4.0
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
+    update_until: 10000
+replicas:
+  exchange_interval: 0
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+    bias_scale: 1.0

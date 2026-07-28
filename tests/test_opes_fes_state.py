@@ -372,7 +372,6 @@ def test_plot_opes_tps_fes_rich_hexbin_contains_samples(tmp_path) -> None:
 
 def test_plot_opes_kernel_fes_compare_uses_gpr_native_grid(tmp_path) -> None:
     from tps_cofolding.evaluation.tps.opes_fes_estimate import (
-        OpesKernelFesResult,
         plot_opes_kernel_fes_compare,
     )
 

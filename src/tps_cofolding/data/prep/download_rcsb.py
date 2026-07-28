@@ -15,7 +15,7 @@ from tps_cofolding.data.prep.rcsb_export import (
     build_boltz_yaml_spec_from_rcsb,
     fetch_nonpolymer_ccds,
 )
-from tps_cofolding.training.bm_target_pool import download_rcsb_pdb
+from tps_cofolding.data.native_targets.bm_target_pool import download_rcsb_pdb
 
 logger = logging.getLogger(__name__)
 

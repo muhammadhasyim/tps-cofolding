@@ -27,8 +27,20 @@ import math
 import random
 import warnings
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol
+
 import torch
+
+if TYPE_CHECKING:
+    from tps_cofolding.core.rollout_support.adjoint_symmetry import AdjointSymmetryConfig
+
+    class IpDampingSnapshot(Protocol):
+        """Structural type for optional IPF damping snapshot (training module)."""
+
+        has_snapshot: bool
+
+        def swapped_in(self) -> Any: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -447,7 +459,7 @@ def _expand_atom_mask_for_coords(
     """Broadcast ``(N,)`` / ``(1, N)`` masks to ``coords.shape[0]``."""
     if atom_mask is None:
         return None
-    from tps_cofolding.training.shared.atom_mask import expand_atom_mask
+    from tps_cofolding.core.rollout_support.atom_mask import expand_atom_mask
 
     return expand_atom_mask(atom_mask, coords.shape[0])
 
@@ -622,7 +634,7 @@ def endpoint_to_bridge_control(
     -------
     u_control : (B, N, 3) ASBS control (not σ_t u).
     """
-    from tps_cofolding.training.asbs_notation import sigma_over_kappa_1t
+    from tps_cofolding.core.rollout_support.asbs_notation import sigma_over_kappa_1t
 
     bridge_gain_t = sigma_over_kappa_1t(t, schedule).to(x_t.dtype)
     return bridge_gain_t * (x1_hat - x_t)
@@ -663,7 +675,7 @@ def bridge_control_gain(
     Paper bridge gain σ_t / κ_{1|t} with σ_t = g(t), κ_{1|t} = h(1)² - h(t)².
     Returns shape ``(B, 1, 1)`` for broadcasting over ``(B, N, 3)``.
     """
-    from tps_cofolding.training.asbs_notation import sigma_over_kappa_1t
+    from tps_cofolding.core.rollout_support.asbs_notation import sigma_over_kappa_1t
 
     return sigma_over_kappa_1t(t, schedule)
 
@@ -1154,7 +1166,6 @@ def bms_source_noise_weight(
     """
     from tps_cofolding.core.bridge_schedule_state import (  # noqa: PLC0415
         a_from_sigma,
-        bridge_state_from_sigma,
         sigma_sde_from_sigma,
     )
 
@@ -1890,7 +1901,7 @@ uniform_t_importance_weight_sigma`, this loss is equivalent to the full
     from tps_cofolding.core.bridge_schedule_state import (  # noqa: PLC0415
         bridge_state_from_sigma,
     )
-    from tps_cofolding.training.compiled_loss import head_matching_loss_fast  # noqa: PLC0415
+    from tps_cofolding.core.rollout_support.compiled_loss import head_matching_loss_fast  # noqa: PLC0415
 
     B = x1.shape[0]
     x1_sg = x1.detach()
@@ -2628,7 +2639,7 @@ def schedule_tensors(
     dtype: torch.dtype,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Return ``(sigma_sde_t, kappa_1t, bridge_gain_t)`` broadcastable to ``(B, N, 3)``."""
-    from tps_cofolding.training.asbs_notation import sigma_over_kappa_1t
+    from tps_cofolding.core.rollout_support.asbs_notation import sigma_over_kappa_1t
 
     sigma_sde_t = schedule.sigma_t(t).view(-1, 1, 1).to(dtype)
     kappa_1t = schedule.kappa_1_given_t(t).view(-1, 1, 1).to(dtype)

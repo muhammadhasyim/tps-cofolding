@@ -38,6 +38,10 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         sl[batch_dim] = slice(r, r + 1)
         return t[tuple(sl)].contiguous()
 
+    tilt = suffix.step_tilt_logw
+    if tilt is not None and tilt.ndim == 2 and int(tilt.shape[1]) > 1:
+        tilt = tilt[:, r : r + 1].contiguous()
+
     return TPSPath(
         trajectory=suffix.trajectory[:, r : r + 1].contiguous(),
         sigmas=suffix.sigmas,
@@ -48,6 +52,8 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_logw=suffix.step_logw,
         step_score_linear=suffix.step_score_linear,
         step_score_quadratic=suffix.step_score_quadratic,
+        step_tilt_logw=tilt,
+        ancestor_indices=suffix.ancestor_indices,
     )
 
 
@@ -163,24 +169,45 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         pref_q = prefix.step_score_quadratic
         suff_l = suffix.step_score_linear
         suff_q = suffix.step_score_quadratic
+        n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
         if pref_l is None:
             pref_l = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
             pref_q = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
         else:
             pref_l = pref_l[:n_pref_stats].to(device=device, dtype=torch.float64)
             pref_q = pref_q[:n_pref_stats].to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
-        if suff_l is None or suff_q is None:
-            raise ValueError(
-                "suffix must carry score-tempering stats when prefix has them",
-            )
-        step_score_linear = torch.cat(
-            [pref_l, suff_l.to(device=device, dtype=torch.float64)],
-            dim=0,
-        )
-        step_score_quadratic = torch.cat(
-            [pref_q, suff_q.to(device=device, dtype=torch.float64)],
-            dim=0,
-        )
+        # Suffix steps with zero churn noise omit (L_k, Q_k) in Heun paths; zero-fill
+        # so spliced paths stay rescorable (same pattern as step_logw above).
+        if suff_l is None:
+            suff_l = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff_q = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+        else:
+            suff_l = suff_l.to(device=device, dtype=torch.float64)
+            suff_q = suff_q.to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
+        step_score_linear = torch.cat([pref_l, suff_l], dim=0)
+        step_score_quadratic = torch.cat([pref_q, suff_q], dim=0)
+    step_tilt_logw = None
+    if prefix.step_tilt_logw is not None or suffix.step_tilt_logw is not None:
+        n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
+        pref_t = prefix.step_tilt_logw
+        suff_t = suffix.step_tilt_logw
+        if pref_t is None:
+            if suff_t is not None and suff_t.ndim == 2:
+                pref_t = torch.zeros(k, suff_t.shape[1], dtype=torch.float64, device=device)
+            else:
+                pref_t = torch.zeros(k, dtype=torch.float64, device=device)
+        else:
+            pref_t = pref_t[:k].to(device=device, dtype=torch.float64)
+        if suff_t is None:
+            if pref_t.ndim == 2:
+                suff_t = torch.zeros(
+                    n_suff_steps, pref_t.shape[1], dtype=torch.float64, device=device
+                )
+            else:
+                suff_t = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+        else:
+            suff_t = suff_t.to(device=device, dtype=torch.float64)
+        step_tilt_logw = torch.cat([pref_t, suff_t], dim=0)
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -191,6 +218,8 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_logw=step_logw,
         step_score_linear=step_score_linear,
         step_score_quadratic=step_score_quadratic,
+        step_tilt_logw=step_tilt_logw,
+        ancestor_indices=suffix.ancestor_indices,
     )
 
 
@@ -304,6 +333,10 @@ def tps_step(
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
     noise_scale: float = 1.0,
     score_scale: float = 1.0,
+    shoot_mode: str = "single",
+    n_particles: int = 2,
+    pg_ess_threshold: float = 0.5,
+    pg_ancestor_sampling: bool = False,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
@@ -322,7 +355,18 @@ def tps_step(
     When ``path_mh_log_ratio_fn`` is set, its return value
     ``Δlog q_fwd + Δlog K_rev`` is added to the Metropolis log-ratio (exact
     pathwise MH; see ``pathwise_mh`` and ``notes/pathwise_boltzmann_tps_mh.tex``).
+
+    ``shoot_mode="particle_gibbs"`` runs conditional-SMC (Particle Gibbs)
+    shooting: invariance lives in the weighted particle draw (no Metropolis
+    accept/reject). Terminal FK potential includes ``exp(-βV)`` that the
+    FKC RAM path deliberately omits.
     """
+    mode = str(shoot_mode or "single").strip().lower()
+    if mode not in ("single", "particle_gibbs"):
+        raise ValueError(
+            f"shoot_mode must be 'single' or 'particle_gibbs', got {shoot_mode!r}"
+        )
+
     L = current_path.n_steps
     rng = rng or random.Random()
 
@@ -349,6 +393,8 @@ def tps_step(
 
     shoot_k = 0
     if reshuffle:
+        if mode == "particle_gibbs":
+            raise ValueError("shoot_mode='particle_gibbs' is incompatible with reshuffle=True")
         candidate = kernel.generate_path(
             batch_size=current_path.terminal.shape[0],
             noise_scale=float(noise_scale),
@@ -356,6 +402,42 @@ def tps_step(
         )
         candidate_sigmas = _sigmas_list(candidate)
         shoot_k = 0
+    elif mode == "particle_gibbs":
+        if shoot_index is None:
+            if L == 0:
+                k = 0
+            elif L == 1:
+                k = 1
+            else:
+                k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
+        else:
+            k = int(shoot_index)
+        shoot_k = k
+        from tps_cofolding.evaluation.tps.particle_gibbs import particle_gibbs_shoot
+
+        pg = particle_gibbs_shoot(
+            kernel,
+            current_path,
+            shoot_k=k,
+            n_particles=int(n_particles),
+            opes_bias=opes_bias,
+            cv_fn=cv_fn,
+            score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
+            ess_threshold=float(pg_ess_threshold),
+            ancestor_sampling=bool(pg_ancestor_sampling),
+            rng=rng,
+            splice_fn=_splice_path,
+        )
+        candidate = pg.path
+        candidate_sigmas = _sigmas_list(candidate)
+        if step_diag is not None:
+            step_diag["shoot_mode"] = "particle_gibbs"
+            step_diag["pg_selected_index"] = int(pg.selected_index)
+            step_diag["pg_n_particles"] = int(pg.n_particles)
+            step_diag["pg_log_weights"] = [
+                float(x) for x in pg.log_weights.detach().cpu().tolist()
+            ]
     else:
         if shoot_index is None:
             if L == 0:
@@ -412,7 +494,15 @@ def tps_step(
     clash_new = (
         _terminal_clash_count(candidate.terminal) if step_diag is not None else None
     )
-    if use_bias:
+    if mode == "particle_gibbs":
+        # Invariance lives in the weighted draw — always commit the selected path.
+        accepted = True
+        log_ratio = 0.0
+        if use_bias:
+            cv_new = cv_fn(candidate.terminal)
+        if step_diag is not None:
+            step_diag["pg_committed"] = True
+    elif use_bias:
         cv_new = cv_fn(candidate.terminal)
         if is_composite:
             aux_old = _aux_dict_from_cv(

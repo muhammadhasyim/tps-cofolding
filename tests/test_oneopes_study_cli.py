@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml, run_oneopes_study
 from tps_cofolding.paths import repo_root

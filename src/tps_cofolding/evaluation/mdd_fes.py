@@ -30,6 +30,9 @@ from tps_cofolding.evaluation.fes_smoothing import (
     plot_fes_comparison,
     save_multimethod_npz_fields,
 )
+from tps_cofolding.paths import coerce_repo_root
+from tps_cofolding.paths import resolve_repo_path as _resolve_repo_path
+from tps_cofolding.paths import repo_root as _repo_root
 
 CvName = Literal["rg", "ligand_rmsd", "ligand_contacts"]
 CvReference = Literal["boltz_x1", "mdtraj"]
@@ -65,7 +68,7 @@ __all__ = [
     "MDD_DEFAULT_STRIDE",
 ]
 
-_REPO_ROOT = __import__("tps_cofolding.paths", fromlist=["repo_root"]).repo_root()
+_REPO_ROOT = _repo_root()
 _KBT_300K_KJ_MOL = 8.314462618e-3 * 300.0  # kJ/mol at 300 K
 # MDD trajectories are ~2k frames vs ~40k for GB99dms; use coarser grids and broader smoothing.
 MDD_DEFAULT_STRIDE = 1
@@ -121,13 +124,20 @@ class TargetFesResult:
     methods: tuple[FesMethod, ...] = ("histogram", "kde", "gpr")
 
 
-def resolve_repo_path(path: str | Path, *, repo_root: Path | str | None = None) -> Path:
-    """Resolve a repo-relative path to an absolute filesystem path."""
-    root = Path(repo_root) if repo_root is not None else _REPO_ROOT
-    candidate = Path(path)
-    if candidate.is_absolute():
-        return candidate
-    return (root / candidate).resolve()
+def resolve_repo_path(
+    path: str | Path,
+    *,
+    root: Path | str | None = None,
+    repo_root: Path | str | None = None,
+    repo_root_path: Path | str | None = None,
+) -> Path:
+    """Compatibility wrapper around :func:`tps_cofolding.paths.resolve_repo_path`."""
+    base = coerce_repo_root(
+        root=root,
+        repo_root=repo_root,
+        repo_root_path=repo_root_path,
+    )
+    return _resolve_repo_path(path, root=base if base is not None else _REPO_ROOT)
 
 
 def load_trajectory(
@@ -728,8 +738,8 @@ def load_native_coords_angstrom(
     repo_root: Path | str | None = None,
 ) -> np.ndarray:
     """Load native ``X_1*`` coordinates (Å) from BM target cache ``{name}_native_x1.npz``."""
-    from tps_cofolding.training.bm_target_pdb import load_x1_cache
-    from tps_cofolding.training.bm_target_pool import resolve_bm_target_cache_path
+    from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
+    from tps_cofolding.data.native_targets.bm_target_pool import resolve_bm_target_cache_path
 
     root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     cache_path = resolve_bm_target_cache_path(root / cache_dir, target_name)
@@ -1015,6 +1025,6 @@ def estimate_mdd_model_fes_from_coords(
 
 def load_reference_fes_npz(path: str | Path) -> dict[str, np.ndarray | float | str]:
     """Load reference FES NPZ written by ``save_fes_artifacts``."""
-    from tps_cofolding.evaluation.gb99dms_fes import load_reference_fes_npz as _load
+    from tps_cofolding.evaluation.fes_reference import load_reference_fes_npz as _load
 
     return _load(path)

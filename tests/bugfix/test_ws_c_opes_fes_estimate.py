@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tps_cofolding.evaluation.gb99dms_fes import TargetFesResult as Gb99Result
+from tps_cofolding.evaluation.fes_reference import TargetFesResult as Gb99Result
 from tps_cofolding.evaluation.mdd_fes import TargetFesResult as MddResult
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
     OpesKernelFesResult,

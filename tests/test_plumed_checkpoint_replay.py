@@ -6,7 +6,7 @@ import pytest
 
 from tps_cofolding.physics.bias.plumed_md import PlumedMDSession
 
-from tests.plumed_helpers import pytestmark_plumed, requires_plumed
+from tests.plumed_helpers import requires_plumed
 
 
 @requires_plumed

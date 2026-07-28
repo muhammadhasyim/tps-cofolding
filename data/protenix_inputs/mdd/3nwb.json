@@ -1,0 +1,20 @@
+[
+  {
+    "name": "3nwb",
+    "sequences": [
+      {
+        "proteinChain": {
+          "sequence": "DTKEQRILRYVQQNAKPGDPQSVLEAIDTYCTQKEWAMNVGDAKGQIMDAVIREYSPSLVLELGAYCGYSAVRMARLLQPGARLLTMEMNPDYAAITQQMLNFAGLQDKVTILNGASQDLIPQLKKKYDVDTLDMVFLDHWKDRYLPDTLLLEKCGLLRKGTVLLADNVIVPGTPDFLAYVRGSSSFECTHYSSYLEYMKVVDGLEKAIYQGP",
+          "count": 1
+        }
+      },
+      {
+        "ligand": {
+          "ligand": "CCD_659",
+          "count": 1
+        }
+      }
+    ],
+    "covalent_bonds": []
+  }
+]

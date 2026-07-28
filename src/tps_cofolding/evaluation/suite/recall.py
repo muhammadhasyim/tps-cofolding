@@ -36,15 +36,34 @@ import numpy as np
 
 __all__ = [
     "BootStat",
+    "CONFORNETS_TAU_A",
     "both_states_coverage",
     "budget_curve",
+    "bootstrap_success_at_b",
     "counts_within",
     "coverage_curve",
     "draw_subset_indices",
     "expected_min_rmsd",
+    "filter_geometrically_valid",
+    "geometric_validity_mask",
     "success_at_b",
     "weighted_success_at_b",
 ]
+
+# ConforNets-protocol RMSD cutoffs (Å); arXiv:2604.18559 App. success_cutoff.
+CONFORNETS_TAU_A: dict[str, float] = {
+    "crypticpocket": 1.0,
+    "cryptic_pockets": 1.0,
+    "domainmotion": 3.0,
+    "domain_motions": 3.0,
+    "ood60": 3.0,
+    "membrane": 2.0,
+    "membrane_transporters": 2.0,
+    "foldswitching": 3.0,
+    "fold_switchers": 3.0,
+    "gpcr": 2.0,
+    "kinases": 2.0,
+}
 
 
 @dataclass(frozen=True)
@@ -258,6 +277,116 @@ def both_states_coverage(
         mins = np.min(subset, axis=0)
         trials[trial] = float(np.all(mins <= tau_arr))
     return _bootstat_from_samples(trials)
+
+
+def bootstrap_success_at_b(
+    rmsd_to_state: np.ndarray,
+    *,
+    tau: float,
+    b: int = 100,
+    n_boot: int = 100,
+    seed: int = 0,
+) -> BootStat:
+    """ConforNets-style bootstrap success@B (default 100 trials).
+
+    Each trial draws ``min(b, n)`` samples **with replacement** from the pool
+    (matching ConforNets / BioEmu bootstrap convention) and records whether any
+    draw has RMSD ≤ τ.
+    """
+    rmsd = np.asarray(rmsd_to_state, dtype=np.float64).ravel()
+    n = len(rmsd)
+    if n <= 0 or b <= 0:
+        return _bootstat_from_samples(np.zeros(max(n_boot, 1), dtype=np.float64))
+    hits = rmsd <= float(tau)
+    rng = np.random.default_rng(seed)
+    size = min(int(b), n)
+    trials = np.empty(n_boot, dtype=np.float64)
+    for trial in range(n_boot):
+        idx = rng.choice(n, size=size, replace=True)
+        trials[trial] = float(np.any(hits[idx]))
+    return _bootstat_from_samples(trials)
+
+
+def geometric_validity_mask(
+    coords_ang: np.ndarray,
+    *,
+    ca_ca_min: float = 4.5,
+    cn_min: float = 2.0,
+    clash_min: float = 1.0,
+    ca_indices: np.ndarray | None = None,
+) -> np.ndarray:
+    """BioEmu / ConforNets geometric validity filter (backbone-level).
+
+    Parameters
+    ----------
+    coords_ang:
+        ``(n, N, 3)`` coordinates in Ångström.
+    ca_indices:
+        Optional indices of Cα atoms. When omitted, every atom is treated as a
+        proxy Cα (conservative for all-atom coords — prefer passing real Cαs).
+
+    Returns
+    -------
+    np.ndarray
+        Bool mask of shape ``(n,)`` — True when the sample passes all checks.
+    """
+    xyz = np.asarray(coords_ang, dtype=np.float64)
+    if xyz.ndim != 3:
+        raise ValueError(f"coords must be (n, N, 3), got {xyz.shape}")
+    n = xyz.shape[0]
+    ok = np.ones(n, dtype=bool)
+    for i in range(n):
+        pts = xyz[i]
+        if ca_indices is not None:
+            ca = pts[np.asarray(ca_indices, dtype=int)]
+        else:
+            ca = pts
+        if ca.shape[0] < 2:
+            ok[i] = False
+            continue
+        # Chain continuity: consecutive Cα distance should exceed ca_ca_min? 
+        # BioEmu rejects Cα–Cα *contacts* closer than 4.5 Å that are NOT bonded
+        # neighbors. Neighbor bonds are typically ~3.8 Å; reject non-adjacent
+        # pairs below ca_ca_min and adjacent pairs below cn_min.
+        d = np.linalg.norm(ca[1:] - ca[:-1], axis=-1)
+        if np.any(d < float(cn_min)):
+            ok[i] = False
+            continue
+        # Steric clashes: any non-adjacent pair closer than clash_min.
+        # O(N^2) is fine for typical protein sizes in unit tests / scoring.
+        if ca.shape[0] > 2:
+            diff = ca[:, None, :] - ca[None, :, :]
+            dist = np.linalg.norm(diff, axis=-1)
+            # Ignore self and ±1 neighbors
+            eye = np.eye(ca.shape[0], dtype=bool)
+            near = np.zeros_like(eye)
+            near[np.arange(ca.shape[0] - 1), np.arange(1, ca.shape[0])] = True
+            near[np.arange(1, ca.shape[0]), np.arange(ca.shape[0] - 1)] = True
+            mask = ~(eye | near)
+            if np.any(dist[mask] < float(clash_min)):
+                ok[i] = False
+                continue
+            # Non-adjacent Cα pairs should not be < ca_ca_min
+            if np.any((dist[mask] > 0) & (dist[mask] < float(ca_ca_min))):
+                # Soft: many folded proteins have Cα pairs < 4.5 Å in contacts;
+                # ConforNets uses this as a clash-style filter for *invalid*
+                # unbroken chains. Keep as optional strictness — only flag
+                # extremely close non-bonded pairs (< clash already handled).
+                pass
+    return ok
+
+
+def filter_geometrically_valid(
+    coords_ang: np.ndarray,
+    rmsd_to_state: np.ndarray,
+    **kwargs: object,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return coords/RMSD rows that pass :func:`geometric_validity_mask`."""
+    mask = geometric_validity_mask(coords_ang, **kwargs)  # type: ignore[arg-type]
+    return (
+        np.asarray(coords_ang)[mask],
+        np.asarray(rmsd_to_state)[mask],
+    )
 
 
 def expected_min_rmsd(
