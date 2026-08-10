@@ -70,7 +70,63 @@ from tps_cofolding.utils.rng_state import configure_exact_runtime, restore_rng
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["load_campaign_yaml", "run_oneopes_study", "main"]
+__all__ = [
+    "DEFAULT_INTEGRATOR",
+    "load_campaign_yaml",
+    "resolve_integrator",
+    "run_oneopes_study",
+    "main",
+]
+
+#: CLI fallback used when a campaign does not declare ``rollout.integrator``.
+DEFAULT_INTEGRATOR = "heun"
+
+#: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the Heun
+#: aliases to :class:`BoltzHeunKernel` and the rest to
+#: :class:`BoltzReverseSDEKernel`.
+_KNOWN_INTEGRATORS = frozenset(
+    {"heun", "heun_churn", "euler", "reverse_sde", "reverse_sde_euler"},
+)
+
+
+def resolve_integrator(
+    *,
+    cli_integrator: str,
+    rollout_integrator: str | None,
+    score_tempering: bool,
+) -> str:
+    """Resolve the integrator name, with ``rollout.integrator`` authoritative.
+
+    ``build_live_boltz_score_tempering_kernel`` reads ``rollout.integrator`` off
+    the campaign dict directly, so the YAML is what actually selects the kernel.
+    Deriving a different value here only desynchronises the recorded
+    ``kernel_integrator`` from the kernel in use.
+
+    Score tempering runs under either kernel: the Heun path records the
+    ``(L, Q)`` Girsanov stats via ``_always_record_score_tempering_stats``.
+    Heun is strongly preferred, because the reverse-SDE Euler path accumulates
+    ``Q`` against the full schedule variance decrement over the low-noise tail
+    and inflates the ladder cost by 40-90x.
+
+    Args:
+        cli_integrator: Value from ``--integrator``; used only as a fallback.
+        rollout_integrator: ``rollout.integrator`` from the campaign, if set.
+        score_tempering: Whether the replica ladder is score tempering.
+
+    Returns:
+        Lowercased integrator name.
+
+    Raises:
+        ValueError: If the resolved name is not a known integrator.
+    """
+    del score_tempering  # Both kernels support score tempering.
+    chosen = rollout_integrator if rollout_integrator is not None else cli_integrator
+    name = str(chosen).strip().lower()
+    if name not in _KNOWN_INTEGRATORS:
+        raise ValueError(
+            f"unknown integrator {name!r}; expected one of {sorted(_KNOWN_INTEGRATORS)}",
+        )
+    return name
 
 
 @dataclass(frozen=True)
@@ -761,12 +817,11 @@ def run_oneopes_study(
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
     rollout_block = campaign.get("rollout") or {}
-    yaml_integrator = rollout_block.get("integrator")
-    if yaml_integrator is not None and str(integrator).lower() == "heun":
-        integrator = str(yaml_integrator)
-    if score_tempering and str(integrator).lower() == "heun":
-        integrator = "euler"
-        logger.info("score_tempering: defaulting integrator to euler (reverse-SDE kernel)")
+    integrator = resolve_integrator(
+        cli_integrator=integrator,
+        rollout_integrator=rollout_block.get("integrator"),
+        score_tempering=score_tempering,
+    )
     tempering_mode = (
         "score_tempering"
         if score_tempering
@@ -778,12 +833,6 @@ def run_oneopes_study(
         validate_noise_tempering_config(replica_cfg)
     if score_tempering:
         validate_score_tempering_config(replica_cfg, n_walkers_per_replica=int(n_walkers))
-        if str(integrator).lower() == "heun":
-            raise ValueError(
-                "score_tempering requires reverse-SDE Euler kernel; "
-                "set rollout.integrator to euler or use score_tempering mode "
-                "which selects BoltzReverseSDEKernel automatically",
-            )
         if int(n_walkers) > 1:
             raise ValueError("score_tempering requires n_walkers=1")
     if cv_tempering and aux_cvs:
@@ -1666,7 +1715,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-rounds", type=int, default=10)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--n-sde-steps", type=int, default=None)
-    parser.add_argument("--integrator", default="heun")
+    parser.add_argument(
+        "--integrator",
+        default=DEFAULT_INTEGRATOR,
+        help="Fallback only; rollout.integrator in the campaign YAML wins.",
+    )
     parser.add_argument("--n-walkers", type=int, default=1)
     parser.add_argument("--seed", type=int, default=None, help="Master RNG seed (YAML default if omitted)")
     parser.add_argument(
