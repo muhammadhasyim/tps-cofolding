@@ -1,0 +1,213 @@
+"""Guardrails for the prod-track OneOPES campaigns.
+
+The Aug-2026 prod retune dropped pooled reweighting ESS/n from ~0.15 to
+~0.001 across every showcase cell. Post-mortem on ~200 checkpoint dumps in
+``outputs/`` isolated two independent causes, and the assertions here lock
+both of them down.
+
+**Score-tempering Girsanov cost.** A path sampled at ``score_scale = s``
+carries the Radon-Nikodym log-weight
+
+.. math::
+
+    \\log W = \\sum_k \\left[-\\delta L_k + \\tfrac{1}{2}\\delta^2 Q_k\\right],
+    \\qquad \\delta = s - 1,
+
+with :math:`Q_k = c(\\sigma_k)^2 h_k \\lVert \\text{score}_k \\rVert^2`. Since
+:math:`\\mathbb{E}[L_k] = 0` under the proposal, the mean cost is
+:math:`\\langle \\log W \\rangle \\approx -K(1-s)^2` for a run-specific
+constant :math:`K = \\tfrac{1}{2}\\sum_k Q_k`.
+
+``BoltzHeunKernel`` accumulates :math:`Q` against the small Karras churn
+variance and gates tempering off over most of the trajectory, giving
+:math:`K \\approx 0.1`-:math:`11`. ``BoltzReverseSDEKernel`` uses the full
+schedule variance decrement :math:`h_k = \\sigma_k^2 - \\sigma_{k+1}^2` and
+ramps ``tempering_schedule_c`` to 1 over the low-noise tail where the score
+:math:`(\\hat{x} - x)/\\sigma^2` is largest, giving :math:`K \\approx 19`-:math:`560`.
+Measured on matched target/model pairs: cryptic 10.6 -> 457, 1a9u 7.8 -> 439,
+1qy1 4.3 -> 207. At ``K = 450`` the far rung of the ``1.0 -> 0.6`` ladder costs
+~72 kBT instead of ~1.5 kBT, so replicas 1-7 carry no usable weight and pooled
+ESS pins near ``n_replicas`` absolute samples no matter how long the run goes.
+
+**Bias freezing.** Dropping ``update_until`` left ``frozen_bias_kbt`` unset on
+100% of prod samples (36% under Stage-B), so reweighting ran against a live,
+still-growing bias rather than a static one.
+
+References: Invernizzi & Parrinello, *J. Phys. Chem. Lett.* **11**, 2731 (2020)
+(OPES); Karras et al., *NeurIPS* **35**, 26565 (2022) (EDM Heun sampler).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+STUDIES = Path("data/campaigns/studies")
+
+#: Prod-track campaigns, keyed by target stem.
+PROD_YAMLS: dict[str, str] = {
+    "chignolin": "oneopes_chignolin_score_tempering_prod.yaml",
+    "cryptic": "oneopes_cryptic_score_tempering_prod.yaml",
+    "kinase_dfg": "oneopes_kinase_dfg_score_tempering_prod.yaml",
+    "mdd_1a9u": "oneopes_mdd_1a9u_score_tempering_prod.yaml",
+    "mek1_fzc": "oneopes_mek1_fzc_score_tempering_prod.yaml",
+}
+
+#: Round budget the prod track is tuned for (deposit, freeze, then produce).
+ROUND_BUDGET = 20_000
+
+#: Deposition rounds before the OPES bias freezes.
+UPDATE_UNTIL = 8_000
+
+#: Deposition stride. Kept aggressive: ``pace`` never enters the reweighting
+#: weight, so it buys bias-convergence speed for free. Also the value
+#: ``scripts/showcase_watchdog_status.py`` gates on.
+EXPECTED_PACE = 10
+
+#: Upper bounds that keep the OPES bias off its ceiling. Prod ran barrier
+#: 40-80 and saturated: confornet_phi/cryptic sat at -19.94 +/- 0.15 kBT
+#: across 27k samples, i.e. a flat bias carrying no FES structure.
+MAX_BARRIER = 35.0
+MAX_BIASFACTOR = 8.0
+
+#: Ladder validated at K ~ 8-11 (Heun). Widening it past 0.6 re-inflates the
+#: quadratic Girsanov cost.
+EXPECTED_SCORE_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6)
+
+
+def _load(stem: str) -> dict:
+    path = STUDIES / PROD_YAMLS[stem]
+    assert path.is_file(), f"missing prod campaign: {path}"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(params=sorted(PROD_YAMLS), ids=sorted(PROD_YAMLS))
+def prod_campaign(request: pytest.FixtureRequest) -> tuple[str, dict]:
+    return request.param, _load(request.param)
+
+
+def test_prod_uses_heun_kernel(prod_campaign: tuple[str, dict]) -> None:
+    """reverse_sde_euler inflates the tempering Girsanov cost by 40-90x."""
+    stem, cfg = prod_campaign
+    integrator = str((cfg.get("rollout") or {}).get("integrator", "")).lower()
+    assert integrator in {"heun", "heun_churn"}, (
+        f"{stem}: rollout.integrator={integrator!r}; score tempering under "
+        "reverse_sde_euler pins pooled ESS near n_replicas absolute samples"
+    )
+
+
+def test_prod_freezes_bias_before_production(prod_campaign: tuple[str, dict]) -> None:
+    """Production reweighting needs a static V_frozen, not a growing bias."""
+    stem, cfg = prod_campaign
+    params = cfg["bias"]["params"]
+    assert "update_until" in params, (
+        f"{stem}: no update_until; frozen_bias_kbt is never recorded and "
+        "reweighting runs against a live bias"
+    )
+    update_until = int(params["update_until"])
+    assert update_until == UPDATE_UNTIL, f"{stem}: update_until={update_until}"
+    assert update_until < ROUND_BUDGET, (
+        f"{stem}: bias would still be depositing at the {ROUND_BUDGET}-round budget"
+    )
+
+
+def test_burnin_discards_exactly_the_deposition_phase(
+    prod_campaign: tuple[str, dict],
+) -> None:
+    """Samples taken while the bias grew are not valid production samples."""
+    stem, cfg = prod_campaign
+    expected = UPDATE_UNTIL / ROUND_BUDGET
+    fes = cfg["study"]["fes"]
+    assert fes["burnin_fraction"] == pytest.approx(expected), stem
+    assert fes["model_fes"]["burnin_fraction"] == pytest.approx(expected), stem
+
+
+def test_bias_stays_off_its_ceiling(prod_campaign: tuple[str, dict]) -> None:
+    """Barrier/biasfactor bounded so the bias tracks the FES instead of saturating."""
+    stem, cfg = prod_campaign
+    params = cfg["bias"]["params"]
+    assert params["barrier"] <= MAX_BARRIER, f"{stem}: barrier={params['barrier']}"
+    assert params["biasfactor"] <= MAX_BIASFACTOR, (
+        f"{stem}: biasfactor={params['biasfactor']}"
+    )
+    assert params["max_bias_height_kbt"] == pytest.approx(1.0), (
+        f"{stem}: per-kernel height cap keeps single deposits from spiking the weights"
+    )
+
+
+def test_deposition_stays_aggressive(prod_campaign: tuple[str, dict]) -> None:
+    """``pace`` is the free speed knob: it never enters the reweighting weight."""
+    stem, cfg = prod_campaign
+    assert int(cfg["bias"]["pace"]) == EXPECTED_PACE, stem
+    assert float(cfg["study"]["reshuffle_prob"]) == pytest.approx(0.35), stem
+
+
+def test_score_scale_ladder_unchanged(prod_campaign: tuple[str, dict]) -> None:
+    """Cost scales as (1-s)^2, so widening the ladder is quadratically expensive."""
+    stem, cfg = prod_campaign
+    replicas = cfg["replicas"]
+    assert replicas["mode"] == "score_tempering", stem
+    scales = tuple(float(c["score_scale"]) for c in replicas["configs"])
+    assert scales == EXPECTED_SCORE_SCALES, f"{stem}: {scales}"
+
+
+def test_checkpoint_cadence_resolves_the_budget(
+    prod_campaign: tuple[str, dict],
+) -> None:
+    """At least 8 checkpoints across the budget so FES QC can track convergence."""
+    stem, cfg = prod_campaign
+    interval = int(cfg["study"]["checkpoint"]["interval_rounds"])
+    assert ROUND_BUDGET // interval >= 8, f"{stem}: interval_rounds={interval}"
+
+
+def test_dump_sigma_matches_production_sample_count() -> None:
+    """Prod shrank KDE sigma while cutting the budget; that makes a noisy FES.
+
+    A 20k-round budget with an 8k freeze leaves ~1.7k pooled production
+    samples, so the Stage-B smoothing widths are restored.
+    """
+    expected = {
+        "cryptic": [0.15, 0.15],
+        "kinase_dfg": [0.12, 0.12],
+        "mdd_1a9u": [0.15, 10.0],
+        "mek1_fzc": [0.15, 40.0],
+    }
+    for stem, sigma in expected.items():
+        cfg = _load(stem)
+        assert cfg["study"]["fes"]["dump_sigma"] == pytest.approx(sigma), stem
+
+
+def test_per_replica_bias_scale_ladder_restored() -> None:
+    """bias_scale aids barrier crossing and never enters the path weight."""
+    for stem in ("chignolin", "cryptic", "mdd_1a9u"):
+        cfg = _load(stem)
+        scales = [c.get("bias_scale") for c in cfg["replicas"]["configs"]]
+        assert all(s is not None for s in scales), f"{stem}: {scales}"
+        assert scales == sorted(scales), f"{stem}: ladder must be non-decreasing"
+        assert max(scales) > min(scales), f"{stem}: degenerate ladder {scales}"
+
+
+def test_girsanov_cost_is_quadratic_in_ladder_offset() -> None:
+    """``log W = -delta L + 0.5 delta^2 Q`` underpins the ladder-cost budget.
+
+    With ``L = 0`` the cost is exactly ``0.5 delta^2 Q``, which is why moving
+    the far rung from 0.6 to 0.8 cuts the cost 4x.
+    """
+    import torch
+
+    from tps_cofolding.physics.tilt import score_tempering_log_weight_from_stats
+
+    linear = torch.zeros(4, dtype=torch.float64)
+    quadratic = torch.full((4,), 0.5, dtype=torch.float64)
+    total_q = float(quadratic.sum())
+
+    assert score_tempering_log_weight_from_stats(linear, quadratic, 1.0) == 0.0
+    for scale in (0.95, 0.9, 0.8, 0.6):
+        got = score_tempering_log_weight_from_stats(linear, quadratic, scale)
+        assert got == pytest.approx(0.5 * (scale - 1.0) ** 2 * total_q)
+
+    far = score_tempering_log_weight_from_stats(linear, quadratic, 0.6)
+    near = score_tempering_log_weight_from_stats(linear, quadratic, 0.8)
+    assert far == pytest.approx(4.0 * near)
