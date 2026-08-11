@@ -74,6 +74,7 @@ __all__ = [
     "assign_sample_epochs",
     "discover_bias_epochs",
     "epoch_bias_kbt_fn",
+    "epoch_reweight_inputs",
     "integrated_autocorrelation_time",
     "write_bias_epoch_snapshot",
 ]
@@ -236,6 +237,33 @@ def epoch_bias_kbt_fn(
         return (values / float(bias.kbt)).detach().cpu().numpy().astype(np.float64)
 
     return bias_kbt
+
+
+def epoch_reweight_inputs(
+    rows: Sequence[ReplicaCVSample | dict[str, Any]],
+    root: Path | str,
+    *,
+    device: str = "cpu",
+    threshold: float = DEFAULT_ADIABATICITY_THRESHOLD,
+) -> dict[str, Any]:
+    """Assemble the epoch arguments that the pooled FES writer takes.
+
+    Spreads into
+    :func:`~tps_cofolding.evaluation.tps.oneopes_fes.write_pooled_reweight_fes`.
+    Returns an empty mapping when a run archived no snapshots, which leaves the
+    estimator in its single-epoch freeze-then-static reading rather than
+    failing.
+    """
+    epochs = discover_bias_epochs(root)
+    if len(epochs) < 2:
+        return {}
+    return {
+        "sample_epochs": assign_sample_epochs(rows, epochs),
+        "bias_kbt_fn": epoch_bias_kbt_fn(epochs, device=device),
+        "adiabaticity": adiabaticity_report(
+            rows, epochs, threshold=threshold, device=device,
+        ),
+    }
 
 
 def integrated_autocorrelation_time(series: Sequence[float] | np.ndarray) -> float:

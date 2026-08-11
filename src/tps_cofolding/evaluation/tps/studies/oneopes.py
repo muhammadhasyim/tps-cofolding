@@ -44,6 +44,7 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
 )
 from tps_cofolding.evaluation.tps.bias_epochs import (
     BIAS_EPOCH_DIRNAME,
+    epoch_reweight_inputs,
     write_bias_epoch_snapshot,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
@@ -729,6 +730,29 @@ def _build_cv_umbrella_stacks(
     return explore_biases, aux_list
 
 
+def _mbar_fes_kwargs(
+    samples: Sequence[Any],
+    root: Path,
+    *,
+    estimator: str,
+    replica_ladder: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Extra arguments the pooled FES writer needs under the MBAR estimator.
+
+    Empty under the default estimator, so the per-replica path does no work it
+    did not do before. Diagnostics that fail to assemble are dropped rather
+    than raised: the writer falls back on its own and records why.
+    """
+    if estimator != "mbar":
+        return {}
+    kwargs: dict[str, Any] = {"replica_ladder": list(replica_ladder)}
+    try:
+        kwargs.update(epoch_reweight_inputs(samples, root))
+    except Exception as exc:  # noqa: BLE001 — optional diagnostic
+        logger.warning("bias epoch inputs unavailable for MBAR FES: %s", exc)
+    return kwargs
+
+
 def _maybe_write_bias_epoch(
     probe: Any,
     root: Path,
@@ -1406,6 +1430,7 @@ def run_oneopes_study(
         )
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
         bias_epoch_stride = int(fes_cfg_live.get("bias_epoch_stride", 0) or 0)
+        fes_estimator = str(fes_cfg_live.get("estimator", "per_replica"))
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
             if dump_cvs:
@@ -1473,6 +1498,13 @@ def run_oneopes_study(
                         ),
                         tempering_mode=tempering_mode,
                         normalize_per_replica=should_normalize_per_replica(tempering_mode),
+                        estimator=fes_estimator,
+                        **_mbar_fes_kwargs(
+                            ckpt_samples,
+                            out,
+                            estimator=fes_estimator,
+                            replica_ladder=replica_ladder,
+                        ),
                     )
                     if written is not None:
                         logger.info(
@@ -1707,6 +1739,13 @@ def run_oneopes_study(
                 ),
                 tempering_mode=tempering_mode,
                 normalize_per_replica=should_normalize_per_replica(tempering_mode),
+                estimator=str(fes_cfg.get("estimator", "per_replica")),
+                **_mbar_fes_kwargs(
+                    fes_samples,
+                    out,
+                    estimator=str(fes_cfg.get("estimator", "per_replica")),
+                    replica_ladder=replica_ladder,
+                ),
             )
             if fes_summary is not None:
                 logger.info(

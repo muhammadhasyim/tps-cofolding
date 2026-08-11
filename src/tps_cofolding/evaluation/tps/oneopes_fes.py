@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -576,6 +576,68 @@ def compute_replica0_reweight_fes(
     return out
 
 
+def _mbar_pooled_weights(
+    rows: Sequence[ReplicaCVSample],
+    *,
+    burnin_fraction: float,
+    replica_ladder: Sequence[Mapping[str, Any]] | None,
+    sample_epochs: Sequence[int] | None,
+    bias_kbt_fn: Any,
+) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
+    """Solve MBAR over the retained rows, or explain why it could not be done.
+
+    Burn-in is applied *before* the solve rather than after: MBAR's state
+    occupancies ``N_k`` are part of the estimator, so discarded samples must
+    not be counted into them.
+
+    Returns
+    -------
+    tuple
+        Full-length log weights (``-inf`` through the burn-in), the diagnostic
+        keys to merge into the FES payload, and a fallback reason when the
+        solve was not possible.
+    """
+    # Deferred: mbar_states imports the sample types from this module, so a
+    # top-level import here would close the cycle.
+    from tps_cofolding.evaluation.tps.mbar_states import (
+        MissingPathStatistics,
+        solve_pooled_mbar,
+    )
+
+    if not replica_ladder:
+        return None, {}, "no resolved replica ladder available for MBAR states"
+
+    n = len(rows)
+    start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+    kept = rows[start:]
+    if not kept:
+        return None, {}, f"burn-in ({burnin_fraction:.0%}) discards all {n} samples"
+    epochs = None if sample_epochs is None else list(sample_epochs)[start:]
+
+    try:
+        result = solve_pooled_mbar(
+            kept,
+            ladder=replica_ladder,
+            sample_epochs=epochs,
+            bias_kbt_fn=bias_kbt_fn,
+        )
+    except (MissingPathStatistics, ValueError) as exc:
+        return None, {}, str(exc)
+
+    log_w = np.full(n, -np.inf, dtype=np.float64)
+    log_w[start:] = result.log_weights
+    diagnostics = {
+        "mbar_free_energies_kbt": result.free_energies.tolist(),
+        "mbar_ess_over_n": float(result.ess_over_n),
+        "mbar_overlap_min": float(result.overlap_min),
+        "mbar_n_states": int(result.states.n_states),
+        "mbar_n_samples_per_state": result.states.n_k.astype(int).tolist(),
+        "mbar_converged": bool(result.solution.converged),
+        "mbar_gradient_norm": float(result.solution.gradient_norm),
+    }
+    return log_w, diagnostics, None
+
+
 def write_pooled_reweight_fes(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
     *,
@@ -590,22 +652,71 @@ def write_pooled_reweight_fes(
     period: float | None = None,
     tempering_mode: str | None = None,
     normalize_per_replica: bool = True,
+    estimator: str = "per_replica",
+    replica_ladder: Sequence[Mapping[str, Any]] | None = None,
+    sample_epochs: Sequence[int] | None = None,
+    bias_kbt_fn: Any = None,
+    adiabaticity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Write canonical pooled (or replica-0) 1-D reweight FES JSON.
 
     Used both at study end and from the checkpoint hook so live runs expose
     ``all_replicas_*_reweight_fes.json`` without waiting for completion.
+
+    Parameters
+    ----------
+    estimator :
+        ``"per_replica"`` (default) gives every rung equal total weight.
+        ``"mbar"`` solves the multi-state estimator over ``(rung, epoch)``
+        states instead; see
+        :mod:`tps_cofolding.evaluation.tps.mbar_states`. The default is
+        deliberately unchanged so runs already in flight keep their outputs.
+    replica_ladder, sample_epochs, bias_kbt_fn :
+        MBAR inputs; see
+        :func:`~tps_cofolding.evaluation.tps.mbar_states.build_reduced_potential_matrix`.
+        Ignored under the per-replica estimator.
+    adiabaticity :
+        Report from
+        :func:`~tps_cofolding.evaluation.tps.bias_epochs.adiabaticity_report`,
+        recorded verbatim so epoch-MBAR results carry their own validity check.
+
+    Notes
+    -----
+    When ``estimator="mbar"`` cannot be honoured -- no ladder, or samples that
+    predate the persisted path statistics -- the writer falls back to the
+    per-replica estimator and records ``estimator_fallback_reason`` rather than
+    failing the run or silently producing a different surface.
     """
+    if estimator not in ("per_replica", "mbar"):
+        raise ValueError(
+            f"estimator must be 'per_replica' or 'mbar'; got {estimator!r}",
+        )
     rows = filter_replica_samples(samples)
     if not rows:
         return None
     mode = tempering_mode or _resolve_tempering_mode(rows)
-    path_log_w = reweight_log_weights_for_samples(
-        rows,
-        kbt0=float(kbt),
-        tempering_mode=mode,
-        normalize_per_replica=bool(normalize_per_replica) and mode in PATH_TEMPERING_MODES,
-    )
+
+    extra: dict[str, Any] = {}
+    fallback_reason: str | None = None
+    path_log_w: np.ndarray | None = None
+    if estimator == "mbar":
+        path_log_w, extra, fallback_reason = _mbar_pooled_weights(
+            rows,
+            burnin_fraction=float(burnin_fraction),
+            replica_ladder=replica_ladder,
+            sample_epochs=sample_epochs,
+            bias_kbt_fn=bias_kbt_fn,
+        )
+    if path_log_w is None:
+        path_log_w = reweight_log_weights_for_samples(
+            rows,
+            kbt0=float(kbt),
+            tempering_mode=mode,
+            normalize_per_replica=(
+                bool(normalize_per_replica) and mode in PATH_TEMPERING_MODES
+            ),
+        )
+
     fes_summary = compute_replica0_reweight_fes(
         rows,
         cv_index=int(cv_index),
@@ -627,6 +738,12 @@ def write_pooled_reweight_fes(
     fes_summary.update(ess_meta)
     fes_summary["tempering_mode"] = mode
     fes_summary["normalize_per_replica"] = bool(normalize_per_replica)
+    fes_summary["estimator"] = "per_replica" if fallback_reason else estimator
+    if fallback_reason is not None:
+        fes_summary["estimator_fallback_reason"] = fallback_reason
+    fes_summary.update(extra)
+    if adiabaticity is not None:
+        fes_summary["adiabaticity"] = dict(adiabaticity)
     path = Path(out_path)
     atomic_write_json(
         path,
