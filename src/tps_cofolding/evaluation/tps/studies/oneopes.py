@@ -42,6 +42,10 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     try_write_replica0_cv_dump,
     validate_dump_cvs_known,
 )
+from tps_cofolding.evaluation.tps.bias_epochs import (
+    BIAS_EPOCH_DIRNAME,
+    write_bias_epoch_snapshot,
+)
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     replica_configs_from_campaign,
@@ -725,6 +729,45 @@ def _build_cv_umbrella_stacks(
     return explore_biases, aux_list
 
 
+def _maybe_write_bias_epoch(
+    probe: Any,
+    root: Path,
+    *,
+    mc_step: int,
+    stride: int,
+    bias_cv_names: Sequence[str] | None = None,
+) -> None:
+    """Archive the live bias when this checkpoint opens a new epoch.
+
+    Off unless ``fes.bias_epoch_stride`` is set, since only epoch-MBAR reads
+    these and an in-flight run should not start writing files it never used to.
+    The archive lives in the run root rather than the generation directory
+    because ``keep_last`` deletes generations, and an epoch's bias is needed
+    long after its generation is gone.
+    """
+    if int(stride) <= 0 or probe is None:
+        return
+    if not (hasattr(probe, "snapshot") and hasattr(probe, "save_state")):
+        return
+    epoch_index = int(mc_step) // int(stride)
+    directory = Path(root) / BIAS_EPOCH_DIRNAME
+    if (directory / f"epoch_{epoch_index:06d}.json").is_file():
+        return
+    write_bias_epoch_snapshot(
+        probe.snapshot(),
+        root,
+        epoch_index=epoch_index,
+        mc_step=int(mc_step),
+        bias_cv_names=bias_cv_names,
+    )
+    logger.info(
+        "Wrote bias epoch %d snapshot at mc_step=%d under %s",
+        epoch_index,
+        mc_step,
+        directory,
+    )
+
+
 def _build_shared_explore_stacks(
     replica_cfg: ReplicaExchangeConfig,
     *,
@@ -1362,6 +1405,7 @@ def run_oneopes_study(
             dump_cvs=dump_cvs,
         )
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
+        bias_epoch_stride = int(fes_cfg_live.get("bias_epoch_stride", 0) or 0)
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
             if dump_cvs:
@@ -1483,6 +1527,13 @@ def run_oneopes_study(
                                 snap_path,
                                 update_until,
                             )
+                    _maybe_write_bias_epoch(
+                        probe,
+                        out,
+                        mc_step=int(getattr(state, "completed_round", 0) or 0),
+                        stride=bias_epoch_stride,
+                        bias_cv_names=stored_cv_names_live,
+                    )
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.debug("bias saturation check skipped: %s", exc)
 
