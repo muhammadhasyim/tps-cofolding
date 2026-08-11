@@ -25,6 +25,8 @@
 \newcommand{\gopes}{\gamma_{\mathrm{OPES}}}  % OPES biasfactor
 \newcommand{\Wpath}{W}               % path Radon--Nikodym weight
 \newcommand{\csig}{c}                % tempering ramp c(\sigma)
+\newcommand{\cnoise}{c_\eta}         % noise_scale (churn std-dev multiplier)
+\newcommand{\dshift}{s}              % drift shift multiplier c_\eta^2\gamma-1
 
 \begin{document}
 
@@ -323,6 +325,47 @@ on the terminal frame) with the path correction from rescoring $(L,Q)$ at
 the swapped $\gscore$ (Alg.~\ref{alg:swap}). Even/odd staggering avoids
 deadlock. Shoot acceptance itself remains OPES-only: for fixed $\bias$,
 suffix path probabilities cancel under the exact $P^{(\gscore)}$ kernel.
+
+\paragraph{Joint $(\gscore,\cnoise)$ tempering.}
+Score tempering moves the churn mean at fixed variance; EDM noise tempering
+scales the churn variance at fixed drift. Both are corners of one family: with
+gated direction $d_k=\csig(\sigma_k)h_k s_k$ the tempered draw is
+$\eta_k\sim\mathcal N(\dshift d_k,\cnoise^2h_kI)$ with
+\[
+\dshift=\cnoise^2\gscore-1 .
+\]
+Its exact log Radon--Nikodym increment against the base $\mathcal N(0,h_kI)$ is
+\[
+\log\Wpath_k(\gscore,\cnoise)
+=D_k\log\cnoise+\tfrac12(\cnoise^{-2}-1)E_k
+-\frac{\dshift}{\cnoise^2}L_k+\frac{\dshift^2}{2\cnoise^2}Q_k,
+\]
+with $E_k=\lVert\eta_k\rVert^2/h_k$, $L_k=(\eta_k\!\cdot\!d_k)/h_k$,
+$Q_k=(d_k\!\cdot\!d_k)/h_k$ and $D_k=3n_{\mathrm{real}}$. Setting $\cnoise=1$
+recovers the $(L,Q)$ formula above; setting $\dshift=0$ recovers
+$D_k\log\cnoise+\tfrac12(1-\cnoise^2)\lVert Z_k\rVert^2$.
+
+\paragraph{Which ladder is a temperature.}
+The Einstein relation $D=k_BT/(m\zeta)$ sends $T\to\tau T$ to
+``variance $\times\,\tau$, drift unchanged'', i.e.\ drift multiplier
+$\cnoise^2\gscore=1$ with $\cnoise=\sqrt\tau$, $\gscore=1/\tau$, hence
+$\dshift=0$. So \texttt{fdt\_tempering} (and its
+\texttt{noise\_tempering\_edm} parameterisation) is thermodynamic temperature
+tempering, while \texttt{score\_tempering} --- drift moved at fixed variance ---
+is not: it is an exactly reweightable Girsanov tilt of the proposal and targets
+neither $P^{\gscore}$ nor $P^{1/\tau}$. The two differ sharply in cost. The
+drift tilt pays $\tfrac12(\gscore-1)^2\sum_kQ_k$, which the ramp
+$\csig(\sigma)$ keeps small; the temperature ladder pays
+\[
+\mathrm{KL}\;=\;\tfrac12 D\!\left(\cnoise^2-1-2\log\cnoise\right)
+\;\approx\; n_{\mathrm{churn}}D\,(\cnoise-1)^2,
+\]
+extensive in the atom count, so usable spacings are
+$\cnoise-1\lesssim(n_{\mathrm{churn}}D)^{-1/2}$ --- parts in a thousand, not
+percent. Because $(E_k,L_k,Q_k,D_k)$ are frozen path statistics, a stored path
+rescores at any $(\gscore,\cnoise)$, which is what makes cross-$\cnoise$ swaps
+in Alg.~\ref{alg:swap} well posed: whole paths, i.e.\ the extended state
+$(\Xpath,\boldsymbol\eta)$, are exchanged.
 
 \clearpage
 
