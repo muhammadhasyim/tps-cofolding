@@ -44,3 +44,19 @@ class MockDiffusion(torch.nn.Module):
 
     def preconditioned_network_forward(self, noised_atom_coords, sigma, network_condition_kwargs=None):
         return noised_atom_coords
+
+
+class ShrinkingMockDiffusion(MockDiffusion):
+    """Contracting denoiser, so the score -- and hence ``d_k`` -- is non-zero.
+
+    :class:`MockDiffusion` denoises to its own input, which makes the score
+    identically zero and any drift-tilt branch invisible. Denoising toward the
+    origin instead gives ``score = -(x / 2) / sigma^2``, which is enough to make
+    tempering mean shifts observable in tests.
+    """
+
+    def preconditioned_network_forward(
+        self, noised_atom_coords, sigma, network_condition_kwargs=None,
+    ):
+        del sigma, network_condition_kwargs
+        return 0.5 * noised_atom_coords

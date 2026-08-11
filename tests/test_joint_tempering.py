@@ -16,7 +16,7 @@ import math
 import pytest
 import torch
 
-from tests.mock_boltz_diffusion import MockDiffusion
+from tests.mock_boltz_diffusion import ShrinkingMockDiffusion
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.loop import _splice_path
@@ -51,22 +51,8 @@ _STEP = 2
 _N_STEPS = 5
 
 
-class _ShrinkingDenoiser(MockDiffusion):
-    """Non-identity denoiser so the score, and hence ``d_k``, is non-zero.
-
-    :class:`MockDiffusion` denoises to the input itself, which makes the score
-    identically zero and the mean-shift branch unobservable.
-    """
-
-    def preconditioned_network_forward(
-        self, noised_atom_coords, sigma, network_condition_kwargs=None,
-    ):
-        del sigma, network_condition_kwargs
-        return 0.5 * noised_atom_coords
-
-
 def _core(n_atoms: int = 4, n_real: int | None = None) -> BoltzSamplerCore:
-    mock = _ShrinkingDenoiser(device=torch.device("cpu"))
+    mock = ShrinkingMockDiffusion(device=torch.device("cpu"))
     atom_mask = torch.ones(1, n_atoms, dtype=torch.float32)
     if n_real is not None:
         atom_mask[:, n_real:] = 0.0
