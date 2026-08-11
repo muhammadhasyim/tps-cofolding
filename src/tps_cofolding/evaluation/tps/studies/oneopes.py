@@ -30,7 +30,11 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     validate_resume_target,
 )
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
-from tps_cofolding.evaluation.tps.oneopes_fes import write_pooled_reweight_fes
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    pooled_fes_filename,
+    should_normalize_per_replica,
+    write_pooled_reweight_fes,
+)
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
@@ -1380,7 +1384,7 @@ def run_oneopes_study(
                 fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
                 ckpt_samples = (
                     state.all_replica_samples
-                    if (score_tempering or noise_tempering) and state.all_replica_samples
+                    if path_tempering and state.all_replica_samples
                     else state.replica0_samples
                 )
                 if ckpt_samples:
@@ -1400,13 +1404,7 @@ def run_oneopes_study(
                         )
                     else:
                         sigma_ckpt = float(sigma_param)
-                    fes_name = (
-                        "all_replicas_score_reweight_fes.json"
-                        if score_tempering
-                        else "all_replicas_noise_reweight_fes.json"
-                        if noise_tempering
-                        else "replica0_reweight_fes.json"
-                    )
+                    fes_name = pooled_fes_filename(tempering_mode)
                     written = write_pooled_reweight_fes(
                         ckpt_samples,
                         out_path=Path(gen_dir) / fes_name,
@@ -1423,7 +1421,7 @@ def run_oneopes_study(
                             else None
                         ),
                         tempering_mode=tempering_mode,
-                        normalize_per_replica=bool(score_tempering or noise_tempering),
+                        normalize_per_replica=should_normalize_per_replica(tempering_mode),
                     )
                     if written is not None:
                         logger.info(
@@ -1607,7 +1605,7 @@ def run_oneopes_study(
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
         result.all_replica_samples
-        if (noise_tempering or score_tempering) and result.all_replica_samples
+        if path_tempering and result.all_replica_samples
         else result.replica0_samples
     )
     if fes_samples:
@@ -1633,13 +1631,7 @@ def run_oneopes_study(
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
         try:
-            fes_name = (
-                "all_replicas_score_reweight_fes.json"
-                if score_tempering
-                else "all_replicas_noise_reweight_fes.json"
-                if noise_tempering
-                else "replica0_reweight_fes.json"
-            )
+            fes_name = pooled_fes_filename(tempering_mode)
             fes_summary = write_pooled_reweight_fes(
                 fes_samples,
                 out_path=out / fes_name,
@@ -1656,16 +1648,12 @@ def run_oneopes_study(
                     else None
                 ),
                 tempering_mode=tempering_mode,
-                normalize_per_replica=bool(score_tempering or noise_tempering),
+                normalize_per_replica=should_normalize_per_replica(tempering_mode),
             )
             if fes_summary is not None:
                 logger.info(
                     "%s reweighted FES: n_samples=%s ess=%.2f ess/n_r0=%.3f cv_index=%s",
-                    "All-replica score"
-                    if score_tempering
-                    else "All-replica noise"
-                    if noise_tempering
-                    else "Replica-0",
+                    f"All-replica {tempering_mode}" if path_tempering else "Replica-0",
                     fes_summary.get("n_samples"),
                     fes_summary.get("effective_sample_size", 0.0),
                     float(fes_summary.get("ess_over_n_replica0", float("nan"))),

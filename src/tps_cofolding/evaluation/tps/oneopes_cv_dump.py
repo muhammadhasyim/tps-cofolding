@@ -22,6 +22,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     reweight_ess_summary,
     reweight_log_weights_for_samples,
     samples_to_arrays,
+    should_normalize_per_replica,
 )
 from tps_cofolding.utils.atomic_json import atomic_write_json
 from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
@@ -49,6 +50,7 @@ __all__ = [
     "write_replica0_cv_dump_json",
     "write_all_replicas_cv_dump_json",
     "write_replica0_cv_dump_png",
+    "write_all_replicas_cv_dump_png",
 ]
 
 
@@ -572,6 +574,112 @@ def write_replica0_cv_dump_png(path: Path, payload: dict[str, Any]) -> None:
     plt.close(fig)
 
 
+def write_all_replicas_cv_dump_png(path: Path, payload: dict[str, Any]) -> None:
+    """Write pooled 8-replica diagnostic PNG (density + reweighted F/kBT)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plot_cvs = payload.get("plot_cvs") or payload["dump_cvs"]
+    grid0 = np.asarray(payload["grid0"], dtype=np.float64)
+    grid1 = np.asarray(payload["grid1"], dtype=np.float64)
+    density = np.asarray(payload["density"], dtype=np.float64)
+    fes_kbt = np.asarray(payload["fes_kbt"], dtype=np.float64)
+
+    extent = [float(grid0[0]), float(grid0[-1]), float(grid1[0]), float(grid1[-1])]
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(1, 2, figsize=(10.0, 4.6), constrained_layout=True)
+    im0 = axes[0].imshow(
+        density,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="magma",
+    )
+    axes[0].set_title("Pooled sample density (not FES)")
+    axes[0].set_xlabel(str(plot_cvs[0]))
+    axes[0].set_ylabel(str(plot_cvs[1]))
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+
+    im1 = axes[1].imshow(
+        fes_kbt,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="viridis",
+    )
+    axes[1].set_title(r"Pooled OPES-reweighted $F/k_{\mathrm{B}}T$ (diagnostic)")
+    axes[1].set_xlabel(str(plot_cvs[0]))
+    axes[1].set_ylabel(str(plot_cvs[1]))
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04)
+
+    n_rep = payload.get("n_replicas", "?")
+    ess_n = float(payload.get("ess_over_n_pooled", payload.get("ess_over_n", float("nan"))))
+    fig.suptitle(
+        f"All-replica CV dump (n={n_rep})  n_pooled={payload.get('n_samples_pooled')}  "
+        f"ESS={float(payload.get('effective_sample_size', 0.0)):.1f}  "
+        f"ESS/n={ess_n:.4f}  (per-replica-normalized; raw n~8x, ESS<8x)",
+        fontsize=10,
+    )
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+
+
+def write_all_replicas_cv_dump_png(path: Path, payload: dict[str, Any]) -> None:
+    """Write pooled 8-replica diagnostic PNG (density + reweighted F/kBT)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plot_cvs = payload.get("plot_cvs") or payload["dump_cvs"]
+    grid0 = np.asarray(payload["grid0"], dtype=np.float64)
+    grid1 = np.asarray(payload["grid1"], dtype=np.float64)
+    density = np.asarray(payload["density"], dtype=np.float64)
+    fes_kbt = np.asarray(payload["fes_kbt"], dtype=np.float64)
+
+    extent = [float(grid0[0]), float(grid0[-1]), float(grid1[0]), float(grid1[-1])]
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(1, 2, figsize=(10.0, 4.6), constrained_layout=True)
+    im0 = axes[0].imshow(
+        density,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="magma",
+    )
+    axes[0].set_title("Pooled sample density (not FES)")
+    axes[0].set_xlabel(str(plot_cvs[0]))
+    axes[0].set_ylabel(str(plot_cvs[1]))
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.04)
+
+    im1 = axes[1].imshow(
+        fes_kbt,
+        origin="lower",
+        extent=extent,
+        aspect="auto",
+        cmap="viridis",
+    )
+    axes[1].set_title(r"Pooled OPES-reweighted $F/k_{\mathrm{B}}T$ (diagnostic)")
+    axes[1].set_xlabel(str(plot_cvs[0]))
+    axes[1].set_ylabel(str(plot_cvs[1]))
+    fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04)
+
+    n_rep = payload.get("n_replicas", "?")
+    ess_n = float(payload.get("ess_over_n_pooled", payload.get("ess_over_n", float("nan"))))
+    fig.suptitle(
+        f"All-replica CV dump (n={n_rep})  n_pooled={payload.get('n_samples_pooled')}  "
+        f"ESS={float(payload.get('effective_sample_size', 0.0)):.1f}  "
+        f"ESS/n={ess_n:.4f}  (per-replica-normalized; raw n~8x, ESS<8x)",
+        fontsize=10,
+    )
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+
+
 def try_write_replica0_cv_dump(
     samples: (
         tuple[Replica0Sample, ...]
@@ -659,7 +767,7 @@ def compute_all_replicas_cv_dump(
         rows,
         kbt0=float(kbt0),
         tempering_mode=mode,
-        normalize_per_replica=mode in {"score_tempering", "noise_tempering_edm"},
+        normalize_per_replica=should_normalize_per_replica(mode),
     )
     ess_meta = reweight_ess_summary(
         rows,
@@ -778,6 +886,7 @@ def try_write_all_replicas_cv_dump(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
     *,
     out_json: Path,
+    out_png: Path | None = None,
     dump_cvs: Sequence[str],
     stored_cv_names: Sequence[str],
     fes_cfg: dict[str, Any],
@@ -817,9 +926,12 @@ def try_write_all_replicas_cv_dump(
             payload.get("n_replicas"),
             payload.get("n_samples_pooled"),
             float(payload.get("effective_sample_size", 0.0)),
-            float(payload.get("ess_over_n", float("nan"))),
+            float(payload.get("ess_over_n_pooled", payload.get("ess_over_n", float("nan")))),
             list(dump_cvs),
         )
+        if out_png is not None:
+            write_all_replicas_cv_dump_png(out_png, payload)
+            logger.info("All-replica CV dump PNG: %s", out_png)
         return payload
     except Exception as exc:
         logger.warning("All-replica CV dump failed: %s", exc)

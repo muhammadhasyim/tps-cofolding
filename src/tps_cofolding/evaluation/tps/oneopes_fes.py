@@ -30,11 +30,27 @@ __all__ = [
     "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
     "normalize_log_weights_per_replica",
+    "pooled_fes_filename",
     "reweight_ess_summary",
     "reweight_log_weights_for_samples",
     "samples_to_arrays",
+    "should_normalize_per_replica",
     "write_pooled_reweight_fes",
 ]
+
+#: Pooled reweight-FES filename per replica mode. Every path-tempered ladder
+#: pools across rungs; ``fdt_tempering`` is a variance ladder and so shares the
+#: noise consumer's filename.
+_POOLED_FES_FILENAMES: dict[str, str] = {
+    "score_tempering": "all_replicas_score_reweight_fes.json",
+    "noise_tempering_edm": "all_replicas_noise_reweight_fes.json",
+    "fdt_tempering": "all_replicas_noise_reweight_fes.json",
+    "joint_tempering": "all_replicas_joint_reweight_fes.json",
+}
+
+#: Written when replicas differ only through the bias, so there is no pooled
+#: multi-rung ensemble to reconstruct.
+REPLICA0_FES_FILENAME = "replica0_reweight_fes.json"
 
 
 @dataclass(frozen=True)
@@ -195,6 +211,27 @@ def _reweight_mode_label(rows: Sequence[ReplicaCVSample]) -> str:
     ):
         return str(mode)
     return "cv_tempering"
+
+
+def should_normalize_per_replica(tempering_mode: str | None) -> bool:
+    """Whether pooling across rungs needs each replica's mass equalized.
+
+    True for every mode in :data:`PATH_TEMPERING_MODES`. Those rungs sample
+    different path laws, so their weights carry rung-specific normalization
+    offsets that would otherwise let one rung own the pooled estimate. Modes
+    that differ only through the bias share a single law and must not be
+    renormalized, which would discard their real relative weights.
+    """
+    return tempering_mode in PATH_TEMPERING_MODES
+
+
+def pooled_fes_filename(tempering_mode: str | None) -> str:
+    """Canonical reweight-FES filename for a replica mode.
+
+    Bias-only modes get :data:`REPLICA0_FES_FILENAME` because they have no
+    pooled multi-rung ensemble to write.
+    """
+    return _POOLED_FES_FILENAMES.get(str(tempering_mode), REPLICA0_FES_FILENAME)
 
 
 def normalize_log_weights_per_replica(
