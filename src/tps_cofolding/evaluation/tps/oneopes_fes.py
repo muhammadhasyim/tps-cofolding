@@ -19,6 +19,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
 )
 from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
+from tps_cofolding.physics.tilt import PathStatSums
 from tps_cofolding.utils.atomic_json import atomic_write_json
 
 __all__ = [
@@ -53,6 +54,16 @@ _POOLED_FES_FILENAMES: dict[str, str] = {
 REPLICA0_FES_FILENAME = "replica0_reweight_fes.json"
 
 
+#: Path-summed joint-tempering statistics carried on a sample. Present only
+#: for runs started after these were persisted; ``None`` on older data.
+PATH_STAT_FIELDS = (
+    "path_eps_quadratic",
+    "path_score_linear",
+    "path_score_quadratic",
+    "path_noise_dof",
+)
+
+
 @dataclass(frozen=True)
 class ReplicaCVSample:
     """One replica terminal-CV observation (any replica index)."""
@@ -68,6 +79,22 @@ class ReplicaCVSample:
     clash_count: float | None = None
     mean_plddt: float | None = None
     ligand_iptm: float | None = None
+    path_eps_quadratic: float | None = None
+    path_score_linear: float | None = None
+    path_score_quadratic: float | None = None
+    path_noise_dof: float | None = None
+
+    @property
+    def stat_sums(self) -> PathStatSums | None:
+        """Sufficient statistics for rescoring this sample at any rung."""
+        if self.path_score_linear is None or self.path_score_quadratic is None:
+            return None
+        return PathStatSums(
+            eps_quadratic=float(self.path_eps_quadratic or 0.0),
+            linear=float(self.path_score_linear),
+            quadratic=float(self.path_score_quadratic),
+            noise_dof=float(self.path_noise_dof or 0.0),
+        )
 
 
 @dataclass(frozen=True)
@@ -84,6 +111,14 @@ class Replica0Sample:
     clash_count: float | None = None
     mean_plddt: float | None = None
     ligand_iptm: float | None = None
+    path_eps_quadratic: float | None = None
+    path_score_linear: float | None = None
+    path_score_quadratic: float | None = None
+    path_noise_dof: float | None = None
+
+
+def _opt_float(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 def filter_replica_samples(
@@ -109,6 +144,7 @@ def filter_replica_samples(
                 clash_count=item.clash_count,
                 mean_plddt=item.mean_plddt,
                 ligand_iptm=item.ligand_iptm,
+                **{name: getattr(item, name) for name in PATH_STAT_FIELDS},
             )
         elif isinstance(item, dict):
             lpw = item.get("log_path_weight")
@@ -130,6 +166,7 @@ def filter_replica_samples(
                 clash_count=float(cc) if cc is not None else None,
                 mean_plddt=float(mp) if mp is not None else None,
                 ligand_iptm=float(li) if li is not None else None,
+                **{name: _opt_float(item.get(name)) for name in PATH_STAT_FIELDS},
             )
         else:
             continue

@@ -45,6 +45,7 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     replica_configs_from_campaign,
+    resolved_replica_ladder,
     validate_cv_umbrella_config,
     validate_fdt_tempering_config,
     validate_joint_tempering_config,
@@ -871,6 +872,11 @@ def run_oneopes_study(
         score_tempering=needs_mean_shift_kernel,
     )
     tempering_mode = replica_cfg.mode if path_tempering else None
+    # Stamped into the CV dumps so post-hoc reweighting reads the sampled
+    # (gamma, c) rather than re-deriving it from the YAML knobs.
+    replica_ladder = resolved_replica_ladder(
+        replica_cfg.replicas, mode=replica_cfg.mode,
+    )
     if noise_tempering:
         validate_noise_tempering_config(replica_cfg)
     if score_tempering:
@@ -1378,6 +1384,7 @@ def run_oneopes_study(
                     n_replicas=len(state.replicas),
                     tempering_mode=tempering_mode,
                     kbt0=float(bias_cfg.kbt),
+                    replica_ladder=replica_ladder,
                 )
             # Canonical pooled reweight FES at every checkpoint (score/noise PT).
             try:
@@ -1686,6 +1693,9 @@ def run_oneopes_study(
                 fes_cfg=fes_cfg if isinstance(fes_cfg, dict) else {},
                 bias_sigma=explore_params.get("sigma", 0.2),
                 n_replicas=len(replica_cfg.replicas),
+                tempering_mode=tempering_mode,
+                kbt0=float(bias_cfg.kbt),
+                replica_ladder=replica_ladder,
             )
             if all_dump_payload is not None:
                 all_cv_dump_summary = {

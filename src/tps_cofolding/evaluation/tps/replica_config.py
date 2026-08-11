@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Sequence
 
 __all__ = [
     "PATH_TEMPERING_MODES",
@@ -12,6 +12,7 @@ __all__ = [
     "ReplicaExchangeConfig",
     "replica_configs_from_campaign",
     "resolve_tempering_params",
+    "resolved_replica_ladder",
     "validate_cv_umbrella_config",
     "validate_fdt_tempering_config",
     "validate_joint_tempering_config",
@@ -155,6 +156,44 @@ def resolve_tempering_params(
             )
         return 1.0 / tau, math.sqrt(tau)
     return float(cfg.score_scale), float(cfg.noise_scale)
+
+
+def resolved_replica_ladder(
+    replicas: Sequence[ReplicaConfig],
+    *,
+    mode: str | None = None,
+) -> list[dict[str, float | int]]:
+    """Return each rung's ``(gamma, c, bias_scale)`` as plain JSON records.
+
+    Analysis code cannot re-derive the ladder from the YAML knobs alone:
+    ``fdt_tempering`` and ``noise_tempering_edm`` both map a single knob onto a
+    ``(gamma, c)`` pair, so ``score_scale`` as written in the config is not the
+    ``gamma`` that was sampled. Recording the resolved pair alongside the
+    samples keeps downstream reweighting independent of that mapping.
+
+    Parameters
+    ----------
+    replicas :
+        Rungs in ladder order; index in this sequence becomes ``replica_idx``.
+    mode :
+        ``replicas.mode`` override. Defaults to each rung's stamped
+        ``tempering_mode``.
+    """
+    ladder: list[dict[str, float | int]] = []
+    for idx, cfg in enumerate(replicas):
+        gamma, c = resolve_tempering_params(
+            cfg, mode=mode if mode is not None else cfg.tempering_mode,
+        )
+        ladder.append(
+            {
+                "replica_idx": int(idx),
+                "gamma": float(gamma),
+                "c": float(c),
+                "bias_scale": float(cfg.bias_scale),
+                "kbt": float(cfg.kbt),
+            },
+        )
+    return ladder
 
 
 def validate_fdt_tempering_config(cfg: ReplicaExchangeConfig) -> None:

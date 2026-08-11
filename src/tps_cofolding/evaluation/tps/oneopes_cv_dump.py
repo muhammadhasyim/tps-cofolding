@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 from tps_cofolding.evaluation.tps.oneopes_fes import (
+    PATH_STAT_FIELDS,
     Replica0Sample,
     ReplicaCVSample,
     filter_replica_samples,
@@ -746,8 +747,15 @@ def compute_all_replicas_cv_dump(
     mintozero: bool = True,
     tempering_mode: str | None = None,
     kbt0: float = 1.0,
+    replica_ladder: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Pooled + per-replica 2D sample density for multi-replica OneOPES runs."""
+    """Pooled + per-replica 2D sample density for multi-replica OneOPES runs.
+
+    ``replica_ladder`` records the resolved ``(gamma, c, bias_scale)`` per rung
+    (see :func:`~tps_cofolding.evaluation.tps.replica_config.resolved_replica_ladder`)
+    so a later multi-state estimator can rescore samples across rungs without
+    re-reading the campaign YAML.
+    """
     rows = filter_replica_samples(samples)
     if not rows:
         raise ValueError("no all-replica samples for CV dump")
@@ -868,9 +876,18 @@ def compute_all_replicas_cv_dump(
                     if row.frozen_bias_kbt is None
                     else float(row.frozen_bias_kbt)
                 ),
+                **{
+                    name: (
+                        None
+                        if getattr(row, name) is None
+                        else float(getattr(row, name))
+                    )
+                    for name in PATH_STAT_FIELDS
+                },
             }
             for row in rows
         ],
+        "replica_ladder": list(replica_ladder) if replica_ladder else None,
     }
 
 
@@ -894,6 +911,7 @@ def try_write_all_replicas_cv_dump(
     n_replicas: int,
     tempering_mode: str | None = None,
     kbt0: float = 1.0,
+    replica_ladder: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Write pooled all-replica CV dump when ``n_replicas > 1``."""
     if int(n_replicas) <= 1:
@@ -917,6 +935,7 @@ def try_write_all_replicas_cv_dump(
             period=fes_cfg.get("dump_period", fes_cfg.get("period")),
             tempering_mode=tempering_mode,
             kbt0=float(kbt0),
+            replica_ladder=replica_ladder,
         )
         write_all_replicas_cv_dump_json(out_json, payload)
         logger.info(

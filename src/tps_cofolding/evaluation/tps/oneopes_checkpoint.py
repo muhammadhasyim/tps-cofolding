@@ -16,7 +16,11 @@ from typing import Any, Sequence
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    PATH_STAT_FIELDS,
+    Replica0Sample,
+    ReplicaCVSample,
+)
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState
 from tps_cofolding.physics.bias.checkpoint import (
@@ -551,6 +555,10 @@ def pack_run_state_payload(
         li = getattr(sample, "ligand_iptm", None)
         if li is not None:
             payload["ligand_iptm"] = float(li)
+        for name in PATH_STAT_FIELDS:
+            stat = getattr(sample, name, None)
+            if stat is not None:
+                payload[name] = float(stat)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -615,6 +623,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -631,6 +640,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("all_replica_samples", [])
     ]

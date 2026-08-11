@@ -14,7 +14,10 @@ import torch
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
     score_tempering_log_weight_from_stats,
 )
-from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_stats
+from tps_cofolding.physics.tilt import (
+    PathStatSums,
+    joint_tempering_log_weight_from_stats,
+)
 
 __all__ = [
     "TPSForwardKernel",
@@ -202,6 +205,29 @@ class TPSPath:
             self.step_noise_dof,
             score_scale=score_scale,
             noise_scale=noise_scale,
+        )
+
+    def stat_sums(self) -> PathStatSums | None:
+        """Path-summed ``(E, L, Q, D)``, or None when nothing was recorded.
+
+        Four scalars are enough to rescore this path at any ``(gamma, c)``, so
+        persisting them alongside a sample keeps cross-rung reweighting
+        available long after the path object itself is gone. Channels the run
+        did not record sum to zero, which is their correct contribution: a
+        fixed-variance run has no ``(E, D)`` and never needs them, and a pure
+        temperature ladder has no drift shift and never needs ``(L, Q)``.
+        """
+        if not (self.has_score_tempering_stats or self.has_joint_tempering_stats):
+            return None
+
+        def _sum(tensor: torch.Tensor | None) -> float:
+            return 0.0 if tensor is None else float(tensor.sum().detach().cpu().item())
+
+        return PathStatSums(
+            eps_quadratic=_sum(self.step_eps_quadratic),
+            linear=_sum(self.step_score_linear),
+            quadratic=_sum(self.step_score_quadratic),
+            noise_dof=_sum(self.step_noise_dof),
         )
 
     @property

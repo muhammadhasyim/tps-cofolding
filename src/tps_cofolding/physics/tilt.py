@@ -66,10 +66,12 @@ __all__ = [
     "CompositeTilt",
     "DriftTilt",
     "OPESSteerTilt",
+    "PathStatSums",
     "RMSDTwistTilt",
     "ScoreTemperingTilt",
     "drift_shift_scale",
     "joint_tempering_log_weight_from_stats",
+    "joint_tempering_log_weight_from_sums",
     "log_rn_increment",
     "log_rn_increment_from_lq",
     "log_rn_increment_joint",
@@ -303,6 +305,71 @@ def joint_tempering_log_weight_from_stats(
         noise_scale=c,
     )
     return float(value.sum().detach().cpu().item())
+
+
+@dataclass(frozen=True)
+class PathStatSums:
+    """Path-summed joint-tempering statistics ``(E, L, Q, D)``.
+
+    Attributes
+    ----------
+    eps_quadratic :
+        ``E = sum_j ||eta_j||^2 / h_j``; dimensionless.
+    linear :
+        ``L = sum_j (eta_j . d_j) / h_j``; dimensionless.
+    quadratic :
+        ``Q = sum_j (d_j . d_j) / h_j``; dimensionless and non-negative.
+    noise_dof :
+        ``D = sum_j 3 n_real``; total stochastic degrees of freedom on the path.
+
+    Notes
+    -----
+    These four numbers are *sufficient* to rescore a path at any joint
+    tempering pair, because the per-step increment is linear in each of them.
+    A sampler therefore need not retain per-step arrays to support later
+    multi-state reweighting; see
+    :func:`joint_tempering_log_weight_from_sums`.
+    """
+
+    eps_quadratic: float
+    linear: float
+    quadratic: float
+    noise_dof: float
+
+
+def joint_tempering_log_weight_from_sums(
+    sums: PathStatSums,
+    *,
+    score_scale: float = 1.0,
+    noise_scale: float = 1.0,
+) -> float:
+    """``log W(gamma, c)`` from path sums rather than per-step arrays.
+
+    Equal to :func:`joint_tempering_log_weight_from_stats` on the same path to
+    floating-point round-off, since summation over steps commutes with a
+    per-step increment that is linear in ``(E, L, Q, D)``.
+
+    Parameters
+    ----------
+    sums :
+        Path-summed statistics; see :class:`PathStatSums`.
+    score_scale, noise_scale :
+        ``gamma`` and ``c``; see :func:`drift_shift_scale`.
+
+    Returns
+    -------
+    float
+        ``log(dP_1 / dP_{gamma,c})`` for the whole path, in nats.
+    """
+    one = torch.tensor([1.0], dtype=torch.float64)
+    return joint_tempering_log_weight_from_stats(
+        one * float(sums.eps_quadratic),
+        one * float(sums.linear),
+        one * float(sums.quadratic),
+        one * float(sums.noise_dof),
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+    )
 
 
 @runtime_checkable

@@ -30,7 +30,11 @@ from tps_cofolding.evaluation.tps.loop import (
     run_tps_walkers,
     tps_step,
 )
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    PATH_STAT_FIELDS,
+    Replica0Sample,
+    ReplicaCVSample,
+)
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
@@ -441,6 +445,26 @@ def _path_log_weight_for_sample(
     return None
 
 
+def _path_stat_fields(replica: "ReplicaState") -> dict[str, float | None]:
+    """Persist the path's ``(E, L, Q, D)`` sums onto the sample record.
+
+    The collapsed ``log_path_weight`` only scores the path at the rung that
+    generated it. Carrying the four sums instead lets a downstream estimator
+    rescore the same sample at every other rung, which is what a multi-state
+    estimator needs and what no amount of post-processing can recover once the
+    :class:`TPSPath` is discarded.
+    """
+    sums = replica.path.stat_sums()
+    if sums is None:
+        return dict.fromkeys(PATH_STAT_FIELDS)
+    return {
+        "path_eps_quadratic": sums.eps_quadratic,
+        "path_score_linear": sums.linear,
+        "path_score_quadratic": sums.quadratic,
+        "path_noise_dof": sums.noise_dof,
+    }
+
+
 def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
     """``W_i(X_i) + W_j(X_j) - W_i(X_j) - W_j(X_i)`` across two joint rungs.
 
@@ -590,6 +614,7 @@ def _record_replica_sample(
             frozen_bias_kbt=_frozen_bias_kbt_if_static(
                 replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
             ),
+            **_path_stat_fields(replica),
         ),
     )
 
@@ -629,6 +654,7 @@ def _record_replica0_sample(
             clash_count=clash_count,
             mean_plddt=mean_plddt,
             ligand_iptm=ligand_iptm,
+            **_path_stat_fields(replica),
         ),
     )
 
