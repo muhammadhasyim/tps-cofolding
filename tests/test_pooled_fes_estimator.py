@@ -248,6 +248,31 @@ def test_bias_epochs_multiply_the_state_count(tmp_path: Path) -> None:
     assert "adiabatic_ok" in summary["adiabaticity"]
 
 
+def test_mbar_does_not_need_the_collapsed_path_weight(tmp_path: Path) -> None:
+    """It reconstructs each rung's weight from the statistics instead.
+
+    The per-replica ESS comparison does need ``log_path_weight`` and is
+    dropped when absent, but that is a lost diagnostic, not a lost surface.
+    """
+    rows, ladder = _ladder_rows()
+    stripped = [
+        ReplicaCVSample(**{**row.__dict__, "log_path_weight": None}) for row in rows
+    ]
+    summary = _write(tmp_path, stripped, estimator="mbar", replica_ladder=ladder)
+    assert summary["estimator"] == "mbar"
+    assert "ess_over_n_pooled" not in summary
+
+
+def test_per_replica_still_rejects_a_missing_path_weight(tmp_path: Path) -> None:
+    """Under the default estimator that absence is a real data problem."""
+    rows, _ = _ladder_rows()
+    stripped = [
+        ReplicaCVSample(**{**row.__dict__, "log_path_weight": None}) for row in rows
+    ]
+    with pytest.raises(ValueError, match="log_path_weight"):
+        _write(tmp_path, stripped)
+
+
 def test_a_run_without_snapshots_stays_single_epoch(tmp_path: Path) -> None:
     rows, ladder = _ladder_rows()
     assert epoch_reweight_inputs(rows, tmp_path) == {}

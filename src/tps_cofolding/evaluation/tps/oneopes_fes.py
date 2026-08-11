@@ -729,13 +729,22 @@ def write_pooled_reweight_fes(
         period=float(period) if period is not None else None,
         log_weights=path_log_w,
     )
-    ess_meta = reweight_ess_summary(
-        rows,
-        kbt0=float(kbt),
-        tempering_mode=mode,
-        normalize_per_replica=bool(normalize_per_replica),
-    )
-    fes_summary.update(ess_meta)
+    try:
+        fes_summary.update(
+            reweight_ess_summary(
+                rows,
+                kbt0=float(kbt),
+                tempering_mode=mode,
+                normalize_per_replica=bool(normalize_per_replica),
+            ),
+        )
+    except ValueError:
+        # MBAR rebuilds each rung's weight from the persisted path statistics,
+        # so it does not need the collapsed log_path_weight that the
+        # per-replica summary insists on. Losing the side-by-side ESS
+        # comparison is not a reason to lose the surface.
+        if not (estimator == "mbar" and fallback_reason is None):
+            raise
     fes_summary["tempering_mode"] = mode
     fes_summary["normalize_per_replica"] = bool(normalize_per_replica)
     fes_summary["estimator"] = "per_replica" if fallback_reason else estimator
