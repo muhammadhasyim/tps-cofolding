@@ -234,7 +234,9 @@ def test_validate_noise_tempering_config() -> None:
         },
     )
     validate_noise_tempering_config(cfg)
-    bad = ReplicaExchangeConfig.from_dict(
+    # Cross-c rescoring exists now, so exchange is allowed on a noise ladder
+    # provided it keeps an untempered rung to build the FES from.
+    with_exchange = ReplicaExchangeConfig.from_dict(
         {
             "mode": "noise_tempering_edm",
             "exchange_interval": 10,
@@ -244,8 +246,19 @@ def test_validate_noise_tempering_config() -> None:
             ],
         },
     )
+    validate_noise_tempering_config(with_exchange)
+    no_base_rung = ReplicaExchangeConfig.from_dict(
+        {
+            "mode": "noise_tempering_edm",
+            "exchange_interval": 10,
+            "configs": [
+                {"kbt": 2.5, "noise_scale": 1.02},
+                {"kbt": 2.5, "noise_scale": 1.05},
+            ],
+        },
+    )
     try:
-        validate_noise_tempering_config(bad)
+        validate_noise_tempering_config(no_base_rung)
         raise AssertionError("expected ValueError")
     except ValueError:
         pass

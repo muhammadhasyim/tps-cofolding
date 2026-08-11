@@ -7,7 +7,7 @@ import math
 import random
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import torch
@@ -34,6 +34,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSa
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
+from tps_cofolding.physics.tilt import drift_shift_scale
 
 logger = logging.getLogger(__name__)
 
@@ -392,40 +393,91 @@ def _replica0_explore_bias_kbt(
     return _cv_tuple(cv_full), float(bias_kbt)
 
 
+def _sampler_tempering_kwargs(config: ReplicaConfig) -> dict[str, float]:
+    """Knobs to hand the sampler for this rung, omitting the untempered ones.
+
+    A knob left out is exactly the sampler default, so a rung whose drift shift
+    vanishes never passes ``score_scale`` and a fixed-variance rung never passes
+    ``noise_scale``. That keeps existing ladders on their current call shape and
+    lets backends that only understand one knob keep working.
+    """
+    gamma, c = config.tempering_params
+    kwargs: dict[str, float] = {}
+    if abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) > 1e-15:
+        kwargs["score_scale"] = gamma
+    if abs(c - 1.0) > 1e-15:
+        kwargs["noise_scale"] = c
+    return kwargs
+
+
+def _shoot_tempering_kwargs(config: ReplicaConfig) -> dict[str, float]:
+    """Both knobs, resolved. ``run_tps`` always takes them, unlike the kernels."""
+    gamma, c = config.tempering_params
+    return {"score_scale": gamma, "noise_scale": c}
+
+
 def _path_log_weight_for_sample(
     replica: "ReplicaState",
     *,
     score_tempering: bool = False,
 ) -> float | None:
-    """Rescore path weight at the replica's current ``score_scale`` / ``noise_scale``."""
+    """Rescore the path weight at this replica's resolved ``(gamma, c)``."""
+    gamma, c = replica.config.tempering_params
     if score_tempering or replica.path.has_score_tempering_stats:
-        return replica.path.score_tempering_log_weight(float(replica.config.score_scale))
+        return replica.path.joint_tempering_log_weight(
+            score_scale=gamma, noise_scale=c,
+        )
+    if replica.path.has_joint_tempering_stats:
+        return replica.path.joint_tempering_log_weight(
+            score_scale=gamma, noise_scale=c,
+        )
+    # Path predates the joint statistics: fall back to the accumulated
+    # per-step variance channel, which is what those runs recorded.
     lpw = float(replica.path.log_path_weight)
-    if abs(lpw) > 1e-12 or float(replica.config.noise_scale) != 1.0:
+    if abs(lpw) > 1e-12 or abs(c - 1.0) > 1e-12:
         return lpw
     return None
 
 
-def _score_tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
-    gi = float(left.config.score_scale)
-    gj = float(right.config.score_scale)
-    if math.isclose(gi, gj, rel_tol=0.0, abs_tol=1e-12):
+def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
+    """``W_i(X_i) + W_j(X_j) - W_i(X_j) - W_j(X_i)`` across two joint rungs.
+
+    Valid across differing ``c`` because ``attempt_replica_swap`` exchanges whole
+    :class:`TPSPath` objects, i.e. the extended state ``(X, eta)``, so each
+    weight is a rescoring of a frozen noise realisation rather than a change of
+    variables through the Heun map.
+    """
+    gi, ci = left.config.tempering_params
+    gj, cj = right.config.tempering_params
+    if math.isclose(gi, gj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(
+        ci, cj, rel_tol=0.0, abs_tol=1e-12,
+    ):
         return 0.0
-    needs_stats = (
-        not math.isclose(gi, 1.0, rel_tol=0.0, abs_tol=1e-12)
-        or not math.isclose(gj, 1.0, rel_tol=0.0, abs_tol=1e-12)
+    untempered = all(
+        math.isclose(v, 1.0, rel_tol=0.0, abs_tol=1e-12) for v in (gi, gj, ci, cj)
     )
-    if needs_stats:
-        if not left.path.has_score_tempering_stats or not right.path.has_score_tempering_stats:
-            raise RuntimeError(
-                "score-tempering replica exchange requires rescorable path statistics "
-                f"when score_scale differs ({gi}, {gj})",
-            )
-    w_ii = left.path.score_tempering_log_weight(gi)
-    w_ij = left.path.score_tempering_log_weight(gj)
-    w_ji = right.path.score_tempering_log_weight(gi)
-    w_jj = right.path.score_tempering_log_weight(gj)
-    return w_ii + w_jj - w_ji - w_ij
+    if not untempered and not (
+        left.path.has_score_tempering_stats and right.path.has_score_tempering_stats
+    ):
+        raise RuntimeError(
+            "tempering replica exchange requires rescorable path statistics when "
+            f"(gamma, c) differs (({gi}, {ci}), ({gj}, {cj}))",
+        )
+
+    def _w(state: "ReplicaState", gamma: float, c: float) -> float:
+        return state.path.joint_tempering_log_weight(score_scale=gamma, noise_scale=c)
+
+    return (
+        _w(left, gi, ci)
+        + _w(right, gj, cj)
+        - _w(right, gi, ci)
+        - _w(left, gj, cj)
+    )
+
+
+def _score_tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
+    """Fixed-variance alias kept so the ``c = 1`` path stays exercised by name."""
+    return _tempering_swap_log_path(left, right)
 
 
 def _conditioning_swap_log_path(
@@ -661,7 +713,7 @@ def attempt_replica_swap(
     log_accept = beta * (
         -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
     )
-    log_accept += _score_tempering_swap_log_path(left, right)
+    log_accept += _tempering_swap_log_path(left, right)
     log_accept += _conditioning_swap_log_path(
         left, right, path_density_fn=path_density_fn
     )
@@ -1202,6 +1254,22 @@ def init_oneopes_state(
     configs = tuple(replica_configs)
     if not configs:
         raise ValueError("replica_configs must be non-empty")
+    # Configs built by hand (rather than parsed from a replicas: block) carry no
+    # mode, so fall back to the caller's flags. Stamping here means every later
+    # consumer -- weights, swaps, checkpoints -- resolves the same (gamma, c).
+    fallback_mode = (
+        "score_tempering"
+        if score_tempering
+        else "noise_tempering_edm"
+        if noise_tempering
+        else None
+    )
+    if fallback_mode is not None:
+        configs = tuple(
+            cfg if cfg.tempering_mode is not None
+            else replace(cfg, tempering_mode=fallback_mode)
+            for cfg in configs
+        )
 
     n_replicas = len(configs)
     W = int(n_walkers_per_replica)
@@ -1217,24 +1285,12 @@ def init_oneopes_state(
     aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
 
     if init_paths is None:
-        if score_tempering:
-            init_paths = tuple(
-                kernel.generate_path(
-                    batch_size=W,
-                    score_scale=float(cfg.score_scale),
-                )
-                for cfg in configs
-            )
-        elif noise_tempering:
-            init_paths = tuple(
-                kernel.generate_path(
-                    batch_size=W,
-                    noise_scale=float(cfg.noise_scale),
-                )
-                for cfg in configs
-            )
-        else:
-            init_paths = tuple(kernel.generate_path(batch_size=W) for _ in configs)
+        # The resolver returns (1, 1) for non-tempering ladders, so this covers
+        # the untempered case without a separate branch.
+        init_paths = tuple(
+            kernel.generate_path(batch_size=W, **_sampler_tempering_kwargs(cfg))
+            for cfg in configs
+        )
     elif len(init_paths) != n_replicas:
         raise ValueError(
             f"init_paths length {len(init_paths)} != n_replicas {n_replicas}",
@@ -1351,8 +1407,7 @@ def advance_oneopes_round(
                     shoot_min_frac=shoot_min_frac,
                     deposit_bias=not shared_deposit,
                     path_mh_log_ratio_fn=path_mh_log_ratio_fn,
-                    noise_scale=float(replica.config.noise_scale),
-                    score_scale=float(replica.config.score_scale),
+                    **_shoot_tempering_kwargs(replica.config),
                 )
                 _record_shoot_event(
                     state,

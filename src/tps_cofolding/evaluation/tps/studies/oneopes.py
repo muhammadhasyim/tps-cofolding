@@ -42,6 +42,8 @@ from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     replica_configs_from_campaign,
     validate_cv_umbrella_config,
+    validate_fdt_tempering_config,
+    validate_joint_tempering_config,
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
@@ -555,6 +557,16 @@ def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "score_tempering"
 
 
+def _is_fdt_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True for the fluctuation-dissipation temperature ladder ``T_i = tau_i T_0``."""
+    return replica_cfg.mode == "fdt_tempering"
+
+
+def _is_joint_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True when both ``gamma`` and ``c`` move independently."""
+    return replica_cfg.mode == "joint_tempering"
+
+
 def _is_cv_umbrella_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "cv_umbrella"
 
@@ -564,6 +576,8 @@ def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     if replica_cfg.mode in {
         "noise_tempering_edm",
         "score_tempering",
+        "fdt_tempering",
+        "joint_tempering",
         "cv_umbrella",
     }:
         return False
@@ -706,7 +720,7 @@ def _build_cv_umbrella_stacks(
     return explore_biases, aux_list
 
 
-def _build_noise_tempering_stacks(
+def _build_shared_explore_stacks(
     replica_cfg: ReplicaExchangeConfig,
     *,
     explore_cfg: dict[str, Any],
@@ -714,8 +728,11 @@ def _build_noise_tempering_stacks(
     work_dir: Path,
     mpi_comm: Any | None,
 ) -> tuple[list[Any], list[tuple[Any, ...]]]:
-    """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
-    validate_noise_tempering_config(replica_cfg)
+    """One shared OPES explore for every rung of a uniform-``kbt`` ladder.
+
+    Used by every path-tempering mode whose replicas differ only through the
+    diffusion kernel's ``(gamma, c)``, never through the bias.
+    """
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
     kbt0 = float(next(iter(kbts)))
     n = len(replica_cfg.replicas)
@@ -727,8 +744,26 @@ def _build_noise_tempering_stacks(
         mpi_comm=mpi_comm,
         kbt0=kbt0,
     )
-    explore_biases = [shared for _ in range(n)]
-    return explore_biases, [()] * n
+    return [shared for _ in range(n)], [()] * n
+
+
+def _build_noise_tempering_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
+    """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
+    validate_noise_tempering_config(replica_cfg)
+    return _build_shared_explore_stacks(
+        replica_cfg,
+        explore_cfg=explore_cfg,
+        device=device,
+        work_dir=work_dir,
+        mpi_comm=mpi_comm,
+    )
 
 
 def run_oneopes_study(
@@ -816,40 +851,45 @@ def run_oneopes_study(
     cv_umbrella = _is_cv_umbrella_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
+    fdt_tempering = _is_fdt_tempering_mode(replica_cfg)
+    joint_tempering = _is_joint_tempering_mode(replica_cfg)
+    # Every joint-family ladder reweights with a rescorable path weight rather
+    # than with the bias alone.
+    path_tempering = score_tempering or noise_tempering or fdt_tempering or joint_tempering
+    # The modes that shift the drift (s = c^2*gamma - 1 != 0) need the Heun
+    # kernel that records the (L_k, Q_k) stats. A pure FDT ladder has s == 0 on
+    # every rung, so it stays on the plain kernel exactly as noise tempering does.
+    needs_mean_shift_kernel = score_tempering or joint_tempering
     rollout_block = campaign.get("rollout") or {}
     integrator = resolve_integrator(
         cli_integrator=integrator,
         rollout_integrator=rollout_block.get("integrator"),
-        score_tempering=score_tempering,
+        score_tempering=needs_mean_shift_kernel,
     )
-    tempering_mode = (
-        "score_tempering"
-        if score_tempering
-        else "noise_tempering_edm"
-        if noise_tempering
-        else None
-    )
+    tempering_mode = replica_cfg.mode if path_tempering else None
     if noise_tempering:
         validate_noise_tempering_config(replica_cfg)
     if score_tempering:
         validate_score_tempering_config(replica_cfg, n_walkers_per_replica=int(n_walkers))
         if int(n_walkers) > 1:
             raise ValueError("score_tempering requires n_walkers=1")
+    if fdt_tempering:
+        validate_fdt_tempering_config(replica_cfg)
+    if joint_tempering:
+        validate_joint_tempering_config(replica_cfg)
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
         )
-    if noise_tempering and aux_cvs:
+    if path_tempering and aux_cvs:
         raise ValueError(
-            "noise_tempering_edm does not support auxiliary MultiCV replicas yet",
+            f"{replica_cfg.mode} does not support auxiliary MultiCV replicas yet",
         )
-    if score_tempering and aux_cvs:
+    if path_tempering and (cv_tempering or cv_umbrella):
         raise ValueError(
-            "score_tempering does not support auxiliary MultiCV replicas yet",
+            f"{replica_cfg.mode} cannot be combined with other replica modes",
         )
-    if score_tempering and (cv_tempering or noise_tempering or cv_umbrella):
-        raise ValueError("score_tempering cannot be combined with other replica modes")
-    if cv_umbrella and (cv_tempering or noise_tempering or score_tempering):
+    if cv_umbrella and (cv_tempering or path_tempering):
         raise ValueError("cv_umbrella cannot be combined with other replica modes")
     if cv_umbrella and aux_cvs:
         raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
@@ -935,7 +975,7 @@ def run_oneopes_study(
             n_sde_steps=n_sde_steps,
             multiplicity=max(1, int(n_walkers)),
             seed=rank_seed,
-            score_tempering=bool(score_tempering),
+            score_tempering=bool(needs_mean_shift_kernel),
             model_id=resolved_model_id,
         )
         if cv_fn is None:
@@ -1012,6 +1052,22 @@ def run_oneopes_study(
             "Noise tempering (EDM): per-replica noise_scale ladder=%s; "
             "reweight with explore_bias_kbt + log_path_weight",
             [float(r.noise_scale) for r in replica_cfg.replicas],
+        )
+    elif fdt_tempering or joint_tempering:
+        explore_bias = None
+        explore_biases, auxiliary_biases_list = _build_shared_explore_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+        )
+        shared_explore = False
+        logger.info(
+            "%s: per-replica (gamma, c) ladder=%s; reweight with "
+            "explore_bias_kbt + rescorable joint path weight",
+            replica_cfg.mode,
+            [r.tempering_params for r in replica_cfg.replicas],
         )
     elif cv_tempering:
         explore_bias = None

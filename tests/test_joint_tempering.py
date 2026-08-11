@@ -24,7 +24,14 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     pack_run_state_payload,
     unpack_run_state_payload,
 )
-from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_config import (
+    ReplicaConfig,
+    ReplicaExchangeConfig,
+    resolve_tempering_params,
+    validate_fdt_tempering_config,
+    validate_joint_tempering_config,
+    validate_noise_tempering_config,
+)
 from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESProgress,
     OneOPESRunState,
@@ -197,6 +204,153 @@ def test_unit_scales_record_zero_tempering_cost() -> None:
         score_scale=1.0,
         noise_scale=1.0,
     ) == 0.0
+
+
+# --- configuration ------------------------------------------------------
+
+
+def _ladder(mode: str, rungs: list[dict], *, exchange_interval: int = 1):
+    return ReplicaExchangeConfig.from_dict(
+        {"mode": mode, "exchange_interval": exchange_interval, "configs": rungs},
+    )
+
+
+def test_resolver_reproduces_each_mode_convention() -> None:
+    kbt = 2.4943398
+    score = ReplicaConfig.from_dict({"kbt": kbt, "score_scale": 0.8})
+    assert resolve_tempering_params(score, mode="score_tempering") == (0.8, 1.0)
+
+    noise = ReplicaConfig.from_dict({"kbt": kbt, "noise_scale": 1.05})
+    gamma, c = resolve_tempering_params(noise, mode="noise_tempering_edm")
+    assert c == 1.05
+    # gamma = 1/c^2 is what makes the drift shift vanish for this mode.
+    assert abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) < 1e-15
+
+    fdt = ReplicaConfig.from_dict({"kbt": kbt, "temperature_scale": 1.008})
+    gamma, c = resolve_tempering_params(fdt, mode="fdt_tempering")
+    assert c == pytest.approx(math.sqrt(1.008))
+    assert gamma == pytest.approx(1.0 / 1.008)
+    assert abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) < 1e-15
+
+    joint = ReplicaConfig.from_dict({"kbt": kbt, "score_scale": 0.9, "noise_scale": 1.1})
+    assert resolve_tempering_params(joint, mode="joint_tempering") == (0.9, 1.1)
+
+
+def test_ladder_stamps_mode_so_replicas_resolve_themselves() -> None:
+    cfg = _ladder(
+        "fdt_tempering",
+        [
+            {"kbt": 2.4943398, "temperature_scale": 1.0},
+            {"kbt": 2.4943398, "temperature_scale": 1.008},
+        ],
+    )
+    assert all(rep.tempering_mode == "fdt_tempering" for rep in cfg.replicas)
+    assert cfg.replicas[0].tempering_params == (1.0, 1.0)
+    gamma, c = cfg.replicas[1].tempering_params
+    assert c == pytest.approx(math.sqrt(1.008))
+    assert gamma == pytest.approx(1.0 / 1.008)
+
+
+def test_validate_fdt_tempering_config() -> None:
+    kbt = 2.4943398
+    validate_fdt_tempering_config(
+        _ladder(
+            "fdt_tempering",
+            [
+                {"kbt": kbt, "temperature_scale": 1.0},
+                {"kbt": kbt, "temperature_scale": 1.004},
+                {"kbt": kbt, "temperature_scale": 1.008},
+            ],
+        ),
+    )
+    with pytest.raises(ValueError, match="requires temperature_scale"):
+        validate_fdt_tempering_config(
+            _ladder("fdt_tempering", [{"kbt": kbt}, {"kbt": kbt, "temperature_scale": 1.004}]),
+        )
+    with pytest.raises(ValueError, match="one replica at temperature_scale=1.0"):
+        validate_fdt_tempering_config(
+            _ladder(
+                "fdt_tempering",
+                [
+                    {"kbt": kbt, "temperature_scale": 1.004},
+                    {"kbt": kbt, "temperature_scale": 1.008},
+                ],
+            ),
+        )
+    with pytest.raises(ValueError, match="uniform kbt"):
+        validate_fdt_tempering_config(
+            _ladder(
+                "fdt_tempering",
+                [
+                    {"kbt": kbt, "temperature_scale": 1.0},
+                    {"kbt": kbt * 2, "temperature_scale": 1.004},
+                ],
+            ),
+        )
+    with pytest.raises(ValueError, match="set score_scale=1.0"):
+        validate_fdt_tempering_config(
+            _ladder(
+                "fdt_tempering",
+                [
+                    {"kbt": kbt, "temperature_scale": 1.0},
+                    {"kbt": kbt, "temperature_scale": 1.004, "score_scale": 0.9},
+                ],
+            ),
+        )
+
+
+def test_validate_joint_tempering_config() -> None:
+    kbt = 2.4943398
+    validate_joint_tempering_config(
+        _ladder(
+            "joint_tempering",
+            [
+                {"kbt": kbt, "score_scale": 1.0, "noise_scale": 1.0},
+                {"kbt": kbt, "score_scale": 0.95, "noise_scale": 1.01},
+            ],
+        ),
+    )
+    with pytest.raises(ValueError, match="score_scale=noise_scale=1.0"):
+        validate_joint_tempering_config(
+            _ladder(
+                "joint_tempering",
+                [
+                    {"kbt": kbt, "score_scale": 0.9, "noise_scale": 1.0},
+                    {"kbt": kbt, "score_scale": 0.95, "noise_scale": 1.01},
+                ],
+            ),
+        )
+    with pytest.raises(ValueError, match="noise_scale must be finite"):
+        validate_joint_tempering_config(
+            _ladder(
+                "joint_tempering",
+                [
+                    {"kbt": kbt},
+                    {"kbt": kbt, "noise_scale": -1.0},
+                ],
+            ),
+        )
+    with pytest.raises(ValueError, match="temperature_scale belongs to"):
+        validate_joint_tempering_config(
+            _ladder(
+                "joint_tempering",
+                [
+                    {"kbt": kbt},
+                    {"kbt": kbt, "noise_scale": 1.01, "temperature_scale": 1.02},
+                ],
+            ),
+        )
+
+
+def test_noise_ladder_may_now_exchange() -> None:
+    """The exchange_interval==0 block is gone: cross-c rescoring exists."""
+    validate_noise_tempering_config(
+        _ladder(
+            "noise_tempering_edm",
+            [{"kbt": 2.5, "noise_scale": 1.0}, {"kbt": 2.5, "noise_scale": 1.05}],
+            exchange_interval=1,
+        ),
+    )
 
 
 # --- path plumbing ------------------------------------------------------

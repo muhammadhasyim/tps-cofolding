@@ -17,6 +17,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid,
     fes_reweight_grid_kbt,
 )
+from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 from tps_cofolding.utils.atomic_json import atomic_write_json
 
@@ -182,6 +183,20 @@ def _resolve_tempering_mode(
     return next(iter(modes)) if modes else None
 
 
+def _reweight_mode_label(rows: Sequence[ReplicaCVSample]) -> str:
+    """Mode name to report in FES metadata for a set of samples."""
+    if has_score_tempering_metadata(rows):
+        return "score_tempering"
+    if has_noise_tempering_metadata(rows):
+        return "noise_tempering_edm"
+    mode = _resolve_tempering_mode(rows)
+    if mode in PATH_TEMPERING_MODES and all(
+        row.log_path_weight is not None for row in rows
+    ):
+        return str(mode)
+    return "cv_tempering"
+
+
 def normalize_log_weights_per_replica(
     log_weights: np.ndarray,
     replica_indices: np.ndarray | Sequence[int],
@@ -230,20 +245,20 @@ def reweight_log_weights_for_samples(
     if not rows:
         return np.empty(0, dtype=np.float64)
     mode = tempering_mode or _resolve_tempering_mode(rows)
-    if mode in {"score_tempering", "noise_tempering_edm"}:
+    if mode in PATH_TEMPERING_MODES:
         weights: list[float] = []
         for row in rows:
             if row.log_path_weight is None:
-                if mode == "score_tempering":
-                    scale = row.replica_score_scale
-                    if scale is not None and abs(float(scale) - 1.0) > 1e-12:
-                        raise ValueError(
-                            "score_tempering sample missing log_path_weight for "
-                            f"non-base replica (score_scale={scale})",
-                        )
-                elif mode == "noise_tempering_edm":
+                # A score-tempering base rung legitimately carries no weight;
+                # every other tempered rung must.
+                scale = row.replica_score_scale
+                base_rung = mode == "score_tempering" and (
+                    scale is None or abs(float(scale) - 1.0) <= 1e-12
+                )
+                if not base_rung:
                     raise ValueError(
-                        "noise_tempering_edm sample missing log_path_weight",
+                        f"{mode} sample missing log_path_weight"
+                        + (f" for non-base replica (score_scale={scale})" if scale is not None else ""),
                     )
             path_w = 0.0 if row.log_path_weight is None else float(row.log_path_weight)
             # Prefer static frozen bias for production reweighting when present.
@@ -264,7 +279,7 @@ def reweight_log_weights_for_samples(
             ],
             dtype=np.float64,
         )
-    if normalize_per_replica and mode in {"score_tempering", "noise_tempering_edm"}:
+    if normalize_per_replica and mode in PATH_TEMPERING_MODES:
         ridx = np.asarray([int(row.replica_idx) for row in rows], dtype=np.int64)
         log_w = normalize_log_weights_per_replica(log_w, ridx)
     return log_w
@@ -372,13 +387,7 @@ def compute_samples_reweight_fes_2d(
         "n_used": int(cv.shape[0]),
         "n_total": n_total,
         "ess": ess,
-        "reweight_mode": (
-            "score_tempering"
-            if has_score_tempering_metadata(rows)
-            else "noise_tempering_edm"
-            if has_noise_tempering_metadata(rows)
-            else "cv_tempering"
-        ),
+        "reweight_mode": _reweight_mode_label(rows),
         "kbt0": float(kbt0),
     }
 
@@ -521,8 +530,7 @@ def write_pooled_reweight_fes(
         rows,
         kbt0=float(kbt),
         tempering_mode=mode,
-        normalize_per_replica=bool(normalize_per_replica)
-        and mode in {"score_tempering", "noise_tempering_edm"},
+        normalize_per_replica=bool(normalize_per_replica) and mode in PATH_TEMPERING_MODES,
     )
     fes_summary = compute_replica0_reweight_fes(
         rows,
