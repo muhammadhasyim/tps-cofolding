@@ -396,17 +396,19 @@ def _replica0_explore_bias_kbt(
 def _sampler_tempering_kwargs(config: ReplicaConfig) -> dict[str, float]:
     """Knobs to hand the sampler for this rung, omitting the untempered ones.
 
-    A knob left out is exactly the sampler default, so a rung whose drift shift
-    vanishes never passes ``score_scale`` and a fixed-variance rung never passes
-    ``noise_scale``. That keeps existing ladders on their current call shape and
-    lets backends that only understand one knob keep working.
+    An omitted knob is the sampler default, so a fixed-variance rung keeps its
+    historical single-``score_scale`` call shape. A rung that tempers the
+    variance must state ``gamma`` too: the sampler's default ``gamma = 1`` means
+    a drift shift of ``c^2 - 1``, so passing ``noise_scale`` alone would move the
+    drift as well as the variance.
     """
     gamma, c = config.tempering_params
     kwargs: dict[str, float] = {}
-    if abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) > 1e-15:
-        kwargs["score_scale"] = gamma
     if abs(c - 1.0) > 1e-15:
         kwargs["noise_scale"] = c
+        kwargs["score_scale"] = gamma
+    elif abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) > 1e-15:
+        kwargs["score_scale"] = gamma
     return kwargs
 
 
@@ -453,16 +455,31 @@ def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> flo
         ci, cj, rel_tol=0.0, abs_tol=1e-12,
     ):
         return 0.0
-    untempered = all(
-        math.isclose(v, 1.0, rel_tol=0.0, abs_tol=1e-12) for v in (gi, gj, ci, cj)
+    # Each cross term pairs one path's frozen statistics with one rung's
+    # ``(gamma, c)``, so the statistics a swap needs are set by the rungs alone:
+    # the variance channel whenever either rung tempers ``c``, and the drift
+    # channel whenever either rung's shift is non-zero. A pure temperature
+    # ladder has ``s = 0`` on every rung and so never needs ``(L_k, Q_k)``.
+    needs_variance_stats = any(
+        abs(c - 1.0) > 1e-15 for c in (ci, cj)
     )
-    if not untempered and not (
-        left.path.has_score_tempering_stats and right.path.has_score_tempering_stats
-    ):
-        raise RuntimeError(
-            "tempering replica exchange requires rescorable path statistics when "
-            f"(gamma, c) differs (({gi}, {ci}), ({gj}, {cj}))",
-        )
+    needs_drift_stats = any(
+        abs(drift_shift_scale(score_scale=g, noise_scale=c)) > 1e-15
+        for g, c in ((gi, ci), (gj, cj))
+    )
+    for name, state in (("left", left), ("right", right)):
+        if needs_variance_stats and not state.path.has_joint_tempering_stats:
+            raise RuntimeError(
+                f"replica exchange across noise scales needs {name} path "
+                "step_eps_quadratic / step_noise_dof; got none "
+                f"(rungs ({gi}, {ci}) and ({gj}, {cj}))",
+            )
+        if needs_drift_stats and not state.path.has_score_tempering_stats:
+            raise RuntimeError(
+                f"replica exchange across drift shifts needs {name} path "
+                "step_score_linear / step_score_quadratic; got none "
+                f"(rungs ({gi}, {ci}) and ({gj}, {cj}))",
+            )
 
     def _w(state: "ReplicaState", gamma: float, c: float) -> float:
         return state.path.joint_tempering_log_weight(score_scale=gamma, noise_scale=c)
