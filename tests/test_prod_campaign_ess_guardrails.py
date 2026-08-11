@@ -49,6 +49,13 @@ from tps_cofolding.evaluation.tps.tempering_ladder import (
     adjacent_rung_kl,
     plan_tempering_ladder,
 )
+from tps_cofolding.paths import repo_root
+
+from scripts.generate_fdt_tempering_prod_yamls import (
+    SHOWCASE_TARGETS,
+    fdt_prod_yaml_path,
+    resolve_n_real,
+)
 
 STUDIES = Path("data/campaigns/studies")
 
@@ -259,26 +266,54 @@ def _taus(replicas: dict) -> list[float]:
     return sorted(taus)
 
 
-def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
-    """Neighbouring rungs must stay swappable at the reference system size.
+def _fdt_prod_dof(name: str) -> float | None:
+    """Return churn DOF for showcase FDT prod YAMLs, else None."""
+    root = repo_root()
+    for target_id in SHOWCASE_TARGETS:
+        if fdt_prod_yaml_path(target_id, root=root).name == name:
+            return 3.0 * float(resolve_n_real(target_id, root=root))
+    return None
 
-    The prod track is all ``score_tempering`` today, so this scan currently has
-    nothing to check; it is the gate the first variance-tempered campaign has to
-    pass, and the message it fails with names the ladder to use instead.
+
+def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
+    """Neighbouring rungs must stay swappable at the ladder's planned system size.
+
+    Showcase FDT prod YAMLs are KL-planned at each target's native atom count.
+    Other committed variance campaigns, if any, are checked at ``REFERENCE_N_ATOMS``.
     """
     ladders = _variance_tempered_ladders()
-    dof = 3.0 * REFERENCE_N_ATOMS
+    assert ladders, (
+        "expected at least one fdt_tempering prod YAML under data/campaigns/studies/"
+    )
     for name, cfg in ladders:
         n_churn = int((cfg.get("rollout") or {}).get("n_sde_steps", 32))
         taus = _taus(cfg["replicas"])
+        dof = _fdt_prod_dof(name)
+        if dof is None:
+            dof = 3.0 * REFERENCE_N_ATOMS
         for lo, hi in zip(taus, taus[1:], strict=False):
             kl = adjacent_rung_kl(lo, hi, n_churn=n_churn, dof=dof)
             assert kl <= MAX_ADJACENT_KL, (
                 f"{name}: rungs tau={lo} -> {hi} cost {kl:.1f} nats at "
-                f"{REFERENCE_N_ATOMS} atoms and {n_churn} churn steps; "
+                f"dof={dof} and {n_churn} churn steps; "
                 f"plan_tempering_ladder(n_churn={n_churn}, dof={dof}) gives "
                 f"{plan_tempering_ladder(n_churn=n_churn, dof=dof)}"
             )
+
+
+def test_fdt_prod_campaigns_use_heun_and_fdt_mode() -> None:
+    """Showcase FDT prod track must not inherit reverse_sde_euler or score mode."""
+    fdt_names = sorted(
+        path.name
+        for path in STUDIES.glob("*_fdt_tempering_prod.yaml")
+    )
+    assert len(fdt_names) == 5, fdt_names
+    for name in fdt_names:
+        cfg = yaml.safe_load((STUDIES / name).read_text(encoding="utf-8"))
+        assert str((cfg.get("rollout") or {}).get("integrator", "")).lower() == "heun", name
+        replicas = cfg.get("replicas") or {}
+        assert replicas.get("mode") == "fdt_tempering", name
+        assert cfg["study"]["fes"]["model_fes"]["tempering_mode"] == "fdt_tempering", name
 
 
 def test_a_percent_wide_temperature_ladder_would_be_rejected() -> None:
