@@ -39,10 +39,16 @@ References: Invernizzi & Parrinello, *J. Phys. Chem. Lett.* **11**, 2731 (2020)
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
 import yaml
+
+from tps_cofolding.evaluation.tps.tempering_ladder import (
+    adjacent_rung_kl,
+    plan_tempering_ladder,
+)
 
 STUDIES = Path("data/campaigns/studies")
 
@@ -211,3 +217,84 @@ def test_girsanov_cost_is_quadratic_in_ladder_offset() -> None:
     far = score_tempering_log_weight_from_stats(linear, quadratic, 0.6)
     near = score_tempering_log_weight_from_stats(linear, quadratic, 0.8)
     assert far == pytest.approx(4.0 * near)
+
+
+# --- variance-tempered ladders ------------------------------------------
+#
+# Mean-shift tempering pays ``0.5 delta^2 Q``, which the gate keeps small.
+# Variance tempering pays ``~ n_churn * D * (c-1)^2``, which is extensive in the
+# system size, so a ladder that looks gentle as a percentage is not.
+
+#: Per-rung divergence budget, in nats, between neighbouring rungs.
+MAX_ADJACENT_KL = 1.0
+
+#: Atom count the budget is enforced against. Every all-atom target committed
+#: here is at least this big, and the cost grows with the system, so a ladder
+#: that passes at this size is not automatically safe for a larger one --
+#: re-plan with the real atom count via ``plan_tempering_ladder``.
+REFERENCE_N_ATOMS = 1_000
+
+
+def _variance_tempered_ladders() -> list[tuple[str, dict]]:
+    """Committed campaigns whose replicas differ in ``c``."""
+    found: list[tuple[str, dict]] = []
+    for path in sorted(STUDIES.glob("*.yaml")):
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        replicas = cfg.get("replicas") or {}
+        mode = str(replicas.get("mode", "")).lower()
+        if mode in {"fdt_tempering", "joint_tempering", "noise_tempering_edm"}:
+            found.append((path.name, cfg))
+    return found
+
+
+def _taus(replicas: dict) -> list[float]:
+    """Every rung's ``tau = c^2``, however the ladder spells it."""
+    mode = str(replicas.get("mode", "")).lower()
+    taus: list[float] = []
+    for rung in replicas["configs"]:
+        if mode == "fdt_tempering":
+            taus.append(float(rung["temperature_scale"]))
+        else:
+            taus.append(float(rung.get("noise_scale", 1.0)) ** 2)
+    return sorted(taus)
+
+
+def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
+    """Neighbouring rungs must stay swappable at the reference system size.
+
+    The prod track is all ``score_tempering`` today, so this scan currently has
+    nothing to check; it is the gate the first variance-tempered campaign has to
+    pass, and the message it fails with names the ladder to use instead.
+    """
+    ladders = _variance_tempered_ladders()
+    dof = 3.0 * REFERENCE_N_ATOMS
+    for name, cfg in ladders:
+        n_churn = int((cfg.get("rollout") or {}).get("n_sde_steps", 32))
+        taus = _taus(cfg["replicas"])
+        for lo, hi in zip(taus, taus[1:], strict=False):
+            kl = adjacent_rung_kl(lo, hi, n_churn=n_churn, dof=dof)
+            assert kl <= MAX_ADJACENT_KL, (
+                f"{name}: rungs tau={lo} -> {hi} cost {kl:.1f} nats at "
+                f"{REFERENCE_N_ATOMS} atoms and {n_churn} churn steps; "
+                f"plan_tempering_ladder(n_churn={n_churn}, dof={dof}) gives "
+                f"{plan_tempering_ladder(n_churn=n_churn, dof=dof)}"
+            )
+
+
+def test_a_percent_wide_temperature_ladder_would_be_rejected() -> None:
+    """The guardrail has to bite on the spacing people reach for by hand.
+
+    ``tau = 1.01`` reads as a harmless one percent, but on 1000 atoms over 32
+    churn steps it costs several nats per rung, and ``tau = 1.05`` costs sixty.
+    The usable spacing is a few parts in a thousand, which is why the budget is
+    enforced rather than documented.
+    """
+    dof = 3.0 * REFERENCE_N_ATOMS
+    assert adjacent_rung_kl(1.0, 1.01, n_churn=32, dof=dof) > 2.0 * MAX_ADJACENT_KL
+    assert adjacent_rung_kl(1.0, 1.05, n_churn=32, dof=dof) > 50.0 * MAX_ADJACENT_KL
+
+    planned = plan_tempering_ladder(n_churn=32, dof=dof, target_kl=MAX_ADJACENT_KL)
+    assert adjacent_rung_kl(
+        planned[0], planned[1], n_churn=32, dof=dof,
+    ) == pytest.approx(MAX_ADJACENT_KL, rel=1e-9)
+    assert math.sqrt(planned[1]) - 1.0 < 0.005
