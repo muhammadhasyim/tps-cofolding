@@ -18,6 +18,18 @@ import torch
 
 from tests.mock_boltz_diffusion import MockDiffusion
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.loop import _splice_path
+from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
+    pack_run_state_payload,
+    unpack_run_state_payload,
+)
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import (
+    OneOPESProgress,
+    OneOPESRunState,
+    ReplicaState,
+)
 from tps_cofolding.physics.tilt import (
     drift_shift_scale,
     joint_tempering_log_weight_from_stats,
@@ -185,6 +197,118 @@ def test_unit_scales_record_zero_tempering_cost() -> None:
         score_scale=1.0,
         noise_scale=1.0,
     ) == 0.0
+
+
+# --- path plumbing ------------------------------------------------------
+
+
+def _stats_path(n_steps: int = 3, *, with_joint: bool = True) -> TPSPath:
+    kwargs = {}
+    if with_joint:
+        kwargs = {
+            "step_eps_quadratic": torch.arange(
+                1.0, n_steps + 1.0, dtype=torch.float64,
+            ),
+            "step_noise_dof": torch.full((n_steps,), 12.0, dtype=torch.float64),
+        }
+    return TPSPath(
+        trajectory=torch.zeros(n_steps + 1, 1, 4, 3),
+        sigmas=torch.linspace(1.0, 0.0, n_steps + 1),
+        step_score_linear=torch.full((n_steps,), 0.5, dtype=torch.float64),
+        step_score_quadratic=torch.full((n_steps,), 0.25, dtype=torch.float64),
+        **kwargs,
+    )
+
+
+def test_path_requires_both_joint_stats_or_neither() -> None:
+    with pytest.raises(ValueError, match="both be set or both None"):
+        TPSPath(
+            trajectory=torch.zeros(3, 1, 2, 3),
+            sigmas=torch.linspace(1.0, 0.0, 3),
+            step_eps_quadratic=torch.zeros(2, dtype=torch.float64),
+        )
+
+
+def test_path_rejects_joint_stats_of_wrong_length() -> None:
+    with pytest.raises(ValueError, match="step_eps_quadratic length"):
+        TPSPath(
+            trajectory=torch.zeros(3, 1, 2, 3),
+            sigmas=torch.linspace(1.0, 0.0, 3),
+            step_eps_quadratic=torch.zeros(5, dtype=torch.float64),
+            step_noise_dof=torch.zeros(5, dtype=torch.float64),
+        )
+
+
+def test_path_joint_weight_reduces_to_score_weight_at_unit_noise_scale() -> None:
+    path = _stats_path()
+    for gamma in (1.0, 0.8, 1.2):
+        assert path.joint_tempering_log_weight(
+            score_scale=gamma, noise_scale=1.0,
+        ) == path.score_tempering_log_weight(gamma)
+
+
+def test_path_without_joint_stats_cannot_rescore_across_c() -> None:
+    path = _stats_path(with_joint=False)
+    assert not path.has_joint_tempering_stats
+    assert path.joint_tempering_log_weight(score_scale=0.9, noise_scale=1.0) != 0.0
+    with pytest.raises(RuntimeError, match="step_eps_quadratic"):
+        path.joint_tempering_log_weight(score_scale=0.9, noise_scale=1.1)
+
+
+def test_splice_preserves_joint_stats() -> None:
+    prefix = _stats_path(n_steps=3)
+    suffix = TPSPath(
+        trajectory=torch.ones(3, 1, 4, 3),
+        sigmas=torch.linspace(0.5, 0.0, 3),
+        step_score_linear=torch.tensor([1.0, 2.0], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([3.0, 4.0], dtype=torch.float64),
+        step_eps_quadratic=torch.tensor([9.0, 10.0], dtype=torch.float64),
+        step_noise_dof=torch.tensor([12.0, 12.0], dtype=torch.float64),
+    )
+    merged = _splice_path(prefix, suffix, shoot_index=2)
+    assert merged.has_joint_tempering_stats
+    assert torch.allclose(
+        merged.step_eps_quadratic,
+        torch.tensor([1.0, 2.0, 9.0, 10.0], dtype=torch.float64),
+    )
+    assert torch.allclose(
+        merged.step_noise_dof, torch.full((4,), 12.0, dtype=torch.float64),
+    )
+
+
+def test_splice_zero_fills_missing_joint_stats() -> None:
+    prefix = _stats_path(n_steps=3)
+    suffix = TPSPath(
+        trajectory=torch.ones(3, 1, 4, 3),
+        sigmas=torch.linspace(0.5, 0.0, 3),
+    )
+    merged = _splice_path(prefix, suffix, shoot_index=2)
+    assert torch.allclose(
+        merged.step_eps_quadratic,
+        torch.tensor([1.0, 2.0, 0.0, 0.0], dtype=torch.float64),
+    )
+
+
+def test_checkpoint_roundtrip_preserves_joint_stats() -> None:
+    path = _stats_path()
+    rep = ReplicaState(config=ReplicaConfig(kbt=2.5, noise_scale=1.1), path=path)
+    state = OneOPESRunState(
+        replicas=[rep],
+        completed_round=1,
+        exchange_round=0,
+        replica0_terminals=[path.trajectory[-1]],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=OneOPESProgress(0, 0, 0, 0, []),
+    )
+    restored, _ = unpack_run_state_payload(pack_run_state_payload(state))
+    got = restored.replicas[0].path
+    assert got.has_joint_tempering_stats
+    assert torch.allclose(got.step_eps_quadratic, path.step_eps_quadratic)
+    assert torch.allclose(got.step_noise_dof, path.step_noise_dof)
+    assert got.joint_tempering_log_weight(
+        score_scale=0.9, noise_scale=1.1,
+    ) == path.joint_tempering_log_weight(score_scale=0.9, noise_scale=1.1)
 
 
 def test_variance_channel_matches_legacy_noise_tempering_on_fdt_ladder() -> None:

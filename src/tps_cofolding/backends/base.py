@@ -182,6 +182,19 @@ def path_from_segment(
             dtype=torch.float64,
             device=trajectory.device,
         )
+    step_eps_quadratic = None
+    step_noise_dof = None
+    if meta_list and any("eps_quadratic" in m for m in meta_list):
+        step_eps_quadratic = torch.tensor(
+            [float(m.get("eps_quadratic", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
+        step_noise_dof = torch.tensor(
+            [float(m.get("noise_dof", 0.0)) for m in meta_list],
+            dtype=torch.float64,
+            device=trajectory.device,
+        )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -192,4 +205,6 @@ def path_from_segment(
         step_logw=step_logw,
         step_score_linear=step_score_linear,
         step_score_quadratic=step_score_quadratic,
+        step_eps_quadratic=step_eps_quadratic,
+        step_noise_dof=step_noise_dof,
     )

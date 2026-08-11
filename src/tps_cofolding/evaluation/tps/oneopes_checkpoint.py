@@ -449,6 +449,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_logw",
         "step_score_linear",
         "step_score_quadratic",
+        "step_eps_quadratic",
+        "step_noise_dof",
         "step_tilt_logw",
         "ancestor_indices",
         "step_eps",
@@ -488,6 +490,8 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
         step_score_quadratic=_optional_tensor("step_score_quadratic"),
+        step_eps_quadratic=_optional_tensor("step_eps_quadratic"),
+        step_noise_dof=_optional_tensor("step_noise_dof"),
         step_tilt_logw=_optional_tensor("step_tilt_logw"),
         ancestor_indices=_optional_tensor("ancestor_indices"),
     )
