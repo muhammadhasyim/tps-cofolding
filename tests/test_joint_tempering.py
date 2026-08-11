@@ -1,0 +1,201 @@
+"""Joint (gamma, c) FDT tempering: sampler recording and path rescoring.
+
+Covers the fluctuation-dissipation-consistent family
+
+    eta_k ~ N(s d_k, c^2 h_k I),    s = c^2 gamma - 1
+
+as realised by :class:`BoltzSamplerCore`, and the per-step sufficient
+statistics ``(E_k, L_k, Q_k, D_k)`` it records so that a stored path can be
+rescored at any ``(gamma, c)``.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+
+from tests.mock_boltz_diffusion import MockDiffusion
+from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
+from tps_cofolding.physics.tilt import (
+    drift_shift_scale,
+    joint_tempering_log_weight_from_stats,
+    log_rn_increment_joint,
+)
+
+_SEED = 20260811
+# Step 0 of the mock schedule sits at sigma_max where the tempering gate c(sigma)
+# is exactly 0, so d_k vanishes there. Step 2 has both churn (noise_var > 0) and
+# a live gate, which is what makes the mean-shift branch observable.
+_STEP = 2
+_N_STEPS = 5
+
+
+class _ShrinkingDenoiser(MockDiffusion):
+    """Non-identity denoiser so the score, and hence ``d_k``, is non-zero.
+
+    :class:`MockDiffusion` denoises to the input itself, which makes the score
+    identically zero and the mean-shift branch unobservable.
+    """
+
+    def preconditioned_network_forward(
+        self, noised_atom_coords, sigma, network_condition_kwargs=None,
+    ):
+        del sigma, network_condition_kwargs
+        return 0.5 * noised_atom_coords
+
+
+def _core(n_atoms: int = 4, n_real: int | None = None) -> BoltzSamplerCore:
+    mock = _ShrinkingDenoiser(device=torch.device("cpu"))
+    atom_mask = torch.ones(1, n_atoms, dtype=torch.float32)
+    if n_real is not None:
+        atom_mask[:, n_real:] = 0.0
+    core = BoltzSamplerCore(mock, atom_mask, {}, multiplicity=1)
+    core.build_schedule(_N_STEPS)
+    return core
+
+
+def _step(
+    core: BoltzSamplerCore,
+    x0: torch.Tensor,
+    *,
+    score_scale: float,
+    noise_scale: float,
+    eps: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, dict]:
+    """Run one churn step; return ``(base_eps, actual_eps, meta)``.
+
+    ``deterministic_identity`` pins the SE(3) augmentation to the identity so
+    the injected noise is recoverable as ``x_noisy - centre(x0)``.
+    """
+    torch.manual_seed(_SEED)
+    _, base_eps, _, _, meta, _, x_noisy = core.single_forward_step_deterministic_identity(
+        x0,
+        _STEP,
+        eps=eps,
+        noise_scale=noise_scale,
+        score_scale=score_scale,
+    )
+    actual_eps = x_noisy - core._masked_center(x0)
+    return base_eps, actual_eps, meta
+
+
+def test_fdt_ladder_injects_pure_scaled_noise() -> None:
+    """``gamma = 1/c^2`` leaves the drift alone: ``eta = c sqrt(h) Z``."""
+    core = _core()
+    x0 = core.sample_initial_noise()
+    for c in (1.05, 1.4, 0.9):
+        base_eps, actual_eps, meta = _step(
+            core, x0, score_scale=1.0 / (c * c), noise_scale=c,
+        )
+        assert torch.allclose(actual_eps, c * base_eps, atol=1e-6)
+        assert math.isclose(float(meta["score_scale"]), 1.0 / (c * c), rel_tol=1e-12)
+
+
+def test_score_ladder_mean_shift_is_unchanged_at_unit_noise_scale() -> None:
+    """At ``c = 1`` the shift is ``(gamma - 1) d_k``, as before this family."""
+    core = _core()
+    x0 = core.sample_initial_noise()
+    gamma = 0.8
+    base_eps, actual_eps, meta = _step(core, x0, score_scale=gamma, noise_scale=1.0)
+    shift = actual_eps - base_eps
+    assert not torch.allclose(shift, torch.zeros_like(shift), atol=1e-9)
+    # d_k recovered from the shift reproduces the recorded (L_k, Q_k).
+    d_k = shift / (gamma - 1.0)
+    h = float(meta["noise_var"])
+    assert math.isclose(
+        float(meta["score_quadratic"]),
+        float((d_k * d_k).sum().item()) / h,
+        rel_tol=1e-5,
+    )
+    assert math.isclose(
+        float(meta["score_linear"]),
+        float((actual_eps * d_k).sum().item()) / h,
+        rel_tol=1e-5,
+    )
+    # The variance channel stays empty so score paths keep an all-zero step_logw.
+    assert float(meta["log_w_k"]) == 0.0
+
+
+def test_recorded_stats_reproduce_the_joint_weight() -> None:
+    """``(E, L, Q, D)`` from meta must reconstruct the exact Gaussian ratio."""
+    core = _core()
+    x0 = core.sample_initial_noise()
+    gamma, c = 0.75, 1.15
+    _, actual_eps, meta = _step(core, x0, score_scale=gamma, noise_scale=c)
+    h = float(meta["noise_var"])
+    shift = drift_shift_scale(score_scale=gamma, noise_scale=c)
+    assert abs(shift) > 1e-9
+
+    stats = {k: torch.tensor([float(meta[k])], dtype=torch.float64) for k in
+             ("eps_quadratic", "score_linear", "score_quadratic", "noise_dof")}
+    assert math.isclose(
+        float(stats["eps_quadratic"].item()),
+        float((actual_eps * actual_eps).sum().item()) / h,
+        rel_tol=1e-5,
+    )
+    assert float(stats["noise_dof"].item()) == 3.0 * 4
+
+    from_stats = joint_tempering_log_weight_from_stats(
+        stats["eps_quadratic"],
+        stats["score_linear"],
+        stats["score_quadratic"],
+        stats["noise_dof"],
+        score_scale=gamma,
+        noise_scale=c,
+    )
+    # Brute force from the realised noise and the drift direction it implies.
+    # The FDT rung at the same c injects c*sqrt(h)*Z with no shift, so the
+    # difference between the two runs isolates s*d_k.
+    _, fdt_eps, _ = _step(core, x0, score_scale=1.0 / (c * c), noise_scale=c)
+    d_k = ((actual_eps - fdt_eps) / shift).to(torch.float64)
+    brute = log_rn_increment_joint(
+        actual_eps.to(torch.float64),
+        d_k,
+        h,
+        score_scale=gamma,
+        noise_scale=c,
+        dof=3.0 * 4,
+    )
+    assert abs(from_stats) > 0.1, "weight must be materially non-zero to be a real check"
+    assert from_stats == pytest.approx(float(brute.sum().item()), rel=1e-4)
+
+
+def test_noise_dof_counts_real_atoms_only() -> None:
+    core = _core(n_atoms=6, n_real=2)
+    x0 = core.sample_initial_noise()
+    _, _, meta = _step(core, x0, score_scale=0.9, noise_scale=1.1)
+    assert float(meta["noise_dof"]) == 3.0 * 2
+
+
+def test_unit_scales_record_zero_tempering_cost() -> None:
+    core = _core()
+    x0 = core.sample_initial_noise()
+    base_eps, actual_eps, meta = _step(core, x0, score_scale=1.0, noise_scale=1.0)
+    assert torch.allclose(actual_eps, base_eps, atol=1e-7)
+    assert float(meta["log_w_k"]) == 0.0
+    # (L_k, Q_k) are still recorded so the path stays rescorable; only the
+    # weight they imply at the base rung has to vanish.
+    assert joint_tempering_log_weight_from_stats(
+        torch.tensor([float(meta["eps_quadratic"])], dtype=torch.float64),
+        torch.tensor([float(meta["score_linear"])], dtype=torch.float64),
+        torch.tensor([float(meta["score_quadratic"])], dtype=torch.float64),
+        torch.tensor([float(meta["noise_dof"])], dtype=torch.float64),
+        score_scale=1.0,
+        noise_scale=1.0,
+    ) == 0.0
+
+
+def test_variance_channel_matches_legacy_noise_tempering_on_fdt_ladder() -> None:
+    """``step_logw`` on an FDT rung equals the old pure-variance increment."""
+    from tps_cofolding.backends.boltz.edm_sampler import noise_tempering_log_increment
+
+    core = _core()
+    x0 = core.sample_initial_noise()
+    c = 1.08
+    base_eps, _, meta = _step(core, x0, score_scale=1.0 / (c * c), noise_scale=c)
+    h = float(meta["noise_var"])
+    z = base_eps / math.sqrt(h)
+    expected = float(noise_tempering_log_increment(z, c, n_real=4).sum().item())
+    assert float(meta["log_w_k"]) == pytest.approx(expected, rel=1e-6)

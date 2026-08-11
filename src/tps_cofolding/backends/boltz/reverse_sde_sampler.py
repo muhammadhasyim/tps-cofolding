@@ -8,6 +8,8 @@ from typing import Any
 
 import torch
 
+from tps_cofolding.physics.tilt import drift_shift_scale
+
 __all__ = [
     "BoltzReverseSDECore",
     "ScoreTemperingStepStats",
@@ -264,7 +266,11 @@ class BoltzReverseSDECore:
                 )
                 d_k = c_k * h_k * s_k
                 mu_base = x + h_k * s_k
-                mu_gamma = mu_base + (gamma - 1.0) * d_k
+                # Fixed-variance member of the joint family (c = 1), so the
+                # drift shift reduces to (gamma - 1) d_k.
+                mu_gamma = mu_base + drift_shift_scale(
+                    score_scale=gamma, noise_scale=1.0,
+                ) * d_k
                 z_k = torch.randn_like(x)
                 x_next = mu_gamma + math.sqrt(h_k) * z_k
                 r_k = x_next - mu_base
