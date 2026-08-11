@@ -298,6 +298,174 @@ replicas:
     - {kbt: 2.4943398, temperature_scale: 1.008}
 ```
 
+## 9. Multi-state pooling with MBAR
+
+Sections 4 and 8 give each sample a weight against the base law, but they do
+not say how to combine samples from rungs that overlap. The pooled FES writer
+has so far normalized every rung to unit total mass before pooling
+(`normalize_per_replica`), which gives a rung that contributed almost nothing
+the same influence as one that carried the run. That is a choice of prior on
+the rungs rather than an estimator. This section states the multi-state estimator
+that replaces it, the conditions under which it is valid, and what the run has
+to record for it to be available at all.
+
+### Reduced potentials are analytic here
+
+Take the untempered unbiased path law \(P_1\) as the reference measure. Rung
+\(i\) running under bias epoch \(b\) samples \(P_i e^{-\beta V_{i,b}}\), so its
+density against the reference is
+
+\[
+\frac{\mathrm d\left(P_i e^{-\beta V_{i,b}}\right)}{\mathrm dP_1}
+= e^{-\tilde u_{i,b}},
+\qquad
+\boxed{\tilde u_{i,b}(\mathbf X)=\log W_i(\mathbf X)+\beta V_{i,b}(\mathbf X)},
+\qquad \tilde u_0\equiv 0,
+\]
+
+with \(\log W_i=\log(\mathrm dP_1/\mathrm dP_i)\) the §8 path weight. Reading
+\(\tilde u\) as an MBAR reduced potential makes the base state vanish by
+construction, and the shared \(-\log P_1(\mathbf X)\) never appears because
+MBAR is invariant under a per-sample offset applied to every state. The
+base-state weights are then
+
+\[
+w_n^{(0)}\;\propto\;\frac{1}{\sum_{i,b}N_{i,b}\,e^{\,f_{i,b}-\tilde u_{i,b}(\mathbf X_n)}},
+\]
+
+with \(\{f_{i,b}\}\) the solution of the Tan (2004) / Shirts and Chodera (2008)
+convex problem
+\(\Phi(f)=\sum_n\log\sum_k N_k e^{f_k-u_{kn}}-\sum_k N_k f_k\).
+
+What makes this cheap rather than merely correct is §8. Evaluating
+\(\tilde u_{i,b}\) at a sample drawn by rung \(j\neq i\) needs
+\(\log W_i(\mathbf X_n)\), which is a rescoring of frozen noise: the four sums
+\((E,L,Q,D)\) determine it at every \((\gamma,c)\). No trajectory is re-run,
+re-scored through the network, or even retained. The full \(K\times N\)
+cross-evaluation matrix comes from four floats per sample plus the bias.
+
+Setting \(K=1\) recovers §4 exactly rather than approximately:
+\(w_n\propto e^{\tilde u_i}=e^{\log W_i+\beta V_i}\), which is
+`reweight_log_weights_for_samples`. That reduction is asserted in
+`tests/test_mbar_states.py` and is the regression test that pins the sign
+convention.
+
+### `bias_scale` is applied by the estimator, not by the recorded sample
+
+A rung with `bias_scale` \(=a\) runs under \(aV\) (the letter \(s\) is already
+the drift shift of §8): `ScaledExploreBias` raises the OPES acceptance factor
+to the power \(a\), so its stationary law carries
+\(e^{-\beta aV}\). What the sample records is \(\beta V\) unscaled, because
+`evaluate_bias_kbt` reads through the wrapper to the shared inner bias. Storing
+the unscaled potential is the right choice, since the scale belongs to the rung
+and one shared kernel set then serves every rung, and \(\tilde u_{i,b}\) above
+multiplies it back in per state.
+
+The per-replica estimator does not, and spends `explore_bias_kbt` as if it were
+the whole log weight. On a rung with \(a\neq1\) it is therefore short by
+\((a-1)\beta V\) per sample. Per-rung normalization cannot absorb that, because
+the deficit depends on the configuration rather than being a constant offset:
+the rung's reweighted ensemble is reshaped, not merely rescaled. Production
+score-tempering ladders for chignolin, cryptic and 1a9u run \(a\) up to 1.6,
+and OPES-Explore biases of several \(k_BT\) put the deficit in the same range
+as the barriers being measured. `tests/test_bias_scale_reweighting.py` pins
+both conventions and demonstrates the resulting bias on a Gaussian rung where
+the answer is known in closed form. The per-replica estimator is left as it
+is; MBAR is the fix.
+
+### Estimator hierarchy
+
+Freeze then sample is the preferred production setup. Once deposition stops
+(`update_until`), the bias is genuinely static, the run has one epoch, and the
+epoch approximation below is not an approximation at all. `frozen_bias_kbt` is
+recorded precisely so this case is identifiable after the fact.
+
+Epoch MBAR is the fallback for runs that adapted throughout, and it buys back
+the samples that a freeze would have discarded. Every path-tempering mode
+deposits into one shared kernel set (`_build_shared_explore_stacks` for
+`fdt_tempering`, `joint_tempering` and `noise_tempering_edm`, and
+`_build_score_tempering_stacks` for `score_tempering`), so the
+epoch dimension holds one kernel set per epoch rather than one per
+\((i,b)\) pair, and rungs differ within an epoch only by their `bias_scale`.
+States are the product \((\text{rung},\text{epoch})\).
+
+Per-MC-step states were considered and rejected. One observation per state
+leaves every \(N_k=1\), which is ill-conditioned, and it does not address the
+underlying problem: the samples are not equilibrium samples of any of those
+Hamiltonians, so refining the state grid does not make the estimator exact.
+
+### When epochs are allowed
+
+Treating an adaptive run as a sequence of fixed biases is wrong in principle.
+The error is controlled by a tracking argument rather than by any property of
+the bias alone. Writing \(\epsilon_t\) for the distance between the sampler's
+law and the stationary law of the instantaneous bias, one sweep contracts the
+old lag by the relaxation factor \(\rho\) and adds whatever the bias moved
+meanwhile,
+
+\[
+\epsilon_{t+1}\le\rho\,\epsilon_t+\dot\delta_t
+\quad\Longrightarrow\quad
+\epsilon\lesssim\frac{\dot\delta}{1-\rho}\approx\dot\delta\,\tau_{\rm int}.
+\]
+
+The criterion is a ratio of timescales. A bias that lurches is acceptable if
+the sampler relaxes faster still, and a bias that barely moves is not
+acceptable if the sampler never decorrelates. Per epoch boundary,
+
+\[
+\hat\epsilon_b=\delta_b\,\frac{\tau_{\rm int}}{\Delta t_b},
+\qquad
+\delta_b=\beta\sup_{\mathrm{CV}}\left\lvert V_{b+1}-V_b\right\rvert ,
+\]
+
+with the supremum taken over occupied CVs (unvisited regions cannot contribute
+lag), \(\Delta t_b\) the epoch length in MC steps, and \(\tau_{\rm int}\) the
+slowest per-replica CV autocorrelation time by Sokal windowing. Worst case
+across rungs is used rather than typical, since one stuck rung invalidates the
+pooled estimate. `adiabaticity_report` emits \(\delta_b\), \(\hat\epsilon_b\),
+their maxima, \(\tau_{\rm int}\) and an `adiabatic_ok` flag against a default
+threshold of \(0.5\,k_BT\), and the report is written into the FES JSON so an
+epoch-MBAR surface always carries its own validity check.
+
+### Using it
+
+MBAR is opt-in and the per-replica default is unchanged, so runs in flight keep
+their outputs byte for byte.
+
+```yaml
+study:
+  fes:
+    estimator: mbar        # default: per_replica
+    bias_epoch_stride: 200 # MC steps between archived kernel snapshots
+```
+
+Snapshots land in `bias_epochs/` in the run root rather than in a generation
+directory, because `keep_last` prunes generations and an epoch's bias is needed
+long after its generation is gone. They hold kernels only, so they are small.
+
+The FES JSON gains `estimator`, `mbar_free_energies_kbt`, `mbar_ess_over_n`,
+`mbar_overlap_min`, `mbar_n_states`, `mbar_n_samples_per_state`,
+`mbar_converged`, `mbar_gradient_norm` and `adiabaticity`. When MBAR cannot be
+honoured, because no resolved ladder reached the writer or the samples predate
+the persisted statistics, the writer falls back to the per-replica estimator
+and records `estimator_fallback_reason` rather than failing the run or quietly
+producing a different surface. Read `mbar_overlap_min` before trusting the
+result: a zero there means the ladder is broken and no estimator can repair it.
+
+`scripts/mbar_fes_from_checkpoints.py` re-solves everything after the fact from
+a finished run's CV dumps and `bias_epochs/`, with `--epoch-group` setting how
+many archived snapshots collapse into one state. Epoch length is therefore an
+analysis choice rather than a sampling choice.
+
+### What cannot be retrofitted
+
+The sufficient statistics are properties of the realized noise, and they are
+gone once the path is. `ReplicaCVSample` stored only the collapsed
+`log_path_weight` before this landed, so runs started earlier cannot be
+upgraded by any amount of post-processing. MBAR applies to runs started or
+resumed after the fields existed; everything else stays on per-replica pooling.
+
 ## 6. Code map
 
 | Piece | Location |
@@ -308,6 +476,13 @@ replicas:
 | Weight helper | `backends/boltz/edm_sampler.noise_tempering_log_increment` |
 | Path accumulation | `evaluation/tps/kernel.TPSPath.step_logw` |
 | Rescorable statistics | `TPSPath.step_score_linear/_quadratic`, `step_eps_quadratic`, `step_noise_dof` |
+| Path sums \((E,L,Q,D)\) | `TPSPath.stat_sums`, `physics/tilt.PathStatSums` |
+| Weight from path sums | `physics/tilt.joint_tempering_log_weight_from_sums` |
+| MBAR solver | `physics/mbar.py` |
+| Reduced potentials \(\tilde u_{i,b}\) | `evaluation/tps/mbar_states.py` |
+| Bias epochs + adiabaticity | `evaluation/tps/bias_epochs.py` |
+| Resolved ladder \((\gamma,c,\text{bias\_scale})\) | `evaluation/tps/replica_config.resolved_replica_ladder` |
+| Post-hoc MBAR rebuild | `scripts/mbar_fes_from_checkpoints.py` |
 | TPS splice | `evaluation/tps/loop._splice_path` |
 | \((\gamma,c)\) resolution | `evaluation/tps/replica_config.resolve_tempering_params` |
 | Ladder cost + planning | `evaluation/tps/tempering_ladder.py` |
