@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Submit prod-track TPS-OPES-PT showcase cells on a 20k-round budget:
-# deposit to 8k, freeze the OPES bias, then produce under a static bias.
+# Submit prod-track TPS-OPES-PT showcase cells on a 50k-round budget:
+# never-freeze continuous deposition (update_until=null), per-system BARRIER,
+# burn-in-discard reweighting. Target ~5k kernels/cell at pace=10.
 #
 # Fresh outputs under outputs/showcase_prod/{model}/{target}/opes_pt/.
 #
@@ -10,8 +11,8 @@
 # or delete a stale cell before resubmitting it -- _cell_done() skips any cell
 # whose LATEST step already exceeds N_ROUNDS.
 #
-# CRITICAL: never cancel job 15262054 (gl048 session host). This script only
-# submits; it does not scancel.
+# CRITICAL: never cancel job 15262054 (gl048) or 15569008 (wrap/gl003 session).
+# This script only submits; it does not scancel.
 #
 # Usage (from repo root):
 #   bash scripts/slurm/submit_showcase_prod.sh
@@ -31,7 +32,7 @@ QOS="${SLURM_QOS:-gpu48}"
 TIME_LIMIT="${TIME_LIMIT:-47:00:00}"
 DRY_RUN="${DRY_RUN:-0}"
 OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/showcase_prod}"
-N_ROUNDS="${N_ROUNDS:-20000}"
+N_ROUNDS="${N_ROUNDS:-50000}"
 RESUME="${RESUME:-never}"
 MODE="${MODE:-prod}"
 JOB_PREFIX="${JOB_PREFIX:-sp}"
@@ -41,7 +42,7 @@ INTEGRATOR="${INTEGRATOR:-heun}"
 # 2000 gives 10 QC points across the budget; 25 doubles the production sample
 # count, which costs CV evaluations rather than rollouts.
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-2000}"
-COLLECT_INTERVAL="${COLLECT_INTERVAL:-25}"
+COLLECT_INTERVAL="${COLLECT_INTERVAL:-10}"
 # The prod_cuda1 chignolin tree is reverse_sde_euler with a barrier-80
 # saturated bias, so it is neither Heun-resumable nor worth resuming.
 CHIGNOLIN_RESUME_CUDA1="${CHIGNOLIN_RESUME_CUDA1:-0}"
@@ -201,4 +202,4 @@ done
 
 echo ""
 echo "Showcase prod summary: submitted=${submitted} skipped=${skipped} failed=${failed}"
-echo "NOTE: never scancel 15262054 (gl048 session host)."
+echo "NOTE: never scancel 15262054 (gl048) or 15569008 (wrap/gl003 session)."

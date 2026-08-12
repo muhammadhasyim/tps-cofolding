@@ -1,13 +1,12 @@
-# Prod-track chignolin, budgeted for 20k rounds: deposit to 8k, freeze, produce.
+# Prod-track chignolin, budgeted for 50k rounds: never-freeze continuous deposition.
 #
-# Fast knobs kept: pace=10, reshuffle_prob=0.35, bias_scale ladder. None of
-# these enter the reweighting weight, so they buy convergence speed for free.
-# barrier/biasfactor pulled back off the ceiling (80/15 saturated the bias at
-# -31 kBT with sd 0.7, i.e. flat and carrying no FES structure).
+# Proven recipe (prod_cuda1): barrier=80, biasfactor=15, pace=10, update_until=null.
+# Reweighting uses burn-in discard (study.fes.burnin_fraction); bias stays quasi-static
+# without hard freeze per OPES Unified Approach (Invernizzi et al. 2020).
 #
-# integrator MUST stay heun: under reverse_sde_euler the score-tempering
-# Girsanov cost K rises 0.2 -> 21 and pooled ESS/n collapses.
-# Seed 20260722 matches the resume checkpoint.
+# Fast knobs kept: pace=10, reshuffle_prob=0.35, bias_scale ladder. None enter
+# the reweighting weight. integrator MUST stay heun (reverse_sde_euler inflates Girsanov).
+# Seed 20260722 matches prod_cuda1 reference checkpoints.
 name: oneopes_chignolin_score_tempering_prod
 system:
   benchmark: chignolin
@@ -103,9 +102,9 @@ bias:
   - d_asp3n_gly7o
   - d_asp3n_thr8o
   params:
-    barrier: 25.0
-    biasfactor: 6.0
-    update_until: 8000
+    barrier: 80.0
+    biasfactor: 15.0
+    update_until: null
     max_bias_height_kbt: 1.0
     sigma: ADAPTIVE
     sigma_min:

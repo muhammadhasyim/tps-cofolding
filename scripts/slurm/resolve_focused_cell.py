@@ -28,6 +28,14 @@ FOCUSED_STAGE_B_SCORE_YAMLS: dict[str, str] = {
     "slc39": "data/campaigns/studies/oneopes_slc39_score_tempering_stage_b.yaml",
 }
 
+FOCUSED_PROD_SCORE_YAMLS: dict[str, str] = {
+    "chignolin": "data/campaigns/studies/oneopes_chignolin_score_tempering_prod.yaml",
+    "cryptic": "data/campaigns/studies/oneopes_cryptic_score_tempering_prod.yaml",
+    "1a9u": "data/campaigns/studies/oneopes_mdd_1a9u_score_tempering_prod.yaml",
+    "kinase": "data/campaigns/studies/oneopes_kinase_dfg_score_tempering_prod.yaml",
+    "mek1": "data/campaigns/studies/oneopes_mek1_fzc_score_tempering_prod.yaml",
+}
+
 
 def _opes_yaml(score_yaml: Path) -> Path:
     name = score_yaml.name
@@ -39,6 +47,8 @@ def _opes_yaml(score_yaml: Path) -> Path:
         return score_yaml.with_name(
             name.replace("_score_tempering_stage_b.yaml", "_opes_stage_b.yaml")
         )
+    if name.endswith("_score_tempering_prod.yaml"):
+        return score_yaml  # prod track is score-tempering only
     return score_yaml.with_name(name.replace("_score_tempering", "_opes"))
 
 
@@ -54,8 +64,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--stage",
         default="a",
-        choices=("a", "b"),
-        help="Campaign stage: a=Stage-A aggressive YAMLs, b=Stage-B freeze/gentler",
+        choices=("a", "b", "prod"),
+        help=(
+            "Campaign stage: a=Stage-A aggressive YAMLs, "
+            "b=Stage-B freeze/gentler, prod=aggressive no-freeze pace=10"
+        ),
     )
     p.add_argument("--check", action="store_true")
     args = p.parse_args(argv)
@@ -64,7 +77,23 @@ def main(argv: list[str] | None = None) -> int:
     target = require_target(args.target, root=root)
     model = require_ready_model(args.model)
 
-    if args.stage == "b":
+    if args.stage == "prod":
+        rel = FOCUSED_PROD_SCORE_YAMLS.get(target.target_id)
+        if rel is None:
+            print(
+                f"ERROR: no prod score YAML for target={target.target_id}",
+                file=sys.stderr,
+            )
+            return 2
+        if args.sampler != "opes_pt":
+            print(
+                "ERROR: prod stage only supports sampler=opes_pt "
+                f"(got {args.sampler})",
+                file=sys.stderr,
+            )
+            return 2
+        campaign_yaml = root / rel
+    elif args.stage == "b":
         rel = FOCUSED_STAGE_B_SCORE_YAMLS.get(target.target_id)
         if rel is None:
             print(

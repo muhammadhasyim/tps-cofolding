@@ -23,6 +23,11 @@ SCANCEL_DENYLIST_JOBIDS = frozenset({"15262054", "15569008"})
 SCANCEL_DENYLIST_NODES = frozenset({"gl048", "gl003"})
 
 EXPECTED_PACE = 10
+PHASE_A_END = 50_000
+PHASE_B_TOTAL = 100_000
+PHASE_B_JOB_PREFIX = "spb"
+PHASE_B_SUBMIT_SCRIPT = "scripts/slurm/submit_showcase_prod_phase_b.sh"
+SCORE_FES_NAME = "all_replicas_score_reweight_fes.json"
 
 #: DeCAF is absent on purpose: those showcase jobs were cancelled, and listing
 #: them here would make the watchdog resubmit them on the next tick.
@@ -87,6 +92,19 @@ def cells_for_mode(cfg: ModeConfig) -> list[CellSpec]:
 def job_name(cfg: ModeConfig, model: str, target: str) -> str:
     """SLURM job name the track's submit script uses for a cell."""
     return f"{cfg.job_prefix}_{model}_{target}"
+
+
+def phase_b_job_name(model: str, target: str) -> str:
+    """SLURM job name for Phase B prod-resume cells."""
+    return f"{PHASE_B_JOB_PREFIX}_{model}_{target}"
+
+
+def is_phase_b_job_queued(
+    queued_names: list[str] | tuple[str, ...],
+    model: str,
+    target: str,
+) -> bool:
+    return phase_b_job_name(model, target) in set(queued_names)
 
 
 def is_job_queued(
@@ -202,6 +220,23 @@ def _pace_and_update_until(cell: Path) -> tuple[int | None, int | None]:
                 pace = int(data["pace"])
         except Exception:
             pass
+    if update_until is None:
+        state_path = ck / gen / "rank_000" / "state.pt"
+        try:
+            import torch
+
+            if state_path.is_file():
+                st = torch.load(state_path, map_location="cpu", weights_only=False)
+                nodes = (st.get("bias_graph") or {}).get("nodes") or {}
+                for node in nodes.values():
+                    if not isinstance(node, dict):
+                        continue
+                    state = node.get("state") or {}
+                    if state.get("update_until") is not None:
+                        update_until = int(state["update_until"])
+                        break
+        except Exception:
+            pass
     return pace, update_until
 
 
@@ -247,6 +282,107 @@ def _ess_over_n(cell: Path) -> float | None:
         return float(val) if val is not None else None
     except Exception:
         return None
+
+
+def _latest_cv_dump(cell: Path) -> dict | None:
+    step_re = re.compile(r"step_0*(\d+)")
+    ck = cell / "checkpoints"
+    if not ck.is_dir():
+        return None
+    dumps = sorted(
+        ck.glob("step_*/all_replicas_cv_dump.json"),
+        key=lambda p: int(step_re.search(p.parent.name).group(1)),
+    )
+    if not dumps:
+        return None
+    try:
+        return json.loads(dumps[-1].read_text())
+    except Exception:
+        return None
+
+
+def _latest_pooled_fes(cell: Path) -> dict | None:
+    step_re = re.compile(r"step_0*(\d+)")
+    ck = cell / "checkpoints"
+    if not ck.is_dir():
+        return None
+    fes_paths = sorted(
+        ck.glob(f"step_*/{SCORE_FES_NAME}"),
+        key=lambda p: int(step_re.search(p.parent.name).group(1)),
+    )
+    if not fes_paths:
+        root_fes = cell / SCORE_FES_NAME
+        if root_fes.is_file():
+            try:
+                return json.loads(root_fes.read_text())
+            except Exception:
+                return None
+        return None
+    try:
+        return json.loads(fes_paths[-1].read_text())
+    except Exception:
+        return None
+
+
+def _dump_has_mbar_path_stats(dump: dict | None) -> bool:
+    if not dump:
+        return False
+    samples = dump.get("samples") or []
+    if not samples:
+        return False
+    return any(row.get("path_eps_quadratic") is not None for row in samples)
+
+
+def _phase_b_mbar_gates(
+    *,
+    model: str,
+    target: str,
+    step: int,
+    dump: dict | None,
+    fes: dict | None,
+    update_until: int | None,
+) -> tuple[list[str], list[str]]:
+    """Return (failures, warnings) for Phase B MBAR QC."""
+    failures: list[str] = []
+    warnings: list[str] = []
+    if step < PHASE_A_END:
+        return failures, warnings
+
+    if update_until != PHASE_A_END:
+        failures.append(
+            f"FAIL {model}/{target}: Phase B expects update_until={PHASE_A_END}, "
+            f"got {update_until!r} at step={step}",
+        )
+    if dump is None:
+        warnings.append(f"WARN {model}/{target}: no CV dump for Phase B QC at step={step}")
+        return failures, warnings
+    if dump.get("replica_ladder") is None:
+        failures.append(
+            f"FAIL {model}/{target}: missing replica_ladder in CV dump at step={step}",
+        )
+    if not _dump_has_mbar_path_stats(dump):
+        failures.append(
+            f"FAIL {model}/{target}: CV dump lacks path_eps_quadratic at step={step}",
+        )
+    if fes is None:
+        return failures, warnings
+    if fes.get("estimator") != "mbar":
+        warnings.append(
+            f"WARN {model}/{target}: pooled FES estimator={fes.get('estimator')!r} "
+            f"(expected mbar) at step={step}",
+        )
+    overlap = fes.get("mbar_overlap_min")
+    if overlap is not None and float(overlap) <= 0.0:
+        failures.append(
+            f"FAIL {model}/{target}: mbar_overlap_min={overlap} at step={step}",
+        )
+    adiabatic = fes.get("adiabaticity") or {}
+    if adiabatic and adiabatic.get("adiabatic_ok") is False:
+        failures.append(
+            f"FAIL {model}/{target}: adiabatic_ok=False at step={step} "
+            f"(epsilon_max={adiabatic.get('epsilon_max')})",
+        )
+    return failures, warnings
 
 
 def main() -> int:
@@ -305,6 +441,7 @@ def main() -> int:
 
     rows = []
     needs_resubmit = []
+    ready_for_phase_b: list[dict[str, object]] = []
     gate_failures = []
     gate_warnings = []
 
@@ -321,10 +458,18 @@ def main() -> int:
             else False
         )
         queued = is_job_queued(queued_jobs, mode, model, target)
+        phase_b_queued = is_phase_b_job_queued(queued_jobs, model, target)
         n_kernels = _n_kernels_from_checkpoint(resolved) if resolved.is_dir() else None
         pace, update_until = _pace_and_update_until(resolved) if resolved.is_dir() else (None, None)
         frac_supported = _frac_supported_from_qc(model, target, mode.tree)
         ess_n = _ess_over_n(resolved) if resolved.is_dir() else None
+        cv_dump = _latest_cv_dump(resolved) if resolved.is_dir() else None
+        pooled_fes = _latest_pooled_fes(resolved) if resolved.is_dir() else None
+        phase_b_active = (
+            mode.name == "prod"
+            and step >= PHASE_A_END
+            and (phase_b_queued or update_until == PHASE_A_END)
+        )
 
         gates: list[str] = []
         # Kernel gates
@@ -344,7 +489,22 @@ def main() -> int:
             msg = f"FAIL {model}/{target}: pace={pace} != {EXPECTED_PACE}"
             gates.append(msg)
             gate_failures.append(msg)
-        if update_until is not None and step > update_until:
+        if mode.name == "prod" and phase_b_active:
+            pb_fails, pb_warns = _phase_b_mbar_gates(
+                model=model,
+                target=target,
+                step=step,
+                dump=cv_dump,
+                fes=pooled_fes,
+                update_until=update_until,
+            )
+            for msg in pb_fails:
+                gates.append(msg)
+                gate_failures.append(msg)
+            for msg in pb_warns:
+                gates.append(msg)
+                gate_warnings.append(msg)
+        elif update_until is not None and step > update_until:
             msg = (
                 f"FAIL {model}/{target}: update_until={update_until} reached "
                 f"(step={step}); bias frozen (prod expects update_until=null)"
@@ -365,6 +525,23 @@ def main() -> int:
             msg = f"WARN {model}/{target}: ess/n={ess_n:.3f} < 0.2"
             gates.append(msg)
             gate_warnings.append(msg)
+
+        ready = (
+            mode.name == "prod"
+            and step >= PHASE_A_END
+            and step < PHASE_B_TOTAL
+            and not phase_b_queued
+            and status != "done"
+        )
+        if ready:
+            ready_for_phase_b.append(
+                {
+                    "model": model,
+                    "target": target,
+                    "step": step,
+                    "submit_script": PHASE_B_SUBMIT_SCRIPT,
+                }
+            )
 
         action = None
         if status in {"failed", "pending_resubmit"}:
@@ -402,12 +579,25 @@ def main() -> int:
                 "status": status,
                 "has_cv_dump": has_dump,
                 "queued": queued,
+                "phase_b_queued": phase_b_queued,
+                "phase_b_active": phase_b_active,
+                "ready_for_phase_b": ready,
                 "action": action,
                 "n_kernels": n_kernels,
                 "pace": pace,
                 "update_until": update_until,
                 "frac_supported": frac_supported,
                 "ess_over_n_pooled": ess_n,
+                "mbar_overlap_min": (
+                    float(pooled_fes["mbar_overlap_min"])
+                    if pooled_fes and pooled_fes.get("mbar_overlap_min") is not None
+                    else None
+                ),
+                "adiabatic_ok": (
+                    (pooled_fes.get("adiabaticity") or {}).get("adiabatic_ok")
+                    if pooled_fes
+                    else None
+                ),
                 "gates": gates,
             }
         )
@@ -444,7 +634,12 @@ def main() -> int:
         "tree": mode.tree,
         "job_prefix": mode.job_prefix,
         "submit_script": mode.submit_script,
+        "phase_a_end": PHASE_A_END,
+        "phase_b_total": PHASE_B_TOTAL,
+        "phase_b_job_prefix": PHASE_B_JOB_PREFIX,
+        "phase_b_submit_script": PHASE_B_SUBMIT_SCRIPT,
         "cells": rows,
+        "ready_for_phase_b": ready_for_phase_b,
         "needs_resubmit": needs_resubmit,
         "gate_failures": gate_failures,
         "gate_warnings": gate_warnings,
@@ -459,7 +654,8 @@ def main() -> int:
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
     print(
         f"status[{mode.name}]: cells={len(rows)} gate_fail={len(gate_failures)} "
-        f"gate_warn={len(gate_warnings)} resubmit={len(needs_resubmit)}"
+        f"gate_warn={len(gate_warnings)} resubmit={len(needs_resubmit)} "
+        f"ready_phase_b={len(ready_for_phase_b)}"
     )
     return 0
 

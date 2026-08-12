@@ -1,11 +1,7 @@
-# Prod-track MDD 1a9u, budgeted for 20k rounds: deposit to 8k, freeze, produce.
+# Prod-track MDD 1a9u, budgeted for 50k rounds: never-freeze continuous deposition.
 #
-# Fast knobs kept: pace=10, reshuffle_prob=0.35, bias_scale ladder. None of these enter the
-# reweighting weight, so they buy convergence speed for free. barrier/biasfactor
-# pulled back off the ceiling, where the bias went flat and stopped tracking the FES.
-#
-# integrator MUST stay heun: under reverse_sde_euler the score-tempering Girsanov
-# cost K rises 7.8 -> 439 and pooled ESS/n collapses to ~0.001.
+# barrier=40 kJ/mol (ligand pocket); retune from checkpoints. Burn-in discard for reweighting.
+# integrator MUST stay heun (reverse_sde_euler inflates Girsanov cost).
 name: oneopes_mdd_1a9u_score_tempering_prod
 system:
   benchmark: mdd
@@ -97,9 +93,9 @@ bias:
   pace: 10
   cvs: *id001
   params:
-    barrier: 25.0
+    barrier: 40.0
     biasfactor: 8.0
-    update_until: 8000
+    update_until: null
     max_bias_height_kbt: 1.0
     sigma:
     - 0.15

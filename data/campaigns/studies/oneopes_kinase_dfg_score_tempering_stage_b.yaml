@@ -12,6 +12,7 @@ system:
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
+  use_msa_server: true
 rollout:
   n_sde_steps: 32
   integrator: euler
@@ -36,14 +37,24 @@ study:
     dfg_out: kinase_dfg_out
   fes:
     reweight_cv: rmsd_to_dfg_in
-    cv_names: [rmsd_to_dfg_in, rmsd_to_dfg_out]
+    cv_names:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
     dump_cvs:
-      - rmsd_to_dfg_in
-      - rmsd_to_dfg_out
-    dump_grid_min: [0.0, 0.0]
-    dump_grid_max: [4.0, 4.0]
-    dump_n_bins: [80, 80]
-    dump_sigma: [0.12, 0.12]
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 4.0
+    - 4.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
     grid_min: 0.0
     grid_max: 4.0
     n_bins: 100
@@ -52,45 +63,68 @@ study:
       tempering_mode: score_tempering
       burnin_fraction: 0.2
       profiles_1d:
-        - {cv: rmsd_to_dfg_in, grid_min: 0.0, grid_max: 4.0, n_bins: 100, sigma: 0.12}
-        - {cv: rmsd_to_dfg_out, grid_min: 0.0, grid_max: 4.0, n_bins: 100, sigma: 0.12}
+      - cv: rmsd_to_dfg_in
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      - cv: rmsd_to_dfg_out
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
       profiles_2d:
-        - cvs: [rmsd_to_dfg_in, rmsd_to_dfg_out]
-          grid_min: [0.0, 0.0]
-          grid_max: [4.0, 4.0]
-          n_bins: [80, 80]
-          sigma: [0.12, 0.12]
-          label: dfg_plane
+      - cvs:
+        - rmsd_to_dfg_in
+        - rmsd_to_dfg_out
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 4.0
+        - 4.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: dfg_plane
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
   pace: 100
-  cvs: [rmsd_to_dfg_in, rmsd_to_dfg_out]
+  cvs:
+  - rmsd_to_dfg_in
+  - rmsd_to_dfg_out
   params:
     barrier: 25.0
     biasfactor: 5.0
-    sigma: [0.12, 0.12]
-    sigma_min: [0.05, 0.05]
-    # Freeze deposits after transient adaptation (MC steps / rounds).
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
     update_until: 10000
 replicas:
   mode: score_tempering
   exchange_interval: 1
   configs:
-    - kbt: 2.4943398
-      score_scale: 1.000
-    - kbt: 2.4943398
-      score_scale: 0.950
-    - kbt: 2.4943398
-      score_scale: 0.900
-    - kbt: 2.4943398
-      score_scale: 0.850
-    - kbt: 2.4943398
-      score_scale: 0.800
-    - kbt: 2.4943398
-      score_scale: 0.750
-    - kbt: 2.4943398
-      score_scale: 0.700
-    - kbt: 2.4943398
-      score_scale: 0.600
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+  - kbt: 2.4943398
+    score_scale: 0.9
+  - kbt: 2.4943398
+    score_scale: 0.85
+  - kbt: 2.4943398
+    score_scale: 0.8
+  - kbt: 2.4943398
+    score_scale: 0.75
+  - kbt: 2.4943398
+    score_scale: 0.7
+  - kbt: 2.4943398
+    score_scale: 0.6

@@ -8,6 +8,7 @@ system:
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
+  use_msa_server: true
 rollout:
   n_sde_steps: 32
   integrator: euler
@@ -33,16 +34,26 @@ study:
       native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_bound_heavy_native_x1.npz
   fes:
     reweight_cv: ligand_pocket_dist
-    cv_names: [ligand_pocket_dist, ligand_contacts]
+    cv_names:
+    - ligand_pocket_dist
+    - ligand_contacts
     dump_cvs:
-      - ligand_pocket_dist
-      - ligand_contacts
-      - ligand_rmsd
-      - rmsd_to_bound
-    dump_grid_min: [0.0, 0.0]
-    dump_grid_max: [5.0, 650.0]
-    dump_n_bins: [80, 80]
-    dump_sigma: [0.15, 40.0]
+    - ligand_pocket_dist
+    - ligand_contacts
+    - ligand_rmsd
+    - rmsd_to_bound
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 5.0
+    - 650.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.15
+    - 40.0
     grid_min: 0.0
     grid_max: 5.0
     n_bins: 100
@@ -51,44 +62,68 @@ study:
       tempering_mode: score_tempering
       burnin_fraction: 0.2
       profiles_1d:
-        - {cv: ligand_pocket_dist, grid_min: 0.0, grid_max: 5.0, n_bins: 100, sigma: 0.15}
-        - {cv: ligand_contacts, grid_min: 0.0, grid_max: 650.0, n_bins: 80, sigma: 40.0}
+      - cv: ligand_pocket_dist
+        grid_min: 0.0
+        grid_max: 5.0
+        n_bins: 100
+        sigma: 0.15
+      - cv: ligand_contacts
+        grid_min: 0.0
+        grid_max: 650.0
+        n_bins: 80
+        sigma: 40.0
       profiles_2d:
-        - cvs: [ligand_pocket_dist, ligand_contacts]
-          grid_min: [0.0, 0.0]
-          grid_max: [5.0, 650.0]
-          n_bins: [80, 80]
-          sigma: [0.15, 40.0]
-          label: distance_contacts
+      - cvs:
+        - ligand_pocket_dist
+        - ligand_contacts
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 5.0
+        - 650.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 40.0
+        label: distance_contacts
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
   pace: 100
-  cvs: [ligand_pocket_dist, ligand_contacts]
+  cvs:
+  - ligand_pocket_dist
+  - ligand_contacts
   params:
     barrier: 20.0
     biasfactor: 4.0
-    sigma: [0.15, 40.0]
-    sigma_min: [0.05, 10.0]
+    sigma:
+    - 0.15
+    - 40.0
+    sigma_min:
+    - 0.05
+    - 10.0
     update_until: 10000
 replicas:
   mode: score_tempering
   exchange_interval: 1
   configs:
-    - kbt: 2.4943398
-      score_scale: 1.000
-    - kbt: 2.4943398
-      score_scale: 0.950
-    - kbt: 2.4943398
-      score_scale: 0.900
-    - kbt: 2.4943398
-      score_scale: 0.850
-    - kbt: 2.4943398
-      score_scale: 0.800
-    - kbt: 2.4943398
-      score_scale: 0.750
-    - kbt: 2.4943398
-      score_scale: 0.700
-    - kbt: 2.4943398
-      score_scale: 0.600
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+  - kbt: 2.4943398
+    score_scale: 0.9
+  - kbt: 2.4943398
+    score_scale: 0.85
+  - kbt: 2.4943398
+    score_scale: 0.8
+  - kbt: 2.4943398
+    score_scale: 0.75
+  - kbt: 2.4943398
+    score_scale: 0.7
+  - kbt: 2.4943398
+    score_scale: 0.6

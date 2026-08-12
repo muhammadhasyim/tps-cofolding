@@ -17,7 +17,9 @@ source "${ROOT}/scripts/slurm/lib/slurm_defaults.sh"
 
 ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
 PARTITION="${SLURM_PARTITION:-l40s_public,h200_public}"
-GRES="${SLURM_TRAIN_GRES:-gpu:l40s:1}"
+# Prefer generic gpu:1 — typed gpu:l40s:1 can trip QOSMaxGRESPerUser when the
+# QOS MaxTRESPerUser only allows gres/gpu (not gres/gpu:l40s).
+GRES="${SLURM_TRAIN_GRES:-gpu:1}"
 QOS="${SLURM_QOS:-gpu48}"
 TIME_LIMIT="${TIME_LIMIT:-47:00:00}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -116,7 +118,7 @@ for model in "${MODELS[@]}"; do
         --time="${TIME_LIMIT}" \
         --output="${ROOT}/logs/slurm/fp_%j_${model}_${target}_${sampler}.out" \
         --error="${ROOT}/logs/slurm/fp_%j_${model}_${target}_${sampler}.err" \
-        --export=ALL,TARGET="${target}",MODEL="${model}",SAMPLER="${sampler}",STAGE="${STAGE}",OUT_ROOT="${OUT_ROOT}",N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",MODE="${MODE}" \
+        --export=ALL,TARGET="${target}",MODEL="${model}",SAMPLER="${sampler}",STAGE="${STAGE}",OUT_ROOT="${OUT_ROOT}",N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",MODE="${MODE}",INTEGRATOR="${INTEGRATOR:-euler}" \
         "${ROOT}/scripts/slurm/run_focused_paper_cell.slurm")"
       rc=$?
       set -e

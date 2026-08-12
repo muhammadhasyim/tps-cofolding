@@ -68,22 +68,20 @@ PROD_YAMLS: dict[str, str] = {
     "mek1_fzc": "oneopes_mek1_fzc_score_tempering_prod.yaml",
 }
 
-#: Round budget the prod track is tuned for (deposit, freeze, then produce).
-ROUND_BUDGET = 20_000
+#: Round budget the prod track is tuned for (Phase A exploration).
+ROUND_BUDGET = 50_000
 
-#: Deposition rounds before the OPES bias freezes.
-UPDATE_UNTIL = 8_000
+#: Phase A never-freeze prod: deposition continues until Phase B resume hook
+#: applies ``update_until`` from the phase_b YAML.
+UPDATE_UNTIL = None
 
-#: Deposition stride. Kept aggressive: ``pace`` never enters the reweighting
-#: weight, so it buys bias-convergence speed for free. Also the value
-#: ``scripts/showcase_watchdog_status.py`` gates on.
+#: Per-system barriers restored from the winning prod_cuda1 recipe (not the
+#: saturated low-barrier retune).
+MIN_BARRIER = 40.0
+MIN_BIASFACTOR = 8.0
+
+#: Deposition stride. Also the value ``scripts/showcase_watchdog_status.py`` gates on.
 EXPECTED_PACE = 10
-
-#: Upper bounds that keep the OPES bias off its ceiling. Prod ran barrier
-#: 40-80 and saturated: confornet_phi/cryptic sat at -19.94 +/- 0.15 kBT
-#: across 27k samples, i.e. a flat bias carrying no FES structure.
-MAX_BARRIER = 35.0
-MAX_BIASFACTOR = 8.0
 
 #: Ladder validated at K ~ 8-11 (Heun). Widening it past 0.6 re-inflates the
 #: quadratic Girsanov cost.
@@ -112,37 +110,32 @@ def test_prod_uses_heun_kernel(prod_campaign: tuple[str, dict]) -> None:
 
 
 def test_prod_freezes_bias_before_production(prod_campaign: tuple[str, dict]) -> None:
-    """Production reweighting needs a static V_frozen, not a growing bias."""
+    """Phase A prod never-freezes; Phase B YAML applies update_until on resume."""
     stem, cfg = prod_campaign
     params = cfg["bias"]["params"]
-    assert "update_until" in params, (
-        f"{stem}: no update_until; frozen_bias_kbt is never recorded and "
-        "reweighting runs against a live bias"
-    )
-    update_until = int(params["update_until"])
-    assert update_until == UPDATE_UNTIL, f"{stem}: update_until={update_until}"
-    assert update_until < ROUND_BUDGET, (
-        f"{stem}: bias would still be depositing at the {ROUND_BUDGET}-round budget"
+    update_until = params.get("update_until")
+    assert update_until is None, (
+        f"{stem}: Phase A prod expects update_until=null; freeze is Phase B only"
     )
 
 
 def test_burnin_discards_exactly_the_deposition_phase(
     prod_campaign: tuple[str, dict],
 ) -> None:
-    """Samples taken while the bias grew are not valid production samples."""
+    """Phase A burn-in fraction for kernel-state diagnostics."""
     stem, cfg = prod_campaign
-    expected = UPDATE_UNTIL / ROUND_BUDGET
+    expected = 0.4
     fes = cfg["study"]["fes"]
     assert fes["burnin_fraction"] == pytest.approx(expected), stem
     assert fes["model_fes"]["burnin_fraction"] == pytest.approx(expected), stem
 
 
 def test_bias_stays_off_its_ceiling(prod_campaign: tuple[str, dict]) -> None:
-    """Barrier/biasfactor bounded so the bias tracks the FES instead of saturating."""
+    """Barriers match the winning prod_cuda1 recipe (not saturated low values)."""
     stem, cfg = prod_campaign
     params = cfg["bias"]["params"]
-    assert params["barrier"] <= MAX_BARRIER, f"{stem}: barrier={params['barrier']}"
-    assert params["biasfactor"] <= MAX_BIASFACTOR, (
+    assert params["barrier"] >= MIN_BARRIER, f"{stem}: barrier={params['barrier']}"
+    assert params["biasfactor"] >= MIN_BIASFACTOR, (
         f"{stem}: biasfactor={params['biasfactor']}"
     )
     assert params["max_bias_height_kbt"] == pytest.approx(1.0), (
@@ -176,11 +169,7 @@ def test_checkpoint_cadence_resolves_the_budget(
 
 
 def test_dump_sigma_matches_production_sample_count() -> None:
-    """Prod shrank KDE sigma while cutting the budget; that makes a noisy FES.
-
-    A 20k-round budget with an 8k freeze leaves ~1.7k pooled production
-    samples, so the Stage-B smoothing widths are restored.
-    """
+    """Dump smoothing widths for Phase A kernel-state QC."""
     expected = {
         "cryptic": [0.15, 0.15],
         "kinase_dfg": [0.12, 0.12],

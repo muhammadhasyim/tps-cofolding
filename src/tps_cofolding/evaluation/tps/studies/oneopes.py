@@ -316,6 +316,52 @@ def _collect_plumed_biases(explore_biases: Sequence[Any] | None) -> list[Any]:
     return found
 
 
+def _collect_torch_opes_biases(bias: Any) -> list[Any]:
+    """Return every :class:`TorchOPESBias` under wrappers (shared explore stacks)."""
+    from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+    from tps_cofolding.physics.bias.walls import CompositeBias
+
+    found: list[Any] = []
+    if isinstance(bias, TorchOPESBias):
+        found.append(bias)
+    elif isinstance(bias, ScaledExploreBias):
+        found.extend(_collect_torch_opes_biases(bias.inner))
+    elif isinstance(bias, CompositeBias):
+        found.extend(_collect_torch_opes_biases(bias.main))
+    return found
+
+
+def apply_yaml_update_until_on_resume(
+    explore_biases: Sequence[Any] | None,
+    *,
+    update_until: int | None,
+    completed_round: int,
+) -> None:
+    """Patch YAML ``update_until`` onto biases restored from checkpoint.
+
+    Checkpoint resume reloads the full OPES graph (including ``update_until`` from
+    Phase A, often ``None``). Phase B YAML must freeze deposition at the Phase A
+    completion step even though the saved bias object says otherwise.
+    """
+    if update_until is None or explore_biases is None:
+        return
+    freeze_at = int(update_until)
+    patched_ids: set[int] = set()
+    for bias in explore_biases:
+        for opes in _collect_torch_opes_biases(bias):
+            oid = id(opes)
+            if oid in patched_ids:
+                continue
+            patched_ids.add(oid)
+            opes.update_until = freeze_at
+    if patched_ids:
+        logger.info(
+            "Applied YAML update_until=%s to restored bias (completed_round=%s)",
+            freeze_at,
+            completed_round,
+        )
+
+
 def _finalize_plumed_biases(explore_biases: Sequence[Any] | None) -> None:
     for bias in _collect_plumed_biases(explore_biases):
         try:
@@ -1330,6 +1376,13 @@ def run_oneopes_study(
         elif explore_biases is not None:
             explore_biases = [rep.explore_bias for rep in initial_state.replicas]
             auxiliary_biases_list = [rep.auxiliary_biases for rep in initial_state.replicas]
+            yaml_update_until = explore_params.get("update_until")
+            if yaml_update_until is not None:
+                apply_yaml_update_until_on_resume(
+                    explore_biases,
+                    update_until=int(yaml_update_until),
+                    completed_round=initial_state.completed_round,
+                )
         if rng_snapshot is not None:
             restore_rng(rng_snapshot, driver_rng)
         resumed_from = gen_dir.name

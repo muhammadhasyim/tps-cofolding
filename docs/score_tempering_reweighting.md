@@ -458,6 +458,37 @@ a finished run's CV dumps and `bias_epochs/`, with `--epoch-group` setting how
 many archived snapshots collapse into one state. Epoch length is therefore an
 analysis choice rather than a sampling choice.
 
+### Showcase prod: Phase A → Phase B workflow
+
+Publication-quality score-tempering FES for the showcase prod track uses a
+**two-phase** design in the **same** cell directory
+(`outputs/showcase_prod/{model}/{target}/opes_pt/`):
+
+| Phase | YAML | Budget | Bias | FES |
+|-------|------|--------|------|-----|
+| **A (explore)** | `oneopes_*_score_tempering_prod.yaml` | 50k MC rounds | `update_until: null` — continuous deposition | Kernel-STATE 4-panel (diagnostic only) |
+| **B (produce)** | `oneopes_*_score_tempering_prod_phase_b.yaml` | 100k total | Freeze at 50k (`update_until: 50000`) | MBAR on post-resume samples |
+
+Phase B **resumes in place** (`checkpoint.resume: auto`) with the same seed,
+integrator, barrier, pace, and replica ladder as Phase A. On resume, the driver
+patches YAML `update_until` onto the restored OPES bias graph (checkpoint bias
+state otherwise overrides YAML).
+
+Submit Phase B only after Phase A reaches 50k:
+
+```bash
+bash scripts/slurm/submit_showcase_prod_phase_b.sh
+```
+
+Watchdog (`scripts/showcase_watchdog_status.py`) flags cells with
+`ready_for_phase_b` when `step >= 50000` and no `spb_*` job is queued, and
+gates Phase B on `path_eps_quadratic`, `replica_ladder`, `mbar_overlap_min > 0`,
+and `adiabatic_ok`.
+
+**Do not** use `scripts/slurm/submit_showcase_stage_b.sh` for prod continuation:
+that script starts fresh directories under `outputs/showcase_stage_b/` with
+different seeds and is not compatible with Phase A checkpoints.
+
 ### What cannot be retrofitted
 
 The sufficient statistics are properties of the realized noise, and they are

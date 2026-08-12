@@ -265,6 +265,37 @@ def _decode_residue_name(raw: Any) -> str:
     return str(raw).strip().upper()
 
 
+def _decode_structure_atom_name(raw: Any) -> str:
+    """Decode Boltz Structure atom ``name`` fields to PDB-style strings.
+
+    Boltz-1 stores names as length-4 int arrays with ``ord(c) - 32`` encoding
+    (see ``boltz.data.write.pdb`` / ``convert_atom_name``). StructureV2 may use
+    plain strings or bytes.
+    """
+    if isinstance(raw, bytes):
+        return raw.decode().strip().upper()
+    if isinstance(raw, str):
+        return raw.strip().upper()
+    try:
+        import numpy as np
+
+        arr = np.asarray(raw).reshape(-1)
+    except Exception:  # noqa: BLE001
+        return str(raw).strip().upper()
+    if arr.dtype.kind in {"U", "S"}:
+        return "".join(str(x) for x in arr.tolist()).strip().upper()
+    chars: list[str] = []
+    for code in arr.tolist():
+        code_i = int(code)
+        if code_i == 0:
+            continue
+        # Boltz-1 packed ASCII: stored as ord(c)-32
+        chars.append(chr(code_i + 32))
+    if chars:
+        return "".join(chars).strip().upper()
+    return str(raw).strip().upper()
+
+
 def _is_ligand_residue_name(res_name: str) -> bool:
     """Return True for non-protein hetero residues (ligands, cofactors, ions)."""
     name = res_name.strip().upper()
@@ -306,10 +337,7 @@ def _iter_structure_heavy_atoms(structure: Any):
             atom_end = atom_start + int(residue["atom_num"])
             for ai in range(atom_start, atom_end):
                 atom = structure.atoms[ai]
-                atom_name_raw = atom["name"]
-                if isinstance(atom_name_raw, bytes):
-                    atom_name_raw = atom_name_raw.decode()
-                atom_name = str(atom_name_raw).strip().upper()
+                atom_name = _decode_structure_atom_name(atom["name"])
                 yield chain_name, resseq, atom_name, atom
 
 

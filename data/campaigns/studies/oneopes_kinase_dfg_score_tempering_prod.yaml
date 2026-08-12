@@ -1,11 +1,7 @@
-# Prod-track Src DFG-in/out, budgeted for 20k rounds: deposit to 8k, freeze, produce.
+# Prod-track Src DFG-in/out, budgeted for 50k rounds: never-freeze continuous deposition.
 #
-# Fast knobs kept: pace=10, reshuffle_prob=0.35. None of these enter the
-# reweighting weight, so they buy convergence speed for free. barrier/biasfactor
-# pulled back off the ceiling, where the bias went flat and stopped tracking the FES.
-#
-# integrator MUST stay heun: under reverse_sde_euler the score-tempering Girsanov
-# cost K rises ~11 -> 531 and pooled ESS/n collapses to ~0.001.
+# barrier=50 kJ/mol (DFG flip); retune from checkpoints. Burn-in discard for reweighting.
+# integrator MUST stay heun (reverse_sde_euler inflates Girsanov cost).
 name: oneopes_kinase_dfg_score_tempering_prod
 system:
   benchmark: pilot
@@ -102,9 +98,9 @@ bias:
   - rmsd_to_dfg_in
   - rmsd_to_dfg_out
   params:
-    barrier: 35.0
-    biasfactor: 8.0
-    update_until: 8000
+    barrier: 50.0
+    biasfactor: 10.0
+    update_until: null
     max_bias_height_kbt: 1.0
     sigma:
     - 0.12
