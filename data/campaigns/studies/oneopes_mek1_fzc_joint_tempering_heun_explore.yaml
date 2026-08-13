@@ -1,0 +1,154 @@
+# Heun joint-tempering explore track (not a publication FES cell).
+#
+# Recovers Euler-level proposal diversity on the Heun kernel by combining the
+# prod_cuda1 score_scale ladder (1.0 -> 0.6) with an exploration-grade
+# noise_scale ladder (1.0 -> 1.5) and ungated tempering (schedule_power: 0).
+# ESS is expected to collapse; abort/inspect at 2k rounds on CV spread and
+# kernel count, not pooled ESS/n. Replica 0 stays at (gamma, c) = (1, 1).
+# All bias_scale = 1.0 (the showcase 1.0 -> 1.6 ladder is not this recipe).
+name: oneopes_mek1_fzc_joint_tempering_heun_explore
+system:
+  benchmark: mdd
+  boltz_yaml: data/boltz_yamls/hero/mek1_fzc_7xlp.yaml
+  boltz_prep_dir: cache/boltz_prep/hero
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  schedule_power: 0.0
+study:
+  seed: 20260722
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/hero
+  topo_npz: cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
+  reference_states:
+    bound:
+      native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_bound_heavy_native_x1.npz
+  fes:
+    reweight_cv: ligand_pocket_dist
+    cv_names:
+    - ligand_pocket_dist
+    - ligand_contacts
+    dump_cvs:
+    - ligand_pocket_dist
+    - ligand_contacts
+    - ligand_rmsd
+    - rmsd_to_bound
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 5.0
+    - 650.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.15
+    - 40.0
+    grid_min: 0.0
+    grid_max: 5.0
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: joint_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: ligand_pocket_dist
+        grid_min: 0.0
+        grid_max: 5.0
+        n_bins: 100
+        sigma: 0.15
+      - cv: ligand_contacts
+        grid_min: 0.0
+        grid_max: 650.0
+        n_bins: 80
+        sigma: 40.0
+      profiles_2d:
+      - cvs:
+        - ligand_pocket_dist
+        - ligand_contacts
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 5.0
+        - 650.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 40.0
+        label: distance_contacts
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - ligand_pocket_dist
+  - ligand_contacts
+  params:
+    barrier: 40.0
+    biasfactor: 8.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.15
+    - 40.0
+    sigma_min:
+    - 0.05
+    - 10.0
+replicas:
+  mode: joint_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+    noise_scale: 1.0
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+    noise_scale: 1.08
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.9
+    noise_scale: 1.16
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.85
+    noise_scale: 1.24
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.8
+    noise_scale: 1.32
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.75
+    noise_scale: 1.40
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.7
+    noise_scale: 1.45
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.6
+    noise_scale: 1.50
+    bias_scale: 1.0
