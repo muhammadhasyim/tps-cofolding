@@ -23,7 +23,10 @@ SCORE_LADDER = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6)
 
 def _query_sequence(query_json: Path) -> str:
     payload = json.loads(query_json.read_text(encoding="utf-8"))
-    for chain in payload.get("chains") or []:
+    chain_blocks = list(payload.get("chains") or [])
+    for query in (payload.get("queries") or {}).values():
+        chain_blocks.extend(query.get("chains") or [])
+    for chain in chain_blocks:
         seq = chain.get("sequence")
         if seq:
             return str(seq)
@@ -81,12 +84,13 @@ def _write_campaign(path: Path, *, tid: str, group: str, grid_max: float, sigma:
             "benchmark": "confornets",
             "boltz_yaml": f"data/boltz_yamls/confornets/{tid}.yaml",
             "boltz_prep_dir": "cache/boltz_prep/confornets",
-            "diffusion_steps": 32,
+            "diffusion_steps": 200,
+            "recycling_steps": 3,
             "energy_backend": "none",
             "boltz_compile": True,
             "boltz_compile_mode": "reduce-overhead",
         },
-        "rollout": {"n_sde_steps": 32, "integrator": "euler", "recycling_steps": 1},
+        "rollout": {"n_sde_steps": 200, "integrator": "euler", "recycling_steps": 3},
         "adjoint_sde": {
             "sigma_max": 1.0,
             "schedule_type": "geometric",
@@ -96,6 +100,7 @@ def _write_campaign(path: Path, *, tid: str, group: str, grid_max: float, sigma:
             "seed": 20260816,
             "target_id": tid,
             "target_group": group,
+            "num_recycles": 3,
             "reshuffle_prob": 0.35,
             "shoot_min_frac": 0.0,
             "checkpoint": {
@@ -183,7 +188,10 @@ def main() -> int:
     parser.parse_args()
     root = repo_root()
     for rung in load_ladder():
-        seq = _query_sequence(root / rung.query_json)
+        src = root / rung.query_json
+        if not src.is_file():
+            src = root / "data" / "of3p_queries" / "confornets" / f"{rung.target_id}.json"
+        seq = _query_sequence(src)
         boltz = root / (rung.boltz_yaml or f"data/boltz_yamls/confornets/{rung.target_id}.yaml")
         _write_boltz_yaml(boltz, rung.target_id, seq)
         manifest = root / "data" / "benchmarks" / "confornets" / rung.group / f"{rung.target_id}.yaml"

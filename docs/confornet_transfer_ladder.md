@@ -71,7 +71,12 @@ YAML uses `rmsd_to_apo` / `rmsd_to_holo` on a 2.5 Å box.
 pixi run python scripts/compute_confornet_transfer_ladder.py
 
 # Boltz YAMLs + OneOPES 2-plane campaigns for all five rungs
+# Campaigns use 200 diffusion steps and 3 recycles.
 pixi run python scripts/generate_transfer_ladder_campaigns.py
+
+# OpenFold3 ColabFold MSA server (writes cache/of3p_msa/confornets/<id>/)
+# then patches data/of3p_queries/confornets/<id>.json with main_msa_file_paths.
+pixi run -e of3p python scripts/prep_confornet_transfer_ladder_of3p_msa.py
 
 # After sampling: each rung dir needs rmsd_by_state.npy shaped (n, 2)
 # Writes per-rung rmsd_plane_fes.npz and a five-panel PNG

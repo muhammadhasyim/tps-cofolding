@@ -206,3 +206,7 @@ def test_ladder_campaigns_have_2d_state_plane() -> None:
         assert profiles[0]["label"] == "state_plane"
         assert list(fes["dump_grid_max"]) == [rung.fes_grid_max, rung.fes_grid_max]
         assert list(profiles[0]["grid_max"]) == [rung.fes_grid_max, rung.fes_grid_max]
+        assert campaign["system"]["diffusion_steps"] == 200
+        assert campaign["rollout"]["n_sde_steps"] == 200
+        assert campaign["rollout"]["recycling_steps"] == 3
+        assert campaign["study"]["num_recycles"] == 3

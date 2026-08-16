@@ -5,14 +5,15 @@ system:
   benchmark: confornets
   boltz_yaml: data/boltz_yamls/confornets/P60338.yaml
   boltz_prep_dir: cache/boltz_prep/confornets
-  diffusion_steps: 32
+  diffusion_steps: 200
+  recycling_steps: 3
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
 rollout:
-  n_sde_steps: 32
+  n_sde_steps: 200
   integrator: euler
-  recycling_steps: 1
+  recycling_steps: 3
 adjoint_sde:
   sigma_max: 1.0
   schedule_type: geometric
@@ -21,6 +22,7 @@ study:
   seed: 20260816
   target_id: P60338
   target_group: crypticpocket
+  num_recycles: 3
   reshuffle_prob: 0.35
   shoot_min_frac: 0.0
   checkpoint:
