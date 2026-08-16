@@ -91,10 +91,10 @@ class GenericSamplerKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
-        del batch_size, noise_scale
+        del batch_size
         if getattr(self._core, "_schedule", None) is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
         L = self.n_steps
@@ -104,7 +104,9 @@ class GenericSamplerKernel:
         seg_kwargs: dict[str, Any] = {}
         code = self._core.generate_segment.__code__.co_varnames
         if "score_scale" in code:
-            seg_kwargs["score_scale"] = float(score_scale)
+            seg_kwargs["score_scale"] = score_scale
+        if "noise_scale" in code:
+            seg_kwargs["noise_scale"] = noise_scale
         if "schedule_power" in code:
             seg_kwargs["schedule_power"] = schedule_power
         raw = self._core.generate_segment(x_k, start_step, L, **seg_kwargs)

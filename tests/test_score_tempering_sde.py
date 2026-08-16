@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import random
 
 import numpy as np
+import pytest
 import torch
 
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
@@ -15,7 +17,7 @@ from tps_cofolding.backends.boltz.reverse_sde_sampler import (
 )
 from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.loop import _splice_path
+from tps_cofolding.evaluation.tps.loop import _splice_path, batched_suffix_for_replica
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     pack_run_state_payload,
     restore_run_state_from_checkpoint,
@@ -390,21 +392,49 @@ class ScoreTemperingFakeKernel:
     n_steps: int = 2
 
     def __init__(self) -> None:
-        self.suffix_calls: list[tuple[int, float]] = []
+        self.suffix_calls: list[tuple[int, tuple[float, ...]]] = []
 
     @property
     def device(self) -> torch.device:
         return torch.device("cpu")
 
-    def _make_path(self, *, start: float, n_trans: int) -> TPSPath:
-        frames = [torch.full((1, 1, 3), start + float(j)) for j in range(n_trans + 1)]
+    def _recorded_scales(self, score_scale: float | torch.Tensor, batch: int) -> tuple[float, ...]:
+        if isinstance(score_scale, torch.Tensor):
+            values = [float(v) for v in score_scale.detach().reshape(-1).tolist()]
+            if len(values) == 1:
+                return tuple(values * batch)
+            return tuple(values)
+        return tuple(float(score_scale) for _ in range(batch))
+
+    def _make_path(
+        self,
+        *,
+        starts: list[float],
+        n_trans: int,
+        gammas: tuple[float, ...],
+    ) -> TPSPath:
+        batch = len(starts)
+        frames = []
+        for j in range(n_trans + 1):
+            frame = torch.zeros(batch, 1, 3)
+            for idx, start in enumerate(starts):
+                frame[idx] = start + float(j)
+            frames.append(frame)
         traj = torch.stack(frames, dim=0)
         sigmas = torch.linspace(1.0, 0.1, n_trans + 1)
+        linear = torch.tensor(
+            [[float(gamma)] * n_trans for gamma in gammas],
+            dtype=torch.float64,
+        ).T.contiguous()
+        quadratic = torch.ones(n_trans, batch, dtype=torch.float64)
+        if batch == 1:
+            linear = linear.reshape(-1)
+            quadratic = quadratic.reshape(-1)
         return TPSPath(
             trajectory=traj,
             sigmas=sigmas,
-            step_score_linear=torch.zeros(n_trans, dtype=torch.float64),
-            step_score_quadratic=torch.ones(n_trans, dtype=torch.float64),
+            step_score_linear=linear,
+            step_score_quadratic=quadratic,
         )
 
     def generate_path(
@@ -418,7 +448,7 @@ class ScoreTemperingFakeKernel:
         return self.generate_suffix(
             torch.zeros(1, 1, 3),
             start_step=0,
-            score_scale=float(score_scale),
+            score_scale=score_scale,
         )
 
     def generate_suffix(
@@ -427,14 +457,16 @@ class ScoreTemperingFakeKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         del noise_scale
         batch = int(x_k.shape[0]) if batch_size is None else int(batch_size)
-        self.suffix_calls.append((batch, float(score_scale)))
+        gammas = self._recorded_scales(score_scale, batch)
+        self.suffix_calls.append((batch, gammas))
         n_trans = self.n_steps - int(start_step)
-        return self._make_path(start=float(x_k.reshape(-1)[0].item()), n_trans=n_trans)
+        starts = [float(x_k[i].reshape(-1)[0].item()) for i in range(batch)]
+        return self._make_path(starts=starts, n_trans=n_trans, gammas=gammas)
 
 
 def _score_path_with_stats(*, n_steps: int = 2) -> TPSPath:
@@ -447,7 +479,7 @@ def _score_path_with_stats(*, n_steps: int = 2) -> TPSPath:
     )
 
 
-def test_can_batch_disabled_for_score_tempering() -> None:
+def test_can_batch_enabled_for_score_tempering() -> None:
     path = _score_path_with_stats()
     state = OneOPESRunState(
         replicas=[
@@ -458,6 +490,11 @@ def test_can_batch_disabled_for_score_tempering() -> None:
             ),
             ReplicaState(
                 config=ReplicaConfig(kbt=2.5, score_scale=0.95),
+                path=path,
+                cv_committed=torch.zeros(1),
+            ),
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=0.90),
                 path=path,
                 cv_committed=torch.zeros(1),
             ),
@@ -472,10 +509,14 @@ def test_can_batch_disabled_for_score_tempering() -> None:
             n_shoot_accepted=0,
             n_exchange=0,
             n_exchange_accepted=0,
-            per_replica=[{"shoot": 0, "accepted": 0}, {"shoot": 0, "accepted": 0}],
+            per_replica=[
+                {"shoot": 0, "accepted": 0},
+                {"shoot": 0, "accepted": 0},
+                {"shoot": 0, "accepted": 0},
+            ],
         ),
     )
-    assert can_batch_cross_replica_shoots(state) is False
+    assert can_batch_cross_replica_shoots(state) is True
 
     same_scale = OneOPESRunState(
         replicas=[
@@ -503,10 +544,10 @@ def test_can_batch_disabled_for_score_tempering() -> None:
             per_replica=[{"shoot": 0, "accepted": 0}, {"shoot": 0, "accepted": 0}],
         ),
     )
-    assert can_batch_cross_replica_shoots(same_scale) is False
+    assert can_batch_cross_replica_shoots(same_scale) is True
 
 
-def test_advance_oneopes_round_score_tempering_per_replica_shoots() -> None:
+def test_advance_oneopes_round_score_tempering_batched_shoots() -> None:
     kernel = ScoreTemperingFakeKernel()
     configs = (
         ReplicaConfig(kbt=2.5, score_scale=1.0),
@@ -519,7 +560,7 @@ def test_advance_oneopes_round_score_tempering_per_replica_shoots() -> None:
         explore_bias=MockBias(scale=0.0),
         score_tempering=True,
     )
-    assert can_batch_cross_replica_shoots(state) is False
+    assert can_batch_cross_replica_shoots(state) is True
     kernel.suffix_calls.clear()
 
     advance_oneopes_round(
@@ -535,11 +576,70 @@ def test_advance_oneopes_round_score_tempering_per_replica_shoots() -> None:
     )
 
     assert state.completed_round == 1
-    assert kernel.suffix_calls
-    assert all(batch == 1 for batch, _ in kernel.suffix_calls)
-    assert {scale for _, scale in kernel.suffix_calls} == {1.0, 0.95}
+    assert len(kernel.suffix_calls) == 1
+    batch, scales = kernel.suffix_calls[0]
+    assert batch == 2
+    assert scales == pytest.approx((1.0, 0.95))
     for replica in state.replicas:
         assert replica.path.has_score_tempering_stats
+
+
+def test_advance_oneopes_round_score_tempering_chunks_suffix() -> None:
+    kernel = ScoreTemperingFakeKernel()
+    configs = (
+        ReplicaConfig(kbt=2.5, score_scale=1.0),
+        ReplicaConfig(kbt=2.5, score_scale=0.95),
+    )
+    state = init_oneopes_state(
+        kernel,
+        lambda x: torch.zeros(1),
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        score_tempering=True,
+    )
+    kernel.suffix_calls.clear()
+    old = os.environ.get("TPS_CROSS_REPLICA_SHOOT_BATCH")
+    os.environ["TPS_CROSS_REPLICA_SHOOT_BATCH"] = "1"
+    try:
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=lambda x: torch.zeros(1),
+            exchange_interval=1,
+            reactivity_fn=_always_reactive,
+            rng=random.Random(0),
+            score_tempering=True,
+            tempering_mode="score_tempering",
+        )
+    finally:
+        if old is None:
+            os.environ.pop("TPS_CROSS_REPLICA_SHOOT_BATCH", None)
+        else:
+            os.environ["TPS_CROSS_REPLICA_SHOOT_BATCH"] = old
+
+    assert [batch for batch, _ in kernel.suffix_calls] == [1, 1]
+    assert kernel.suffix_calls[0][1] == pytest.approx((1.0,))
+    assert kernel.suffix_calls[1][1] == pytest.approx((0.95,))
+    assert state.replicas[0].path.step_score_linear is not None
+    assert state.replicas[1].path.step_score_linear is not None
+
+
+def test_batched_suffix_matches_solo_generate_suffix() -> None:
+    kernel = ScoreTemperingFakeKernel()
+    x0 = torch.tensor([[[0.0, 0.0, 0.0]], [[4.0, 0.0, 0.0]]])
+    gammas = torch.tensor([1.0, 0.85], dtype=torch.float64)
+    batched = kernel.generate_suffix(x0, start_step=0, score_scale=gammas)
+    for idx, gamma in enumerate((1.0, 0.85)):
+        solo = kernel.generate_suffix(
+            x0[idx : idx + 1],
+            start_step=0,
+            score_scale=gamma,
+        )
+        sliced = batched_suffix_for_replica(batched, idx)
+        assert torch.equal(sliced.trajectory, solo.trajectory)
+        assert torch.allclose(sliced.step_score_linear, solo.step_score_linear)
+        assert torch.allclose(sliced.step_score_quadratic, solo.step_score_quadratic)
 
 
 def test_sigma_tempering_max_caps_schedule() -> None:

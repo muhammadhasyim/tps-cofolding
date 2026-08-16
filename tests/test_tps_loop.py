@@ -7,7 +7,12 @@ from dataclasses import dataclass
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.loop import run_tps, tps_step
+from tps_cofolding.evaluation.tps.loop import (
+    batched_suffix_for_replica,
+    concat_paths_along_batch,
+    run_tps,
+    tps_step,
+)
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 
@@ -166,3 +171,43 @@ def test_run_tps_reshuffle_move_runs_with_seed() -> None:
     )
     assert all(s["move"] == "reshuffle" for s in stats)
     assert len(stats) == 8
+
+
+def test_batched_suffix_for_replica_slices_lb_stats() -> None:
+    traj = torch.stack(
+        [torch.full((2, 1, 3), float(i)) for i in range(3)],
+        dim=0,
+    )
+    suffix = TPSPath(
+        trajectory=traj,
+        sigmas=torch.linspace(1.0, 0.1, 3),
+        step_score_linear=torch.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([[10.0, 20.0], [30.0, 40.0]], dtype=torch.float64),
+        step_eps_quadratic=torch.tensor([[0.1, 0.2], [0.3, 0.4]], dtype=torch.float64),
+        step_noise_dof=torch.tensor([[3.0, 3.0], [3.0, 3.0]], dtype=torch.float64),
+    )
+    left = batched_suffix_for_replica(suffix, 0)
+    right = batched_suffix_for_replica(suffix, 1)
+    assert left.trajectory.shape[1] == 1
+    assert torch.equal(left.step_score_linear, torch.tensor([1.0, 3.0], dtype=torch.float64))
+    assert torch.equal(right.step_score_linear, torch.tensor([2.0, 4.0], dtype=torch.float64))
+    assert torch.equal(left.step_score_quadratic, torch.tensor([10.0, 30.0], dtype=torch.float64))
+    assert torch.equal(right.step_eps_quadratic, torch.tensor([0.2, 0.4], dtype=torch.float64))
+
+
+def test_concat_paths_along_batch_restores_lb_stats() -> None:
+    chunks = []
+    for gamma in (1.0, 0.85):
+        chunks.append(
+            TPSPath(
+                trajectory=torch.full((3, 1, 1, 3), gamma),
+                sigmas=torch.linspace(1.0, 0.1, 3),
+                step_score_linear=torch.full((2,), gamma, dtype=torch.float64),
+                step_score_quadratic=torch.ones(2, dtype=torch.float64),
+            ),
+        )
+    merged = concat_paths_along_batch(chunks)
+    assert merged.step_score_linear is not None
+    assert merged.step_score_linear.shape == (2, 2)
+    sliced = batched_suffix_for_replica(merged, 1)
+    assert torch.allclose(sliced.step_score_linear, torch.full((2,), 0.85, dtype=torch.float64))

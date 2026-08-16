@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import random
 import time
 from collections.abc import Callable, Sequence
@@ -27,6 +28,7 @@ from tps_cofolding.evaluation.tps.loop import (
     _splice_path,
     _splice_sigmas_list,
     batched_suffix_for_replica,
+    concat_paths_along_batch,
     run_tps_walkers,
     tps_step,
 )
@@ -38,7 +40,10 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
-from tps_cofolding.physics.tilt import drift_shift_scale
+from tps_cofolding.physics.tilt import (
+    drift_shift_scale,
+    joint_tempering_log_weight_from_sum_tensors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +59,12 @@ __all__ = [
     "ReplicaState",
     "advance_oneopes_round",
     "attempt_replica_swap",
+    "attempt_replica_swaps_batched",
     "can_batch_cross_replica_shoots",
+    "cross_replica_shoot_batch_cap",
+    "replica_swap_log_accepts",
+    "format_live_cv_snapshot",
+    "format_mc_round_progress",
     "init_oneopes_state",
     "replica_total_bias",
     "run_oneopes",
@@ -670,7 +680,26 @@ def replica_total_bias(
     aux_cv_names: tuple[str, ...] = (),
 ) -> float:
     """Return V_i^TOT(x) (explore + auxiliary) for isothermal OneOPES Eq. 3 exchange."""
-    cv = cv_fn(x)
+    return _replica_total_bias_from_cv(
+        replica,
+        cv_fn(x),
+        evaluate_fn=evaluate_fn,
+        shared_explore_bias=shared_explore_bias,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+
+
+def _replica_total_bias_from_cv(
+    replica: ReplicaState,
+    cv: CVValue,
+    *,
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    shared_explore_bias: EnhancedSamplingBias | None = None,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+) -> float:
+    """``replica_total_bias`` after the CV of ``x`` has already been evaluated."""
     n_leading = leading_ndim
     if n_leading is None and isinstance(cv, torch.Tensor):
         n_leading = int(cv.reshape(-1).numel()) - len(aux_cv_names)
@@ -773,6 +802,210 @@ def attempt_replica_swap(
     return accepted, log_accept
 
 
+def _path_stat_sum_vectors(
+    replicas: Sequence[ReplicaState],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Stack path ``(E, L, Q, D)`` sums as ``(R,)`` tensors."""
+    rows: list[tuple[float, float, float, float]] = []
+    for replica in replicas:
+        sums = replica.path.stat_sums()
+        if sums is None:
+            rows.append((0.0, 0.0, 0.0, 0.0))
+        else:
+            rows.append(
+                (sums.eps_quadratic, sums.linear, sums.quadratic, sums.noise_dof),
+            )
+    stacked = torch.tensor(rows, dtype=torch.float64)
+    return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
+
+
+def _tempering_swap_log_accepts(
+    replicas: Sequence[ReplicaState],
+    pair_starts: Sequence[int],
+) -> torch.Tensor:
+    """``Δlog W`` for each neighbor pair from stacked ``(E, L, Q, D)``."""
+    if not pair_starts:
+        return torch.zeros(0, dtype=torch.float64)
+    for start in pair_starts:
+        _tempering_swap_log_path(replicas[start], replicas[start + 1])
+    eps, linear, quadratic, dof = _path_stat_sum_vectors(replicas)
+    gamma = torch.tensor(
+        [float(rep.config.tempering_params[0]) for rep in replicas],
+        dtype=torch.float64,
+    )
+    noise = torch.tensor(
+        [float(rep.config.tempering_params[1]) for rep in replicas],
+        dtype=torch.float64,
+    )
+    left = torch.tensor(list(pair_starts), dtype=torch.long)
+    right = left + 1
+
+    def _w(
+        stat_idx: torch.Tensor,
+        rung_idx: torch.Tensor,
+    ) -> torch.Tensor:
+        return joint_tempering_log_weight_from_sum_tensors(
+            eps[stat_idx],
+            linear[stat_idx],
+            quadratic[stat_idx],
+            dof[stat_idx],
+            score_scale=gamma[rung_idx],
+            noise_scale=noise[rung_idx],
+        )
+
+    return (
+        _w(left, left)
+        + _w(right, right)
+        - _w(right, left)
+        - _w(left, right)
+    )
+
+
+def _bias_swap_log_accepts(
+    replicas: Sequence[ReplicaState],
+    pair_starts: Sequence[int],
+    *,
+    explore_bias: EnhancedSamplingBias | None,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+) -> torch.Tensor:
+    """OneOPES Eq. 3 bias term for each neighbor pair from one CV batch."""
+    if not pair_starts:
+        return torch.zeros(0, dtype=torch.float64)
+    terminals = torch.cat(
+        [_exchange_terminal(rep.path) for rep in replicas],
+        dim=0,
+    )
+    cvs = [
+        cv_fn(terminals[i : i + 1])
+        for i in range(int(terminals.shape[0]))
+    ]
+    values: list[float] = []
+    for start in pair_starts:
+        left = replicas[start]
+        right = replicas[start + 1]
+        kbt = float(left.config.kbt)
+        if kbt <= 0.0:
+            raise ValueError(f"replica kBT must be positive; got {kbt}")
+        u_left_at_left = _replica_total_bias_from_cv(
+            left, cvs[start], evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_left_at_right = _replica_total_bias_from_cv(
+            left, cvs[start + 1], evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_right_at_left = _replica_total_bias_from_cv(
+            right, cvs[start], evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        u_right_at_right = _replica_total_bias_from_cv(
+            right, cvs[start + 1], evaluate_fn=evaluate_fn,
+            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        )
+        values.append(
+            (1.0 / kbt)
+            * (
+                -u_left_at_right
+                + u_left_at_left
+                - u_right_at_left
+                + u_right_at_right
+            ),
+        )
+    return torch.tensor(values, dtype=torch.float64)
+
+
+def replica_swap_log_accepts(
+    replicas: Sequence[ReplicaState],
+    *,
+    exchange_round: int,
+    explore_bias: EnhancedSamplingBias | None,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+    path_density_fn: Callable[..., float] | None = None,
+) -> tuple[list[int], torch.Tensor]:
+    """Even/odd neighbor ``log_accept`` as one ``(P,)`` tensor."""
+    pair_starts = [
+        int(start)
+        for start in _exchange_pair_starts(len(replicas), exchange_round=exchange_round)
+        if _replica_pair_can_exchange(replicas[start], replicas[start + 1])
+    ]
+    if not pair_starts:
+        return [], torch.zeros(0, dtype=torch.float64)
+    log_accept = _bias_swap_log_accepts(
+        replicas,
+        pair_starts,
+        explore_bias=explore_bias,
+        cv_fn=cv_fn,
+        evaluate_fn=evaluate_fn,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+    )
+    log_accept = log_accept + _tempering_swap_log_accepts(replicas, pair_starts)
+    if path_density_fn is not None:
+        cond = [
+            _conditioning_swap_log_path(
+                replicas[start],
+                replicas[start + 1],
+                path_density_fn=path_density_fn,
+            )
+            for start in pair_starts
+        ]
+        log_accept = log_accept + torch.tensor(cond, dtype=torch.float64)
+    return pair_starts, log_accept
+
+
+def attempt_replica_swaps_batched(
+    replicas: Sequence[ReplicaState],
+    *,
+    exchange_round: int,
+    explore_bias: EnhancedSamplingBias | None,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    rng: random.Random | None = None,
+    leading_ndim: int | None = None,
+    aux_cv_names: tuple[str, ...] = (),
+    path_density_fn: Callable[..., float] | None = None,
+) -> list[tuple[int, bool, float]]:
+    """Metropolis even/odd sweep; accepted disjoint pairs exchange path and CV."""
+    rng = rng or random.Random()
+    pair_starts, log_accepts = replica_swap_log_accepts(
+        replicas,
+        exchange_round=exchange_round,
+        explore_bias=explore_bias,
+        cv_fn=cv_fn,
+        evaluate_fn=evaluate_fn,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+        path_density_fn=path_density_fn,
+    )
+    results: list[tuple[int, bool, float]] = []
+    log_vals = [float(v) for v in log_accepts.detach().cpu().tolist()]
+    for start, log_accept in zip(pair_starts, log_vals, strict=True):
+        if log_accept >= 0.0:
+            accepted = True
+        else:
+            accepted = math.log(rng.random()) < log_accept
+        if accepted:
+            left = replicas[start]
+            right = replicas[start + 1]
+            left.path, right.path = right.path, left.path
+            left.cv_committed, right.cv_committed = (
+                right.cv_committed,
+                left.cv_committed,
+            )
+        results.append((start, accepted, log_accept))
+    return results
+
+
 def _exchange_pair_starts(n_replicas: int, *, exchange_round: int) -> range:
     """Staggered even/odd neighbor pairs (OneOPES replica-exchange sweeps)."""
     offset = 0 if exchange_round % 2 == 0 else 1
@@ -841,7 +1074,8 @@ def can_batch_cross_replica_shoots(
     """True when one round can use a single batched ``generate_suffix``.
 
     Requires walker dim 1, no auxiliary biases, and at least two replicas with
-    matching path lengths and identical noise/score scales.
+    matching path lengths and identical noise scales. Score-scale ladders are
+    allowed: ``generate_suffix`` receives a per-row ``γ`` vector.
 
     ``reshuffle_prob`` is accepted for API compatibility but ignored here:
     callers decide per-round whether to reshuffle (which skips batching) vs
@@ -857,11 +1091,6 @@ def can_batch_cross_replica_shoots(
     noise_scales = {float(rep.config.noise_scale) for rep in replicas}
     if len(noise_scales) != 1:
         return False
-    score_scales = {float(rep.config.score_scale) for rep in replicas}
-    if len(score_scales) != 1:
-        return False
-    if any(rep.path.has_score_tempering_stats for rep in replicas):
-        return False
     L0 = replicas[0].path.n_steps
     for replica in replicas:
         if replica.path.trajectory.shape[1] != 1:
@@ -871,6 +1100,20 @@ def can_batch_cross_replica_shoots(
         if replica.auxiliary_biases:
             return False
     return True
+
+
+def cross_replica_shoot_batch_cap() -> int:
+    """Max replicas per ``generate_suffix`` call (default 8; env-overridable)."""
+    raw = os.environ.get("TPS_CROSS_REPLICA_SHOOT_BATCH", "8").strip()
+    try:
+        cap = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"TPS_CROSS_REPLICA_SHOOT_BATCH must be an integer; got {raw!r}",
+        ) from exc
+    if cap < 1:
+        raise ValueError(f"TPS_CROSS_REPLICA_SHOOT_BATCH must be >= 1; got {cap}")
+    return cap
 
 
 def _replica_accept_factors(
@@ -996,6 +1239,38 @@ def _deposit_shared_explore_batch(
     return True
 
 
+def _generate_suffix_chunked(
+    kernel: TPSForwardKernel,
+    x_k: torch.Tensor,
+    *,
+    start_step: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+) -> TPSPath:
+    """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    r = int(x_k.shape[0])
+    cap = cross_replica_shoot_batch_cap()
+    if r <= cap:
+        return kernel.generate_suffix(
+            x_k,
+            start_step=start_step,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+    chunks: list[TPSPath] = []
+    for start in range(0, r, cap):
+        end = min(start + cap, r)
+        chunks.append(
+            kernel.generate_suffix(
+                x_k[start:end],
+                start_step=start_step,
+                score_scale=score_scale[start:end],
+                noise_scale=noise_scale[start:end],
+            ),
+        )
+    return concat_paths_along_batch(chunks)
+
+
 def _shoot_replicas_cross_batched(
     state: OneOPESRunState,
     *,
@@ -1027,7 +1302,23 @@ def _shoot_replicas_cross_batched(
     )
 
     x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
-    suffix = kernel.generate_suffix(x_k, start_step=k)
+    score_scale = torch.tensor(
+        [float(rep.config.score_scale) for rep in replicas],
+        device=x_k.device,
+        dtype=torch.float64,
+    )
+    noise_scale = torch.tensor(
+        [float(rep.config.noise_scale) for rep in replicas],
+        device=x_k.device,
+        dtype=torch.float64,
+    )
+    suffix = _generate_suffix_chunked(
+        kernel,
+        x_k,
+        start_step=k,
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+    )
     if suffix.trajectory.shape[1] != r:
         raise RuntimeError(
             f"batched generate_suffix returned walker dim {suffix.trajectory.shape[1]} "
@@ -1400,7 +1691,6 @@ def advance_oneopes_round(
             f"mc_step {mc_step} must equal completed_round + 1 ({expected})",
         )
 
-    n_replicas = len(state.replicas)
     W = int(n_walkers_per_replica)
     shared_for_exchange = explore_bias if shared_explore else None
     do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
@@ -1495,21 +1785,16 @@ def advance_oneopes_round(
             )
 
     if exchange_interval > 0 and mc_step % exchange_interval == 0:
-        for pair_start in _exchange_pair_starts(n_replicas, exchange_round=state.exchange_round):
-            left = state.replicas[pair_start]
-            right = state.replicas[pair_start + 1]
-            if not _replica_pair_can_exchange(left, right):
-                continue
-            swapped, log_accept = attempt_replica_swap(
-                left,
-                right,
-                explore_bias=shared_for_exchange,
-                cv_fn=cv_fn,
-                evaluate_fn=evaluate_fn,
-                rng=rng,
-                leading_ndim=leading_ndim,
-                aux_cv_names=aux_cv_names,
-            )
+        for pair_start, swapped, log_accept in attempt_replica_swaps_batched(
+            state.replicas,
+            exchange_round=state.exchange_round,
+            explore_bias=shared_for_exchange,
+            cv_fn=cv_fn,
+            evaluate_fn=evaluate_fn,
+            rng=rng,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        ):
             _record_exchange_event(
                 state,
                 mc_step=mc_step,
@@ -1531,6 +1816,99 @@ def advance_oneopes_round(
         sparse_confidence_collector=sparse_confidence_collector,
     )
     state.completed_round = mc_step
+
+
+def _cv_floats(cv: CVValue | None, *, n: int = 2) -> list[float] | None:
+    """Leading ``n`` scalars from a committed CV, or ``None`` if missing."""
+    if cv is None:
+        return None
+    if isinstance(cv, torch.Tensor):
+        flat = cv.detach().reshape(-1).cpu()
+    else:
+        flat = torch.as_tensor(cv).reshape(-1)
+    if int(flat.numel()) == 0:
+        return None
+    return [float(flat[i]) for i in range(min(n, int(flat.numel())))]
+
+
+def _recent_swap_frac(state: OneOPESRunState, *, n_rounds: int) -> float | None:
+    """Accepted-exchange fraction over the last ``n_rounds`` of event stats."""
+    events = state.event_stats or []
+    if not events or n_rounds <= 0:
+        return None
+    last_step = max(int(event.get("step", 0)) for event in events)
+    cutoff = last_step - n_rounds + 1
+    swaps = [
+        event
+        for event in events
+        if event.get("move") == "exchange" and int(event.get("step", 0)) >= cutoff
+    ]
+    if not swaps:
+        return None
+    n_accepted = sum(1 for event in swaps if event.get("accepted"))
+    return n_accepted / len(swaps)
+
+
+def format_mc_round_progress(
+    progress: OneOPESProgress,
+    *,
+    mc_step: int,
+    elapsed_s: float,
+    n_replica0_samples: int,
+    n_all_replica_samples: int | None = None,
+    recent_swap: float | None = None,
+) -> str:
+    """One-line MC progress including cumulative and recent swap rates."""
+    swap_frac = (
+        progress.n_exchange_accepted / progress.n_exchange
+        if progress.n_exchange
+        else 0.0
+    )
+    parts = [
+        f"OneOPES MC round {mc_step} done in {elapsed_s:.1f}s",
+        f"(n_shoot={progress.n_shoot} accepted={progress.n_shoot_accepted}",
+        f"n_exchange={progress.n_exchange}",
+        f"n_exchange_accepted={progress.n_exchange_accepted}",
+        f"swap={swap_frac:.2f}",
+    ]
+    if recent_swap is not None:
+        parts.append(f"swap_recent={recent_swap:.2f}")
+    parts.append(f"replica0_samples={n_replica0_samples}")
+    if n_all_replica_samples is not None:
+        parts.append(f"all_replica_samples={n_all_replica_samples})")
+    else:
+        parts[-1] = f"{parts[-1]})"
+    return " ".join(parts)
+
+
+def format_live_cv_snapshot(
+    replicas: Sequence[ReplicaState],
+    *,
+    n_cv: int = 2,
+) -> str:
+    """Per-replica committed CVs plus coordinate-wise min/max span."""
+    if not replicas:
+        return ""
+    rows: list[str] = []
+    values: list[list[float]] = []
+    for idx, replica in enumerate(replicas):
+        gamma = float(replica.config.score_scale)
+        cvs = _cv_floats(replica.cv_committed, n=n_cv)
+        if cvs is None:
+            rows.append(f"r{idx}[γ={gamma:.2f}]=na")
+            continue
+        values.append(cvs)
+        joined = ",".join(f"{val:.2f}" for val in cvs)
+        rows.append(f"r{idx}[γ={gamma:.2f}]=[{joined}]")
+    span = ""
+    if values:
+        n_dim = min(len(row) for row in values)
+        spans = [
+            f"{min(row[dim] for row in values):.2f}-{max(row[dim] for row in values):.2f}"
+            for dim in range(n_dim)
+        ]
+        span = f" span=[{','.join(spans)}]"
+    return "live_cv " + " ".join(rows) + span
 
 
 def _run_oneopes_rounds(
@@ -1598,31 +1976,23 @@ def _run_oneopes_rounds(
             hooks.after_round(state, rng)
         elapsed_s = time.perf_counter() - round_t0
         if mc_step <= 3 or mc_step % 10 == 0 or mc_step % 100 == 0:
-            prog = state.progress
-            if len(state.replicas) > 1:
-                logger.info(
-                    "OneOPES MC round %d done in %.1fs "
-                    "(n_shoot=%d accepted=%d n_exchange=%d "
-                    "replica0_samples=%d all_replica_samples=%d)",
-                    mc_step,
-                    elapsed_s,
-                    prog.n_shoot,
-                    prog.n_shoot_accepted,
-                    prog.n_exchange,
-                    len(state.replica0_samples),
-                    len(state.all_replica_samples),
+            logger.info(
+                format_mc_round_progress(
+                    state.progress,
+                    mc_step=mc_step,
+                    elapsed_s=elapsed_s,
+                    n_replica0_samples=len(state.replica0_samples),
+                    n_all_replica_samples=(
+                        len(state.all_replica_samples)
+                        if len(state.replicas) > 1
+                        else None
+                    ),
+                    recent_swap=_recent_swap_frac(state, n_rounds=10),
                 )
-            else:
-                logger.info(
-                    "OneOPES MC round %d done in %.1fs "
-                    "(n_shoot=%d accepted=%d n_exchange=%d replica0_samples=%d)",
-                    mc_step,
-                    elapsed_s,
-                    prog.n_shoot,
-                    prog.n_shoot_accepted,
-                    prog.n_exchange,
-                    len(state.replica0_samples),
-                )
+            )
+            live_cv = format_live_cv_snapshot(state.replicas)
+            if live_cv:
+                logger.info(live_cv)
     return state
 
 

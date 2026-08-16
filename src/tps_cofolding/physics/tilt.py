@@ -69,14 +69,37 @@ __all__ = [
     "PathStatSums",
     "RMSDTwistTilt",
     "ScoreTemperingTilt",
+    "as_scale_tensor",
     "drift_shift_scale",
     "joint_tempering_log_weight_from_stats",
+    "joint_tempering_log_weight_from_sum_tensors",
     "joint_tempering_log_weight_from_sums",
     "log_rn_increment",
     "log_rn_increment_from_lq",
     "log_rn_increment_joint",
     "score_tempering_log_weight_from_stats",
 ]
+
+Scale = float | torch.Tensor
+
+
+def as_scale_tensor(
+    value: Scale,
+    *,
+    batch: int,
+    like: torch.Tensor,
+) -> torch.Tensor:
+    """Broadcast a scalar or ``(B,)`` scale onto ``like``'s batch and dtype."""
+    if isinstance(value, torch.Tensor):
+        t = value.to(device=like.device, dtype=like.dtype).reshape(-1)
+        if t.numel() == 1:
+            return t.expand(int(batch))
+        if int(t.numel()) != int(batch):
+            raise ValueError(
+                f"scale tensor has {int(t.numel())} entries; expected 1 or {int(batch)}",
+            )
+        return t
+    return torch.full((int(batch),), float(value), device=like.device, dtype=like.dtype)
 
 # Below this, a scale is treated as exactly unity / a shift as exactly zero so
 # the tempered branches stay bit-identical to the untempered ones.
@@ -148,24 +171,40 @@ def score_tempering_log_weight_from_stats(
     return float(value.sum().detach().cpu().item())
 
 
-def drift_shift_scale(*, score_scale: float, noise_scale: float) -> float:
+def drift_shift_scale(
+    *,
+    score_scale: Scale,
+    noise_scale: Scale,
+) -> float | torch.Tensor:
     """Drift-shift multiplier ``s = c^2 gamma - 1`` of the joint family.
 
     Parameters
     ----------
     score_scale :
         Target exponent ``gamma`` (``p -> p^gamma``); dimensionless.
+        A ``(B,)`` tensor yields a ``(B,)`` shift.
     noise_scale :
         Noise standard-deviation multiplier ``c`` (diffusion scales as
         ``c^2``); dimensionless and strictly positive.
 
     Returns
     -------
-    float
+    float or Tensor
         ``s`` such that the tempered mean shift is ``s * d_j``. Zero on the
         fluctuation--dissipation ladder ``gamma = 1 / c^2``, and ``gamma - 1``
         at fixed variance ``c = 1``.
     """
+    if isinstance(score_scale, torch.Tensor) or isinstance(noise_scale, torch.Tensor):
+        ref = score_scale if isinstance(score_scale, torch.Tensor) else noise_scale
+        assert isinstance(ref, torch.Tensor)
+        batch = int(ref.reshape(-1).numel()) if ref.numel() > 1 else 1
+        if isinstance(score_scale, torch.Tensor) and int(score_scale.reshape(-1).numel()) > 1:
+            batch = int(score_scale.reshape(-1).numel())
+        if isinstance(noise_scale, torch.Tensor) and int(noise_scale.reshape(-1).numel()) > 1:
+            batch = int(noise_scale.reshape(-1).numel())
+        gamma = as_scale_tensor(score_scale, batch=batch, like=ref)
+        c = as_scale_tensor(noise_scale, batch=batch, like=ref)
+        return c * c * gamma - 1.0
     c = float(noise_scale)
     return c * c * float(score_scale) - 1.0
 
@@ -369,6 +408,32 @@ def joint_tempering_log_weight_from_sums(
         one * float(sums.noise_dof),
         score_scale=score_scale,
         noise_scale=noise_scale,
+    )
+
+
+def joint_tempering_log_weight_from_sum_tensors(
+    eps_quadratic: torch.Tensor,
+    linear: torch.Tensor,
+    quadratic: torch.Tensor,
+    noise_dof: torch.Tensor,
+    *,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+) -> torch.Tensor:
+    """Closed-form ``log W(γ, c)`` on stacked path sums.
+
+    ``log W = D log c + ½(c⁻²−1)E − s c⁻² L + ½ s² c⁻² Q`` with
+    ``s = c²γ − 1``. At ``c = 1`` this is ``-(γ−1)L + ½(γ−1)² Q``.
+    """
+    gamma = score_scale.to(dtype=torch.float64)
+    c = noise_scale.to(dtype=torch.float64)
+    s = c * c * gamma - 1.0
+    inv_c2 = 1.0 / (c * c)
+    return (
+        noise_dof.to(dtype=torch.float64) * torch.log(c)
+        + 0.5 * (inv_c2 - 1.0) * eps_quadratic.to(dtype=torch.float64)
+        - (s * inv_c2) * linear.to(dtype=torch.float64)
+        + 0.5 * (s * s * inv_c2) * quadratic.to(dtype=torch.float64)
     )
 
 

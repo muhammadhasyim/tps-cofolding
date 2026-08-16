@@ -15,13 +15,18 @@ from tps_cofolding.evaluation.tps.replica_config import (
     replica_configs_from_campaign,
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
+    OneOPESProgress,
     OneOPESResult,
     ReplicaState,
     ScaledExploreBias,
     _exchange_pair_starts,
     advance_oneopes_round,
     attempt_replica_swap,
+    attempt_replica_swaps_batched,
     can_batch_cross_replica_shoots,
+    replica_swap_log_accepts,
+    format_live_cv_snapshot,
+    format_mc_round_progress,
     init_oneopes_state,
     replica_total_bias,
     run_oneopes,
@@ -298,7 +303,7 @@ def test_can_batch_cross_replica_shoots_eligibility() -> None:
     )
     state.replicas[0].path = score_path
     state.replicas[1].path = score_path
-    assert can_batch_cross_replica_shoots(state) is False
+    assert can_batch_cross_replica_shoots(state) is True
 
 
 def test_advance_oneopes_round_batches_replica_shoots() -> None:
@@ -307,9 +312,9 @@ def test_advance_oneopes_round_batches_replica_shoots() -> None:
     calls: list[tuple[int, int]] = []
     orig = kernel.generate_suffix
 
-    def tracking_suffix(x_k, start_step, *, batch_size=None):
+    def tracking_suffix(x_k, start_step, *, batch_size=None, **kwargs):
         calls.append((int(x_k.shape[0]), int(start_step)))
-        return orig(x_k, start_step, batch_size=batch_size)
+        return orig(x_k, start_step, batch_size=batch_size, **kwargs)
 
     kernel.generate_suffix = tracking_suffix  # type: ignore[method-assign]
 
@@ -346,3 +351,131 @@ def test_advance_oneopes_round_batches_replica_shoots() -> None:
     assert len(shared.batch_updates or []) == 1
     assert shared.batch_updates[0][0].shape[0] == 3
     assert len(shared.updates or []) == 3
+
+
+def _score_path_for_swap(terminal_x: float, linear: float, *, n_steps: int = 2) -> TPSPath:
+    traj = torch.zeros(n_steps + 1, 1, 1, 3)
+    traj[-1, 0, 0, 0] = terminal_x
+    return TPSPath(
+        trajectory=traj,
+        sigmas=torch.linspace(1.0, 0.1, n_steps + 1),
+        step_score_linear=torch.full((n_steps,), linear, dtype=torch.float64),
+        step_score_quadratic=torch.ones(n_steps, dtype=torch.float64),
+    )
+
+
+def test_batched_even_sweep_matches_serial_swap() -> None:
+    gammas = [1.0, 0.97, 0.94, 0.91, 0.88, 0.85]
+    linears = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    terminals = [0.1, 0.4, 0.7, 1.0, 1.3, 1.6]
+
+    def make_replicas() -> list[ReplicaState]:
+        return [
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=gamma),
+                path=_score_path_for_swap(x, linear),
+                cv_committed=torch.tensor([x]),
+                explore_bias=MockBias(scale=0.2 * (idx + 1)),
+            )
+            for idx, (gamma, linear, x) in enumerate(zip(gammas, linears, terminals, strict=True))
+        ]
+
+    scratch = make_replicas()
+    serial_logs: list[float] = []
+    for start in _exchange_pair_starts(6, exchange_round=0):
+        _, log_accept = attempt_replica_swap(
+            scratch[start],
+            scratch[start + 1],
+            explore_bias=None,
+            cv_fn=_terminal_x_cv,
+            evaluate_fn=lambda bias, cv: bias.evaluate(cv),
+            rng=random.Random(0),
+        )
+        serial_logs.append(log_accept)
+
+    batched = make_replicas()
+    pair_starts, batched_logs = replica_swap_log_accepts(
+        batched,
+        exchange_round=0,
+        explore_bias=None,
+        cv_fn=_terminal_x_cv,
+        evaluate_fn=lambda bias, cv: bias.evaluate(cv),
+    )
+    assert pair_starts == [0, 2, 4]
+    assert batched_logs.shape == (3,)
+    assert torch.allclose(
+        batched_logs,
+        torch.tensor(serial_logs, dtype=torch.float64),
+        atol=1e-10,
+        rtol=0.0,
+    )
+
+    serial_apply = make_replicas()
+    batched_apply = make_replicas()
+    rng_serial = random.Random(7)
+    rng_batched = random.Random(7)
+    serial_accepted: list[bool] = []
+    for start in pair_starts:
+        accepted, _ = attempt_replica_swap(
+            serial_apply[start],
+            serial_apply[start + 1],
+            explore_bias=None,
+            cv_fn=_terminal_x_cv,
+            evaluate_fn=lambda bias, cv: bias.evaluate(cv),
+            rng=rng_serial,
+        )
+        serial_accepted.append(accepted)
+    batched_results = attempt_replica_swaps_batched(
+        batched_apply,
+        exchange_round=0,
+        explore_bias=None,
+        cv_fn=_terminal_x_cv,
+        evaluate_fn=lambda bias, cv: bias.evaluate(cv),
+        rng=rng_batched,
+    )
+    assert [accepted for _, accepted, _ in batched_results] == serial_accepted
+    for left, right in zip(serial_apply, batched_apply, strict=True):
+        assert torch.equal(left.path.trajectory, right.path.trajectory)
+        assert torch.equal(left.cv_committed, right.cv_committed)
+
+
+def test_format_mc_round_progress_includes_swap_accept() -> None:
+    progress = OneOPESProgress(
+        n_shoot=100,
+        n_shoot_accepted=60,
+        n_exchange=45,
+        n_exchange_accepted=9,
+        per_replica=[],
+    )
+    msg = format_mc_round_progress(
+        progress,
+        mc_step=10,
+        elapsed_s=3.1,
+        n_replica0_samples=1,
+        n_all_replica_samples=10,
+        recent_swap=0.15,
+    )
+    assert "n_exchange_accepted=9" in msg
+    assert "swap=0.20" in msg
+    assert "swap_recent=0.15" in msg
+    assert "accepted=60" in msg
+
+
+def test_format_live_cv_snapshot_tracks_gamma_and_span() -> None:
+    path = _make_path(1.0)
+    replicas = [
+        ReplicaState(
+            config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+            path=path,
+            cv_committed=torch.tensor([5.12, 4.88]),
+        ),
+        ReplicaState(
+            config=ReplicaConfig(kbt=2.5, score_scale=0.5),
+            path=path,
+            cv_committed=torch.tensor([7.31, 6.02]),
+        ),
+    ]
+    msg = format_live_cv_snapshot(replicas)
+    assert "r0[γ=1.00]=[5.12,4.88]" in msg
+    assert "r1[γ=0.50]=[7.31,6.02]" in msg
+    assert "span=[5.12-7.31,4.88-6.02]" in msg
