@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=ladder_of3p_fes
 #SBATCH --account=torch_pr_283_chemistry
-#SBATCH --partition=l40s_public,h200_public
+#SBATCH --partition=l40s_public
 #SBATCH --qos=gpu48
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
