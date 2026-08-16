@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -190,6 +191,11 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=20260816)
     parser.add_argument("--rungs", nargs="*", default=None, help="Subset of target_ids")
     parser.add_argument(
+        "--wipe-batches",
+        action="store_true",
+        help="Delete cached OF3p batches so MSA-backed queries are re-featurized",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         type=Path,
@@ -240,6 +246,16 @@ def main() -> int:
             query = root / "data" / "of3p_queries" / "confornets" / f"{rung.target_id}.json"
             if not query.is_file():
                 raise SystemExit(f"missing OF3p query {query}")
+            payload = json.loads(query.read_text(encoding="utf-8"))
+            qblock = (payload.get("queries") or {}).get(rung.target_id) or {}
+            if not qblock.get("use_msas"):
+                raise SystemExit(f"{query} has use_msas=false; run the AF2 MSA search first")
+            if not any((c.get("main_msa_file_paths") for c in qblock.get("chains") or [])):
+                raise SystemExit(f"{query} has no main_msa_file_paths; run the AF2 MSA search first")
+            batch_cache = root / "cache" / "of3p_batches" / "confornets" / rung.target_id
+            if args.wipe_batches and batch_cache.exists():
+                shutil.rmtree(batch_cache)
+                logger.info("wiped batch cache %s", batch_cache)
             try:
                 coords, keys = _sample_rung(
                     query_json=query,
@@ -249,7 +265,7 @@ def main() -> int:
                     n_samples=int(args.n_samples),
                     n_steps=int(args.n_steps),
                     num_recycles=int(args.num_recycles),
-                    batch_cache=root / "cache" / "of3p_batches" / "confornets" / rung.target_id,
+                    batch_cache=batch_cache,
                     seed=int(args.seed),
                 )
             except Exception as exc:  # noqa: BLE001

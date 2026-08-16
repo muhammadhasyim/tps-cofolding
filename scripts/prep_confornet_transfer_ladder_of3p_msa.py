@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Run OpenFold3 ``align-msa-server`` for the TM_0287v2 transfer ladder.
+"""Prepare MSAs for the TM_0287v2 transfer ladder and wire OF3p queries.
 
-For each rung this writes ``cache/of3p_msa/confornets/<id>/`` (ColabFold
-artifacts + ``query_msa.json``) and patches
+Default ``--backend local-af2`` searches Greene's shared AlphaFold2
+databases with jackhmmer/hhblits (all I/O on $SCRATCH). The old
+``colabfold-api`` path remains for ``align-msa-server``.
+
+Each rung writes ``cache/of3p_msa/confornets/<id>/`` and patches
 ``data/of3p_queries/confornets/<id>.json`` with ``use_msas: true`` and
-``main_msa_file_paths``. The sampler then featurizes those paths; it does
-not call the MSA server itself.
-
-Requires the ``of3p`` env (openfold3). Example::
-
-    pixi run -e of3p python scripts/prep_confornet_transfer_ladder_of3p_msa.py
+``main_msa_file_paths``.
 """
 
 from __future__ import annotations
@@ -200,9 +198,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rungs", nargs="*", default=None, help="Subset of target_ids")
     parser.add_argument(
+        "--backend",
+        choices=("local-af2", "colabfold-api"),
+        default="local-af2",
+        help="local-af2 uses Greene AF2 DBs on $SCRATCH; colabfold-api is the old server path",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
-        help="Re-run the MSA server even if query_msa.json already exists",
+        help="Re-run the MSA search even if outputs already exist",
     )
     parser.add_argument(
         "--write-query-only",
@@ -223,6 +227,17 @@ def main() -> int:
     args = parser.parse_args()
 
     root = repo_root()
+    if args.backend == "local-af2" and not args.write_query_only:
+        from scripts.search_ladder_of3p_msa_af2 import search_rung
+
+        wanted = set(args.rungs) if args.rungs else set(LADDER_IDS)
+        rungs = [r for r in load_ladder() if r.target_id in wanted]
+        if not rungs:
+            raise SystemExit("no rungs selected")
+        for rung in rungs:
+            search_rung(root, rung.target_id, force=bool(args.force))
+        return 0
+
     settings = args.msa_settings_yaml
     if settings is not None and not settings.is_absolute():
         settings = (root / settings).resolve()

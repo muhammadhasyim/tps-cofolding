@@ -23,6 +23,9 @@ study:
   target_id: wlaB_out
   target_group: membrane
   num_recycles: 3
+  model_id: of3p_confornet_tm0287v2
+  of3p_query_json: data/of3p_queries/confornets/wlaB_out.json
+  of3p_batch_cache: cache/of3p_batches/confornets/wlaB_out
   reshuffle_prob: 0.35
   shoot_min_frac: 0.0
   checkpoint:
