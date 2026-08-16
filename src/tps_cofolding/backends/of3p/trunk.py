@@ -131,6 +131,14 @@ def load_of3p_trunk_and_conditioning(
         raise FileNotFoundError(f"OF3p query JSON not found: {query_json}")
 
     dev = torch.device(device)
+    if dev.type == "cuda":
+        # Triton kernel launches (e.g. the SwiGLU activation used by the
+        # diffusion conditioning module) resolve pointers against
+        # torch.cuda.current_device(), not the tensor's own device index.
+        # Without this, running on any non-default GPU (e.g. cuda:1) raises
+        # "Pointer argument cannot be accessed from Triton (cpu tensor?)"
+        # even though every tensor was moved to `dev` correctly.
+        torch.cuda.set_device(dev)
     batch_cache = Path(cfg.get("batch_cache_dir", "")) if cfg.get("batch_cache_dir") else None
     if batch_cache is None:
         tmp_ctx: Any = tempfile.TemporaryDirectory(prefix="of3p_batch_")
