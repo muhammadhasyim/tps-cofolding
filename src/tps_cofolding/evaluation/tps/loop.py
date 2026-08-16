@@ -538,6 +538,7 @@ def tps_step(
             ancestor_sampling=bool(pg_ancestor_sampling),
             rng=rng,
             splice_fn=_splice_path,
+            leading_ndim=leading_ndim,
         )
         candidate = pg.path
         candidate_sigmas = _sigmas_list(candidate)

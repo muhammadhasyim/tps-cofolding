@@ -6,6 +6,7 @@ import math
 import random
 from dataclasses import dataclass
 
+import pytest
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -243,6 +244,63 @@ def test_pg_terminal_log_weight_matches_tilt_minus_v() -> None:
     assert abs(got - (0.25 - 3.0)) < 1e-9
     # No bias -> weight is the tilt alone.
     assert abs(_pg_terminal_log_weight(None, cv, kbt=1.0, tilt=0.4) - 0.4) < 1e-12
+
+
+class _Strict2DBias:
+    """Bias that only accepts the leading 2 OPES CV columns (chignolin/mek1 shape)."""
+
+    ndim = 2
+
+    def evaluate(self, cv: torch.Tensor) -> float:
+        flat = cv.detach().reshape(-1)
+        if flat.numel() != 2:
+            raise ValueError(f"CV shape {tuple(flat.shape)} != expected (2,)")
+        return float(flat.sum())
+
+
+def test_pg_terminal_log_weight_slices_extra_dump_columns() -> None:
+    """Extra dump CV columns must not reach ``bias.evaluate`` (chignolin/mek1)."""
+    bias = _Strict2DBias()
+    cv4 = torch.tensor([1.0, 2.0, 99.0, 100.0], dtype=torch.float64)
+    with pytest.raises(ValueError, match="expected \\(2,\\)"):
+        _pg_terminal_log_weight(bias, cv4, kbt=1.0, tilt=0.0)
+    got = _pg_terminal_log_weight(bias, cv4, kbt=1.0, tilt=0.5, leading_ndim=2)
+    assert abs(got - (0.5 - 3.0)) < 1e-12
+
+
+def test_batched_pg_extra_dump_columns_do_not_crash() -> None:
+    """Batched PG on a 2-replica ladder with 4 stored CVs completes a round."""
+    from tests.test_replica_exchange import MockBias
+    from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
+
+    kernel = LoopFakeKernel()
+
+    def cv_fn_extended(x: torch.Tensor) -> torch.Tensor:
+        lead = _terminal_x_cv(x).reshape(-1)
+        extra = torch.tensor([0.25, 0.75], dtype=lead.dtype, device=lead.device)
+        return torch.cat([lead, extra])
+
+    configs = [ReplicaConfig(kbt=2.0), ReplicaConfig(kbt=2.0)]
+    biases = [MockBias(scale=1.0), MockBias(scale=1.0)]
+    state = init_oneopes_state(
+        kernel,
+        cv_fn_extended,
+        configs,
+        explore_biases=biases,
+    )
+    run_oneopes(
+        kernel,
+        cv_fn_extended,
+        configs,
+        n_rounds=2,
+        exchange_interval=0,
+        explore_biases=biases,
+        initial_state=state,
+        rng=random.Random(7),
+        shoot_mode="particle_gibbs",
+        n_particles=2,
+        leading_ndim=2,
+    )
 
 
 def _pg_two_replica_state(bias_scale: float):

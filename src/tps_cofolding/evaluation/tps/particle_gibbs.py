@@ -124,11 +124,16 @@ def _evaluate_bias_kbt(
     opes_bias: Any,
     cv_fn: Callable[[torch.Tensor], torch.Tensor],
     terminal: torch.Tensor,
+    *,
+    leading_ndim: int | None = None,
 ) -> float:
     """Evaluate ``V(s(x_L))/kBT`` without depositing kernels."""
+    from tps_cofolding.evaluation.tps.replica_exchange import _cv_for_shoot_bias
+
     cv = cv_fn(terminal)
+    cv_bias = _cv_for_shoot_bias(opes_bias, cv, leading_ndim=leading_ndim)
     if hasattr(opes_bias, "evaluate"):
-        v = opes_bias.evaluate(cv)
+        v = opes_bias.evaluate(cv_bias)
         kbt = float(getattr(opes_bias, "kbt", 1.0))
         return float(v.reshape(()).item()) / kbt
     # Fallback: acceptance factor vs zero CV → V/kBT ≈ -log factor if V(0)=0
@@ -150,6 +155,7 @@ def particle_gibbs_shoot(
     ancestor_sampling: bool = False,
     rng: random.Random | None = None,
     splice_fn: Callable[[TPSPath, TPSPath, int], TPSPath] | None = None,
+    leading_ndim: int | None = None,
 ) -> ParticleGibbsResult:
     """Run one Particle-Gibbs suffix sweep from ``shoot_k``.
 
@@ -236,7 +242,9 @@ def particle_gibbs_shoot(
         if opes_bias is not None and cv_fn is not None:
             for i, suf in enumerate(sufs):
                 cand = splice_fn(current_path, suf, k)
-                v_kbt = _evaluate_bias_kbt(opes_bias, cv_fn, cand.terminal)
+                v_kbt = _evaluate_bias_kbt(
+                    opes_bias, cv_fn, cand.terminal, leading_ndim=leading_ndim,
+                )
                 out[i] = terminal_fk_log_weight(v_kbt, path_log_w=float(lineage[i]))
         return out
 
