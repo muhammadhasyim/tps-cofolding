@@ -1,0 +1,120 @@
+# Homology ladder for transfer of the TM_0287v2 outward-facing ConforNet
+# (6QV1_B). Distances are US-align TM-scores against the source references
+# 4Q4A_B / 6QV1_B. tm_avg is the best length-symmetric mean TM-score over
+# the four source×target reference pairs. tm_distance = 1 - tm_avg.
+#
+# Each rung also declares the apo/holo (state1/state2) RMSD plane used for
+# the ConforNets-style 2D FES: F = -kT ln(n + ε). Grid max is ~2× the
+# inter-state US-align RMSD.
+#
+# Recompute: pixi run python scripts/compute_confornet_transfer_ladder.py
+# Campaigns: pixi run python scripts/generate_transfer_ladder_campaigns.py
+id: confornet_transfer_tm0287v2_of
+source:
+  target_id: TM_0287v2
+  group: membrane
+  trained_state_ref: 6QV1_B
+  confornet_ckpt: third_party/confornets/repo/toy_assets/toy_benchmark/confornet/TM_0287v2_6QV1_B.pt
+  query_json: third_party/confornets/assets/membrane/test_cases/TM_0287v2/query/TM_0287v2.json
+metric: usalign_tm_avg
+notes: >
+  Rungs 1–4 stay in the ABC-transporter fold (TM > 0.8). Rung 5 leaves
+  membrane proteins for EF-Tu apo/holo (P60338; 1EXM/1HA3), which sits
+  on the unrelated-fold TM-score floor (~0.28). No ConforNets target
+  occupies the 0.4–0.7 TM gap.
+rungs:
+  - target_id: TM_0287v2
+    group: membrane
+    rung: 1
+    tm_avg: 1.0
+    tm_distance: 0.0
+    usalign_seq_id: 1.0
+    tau_a: 2.0
+    trained_state_ref: 6QV1_B
+    state_refs: [4Q4A_B, 6QV1_B]
+    cv_names: [rmsd_to_state1, rmsd_to_state2]
+    axis_labels: ["RMSD to 4Q4A (inward) (Å)", "RMSD to 6QV1 (outward) (Å)"]
+    inter_state_rmsd: 5.42
+    fes_grid_max: 11.0
+    campaign_yaml: data/campaigns/studies/oneopes_confornets_TM_0287v2_score_tempering.yaml
+    boltz_yaml: data/boltz_yamls/confornets/TM_0287v2.yaml
+    query_json: third_party/confornets/assets/membrane/test_cases/TM_0287v2/query/TM_0287v2.json
+    pdb_paths:
+      - third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/4Q4A_B.pdb
+      - third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/6QV1_B.pdb
+  - target_id: TT_C0976
+    group: membrane
+    rung: 2
+    tm_avg: 0.94484
+    tm_distance: 0.05516
+    usalign_seq_id: 0.292
+    tau_a: 2.0
+    trained_state_ref: 6QV1_B
+    state_refs: [5MKK_B, 6RAJ_B]
+    cv_names: [rmsd_to_state1, rmsd_to_state2]
+    axis_labels: ["RMSD to 5MKK (Å)", "RMSD to 6RAJ (Å)"]
+    inter_state_rmsd: 4.45
+    fes_grid_max: 9.0
+    campaign_yaml: data/campaigns/studies/oneopes_confornets_TT_C0976_score_tempering.yaml
+    boltz_yaml: data/boltz_yamls/confornets/TT_C0976.yaml
+    query_json: third_party/confornets/assets/membrane/test_cases/TT_C0976/query/TT_C0976.json
+    pdb_paths:
+      - third_party/confornets/assets/membrane/test_cases/TT_C0976/reference/5MKK_B.pdb
+      - third_party/confornets/assets/membrane/test_cases/TT_C0976/reference/6RAJ_B.pdb
+  - target_id: CYME_CMD148C_out
+    group: membrane
+    rung: 3
+    tm_avg: 0.89642
+    tm_distance: 0.10358
+    usalign_seq_id: 0.281
+    tau_a: 2.0
+    trained_state_ref: 6QV1_B
+    state_refs: [6A6N_A, 7DQV_A]
+    cv_names: [rmsd_to_state1, rmsd_to_state2]
+    axis_labels: ["RMSD to 6A6N (Å)", "RMSD to 7DQV (Å)"]
+    inter_state_rmsd: 4.30
+    fes_grid_max: 9.0
+    campaign_yaml: data/campaigns/studies/oneopes_confornets_CYME_CMD148C_out_score_tempering.yaml
+    boltz_yaml: data/boltz_yamls/confornets/CYME_CMD148C_out.yaml
+    query_json: third_party/confornets/assets/membrane/test_cases/CYME_CMD148C_out/query/CYME_CMD148C_out.json
+    pdb_paths:
+      - third_party/confornets/assets/membrane/test_cases/CYME_CMD148C_out/reference/6A6N_A.pdb
+      - third_party/confornets/assets/membrane/test_cases/CYME_CMD148C_out/reference/7DQV_A.pdb
+  - target_id: wlaB_out
+    group: membrane
+    rung: 4
+    tm_avg: 0.82423
+    tm_distance: 0.17577
+    usalign_seq_id: 0.233
+    tau_a: 2.0
+    trained_state_ref: 6QV1_B
+    state_refs: [5C78_A, 6HRC_D]
+    cv_names: [rmsd_to_state1, rmsd_to_state2]
+    axis_labels: ["RMSD to 5C78 (Å)", "RMSD to 6HRC (Å)"]
+    inter_state_rmsd: 4.99
+    fes_grid_max: 10.0
+    campaign_yaml: data/campaigns/studies/oneopes_confornets_wlaB_out_score_tempering.yaml
+    boltz_yaml: data/boltz_yamls/confornets/wlaB_out.yaml
+    query_json: third_party/confornets/assets/membrane/test_cases/wlaB_out/query/wlaB_out.json
+    pdb_paths:
+      - third_party/confornets/assets/membrane/test_cases/wlaB_out/reference/5C78_A.pdb
+      - third_party/confornets/assets/membrane/test_cases/wlaB_out/reference/6HRC_D.pdb
+  - target_id: P60338
+    group: crypticpocket
+    rung: 5
+    tm_avg: 0.27747
+    tm_distance: 0.72253
+    usalign_seq_id: 0.038
+    tau_a: 1.0
+    trained_state_ref: 6QV1_B
+    state_refs: [1EXM_A, 1HA3_B]
+    cv_names: [rmsd_to_state1, rmsd_to_state2]
+    axis_labels: ["RMSD to 1EXM (apo) (Å)", "RMSD to 1HA3 (holo) (Å)"]
+    inter_state_rmsd: 2.15
+    fes_grid_max: 4.5
+    campaign_yaml: data/campaigns/studies/oneopes_confornets_P60338_score_tempering.yaml
+    boltz_yaml: data/boltz_yamls/confornets/P60338.yaml
+    query_json: third_party/confornets/assets/crypticpocket/test_cases/P60338/query/P60338.json
+    pdb_paths:
+      - third_party/confornets/assets/crypticpocket/test_cases/P60338/reference/1EXM_A.pdb
+      - third_party/confornets/assets/crypticpocket/test_cases/P60338/reference/1HA3_B.pdb

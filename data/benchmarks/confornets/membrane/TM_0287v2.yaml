@@ -1,18 +1,18 @@
 id: confornets_membrane_TM_0287v2
 tier: multistate
-description: "Imported ConforNets membrane / TM_0287v2 \u2014 the transporter used\
-  \ in the official ConforNets repo toy_benchmark quickstart. state1 = 4Q4A_B reference,\
-  \ state2 = 6QV1_B (outward-open), the target of the shipped ConforNet checkpoint\
-  \ TM_0287v2_6QV1_B.pt via supervised MSE transfer."
+description: "Imported ConforNets membrane / TM_0287v2 — the transporter used in the official ConforNets repo toy_benchmark quickstart. state1 = 4Q4A_B reference, state2 = 6QV1_B (outward-open), the target of the shipped ConforNet checkpoint TM_0287v2_6QV1_B.pt via supervised MSE transfer. Transfer-ladder apo/holo RMSD plane uses the same two states."
 source: third_party/confornets/assets
 references:
   state1:
-    native_x1_npz: cache/bm_targets/confornets/0287v2_state1_native_x1.npz
+    native_x1_npz: cache/bm_targets/confornets/TM_0287v2_state1_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/4Q4A_B.pdb
   state2:
-    native_x1_npz: cache/bm_targets/confornets/0287v2_state2_native_x1.npz
+    native_x1_npz: cache/bm_targets/confornets/TM_0287v2_state2_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/6QV1_B.pdb
 cv:
 - rmsd_to_state1
 - rmsd_to_state2
+cv_reference_state: state1
 thresholds:
   rmsd_success_a: 2.0
 budget:
