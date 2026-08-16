@@ -16,3 +16,6 @@ RMSD cutoffs (`thresholds.rmsd_success_a`) follow the ConforNets protocol
 Reference `native_x1_npz` paths initially point at CIF/PDB under the ConforNets
 asset tree. For suite scoring against Boltz-order CVs, remap natives with
 `write_heavy_native_from_pdb` / the ensemble adapter after Boltz prep.
+
+TM_0287v2 outward-facing transfer ladder: `transfer_ladder/tm0287v2_of.yaml`
+and [`docs/confornet_transfer_ladder.md`](../../../docs/confornet_transfer_ladder.md).
