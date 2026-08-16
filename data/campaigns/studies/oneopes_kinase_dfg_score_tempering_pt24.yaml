@@ -1,0 +1,164 @@
+# PT24 finer score-tempering ladder (24 rungs) for the
+# Particle Gibbs / standard TPS-OPES-PT campaign. Auto-generated from the
+# 8-rung prod YAML by linear interpolation of the rung ladder; barrier,
+# biasfactor, sigma, CVs, walls, seed and integrator=heun are unchanged.
+# The sampler arm (single vs particle_gibbs) is a --shoot-mode CLI override.
+# Regenerate: pixi run python scripts/generate_pt24_particle_gibbs_yamls.py
+name: oneopes_kinase_dfg_score_tempering_pt24
+system:
+  benchmark: pilot
+  boltz_yaml: data/boltz_yamls/pilot/src_dfg.yaml
+  boltz_prep_dir: cache/boltz_prep/pilot
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/pilot
+  reference_states:
+    dfg_in: kinase_dfg_in
+    dfg_out: kinase_dfg_out
+  fes:
+    reweight_cv: rmsd_to_dfg_in
+    cv_names:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_cvs:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 4.0
+    - 4.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 0.0
+    grid_max: 4.0
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: rmsd_to_dfg_in
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      - cv: rmsd_to_dfg_out
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      profiles_2d:
+      - cvs:
+        - rmsd_to_dfg_in
+        - rmsd_to_dfg_out
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 4.0
+        - 4.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: dfg_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - rmsd_to_dfg_in
+  - rmsd_to_dfg_out
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.984783
+  - kbt: 2.4943398
+    score_scale: 0.969565
+  - kbt: 2.4943398
+    score_scale: 0.954348
+  - kbt: 2.4943398
+    score_scale: 0.93913
+  - kbt: 2.4943398
+    score_scale: 0.923913
+  - kbt: 2.4943398
+    score_scale: 0.908696
+  - kbt: 2.4943398
+    score_scale: 0.893478
+  - kbt: 2.4943398
+    score_scale: 0.878261
+  - kbt: 2.4943398
+    score_scale: 0.863043
+  - kbt: 2.4943398
+    score_scale: 0.847826
+  - kbt: 2.4943398
+    score_scale: 0.832609
+  - kbt: 2.4943398
+    score_scale: 0.817391
+  - kbt: 2.4943398
+    score_scale: 0.802174
+  - kbt: 2.4943398
+    score_scale: 0.786957
+  - kbt: 2.4943398
+    score_scale: 0.771739
+  - kbt: 2.4943398
+    score_scale: 0.756522
+  - kbt: 2.4943398
+    score_scale: 0.741304
+  - kbt: 2.4943398
+    score_scale: 0.726087
+  - kbt: 2.4943398
+    score_scale: 0.71087
+  - kbt: 2.4943398
+    score_scale: 0.691304
+  - kbt: 2.4943398
+    score_scale: 0.66087
+  - kbt: 2.4943398
+    score_scale: 0.630435
+  - kbt: 2.4943398
+    score_scale: 0.6

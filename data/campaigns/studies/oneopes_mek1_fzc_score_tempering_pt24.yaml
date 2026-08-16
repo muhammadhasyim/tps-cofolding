@@ -1,0 +1,167 @@
+# PT24 finer score-tempering ladder (24 rungs) for the
+# Particle Gibbs / standard TPS-OPES-PT campaign. Auto-generated from the
+# 8-rung prod YAML by linear interpolation of the rung ladder; barrier,
+# biasfactor, sigma, CVs, walls, seed and integrator=heun are unchanged.
+# The sampler arm (single vs particle_gibbs) is a --shoot-mode CLI override.
+# Regenerate: pixi run python scripts/generate_pt24_particle_gibbs_yamls.py
+name: oneopes_mek1_fzc_score_tempering_pt24
+system:
+  benchmark: mdd
+  boltz_yaml: data/boltz_yamls/hero/mek1_fzc_7xlp.yaml
+  boltz_prep_dir: cache/boltz_prep/hero
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/hero
+  topo_npz: cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz
+  reference_states:
+    bound:
+      native_x1_npz: cache/bm_targets/hero/mek1_fzc_7xlp_bound_heavy_native_x1.npz
+  fes:
+    reweight_cv: ligand_pocket_dist
+    cv_names:
+    - ligand_pocket_dist
+    - ligand_contacts
+    dump_cvs:
+    - ligand_pocket_dist
+    - ligand_contacts
+    - ligand_rmsd
+    - rmsd_to_bound
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 5.0
+    - 650.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.15
+    - 40.0
+    grid_min: 0.0
+    grid_max: 5.0
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: ligand_pocket_dist
+        grid_min: 0.0
+        grid_max: 5.0
+        n_bins: 100
+        sigma: 0.15
+      - cv: ligand_contacts
+        grid_min: 0.0
+        grid_max: 650.0
+        n_bins: 80
+        sigma: 40.0
+      profiles_2d:
+      - cvs:
+        - ligand_pocket_dist
+        - ligand_contacts
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 5.0
+        - 650.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 40.0
+        label: distance_contacts
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - ligand_pocket_dist
+  - ligand_contacts
+  params:
+    barrier: 40.0
+    biasfactor: 8.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.15
+    - 40.0
+    sigma_min:
+    - 0.05
+    - 10.0
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.984783
+  - kbt: 2.4943398
+    score_scale: 0.969565
+  - kbt: 2.4943398
+    score_scale: 0.954348
+  - kbt: 2.4943398
+    score_scale: 0.93913
+  - kbt: 2.4943398
+    score_scale: 0.923913
+  - kbt: 2.4943398
+    score_scale: 0.908696
+  - kbt: 2.4943398
+    score_scale: 0.893478
+  - kbt: 2.4943398
+    score_scale: 0.878261
+  - kbt: 2.4943398
+    score_scale: 0.863043
+  - kbt: 2.4943398
+    score_scale: 0.847826
+  - kbt: 2.4943398
+    score_scale: 0.832609
+  - kbt: 2.4943398
+    score_scale: 0.817391
+  - kbt: 2.4943398
+    score_scale: 0.802174
+  - kbt: 2.4943398
+    score_scale: 0.786957
+  - kbt: 2.4943398
+    score_scale: 0.771739
+  - kbt: 2.4943398
+    score_scale: 0.756522
+  - kbt: 2.4943398
+    score_scale: 0.741304
+  - kbt: 2.4943398
+    score_scale: 0.726087
+  - kbt: 2.4943398
+    score_scale: 0.71087
+  - kbt: 2.4943398
+    score_scale: 0.691304
+  - kbt: 2.4943398
+    score_scale: 0.66087
+  - kbt: 2.4943398
+    score_scale: 0.630435
+  - kbt: 2.4943398
+    score_scale: 0.6
