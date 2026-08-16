@@ -15,6 +15,13 @@ from tps_cofolding.evaluation.tps.particle_gibbs import (
     particle_gibbs_shoot,
     terminal_fk_log_weight,
 )
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import (
+    _pg_select_index,
+    _pg_terminal_log_weight,
+    init_oneopes_state,
+    run_oneopes,
+)
 
 
 @dataclass
@@ -199,6 +206,103 @@ def test_terminal_fk_log_weight_adds_exp_minus_beta_v() -> None:
         0.5 - 2.0, 0.5 - 2.0
     ) or True
     assert abs(terminal_fk_log_weight(2.0, path_log_w=0.5) - (0.5 - 2.0)) < 1e-12
+
+
+def test_pg_select_index_reductions() -> None:
+    """Batched-path categorical draw: freeze at N=1, uniform, Barker, and -inf gating."""
+    rng = random.Random(0)
+    # N=1 (single log-weight) always selects the reference.
+    assert _pg_select_index([0.0], rng) == 0
+    # All-but-reference are -inf -> reference selected regardless of draw.
+    for seed in range(20):
+        assert _pg_select_index([0.0, float("-inf"), float("-inf")], random.Random(seed)) == 0
+    # Equal weights -> ~uniform over 4 slots.
+    counts = [0, 0, 0, 0]
+    for seed in range(4000):
+        counts[_pg_select_index([0.0, 0.0, 0.0, 0.0], random.Random(seed))] += 1
+    for c in counts:
+        assert abs(c / 4000 - 0.25) < 0.03, counts
+    # N=2 matches the Barker rule (log-weights = -V).
+    v_old, v_new = 0.7, 0.0
+    expected = barker_accept_probability(-v_old, -v_new)
+    n_new = sum(
+        1
+        for seed in range(4000)
+        if _pg_select_index([-v_old, -v_new], random.Random(seed)) == 1
+    )
+    assert abs(n_new / 4000 - expected) < 0.03
+
+
+def test_pg_terminal_log_weight_matches_tilt_minus_v() -> None:
+    """FK terminal weight is ``tilt - V/kBT`` using the (scaled) bias evaluate."""
+    from tests.test_replica_exchange import MockBias
+
+    bias = MockBias(scale=2.0)  # V = 2 * cv, kbt implied 1 via rep kbt arg
+    cv = torch.tensor(1.5, dtype=torch.float64)
+    got = _pg_terminal_log_weight(bias, cv, kbt=1.0, tilt=0.25)
+    assert abs(got - (0.25 - 3.0)) < 1e-9
+    # No bias -> weight is the tilt alone.
+    assert abs(_pg_terminal_log_weight(None, cv, kbt=1.0, tilt=0.4) - 0.4) < 1e-12
+
+
+def _pg_two_replica_state(bias_scale: float):
+    from tests.test_replica_exchange import MockBias
+    from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
+
+    kernel = LoopFakeKernel()
+    configs = [ReplicaConfig(kbt=2.0), ReplicaConfig(kbt=2.0)]
+    biases = [MockBias(scale=bias_scale), MockBias(scale=bias_scale)]
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_biases=biases,
+    )
+    return kernel, state, _terminal_x_cv
+
+
+def test_batched_pg_n1_freezes_all_replicas() -> None:
+    """N=1 particle Gibbs across a 2-replica ladder leaves every path unchanged."""
+    kernel, state, cv_fn = _pg_two_replica_state(bias_scale=1.0)
+    before = [rep.path.terminal.clone() for rep in state.replicas]
+    run_oneopes(
+        kernel,
+        cv_fn,
+        [rep.config for rep in state.replicas],
+        n_rounds=3,
+        exchange_interval=0,
+        explore_biases=[rep.explore_bias for rep in state.replicas],
+        initial_state=state,
+        rng=random.Random(1),
+        shoot_mode="particle_gibbs",
+        n_particles=1,
+    )
+    for rep, term0 in zip(state.replicas, before, strict=True):
+        assert torch.allclose(rep.path.terminal, term0)
+
+
+def test_batched_pg_moves_under_favorable_bias() -> None:
+    """N>=2 particle Gibbs takes the batched dispatch and can move both replicas."""
+    # scale<0 makes higher-CV proposals (terminal 4.0) far more likely than the
+    # reference (terminal 1.0), so the weighted draw should move the chain.
+    kernel, state, cv_fn = _pg_two_replica_state(bias_scale=-1.0)
+    run_oneopes(
+        kernel,
+        cv_fn,
+        [rep.config for rep in state.replicas],
+        n_rounds=4,
+        exchange_interval=0,
+        explore_biases=[rep.explore_bias for rep in state.replicas],
+        initial_state=state,
+        rng=random.Random(2),
+        shoot_mode="particle_gibbs",
+        n_particles=3,
+    )
+    moved = [float(rep.path.terminal.reshape(-1)[0].item()) != 1.0 for rep in state.replicas]
+    assert any(moved)
+    # Every committed path must remain a valid (reactive) TPS path length.
+    for rep in state.replicas:
+        assert rep.path.n_steps == kernel.n_steps
 
 
 def test_metropolis_and_barker_same_fes_proxy() -> None:

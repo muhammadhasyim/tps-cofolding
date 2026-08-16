@@ -1440,6 +1440,35 @@ def run_oneopes_study(
     if tempering_mode is not None:
         runner_kwargs["tempering_mode"] = tempering_mode
 
+    shoot_mode = str(study_block.get("shoot_mode", "single"))
+    if shoot_mode not in ("single", "particle_gibbs"):
+        raise ValueError(
+            f"study.shoot_mode must be 'single' or 'particle_gibbs'; got {shoot_mode!r}",
+        )
+    if shoot_mode == "particle_gibbs":
+        if int(n_walkers) > 1:
+            raise ValueError(
+                "shoot_mode='particle_gibbs' requires n_walkers=1 "
+                "(the particle sweep is the batched move, not walkers)",
+            )
+        n_particles = int(study_block.get("n_particles", 2))
+        if n_particles < 1:
+            raise ValueError(f"study.n_particles must be >= 1; got {n_particles}")
+        runner_kwargs["shoot_mode"] = "particle_gibbs"
+        runner_kwargs["n_particles"] = n_particles
+        runner_kwargs["pg_ess_threshold"] = float(
+            study_block.get("pg_ess_threshold", 0.5),
+        )
+        runner_kwargs["pg_ancestor_sampling"] = bool(
+            study_block.get("pg_ancestor_sampling", False),
+        )
+        logger.info(
+            "Particle Gibbs shooting enabled: n_particles=%d ess_threshold=%.3f ancestor_sampling=%s",
+            n_particles,
+            float(study_block.get("pg_ess_threshold", 0.5)),
+            bool(study_block.get("pg_ancestor_sampling", False)),
+        )
+
     sparse_interval = int(study_block.get("sparse_confidence_interval", 0) or 0)
     if sparse_interval > 0 and kernel_context and kernel_context.get("session") is not None:
         from tps_cofolding.evaluation.confidence_rescore import build_sparse_confidence_collector
@@ -1956,6 +1985,34 @@ def main(argv: list[str] | None = None) -> int:
         help="TPS reshuffle probability (overrides study.reshuffle_prob; default 0)",
     )
     parser.add_argument(
+        "--shoot-mode",
+        choices=("single", "particle_gibbs"),
+        default=None,
+        help=(
+            "Shooting move (overrides study.shoot_mode; default 'single'). "
+            "'particle_gibbs' runs a conditional-SMC suffix sweep instead of "
+            "Metropolis forward shooting."
+        ),
+    )
+    parser.add_argument(
+        "--n-particles",
+        type=int,
+        default=None,
+        help="Particle count for --shoot-mode particle_gibbs (overrides study.n_particles; default 2)",
+    )
+    parser.add_argument(
+        "--pg-ess-threshold",
+        type=float,
+        default=None,
+        help="ESS fraction gating conditional resampling for particle_gibbs (overrides study.pg_ess_threshold; default 0.5)",
+    )
+    parser.add_argument(
+        "--pg-ancestor-sampling",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable PG-AS ancestor recording for particle_gibbs (overrides study.pg_ancestor_sampling; default off)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Validate campaign YAML and print replica layout without running TPS",
@@ -2002,6 +2059,14 @@ def main(argv: list[str] | None = None) -> int:
     study_preview = dict(campaign.get("study") or {})
     if args.model_id is not None:
         study_preview["model_id"] = str(args.model_id)
+    if args.shoot_mode is not None:
+        study_preview["shoot_mode"] = str(args.shoot_mode)
+    if args.n_particles is not None:
+        study_preview["n_particles"] = int(args.n_particles)
+    if args.pg_ess_threshold is not None:
+        study_preview["pg_ess_threshold"] = float(args.pg_ess_threshold)
+    if args.pg_ancestor_sampling is not None:
+        study_preview["pg_ancestor_sampling"] = bool(args.pg_ancestor_sampling)
     if args.query_json is not None:
         study_preview["query_json"] = str(args.query_json)
     if args.protenix_json is not None:
