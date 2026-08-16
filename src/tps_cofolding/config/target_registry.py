@@ -136,7 +136,7 @@ def _mdd_targets() -> dict[str, TargetSpec]:
 
 
 _CONFORNETS_CRYPTIC = ("O74933", "P0AEX9", "P79345")
-_CONFORNETS_MEMBRANE = ("slc39",)
+_CONFORNETS_MEMBRANE = ("slc39", "TM_0287v2")
 
 FOCUSED_PAPER_TARGET_IDS: tuple[str, ...] = (
     "chignolin",

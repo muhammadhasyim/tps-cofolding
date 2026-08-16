@@ -68,6 +68,30 @@ def _prepare_diffusion_batch(query: Any, device: torch.device) -> dict[str, Any]
     return batch
 
 
+def _load_confornet(confornet_ckpt: Path, *, c_z: int, device: torch.device) -> Any:
+    """Load a trained ConforNet affine (``x @ W^T + b`` on pair channel ``c_z``).
+
+    Checkpoint holds ``{"W": (c_z, c_z), "b": (c_z,)}`` — the real ConforNets
+    format, distinct from the diagonal ``{"weight", "bias"}`` placeholder used
+    by the Boltz-2 ``confornet_phi`` chassis.
+    """
+    from confornet.core.confornet import ConforNet
+
+    state = torch.load(confornet_ckpt, map_location=device)
+    w = state["W"]
+    if int(w.shape[-1]) != int(c_z):
+        raise ValueError(
+            f"ConforNet checkpoint {confornet_ckpt} has dim={w.shape[-1]}, "
+            f"expected c_z={c_z} for this OF3p trunk"
+        )
+    net = ConforNet(int(c_z)).to(device)
+    net.load_state_dict(state)
+    net.eval()
+    for p in net.parameters():
+        p.requires_grad_(False)
+    return net
+
+
 def load_of3p_trunk_and_conditioning(
     *,
     query_json: Path,
@@ -136,11 +160,17 @@ def load_of3p_trunk_and_conditioning(
             k: v.to(dev) if isinstance(v, torch.Tensor) else v
             for k, v in query.batch.items()
         }
+        confornet_ckpt = cfg.get("confornet_ckpt")
+        confornet = None
+        if confornet_ckpt is not None:
+            c_z = int(model.config.architecture.pairformer.c_z)
+            confornet = _load_confornet(Path(confornet_ckpt), c_z=c_z, device=dev)
+            logger.info("Loaded real ConforNet affine from %s (c_z=%d)", confornet_ckpt, c_z)
         with torch.no_grad():
             si_input, si_trunk, zij_trunk = run_trunk_with_confornet(
                 model,
                 trunk_batch,
-                confornet=None,
+                confornet=confornet,
                 mode=ConforNetMode.PAIR_PRE,
                 num_recycles=num_recycles,
             )

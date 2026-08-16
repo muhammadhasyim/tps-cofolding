@@ -155,6 +155,7 @@ def build_live_kernel_for_backend(
             n_sde_steps=n_sde_steps,
             multiplicity=multiplicity,
             schedule_power=schedule_power,
+            model_id=model_id,
         )
     raise NotImplementedError(
         f"Campaign-driven live kernel for backend={name!r} is not wired yet. "
@@ -415,13 +416,34 @@ def build_live_of3p_score_tempering_kernel(
     n_sde_steps: int | None = None,
     multiplicity: int = 1,
     schedule_power: float = 2.0,
+    model_id: str | None = None,
 ) -> tuple[TPSForwardKernel, dict[str, Any]]:
-    """Build an OF3p reverse-SDE score-tempering kernel."""
+    """Build an OF3p reverse-SDE score-tempering kernel.
+
+    ``model_id`` selects an OF3p-chassis perturbation (``of3p``, or a
+    ConforNet variant registered with a real ``W``/``b`` pair-channel affine,
+    e.g. ``of3p_confornet_tm0287v2``).
+    """
     from tps_cofolding.backends.cache_paths import default_of3p_checkpoint
     from tps_cofolding.backends.factory import build_tps_kernel_from_session
     from tps_cofolding.backends.of3p.session import build_of3p_session
 
     study = campaign_cfg.get("study") or {}
+    resolved_model = str(
+        model_id
+        or study.get("model_id")
+        or (campaign_cfg.get("system") or {}).get("model_id")
+        or "of3p"
+    ).strip()
+    confornet_ckpt = study.get("confornet_ckpt") or (campaign_cfg.get("system") or {}).get(
+        "confornet_ckpt"
+    )
+    if confornet_ckpt is None and resolved_model != "of3p":
+        from tps_cofolding.config.model_registry import get_model
+
+        spec = get_model(resolved_model)
+        if spec.confornet_ckpt is not None:
+            confornet_ckpt = str(spec.confornet_ckpt)
     query_json = study.get("query_json") or study.get("of3p_query_json")
     if query_json is None:
         query_json = next(
@@ -451,6 +473,7 @@ def build_live_of3p_score_tempering_kernel(
         "boltz_atom_keys": _boltz_keys_from_campaign(campaign_cfg),
         "num_recycles": int(study.get("num_recycles", 10)),
         "batch_cache_dir": study.get("of3p_batch_cache"),
+        "confornet_ckpt": confornet_ckpt,
     }
     session = build_of3p_session(
         query_json,
@@ -476,7 +499,7 @@ def build_live_of3p_score_tempering_kernel(
         "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
-        "model_id": "of3p",
+        "model_id": resolved_model,
         "backend": "of3p",
     }
     return kernel, context
