@@ -40,6 +40,19 @@ if [[ ! -f "${CKPT}" ]]; then
   exit 2
 fi
 
+# k=2 diversity training on TM_0287v2 needs ~38 GiB. A shared GPU with a
+# 6 GiB neighbor OOMs. Require ~40 GiB free unless FORCE_SHARED_GPU=1.
+if [[ "${MODE}" == "diversity" || "${MODE}" == "baseline" ]]; then
+  if command -v nvidia-smi >/dev/null && [[ "${FORCE_SHARED_GPU:-0}" != "1" ]]; then
+    FREE_MB="$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | awk 'BEGIN{m=0} {if($1+0>m)m=$1+0} END{print m}')"
+    if [[ -n "${FREE_MB}" && "${FREE_MB}" -lt 38000 ]]; then
+      echo "ERROR: need an exclusive L40S (~38 GiB for official k=2). Max free ${FREE_MB} MiB." >&2
+      echo "Submit slurm or set FORCE_SHARED_GPU=1 to override." >&2
+      exit 2
+    fi
+  fi
+fi
+
 echo "============================================================"
 echo "TM_0287v2 official  MODE=${MODE}  host=$(hostname)  job=${SLURM_JOB_ID:-local}"
 echo "  assets=${ASSETS}  out=${OUT}  runs=${NUM_RUNS}  recycles=${NUM_RECYCLES}"

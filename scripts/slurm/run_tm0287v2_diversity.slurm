@@ -9,8 +9,8 @@
 #SBATCH --mem=128G
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --time=24:00:00
-#SBATCH --output=logs/slurm/tm0287v2_div_%x_%j.out
-#SBATCH --error=logs/slurm/tm0287v2_div_%x_%j.err
+#SBATCH --output=logs/slurm/tm0287v2_div_%A_%a.out
+#SBATCH --error=logs/slurm/tm0287v2_div_%A_%a.err
 #
 # Official k=2 ConforNet diversity on TM_0287v2.
 # Array jobs set SEED=$SLURM_ARRAY_TASK_ID (one official seed directory each).
