@@ -1,0 +1,47 @@
+{
+  "model_id": "of3p_confornet_tm0287v2",
+  "n_samples": 8,
+  "n_steps": 32,
+  "num_recycles": 4,
+  "refs_only": false,
+  "spearman_rho": NaN,
+  "spearman_p": NaN,
+  "fes_grid_png": "/scratch/mh7373/worktrees/tps-cofolding-ladder-of3p-fes/outputs/confornet_transfer_ladder/of3p_confornet_tm0287v2/rmsd_plane_fes_grid.png",
+  "rungs": [
+    {
+      "target_id": "TM_0287v2",
+      "tm_distance": 0.0,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    },
+    {
+      "target_id": "TT_C0976",
+      "tm_distance": 0.05516,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    },
+    {
+      "target_id": "CYME_CMD148C_out",
+      "tm_distance": 0.10358,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    },
+    {
+      "target_id": "wlaB_out",
+      "tm_distance": 0.17577,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    },
+    {
+      "target_id": "P60338",
+      "tm_distance": 0.72253,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    }
+  ]
+}

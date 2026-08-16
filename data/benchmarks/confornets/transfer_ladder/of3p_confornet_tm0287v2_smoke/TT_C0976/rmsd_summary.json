@@ -1,0 +1,14 @@
+{
+  "target_id": "TT_C0976",
+  "n": 8,
+  "mean_rmsd": [
+    7.1937500000000005,
+    7.19625
+  ],
+  "min_rmsd": [
+    6.12,
+    5.83
+  ],
+  "inter_state_rmsd": 4.45,
+  "confornet_ckpt": "/scratch/mh7373/tps-cofolding/third_party/confornets/repo/toy_assets/toy_benchmark/confornet/TM_0287v2_6QV1_B.pt"
+}
