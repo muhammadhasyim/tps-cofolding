@@ -12,8 +12,9 @@ See Song et al. (2021) and Karras et al. (EDM).
 
 Heun uses the **same** Brownian increment in the predictor and the
 corrector, so the second denoiser evaluation sees the stochastic
-trajectory. Score tempering ``γ`` remains an affine Girsanov tilt of that
-reverse-SDE kernel; it is not identified with ``λ``.
+trajectory. Score tempering ``γ`` is an affine Girsanov tilt along the
+prefix-measurable predictor velocity ``v0``; it is not identified with
+``λ`` and does not scale the ε-dependent corrector increment.
 """
 
 from __future__ import annotations
@@ -147,10 +148,18 @@ def _affine_gamma_update(
     noise_scale: Scale,
     c_gate: float,
     mask: torch.Tensor | None,
+    v_shift: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``x + h v + (c²γ − 1) c_gate h v + ΔW`` with Euler-style ``(L, Q)``."""
+    """``x + h v + (c²γ − 1) c_gate h v_shift + ΔW`` with Euler-style ``(L, Q)``.
+
+    ``v`` is the untempered map velocity. ``v_shift`` is the tempering
+    direction and defaults to ``v``. Euler–Maruyama leaves them equal
+    (exact EM weight). Stochastic Heun uses the trapezoid for ``v`` and
+    the prefix-measurable predictor velocity for ``v_shift``.
+    """
     v = _apply_mask(v, mask)
-    d_k = float(c_gate) * float(h) * v
+    v_dir = v if v_shift is None else _apply_mask(v_shift, mask)
+    d_k = float(c_gate) * float(h) * v_dir
     mu_base = x + float(h) * v
     batch = int(x.shape[0])
     gamma = as_scale_tensor(score_scale, batch=batch, like=x)
@@ -252,7 +261,11 @@ def reverse_sde_heun_corrector(
     c_gate: float = 1.0,
     mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Trapezoid corrector with the **same** ``ΔW`` as the predictor."""
+    """Trapezoid corrector with the **same** ``ΔW`` as the predictor.
+
+    The untempered map uses ``v_eff = (v0+v1)/2``. The γ tilt and
+    ``(L, Q)`` use the prefix-measurable predictor velocity ``v0``.
+    """
     v_eff = 0.5 * (v0 + v1)
     x_next, d_k, linear, quadratic = _affine_gamma_update(
         x,
@@ -264,6 +277,7 @@ def reverse_sde_heun_corrector(
         noise_scale=noise_scale,
         c_gate=float(c_gate),
         mask=mask,
+        v_shift=v0,
     )
     base_eps = dW
     return x_next, base_eps, d_k, linear, quadratic

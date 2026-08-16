@@ -20,6 +20,12 @@ from tps_cofolding.backends.boltz.stochastic_heun import (
     reverse_sde_step_variance,
     reverse_sde_velocity,
 )
+from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import (
+    ReplicaState,
+    _score_tempering_swap_log_path,
+)
 from tps_cofolding.physics.tilt import (
     log_rn_increment,
     score_tempering_log_weight_from_stats,
@@ -118,6 +124,94 @@ def test_heun_corrector_uses_noisy_second_velocity() -> None:
     assert not torch.allclose(x_next, x_wrong, atol=1e-5)
     expected = x + 0.5 * h * (v0 + v1) + dW
     assert torch.allclose(x_next, expected, atol=1e-6)
+
+
+def test_heun_gamma_one_is_untempered_trapezoid() -> None:
+    """γ = 1 is bit-identical to x + h v_eff + ΔW regardless of v_shift."""
+    torch.manual_seed(13)
+    x = torch.randn(2, 5, 3)
+    v0 = torch.randn(2, 5, 3)
+    v1 = torch.randn(2, 5, 3)
+    dW = torch.randn(2, 5, 3)
+    h, q = -0.35, 0.8
+    x_next, _eps, d_k, linear, quadratic = reverse_sde_heun_corrector(
+        x, v0, v1, h, dW, q, score_scale=1.0,
+    )
+    v_eff = 0.5 * (v0 + v1)
+    assert torch.allclose(x_next, x + h * v_eff + dW, atol=1e-6)
+    assert torch.allclose(d_k, h * v0, atol=1e-6)
+    assert torch.isfinite(linear).all()
+    assert torch.isfinite(quadratic).all()
+
+
+def test_heun_tempering_scales_prefix_v0_not_veff() -> None:
+    """γ tilts h v0 only; the corrector increment stays untempered."""
+    torch.manual_seed(14)
+    x = torch.randn(1, 4, 3)
+    v0 = torch.randn(1, 4, 3)
+    v1 = torch.randn(1, 4, 3)
+    dW = torch.randn(1, 4, 3)
+    h, q, gamma = -0.4, 0.9, 0.7
+    x_next, _eps, d_k, _lin, _quad = reverse_sde_heun_corrector(
+        x, v0, v1, h, dW, q, score_scale=gamma,
+    )
+    v_eff = 0.5 * (v0 + v1)
+    expected = x + h * v_eff + (gamma - 1.0) * h * v0 + dW
+    old_veff_scale = x + gamma * h * v_eff + dW
+    assert torch.allclose(x_next, expected, atol=1e-6)
+    assert not torch.allclose(x_next, old_veff_scale, atol=1e-5)
+    d_k_flat = d_k.reshape(-1)
+    v0_flat = (h * v0).reshape(-1)
+    veff_flat = (h * v_eff).reshape(-1)
+    assert torch.allclose(d_k, h * v0, atol=1e-6)
+    assert float(d_k_flat.dot(v0_flat).abs()) > float(d_k_flat.dot(veff_flat).abs()) * 0.99
+
+
+def test_heun_dk_and_lq_invariant_to_v1() -> None:
+    """d_k and (L, Q) depend on v0, not on the ε-dependent corrector."""
+    torch.manual_seed(15)
+    x = torch.randn(1, 6, 3)
+    v0 = torch.randn(1, 6, 3)
+    dW = torch.randn(1, 6, 3)
+    h, q, gamma = -0.3, 0.6, 0.85
+    v1_a = torch.randn(1, 6, 3)
+    v1_b = v1_a + 1.5 * torch.randn(1, 6, 3)
+    _xa, _ea, d_a, lin_a, quad_a = reverse_sde_heun_corrector(
+        x, v0, v1_a, h, dW, q, score_scale=gamma,
+    )
+    _xb, _eb, d_b, lin_b, quad_b = reverse_sde_heun_corrector(
+        x, v0, v1_b, h, dW, q, score_scale=gamma,
+    )
+    assert torch.allclose(d_a, d_b, atol=1e-6)
+    assert torch.allclose(lin_a, lin_b, atol=1e-6)
+    assert torch.allclose(quad_a, quad_b, atol=1e-6)
+    assert torch.allclose(d_a, h * v0, atol=1e-6)
+
+
+def test_heun_girsanov_matches_lq_on_prefix_shift() -> None:
+    torch.manual_seed(16)
+    x = torch.randn(2, 4, 3)
+    denoised = 0.3 * x
+    sigma, sigma_next = 1.7, 1.2
+    gamma = 0.7
+    z = torch.randn_like(x)
+    x_pred, v0, dW, h, q, _ = reverse_sde_heun_predictor(
+        x, denoised, sigma, sigma_next, z=z,
+    )
+    d1 = 0.3 * x_pred
+    v1 = reverse_sde_velocity(x_pred, d1, sigma_next)
+    x_next, _eps, d_k, linear, quadratic = reverse_sde_heun_corrector(
+        x, v0, v1, h, dW, q, score_scale=gamma,
+    )
+    v_eff = 0.5 * (v0 + v1)
+    mu_base = x + h * v_eff
+    residual = x_next - mu_base
+    a = (gamma - 1.0) * d_k
+    direct = log_rn_increment(a, residual, q)
+    via_stats = score_tempering_log_weight_from_stats(linear, quadratic, gamma)
+    assert math.isclose(float(direct.sum()), via_stats, rel_tol=1e-6)
+    assert torch.allclose(residual, a + dW, atol=1e-6)
+    assert torch.allclose(d_k, h * v0, atol=1e-6)
 
 
 def test_heun_skips_second_eval_at_sigma_zero() -> None:
@@ -338,3 +432,47 @@ def test_stochastic_heun_terminal_spread_tracks_euler_sde_not_karras() -> None:
     # Coarse-step Heun and Euler are different discretizations of the same SDE;
     # both must move under γ, and Karras churn-shift must not.
     assert karras_delta < 0.5 * min(sheun_delta, euler_delta)
+
+
+def test_route_a_core_gamma_one_and_hot_lq_finite() -> None:
+    core = _make_shrinking_core("stochastic_heun", steps=4)
+    x0 = torch.randn(1, 5, 3)
+    torch.manual_seed(21)
+    x_cold, _e0, _r0, _t0, meta_cold, *_ = core.single_forward_step_deterministic_identity(
+        x0, 1, score_scale=1.0, schedule_power=0.0,
+    )
+    torch.manual_seed(21)
+    x_hot, _e1, _r1, _t1, meta_hot, *_ = core.single_forward_step_deterministic_identity(
+        x0, 1, score_scale=0.85, schedule_power=0.0,
+    )
+    assert torch.isfinite(x_cold).all()
+    assert torch.isfinite(x_hot).all()
+    assert not torch.allclose(x_cold, x_hot, atol=1e-5)
+    for meta in (meta_cold, meta_hot):
+        assert math.isfinite(float(meta["score_linear"]))
+        assert math.isfinite(float(meta["score_quadratic"]))
+        assert float(meta["score_quadratic"]) > 0.0
+
+
+def test_route_a_two_rung_swap_log_path_is_finite() -> None:
+    core = _make_shrinking_core("stochastic_heun", steps=4)
+    kernel = BoltzHeunKernel(core, n_steps=4, schedule_power=0.0)
+    x0 = torch.randn(1, 5, 3)
+    torch.manual_seed(22)
+    path_cold = kernel.generate_suffix(x0, 0, score_scale=1.0)
+    torch.manual_seed(23)
+    path_hot = kernel.generate_suffix(x0, 0, score_scale=0.85)
+    assert path_cold.has_score_tempering_stats
+    assert path_hot.has_score_tempering_stats
+    assert torch.isfinite(path_cold.step_score_linear).all()
+    assert torch.isfinite(path_hot.step_score_quadratic).all()
+    left = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, score_scale=1.0, tempering_mode="score_tempering"),
+        path=path_cold,
+    )
+    right = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, score_scale=0.85, tempering_mode="score_tempering"),
+        path=path_hot,
+    )
+    delta = _score_tempering_swap_log_path(left, right)
+    assert math.isfinite(delta)

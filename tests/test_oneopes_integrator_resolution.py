@@ -69,6 +69,18 @@ def test_score_tempering_does_not_force_euler() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["stochastic_heun", "heun_sde", "STOCHASTIC_HEUN"])
+def test_accepts_reverse_sde_heun_aliases(name: str) -> None:
+    assert (
+        resolve_integrator(
+            cli_integrator=DEFAULT_INTEGRATOR,
+            rollout_integrator=name,
+            score_tempering=True,
+        )
+        == name.strip().lower()
+    )
+
+
 @pytest.mark.parametrize("name", ["HEUN", "Heun_Churn", " euler ", "reverse_sde_euler"])
 def test_normalises_case_and_whitespace(name: str) -> None:
     got = resolve_integrator(

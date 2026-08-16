@@ -708,6 +708,8 @@ def build_live_boltz_score_tempering_kernel(
     * ``euler`` / ``reverse_sde`` / ``reverse_sde_euler`` → :class:`BoltzReverseSDEKernel`
       (matches perturbation-ladder checkpoints written before the Heun migration).
     * ``heun`` / ``heun_churn`` → :class:`BoltzHeunKernel` with churn mean-shift.
+    * ``stochastic_heun`` / ``heun_sde`` → :class:`BoltzHeunKernel` with
+      ``sampling_solver="stochastic_heun"`` (prefix-measurable γ tilt).
 
     ``model_id`` selects a Boltz-chassis perturbation baked into the trunk
     (``boltz2``, ``shallow_msa_8``, ``afsample3_p0.2``, ``confornet_phi``, …).
@@ -779,7 +781,8 @@ def build_live_boltz_score_tempering_kernel(
         or study.get("integrator")
         or "euler"
     ).strip().lower()
-    use_heun = integrator_name in {"heun", "heun_churn"}
+    use_karras_heun = integrator_name in {"heun", "heun_churn"}
+    use_stochastic_heun = integrator_name in {"stochastic_heun", "heun_sde"}
 
     base_context = {
         "session": session,
@@ -789,16 +792,20 @@ def build_live_boltz_score_tempering_kernel(
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
 
-    if use_heun:
+    if use_karras_heun or use_stochastic_heun:
         from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
 
         session.bundle.core._always_record_score_tempering_stats = True
+        if use_stochastic_heun:
+            session.bundle.core.sampling_solver = "stochastic_heun"
         kernel = BoltzHeunKernel(
             session.bundle.core,
             n_steps=resolved_steps,
             schedule_power=float(schedule_power),
         )
-        base_context["integrator"] = "heun_churn"
+        base_context["integrator"] = (
+            "stochastic_heun" if use_stochastic_heun else "heun_churn"
+        )
         return kernel, base_context
 
     from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel

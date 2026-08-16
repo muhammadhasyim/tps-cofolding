@@ -7,10 +7,11 @@ from typing import Any
 
 KBT = 2.4943398
 
-# Stochastic Heun applies γ to the averaged reverse-SDE drift. On chignolin the
-# live 10-rung 1→0.5 ladder exploded for γ ≲ 0.78 (H-bond CVs → 50–200 Å) and
-# adjacent swaps died. 0.83 was the hottest rung that stayed below ~20 Å; the
-# default keeps a small margin so 10 linear rungs can mix.
+# Stochastic Heun applies γ only to the prefix-measurable predictor drift
+# h v0, not the ε-dependent corrector. On chignolin the live 10-rung 1→0.5
+# ladder exploded for γ ≲ 0.78 (H-bond CVs → 50–200 Å) and adjacent swaps
+# died. 0.83 was the hottest rung that stayed below ~20 Å; the default
+# keeps a small margin so 10 linear rungs can mix.
 DEFAULT_GAMMA_HOT = 0.85
 
 __all__ = [
