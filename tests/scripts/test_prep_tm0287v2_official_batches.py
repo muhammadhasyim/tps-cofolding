@@ -89,6 +89,14 @@ def test_two_state_fractions_and_fes(plot) -> None:
     assert summary["both_boxes"] is True
 
 
+def test_ensure_usalign_returns_existing(prep, tmp_path: Path) -> None:
+    dest = tmp_path / "third_party" / "confornets" / "packages" / "USalign"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"USalign" * 200)
+    dest.chmod(0o755)
+    assert prep.ensure_usalign(tmp_path) == dest
+
+
 def test_transfer_control_json_is_one_state() -> None:
     path = _REPO / "data" / "benchmarks" / "confornets" / "membrane" / "tm0287v2_transfer_control.json"
     payload = json.loads(path.read_text(encoding="utf-8"))

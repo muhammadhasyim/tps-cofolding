@@ -37,6 +37,26 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def ensure_usalign(root: Path) -> Path | None:
+    """Copy the compiled USalign binary into this checkout if missing."""
+    dest = root / "third_party" / "confornets" / "packages" / "USalign"
+    if dest.is_file() and dest.stat().st_size > 1000:
+        return dest
+    candidates = (
+        Path("/scratch/mh7373/tps-cofolding/third_party/confornets/packages/USalign"),
+        root.parent.parent / "tps-cofolding" / "third_party" / "confornets" / "packages" / "USalign",
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for src in candidates:
+        if src.is_file() and src.stat().st_size > 1000:
+            shutil.copy2(src, dest)
+            dest.chmod(0o755)
+            logger.info("copied USalign %s -> %s", src, dest)
+            return dest
+    logger.warning("USalign binary not found; official evaluate.py will fail until it is compiled")
+    return None
+
+
 def resolve_a3m(explicit: Path | None, root: Path) -> Path:
     if explicit is not None:
         path = explicit.expanduser()
@@ -196,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     src_query = load_source_query(root)
     sequence = sequence_from_query(src_query)
     dest_mem = stage_membrane_assets(root, assets_dir)
+    ensure_usalign(root)
     query_path, msa_path = write_query_files(dest_mem, sequence, a3m)
     logger.info("wrote %s and %s (a3m=%s)", query_path, msa_path, a3m)
     if args.skip_featurize:
