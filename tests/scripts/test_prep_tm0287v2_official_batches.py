@@ -97,6 +97,31 @@ def test_ensure_usalign_returns_existing(prep, tmp_path: Path) -> None:
     assert prep.ensure_usalign(tmp_path) == dest
 
 
+def test_one_seed_mem_save_flag() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "run_tm0287v2_diversity_one_seed",
+        _REPO / "scripts" / "run_tm0287v2_diversity_one_seed.py",
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["run_tm0287v2_diversity_one_seed"] = mod
+    spec.loader.exec_module(mod)
+    args = mod.parse_args(
+        [
+            "--checkpoint",
+            "x.pt",
+            "--assets-dir",
+            "a",
+            "--output-dir",
+            "o",
+            "--seed",
+            "0",
+            "--mem-save",
+        ]
+    )
+    assert args.mem_save is True
+
+
 def test_transfer_control_json_is_one_state() -> None:
     path = _REPO / "data" / "benchmarks" / "confornets" / "membrane" / "tm0287v2_transfer_control.json"
     payload = json.loads(path.read_text(encoding="utf-8"))

@@ -40,14 +40,15 @@ if [[ ! -f "${CKPT}" ]]; then
   exit 2
 fi
 
-# k=2 diversity training on TM_0287v2 needs ~38 GiB. A shared GPU with a
-# 6 GiB neighbor OOMs. Require ~40 GiB free unless FORCE_SHARED_GPU=1.
-if [[ "${MODE}" == "diversity" || "${MODE}" == "baseline" ]]; then
+# Official batched k=2 Pairformer on TM_0287v2 needs >44 GiB (OOM on exclusive L40S).
+# MEM_SAVE=1 uses sequential k=1 + checkpointing and can run on ~24 GiB.
+# FORCE_SHARED_GPU=1 skips the check.
+if [[ "${MODE}" == "diversity" && "${MEM_SAVE:-0}" != "1" ]]; then
   if command -v nvidia-smi >/dev/null && [[ "${FORCE_SHARED_GPU:-0}" != "1" ]]; then
     FREE_MB="$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | awk 'BEGIN{m=0} {if($1+0>m)m=$1+0} END{print m}')"
-    if [[ -n "${FREE_MB}" && "${FREE_MB}" -lt 38000 ]]; then
-      echo "ERROR: need an exclusive L40S (~38 GiB for official k=2). Max free ${FREE_MB} MiB." >&2
-      echo "Submit slurm or set FORCE_SHARED_GPU=1 to override." >&2
+    if [[ -n "${FREE_MB}" && "${FREE_MB}" -lt 70000 ]]; then
+      echo "ERROR: official batched k=2 needs H100/H200 (>=80 GiB). Max free ${FREE_MB} MiB." >&2
+      echo "Use MEM_SAVE=1 for a sequential L40S smoke, or submit to h200_public,h100." >&2
       exit 2
     fi
   fi
@@ -71,6 +72,10 @@ case "${MODE}" in
       exit 2
     fi
     if [[ -n "${SEED}" ]]; then
+      extra=()
+      if [[ "${MEM_SAVE:-0}" == "1" ]]; then
+        extra+=(--mem-save)
+      fi
       "${OF3P_PY}" -u "${WT}/scripts/run_tm0287v2_diversity_one_seed.py" \
         --assets-dir "${ASSETS}" \
         --checkpoint "${CKPT}" \
@@ -82,7 +87,8 @@ case "${MODE}" in
         --num-recycles "${NUM_RECYCLES}" \
         --num-samples "${NUM_SAMPLES}" \
         --seed "${SEED}" \
-        --output-dir "${OUT}/diversity"
+        --output-dir "${OUT}/diversity" \
+        "${extra[@]}"
     else
       "${OF3P_PY}" -u -m scripts.run_diversity \
         --benchmark membrane \

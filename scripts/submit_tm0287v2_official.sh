@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Submit official TM_0287v2 two-state jobs. Batches must exist first (MODE=batches).
+# Submit official TM_0287v2 two-state jobs on H200/H100 (not L40S).
+# Batches must exist first (MODE=batches).
 set -euo pipefail
 
 WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"

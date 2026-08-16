@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=tm0287v2_base
 #SBATCH --account=torch_pr_283_chemistry
-#SBATCH --partition=l40s_public
+#SBATCH --partition=h200_public
 #SBATCH --qos=gpu48
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=128G
-#SBATCH --gres=gpu:l40s:1
+#SBATCH --gres=gpu:h200:1
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/slurm/tm0287v2_base_%x_%j.out
 #SBATCH --error=logs/slurm/tm0287v2_base_%x_%j.err

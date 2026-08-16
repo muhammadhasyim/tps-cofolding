@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=tm0287v2_div
 #SBATCH --account=torch_pr_283_chemistry
-#SBATCH --partition=l40s_public
+#SBATCH --partition=h200_public
 #SBATCH --qos=gpu48
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=128G
-#SBATCH --gres=gpu:l40s:1
+#SBATCH --gres=gpu:h200:1
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/slurm/tm0287v2_div_%A_%a.out
 #SBATCH --error=logs/slurm/tm0287v2_div_%A_%a.err
 #
 # Official k=2 ConforNet diversity on TM_0287v2.
+# H200 (141 GiB). L40S is too small for official batched k=2 Pairformer.
+# This account cannot submit to h100 / h100_plus.
 # Array jobs set SEED=$SLURM_ARRAY_TASK_ID (one official seed directory each).
 set -euo pipefail
 
