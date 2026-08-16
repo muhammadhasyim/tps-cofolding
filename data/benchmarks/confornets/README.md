@@ -19,3 +19,5 @@ asset tree. For suite scoring against Boltz-order CVs, remap natives with
 
 TM_0287v2 outward-facing transfer ladder: `transfer_ladder/tm0287v2_of.yaml`
 and [`docs/confornet_transfer_ladder.md`](../../../docs/confornet_transfer_ladder.md).
+Each rung has an apo/holo (state1/state2) RMSD 2-plane campaign under
+`data/campaigns/studies/oneopes_confornets_<id>_score_tempering.yaml`.

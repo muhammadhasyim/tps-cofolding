@@ -41,13 +41,40 @@ occupancy (fraction of samples within τ of each reference) and
 `diversity_index = 2 min(f0, f1) / (f0 + f1)`. The claim is that diversity
 and joint coverage fall as `d_TM` grows (Spearman ρ < 0).
 
+## Apo/holo RMSD 2-plane FES
+
+Each rung has a two-state RMSD plane (`rmsd_to_state1`, `rmsd_to_state2`).
+For EF-Tu those are apo 1EXM and holo 1HA3. For the ABC rungs they are the
+two membrane references (inward/outward for TM_0287v2).
+
+The FES is the ConforNets histogram (`plot_free_energy` in
+`third_party/confornets/confornet/eval/plot.py`):
+
+`F = -kT ln(n + 10⁻⁶)`, shifted so min F = 0.
+
+Grid max is about twice the inter-state US-align RMSD (5.4 Å for TM_0287v2,
+2.2 Å for EF-Tu), so both reference corners sit inside the plotted square.
+OneOPES campaigns dump the same plane under
+`study.fes.model_fes.profiles_2d` (`label: state_plane`). After a run, the
+histogram FES (ConforNets convention) is rebuilt from `rmsd_by_state.npy`;
+the campaign KDE dump is the live OneOPES diagnostic on the same axes.
+
+P60338 is the same EF-Tu pair as the pilot `cryptic` system (1EXM apo /
+1HA3 holo). The ladder campaign keeps ConforNets names
+(`rmsd_to_state1` / `rmsd_to_state2`) and a 4.5 Å box; the pilot cryptic
+YAML uses `rmsd_to_apo` / `rmsd_to_holo` on a 2.5 Å box.
+
 ## Commands
 
 ```bash
 # Refresh the pairwise US-align table
 pixi run python scripts/compute_confornet_transfer_ladder.py
 
+# Boltz YAMLs + OneOPES 2-plane campaigns for all five rungs
+pixi run python scripts/generate_transfer_ladder_campaigns.py
+
 # After sampling: each rung dir needs rmsd_by_state.npy shaped (n, 2)
+# Writes per-rung rmsd_plane_fes.npz and a five-panel PNG
 pixi run python scripts/score_confornet_transfer_ladder.py \
     --samples-root outputs/confornet_transfer_ladder
 ```

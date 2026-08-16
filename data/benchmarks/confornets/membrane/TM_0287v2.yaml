@@ -1,0 +1,35 @@
+id: confornets_membrane_TM_0287v2
+tier: multistate
+description: Transfer-ladder membrane / TM_0287v2 apo/holo (state1/state2) RMSD plane
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: cache/bm_targets/confornets/TM_0287v2_state1_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/4Q4A_B.pdb
+  state2:
+    native_x1_npz: cache/bm_targets/confornets/TM_0287v2_state2_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/TM_0287v2/reference/6QV1_B.pdb
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+cv_reference_state: state1
+thresholds:
+  rmsd_success_a: 2.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    rmsd_to_state1:
+    - 0.0
+    - 0.2
+    rmsd_to_state2:
+    - 0.2
+    - 10.0
+  state2:
+    rmsd_to_state1:
+    - 0.2
+    - 10.0
+    rmsd_to_state2:
+    - 0.0
+    - 0.2

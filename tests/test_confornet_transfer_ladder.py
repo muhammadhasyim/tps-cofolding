@@ -10,12 +10,16 @@ from tps_cofolding.evaluation.confornet_transfer_ladder import (
     SOURCE_ID,
     TransferRung,
     diversity_index,
+    estimate_rmsd_plane_fes,
     hypothesis_decay,
     load_ladder,
+    load_rmsd_by_state,
+    plot_ladder_fes_grid,
     score_ladder,
     score_rung,
     tm_distance,
     two_state_fractions,
+    write_rmsd_plane_fes,
 )
 
 
@@ -120,3 +124,85 @@ def test_manifest_paths_exist() -> None:
         for rel in rung.pdb_paths:
             assert (root / rel).is_file(), rel
         assert (root / rung.query_json).is_file(), rung.query_json
+
+
+def test_rmsd_plane_fes_has_two_basins() -> None:
+    rng = np.random.default_rng(1)
+    near0 = np.column_stack([rng.normal(0.4, 0.15, 200), rng.normal(5.0, 0.2, 200)])
+    near1 = np.column_stack([rng.normal(5.0, 0.2, 200), rng.normal(0.4, 0.15, 200)])
+    rmsd = np.clip(np.vstack([near0, near1]), 0.0, None)
+    fes = estimate_rmsd_plane_fes(rmsd, grid_max=8.0, n_bins=32, kbt=1.0)
+    assert fes.energy.shape == (32, 32)
+    assert np.isfinite(fes.energy).any()
+    # Low energy near both reference corners, high in the empty middle.
+    ix0 = int(np.argmin(np.abs(fes.x_centres - 0.4)))
+    iy0 = int(np.argmin(np.abs(fes.y_centres - 5.0)))
+    ix1 = int(np.argmin(np.abs(fes.x_centres - 5.0)))
+    iy1 = int(np.argmin(np.abs(fes.y_centres - 0.4)))
+    ixm = int(np.argmin(np.abs(fes.x_centres - 3.0)))
+    iym = int(np.argmin(np.abs(fes.y_centres - 3.0)))
+    assert fes.energy[iy0, ix0] < 2.0
+    assert fes.energy[iy1, ix1] < 2.0
+    assert fes.energy[iym, ixm] > fes.energy[iy0, ix0] + 2.0
+
+
+def test_rmsd_plane_fes_matches_confornets_minus_log_count() -> None:
+    rmsd = np.array([[0.2, 4.0], [0.3, 4.1], [4.0, 0.2]] * 20, dtype=np.float64)
+    fes = estimate_rmsd_plane_fes(rmsd, grid_max=6.0, n_bins=12, kbt=1.0, eps=1e-6)
+    counts, _, _ = np.histogram2d(
+        rmsd[:, 0], rmsd[:, 1], bins=12, range=[[0.0, 6.0], [0.0, 6.0]]
+    )
+    expected = -np.log(counts.T + 1e-6)
+    expected -= expected.min()
+    expected = np.minimum(expected, 11.0)
+    np.testing.assert_allclose(fes.energy, expected)
+    assert fes.energy.min() == 0.0
+
+
+def test_load_and_write_rmsd_plane_roundtrip(tmp_path: Path) -> None:
+    rmsd = np.array([[0.2, 4.0], [4.0, 0.2]], dtype=np.float64)
+    npy = tmp_path / "rmsd_by_state.npy"
+    np.save(npy, rmsd)
+    np.testing.assert_array_equal(load_rmsd_by_state(npy), rmsd)
+    fes = estimate_rmsd_plane_fes(rmsd, grid_max=6.0, n_bins=8)
+    out = write_rmsd_plane_fes(fes, tmp_path / "rmsd_plane_fes.npz")
+    loaded = np.load(out)
+    np.testing.assert_allclose(loaded["energy"], fes.energy)
+
+
+def test_plot_ladder_fes_grid_writes_png(tmp_path: Path) -> None:
+    rungs = load_ladder()
+    rmsds = [
+        np.array([[0.3, d], [d, 0.3]] * 8, dtype=np.float64)
+        for d in (5.0, 4.0, 4.0, 5.0, 2.0)
+    ]
+    png = tmp_path / "rmsd_plane_fes_grid.png"
+    plot_ladder_fes_grid(rungs, rmsds, n_bins=16, path=png)
+    assert png.is_file()
+    assert png.stat().st_size > 0
+
+
+def test_ladder_rungs_declare_apo_holo_plane() -> None:
+    for rung in load_ladder():
+        assert rung.cv_names == ("rmsd_to_state1", "rmsd_to_state2")
+        assert rung.fes_grid_max > rung.inter_state_rmsd
+        assert len(rung.axis_labels) == 2
+
+
+def test_ladder_campaigns_have_2d_state_plane() -> None:
+    root = Path(__file__).resolve().parents[1]
+    import yaml
+
+    for rung in load_ladder():
+        assert (root / rung.boltz_yaml).is_file(), rung.boltz_yaml
+        path = root / rung.campaign_yaml
+        assert path.is_file(), path
+        campaign = yaml.safe_load(path.read_text(encoding="utf-8"))
+        fes = (campaign.get("study") or {}).get("fes") or {}
+        profiles = (fes.get("model_fes") or {}).get("profiles_2d") or []
+        assert profiles, path
+        cvs = list(profiles[0]["cvs"])
+        assert cvs == ["rmsd_to_state1", "rmsd_to_state2"]
+        assert profiles[0]["label"] == "state_plane"
+        assert list(fes["dump_grid_max"]) == [rung.fes_grid_max, rung.fes_grid_max]
+        assert list(profiles[0]["grid_max"]) == [rung.fes_grid_max, rung.fes_grid_max]

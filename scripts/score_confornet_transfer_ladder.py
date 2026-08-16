@@ -11,12 +11,14 @@ import argparse
 import json
 from pathlib import Path
 
-import numpy as np
-
 from tps_cofolding.evaluation.confornet_transfer_ladder import (
+    estimate_rmsd_plane_fes,
     hypothesis_decay,
     load_ladder,
+    load_rmsd_by_state,
+    plot_ladder_fes_grid,
     score_ladder,
+    write_rmsd_plane_fes,
 )
 from tps_cofolding.paths import repo_root
 
@@ -40,8 +42,11 @@ def main() -> int:
     for rung in rungs:
         path = args.samples_root / rung.target_id / "rmsd_by_state.npy"
         if not path.is_file():
+            npz = args.samples_root / rung.target_id / "rmsd_by_state.npz"
+            path = npz if npz.is_file() else path
+        if not path.is_file():
             raise SystemExit(f"missing {path}")
-        rmsds.append(np.load(path))
+        rmsds.append(load_rmsd_by_state(path))
 
     result = score_ladder(
         rungs, rmsds, budget=args.budget, n_boot=args.n_boot, seed=args.seed
@@ -72,11 +77,26 @@ def main() -> int:
         f"spearman(d_TM, diversity) rho={result.spearman_rho:.3f} "
         f"p={result.spearman_p:.3g} decay={hypothesis_decay(result)}"
     )
+    out_root = args.output.parent if args.output is not None else (
+        repo_root() / "outputs" / "confornet_transfer_ladder"
+    )
+    for rung, rmsd in zip(rungs, rmsds):
+        fes = estimate_rmsd_plane_fes(
+            rmsd, grid_max=rung.fes_grid_max, n_bins=50, kbt=1.0
+        )
+        fes_path = write_rmsd_plane_fes(
+            fes, args.samples_root / rung.target_id / "rmsd_plane_fes.npz"
+        )
+        print(f"wrote {fes_path}")
+    grid_png = out_root / "rmsd_plane_fes_grid.png"
+    plot_ladder_fes_grid(rungs, rmsds, path=grid_png)
+    print(f"wrote {grid_png}")
     payload = {
         "spearman_rho": result.spearman_rho,
         "spearman_p": result.spearman_p,
         "hypothesis_decay": hypothesis_decay(result),
         "rungs": rows,
+        "fes_grid_png": str(grid_png),
     }
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
