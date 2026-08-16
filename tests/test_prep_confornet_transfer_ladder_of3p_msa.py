@@ -93,9 +93,12 @@ def test_local_af2_search_helpers_stay_on_scratch(tmp_path: Path) -> None:
     assert not is_real_msa(sto, min_rows=10)
     big = tmp_path / "big.sto"
     big.write_text(
-        "# STOCKHOLM 1.0\n" + ("#=GS hit/1-4 DE x\n" * 20) + "q ACDE\n//\n" + ("#\n" * 80),
+        "# STOCKHOLM 1.0\n" + ("#=GS hit/1-4 DE x\n" * 20) + "q ACDE\n//\n",
         encoding="utf-8",
     )
+    if big.stat().st_size < 1024:
+        with big.open("ab") as fh:
+            fh.write(b"\n" * (1024 - big.stat().st_size + 8))
     assert is_real_msa(big)
     assert is_real_msa(a3m, min_rows=3)
     binds = " ".join(af2_bind_args())
