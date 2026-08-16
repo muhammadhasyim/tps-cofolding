@@ -238,17 +238,22 @@ def main() -> int:
             query = root / "data" / "of3p_queries" / "confornets" / f"{rung.target_id}.json"
             if not query.is_file():
                 raise SystemExit(f"missing OF3p query {query}")
-            coords, keys = _sample_rung(
-                query_json=query,
-                of3p_ckpt=of3p_ckpt,
-                confornet_ckpt=confornet_ckpt,
-                device=args.device,
-                n_samples=int(args.n_samples),
-                n_steps=int(args.n_steps),
-                num_recycles=int(args.num_recycles),
-                batch_cache=root / "cache" / "of3p_batches" / "confornets" / rung.target_id,
-                seed=int(args.seed),
-            )
+            try:
+                coords, keys = _sample_rung(
+                    query_json=query,
+                    of3p_ckpt=of3p_ckpt,
+                    confornet_ckpt=confornet_ckpt,
+                    device=args.device,
+                    n_samples=int(args.n_samples),
+                    n_steps=int(args.n_steps),
+                    num_recycles=int(args.num_recycles),
+                    batch_cache=root / "cache" / "of3p_batches" / "confornets" / rung.target_id,
+                    seed=int(args.seed),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("sampling failed for %s: %s", rung.target_id, exc)
+                (rung_dir / "error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+                continue
             np.savez(rung_dir / "samples_coords.npz", coords=coords)
             xy = np.vstack(
                 [
@@ -285,6 +290,8 @@ def main() -> int:
         rmsds.append(xy)
         kept.append(rung)
 
+    if not kept:
+        raise SystemExit("no rungs produced samples")
     scored = score_ladder(kept, rmsds, budget=min(20, args.n_samples), n_boot=40, seed=args.seed)
     grid = out_root / "rmsd_plane_fes_grid.png"
     plot_ladder_fes_grid(kept, rmsds, n_bins=24, path=grid)
