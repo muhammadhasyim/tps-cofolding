@@ -1457,6 +1457,7 @@ def _pg_terminal_log_weight(
     *,
     kbt: float,
     tilt: float,
+    leading_ndim: int | None = None,
 ) -> float:
     """Feynman--Kac terminal log-weight ``tilt - V(s)/kBT`` for one candidate.
 
@@ -1468,7 +1469,8 @@ def _pg_terminal_log_weight(
 
     v_kbt = 0.0
     if bias is not None:
-        v = bias.evaluate(cv_terminal)
+        cv_bias = _cv_for_shoot_bias(bias, cv_terminal, leading_ndim=leading_ndim)
+        v = bias.evaluate(cv_bias)
         v_scalar = (
             float(v.reshape(()).item()) if isinstance(v, torch.Tensor) else float(v)
         )
@@ -1593,7 +1595,9 @@ def _shoot_replicas_particle_gibbs_batched(
 
         cv_list = [cv_fn(c.terminal) for c in candidates]
         log_w = [
-            _pg_terminal_log_weight(bias, cv_list[i], kbt=kbt, tilt=tilts[i])
+            _pg_terminal_log_weight(
+                bias, cv_list[i], kbt=kbt, tilt=tilts[i], leading_ndim=leading_ndim,
+            )
             for i in range(len(candidates))
         ]
         selected = _pg_select_index(log_w, rng)
