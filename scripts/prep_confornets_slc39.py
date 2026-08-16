@@ -32,6 +32,16 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--skip-boltz-prep", action="store_true")
     p.add_argument("--force-natives", action="store_true")
     p.add_argument("--force-prep", action="store_true")
+    p.add_argument(
+        "--allow-stub-msa",
+        action="store_true",
+        help=(
+            "Skip the real-MSA guard for Boltz prep (topology/atom-key "
+            "extraction only). Safe only because CV natives come from the "
+            "reference PDBs, not from Boltz's own predicted coordinates; "
+            "use when the ColabFold MSA server is unreachable."
+        ),
+    )
     return p.parse_args()
 
 
@@ -49,6 +59,14 @@ def _reference_pdbs(paths: dict[str, Path]) -> dict[str, Path]:
     if len(pdbs) < 2:
         raise FileNotFoundError(f"need >=2 reference PDBs under {ref_dir}")
     return {"state1": pdbs[0], "state2": pdbs[1]}
+
+
+def _chain_id_from_ref_filename(pdb_path: Path) -> str:
+    """ConforNets reference PDBs are named ``{PDBID}_{CHAIN}.pdb``."""
+    stem = pdb_path.stem
+    if "_" in stem:
+        return stem.rsplit("_", 1)[-1].strip().upper() or "A"
+    return "A"
 
 
 def _write_matrix_jsons(*, tid: str, sequence: str, paths: dict[str, Path]) -> None:
@@ -102,7 +120,15 @@ def _write_matrix_jsons(*, tid: str, sequence: str, paths: dict[str, Path]) -> N
     )
 
 
-def _prep_one(tid: str, *, device: str, skip_boltz: bool, force_natives: bool, force_prep: bool) -> None:
+def _prep_one(
+    tid: str,
+    *,
+    device: str,
+    skip_boltz: bool,
+    force_natives: bool,
+    force_prep: bool,
+    allow_stub_msa: bool = False,
+) -> None:
     paths = confornets_membrane_paths(tid)
     manifest = load_confornets_manifest(paths["manifest"])
     write_adapted_manifest(paths["manifest"])
@@ -162,6 +188,7 @@ def _prep_one(tid: str, *, device: str, skip_boltz: bool, force_natives: bool, f
             boltz_yaml=paths["boltz_yaml"],
             out_dir=out_dir,
             device=device,
+            require_msa=not allow_stub_msa,
         )
     native_dir = paths["native_dir"]
     native_dir.mkdir(parents=True, exist_ok=True)
@@ -171,6 +198,7 @@ def _prep_one(tid: str, *, device: str, skip_boltz: bool, force_natives: bool, f
         cache_dir=native_dir,
         stem=f"{tid}_state1",
         force_rebuild=force_natives or force_prep,
+        chain_id=_chain_id_from_ref_filename(refs["state1"]),
     )
     write_heavy_native_from_pdb(
         session=session,
@@ -178,6 +206,7 @@ def _prep_one(tid: str, *, device: str, skip_boltz: bool, force_natives: bool, f
         cache_dir=native_dir,
         stem=f"{tid}_state2",
         force_rebuild=force_natives or force_prep,
+        chain_id=_chain_id_from_ref_filename(refs["state2"]),
     )
     marker = paths["prep_dir"]
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -194,6 +223,7 @@ def main() -> int:
             skip_boltz=args.skip_boltz_prep,
             force_natives=args.force_natives,
             force_prep=args.force_prep,
+            allow_stub_msa=args.allow_stub_msa,
         )
     return 0
 
