@@ -1,0 +1,36 @@
+id: confornets_crypticpocket_P60338
+tier: multistate
+description: Transfer-ladder crypticpocket / P60338 apo/holo (state1/state2) RMSD
+  plane
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: cache/bm_targets/confornets/P60338_state1_native_x1.npz
+    source_pdb: third_party/confornets/assets/crypticpocket/test_cases/P60338/reference/1EXM_A.pdb
+  state2:
+    native_x1_npz: cache/bm_targets/confornets/P60338_state2_native_x1.npz
+    source_pdb: third_party/confornets/assets/crypticpocket/test_cases/P60338/reference/1HA3_B.pdb
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+cv_reference_state: state1
+thresholds:
+  rmsd_success_a: 1.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    rmsd_to_state1:
+    - 0.0
+    - 0.1
+    rmsd_to_state2:
+    - 0.1
+    - 10.0
+  state2:
+    rmsd_to_state1:
+    - 0.1
+    - 10.0
+    rmsd_to_state2:
+    - 0.0
+    - 0.1

@@ -2,8 +2,10 @@
 """IID OF3p + TM_0287v2 ConforNet samples → apo/holo RMSD 2-plane FES.
 
 Uses the wired ``of3p_confornet_tm0287v2`` path (full W,b affine on pair
-channel ``z`` before the Pairformer). Quick smoke: few samples, 32 diffusion
-steps, no MSA. Writes ``rmsd_by_state.npy`` per rung and a five-panel FES.
+channel ``z`` before the Pairformer). Default budget is 200 diffusion steps
+and 3 recycles. Queries should list ``main_msa_file_paths`` from
+``scripts/prep_confornet_transfer_ladder_of3p_msa.py``. Writes
+``rmsd_by_state.npy`` per rung and a five-panel FES.
 """
 
 from __future__ import annotations
@@ -183,8 +185,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--n-samples", type=int, default=8)
-    parser.add_argument("--n-steps", type=int, default=32)
-    parser.add_argument("--num-recycles", type=int, default=4)
+    parser.add_argument("--n-steps", type=int, default=200)
+    parser.add_argument("--num-recycles", type=int, default=3)
     parser.add_argument("--seed", type=int, default=20260816)
     parser.add_argument("--rungs", nargs="*", default=None, help="Subset of target_ids")
     parser.add_argument(
