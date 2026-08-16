@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -33,6 +34,7 @@ __all__ = [
     "build_study_cv_fn_with_context",
     "resolve_backend_weight_checkpoint",
     "resolve_decaf_input_yaml",
+    "resolve_schedule_power",
 ]
 
 
@@ -65,6 +67,30 @@ def resolve_backend_weight_checkpoint(
     return None
 
 
+def resolve_schedule_power(
+    campaign_cfg: dict[str, Any] | None,
+    *,
+    default: float = 2.0,
+) -> float:
+    """Return ``adjoint_sde.schedule_power``, else ``default`` (production gate).
+
+    ``0`` ungates Heun/Euler score tempering on every interior churn step.
+    Omitted campaigns keep the historical ``2.0`` ramp.
+    """
+    if campaign_cfg is None:
+        return float(default)
+    adjoint = campaign_cfg.get("adjoint_sde") or {}
+    raw = adjoint.get("schedule_power")
+    if raw is None:
+        return float(default)
+    value = float(raw)
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(
+            f"adjoint_sde.schedule_power must be finite and >= 0; got {raw!r}",
+        )
+    return value
+
+
 def build_live_kernel_for_backend(
     campaign_cfg: dict[str, Any],
     *,
@@ -81,6 +107,7 @@ def build_live_kernel_for_backend(
     """Dispatch TPS kernel construction by backend name."""
     from tps_cofolding.evaluation.tps.backend_setup import resolve_cli_backend
 
+    schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
     name = resolve_cli_backend(backend=backend)
     if name == "boltz2":
         if score_tempering:
@@ -719,6 +746,7 @@ def build_live_boltz_score_tempering_kernel(
         else min(diffusion_steps, rollout_steps)
     )
     adjoint = campaign_cfg.get("adjoint_sde") or {}
+    schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
     sigma_min_stop = adjoint.get("schedule_sigma_min")
     sigma_tempering_max = adjoint.get("sigma_max")
     rollout = campaign_cfg.get("rollout") or {}

@@ -1,0 +1,151 @@
+# Heun joint-tempering explore track (not a publication FES cell).
+#
+# Recovers Euler-level proposal diversity on the Heun kernel by combining the
+# prod_cuda1 score_scale ladder (1.0 -> 0.6) with an exploration-grade
+# noise_scale ladder (1.0 -> 1.5) and ungated tempering (schedule_power: 0).
+# ESS is expected to collapse; abort/inspect at 2k rounds on CV spread and
+# kernel count, not pooled ESS/n. Replica 0 stays at (gamma, c) = (1, 1).
+# All bias_scale = 1.0 (the showcase 1.0 -> 1.6 ladder is not this recipe).
+name: oneopes_kinase_dfg_joint_tempering_heun_explore
+system:
+  benchmark: pilot
+  boltz_yaml: data/boltz_yamls/pilot/src_dfg.yaml
+  boltz_prep_dir: cache/boltz_prep/pilot
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  schedule_power: 0.0
+study:
+  seed: 20260722
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/pilot
+  reference_states:
+    dfg_in: kinase_dfg_in
+    dfg_out: kinase_dfg_out
+  fes:
+    reweight_cv: rmsd_to_dfg_in
+    cv_names:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_cvs:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 4.0
+    - 4.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 0.0
+    grid_max: 4.0
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: joint_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: rmsd_to_dfg_in
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      - cv: rmsd_to_dfg_out
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      profiles_2d:
+      - cvs:
+        - rmsd_to_dfg_in
+        - rmsd_to_dfg_out
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 4.0
+        - 4.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: dfg_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - rmsd_to_dfg_in
+  - rmsd_to_dfg_out
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
+replicas:
+  mode: joint_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+    noise_scale: 1.0
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+    noise_scale: 1.08
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.9
+    noise_scale: 1.16
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.85
+    noise_scale: 1.24
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.8
+    noise_scale: 1.32
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.75
+    noise_scale: 1.40
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.7
+    noise_scale: 1.45
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.6
+    noise_scale: 1.50
+    bias_scale: 1.0

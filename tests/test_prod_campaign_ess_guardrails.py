@@ -232,9 +232,15 @@ REFERENCE_N_ATOMS = 1_000
 
 
 def _variance_tempered_ladders() -> list[tuple[str, dict]]:
-    """Committed campaigns whose replicas differ in ``c``."""
+    """Committed campaigns whose replicas differ in ``c``.
+
+    ``*_heun_explore.yaml`` is an ESS-spending coverage track and is checked
+    by ``tests/test_heun_explore_campaign_guardrails.py`` instead.
+    """
     found: list[tuple[str, dict]] = []
     for path in sorted(STUDIES.glob("*.yaml")):
+        if path.name.endswith("_heun_explore.yaml"):
+            continue
         cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         replicas = cfg.get("replicas") or {}
         mode = str(replicas.get("mode", "")).lower()
