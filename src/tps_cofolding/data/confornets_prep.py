@@ -22,7 +22,7 @@ __all__ = [
 REPO_ROOT = repo_root()
 
 CRYPTICPOCKET_IDS = ("O74933", "P0AEX9", "P79345")
-MEMBRANE_IDS = ("slc39",)
+MEMBRANE_IDS = ("slc39", "TM_0287v2")
 
 
 def confornets_membrane_paths(case_id: str) -> dict[str, Path]:

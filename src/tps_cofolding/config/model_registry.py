@@ -132,6 +132,28 @@ def _build_registry() -> dict[str, ModelSpec]:
             description="OF3p score-tempering (pixi -e of3p; query JSON)",
             pixi_env="of3p",
         ),
+        "of3p_confornet_tm0287v2": ModelSpec(
+            model_id="of3p_confornet_tm0287v2",
+            backend="of3p",
+            conditioning_id="of3p_confornet_tm0287v2",
+            ready=True,
+            description=(
+                "OF3p with the real trained ConforNets affine "
+                "(TM_0287v2 -> 6QV1_B outward-open transfer), full W (128x128) + b "
+                "on the pair channel before the Pairformer"
+            ),
+            confornet_ckpt=(
+                repo_root()
+                / "third_party"
+                / "confornets"
+                / "repo"
+                / "toy_assets"
+                / "toy_benchmark"
+                / "confornet"
+                / "TM_0287v2_6QV1_B.pt"
+            ),
+            pixi_env="of3p",
+        ),
     }
 
 

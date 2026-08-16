@@ -1,0 +1,106 @@
+# OF3p + real ConforNet demo: TM_0287v2 membrane transporter.
+#
+# Two model_id variants share this campaign YAML (selected at launch via
+# --model-id):
+#   of3p                      vanilla OF3p2 trunk (no ConforNet)
+#   of3p_confornet_tm0287v2   OF3p2 + the real trained ConforNet affine
+#                             (TM_0287v2_6QV1_B.pt, full W 128x128 + b on
+#                             the pair channel before the Pairformer)
+#
+# Single-replica OPES-explore (no score-tempering PT ladder): TM_0287v2 is
+# ~560 residues / ~4.5k heavy atoms, much larger than our other OF3p smoke
+# targets, so this keeps per-round cost tractable for local GPUs.
+name: oneopes_TM_0287v2_opes
+system:
+  benchmark: confornets
+  boltz_yaml: data/boltz_yamls/confornets/TM_0287v2.yaml
+  boltz_prep_dir: cache/boltz_prep/confornets
+  diffusion_steps: 32
+  energy_backend: none
+rollout:
+  n_sde_steps: 32
+  integrator: euler
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260816
+  target_id: TM_0287v2
+  target_group: confornets
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  num_recycles: 10
+  checkpoint:
+    enabled: true
+    interval_rounds: 100
+    keep_last: 4
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/confornets
+  topo_npz: cache/boltz_prep/confornets/boltz_prep_TM_0287v2/processed/structures/TM_0287v2.npz
+  reference_states:
+    state1: TM_0287v2_state1
+    state2: TM_0287v2_state2
+  fes:
+    reweight_cv: rmsd_to_state1
+    cv_names: &id001
+    - rmsd_to_state1
+    - rmsd_to_state2
+    dump_cvs: *id001
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 2.5
+    - 2.5
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 0.0
+    grid_max: 2.5
+    n_bins: 100
+    burnin_fraction: 0.1
+    model_fes:
+      tempering_mode: single_replica
+      burnin_fraction: 0.1
+      profiles_2d:
+      - cvs: *id001
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 2.5
+        - 2.5
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: membrane_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 50
+  cvs: *id001
+  params:
+    barrier: 20.0
+    biasfactor: 4.0
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
+replicas:
+  exchange_interval: 0
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
