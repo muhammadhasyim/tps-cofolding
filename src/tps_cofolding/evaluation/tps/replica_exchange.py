@@ -1440,6 +1440,214 @@ def _shoot_replicas_cross_batched(
         )
 
 
+def _lineage_tilt_sum(path: TPSPath, start: int = 0) -> float:
+    """Sum of per-step tilt log-weights from ``start`` (Girsanov RN increment)."""
+    tilt = path.step_tilt_logw
+    if tilt is not None:
+        return float(tilt[start:].to(dtype=torch.float64).sum())
+    logw = path.step_logw
+    if logw is not None:
+        return float(logw[start:].to(dtype=torch.float64).sum())
+    return 0.0
+
+
+def _pg_terminal_log_weight(
+    bias: EnhancedSamplingBias | None,
+    cv_terminal: CVValue,
+    *,
+    kbt: float,
+    tilt: float,
+) -> float:
+    """Feynman--Kac terminal log-weight ``tilt - V(s)/kBT`` for one candidate.
+
+    Uses ``bias.evaluate`` (which applies any ``bias_scale`` on a
+    :class:`ScaledExploreBias`), matching the Metropolis acceptance factor so
+    Particle Gibbs and Metropolis shooting target the same tempered ensemble.
+    """
+    from tps_cofolding.evaluation.tps.particle_gibbs import terminal_fk_log_weight
+
+    v_kbt = 0.0
+    if bias is not None:
+        v = bias.evaluate(cv_terminal)
+        v_scalar = (
+            float(v.reshape(()).item()) if isinstance(v, torch.Tensor) else float(v)
+        )
+        v_kbt = v_scalar / float(kbt)
+    return terminal_fk_log_weight(v_kbt, path_log_w=float(tilt))
+
+
+def _pg_select_index(log_w: Sequence[float], rng: random.Random) -> int:
+    """Categorical draw over normalized log-weights (Barker rule at N=2)."""
+    finite = [w for w in log_w if math.isfinite(w)]
+    if not finite:
+        return len(log_w) - 1
+    m = max(finite)
+    weights = [math.exp(w - m) if math.isfinite(w) else 0.0 for w in log_w]
+    total = sum(weights)
+    if total <= 0.0:
+        return 0
+    u = rng.random()
+    cdf = 0.0
+    selected = len(weights) - 1
+    for i, w in enumerate(weights):
+        cdf += w / total
+        if u <= cdf:
+            selected = i
+            break
+    return selected
+
+
+def _shoot_replicas_particle_gibbs_batched(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    basin_fn: Callable[[torch.Tensor], bool] | None,
+    reactivity_fn: Callable[[list[float]], bool] | None,
+    leading_ndim: int | None,
+    shoot_min_frac: float = 0.0,
+    n_particles: int = 2,
+    pg_ess_threshold: float = 0.5,
+    pg_ancestor_sampling: bool = False,
+) -> None:
+    """Conditional-SMC (Particle Gibbs) shoot: one batched suffix per particle.
+
+    Particle 0 is each replica's current suffix (immortal reference). Particles
+    ``1..N-1`` are proposed once per particle as a single batched
+    ``generate_suffix`` across every replica (one GPU pass per particle,
+    chunked at :func:`cross_replica_shoot_batch_cap`). Each replica then draws a
+    suffix ``i*`` in proportion to its terminal Feynman--Kac weight and commits
+    it -- there is no Metropolis accept/reject; invariance lives in the weighted
+    draw. A drawn proposal must still yield a reactive, in-basin path (the same
+    gate as ``tps_step`` particle_gibbs); otherwise the replica keeps its
+    current path.
+
+    ``pg_ess_threshold`` and ``pg_ancestor_sampling`` are accepted for parity
+    with the serial path; terminal-only weighting (the default) makes them
+    no-ops here, exactly as in :func:`particle_gibbs_shoot`.
+    """
+    global _BATCHED_REPLICA_SHOOT_LOGGED
+    del pg_ess_threshold, pg_ancestor_sampling  # terminal-only weighting: no-ops
+    replicas = state.replicas
+    r = len(replicas)
+    n_particles = max(1, int(n_particles))
+    shared_deposit = _shared_explore_inner(replicas) is not None
+    if not _BATCHED_REPLICA_SHOOT_LOGGED:
+        logger.info(
+            "OneOPES: batched Particle-Gibbs shoot "
+            "(n_replicas=%d, n_particles=%d, shared shoot index)",
+            r,
+            n_particles,
+        )
+        _BATCHED_REPLICA_SHOOT_LOGGED = True
+
+    L = replicas[0].path.n_steps
+    k = (
+        _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
+        if L > 1
+        else max(L, 0)
+    )
+
+    x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
+    score_scale = torch.tensor(
+        [float(rep.config.score_scale) for rep in replicas],
+        device=x_k.device,
+        dtype=torch.float64,
+    )
+    noise_scale = torch.tensor(
+        [float(rep.config.noise_scale) for rep in replicas],
+        device=x_k.device,
+        dtype=torch.float64,
+    )
+    # Particles 1..N-1: one batched suffix per particle across all replicas.
+    proposal_batches: list[TPSPath] = [
+        _generate_suffix_chunked(
+            kernel,
+            x_k,
+            start_step=k,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+        for _ in range(n_particles - 1)
+    ]
+
+    shooting_biases = [
+        _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
+    ]
+
+    for r_idx, rep in enumerate(replicas):
+        bias = shooting_biases[r_idx]
+        kbt = float(rep.config.kbt)
+
+        # Candidate 0 is the current path (immortal reference); 1..N-1 proposals.
+        candidates: list[TPSPath] = [rep.path]
+        tilts: list[float] = [_lineage_tilt_sum(rep.path, k)]
+        proposal_suffixes: list[TPSPath | None] = [None]
+        for suffix_b in proposal_batches:
+            suffix_i = batched_suffix_for_replica(suffix_b, r_idx)
+            candidates.append(_splice_path(rep.path, suffix_i, k))
+            tilts.append(_lineage_tilt_sum(suffix_i, 0))
+            proposal_suffixes.append(suffix_i)
+
+        cv_list = [cv_fn(c.terminal) for c in candidates]
+        log_w = [
+            _pg_terminal_log_weight(bias, cv_list[i], kbt=kbt, tilt=tilts[i])
+            for i in range(len(candidates))
+        ]
+        selected = _pg_select_index(log_w, rng)
+
+        passed = True
+        if selected != 0:
+            suffix_i = proposal_suffixes[selected]
+            assert suffix_i is not None
+            cand_sigmas = _splice_sigmas_list(
+                _sigmas_list(rep.path), _sigmas_list(suffix_i), k,
+            )
+            passed = _is_reactive(
+                cand_sigmas,
+                sigma_a_range=_DEFAULT_SIGMA_A,
+                sigma_b_range=_DEFAULT_SIGMA_B,
+                reactivity_fn=reactivity_fn,
+            )
+            if passed and basin_fn is not None:
+                passed = bool(basin_fn(candidates[selected].terminal))
+
+        if passed and selected != 0:
+            rep.path = candidates[selected]
+            if bias is not None:
+                rep.cv_committed = cv_list[selected]
+
+        if bias is not None and not shared_deposit:
+            committed = rep.cv_committed
+            if committed is None:
+                committed = cv_list[0]
+            if isinstance(committed, torch.Tensor):
+                bias.update(
+                    _leading_cv_for_bias(committed, leading_ndim=leading_ndim),
+                    mc_step,
+                )
+            else:
+                bias.update(committed, mc_step)
+
+        _record_shoot_event(
+            state,
+            mc_step=mc_step,
+            replica_idx=r_idx,
+            accepted=bool(passed),
+            log_ratio=None,
+            move="particle_gibbs",
+        )
+
+    if shared_deposit:
+        _deposit_shared_explore_batch(
+            replicas,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+        )
+
+
 def _record_shoot_event(
     state: OneOPESRunState,
     *,
@@ -1681,6 +1889,10 @@ def advance_oneopes_round(
     tempering_mode: str | None = None,
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
+    shoot_mode: str = "single",
+    n_particles: int = 2,
+    pg_ess_threshold: float = 0.5,
+    pg_ancestor_sampling: bool = False,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -1695,9 +1907,31 @@ def advance_oneopes_round(
     shared_for_exchange = explore_bias if shared_explore else None
     do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
     shared_deposit = _shared_explore_inner(state.replicas) is not None
+    particle_gibbs = str(shoot_mode) == "particle_gibbs"
 
     if (
-        not do_reshuffle
+        particle_gibbs
+        and not do_reshuffle
+        and path_mh_log_ratio_fn is None
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
+    ):
+        _shoot_replicas_particle_gibbs_batched(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=cv_fn,
+            rng=rng,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            leading_ndim=leading_ndim,
+            shoot_min_frac=shoot_min_frac,
+            n_particles=int(n_particles),
+            pg_ess_threshold=float(pg_ess_threshold),
+            pg_ancestor_sampling=bool(pg_ancestor_sampling),
+        )
+    elif (
+        not particle_gibbs
+        and not do_reshuffle
         and path_mh_log_ratio_fn is None
         and can_batch_cross_replica_shoots(
             state,
@@ -1716,13 +1950,26 @@ def advance_oneopes_round(
             shoot_min_frac=shoot_min_frac,
         )
     else:
-        move_name = "reshuffle" if do_reshuffle else "shoot"
+        if do_reshuffle:
+            move_name = "reshuffle"
+        elif particle_gibbs:
+            move_name = "particle_gibbs"
+        else:
+            move_name = "shoot"
         for r_idx, replica in enumerate(state.replicas):
             exp_bias = replica.explore_bias
             shooting_bias = _shooting_bias_for_replica(replica, exp_bias)
             if shooting_bias is None and W > 1:
                 continue
             if W == 1:
+                pg_kwargs: dict[str, Any] = {}
+                if particle_gibbs and not do_reshuffle:
+                    pg_kwargs = {
+                        "shoot_mode": "particle_gibbs",
+                        "n_particles": int(n_particles),
+                        "pg_ess_threshold": float(pg_ess_threshold),
+                        "pg_ancestor_sampling": bool(pg_ancestor_sampling),
+                    }
                 replica.path, accepted, log_ratio, replica.cv_committed = tps_step(
                     kernel,
                     replica.path,
@@ -1740,6 +1987,7 @@ def advance_oneopes_round(
                     shoot_min_frac=shoot_min_frac,
                     deposit_bias=not shared_deposit,
                     path_mh_log_ratio_fn=path_mh_log_ratio_fn,
+                    **pg_kwargs,
                     **_shoot_tempering_kwargs(replica.config),
                 )
                 _record_shoot_event(
@@ -1936,6 +2184,10 @@ def _run_oneopes_rounds(
     tempering_mode: str | None = None,
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
+    shoot_mode: str = "single",
+    n_particles: int = 2,
+    pg_ess_threshold: float = 0.5,
+    pg_ancestor_sampling: bool = False,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -1971,6 +2223,10 @@ def _run_oneopes_rounds(
             tempering_mode=tempering_mode,
             record_terminal_clash_count=record_terminal_clash_count,
             sparse_confidence_collector=sparse_confidence_collector,
+            shoot_mode=shoot_mode,
+            n_particles=n_particles,
+            pg_ess_threshold=pg_ess_threshold,
+            pg_ancestor_sampling=pg_ancestor_sampling,
         )
         if hooks is not None:
             hooks.after_round(state, rng)
@@ -2026,6 +2282,10 @@ def run_oneopes(
     tempering_mode: str | None = None,
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
+    shoot_mode: str = "single",
+    n_particles: int = 2,
+    pg_ess_threshold: float = 0.5,
+    pg_ancestor_sampling: bool = False,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -2080,6 +2340,10 @@ def run_oneopes(
         tempering_mode=tempering_mode,
         record_terminal_clash_count=record_terminal_clash_count,
         sparse_confidence_collector=sparse_confidence_collector,
+        shoot_mode=shoot_mode,
+        n_particles=n_particles,
+        pg_ess_threshold=pg_ess_threshold,
+        pg_ancestor_sampling=pg_ancestor_sampling,
     )
     return _oneopes_result_from_state(
         state,
