@@ -113,8 +113,14 @@ class TPSPath:
             ("step_noise_dof", self.step_noise_dof),
         ):
             if tensor is not None:
-                if tensor.ndim != 1:
-                    raise ValueError(f"{name} must be 1-D, got {tuple(tensor.shape)}")
+                if tensor.ndim not in (1, 2):
+                    raise ValueError(
+                        f"{name} must be 1-D or 2-D (L, B), got {tuple(tensor.shape)}",
+                    )
+                if int(tensor.shape[0]) != n_steps:
+                    raise ValueError(
+                        f"{name} length {tensor.shape[0]} != n_steps {n_steps}",
+                    )
         for name, tensor in (
             ("step_eps_quadratic", self.step_eps_quadratic),
             ("step_noise_dof", self.step_noise_dof),
@@ -281,8 +287,8 @@ class TPSForwardKernel(Protocol):
         self,
         *,
         batch_size: int = 1,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         ...
 
@@ -292,7 +298,7 @@ class TPSForwardKernel(Protocol):
         start_step: int,
         *,
         batch_size: int | None = None,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         ...

@@ -26,8 +26,30 @@ from boltz.model.modules.utils import compute_random_augmentation
 from tps_cofolding.backends.boltz.network_kwargs import (
     boltz_network_kwargs as _kwargs_for_preconditioned_forward,
 )
-from tps_cofolding.physics.tilt import drift_shift_scale
+from tps_cofolding.backends.boltz.stochastic_heun import (
+    REVERSE_SDE_EULER_SOLVERS,
+    STOCHASTIC_HEUN_SOLVERS,
+    reverse_sde_euler_maruyama_step,
+    reverse_sde_heun_corrector,
+    reverse_sde_heun_predictor,
+    reverse_sde_sigma_increment,
+    reverse_sde_step_variance,
+    reverse_sde_velocity,
+)
+from tps_cofolding.physics.tilt import Scale, drift_shift_scale
 from tps_cofolding.utils.einsum import einsum
+
+
+def _stat_payload(value: torch.Tensor | float) -> float | torch.Tensor:
+    """Keep a ``(B,)`` statistic; collapse only a singleton batch to float."""
+    if not isinstance(value, torch.Tensor):
+        return float(value)
+    flat = value.detach().reshape(-1)
+    if int(flat.numel()) == 1:
+        return float(flat[0].cpu().item())
+    return flat
+
+_KNOWN_SAMPLING_SOLVERS = frozenset({"euler", "heun"}) | STOCHASTIC_HEUN_SOLVERS
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +170,11 @@ class BoltzSamplerCore:
         self.diffusion = diffusion_module
         self.score_provider = score_provider
         self.sampling_solver = str(sampling_solver or "euler").lower()
+        if self.sampling_solver not in _KNOWN_SAMPLING_SOLVERS:
+            raise ValueError(
+                f"unknown sampling_solver {self.sampling_solver!r}; "
+                f"expected one of {sorted(_KNOWN_SAMPLING_SOLVERS)}",
+            )
         # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
         # When compile_model=True, use the compiled wrapper only while grad is disabled
         # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
@@ -345,6 +372,154 @@ class BoltzSamplerCore:
 
         return boltz_denoised_velocity(x_noisy, atom_coords_denoised, sigma)
 
+    def _stochastic_heun_forward_step(
+        self,
+        x: torch.Tensor,
+        step_idx: int,
+        *,
+        eps: torch.Tensor | None,
+        noise_scale: Scale,
+        score_scale: Scale,
+        schedule_power: float,
+        mask: torch.Tensor,
+        mask_3: torch.Tensor,
+        random_r: torch.Tensor,
+        random_tr: torch.Tensor,
+        center_mean: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """σ-time reverse SDE: ``v = 2 v_PF`` at λ=1, same ΔW in the Heun predictor."""
+        from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+
+        sch = self.schedule[step_idx]
+        b = int(x.shape[0])
+        sigma_k = float(sch.sigma_tm)
+        sigma_kp1 = float(sch.sigma_t)
+        gamma = score_scale
+        c = noise_scale
+        solver_name = str(self.sampling_solver)
+        try:
+            q_k = reverse_sde_step_variance(sigma_k, sigma_kp1)
+        except ValueError:
+            denoised = self._call_denoiser(x, max(sigma_k, sigma_kp1, 1e-6), batch_size=b)
+            meta = {
+                "sigma_tm": sigma_k,
+                "sigma_t": sigma_kp1,
+                "t_hat": sigma_k,
+                "noise_var": 0.0,
+                "step_scale": 1.0,
+                "center_mean": center_mean,
+                "log_w_k": 0.0,
+                "noise_scale": c if not isinstance(c, torch.Tensor) else c.detach(),
+                "score_scale": gamma if not isinstance(gamma, torch.Tensor) else gamma.detach(),
+                "score_linear": 0.0,
+                "score_quadratic": 0.0,
+                "eps_quadratic": 0.0,
+                "noise_dof": 0.0,
+                "sampling_solver": solver_name,
+            }
+            return denoised, torch.zeros_like(x), random_r, random_tr, meta, denoised, x
+
+        denoised_i = self._call_denoiser(x, sigma_k, batch_size=b)
+        sigma_max = float(self.schedule[0].sigma_tm)
+        sigma_min = float(self.schedule[-1].sigma_t)
+        c_gate = tempering_schedule_c(
+            sigma_k,
+            sigma_max=sigma_max,
+            sigma_min=sigma_min,
+            power=float(schedule_power),
+        )
+        z: torch.Tensor | None
+        if eps is None:
+            z = None
+        else:
+            if eps.shape != x.shape:
+                raise ValueError(f"eps shape {eps.shape} != expected {x.shape}")
+            z = eps / sqrt(q_k)
+
+        use_euler = (
+            solver_name in REVERSE_SDE_EULER_SOLVERS
+            or sigma_kp1 <= 0.0
+            or step_idx >= self.num_sampling_steps - 1
+        )
+        if use_euler:
+            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
+                x,
+                denoised_i,
+                sigma_k,
+                sigma_kp1,
+                score_scale=gamma,
+                noise_scale=c,
+                c_gate=float(c_gate),
+                z=z,
+                mask=mask,
+            )
+            atom_coords_denoised = denoised_i
+            v_eff = reverse_sde_velocity(x, denoised_i, sigma_k)
+        else:
+            x_pred, v0, dW, h_sigma, q_k, z_out = reverse_sde_heun_predictor(
+                x,
+                denoised_i,
+                sigma_k,
+                sigma_kp1,
+                noise_scale=c,
+                z=z,
+                mask=mask,
+            )
+            denoised_pred = self._call_denoiser(x_pred, sigma_kp1, batch_size=b)
+            v1 = reverse_sde_velocity(x_pred, denoised_pred, sigma_kp1)
+            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_heun_corrector(
+                x,
+                v0,
+                v1,
+                h_sigma,
+                dW,
+                q_k,
+                score_scale=gamma,
+                noise_scale=c,
+                c_gate=float(c_gate),
+                mask=mask,
+            )
+            atom_coords_denoised = denoised_pred
+            v_eff = 0.5 * (v0 + v1)
+
+        residual = x_next - (x + reverse_sde_sigma_increment(sigma_k, sigma_kp1) * v_eff)
+        r_k = residual * mask_3
+        eps_quadratic_t = (r_k * r_k).sum(dim=(-2, -1)) / max(q_k, 1e-12)
+        noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=r_k.dtype)
+        log_w_k: float | torch.Tensor = 0.0
+        c_for_w = c
+        if isinstance(c_for_w, torch.Tensor) or (not isinstance(c_for_w, torch.Tensor) and float(c_for_w) != 1.0):
+            if isinstance(c_for_w, torch.Tensor):
+                c_b = c_for_w.to(device=eps_quadratic_t.device, dtype=eps_quadratic_t.dtype).reshape(-1)
+                if int(c_b.numel()) == 1:
+                    c_b = c_b.expand(int(eps_quadratic_t.shape[0]))
+                log_w_tensor = noise_dof_t * torch.log(c_b) + 0.5 * (1.0 / (c_b * c_b) - 1.0) * eps_quadratic_t
+            else:
+                cf = float(c_for_w)
+                if cf != 1.0:
+                    log_w_tensor = noise_dof_t * log(cf) + 0.5 * (1.0 / (cf * cf) - 1.0) * eps_quadratic_t
+                else:
+                    log_w_tensor = None
+            if log_w_tensor is not None:
+                log_w_k = _stat_payload(log_w_tensor)
+        meta = {
+            "sigma_tm": sigma_k,
+            "sigma_t": sigma_kp1,
+            "t_hat": sigma_k,
+            "noise_var": q_k,
+            "step_scale": 1.0,
+            "center_mean": center_mean,
+            "log_w_k": log_w_k,
+            "noise_scale": c if not isinstance(c, torch.Tensor) else c.detach(),
+            "score_scale": gamma if not isinstance(gamma, torch.Tensor) else gamma.detach(),
+            "score_linear": _stat_payload(linear),
+            "score_quadratic": _stat_payload(quadratic),
+            "eps_quadratic": _stat_payload(eps_quadratic_t),
+            "noise_dof": _stat_payload(noise_dof_t),
+            "sampling_solver": solver_name,
+        }
+        return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x
+
     def _single_forward_step_core(
         self,
         atom_coords: torch.Tensor,
@@ -352,8 +527,8 @@ class BoltzSamplerCore:
         eps: torch.Tensor | None = None,
         *,
         deterministic_identity: bool = False,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: Scale = 1.0,
+        score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Shared forward-step implementation (with or without autograd).
@@ -404,7 +579,22 @@ class BoltzSamplerCore:
             mask = mask.expand(b, -1)
         mask_3 = mask.unsqueeze(-1)
 
-        c = float(noise_scale)
+        if self.sampling_solver in STOCHASTIC_HEUN_SOLVERS:
+            return self._stochastic_heun_forward_step(
+                x,
+                step_idx,
+                eps=eps,
+                noise_scale=noise_scale,
+                score_scale=score_scale,
+                schedule_power=float(schedule_power),
+                mask=mask,
+                mask_3=mask_3,
+                random_r=random_r,
+                random_tr=random_tr,
+                center_mean=center_mean,
+            )
+
+        c = noise_scale if isinstance(noise_scale, torch.Tensor) else float(noise_scale)
         if eps is None:
             z = torch.randn(x.shape, device=x.device, dtype=x.dtype)
             base_eps = sqrt(noise_var) * z
@@ -417,7 +607,7 @@ class BoltzSamplerCore:
             else:
                 z = torch.zeros_like(base_eps)
 
-        gamma = float(score_scale)
+        gamma = score_scale if isinstance(score_scale, torch.Tensor) else float(score_scale)
         # Joint (gamma, c) tempering draws the churn noise from
         # ``eta_k ~ N(s d_k, c^2 h_k I)`` with ``s = c^2 gamma - 1``. At c = 1
         # that is the score-tempering mean shift ``(gamma - 1) d_k``; on the
@@ -425,8 +615,19 @@ class BoltzSamplerCore:
         # and only the variance is tempered.
         shift = drift_shift_scale(score_scale=gamma, noise_scale=c)
         actual_eps = base_eps
-        if c != 1.0 and noise_var > 0.0:
-            actual_eps = base_eps + (c - 1.0) * mask_3 * base_eps
+        c_is_one = (
+            bool(torch.allclose(c, torch.ones_like(c)))
+            if isinstance(c, torch.Tensor)
+            else float(c) == 1.0
+        )
+        if (not c_is_one) and noise_var > 0.0:
+            if isinstance(c, torch.Tensor):
+                c_b = c.to(device=base_eps.device, dtype=base_eps.dtype).reshape(-1)
+                if int(c_b.numel()) == 1:
+                    c_b = c_b.expand(int(base_eps.shape[0]))
+                actual_eps = base_eps + (c_b.view(-1, 1, 1) - 1.0) * mask_3 * base_eps
+            else:
+                actual_eps = base_eps + (float(c) - 1.0) * mask_3 * base_eps
 
         score_linear: float | None = None
         score_quadratic: float | None = None
@@ -454,18 +655,24 @@ class BoltzSamplerCore:
                     power=float(schedule_power),
                 )
                 d_k = float(c_gate) * float(noise_var) * score
-                if abs(shift) > 1e-15:
-                    actual_eps = actual_eps + shift * d_k
+                if isinstance(shift, torch.Tensor):
+                    shift_b = shift.to(device=d_k.device, dtype=d_k.dtype).reshape(-1)
+                    if int(shift_b.numel()) == 1:
+                        shift_b = shift_b.expand(int(d_k.shape[0]))
+                    if bool((shift_b.abs() > 1e-15).any()):
+                        actual_eps = actual_eps + shift_b.view(-1, 1, 1) * d_k
+                elif abs(float(shift)) > 1e-15:
+                    actual_eps = actual_eps + float(shift) * d_k
                 h_safe = max(float(noise_var), 1e-12)
                 r_k = actual_eps * mask_3
                 linear = (r_k * d_k).sum(dim=(-2, -1)) / h_safe
                 quadratic = (d_k * d_k).sum(dim=(-2, -1)) / h_safe
                 eps_quadratic_t = (r_k * r_k).sum(dim=(-2, -1)) / h_safe
                 noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=r_k.dtype)
-                score_linear = float(linear.reshape(-1)[0].detach().cpu().item())
-                score_quadratic = float(quadratic.reshape(-1)[0].detach().cpu().item())
-                eps_quadratic = float(eps_quadratic_t.reshape(-1)[0].detach().cpu().item())
-                noise_dof = float(noise_dof_t.reshape(-1)[0].detach().cpu().item())
+                score_linear = _stat_payload(linear)
+                score_quadratic = _stat_payload(quadratic)
+                eps_quadratic = _stat_payload(eps_quadratic_t)
+                noise_dof = _stat_payload(noise_dof_t)
             else:
                 # Deterministic step: no noise is injected, so every tempering
                 # statistic is identically zero.
@@ -475,17 +682,26 @@ class BoltzSamplerCore:
                 noise_dof = 0.0
 
         log_w_k: float | torch.Tensor = 0.0
-        if c != 1.0 and eps_quadratic_t is not None and noise_dof_t is not None:
+        if (not c_is_one) and eps_quadratic_t is not None and noise_dof_t is not None:
             # ``step_logw`` carries only the variance channel of the joint
             # weight; the drift channel stays in ``(L_k, Q_k)`` so that
             # score-tempering paths keep an all-zero ``step_logw`` and no
             # consumer double counts.
-            log_w_tensor = noise_dof_t * log(c) + 0.5 * (1.0 / (c * c) - 1.0) * eps_quadratic_t
-            log_w_k = (
-                log_w_tensor
-                if b > 1
-                else float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
-            )
+            if isinstance(c, torch.Tensor):
+                c_b = c.to(device=eps_quadratic_t.device, dtype=eps_quadratic_t.dtype).reshape(-1)
+                if int(c_b.numel()) == 1:
+                    c_b = c_b.expand(int(eps_quadratic_t.shape[0]))
+                log_w_tensor = (
+                    noise_dof_t * torch.log(c_b)
+                    + 0.5 * (1.0 / (c_b * c_b) - 1.0) * eps_quadratic_t
+                )
+            else:
+                cf = float(c)
+                log_w_tensor = (
+                    noise_dof_t * log(cf)
+                    + 0.5 * (1.0 / (cf * cf) - 1.0) * eps_quadratic_t
+                )
+            log_w_k = _stat_payload(log_w_tensor)
 
         x_noisy = x + actual_eps
 
@@ -565,8 +781,8 @@ class BoltzSamplerCore:
         step_idx: int,
         *,
         eps: torch.Tensor | None = None,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: Scale = 1.0,
+        score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Same physics as :meth:`single_forward_step` but with **identity** SE(3) aug.
@@ -596,8 +812,8 @@ class BoltzSamplerCore:
             step_idx,
             eps=eps,
             deterministic_identity=True,
-            noise_scale=float(noise_scale),
-            score_scale=float(score_scale),
+            noise_scale=noise_scale,
+            score_scale=score_scale,
             schedule_power=float(schedule_power),
         )
 
@@ -606,8 +822,8 @@ class BoltzSamplerCore:
         atom_coords: torch.Tensor,
         step_idx: int,
         *,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: Scale = 1.0,
+        score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         """One Boltz-2 reverse step (denoise toward lower sigma).
@@ -629,8 +845,8 @@ class BoltzSamplerCore:
             atom_coords,
             step_idx,
             eps=None,
-            noise_scale=float(noise_scale),
-            score_scale=float(score_scale),
+            noise_scale=noise_scale,
+            score_scale=score_scale,
             schedule_power=float(schedule_power),
         )
         return x_next, eps, random_r, random_tr, meta
@@ -660,8 +876,8 @@ class BoltzSamplerCore:
         start_step: int,
         end_step: int,
         *,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: Scale = 1.0,
+        score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
@@ -671,14 +887,22 @@ class BoltzSamplerCore:
         t_list: list[torch.Tensor] = []
         meta_list: list[dict[str, Any]] = []
         x = atom_coords
+        # Stochastic Heun is a reverse-SDE integrator: Haar/translation aug
+        # would make the Gaussian RN conditional on a random frame.
+        step_fn = (
+            self.single_forward_step_deterministic_identity
+            if self.sampling_solver in STOCHASTIC_HEUN_SOLVERS
+            else self.single_forward_step
+        )
         for s in range(start_step, end_step):
-            x, eps, rr, tr, meta = self.single_forward_step(
+            out = step_fn(
                 x,
                 s,
-                noise_scale=float(noise_scale),
-                score_scale=float(score_scale),
+                noise_scale=noise_scale,
+                score_scale=score_scale,
                 schedule_power=float(schedule_power),
             )
+            x, eps, rr, tr, meta = out[:5]
             traj.append(x)
             eps_list.append(eps)
             r_list.append(rr)

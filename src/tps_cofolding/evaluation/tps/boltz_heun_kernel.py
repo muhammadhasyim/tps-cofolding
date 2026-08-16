@@ -64,8 +64,8 @@ class BoltzHeunKernel:
         return self.generate_suffix(
             init,
             start_step=0,
-            score_scale=float(score_scale),
-            noise_scale=float(noise_scale),
+            score_scale=score_scale,
+            noise_scale=noise_scale,
         )
 
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
@@ -77,8 +77,8 @@ class BoltzHeunKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
-        noise_scale: float = 1.0,
-        score_scale: float = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh stochastic draws."""
         del batch_size
@@ -91,8 +91,8 @@ class BoltzHeunKernel:
             x_k,
             start_step,
             L,
-            noise_scale=float(noise_scale),
-            score_scale=float(score_scale),
+            noise_scale=noise_scale,
+            score_scale=score_scale,
             schedule_power=self._schedule_power,
         )
         return path_from_boltz_segment(

@@ -19,7 +19,13 @@ from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["batched_suffix_for_replica", "run_tps", "run_tps_walkers", "tps_step"]
+__all__ = [
+    "batched_suffix_for_replica",
+    "concat_paths_along_batch",
+    "run_tps",
+    "run_tps_walkers",
+    "tps_step",
+]
 
 _DEFAULT_SIGMA_A = (2.0, 1e6)
 _DEFAULT_SIGMA_B = (0.0, 0.5)
@@ -42,6 +48,13 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
     if tilt is not None and tilt.ndim == 2 and int(tilt.shape[1]) > 1:
         tilt = tilt[:, r : r + 1].contiguous()
 
+    def _slice_stat(t: torch.Tensor | None) -> torch.Tensor | None:
+        if t is None:
+            return None
+        if t.ndim == 1:
+            return t
+        return t[:, r].contiguous()
+
     return TPSPath(
         trajectory=suffix.trajectory[:, r : r + 1].contiguous(),
         sigmas=suffix.sigmas,
@@ -49,13 +62,82 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_noise_var=suffix.step_noise_var,
         step_rot=_slice_batch_dim(suffix.step_rot, batch_dim=1),
         step_trans=_slice_batch_dim(suffix.step_trans, batch_dim=1),
-        step_logw=suffix.step_logw,
-        step_score_linear=suffix.step_score_linear,
-        step_score_quadratic=suffix.step_score_quadratic,
-        step_eps_quadratic=suffix.step_eps_quadratic,
-        step_noise_dof=suffix.step_noise_dof,
+        step_logw=_slice_stat(suffix.step_logw),
+        step_score_linear=_slice_stat(suffix.step_score_linear),
+        step_score_quadratic=_slice_stat(suffix.step_score_quadratic),
+        step_eps_quadratic=_slice_stat(suffix.step_eps_quadratic),
+        step_noise_dof=_slice_stat(suffix.step_noise_dof),
         step_tilt_logw=tilt,
         ancestor_indices=suffix.ancestor_indices,
+    )
+
+
+def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
+    """Concatenate ``generate_suffix`` chunks along the walker/replica axis."""
+    if not paths:
+        raise ValueError("concat_paths_along_batch requires at least one path")
+    if len(paths) == 1:
+        return paths[0]
+    n_steps = paths[0].n_steps
+    for path in paths[1:]:
+        if path.n_steps != n_steps:
+            raise ValueError(f"path length mismatch: {path.n_steps} != {n_steps}")
+        if not torch.equal(path.sigmas, paths[0].sigmas):
+            raise ValueError("sigmas must match when concatenating path chunks")
+
+    def _cat_batch_dim(
+        tensors: list[torch.Tensor | None],
+        *,
+        batch_dim: int,
+    ) -> torch.Tensor | None:
+        if all(t is None for t in tensors):
+            return None
+        if any(t is None for t in tensors):
+            raise ValueError("optional tensor presence must match across chunks")
+        return torch.cat(list(tensors), dim=batch_dim)
+
+    def _cat_stat(
+        tensors: list[torch.Tensor | None],
+        batches: list[int],
+    ) -> torch.Tensor | None:
+        if all(t is None for t in tensors):
+            return None
+        if any(t is None for t in tensors):
+            raise ValueError("stat presence must match across chunks")
+        rows: list[torch.Tensor] = []
+        for tensor, batch in zip(tensors, batches, strict=True):
+            assert tensor is not None
+            if tensor.ndim == 1:
+                row = tensor.unsqueeze(1)
+                if batch > 1:
+                    row = row.expand(-1, batch).contiguous()
+                rows.append(row)
+            else:
+                rows.append(tensor)
+        stacked = torch.cat(rows, dim=1)
+        if int(stacked.shape[1]) == 1:
+            return stacked.reshape(-1)
+        return stacked.contiguous()
+
+    batches = [int(path.trajectory.shape[1]) for path in paths]
+    return TPSPath(
+        trajectory=torch.cat([path.trajectory for path in paths], dim=1),
+        sigmas=paths[0].sigmas,
+        step_eps=_cat_batch_dim([path.step_eps for path in paths], batch_dim=1),
+        step_noise_var=paths[0].step_noise_var,
+        step_rot=_cat_batch_dim([path.step_rot for path in paths], batch_dim=1),
+        step_trans=_cat_batch_dim([path.step_trans for path in paths], batch_dim=1),
+        step_logw=_cat_stat([path.step_logw for path in paths], batches),
+        step_score_linear=_cat_stat([path.step_score_linear for path in paths], batches),
+        step_score_quadratic=_cat_stat(
+            [path.step_score_quadratic for path in paths], batches,
+        ),
+        step_eps_quadratic=_cat_stat(
+            [path.step_eps_quadratic for path in paths], batches,
+        ),
+        step_noise_dof=_cat_stat([path.step_noise_dof for path in paths], batches),
+        step_tilt_logw=_cat_stat([path.step_tilt_logw for path in paths], batches),
+        ancestor_indices=paths[0].ancestor_indices,
     )
 
 

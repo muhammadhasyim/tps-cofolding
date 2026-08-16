@@ -1,0 +1,245 @@
+# Local/prod funnel OPES on 1a9u (trypsin–benzamidine).
+# 24-rung score ladder (γ_hot=0.85). Adjacent Δγ ≈ 0.0065 vs 0.0167 at 10 rungs.
+# Local overlap probe only; do not treat as a production FES cell.
+# Bias: funnel_proj × funnel_radial + funnel wall (nm). Analysis dump: pose/orientation vs z.
+# Grids/σ follow OneOPES trypsin + funnel_metad_1a9u.yaml (nm), not the ligand_rmsd Å plane.
+# γ ladder retuned 1.0→0.85 after local g065 run: swaps ~1% and no z≥2 nm by round 500.
+name: oneopes_mdd_1a9u_stochastic_heun_funnel_r24
+system:
+  benchmark: mdd
+  boltz_yaml: data/boltz_yamls/mdd/tps_panel/1a9u.yaml
+  boltz_prep_dir: cache/boltz_prep/mdd
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: stochastic_heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  schedule_power: 0.0
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 500
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/mdd
+  topo_npz: cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz
+  reference_states:
+    bound:
+      native_x1_npz: cache/bm_targets/mdd/1a9u_native_x1.npz
+  funnel:
+    rcyl_a: 2.0
+    zcc_a: 18.0
+    alpha: 0.55
+    cone_offset_a: 16.0
+  fes:
+    reweight_cv: funnel_proj
+    cv_names: &bias_cvs
+    - funnel_proj
+    - funnel_radial
+    dump_cvs:
+    - funnel_proj
+    - ligand_rmsd
+    - funnel_radial
+    - ligand_theta
+    - ligand_phi
+    - ligand_contacts
+    dump_grid_min:
+    - -0.5
+    - 0.0
+    dump_grid_max:
+    - 3.7
+    - 1.5
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.05
+    - 0.05
+    grid_min: -0.5
+    grid_max: 3.7
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: funnel_proj
+        grid_min: -0.5
+        grid_max: 3.7
+        n_bins: 100
+        sigma: 0.05
+      - cv: ligand_rmsd
+        grid_min: 0.0
+        grid_max: 1.5
+        n_bins: 80
+        sigma: 0.05
+      - cv: ligand_theta
+        grid_min: 0.0
+        grid_max: 3.1416
+        n_bins: 72
+        sigma: 0.08
+      profiles_2d:
+      - cvs:
+        - funnel_proj
+        - ligand_rmsd
+        grid_min:
+        - -0.5
+        - 0.0
+        grid_max:
+        - 3.7
+        - 1.5
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.05
+        - 0.05
+        label: pose_vs_z
+      - cvs:
+        - funnel_proj
+        - ligand_theta
+        grid_min:
+        - -0.5
+        - 0.0
+        grid_max:
+        - 3.7
+        - 3.1416
+        n_bins:
+        - 80
+        - 72
+        sigma:
+        - 0.05
+        - 0.08
+        label: theta_vs_z
+      - cvs: *bias_cvs
+        grid_min:
+        - -0.5
+        - 0.0
+        grid_max:
+        - 3.7
+        - 0.8
+        n_bins:
+        - 80
+        - 64
+        sigma:
+        - 0.02
+        - 0.02
+        label: funnel_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs: *bias_cvs
+  walls:
+  - cv: funnel_wall
+    at: 0.0
+    kappa: 35100.0
+    kind: upper
+  - cv: funnel_proj
+    at: 3.5
+    kappa: 4000.0
+    kind: upper
+  - cv: funnel_proj
+    at: -0.3
+    kappa: 5000.0
+    kind: lower
+  params:
+    barrier: 30.0
+    biasfactor: 8.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.02
+    - 0.02
+    sigma_min:
+    - 0.005
+    - 0.005
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.993478
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.986957
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.980435
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.973913
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.967391
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.96087
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.954348
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.947826
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.941304
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.934783
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.928261
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.921739
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.915217
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.908696
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.902174
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.895652
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.88913
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.882609
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.876087
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.869565
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.863043
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.856522
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.85
+    bias_scale: 1.0

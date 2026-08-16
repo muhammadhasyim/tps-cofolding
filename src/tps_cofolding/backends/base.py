@@ -100,6 +100,26 @@ def sigmas_for_segment(
     return torch.tensor(values, dtype=torch.float32, device=device)
 
 
+def _stack_meta_stat(
+    meta_list: list[dict[str, Any]],
+    key: str,
+    trajectory: torch.Tensor,
+) -> torch.Tensor:
+    """Stack per-step meta stats to ``(L,)`` or ``(L, B)``."""
+    rows: list[torch.Tensor] = []
+    for meta in meta_list:
+        raw = meta.get(key, 0.0)
+        if isinstance(raw, torch.Tensor):
+            row = raw.detach().to(device=trajectory.device, dtype=torch.float64).reshape(-1)
+        else:
+            row = torch.tensor([float(raw)], dtype=torch.float64, device=trajectory.device)
+        rows.append(row)
+    stacked = torch.stack(rows, dim=0)
+    if int(stacked.shape[1]) == 1:
+        return stacked.reshape(-1)
+    return stacked
+
+
 def path_from_segment(
     traj_frames: list[torch.Tensor],
     meta_list: list[dict[str, Any]],
@@ -158,43 +178,17 @@ def path_from_segment(
             device=trajectory.device,
         )
     elif meta_list and any("log_w_k" in m for m in meta_list):
-        def _meta_log_w_k(meta: dict[str, Any]) -> float:
-            lw = meta.get("log_w_k", 0.0)
-            if isinstance(lw, torch.Tensor):
-                return float(lw.reshape(-1)[0].detach().cpu().item())
-            return float(lw)
-
-        step_logw = torch.tensor(
-            [_meta_log_w_k(m) for m in meta_list],
-            dtype=torch.float64,
-            device=trajectory.device,
-        )
+        step_logw = _stack_meta_stat(meta_list, "log_w_k", trajectory)
     step_score_linear = None
     step_score_quadratic = None
     if meta_list and any("score_linear" in m for m in meta_list):
-        step_score_linear = torch.tensor(
-            [float(m.get("score_linear", 0.0)) for m in meta_list],
-            dtype=torch.float64,
-            device=trajectory.device,
-        )
-        step_score_quadratic = torch.tensor(
-            [float(m.get("score_quadratic", 0.0)) for m in meta_list],
-            dtype=torch.float64,
-            device=trajectory.device,
-        )
+        step_score_linear = _stack_meta_stat(meta_list, "score_linear", trajectory)
+        step_score_quadratic = _stack_meta_stat(meta_list, "score_quadratic", trajectory)
     step_eps_quadratic = None
     step_noise_dof = None
     if meta_list and any("eps_quadratic" in m for m in meta_list):
-        step_eps_quadratic = torch.tensor(
-            [float(m.get("eps_quadratic", 0.0)) for m in meta_list],
-            dtype=torch.float64,
-            device=trajectory.device,
-        )
-        step_noise_dof = torch.tensor(
-            [float(m.get("noise_dof", 0.0)) for m in meta_list],
-            dtype=torch.float64,
-            device=trajectory.device,
-        )
+        step_eps_quadratic = _stack_meta_stat(meta_list, "eps_quadratic", trajectory)
+        step_noise_dof = _stack_meta_stat(meta_list, "noise_dof", trajectory)
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
