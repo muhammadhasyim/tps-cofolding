@@ -117,6 +117,11 @@ case "${MODE}" in
       --output-dir "${OUT}/baseline"
     ;;
   eval)
+    USALIGN="${WT}/third_party/confornets/packages/USalign"
+    if [[ ! -x "${USALIGN}" ]]; then
+      echo "ERROR: USalign binary missing at ${USALIGN}" >&2
+      exit 2
+    fi
     DEFAULT_PY="${DEFAULT_PY:-${ROOT}/.pixi/envs/default/bin/python}"
     if [[ -d "${OUT}/diversity/membrane" ]]; then
       "${OF3P_PY}" -u -m scripts.evaluate \
