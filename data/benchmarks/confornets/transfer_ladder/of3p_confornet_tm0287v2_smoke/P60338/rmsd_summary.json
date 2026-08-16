@@ -1,0 +1,14 @@
+{
+  "target_id": "P60338",
+  "n": 8,
+  "mean_rmsd": [
+    6.16625,
+    6.1075
+  ],
+  "min_rmsd": [
+    5.81,
+    5.27
+  ],
+  "inter_state_rmsd": 2.15,
+  "confornet_ckpt": "/scratch/mh7373/tps-cofolding/third_party/confornets/repo/toy_assets/toy_benchmark/confornet/TM_0287v2_6QV1_B.pt"
+}

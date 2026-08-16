@@ -391,8 +391,11 @@ def plot_ladder_fes_grid(
     fig, axes = plt.subplots(1, len(rungs), figsize=(3.6 * len(rungs), 3.8))
     axes_arr = np.atleast_1d(axes)
     for ax, rung, rmsd in zip(axes_arr, rungs, rmsds):
+        arr = np.asarray(rmsd, dtype=np.float64)
+        sample_max = float(np.nanmax(arr)) if arr.size else 0.0
+        grid_max = max(float(rung.fes_grid_max), sample_max * 1.15 + 0.5)
         fes = estimate_rmsd_plane_fes(
-            rmsd, grid_max=rung.fes_grid_max, n_bins=n_bins, kbt=kbt, max_energy=max_energy
+            arr, grid_max=grid_max, n_bins=n_bins, kbt=kbt, max_energy=max_energy
         )
         plot_rmsd_plane_fes(
             fes,
