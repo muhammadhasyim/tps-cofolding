@@ -93,11 +93,21 @@ __all__ = [
 #: CLI fallback used when a campaign does not declare ``rollout.integrator``.
 DEFAULT_INTEGRATOR = "heun"
 
-#: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the Heun
-#: aliases to :class:`BoltzHeunKernel` and the rest to
+#: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the
+#: Karras Heun aliases and reverse-SDE Heun aliases to
+#: :class:`BoltzHeunKernel` (the latter by setting
+#: ``sampling_solver="stochastic_heun"``) and the rest to
 #: :class:`BoltzReverseSDEKernel`.
 _KNOWN_INTEGRATORS = frozenset(
-    {"heun", "heun_churn", "euler", "reverse_sde", "reverse_sde_euler"},
+    {
+        "heun",
+        "heun_churn",
+        "stochastic_heun",
+        "heun_sde",
+        "euler",
+        "reverse_sde",
+        "reverse_sde_euler",
+    },
 )
 
 
