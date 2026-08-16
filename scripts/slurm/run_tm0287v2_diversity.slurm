@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=tm0287v2_div
+#SBATCH --account=torch_pr_283_chemistry
+#SBATCH --partition=l40s_public
+#SBATCH --qos=gpu48
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=128G
+#SBATCH --gres=gpu:l40s:1
+#SBATCH --time=24:00:00
+#SBATCH --output=logs/slurm/tm0287v2_div_%x_%j.out
+#SBATCH --error=logs/slurm/tm0287v2_div_%x_%j.err
+#
+# Official k=2 ConforNet diversity on TM_0287v2.
+# Array jobs set SEED=$SLURM_ARRAY_TASK_ID (one official seed directory each).
+set -euo pipefail
+
+ROOT="${ROOT:-/scratch/mh7373/tps-cofolding}"
+WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"
+export MODE="${MODE:-diversity}"
+export NUM_RUNS="${NUM_RUNS:-1}"
+if [[ -n "${SLURM_ARRAY_TASK_ID:-}" && -z "${SEED:-}" ]]; then
+  export SEED="${SLURM_ARRAY_TASK_ID}"
+fi
+mkdir -p "${WT}/logs/slurm"
+cd "${WT}"
+bash "${WT}/scripts/run_tm0287v2_official_diversity.sh"
