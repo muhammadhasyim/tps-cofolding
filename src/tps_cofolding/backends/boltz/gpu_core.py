@@ -762,7 +762,10 @@ class BoltzSamplerCore:
             "step_scale": float(step_scale),
             "center_mean": center_mean,
             "log_w_k": log_w_k,
-            "noise_scale": float(c),
+            # ``c`` may be a per-replica tensor under cross-replica batched
+            # shooting; keep it tensor-safe like the stochastic-Heun cores above
+            # (metadata only -- ``path_from_segment`` never reads this field).
+            "noise_scale": c if not isinstance(c, torch.Tensor) else c.detach(),
             "score_scale": gamma,
         }
         if score_linear is not None:

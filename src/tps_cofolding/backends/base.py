@@ -105,8 +105,16 @@ def _stack_meta_stat(
     key: str,
     trajectory: torch.Tensor,
 ) -> torch.Tensor:
-    """Stack per-step meta stats to ``(L,)`` or ``(L, B)``."""
+    """Stack per-step meta stats to ``(L,)`` or ``(L, B)``.
+
+    Under cross-replica batched shooting a suffix mixes stochastic steps (whose
+    stats are per-row ``(B,)`` tensors) with deterministic steps (``noise_var==0``
+    at ``sigma->0``) that record a single scalar. A scalar stat applies to every
+    row, so width-1 rows are broadcast to the batch width before stacking rather
+    than erroring on the ragged shapes.
+    """
     rows: list[torch.Tensor] = []
+    width = 1
     for meta in meta_list:
         raw = meta.get(key, 0.0)
         if isinstance(raw, torch.Tensor):
@@ -114,6 +122,12 @@ def _stack_meta_stat(
         else:
             row = torch.tensor([float(raw)], dtype=torch.float64, device=trajectory.device)
         rows.append(row)
+        width = max(width, int(row.shape[0]))
+    if width > 1:
+        rows = [
+            row.expand(width) if int(row.shape[0]) == 1 else row
+            for row in rows
+        ]
     stacked = torch.stack(rows, dim=0)
     if int(stacked.shape[1]) == 1:
         return stacked.reshape(-1)
