@@ -17,10 +17,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import socket
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from tps_cofolding.evaluation.confornet_transfer_ladder import load_ladder
 from tps_cofolding.paths import repo_root
@@ -140,7 +142,38 @@ def write_of3p_query(root: Path, tid: str, sequence: str, msa_paths: list[str]) 
     return dest
 
 
-def run_align_msa_server(query_json: Path, output_dir: Path) -> Path:
+def preflight_msa_server(server_url: str, *, timeout: float = 8.0) -> None:
+    parsed = urlparse(server_url)
+    host = parsed.hostname
+    if not host:
+        raise SystemExit(f"invalid MSA server URL: {server_url}")
+    port = int(parsed.port or (443 if parsed.scheme == "https" else 80))
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return
+    except OSError as exc:
+        raise SystemExit(
+            f"Cannot reach OpenFold3 MSA server {server_url} ({host}:{port}): {exc}. "
+            "Run on a node that can reach the ColabFold API, or pass "
+            "--msa-settings-yaml with a reachable server_url."
+        ) from exc
+
+
+def _server_url_from_settings(settings_yaml: Path | None) -> str:
+    if settings_yaml is None:
+        return "https://api.colabfold.com"
+    import yaml
+
+    raw = yaml.safe_load(settings_yaml.read_text(encoding="utf-8")) or {}
+    return str(raw.get("server_url") or "https://api.colabfold.com")
+
+
+def run_align_msa_server(
+    query_json: Path,
+    output_dir: Path,
+    *,
+    settings_yaml: Path | None = None,
+) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
@@ -152,6 +185,8 @@ def run_align_msa_server(query_json: Path, output_dir: Path) -> Path:
         "--output_dir",
         str(output_dir),
     ]
+    if settings_yaml is not None:
+        cmd.extend(["--msa-computation-settings-yaml", str(settings_yaml)])
     logger.info("running %s", " ".join(cmd))
     subprocess.run(cmd, check=True)
     out = output_dir / "query_msa.json"
@@ -174,9 +209,25 @@ def main() -> int:
         action="store_true",
         help="Write per-rung align query JSON and exit (no server call)",
     )
+    parser.add_argument(
+        "--msa-settings-yaml",
+        type=Path,
+        default=None,
+        help="OpenFold3 MsaComputationSettings YAML (server_url, file format)",
+    )
+    parser.add_argument(
+        "--skip-preflight",
+        action="store_true",
+        help="Do not TCP-check the ColabFold server before align-msa-server",
+    )
     args = parser.parse_args()
 
     root = repo_root()
+    settings = args.msa_settings_yaml
+    if settings is not None and not settings.is_absolute():
+        settings = (root / settings).resolve()
+    if not args.write_query_only and not args.skip_preflight:
+        preflight_msa_server(_server_url_from_settings(settings))
     wanted = set(args.rungs) if args.rungs else set(LADDER_IDS)
     rungs = [r for r in load_ladder() if r.target_id in wanted]
     if not rungs:
@@ -199,7 +250,9 @@ def main() -> int:
         if msa_json.is_file() and not args.force:
             logger.info("%s: reusing %s", tid, msa_json)
         else:
-            msa_json = run_align_msa_server(align_query, out_dir)
+            msa_json = run_align_msa_server(
+                align_query, out_dir, settings_yaml=settings
+            )
 
         payload = json.loads(msa_json.read_text(encoding="utf-8"))
         paths = extract_main_msa_paths(root, payload, tid)

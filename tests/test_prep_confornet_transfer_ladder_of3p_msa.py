@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.prep_confornet_transfer_ladder_of3p_msa import (
     LADDER_IDS,
     build_align_query,
     extract_main_msa_paths,
+    preflight_msa_server,
     write_of3p_query,
 )
 
@@ -47,6 +50,11 @@ def test_write_of3p_query_sets_paths(tmp_path: Path) -> None:
     assert query["chains"][0]["main_msa_file_paths"] == [
         "cache/of3p_msa/confornets/P60338/main"
     ]
+
+
+def test_preflight_msa_server_rejects_unreachable_host() -> None:
+    with pytest.raises(SystemExit, match="Cannot reach"):
+        preflight_msa_server("https://127.0.0.1:1", timeout=0.2)
 
 
 def test_ladder_ids_match_manifest() -> None:
