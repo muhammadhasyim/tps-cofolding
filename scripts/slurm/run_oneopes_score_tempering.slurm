@@ -62,6 +62,13 @@ MODEL="${MODEL:-boltz2}"
 # Resolve paths from registries (use default env for the resolver itself)
 eval "$(pixi run --frozen -e default python scripts/slurm/resolve_matrix_cell.py --target "${TARGET}" --model "${MODEL}")"
 
+# Production Stage-B (and other callers) may force a YAML after registry resolve.
+# resolve_matrix_cell always emits Stage-A aggressive campaign paths by default.
+if [[ -n "${YAML_OVERRIDE:-}" ]]; then
+  YAML="${YAML_OVERRIDE}"
+  echo "YAML_OVERRIDE applied: ${YAML}"
+fi
+
 # Backend-specific pixi environment (of3p/decaf/protenix vs default Boltz chassis)
 PIXI_ENV="${PIXI_ENV:-${TPS_COFOLDING_PIXI_ENV:-default}}"
 PIXI="pixi run --frozen -e ${PIXI_ENV}"
@@ -146,6 +153,8 @@ export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+INTEGRATOR="${INTEGRATOR:-euler}"
 
 # Record cell contract for aggregation / compute-cost
 cat > "${OUTPUT}/cell_meta.json" <<EOF
@@ -179,7 +188,7 @@ ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --output "${OUTPUT}" \
   --n-rounds "${N_ROUNDS}" \
   --device cuda:0 \
-  --integrator euler \
+  --integrator "${INTEGRATOR}" \
   --seed "${SEED}" \
   --n-walkers "${N_WALKERS}" \
   --collect-replica0-interval "${COLLECT_INTERVAL}" \

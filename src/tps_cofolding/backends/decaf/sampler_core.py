@@ -7,6 +7,8 @@ from typing import Any
 
 import torch
 
+from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+
 __all__ = ["DeCAFSamplerCore", "DeCAFConditioning"]
 
 
@@ -63,7 +65,13 @@ def _decaf_step(
     score_scale: float = 1.0,
     schedule_power: float = 2.0,
 ) -> tuple[torch.Tensor, dict[str, Any]]:
-    """Single DeCAF flow-map step (mirrors DecafSampler._step_fast SDE branch)."""
+    """Single DeCAF flow-map step (mirrors DecafSampler._step_fast SDE branch).
+
+    Runs under ``torch.inference_mode``: TPS/score-tempering only needs the
+    forward flow-map and analytic (L_k, Q_k) stats. Without this, autograd
+    graphs accumulate across SDE steps and OOM on ~300+ residue systems even
+    on 140GB H200s.
+    """
     sigma_t_vec = torch.tensor([sigma_t], device=atom_coords.device, dtype=atom_coords.dtype)
     sigma_r_vec = torch.tensor([sigma_r], device=atom_coords.device, dtype=atom_coords.dtype)
     meta: dict[str, Any] = {
@@ -74,56 +82,57 @@ def _decaf_step(
     }
     if use_sde and sigma_r > 0:
         sigma_zero = torch.zeros_like(sigma_t_vec)
+        with torch.inference_mode():
+            phi = decaf_module.decaf_forward(
+                atom_coords,
+                sigma_t_vec,
+                sigma_zero,
+                training=False,
+                network_condition_kwargs=nck,
+            )
+        x0 = atom_coords - sigma_t_vec[:, None, None] * phi
+        gamma = float(score_scale)
+
+        # Always emit (L_k, Q_k) so score-tempering PT can rescore γ=1 paths
+        # against γ≠1 replicas (same contract as Boltz reverse-SDE).
+        sig_sq = max(float(sigma_t) * float(sigma_t), 1e-12)
+        score = (x0 - atom_coords) / sig_sq
+        h_k = float(sigma_r) * float(sigma_r)
+        schedule = getattr(decaf_module, "_decaf_schedule_sigmas", None)
+        if schedule and len(schedule) >= 2:
+            sigma_max = float(schedule[0])
+            sigma_min = float(schedule[-1])
+        else:
+            sigma_max = float(sigma_t)
+            sigma_min = float(sigma_r)
+        c_gate = tempering_schedule_c(
+            float(sigma_t),
+            sigma_max=sigma_max,
+            sigma_min=sigma_min,
+            power=float(schedule_power),
+        )
+        d_k = float(c_gate) * h_k * score
+        mu_base = x0
+        mu_gamma = mu_base + (gamma - 1.0) * d_k
+        z = torch.randn_like(atom_coords)
+        x_next = mu_gamma + sigma_r_vec[:, None, None] * z
+        r_k = x_next - mu_base
+        h_safe = max(h_k, 1e-12)
+        meta["score_linear"] = float(
+            ((r_k * d_k).sum(dim=(-2, -1)) / h_safe).reshape(-1)[0].detach().cpu().item()
+        )
+        meta["score_quadratic"] = float(
+            ((d_k * d_k).sum(dim=(-2, -1)) / h_safe).reshape(-1)[0].detach().cpu().item()
+        )
+        return x_next, meta
+    with torch.inference_mode():
         phi = decaf_module.decaf_forward(
             atom_coords,
             sigma_t_vec,
-            sigma_zero,
+            sigma_r_vec,
             training=False,
             network_condition_kwargs=nck,
         )
-        x0 = atom_coords - sigma_t_vec[:, None, None] * phi
-        gamma = float(score_scale)
-        if abs(gamma - 1.0) > 1e-15:
-            from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
-
-            sig_sq = max(float(sigma_t) * float(sigma_t), 1e-12)
-            score = (x0 - atom_coords) / sig_sq
-            h_k = float(sigma_r) * float(sigma_r)
-            schedule = getattr(decaf_module, "_decaf_schedule_sigmas", None)
-            if schedule and len(schedule) >= 2:
-                sigma_max = float(schedule[0])
-                sigma_min = float(schedule[-1])
-            else:
-                sigma_max = float(sigma_t)
-                sigma_min = float(sigma_r)
-            c_gate = tempering_schedule_c(
-                float(sigma_t),
-                sigma_max=sigma_max,
-                sigma_min=sigma_min,
-                power=float(schedule_power),
-            )
-            d_k = float(c_gate) * h_k * score
-            mu_base = x0
-            mu_gamma = mu_base + (gamma - 1.0) * d_k
-            z = torch.randn_like(atom_coords)
-            x_next = mu_gamma + sigma_r_vec[:, None, None] * z
-            r_k = x_next - mu_base
-            h_safe = max(h_k, 1e-12)
-            meta["score_linear"] = float(
-                ((r_k * d_k).sum(dim=(-2, -1)) / h_safe).reshape(-1)[0].detach().cpu().item()
-            )
-            meta["score_quadratic"] = float(
-                ((d_k * d_k).sum(dim=(-2, -1)) / h_safe).reshape(-1)[0].detach().cpu().item()
-            )
-            return x_next, meta
-        return x0 + sigma_r_vec[:, None, None] * torch.randn_like(atom_coords), meta
-    phi = decaf_module.decaf_forward(
-        atom_coords,
-        sigma_t_vec,
-        sigma_r_vec,
-        training=False,
-        network_condition_kwargs=nck,
-    )
     return atom_coords - (sigma_t_vec - sigma_r_vec)[:, None, None] * phi, meta
 
 
@@ -172,13 +181,14 @@ def _call_denoiser(self, x: torch.Tensor, sigma: float) -> torch.Tensor:
     nck = self.conditioning.network_condition_kwargs
     sigma_t = torch.tensor([float(sigma)], device=x.device, dtype=x.dtype)
     sigma_zero = torch.zeros_like(sigma_t)
-    phi = self.decaf_module.decaf_forward(
-        x,
-        sigma_t,
-        sigma_zero,
-        training=False,
-        network_condition_kwargs=nck,
-    )
+    with torch.inference_mode():
+        phi = self.decaf_module.decaf_forward(
+            x,
+            sigma_t,
+            sigma_zero,
+            training=False,
+            network_condition_kwargs=nck,
+        )
     denoised = x - sigma_t[:, None, None] * phi
     feats = nck.get("feats") if isinstance(nck, dict) else None
     if feats is not None and hasattr(feats, "get"):

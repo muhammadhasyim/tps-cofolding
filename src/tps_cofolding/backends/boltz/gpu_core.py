@@ -13,7 +13,7 @@ import os
 import shutil
 import sys
 from dataclasses import dataclass
-from math import sqrt
+from math import log, sqrt
 from typing import Any
 
 
@@ -26,6 +26,7 @@ from boltz.model.modules.utils import compute_random_augmentation
 from tps_cofolding.backends.boltz.network_kwargs import (
     boltz_network_kwargs as _kwargs_for_preconditioned_forward,
 )
+from tps_cofolding.physics.tilt import drift_shift_scale
 from tps_cofolding.utils.einsum import einsum
 
 logger = logging.getLogger(__name__)
@@ -416,20 +417,23 @@ class BoltzSamplerCore:
             else:
                 z = torch.zeros_like(base_eps)
 
-        log_w_k: float | torch.Tensor = 0.0
+        gamma = float(score_scale)
+        # Joint (gamma, c) tempering draws the churn noise from
+        # ``eta_k ~ N(s d_k, c^2 h_k I)`` with ``s = c^2 gamma - 1``. At c = 1
+        # that is the score-tempering mean shift ``(gamma - 1) d_k``; on the
+        # fluctuation-dissipation ladder ``gamma = 1/c^2`` the shift vanishes
+        # and only the variance is tempered.
+        shift = drift_shift_scale(score_scale=gamma, noise_scale=c)
         actual_eps = base_eps
         if c != 1.0 and noise_var > 0.0:
-            from tps_cofolding.backends.boltz.edm_sampler import noise_tempering_log_increment
-
-            z_real = z * mask_3
-            n_real = mask.sum(dim=-1)
-            log_w_tensor = noise_tempering_log_increment(z_real, c, n_real=n_real)
             actual_eps = base_eps + (c - 1.0) * mask_3 * base_eps
-            log_w_k = log_w_tensor if b > 1 else float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
 
-        gamma = float(score_scale)
         score_linear: float | None = None
         score_quadratic: float | None = None
+        eps_quadratic: float | None = None
+        noise_dof: float | None = None
+        eps_quadratic_t: torch.Tensor | None = None
+        noise_dof_t: torch.Tensor | None = None
         always_score_stats = bool(
             getattr(self, "_always_record_score_tempering_stats", False),
         )
@@ -450,18 +454,38 @@ class BoltzSamplerCore:
                     power=float(schedule_power),
                 )
                 d_k = float(c_gate) * float(noise_var) * score
-                if abs(gamma - 1.0) > 1e-15:
-                    delta_mu = (gamma - 1.0) * d_k
-                    actual_eps = actual_eps + delta_mu
+                if abs(shift) > 1e-15:
+                    actual_eps = actual_eps + shift * d_k
                 h_safe = max(float(noise_var), 1e-12)
                 r_k = actual_eps * mask_3
                 linear = (r_k * d_k).sum(dim=(-2, -1)) / h_safe
                 quadratic = (d_k * d_k).sum(dim=(-2, -1)) / h_safe
+                eps_quadratic_t = (r_k * r_k).sum(dim=(-2, -1)) / h_safe
+                noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=r_k.dtype)
                 score_linear = float(linear.reshape(-1)[0].detach().cpu().item())
                 score_quadratic = float(quadratic.reshape(-1)[0].detach().cpu().item())
+                eps_quadratic = float(eps_quadratic_t.reshape(-1)[0].detach().cpu().item())
+                noise_dof = float(noise_dof_t.reshape(-1)[0].detach().cpu().item())
             else:
+                # Deterministic step: no noise is injected, so every tempering
+                # statistic is identically zero.
                 score_linear = 0.0
                 score_quadratic = 0.0
+                eps_quadratic = 0.0
+                noise_dof = 0.0
+
+        log_w_k: float | torch.Tensor = 0.0
+        if c != 1.0 and eps_quadratic_t is not None and noise_dof_t is not None:
+            # ``step_logw`` carries only the variance channel of the joint
+            # weight; the drift channel stays in ``(L_k, Q_k)`` so that
+            # score-tempering paths keep an all-zero ``step_logw`` and no
+            # consumer double counts.
+            log_w_tensor = noise_dof_t * log(c) + 0.5 * (1.0 / (c * c) - 1.0) * eps_quadratic_t
+            log_w_k = (
+                log_w_tensor
+                if b > 1
+                else float(log_w_tensor.reshape(-1)[0].detach().cpu().item())
+            )
 
         x_noisy = x + actual_eps
 
@@ -529,6 +553,10 @@ class BoltzSamplerCore:
             meta["score_linear"] = score_linear
         if score_quadratic is not None:
             meta["score_quadratic"] = score_quadratic
+        if eps_quadratic is not None:
+            meta["eps_quadratic"] = eps_quadratic
+        if noise_dof is not None:
+            meta["noise_dof"] = noise_dof
         return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x_noisy
 
     def single_forward_step_deterministic_identity(
@@ -538,6 +566,8 @@ class BoltzSamplerCore:
         *,
         eps: torch.Tensor | None = None,
         noise_scale: float = 1.0,
+        score_scale: float = 1.0,
+        schedule_power: float = 2.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Same physics as :meth:`single_forward_step` but with **identity** SE(3) aug.
 
@@ -554,6 +584,8 @@ class BoltzSamplerCore:
         eps
             Optional churn noise matching ``noise_var`` for this step.  If ``None``,
             draws the same Gaussian churn as the stochastic forward step.
+        noise_scale, score_scale, schedule_power
+            Joint tempering knobs, as on :meth:`single_forward_step`.
 
         Returns
         -------
@@ -565,7 +597,8 @@ class BoltzSamplerCore:
             eps=eps,
             deterministic_identity=True,
             noise_scale=float(noise_scale),
-            score_scale=1.0,
+            score_scale=float(score_scale),
+            schedule_power=float(schedule_power),
         )
 
     def single_forward_step(

@@ -76,6 +76,17 @@ def test_decaf_kernel_protocol() -> None:
     assert suffix.trajectory.shape[0] == 3
 
 
+def test_decaf_gamma1_paths_emit_score_tempering_stats() -> None:
+    """Replica-0 paths at γ=1 must still carry (L_k, Q_k) for score-tempering PT."""
+    kernel = DeCAFKernel(_decaf_session(), n_steps=4)
+    path = kernel.generate_path(batch_size=1, score_scale=1.0)
+    assert path.has_score_tempering_stats
+    assert path.step_score_linear is not None
+    assert path.step_score_quadratic is not None
+    assert path.step_score_linear.shape[0] == 4
+    assert path.step_score_quadratic.shape[0] == 4
+
+
 def test_decaf_core_defaults_to_sde() -> None:
     """DeCaf-Boltz1 is always sampled stochastically for TPS."""
     session = _decaf_session()

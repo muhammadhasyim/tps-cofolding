@@ -103,6 +103,51 @@ class DecafEvalSession:
         return self.feats.get("atom_pad_mask")
 
 
+# Feat keys retained for DeCAF score-model atom/token encoders after the
+# Boltz1 trunk has already consumed MSA / profile tensors.
+_SCORE_MODEL_FEAT_DROP_PREFIXES = ("msa",)
+_SCORE_MODEL_FEAT_DROP_KEYS = frozenset(
+    {
+        "profile",
+        "deletion_mean",
+        "deletion_value",
+        "msa_paired",
+        "template_mask",
+        "template_restype",
+        "template_frame_rot",
+        "template_frame_t",
+        "template_cb",
+        "template_ca",
+        "template_frame_mask",
+    }
+)
+
+
+def _slim_feats_for_score_model(feats: dict[str, Any]) -> dict[str, Any]:
+    """Drop trunk-only / MSA tensors so they do not occupy GPU during sampling."""
+    slim: dict[str, Any] = {}
+    for key, value in feats.items():
+        if key in _SCORE_MODEL_FEAT_DROP_KEYS:
+            continue
+        if any(key == prefix or key.startswith(f"{prefix}_") for prefix in _SCORE_MODEL_FEAT_DROP_PREFIXES):
+            continue
+        slim[key] = value
+    return slim
+
+
+def _release_trunk_modules_to_cpu(model: Any) -> None:
+    """Keep only ``decaf_head`` on GPU after trunk conditioning is finished."""
+    for name, module in model.named_children():
+        if name == "decaf_head":
+            continue
+        try:
+            module.to("cpu")
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not move module %s to CPU", name, exc_info=True)
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def _ensure_ccd_pkl(cache: Path) -> Path:
     """Ensure ``ccd.pkl`` exists, reusing Boltz cache when available."""
     ccd_path = cache / "ccd.pkl"
@@ -210,6 +255,10 @@ def build_decaf_session(
     decaf_args = _detect_decaf_checkpoint(ckpt_path)
     if decaf_args is None:
         raise ValueError(f"checkpoint is not a DeCAF model: {ckpt_path}")
+    # Large systems (EF-Tu / kinase / PLI) need activation checkpointing.
+    decaf_args = dict(decaf_args)
+    decaf_args.setdefault("activation_checkpointing", True)
+    decaf_args.setdefault("offload_to_cpu", False)
 
     steering_args = BoltzSteeringParams()
     model = Boltz1.load_from_checkpoint(
@@ -227,6 +276,9 @@ def build_decaf_session(
     )
     model = model.to(device)
     model.eval()
+    # Teacher is frozen for distillation; ensure no accidental grad buffers.
+    for parameter in model.parameters():
+        parameter.requires_grad_(False)
 
     if model.decaf_head is None:
         raise RuntimeError("loaded checkpoint has no decaf_head")
@@ -237,6 +289,12 @@ def build_decaf_session(
         recycling_steps=recycling_steps,
         multiplicity=multiplicity,
     )
+    # Large systems (~350–450 residues) OOM on H200 when the Boltz1 trunk,
+    # MSA feats, and score-model autograd graph coexist on GPU. Trunk is done;
+    # keep only score-model inputs + decaf_head on device.
+    nck["feats"] = _slim_feats_for_score_model(dict(nck["feats"]))
+    feats = nck["feats"]
+    _release_trunk_modules_to_cpu(model)
     n_atoms = int(feats["atom_pad_mask"].shape[-1])
     atom_keys = _atom_keys_from_decaf_structure(boltz_run_dir, n_atoms=n_atoms)
     core = DeCAFSamplerCore(

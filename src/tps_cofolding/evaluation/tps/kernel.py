@@ -14,6 +14,10 @@ import torch
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
     score_tempering_log_weight_from_stats,
 )
+from tps_cofolding.physics.tilt import (
+    PathStatSums,
+    joint_tempering_log_weight_from_stats,
+)
 
 __all__ = [
     "TPSForwardKernel",
@@ -36,6 +40,10 @@ class TPSPath:
     Optional Level-C tilt bookkeeping (in addition to legacy score-tempering
     ``(L_k, Q_k)``):
 
+    * ``step_eps_quadratic`` / ``step_noise_dof`` — per-step ``E_k =
+      ||eta_k||^2 / h_k`` and ``D_k = 3 n_real``. Together with ``(L_k, Q_k)``
+      these are sufficient to rescore the path at any joint tempering pair
+      ``(gamma, c)``; see :func:`tps_cofolding.physics.tilt.joint_tempering_log_weight_from_stats`.
     * ``step_tilt_logw`` — per-step composite RN increments (shape ``(L,)`` or
       ``(L, B)``).
     * ``ancestor_indices`` — cSMC genealogy for Particle-Gibbs shooting,
@@ -51,6 +59,8 @@ class TPSPath:
     step_logw: torch.Tensor | None = None
     step_score_linear: torch.Tensor | None = None
     step_score_quadratic: torch.Tensor | None = None
+    step_eps_quadratic: torch.Tensor | None = None
+    step_noise_dof: torch.Tensor | None = None
     step_tilt_logw: torch.Tensor | None = None
     ancestor_indices: torch.Tensor | None = None
 
@@ -99,13 +109,25 @@ class TPSPath:
             ("step_logw", self.step_logw),
             ("step_score_linear", self.step_score_linear),
             ("step_score_quadratic", self.step_score_quadratic),
+            ("step_eps_quadratic", self.step_eps_quadratic),
+            ("step_noise_dof", self.step_noise_dof),
         ):
             if tensor is not None:
                 if tensor.ndim != 1:
                     raise ValueError(f"{name} must be 1-D, got {tuple(tensor.shape)}")
+        for name, tensor in (
+            ("step_eps_quadratic", self.step_eps_quadratic),
+            ("step_noise_dof", self.step_noise_dof),
+        ):
+            if tensor is not None and int(tensor.shape[0]) != n_steps:
+                raise ValueError(f"{name} length {tensor.shape[0]} != n_steps {n_steps}")
         if (self.step_score_linear is None) ^ (self.step_score_quadratic is None):
             raise ValueError(
                 "step_score_linear and step_score_quadratic must both be set or both None",
+            )
+        if (self.step_eps_quadratic is None) ^ (self.step_noise_dof is None):
+            raise ValueError(
+                "step_eps_quadratic and step_noise_dof must both be set or both None",
             )
         if self.step_score_linear is not None:
             n_stats = int(self.step_score_linear.shape[0])
@@ -150,12 +172,62 @@ class TPSPath:
             and self.step_score_quadratic is not None
         )
 
+    @property
+    def has_joint_tempering_stats(self) -> bool:
+        """True when the path can be rescored at ``noise_scale != 1``."""
+        return (
+            self.step_eps_quadratic is not None
+            and self.step_noise_dof is not None
+        )
+
     def score_tempering_log_weight(self, score_scale: float) -> float:
         """``log W_gamma = log P^1 / P^gamma`` from stored ``(L_k, Q_k)``."""
         return score_tempering_log_weight_from_stats(
             self.step_score_linear,
             self.step_score_quadratic,
             score_scale,
+        )
+
+    def joint_tempering_log_weight(
+        self,
+        *,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
+    ) -> float:
+        """``log W(gamma, c) = log P^1 / P^{gamma,c}`` from the stored stats.
+
+        Reduces to :meth:`score_tempering_log_weight` at ``noise_scale == 1``.
+        """
+        return joint_tempering_log_weight_from_stats(
+            self.step_eps_quadratic,
+            self.step_score_linear,
+            self.step_score_quadratic,
+            self.step_noise_dof,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+
+    def stat_sums(self) -> PathStatSums | None:
+        """Path-summed ``(E, L, Q, D)``, or None when nothing was recorded.
+
+        Four scalars are enough to rescore this path at any ``(gamma, c)``, so
+        persisting them alongside a sample keeps cross-rung reweighting
+        available long after the path object itself is gone. Channels the run
+        did not record sum to zero, which is their correct contribution: a
+        fixed-variance run has no ``(E, D)`` and never needs them, and a pure
+        temperature ladder has no drift shift and never needs ``(L, Q)``.
+        """
+        if not (self.has_score_tempering_stats or self.has_joint_tempering_stats):
+            return None
+
+        def _sum(tensor: torch.Tensor | None) -> float:
+            return 0.0 if tensor is None else float(tensor.sum().detach().cpu().item())
+
+        return PathStatSums(
+            eps_quadratic=_sum(self.step_eps_quadratic),
+            linear=_sum(self.step_score_linear),
+            quadratic=_sum(self.step_score_quadratic),
+            noise_dof=_sum(self.step_noise_dof),
         )
 
     @property
@@ -181,6 +253,8 @@ class TPSPath:
             step_logw=_mv(self.step_logw),
             step_score_linear=_mv(self.step_score_linear),
             step_score_quadratic=_mv(self.step_score_quadratic),
+            step_eps_quadratic=_mv(self.step_eps_quadratic),
+            step_noise_dof=_mv(self.step_noise_dof),
             step_tilt_logw=_mv(self.step_tilt_logw),
             ancestor_indices=_mv(self.ancestor_indices),
         )

@@ -1,0 +1,133 @@
+# Phase B (prod-resume): freeze at 50k, MBAR FES, resume same showcase_prod cell.
+#
+# Resume outputs/showcase_prod/{model}/{target}/opes_pt/ after Phase A (never-freeze prod).
+# Same seed, integrator, barrier, pace, and replica ladder as Phase A prod YAML.
+# Do NOT use oneopes_*_stage_b.yaml (fresh dir, different seed) for prod continuation.
+name: oneopes_kinase_dfg_score_tempering_prod_phase_b
+system:
+  benchmark: pilot
+  boltz_yaml: data/boltz_yamls/pilot/src_dfg.yaml
+  boltz_prep_dir: cache/boltz_prep/pilot
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/pilot
+  reference_states:
+    dfg_in: kinase_dfg_in
+    dfg_out: kinase_dfg_out
+  fes:
+    estimator: mbar
+    bias_epoch_stride: 2000
+    reweight_cv: rmsd_to_dfg_in
+    cv_names:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_cvs:
+    - rmsd_to_dfg_in
+    - rmsd_to_dfg_out
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 4.0
+    - 4.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.12
+    - 0.12
+    grid_min: 0.0
+    grid_max: 4.0
+    n_bins: 100
+    burnin_fraction: 0.2
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.2
+      profiles_1d:
+      - cv: rmsd_to_dfg_in
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      - cv: rmsd_to_dfg_out
+        grid_min: 0.0
+        grid_max: 4.0
+        n_bins: 100
+        sigma: 0.12
+      profiles_2d:
+      - cvs:
+        - rmsd_to_dfg_in
+        - rmsd_to_dfg_out
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 4.0
+        - 4.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.12
+        - 0.12
+        label: dfg_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - rmsd_to_dfg_in
+  - rmsd_to_dfg_out
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+    update_until: 50000
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.12
+    - 0.12
+    sigma_min:
+    - 0.05
+    - 0.05
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+  - kbt: 2.4943398
+    score_scale: 0.9
+  - kbt: 2.4943398
+    score_scale: 0.85
+  - kbt: 2.4943398
+    score_scale: 0.8
+  - kbt: 2.4943398
+    score_scale: 0.75
+  - kbt: 2.4943398
+    score_scale: 0.7
+  - kbt: 2.4943398
+    score_scale: 0.6

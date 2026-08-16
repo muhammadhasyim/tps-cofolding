@@ -42,13 +42,37 @@ Implemented in `oneopes_fes.reweight_log_weights_for_samples` as
 
 | Mode | Proposal | Exchange | Base model |
 |------|----------|----------|------------|
-| `score_tempering` | reverse-SDE Euler with score scale \(\gamma\) | cross-\(\gamma\) via \((L,Q)\) | reverse-SDE Euler (\(\gamma=1\)) |
+| `score_tempering` | churn mean shift \((\gamma-1)d_k\) at fixed variance | cross-\(\gamma\) via \((L,Q)\) | production Heun+churn (\(\gamma=1\)) |
+| `noise_tempering_edm` | churn variance \(c^2h_k\) at fixed drift | cross-\(c\) via \((E,L,Q,D)\) | production Heun+churn |
+| `fdt_tempering` | the same ladder written as \(T\to\tau T\) | cross-\(\tau\) | production Heun+churn |
+| `joint_tempering` | \(\eta_k\sim\mathcal N(s d_k,c^2h_kI)\), \(s=c^2\gamma-1\) | cross-\((\gamma,c)\) | production Heun+churn |
 | `cv_umbrella` | production Heun (untempered) + umbrella acceptance | isothermal Eq. 3 | production Heun |
 
 `cv_umbrella` alone cannot populate windows outside the prior support
 (trypsin IID max `funnel_proj` ≈ 1.2 nm). Use it after score tempering has
 opened the corridor, or combine with proposal tempering.
-| `noise_tempering_edm` | Heun+churn noise scale \(c\) | **disabled** (`exchange_interval=0`) | production Heun+churn |
+
+## `score_scale` is not a temperature
+
+It is worth being blunt about this, because the name invites the wrong reading.
+Tempering the *drift* alone, which is what `score_scale` does, breaks the
+fluctuation–dissipation relation: raising a temperature by \(\tau\) scales the
+diffusion by \(\tau\) and leaves the drift alone, so a rung that moves the drift
+at fixed variance is not sampling \(P_{\mathrm{model}}^{1/\tau}\), nor
+\(P_{\mathrm{model}}^{\gamma}\), nor any other escort of the model law. It is a
+Girsanov tilt of the proposal — legitimate, exactly reweightable, and *not* a
+thermodynamic state.
+
+`fdt_tempering` is the mode that does temper temperature: with
+\(c=\sqrt\tau\) and \(\gamma=1/\tau\) the drift multiplier \(c^2\gamma\) is
+exactly 1, so the drift is untouched and only the diffusion scales. The cost of
+that is the whole reason the two modes are not interchangeable: the drift tilt
+is priced by \(\tfrac12(\gamma-1)^2\sum_kQ_k\), which the \(c(\sigma)\) gate
+keeps small, while the temperature ladder is priced by
+\(\approx n_{\mathrm{churn}}D(c-1)^2\), which is extensive in the atom count.
+Usable \(\tau\) spacings are parts in a thousand, not percent. See
+`docs/score_tempering_reweighting.md` §8 and
+`evaluation.tps.tempering_ladder.plan_tempering_ladder`.
 
 Recommended production campaigns:
 

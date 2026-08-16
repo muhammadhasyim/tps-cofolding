@@ -178,6 +178,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument(
+        "--model-id",
+        default=None,
+        help="Boltz-chassis perturbation (e.g. confornet_phi); default from campaign YAML",
+    )
+    parser.add_argument(
         "--save-every",
         type=int,
         default=1,
@@ -192,14 +197,16 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = args.output.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     score_scale = float(args.score_scale)
+    model_id = None if args.model_id in (None, "", "boltz2") else str(args.model_id)
 
-    use_tempered = abs(score_scale - 1.0) > 1e-12
+    use_tempered = abs(score_scale - 1.0) > 1e-12 or model_id is not None
     if use_tempered:
         kernel, context = build_live_boltz_score_tempering_kernel(
             campaign,
             yaml_path=yaml_path,
             device=str(args.device),
             seed=int(args.seed),
+            model_id=model_id or args.model_id,
         )
     else:
         kernel, context = build_live_boltz_kernel(
@@ -256,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
             coords = _predict_tempered_coords_batch(
                 kernel,
                 n_draw,
-                score_scale=score_scale,
+                score_scale=1.0 if model_id is not None and abs(score_scale - 1.0) <= 1e-12 else score_scale,
                 n_live=n_live,
             )
         else:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -17,7 +17,9 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid,
     fes_reweight_grid_kbt,
 )
+from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
+from tps_cofolding.physics.tilt import PathStatSums
 from tps_cofolding.utils.atomic_json import atomic_write_json
 
 __all__ = [
@@ -29,11 +31,37 @@ __all__ = [
     "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
     "normalize_log_weights_per_replica",
+    "pooled_fes_filename",
     "reweight_ess_summary",
     "reweight_log_weights_for_samples",
     "samples_to_arrays",
+    "should_normalize_per_replica",
     "write_pooled_reweight_fes",
 ]
+
+#: Pooled reweight-FES filename per replica mode. Every path-tempered ladder
+#: pools across rungs; ``fdt_tempering`` is a variance ladder and so shares the
+#: noise consumer's filename.
+_POOLED_FES_FILENAMES: dict[str, str] = {
+    "score_tempering": "all_replicas_score_reweight_fes.json",
+    "noise_tempering_edm": "all_replicas_noise_reweight_fes.json",
+    "fdt_tempering": "all_replicas_noise_reweight_fes.json",
+    "joint_tempering": "all_replicas_joint_reweight_fes.json",
+}
+
+#: Written when replicas differ only through the bias, so there is no pooled
+#: multi-rung ensemble to reconstruct.
+REPLICA0_FES_FILENAME = "replica0_reweight_fes.json"
+
+
+#: Path-summed joint-tempering statistics carried on a sample. Present only
+#: for runs started after these were persisted; ``None`` on older data.
+PATH_STAT_FIELDS = (
+    "path_eps_quadratic",
+    "path_score_linear",
+    "path_score_quadratic",
+    "path_noise_dof",
+)
 
 
 @dataclass(frozen=True)
@@ -51,6 +79,22 @@ class ReplicaCVSample:
     clash_count: float | None = None
     mean_plddt: float | None = None
     ligand_iptm: float | None = None
+    path_eps_quadratic: float | None = None
+    path_score_linear: float | None = None
+    path_score_quadratic: float | None = None
+    path_noise_dof: float | None = None
+
+    @property
+    def stat_sums(self) -> PathStatSums | None:
+        """Sufficient statistics for rescoring this sample at any rung."""
+        if self.path_score_linear is None or self.path_score_quadratic is None:
+            return None
+        return PathStatSums(
+            eps_quadratic=float(self.path_eps_quadratic or 0.0),
+            linear=float(self.path_score_linear),
+            quadratic=float(self.path_score_quadratic),
+            noise_dof=float(self.path_noise_dof or 0.0),
+        )
 
 
 @dataclass(frozen=True)
@@ -67,6 +111,14 @@ class Replica0Sample:
     clash_count: float | None = None
     mean_plddt: float | None = None
     ligand_iptm: float | None = None
+    path_eps_quadratic: float | None = None
+    path_score_linear: float | None = None
+    path_score_quadratic: float | None = None
+    path_noise_dof: float | None = None
+
+
+def _opt_float(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 def filter_replica_samples(
@@ -92,6 +144,7 @@ def filter_replica_samples(
                 clash_count=item.clash_count,
                 mean_plddt=item.mean_plddt,
                 ligand_iptm=item.ligand_iptm,
+                **{name: getattr(item, name) for name in PATH_STAT_FIELDS},
             )
         elif isinstance(item, dict):
             lpw = item.get("log_path_weight")
@@ -113,6 +166,7 @@ def filter_replica_samples(
                 clash_count=float(cc) if cc is not None else None,
                 mean_plddt=float(mp) if mp is not None else None,
                 ligand_iptm=float(li) if li is not None else None,
+                **{name: _opt_float(item.get(name)) for name in PATH_STAT_FIELDS},
             )
         else:
             continue
@@ -182,6 +236,41 @@ def _resolve_tempering_mode(
     return next(iter(modes)) if modes else None
 
 
+def _reweight_mode_label(rows: Sequence[ReplicaCVSample]) -> str:
+    """Mode name to report in FES metadata for a set of samples."""
+    if has_score_tempering_metadata(rows):
+        return "score_tempering"
+    if has_noise_tempering_metadata(rows):
+        return "noise_tempering_edm"
+    mode = _resolve_tempering_mode(rows)
+    if mode in PATH_TEMPERING_MODES and all(
+        row.log_path_weight is not None for row in rows
+    ):
+        return str(mode)
+    return "cv_tempering"
+
+
+def should_normalize_per_replica(tempering_mode: str | None) -> bool:
+    """Whether pooling across rungs needs each replica's mass equalized.
+
+    True for every mode in :data:`PATH_TEMPERING_MODES`. Those rungs sample
+    different path laws, so their weights carry rung-specific normalization
+    offsets that would otherwise let one rung own the pooled estimate. Modes
+    that differ only through the bias share a single law and must not be
+    renormalized, which would discard their real relative weights.
+    """
+    return tempering_mode in PATH_TEMPERING_MODES
+
+
+def pooled_fes_filename(tempering_mode: str | None) -> str:
+    """Canonical reweight-FES filename for a replica mode.
+
+    Bias-only modes get :data:`REPLICA0_FES_FILENAME` because they have no
+    pooled multi-rung ensemble to write.
+    """
+    return _POOLED_FES_FILENAMES.get(str(tempering_mode), REPLICA0_FES_FILENAME)
+
+
 def normalize_log_weights_per_replica(
     log_weights: np.ndarray,
     replica_indices: np.ndarray | Sequence[int],
@@ -230,20 +319,20 @@ def reweight_log_weights_for_samples(
     if not rows:
         return np.empty(0, dtype=np.float64)
     mode = tempering_mode or _resolve_tempering_mode(rows)
-    if mode in {"score_tempering", "noise_tempering_edm"}:
+    if mode in PATH_TEMPERING_MODES:
         weights: list[float] = []
         for row in rows:
             if row.log_path_weight is None:
-                if mode == "score_tempering":
-                    scale = row.replica_score_scale
-                    if scale is not None and abs(float(scale) - 1.0) > 1e-12:
-                        raise ValueError(
-                            "score_tempering sample missing log_path_weight for "
-                            f"non-base replica (score_scale={scale})",
-                        )
-                elif mode == "noise_tempering_edm":
+                # A score-tempering base rung legitimately carries no weight;
+                # every other tempered rung must.
+                scale = row.replica_score_scale
+                base_rung = mode == "score_tempering" and (
+                    scale is None or abs(float(scale) - 1.0) <= 1e-12
+                )
+                if not base_rung:
                     raise ValueError(
-                        "noise_tempering_edm sample missing log_path_weight",
+                        f"{mode} sample missing log_path_weight"
+                        + (f" for non-base replica (score_scale={scale})" if scale is not None else ""),
                     )
             path_w = 0.0 if row.log_path_weight is None else float(row.log_path_weight)
             # Prefer static frozen bias for production reweighting when present.
@@ -264,7 +353,7 @@ def reweight_log_weights_for_samples(
             ],
             dtype=np.float64,
         )
-    if normalize_per_replica and mode in {"score_tempering", "noise_tempering_edm"}:
+    if normalize_per_replica and mode in PATH_TEMPERING_MODES:
         ridx = np.asarray([int(row.replica_idx) for row in rows], dtype=np.int64)
         log_w = normalize_log_weights_per_replica(log_w, ridx)
     return log_w
@@ -372,13 +461,7 @@ def compute_samples_reweight_fes_2d(
         "n_used": int(cv.shape[0]),
         "n_total": n_total,
         "ess": ess,
-        "reweight_mode": (
-            "score_tempering"
-            if has_score_tempering_metadata(rows)
-            else "noise_tempering_edm"
-            if has_noise_tempering_metadata(rows)
-            else "cv_tempering"
-        ),
+        "reweight_mode": _reweight_mode_label(rows),
         "kbt0": float(kbt0),
     }
 
@@ -493,6 +576,68 @@ def compute_replica0_reweight_fes(
     return out
 
 
+def _mbar_pooled_weights(
+    rows: Sequence[ReplicaCVSample],
+    *,
+    burnin_fraction: float,
+    replica_ladder: Sequence[Mapping[str, Any]] | None,
+    sample_epochs: Sequence[int] | None,
+    bias_kbt_fn: Any,
+) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
+    """Solve MBAR over the retained rows, or explain why it could not be done.
+
+    Burn-in is applied *before* the solve rather than after: MBAR's state
+    occupancies ``N_k`` are part of the estimator, so discarded samples must
+    not be counted into them.
+
+    Returns
+    -------
+    tuple
+        Full-length log weights (``-inf`` through the burn-in), the diagnostic
+        keys to merge into the FES payload, and a fallback reason when the
+        solve was not possible.
+    """
+    # Deferred: mbar_states imports the sample types from this module, so a
+    # top-level import here would close the cycle.
+    from tps_cofolding.evaluation.tps.mbar_states import (
+        MissingPathStatistics,
+        solve_pooled_mbar,
+    )
+
+    if not replica_ladder:
+        return None, {}, "no resolved replica ladder available for MBAR states"
+
+    n = len(rows)
+    start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+    kept = rows[start:]
+    if not kept:
+        return None, {}, f"burn-in ({burnin_fraction:.0%}) discards all {n} samples"
+    epochs = None if sample_epochs is None else list(sample_epochs)[start:]
+
+    try:
+        result = solve_pooled_mbar(
+            kept,
+            ladder=replica_ladder,
+            sample_epochs=epochs,
+            bias_kbt_fn=bias_kbt_fn,
+        )
+    except (MissingPathStatistics, ValueError) as exc:
+        return None, {}, str(exc)
+
+    log_w = np.full(n, -np.inf, dtype=np.float64)
+    log_w[start:] = result.log_weights
+    diagnostics = {
+        "mbar_free_energies_kbt": result.free_energies.tolist(),
+        "mbar_ess_over_n": float(result.ess_over_n),
+        "mbar_overlap_min": float(result.overlap_min),
+        "mbar_n_states": int(result.states.n_states),
+        "mbar_n_samples_per_state": result.states.n_k.astype(int).tolist(),
+        "mbar_converged": bool(result.solution.converged),
+        "mbar_gradient_norm": float(result.solution.gradient_norm),
+    }
+    return log_w, diagnostics, None
+
+
 def write_pooled_reweight_fes(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
     *,
@@ -507,23 +652,71 @@ def write_pooled_reweight_fes(
     period: float | None = None,
     tempering_mode: str | None = None,
     normalize_per_replica: bool = True,
+    estimator: str = "per_replica",
+    replica_ladder: Sequence[Mapping[str, Any]] | None = None,
+    sample_epochs: Sequence[int] | None = None,
+    bias_kbt_fn: Any = None,
+    adiabaticity: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Write canonical pooled (or replica-0) 1-D reweight FES JSON.
 
     Used both at study end and from the checkpoint hook so live runs expose
     ``all_replicas_*_reweight_fes.json`` without waiting for completion.
+
+    Parameters
+    ----------
+    estimator :
+        ``"per_replica"`` (default) gives every rung equal total weight.
+        ``"mbar"`` solves the multi-state estimator over ``(rung, epoch)``
+        states instead; see
+        :mod:`tps_cofolding.evaluation.tps.mbar_states`. The default is
+        deliberately unchanged so runs already in flight keep their outputs.
+    replica_ladder, sample_epochs, bias_kbt_fn :
+        MBAR inputs; see
+        :func:`~tps_cofolding.evaluation.tps.mbar_states.build_reduced_potential_matrix`.
+        Ignored under the per-replica estimator.
+    adiabaticity :
+        Report from
+        :func:`~tps_cofolding.evaluation.tps.bias_epochs.adiabaticity_report`,
+        recorded verbatim so epoch-MBAR results carry their own validity check.
+
+    Notes
+    -----
+    When ``estimator="mbar"`` cannot be honoured -- no ladder, or samples that
+    predate the persisted path statistics -- the writer falls back to the
+    per-replica estimator and records ``estimator_fallback_reason`` rather than
+    failing the run or silently producing a different surface.
     """
+    if estimator not in ("per_replica", "mbar"):
+        raise ValueError(
+            f"estimator must be 'per_replica' or 'mbar'; got {estimator!r}",
+        )
     rows = filter_replica_samples(samples)
     if not rows:
         return None
     mode = tempering_mode or _resolve_tempering_mode(rows)
-    path_log_w = reweight_log_weights_for_samples(
-        rows,
-        kbt0=float(kbt),
-        tempering_mode=mode,
-        normalize_per_replica=bool(normalize_per_replica)
-        and mode in {"score_tempering", "noise_tempering_edm"},
-    )
+
+    extra: dict[str, Any] = {}
+    fallback_reason: str | None = None
+    path_log_w: np.ndarray | None = None
+    if estimator == "mbar":
+        path_log_w, extra, fallback_reason = _mbar_pooled_weights(
+            rows,
+            burnin_fraction=float(burnin_fraction),
+            replica_ladder=replica_ladder,
+            sample_epochs=sample_epochs,
+            bias_kbt_fn=bias_kbt_fn,
+        )
+    if path_log_w is None:
+        path_log_w = reweight_log_weights_for_samples(
+            rows,
+            kbt0=float(kbt),
+            tempering_mode=mode,
+            normalize_per_replica=(
+                bool(normalize_per_replica) and mode in PATH_TEMPERING_MODES
+            ),
+        )
+
     fes_summary = compute_replica0_reweight_fes(
         rows,
         cv_index=int(cv_index),
@@ -536,15 +729,30 @@ def write_pooled_reweight_fes(
         period=float(period) if period is not None else None,
         log_weights=path_log_w,
     )
-    ess_meta = reweight_ess_summary(
-        rows,
-        kbt0=float(kbt),
-        tempering_mode=mode,
-        normalize_per_replica=bool(normalize_per_replica),
-    )
-    fes_summary.update(ess_meta)
+    try:
+        fes_summary.update(
+            reweight_ess_summary(
+                rows,
+                kbt0=float(kbt),
+                tempering_mode=mode,
+                normalize_per_replica=bool(normalize_per_replica),
+            ),
+        )
+    except ValueError:
+        # MBAR rebuilds each rung's weight from the persisted path statistics,
+        # so it does not need the collapsed log_path_weight that the
+        # per-replica summary insists on. Losing the side-by-side ESS
+        # comparison is not a reason to lose the surface.
+        if not (estimator == "mbar" and fallback_reason is None):
+            raise
     fes_summary["tempering_mode"] = mode
     fes_summary["normalize_per_replica"] = bool(normalize_per_replica)
+    fes_summary["estimator"] = "per_replica" if fallback_reason else estimator
+    if fallback_reason is not None:
+        fes_summary["estimator_fallback_reason"] = fallback_reason
+    fes_summary.update(extra)
+    if adiabaticity is not None:
+        fes_summary["adiabaticity"] = dict(adiabaticity)
     path = Path(out_path)
     atomic_write_json(
         path,

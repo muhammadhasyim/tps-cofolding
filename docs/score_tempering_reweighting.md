@@ -1,9 +1,13 @@
 # Path reweighting for tempered Boltz sampling
 
-Derivations for the `replicas.mode: noise_tempering_edm` OneOPES mode: each
-replica keeps the **production** Boltz Heun+churn map `F_θ` byte-identical and
-changes only the variance of the EDM churn-noise proposal. Path-space importance
+Derivations for the tempered OneOPES modes. Every replica keeps the
+**production** Boltz Heun+churn map `F_θ` byte-identical and changes only the
+churn-noise proposal — its variance, its mean, or both. Path-space importance
 weights map tempered samples back to the base generative law for FES estimation.
+
+Sections 3 and 7 cover the two single-knob modes as they were built; §8 states
+the joint \((\gamma,c)\) family that contains them, which is where the
+fluctuation–dissipation derivation and the current formula live.
 
 > LaTeX parity: `notes/score_tempering_reweighting.tex` (PDF via `notes/Makefile`).
 
@@ -95,7 +99,9 @@ At \(c=1\): byte-identical to production Heun+churn (exact parity).
 ### Limitation
 
 Global variance tempering in high-\(d\) atomistic systems concentrates
-\(\|Z\|^2\); weights can degenerate (low ESS). Use mild \(c\) near 1 and monitor ESS.
+\(\|Z\|^2\); weights can degenerate (low ESS). The usable spacing is
+\(c-1\lesssim(n_{\mathrm{churn}}D)^{-1/2}\), a few parts in a thousand for an
+atomistic system — see §8.
 
 ## 4. TPS + OPES
 
@@ -147,8 +153,10 @@ Swapping paths between \(c_i\neq c_j\) requires cross-likelihood ratios:
 W_{c_i}(\mathbf X_i)+W_{c_j}(\mathbf X_j)-W_{c_i}(\mathbf X_j)-W_{c_j}(\mathbf X_i).
 \]
 
-v1 uses `exchange_interval: 0` (independent replicas). The validator rejects
-non-zero exchange intervals until cross-\(c\) rescoring exists.
+This is implemented — see §8. Paths now store the statistics that make
+\(W_{c}(\mathbf X)\) computable at any \(c\), so `noise_tempering_edm` no longer
+requires `exchange_interval: 0`; it requires one rung at \(c=1\) to supply
+base-law samples for the FES.
 
 ## 7. Reverse-SDE score tempering (implemented)
 
@@ -159,14 +167,355 @@ integration stops at \(\sigma_{\min}\); a shared deterministic terminal denoise
 follows with \(L=Q=0\). Paths store rescorable \((L_k,Q_k)\) statistics for
 cross-\(\gamma\) replica exchange.
 
+## 8. Joint \((\gamma,c)\) tempering and the fluctuation–dissipation ladder
+
+Sections 3 and 7 describe two knobs that were implemented independently: a mean
+shift on the churn noise (\(\gamma\), fixed variance) and a variance scale
+(\(c\), fixed drift). They are the two edges of one two-parameter family, and
+writing them that way is what makes a path rescorable across \(c\).
+
+### The family
+
+Let \(d_k=c(\sigma_k)\,h_k\,s_\theta(X_k,\sigma_k)\) be the gated drift
+direction already used by score tempering, and let the base churn draw be
+\(\eta_k\sim\mathcal N(0,h_k I)\). A rung at \((\gamma,c)\) draws
+
+\[
+\eta_k\sim\mathcal N(s\,d_k,\;c^2 h_k I),
+\qquad
+\boxed{s=c^2\gamma-1}.
+\]
+
+The drift *multiplier* relative to the base kernel is \(c^2\gamma\): scaling the
+diffusion by \(c^2\) scales the drift a rung applies by the same factor, so
+\(\gamma\) is the target exponent and \(s\) is what the sampler actually adds.
+Both existing modes are corners of this square:
+
+| Mode | \((\gamma,c)\) | \(s\) | What moves |
+|------|----------------|-------|------------|
+| `score_tempering` | \((\gamma,1)\) | \(\gamma-1\) | drift only |
+| `noise_tempering_edm` | \((1/c^2,c)\) | \(0\) | variance only |
+| `fdt_tempering` | \((1/\tau,\sqrt\tau)\) | \(0\) | temperature \(T\to\tau T\) |
+| `joint_tempering` | \((\gamma,c)\) | \(c^2\gamma-1\) | both, independently |
+
+### Why \(s=0\) is the thermodynamic ladder
+
+For overdamped Langevin dynamics on a fixed potential, the Einstein relation
+ties the diffusion constant to the temperature, \(D=k_BT/(m\zeta)\). Raising the
+temperature to \(\tau T\) at fixed friction gives \(D\to\tau D\), so the noise
+variance per step becomes \(\tau h\) while the drift
+\((D/k_BT)(-\nabla U)=-\nabla U/(m\zeta)\) is *unchanged*. The stationary law is
+\(p^{1/\tau}\).
+
+Expressed against the base kernel, "variance \(\tau h\), drift unchanged" means
+the drift multiplier is \(1\), i.e. \(c^2\gamma=1\) with \(c=\sqrt\tau\) and
+\(\gamma=1/\tau\) — exactly \(s=0\). So `fdt_tempering` and
+`noise_tempering_edm` are the same ladder, parameterized by \(\tau\) and by
+\(c=\sqrt\tau\) respectively.
+
+The converse is the point worth stating plainly: `score_tempering` moves the
+drift while leaving the variance alone, which is not any temperature. It is a
+Girsanov tilt whose weight we compute exactly; it is not \(p^\gamma\) and it is
+not \(p^{1/\tau}\).
+
+On the Heun+churn kernel the churn step is not a Langevin step of a fixed
+potential, so "temperature" here names the drift/variance relation, not a
+thermodynamic state of the model. The Radon–Nikodym weight below is exact
+regardless, because it only compares two Gaussians with a shared, unchanged
+\(F_\theta\).
+
+### The unified weight
+
+Against the base law, the exact per-step log weight
+\(\log W_k=\log\frac{d\mathcal N(0,h_kI)}{d\mathcal N(s d_k,c^2h_kI)}(\eta_k)\)
+expands into four frozen statistics:
+
+\[
+\boxed{
+\log W_k(\gamma,c)=D_k\log c+\tfrac12(c^{-2}-1)E_k-\frac{s}{c^2}L_k
++\frac{s^2}{2c^2}Q_k
+}
+\]
+
+\[
+E_k=\frac{\|\eta_k\|^2}{h_k},\quad
+L_k=\frac{\eta_k\cdot d_k}{h_k},\quad
+Q_k=\frac{d_k\cdot d_k}{h_k},\quad
+D_k=3n_{\mathrm{real}}.
+\]
+
+Two reductions, both exact rather than approximate, and both asserted in
+`tests/test_physics_tilt.py`:
+
+- \(c=1\): \(\log W_k=-(\gamma-1)L_k+\tfrac12(\gamma-1)^2Q_k\), the §7 formula.
+- \(s=0\): \(\log W_k=D_k\log c+\tfrac12(1-c^2)\|Z_k\|^2\), the §3 formula.
+
+Because \((E_k,L_k,Q_k,D_k)\) depend only on the *realized* \(\eta_k\) and the
+\(d_k\) it was drawn against, a stored path can be scored at any
+\((\gamma,c)\) — including rungs it was never sampled at. That is what makes the
+cross-\(c\) exchange of §5 well posed: `attempt_replica_swap` exchanges whole
+`TPSPath` objects, i.e. the extended state \((\mathbf X,\boldsymbol\eta)\), so
+every term is a rescoring of frozen noise rather than a change of variables
+through the Heun map.
+
+### Ladder spacing is the practical constraint
+
+The per-step divergence of a rung from the base law is exactly
+
+\[
+\mathrm{KL}_k=\tfrac12 D_k\!\left(c^2-1-2\log c\right)+\tfrac12 s^2Q_k
+\;\approx\; D_k (c-1)^2 ,
+\]
+
+and the log-weight variance is
+\(\operatorname{Var}\log W=s^2c^2Q+\tfrac12 D(1-c^2)^2\), giving
+\(\mathrm{ESS}/n\approx e^{-\operatorname{Var}\log W}\).
+
+The variance term is extensive in the system size while the drift term is not.
+A ladder holding \(\mathrm{KL}\approx1\) per rung therefore needs
+
+\[
+c-1\;\lesssim\;\left(n_{\mathrm{churn}}D\right)^{-1/2},
+\]
+
+which for \(D=3000\) and 50 churn steps is \(c-1\lesssim0.003\), i.e.
+\(\tau-1\lesssim0.006\). Ladders drawn by hand at "one or two percent" are an
+order of magnitude too wide. Use
+`evaluation.tps.tempering_ladder.plan_tempering_ladder` to emit a geometric
+\(\tau\) ladder at a target per-rung KL, and
+`estimate_tempering_kl` / `estimate_log_weight_variance` to price a rung against
+a path you already have.
+
+### Example ladder
+
+```yaml
+replicas:
+  mode: fdt_tempering
+  exchange_interval: 1
+  configs:
+    - {kbt: 2.4943398, temperature_scale: 1.000}
+    - {kbt: 2.4943398, temperature_scale: 1.004}
+    - {kbt: 2.4943398, temperature_scale: 1.008}
+```
+
+## 9. Multi-state pooling with MBAR
+
+Sections 4 and 8 give each sample a weight against the base law, but they do
+not say how to combine samples from rungs that overlap. The pooled FES writer
+has so far normalized every rung to unit total mass before pooling
+(`normalize_per_replica`), which gives a rung that contributed almost nothing
+the same influence as one that carried the run. That is a choice of prior on
+the rungs rather than an estimator. This section states the multi-state estimator
+that replaces it, the conditions under which it is valid, and what the run has
+to record for it to be available at all.
+
+### Reduced potentials are analytic here
+
+Take the untempered unbiased path law \(P_1\) as the reference measure. Rung
+\(i\) running under bias epoch \(b\) samples \(P_i e^{-\beta V_{i,b}}\), so its
+density against the reference is
+
+\[
+\frac{\mathrm d\left(P_i e^{-\beta V_{i,b}}\right)}{\mathrm dP_1}
+= e^{-\tilde u_{i,b}},
+\qquad
+\boxed{\tilde u_{i,b}(\mathbf X)=\log W_i(\mathbf X)+\beta V_{i,b}(\mathbf X)},
+\qquad \tilde u_0\equiv 0,
+\]
+
+with \(\log W_i=\log(\mathrm dP_1/\mathrm dP_i)\) the §8 path weight. Reading
+\(\tilde u\) as an MBAR reduced potential makes the base state vanish by
+construction, and the shared \(-\log P_1(\mathbf X)\) never appears because
+MBAR is invariant under a per-sample offset applied to every state. The
+base-state weights are then
+
+\[
+w_n^{(0)}\;\propto\;\frac{1}{\sum_{i,b}N_{i,b}\,e^{\,f_{i,b}-\tilde u_{i,b}(\mathbf X_n)}},
+\]
+
+with \(\{f_{i,b}\}\) the solution of the Tan (2004) / Shirts and Chodera (2008)
+convex problem
+\(\Phi(f)=\sum_n\log\sum_k N_k e^{f_k-u_{kn}}-\sum_k N_k f_k\).
+
+What makes this cheap rather than merely correct is §8. Evaluating
+\(\tilde u_{i,b}\) at a sample drawn by rung \(j\neq i\) needs
+\(\log W_i(\mathbf X_n)\), which is a rescoring of frozen noise: the four sums
+\((E,L,Q,D)\) determine it at every \((\gamma,c)\). No trajectory is re-run,
+re-scored through the network, or even retained. The full \(K\times N\)
+cross-evaluation matrix comes from four floats per sample plus the bias.
+
+Setting \(K=1\) recovers §4 exactly rather than approximately:
+\(w_n\propto e^{\tilde u_i}=e^{\log W_i+\beta V_i}\), which is
+`reweight_log_weights_for_samples`. That reduction is asserted in
+`tests/test_mbar_states.py` and is the regression test that pins the sign
+convention.
+
+### `bias_scale` is applied by the estimator, not by the recorded sample
+
+A rung with `bias_scale` \(=a\) runs under \(aV\) (the letter \(s\) is already
+the drift shift of §8): `ScaledExploreBias` raises the OPES acceptance factor
+to the power \(a\), so its stationary law carries
+\(e^{-\beta aV}\). What the sample records is \(\beta V\) unscaled, because
+`evaluate_bias_kbt` reads through the wrapper to the shared inner bias. Storing
+the unscaled potential is the right choice, since the scale belongs to the rung
+and one shared kernel set then serves every rung, and \(\tilde u_{i,b}\) above
+multiplies it back in per state.
+
+The per-replica estimator does not, and spends `explore_bias_kbt` as if it were
+the whole log weight. On a rung with \(a\neq1\) it is therefore short by
+\((a-1)\beta V\) per sample. Per-rung normalization cannot absorb that, because
+the deficit depends on the configuration rather than being a constant offset:
+the rung's reweighted ensemble is reshaped, not merely rescaled. Production
+score-tempering ladders for chignolin, cryptic and 1a9u run \(a\) up to 1.6,
+and OPES-Explore biases of several \(k_BT\) put the deficit in the same range
+as the barriers being measured. `tests/test_bias_scale_reweighting.py` pins
+both conventions and demonstrates the resulting bias on a Gaussian rung where
+the answer is known in closed form. The per-replica estimator is left as it
+is; MBAR is the fix.
+
+### Estimator hierarchy
+
+Freeze then sample is the preferred production setup. Once deposition stops
+(`update_until`), the bias is genuinely static, the run has one epoch, and the
+epoch approximation below is not an approximation at all. `frozen_bias_kbt` is
+recorded precisely so this case is identifiable after the fact.
+
+Epoch MBAR is the fallback for runs that adapted throughout, and it buys back
+the samples that a freeze would have discarded. Every path-tempering mode
+deposits into one shared kernel set (`_build_shared_explore_stacks` for
+`fdt_tempering`, `joint_tempering` and `noise_tempering_edm`, and
+`_build_score_tempering_stacks` for `score_tempering`), so the
+epoch dimension holds one kernel set per epoch rather than one per
+\((i,b)\) pair, and rungs differ within an epoch only by their `bias_scale`.
+States are the product \((\text{rung},\text{epoch})\).
+
+Per-MC-step states were considered and rejected. One observation per state
+leaves every \(N_k=1\), which is ill-conditioned, and it does not address the
+underlying problem: the samples are not equilibrium samples of any of those
+Hamiltonians, so refining the state grid does not make the estimator exact.
+
+### When epochs are allowed
+
+Treating an adaptive run as a sequence of fixed biases is wrong in principle.
+The error is controlled by a tracking argument rather than by any property of
+the bias alone. Writing \(\epsilon_t\) for the distance between the sampler's
+law and the stationary law of the instantaneous bias, one sweep contracts the
+old lag by the relaxation factor \(\rho\) and adds whatever the bias moved
+meanwhile,
+
+\[
+\epsilon_{t+1}\le\rho\,\epsilon_t+\dot\delta_t
+\quad\Longrightarrow\quad
+\epsilon\lesssim\frac{\dot\delta}{1-\rho}\approx\dot\delta\,\tau_{\rm int}.
+\]
+
+The criterion is a ratio of timescales. A bias that lurches is acceptable if
+the sampler relaxes faster still, and a bias that barely moves is not
+acceptable if the sampler never decorrelates. Per epoch boundary,
+
+\[
+\hat\epsilon_b=\delta_b\,\frac{\tau_{\rm int}}{\Delta t_b},
+\qquad
+\delta_b=\beta\sup_{\mathrm{CV}}\left\lvert V_{b+1}-V_b\right\rvert ,
+\]
+
+with the supremum taken over occupied CVs (unvisited regions cannot contribute
+lag), \(\Delta t_b\) the epoch length in MC steps, and \(\tau_{\rm int}\) the
+slowest per-replica CV autocorrelation time by Sokal windowing. Worst case
+across rungs is used rather than typical, since one stuck rung invalidates the
+pooled estimate. `adiabaticity_report` emits \(\delta_b\), \(\hat\epsilon_b\),
+their maxima, \(\tau_{\rm int}\) and an `adiabatic_ok` flag against a default
+threshold of \(0.5\,k_BT\), and the report is written into the FES JSON so an
+epoch-MBAR surface always carries its own validity check.
+
+### Using it
+
+MBAR is opt-in and the per-replica default is unchanged, so runs in flight keep
+their outputs byte for byte.
+
+```yaml
+study:
+  fes:
+    estimator: mbar        # default: per_replica
+    bias_epoch_stride: 200 # MC steps between archived kernel snapshots
+```
+
+Snapshots land in `bias_epochs/` in the run root rather than in a generation
+directory, because `keep_last` prunes generations and an epoch's bias is needed
+long after its generation is gone. They hold kernels only, so they are small.
+
+The FES JSON gains `estimator`, `mbar_free_energies_kbt`, `mbar_ess_over_n`,
+`mbar_overlap_min`, `mbar_n_states`, `mbar_n_samples_per_state`,
+`mbar_converged`, `mbar_gradient_norm` and `adiabaticity`. When MBAR cannot be
+honoured, because no resolved ladder reached the writer or the samples predate
+the persisted statistics, the writer falls back to the per-replica estimator
+and records `estimator_fallback_reason` rather than failing the run or quietly
+producing a different surface. Read `mbar_overlap_min` before trusting the
+result: a zero there means the ladder is broken and no estimator can repair it.
+
+`scripts/mbar_fes_from_checkpoints.py` re-solves everything after the fact from
+a finished run's CV dumps and `bias_epochs/`, with `--epoch-group` setting how
+many archived snapshots collapse into one state. Epoch length is therefore an
+analysis choice rather than a sampling choice.
+
+### Showcase prod: Phase A → Phase B workflow
+
+Publication-quality score-tempering FES for the showcase prod track uses a
+**two-phase** design in the **same** cell directory
+(`outputs/showcase_prod/{model}/{target}/opes_pt/`):
+
+| Phase | YAML | Budget | Bias | FES |
+|-------|------|--------|------|-----|
+| **A (explore)** | `oneopes_*_score_tempering_prod.yaml` | 50k MC rounds | `update_until: null` — continuous deposition | Kernel-STATE 4-panel (diagnostic only) |
+| **B (produce)** | `oneopes_*_score_tempering_prod_phase_b.yaml` | 100k total | Freeze at 50k (`update_until: 50000`) | MBAR on post-resume samples |
+
+Phase B **resumes in place** (`checkpoint.resume: auto`) with the same seed,
+integrator, barrier, pace, and replica ladder as Phase A. On resume, the driver
+patches YAML `update_until` onto the restored OPES bias graph (checkpoint bias
+state otherwise overrides YAML).
+
+Submit Phase B only after Phase A reaches 50k:
+
+```bash
+bash scripts/slurm/submit_showcase_prod_phase_b.sh
+```
+
+Watchdog (`scripts/showcase_watchdog_status.py`) flags cells with
+`ready_for_phase_b` when `step >= 50000` and no `spb_*` job is queued, and
+gates Phase B on `path_eps_quadratic`, `replica_ladder`, `mbar_overlap_min > 0`,
+and `adiabatic_ok`.
+
+**Do not** use `scripts/slurm/submit_showcase_stage_b.sh` for prod continuation:
+that script starts fresh directories under `outputs/showcase_stage_b/` with
+different seeds and is not compatible with Phase A checkpoints.
+
+### What cannot be retrofitted
+
+The sufficient statistics are properties of the realized noise, and they are
+gone once the path is. `ReplicaCVSample` stored only the collapsed
+`log_path_weight` before this landed, so runs started earlier cannot be
+upgraded by any amount of post-processing. MBAR applies to runs started or
+resumed after the fields existed; everything else stays on per-replica pooling.
+
 ## 6. Code map
 
 | Piece | Location |
 |-------|----------|
+| Drift shift \(s=c^2\gamma-1\) | `physics/tilt.drift_shift_scale` |
+| Joint weight from stats | `physics/tilt.joint_tempering_log_weight_from_stats` |
 | Churn noise scaling + per-step \(\log W_k\) | `backends/boltz/gpu_core.py` |
 | Weight helper | `backends/boltz/edm_sampler.noise_tempering_log_increment` |
 | Path accumulation | `evaluation/tps/kernel.TPSPath.step_logw` |
+| Rescorable statistics | `TPSPath.step_score_linear/_quadratic`, `step_eps_quadratic`, `step_noise_dof` |
+| Path sums \((E,L,Q,D)\) | `TPSPath.stat_sums`, `physics/tilt.PathStatSums` |
+| Weight from path sums | `physics/tilt.joint_tempering_log_weight_from_sums` |
+| MBAR solver | `physics/mbar.py` |
+| Reduced potentials \(\tilde u_{i,b}\) | `evaluation/tps/mbar_states.py` |
+| Bias epochs + adiabaticity | `evaluation/tps/bias_epochs.py` |
+| Resolved ladder \((\gamma,c,\text{bias\_scale})\) | `evaluation/tps/replica_config.resolved_replica_ladder` |
+| Post-hoc MBAR rebuild | `scripts/mbar_fes_from_checkpoints.py` |
 | TPS splice | `evaluation/tps/loop._splice_path` |
+| \((\gamma,c)\) resolution | `evaluation/tps/replica_config.resolve_tempering_params` |
+| Ladder cost + planning | `evaluation/tps/tempering_ladder.py` |
 | Sample + FES | `evaluation/tps/oneopes_fes.py` |
-| Config | `replicas.mode: noise_tempering_edm`, `noise_scale` per replica |
-| Campaign | `data/campaigns/studies/oneopes_trypsin_noise_tempering.yaml` |
+| Config | `replicas.mode`: `score_tempering`, `noise_tempering_edm`, `fdt_tempering`, `joint_tempering` |

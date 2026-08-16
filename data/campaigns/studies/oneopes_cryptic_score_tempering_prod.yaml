@@ -1,0 +1,139 @@
+# Prod-track cryptic apo/holo, budgeted for 50k rounds: never-freeze continuous deposition.
+#
+# barrier=50 kJ/mol (OneOPES rule-of-thumb for cryptic-pocket opening); retune from checkpoints.
+# Reweighting uses burn-in discard; no hard update_until freeze.
+# integrator MUST stay heun (reverse_sde_euler inflates Girsanov cost).
+name: oneopes_cryptic_score_tempering_prod
+system:
+  benchmark: pilot
+  boltz_yaml: data/boltz_yamls/pilot/eftu_cryptic.yaml
+  boltz_prep_dir: cache/boltz_prep/pilot
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+study:
+  seed: 20260724
+  reshuffle_prob: 0.35
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: cache/bm_targets/pilot
+  reference_states:
+    apo: cryptic_apo
+    holo: cryptic_holo
+  fes:
+    reweight_cv: rmsd_to_apo
+    cv_names:
+    - rmsd_to_apo
+    - rmsd_to_holo
+    dump_cvs:
+    - rmsd_to_apo
+    - rmsd_to_holo
+    dump_grid_min:
+    - 0.0
+    - 0.0
+    dump_grid_max:
+    - 2.5
+    - 2.5
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.15
+    - 0.15
+    grid_min: 0.0
+    grid_max: 2.5
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: score_tempering
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: rmsd_to_apo
+        grid_min: 0.0
+        grid_max: 2.5
+        n_bins: 100
+        sigma: 0.15
+      - cv: rmsd_to_holo
+        grid_min: 0.0
+        grid_max: 2.5
+        n_bins: 100
+        sigma: 0.15
+      profiles_2d:
+      - cvs:
+        - rmsd_to_apo
+        - rmsd_to_holo
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 2.5
+        - 2.5
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 0.15
+        label: cryptic_plane
+bias:
+  engine: torch
+  method: opes_explore
+  kbt: 2.4943398
+  pace: 10
+  cvs:
+  - rmsd_to_apo
+  - rmsd_to_holo
+  params:
+    barrier: 50.0
+    biasfactor: 10.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.15
+    - 0.15
+    sigma_min:
+    - 0.05
+    - 0.05
+replicas:
+  mode: score_tempering
+  exchange_interval: 1
+  configs:
+  - kbt: 2.4943398
+    score_scale: 1.0
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.95
+    bias_scale: 1.0
+  - kbt: 2.4943398
+    score_scale: 0.9
+    bias_scale: 1.1
+  - kbt: 2.4943398
+    score_scale: 0.85
+    bias_scale: 1.2
+  - kbt: 2.4943398
+    score_scale: 0.8
+    bias_scale: 1.3
+  - kbt: 2.4943398
+    score_scale: 0.75
+    bias_scale: 1.4
+  - kbt: 2.4943398
+    score_scale: 0.7
+    bias_scale: 1.5
+  - kbt: 2.4943398
+    score_scale: 0.6
+    bias_scale: 1.6

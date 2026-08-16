@@ -52,6 +52,8 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_logw=suffix.step_logw,
         step_score_linear=suffix.step_score_linear,
         step_score_quadratic=suffix.step_score_quadratic,
+        step_eps_quadratic=suffix.step_eps_quadratic,
+        step_noise_dof=suffix.step_noise_dof,
         step_tilt_logw=tilt,
         ancestor_indices=suffix.ancestor_indices,
     )
@@ -186,6 +188,30 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
             suff_q = suff_q.to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
         step_score_linear = torch.cat([pref_l, suff_l], dim=0)
         step_score_quadratic = torch.cat([pref_q, suff_q], dim=0)
+    step_eps_quadratic = None
+    step_noise_dof = None
+    if prefix.has_joint_tempering_stats or suffix.has_joint_tempering_stats:
+        # Same zero-fill contract as (L_k, Q_k): a side that recorded nothing
+        # had no churn on those steps, so its E_k and D_k are genuinely zero.
+        n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
+        pref_e = prefix.step_eps_quadratic
+        pref_d = prefix.step_noise_dof
+        suff_e = suffix.step_eps_quadratic
+        suff_d = suffix.step_noise_dof
+        if pref_e is None:
+            pref_e = torch.zeros(k, dtype=torch.float64, device=device)
+            pref_d = torch.zeros(k, dtype=torch.float64, device=device)
+        else:
+            pref_e = pref_e[:k].to(device=device, dtype=torch.float64)
+            pref_d = pref_d[:k].to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
+        if suff_e is None:
+            suff_e = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff_d = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+        else:
+            suff_e = suff_e.to(device=device, dtype=torch.float64)
+            suff_d = suff_d.to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
+        step_eps_quadratic = torch.cat([pref_e, suff_e], dim=0)
+        step_noise_dof = torch.cat([pref_d, suff_d], dim=0)
     step_tilt_logw = None
     if prefix.step_tilt_logw is not None or suffix.step_tilt_logw is not None:
         n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
@@ -218,6 +244,8 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_logw=step_logw,
         step_score_linear=step_score_linear,
         step_score_quadratic=step_score_quadratic,
+        step_eps_quadratic=step_eps_quadratic,
+        step_noise_dof=step_noise_dof,
         step_tilt_logw=step_tilt_logw,
         ancestor_indices=suffix.ancestor_indices,
     )

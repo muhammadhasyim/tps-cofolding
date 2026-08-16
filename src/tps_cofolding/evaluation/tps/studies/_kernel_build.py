@@ -31,7 +31,38 @@ __all__ = [
     "build_live_protenix_score_tempering_kernel",
     "build_oneopes_study_cv_fn",
     "build_study_cv_fn_with_context",
+    "resolve_backend_weight_checkpoint",
+    "resolve_decaf_input_yaml",
 ]
+
+
+def resolve_backend_weight_checkpoint(
+    study: dict[str, Any],
+    keys: Sequence[str],
+) -> Path | None:
+    """Return a model-weight path from ``study``, ignoring OneOPES resume dicts.
+
+    Focused-paper YAMLs put the resume/checkpoint policy under ``study.checkpoint``
+    as a dict. OF3p/Protenix builders historically treated that key as a weight
+    path and crashed with ``Path(dict)``.
+    """
+    for key in keys:
+        raw = study.get(key)
+        if raw is None:
+            continue
+        if isinstance(raw, dict):
+            # Generic study.checkpoint is the OneOPES resume policy block.
+            if key == "checkpoint":
+                continue
+            raise TypeError(
+                f"study.{key} weight checkpoint must be a path string, got dict"
+            )
+        if isinstance(raw, (str, Path)):
+            return Path(raw)
+        raise TypeError(
+            f"study.{key} weight checkpoint must be a path string, got {type(raw)!r}"
+        )
+    return None
 
 
 def build_live_kernel_for_backend(
@@ -144,6 +175,26 @@ def _resolved_n_steps(
     return diffusion_steps
 
 
+def resolve_decaf_input_yaml(campaign_cfg: dict[str, Any], yaml_path: Path) -> Path:
+    """Return the Boltz sequence YAML for DeCAF, not the OneOPES campaign YAML.
+
+    Campaign studies put sequences under ``system.boltz_yaml``. Passing the
+    campaign path into DeCAF's parser raises ``KeyError: 'sequences'`` and an
+    empty dataloader (``StopIteration``).
+    """
+    from tps_cofolding.paths import repo_root
+
+    system = campaign_cfg.get("system") or {}
+    boltz_yaml = system.get("boltz_yaml")
+    if boltz_yaml:
+        path = Path(str(boltz_yaml))
+        if not path.is_absolute():
+            path = repo_root() / path
+        return path
+    # Backward-compatible: some callers already pass a Boltz sequence YAML.
+    return Path(yaml_path)
+
+
 def _resolve_decaf_boltz_run_dir(campaign_cfg: dict[str, Any], yaml_path: Path) -> Path:
     """Resolve DeCAF Boltz-1 preprocessing dir (never reuse Boltz-2 prep caches)."""
     study = campaign_cfg.get("study") or {}
@@ -152,7 +203,8 @@ def _resolve_decaf_boltz_run_dir(campaign_cfg: dict[str, Any], yaml_path: Path) 
         return Path(str(explicit))
     system = campaign_cfg.get("system") or {}
     prep_dir = system.get("boltz_prep_dir")
-    stem = yaml_path.stem
+    input_yaml = resolve_decaf_input_yaml(campaign_cfg, yaml_path)
+    stem = input_yaml.stem
     if prep_dir:
         return Path(str(prep_dir)) / f"decaf_boltz_prep_{stem}"
     return Path(f"outputs/decaf_boltz_prep_{stem}")
@@ -174,6 +226,7 @@ def build_live_decaf_score_tempering_kernel(
 
     study = campaign_cfg.get("study") or {}
     cache = Path(study.get("decaf_cache", default_decaf_cache()))
+    input_yaml = resolve_decaf_input_yaml(campaign_cfg, yaml_path)
     run_dir = _resolve_decaf_boltz_run_dir(campaign_cfg, yaml_path)
     ckpt_raw = study.get("decaf_checkpoint")
     ckpt_path = Path(str(ckpt_raw)) if ckpt_raw else None
@@ -181,9 +234,10 @@ def build_live_decaf_score_tempering_kernel(
         campaign_cfg, n_sde_steps=n_sde_steps, default=10
     )
     system = campaign_cfg.get("system") or {}
-    use_msa_server = bool(system.get("use_msa_server", False))
+    # DeCAF Boltz-1 prep fails without MSA unless the server (or empty MSA) is enabled.
+    use_msa_server = bool(system.get("use_msa_server", True))
     session = build_decaf_session(
-        yaml_path=yaml_path,
+        yaml_path=input_yaml,
         cache=cache,
         boltz_run_dir=run_dir,
         device=torch.device(device),
@@ -281,8 +335,9 @@ def build_live_protenix_score_tempering_kernel(
 
     study = campaign_cfg.get("study") or {}
     input_path = _resolve_protenix_json(campaign_cfg, yaml_path)
-    ckpt = study.get("checkpoint") or study.get("protenix_checkpoint")
-    ckpt_path = Path(ckpt) if ckpt else default_protenix_checkpoint(
+    ckpt_path = resolve_backend_weight_checkpoint(
+        study, ("protenix_checkpoint", "checkpoint")
+    ) or default_protenix_checkpoint(
         model_name=str(
             study.get("protenix_model_name", "protenix_base_default_v1.0.0")
         )
@@ -358,8 +413,9 @@ def build_live_of3p_score_tempering_kernel(
             "data/of3p_queries/{group}/{target_id}.json"
         )
     query_json = Path(query_json)
-    ckpt = study.get("checkpoint") or study.get("of3p_checkpoint")
-    ckpt_path = Path(ckpt) if ckpt else default_of3p_checkpoint()
+    ckpt_path = resolve_backend_weight_checkpoint(
+        study, ("of3p_checkpoint", "checkpoint")
+    ) or default_of3p_checkpoint()
     resolved_steps = _resolved_n_steps(
         campaign_cfg, n_sde_steps=n_sde_steps, default=32
     )
@@ -595,7 +651,13 @@ def build_live_boltz_score_tempering_kernel(
     schedule_power: float = 2.0,
     model_id: str | None = None,
 ) -> tuple[TPSForwardKernel, dict[str, Any]]:
-    """Build :class:`BoltzHeunKernel` with churn mean-shift score tempering for OneOPES.
+    """Build a Boltz score-tempering kernel for OneOPES.
+
+    Integrator selection (from ``rollout.integrator`` / ``system.integrator``):
+
+    * ``euler`` / ``reverse_sde`` / ``reverse_sde_euler`` → :class:`BoltzReverseSDEKernel`
+      (matches perturbation-ladder checkpoints written before the Heun migration).
+    * ``heun`` / ``heun_churn`` → :class:`BoltzHeunKernel` with churn mean-shift.
 
     ``model_id`` selects a Boltz-chassis perturbation baked into the trunk
     (``boltz2``, ``shallow_msa_8``, ``afsample3_p0.2``, ``confornet_phi``, …).
@@ -606,7 +668,6 @@ def build_live_boltz_score_tempering_kernel(
         perturbation_from_id,
     )
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
-    from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
 
     resolved_model = str(
         model_id
@@ -660,22 +721,54 @@ def build_live_boltz_score_tempering_kernel(
     adjoint = campaign_cfg.get("adjoint_sde") or {}
     sigma_min_stop = adjoint.get("schedule_sigma_min")
     sigma_tempering_max = adjoint.get("sigma_max")
-    del sigma_min_stop, sigma_tempering_max  # Heun path uses full native ladder
-    session.bundle.core._always_record_score_tempering_stats = True
-    kernel = BoltzHeunKernel(
-        session.bundle.core,
-        n_steps=resolved_steps,
-        schedule_power=float(schedule_power),
-    )
-    context = {
+    rollout = campaign_cfg.get("rollout") or {}
+    integrator_name = str(
+        rollout.get("integrator")
+        or sys_cfg.get("integrator")
+        or study.get("integrator")
+        or "euler"
+    ).strip().lower()
+    use_heun = integrator_name in {"heun", "heun_churn"}
+
+    base_context = {
         "session": session,
-        "integrator": "heun_churn",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
-    return kernel, context
+
+    if use_heun:
+        from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+
+        session.bundle.core._always_record_score_tempering_stats = True
+        kernel = BoltzHeunKernel(
+            session.bundle.core,
+            n_steps=resolved_steps,
+            schedule_power=float(schedule_power),
+        )
+        base_context["integrator"] = "heun_churn"
+        return kernel, base_context
+
+    from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import BoltzReverseSDEKernel
+
+    kernel = BoltzReverseSDEKernel(
+        session.bundle.core,
+        n_steps=resolved_steps,
+        schedule_power=float(schedule_power),
+        sigma_min_stop=float(sigma_min_stop) if sigma_min_stop is not None else None,
+        sigma_tempering_max=(
+            float(sigma_tempering_max) if sigma_tempering_max is not None else None
+        ),
+    )
+    base_context["integrator"] = "reverse_sde_euler"
+    base_context["sigma_min_stop"] = (
+        float(sigma_min_stop) if sigma_min_stop is not None else None
+    )
+    base_context["sigma_tempering_max"] = (
+        float(sigma_tempering_max) if sigma_tempering_max is not None else None
+    )
+    return kernel, base_context
 
 
 def _resolve_benchmark(campaign_cfg: dict[str, Any]) -> str:
@@ -754,6 +847,47 @@ def _resolve_native_cache_dir(campaign_cfg: dict[str, Any], benchmark: str) -> P
     return Path(str(study.get("native_cache_dir", default)))
 
 
+def _atom_keys_from_kernel_session(
+    session: Any,
+    campaign_cfg: dict[str, Any],
+) -> list[tuple[str, int, str]]:
+    """Resolve ordered atom keys for non-Boltz sessions (OF3p/Protenix/DeCAF).
+
+    Prefer key lists whose length matches ``session.n_atoms`` (Protenix heavy-atom
+    inventories can differ from Boltz topo key counts).
+    """
+    from tps_cofolding.evaluation.chignolin_hill_cvs import atom_keys_from_boltz_bundle
+
+    n_atoms = getattr(session, "n_atoms", None)
+    candidates: list[list[tuple[str, int, str]]] = []
+    for attr in ("backend_atom_keys", "boltz_atom_keys"):
+        keys = getattr(session, attr, None)
+        if keys:
+            candidates.append([(str(c), int(r), str(a).upper()) for c, r, a in keys])
+
+    bundle = getattr(session, "bundle", None)
+    if bundle is not None:
+        try:
+            candidates.append(atom_keys_from_boltz_bundle(bundle))
+        except ValueError:
+            pass
+
+    campaign_keys = _boltz_keys_from_campaign(campaign_cfg)
+    if campaign_keys:
+        candidates.append(campaign_keys)
+
+    if n_atoms is not None:
+        for keys in candidates:
+            if len(keys) == int(n_atoms):
+                return keys
+    if candidates:
+        return candidates[0]
+    raise ValueError(
+        "chignolin CV build could not resolve atom keys from session "
+        "(boltz_atom_keys/backend_atom_keys/bundle) or campaign topo_npz"
+    )
+
+
 def build_study_cv_fn_with_context(
     campaign_cfg: dict[str, Any],
     bias_cfg: BiasConfig,
@@ -771,15 +905,14 @@ def build_study_cv_fn_with_context(
         from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
         from tps_cofolding.evaluation.chignolin_hill_cvs import (
             HILL_CV_NAMES,
-            atom_keys_from_boltz_bundle,
             make_chignolin_hill_cv_fn,
         )
 
         if kernel_context is None or kernel_context.get("session") is None:
             raise ValueError("chignolin CV build requires kernel_context with session")
         session = kernel_context["session"]
-        bundle = session.bundle
-        atom_keys = atom_keys_from_boltz_bundle(bundle)
+        atom_keys = _atom_keys_from_kernel_session(session, campaign_cfg)
+        bundle = getattr(session, "bundle", None)
         extras = [n for n in cv_names if str(n) not in HILL_CV_NAMES]
         reference_coords = None
         ca_indices = None
@@ -789,7 +922,7 @@ def build_study_cv_fn_with_context(
         )
         needs_ca = any(str(n) in {"rg", "end_to_end", "rmsd", "native_contacts"} for n in extras)
         if needs_ca:
-            aa_topo = getattr(bundle, "all_atom_topology", None)
+            aa_topo = getattr(bundle, "all_atom_topology", None) if bundle is not None else None
             if aa_topo is not None and hasattr(aa_topo, "atom_keys"):
                 ca_indices = ca_indices_from_atom_keys(aa_topo.atom_keys)
             else:
@@ -799,7 +932,7 @@ def build_study_cv_fn_with_context(
                 )
         if needs_reference:
             # Must match Boltz rollout atom count, not torchmd_all_atom BM cache.
-            ref = getattr(bundle, "reference_coords_angstrom", None)
+            ref = getattr(bundle, "reference_coords_angstrom", None) if bundle is not None else None
             if ref is None:
                 raise ValueError(
                     "chignolin dump CVs rmsd/native_contacts require "

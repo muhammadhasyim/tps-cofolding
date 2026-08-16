@@ -16,7 +16,11 @@ from typing import Any, Sequence
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, ReplicaCVSample
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    PATH_STAT_FIELDS,
+    Replica0Sample,
+    ReplicaCVSample,
+)
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import ReplicaState
 from tps_cofolding.physics.bias.checkpoint import (
@@ -405,18 +409,23 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
         "bias_scale": float(config.bias_scale),
         "score_scale": float(config.score_scale),
         "noise_scale": float(config.noise_scale),
+        "temperature_scale": config.temperature_scale,
+        "tempering_mode": config.tempering_mode,
         "multithermal_temp_max": config.multithermal_temp_max,
     }
 
 
 def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
     temp_max = data.get("multithermal_temp_max")
+    tau = data.get("temperature_scale")
     return ReplicaConfig(
         kbt=float(data["kbt"]),
         multithermal_temp_max=float(temp_max) if temp_max is not None else None,
         bias_scale=float(data.get("bias_scale", 1.0)),
         score_scale=float(data.get("score_scale", 1.0)),
         noise_scale=float(data.get("noise_scale", 1.0)),
+        temperature_scale=float(tau) if tau is not None else None,
+        tempering_mode=data.get("tempering_mode"),
     )
 
 
@@ -449,6 +458,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_logw",
         "step_score_linear",
         "step_score_quadratic",
+        "step_eps_quadratic",
+        "step_noise_dof",
         "step_tilt_logw",
         "ancestor_indices",
         "step_eps",
@@ -488,6 +499,8 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
         step_score_quadratic=_optional_tensor("step_score_quadratic"),
+        step_eps_quadratic=_optional_tensor("step_eps_quadratic"),
+        step_noise_dof=_optional_tensor("step_noise_dof"),
         step_tilt_logw=_optional_tensor("step_tilt_logw"),
         ancestor_indices=_optional_tensor("ancestor_indices"),
     )
@@ -542,6 +555,10 @@ def pack_run_state_payload(
         li = getattr(sample, "ligand_iptm", None)
         if li is not None:
             payload["ligand_iptm"] = float(li)
+        for name in PATH_STAT_FIELDS:
+            stat = getattr(sample, name, None)
+            if stat is not None:
+                payload[name] = float(stat)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -606,6 +623,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("replica0_samples", [])
     ]
@@ -622,6 +640,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("all_replica_samples", [])
     ]

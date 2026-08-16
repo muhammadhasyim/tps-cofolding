@@ -9,9 +9,12 @@ system:
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
+  use_msa_server: true
 rollout:
   n_sde_steps: 32
-  integrator: euler
+  # Match existing Stage-B checkpoints (kernel_integrator=heun_churn).
+  # reverse_sde_euler cannot resume those manifests.
+  integrator: heun
   recycling_steps: 1
 adjoint_sde:
   sigma_max: 1.0

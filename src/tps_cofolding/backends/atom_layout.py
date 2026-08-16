@@ -208,6 +208,8 @@ class LayoutRemappingKernel:
             step_logw=path.step_logw,
             step_score_linear=path.step_score_linear,
             step_score_quadratic=path.step_score_quadratic,
+            step_eps_quadratic=path.step_eps_quadratic,
+            step_noise_dof=path.step_noise_dof,
         )
 
     def generate_path(self, **kwargs: Any) -> TPSPath:

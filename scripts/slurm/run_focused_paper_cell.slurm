@@ -105,15 +105,17 @@ if [[ "${SAMPLER}" == "iid" ]]; then
   exit 0
 fi
 
-# OPES paths share prep with score-tempering
+# OPES paths share prep with score-tempering.
+# Prep scripts need Boltz (default env), even when MODEL uses of3p/protenix/decaf.
+PREP_PIXI="pixi run --frozen -e default"
 if [[ "${SKIP_PREP:-0}" != "1" ]]; then
   case "${TARGET}" in
-    kinase) ${PIXI} python scripts/prep_pilot_kinase_dfg.py --device cuda:0 ;;
-    cryptic) ${PIXI} python scripts/prep_pilot_cryptic_apo_holo.py --device cuda:0 ;;
+    kinase) ${PREP_PIXI} python scripts/prep_pilot_kinase_dfg.py --device cuda:0 ;;
+    cryptic) ${PREP_PIXI} python scripts/prep_pilot_cryptic_apo_holo.py --device cuda:0 ;;
     chignolin) ;;
-    slc39) ${PIXI} python scripts/prep_confornets_slc39.py --ids slc39 --device cuda:0 ;;
+    slc39) ${PREP_PIXI} python scripts/prep_confornets_slc39.py --ids slc39 --device cuda:0 ;;
     O74933|P0AEX9|P79345)
-      ${PIXI} python scripts/prep_confornets_crypticpocket.py --ids "${TARGET}" --device cuda:0
+      ${PREP_PIXI} python scripts/prep_confornets_crypticpocket.py --ids "${TARGET}" --device cuda:0
       ;;
     *)
       if [[ ! -e "${PREP_MARK}" || ! -f "${NATIVE_MARK}" ]]; then
@@ -137,13 +139,17 @@ EXTRA=()
 [[ -n "${PROTENIX_JSON:-}" ]] && EXTRA+=(--protenix-json "${PROTENIX_JSON}")
 
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+# DeCAF large proteins (cryptic/1a9u/kinase/mek1) can tip over 80GB; allow
+# allocator expansion. Harmless on Boltz chassis.
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+INTEGRATOR="${INTEGRATOR:-euler}"
 set -x
 ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --yaml "${YAML}" \
   --output "${OUTPUT}" \
   --n-rounds "${N_ROUNDS}" \
   --device cuda:0 \
-  --integrator euler \
+  --integrator "${INTEGRATOR}" \
   --seed 20260727 \
   --n-walkers 1 \
   --collect-replica0-interval 50 \

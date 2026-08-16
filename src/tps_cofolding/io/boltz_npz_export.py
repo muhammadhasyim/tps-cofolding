@@ -173,11 +173,23 @@ def load_topo(topo_npz: Path):
         When the ``boltz`` package is not importable (Boltz submodule absent).
     FileNotFoundError
         When *topo_npz* does not exist.
+    TypeError
+        When the NPZ is a Boltz-1 ``Structure`` (has ``connections``) rather than
+        Boltz-2 ``StructureV2``. DeCAF prep must not overwrite Boltz-2 caches.
     """
+    import numpy as np
     from boltz.data.types import StructureV2  # noqa: PLC0415
 
     if not topo_npz.is_file():
         raise FileNotFoundError(f"Topology NPZ not found: {topo_npz}")
+    keys = set(np.load(topo_npz, allow_pickle=True).files)
+    if "connections" in keys and "coords" not in keys:
+        raise TypeError(
+            f"Topology NPZ {topo_npz} looks like Boltz-1 Structure "
+            f"(keys include 'connections', missing 'coords'). "
+            f"Rebuild with Boltz-2 process_inputs(boltz2=True); do not reuse "
+            f"decaf_boltz_prep_* caches for Boltz-2 / ConforNet jobs."
+        )
     structure = StructureV2.load(topo_npz).remove_invalid_chains()
     n_struct = int(structure.atoms.shape[0])
     return structure, n_struct

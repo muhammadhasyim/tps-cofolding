@@ -191,6 +191,16 @@ def particle_gibbs_shoot(
             if current_path.step_score_quadratic is not None
             else None
         ),
+        step_eps_quadratic=(
+            current_path.step_eps_quadratic[k:]
+            if current_path.step_eps_quadratic is not None
+            else None
+        ),
+        step_noise_dof=(
+            current_path.step_noise_dof[k:]
+            if current_path.step_noise_dof is not None
+            else None
+        ),
         step_tilt_logw=(
             current_path.step_tilt_logw[k:]
             if current_path.step_tilt_logw is not None
@@ -279,6 +289,8 @@ def particle_gibbs_shoot(
             step_logw=path.step_logw,
             step_score_linear=path.step_score_linear,
             step_score_quadratic=path.step_score_quadratic,
+            step_eps_quadratic=path.step_eps_quadratic,
+            step_noise_dof=path.step_noise_dof,
             step_tilt_logw=path.step_tilt_logw,
             ancestor_indices=anc_tensor,
         )

@@ -30,7 +30,11 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     validate_resume_target,
 )
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
-from tps_cofolding.evaluation.tps.oneopes_fes import write_pooled_reweight_fes
+from tps_cofolding.evaluation.tps.oneopes_fes import (
+    pooled_fes_filename,
+    should_normalize_per_replica,
+    write_pooled_reweight_fes,
+)
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
@@ -38,10 +42,18 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     try_write_replica0_cv_dump,
     validate_dump_cvs_known,
 )
+from tps_cofolding.evaluation.tps.bias_epochs import (
+    BIAS_EPOCH_DIRNAME,
+    epoch_reweight_inputs,
+    write_bias_epoch_snapshot,
+)
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
     replica_configs_from_campaign,
+    resolved_replica_ladder,
     validate_cv_umbrella_config,
+    validate_fdt_tempering_config,
+    validate_joint_tempering_config,
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
@@ -70,7 +82,63 @@ from tps_cofolding.utils.rng_state import configure_exact_runtime, restore_rng
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["load_campaign_yaml", "run_oneopes_study", "main"]
+__all__ = [
+    "DEFAULT_INTEGRATOR",
+    "load_campaign_yaml",
+    "resolve_integrator",
+    "run_oneopes_study",
+    "main",
+]
+
+#: CLI fallback used when a campaign does not declare ``rollout.integrator``.
+DEFAULT_INTEGRATOR = "heun"
+
+#: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the Heun
+#: aliases to :class:`BoltzHeunKernel` and the rest to
+#: :class:`BoltzReverseSDEKernel`.
+_KNOWN_INTEGRATORS = frozenset(
+    {"heun", "heun_churn", "euler", "reverse_sde", "reverse_sde_euler"},
+)
+
+
+def resolve_integrator(
+    *,
+    cli_integrator: str,
+    rollout_integrator: str | None,
+    score_tempering: bool,
+) -> str:
+    """Resolve the integrator name, with ``rollout.integrator`` authoritative.
+
+    ``build_live_boltz_score_tempering_kernel`` reads ``rollout.integrator`` off
+    the campaign dict directly, so the YAML is what actually selects the kernel.
+    Deriving a different value here only desynchronises the recorded
+    ``kernel_integrator`` from the kernel in use.
+
+    Score tempering runs under either kernel: the Heun path records the
+    ``(L, Q)`` Girsanov stats via ``_always_record_score_tempering_stats``.
+    Heun is strongly preferred, because the reverse-SDE Euler path accumulates
+    ``Q`` against the full schedule variance decrement over the low-noise tail
+    and inflates the ladder cost by 40-90x.
+
+    Args:
+        cli_integrator: Value from ``--integrator``; used only as a fallback.
+        rollout_integrator: ``rollout.integrator`` from the campaign, if set.
+        score_tempering: Whether the replica ladder is score tempering.
+
+    Returns:
+        Lowercased integrator name.
+
+    Raises:
+        ValueError: If the resolved name is not a known integrator.
+    """
+    del score_tempering  # Both kernels support score tempering.
+    chosen = rollout_integrator if rollout_integrator is not None else cli_integrator
+    name = str(chosen).strip().lower()
+    if name not in _KNOWN_INTEGRATORS:
+        raise ValueError(
+            f"unknown integrator {name!r}; expected one of {sorted(_KNOWN_INTEGRATORS)}",
+        )
+    return name
 
 
 @dataclass(frozen=True)
@@ -246,6 +314,52 @@ def _collect_plumed_biases(explore_biases: Sequence[Any] | None) -> list[Any]:
         ):
             found.append(bias.inner)
     return found
+
+
+def _collect_torch_opes_biases(bias: Any) -> list[Any]:
+    """Return every :class:`TorchOPESBias` under wrappers (shared explore stacks)."""
+    from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+    from tps_cofolding.physics.bias.walls import CompositeBias
+
+    found: list[Any] = []
+    if isinstance(bias, TorchOPESBias):
+        found.append(bias)
+    elif isinstance(bias, ScaledExploreBias):
+        found.extend(_collect_torch_opes_biases(bias.inner))
+    elif isinstance(bias, CompositeBias):
+        found.extend(_collect_torch_opes_biases(bias.main))
+    return found
+
+
+def apply_yaml_update_until_on_resume(
+    explore_biases: Sequence[Any] | None,
+    *,
+    update_until: int | None,
+    completed_round: int,
+) -> None:
+    """Patch YAML ``update_until`` onto biases restored from checkpoint.
+
+    Checkpoint resume reloads the full OPES graph (including ``update_until`` from
+    Phase A, often ``None``). Phase B YAML must freeze deposition at the Phase A
+    completion step even though the saved bias object says otherwise.
+    """
+    if update_until is None or explore_biases is None:
+        return
+    freeze_at = int(update_until)
+    patched_ids: set[int] = set()
+    for bias in explore_biases:
+        for opes in _collect_torch_opes_biases(bias):
+            oid = id(opes)
+            if oid in patched_ids:
+                continue
+            patched_ids.add(oid)
+            opes.update_until = freeze_at
+    if patched_ids:
+        logger.info(
+            "Applied YAML update_until=%s to restored bias (completed_round=%s)",
+            freeze_at,
+            completed_round,
+        )
 
 
 def _finalize_plumed_biases(explore_biases: Sequence[Any] | None) -> None:
@@ -499,6 +613,16 @@ def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "score_tempering"
 
 
+def _is_fdt_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True for the fluctuation-dissipation temperature ladder ``T_i = tau_i T_0``."""
+    return replica_cfg.mode == "fdt_tempering"
+
+
+def _is_joint_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True when both ``gamma`` and ``c`` move independently."""
+    return replica_cfg.mode == "joint_tempering"
+
+
 def _is_cv_umbrella_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "cv_umbrella"
 
@@ -508,6 +632,8 @@ def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     if replica_cfg.mode in {
         "noise_tempering_edm",
         "score_tempering",
+        "fdt_tempering",
+        "joint_tempering",
         "cv_umbrella",
     }:
         return False
@@ -650,7 +776,69 @@ def _build_cv_umbrella_stacks(
     return explore_biases, aux_list
 
 
-def _build_noise_tempering_stacks(
+def _mbar_fes_kwargs(
+    samples: Sequence[Any],
+    root: Path,
+    *,
+    estimator: str,
+    replica_ladder: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Extra arguments the pooled FES writer needs under the MBAR estimator.
+
+    Empty under the default estimator, so the per-replica path does no work it
+    did not do before. Diagnostics that fail to assemble are dropped rather
+    than raised: the writer falls back on its own and records why.
+    """
+    if estimator != "mbar":
+        return {}
+    kwargs: dict[str, Any] = {"replica_ladder": list(replica_ladder)}
+    try:
+        kwargs.update(epoch_reweight_inputs(samples, root))
+    except Exception as exc:  # noqa: BLE001 — optional diagnostic
+        logger.warning("bias epoch inputs unavailable for MBAR FES: %s", exc)
+    return kwargs
+
+
+def _maybe_write_bias_epoch(
+    probe: Any,
+    root: Path,
+    *,
+    mc_step: int,
+    stride: int,
+    bias_cv_names: Sequence[str] | None = None,
+) -> None:
+    """Archive the live bias when this checkpoint opens a new epoch.
+
+    Off unless ``fes.bias_epoch_stride`` is set, since only epoch-MBAR reads
+    these and an in-flight run should not start writing files it never used to.
+    The archive lives in the run root rather than the generation directory
+    because ``keep_last`` deletes generations, and an epoch's bias is needed
+    long after its generation is gone.
+    """
+    if int(stride) <= 0 or probe is None:
+        return
+    if not (hasattr(probe, "snapshot") and hasattr(probe, "save_state")):
+        return
+    epoch_index = int(mc_step) // int(stride)
+    directory = Path(root) / BIAS_EPOCH_DIRNAME
+    if (directory / f"epoch_{epoch_index:06d}.json").is_file():
+        return
+    write_bias_epoch_snapshot(
+        probe.snapshot(),
+        root,
+        epoch_index=epoch_index,
+        mc_step=int(mc_step),
+        bias_cv_names=bias_cv_names,
+    )
+    logger.info(
+        "Wrote bias epoch %d snapshot at mc_step=%d under %s",
+        epoch_index,
+        mc_step,
+        directory,
+    )
+
+
+def _build_shared_explore_stacks(
     replica_cfg: ReplicaExchangeConfig,
     *,
     explore_cfg: dict[str, Any],
@@ -658,8 +846,11 @@ def _build_noise_tempering_stacks(
     work_dir: Path,
     mpi_comm: Any | None,
 ) -> tuple[list[Any], list[tuple[Any, ...]]]:
-    """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
-    validate_noise_tempering_config(replica_cfg)
+    """One shared OPES explore for every rung of a uniform-``kbt`` ladder.
+
+    Used by every path-tempering mode whose replicas differ only through the
+    diffusion kernel's ``(gamma, c)``, never through the bias.
+    """
     kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
     kbt0 = float(next(iter(kbts)))
     n = len(replica_cfg.replicas)
@@ -671,8 +862,26 @@ def _build_noise_tempering_stacks(
         mpi_comm=mpi_comm,
         kbt0=kbt0,
     )
-    explore_biases = [shared for _ in range(n)]
-    return explore_biases, [()] * n
+    return [shared for _ in range(n)], [()] * n
+
+
+def _build_noise_tempering_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
+    """Shared OPES explore; per-replica churn-noise scaling happens in the diffusion kernel."""
+    validate_noise_tempering_config(replica_cfg)
+    return _build_shared_explore_stacks(
+        replica_cfg,
+        explore_cfg=explore_cfg,
+        device=device,
+        work_dir=work_dir,
+        mpi_comm=mpi_comm,
+    )
 
 
 def run_oneopes_study(
@@ -760,47 +969,50 @@ def run_oneopes_study(
     cv_umbrella = _is_cv_umbrella_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
+    fdt_tempering = _is_fdt_tempering_mode(replica_cfg)
+    joint_tempering = _is_joint_tempering_mode(replica_cfg)
+    # Every joint-family ladder reweights with a rescorable path weight rather
+    # than with the bias alone.
+    path_tempering = score_tempering or noise_tempering or fdt_tempering or joint_tempering
+    # The modes that shift the drift (s = c^2*gamma - 1 != 0) need the Heun
+    # kernel that records the (L_k, Q_k) stats. A pure FDT ladder has s == 0 on
+    # every rung, so it stays on the plain kernel exactly as noise tempering does.
+    needs_mean_shift_kernel = score_tempering or joint_tempering
     rollout_block = campaign.get("rollout") or {}
-    yaml_integrator = rollout_block.get("integrator")
-    if yaml_integrator is not None and str(integrator).lower() == "heun":
-        integrator = str(yaml_integrator)
-    if score_tempering and str(integrator).lower() == "heun":
-        integrator = "euler"
-        logger.info("score_tempering: defaulting integrator to euler (reverse-SDE kernel)")
-    tempering_mode = (
-        "score_tempering"
-        if score_tempering
-        else "noise_tempering_edm"
-        if noise_tempering
-        else None
+    integrator = resolve_integrator(
+        cli_integrator=integrator,
+        rollout_integrator=rollout_block.get("integrator"),
+        score_tempering=needs_mean_shift_kernel,
+    )
+    tempering_mode = replica_cfg.mode if path_tempering else None
+    # Stamped into the CV dumps so post-hoc reweighting reads the sampled
+    # (gamma, c) rather than re-deriving it from the YAML knobs.
+    replica_ladder = resolved_replica_ladder(
+        replica_cfg.replicas, mode=replica_cfg.mode,
     )
     if noise_tempering:
         validate_noise_tempering_config(replica_cfg)
     if score_tempering:
         validate_score_tempering_config(replica_cfg, n_walkers_per_replica=int(n_walkers))
-        if str(integrator).lower() == "heun":
-            raise ValueError(
-                "score_tempering requires reverse-SDE Euler kernel; "
-                "set rollout.integrator to euler or use score_tempering mode "
-                "which selects BoltzReverseSDEKernel automatically",
-            )
         if int(n_walkers) > 1:
             raise ValueError("score_tempering requires n_walkers=1")
+    if fdt_tempering:
+        validate_fdt_tempering_config(replica_cfg)
+    if joint_tempering:
+        validate_joint_tempering_config(replica_cfg)
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
         )
-    if noise_tempering and aux_cvs:
+    if path_tempering and aux_cvs:
         raise ValueError(
-            "noise_tempering_edm does not support auxiliary MultiCV replicas yet",
+            f"{replica_cfg.mode} does not support auxiliary MultiCV replicas yet",
         )
-    if score_tempering and aux_cvs:
+    if path_tempering and (cv_tempering or cv_umbrella):
         raise ValueError(
-            "score_tempering does not support auxiliary MultiCV replicas yet",
+            f"{replica_cfg.mode} cannot be combined with other replica modes",
         )
-    if score_tempering and (cv_tempering or noise_tempering or cv_umbrella):
-        raise ValueError("score_tempering cannot be combined with other replica modes")
-    if cv_umbrella and (cv_tempering or noise_tempering or score_tempering):
+    if cv_umbrella and (cv_tempering or path_tempering):
         raise ValueError("cv_umbrella cannot be combined with other replica modes")
     if cv_umbrella and aux_cvs:
         raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
@@ -886,7 +1098,7 @@ def run_oneopes_study(
             n_sde_steps=n_sde_steps,
             multiplicity=max(1, int(n_walkers)),
             seed=rank_seed,
-            score_tempering=bool(score_tempering),
+            score_tempering=bool(needs_mean_shift_kernel),
             model_id=resolved_model_id,
         )
         if cv_fn is None:
@@ -963,6 +1175,22 @@ def run_oneopes_study(
             "Noise tempering (EDM): per-replica noise_scale ladder=%s; "
             "reweight with explore_bias_kbt + log_path_weight",
             [float(r.noise_scale) for r in replica_cfg.replicas],
+        )
+    elif fdt_tempering or joint_tempering:
+        explore_bias = None
+        explore_biases, auxiliary_biases_list = _build_shared_explore_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+        )
+        shared_explore = False
+        logger.info(
+            "%s: per-replica (gamma, c) ladder=%s; reweight with "
+            "explore_bias_kbt + rescorable joint path weight",
+            replica_cfg.mode,
+            [r.tempering_params for r in replica_cfg.replicas],
         )
     elif cv_tempering:
         explore_bias = None
@@ -1148,6 +1376,13 @@ def run_oneopes_study(
         elif explore_biases is not None:
             explore_biases = [rep.explore_bias for rep in initial_state.replicas]
             auxiliary_biases_list = [rep.auxiliary_biases for rep in initial_state.replicas]
+            yaml_update_until = explore_params.get("update_until")
+            if yaml_update_until is not None:
+                apply_yaml_update_until_on_resume(
+                    explore_biases,
+                    update_until=int(yaml_update_until),
+                    completed_round=initial_state.completed_round,
+                )
         if rng_snapshot is not None:
             restore_rng(rng_snapshot, driver_rng)
         resumed_from = gen_dir.name
@@ -1247,6 +1482,8 @@ def run_oneopes_study(
             dump_cvs=dump_cvs,
         )
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
+        bias_epoch_stride = int(fes_cfg_live.get("bias_epoch_stride", 0) or 0)
+        fes_estimator = str(fes_cfg_live.get("estimator", "per_replica"))
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
             if dump_cvs:
@@ -1269,13 +1506,14 @@ def run_oneopes_study(
                     n_replicas=len(state.replicas),
                     tempering_mode=tempering_mode,
                     kbt0=float(bias_cfg.kbt),
+                    replica_ladder=replica_ladder,
                 )
             # Canonical pooled reweight FES at every checkpoint (score/noise PT).
             try:
                 fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
                 ckpt_samples = (
                     state.all_replica_samples
-                    if (score_tempering or noise_tempering) and state.all_replica_samples
+                    if path_tempering and state.all_replica_samples
                     else state.replica0_samples
                 )
                 if ckpt_samples:
@@ -1295,13 +1533,7 @@ def run_oneopes_study(
                         )
                     else:
                         sigma_ckpt = float(sigma_param)
-                    fes_name = (
-                        "all_replicas_score_reweight_fes.json"
-                        if score_tempering
-                        else "all_replicas_noise_reweight_fes.json"
-                        if noise_tempering
-                        else "replica0_reweight_fes.json"
-                    )
+                    fes_name = pooled_fes_filename(tempering_mode)
                     written = write_pooled_reweight_fes(
                         ckpt_samples,
                         out_path=Path(gen_dir) / fes_name,
@@ -1318,7 +1550,14 @@ def run_oneopes_study(
                             else None
                         ),
                         tempering_mode=tempering_mode,
-                        normalize_per_replica=bool(score_tempering or noise_tempering),
+                        normalize_per_replica=should_normalize_per_replica(tempering_mode),
+                        estimator=fes_estimator,
+                        **_mbar_fes_kwargs(
+                            ckpt_samples,
+                            out,
+                            estimator=fes_estimator,
+                            replica_ladder=replica_ladder,
+                        ),
                     )
                     if written is not None:
                         logger.info(
@@ -1373,6 +1612,13 @@ def run_oneopes_study(
                                 snap_path,
                                 update_until,
                             )
+                    _maybe_write_bias_epoch(
+                        probe,
+                        out,
+                        mc_step=int(getattr(state, "completed_round", 0) or 0),
+                        stride=bias_epoch_stride,
+                        bias_cv_names=stored_cv_names_live,
+                    )
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.debug("bias saturation check skipped: %s", exc)
 
@@ -1502,7 +1748,7 @@ def run_oneopes_study(
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
         result.all_replica_samples
-        if (noise_tempering or score_tempering) and result.all_replica_samples
+        if path_tempering and result.all_replica_samples
         else result.replica0_samples
     )
     if fes_samples:
@@ -1528,13 +1774,7 @@ def run_oneopes_study(
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
         try:
-            fes_name = (
-                "all_replicas_score_reweight_fes.json"
-                if score_tempering
-                else "all_replicas_noise_reweight_fes.json"
-                if noise_tempering
-                else "replica0_reweight_fes.json"
-            )
+            fes_name = pooled_fes_filename(tempering_mode)
             fes_summary = write_pooled_reweight_fes(
                 fes_samples,
                 out_path=out / fes_name,
@@ -1551,16 +1791,19 @@ def run_oneopes_study(
                     else None
                 ),
                 tempering_mode=tempering_mode,
-                normalize_per_replica=bool(score_tempering or noise_tempering),
+                normalize_per_replica=should_normalize_per_replica(tempering_mode),
+                estimator=str(fes_cfg.get("estimator", "per_replica")),
+                **_mbar_fes_kwargs(
+                    fes_samples,
+                    out,
+                    estimator=str(fes_cfg.get("estimator", "per_replica")),
+                    replica_ladder=replica_ladder,
+                ),
             )
             if fes_summary is not None:
                 logger.info(
                     "%s reweighted FES: n_samples=%s ess=%.2f ess/n_r0=%.3f cv_index=%s",
-                    "All-replica score"
-                    if score_tempering
-                    else "All-replica noise"
-                    if noise_tempering
-                    else "Replica-0",
+                    f"All-replica {tempering_mode}" if path_tempering else "Replica-0",
                     fes_summary.get("n_samples"),
                     fes_summary.get("effective_sample_size", 0.0),
                     float(fes_summary.get("ess_over_n_replica0", float("nan"))),
@@ -1593,6 +1836,9 @@ def run_oneopes_study(
                 fes_cfg=fes_cfg if isinstance(fes_cfg, dict) else {},
                 bias_sigma=explore_params.get("sigma", 0.2),
                 n_replicas=len(replica_cfg.replicas),
+                tempering_mode=tempering_mode,
+                kbt0=float(bias_cfg.kbt),
+                replica_ladder=replica_ladder,
             )
             if all_dump_payload is not None:
                 all_cv_dump_summary = {
@@ -1666,7 +1912,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-rounds", type=int, default=10)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--n-sde-steps", type=int, default=None)
-    parser.add_argument("--integrator", default="heun")
+    parser.add_argument(
+        "--integrator",
+        default=DEFAULT_INTEGRATOR,
+        help="Fallback only; rollout.integrator in the campaign YAML wins.",
+    )
     parser.add_argument("--n-walkers", type=int, default=1)
     parser.add_argument("--seed", type=int, default=None, help="Master RNG seed (YAML default if omitted)")
     parser.add_argument(

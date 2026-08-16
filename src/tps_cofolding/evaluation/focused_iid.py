@@ -97,6 +97,20 @@ def _campaign_cfg_for_target(
             "topo_npz",
             f"cache/boltz_prep/mdd/boltz_prep_{target.target_id}/processed/structures/{target.target_id}.npz",
         )
+    # Non-Boltz backends need explicit input JSON paths (eval YAMLs are Boltz-centric).
+    of3p_query = root / "data" / "of3p_queries" / target.group / f"{target.target_id}.json"
+    if of3p_query.is_file():
+        study.setdefault("query_json", str(of3p_query))
+        study.setdefault("of3p_query_json", str(of3p_query))
+    protenix_json = (
+        root / "data" / "protenix_inputs" / target.group / f"{target.target_id}.json"
+    )
+    if protenix_json.is_file():
+        study.setdefault("protenix_json", str(protenix_json))
+    system = dict(out.get("system") or {})
+    # DeCAF Boltz-1 prep needs MSA unless explicitly disabled.
+    system.setdefault("use_msa_server", True)
+    out["system"] = system
     if study:
         out["study"] = study
     return out
