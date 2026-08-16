@@ -79,14 +79,24 @@ def test_local_af2_search_helpers_stay_on_scratch(tmp_path: Path) -> None:
     assert fasta.read_text(encoding="utf-8") == ">TM_0287v2\nACDE\n"
     sto = tmp_path / "uniref90_hits.sto"
     sto.write_text(
-        "# STOCKHOLM 1.0\nTM_0287v2 ACDE\nhit1     A-DE\nhit2     AC-E\n//\n",
+        "# STOCKHOLM 1.0\n"
+        + "".join(f"#=GS hit{i}/1-4 DE x\n" for i in range(12))
+        + "TM_0287v2 ACDE\nhit1     A-DE\n//\n",
         encoding="utf-8",
     )
+    sto.write_bytes(sto.read_bytes() + b"\n" * 200)
     a3m = tmp_path / "bfd_uniref_hits.a3m"
     a3m.write_text(">q\nACDE\n>h1\nA-DE\n>h2\nAC-E\n", encoding="utf-8")
-    assert count_sto_sequences(sto) == 3
+    assert count_sto_sequences(sto) >= 12
     assert count_a3m_sequences(a3m) == 3
+    assert sto.stat().st_size < 1024
     assert not is_real_msa(sto, min_rows=10)
+    big = tmp_path / "big.sto"
+    big.write_text(
+        "# STOCKHOLM 1.0\n" + ("#=GS hit/1-4 DE x\n" * 20) + "q ACDE\n//\n" + ("#\n" * 80),
+        encoding="utf-8",
+    )
+    assert is_real_msa(big)
     assert is_real_msa(a3m, min_rows=3)
     binds = " ".join(af2_bind_args())
     assert "/scratch/mh7373" in binds

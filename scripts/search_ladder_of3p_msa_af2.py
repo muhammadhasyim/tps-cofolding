@@ -87,15 +87,29 @@ def write_query_fasta(path: Path, tid: str, sequence: str) -> Path:
 
 
 def count_sto_sequences(path: Path) -> int:
-    ids: set[str] = set()
+    """Count aligned sequences. Prefer ``#=GS`` headers; they come first.
+
+    Jackhmmer Stockholm files can be >1 GB. Do not scan the alignment
+    block just to decide whether the file is real.
+    """
+    n = 0
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            if not line.strip() or line.startswith("#") or line.startswith("//"):
+            if line.startswith("#=GS "):
+                n += 1
+            elif line.startswith("#"):
                 continue
-            parts = line.split()
-            if len(parts) >= 2:
-                ids.add(parts[0])
-    return len(ids)
+            elif not line.strip() or line.startswith("//"):
+                if n:
+                    break
+            else:
+                # Alignment rows (id + sequence). Unique ids, stop early.
+                parts = line.split()
+                if len(parts) >= 2:
+                    n += 1
+                    if n >= 10_000:
+                        break
+    return n
 
 
 def count_a3m_sequences(path: Path) -> int:
@@ -104,18 +118,40 @@ def count_a3m_sequences(path: Path) -> int:
         for line in fh:
             if line.startswith(">"):
                 n += 1
+                if n >= 10_000:
+                    break
     return n
+
+
+def _sto_is_complete(path: Path) -> bool:
+    size = path.stat().st_size
+    if size < 256:
+        return False
+    with path.open("rb") as fh:
+        head = fh.read(32)
+        if not head.startswith(b"# STOCKHOLM"):
+            return False
+        fh.seek(max(0, size - 4096))
+        tail = fh.read()
+    return b"\n//" in tail or tail.strip().endswith(b"//")
 
 
 def count_msa_rows(path: Path) -> int:
     if not path.is_file() or path.stat().st_size <= 0:
         return 0
-    if path.suffix.lower() == ".sto":
-        return count_sto_sequences(path)
+    if path.suffix.lower() == ".sto" or path.name.endswith(".sto.partial"):
+        if _sto_is_complete(path):
+            n = count_sto_sequences(path)
+            return n if n > 0 else 1
+        return 0
     return count_a3m_sequences(path)
 
 
 def is_real_msa(path: Path, *, min_rows: int = MIN_REAL_MSA_ROWS) -> bool:
+    if not path.is_file():
+        return False
+    if path.suffix.lower() == ".sto" or path.name.endswith(".sto.partial"):
+        return _sto_is_complete(path) and path.stat().st_size >= 1024
     return count_msa_rows(path) >= int(min_rows)
 
 
@@ -200,10 +236,15 @@ def search_one(
 ) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     out = dest / filename
-    if out.is_file() and is_real_msa(out) and not force:
-        logger.info("reusing %s (%d rows)", out, count_msa_rows(out))
-        return out
     tmp = out.with_suffix(out.suffix + ".partial")
+    if not force:
+        if out.is_file() and is_real_msa(out):
+            logger.info("reusing %s (%d rows)", out, count_msa_rows(out))
+            return out
+        if tmp.is_file() and is_real_msa(tmp):
+            tmp.replace(out)
+            logger.info("promoted complete partial %s (%d rows)", out, count_msa_rows(out))
+            return out
     tmp.unlink(missing_ok=True)
     if tool == "jackhmmer":
         inner = jackhmmer_cmd(query_fasta, database, tmp, n_cpu)
