@@ -329,7 +329,11 @@ def search_rung(
     if not any(is_real_msa(main_dir / name) for name, _, _ in SEARCH_SPECS):
         raise RuntimeError(f"{tid}: no real MSA files in {main_dir}")
     write_query_msa_json(root, tid, main_dir)
-    query = wire_of3p_query(root, tid, seq, main_dir)
+    a3m = main_dir / "bfd_uniref_hits.a3m"
+    # Prefer the compact UniRef30 a3m for OF3 featurization. The jackhmmer
+    # Stockholm files can be tens of GB; OF3 subsamples them anyway.
+    wire_path = a3m if a3m.is_file() and is_real_msa(a3m) else main_dir
+    query = wire_of3p_query(root, tid, seq, wire_path)
     meta = {
         "target_id": tid,
         "seq_len": len(seq),

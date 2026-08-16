@@ -1,0 +1,25 @@
+{
+  "model_id": "of3p_confornet_tm0287v2",
+  "n_samples": 8,
+  "n_steps": 200,
+  "num_recycles": 3,
+  "msa": "local AF2 UniRef30 hhblits (plus jackhmmer for P60338 featurization)",
+    "spearman_rho": null,
+    "spearman_p": null,
+  "rungs": [
+    {
+      "target_id": "TM_0287v2",
+      "tm_distance": 0.0,
+      "frac_state_0": 0.0,
+      "frac_state_1": 0.125,
+      "diversity_index": 0.0
+    },
+    {
+      "target_id": "P60338",
+      "tm_distance": 0.72253,
+      "frac_state_0": 1.0,
+      "frac_state_1": 0.0,
+      "diversity_index": 0.0
+    }
+  ]
+}
