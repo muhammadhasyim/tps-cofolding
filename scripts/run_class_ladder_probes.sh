@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Launch 5-rung stochastic-Heun Q/hotness probes on free local GPUs.
+# Launch 5-rung stochastic-Heun Q/hotness probes on local GPUs.
 #
 # Default host is the wrap allocation on gl056 (2x L40S). Never uses gl031
-# (pg_boltz2_mek1). Stops the gpu-burn keep-alive first.
+# (pg_boltz2_mek1). Shares GPUs with the gpu-burn keep-alive: do not kill
+# gpu_burn.py or monitor_gpu_burn.sh, and do not write logs/gpu_burn/PAUSE.
 #
 # Usage:
 #   bash scripts/run_class_ladder_probes.sh
@@ -19,6 +20,8 @@ COLLECT_INTERVAL="${COLLECT_INTERVAL:-10}"
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-20}"
 RESUME="${RESUME:-never}"
 SHOOT_BATCH="${SHOOT_BATCH:-5}"
+COEXIST_WITH_BURN="${COEXIST_WITH_BURN:-1}"
+MEM_LIMIT_MIB="${MEM_LIMIT_MIB:-40000}"
 PIXI="${PIXI:-/scratch/mh7373/.pixi/bin/pixi}"
 # shellcheck disable=SC2206
 SYSTEMS=(${SYSTEMS:-chignolin mek1 cryptic})
@@ -33,16 +36,13 @@ declare -A YAML=(
   [kinase]="data/campaigns/studies/oneopes_kinase_dfg_stochastic_heun_probe.yaml"
 )
 
+if [[ "${HOST}" == "gl031" ]]; then
+  echo "ERROR: never use gl031 (pg_boltz2_mek1)" >&2
+  exit 1
+fi
+
 _on_host() {
   [[ "$(hostname -s)" == "${HOST}" ]]
-}
-
-_remote() {
-  if _on_host; then
-    bash -c "$*"
-  else
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "${HOST}" "cd '${ROOT}' && $*"
-  fi
 }
 
 if ! _on_host; then
@@ -50,46 +50,134 @@ if ! _on_host; then
   exec ssh -o BatchMode=yes -o ConnectTimeout=10 "${HOST}" \
     "cd '${ROOT}' && HOST='${HOST}' N_ROUNDS='${N_ROUNDS}' SEED='${SEED}' \
      COLLECT_INTERVAL='${COLLECT_INTERVAL}' CHECKPOINT_INTERVAL='${CHECKPOINT_INTERVAL}' \
-     RESUME='${RESUME}' SHOOT_BATCH='${SHOOT_BATCH}' PIXI='${PIXI}' \
+     RESUME='${RESUME}' SHOOT_BATCH='${SHOOT_BATCH}' COEXIST_WITH_BURN='${COEXIST_WITH_BURN}' \
+     MEM_LIMIT_MIB='${MEM_LIMIT_MIB}' PIXI='${PIXI}' \
      SYSTEMS='${SYSTEMS[*]}' OUT_ROOT='${OUT_ROOT}' LOG_ROOT='${LOG_ROOT}' \
      bash scripts/run_class_ladder_probes.sh"
 fi
 
-echo "Class-ladder probes on ${HOST}: systems=${SYSTEMS[*]} n_rounds=${N_ROUNDS}"
+_gpu_burn_on_index() {
+  local gpu="$1"
+  local uuid
+  uuid="$(nvidia-smi --query-gpu=uuid --format=csv,noheader -i "${gpu}" 2>/dev/null | head -1 | tr -d ' ')"
+  [[ -z "${uuid}" ]] && return 1
+  local line pid args
+  while IFS= read -r line; do
+    [[ -z "${line}" ]] && continue
+    pid="${line%%,*}"
+    pid="${pid// /}"
+    args="$(ps -p "${pid}" -o args= 2>/dev/null || true)"
+    if [[ "${args}" == *gpu_burn.py* ]]; then
+      return 0
+    fi
+  done < <(nvidia-smi --query-compute-apps=pid,gpu_uuid --format=csv,noheader 2>/dev/null | grep "${uuid}" || true)
+  return 1
+}
 
-# Free the wrap GPUs from the keep-alive burn (job itself stays up).
-pgrep -f "[g]pu_burn.py" | xargs -r kill || true
-pgrep -f "[m]onitor_gpu_burn.sh" | xargs -r kill || true
-sleep 2
+_gpu_mem_used_mib() {
+  local gpu="$1"
+  nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i "${gpu}" 2>/dev/null | tr -d ' '
+}
+
+_gpu_usable() {
+  local gpu="$1"
+  local mem
+  mem="$(_gpu_mem_used_mib "${gpu}")"
+  if [[ ! "${mem}" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
+  if [[ "${COEXIST_WITH_BURN}" != "1" ]] && _gpu_burn_on_index "${gpu}"; then
+    return 1
+  fi
+  # L40S: burn holds ~1.2 GiB; Boltz needs headroom.
+  if (( mem > MEM_LIMIT_MIB )); then
+    return 1
+  fi
+  return 0
+}
+
+_assert_burn_alive() {
+  local n
+  n="$(pgrep -af '[g]pu_burn.py' | grep -c -- '--device' || true)"
+  if (( n < 2 )); then
+    echo "ERROR: expected gpu_burn.py on both devices; found ${n}" >&2
+    pgrep -af 'gpu_burn.py|monitor_gpu_burn' || true
+    exit 1
+  fi
+}
+
+_pick_gpu() {
+  local used="$1"
+  local n g mem best_gpu="" best_mem=999999
+  n="$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | wc -l | tr -d ' ')"
+  [[ "${n}" =~ ^[0-9]+$ ]] || n=1
+  for g in $(seq 0 $((n - 1))); do
+    if [[ " ${used} " == *" ${g} "* ]]; then
+      continue
+    fi
+    if ! _gpu_usable "${g}"; then
+      continue
+    fi
+    mem="$(_gpu_mem_used_mib "${g}")"
+    if [[ "${mem}" =~ ^[0-9]+$ ]] && (( mem < best_mem )); then
+      best_mem="${mem}"
+      best_gpu="${g}"
+    fi
+  done
+  if [[ -n "${best_gpu}" ]]; then
+    echo "${best_gpu}"
+    return 0
+  fi
+  return 1
+}
+
+echo "Class-ladder probes on ${HOST}: systems=${SYSTEMS[*]} n_rounds=${N_ROUNDS} coexist_burn=${COEXIST_WITH_BURN}"
+echo "Inventory (do not scancel / do not kill gpu-burn):"
+squeue -u "${USER}" -o '%.18i %.32j %.2t %.10M %R' || true
+pgrep -af 'gpu_burn.py|monitor_gpu_burn' || true
 nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv
+_assert_burn_alive
 
 mkdir -p "${LOG_ROOT}" "${OUT_ROOT}"
 n_gpu="$(nvidia-smi -L | wc -l | tr -d ' ')"
 echo "GPUs on ${HOST}: ${n_gpu}  pixi=${PIXI}"
 
-declare -a SLOT_PID=()
-for ((i = 0; i < n_gpu; i++)); do
-  SLOT_PID[i]=0
-done
+declare -A GPU_OF=()
 
-_wait_slot() {
-  local gpu="$1"
-  local pid="${SLOT_PID[gpu]:-0}"
-  if [[ "${pid}" -gt 0 ]] && kill -0 "${pid}" 2>/dev/null; then
-    echo "GPU ${gpu} busy (pid ${pid}); waiting"
-    wait "${pid}" || true
-  fi
-  SLOT_PID[gpu]=0
+_reap() {
+  local pid
+  for pid in "${!GPU_OF[@]}"; do
+    if ! kill -0 "${pid}" 2>/dev/null; then
+      wait "${pid}" || true
+      unset "GPU_OF[${pid}]"
+    fi
+  done
 }
 
-gpu=0
+_used_gpus() {
+  local pid used=""
+  for pid in "${!GPU_OF[@]}"; do
+    used+=" ${GPU_OF[${pid}]}"
+  done
+  echo "${used}"
+}
+
 for system in "${SYSTEMS[@]}"; do
   yaml="${YAML[${system}]:-}"
   if [[ -z "${yaml}" || ! -f "${ROOT}/${yaml}" ]]; then
     echo "ERROR: missing probe YAML for ${system}" >&2
     exit 1
   fi
-  _wait_slot "${gpu}"
+
+  gpu=""
+  while true; do
+    _reap
+    if gpu="$(_pick_gpu "$(_used_gpus)")"; then
+      break
+    fi
+    echo "waiting for a usable GPU (burn coexist=${COEXIST_WITH_BURN}) ..."
+    sleep 15
+  done
 
   output="${OUT_ROOT}/${system}/opes_pt"
   log_dir="${LOG_ROOT}/${system}"
@@ -122,13 +210,16 @@ for system in "${SYSTEMS[@]}"; do
   ) >> "${log_file}" 2>&1 &
   pid=$!
   echo "${pid}" > "${pid_file}"
-  SLOT_PID[gpu]="${pid}"
+  GPU_OF["${pid}"]="${gpu}"
   echo "LAUNCHED ${system} pid=${pid} gpu=${gpu}"
-  gpu=$(( (gpu + 1) % n_gpu ))
+  _assert_burn_alive
 done
 
 echo "Waiting for remaining probes..."
-for ((i = 0; i < n_gpu; i++)); do
-  _wait_slot "${i}"
+for pid in "${!GPU_OF[@]}"; do
+  wait "${pid}" || true
 done
+_assert_burn_alive
 echo "All probes finished. Analyze with scripts/analyze_class_ladder_probe.py"
+echo "gpu-burn still alive:"
+pgrep -af '[g]pu_burn.py' || true
