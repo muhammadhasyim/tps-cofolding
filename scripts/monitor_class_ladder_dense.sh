@@ -15,6 +15,10 @@ POLL_SEC="${POLL_SEC:-60}"
 MILESTONES="${MILESTONES:-100 200 300 400}"
 REPORT_ROOT="${REPORT_ROOT:-${ROOT}/logs/class_ladder_dense/milestones}"
 mkdir -p "${REPORT_ROOT}"
+if [[ -z "${MONITOR_LOG_STARTED:-}" ]]; then
+  export MONITOR_LOG_STARTED=1
+  exec > >(tee -a "${REPORT_ROOT}/monitor.log") 2>&1
+fi
 
 declare -A RUN_DIR=(
   [mek1]="${ROOT}/outputs/class_ladder_dense/mek1"
@@ -58,7 +62,7 @@ _newest_dump_step() {
 _stamp() { date -Is; }
 
 _burn_pids() {
-  pgrep -f '[g]pu_burn.py' || true
+  pgrep -f 'python scripts/gpu_burn.py --device' || true
 }
 
 echo "[$(_stamp)] dense MBAR monitor start milestones=${MILESTONES} poll=${POLL_SEC}s"
