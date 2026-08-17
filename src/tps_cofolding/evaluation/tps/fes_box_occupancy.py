@@ -153,11 +153,9 @@ def parse_occupancy_freeze_config(
 def _iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
     if not explore_biases:
         return []
-    from tps_cofolding.evaluation.tps.replica_exchange import (
-        CompositeBias,
-        ScaledExploreBias,
-    )
+    from tps_cofolding.evaluation.tps.replica_exchange import ScaledExploreBias
     from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+    from tps_cofolding.physics.bias.walls import CompositeBias
 
     found: list[Any] = []
     seen: set[int] = set()
