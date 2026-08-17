@@ -16,6 +16,7 @@ HOST="${HOST:-gl056}"
 SYSTEM="${SYSTEM:?set SYSTEM=chignolin|mek1|cryptic|1a9u|kinase}"
 GPU="${GPU:-}"
 N_ROUNDS="${N_ROUNDS:-200}"
+RESUME="${RESUME:-never}"
 SEED="${SEED:-20260724}"
 QUADRATIC="${QUADRATIC:?set QUADRATIC from probe Q_p90}"
 GAMMA_HOT="${GAMMA_HOT:?set GAMMA_HOT from probe}"
@@ -35,7 +36,7 @@ fi
 if [[ "$(hostname -s)" != "${HOST}" ]]; then
   exec ssh -o BatchMode=yes -o ConnectTimeout=10 "${HOST}" \
     "cd '${ROOT}' && HOST='${HOST}' SYSTEM='${SYSTEM}' GPU='${GPU}' \
-     N_ROUNDS='${N_ROUNDS}' SEED='${SEED}' QUADRATIC='${QUADRATIC}' \
+     N_ROUNDS='${N_ROUNDS}' RESUME='${RESUME}' SEED='${SEED}' QUADRATIC='${QUADRATIC}' \
      GAMMA_HOT='${GAMMA_HOT}' TARGET_KL='${TARGET_KL}' N_WINDOW='${N_WINDOW}' \
      COEXIST_WITH_BURN='${COEXIST_WITH_BURN}' MEM_LIMIT_MIB='${MEM_LIMIT_MIB}' \
      PIXI='${PIXI}' OUT_ROOT='${OUT_ROOT}' LOG_ROOT='${LOG_ROOT}' \
@@ -159,7 +160,7 @@ export TPS_CROSS_REPLICA_SHOOT_BATCH="${n_rungs}"
   --collect-replica0-interval 10 \
   --checkpoint-interval 50 \
   --checkpoint-keep-last 4 \
-  --resume never \
+  --resume "${RESUME}" \
   --reshuffle-prob 0.35 \
   >> "${log_file}" 2>&1
 echo "DONE ${SYSTEM} $(date -Is)"
