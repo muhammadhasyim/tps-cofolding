@@ -27,11 +27,12 @@ def test_submit_sizes_wall_and_mem_per_class() -> None:
     assert '[chignolin]="24:00:00"' in text
     assert '[mek1]="6-00:00:00"' in text
     assert '[1a9u]="6-00:00:00"' in text
-    assert '[cryptic]="3-00:00:00"' in text
-    assert '[kinase]="3-00:00:00"' in text
+    assert '[cryptic]="47:00:00"' in text
+    assert '[kinase]="47:00:00"' in text
     assert '[mek1]="200G"' in text
     assert '[1a9u]="200G"' in text
     assert '[mek1]="gpu168"' in text
+    assert '[cryptic]="gpu48"' in text
     assert '[chignolin]="gpu48"' in text
     assert "stochastic_heun" in text
     assert "CHECKPOINT_INTERVAL" in text

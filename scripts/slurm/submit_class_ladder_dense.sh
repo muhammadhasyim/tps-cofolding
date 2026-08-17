@@ -47,21 +47,22 @@ declare -A YAML_NAME=(
 )
 
 # Conservative sec/round from gl056 L40S (shared with gpu-burn). Dedicated
-# cards should be faster; walltimes keep ~1.3–1.5× headroom and use gpu168
-# when 2000 rounds will not fit in gpu48 (MaxWall 2d; gpu168 rejects ≤48h).
+# cards should be faster. gpu168 is only used when 2000 rounds cannot fit
+# in gpu48 (MaxWall 2d). Cluster cap: 4 GPUs with wall > 48h; wrap already
+# holds one of those slots, so only the 139-rung cells use gpu168.
 declare -A TIME_LIMIT=(
   [chignolin]="24:00:00"
   [mek1]="6-00:00:00"
-  [cryptic]="3-00:00:00"
+  [cryptic]="47:00:00"
   [1a9u]="6-00:00:00"
-  [kinase]="3-00:00:00"
+  [kinase]="47:00:00"
 )
 declare -A QOS_FOR=(
   [chignolin]="gpu48"
   [mek1]="gpu168"
-  [cryptic]="gpu168"
+  [cryptic]="gpu48"
   [1a9u]="gpu168"
-  [kinase]="gpu168"
+  [kinase]="gpu48"
 )
 declare -A MEM_FOR=(
   [chignolin]="128G"
