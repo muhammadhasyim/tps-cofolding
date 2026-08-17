@@ -1,64 +1,163 @@
 #!/usr/bin/env python3
-"""Build a dense stochastic-Heun score ladder for MEK1.
+"""Build KL-spaced stochastic-Heun score ladders per Boltz-2 system class.
 
-Route A (10 rungs, 1.0 -> 0.65) and the local hot48 cell (48 rungs,
-1.0 -> 0.45) both sat at 0 accepted swaps. The live MEK1
-``path_score_quadratic`` is O(1e5-3e5), so adjacent KL is
-``0.5 (Δγ)^2 Q``. At hot48 spacing that is ~12-20 nats.
-
-This generator keeps the MEK1 prod OPES / CV / wall block, switches the
-integrator to prefix-measurable stochastic Heun, and replaces the replica
-ladder with a constant-Q KL-spaced score ladder that goes hotter
-(γ_hot=0.45) while holding neighbour KL at ~1 nat. Cross-replica shoots
-are chunked at ``TPS_CROSS_REPLICA_SHOOT_BATCH`` (48 fitted on the local
-GPU that ran hot48), so the rung count is not the GPU batch size.
+Score-tempering neighbour KL is ``0.5 (Δγ)^2 Q``. Q is class-dependent
+(and ~1e5 under stochastic Heun, not the ~20 of the Heun PT24 jobs), so
+each class gets its own ``γ_hot`` and rung count. Probe cells use a
+fixed 5-rung sparse ladder; production cells use ``plan_score_ladder``.
 
 Regenerate::
 
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py
+    pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system chignolin
+    pixi run python scripts/generate_stochastic_heun_dense_yamls.py --all
+    pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system cryptic --probe
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import yaml
 
 from tps_cofolding.evaluation.tps.stochastic_heun_ladder import (
     kl_score_ladder_replica_block,
 )
-from tps_cofolding.evaluation.tps.tempering_ladder import adjacent_score_rung_kl
+from tps_cofolding.evaluation.tps.tempering_ladder import (
+    adjacent_score_rung_kl,
+    plan_score_ladder,
+)
 from tps_cofolding.paths import repo_root
-
-PROD_SCORE_YAML = "oneopes_mek1_fzc_score_tempering_prod.yaml"
-DENSE_YAML_NAME = "oneopes_mek1_fzc_stochastic_heun_dense.yaml"
 
 # Hot-end Q from outputs/local_mek1_route_a_hot48 step-50 CV dump.
 DEFAULT_QUADRATIC = 3.0e5
 DEFAULT_TARGET_KL = 1.0
 DEFAULT_GAMMA_HOT = 0.45
 KBT = 2.4943398
+PROBE_GAMMAS: tuple[float, ...] = (1.00, 0.85, 0.70, 0.55, 0.45)
 
 
-def dense_yaml_path(*, root: Path | None = None) -> Path:
+@dataclass(frozen=True)
+class SystemSpec:
+    """One Boltz-2 prod campaign and the class-specific hotness prior."""
+
+    key: str
+    prod_yaml: str
+    dense_yaml: str
+    probe_yaml: str
+    campaign_name: str
+    probe_name: str
+    explode_max: float
+    default_gamma_hot: float
+    default_quadratic: float
+
+
+SYSTEM_SPECS: dict[str, SystemSpec] = {
+    "chignolin": SystemSpec(
+        key="chignolin",
+        prod_yaml="oneopes_chignolin_score_tempering_prod.yaml",
+        dense_yaml="oneopes_chignolin_stochastic_heun_dense.yaml",
+        probe_yaml="oneopes_chignolin_stochastic_heun_probe.yaml",
+        campaign_name="oneopes_chignolin_stochastic_heun_dense",
+        probe_name="oneopes_chignolin_stochastic_heun_probe",
+        explode_max=20.0,
+        default_gamma_hot=0.85,
+        default_quadratic=1.0e5,
+    ),
+    "mek1": SystemSpec(
+        key="mek1",
+        prod_yaml="oneopes_mek1_fzc_score_tempering_prod.yaml",
+        dense_yaml="oneopes_mek1_fzc_stochastic_heun_dense.yaml",
+        probe_yaml="oneopes_mek1_fzc_stochastic_heun_probe.yaml",
+        campaign_name="oneopes_mek1_fzc_stochastic_heun_dense",
+        probe_name="oneopes_mek1_fzc_stochastic_heun_probe",
+        explode_max=5.0,
+        default_gamma_hot=0.45,
+        default_quadratic=3.0e5,
+    ),
+    "cryptic": SystemSpec(
+        key="cryptic",
+        prod_yaml="oneopes_cryptic_score_tempering_prod.yaml",
+        dense_yaml="oneopes_cryptic_stochastic_heun_dense.yaml",
+        probe_yaml="oneopes_cryptic_stochastic_heun_probe.yaml",
+        campaign_name="oneopes_cryptic_stochastic_heun_dense",
+        probe_name="oneopes_cryptic_stochastic_heun_probe",
+        explode_max=2.5,
+        default_gamma_hot=0.70,
+        default_quadratic=3.0e5,
+    ),
+    "1a9u": SystemSpec(
+        key="1a9u",
+        prod_yaml="oneopes_mdd_1a9u_score_tempering_prod.yaml",
+        dense_yaml="oneopes_mdd_1a9u_stochastic_heun_dense.yaml",
+        probe_yaml="oneopes_mdd_1a9u_stochastic_heun_probe.yaml",
+        campaign_name="oneopes_mdd_1a9u_stochastic_heun_dense",
+        probe_name="oneopes_mdd_1a9u_stochastic_heun_probe",
+        explode_max=2.5,
+        default_gamma_hot=0.45,
+        default_quadratic=3.0e5,
+    ),
+    "kinase": SystemSpec(
+        key="kinase",
+        prod_yaml="oneopes_kinase_dfg_score_tempering_prod.yaml",
+        dense_yaml="oneopes_kinase_dfg_stochastic_heun_dense.yaml",
+        probe_yaml="oneopes_kinase_dfg_stochastic_heun_probe.yaml",
+        campaign_name="oneopes_kinase_dfg_stochastic_heun_dense",
+        probe_name="oneopes_kinase_dfg_stochastic_heun_probe",
+        explode_max=4.0,
+        default_gamma_hot=0.70,
+        default_quadratic=3.0e5,
+    ),
+}
+
+# Backward-compatible aliases used by the original MEK1-only generator.
+PROD_SCORE_YAML = SYSTEM_SPECS["mek1"].prod_yaml
+DENSE_YAML_NAME = SYSTEM_SPECS["mek1"].dense_yaml
+
+
+def _spec(system: str) -> SystemSpec:
+    try:
+        return SYSTEM_SPECS[system]
+    except KeyError as exc:
+        known = ", ".join(sorted(SYSTEM_SPECS))
+        raise ValueError(f"unknown system {system!r}; expected one of: {known}") from exc
+
+
+def dense_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
     base = root if root is not None else repo_root()
-    return base / "data" / "campaigns" / "studies" / DENSE_YAML_NAME
+    return base / "data" / "campaigns" / "studies" / _spec(system).dense_yaml
 
 
-def derive_dense_campaign(
-    score_campaign: dict[str, Any],
+def probe_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
+    base = root if root is not None else repo_root()
+    return base / "data" / "campaigns" / "studies" / _spec(system).probe_yaml
+
+
+def _replica_block_from_gammas(gammas: Sequence[float]) -> dict[str, Any]:
+    return {
+        "mode": "score_tempering",
+        "exchange_interval": 1,
+        "configs": [
+            {
+                "kbt": KBT,
+                "score_scale": round(float(g), 6),
+                "bias_scale": 1.0,
+            }
+            for g in gammas
+        ],
+    }
+
+
+def _apply_stochastic_heun_study(
+    campaign: dict[str, Any],
     *,
-    quadratic: float = DEFAULT_QUADRATIC,
-    target_kl: float = DEFAULT_TARGET_KL,
-    gamma_hot: float = DEFAULT_GAMMA_HOT,
+    name: str,
 ) -> dict[str, Any]:
-    """Copy the MEK1 score prod campaign onto a dense stochastic-Heun ladder."""
-    campaign = copy.deepcopy(score_campaign)
-    campaign["name"] = "oneopes_mek1_fzc_stochastic_heun_dense"
-
+    campaign["name"] = name
     rollout = dict(campaign.get("rollout") or {})
     rollout["integrator"] = "stochastic_heun"
     campaign["rollout"] = rollout
@@ -81,84 +180,213 @@ def derive_dense_campaign(
     fes["model_fes"] = model_fes
     study["fes"] = fes
     campaign["study"] = study
+    return campaign
 
+
+def derive_dense_campaign(
+    score_campaign: dict[str, Any],
+    *,
+    system: str = "mek1",
+    quadratic: float | None = None,
+    target_kl: float = DEFAULT_TARGET_KL,
+    gamma_hot: float | None = None,
+) -> dict[str, Any]:
+    """Copy a prod score campaign onto a dense stochastic-Heun ladder."""
+    spec = _spec(system)
+    campaign = _apply_stochastic_heun_study(
+        copy.deepcopy(score_campaign),
+        name=spec.campaign_name,
+    )
     campaign["replicas"] = kl_score_ladder_replica_block(
-        quadratic=float(quadratic),
+        quadratic=float(spec.default_quadratic if quadratic is None else quadratic),
         target_kl=float(target_kl),
-        gamma_hot=float(gamma_hot),
+        gamma_hot=float(spec.default_gamma_hot if gamma_hot is None else gamma_hot),
         kbt=KBT,
     )
     return campaign
 
 
-def load_dense_campaign(*, root: Path | None = None) -> dict[str, Any]:
-    path = dense_yaml_path(root=root)
+def derive_probe_campaign(
+    score_campaign: dict[str, Any],
+    *,
+    system: str,
+    gammas: Sequence[float] = PROBE_GAMMAS,
+) -> dict[str, Any]:
+    """Sparse 5-rung cell used to measure Q and the explosion cliff."""
+    spec = _spec(system)
+    campaign = _apply_stochastic_heun_study(
+        copy.deepcopy(score_campaign),
+        name=spec.probe_name,
+    )
+    study = dict(campaign["study"])
+    checkpoint = dict(study.get("checkpoint") or {})
+    checkpoint["interval_rounds"] = 20
+    checkpoint["keep_last"] = 4
+    study["checkpoint"] = checkpoint
+    campaign["study"] = study
+    campaign["replicas"] = _replica_block_from_gammas(gammas)
+    return campaign
+
+
+def derive_window_campaign(
+    score_campaign: dict[str, Any],
+    *,
+    system: str,
+    quadratic: float,
+    gamma_hot: float,
+    target_kl: float = DEFAULT_TARGET_KL,
+    n_window: int = 12,
+) -> dict[str, Any]:
+    """Hot-end window of a KL-spaced ladder, for local swap checks."""
+    spec = _spec(system)
+    campaign = _apply_stochastic_heun_study(
+        copy.deepcopy(score_campaign),
+        name=f"{spec.campaign_name}_window",
+    )
+    full = plan_score_ladder(
+        quadratic=float(quadratic),
+        target_kl=float(target_kl),
+        gamma_hot=float(gamma_hot),
+    )
+    window = full[-int(n_window):] if len(full) > int(n_window) else full
+    campaign["replicas"] = _replica_block_from_gammas(window)
+    return campaign
+
+
+def load_dense_campaign(*, root: Path | None = None, system: str = "mek1") -> dict[str, Any]:
+    path = dense_yaml_path(root=root, system=system)
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _header(*, quadratic: float, target_kl: float, gamma_hot: float, n_rungs: int) -> str:
+def _header(
+    spec: SystemSpec,
+    *,
+    quadratic: float,
+    target_kl: float,
+    gamma_hot: float,
+    n_rungs: int,
+    probe: bool,
+) -> str:
+    kind = "probe" if probe else "dense"
+    extra = (
+        f"# Sparse probe ladder γ={list(PROBE_GAMMAS)}; ignore swap rate.\n"
+        if probe
+        else (
+            f"# Ladder: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, target adjacent "
+            f"KL={target_kl} nat at Q={quadratic:.1e}.\n"
+            f"# explode_max={spec.explode_max} (class CV box / corridor).\n"
+        )
+    )
     return (
-        "# Dense stochastic-Heun score ladder for MEK1/FZC.\n"
+        f"# Stochastic-Heun {kind} score ladder for {spec.key}.\n"
         "#\n"
         "# integrator=stochastic_heun (prefix-measurable γ tilt on h v0).\n"
-        f"# Ladder: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, target adjacent "
-        f"KL={target_kl} nat at Q={quadratic:.1e}.\n"
-        "# Q is the hot-end path_score_quadratic from the local hot48 cell;\n"
-        "# 48 rungs over this span cost ~12-20 nats and accepted 0 swaps.\n"
-        "# Shoots chunk at TPS_CROSS_REPLICA_SHOOT_BATCH (48 fitted on the\n"
-        "# GPU that ran hot48). Regenerated by:\n"
-        "#   pixi run python scripts/generate_stochastic_heun_dense_yamls.py\n"
+        f"{extra}"
+        "# Regenerated by:\n"
+        f"#   pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system {spec.key}"
+        f"{' --probe' if probe else ''}\n"
     )
 
 
-def _write(path: Path, campaign: dict[str, Any], *, quadratic: float, target_kl: float) -> None:
+def _write(
+    path: Path,
+    campaign: dict[str, Any],
+    spec: SystemSpec,
+    *,
+    quadratic: float,
+    target_kl: float,
+    probe: bool,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     configs = campaign["replicas"]["configs"]
     n_rungs = len(configs)
     gamma_hot = float(configs[-1]["score_scale"])
     header = _header(
+        spec,
         quadratic=quadratic,
         target_kl=target_kl,
         gamma_hot=gamma_hot,
         n_rungs=n_rungs,
+        probe=probe,
     )
     body = yaml.safe_dump(campaign, sort_keys=False, default_flow_style=False)
     path.write_text(header + body, encoding="utf-8")
-    kl = adjacent_score_rung_kl(
-        float(configs[0]["score_scale"]),
-        float(configs[1]["score_scale"]),
-        quadratic,
-    )
-    print(
-        f"wrote {path}  ({n_rungs} rungs, gamma_hot={gamma_hot}, "
-        f"adjacent_kl={kl:.3f} nat at Q={quadratic:.1e})"
-    )
+    if n_rungs >= 2 and not probe:
+        kl = adjacent_score_rung_kl(
+            float(configs[0]["score_scale"]),
+            float(configs[1]["score_scale"]),
+            quadratic,
+        )
+        print(
+            f"wrote {path}  ({n_rungs} rungs, gamma_hot={gamma_hot}, "
+            f"adjacent_kl={kl:.3f} nat at Q={quadratic:.1e})"
+        )
+    else:
+        print(f"wrote {path}  ({n_rungs} rungs, probe={probe})")
+
+
+def _load_prod(root: Path, spec: SystemSpec) -> dict[str, Any]:
+    prod_path = root / "data" / "campaigns" / "studies" / spec.prod_yaml
+    if not prod_path.is_file():
+        raise SystemExit(f"missing prod template: {prod_path}")
+    return yaml.safe_load(prod_path.read_text(encoding="utf-8"))
+
+
+def generate_system(
+    system: str,
+    *,
+    root: Path,
+    quadratic: float | None = None,
+    target_kl: float = DEFAULT_TARGET_KL,
+    gamma_hot: float | None = None,
+    probe: bool = False,
+) -> Path:
+    spec = _spec(system)
+    score_campaign = _load_prod(root, spec)
+    q = float(spec.default_quadratic if quadratic is None else quadratic)
+    hot = float(spec.default_gamma_hot if gamma_hot is None else gamma_hot)
+    if probe:
+        campaign = derive_probe_campaign(score_campaign, system=system)
+        path = probe_yaml_path(root=root, system=system)
+    else:
+        campaign = derive_dense_campaign(
+            score_campaign,
+            system=system,
+            quadratic=q,
+            target_kl=target_kl,
+            gamma_hot=hot,
+        )
+        path = dense_yaml_path(root=root, system=system)
+    _write(path, campaign, spec, quadratic=q, target_kl=target_kl, probe=probe)
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=None)
-    parser.add_argument("--quadratic", type=float, default=DEFAULT_QUADRATIC)
+    parser.add_argument(
+        "--system",
+        default="mek1",
+        choices=sorted(SYSTEM_SPECS),
+        help="Boltz-2 target (default mek1, the original dense cell)",
+    )
+    parser.add_argument("--all", action="store_true", help="write every system")
+    parser.add_argument("--probe", action="store_true", help="write the 5-rung probe YAML")
+    parser.add_argument("--quadratic", type=float, default=None)
     parser.add_argument("--target-kl", type=float, default=DEFAULT_TARGET_KL)
-    parser.add_argument("--gamma-hot", type=float, default=DEFAULT_GAMMA_HOT)
+    parser.add_argument("--gamma-hot", type=float, default=None)
     args = parser.parse_args(argv)
     root = args.root or repo_root()
-    prod_path = root / "data" / "campaigns" / "studies" / PROD_SCORE_YAML
-    if not prod_path.is_file():
-        raise SystemExit(f"missing prod template: {prod_path}")
-    score_campaign = yaml.safe_load(prod_path.read_text(encoding="utf-8"))
-    campaign = derive_dense_campaign(
-        score_campaign,
-        quadratic=args.quadratic,
-        target_kl=args.target_kl,
-        gamma_hot=args.gamma_hot,
-    )
-    _write(
-        dense_yaml_path(root=root),
-        campaign,
-        quadratic=args.quadratic,
-        target_kl=args.target_kl,
-    )
+    systems = list(SYSTEM_SPECS) if args.all else [args.system]
+    for system in systems:
+        generate_system(
+            system,
+            root=root,
+            quadratic=args.quadratic,
+            target_kl=args.target_kl,
+            gamma_hot=args.gamma_hot,
+            probe=args.probe,
+        )
     return 0
 
 

@@ -9,7 +9,11 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     DEFAULT_GAMMA_HOT,
     DEFAULT_QUADRATIC,
     DEFAULT_TARGET_KL,
+    PROBE_GAMMAS,
+    SYSTEM_SPECS,
     derive_dense_campaign,
+    derive_probe_campaign,
+    derive_window_campaign,
     dense_yaml_path,
     load_dense_campaign,
 )
@@ -71,3 +75,109 @@ def test_derive_matches_committed_yaml() -> None:
     derived_g = [c["score_scale"] for c in derived["replicas"]["configs"]]
     committed_g = [c["score_scale"] for c in committed["replicas"]["configs"]]
     assert derived_g == committed_g
+
+
+def test_system_registry_covers_five_boltz2_targets_with_class_explode_max() -> None:
+    assert set(SYSTEM_SPECS) == {"chignolin", "mek1", "cryptic", "1a9u", "kinase"}
+    assert SYSTEM_SPECS["chignolin"].explode_max == pytest.approx(20.0)
+    assert SYSTEM_SPECS["mek1"].explode_max == pytest.approx(5.0)
+    assert SYSTEM_SPECS["1a9u"].explode_max == pytest.approx(2.5)
+    assert SYSTEM_SPECS["cryptic"].explode_max == pytest.approx(2.5)
+    assert SYSTEM_SPECS["kinase"].explode_max == pytest.approx(4.0)
+    assert SYSTEM_SPECS["chignolin"].default_gamma_hot == pytest.approx(0.85)
+    assert SYSTEM_SPECS["mek1"].default_gamma_hot == pytest.approx(0.45)
+
+
+def test_derive_chignolin_keeps_prod_cvs_and_uses_stochastic_heun() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_chignolin_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_dense_campaign(
+        prod,
+        system="chignolin",
+        quadratic=1.0e5,
+        gamma_hot=0.85,
+    )
+    assert derived["name"] == "oneopes_chignolin_stochastic_heun_dense"
+    assert derived["rollout"]["integrator"] == "stochastic_heun"
+    assert derived["system"]["boltz_yaml"] == prod["system"]["boltz_yaml"]
+    assert derived["study"]["fes"]["dump_cvs"] == prod["study"]["fes"]["dump_cvs"]
+    gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
+    assert gammas[0] == pytest.approx(1.0)
+    assert gammas[-1] == pytest.approx(0.85)
+    assert derived["replicas"]["mode"] == "score_tempering"
+
+
+def test_derive_cryptic_uses_prod_walls_and_kl_ladder() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_cryptic_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_dense_campaign(
+        prod,
+        system="cryptic",
+        quadratic=3.0e5,
+        gamma_hot=0.70,
+    )
+    assert derived["name"] == "oneopes_cryptic_stochastic_heun_dense"
+    assert derived["rollout"]["integrator"] == "stochastic_heun"
+    assert derived["study"]["fes"]["grid_max"] == prod["study"]["fes"]["grid_max"]
+    gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
+    assert gammas[-1] == pytest.approx(0.70)
+    for lo, hi in zip(gammas, gammas[1:], strict=False):
+        kl = adjacent_score_rung_kl(lo, hi, 3.0e5)
+        assert kl <= 1.0 + 1e-6
+
+
+def test_derive_probe_campaign_uses_five_sparse_rungs() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_mek1_fzc_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_probe_campaign(prod, system="mek1")
+    assert derived["rollout"]["integrator"] == "stochastic_heun"
+    gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
+    assert gammas == list(PROBE_GAMMAS)
+    assert derived["name"] == "oneopes_mek1_fzc_stochastic_heun_probe"
+
+
+def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_cryptic_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_window_campaign(
+        prod,
+        system="cryptic",
+        quadratic=3.0e5,
+        gamma_hot=0.70,
+        n_window=12,
+    )
+    gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
+    assert len(gammas) == 12
+    assert gammas[-1] == pytest.approx(0.70)
+    assert derived["rollout"]["integrator"] == "stochastic_heun"
+    for lo, hi in zip(gammas, gammas[1:], strict=False):
+        assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
+
+
+def test_dense_yaml_path_is_per_system() -> None:
+    root = repo_root()
+    assert dense_yaml_path(root=root).name == "oneopes_mek1_fzc_stochastic_heun_dense.yaml"
+    assert (
+        dense_yaml_path(root=root, system="chignolin").name
+        == "oneopes_chignolin_stochastic_heun_dense.yaml"
+    )
+    assert (
+        dense_yaml_path(root=root, system="cryptic").name
+        == "oneopes_cryptic_stochastic_heun_dense.yaml"
+    )
