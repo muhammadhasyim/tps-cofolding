@@ -41,24 +41,27 @@ def test_dense_campaign_uses_stochastic_heun_and_score_mode() -> None:
 
 def test_dense_ladder_is_hotter_than_route_a_and_under_kl_budget() -> None:
     campaign = load_dense_campaign(root=repo_root())
+    spec = SYSTEM_SPECS["mek1"]
     gammas = [float(c["score_scale"]) for c in campaign["replicas"]["configs"]]
     assert gammas[0] == pytest.approx(1.0)
-    assert gammas[-1] == pytest.approx(DEFAULT_GAMMA_HOT)
-    assert gammas[-1] < 0.65
+    assert gammas[-1] == pytest.approx(spec.default_gamma_hot)
+    # Live probe: γ=0.55 exploded the pocket CV, so the hot end sits at 0.70.
+    assert gammas[-1] == pytest.approx(0.70)
     assert len(gammas) > 48
     for lo, hi in zip(gammas, gammas[1:], strict=False):
-        kl = adjacent_score_rung_kl(lo, hi, DEFAULT_QUADRATIC)
+        kl = adjacent_score_rung_kl(lo, hi, spec.default_quadratic)
         assert kl <= DEFAULT_TARGET_KL + 1e-6, f"{lo} -> {hi} costs {kl:.3f} nats"
 
 
 def test_dense_ladder_is_much_tighter_than_hot48() -> None:
     campaign = load_dense_campaign(root=repo_root())
+    spec = SYSTEM_SPECS["mek1"]
     gammas = [float(c["score_scale"]) for c in campaign["replicas"]["configs"]]
     dense_delta = gammas[0] - gammas[1]
     hot48_delta = 0.55 / 47.0
     assert dense_delta < 0.3 * hot48_delta
-    assert adjacent_score_rung_kl(gammas[0], gammas[1], DEFAULT_QUADRATIC) < 1.1
-    assert adjacent_score_rung_kl(1.0, 1.0 - hot48_delta, DEFAULT_QUADRATIC) > 10.0
+    assert adjacent_score_rung_kl(gammas[0], gammas[1], spec.default_quadratic) < 1.1
+    assert adjacent_score_rung_kl(1.0, 1.0 - hot48_delta, spec.default_quadratic) > 10.0
 
 
 def test_derive_matches_committed_yaml() -> None:
@@ -85,7 +88,8 @@ def test_system_registry_covers_five_boltz2_targets_with_class_explode_max() -> 
     assert SYSTEM_SPECS["cryptic"].explode_max == pytest.approx(2.5)
     assert SYSTEM_SPECS["kinase"].explode_max == pytest.approx(4.0)
     assert SYSTEM_SPECS["chignolin"].default_gamma_hot == pytest.approx(0.85)
-    assert SYSTEM_SPECS["mek1"].default_gamma_hot == pytest.approx(0.45)
+    assert SYSTEM_SPECS["mek1"].default_gamma_hot == pytest.approx(0.70)
+    assert SYSTEM_SPECS["cryptic"].default_gamma_hot == pytest.approx(0.85)
 
 
 def test_derive_chignolin_keeps_prod_cvs_and_uses_stochastic_heun() -> None:
@@ -163,10 +167,11 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
         n_window=12,
     )
     gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
-    assert len(gammas) == 12
+    assert gammas[0] == pytest.approx(1.0)
     assert gammas[-1] == pytest.approx(0.70)
+    assert len(gammas) == 13
     assert derived["rollout"]["integrator"] == "stochastic_heun"
-    for lo, hi in zip(gammas, gammas[1:], strict=False):
+    for lo, hi in zip(gammas[1:], gammas[2:], strict=False):
         assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
 
 

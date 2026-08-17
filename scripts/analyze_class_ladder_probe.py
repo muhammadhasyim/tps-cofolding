@@ -6,11 +6,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
+
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
 
 from scripts.generate_stochastic_heun_dense_yamls import SYSTEM_SPECS
 from tps_cofolding.evaluation.tps.stochastic_heun_ladder import (
@@ -76,12 +81,16 @@ def summarize_probe_dump(
 
     q_arr = np.asarray(all_q, dtype=float)
     gamma_hot = choose_gamma_hot_from_live_span(live, explode_max=float(explode_max))
-    q_p90 = float(np.percentile(q_arr, 90))
+    surviving = [row for row in rungs.values() if not row["exploded"]]
+    if not surviving:
+        surviving = list(rungs.values())
+    q_p90 = max(float(row["Q_p90"]) for row in surviving)
+    q_med_surv = float(np.median([row["Q_median"] for row in surviving]))
     return {
         "n_samples": int(q_arr.size),
         "explode_max": float(explode_max),
         "rungs": rungs,
-        "Q_median": float(np.median(q_arr)),
+        "Q_median": q_med_surv,
         "Q_p90": q_p90,
         "gamma_hot": float(gamma_hot),
         "n_rungs_at_target_kl": n_rungs_for_score_span(

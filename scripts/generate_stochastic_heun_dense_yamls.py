@@ -66,7 +66,7 @@ SYSTEM_SPECS: dict[str, SystemSpec] = {
         probe_name="oneopes_chignolin_stochastic_heun_probe",
         explode_max=20.0,
         default_gamma_hot=0.85,
-        default_quadratic=1.0e5,
+        default_quadratic=8.026e3,
     ),
     "mek1": SystemSpec(
         key="mek1",
@@ -76,8 +76,8 @@ SYSTEM_SPECS: dict[str, SystemSpec] = {
         campaign_name="oneopes_mek1_fzc_stochastic_heun_dense",
         probe_name="oneopes_mek1_fzc_stochastic_heun_probe",
         explode_max=5.0,
-        default_gamma_hot=0.45,
-        default_quadratic=3.0e5,
+        default_gamma_hot=0.70,
+        default_quadratic=4.171e5,
     ),
     "cryptic": SystemSpec(
         key="cryptic",
@@ -87,8 +87,8 @@ SYSTEM_SPECS: dict[str, SystemSpec] = {
         campaign_name="oneopes_cryptic_stochastic_heun_dense",
         probe_name="oneopes_cryptic_stochastic_heun_probe",
         explode_max=2.5,
-        default_gamma_hot=0.70,
-        default_quadratic=3.0e5,
+        default_gamma_hot=0.85,
+        default_quadratic=2.811e5,
     ),
     "1a9u": SystemSpec(
         key="1a9u",
@@ -98,8 +98,8 @@ SYSTEM_SPECS: dict[str, SystemSpec] = {
         campaign_name="oneopes_mdd_1a9u_stochastic_heun_dense",
         probe_name="oneopes_mdd_1a9u_stochastic_heun_probe",
         explode_max=2.5,
-        default_gamma_hot=0.45,
-        default_quadratic=3.0e5,
+        default_gamma_hot=0.70,
+        default_quadratic=4.171e5,
     ),
     "kinase": SystemSpec(
         key="kinase",
@@ -109,8 +109,8 @@ SYSTEM_SPECS: dict[str, SystemSpec] = {
         campaign_name="oneopes_kinase_dfg_stochastic_heun_dense",
         probe_name="oneopes_kinase_dfg_stochastic_heun_probe",
         explode_max=4.0,
-        default_gamma_hot=0.70,
-        default_quadratic=3.0e5,
+        default_gamma_hot=0.85,
+        default_quadratic=2.811e5,
     ),
 }
 
@@ -248,7 +248,13 @@ def derive_window_campaign(
         target_kl=float(target_kl),
         gamma_hot=float(gamma_hot),
     )
-    window = full[-int(n_window):] if len(full) > int(n_window) else full
+    hot = full[-int(n_window):] if len(full) > int(n_window) else full
+    # score_tempering validation requires a γ=1.0 replica. Keep it as an
+    # isolated cold rung; neighbour KL is judged on the contiguous hot window.
+    if abs(float(hot[0]) - 1.0) > 1e-12:
+        window = (1.0, *hot)
+    else:
+        window = hot
     campaign["replicas"] = _replica_block_from_gammas(window)
     return campaign
 
@@ -372,6 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--all", action="store_true", help="write every system")
     parser.add_argument("--probe", action="store_true", help="write the 5-rung probe YAML")
+    parser.add_argument("--window", action="store_true", help="write a hot-end swap-check window YAML")
+    parser.add_argument("--n-window", type=int, default=12)
     parser.add_argument("--quadratic", type=float, default=None)
     parser.add_argument("--target-kl", type=float, default=DEFAULT_TARGET_KL)
     parser.add_argument("--gamma-hot", type=float, default=None)
@@ -379,6 +387,22 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root or repo_root()
     systems = list(SYSTEM_SPECS) if args.all else [args.system]
     for system in systems:
+        spec = _spec(system)
+        if args.window:
+            score_campaign = _load_prod(root, spec)
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            hot = float(spec.default_gamma_hot if args.gamma_hot is None else args.gamma_hot)
+            campaign = derive_window_campaign(
+                score_campaign,
+                system=system,
+                quadratic=q,
+                gamma_hot=hot,
+                target_kl=args.target_kl,
+                n_window=args.n_window,
+            )
+            path = root / "data" / "campaigns" / "studies" / f"{spec.campaign_name}_window.yaml"
+            _write(path, campaign, spec, quadratic=q, target_kl=args.target_kl, probe=True)
+            continue
         generate_system(
             system,
             root=root,

@@ -43,5 +43,6 @@ def test_probe_summary_reports_q_span_and_gamma_hot() -> None:
     assert cold["cv0_max"] == pytest.approx(7.0)
     assert cold["exploded"] is False
     assert summary["rungs"]["0.45"]["exploded"] is True
-    assert summary["Q_p90"] == pytest.approx(2.7e5)
+    # Conservative Q is the hottest surviving rung's p90, not the exploded tail.
+    assert summary["Q_p90"] == pytest.approx(2.0e5)
     assert summary["gamma_hot"] == pytest.approx(0.70)
