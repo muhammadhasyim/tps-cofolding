@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from tps_cofolding.evaluation.tps.tempering_ladder import plan_score_ladder
+
 KBT = 2.4943398
 
 # Stochastic Heun applies γ only to the prefix-measurable predictor drift
@@ -18,6 +20,7 @@ __all__ = [
     "DEFAULT_GAMMA_HOT",
     "choose_gamma_hot",
     "choose_gamma_hot_from_live_span",
+    "kl_score_ladder_replica_block",
     "linear_score_ladder",
     "score_ladder_replica_block",
 ]
@@ -46,6 +49,35 @@ def score_ladder_replica_block(
 ) -> dict[str, Any]:
     """YAML ``replicas`` block: score_tempering, ``c = 1``, linear γ ladder."""
     gammas = linear_score_ladder(gamma_hot=gamma_hot, n_rungs=n_rungs)
+    return {
+        "mode": "score_tempering",
+        "exchange_interval": 1,
+        "configs": [
+            {
+                "kbt": float(kbt),
+                "score_scale": round(g, 6),
+                "bias_scale": 1.0,
+            }
+            for g in gammas
+        ],
+    }
+
+
+def kl_score_ladder_replica_block(
+    *,
+    quadratic: float,
+    target_kl: float = 1.0,
+    n_rungs: int | None = None,
+    gamma_hot: float | None = None,
+    kbt: float = KBT,
+) -> dict[str, Any]:
+    """YAML ``replicas`` block from a constant-``Q`` adjacent-KL budget."""
+    gammas = plan_score_ladder(
+        quadratic=quadratic,
+        target_kl=target_kl,
+        n_rungs=n_rungs,
+        gamma_hot=gamma_hot,
+    )
     return {
         "mode": "score_tempering",
         "exchange_interval": 1,

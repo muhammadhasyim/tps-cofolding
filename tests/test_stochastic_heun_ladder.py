@@ -8,6 +8,7 @@ from tps_cofolding.evaluation.tps.stochastic_heun_ladder import (
     DEFAULT_GAMMA_HOT,
     choose_gamma_hot,
     choose_gamma_hot_from_live_span,
+    kl_score_ladder_replica_block,
     linear_score_ladder,
     score_ladder_replica_block,
 )
@@ -66,3 +67,15 @@ def test_choose_gamma_hot_from_live_span_uses_chignolin_monitor_cliff() -> None:
     ]
     assert choose_gamma_hot_from_live_span(rungs) == pytest.approx(0.83)
     assert DEFAULT_GAMMA_HOT > choose_gamma_hot_from_live_span(rungs)
+
+
+def test_kl_replica_block_sizes_rungs_from_q_and_hot_end() -> None:
+    block = kl_score_ladder_replica_block(
+        quadratic=3.0e5, target_kl=1.0, gamma_hot=0.45,
+    )
+    assert block["mode"] == "score_tempering"
+    gammas = [float(c["score_scale"]) for c in block["configs"]]
+    assert gammas[0] == pytest.approx(1.0)
+    assert gammas[-1] == pytest.approx(0.45)
+    assert len(gammas) > 48
+    assert all(c.get("bias_scale") == 1.0 for c in block["configs"])

@@ -16,10 +16,14 @@ import torch
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.tempering_ladder import (
     adjacent_rung_kl,
+    adjacent_score_rung_kl,
     effective_sample_fraction,
     estimate_log_weight_variance,
     estimate_tempering_kl,
+    n_rungs_for_score_span,
+    plan_score_ladder,
     plan_tempering_ladder,
+    score_rung_delta_gamma,
     tempering_kl,
 )
 from tps_cofolding.physics.tilt import drift_shift_scale, log_rn_increment_joint
@@ -201,3 +205,73 @@ def test_effective_sample_fraction_collapses_with_a_wide_ladder() -> None:
     )
     assert safe > 0.1
     assert reckless < 1e-20
+
+
+# --- score-tempering ladder (fixed variance, drift tilt) ----------------
+
+
+def test_adjacent_score_kl_is_half_delta_gamma_squared_q() -> None:
+    quadratic = 2.0e5
+    assert adjacent_score_rung_kl(1.0, 0.99, quadratic) == pytest.approx(
+        0.5 * (0.01**2) * quadratic,
+    )
+
+
+def test_hot48_mek1_spacing_is_several_nats() -> None:
+    """48 linear rungs 1.0 -> 0.45 at the live MEK1 Q cannot mix.
+
+    Local ``mek1_route_a_hot48`` stored ``path_score_quadratic`` of
+    ~1.8e5 (cold) to ~3e5 (hot). Adjacent ``Δγ = 0.55/47`` then costs
+    ~14 nats, which is why that cell sat at 0 accepted swaps through
+    round 90.
+    """
+    delta = 0.55 / 47.0
+    cold = adjacent_score_rung_kl(1.0, 1.0 - delta, 1.8e5)
+    hot = adjacent_score_rung_kl(0.45 + delta, 0.45, 3.0e5)
+    assert cold == pytest.approx(12.3, abs=0.3)
+    assert hot == pytest.approx(20.5, abs=0.3)
+    assert math.exp(-hot) < 1e-8
+
+
+def test_planned_score_ladder_hits_the_target_kl() -> None:
+    quadratic, target = 3.0e5, 1.0
+    ladder = plan_score_ladder(
+        quadratic=quadratic, target_kl=target, gamma_hot=0.45,
+    )
+    assert ladder[0] == pytest.approx(1.0)
+    assert ladder[-1] == pytest.approx(0.45)
+    assert len(ladder) == n_rungs_for_score_span(
+        gamma_hot=0.45, quadratic=quadratic, target_kl=target,
+    )
+    for lo, hi in zip(ladder, ladder[1:], strict=False):
+        assert adjacent_score_rung_kl(lo, hi, quadratic) <= target + 1e-9
+        assert adjacent_score_rung_kl(lo, hi, quadratic) == pytest.approx(
+            target, rel=0.02,
+        )
+
+
+def test_score_delta_gamma_follows_inverse_sqrt_q() -> None:
+    loose = score_rung_delta_gamma(quadratic=1.0e5, target_kl=1.0)
+    tight = score_rung_delta_gamma(quadratic=4.0e5, target_kl=1.0)
+    assert tight == pytest.approx(0.5 * loose)
+    assert loose == pytest.approx(math.sqrt(2.0e-5))
+
+
+def test_n_rungs_only_pushes_the_hot_end_to_the_budget() -> None:
+    ladder = plan_score_ladder(quadratic=3.0e5, target_kl=1.0, n_rungs=11)
+    assert len(ladder) == 11
+    assert ladder[0] == pytest.approx(1.0)
+    expected_hot = 1.0 - 10.0 * score_rung_delta_gamma(quadratic=3.0e5, target_kl=1.0)
+    assert ladder[-1] == pytest.approx(expected_hot)
+    assert adjacent_score_rung_kl(ladder[0], ladder[1], 3.0e5) == pytest.approx(1.0)
+
+
+def test_score_planner_rejects_nonsense_inputs() -> None:
+    with pytest.raises(ValueError, match="n_rungs, gamma_hot"):
+        plan_score_ladder(quadratic=1.0e5)
+    with pytest.raises(ValueError, match="quadratic"):
+        score_rung_delta_gamma(quadratic=0.0, target_kl=1.0)
+    with pytest.raises(ValueError, match="gamma_hot"):
+        n_rungs_for_score_span(gamma_hot=0.0, quadratic=1.0e5)
+    with pytest.raises(ValueError, match="n_rungs"):
+        plan_score_ladder(quadratic=1.0e5, n_rungs=1)
