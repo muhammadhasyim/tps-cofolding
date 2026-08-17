@@ -6,7 +6,12 @@ from pathlib import Path
 
 import numpy as np
 
-from scripts.analyze_class_ladder_window import _adjacent_overlaps, parse_swap
+from scripts.analyze_class_ladder_window import (
+    _adjacent_overlaps,
+    fes_well_cv,
+    judge_window_qc,
+    parse_swap,
+)
 
 
 def test_parse_swap_reads_last_round(tmp_path: Path) -> None:
@@ -36,3 +41,77 @@ def test_adjacent_overlaps_skip_isolated_cold() -> None:
     assert adj[0] == 0.0
     assert adj[1] == 0.22
     assert min(adj[1:]) > 0.05
+
+
+def test_fes_well_cv_is_argmin() -> None:
+    grid = np.array([0.4, 1.1, 2.0])
+    fes = np.array([4.0, 0.2, 3.0])
+    assert fes_well_cv(fes, grid) == 1.1
+
+
+def test_judge_dense_needs_full_ladder_overlap() -> None:
+    fes = np.array([2.0, 0.0, 3.0])
+    ok = judge_window_qc(
+        system="mek1",
+        swap=0.35,
+        overlap_min=0.0,
+        hot_overlap_min=0.20,
+        isolated_cold=False,
+        fes_kbt=fes,
+        well_cv=1.1,
+        cv0_max=2.0,
+        explode_max=5.0,
+    )
+    assert ok["swap_ok"]
+    assert ok["overlap_ok"]
+    assert ok["fes_well_ok"]
+    assert ok["explode_ok"]
+    assert not ok["overlap_full_ok"]
+    assert not ok["within_expectation"]
+
+
+def test_judge_short_window_allows_isolated_cold() -> None:
+    fes = np.array([2.0, 0.0, 3.0])
+    ok = judge_window_qc(
+        system="mek1",
+        swap=0.31,
+        overlap_min=0.0,
+        hot_overlap_min=0.20,
+        isolated_cold=True,
+        fes_kbt=fes,
+        well_cv=1.1,
+        cv0_max=2.0,
+        explode_max=5.0,
+    )
+    assert ok["within_expectation"]
+
+
+def test_judge_rejects_explode_and_empty_tail_well() -> None:
+    fes = np.array([0.0, 12.0, 40.0])
+    ok = judge_window_qc(
+        system="cryptic",
+        swap=0.36,
+        overlap_min=0.08,
+        hot_overlap_min=0.12,
+        isolated_cold=False,
+        fes_kbt=fes,
+        well_cv=0.0,
+        cv0_max=3.4,
+        explode_max=2.5,
+    )
+    assert ok["fes_well_ok"]
+    assert not ok["explode_ok"]
+    assert not ok["within_expectation"]
+    tail = judge_window_qc(
+        system="mek1",
+        swap=0.36,
+        overlap_min=0.08,
+        hot_overlap_min=0.12,
+        isolated_cold=False,
+        fes_kbt=fes,
+        well_cv=0.0,
+        cv0_max=1.2,
+        explode_max=5.0,
+    )
+    assert not tail["fes_well_ok"]
+    assert not tail["within_expectation"]
