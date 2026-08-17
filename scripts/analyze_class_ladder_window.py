@@ -34,6 +34,14 @@ GRID: dict[str, dict[str, float]] = {
     "kinase": {"grid_min": 0.0, "grid_max": 4.0, "sigma": 0.15},
 }
 
+# Expected FES well on CV0. Dense cells should land here; 300 kT empty
+# tails that pin the argmin at the grid edge are not a real well.
+FES_WELL_EXPECTED: dict[str, tuple[float, float]] = {
+    "mek1": (0.4, 2.0),
+    "cryptic": (0.0, 1.2),
+    "chignolin": (2.5, 8.0),
+}
+
 
 def parse_swap(log_path: Path) -> dict[str, float | int | None]:
     last: dict[str, float | int | None] = {
@@ -58,6 +66,51 @@ def _adjacent_overlaps(overlap: np.ndarray) -> list[float]:
     return [float(overlap[i, i + 1]) for i in range(overlap.shape[0] - 1)]
 
 
+def fes_well_cv(fes_kbt: np.ndarray, grid_cv: np.ndarray) -> float | None:
+    if fes_kbt.size == 0 or grid_cv.size == 0:
+        return None
+    return float(grid_cv[int(np.nanargmin(fes_kbt))])
+
+
+def judge_window_qc(
+    *,
+    system: str,
+    swap: float | None,
+    overlap_min: float,
+    hot_overlap_min: float,
+    isolated_cold: bool,
+    fes_kbt: np.ndarray,
+    well_cv: float | None,
+    cv0_max: float | None,
+    explode_max: float,
+) -> dict[str, bool]:
+    """Swap / overlap / FES / explode verdicts used at each 100-round mark."""
+    swap_ok = swap is not None and 0.15 <= float(swap) <= 0.55
+    overlap_ok = float(hot_overlap_min) > 0.05
+    overlap_full_ok = float(overlap_min) > 0.02
+    fes_ok = bool(
+        fes_kbt.size
+        and np.isfinite(fes_kbt).all()
+        and float(np.nanmax(fes_kbt) - np.nanmin(fes_kbt)) > 1.0
+    )
+    expected = FES_WELL_EXPECTED.get(system)
+    well_ok = True if expected is None or well_cv is None else expected[0] <= well_cv <= expected[1]
+    explode_ok = True if cv0_max is None else float(cv0_max) <= float(explode_max)
+    passed = bool(swap_ok and overlap_ok and fes_ok and well_ok and explode_ok)
+    # Short windows may isolate γ=1.0; dense ladders must connect it.
+    within_expectation = bool(passed and (overlap_full_ok or isolated_cold))
+    return {
+        "swap_ok": swap_ok,
+        "overlap_ok": overlap_ok,
+        "overlap_full_ok": overlap_full_ok,
+        "fes_ok": fes_ok,
+        "fes_well_ok": well_ok,
+        "explode_ok": explode_ok,
+        "passed": passed,
+        "within_expectation": within_expectation,
+    }
+
+
 def _plot_fes(grid: np.ndarray, fes: np.ndarray, out: Path, title: str) -> None:
     import matplotlib
 
@@ -79,6 +132,7 @@ def analyze_window(
     *,
     system: str,
     log_path: Path | None = None,
+    out_path: Path | None = None,
 ) -> dict[str, Any]:
     spec = SYSTEM_SPECS[system]
     grid = GRID[system]
@@ -150,23 +204,33 @@ def analyze_window(
         hot_min = min(_adjacent_overlaps(hot.overlap)) if hot.overlap.shape[0] > 1 else 1.0
 
     swap = parse_swap(log_path) if log_path is not None else {}
-    swap_ok = (
-        swap.get("swap") is not None
-        and 0.15 <= float(swap["swap"]) <= 0.55
-    )
-    overlap_ok = float(hot_min) > 0.05
     fes_vals = np.asarray(fes.get("fes_kbt") or [], dtype=float)
-    fes_ok = bool(fes_vals.size and np.isfinite(fes_vals).all() and float(np.nanmax(fes_vals) - np.nanmin(fes_vals)) > 1.0)
+    grid_cv = np.asarray(fes.get("grid_cv") or [], dtype=float)
+    well_cv = fes_well_cv(fes_vals, grid_cv)
+    cv0 = [abs(float(row.cv[0])) for row in rows if row.cv]
+    cv0_max = float(max(cv0)) if cv0 else None
+    verdict = judge_window_qc(
+        system=system,
+        swap=None if swap.get("swap") is None else float(swap["swap"]),
+        overlap_min=float(result.overlap_min),
+        hot_overlap_min=float(hot_min),
+        isolated_cold=isolated_cold,
+        fes_kbt=fes_vals,
+        well_cv=well_cv,
+        cv0_max=cv0_max,
+        explode_max=float(spec.explode_max),
+    )
 
     summary = {
         "system": system,
+        "last_round": swap.get("round"),
         "explode_max": spec.explode_max,
+        "cv0_max": cv0_max,
         "source_dump": str(dump_path),
         "n_samples": len(rows),
         "n_rungs": len(ladder),
         "gammas": [float(r.get("score_scale", r.get("gamma", 0.0))) for r in ladder],
         "swap": swap,
-        "swap_ok": swap_ok,
         "mbar_ess_over_n": float(result.ess_over_n),
         "mbar_overlap_min": float(result.overlap_min),
         "mbar_adjacent_overlaps": adj,
@@ -175,11 +239,11 @@ def analyze_window(
         "hot_mbar_ess_over_n": hot_ess,
         "hot_fes": str(hot_fes_path) if hot_fes_path is not None else None,
         "fes_range_kbt": float(np.nanmax(fes_vals) - np.nanmin(fes_vals)) if fes_vals.size else None,
-        "overlap_ok": overlap_ok,
-        "fes_ok": fes_ok,
-        "passed": bool(swap_ok and overlap_ok and fes_ok),
+        "fes_well_cv": well_cv,
+        **verdict,
     }
-    out = run_dir / "window_qc.json"
+    out = out_path or (run_dir / "window_qc.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
 
@@ -189,15 +253,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--system", required=True, choices=sorted(SYSTEM_SPECS))
     parser.add_argument("--log", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
     log = args.log or (_REPO / "logs" / "class_ladder_windows" / args.system / "study.log")
-    summary = analyze_window(args.run_dir, system=args.system, log_path=log)
+    summary = analyze_window(
+        args.run_dir,
+        system=args.system,
+        log_path=log,
+        out_path=args.out,
+    )
     print(json.dumps({k: summary[k] for k in (
-        "system", "swap", "swap_ok", "mbar_overlap_min", "hot_overlap_min",
-        "mbar_ess_over_n", "fes_range_kbt", "passed",
+        "system", "last_round", "swap", "swap_ok", "mbar_overlap_min",
+        "hot_overlap_min", "overlap_full_ok", "mbar_ess_over_n",
+        "fes_range_kbt", "fes_well_cv", "fes_well_ok", "cv0_max",
+        "explode_ok", "within_expectation", "passed",
     )}, indent=2))
-    print(f"wrote {args.run_dir / 'window_qc.json'}")
-    return 0 if summary["passed"] else 2
+    wrote = args.out or (args.run_dir / "window_qc.json")
+    print(f"wrote {wrote}")
+    return 0 if summary["within_expectation"] else 2
 
 
 if __name__ == "__main__":

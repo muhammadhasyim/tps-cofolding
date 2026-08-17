@@ -21,3 +21,18 @@ def test_window_launcher_does_not_kill_gpu_burn() -> None:
     assert "pgrep -f" not in text
     assert "COEXIST_WITH_BURN" in text
     assert "gpu_burn" in text
+
+
+def test_dense_mbar_monitor_does_not_kill_gpu_burn() -> None:
+    text = (ROOT / "scripts/monitor_class_ladder_dense.sh").read_text(encoding="utf-8")
+    assert "analyze_class_ladder_window.py" in text
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert "scancel" not in stripped
+        assert "PAUSE" not in stripped
+        assert "pkill" not in stripped
+        assert "xargs" not in stripped
+        if "kill" in stripped:
+            assert "kill -0" in stripped
