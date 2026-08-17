@@ -36,3 +36,13 @@ def test_dense_mbar_monitor_does_not_kill_gpu_burn() -> None:
         assert "xargs" not in stripped
         if "kill" in stripped:
             assert "kill -0" in stripped
+
+
+def test_class_ladder_slurm_submit_does_not_scancel() -> None:
+    text = (ROOT / "scripts/slurm/submit_class_ladder_dense.sh").read_text(encoding="utf-8")
+    assert "gres=gpu:1" in text or 'GRES="${SLURM_TRAIN_GRES:-gpu:1}"' in text
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert not stripped.startswith("scancel")
