@@ -56,10 +56,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "adjacent_rung_kl",
+    "adjacent_score_rung_kl",
     "effective_sample_fraction",
     "estimate_log_weight_variance",
     "estimate_tempering_kl",
+    "n_rungs_for_score_span",
+    "plan_score_ladder",
     "plan_tempering_ladder",
+    "score_rung_delta_gamma",
     "tempering_kl",
 ]
 
@@ -280,3 +284,99 @@ def plan_tempering_ladder(
     ratio = _ratio_at_kl(float(target_kl), int(n_churn) * float(dof))
     tau_ratio = ratio * ratio
     return tuple(tau_ratio**i for i in range(int(n_rungs)))
+
+
+def adjacent_score_rung_kl(
+    gamma_lo: float,
+    gamma_hi: float,
+    quadratic: float,
+) -> float:
+    """KL between two fixed-variance score-tempering rungs, in nats.
+
+    At ``c = 1`` the two kernels share the same Gaussian variance and differ
+    only by the mean shift ``(gamma_lo - gamma_hi) d``. The divergence is therefore
+
+    ``0.5 (gamma_lo - gamma_hi)^2 Q``
+
+    with ``Q = sum_k (d_k · d_k) / h_k`` the stored path statistic. This is
+    the quantity that sets neighbour swap acceptance on a score ladder; it
+    is *not* extensive in the atom count the way the variance-tempering KL
+    is, but ``Q`` on MEK1 is still ``O(10^5)``, so a hand-drawn ``Δγ ~ 0.01``
+    is already several nats.
+    """
+    if quadratic < 0.0:
+        raise ValueError(f"quadratic must be non-negative; got {quadratic}")
+    delta = float(gamma_lo) - float(gamma_hi)
+    return 0.5 * delta * delta * float(quadratic)
+
+
+def score_rung_delta_gamma(*, quadratic: float, target_kl: float) -> float:
+    """``Δγ = sqrt(2 target_kl / Q)`` so adjacent KL equals ``target_kl``."""
+    if quadratic <= 0.0:
+        raise ValueError(f"quadratic must be positive; got {quadratic}")
+    if not math.isfinite(target_kl) or target_kl <= 0.0:
+        raise ValueError(f"target_kl must be finite and positive; got {target_kl}")
+    return math.sqrt(2.0 * float(target_kl) / float(quadratic))
+
+
+def n_rungs_for_score_span(
+    *,
+    gamma_hot: float,
+    quadratic: float,
+    target_kl: float = 1.0,
+) -> int:
+    """Fewest rungs on ``[γ_hot, 1]`` with adjacent KL at most ``target_kl``."""
+    hot = float(gamma_hot)
+    if not (0.0 < hot <= 1.0):
+        raise ValueError(f"gamma_hot must be in (0, 1]; got {hot}")
+    span = 1.0 - hot
+    if span <= 0.0:
+        return 1
+    delta = score_rung_delta_gamma(quadratic=quadratic, target_kl=target_kl)
+    return 1 + math.ceil(span / delta - 1e-12)
+
+
+def plan_score_ladder(
+    *,
+    quadratic: float,
+    target_kl: float = 1.0,
+    n_rungs: int | None = None,
+    gamma_hot: float | None = None,
+) -> tuple[float, ...]:
+    """Linear ``γ`` ladder from 1.0 down to a hot end.
+
+    Provide ``gamma_hot`` to size the rung count from the KL budget, or
+    ``n_rungs`` to push the hot end as far as that many rungs allow, or
+    both to space a prescribed span with a prescribed count (adjacent KL
+    is then ``0.5 ((1 - gamma_hot) / (n - 1))^2 Q`` and may exceed
+    ``target_kl``).
+
+    A constant-``Q`` budget makes equal-KL the same as equal-``Δγ``, so
+    the returned ladder is linear in ``γ``. Use a conservative (hot-end)
+    ``Q`` if the live statistic grows as the rungs heat up.
+    """
+    if n_rungs is None and gamma_hot is None:
+        raise ValueError("provide n_rungs, gamma_hot, or both")
+    if n_rungs is not None and int(n_rungs) < 2:
+        raise ValueError(f"n_rungs must be >= 2; got {n_rungs}")
+    if gamma_hot is not None:
+        hot = float(gamma_hot)
+        if not (0.0 < hot <= 1.0):
+            raise ValueError(f"gamma_hot must be in (0, 1]; got {hot}")
+    if n_rungs is None:
+        n_rungs = n_rungs_for_score_span(
+            gamma_hot=float(gamma_hot),
+            quadratic=quadratic,
+            target_kl=target_kl,
+        )
+    if gamma_hot is None:
+        delta = score_rung_delta_gamma(quadratic=quadratic, target_kl=target_kl)
+        gamma_hot = max(1.0 - (int(n_rungs) - 1) * delta, 1e-6)
+    n = int(n_rungs)
+    hot = float(gamma_hot)
+    if abs(hot - 1.0) < 1e-15:
+        return tuple(1.0 for _ in range(n))
+    return tuple(
+        1.0 - (1.0 - hot) * i / float(n - 1)
+        for i in range(n)
+    )
