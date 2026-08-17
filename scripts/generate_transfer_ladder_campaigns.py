@@ -101,6 +101,9 @@ def _write_campaign(path: Path, *, tid: str, group: str, grid_max: float, sigma:
             "target_id": tid,
             "target_group": group,
             "num_recycles": 3,
+            "model_id": "of3p_confornet_tm0287v2",
+            "of3p_query_json": f"data/of3p_queries/confornets/{tid}.json",
+            "of3p_batch_cache": f"cache/of3p_batches/confornets/{tid}",
             "reshuffle_prob": 0.35,
             "shoot_min_frac": 0.0,
             "checkpoint": {
