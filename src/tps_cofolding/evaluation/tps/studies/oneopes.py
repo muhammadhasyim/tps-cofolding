@@ -111,6 +111,41 @@ _KNOWN_INTEGRATORS = frozenset(
 )
 
 
+def resolve_numeric_bias_sigma(
+    sigma_param: Any,
+    *,
+    cv_index: int = 0,
+    fallback: float = 0.2,
+) -> float:
+    """KDE bandwidth for pooled FES writes.
+
+    OPES explore may set ``sigma: ADAPTIVE`` (a PLUMED flag, not a number).
+    That value must not be passed to :func:`float`; use ``fallback`` instead
+    (typically ``fes.dump_sigma``).
+    """
+    if isinstance(sigma_param, (list, tuple)):
+        if not sigma_param:
+            return float(fallback)
+        item = (
+            sigma_param[0]
+            if cv_index <= 0
+            else sigma_param[min(int(cv_index), len(sigma_param) - 1)]
+        )
+        return resolve_numeric_bias_sigma(item, cv_index=0, fallback=fallback)
+    if isinstance(sigma_param, str):
+        if sigma_param.strip().upper() == "ADAPTIVE":
+            return float(fallback)
+        return float(sigma_param)
+    if sigma_param is None:
+        return float(fallback)
+    return float(sigma_param)
+
+
+def _fes_sigma_fallback(fes_cfg: dict[str, Any], default: float = 0.2) -> float:
+    raw = fes_cfg.get("dump_sigma", fes_cfg.get("sigma", default))
+    return resolve_numeric_bias_sigma(raw, cv_index=0, fallback=default)
+
+
 def resolve_integrator(
     *,
     cli_integrator: str,
@@ -1563,15 +1598,11 @@ def run_oneopes_study(
                         stored_cv_names=stored_cv_names_live,
                         sample_cv_len=sample_cv_len,
                     )
-                    sigma_param = explore_params.get("sigma", 0.2)
-                    if isinstance(sigma_param, (list, tuple)):
-                        sigma_ckpt = (
-                            float(sigma_param[0])
-                            if cv_index == 0
-                            else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
-                        )
-                    else:
-                        sigma_ckpt = float(sigma_param)
+                    sigma_ckpt = resolve_numeric_bias_sigma(
+                        explore_params.get("sigma", 0.2),
+                        cv_index=cv_index,
+                        fallback=_fes_sigma_fallback(fes_live),
+                    )
                     fes_name = pooled_fes_filename(tempering_mode)
                     written = write_pooled_reweight_fes(
                         ckpt_samples,
@@ -1805,11 +1836,11 @@ def run_oneopes_study(
             stored_cv_names=stored_cv_names,
             sample_cv_len=sample_cv_len,
         )
-        sigma_param = explore_params.get("sigma", 0.2)
-        if isinstance(sigma_param, (list, tuple)):
-            sigma = float(sigma_param[0]) if cv_index == 0 else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
-        else:
-            sigma = float(sigma_param)
+        sigma = resolve_numeric_bias_sigma(
+            explore_params.get("sigma", 0.2),
+            cv_index=cv_index,
+            fallback=_fes_sigma_fallback(fes_cfg if isinstance(fes_cfg, dict) else {}),
+        )
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
         try:
