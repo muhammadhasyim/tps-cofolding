@@ -34,6 +34,11 @@ study:
     keep_last: 12
     resume: auto
     exact: true
+  occupancy_freeze:
+    enabled: true
+    n_bins: 20
+    r0_threshold: 0.5
+    check_interval: 10
   native_cache_dir: cache/bm_targets/pilot
   reference_states:
     dfg_in: kinase_dfg_in

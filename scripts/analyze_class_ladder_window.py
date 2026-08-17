@@ -18,6 +18,7 @@ if str(_REPO) not in sys.path:
 
 from scripts.analyze_class_ladder_probe import newest_dump
 from scripts.generate_stochastic_heun_dense_yamls import SYSTEM_SPECS
+from tps_cofolding.evaluation.tps.fes_box_occupancy import occupancy_from_samples
 from tps_cofolding.evaluation.tps.mbar_states import solve_pooled_mbar
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     filter_replica_samples,
@@ -204,6 +205,14 @@ def analyze_window(
         hot_min = min(_adjacent_overlaps(hot.overlap)) if hot.overlap.shape[0] > 1 else 1.0
 
     swap = parse_swap(log_path) if log_path is not None else {}
+    r0_rows = [row for row in rows if int(getattr(row, "replica_idx", 0)) == 0]
+    occupancy = occupancy_from_samples(
+        r0_rows,
+        rows,
+        grid_min=float(grid["grid_min"]),
+        grid_max=float(grid["grid_max"]),
+        n_bins=20,
+    )
     fes_vals = np.asarray(fes.get("fes_kbt") or [], dtype=float)
     grid_cv = np.asarray(fes.get("grid_cv") or [], dtype=float)
     well_cv = fes_well_cv(fes_vals, grid_cv)
@@ -240,6 +249,9 @@ def analyze_window(
         "hot_fes": str(hot_fes_path) if hot_fes_path is not None else None,
         "fes_range_kbt": float(np.nanmax(fes_vals) - np.nanmin(fes_vals)) if fes_vals.size else None,
         "fes_well_cv": well_cv,
+        "r0_occupancy": occupancy.r0_occupancy,
+        "all_rung_occupancy": occupancy.all_rung_occupancy,
+        "occupancy_n_bins": occupancy.n_bins,
         **verdict,
     }
     out = out_path or (run_dir / "window_qc.json")
@@ -266,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
         "system", "last_round", "swap", "swap_ok", "mbar_overlap_min",
         "hot_overlap_min", "overlap_full_ok", "mbar_ess_over_n",
         "fes_range_kbt", "fes_well_cv", "fes_well_ok", "cv0_max",
-        "explode_ok", "within_expectation", "passed",
+        "explode_ok", "r0_occupancy", "all_rung_occupancy",
+        "within_expectation", "passed",
     )}, indent=2))
     wrote = args.out or (args.run_dir / "window_qc.json")
     print(f"wrote {wrote}")

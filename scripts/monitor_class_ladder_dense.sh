@@ -124,9 +124,27 @@ while true; do
       echo "    ," >> "${REPORT_ROOT}/status.json.tmp"
     fi
     first=0
-    printf '    "%s": {"round": %s, "alive": %s, "pid": "%s", "dump_step": %s, "milestones_done": "%s"}\n' \
+    occ_r0="null"
+    occ_all="null"
+    latest_qc=""
+    for mile in ${MILESTONES}; do
+      marker="${REPORT_ROOT}/${system}_r${mile}.json"
+      if [[ -f "${marker}" ]]; then
+        latest_qc="${marker}"
+      fi
+    done
+    if [[ -n "${latest_qc}" ]]; then
+      occ_pair="$("${PIXI}" run --frozen -e default python -c \
+        'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8"));
+r=d.get("r0_occupancy"); a=d.get("all_rung_occupancy");
+print("null" if r is None else r, "null" if a is None else a)' \
+        "${latest_qc}")"
+      occ_r0="${occ_pair%% *}"
+      occ_all="${occ_pair#* }"
+    fi
+    printf '    "%s": {"round": %s, "alive": %s, "pid": "%s", "dump_step": %s, "milestones_done": "%s", "r0_occupancy": %s, "all_rung_occupancy": %s}\n' \
       "${system}" "${round}" "$([[ ${running} -eq 1 ]] && echo true || echo false)" \
-      "${pid}" "${dump_step}" "${done_miles# }" >> "${REPORT_ROOT}/status.json.tmp"
+      "${pid}" "${dump_step}" "${done_miles# }" "${occ_r0}" "${occ_all}" >> "${REPORT_ROOT}/status.json.tmp"
   done
   {
     echo "  }"

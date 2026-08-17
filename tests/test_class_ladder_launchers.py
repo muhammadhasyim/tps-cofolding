@@ -26,6 +26,8 @@ def test_window_launcher_does_not_kill_gpu_burn() -> None:
 def test_dense_mbar_monitor_does_not_kill_gpu_burn() -> None:
     text = (ROOT / "scripts/monitor_class_ladder_dense.sh").read_text(encoding="utf-8")
     assert "analyze_class_ladder_window.py" in text
+    assert "r0_occupancy" in text
+    assert "all_rung_occupancy" in text
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):

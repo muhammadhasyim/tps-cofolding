@@ -203,6 +203,14 @@ def derive_dense_campaign(
         gamma_hot=float(spec.default_gamma_hot if gamma_hot is None else gamma_hot),
         kbt=KBT,
     )
+    study = dict(campaign.get("study") or {})
+    study["occupancy_freeze"] = {
+        "enabled": True,
+        "n_bins": 20,
+        "r0_threshold": 0.50,
+        "check_interval": 10,
+    }
+    campaign["study"] = study
     return campaign
 
 

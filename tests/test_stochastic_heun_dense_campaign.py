@@ -175,6 +175,32 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
         assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
 
 
+def test_dense_campaigns_enable_occupancy_freeze() -> None:
+    root = repo_root()
+    for key in SYSTEM_SPECS:
+        campaign = load_dense_campaign(root=root, system=key)
+        freeze = campaign["study"]["occupancy_freeze"]
+        assert freeze["enabled"] is True
+        assert int(freeze["n_bins"]) == 20
+        assert float(freeze["r0_threshold"]) == pytest.approx(0.5)
+        assert int(freeze["check_interval"]) == 10
+        assert campaign["bias"]["params"]["update_until"] is None
+
+
+def test_derive_dense_injects_occupancy_freeze() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_mek1_fzc_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_dense_campaign(prod)
+    freeze = derived["study"]["occupancy_freeze"]
+    assert freeze["enabled"] is True
+    assert int(freeze["n_bins"]) == 20
+    assert float(freeze["r0_threshold"]) == pytest.approx(0.5)
+
+
 def test_dense_yaml_path_is_per_system() -> None:
     root = repo_root()
     assert dense_yaml_path(root=root).name == "oneopes_mek1_fzc_stochastic_heun_dense.yaml"
