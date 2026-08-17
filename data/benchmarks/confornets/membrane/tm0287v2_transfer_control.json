@@ -1,0 +1,18 @@
+{
+  "label": "6QV1_B_transfer",
+  "target_id": "TM_0287v2",
+  "confornet_ckpt": "third_party/confornets/repo/toy_assets/toy_benchmark/confornet/TM_0287v2_6QV1_B.pt",
+  "note": "One-state outward MSE transfer. Not the official two-state method. Local 8-sample OF3p IID cloud with real AF2 MSA, 200 steps, 3 recycles.",
+  "source": "data/benchmarks/confornets/transfer_ladder/of3p_confornet_tm0287v2_local_msa/TM_0287v2/rmsd_summary.json",
+  "n": 8,
+  "n_steps": 200,
+  "num_recycles": 3,
+  "tau_a": 2.0,
+  "state_refs": ["4Q4A_B", "6QV1_B"],
+  "mean_rmsd": [5.1625, 2.11375],
+  "min_rmsd": [4.89, 1.58],
+  "frac_state_0": 0.0,
+  "frac_state_1": 0.125,
+  "diversity_index": 0.0,
+  "both_boxes": false
+}

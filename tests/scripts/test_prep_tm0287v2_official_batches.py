@@ -1,0 +1,130 @@
+"""Unit tests for official TM_0287v2 batch staging (no OF3 featurization)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+_PREP = _REPO / "scripts" / "prep_tm0287v2_official_batches.py"
+_PLOT = _REPO / "scripts" / "plot_tm0287v2_official_fes.py"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def prep():
+    return _load(_PREP, "prep_tm0287v2_official_batches")
+
+
+@pytest.fixture(scope="module")
+def plot():
+    return _load(_PLOT, "plot_tm0287v2_official_fes")
+
+
+def test_build_query_msa_points_at_a3m_not_stockholm(prep, tmp_path: Path) -> None:
+    a3m = tmp_path / "bfd_uniref_hits.a3m"
+    a3m.write_text(">q\nACDE\n", encoding="utf-8")
+    payload = prep.build_query_msa("ACDE", a3m)
+    query = payload["queries"]["TM_0287v2"]
+    assert query["use_msas"] is True
+    assert query["chains"][0]["main_msa_file_paths"] == [str(a3m)]
+    assert payload["seeds"] == [42]
+
+
+def test_resolve_a3m_rejects_missing(prep, tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="a3m"):
+        prep.resolve_a3m(tmp_path / "missing.a3m", tmp_path)
+
+
+def test_resolve_a3m_accepts_explicit_file(prep, tmp_path: Path) -> None:
+    a3m = tmp_path / "hits.a3m"
+    a3m.write_text(">q\n" + ("A" * 80) + "\n", encoding="utf-8")
+    assert prep.resolve_a3m(a3m, tmp_path) == a3m.resolve()
+
+
+def test_stage_writes_tm0287v2_only_references(prep, tmp_path: Path) -> None:
+    root = _REPO
+    src = root / "third_party" / "confornets" / "assets" / "membrane" / "test_cases" / "TM_0287v2"
+    if not src.is_dir():
+        pytest.skip("confornets membrane assets not checked out")
+    dest = tmp_path / "assets"
+    dest_mem = prep.stage_membrane_assets(root, dest)
+    refs = (dest_mem / "references.csv").read_text(encoding="utf-8")
+    assert "TM_0287v2,4Q4A_B,6QV1_B" in refs
+    assert "TT_C0976" not in refs
+    assert (dest / "config.yaml").is_file()
+    query = json.loads(
+        (dest_mem / "test_cases" / "TM_0287v2" / "query" / "TM_0287v2.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "sequence" in query["chains"][0]
+
+
+def test_two_state_fractions_and_fes(plot) -> None:
+    rng = np.random.default_rng(0)
+    inward = np.column_stack([rng.normal(1.2, 0.2, 20), rng.normal(5.4, 0.2, 20)])
+    outward = np.column_stack([rng.normal(5.4, 0.2, 20), rng.normal(1.2, 0.2, 20)])
+    rmsd = np.vstack([inward, outward])
+    f0, f1 = plot.two_state_fractions(rmsd, tau=2.0)
+    assert f0 > 0.0 and f1 > 0.0
+    assert plot.diversity_index(f0, f1) > 0.5
+    fes = plot.estimate_rmsd_plane_fes(rmsd, grid_max=11.0, n_bins=20)
+    assert fes.energy.shape == fes.counts.shape
+    assert float(np.min(fes.energy)) == pytest.approx(0.0)
+    summary = plot.score_cloud(rmsd, label="diversity")
+    assert summary["both_boxes"] is True
+
+
+def test_ensure_usalign_returns_existing(prep, tmp_path: Path) -> None:
+    dest = tmp_path / "third_party" / "confornets" / "packages" / "USalign"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"USalign" * 200)
+    dest.chmod(0o755)
+    assert prep.ensure_usalign(tmp_path) == dest
+
+
+def test_one_seed_mem_save_flag() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "run_tm0287v2_diversity_one_seed",
+        _REPO / "scripts" / "run_tm0287v2_diversity_one_seed.py",
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["run_tm0287v2_diversity_one_seed"] = mod
+    spec.loader.exec_module(mod)
+    args = mod.parse_args(
+        [
+            "--checkpoint",
+            "x.pt",
+            "--assets-dir",
+            "a",
+            "--output-dir",
+            "o",
+            "--seed",
+            "0",
+            "--mem-save",
+        ]
+    )
+    assert args.mem_save is True
+
+
+def test_transfer_control_json_is_one_state() -> None:
+    path = _REPO / "data" / "benchmarks" / "confornets" / "membrane" / "tm0287v2_transfer_control.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["frac_state_0"] == 0.0
+    assert payload["both_boxes"] is False
+    assert "6QV1_B" in payload["confornet_ckpt"]
