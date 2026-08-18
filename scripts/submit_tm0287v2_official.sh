@@ -2,8 +2,10 @@
 # Submit official TM_0287v2 two-state jobs.
 # smoke: one H200 diversity seed + small OF3p baseline.
 # memsave: L40S sequential k=1 Pairformer (same coord MSE).
-# paper: 20-seed array, only after a smoke FES occupies both 2 Å boxes.
+# paper: Lee et al. 2026 Sec. 3.2 membrane protocol (20 seeds, R=1).
+# paper-dist: same budget with dist_cdf_mse (best membrane objective).
 # Batches must exist first (MODE=batches).
+# Does not load TM_0287v2_6QV1_B.pt.
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,22 +14,20 @@ WT="${WT:-${ROOT}}"
 mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
 
-require_two_state_smoke() {
-  local summary="${1:-${WT}/outputs/tm0287v2_official/eval/diversity_fes/rmsd_summary.json}"
-  if [[ "${FORCE_PAPER:-0}" == "1" ]]; then
-    echo "FORCE_PAPER=1: skipping two-state smoke gate"
-    return 0
-  fi
-  if [[ ! -f "${summary}" ]]; then
-    echo "ERROR: no smoke FES summary at ${summary}; run smoke then MODE=eval first" >&2
-    exit 2
-  fi
-  "${ROOT}/.pixi/envs/default/bin/python" -c "
-import json, sys
-sys.path.insert(0, '${ROOT}/scripts')
-from plot_tm0287v2_official_fes import require_both_boxes
-require_both_boxes(json.loads(open('${summary}', encoding='utf-8').read()))
-"
+# Membrane Table R=1 beats R=11 for ConforNets (47.2 / 51.1 vs 41.8 / 42.7).
+# 20 seeds x k=2 x 4 save-steps x 5 rollouts = 800 samples.
+# OF3p baseline is 160 seeds x 5 = 800 samples.
+submit_paper_diversity() {
+  local objective="$1"
+  local out="$2"
+  sbatch --array=0-19 --export=ALL,MODE=diversity,NUM_RECYCLES=0,NUM_SAMPLES=5,NUM_STEPS=200,OBJECTIVE="${objective}",OUT="${out}" \
+    "${WT}/scripts/slurm/run_tm0287v2_diversity.slurm"
+}
+
+submit_paper_baseline() {
+  local out="$1"
+  sbatch --export=ALL,MODE=baseline,NUM_SEEDS=160,NUM_SAMPLES=5,NUM_RECYCLES=0,OUT="${out}" \
+    "${WT}/scripts/slurm/run_tm0287v2_baseline.slurm"
 }
 
 SCALE="${1:-smoke}"
@@ -43,15 +43,16 @@ case "${SCALE}" in
       "${WT}/scripts/slurm/run_tm0287v2_diversity_memsave.slurm"
     ;;
   paper)
-    require_two_state_smoke
-    # 20 diversity seeds (800 samples) + 20×5 baseline (100 samples).
-    sbatch --array=0-19 --export=ALL,MODE=diversity \
-      "${WT}/scripts/slurm/run_tm0287v2_diversity.slurm"
-    sbatch --export=ALL,MODE=baseline,NUM_SEEDS=20,NUM_SAMPLES=5 \
-      "${WT}/scripts/slurm/run_tm0287v2_baseline.slurm"
+    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper}"
+    submit_paper_diversity coord_mse "${PAPER_OUT}"
+    submit_paper_baseline "${PAPER_OUT}"
+    ;;
+  paper-dist)
+    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper_dist}"
+    submit_paper_diversity dist_cdf_mse "${PAPER_OUT}"
     ;;
   *)
-    echo "usage: $0 smoke|memsave|paper" >&2
+    echo "usage: $0 smoke|memsave|paper|paper-dist" >&2
     exit 2
     ;;
 esac

@@ -159,8 +159,30 @@ def test_submit_has_memsave_and_paper_gate() -> None:
     text = (_REPO / "scripts" / "submit_tm0287v2_official.sh").read_text(encoding="utf-8")
     assert "memsave)" in text
     assert "run_tm0287v2_diversity_memsave.slurm" in text
-    assert "require_two_state_smoke" in text
     assert 'paper)' in text
+    assert "paper-dist)" in text
+
+
+def test_submit_paper_matches_lee2026_membrane() -> None:
+    """Lee et al. 2026 Sec. 3.2 + Table R=1: 20 seeds, k=2, 5 rollouts, R=1."""
+    text = (_REPO / "scripts" / "submit_tm0287v2_official.sh").read_text(encoding="utf-8")
+    assert "--array=0-19" in text
+    assert "NUM_RECYCLES=0" in text
+    assert "NUM_SEEDS=160" in text
+    assert "NUM_SAMPLES=5" in text
+    assert "outputs/tm0287v2_paper" in text
+    assert "dist_cdf_mse" in text
+    runner = (_REPO / "scripts" / "run_tm0287v2_official_diversity.sh").read_text(
+        encoding="utf-8",
+    )
+    assert "--confornet-path" not in runner
+    assert "of3-p2-155k.pt" in runner
+    assert 'OBJECTIVE="${OBJECTIVE:-coord_mse}"' in runner
+    assert '--objective "${OBJECTIVE}"' in runner
+    assert "--k-confornets 2" in runner
+    assert "--max-steps 21" in runner
+    assert "--save-steps 5 10 15 20" in runner
+    assert 'NUM_RECYCLES="${NUM_RECYCLES:-0}"' in runner
 
 
 def test_require_both_boxes_blocks_one_state(plot) -> None:

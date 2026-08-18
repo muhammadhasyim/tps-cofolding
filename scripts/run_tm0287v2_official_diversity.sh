@@ -17,6 +17,7 @@ NUM_SEEDS="${NUM_SEEDS:-20}"
 NUM_SAMPLES="${NUM_SAMPLES:-5}"
 NUM_STEPS="${NUM_STEPS:-200}"
 NUM_RECYCLES="${NUM_RECYCLES:-0}"
+OBJECTIVE="${OBJECTIVE:-coord_mse}"
 SEED="${SEED:-}"
 
 export TMPDIR="${TMPDIR:-${SCRATCH}/tmp/tm0287v2-official/${SLURM_JOB_ID:-local}}"
@@ -81,7 +82,7 @@ case "${MODE}" in
         --assets-dir "${ASSETS}" \
         --checkpoint "${CKPT}" \
         --k-confornets 2 \
-        --objective coord_mse \
+        --objective "${OBJECTIVE}" \
         --max-steps 21 \
         --save-steps 5 10 15 20 \
         --num-steps "${NUM_STEPS}" \
@@ -97,7 +98,7 @@ case "${MODE}" in
         --assets-dir "${ASSETS}" \
         --checkpoint "${CKPT}" \
         --k-confornets 2 \
-        --objective coord_mse \
+        --objective "${OBJECTIVE}" \
         --max-steps 21 \
         --save-steps 5 10 15 20 \
         --num-steps "${NUM_STEPS}" \
