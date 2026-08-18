@@ -7,7 +7,8 @@
 #   bash scripts/monitor_class_ladder_dense.sh
 set -euo pipefail
 
-ROOT="${CLASS_LADDER_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${CLASS_LADDER_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${ROOT}"
 
 PIXI="${PIXI:-/scratch/mh7373/.pixi/bin/pixi}"
@@ -109,7 +110,7 @@ while true; do
         continue
       fi
       echo "[$(_stamp)] ANALYZE ${system} milestone=${mile} latest_round=${round} dump_step=${dump_step}"
-      if "${PIXI}" run --frozen -e default python scripts/analyze_class_ladder_window.py \
+      if "${PIXI}" run --frozen -e default python "${SCRIPT_DIR}/analyze_class_ladder_window.py" \
         "${RUN_DIR[${system}]}" \
         --system "${system}" \
         --log "${LOG[${system}]}" \
