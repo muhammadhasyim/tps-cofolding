@@ -21,14 +21,17 @@ ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
 PARTITION="${SLURM_PARTITION:-l40s_public,h200_public,a100_chemistry}"
 GRES="${SLURM_TRAIN_GRES:-gpu:1}"
 EXCLUDE="${SLURM_EXCLUDE:-gl031,gl048,gl003}"
-N_ROUNDS="${N_ROUNDS:-20000}"
+# Dedicated CLASS_LADDER_* knobs so wrap-session N_ROUNDS/SHOOT_BATCH
+# (e.g. the live 10k cryptic A/B) do not leak into these cells.
+N_ROUNDS="${CLASS_LADDER_N_ROUNDS:-20000}"
 RESUME="${RESUME:-auto}"
 INTEGRATOR="${INTEGRATOR:-stochastic_heun}"
-CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-200}"
+CHECKPOINT_INTERVAL="${CLASS_LADDER_CHECKPOINT_INTERVAL:-200}"
 COLLECT_INTERVAL="${COLLECT_INTERVAL:-10}"
-SHOOT_BATCH="${SHOOT_BATCH:-32}"
+SHOOT_BATCH="${CLASS_LADDER_SHOOT_BATCH:-32}"
 SEED_EXPORT="${SEED:-20260724}"
 OCCUPANCY_R0_THRESHOLD="${OCCUPANCY_R0_THRESHOLD:-0.75}"
+SLURM_USER="$(whoami)"
 DRY_RUN="${DRY_RUN:-0}"
 # Keep artifacts next to the live cryptic A/B tree on the main checkout.
 OUT_ROOT="${OUT_ROOT:-/scratch/mh7373/tps-cofolding/outputs/class_ladder_ab_20k}"
@@ -91,7 +94,7 @@ _submit() {
 
 _cell_queued() {
   local jname="$1"
-  squeue -u "${USER}" -h -n "${jname}" 2>/dev/null | grep -q .
+  squeue -u "${SLURM_USER}" -h -n "${jname}" 2>/dev/null | grep -q .
 }
 
 echo "Submitting stochastic-Heun class-ladder A/B cells"
@@ -143,7 +146,7 @@ for sys in "${SYSTEMS[@]}"; do
       --cpus-per-task="${cpus}" \
       --output="${LOG_ROOT}/${jname}_%j.out" \
       --error="${LOG_ROOT}/${jname}_%j.err" \
-      --export=ALL,TARGET="${sys}",MODEL=boltz2,OUTPUT="${cell}",\
+      --export=ALL,USER="${SLURM_USER}",TARGET="${sys}",MODEL=boltz2,OUTPUT="${cell}",\
 N_ROUNDS="${N_ROUNDS}",MODE=prod,RESUME="${RESUME}",SKIP_PREP=1,\
 YAML_OVERRIDE="${yaml}",INTEGRATOR="${INTEGRATOR}",SEED="${SEED_EXPORT}",\
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL}",COLLECT_INTERVAL="${COLLECT_INTERVAL}",\
@@ -165,8 +168,8 @@ done
 echo ""
 echo "submitted=${submitted} skipped=${skipped} failed=${failed}"
 if [[ "${DRY_RUN}" != "1" ]]; then
-  squeue -u "${USER}" -n "${JOB_PREFIX}_chignolin_local_explore,${JOB_PREFIX}_chignolin_regrow,${JOB_PREFIX}_mek1_local_explore,${JOB_PREFIX}_mek1_regrow,${JOB_PREFIX}_cryptic_local_explore,${JOB_PREFIX}_cryptic_regrow,${JOB_PREFIX}_1a9u_local_explore,${JOB_PREFIX}_1a9u_regrow,${JOB_PREFIX}_kinase_local_explore,${JOB_PREFIX}_kinase_regrow" \
+  squeue -u "${SLURM_USER}" -n "${JOB_PREFIX}_chignolin_local_explore,${JOB_PREFIX}_chignolin_regrow,${JOB_PREFIX}_mek1_local_explore,${JOB_PREFIX}_mek1_regrow,${JOB_PREFIX}_cryptic_local_explore,${JOB_PREFIX}_cryptic_regrow,${JOB_PREFIX}_1a9u_local_explore,${JOB_PREFIX}_1a9u_regrow,${JOB_PREFIX}_kinase_local_explore,${JOB_PREFIX}_kinase_regrow" \
     -o '%.18i %.12P %.28j %.8T %.12l %.10M %R'
 fi
-echo "Done. Monitor: squeue -u ${USER} -n ${JOB_PREFIX}_*"
+echo "Done. Monitor: squeue -u ${SLURM_USER} -n ${JOB_PREFIX}_*"
 echo "NOTE: never scancel 15262054, 15569008, 15907642, or 15857273."
