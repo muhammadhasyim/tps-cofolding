@@ -4,7 +4,7 @@
 # 20k-round A/B for the five class-ladder systems. Occupancy freeze is 0.75
 # (YAML + OCCUPANCY_R0_THRESHOLD). Lands on l40s_public, h200_public, or
 # a100_chemistry via --gres=gpu:1. Does not scancel wrap 15907642 or the
-# denylist jobs, and excludes gl031 / gl048 / gl003.
+# denylist jobs. Greene rejects --exclude, so placement is left to Slurm.
 #
 # Usage:
 #   bash scripts/slurm/submit_class_ladder_ab.sh
@@ -20,7 +20,6 @@ SBATCH_FILE="${ROOT}/scripts/slurm/run_oneopes_score_tempering.slurm"
 ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
 PARTITION="${SLURM_PARTITION:-l40s_public,h200_public,a100_chemistry}"
 GRES="${SLURM_TRAIN_GRES:-gpu:1}"
-EXCLUDE="${SLURM_EXCLUDE:-gl031,gl048,gl003}"
 # Dedicated CLASS_LADDER_* knobs so wrap-session N_ROUNDS/SHOOT_BATCH
 # (e.g. the live 10k cryptic A/B) do not leak into these cells.
 N_ROUNDS="${CLASS_LADDER_N_ROUNDS:-20000}"
@@ -98,7 +97,7 @@ _cell_queued() {
 }
 
 echo "Submitting stochastic-Heun class-ladder A/B cells"
-echo "  account=${ACCOUNT} partition=${PARTITION} gres=${GRES} exclude=${EXCLUDE}"
+echo "  account=${ACCOUNT} partition=${PARTITION} gres=${GRES}"
 echo "  n_rounds=${N_ROUNDS} freeze=${OCCUPANCY_R0_THRESHOLD} integrator=${INTEGRATOR}"
 echo "  systems=${SYSTEMS[*]} variants=${VARIANTS[*]}"
 echo "  NOTE: never scancel 15262054, 15569008, 15907642 (wrap), or 15857273 (gl031)."
@@ -139,7 +138,6 @@ for sys in "${SYSTEMS[@]}"; do
       --account="${ACCOUNT}" \
       --partition="${PARTITION}" \
       --gres="${GRES}" \
-      --exclude="${EXCLUDE}" \
       --qos="${qos}" \
       --time="${time_limit}" \
       --mem="${mem}" \
