@@ -7,7 +7,13 @@ set -euo pipefail
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/.." && pwd)}"
 WT="${WT:-${ROOT}}"
-OF3P_PY="${OF3P_PY:-${ROOT}/.pixi/envs/of3p/bin/python}"
+if [[ -z "${OF3P_PY:-}" || ! -x "${OF3P_PY}" ]]; then
+  OF3P_PY="${ROOT}/.pixi/envs/of3p/bin/python"
+fi
+if [[ ! -x "${OF3P_PY}" ]]; then
+  echo "ERROR: of3p python missing: ${OF3P_PY}" >&2
+  exit 2
+fi
 OBJECTIVE="${OBJECTIVE:-coord_mse}"
 OUT_ROOT="${OUT_ROOT:-${WT}/outputs/membrane_paper_colabfold}"
 mkdir -p "${WT}/logs/slurm"

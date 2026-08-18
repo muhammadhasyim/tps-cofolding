@@ -78,6 +78,7 @@ def test_submit_others_not_tm0287v2_array() -> None:
     assert "NUM_RECYCLES=0" in text
     assert "coord_mse" in text
     assert "run_membrane_diversity.slurm" in text
+    assert "of3p python missing" in text
     runner = (_REPO / "scripts" / "run_membrane_official_diversity.sh").read_text(
         encoding="utf-8"
     )
