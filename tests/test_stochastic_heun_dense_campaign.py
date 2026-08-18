@@ -217,7 +217,7 @@ def test_dense_campaigns_enable_occupancy_freeze() -> None:
         freeze = campaign["study"]["occupancy_freeze"]
         assert freeze["enabled"] is True
         assert int(freeze["n_bins"]) == 20
-        assert float(freeze["r0_threshold"]) == pytest.approx(0.5)
+        assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
         assert int(freeze["check_interval"]) == 10
         assert campaign["bias"]["params"]["update_until"] is None
 
@@ -233,7 +233,7 @@ def test_derive_dense_injects_occupancy_freeze() -> None:
     freeze = derived["study"]["occupancy_freeze"]
     assert freeze["enabled"] is True
     assert int(freeze["n_bins"]) == 20
-    assert float(freeze["r0_threshold"]) == pytest.approx(0.5)
+    assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
 
 
 def test_dense_yaml_path_is_per_system() -> None:
@@ -368,6 +368,27 @@ def test_cryptic_local_explore_sibling_is_unshared_and_uncapped() -> None:
     ]
     assert campaign["study"]["fes"]["dump_grid_min"] == [0.0, CRYPTIC_RG_GRID[0]]
     assert campaign["study"]["fes"]["dump_grid_max"] == [2.5, CRYPTIC_RG_GRID[1]]
+
+
+def test_dense_ab_siblings_exist_for_every_system() -> None:
+    root = repo_root()
+    studies = root / "data" / "campaigns" / "studies"
+    for key, spec in SYSTEM_SPECS.items():
+        dense = load_dense_campaign(root=root, system=key)
+        local_path = studies / f"{spec.dense_yaml.replace('.yaml', '')}_local_explore.yaml"
+        regrow_path = studies / f"{spec.dense_yaml.replace('.yaml', '')}_regrow.yaml"
+        assert local_path.is_file(), f"missing {local_path}"
+        assert regrow_path.is_file(), f"missing {regrow_path}"
+        local = yaml.safe_load(local_path.read_text(encoding="utf-8"))
+        regrow = yaml.safe_load(regrow_path.read_text(encoding="utf-8"))
+        assert local["bias"]["params"]["local_explore"] is True
+        assert "regrow_exchange" not in (local.get("replicas") or {})
+        assert "regrow_exchange" in (regrow.get("replicas") or {})
+        assert float(local["study"]["occupancy_freeze"]["r0_threshold"]) == pytest.approx(0.75)
+        assert float(regrow["study"]["occupancy_freeze"]["r0_threshold"]) == pytest.approx(0.75)
+        dense_g = [c["score_scale"] for c in dense["replicas"]["configs"]]
+        assert [c["score_scale"] for c in local["replicas"]["configs"]] == dense_g
+        assert [c["score_scale"] for c in regrow["replicas"]["configs"]] == dense_g
 
 
 def test_apply_local_explore_drops_regrow_and_hill_cap() -> None:

@@ -34,11 +34,6 @@ study:
     keep_last: 12
     resume: auto
     exact: true
-  occupancy_freeze:
-    enabled: true
-    n_bins: 20
-    r0_threshold: 0.5
-    check_interval: 10
   native_cache_dir: cache/bm_targets/mdd
   topo_npz: cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz
   reference_states:
@@ -95,6 +90,11 @@ study:
         - 0.15
         - 10.0
         label: ligand_plane
+  occupancy_freeze:
+    enabled: true
+    n_bins: 20
+    r0_threshold: 0.75
+    check_interval: 10
 bias:
   engine: torch
   method: opes_explore

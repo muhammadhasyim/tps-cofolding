@@ -386,7 +386,7 @@ def derive_dense_campaign(
     study["occupancy_freeze"] = {
         "enabled": True,
         "n_bins": 20,
-        "r0_threshold": 0.50,
+        "r0_threshold": 0.75,
         "check_interval": 10,
     }
     campaign["study"] = study
@@ -677,8 +677,8 @@ def generate_system(
         probe=probe or oneopes_like,
         oneopes_like=oneopes_like,
     )
-    if spec.key == "cryptic" and not probe and not oneopes_like:
-        write_cryptic_dense_siblings(
+    if not probe and not oneopes_like:
+        write_dense_siblings(
             campaign,
             spec,
             root=root,
@@ -688,7 +688,7 @@ def generate_system(
     return path
 
 
-def write_cryptic_dense_siblings(
+def write_dense_siblings(
     dense: dict[str, Any],
     spec: SystemSpec,
     *,
@@ -697,7 +697,7 @@ def write_cryptic_dense_siblings(
     target_kl: float,
 ) -> None:
     """Refresh explore / local-explore / regrow siblings so dump grids stay aligned."""
-    src = dense_yaml_path(root=root, system="cryptic")
+    src = dense_yaml_path(root=root, system=spec.key)
     explore = apply_uncapped_explore(dense)
     _write(
         src.with_name(f"{src.stem}_explore.yaml"),
