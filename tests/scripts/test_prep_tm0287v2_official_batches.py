@@ -185,6 +185,51 @@ def test_submit_paper_matches_lee2026_membrane() -> None:
     assert 'NUM_RECYCLES="${NUM_RECYCLES:-0}"' in runner
 
 
+def test_count_a3m_sequences(prep, tmp_path: Path) -> None:
+    a3m = tmp_path / "hits.a3m"
+    a3m.write_text(">q\nACDE\n>s1\nACDE\n>s2\nACDE\n", encoding="utf-8")
+    assert prep.count_a3m_sequences(a3m) == 3
+
+
+def test_resolve_colabfold_a3m_rejects_shallow(prep, tmp_path: Path) -> None:
+    a3m = tmp_path / "colabfold_main.a3m"
+    a3m.write_text(">q\nACDE\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="1024"):
+        prep.resolve_colabfold_a3m(a3m, tmp_path, min_rows=1024)
+
+
+def test_resolve_colabfold_a3m_accepts_deep(prep, tmp_path: Path) -> None:
+    a3m = tmp_path / "colabfold_main.a3m"
+    lines = [f">s{i}\nACDE\n" for i in range(1024)]
+    a3m.write_text("".join(lines), encoding="utf-8")
+    assert prep.resolve_colabfold_a3m(a3m, tmp_path, min_rows=1024) == a3m.resolve()
+
+
+def test_colabfold_submit_and_slurm() -> None:
+    submit = (_REPO / "scripts" / "submit_tm0287v2_colabfold.sh").read_text(encoding="utf-8")
+    assert "msa)" in submit
+    assert "db)" in submit
+    assert "run_tm0287v2_colabfold_msa.slurm" in submit
+    assert "setup_colabfold_databases.slurm" in submit
+    msa = (_REPO / "scripts" / "slurm" / "run_tm0287v2_colabfold_msa.slurm").read_text(
+        encoding="utf-8"
+    )
+    assert "#SBATCH --partition=cs" in msa
+    assert "fetch_tm0287v2_colabfold_msa.py" in msa
+    assert "--msa-source colabfold" in msa
+    db = (_REPO / "scripts" / "slurm" / "setup_colabfold_databases.slurm").read_text(
+        encoding="utf-8"
+    )
+    assert "SKIP_TEMPLATES" in db
+    assert "genai-tps" in db
+    assert "colabfold_setup_databases.sh" in db
+    runner = (_REPO / "scripts" / "run_tm0287v2_official_diversity.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "--msa-source colabfold" in runner
+    assert "ALLOW_AF2_MSA" in runner
+
+
 def test_require_both_boxes_blocks_one_state(plot) -> None:
     with pytest.raises(SystemExit):
         plot.require_both_boxes({"both_boxes": False, "diversity_index": 0.0})

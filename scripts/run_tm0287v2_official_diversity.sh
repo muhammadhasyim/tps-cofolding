@@ -64,9 +64,16 @@ echo "============================================================"
 
 case "${MODE}" in
   batches)
+    BATCH_MSA=()
+    if [[ "${ALLOW_AF2_MSA:-0}" == "1" ]]; then
+      BATCH_MSA+=(--allow-af2-msa)
+    else
+      BATCH_MSA+=(--msa-source colabfold)
+    fi
     "${OF3P_PY}" -u "${WT}/scripts/prep_tm0287v2_official_batches.py" \
       --root "${WT}" \
-      --assets-dir "${ASSETS}"
+      --assets-dir "${ASSETS}" \
+      "${BATCH_MSA[@]}"
     ;;
   diversity)
     if [[ ! -f "${ASSETS}/membrane/batch/TM_0287v2.pt" ]]; then

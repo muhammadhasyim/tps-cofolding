@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Build official ConforNets membrane batches for TM_0287v2 from a local AF2 a3m.
+"""Build official ConforNets membrane batches for TM_0287v2.
 
-Copies membrane assets to a scratch tree (does not mutate git assets), writes
-``query.json`` / ``query_msa.json`` pointing at the UniRef30 a3m, and optionally
-runs ``confornet.preprocess.save_batches``. Never calls ColabFold.
+Default MSA is the ColabFold a3m from ``align-msa-server`` (see
+``scripts/fetch_tm0287v2_colabfold_msa.py``). The old local AF2
+``bfd_uniref_hits.a3m`` is kept only behind ``--allow-af2-msa``. That file
+has no species tags, so OF3's ``max_seq_per_species=600`` caps the batch at
+~610 rows and the paper 1024-row MSA redraw never happens.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 TARGET_ID = "TM_0287v2"
 STATE_REFS = ("4Q4A_B", "6QV1_B")
 DEFAULT_ASSETS = Path("/scratch/mh7373/confornet_assets")
+MIN_COLABFOLD_ROWS = 1024
 A3M_CANDIDATES = (
     Path(
         "/scratch/mh7373/worktrees/tps-cofolding-ladder-of3p-fes"
@@ -55,6 +58,52 @@ def ensure_usalign(root: Path) -> Path | None:
             return dest
     logger.warning("USalign binary not found; official evaluate.py will fail until it is compiled")
     return None
+
+
+def count_a3m_sequences(path: Path) -> int:
+    n = 0
+    with Path(path).open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if line.startswith(">"):
+                n += 1
+    return n
+
+
+def colabfold_a3m_candidates(root: Path) -> list[Path]:
+    cache = root / "cache" / "of3p_msa" / "confornets" / TARGET_ID
+    return [
+        cache / "main" / "colabfold_main.a3m",
+        cache / "msa" / "main" / "colabfold_main.a3m",
+        *sorted(cache.glob("**/colabfold_main.a3m")),
+        *sorted(cache.glob("**/*colabfold*.a3m")),
+    ]
+
+
+def resolve_colabfold_a3m(explicit: Path | None, root: Path, *, min_rows: int) -> Path:
+    if explicit is not None:
+        path = explicit.expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"ColabFold a3m not found: {path}")
+    else:
+        path = None
+        for cand in colabfold_a3m_candidates(root):
+            if cand.is_file() and cand.stat().st_size > 1024:
+                path = cand.resolve()
+                break
+        if path is None:
+            raise FileNotFoundError(
+                "ColabFold a3m missing. Run "
+                "scripts/fetch_tm0287v2_colabfold_msa.py first, or pass --a3m. "
+                "Looked at:\n"
+                + "\n".join(f"  {p}" for p in colabfold_a3m_candidates(root))
+            )
+    n = count_a3m_sequences(path)
+    if n < int(min_rows):
+        raise RuntimeError(
+            f"{path} has {n} sequences; need >= {min_rows} so OF3 can redraw "
+            "1024 MSA rows each diversity step"
+        )
+    return path
 
 
 def resolve_a3m(explicit: Path | None, root: Path) -> Path:
@@ -191,7 +240,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_ASSETS,
         help="Scratch ConforNets assets-dir (not the git tree)",
     )
-    p.add_argument("--a3m", type=Path, default=None, help="UniRef30 a3m for TM_0287v2")
+    p.add_argument(
+        "--a3m",
+        type=Path,
+        default=None,
+        help="Explicit a3m. Default looks for ColabFold colabfold_main.a3m",
+    )
+    p.add_argument(
+        "--msa-source",
+        choices=("colabfold", "af2"),
+        default="colabfold",
+        help="colabfold is the official redrawable MSA; af2 is the old local hhblits file",
+    )
+    p.add_argument(
+        "--allow-af2-msa",
+        action="store_true",
+        help="Same as --msa-source af2 (shallow, no 1024-row redraw)",
+    )
+    p.add_argument(
+        "--min-msa-rows",
+        type=int,
+        default=MIN_COLABFOLD_ROWS,
+        help="Refuse ColabFold a3ms shallower than this (default 1024)",
+    )
     p.add_argument(
         "--skip-featurize",
         action="store_true",
@@ -210,9 +281,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     root = (args.root or repo_root()).resolve()
     assets_dir = args.assets_dir.resolve()
-    a3m = resolve_a3m(args.a3m, root)
+    source = "af2" if args.allow_af2_msa else str(args.msa_source)
+    if source == "colabfold":
+        a3m = resolve_colabfold_a3m(args.a3m, root, min_rows=int(args.min_msa_rows))
+    else:
+        a3m = resolve_a3m(args.a3m, root)
+        logger.warning(
+            "using AF2 a3m %s; OF3 will cap species-less MSAs at ~600 rows",
+            a3m,
+        )
     if a3m.suffix.lower() != ".a3m":
         raise SystemExit(f"refusing non-a3m MSA {a3m}; do not pass Stockholm files")
+    logger.info("msa_source=%s a3m=%s n_sequences=%d", source, a3m, count_a3m_sequences(a3m))
     src_query = load_source_query(root)
     sequence = sequence_from_query(src_query)
     dest_mem = stage_membrane_assets(root, assets_dir)
