@@ -90,3 +90,15 @@ def test_ci_installs_cpu_torch() -> None:
         "tests/conftest.py imports torch at collection time; CI must install "
         "a CPU torch wheel"
     )
+    assert "opt_einsum" in install or "opt-einsum" in install, (
+        "tps_cofolding.utils.einsum imports opt_einsum at module load"
+    )
+
+
+def test_ci_fetches_boltz_because_tree_entry_is_a_local_symlink() -> None:
+    """``third_party/boltz`` is mode 120000 (absolute local symlink), not a gitlink."""
+    script = "\n".join(str(step.get("run") or "") for step in _steps())
+    assert "jwohlwend/boltz" in script, (
+        "CI must clone public Boltz sources; git submodule update is a no-op "
+        "because the tree records a machine-local symlink"
+    )
