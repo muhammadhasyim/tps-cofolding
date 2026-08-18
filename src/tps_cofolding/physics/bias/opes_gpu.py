@@ -711,6 +711,19 @@ class TorchOPESBias:
         val = self.kbt * self.bias_prefactor * torch.log(prob / self.zed + self.epsilon)
         return val
 
+    def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
+        """Bias potential at ``(P, ndim)`` CVs, shape ``(P,)``."""
+        cv_t = cv.to(device=self.device, dtype=self.dtype)
+        if cv_t.dim() == 1:
+            cv_t = cv_t.unsqueeze(1) if int(self.ndim) == 1 else cv_t.unsqueeze(0)
+        n_pts = int(cv_t.shape[0])
+        if not self._has_kernels:
+            return self._epsilon_floor_bias().expand(n_pts).to(dtype=self.dtype)
+        finite = torch.isfinite(cv_t).all(dim=1)
+        prob = self._raw_kde_batch(cv_t) / self.kde_norm
+        val = self.kbt * self.bias_prefactor * torch.log(prob / self.zed + self.epsilon)
+        return torch.where(finite, val, torch.zeros_like(val))
+
     def compute_acceptance_factor(
         self,
         cv_old: Union[float, torch.Tensor],

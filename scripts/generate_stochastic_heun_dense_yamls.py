@@ -167,6 +167,41 @@ def oneopes_like_yaml_path(*, root: Path | None = None, system: str = "mek1") ->
     return base / "data" / "campaigns" / "studies" / name
 
 
+DEFAULT_REGROW = {
+    "mode": "guided",
+    "interval": 1,
+    "pairs": [[0, -1]],
+    "guide_lambda_cold": 0.05,
+    "guide_lambda_hot": 0.0,
+    "guide_sigma_window": [0.25, 0.85],
+    "import_cv_tol": 0.25,
+}
+
+
+def apply_regrow_exchange(
+    campaign: dict[str, Any],
+    *,
+    mode: str = "guided",
+    guide_lambda_cold: float = 0.05,
+    guide_lambda_hot: float = 0.0,
+    shoot_index_frac: float | None = None,
+) -> dict[str, Any]:
+    """Attach a ``replicas.regrow_exchange`` block; neighbour swap is unchanged."""
+    replicas = dict(campaign.get("replicas") or {})
+    block = dict(DEFAULT_REGROW)
+    block["mode"] = str(mode)
+    block["guide_lambda_cold"] = float(guide_lambda_cold)
+    block["guide_lambda_hot"] = float(guide_lambda_hot)
+    if shoot_index_frac is not None:
+        block["shoot_index_frac"] = float(shoot_index_frac)
+    if str(mode) == "prefix_swap":
+        # Mode A reach at k/L=0.25 is ~2 neighbour rungs, not r0↔hot.
+        block["pairs"] = [[0, 2]]
+    replicas["regrow_exchange"] = block
+    campaign["replicas"] = replicas
+    return campaign
+
+
 def _replica_block_from_gammas(gammas: Sequence[float]) -> dict[str, Any]:
     return {
         "mode": "score_tempering",
@@ -615,6 +650,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quadratic", type=float, default=None)
     parser.add_argument("--target-kl", type=float, default=DEFAULT_TARGET_KL)
     parser.add_argument("--gamma-hot", type=float, default=None)
+    parser.add_argument(
+        "--regrow-exchange",
+        action="store_true",
+        help="write a sibling *_regrow.yaml with replicas.regrow_exchange (Mode G default)",
+    )
+    parser.add_argument(
+        "--regrow-mode",
+        default="guided",
+        choices=("guided", "guided_cold_only", "prefix_swap"),
+    )
+    parser.add_argument("--guide-lambda-cold", type=float, default=0.05)
+    parser.add_argument("--guide-lambda-hot", type=float, default=0.0)
+    parser.add_argument("--shoot-index-frac", type=float, default=None)
     args = parser.parse_args(argv)
     root = args.root or repo_root()
     systems = list(SYSTEM_SPECS) if args.all else [args.system]
@@ -635,17 +683,45 @@ def main(argv: list[str] | None = None) -> int:
             path = root / "data" / "campaigns" / "studies" / f"{spec.campaign_name}_window.yaml"
             _write(path, campaign, spec, quadratic=q, target_kl=args.target_kl, probe=True)
             continue
-        generate_system(
-            system,
-            root=root,
-            quadratic=args.quadratic,
-            target_kl=args.target_kl,
-            gamma_hot=args.gamma_hot,
-            probe=args.probe,
-            oneopes_like=args.oneopes_like,
-            n_aux=args.n_aux,
-            n_hot=args.n_hot,
+        src = probe_yaml_path(root=root, system=system) if args.probe else dense_yaml_path(
+            root=root, system=system,
         )
+        if not (args.regrow_exchange and src.is_file()):
+            generate_system(
+                system,
+                root=root,
+                quadratic=args.quadratic,
+                target_kl=args.target_kl,
+                gamma_hot=args.gamma_hot,
+                probe=args.probe,
+                oneopes_like=args.oneopes_like,
+                n_aux=args.n_aux,
+                n_hot=args.n_hot,
+            )
+        if args.regrow_exchange:
+            spec = _spec(system)
+            src = probe_yaml_path(root=root, system=system) if args.probe else dense_yaml_path(
+                root=root, system=system,
+            )
+            campaign = yaml.safe_load(src.read_text(encoding="utf-8"))
+            campaign = apply_regrow_exchange(
+                campaign,
+                mode=args.regrow_mode,
+                guide_lambda_cold=args.guide_lambda_cold,
+                guide_lambda_hot=args.guide_lambda_hot,
+                shoot_index_frac=args.shoot_index_frac,
+            )
+            tag = "regrow" if args.regrow_mode == "guided" else f"regrow_{args.regrow_mode}"
+            dest = src.with_name(f"{src.stem}_{tag}.yaml")
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            _write(
+                dest,
+                campaign,
+                spec,
+                quadratic=q,
+                target_kl=args.target_kl,
+                probe=args.probe,
+            )
     return 0
 
 

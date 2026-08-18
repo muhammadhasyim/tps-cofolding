@@ -156,6 +156,75 @@ def test_torsion_requires_four_atoms() -> None:
         build_cv({"type": "torsion", "atoms": [0, 1, 2]})
 
 
+def test_build_cv_rmsd_and_rg_return_batch_vector() -> None:
+    """(B, N, 3) must return (B,), matching per-slice scalars."""
+    a = _square_coords(side=2.0)
+    b = _square_coords(side=4.0)
+    batch = torch.stack([a, b], dim=0)
+    ref = a.clone()
+    mask = torch.ones(a.shape[0], dtype=torch.bool)
+    rmsd_fn = build_cv("rmsd", reference_coords=ref, atom_mask=mask)
+    rg_fn = build_cv("rg", reference_coords=ref, atom_mask=mask)
+    rmsd_b = rmsd_fn(batch)
+    rg_b = rg_fn(batch)
+    assert rmsd_b.shape == (2,)
+    assert rg_b.shape == (2,)
+    torch.testing.assert_close(rmsd_b[0], rmsd_fn(a))
+    torch.testing.assert_close(rmsd_b[1], rmsd_fn(b))
+    torch.testing.assert_close(rg_b[0], rg_fn(a))
+    torch.testing.assert_close(rg_b[1], rg_fn(b))
+    singleton = rmsd_fn(a.unsqueeze(0))
+    assert singleton.shape == ()
+
+
+def test_build_cv_rmsd_to_state_returns_batch_vector() -> None:
+    a = _square_coords(side=2.0)
+    b = a + 1.5
+    batch = torch.stack([a, b], dim=0)
+    cv_fn = build_cv("rmsd_to_A", reference_states={"A": (a, None)})
+    out = cv_fn(batch)
+    assert out.shape == (2,)
+    torch.testing.assert_close(out[0], cv_fn(a))
+    torch.testing.assert_close(out[1], cv_fn(b))
+
+
+def test_build_multi_cv_returns_batch_matrix() -> None:
+    a = _square_coords(side=2.0)
+    b = _square_coords(side=3.0)
+    batch = torch.stack([a, b], dim=0)
+    mask = torch.ones(a.shape[0], dtype=torch.bool)
+    cv_fn, ndim = build_multi_cv(
+        ["rg", "rmsd"],
+        reference_coords=a.clone(),
+        atom_mask=mask,
+    )
+    assert ndim == 2
+    out = cv_fn(batch)
+    assert out.shape == (2, 2)
+    serial = torch.stack([cv_fn(a), cv_fn(b)], dim=0)
+    torch.testing.assert_close(out, serial)
+
+
+def test_cv_batch_uses_one_call_when_fn_is_batch_safe() -> None:
+    from tps_cofolding.evaluation.tps.loop import _cv_batch
+
+    a = _square_coords(side=2.0)
+    b = _square_coords(side=4.0)
+    terminals = torch.stack([a, b], dim=0)
+    calls: list[tuple[int, ...]] = []
+    rmsd_fn = build_cv("rmsd", reference_coords=a.clone())
+
+    def wrapped(coords: torch.Tensor) -> torch.Tensor:
+        calls.append(tuple(coords.shape))
+        return rmsd_fn(coords)
+
+    out = _cv_batch(wrapped, terminals)
+    assert out.shape == (2, 1)
+    assert calls == [(2, 4, 3)]
+    torch.testing.assert_close(out[0, 0], rmsd_fn(a))
+    torch.testing.assert_close(out[1, 0], rmsd_fn(b))
+
+
 def test_build_cv_rmsd_to_state_kabsch_nm_scale() -> None:
     ref = _square_coords()
     mobile = ref.clone()

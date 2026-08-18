@@ -14,6 +14,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from math import log, sqrt
+from collections.abc import Callable
 from typing import Any
 
 
@@ -386,6 +387,7 @@ class BoltzSamplerCore:
         random_r: torch.Tensor,
         random_tr: torch.Tensor,
         center_mean: torch.Tensor,
+        extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """σ-time reverse SDE: ``v = 2 v_PF`` at λ=1, same ΔW in the Heun predictor."""
         from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
@@ -452,6 +454,7 @@ class BoltzSamplerCore:
                 c_gate=float(c_gate),
                 z=z,
                 mask=mask,
+                extra_shift=extra_shift,
             )
             atom_coords_denoised = denoised_i
             v_eff = reverse_sde_velocity(x, denoised_i, sigma_k)
@@ -478,11 +481,14 @@ class BoltzSamplerCore:
                 noise_scale=c,
                 c_gate=float(c_gate),
                 mask=mask,
+                extra_shift=extra_shift,
             )
             atom_coords_denoised = denoised_pred
             v_eff = 0.5 * (v0 + v1)
 
         residual = x_next - (x + reverse_sde_sigma_increment(sigma_k, sigma_kp1) * v_eff)
+        if extra_shift is not None:
+            residual = residual - extra_shift * mask_3
         r_k = residual * mask_3
         eps_quadratic_t = (r_k * r_k).sum(dim=(-2, -1)) / max(q_k, 1e-12)
         noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=r_k.dtype)
@@ -530,6 +536,7 @@ class BoltzSamplerCore:
         noise_scale: Scale = 1.0,
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
+        extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Shared forward-step implementation (with or without autograd).
 
@@ -592,6 +599,12 @@ class BoltzSamplerCore:
                 random_r=random_r,
                 random_tr=random_tr,
                 center_mean=center_mean,
+                extra_shift=extra_shift,
+            )
+        if extra_shift is not None:
+            raise ValueError(
+                "extra_shift / guide_fn is only defined for stochastic_heun "
+                f"(got sampling_solver={self.sampling_solver!r})"
             )
 
         c = noise_scale if isinstance(noise_scale, torch.Tensor) else float(noise_scale)
@@ -787,6 +800,7 @@ class BoltzSamplerCore:
         noise_scale: Scale = 1.0,
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
+        extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """Same physics as :meth:`single_forward_step` but with **identity** SE(3) aug.
 
@@ -818,6 +832,7 @@ class BoltzSamplerCore:
             noise_scale=noise_scale,
             score_scale=score_scale,
             schedule_power=float(schedule_power),
+            extra_shift=extra_shift,
         )
 
     def single_forward_step(
@@ -828,6 +843,7 @@ class BoltzSamplerCore:
         noise_scale: Scale = 1.0,
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
+        extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         """One Boltz-2 reverse step (denoise toward lower sigma).
 
@@ -851,6 +867,7 @@ class BoltzSamplerCore:
             noise_scale=noise_scale,
             score_scale=score_scale,
             schedule_power=float(schedule_power),
+            extra_shift=extra_shift,
         )
         return x_next, eps, random_r, random_tr, meta
 
@@ -882,8 +899,14 @@ class BoltzSamplerCore:
         noise_scale: Scale = 1.0,
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
+        guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
+        if guide_fn is not None and self.sampling_solver not in STOCHASTIC_HEUN_SOLVERS:
+            raise ValueError(
+                "guide_fn is only defined for stochastic_heun "
+                f"(got sampling_solver={self.sampling_solver!r})"
+            )
         traj = [atom_coords]
         eps_list: list[torch.Tensor] = []
         r_list: list[torch.Tensor] = []
@@ -898,12 +921,14 @@ class BoltzSamplerCore:
             else self.single_forward_step
         )
         for s in range(start_step, end_step):
+            extra_shift = None if guide_fn is None else guide_fn(x, s)
             out = step_fn(
                 x,
                 s,
                 noise_scale=noise_scale,
                 score_scale=score_scale,
                 schedule_power=float(schedule_power),
+                extra_shift=extra_shift,
             )
             x, eps, rr, tr, meta = out[:5]
             traj.append(x)

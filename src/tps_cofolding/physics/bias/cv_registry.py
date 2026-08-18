@@ -103,6 +103,35 @@ def _coords_batch_3d(coords: torch.Tensor) -> torch.Tensor:
     raise ValueError(f"coords must be (N, 3) or (B, N, 3); got shape {tuple(coords.shape)}")
 
 
+def _maybe_squeeze_cv(values: torch.Tensor, coords: torch.Tensor) -> torch.Tensor:
+    """Keep a scalar for ``(N, 3)`` / ``(1, N, 3)``; return ``(B,)`` otherwise."""
+    if coords.dim() == 2 or (coords.dim() == 3 and int(coords.shape[0]) == 1):
+        return values.reshape(())
+    return values
+
+
+def _rg_from_coords_batch(
+    coords: torch.Tensor,
+    atom_mask: torch.Tensor | None,
+) -> torch.Tensor:
+    """Mass-unweighted Rg. Scalar for one structure, ``(B,)`` for a batch."""
+    x = _coords_batch_3d(coords)
+    if atom_mask is None:
+        center = x.mean(dim=1)
+        rg = torch.sqrt(((x - center.unsqueeze(1)).pow(2).sum(dim=-1).mean(dim=1)) + 1e-12)
+        return _maybe_squeeze_cv(rg, coords)
+    mask = atom_mask.to(device=x.device)
+    if mask.dim() == 1:
+        mask = mask.unsqueeze(0).expand(x.shape[0], -1)
+    weights = mask.to(dtype=x.dtype).unsqueeze(-1)
+    denom = weights.sum(dim=1).clamp(min=1.0)
+    center = (x * weights).sum(dim=1) / denom
+    diff = (x - center.unsqueeze(1)) * weights
+    n_atoms = mask.to(dtype=x.dtype).sum(dim=1).clamp(min=1.0)
+    rg = torch.sqrt(diff.pow(2).sum(dim=(1, 2)) / n_atoms + 1e-12)
+    return _maybe_squeeze_cv(rg, coords)
+
+
 def _region_atom_mask(
     region_atom_indices: tuple[int, ...] | None,
     n_atoms: int,
@@ -136,6 +165,9 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
         i, j = (int(a) for a in spec["atoms"])
 
         def _distance(coords: torch.Tensor) -> torch.Tensor:
+            if coords.dim() == 3 and int(coords.shape[0]) > 1:
+                delta = coords[:, i] - coords[:, j]
+                return torch.linalg.norm(delta, dim=-1)
             return distance_from_coords(coords, i, j)
 
         return _distance
@@ -170,6 +202,8 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
         atom_mask = factory_kwargs.get("atom_mask")
 
         def _rg(coords: torch.Tensor) -> torch.Tensor:
+            if coords.dim() == 3 and int(coords.shape[0]) > 1:
+                return _rg_from_coords_batch(coords, atom_mask)
             return radius_of_gyration_from_coords(coords, atom_mask)
 
         return _rg
@@ -194,7 +228,7 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
                 if mask.dim() == 1:
                     mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
             rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
-            return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
+            return _maybe_squeeze_cv(rmsd_b, coords)
 
         return _rmsd
 
@@ -224,7 +258,7 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
                 if mask.dim() == 1:
                     mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
             rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
-            return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
+            return _maybe_squeeze_cv(rmsd_b, coords)
 
         return _rmsd_to_state
 
@@ -257,10 +291,16 @@ def build_multi_cv(
     def _vector(coords: torch.Tensor) -> torch.Tensor:
         parts = [fn(coords) for fn in fns]
         device = parts[0].device if hasattr(parts[0], "device") else torch.device("cpu")
-        return torch.stack([
+        tensors = [
             p if isinstance(p, torch.Tensor) else torch.tensor(float(p), device=device)
             for p in parts
-        ])
+        ]
+        if all(int(p.ndim) == 0 for p in tensors):
+            return torch.stack(tensors)
+        stacked = torch.stack([p.reshape(-1) for p in tensors], dim=-1)
+        if coords.dim() == 2 or (coords.dim() == 3 and int(coords.shape[0]) == 1):
+            return stacked.reshape(-1)
+        return stacked
 
     return _vector, len(fns)
 

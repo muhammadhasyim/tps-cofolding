@@ -8,6 +8,8 @@ from typing import Any, Sequence
 
 __all__ = [
     "PATH_TEMPERING_MODES",
+    "REGROW_EXCHANGE_MODES",
+    "RegrowExchangeConfig",
     "ReplicaConfig",
     "ReplicaExchangeConfig",
     "replica_configs_from_campaign",
@@ -19,6 +21,8 @@ __all__ = [
     "validate_noise_tempering_config",
     "validate_score_tempering_config",
 ]
+
+REGROW_EXCHANGE_MODES = frozenset({"prefix_swap", "guided", "guided_cold_only"})
 
 # Replica modes whose replicas differ only through the diffusion kernel, so
 # their samples are reweighted by a joint (gamma, c) path weight rather than by
@@ -75,12 +79,71 @@ class ReplicaConfig:
 
 
 @dataclass(frozen=True)
+class RegrowExchangeConfig:
+    """Terminal-import move that sits on top of neighbour path swap.
+
+    Selectors for ``k`` and partner rungs take only ``(rng, n_steps)`` /
+    ``(rng, n_replicas, exchange_round)``. They never receive replica state.
+    """
+
+    mode: str
+    interval: int = 1
+    pairs: tuple[tuple[int, int], ...] = ((0, -1),)
+    shoot_index_frac: float | None = None
+    guide_lambda_cold: float = 0.0
+    guide_lambda_hot: float = 0.0
+    guide_sigma_window: tuple[float, float] = (0.25, 0.85)
+    import_cv_tol: float = 0.25
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "RegrowExchangeConfig":
+        mode = str(data.get("mode", "guided")).strip().lower()
+        if mode not in REGROW_EXCHANGE_MODES:
+            raise ValueError(
+                f"regrow_exchange.mode must be one of {sorted(REGROW_EXCHANGE_MODES)}; "
+                f"got {mode!r}",
+            )
+        interval = int(data.get("interval", 1))
+        if interval < 0:
+            raise ValueError("regrow_exchange.interval must be >= 0 (0 disables the move)")
+        raw_pairs = data.get("pairs", [[0, -1]])
+        if not isinstance(raw_pairs, list) or not raw_pairs:
+            raise ValueError("regrow_exchange.pairs must be a non-empty list of [i, j]")
+        pairs: list[tuple[int, int]] = []
+        for item in raw_pairs:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise ValueError(f"regrow_exchange pair must be [i, j]; got {item!r}")
+            pairs.append((int(item[0]), int(item[1])))
+        frac_raw = data.get("shoot_index_frac")
+        frac = None if frac_raw is None else float(frac_raw)
+        if frac is not None and not (0.0 <= frac <= 1.0):
+            raise ValueError(f"shoot_index_frac must be in [0, 1]; got {frac}")
+        window = data.get("guide_sigma_window", [0.25, 0.85])
+        if not isinstance(window, (list, tuple)) or len(window) != 2:
+            raise ValueError("guide_sigma_window must be [lo, hi] in log-σ fractions")
+        w_lo, w_hi = float(window[0]), float(window[1])
+        if not (0.0 <= w_lo < w_hi <= 1.0):
+            raise ValueError(f"guide_sigma_window must satisfy 0 <= lo < hi <= 1; got {window}")
+        return cls(
+            mode=mode,
+            interval=interval,
+            pairs=tuple(pairs),
+            shoot_index_frac=frac,
+            guide_lambda_cold=float(data.get("guide_lambda_cold", 0.0)),
+            guide_lambda_hot=float(data.get("guide_lambda_hot", 0.0)),
+            guide_sigma_window=(w_lo, w_hi),
+            import_cv_tol=float(data.get("import_cv_tol", 0.25)),
+        )
+
+
+@dataclass(frozen=True)
 class ReplicaExchangeConfig:
     """Replica-exchange schedule plus per-replica targets."""
 
     replicas: tuple[ReplicaConfig, ...]
     exchange_interval: int = 1
     mode: str | None = None
+    regrow_exchange: RegrowExchangeConfig | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaExchangeConfig":
@@ -97,7 +160,14 @@ class ReplicaExchangeConfig:
         configs = tuple(
             replace(ReplicaConfig.from_dict(item), tempering_mode=mode) for item in raw
         )
-        return cls(replicas=configs, exchange_interval=interval, mode=mode)
+        regrow_raw = data.get("regrow_exchange")
+        regrow = None if regrow_raw is None else RegrowExchangeConfig.from_dict(regrow_raw)
+        return cls(
+            replicas=configs,
+            exchange_interval=interval,
+            mode=mode,
+            regrow_exchange=regrow,
+        )
 
 
 def replica_configs_from_campaign(cfg: dict[str, Any]) -> ReplicaExchangeConfig:
