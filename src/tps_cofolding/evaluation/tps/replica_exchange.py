@@ -158,18 +158,27 @@ class ScaledExploreBias:
         return factor ** scale
 
     def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
-        """``bias_scale * V(cv)`` on ``(P, D)`` CVs, shape ``(P,)``."""
+        """``bias_scale * V(cv)`` on ``(P, D)`` CVs, shape ``(P,)``.
+
+        Uses the inner ``evaluate_batch`` when present (torch OPES). Mocks and
+        other scalar inners fall back to stacked ``evaluate``.
+        """
         from tps_cofolding.physics.bias.walls import CompositeBias
 
         scale = float(self.bias_scale)
         if isinstance(self.inner, CompositeBias):
             main_cv = cv[..., : int(self.inner.main_ndim)]
             ev = getattr(self.inner.main, "evaluate_batch", None)
-            if ev is None:
-                raise RuntimeError(
-                    "ScaledExploreBias.evaluate_batch requires torch OPES main bias",
+            if callable(ev):
+                val = ev(main_cv) * scale
+            else:
+                val = torch.stack(
+                    [
+                        _as_bias_value_tensor(self.inner.main.evaluate(main_cv[i]), device=cv.device)
+                        * scale
+                        for i in range(int(cv.shape[0]))
+                    ],
                 )
-            val = ev(main_cv) * scale
             if self.inner.walls:
                 wall_vals = []
                 for i in range(int(cv.shape[0])):
@@ -183,11 +192,14 @@ class ScaledExploreBias:
                 val = val + torch.stack(wall_vals)
             return val
         ev = getattr(self.inner, "evaluate_batch", None)
-        if ev is None:
-            raise RuntimeError(
-                "ScaledExploreBias.evaluate_batch requires torch OPES inner bias",
-            )
-        return ev(cv) * scale
+        if callable(ev):
+            return ev(cv) * scale
+        return torch.stack(
+            [
+                _as_bias_value_tensor(self.inner.evaluate(cv[i]), device=cv.device) * scale
+                for i in range(int(cv.shape[0]))
+            ],
+        )
 
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         self.inner.update(cv_committed, mc_step)
