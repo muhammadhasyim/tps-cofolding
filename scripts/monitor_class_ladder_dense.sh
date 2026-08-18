@@ -7,7 +7,8 @@
 #   bash scripts/monitor_class_ladder_dense.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${CLASS_LADDER_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${ROOT}"
 
 PIXI="${PIXI:-/scratch/mh7373/.pixi/bin/pixi}"
@@ -22,15 +23,15 @@ fi
 
 declare -A RUN_DIR=(
   [mek1]="${ROOT}/outputs/class_ladder_dense/mek1"
-  [cryptic]="${ROOT}/outputs/class_ladder_dense/cryptic"
+  [cryptic]="${ROOT}/outputs/class_ladder_dense/cryptic_rmsd_rg"
 )
 declare -A LOG=(
   [mek1]="${ROOT}/logs/class_ladder_dense/mek1/study.log"
-  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic/study.log"
+  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic_rmsd_rg/study.log"
 )
 declare -A PID_FILE=(
   [mek1]="${ROOT}/logs/class_ladder_dense/mek1/study.pid"
-  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic/study.pid"
+  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic_rmsd_rg/study.pid"
 )
 
 _latest_round() {
@@ -109,7 +110,7 @@ while true; do
         continue
       fi
       echo "[$(_stamp)] ANALYZE ${system} milestone=${mile} latest_round=${round} dump_step=${dump_step}"
-      if "${PIXI}" run --frozen -e default python scripts/analyze_class_ladder_window.py \
+      if "${PIXI}" run --frozen -e default python "${SCRIPT_DIR}/analyze_class_ladder_window.py" \
         "${RUN_DIR[${system}]}" \
         --system "${system}" \
         --log "${LOG[${system}]}" \
@@ -124,9 +125,27 @@ while true; do
       echo "    ," >> "${REPORT_ROOT}/status.json.tmp"
     fi
     first=0
-    printf '    "%s": {"round": %s, "alive": %s, "pid": "%s", "dump_step": %s, "milestones_done": "%s"}\n' \
+    occ_r0="null"
+    occ_all="null"
+    latest_qc=""
+    for mile in ${MILESTONES}; do
+      marker="${REPORT_ROOT}/${system}_r${mile}.json"
+      if [[ -f "${marker}" ]]; then
+        latest_qc="${marker}"
+      fi
+    done
+    if [[ -n "${latest_qc}" ]]; then
+      occ_pair="$("${PIXI}" run --frozen -e default python -c \
+        'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8"));
+r=d.get("r0_occupancy"); a=d.get("all_rung_occupancy");
+print("null" if r is None else r, "null" if a is None else a)' \
+        "${latest_qc}")"
+      occ_r0="${occ_pair%% *}"
+      occ_all="${occ_pair#* }"
+    fi
+    printf '    "%s": {"round": %s, "alive": %s, "pid": "%s", "dump_step": %s, "milestones_done": "%s", "r0_occupancy": %s, "all_rung_occupancy": %s}\n' \
       "${system}" "${round}" "$([[ ${running} -eq 1 ]] && echo true || echo false)" \
-      "${pid}" "${dump_step}" "${done_miles# }" >> "${REPORT_ROOT}/status.json.tmp"
+      "${pid}" "${dump_step}" "${done_miles# }" "${occ_r0}" "${occ_all}" >> "${REPORT_ROOT}/status.json.tmp"
   done
   {
     echo "  }"
