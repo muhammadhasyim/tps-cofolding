@@ -213,6 +213,12 @@ def test_resolve_colabfold_a3m_accepts_deep(prep, tmp_path: Path) -> None:
     assert prep.resolve_colabfold_a3m(a3m, tmp_path, min_rows=1024) == a3m.resolve()
 
 
+def test_colabfold_species_cap_is_above_redraw() -> None:
+    prep = _load(_PREP, "prep_tm0287v2_official_batches_cap")
+    assert prep.COLABFOLD_MAX_SEQ_PER_SPECIES >= 1024
+    assert prep.COLABFOLD_MAX_SEQ_PER_SPECIES >= prep.MIN_COLABFOLD_ROWS
+
+
 def test_colabfold_submit_and_slurm() -> None:
     submit = (_REPO / "scripts" / "submit_tm0287v2_colabfold.sh").read_text(encoding="utf-8")
     assert "msa)" in submit

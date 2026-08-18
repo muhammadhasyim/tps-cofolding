@@ -24,6 +24,10 @@ TARGET_ID = "TM_0287v2"
 STATE_REFS = ("4Q4A_B", "6QV1_B")
 DEFAULT_ASSETS = Path("/scratch/mh7373/confornet_assets")
 MIN_COLABFOLD_ROWS = 1024
+# ColabFold API headers are not UniProt tr|...|_SPECIES/start-end, so OF3's
+# default max_seq_per_species=600 treats them as one species and keeps ~600
+# rows. Raise the cap so the 1024-row embedder redraw has a real pool.
+COLABFOLD_MAX_SEQ_PER_SPECIES = 16384
 A3M_CANDIDATES = (
     Path(
         "/scratch/mh7373/worktrees/tps-cofolding-ladder-of3p-fes"
@@ -228,13 +232,56 @@ def load_source_query_from_staged(dest_mem: Path) -> dict[str, Any]:
     return json.loads(src.read_text(encoding="utf-8"))
 
 
-def featurize_batches(query_msa: Path, batch_dir: Path, confornets_root: Path) -> Path:
+def featurize_batches(
+    query_msa: Path,
+    batch_dir: Path,
+    confornets_root: Path,
+    *,
+    max_seq_per_species: int | None = None,
+) -> Path:
     if str(confornets_root) not in sys.path:
         sys.path.insert(0, str(confornets_root))
-    from confornet.preprocess import save_batches
+    from openfold3.core.data.framework.data_module import DataModule, DataModuleConfig
+    from openfold3.core.data.pipelines.preprocessing.template import (
+        TemplatePreprocessorSettings,
+    )
+    from openfold3.projects.of3_all_atom.config.dataset_config_components import (
+        MSASettings,
+        TemplateSettings,
+    )
+    from openfold3.projects.of3_all_atom.config.dataset_configs import (
+        InferenceDatasetSpec,
+        InferenceJobConfig,
+    )
+    from openfold3.projects.of3_all_atom.config.inference_query_format import (
+        InferenceQuerySet,
+    )
+    from tqdm import tqdm
+    import torch
 
-    save_batches(query_msa, batch_dir)
+    query_set = InferenceQuerySet.from_json(query_msa)
+    msa_kwargs = {}
+    if max_seq_per_species is not None:
+        msa_kwargs["max_seq_per_species"] = int(max_seq_per_species)
+    cfg = InferenceJobConfig(
+        query_set=query_set,
+        seeds=[42],
+        msa=MSASettings(**msa_kwargs),
+        template=TemplateSettings(),
+        template_preprocessor_settings=TemplatePreprocessorSettings(mode="predict"),
+    )
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    dm = DataModule(
+        DataModuleConfig(
+            datasets=[InferenceDatasetSpec(config=cfg)],
+            batch_size=1,
+            num_workers=0,
+        ),
+    )
+    dm.setup()
     out = batch_dir / f"{TARGET_ID}.pt"
+    for batch in tqdm(dm.predict_dataloader(), desc="batch"):
+        torch.save(batch, out)
     if not out.is_file():
         raise RuntimeError(f"save_batches did not write {out}")
     return out
@@ -379,11 +426,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     confornets_root = root / "third_party" / "confornets"
     old_batch = dest_mem / "batch" / f"{TARGET_ID}.pt"
-    if old_batch.is_file():
-        backup = dest_mem / "batch" / f"{TARGET_ID}.af2.pt"
+    backup = dest_mem / "batch" / f"{TARGET_ID}.af2.pt"
+    if old_batch.is_file() and not backup.is_file():
         shutil.copy2(old_batch, backup)
         logger.info("backed up previous batch to %s", backup)
-    batch_path = featurize_batches(msa_path, dest_mem / "batch", confornets_root)
+    species_cap = COLABFOLD_MAX_SEQ_PER_SPECIES if source == "colabfold" else None
+    batch_path = featurize_batches(
+        msa_path,
+        dest_mem / "batch",
+        confornets_root,
+        max_seq_per_species=species_cap,
+    )
     logger.info("wrote %s", batch_path)
     if not args.skip_verify:
         verify_batch(
