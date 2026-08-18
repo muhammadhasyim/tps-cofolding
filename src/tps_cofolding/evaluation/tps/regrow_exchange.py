@@ -22,7 +22,11 @@ from tps_cofolding.core.bridge import (
     kabsch_rotation_torch,
 )
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
-from tps_cofolding.evaluation.tps.loop import _splice_path
+from tps_cofolding.evaluation.tps.loop import (
+    _device_uniforms,
+    _splice_path,
+    batched_suffix_for_replica,
+)
 from tps_cofolding.evaluation.tps.replica_config import (
     REGROW_EXCHANGE_MODES,
     RegrowExchangeConfig,
@@ -150,40 +154,49 @@ class GuideField:
     window: tuple[float, float] = (0.25, 0.85)
     mask: torch.Tensor | None = None
 
-    def lambda_at(self, sigma: float, sigmas: torch.Tensor) -> float:
+    def lambda_at(
+        self,
+        sigma: float | torch.Tensor,
+        sigmas: torch.Tensor,
+    ) -> torch.Tensor:
+        """Windowed guide scale. ``sigma`` may be a 0-dim or 1-D tensor."""
+        device = sigmas.device
+        dtype = sigmas.dtype
         if abs(float(self.lambda0)) < 1e-15:
-            return 0.0
-        s_max = math.log(max(float(sigmas[0].item()), 1e-12))
-        s_min = math.log(max(float(sigmas[-1].item()), 1e-12))
+            if isinstance(sigma, torch.Tensor):
+                return torch.zeros((), dtype=dtype, device=device) if sigma.ndim == 0 else torch.zeros_like(sigma, dtype=dtype)
+            return torch.zeros((), dtype=dtype, device=device)
+        s_max = torch.log(torch.clamp(sigmas[0].to(dtype=dtype), min=1e-12))
+        s_min = torch.log(torch.clamp(sigmas[-1].to(dtype=dtype), min=1e-12))
         span = s_max - s_min
-        if abs(span) < 1e-15:
-            t = 0.0
-        else:
-            t = (s_max - math.log(max(float(sigma), 1e-12))) / span
+        sigma_t = (
+            sigma.to(device=device, dtype=dtype)
+            if isinstance(sigma, torch.Tensor)
+            else torch.as_tensor(sigma, device=device, dtype=dtype)
+        )
+        log_sigma = torch.log(torch.clamp(sigma_t, min=1e-12))
+        t = torch.where(span.abs() < 1e-15, torch.zeros_like(log_sigma), (s_max - log_sigma) / span)
         lo, hi = float(self.window[0]), float(self.window[1])
-        if t < lo or t > hi:
-            return 0.0
         width = hi - lo
         fade = 0.1 * width
-        edge = 1.0
+        edge = torch.ones_like(t)
         if fade > 1e-12:
-            if t < lo + fade:
-                edge = 0.5 - 0.5 * math.cos(math.pi * (t - lo) / fade)
-            elif t > hi - fade:
-                edge = 0.5 - 0.5 * math.cos(math.pi * (hi - t) / fade)
-        return float(self.lambda0) * float(edge)
+            rise = 0.5 - 0.5 * torch.cos(math.pi * (t - lo) / fade)
+            fall = 0.5 - 0.5 * torch.cos(math.pi * (hi - t) / fade)
+            edge = torch.where(t < lo + fade, rise, edge)
+            edge = torch.where(t > hi - fade, fall, edge)
+        scale = float(self.lambda0) * edge
+        return torch.where((t >= lo) & (t <= hi), scale, torch.zeros_like(scale))
 
     def shift(
         self,
         x: torch.Tensor,
         z: torch.Tensor,
         *,
-        sigma: float,
+        sigma: float | torch.Tensor,
         sigmas: torch.Tensor,
     ) -> torch.Tensor:
         scale = self.lambda_at(sigma, sigmas)
-        if abs(scale) < 1e-15:
-            return torch.zeros_like(x)
         if x.ndim != 3 or z.ndim != 3:
             raise ValueError(f"x and z must be (B, N, 3); got {tuple(x.shape)}, {tuple(z.shape)}")
         if z.shape[0] == 1 and x.shape[0] > 1:
@@ -194,7 +207,10 @@ class GuideField:
         z_c = z - _mask_weighted_centroid(z, self.mask)
         x_c = x - _mask_weighted_centroid(x, self.mask)
         aligned = torch.einsum("bij,bnj->bni", rot, z_c)
-        g = scale * (aligned - x_c)
+        if scale.ndim == 0:
+            g = scale.to(dtype=aligned.dtype) * (aligned - x_c)
+        else:
+            g = scale.to(dtype=aligned.dtype).reshape(-1, 1, 1) * (aligned - x_c)
         g = _apply_atom_mask_3d(g, self.mask)
         g = g - _mask_weighted_centroid(g, self.mask)
         return g
@@ -209,15 +225,9 @@ class GuideField:
 
         def _fn(x: torch.Tensor, step_idx: int) -> torch.Tensor:
             idx = min(max(int(step_idx), 0), int(sig.shape[0]) - 1)
-            return self.shift(x, z_c, sigma=float(sig[idx].item()), sigmas=sig)
+            return self.shift(x, z_c, sigma=sig[idx], sigmas=sig)
 
         return _fn
-
-
-def _step_variance(sigmas: torch.Tensor, step: int) -> float:
-    s0 = float(sigmas[step].item())
-    s1 = float(sigmas[step + 1].item())
-    return max(s0 * s0 - s1 * s1, 0.0)
 
 
 def guided_log_rn(
@@ -226,37 +236,44 @@ def guided_log_rn(
     guide: GuideField,
     *,
     noise_scale: float = 1.0,
-) -> float:
-    """``Λ(ξ; z)`` from stored ``step_eps`` (the Brownian increment ``dW``)."""
+) -> torch.Tensor:
+    """``Λ(ξ; z)`` from stored ``step_eps``. Shape ``(B,)`` or 0-dim when ``B=1``."""
     if path.step_eps is None:
         raise ValueError("guided_log_rn requires path.step_eps (dW per step)")
     c = float(noise_scale)
     if not math.isfinite(c) or c <= 0.0:
         raise ValueError(f"noise_scale must be finite and positive; got {c}")
-    c2 = c * c
-    total = 0.0
     n_steps = path.n_steps
-    for m in range(n_steps):
-        q = _step_variance(path.sigmas, m)
-        if q <= 1e-30:
-            continue
-        g = guide.shift(
-            path.trajectory[m],
-            z,
-            sigma=float(path.sigmas[m].item()),
-            sigmas=path.sigmas,
+    x = path.trajectory[:n_steps]
+    dw = path.step_eps
+    if dw.shape != x.shape:
+        raise ValueError(
+            f"step_eps shape {tuple(dw.shape)} != trajectory[:L] {tuple(x.shape)}",
         )
-        dw = path.step_eps[m]
-        if dw.shape != g.shape:
-            raise ValueError(
-                f"step_eps[{m}] shape {tuple(dw.shape)} != guide shift {tuple(g.shape)}",
-            )
-        dw64 = dw.reshape(-1).to(dtype=torch.float64)
-        g64 = g.reshape(-1).to(dtype=torch.float64)
-        dot = float(torch.dot(dw64, g64).item())
-        g2 = float(torch.dot(g64, g64).item())
-        total += -(dot + 0.5 * g2) / (c2 * q)
-    return total
+    l_steps, batch, n_atoms, _ = x.shape
+    x_flat = x.reshape(l_steps * batch, n_atoms, 3)
+    if z.ndim != 3:
+        raise ValueError(f"z must be (B, N, 3); got {tuple(z.shape)}")
+    if z.shape[0] == 1:
+        z_b = z.expand(batch, -1, -1)
+    elif z.shape[0] == batch:
+        z_b = z
+    else:
+        raise ValueError(f"z batch {z.shape[0]} incompatible with path batch {batch}")
+    z_flat = z_b.unsqueeze(0).expand(l_steps, -1, -1, -1).reshape(l_steps * batch, n_atoms, 3)
+    sigma_flat = path.sigmas[:n_steps].repeat_interleave(batch)
+    g_flat = guide.shift(x_flat, z_flat, sigma=sigma_flat, sigmas=path.sigmas)
+    g = g_flat.reshape(l_steps, batch, n_atoms, 3)
+    q = (path.sigmas[:n_steps] ** 2 - path.sigmas[1 : n_steps + 1] ** 2).clamp(min=0.0)
+    q = q.to(dtype=torch.float64)
+    dw64 = dw.reshape(l_steps, batch, -1).to(dtype=torch.float64)
+    g64 = g.reshape(l_steps, batch, -1).to(dtype=torch.float64)
+    dot = (dw64 * g64).sum(dim=-1)
+    g2 = (g64 * g64).sum(dim=-1)
+    term = -(dot + 0.5 * g2) / ((c * c) * q.unsqueeze(1).clamp(min=1e-30))
+    term = torch.where(q.unsqueeze(1) <= 1e-30, torch.zeros_like(term), term)
+    total = term.sum(dim=0)
+    return total.reshape(()) if batch == 1 else total
 
 
 def _prefix_log_weight(path: TPSPath, *, score_scale: float, noise_scale: float, k: int) -> float:
@@ -365,6 +382,53 @@ def _generate_guided(
     )
 
 
+def _bind_guided_pair(
+    guide_cold: GuideField,
+    guide_hot: GuideField,
+    z_left: torch.Tensor,
+    z_right: torch.Tensor,
+    sigmas: torch.Tensor,
+) -> Callable[[torch.Tensor, int], torch.Tensor]:
+    """Guide row 0 toward ``z_left`` and row 1 toward ``z_right``."""
+    z = torch.cat([z_left, z_right], dim=0)
+    sig = sigmas.detach()
+
+    def _fn(x: torch.Tensor, step_idx: int) -> torch.Tensor:
+        idx = min(max(int(step_idx), 0), int(sig.shape[0]) - 1)
+        sigma = sig[idx]
+        g_cold = guide_cold.shift(x[0:1], z[0:1], sigma=sigma, sigmas=sig)
+        g_hot = guide_hot.shift(x[1:2], z[1:2], sigma=sigma, sigmas=sig)
+        return torch.cat([g_cold, g_hot], dim=0)
+
+    return _fn
+
+
+def _generate_guided_pair(
+    kernel: TPSForwardKernel,
+    left: ReplicaState,
+    right: ReplicaState,
+    guide_cold: GuideField,
+    guide_hot: GuideField,
+    z_left: torch.Tensor,
+    z_right: torch.Tensor,
+) -> tuple[TPSPath, TPSPath]:
+    """One ``generate_path(batch_size=2)``: row 0 cold, row 1 hot."""
+    gamma_l, c_l = left.config.tempering_params
+    gamma_r, c_r = right.config.tempering_params
+    device = left.path.trajectory.device
+    score = torch.tensor([float(gamma_l), float(gamma_r)], device=device, dtype=torch.float64)
+    noise = torch.tensor([float(c_l), float(c_r)], device=device, dtype=torch.float64)
+    pair = kernel.generate_path(
+        batch_size=2,
+        score_scale=score,
+        noise_scale=noise,
+        guide_fn=_bind_guided_pair(
+            guide_cold, guide_hot, z_left, z_right, left.path.sigmas,
+        ),
+    )
+    return batched_suffix_for_replica(pair, 0), batched_suffix_for_replica(pair, 1)
+
+
 def _cv_distance(
     cv_fn: Callable[[torch.Tensor], CVValue],
     a: torch.Tensor,
@@ -455,12 +519,17 @@ def attempt_regrow_exchange(
             raise ValueError("guided mode requires guide_cold and guide_hot")
         _, c_l = left.config.tempering_params
         _, c_r = right.config.tempering_params
-        new_left = proposed_left if proposed_left is not None else _generate_guided(
-            kernel, left, guide_cold, z_left,
-        )
-        new_right = proposed_right if proposed_right is not None else _generate_guided(
-            kernel, right, guide_hot, z_right,
-        )
+        if proposed_left is None and proposed_right is None:
+            new_left, new_right = _generate_guided_pair(
+                kernel, left, right, guide_cold, guide_hot, z_left, z_right,
+            )
+        else:
+            new_left = proposed_left if proposed_left is not None else _generate_guided(
+                kernel, left, guide_cold, z_left,
+            )
+            new_right = proposed_right if proposed_right is not None else _generate_guided(
+                kernel, right, guide_hot, z_right,
+            )
         z_left_rev = _exchange_terminal(new_right)
         z_right_rev = _exchange_terminal(new_left)
         log_path = (
@@ -493,11 +562,20 @@ def attempt_regrow_exchange(
             aux_cv_names=aux_cv_names,
             kbt=kbt,
         )
-    log_accept = float(log_bias + log_path)
-    if log_accept >= 0.0:
-        accepted = True
+    if isinstance(log_path, torch.Tensor):
+        log_accept_t = log_path.to(dtype=torch.float64).reshape(()) + float(log_bias)
+        uniforms = _device_uniforms((), log_accept_t.device, log_accept_t.dtype, rng)
+        accepted_t = (log_accept_t >= 0) | (
+            torch.log(uniforms.clamp(min=1e-300)) < log_accept_t
+        )
+        accepted = bool(accepted_t)
+        log_accept = float(log_accept_t)
     else:
-        accepted = math.log(max(rng.random(), 1e-300)) < log_accept
+        log_accept = float(log_bias + log_path)
+        if log_accept >= 0.0:
+            accepted = True
+        else:
+            accepted = math.log(max(rng.random(), 1e-300)) < log_accept
     import_hit: bool | None = None
     if accepted:
         left.path = new_left

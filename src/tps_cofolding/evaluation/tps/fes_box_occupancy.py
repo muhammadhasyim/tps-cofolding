@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+import torch
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class OccupancyFreezeConfig:
 
 
 def fes_box_bin_occupancy(
-    cv: Sequence[float] | np.ndarray,
+    cv: Sequence[float] | np.ndarray | torch.Tensor,
     *,
     grid_min: float,
     grid_max: float,
@@ -65,11 +66,14 @@ def fes_box_bin_occupancy(
     hi = float(grid_max)
     if hi <= lo:
         raise ValueError(f"grid_max must be > grid_min; got [{lo}, {hi}]")
-    arr = np.asarray(cv, dtype=np.float64).reshape(-1)
-    if arr.size == 0:
+    if isinstance(cv, torch.Tensor):
+        arr = cv.detach().reshape(-1).to(dtype=torch.float64)
+    else:
+        arr = torch.as_tensor(np.asarray(cv, dtype=np.float64).reshape(-1), dtype=torch.float64)
+    if arr.numel() == 0:
         return 0.0
-    counts, _ = np.histogram(arr, bins=n, range=(lo, hi))
-    return float(np.mean(counts > 0))
+    counts = torch.histc(arr, bins=n, min=lo, max=hi)
+    return float((counts > 0).to(dtype=torch.float64).mean())
 
 
 def _cv_column(samples: Sequence[Any], cv_index: int) -> list[float]:

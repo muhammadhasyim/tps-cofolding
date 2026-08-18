@@ -297,13 +297,18 @@ class BoltzSamplerCore:
         denom = mask.sum(dim=1, keepdim=True).clamp(min=1.0).unsqueeze(-1)
         return (atom_coords * mask_3).sum(dim=1, keepdim=True) / denom
 
-    def sample_initial_noise(self) -> torch.Tensor:
+    def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
         """Gaussian noise scaled by σ at schedule start (uses current schedule if set)."""
         if self._schedule is None:
             self.build_schedule()
         init_sigma = self._schedule[0].sigma_tm
-        shape = self._shape()
-        return init_sigma * torch.randn(shape, device=self.diffusion.device, dtype=torch.float32)
+        n_atoms = int(self.atom_mask.shape[1])
+        b = self.multiplicity if batch_size is None else int(batch_size)
+        if b < 1:
+            raise ValueError(f"batch_size must be >= 1; got {b}")
+        return init_sigma * torch.randn(
+            (b, n_atoms, 3), device=self.diffusion.device, dtype=torch.float32,
+        )
 
     def _call_denoiser(
         self,

@@ -54,8 +54,9 @@ class FakeBoltzCore:
             self.build_schedule()
         return len(self._schedule)
 
-    def sample_initial_noise(self) -> torch.Tensor:
-        return torch.full((self.multiplicity, self.n_atoms, 3), 8.0)
+    def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
+        b = self.multiplicity if batch_size is None else int(batch_size)
+        return torch.full((b, self.n_atoms, 3), 8.0)
 
     def generate_segment(
         self,
@@ -106,6 +107,8 @@ def test_boltz_heun_kernel_generate_path_monotone_sigmas() -> None:
     assert path.sigmas.shape[0] == 7
     sigmas = path.sigmas.detach().cpu().tolist()
     assert sigmas == sorted(sigmas, reverse=True)
+    pair = kernel.generate_path(batch_size=2)
+    assert pair.trajectory.shape[1] == 2
 
 
 def test_boltz_heun_kernel_suffix_reuses_shooting_frame() -> None:

@@ -49,19 +49,14 @@ class BoltzHeunKernel:
         self,
         *,
         batch_size: int = 1,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
         guide_fn=None,
     ) -> TPSPath:
         """Full Boltz-2 denoising path from the Gaussian prior."""
-        if batch_size != self._core.multiplicity:
-            raise ValueError(
-                f"batch_size={batch_size} != BoltzSamplerCore.multiplicity="
-                f"{self._core.multiplicity}; rebuild core with matching multiplicity"
-            )
         if self._core._schedule is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
-        init = self._core.sample_initial_noise()
+        init = self._core.sample_initial_noise(batch_size=int(batch_size))
         return self.generate_suffix(
             init,
             start_step=0,
