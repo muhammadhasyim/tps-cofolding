@@ -13,7 +13,9 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     DEFAULT_TARGET_KL,
     PROBE_GAMMAS,
     SYSTEM_SPECS,
+    apply_local_explore,
     apply_regrow_exchange,
+    apply_uncapped_explore,
     derive_dense_campaign,
     derive_oneopes_like_campaign,
     derive_probe_campaign,
@@ -294,6 +296,14 @@ def test_neighbour_rejection_table_ignores_regrow_moves() -> None:
     ]
 
 
+def test_cryptic_rg_dump_grid_matches_live_nm_cv() -> None:
+    # Native apo Rg is 21.55 Å = 2.155 in the live CV. The old (12, 32) box
+    # was Å-scaled and missed every sample.
+    assert CRYPTIC_RG_GRID[0] < 2.155 < CRYPTIC_RG_GRID[1]
+    assert CRYPTIC_RG_GRID[0] < 3.8 < CRYPTIC_RG_GRID[1]
+    assert CRYPTIC_RG_GRID[1] <= 8.0
+
+
 def test_cryptic_explore_sibling_has_no_hill_cap() -> None:
     path = (
         repo_root()
@@ -317,6 +327,8 @@ def test_cryptic_explore_sibling_has_no_hill_cap() -> None:
     assert [c["score_scale"] for c in campaign["replicas"]["configs"]] == [
         c["score_scale"] for c in cryptic["replicas"]["configs"]
     ]
+    assert campaign["study"]["fes"]["dump_grid_min"] == [0.0, CRYPTIC_RG_GRID[0]]
+    assert campaign["study"]["fes"]["dump_grid_max"] == [2.5, CRYPTIC_RG_GRID[1]]
 
 
 def test_committed_dense_yaml_has_no_regrow_block() -> None:
@@ -333,3 +345,39 @@ def test_apply_regrow_exchange_parses() -> None:
     assert cfg.regrow_exchange is not None
     assert cfg.regrow_exchange.mode == "guided"
     assert cfg.regrow_exchange.pairs == ((0, -1),)
+
+
+def test_cryptic_local_explore_sibling_is_unshared_and_uncapped() -> None:
+    path = (
+        repo_root()
+        / "data"
+        / "campaigns"
+        / "studies"
+        / "oneopes_cryptic_stochastic_heun_dense_local_explore.yaml"
+    )
+    assert path.is_file(), f"missing {path}"
+    campaign = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert campaign["bias"]["params"]["local_explore"] is True
+    assert "regrow_exchange" not in (campaign.get("replicas") or {})
+    assert "terminal_reshoot_dgamma" not in (campaign.get("study") or {})
+    cap = (campaign.get("bias") or {}).get("params", {}).get("max_bias_height_kbt")
+    assert cap is None or float(cap) > 10.0
+    cryptic = load_dense_campaign(root=repo_root(), system="cryptic")
+    assert [c["score_scale"] for c in campaign["replicas"]["configs"]] == [
+        c["score_scale"] for c in cryptic["replicas"]["configs"]
+    ]
+    assert campaign["study"]["fes"]["dump_grid_min"] == [0.0, CRYPTIC_RG_GRID[0]]
+    assert campaign["study"]["fes"]["dump_grid_max"] == [2.5, CRYPTIC_RG_GRID[1]]
+
+
+def test_apply_local_explore_drops_regrow_and_hill_cap() -> None:
+    campaign = load_dense_campaign(root=repo_root(), system="cryptic")
+    campaign = apply_regrow_exchange(campaign, mode="guided")
+    campaign = apply_local_explore(campaign)
+    assert campaign["bias"]["params"]["local_explore"] is True
+    assert "max_bias_height_kbt" not in campaign["bias"]["params"]
+    assert "regrow_exchange" not in campaign["replicas"]
+    assert campaign["name"].endswith("_local_explore")
+    shared = apply_uncapped_explore(load_dense_campaign(root=repo_root(), system="cryptic"))
+    assert "local_explore" not in shared["bias"]["params"]
+    assert shared["name"].endswith("_explore")
