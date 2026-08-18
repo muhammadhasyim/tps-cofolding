@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -50,7 +48,10 @@ def test_fdt_prod_ladder_spacing_under_kl_budget(target_id: str) -> None:
     root = repo_root()
     campaign = load_fdt_prod_campaign(target_id, root=root)
     n_churn = int(campaign["rollout"]["n_sde_steps"])
-    n_real = resolve_n_real(target_id, root=root)
+    try:
+        n_real = resolve_n_real(target_id, root=root)
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
     dof = 3.0 * n_real
     taus = [
         float(r["temperature_scale"])

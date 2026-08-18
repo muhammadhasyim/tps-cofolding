@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -20,8 +18,9 @@ from tps_cofolding.physics.bias.factory import bias_config_from_campaign
     ["vmetad_1a9u.yaml", "vmetad_trypsin.yaml"],
 )
 def test_vmetad_campaign_yaml_parses(name: str) -> None:
-    path = Path("data/campaigns/studies") / name
-    assert path.is_file(), f"missing campaign {path}"
+    from tests.conftest import require_repo_path
+
+    path = require_repo_path(f"data/campaigns/studies/{name}")
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     bias = bias_config_from_campaign(cfg)
     assert bias.cvs == ("ligand_rho", "ligand_theta", "ligand_phi")

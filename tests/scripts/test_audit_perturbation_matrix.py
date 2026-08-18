@@ -7,7 +7,6 @@ stability detection using synthetic fixture cv_dumps under tests/fixtures/oneope
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from pathlib import Path
 
@@ -17,7 +16,6 @@ import pytest
 # Helpers to import the script functions under test
 # ---------------------------------------------------------------------------
 import importlib.util
-import sys
 
 
 def _load_audit_script():

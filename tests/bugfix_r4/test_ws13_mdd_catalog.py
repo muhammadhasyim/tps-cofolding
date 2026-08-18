@@ -22,6 +22,9 @@ def _write_minimal_ligand_gro(path: Path) -> None:
 
 def test_ligand_smiles_from_gro_converts_nm_to_angstrom(tmp_path: Path) -> None:
     """Bug: GRO nm coords were written to PDB without scaling, fragmenting RDKit SMILES."""
+    import pytest
+
+    pytest.importorskip("rdkit")
     gro = tmp_path / "lig.gro"
     _write_minimal_ligand_gro(gro)
     smiles = _ligand_smiles_from_gro(gro, "LIG")

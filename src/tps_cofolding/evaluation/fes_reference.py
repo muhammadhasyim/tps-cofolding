@@ -15,6 +15,15 @@ from tps_cofolding.paths import repo_root
 
 CvName = Literal["rg", "rmsd"]
 
+def _viridis_cmap_with_bad(bad_color: str = "#ffffff"):
+    """Viridis colormap with masked values drawn as ``bad_color``."""
+    import matplotlib.pyplot as plt
+
+    cmap = plt.get_cmap("viridis").copy()
+    cmap.set_bad(bad_color)
+    return cmap
+
+
 __all__ = [
     "TargetCvSamples",
     "TargetFesResult",

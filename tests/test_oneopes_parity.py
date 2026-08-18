@@ -19,7 +19,6 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import run_oneopes
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
-from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     delta_f_between_basins_1d,
@@ -34,6 +33,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
     zed_denominator_from_state,
 )
 
+from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
@@ -54,7 +54,7 @@ def test_cadence_rejects_inverted_exchange() -> None:
 
 
 def test_alanine_campaign_boltz_tps_cadence() -> None:
-    campaign = load_campaign_yaml(repo_root() / "data/campaigns/studies/oneopes_alanine.yaml")
+    campaign = load_campaign_yaml(require_repo_path("data/campaigns/studies/oneopes_alanine.yaml"))
     assert campaign["bias"]["cvs"] == ["phi", "psi"]
     assert campaign["bias"]["pace"] == 1
     assert campaign["bias"]["params"]["biasfactor"] == pytest.approx(10.0)
@@ -68,7 +68,7 @@ def test_alanine_campaign_boltz_tps_cadence() -> None:
 
 def test_alanine_cv_tempering_boltz_tps_cadence() -> None:
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_alanine_cv_tempering.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_alanine_cv_tempering.yaml"),
     )
     assert campaign["bias"]["cvs"] == ["phi", "psi"]
     assert campaign["bias"]["pace"] == 10
@@ -84,7 +84,7 @@ def test_alanine_cv_tempering_boltz_tps_cadence() -> None:
 
 def test_alanine_multicv_campaign_has_aux_cvs() -> None:
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_alanine_multicv.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_alanine_multicv.yaml"),
     )
     params = campaign["bias"]["params"]
     assert params["oneopes_mode"] == "oneopes_multicv"

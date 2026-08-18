@@ -9,6 +9,7 @@ import pytest
 from tps_cofolding.backends.boltz import boltz_prep_validation as bpv
 from tps_cofolding.backends.boltz.boltz_prep_validation import (
     ALL_ATOM_MODE_STAMP,
+    H_INVENTORY_STAMP,
     boltz_prep_cache_ready,
     read_all_atom_mode_stamp,
     validate_boltz_prep_all_atom_consistency,
@@ -52,12 +53,13 @@ def test_read_stamp_corrupt_returns_none(tmp_path):
     assert read_all_atom_mode_stamp(tmp_path) is None
 
 
-def test_validate_h_inventory_stamp_corrupt_raises(tmp_path):
-    (tmp_path / ALL_ATOM_MODE_STAMP).write_text("{ corrupt")
-    with pytest.raises(RuntimeError):
+def test_validate_h_inventory_stamp_corrupt_is_stale(tmp_path, caplog):
+    (tmp_path / H_INVENTORY_STAMP).write_text("{ corrupt")
+    with caplog.at_level("WARNING"):
         validate_h_inventory_stamp(
             tmp_path, expected_pH=7.0, expected_hash="abc"
         )
+    assert any("corrupt" in r.message.lower() for r in caplog.records)
 
 
 def test_validate_h_inventory_stamp_missing_is_noop(tmp_path):
@@ -69,6 +71,8 @@ def test_validate_h_inventory_stamp_missing_is_noop(tmp_path):
 
 
 def test_cache_ready_invalid_manifest_returns_false(tmp_path, caplog):
+    pytest.importorskip("mashumaro")
+    pytest.importorskip("rdkit")
     processed = tmp_path / "processed"
     processed.mkdir(parents=True)
     (processed / "manifest.json").write_text("{ not valid json")

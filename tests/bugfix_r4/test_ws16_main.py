@@ -15,6 +15,7 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
+@pytest.mark.skip(reason="prep torchmd / --components were removed; this branch only ships prep mdd")
 def test_prep_torchmd_rejects_unknown_components(runner: CliRunner) -> None:
     """Bug: unknown --components values exited 0 without running any prep step."""
     with patch("tps_cofolding.cli.main._call_script") as mock_call:

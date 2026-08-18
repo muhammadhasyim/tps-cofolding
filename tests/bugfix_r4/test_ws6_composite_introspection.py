@@ -41,10 +41,12 @@ def test_composite_update_forwards_height_scale() -> None:
         ndim=1,
         kbt=2.0,
         max_bias_height_kbt=100.0,
+        pace=1,
         device="cpu",
     )
     composite = CompositeBias(main, [], cv_names=("cv",), main_ndim=1)
     composite.update(torch.tensor([0.0]), 1, height_scale=0.25)
+    composite.update(torch.tensor([0.1]), 2, height_scale=0.25)
     assert main.n_kernels == 1
     assert float(main._active_heights()[0]) < 0.5
 
@@ -69,6 +71,7 @@ def test_resolve_bias_method_engine_includes_opes_params() -> None:
             "barrier": 40.0,
             "biasfactor": 8.0,
             "deposition_mode": "opescom",
+            "sigma": 0.2,
         },
         device="cpu",
     )

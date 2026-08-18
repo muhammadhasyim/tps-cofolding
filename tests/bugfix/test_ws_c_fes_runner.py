@@ -41,8 +41,10 @@ class FesFakeKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
-        del batch_size
+        del batch_size, score_scale, noise_scale
         L = self.n_steps
         n_suffix = L - start_step
         frames = [x_k.unsqueeze(0)]

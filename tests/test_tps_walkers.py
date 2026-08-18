@@ -37,8 +37,10 @@ class MultiWalkerFakeKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
-        del batch_size
+        del batch_size, score_scale, noise_scale
         L = self.n_steps
         n_suffix = L - start_step
         frames = [x_k.unsqueeze(0)]
@@ -174,8 +176,6 @@ def test_run_tps_collect_walkers_writes_ensemble(tmp_path) -> None:
         final_path,
         _bias,
         stats,
-        _energies,
-        _diag,
     ) = _run_tps_collect(
         kernel,
         n_mc_steps=8,

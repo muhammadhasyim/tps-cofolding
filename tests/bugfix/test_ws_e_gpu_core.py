@@ -56,8 +56,8 @@ def test_identity_step_uses_heun_when_configured(device):
     calls = _count_denoiser_calls(core)
     x0 = core.sample_initial_noise()
     core.single_forward_step_deterministic_identity(x0, 0)
-    # Heun evaluates the denoiser twice (predictor + corrector) on non-final steps.
-    assert calls["n"] == 2
+    # Heun: tempering-stats score + predictor + corrector on non-final steps.
+    assert calls["n"] == 3
 
 
 def test_identity_step_uses_euler_by_default(device):
@@ -65,7 +65,8 @@ def test_identity_step_uses_euler_by_default(device):
     calls = _count_denoiser_calls(core)
     x0 = core.sample_initial_noise()
     core.single_forward_step_deterministic_identity(x0, 0)
-    assert calls["n"] == 1
+    # Euler: tempering-stats score + one denoise evaluation.
+    assert calls["n"] == 2
 
 
 def test_identity_step_augmentation_is_identity(device):

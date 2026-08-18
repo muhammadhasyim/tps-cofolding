@@ -33,6 +33,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 from tps_cofolding.physics.bias import CVValue
 
+from tests.conftest import require_repo_path
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
 
@@ -228,10 +229,9 @@ def test_replica_total_bias_cross_eval_does_not_update_kernels() -> None:
 
 def test_campaign_yaml_oneopes_trypsin_replicas() -> None:
     from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
-    from tps_cofolding.paths import repo_root
 
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_trypsin.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
     )
     cfg = replica_configs_from_campaign(campaign)
     assert len(cfg.replicas) == 8

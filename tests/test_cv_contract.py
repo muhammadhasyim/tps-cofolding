@@ -16,7 +16,7 @@ def test_validate_cv_bias_contract_accepts_matching_names() -> None:
         engine="torch",
         method="opes_metad",
         kbt=2.5,
-        params={"barrier": 5.0, "biasfactor": 10.0},
+        params={"barrier": 5.0, "biasfactor": 10.0, "sigma": 0.2},
         device="cpu",
     )
 
@@ -37,7 +37,7 @@ def test_validate_cv_bias_contract_rejects_name_mismatch() -> None:
         engine="torch",
         method="opes_metad",
         kbt=2.5,
-        params={"barrier": 5.0, "biasfactor": 10.0},
+        params={"barrier": 5.0, "biasfactor": 10.0, "sigma": 0.2},
         device="cpu",
     )
 

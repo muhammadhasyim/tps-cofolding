@@ -18,6 +18,11 @@ _KERNELS_2D = _REGTEST / "rt-opes_metad-restart/KERNELS"
 _KERNELS_1D = _REGTEST / "rt-opes_metad-target/KERNELS.reference"
 
 
+def _regtest_available() -> bool:
+    return _KERNELS_2D.is_file() and _KERNELS_1D.is_file()
+
+
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_read_kernels_parses_logweight_sum_weights() -> None:
     state = read_plumed_kernels_state(_KERNELS_2D)
     assert state["explore"] is False
@@ -28,6 +33,7 @@ def test_read_kernels_parses_logweight_sum_weights() -> None:
     assert float(state["kde_norm"]) == pytest.approx(expected, rel=1e-6)
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_read_kernels_infers_ndim_from_fields_1d() -> None:
     state = read_plumed_kernels_state(_KERNELS_1D)
     assert state["ndim"] == 1
@@ -36,6 +42,7 @@ def test_read_kernels_infers_ndim_from_fields_1d() -> None:
     assert len(state["kernels"][0]["center"]) == 1
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_estimate_fes_1d_grid_shape() -> None:
     axis = np.linspace(-3.0, 3.0, 15)
     fes = estimate_fes_from_plumed_state(_KERNELS_1D, axis, axis1=None, device="cpu")

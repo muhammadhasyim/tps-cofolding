@@ -403,17 +403,19 @@ def test_cv_tempering_full_path_equivalence(tmp_path: Path) -> None:
 
 def test_evaluator_cache_packed_in_checkpoint_payload() -> None:
     """Evaluator caches round-trip through pack_run_state_payload."""
-    from collections import OrderedDict
-
-    from tps_cofolding.physics.openmm.cv import OpenMMEnergy
-
     from tps_cofolding.evaluation.tps.oneopes_checkpoint import OneOPESProgress
 
-    energy = OpenMMEnergy.__new__(OpenMMEnergy)
-    energy._cache = OrderedDict([("key", 1.5)])
-    energy._n_calls = 3
-    energy._n_cache_hits = 1
-    energy._n_failures = 0
+    class _FakeEnergy:
+        def cache_state_dict(self) -> dict:
+            return {
+                "cache_keys": ["key"],
+                "cache_values": [1.5],
+                "n_calls": 3,
+                "n_cache_hits": 1,
+                "n_failures": 0,
+            }
+
+    energy = _FakeEnergy()
 
     run_state = OneOPESRunState(
         replicas=[],

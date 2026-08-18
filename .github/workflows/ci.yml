@@ -6,25 +6,48 @@ on:
   pull_request:
     branches: [main]
 
+# Login shell so setup-micromamba can activate CONDA_PREFIX for later steps.
+defaults:
+  run:
+    shell: bash -el {0}
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # Do not use `submodules: recursive`. GITHUB_TOKEN cannot clone the
+      # private third_party/boltz-tps-paper submodule, so recursive checkout
+      # fails on every branch with "Repository not found".
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      - name: Fetch public Boltz sources
+        run: |
+          # third_party/boltz is a machine-local symlink in git, not a gitlink,
+          # so `git submodule update` is a no-op on the runner.
+          rm -f third_party/boltz
+          git clone --filter=blob:none --no-checkout https://github.com/jwohlwend/boltz.git third_party/boltz
+          git -C third_party/boltz fetch --depth=1 origin b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc
+          git -C third_party/boltz checkout --detach FETCH_HEAD
+          test -f third_party/boltz/src/boltz/__init__.py
+
       - uses: mamba-org/setup-micromamba@v2
         with:
-          environment: |
-            channels:
-              - conda-forge
-            dependencies:
-              - python=3.11
-              - plumed=2.10
+          environment-name: ci
+          create-args: >-
+            python=3.11
+            plumed=2.10
+            pip
+
       - name: Install package
-        run: pip install -e ".[dev,plumed]"
+        run: |
+          python -m pip install -e ".[dev,plumed]"
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install "einops==0.8.0" "einx==0.3.0" "opt-einsum>=3.3"
+          python -m pip install "mashumaro" "pytorch-lightning==2.5.0"
+
       - name: Ruff import/undefined-name screen
         run: ruff check src/tps_cofolding scripts tests --select E9,F401,F811,F821,F822
+
       - name: Run CPU tests
         run: |
           export PLUMED_KERNEL="$CONDA_PREFIX/lib/libplumedKernel.so"

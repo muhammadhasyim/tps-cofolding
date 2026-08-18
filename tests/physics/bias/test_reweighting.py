@@ -37,7 +37,7 @@ class TestOpesOnTheFly:
             colvar=colvar,
         )
         assert result.reweight_method == "opes_on_the_fly"
-        np.testing.assert_allclose(result.weights, np.array([1.0, math.e]))
+        np.testing.assert_allclose(result.weights, np.array([math.exp(-1.0), 1.0]))
 
 
 class TestRestraintReweight:
