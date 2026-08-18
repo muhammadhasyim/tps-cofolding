@@ -14,10 +14,12 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     PROBE_GAMMAS,
     SYSTEM_SPECS,
     derive_dense_campaign,
+    derive_oneopes_like_campaign,
     derive_probe_campaign,
     derive_window_campaign,
     dense_yaml_path,
     load_dense_campaign,
+    oneopes_like_yaml_path,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
     ReplicaExchangeConfig,
@@ -241,3 +243,37 @@ def test_dense_yaml_path_is_per_system() -> None:
         dense_yaml_path(root=root, system="cryptic").name
         == "oneopes_cryptic_stochastic_heun_dense.yaml"
     )
+
+
+def test_derive_oneopes_like_chignolin_is_short_local_stack() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_chignolin_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_oneopes_like_campaign(prod, system="chignolin", n_aux=1, n_hot=8)
+    gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
+    assert gammas[0] == pytest.approx(1.0)
+    assert gammas[1] == pytest.approx(1.0)
+    assert len(gammas) <= 16
+    assert gammas[-1] == pytest.approx(SYSTEM_SPECS["chignolin"].default_gamma_hot)
+    assert derived["bias"]["params"]["local_explore"] is True
+    assert derived["bias"]["params"]["oneopes_mode"] == "oneopes_multicv"
+    assert derived["bias"]["params"]["aux_cvs"] == ["rg"]
+    assert derived["bias"]["params"]["update_until"] is None
+    freeze = derived["study"]["occupancy_freeze"]
+    assert freeze["enabled"] is True
+    assert float(freeze["r0_threshold"]) == pytest.approx(0.5)
+    assert derived["study"]["fes"]["estimator"] == "mbar"
+    assert derived["study"]["terminal_reshoot_dgamma"] == pytest.approx(0.05)
+    cfg = ReplicaExchangeConfig.from_dict(derived["replicas"])
+    validate_score_tempering_config(cfg, n_walkers_per_replica=1)
+    path = oneopes_like_yaml_path(root=root, system="chignolin")
+    assert path.name == "oneopes_chignolin_stochastic_heun_oneopes_like.yaml"
+    assert path.is_file(), f"missing {path}; run with --oneopes-like"
+    committed = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert committed["name"] == derived["name"]
+    assert committed["replicas"] == derived["replicas"]
+    assert committed["bias"]["params"]["local_explore"] is True
+    assert committed["study"]["terminal_reshoot_dgamma"] == pytest.approx(0.05)

@@ -12,6 +12,7 @@ Regenerate::
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system chignolin
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --all
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system cryptic --probe
+    pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system chignolin --oneopes-like
 """
 
 from __future__ import annotations
@@ -39,6 +40,17 @@ DEFAULT_TARGET_KL = 1.0
 DEFAULT_GAMMA_HOT = 0.45
 KBT = 2.4943398
 PROBE_GAMMAS: tuple[float, ...] = (1.00, 0.85, 0.70, 0.55, 0.45)
+DEFAULT_ONEOPES_LIKE_N_AUX = 1
+DEFAULT_ONEOPES_LIKE_N_HOT = 8
+DEFAULT_TERMINAL_RESHOOT_DGAMMA = 0.05
+# Aux Explore layers (r1..rA) use dump CVs already computed on each class.
+ONEOPES_LIKE_AUX_CVS: dict[str, tuple[str, ...]] = {
+    "chignolin": ("rg",),
+    "mek1": ("ligand_rmsd",),
+    "cryptic": ("rg",),
+    "1a9u": ("ligand_rmsd",),
+    "kinase": ("rg",),
+}
 
 
 @dataclass(frozen=True)
@@ -147,6 +159,12 @@ def dense_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
 def probe_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
     base = root if root is not None else repo_root()
     return base / "data" / "campaigns" / "studies" / _spec(system).probe_yaml
+
+
+def oneopes_like_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
+    base = root if root is not None else repo_root()
+    name = _spec(system).dense_yaml.replace("_dense.yaml", "_oneopes_like.yaml")
+    return base / "data" / "campaigns" / "studies" / name
 
 
 def _replica_block_from_gammas(gammas: Sequence[float]) -> dict[str, Any]:
@@ -355,6 +373,85 @@ def derive_window_campaign(
     return campaign
 
 
+def derive_oneopes_like_campaign(
+    score_campaign: dict[str, Any],
+    *,
+    system: str = "mek1",
+    n_aux: int = DEFAULT_ONEOPES_LIKE_N_AUX,
+    n_hot: int = DEFAULT_ONEOPES_LIKE_N_HOT,
+    quadratic: float | None = None,
+    target_kl: float = DEFAULT_TARGET_KL,
+    gamma_hot: float | None = None,
+    aux_cvs: Sequence[str] | None = None,
+    terminal_reshoot_dgamma: float = DEFAULT_TERMINAL_RESHOOT_DGAMMA,
+) -> dict[str, Any]:
+    """Short OneOPES-style stack: local Explore, aux layers, then a hot γ ladder.
+
+    ``N = 1 + n_aux + n_hot``. r0 and the aux slots stay at ``γ=1``; the
+    remaining ``n_hot`` rungs are a KL-spaced score ladder to ``γ_hot``.
+    Occupancy-freeze and reweight stay on r0. Dense shared-V cells are
+    left unchanged.
+    """
+    spec = _spec(system)
+    n_aux_i = int(n_aux)
+    n_hot_i = int(n_hot)
+    if n_aux_i < 0:
+        raise ValueError(f"n_aux must be >= 0; got {n_aux}")
+    if n_hot_i < 2:
+        raise ValueError(f"n_hot must be >= 2; got {n_hot}")
+    campaign = _apply_stochastic_heun_study(
+        copy.deepcopy(score_campaign),
+        name=spec.campaign_name.replace("_dense", "_oneopes_like"),
+    )
+    if spec.key == "cryptic":
+        campaign = _apply_cryptic_rmsd_rg_bias(campaign)
+    q = float(spec.default_quadratic if quadratic is None else quadratic)
+    hot = float(spec.default_gamma_hot if gamma_hot is None else gamma_hot)
+    # n_hot + 1 points from 1 → γ_hot, then drop the leading 1 already in the
+    # cold block so N = 1 + n_aux + n_hot.
+    ladder = plan_score_ladder(
+        quadratic=q,
+        target_kl=float(target_kl),
+        n_rungs=n_hot_i + 1,
+        gamma_hot=hot,
+    )
+    gammas = [1.0] * (1 + n_aux_i) + [float(g) for g in ladder[1:]]
+    campaign["replicas"] = _replica_block_from_gammas(gammas)
+
+    cvs = (
+        tuple(str(c) for c in aux_cvs)
+        if aux_cvs is not None
+        else ONEOPES_LIKE_AUX_CVS.get(spec.key, ())
+    )
+    bias = dict(campaign.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    params["local_explore"] = True
+    params["oneopes_mode"] = "oneopes_multicv" if cvs else "oneopes"
+    params["aux_cvs"] = list(cvs)
+    params["update_until"] = None
+    bias["params"] = params
+    campaign["bias"] = bias
+
+    study = dict(campaign.get("study") or {})
+    study["occupancy_freeze"] = {
+        "enabled": True,
+        "n_bins": 20,
+        "r0_threshold": 0.50,
+        "check_interval": 10,
+    }
+    study["terminal_reshoot_dgamma"] = float(terminal_reshoot_dgamma)
+    fes = dict(study.get("fes") or {})
+    fes["estimator"] = "mbar"
+    dump = list(fes.get("dump_cvs") or [])
+    for cv in cvs:
+        if cv not in dump:
+            dump.append(cv)
+    fes["dump_cvs"] = dump
+    study["fes"] = fes
+    campaign["study"] = study
+    return campaign
+
+
 def load_dense_campaign(*, root: Path | None = None, system: str = "mek1") -> dict[str, Any]:
     path = dense_yaml_path(root=root, system=system)
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -368,17 +465,28 @@ def _header(
     gamma_hot: float,
     n_rungs: int,
     probe: bool,
+    oneopes_like: bool = False,
 ) -> str:
-    kind = "probe" if probe else "dense"
-    extra = (
-        f"# Sparse probe ladder γ={list(PROBE_GAMMAS)}; ignore swap rate.\n"
-        if probe
-        else (
-            f"# Ladder: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, target adjacent "
-            f"KL={target_kl} nat at Q={quadratic:.1e}.\n"
-            f"# explode_max={spec.explode_max} (class CV box / corridor).\n"
+    if oneopes_like:
+        kind = "oneopes-like"
+        extra = (
+            f"# Short local-Explore stack: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, "
+            f"target adjacent KL={target_kl} nat at Q={quadratic:.1e}.\n"
+            "# Per-replica Explore (not shared V). Occupancy freeze latches r0.\n"
+            f"# terminal_reshoot_dgamma={DEFAULT_TERMINAL_RESHOOT_DGAMMA} "
+            "(omit path Δlog W on large-Δγ pairs).\n"
         )
-    )
+    else:
+        kind = "probe" if probe else "dense"
+        extra = (
+            f"# Sparse probe ladder γ={list(PROBE_GAMMAS)}; ignore swap rate.\n"
+            if probe
+            else (
+                f"# Ladder: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, target adjacent "
+                f"KL={target_kl} nat at Q={quadratic:.1e}.\n"
+                f"# explode_max={spec.explode_max} (class CV box / corridor).\n"
+            )
+        )
     cv_note = (
         "# Bias CVs: rmsd_to_apo, rg. Spectator dump: rmsd_to_holo.\n"
         if spec.key == "cryptic" and not probe
@@ -392,7 +500,7 @@ def _header(
         f"{cv_note}"
         "# Regenerated by:\n"
         f"#   pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system {spec.key}"
-        f"{' --probe' if probe else ''}\n"
+        f"{' --oneopes-like' if oneopes_like else ' --probe' if probe else ''}\n"
     )
 
 
@@ -416,6 +524,7 @@ def _write(
         gamma_hot=gamma_hot,
         n_rungs=n_rungs,
         probe=probe,
+        oneopes_like=bool(campaign.get("bias", {}).get("params", {}).get("local_explore")),
     )
     body = yaml.safe_dump(campaign, sort_keys=False, default_flow_style=False)
     path.write_text(header + body, encoding="utf-8")
@@ -448,12 +557,26 @@ def generate_system(
     target_kl: float = DEFAULT_TARGET_KL,
     gamma_hot: float | None = None,
     probe: bool = False,
+    oneopes_like: bool = False,
+    n_aux: int = DEFAULT_ONEOPES_LIKE_N_AUX,
+    n_hot: int = DEFAULT_ONEOPES_LIKE_N_HOT,
 ) -> Path:
     spec = _spec(system)
     score_campaign = _load_prod(root, spec)
     q = float(spec.default_quadratic if quadratic is None else quadratic)
     hot = float(spec.default_gamma_hot if gamma_hot is None else gamma_hot)
-    if probe:
+    if oneopes_like:
+        campaign = derive_oneopes_like_campaign(
+            score_campaign,
+            system=system,
+            n_aux=n_aux,
+            n_hot=n_hot,
+            quadratic=q,
+            target_kl=target_kl,
+            gamma_hot=hot,
+        )
+        path = oneopes_like_yaml_path(root=root, system=system)
+    elif probe:
         campaign = derive_probe_campaign(score_campaign, system=system)
         path = probe_yaml_path(root=root, system=system)
     else:
@@ -465,7 +588,7 @@ def generate_system(
             gamma_hot=hot,
         )
         path = dense_yaml_path(root=root, system=system)
-    _write(path, campaign, spec, quadratic=q, target_kl=target_kl, probe=probe)
+    _write(path, campaign, spec, quadratic=q, target_kl=target_kl, probe=probe or oneopes_like)
     return path
 
 
@@ -480,8 +603,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--all", action="store_true", help="write every system")
     parser.add_argument("--probe", action="store_true", help="write the 5-rung probe YAML")
+    parser.add_argument(
+        "--oneopes-like",
+        action="store_true",
+        help="write the short local-Explore OneOPES-like stack",
+    )
     parser.add_argument("--window", action="store_true", help="write a hot-end swap-check window YAML")
     parser.add_argument("--n-window", type=int, default=12)
+    parser.add_argument("--n-aux", type=int, default=DEFAULT_ONEOPES_LIKE_N_AUX)
+    parser.add_argument("--n-hot", type=int, default=DEFAULT_ONEOPES_LIKE_N_HOT)
     parser.add_argument("--quadratic", type=float, default=None)
     parser.add_argument("--target-kl", type=float, default=DEFAULT_TARGET_KL)
     parser.add_argument("--gamma-hot", type=float, default=None)
@@ -512,6 +642,9 @@ def main(argv: list[str] | None = None) -> int:
             target_kl=args.target_kl,
             gamma_hot=args.gamma_hot,
             probe=args.probe,
+            oneopes_like=args.oneopes_like,
+            n_aux=args.n_aux,
+            n_hot=args.n_hot,
         )
     return 0
 
