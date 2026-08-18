@@ -143,7 +143,11 @@ def build_opes_bias(
         engine=engine,
         method="opes_metad",
         kbt=float(kbt),
-        params={"barrier": float(barrier), "biasfactor": float(biasfactor)},
+        params={
+            "barrier": float(barrier),
+            "biasfactor": float(biasfactor),
+            "sigma": 0.2,
+        },
         pace=int(pace),
         device=device,
         **kwargs,

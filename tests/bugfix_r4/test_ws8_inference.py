@@ -40,6 +40,12 @@ class _FakeModel:
 
 def test_given_model_path_syncs_predict_args_before_sampling() -> None:
     """Bug: shared-model bundles left stale predict_args sampling/recycling steps."""
+    import pytest
+
+    try:
+        import boltz.data.module.inferencev2  # noqa: F401
+    except (ImportError, ModuleNotFoundError, AttributeError):
+        pytest.skip("boltz.data.module.inferencev2 not in this Boltz checkout")
     model = _FakeModel()
     yaml_path = Path("/tmp/target.yaml")
     fake_bundle = BoltzInferenceBundle(

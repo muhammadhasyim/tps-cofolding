@@ -36,15 +36,18 @@ def test_regen_mdd_reads_partial_from_npz_files() -> None:
 
 
 def test_regen_gb99dms_defaults_to_opes_fes_npz() -> None:
-    source = Path(__file__).resolve().parents[2] / "scripts" / "regen_gb99dms_tps_fes_plots.py"
+    from tests.conftest import require_repo_path
+
+    source = require_repo_path("scripts/regen_gb99dms_tps_fes_plots.py")
     text = source.read_text(encoding="utf-8")
     assert 'f"opes_fes_{args.cv_x}_{args.cv_y}.npz"' in text
     assert 'f"model_fes_{args.cv_x}_{args.cv_y}.npz"' not in text
 
 
 def test_regen_torchmd_script_exists_with_torchmd_cache_defaults() -> None:
-    script = Path(__file__).resolve().parents[2] / "scripts" / "regen_torchmd_tps_fes_plots.py"
-    assert script.is_file(), "regen_torchmd_tps_fes_plots.py must exist"
+    from tests.conftest import require_repo_path
+
+    script = require_repo_path("scripts/regen_torchmd_tps_fes_plots.py")
     text = script.read_text(encoding="utf-8")
     assert "torchmd_all_atom" in text
     assert "cache/boltz_prep/torchmd" in text

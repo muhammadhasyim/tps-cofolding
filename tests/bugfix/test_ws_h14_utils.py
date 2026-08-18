@@ -123,17 +123,24 @@ def test_write_forces_into_pinned_buffer_sanitizes_non_finite():
 
 
 def test_ensure_pinned_forces_buffer_reuses_matching_shape():
-    existing = torch.zeros(2, 3, 3, dtype=torch.float32).pin_memory()
+    existing = torch.zeros(2, 3, 3, dtype=torch.float32)
+    if torch.cuda.is_available():
+        existing = existing.pin_memory()
     got = device_transfer.ensure_pinned_forces_buffer(existing, (2, 3, 3))
     assert got is existing
 
 
 def test_ensure_pinned_forces_buffer_allocates_new_shape():
-    existing = torch.zeros(2, 3, 3, dtype=torch.float32).pin_memory()
+    existing = torch.zeros(2, 3, 3, dtype=torch.float32)
+    if torch.cuda.is_available():
+        existing = existing.pin_memory()
     got = device_transfer.ensure_pinned_forces_buffer(existing, (4, 3, 3))
     assert got is not existing
     assert tuple(got.shape) == (4, 3, 3)
-    assert got.is_pinned()
+    if torch.cuda.is_available():
+        assert got.is_pinned()
+    else:
+        assert not got.is_pinned()
 
 
 # --- einsum.py ----------------------------------------------------------------

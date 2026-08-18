@@ -93,6 +93,12 @@ def test_ci_installs_cpu_torch() -> None:
     assert "opt_einsum" in install or "opt-einsum" in install, (
         "tps_cofolding.utils.einsum imports opt_einsum at module load"
     )
+    assert "mashumaro" in install, (
+        "Boltz data models import mashumaro; several unit tests load those types"
+    )
+    assert "pytorch-lightning" in install, (
+        "Boltz runtime imports pytorch_lightning; CPU CI must install it"
+    )
 
 
 def test_ci_fetches_boltz_because_tree_entry_is_a_local_symlink() -> None:

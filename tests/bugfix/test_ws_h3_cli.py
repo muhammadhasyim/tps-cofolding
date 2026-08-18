@@ -16,8 +16,9 @@ from tps_cofolding.cli.main import app
 
 
 def _clean_cli_output(output: str) -> str:
-    """Strip Click box-drawing chars so wrapped paths stay matchable."""
-    return re.sub(r"[\s│╭╮╰╯─]+", "", output)
+    """Strip ANSI and Click box-drawing chars so wrapped paths stay matchable."""
+    no_ansi = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return re.sub(r"[\s│╭╮╰╯─]+", "", no_ansi)
 
 
 def _write_x1_cache(path: Path, coords: np.ndarray) -> None:
@@ -162,8 +163,9 @@ def test_suite_score_bad_pb_valid_npz_is_clean_error(
     )
 
     _assert_clean_cli_error(result)
-    assert "--pb-valid-npz" in result.output
-    assert missing_npz.name in _clean_cli_output(result.output)
+    cleaned = _clean_cli_output(result.output)
+    assert "--pb-valid-npz" in cleaned
+    assert missing_npz.name in cleaned
 
 
 def test_suite_score_bad_opes_fes_npz_is_clean_error(
@@ -187,8 +189,9 @@ def test_suite_score_bad_opes_fes_npz_is_clean_error(
     )
 
     _assert_clean_cli_error(result)
-    assert "--opes-fes-npz" in result.output
-    assert missing_npz.name in _clean_cli_output(result.output)
+    cleaned = _clean_cli_output(result.output)
+    assert "--opes-fes-npz" in cleaned
+    assert missing_npz.name in cleaned
 
 
 # --- study_commands.py --------------------------------------------------------

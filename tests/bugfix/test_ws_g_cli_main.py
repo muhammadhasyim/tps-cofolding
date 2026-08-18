@@ -15,6 +15,7 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
+@pytest.mark.skip(reason="prep torchmd was removed; this branch only ships prep mdd")
 def test_prep_torchmd_runs_reference_md_and_caches(runner: CliRunner) -> None:
     """Both prep steps must run; reference_md must not exit before caches."""
     call_log: list[str] = []
@@ -73,6 +74,7 @@ def test_plot_dispatch_passes_output_dir(runner: CliRunner) -> None:
     assert "--run-dir" not in captured["argv"]
 
 
+@pytest.mark.skip(reason="plot torchmd was removed; this branch only ships plot mdd")
 def test_plot_torchmd_uses_torchmd_regen_script(runner: CliRunner) -> None:
     captured: dict[str, list[str]] = {}
 
@@ -131,7 +133,7 @@ def test_eval_dispatch_forwards_integrator_and_n_sde_steps(runner: CliRunner) ->
                 "euler",
                 "--n-sde-steps",
                 "24",
-                "gb99dms",
+                "mdd",
             ],
         )
 

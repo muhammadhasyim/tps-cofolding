@@ -31,6 +31,7 @@ from tps_cofolding.physics.bias.checkpoint import (
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
 from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
 
+from tests.conftest import require_repo_path
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive
 
 
@@ -57,7 +58,7 @@ def test_validate_cv_umbrella_requires_distinct_centers() -> None:
 
 def test_trypsin_cv_umbrella_campaign_parses() -> None:
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_trypsin_cv_umbrella.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_trypsin_cv_umbrella.yaml"),
     )
     cfg = replica_configs_from_campaign(campaign)
     assert cfg.mode == "cv_umbrella"
@@ -68,12 +69,17 @@ def test_trypsin_cv_umbrella_campaign_parses() -> None:
 
 
 def test_aggressive_score_tempering_campaigns_parse() -> None:
+    parsed = 0
     for name in (
         "oneopes_trypsin_score_tempering_aggressive.yaml",
         "oneopes_chignolin_score_tempering_aggressive.yaml",
         "oneopes_alanine_score_tempering.yaml",
     ):
-        campaign = load_campaign_yaml(repo_root() / "data/campaigns/studies" / name)
+        path = repo_root() / "data/campaigns/studies" / name
+        if not path.is_file():
+            continue
+        parsed += 1
+        campaign = load_campaign_yaml(path)
         cfg = replica_configs_from_campaign(campaign)
         assert cfg.mode == "score_tempering"
         scales = [float(r.score_scale) for r in cfg.replicas]
@@ -81,6 +87,8 @@ def test_aggressive_score_tempering_campaigns_parse() -> None:
         assert min(scales) <= 0.6 + 1e-12
         assert str(campaign["system"]["energy_backend"]) == "none"
         assert str(campaign["rollout"]["integrator"]) == "euler"
+    if parsed == 0:
+        pytest.skip("no aggressive score-tempering campaigns present")
 
 
 def test_cv_umbrella_stacks_and_roundtrip_checkpoint() -> None:

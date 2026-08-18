@@ -18,9 +18,9 @@ def is_hydrogen_atom_name(atom_name: str) -> bool:
     name = atom_name.strip().upper()
     if not name:
         return False
-    if name.startswith("H"):
+    if name.startswith(("H", "D", "T")):
         return True
-    if len(name) > 1 and not name[0].isalpha() and name[1:].startswith("H"):
+    if len(name) > 1 and not name[0].isalpha() and name[1:].startswith(("H", "D", "T")):
         return True
     return False
 
@@ -29,6 +29,10 @@ def hydrogen_name_aliases(name: str, *, residue_name: str | None = None) -> tupl
     """Return hydrogen name variants (e.g. ``1HB`` vs ``HB1``) for OpenMM/CCD matching."""
     n = str(name).strip().upper()
     aliases = {n}
+    if n in {"D", "T"}:
+        aliases.add("H")
+    elif n == "H":
+        aliases.update({"D", "T"})
     digit_prefix = re.match(r"^(\d+)([A-Z0-9]+)$", n)
     if digit_prefix:
         aliases.add(f"{digit_prefix.group(2)}{digit_prefix.group(1)}")

@@ -26,11 +26,14 @@ def _of3p_session(n_atoms: int = 6, n_steps: int = 4) -> OF3pEvalSession:
     def _denoise(**kwargs: Any) -> torch.Tensor:
         return kwargs["x_noisy"] * 0.97
 
+    keys = [("A", i + 1, "CA") for i in range(n_atoms)]
     return build_of3p_session_from_modules(
         _denoise,
         cond,
         n_atoms=n_atoms,
         num_sampling_steps=n_steps,
+        backend_atom_keys=keys,
+        boltz_atom_keys=keys,
     )
 
 

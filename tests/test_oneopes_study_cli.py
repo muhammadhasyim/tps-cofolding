@@ -7,15 +7,15 @@ from unittest.mock import patch
 
 
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml, run_oneopes_study
-from tps_cofolding.paths import repo_root
 
+from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def test_run_oneopes_study_smoke(tmp_path: Path) -> None:
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_trypsin.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
     )
     campaign.setdefault("study", {})["checkpoint"] = {"enabled": False}
     kernel = LoopFakeKernel()

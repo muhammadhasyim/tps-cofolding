@@ -56,7 +56,10 @@ def ensure_pinned_forces_buffer(
     """Return a pinned CPU buffer of *shape*, reusing *existing* when possible."""
     if existing is not None and tuple(existing.shape) == shape:
         return existing
-    return torch.zeros(shape, dtype=torch.float32).pin_memory()
+    buf = torch.zeros(shape, dtype=torch.float32)
+    if torch.cuda.is_available():
+        return buf.pin_memory()
+    return buf
 
 
 __all__ = [
