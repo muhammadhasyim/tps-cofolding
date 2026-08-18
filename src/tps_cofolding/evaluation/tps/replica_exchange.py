@@ -407,6 +407,10 @@ def _leading_cv_for_bias(
         return cv
     n_lead = int(leading_ndim)
     if isinstance(cv, torch.Tensor):
+        if cv.ndim >= 2:
+            if int(cv.shape[-1]) <= n_lead:
+                return cv
+            return cv[..., :n_lead]
         flat = cv.detach().reshape(-1)
         if flat.numel() <= n_lead:
             return cv

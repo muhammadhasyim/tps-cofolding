@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass
 
 import numpy as np
 import pytest
@@ -248,6 +249,64 @@ def test_lambda_at_accepts_tensor_sigma_without_item() -> None:
     bound = guide.bind(torch.ones(1, 2, 3), sigmas)
     shift = bound(torch.zeros(1, 2, 3), 2)
     assert shift.device == sigmas.device
+
+
+@dataclass
+class _BatchScaleBias:
+    """Per-replica V = scale * cv[..., 0] with a real ``evaluate_batch``."""
+
+    scale: float
+
+    def evaluate(self, cv: object) -> torch.Tensor:
+        t = torch.as_tensor(cv, dtype=torch.float64).reshape(-1)
+        return t[0] * float(self.scale)
+
+    def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
+        t = cv.to(dtype=torch.float64)
+        if t.ndim == 1:
+            t = t.unsqueeze(0)
+        return (t[..., 0] * float(self.scale)).reshape(-1)
+
+
+def _three_col_cv(x: torch.Tensor) -> torch.Tensor:
+    """Dump-style ``(B, 3)`` CV: leading pair plus one spectator column."""
+    lead = x.reshape(x.shape[0], -1)[:, 0]
+    return torch.stack([lead, lead + 0.1, lead + 0.2], dim=-1)
+
+
+def test_local_explore_swap_keeps_pair_batch_when_dump_cv_has_extra_cols() -> None:
+    """Local Explore: pair evaluate_batch must see (2, leading_ndim), not a flatten."""
+    left_bias = _BatchScaleBias(1.0)
+    right_bias = _BatchScaleBias(3.0)
+    replicas = [
+        ReplicaState(
+            config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+            path=_score_path_for_swap(0.2, 0.5),
+            explore_bias=left_bias,
+        ),
+        ReplicaState(
+            config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+            path=_score_path_for_swap(0.6, 0.5),
+            explore_bias=right_bias,
+        ),
+    ]
+    pair_starts, log_accepts = replica_swap_log_accepts(
+        replicas,
+        exchange_round=0,
+        explore_bias=None,
+        cv_fn=_three_col_cv,
+        leading_ndim=2,
+    )
+    assert pair_starts == [0]
+    assert log_accepts.shape == (1,)
+    cv_i = _three_col_cv(replicas[0].path.terminal)[0, :2]
+    cv_j = _three_col_cv(replicas[1].path.terminal)[0, :2]
+    u_ll = float(left_bias.evaluate(cv_i))
+    u_lr = float(left_bias.evaluate(cv_j))
+    u_rl = float(right_bias.evaluate(cv_i))
+    u_rr = float(right_bias.evaluate(cv_j))
+    expect = (-u_lr + u_ll - u_rl + u_rr) / 2.5
+    assert float(log_accepts[0]) == pytest.approx(expect)
 
 
 def test_fes_box_occupancy_histc_matches_numpy_histogram() -> None:
