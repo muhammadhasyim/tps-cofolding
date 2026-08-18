@@ -10,8 +10,6 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     CRYPTIC_DUMP_CVS,
     CRYPTIC_RG_GRID,
     CRYPTIC_RG_SIGMA,
-    DEFAULT_GAMMA_HOT,
-    DEFAULT_QUADRATIC,
     DEFAULT_TARGET_KL,
     PROBE_GAMMAS,
     SYSTEM_SPECS,
