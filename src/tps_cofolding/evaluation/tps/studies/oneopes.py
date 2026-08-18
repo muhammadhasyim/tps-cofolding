@@ -111,6 +111,36 @@ _KNOWN_INTEGRATORS = frozenset(
 )
 
 
+def resolve_numeric_bias_sigma(
+    sigma_param: Any,
+    *,
+    cv_index: int = 0,
+    fallback: float = 0.2,
+) -> float:
+    """KDE bandwidth for pooled FES writes.
+
+    OPES explore may set ``sigma: ADAPTIVE`` (a PLUMED flag, not a number).
+    That value must not be passed to :func:`float`; use ``fallback`` instead
+    (typically ``fes.dump_sigma``).
+    """
+    if isinstance(sigma_param, (list, tuple)):
+        if not sigma_param:
+            return float(fallback)
+        item = (
+            sigma_param[0]
+            if cv_index <= 0
+            else sigma_param[min(int(cv_index), len(sigma_param) - 1)]
+        )
+        return resolve_numeric_bias_sigma(item, cv_index=0, fallback=fallback)
+    if isinstance(sigma_param, str):
+        if sigma_param.strip().upper() == "ADAPTIVE":
+            return float(fallback)
+        return float(sigma_param)
+    if sigma_param is None:
+        return float(fallback)
+    return float(sigma_param)
+
+
 def resolve_integrator(
     *,
     cli_integrator: str,

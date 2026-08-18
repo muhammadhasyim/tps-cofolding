@@ -29,7 +29,7 @@ from tps_cofolding.evaluation.confornet_transfer_ladder import (
     score_ladder,
     write_rmsd_plane_fes,
 )
-from tps_cofolding.evaluation.suite.usalign import kabsch_rmsd, resolve_usalign_binary
+from tps_cofolding.evaluation.suite.usalign import resolve_usalign_binary
 from tps_cofolding.paths import repo_root
 from tps_cofolding.utils.random_seeds import seed_all
 

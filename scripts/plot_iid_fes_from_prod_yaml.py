@@ -17,7 +17,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import yaml
 
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
 from tps_cofolding.paths import repo_root
