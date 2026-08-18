@@ -41,7 +41,6 @@ import json
 import logging
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -53,14 +52,10 @@ import matplotlib.pyplot as plt
 
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     ess_diagnostics_from_log_weights,
-    endpoint_reach_diagnostics,
-    grid_coverage_fraction,
 )
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     reweight_log_weights_for_samples,
     compute_replica0_reweight_fes,
-    filter_replica_samples,
-    samples_to_arrays,
 )
 from tps_cofolding.paths import repo_root
 

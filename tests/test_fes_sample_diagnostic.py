@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from scripts.fes_sample_diagnostic import (
     _burnin_rows,
