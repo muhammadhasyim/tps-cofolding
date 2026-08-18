@@ -40,6 +40,24 @@ def test_dense_mbar_monitor_does_not_kill_gpu_burn() -> None:
             assert "kill -0" in stripped
 
 
+def test_oneopes_like_probe_launcher_does_not_kill_gpu_burn() -> None:
+    text = (ROOT / "scripts/run_oneopes_like_probe.sh").read_text(encoding="utf-8")
+    assert "xargs -r kill" not in text
+    assert "Stops the gpu-burn keep-alive first" not in text
+    assert "COEXIST_WITH_BURN" in text
+    assert "never use gl031" in text or "Never uses gl031" in text
+    assert "RESUME:-never" in text or 'RESUME="${RESUME:-never}"' in text
+    assert "oneopes_like" in text
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("echo "):
+            continue
+        assert not stripped.startswith("scancel")
+        assert "PAUSE" not in stripped
+        if "kill" in stripped:
+            assert "kill -0" in stripped
+
+
 def test_class_ladder_slurm_submit_does_not_scancel() -> None:
     text = (ROOT / "scripts/slurm/submit_class_ladder_dense.sh").read_text(encoding="utf-8")
     assert "gres=gpu:1" in text or 'GRES="${SLURM_TRAIN_GRES:-gpu:1}"' in text

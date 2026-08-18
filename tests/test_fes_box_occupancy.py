@@ -154,6 +154,44 @@ def test_occupancy_freeze_latches_shared_update_until() -> None:
     assert biases[0].inner.update_until == 80
 
 
+def _local_stack() -> list[TorchOPESBias]:
+    def _one() -> TorchOPESBias:
+        return TorchOPESBias(
+            ndim=1,
+            kbt=1.0,
+            barrier=5.0,
+            biasfactor=5.0,
+            explore=True,
+            fixed_sigma=torch.tensor([0.05]),
+            pace=1,
+            update_until=None,
+            compression_threshold=0.0,
+            device="cpu",
+            dtype=torch.float64,
+        )
+
+    return [_one(), _one()]
+
+
+def test_occupancy_freeze_latches_only_r0_on_local_stacks() -> None:
+    biases = _local_stack()
+    report = occupancy_from_samples(
+        _r0(*np.linspace(0.0, 1.0, 40)),
+        None,
+        grid_min=0.0,
+        grid_max=1.0,
+        n_bins=20,
+    )
+    cfg = OccupancyFreezeConfig(
+        enabled=True, grid_min=0.0, grid_max=1.0, r0_threshold=0.50
+    )
+    assert apply_occupancy_freeze_if_ready(
+        biases, completed_round=80, report=report, config=cfg
+    )
+    assert biases[0].update_until == 80
+    assert biases[1].update_until is None
+
+
 def test_occupancy_freeze_keeps_checkpoint_update_until() -> None:
     biases = _shared_stack(update_until=40)
     report = occupancy_from_samples(

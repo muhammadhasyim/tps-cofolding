@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 
 import pytest
@@ -42,6 +43,52 @@ def test_per_replica_deposits_are_independent() -> None:
     assert len(explore0.updates or []) == 3
     assert len(explore1.updates or []) == 3
     assert explore0.updates != explore1.updates or explore0 is not explore1
+
+
+def test_exchange_passes_full_cv_to_slice_aux() -> None:
+    """Aux SliceCVBias lives at leading_ndim + i; do not truncate to the prefix."""
+    import torch
+
+    from tps_cofolding.evaluation.tps.replica_exchange import replica_total_bias
+
+    inner = MockBias(scale=1.0)
+    left = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, score_scale=1.0),
+        path=_make_path(1.0),
+        explore_bias=MockBias(scale=0.0),
+        auxiliary_biases=(SliceCVBias(inner=inner, cv_index=2),),
+    )
+
+    def cv_fn(_x: torch.Tensor) -> torch.Tensor:
+        return torch.tensor([0.1, 0.2, 7.0, 9.0], dtype=torch.float64)
+
+    energy = replica_total_bias(
+        left,
+        left.path.terminal,
+        cv_fn=cv_fn,
+        leading_ndim=2,
+        aux_cv_names=("rg",),
+    )
+    assert energy == pytest.approx(7.0)
+
+    right = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, score_scale=0.70),
+        path=_make_path(2.0),
+        explore_bias=MockBias(scale=0.0),
+        auxiliary_biases=(SliceCVBias(inner=MockBias(scale=1.0), cv_index=2),),
+    )
+    accepted, log_accept = attempt_replica_swap(
+        left,
+        right,
+        explore_bias=None,
+        cv_fn=cv_fn,
+        rng=random.Random(0),
+        leading_ndim=2,
+        aux_cv_names=("rg",),
+        terminal_reshoot_dgamma=0.05,
+    )
+    assert math.isfinite(log_accept)
+    assert accepted in (True, False)
 
 
 def test_auxiliary_bias_slice_evaluates_correct_index() -> None:

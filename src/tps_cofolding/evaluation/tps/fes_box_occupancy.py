@@ -186,15 +186,28 @@ def current_update_until(explore_biases: Sequence[Any] | None) -> int | None:
     return values[0] if values else None
 
 
+def _is_shared_explore_stack(explore_biases: Sequence[Any] | None) -> bool:
+    """True when every replica wraps the same Torch OPES instance."""
+    found = _iter_torch_opes(explore_biases)
+    return len(found) <= 1
+
+
 def latch_explore_update_until(
     explore_biases: Sequence[Any] | None,
     *,
     update_until: int,
+    replica_indices: Sequence[int] | None = None,
 ) -> int:
-    """Set ``update_until`` on every distinct Torch OPES. Never clears a freeze."""
+    """Set ``update_until`` on selected Torch OPES. Never clears a freeze."""
+    if not explore_biases:
+        return 0
+    if replica_indices is None:
+        selected = list(explore_biases)
+    else:
+        selected = [explore_biases[int(i)] for i in replica_indices if 0 <= int(i) < len(explore_biases)]
     freeze_at = int(update_until)
     patched = 0
-    for opes in _iter_torch_opes(explore_biases):
+    for opes in _iter_torch_opes(selected):
         existing = getattr(opes, "update_until", None)
         if existing is not None:
             continue
@@ -211,12 +224,19 @@ def apply_occupancy_freeze_if_ready(
     config: OccupancyFreezeConfig,
 ) -> bool:
     """Latch freeze when r0 occupancy crosses the threshold. Never unfreezes."""
-    if current_update_until(explore_biases) is not None:
+    freeze_stack = (
+        explore_biases
+        if _is_shared_explore_stack(explore_biases)
+        else (explore_biases[:1] if explore_biases else None)
+    )
+    if current_update_until(freeze_stack) is not None:
         return False
     if float(report.r0_occupancy) < float(config.r0_threshold):
         return False
     n_patched = latch_explore_update_until(
-        explore_biases, update_until=int(completed_round)
+        explore_biases,
+        update_until=int(completed_round),
+        replica_indices=None if _is_shared_explore_stack(explore_biases) else (0,),
     )
     if n_patched:
         logger.info(

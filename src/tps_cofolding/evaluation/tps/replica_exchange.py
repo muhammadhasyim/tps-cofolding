@@ -62,6 +62,7 @@ __all__ = [
     "attempt_replica_swaps_batched",
     "can_batch_cross_replica_shoots",
     "cross_replica_shoot_batch_cap",
+    "pair_uses_terminal_reshoot",
     "replica_swap_log_accepts",
     "format_live_cv_snapshot",
     "format_mc_round_progress",
@@ -267,6 +268,15 @@ def _is_composite_bias(bias: EnhancedSamplingBias) -> bool:
     return _is_plumed_composite_bias(bias) or _has_static_funnel_walls(bias)
 
 
+def _bias_uses_full_cv(bias: EnhancedSamplingBias) -> bool:
+    """True when evaluate/update must see dump extras (walls or MultiCV aux)."""
+    if _is_composite_bias(bias):
+        return True
+    from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
+
+    return isinstance(bias, SliceCVBias)
+
+
 def _cv_for_shoot_bias(
     bias: EnhancedSamplingBias,
     cv: CVValue,
@@ -274,7 +284,7 @@ def _cv_for_shoot_bias(
     leading_ndim: int | None,
 ) -> CVValue:
     """Return CV values passed to ``compute_acceptance_factor`` during shoots."""
-    if _is_composite_bias(bias):
+    if _bias_uses_full_cv(bias):
         return cv
     return _leading_cv_for_bias(cv, leading_ndim=leading_ndim)
 
@@ -713,7 +723,7 @@ def _replica_total_bias_from_cv(
     )
     total = 0.0
     for bias in _replica_bias_stack(replica, shared_explore_bias=shared_explore_bias):
-        if _is_composite_bias(bias):
+        if _bias_uses_full_cv(bias):
             bias_cv = cv
         else:
             bias_cv = _leading_cv_for_bias(cv, leading_ndim=n_leading)
@@ -731,6 +741,23 @@ def _replica_pair_can_exchange(left: ReplicaState, right: ReplicaState) -> bool:
     return math.isclose(float(left.config.kbt), float(right.config.kbt))
 
 
+def pair_uses_terminal_reshoot(
+    left: ReplicaState,
+    right: ReplicaState,
+    *,
+    dgamma_min: float | None,
+) -> bool:
+    """True when ``|Δγ|`` is large enough to import terminals instead of paths."""
+    if dgamma_min is None:
+        return False
+    threshold = float(dgamma_min)
+    if not math.isfinite(threshold) or threshold <= 0.0:
+        return False
+    gi, _ = left.config.tempering_params
+    gj, _ = right.config.tempering_params
+    return abs(float(gi) - float(gj)) >= threshold
+
+
 def attempt_replica_swap(
     left: ReplicaState,
     right: ReplicaState,
@@ -742,6 +769,7 @@ def attempt_replica_swap(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
     path_density_fn: Callable[..., float] | None = None,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> tuple[bool, float]:
     """Metropolis swap under isothermal OneOPES Eq. 3 (+ score / conditioning RN)."""
     rng = rng or random.Random()
@@ -785,10 +813,13 @@ def attempt_replica_swap(
     log_accept = beta * (
         -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
     )
-    log_accept += _tempering_swap_log_path(left, right)
-    log_accept += _conditioning_swap_log_path(
-        left, right, path_density_fn=path_density_fn
-    )
+    if not pair_uses_terminal_reshoot(
+        left, right, dgamma_min=terminal_reshoot_dgamma,
+    ):
+        log_accept += _tempering_swap_log_path(left, right)
+        log_accept += _conditioning_swap_log_path(
+            left, right, path_density_fn=path_density_fn
+        )
 
     if log_accept >= 0.0:
         accepted = True
@@ -931,6 +962,7 @@ def replica_swap_log_accepts(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
     path_density_fn: Callable[..., float] | None = None,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> tuple[list[int], torch.Tensor]:
     """Even/odd neighbor ``log_accept`` as one ``(P,)`` tensor."""
     pair_starts = [
@@ -949,13 +981,35 @@ def replica_swap_log_accepts(
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
     )
-    log_accept = log_accept + _tempering_swap_log_accepts(replicas, pair_starts)
-    if path_density_fn is not None:
-        cond = [
-            _conditioning_swap_log_path(
+    path_mask = torch.tensor(
+        [
+            not pair_uses_terminal_reshoot(
                 replicas[start],
                 replicas[start + 1],
-                path_density_fn=path_density_fn,
+                dgamma_min=terminal_reshoot_dgamma,
+            )
+            for start in pair_starts
+        ],
+        dtype=torch.bool,
+    )
+    path_terms = _tempering_swap_log_accepts(replicas, pair_starts)
+    log_accept = log_accept + torch.where(
+        path_mask, path_terms, torch.zeros_like(path_terms),
+    )
+    if path_density_fn is not None:
+        cond = [
+            (
+                0.0
+                if pair_uses_terminal_reshoot(
+                    replicas[start],
+                    replicas[start + 1],
+                    dgamma_min=terminal_reshoot_dgamma,
+                )
+                else _conditioning_swap_log_path(
+                    replicas[start],
+                    replicas[start + 1],
+                    path_density_fn=path_density_fn,
+                )
             )
             for start in pair_starts
         ]
@@ -974,6 +1028,7 @@ def attempt_replica_swaps_batched(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
     path_density_fn: Callable[..., float] | None = None,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> list[tuple[int, bool, float]]:
     """Metropolis even/odd sweep; accepted disjoint pairs exchange path and CV."""
     rng = rng or random.Random()
@@ -986,6 +1041,7 @@ def attempt_replica_swaps_batched(
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
         path_density_fn=path_density_fn,
+        terminal_reshoot_dgamma=terminal_reshoot_dgamma,
     )
     results: list[tuple[int, bool, float]] = []
     log_vals = [float(v) for v in log_accepts.detach().cpu().tolist()]
@@ -1345,7 +1401,7 @@ def _shoot_replicas_cross_batched(
         if bias is None:
             cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
             continue
-        needs_full = _is_composite_bias(bias)
+        needs_full = _bias_uses_full_cv(bias)
         if rep.cv_committed is None:
             rep.cv_committed = cv_fn(rep.path.terminal)
         elif needs_full:
@@ -1897,6 +1953,7 @@ def advance_oneopes_round(
     n_particles: int = 2,
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -2046,6 +2103,7 @@ def advance_oneopes_round(
             rng=rng,
             leading_ndim=leading_ndim,
             aux_cv_names=aux_cv_names,
+            terminal_reshoot_dgamma=terminal_reshoot_dgamma,
         ):
             _record_exchange_event(
                 state,
@@ -2192,6 +2250,7 @@ def _run_oneopes_rounds(
     n_particles: int = 2,
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -2231,6 +2290,7 @@ def _run_oneopes_rounds(
             n_particles=n_particles,
             pg_ess_threshold=pg_ess_threshold,
             pg_ancestor_sampling=pg_ancestor_sampling,
+            terminal_reshoot_dgamma=terminal_reshoot_dgamma,
         )
         if hooks is not None:
             hooks.after_round(state, rng)
@@ -2290,6 +2350,7 @@ def run_oneopes(
     n_particles: int = 2,
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -2348,6 +2409,7 @@ def run_oneopes(
         n_particles=n_particles,
         pg_ess_threshold=pg_ess_threshold,
         pg_ancestor_sampling=pg_ancestor_sampling,
+        terminal_reshoot_dgamma=terminal_reshoot_dgamma,
     )
     return _oneopes_result_from_state(
         state,
@@ -2383,6 +2445,7 @@ def run_oneopes_batched(
     hooks: RoundHooks | None = None,
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
+    terminal_reshoot_dgamma: float | None = None,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -2413,6 +2476,7 @@ def run_oneopes_batched(
             hooks=hooks,
             record_terminal_clash_count=record_terminal_clash_count,
             sparse_confidence_collector=sparse_confidence_collector,
+            terminal_reshoot_dgamma=terminal_reshoot_dgamma,
         )
 
     configs = tuple(replica_configs)
@@ -2468,6 +2532,7 @@ def run_oneopes_batched(
         hooks=hooks,
         record_terminal_clash_count=record_terminal_clash_count,
         sparse_confidence_collector=sparse_confidence_collector,
+        terminal_reshoot_dgamma=terminal_reshoot_dgamma,
     )
     return _oneopes_result_from_state(
         state,

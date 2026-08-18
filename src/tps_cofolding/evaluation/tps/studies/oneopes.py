@@ -664,6 +664,23 @@ def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == "score_tempering"
 
 
+def score_tempering_uses_local_explore(
+    *,
+    aux_cvs: tuple[str, ...] = (),
+    explore_params: dict[str, Any] | None = None,
+) -> bool:
+    """True when score-tempering should build one Explore per replica.
+
+    Dense shared-kernel ladders stay shared (no flag, no aux). A probe that
+    sets ``local_explore: true`` or lists ``aux_cvs`` gets OneOPES-style
+    per-replica kernels.
+    """
+    if aux_cvs:
+        return True
+    params = explore_params or {}
+    return bool(params.get("local_explore", False))
+
+
 def _is_fdt_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True for the fluctuation-dissipation temperature ladder ``T_i = tau_i T_0``."""
     return replica_cfg.mode == "fdt_tempering"
@@ -1002,6 +1019,7 @@ def run_oneopes_study(
     if walkers_mpi:
         explore_params["walkers_mpi"] = True
     explore_mode = str(explore_params.pop("oneopes_mode", "oneopes"))
+    local_explore = bool(explore_params.pop("local_explore", False))
     aux_cvs_raw = explore_params.pop("aux_cvs", None)
     aux_cvs = tuple(str(c) for c in (aux_cvs_raw or ()))
     study_block = campaign.get("study") or {}
@@ -1055,7 +1073,7 @@ def run_oneopes_study(
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
         )
-    if path_tempering and aux_cvs:
+    if path_tempering and aux_cvs and not score_tempering:
         raise ValueError(
             f"{replica_cfg.mode} does not support auxiliary MultiCV replicas yet",
         )
@@ -1198,20 +1216,44 @@ def run_oneopes_study(
         auxiliary_biases_list = None
     elif score_tempering:
         explore_bias = None
-        explore_biases, auxiliary_biases_list = _build_score_tempering_stacks(
-            replica_cfg,
-            explore_cfg=explore_cfg,
-            device=device,
-            work_dir=out,
-            mpi_comm=mpi_comm,
-            n_walkers_per_replica=int(n_walkers),
+        use_local = score_tempering_uses_local_explore(
+            aux_cvs=aux_cvs,
+            explore_params={"local_explore": local_explore},
         )
+        if use_local:
+            explore_biases, auxiliary_biases_list = _build_torch_per_replica_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                explore_params=explore_params,
+                aux_cvs=aux_cvs,
+                explore_mode="oneopes_multicv" if aux_cvs else "oneopes",
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+                walkers_mpi=False,
+            )
+            logger.info(
+                "Score tempering (reverse-SDE): local Explore per replica "
+                "score_scale ladder=%s aux_cvs=%s; "
+                "reweight with explore_bias_kbt + rescorable path weight",
+                [float(r.score_scale) for r in replica_cfg.replicas],
+                list(aux_cvs),
+            )
+        else:
+            explore_biases, auxiliary_biases_list = _build_score_tempering_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=out,
+                mpi_comm=mpi_comm,
+                n_walkers_per_replica=int(n_walkers),
+            )
+            logger.info(
+                "Score tempering (reverse-SDE): per-replica score_scale ladder=%s; "
+                "reweight with explore_bias_kbt + rescorable path weight",
+                [float(r.score_scale) for r in replica_cfg.replicas],
+            )
         shared_explore = False
-        logger.info(
-            "Score tempering (reverse-SDE): per-replica score_scale ladder=%s; "
-            "reweight with explore_bias_kbt + rescorable path weight",
-            [float(r.score_scale) for r in replica_cfg.replicas],
-        )
     elif noise_tempering:
         explore_bias = None
         explore_biases, auxiliary_biases_list = _build_noise_tempering_stacks(
@@ -1508,6 +1550,9 @@ def run_oneopes_study(
         runner_kwargs["noise_tempering"] = True
     if tempering_mode is not None:
         runner_kwargs["tempering_mode"] = tempering_mode
+    raw_reshoot = study_block.get("terminal_reshoot_dgamma")
+    if raw_reshoot is not None and str(raw_reshoot).strip() != "":
+        runner_kwargs["terminal_reshoot_dgamma"] = float(raw_reshoot)
 
     shoot_mode = str(study_block.get("shoot_mode", "single"))
     if shoot_mode not in ("single", "particle_gibbs"):
