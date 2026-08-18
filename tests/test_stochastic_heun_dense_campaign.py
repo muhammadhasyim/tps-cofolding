@@ -222,6 +222,30 @@ def test_dense_campaigns_enable_occupancy_freeze() -> None:
         assert campaign["bias"]["params"]["update_until"] is None
 
 
+def test_derive_ligand_cells_use_box_scaled_contact_sigma() -> None:
+    root = repo_root()
+    mek1 = derive_dense_campaign(
+        yaml.safe_load(
+            (root / "data/campaigns/studies/oneopes_mek1_fzc_score_tempering_prod.yaml").read_text(
+                encoding="utf-8",
+            ),
+        ),
+        system="mek1",
+    )
+    a9u = derive_dense_campaign(
+        yaml.safe_load(
+            (root / "data/campaigns/studies/oneopes_mdd_1a9u_score_tempering_prod.yaml").read_text(
+                encoding="utf-8",
+            ),
+        ),
+        system="1a9u",
+    )
+    assert mek1["bias"]["params"]["sigma"] == [0.15, 18.0]
+    assert mek1["bias"]["params"]["sigma_min"] == [0.05, 5.0]
+    assert a9u["bias"]["params"]["sigma"] == [0.15, 5.0]
+    assert a9u["bias"]["params"]["sigma_min"] == [0.05, 1.5]
+
+
 def test_derive_dense_injects_occupancy_freeze() -> None:
     root = repo_root()
     prod = yaml.safe_load(
@@ -386,6 +410,13 @@ def test_dense_ab_siblings_exist_for_every_system() -> None:
         assert "regrow_exchange" in (regrow.get("replicas") or {})
         assert float(local["study"]["occupancy_freeze"]["r0_threshold"]) == pytest.approx(0.75)
         assert float(regrow["study"]["occupancy_freeze"]["r0_threshold"]) == pytest.approx(0.75)
+        if key == "cryptic":
+            assert local["bias"]["params"]["sigma"] == [0.15, CRYPTIC_RG_SIGMA]
+            assert float(CRYPTIC_RG_SIGMA) < 0.20
+        elif key == "mek1":
+            assert local["bias"]["params"]["sigma"] == [0.15, 18.0]
+        elif key == "1a9u":
+            assert local["bias"]["params"]["sigma"] == [0.15, 5.0]
         dense_g = [c["score_scale"] for c in dense["replicas"]["configs"]]
         assert [c["score_scale"] for c in local["replicas"]["configs"]] == dense_g
         assert [c["score_scale"] for c in regrow["replicas"]["configs"]] == dense_g

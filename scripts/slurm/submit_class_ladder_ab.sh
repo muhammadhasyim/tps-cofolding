@@ -2,9 +2,9 @@
 # Submit Boltz-2 local-Explore / guided-regrow cells on any public GPU.
 #
 # 20k-round A/B for the five class-ladder systems. Occupancy freeze is 0.75
-# (YAML + OCCUPANCY_R0_THRESHOLD). Lands on l40s_public, h200_public, or
-# a100_chemistry via --gres=gpu:1. Does not scancel wrap 15907642 or the
-# denylist jobs. Greene rejects --exclude, so placement is left to Slurm.
+# (YAML + OCCUPANCY_R0_THRESHOLD). Lands on l40s_public or a100_chemistry
+# via --gres=gpu:1. Does not use h200_public (diversity training). Does not
+# scancel wrap 15907642 or the denylist jobs.
 #
 # Usage:
 #   bash scripts/slurm/submit_class_ladder_ab.sh
@@ -18,7 +18,7 @@ mkdir -p "${ROOT}/logs/slurm"
 
 SBATCH_FILE="${ROOT}/scripts/slurm/run_oneopes_score_tempering.slurm"
 ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
-PARTITION="${SLURM_PARTITION:-l40s_public,h200_public,a100_chemistry}"
+PARTITION="${SLURM_PARTITION:-l40s_public,a100_chemistry}"
 GRES="${SLURM_TRAIN_GRES:-gpu:1}"
 # Dedicated CLASS_LADDER_* knobs so wrap-session N_ROUNDS/SHOOT_BATCH
 # (e.g. the live 10k cryptic A/B) do not leak into these cells.

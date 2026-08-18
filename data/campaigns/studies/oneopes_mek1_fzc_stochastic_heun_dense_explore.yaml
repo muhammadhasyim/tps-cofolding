@@ -61,7 +61,7 @@ study:
     - 80
     dump_sigma:
     - 0.15
-    - 40.0
+    - 18.0
     grid_min: 0.0
     grid_max: 5.0
     n_bins: 100
@@ -79,7 +79,7 @@ study:
         grid_min: 0.0
         grid_max: 650.0
         n_bins: 80
-        sigma: 40.0
+        sigma: 18.0
       profiles_2d:
       - cvs:
         - ligand_pocket_dist
@@ -95,7 +95,7 @@ study:
         - 80
         sigma:
         - 0.15
-        - 40.0
+        - 18.0
         label: distance_contacts
   occupancy_freeze:
     enabled: true
@@ -116,10 +116,10 @@ bias:
     update_until: null
     sigma:
     - 0.15
-    - 40.0
+    - 18.0
     sigma_min:
     - 0.05
-    - 10.0
+    - 5.0
 replicas:
   mode: score_tempering
   exchange_interval: 1

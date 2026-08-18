@@ -139,10 +139,20 @@ CRYPTIC_BIAS_CVS: tuple[str, ...] = ("rmsd_to_apo", "rg")
 CRYPTIC_DUMP_CVS: tuple[str, ...] = ("rmsd_to_apo", "rg", "rmsd_to_holo")
 CRYPTIC_RMSD_MAX = 2.5
 CRYPTIC_RG_GRID: tuple[float, float] = (1.5, 5.0)
+# Explore multiplies fixed SIGMA by sqrt(biasfactor). YAML widths are chosen
+# so sigma_0 stays a small fraction of the occupied box (cryptic rg live
+# span is ~1.4 nm; 0.50 * sqrt(10) covered the well and recursive merge
+# left two fat Gaussians). Keep recursive_merge on.
 CRYPTIC_RMSD_SIGMA = 0.15
-CRYPTIC_RG_SIGMA = 0.50
+CRYPTIC_RG_SIGMA = 0.08
 CRYPTIC_RMSD_SIGMA_MIN = 0.05
-CRYPTIC_RG_SIGMA_MIN = 0.15
+CRYPTIC_RG_SIGMA_MIN = 0.04
+
+# Ligand-contact CVs: same rule on the declared box after sqrt(biasfactor=8).
+MEK1_CONTACT_SIGMA = 18.0
+MEK1_CONTACT_SIGMA_MIN = 5.0
+A9U_CONTACT_SIGMA = 5.0
+A9U_CONTACT_SIGMA_MIN = 1.5
 
 
 def _spec(system: str) -> SystemSpec:
@@ -362,6 +372,50 @@ def _apply_cryptic_rmsd_rg_bias(campaign: dict[str, Any]) -> dict[str, Any]:
     return campaign
 
 
+def _apply_fixed_kernel_sigma(
+    campaign: dict[str, Any],
+    *,
+    sigma: Sequence[float],
+    sigma_min: Sequence[float],
+) -> dict[str, Any]:
+    """Set OPES SIGMA / SIGMA_MIN and keep dump-grid bandwidths aligned."""
+    widths = [float(x) for x in sigma]
+    floors = [float(x) for x in sigma_min]
+    bias = dict(campaign.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    params["sigma"] = list(widths)
+    params["sigma_min"] = list(floors)
+    bias["params"] = params
+    campaign["bias"] = bias
+
+    study = dict(campaign.get("study") or {})
+    fes = dict(study.get("fes") or {})
+    dump = list(fes.get("dump_sigma") or widths)
+    fes["dump_sigma"] = widths + dump[len(widths) :]
+    model_fes = dict(fes.get("model_fes") or {})
+    profiles_1d = []
+    for i, prof in enumerate(model_fes.get("profiles_1d") or []):
+        item = dict(prof)
+        if i < len(widths):
+            item["sigma"] = widths[i]
+        profiles_1d.append(item)
+    if profiles_1d:
+        model_fes["profiles_1d"] = profiles_1d
+    profiles_2d = []
+    for prof in model_fes.get("profiles_2d") or []:
+        item = dict(prof)
+        cvs = list(item.get("cvs") or [])
+        if len(cvs) == len(widths):
+            item["sigma"] = list(widths)
+        profiles_2d.append(item)
+    if profiles_2d:
+        model_fes["profiles_2d"] = profiles_2d
+    fes["model_fes"] = model_fes
+    study["fes"] = fes
+    campaign["study"] = study
+    return campaign
+
+
 def derive_dense_campaign(
     score_campaign: dict[str, Any],
     *,
@@ -392,6 +446,18 @@ def derive_dense_campaign(
     campaign["study"] = study
     if spec.key == "cryptic":
         campaign = _apply_cryptic_rmsd_rg_bias(campaign)
+    elif spec.key == "mek1":
+        campaign = _apply_fixed_kernel_sigma(
+            campaign,
+            sigma=(0.15, MEK1_CONTACT_SIGMA),
+            sigma_min=(0.05, MEK1_CONTACT_SIGMA_MIN),
+        )
+    elif spec.key == "1a9u":
+        campaign = _apply_fixed_kernel_sigma(
+            campaign,
+            sigma=(0.15, A9U_CONTACT_SIGMA),
+            sigma_min=(0.05, A9U_CONTACT_SIGMA_MIN),
+        )
     return campaign
 
 
