@@ -279,12 +279,17 @@ def featurize_batches(
         ),
     )
     dm.setup()
-    out = batch_dir / f"{TARGET_ID}.pt"
+    written: Path | None = None
     for batch in tqdm(dm.predict_dataloader(), desc="batch"):
+        qid = batch.get("query_id", [TARGET_ID])[0]
+        if isinstance(qid, bytes):
+            qid = qid.decode()
+        out = batch_dir / f"{qid}.pt"
         torch.save(batch, out)
-    if not out.is_file():
-        raise RuntimeError(f"save_batches did not write {out}")
-    return out
+        written = out
+    if written is None or not written.is_file():
+        raise RuntimeError(f"save_batches did not write a batch under {batch_dir}")
+    return written
 
 
 def verify_batch(

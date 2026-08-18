@@ -219,6 +219,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--eval-pkl", type=Path, default=None)
     p.add_argument("--rmsd", type=Path, default=None, help="(n, 2) npy/npz/txt")
+    p.add_argument("--target-id", type=str, default=TARGET_ID)
     p.add_argument("--label", type=str, default="diversity")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--tau", type=float, default=TAU_A)
@@ -238,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.eval_pkl is None and args.rmsd is None:
         raise SystemExit("pass --eval-pkl and/or --rmsd")
     if args.eval_pkl is not None:
-        rmsd = rmsd_from_eval_pickle(args.eval_pkl)
+        rmsd = rmsd_from_eval_pickle(args.eval_pkl, test_case=str(args.target_id))
     else:
         rmsd = load_rmsd_array(args.rmsd)
     out = args.output_dir
@@ -266,11 +267,14 @@ def main(argv: list[str] | None = None) -> int:
         energy=fes.energy,
         counts=fes.counts,
     )
+    plot_path = out / (
+        "fes_4q4a_6qv1.png" if str(args.target_id) == TARGET_ID else "fes_by_state.png"
+    )
     plot_fes(
         fes,
         rmsd,
-        path=out / "fes_4q4a_6qv1.png",
-        title=f"{TARGET_ID} {args.label} (n={rmsd.shape[0]})",
+        path=plot_path,
+        title=f"{args.target_id} {args.label} (n={rmsd.shape[0]})",
         tau=float(args.tau),
         control=control,
     )

@@ -1,0 +1,95 @@
+"""Unit tests for the 15-protein membrane diversity submit path."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def targets():
+    return _load(_REPO / "scripts" / "membrane_targets.py", "membrane_targets")
+
+
+def test_fifteen_separate_targets(targets) -> None:
+    cases = targets.membrane_test_cases(_REPO)
+    assert len(cases) == 15
+    assert "TM_0287v2" in cases
+    assert "PF0708" in cases
+    assert cases.count("TM_0287v2") == 1
+
+
+def test_others_skip_running_tm0287v2(targets) -> None:
+    others = targets.other_membrane_test_cases(_REPO)
+    assert "TM_0287v2" not in others
+    assert len(others) == 14
+    assert others[0] == "PF0708"
+    assert targets.state_refs("PF0708", _REPO) == ("6FHZ_A", "3VVS_A")
+
+
+def test_official_query_has_sequence(targets) -> None:
+    path = targets.official_query_json("PF0708", _REPO)
+    if not path.is_file():
+        pytest.skip("confornets membrane assets not checked out")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["chains"][0]["sequence"]
+
+
+def test_prep_stages_all_without_deleting_existing_batch(tmp_path: Path, targets) -> None:
+    prep = _load(
+        _REPO / "scripts" / "prep_membrane_official_batches.py",
+        "prep_membrane_official_batches",
+    )
+    src = _REPO / "third_party" / "confornets" / "assets" / "membrane" / "test_cases"
+    if not (src / "PF0708").is_dir():
+        pytest.skip("confornets membrane assets not checked out")
+    dest = tmp_path / "assets"
+    batch = dest / "membrane" / "batch"
+    batch.mkdir(parents=True)
+    keep = batch / "TM_0287v2.pt"
+    keep.write_bytes(b"keep")
+    dest_mem = prep.stage_all_membrane_assets(_REPO, dest)
+    assert keep.is_file()
+    assert keep.read_bytes() == b"keep"
+    refs = (dest_mem / "references.csv").read_text(encoding="utf-8")
+    assert "PF0708,6FHZ_A,3VVS_A" in refs
+    assert "TM_0287v2,4Q4A_B,6QV1_B" in refs
+    assert (dest_mem / "test_cases" / "PF0708" / "query" / "PF0708.json").is_file()
+    assert (dest / "config.yaml").is_file()
+
+
+def test_submit_others_not_tm0287v2_array() -> None:
+    text = (_REPO / "scripts" / "submit_membrane_official.sh").read_text(encoding="utf-8")
+    assert "PF0708" in text or "other_membrane_test_cases" in text
+    assert "--array=0-19" in text
+    assert "NUM_RECYCLES=0" in text
+    assert "coord_mse" in text
+    assert "run_membrane_diversity.slurm" in text
+    assert "of3p python missing" in text
+    runner = (_REPO / "scripts" / "run_membrane_official_diversity.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'TEST_CASE="${TEST_CASE:?TEST_CASE is required}"' in runner
+    assert "--confornet-path" not in runner
+    assert "--k-confornets 2" in runner
+
+
+def test_one_seed_requires_test_case() -> None:
+    text = (_REPO / "scripts" / "run_membrane_diversity_one_seed.py").read_text(
+        encoding="utf-8"
+    )
+    assert "--test-case" in text
+    assert "run_diversity_seed" in text
