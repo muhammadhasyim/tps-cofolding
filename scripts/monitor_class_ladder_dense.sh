@@ -7,7 +7,8 @@
 #   bash scripts/monitor_class_ladder_dense.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${CLASS_LADDER_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 cd "${ROOT}"
 
 PIXI="${PIXI:-/scratch/mh7373/.pixi/bin/pixi}"
@@ -22,15 +23,15 @@ fi
 
 declare -A RUN_DIR=(
   [mek1]="${ROOT}/outputs/class_ladder_dense/mek1"
-  [cryptic]="${ROOT}/outputs/class_ladder_dense/cryptic"
+  [cryptic]="${ROOT}/outputs/class_ladder_dense/cryptic_rmsd_rg"
 )
 declare -A LOG=(
   [mek1]="${ROOT}/logs/class_ladder_dense/mek1/study.log"
-  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic/study.log"
+  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic_rmsd_rg/study.log"
 )
 declare -A PID_FILE=(
   [mek1]="${ROOT}/logs/class_ladder_dense/mek1/study.pid"
-  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic/study.pid"
+  [cryptic]="${ROOT}/logs/class_ladder_dense/cryptic_rmsd_rg/study.pid"
 )
 
 _latest_round() {
@@ -109,7 +110,7 @@ while true; do
         continue
       fi
       echo "[$(_stamp)] ANALYZE ${system} milestone=${mile} latest_round=${round} dump_step=${dump_step}"
-      if "${PIXI}" run --frozen -e default python scripts/analyze_class_ladder_window.py \
+      if "${PIXI}" run --frozen -e default python "${SCRIPT_DIR}/analyze_class_ladder_window.py" \
         "${RUN_DIR[${system}]}" \
         --system "${system}" \
         --log "${LOG[${system}]}" \

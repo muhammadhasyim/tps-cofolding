@@ -6,6 +6,10 @@ import pytest
 import yaml
 
 from scripts.generate_stochastic_heun_dense_yamls import (
+    CRYPTIC_BIAS_CVS,
+    CRYPTIC_DUMP_CVS,
+    CRYPTIC_RG_GRID,
+    CRYPTIC_RG_SIGMA,
     DEFAULT_GAMMA_HOT,
     DEFAULT_QUADRATIC,
     DEFAULT_TARGET_KL,
@@ -130,12 +134,39 @@ def test_derive_cryptic_uses_prod_walls_and_kl_ladder() -> None:
     )
     assert derived["name"] == "oneopes_cryptic_stochastic_heun_dense"
     assert derived["rollout"]["integrator"] == "stochastic_heun"
+    # 1D occupancy / reweight stays on apo RMSD; bias is apo × Rg.
     assert derived["study"]["fes"]["grid_max"] == prod["study"]["fes"]["grid_max"]
+    assert derived["study"]["fes"]["reweight_cv"] == "rmsd_to_apo"
+    assert derived["bias"]["cvs"] == list(CRYPTIC_BIAS_CVS)
+    assert derived["study"]["fes"]["dump_cvs"] == list(CRYPTIC_DUMP_CVS)
+    assert "rmsd_to_holo" in derived["study"]["fes"]["dump_cvs"]
+    assert derived["bias"]["cvs"] != prod["bias"]["cvs"]
+    assert derived["study"]["fes"]["dump_grid_min"] == [0.0, CRYPTIC_RG_GRID[0]]
+    assert derived["study"]["fes"]["dump_grid_max"] == [2.5, CRYPTIC_RG_GRID[1]]
+    assert derived["bias"]["params"]["sigma"] == [0.15, CRYPTIC_RG_SIGMA]
     gammas = [float(c["score_scale"]) for c in derived["replicas"]["configs"]]
     assert gammas[-1] == pytest.approx(0.70)
     for lo, hi in zip(gammas, gammas[1:], strict=False):
         kl = adjacent_score_rung_kl(lo, hi, 3.0e5)
         assert kl <= 1.0 + 1e-6
+
+
+def test_committed_cryptic_dense_yaml_matches_rmsd_rg_derive() -> None:
+    root = repo_root()
+    prod = yaml.safe_load(
+        (root / "data/campaigns/studies/oneopes_cryptic_score_tempering_prod.yaml").read_text(
+            encoding="utf-8",
+        ),
+    )
+    derived = derive_dense_campaign(prod, system="cryptic")
+    committed = load_dense_campaign(root=root, system="cryptic")
+    assert committed["bias"]["cvs"] == list(CRYPTIC_BIAS_CVS)
+    assert committed["study"]["fes"]["dump_cvs"] == list(CRYPTIC_DUMP_CVS)
+    assert committed["bias"]["cvs"] == derived["bias"]["cvs"]
+    assert committed["study"]["fes"]["dump_cvs"] == derived["study"]["fes"]["dump_cvs"]
+    assert committed["study"]["fes"]["dump_grid_max"] == derived["study"]["fes"]["dump_grid_max"]
+    assert committed["bias"]["params"]["sigma"] == derived["bias"]["params"]["sigma"]
+    assert committed["replicas"]["configs"] == derived["replicas"]["configs"]
 
 
 def test_derive_probe_campaign_uses_five_sparse_rungs() -> None:
