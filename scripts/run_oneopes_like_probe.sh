@@ -23,6 +23,15 @@ SHOOT_BATCH="${SHOOT_BATCH:-5}"
 COEXIST_WITH_BURN="${COEXIST_WITH_BURN:-1}"
 MEM_LIMIT_MIB="${MEM_LIMIT_MIB:-40000}"
 PIXI="${PIXI:-/scratch/mh7373/.pixi/bin/pixi}"
+# Worktrees often have a stale pixi lockfile. Prefer an already-built env.
+PIXI_PYTHON="${PIXI_PYTHON:-}"
+if [[ -z "${PIXI_PYTHON}" ]]; then
+  if [[ -x "${ROOT}/.pixi/envs/default/bin/python" ]]; then
+    PIXI_PYTHON="${ROOT}/.pixi/envs/default/bin/python"
+  elif [[ -x /scratch/mh7373/tps-cofolding/.pixi/envs/default/bin/python ]]; then
+    PIXI_PYTHON="/scratch/mh7373/tps-cofolding/.pixi/envs/default/bin/python"
+  fi
+fi
 if [[ -z "${YAML:-}" ]]; then
   case "${SYSTEM}" in
     mek1) YAML="data/campaigns/studies/oneopes_mek1_fzc_stochastic_heun_oneopes_like.yaml" ;;
@@ -184,7 +193,12 @@ export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
 # Prefer the worktree tree so local Explore / terminal-reshoot code is used.
 export PYTHONPATH="${ROOT}/src:${ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 
-nohup "${PIXI}" run --frozen -e default python -m tps_cofolding.evaluation.tps.studies.oneopes \
+if [[ -n "${PIXI_PYTHON}" ]]; then
+  PY=( "${PIXI_PYTHON}" )
+else
+  PY=( "${PIXI}" run --frozen -e default python )
+fi
+nohup "${PY[@]}" -m tps_cofolding.evaluation.tps.studies.oneopes \
   --yaml "${YAML_PATH}" \
   --output "${output}" \
   --n-rounds "${N_ROUNDS}" \

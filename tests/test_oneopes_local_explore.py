@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from tps_cofolding.evaluation.tps.studies.oneopes import (
     score_tempering_uses_local_explore,
 )

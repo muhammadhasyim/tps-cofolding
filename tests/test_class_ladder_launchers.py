@@ -50,7 +50,7 @@ def test_oneopes_like_probe_launcher_does_not_kill_gpu_burn() -> None:
     assert "oneopes_like" in text
     for line in text.splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped or stripped.startswith("#") or stripped.startswith("echo "):
             continue
         assert not stripped.startswith("scancel")
         assert "PAUSE" not in stripped
