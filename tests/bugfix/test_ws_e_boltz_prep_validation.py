@@ -72,6 +72,7 @@ def test_validate_h_inventory_stamp_missing_is_noop(tmp_path):
 
 def test_cache_ready_invalid_manifest_returns_false(tmp_path, caplog):
     pytest.importorskip("mashumaro")
+    pytest.importorskip("rdkit")
     processed = tmp_path / "processed"
     processed.mkdir(parents=True)
     (processed / "manifest.json").write_text("{ not valid json")

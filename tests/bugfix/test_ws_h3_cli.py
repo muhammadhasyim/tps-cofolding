@@ -163,8 +163,9 @@ def test_suite_score_bad_pb_valid_npz_is_clean_error(
     )
 
     _assert_clean_cli_error(result)
-    assert "--pb-valid-npz" in result.output
-    assert missing_npz.name in _clean_cli_output(result.output)
+    cleaned = _clean_cli_output(result.output)
+    assert "--pb-valid-npz" in cleaned
+    assert missing_npz.name in cleaned
 
 
 def test_suite_score_bad_opes_fes_npz_is_clean_error(
@@ -188,8 +189,9 @@ def test_suite_score_bad_opes_fes_npz_is_clean_error(
     )
 
     _assert_clean_cli_error(result)
-    assert "--opes-fes-npz" in result.output
-    assert missing_npz.name in _clean_cli_output(result.output)
+    cleaned = _clean_cli_output(result.output)
+    assert "--opes-fes-npz" in cleaned
+    assert missing_npz.name in cleaned
 
 
 # --- study_commands.py --------------------------------------------------------

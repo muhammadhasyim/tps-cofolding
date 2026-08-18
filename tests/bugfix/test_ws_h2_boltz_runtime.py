@@ -233,6 +233,7 @@ def test_make_cv_in_range_predicate():
 
 def test_default_steering_args_disables_potentials():
     pytest.importorskip("pytorch_lightning")
+    pytest.importorskip("rdkit")
     d = default_steering_args()
     assert d["fk_steering"] is False
     assert d["physical_guidance_update"] is False
@@ -254,6 +255,7 @@ def test_build_network_condition_kwargs_uses_bundle_steering_when_present():
 
 def test_build_network_condition_kwargs_default_steering_only_when_missing():
     pytest.importorskip("pytorch_lightning")
+    pytest.importorskip("rdkit")
     bundle = {
         "s_trunk": torch.zeros(1),
         "s_inputs": torch.zeros(1),
@@ -266,6 +268,7 @@ def test_build_network_condition_kwargs_default_steering_only_when_missing():
 
 def test_build_network_condition_kwargs_propagates_trunk_tensors():
     pytest.importorskip("pytorch_lightning")
+    pytest.importorskip("rdkit")
     z = torch.zeros(1, 2, 2, 4)
     rpe = torch.zeros(1, 2, 2, 8)
     bundle = {
@@ -439,6 +442,7 @@ class _FakeStructureForPdb:
 
 def test_write_ref_pdb_from_structure(tmp_path, monkeypatch):
     pytest.importorskip("mashumaro")
+    pytest.importorskip("rdkit")
     from boltz.data.types import Coords, Interface
 
     fc = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32)
@@ -469,6 +473,7 @@ def test_write_ref_pdb_from_structure(tmp_path, monkeypatch):
 
 def test_build_boltz_session_empty_manifest_raises(tmp_path, monkeypatch, device):
     pytest.importorskip("pytorch_lightning")
+    pytest.importorskip("rdkit")
     yaml_path = tmp_path / "input.yaml"
     yaml_path.write_text("version: 1\nsequences: []\n")
     cache = tmp_path / "cache"

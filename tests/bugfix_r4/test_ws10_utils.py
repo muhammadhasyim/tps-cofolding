@@ -12,6 +12,7 @@ def test_build_network_condition_kwargs_treats_none_steering_as_default() -> Non
     import pytest
 
     pytest.importorskip("pytorch_lightning")
+    pytest.importorskip("rdkit")
     bundle = {
         "s_trunk": torch.zeros(1),
         "s_inputs": torch.zeros(1),

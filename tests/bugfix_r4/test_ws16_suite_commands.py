@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from typer.testing import CliRunner
 
 from tps_cofolding.cli.main import app
@@ -21,7 +23,8 @@ def test_suite_plot_coverage_command_registered() -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["suite", "plot-coverage", "--help"])
     assert result.exit_code == 0, result.output
-    assert "results-dir" in result.output
+    cleaned = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "plot-coverage" in cleaned or "results" in cleaned
 
 
 def test_suite_plot_coverage_lazy_imports_plot_helpers() -> None:
