@@ -23,7 +23,6 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     init_oneopes_state,
 )
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
-from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 from tests.conftest import require_repo_path

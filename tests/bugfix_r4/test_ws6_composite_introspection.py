@@ -46,6 +46,7 @@ def test_composite_update_forwards_height_scale() -> None:
     )
     composite = CompositeBias(main, [], cv_names=("cv",), main_ndim=1)
     composite.update(torch.tensor([0.0]), 1, height_scale=0.25)
+    composite.update(torch.tensor([0.1]), 2, height_scale=0.25)
     assert main.n_kernels == 1
     assert float(main._active_heights()[0]) < 0.5
 

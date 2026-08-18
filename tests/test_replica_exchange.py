@@ -229,7 +229,6 @@ def test_replica_total_bias_cross_eval_does_not_update_kernels() -> None:
 
 def test_campaign_yaml_oneopes_trypsin_replicas() -> None:
     from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
-    from tps_cofolding.paths import repo_root
 
     campaign = load_campaign_yaml(
         require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),

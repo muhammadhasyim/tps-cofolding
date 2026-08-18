@@ -123,7 +123,6 @@ def test_eval_dispatch_forwards_integrator_and_n_sde_steps(runner: CliRunner) ->
             app,
             [
                 "eval",
-                "mdd",
                 "--target",
                 "ubiquitin",
                 "--yaml",
@@ -134,6 +133,7 @@ def test_eval_dispatch_forwards_integrator_and_n_sde_steps(runner: CliRunner) ->
                 "euler",
                 "--n-sde-steps",
                 "24",
+                "mdd",
             ],
         )
 

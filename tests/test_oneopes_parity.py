@@ -19,7 +19,6 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import run_oneopes
 from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
-from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     delta_f_between_basins_1d,
