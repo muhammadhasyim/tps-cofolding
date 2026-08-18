@@ -268,6 +268,15 @@ def _is_composite_bias(bias: EnhancedSamplingBias) -> bool:
     return _is_plumed_composite_bias(bias) or _has_static_funnel_walls(bias)
 
 
+def _bias_uses_full_cv(bias: EnhancedSamplingBias) -> bool:
+    """True when evaluate/update must see dump extras (walls or MultiCV aux)."""
+    if _is_composite_bias(bias):
+        return True
+    from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
+
+    return isinstance(bias, SliceCVBias)
+
+
 def _cv_for_shoot_bias(
     bias: EnhancedSamplingBias,
     cv: CVValue,
@@ -275,7 +284,7 @@ def _cv_for_shoot_bias(
     leading_ndim: int | None,
 ) -> CVValue:
     """Return CV values passed to ``compute_acceptance_factor`` during shoots."""
-    if _is_composite_bias(bias):
+    if _bias_uses_full_cv(bias):
         return cv
     return _leading_cv_for_bias(cv, leading_ndim=leading_ndim)
 
@@ -714,7 +723,7 @@ def _replica_total_bias_from_cv(
     )
     total = 0.0
     for bias in _replica_bias_stack(replica, shared_explore_bias=shared_explore_bias):
-        if _is_composite_bias(bias):
+        if _bias_uses_full_cv(bias):
             bias_cv = cv
         else:
             bias_cv = _leading_cv_for_bias(cv, leading_ndim=n_leading)
@@ -1392,7 +1401,7 @@ def _shoot_replicas_cross_batched(
         if bias is None:
             cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
             continue
-        needs_full = _is_composite_bias(bias)
+        needs_full = _bias_uses_full_cv(bias)
         if rep.cv_committed is None:
             rep.cv_committed = cv_fn(rep.path.terminal)
         elif needs_full:
