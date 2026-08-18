@@ -38,6 +38,10 @@ def _opes_available() -> bool:
     return _plumed_available() and default_opes_module_path().is_file()
 
 
+def _regtest_available() -> bool:
+    return _STATE_REF.is_file() and _KERNELS_REF.is_file()
+
+
 def test_build_plumed_input_line_opes_io_defaults(tmp_path) -> None:
     line = build_plumed_input_line(
         "opes",
@@ -53,6 +57,7 @@ def test_build_plumed_input_line_opes_io_defaults(tmp_path) -> None:
     assert "STATE_WSTRIDE=1" in line
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_read_plumed_state_reference() -> None:
     state = read_plumed_kernels_state(_STATE_REF)
     assert state["explore"] is False
@@ -61,6 +66,7 @@ def test_read_plumed_state_reference() -> None:
     assert float(state["zed"]) > 0.0
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_kernels_only_load_requires_explicit_defaults() -> None:
     from tps_cofolding.physics.bias.plumed_state import read_plumed_kernels_state
 
@@ -68,6 +74,7 @@ def test_kernels_only_load_requires_explicit_defaults() -> None:
         read_plumed_kernels_state(_KERNELS_REF, assume_defaults=False)
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_read_plumed_kernels_reference() -> None:
     state = read_plumed_kernels_state(_KERNELS_REF, assume_defaults=True)
     assert state["explore"] is False
@@ -75,6 +82,7 @@ def test_read_plumed_kernels_reference() -> None:
     assert state["cv_names"] == ["phi", "psi"]
 
 
+@pytest.mark.skipif(not _regtest_available(), reason="plumed2 OPES regtest fixtures not checked out")
 def test_estimate_fes_from_plumed_state_reference() -> None:
     axis = np.linspace(-3.0, 3.0, 12)
     fes = estimate_fes_from_plumed_state(_STATE_REF, axis, axis, device="cpu")
