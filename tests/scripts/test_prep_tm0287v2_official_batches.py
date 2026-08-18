@@ -170,7 +170,7 @@ def test_submit_paper_matches_lee2026_membrane() -> None:
     assert "NUM_RECYCLES=0" in text
     assert "NUM_SEEDS=160" in text
     assert "NUM_SAMPLES=5" in text
-    assert "outputs/tm0287v2_paper" in text
+    assert "outputs/tm0287v2_paper_colabfold" in text
     assert "dist_cdf_mse" in text
     runner = (_REPO / "scripts" / "run_tm0287v2_official_diversity.sh").read_text(
         encoding="utf-8",
@@ -183,6 +183,14 @@ def test_submit_paper_matches_lee2026_membrane() -> None:
     assert "--max-steps 21" in runner
     assert "--save-steps 5 10 15 20" in runner
     assert 'NUM_RECYCLES="${NUM_RECYCLES:-0}"' in runner
+
+
+def test_count_colabfold_npz_rows(prep, tmp_path: Path) -> None:
+    np = pytest.importorskip("numpy")
+    path = tmp_path / "colabfold_main.npz"
+    msa = np.array([["A", "C"], ["A", "D"], ["G", "C"]], dtype="<U1")
+    np.savez(path, colabfold_main={"msa": msa, "deletion_matrix": np.zeros_like(msa, dtype=int)})
+    assert prep.count_colabfold_npz_rows(path) == 3
 
 
 def test_count_a3m_sequences(prep, tmp_path: Path) -> None:

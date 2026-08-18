@@ -43,12 +43,12 @@ case "${SCALE}" in
       "${WT}/scripts/slurm/run_tm0287v2_diversity_memsave.slurm"
     ;;
   paper)
-    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper}"
+    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper_colabfold}"
     submit_paper_diversity coord_mse "${PAPER_OUT}"
     submit_paper_baseline "${PAPER_OUT}"
     ;;
   paper-dist)
-    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper_dist}"
+    PAPER_OUT="${PAPER_OUT:-${WT}/outputs/tm0287v2_paper_colabfold_dist}"
     submit_paper_diversity dist_cdf_mse "${PAPER_OUT}"
     ;;
   *)

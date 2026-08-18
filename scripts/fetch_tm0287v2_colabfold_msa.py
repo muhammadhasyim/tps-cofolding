@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 from scripts.prep_tm0287v2_official_batches import (
     TARGET_ID,
     count_a3m_sequences,
+    count_colabfold_npz_rows,
     load_source_query,
     repo_root,
     sequence_from_query,
@@ -171,14 +172,17 @@ def main(argv: list[str] | None = None) -> int:
         msa_json = run_align_msa_server(query_json, out_dir, settings_yaml=settings)
 
     payload = json.loads(msa_json.read_text(encoding="utf-8"))
-    a3m = find_colabfold_a3m(out_dir, payload)
-    n = count_a3m_sequences(a3m)
-    logger.info("ColabFold a3m %s n_sequences=%d", a3m, n)
+    msa_path = find_colabfold_a3m(out_dir, payload)
+    if msa_path.suffix == ".npz":
+        n = count_colabfold_npz_rows(msa_path)
+    else:
+        n = count_a3m_sequences(msa_path)
+    logger.info("ColabFold MSA %s n_sequences=%d", msa_path, n)
     if n < int(args.min_rows):
         raise SystemExit(
-            f"{a3m} has {n} sequences; need >= {args.min_rows} for 1024-row redraw"
+            f"{msa_path} has {n} sequences; need >= {args.min_rows} for 1024-row redraw"
         )
-    print(json.dumps({"target_id": TARGET_ID, "a3m": str(a3m), "n_sequences": n}))
+    print(json.dumps({"target_id": TARGET_ID, "msa": str(msa_path), "n_sequences": n}))
     return 0
 
 

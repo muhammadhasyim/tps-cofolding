@@ -69,6 +69,28 @@ def count_a3m_sequences(path: Path) -> int:
     return n
 
 
+def count_colabfold_npz_rows(path: Path) -> int:
+    import numpy as np
+
+    payload = np.load(Path(path), allow_pickle=True)
+    if "colabfold_main" not in payload.files:
+        raise ValueError(f"{path} has no colabfold_main array")
+    obj = payload["colabfold_main"].item()
+    if not isinstance(obj, dict) or "msa" not in obj:
+        raise ValueError(f"{path} colabfold_main is not an MSA dict")
+    msa = obj["msa"]
+    if getattr(msa, "ndim", 0) != 2:
+        raise ValueError(f"{path} MSA has shape {getattr(msa, 'shape', None)}")
+    return int(msa.shape[0])
+
+
+def official_colabfold_query_msa(root: Path) -> Path | None:
+    path = root / "cache" / "of3p_msa" / "confornets" / TARGET_ID / "query_msa.json"
+    if path.is_file():
+        return path.resolve()
+    return None
+
+
 def colabfold_a3m_candidates(root: Path) -> list[Path]:
     cache = root / "cache" / "of3p_msa" / "confornets" / TARGET_ID
     return [
@@ -218,7 +240,12 @@ def featurize_batches(query_msa: Path, batch_dir: Path, confornets_root: Path) -
     return out
 
 
-def verify_batch(batch_path: Path, confornets_root: Path) -> None:
+def verify_batch(
+    batch_path: Path,
+    confornets_root: Path,
+    *,
+    min_msa_rows: int | None = None,
+) -> None:
     if str(confornets_root) not in sys.path:
         sys.path.insert(0, str(confornets_root))
     import torch
@@ -228,7 +255,18 @@ def verify_batch(batch_path: Path, confornets_root: Path) -> None:
     query = PredictionQuery.from_batch_file(batch_path, device=torch.device("cpu"))
     if not query.sequence:
         raise RuntimeError(f"{batch_path} loaded with empty sequence")
-    logger.info("loaded %s sequence_len=%d", batch_path, len(query.sequence))
+    msa = query.batch.get("msa")
+    n_msa = int(msa.shape[1]) if msa is not None and hasattr(msa, "shape") else 0
+    logger.info(
+        "loaded %s sequence_len=%d msa_rows=%d",
+        batch_path,
+        len(query.sequence),
+        n_msa,
+    )
+    if min_msa_rows is not None and n_msa < int(min_msa_rows):
+        raise RuntimeError(
+            f"{batch_path} has {n_msa} MSA rows; need >= {min_msa_rows} for 1024-row redraw"
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -261,7 +299,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--min-msa-rows",
         type=int,
         default=MIN_COLABFOLD_ROWS,
-        help="Refuse ColabFold a3ms shallower than this (default 1024)",
+        help="Refuse ColabFold MSAs shallower than this (default 1024)",
+    )
+    p.add_argument(
+        "--query-msa-json",
+        type=Path,
+        default=None,
+        help="Official align-msa-server query_msa.json (npz paths). Overrides --a3m.",
     )
     p.add_argument(
         "--skip-featurize",
@@ -282,30 +326,71 @@ def main(argv: list[str] | None = None) -> int:
     root = (args.root or repo_root()).resolve()
     assets_dir = args.assets_dir.resolve()
     source = "af2" if args.allow_af2_msa else str(args.msa_source)
-    if source == "colabfold":
+    dest_mem = stage_membrane_assets(root, assets_dir)
+    ensure_usalign(root)
+    query_msa_json = args.query_msa_json
+    if query_msa_json is None and source == "colabfold":
+        query_msa_json = official_colabfold_query_msa(root)
+    if query_msa_json is not None:
+        query_msa_json = query_msa_json.expanduser().resolve()
+        if not query_msa_json.is_file():
+            raise FileNotFoundError(query_msa_json)
+        payload = json.loads(query_msa_json.read_text(encoding="utf-8"))
+        npz_paths = []
+        for chain in (payload.get("queries") or {}).get(TARGET_ID, {}).get("chains") or []:
+            raw = chain.get("main_msa_file_paths") or []
+            if isinstance(raw, str):
+                raw = [raw]
+            npz_paths.extend(raw)
+        n_raw = 0
+        for p in npz_paths:
+            path = Path(p)
+            if path.suffix == ".npz":
+                n_raw = max(n_raw, count_colabfold_npz_rows(path))
+        if n_raw < int(args.min_msa_rows):
+            raise SystemExit(
+                f"{query_msa_json} ColabFold npz has {n_raw} rows; "
+                f"need >= {args.min_msa_rows}"
+            )
+        msa_path = dest_mem / "query_msa.json"
+        shutil.copy2(query_msa_json, msa_path)
+        logger.info(
+            "msa_source=colabfold_npz query_msa=%s n_sequences=%d",
+            query_msa_json,
+            n_raw,
+        )
+    elif source == "colabfold":
         a3m = resolve_colabfold_a3m(args.a3m, root, min_rows=int(args.min_msa_rows))
+        sequence = sequence_from_query(load_source_query(root))
+        _, msa_path = write_query_files(dest_mem, sequence, a3m)
+        logger.info("msa_source=colabfold a3m=%s n_sequences=%d", a3m, count_a3m_sequences(a3m))
     else:
         a3m = resolve_a3m(args.a3m, root)
+        if a3m.suffix.lower() != ".a3m":
+            raise SystemExit(f"refusing non-a3m MSA {a3m}; do not pass Stockholm files")
         logger.warning(
             "using AF2 a3m %s; OF3 will cap species-less MSAs at ~600 rows",
             a3m,
         )
-    if a3m.suffix.lower() != ".a3m":
-        raise SystemExit(f"refusing non-a3m MSA {a3m}; do not pass Stockholm files")
-    logger.info("msa_source=%s a3m=%s n_sequences=%d", source, a3m, count_a3m_sequences(a3m))
-    src_query = load_source_query(root)
-    sequence = sequence_from_query(src_query)
-    dest_mem = stage_membrane_assets(root, assets_dir)
-    ensure_usalign(root)
-    query_path, msa_path = write_query_files(dest_mem, sequence, a3m)
-    logger.info("wrote %s and %s (a3m=%s)", query_path, msa_path, a3m)
+        sequence = sequence_from_query(load_source_query(root))
+        _, msa_path = write_query_files(dest_mem, sequence, a3m)
+        logger.info("msa_source=af2 a3m=%s n_sequences=%d", a3m, count_a3m_sequences(a3m))
     if args.skip_featurize:
         return 0
     confornets_root = root / "third_party" / "confornets"
+    old_batch = dest_mem / "batch" / f"{TARGET_ID}.pt"
+    if old_batch.is_file():
+        backup = dest_mem / "batch" / f"{TARGET_ID}.af2.pt"
+        shutil.copy2(old_batch, backup)
+        logger.info("backed up previous batch to %s", backup)
     batch_path = featurize_batches(msa_path, dest_mem / "batch", confornets_root)
     logger.info("wrote %s", batch_path)
     if not args.skip_verify:
-        verify_batch(batch_path, confornets_root)
+        verify_batch(
+            batch_path,
+            confornets_root,
+            min_msa_rows=int(args.min_msa_rows) if source == "colabfold" else None,
+        )
     return 0
 
 
