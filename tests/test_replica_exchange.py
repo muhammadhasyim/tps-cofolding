@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 
@@ -412,18 +413,18 @@ def test_batched_even_sweep_matches_serial_swap() -> None:
 
     serial_apply = make_replicas()
     batched_apply = make_replicas()
-    rng_serial = random.Random(7)
-    rng_batched = random.Random(7)
+    uniforms = torch.tensor([0.11, 0.42, 0.93], dtype=torch.float64)
     serial_accepted: list[bool] = []
-    for start in pair_starts:
-        accepted, _ = attempt_replica_swap(
-            serial_apply[start],
-            serial_apply[start + 1],
-            explore_bias=None,
-            cv_fn=_terminal_x_cv,
-            evaluate_fn=lambda bias, cv: bias.evaluate(cv),
-            rng=rng_serial,
-        )
+    for start, log_a, u in zip(pair_starts, serial_logs, uniforms.tolist(), strict=True):
+        accepted = True if log_a >= 0.0 else math.log(u) < log_a
+        if accepted:
+            left = serial_apply[start]
+            right = serial_apply[start + 1]
+            left.path, right.path = right.path, left.path
+            left.cv_committed, right.cv_committed = (
+                right.cv_committed,
+                left.cv_committed,
+            )
         serial_accepted.append(accepted)
     batched_results = attempt_replica_swaps_batched(
         batched_apply,
@@ -431,7 +432,8 @@ def test_batched_even_sweep_matches_serial_swap() -> None:
         explore_bias=None,
         cv_fn=_terminal_x_cv,
         evaluate_fn=lambda bias, cv: bias.evaluate(cv),
-        rng=rng_batched,
+        rng=random.Random(7),
+        uniforms=uniforms,
     )
     assert [accepted for _, accepted, _ in batched_results] == serial_accepted
     for left, right in zip(serial_apply, batched_apply, strict=True):

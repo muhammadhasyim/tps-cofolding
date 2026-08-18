@@ -100,9 +100,19 @@ class GaussianRegrowKernel:
         noise_scale: float = 1.0,
         guide_fn=None,
     ) -> TPSPath:
-        del batch_size, score_scale, noise_scale
-        self.seed += 1
-        return _gaussian_path(n_steps=self.n_steps, seed=self.seed, guide=None)
+        del score_scale, noise_scale, guide_fn
+        paths = []
+        for _ in range(int(batch_size)):
+            self.seed += 1
+            paths.append(_gaussian_path(n_steps=self.n_steps, seed=self.seed, guide=None))
+        if int(batch_size) == 1:
+            return paths[0]
+        return TPSPath(
+            trajectory=torch.cat([p.trajectory for p in paths], dim=1),
+            sigmas=paths[0].sigmas,
+            step_eps=torch.cat([p.step_eps for p in paths], dim=1),
+            step_noise_var=paths[0].step_noise_var,
+        )
 
 
     def generate_suffix(
@@ -131,14 +141,14 @@ class GaussianRegrowKernel:
 def test_lambda_zero_gives_zero_rn() -> None:
     z = torch.zeros(1, 2, 3)
     path = _gaussian_path(seed=1, guide=GuideField(0.0), z=z)
-    assert guided_log_rn(path, z, GuideField(0.0), noise_scale=1.0) == 0.0
+    assert float(guided_log_rn(path, z, GuideField(0.0), noise_scale=1.0)) == 0.0
 
 
 def test_guided_log_rn_matches_gaussian_density() -> None:
     z = torch.ones(1, 2, 3)
     guide = GuideField(lambda0=0.4, window=(0.0, 1.0))
     path = _gaussian_path(seed=3, guide=guide, z=z)
-    got = guided_log_rn(path, z, guide, noise_scale=1.0)
+    got = float(guided_log_rn(path, z, guide, noise_scale=1.0))
     brute = 0.0
     for m in range(path.n_steps):
         q = float(path.sigmas[m] ** 2 - path.sigmas[m + 1] ** 2)
@@ -156,7 +166,7 @@ def test_live_rollout_lambda_matches_offline() -> None:
     z = torch.randn(1, 2, 3)
     guide = GuideField(lambda0=0.25, window=(0.0, 1.0))
     path = _gaussian_path(seed=9, guide=guide, z=z)
-    offline = guided_log_rn(path, z, guide, noise_scale=1.0)
+    offline = float(guided_log_rn(path, z, guide, noise_scale=1.0))
     live = 0.0
     for m in range(path.n_steps):
         q = float(path.sigmas[m] ** 2 - path.sigmas[m + 1] ** 2)
@@ -221,17 +231,17 @@ def test_sequential_new_terminal_guide_breaks_antisymmetry() -> None:
     z_j = left_path.terminal
     # Correct forward uses old terminals.
     log_fwd = (
-        guided_log_rn(new_left, z_i, guide, noise_scale=c)
-        - guided_log_rn(left_path, new_right.terminal, guide, noise_scale=c)
-        + guided_log_rn(new_right, z_j, guide, noise_scale=c)
-        - guided_log_rn(right_path, new_left.terminal, guide, noise_scale=c)
+        float(guided_log_rn(new_left, z_i, guide, noise_scale=c))
+        - float(guided_log_rn(left_path, new_right.terminal, guide, noise_scale=c))
+        + float(guided_log_rn(new_right, z_j, guide, noise_scale=c))
+        - float(guided_log_rn(right_path, new_left.terminal, guide, noise_scale=c))
     )
     # Buggy reverse: right side was guided by t(new_left) instead of t(old left).
     log_rev_wrong = (
-        guided_log_rn(left_path, new_right.terminal, guide, noise_scale=c)
-        - guided_log_rn(new_left, z_i, guide, noise_scale=c)
-        + guided_log_rn(right_path, new_left.terminal, guide, noise_scale=c)
-        - guided_log_rn(new_right, new_left.terminal, guide, noise_scale=c)
+        float(guided_log_rn(left_path, new_right.terminal, guide, noise_scale=c))
+        - float(guided_log_rn(new_left, z_i, guide, noise_scale=c))
+        + float(guided_log_rn(right_path, new_left.terminal, guide, noise_scale=c))
+        - float(guided_log_rn(new_right, new_left.terminal, guide, noise_scale=c))
     )
     assert abs(log_fwd + log_rev_wrong) > 1e-4
 

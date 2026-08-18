@@ -21,6 +21,7 @@ from tps_cofolding.evaluation.tps.loop import (
     _DEFAULT_SIGMA_A,
     _DEFAULT_SIGMA_B,
     _cv_batch,
+    _device_uniforms,
     _is_reactive,
     _metropolis_mask,
     _sample_shoot_index,
@@ -155,6 +156,50 @@ class ScaledExploreBias:
             )
         factor = batch_fn(cv_old, cv_new)
         return factor ** scale
+
+    def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
+        """``bias_scale * V(cv)`` on ``(P, D)`` CVs, shape ``(P,)``.
+
+        Uses the inner ``evaluate_batch`` when present (torch OPES). Mocks and
+        other scalar inners fall back to stacked ``evaluate``.
+        """
+        from tps_cofolding.physics.bias.walls import CompositeBias
+
+        scale = float(self.bias_scale)
+        if isinstance(self.inner, CompositeBias):
+            main_cv = cv[..., : int(self.inner.main_ndim)]
+            ev = getattr(self.inner.main, "evaluate_batch", None)
+            if callable(ev):
+                val = ev(main_cv) * scale
+            else:
+                val = torch.stack(
+                    [
+                        _as_bias_value_tensor(self.inner.main.evaluate(main_cv[i]), device=cv.device)
+                        * scale
+                        for i in range(int(cv.shape[0]))
+                    ],
+                )
+            if self.inner.walls:
+                wall_vals = []
+                for i in range(int(cv.shape[0])):
+                    wsum = torch.zeros((), dtype=val.dtype, device=val.device)
+                    for wall in self.inner.walls:
+                        wv = wall.evaluate(cv[i])
+                        if not isinstance(wv, torch.Tensor):
+                            wv = torch.as_tensor(wv, dtype=val.dtype, device=val.device)
+                        wsum = wsum + wv.reshape(())
+                    wall_vals.append(wsum)
+                val = val + torch.stack(wall_vals)
+            return val
+        ev = getattr(self.inner, "evaluate_batch", None)
+        if callable(ev):
+            return ev(cv) * scale
+        return torch.stack(
+            [
+                _as_bias_value_tensor(self.inner.evaluate(cv[i]), device=cv.device) * scale
+                for i in range(int(cv.shape[0]))
+            ],
+        )
 
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         self.inner.update(cv_committed, mc_step)
@@ -374,6 +419,10 @@ def _leading_cv_for_bias(
         return cv
     n_lead = int(leading_ndim)
     if isinstance(cv, torch.Tensor):
+        if cv.ndim >= 2:
+            if int(cv.shape[-1]) <= n_lead:
+                return cv
+            return cv[..., :n_lead]
         flat = cv.detach().reshape(-1)
         if flat.numel() <= n_lead:
             return cv
@@ -838,20 +887,28 @@ def attempt_replica_swap(
     return accepted, log_accept
 
 
+def _replica_path_device(replicas: Sequence[ReplicaState]) -> torch.device:
+    if not replicas:
+        return torch.device("cpu")
+    return replicas[0].path.trajectory.device
+
+
 def _path_stat_sum_vectors(
     replicas: Sequence[ReplicaState],
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Stack path ``(E, L, Q, D)`` sums as ``(R,)`` tensors."""
-    rows: list[tuple[float, float, float, float]] = []
+    """Stack path ``(E, L, Q, D)`` sums as ``(R,)`` tensors on the path device."""
+    device = _replica_path_device(replicas)
+    if not replicas:
+        empty = torch.zeros(0, dtype=torch.float64, device=device)
+        return empty, empty, empty, empty
+    rows: list[torch.Tensor] = []
     for replica in replicas:
-        sums = replica.path.stat_sums()
+        sums = replica.path.stat_sum_tensors()
         if sums is None:
-            rows.append((0.0, 0.0, 0.0, 0.0))
+            rows.append(torch.zeros(4, dtype=torch.float64, device=device))
         else:
-            rows.append(
-                (sums.eps_quadratic, sums.linear, sums.quadratic, sums.noise_dof),
-            )
-    stacked = torch.tensor(rows, dtype=torch.float64)
+            rows.append(torch.stack(list(sums)))
+    stacked = torch.stack(rows, dim=0)
     return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
 
 
@@ -860,20 +917,23 @@ def _tempering_swap_log_accepts(
     pair_starts: Sequence[int],
 ) -> torch.Tensor:
     """``Δlog W`` for each neighbor pair from stacked ``(E, L, Q, D)``."""
+    device = _replica_path_device(replicas)
     if not pair_starts:
-        return torch.zeros(0, dtype=torch.float64)
+        return torch.zeros(0, dtype=torch.float64, device=device)
     for start in pair_starts:
         _assert_tempering_swap_stats(replicas[start], replicas[start + 1])
     eps, linear, quadratic, dof = _path_stat_sum_vectors(replicas)
     gamma = torch.tensor(
         [float(rep.config.tempering_params[0]) for rep in replicas],
         dtype=torch.float64,
+        device=device,
     )
     noise = torch.tensor(
         [float(rep.config.tempering_params[1]) for rep in replicas],
         dtype=torch.float64,
+        device=device,
     )
-    left = torch.tensor(list(pair_starts), dtype=torch.long)
+    left = torch.tensor(list(pair_starts), dtype=torch.long, device=device)
     right = left + 1
 
     def _w(
@@ -928,6 +988,61 @@ def _eq3_bias_vanishes(
     return all(math.isclose(scale, scales[0], rel_tol=0.0, abs_tol=1e-15) for scale in scales)
 
 
+def _as_bias_value_tensor(value: object, *, device: torch.device) -> torch.Tensor:
+    if isinstance(value, torch.Tensor):
+        return value.reshape(()).to(dtype=torch.float64)
+    return torch.as_tensor(value, dtype=torch.float64, device=device)
+
+
+def _explore_scale(bias: EnhancedSamplingBias | None) -> float:
+    if isinstance(bias, ScaledExploreBias):
+        return float(bias.bias_scale)
+    return 1.0
+
+
+def _unwrap_explore(bias: EnhancedSamplingBias | None) -> EnhancedSamplingBias | None:
+    if isinstance(bias, ScaledExploreBias):
+        return bias.inner
+    return bias
+
+
+def _bias_value_tensor(
+    bias: EnhancedSamplingBias | None,
+    cv: torch.Tensor,
+    *,
+    evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None,
+    leading_ndim: int | None,
+) -> torch.Tensor:
+    """Scalar or batched ``V(cv)`` as a tensor on ``cv.device``."""
+    device = cv.device
+    if bias is None:
+        if cv.ndim >= 2:
+            return torch.zeros(cv.shape[0], dtype=torch.float64, device=device)
+        return torch.zeros((), dtype=torch.float64, device=device)
+    bias_cv = cv if _bias_uses_full_cv(bias) else _leading_cv_for_bias(cv, leading_ndim=leading_ndim)
+    if evaluate_fn is not None:
+        if isinstance(bias_cv, torch.Tensor) and bias_cv.ndim >= 2 and bias_cv.shape[0] > 1:
+            rows = [
+                _as_bias_value_tensor(evaluate_fn(bias, bias_cv[i]), device=device)
+                for i in range(int(bias_cv.shape[0]))
+            ]
+            return torch.stack(rows)
+        return _as_bias_value_tensor(evaluate_fn(bias, bias_cv), device=device)
+    ev_batch = getattr(bias, "evaluate_batch", None)
+    if callable(ev_batch) and isinstance(bias_cv, torch.Tensor) and bias_cv.ndim >= 2:
+        return ev_batch(bias_cv).to(dtype=torch.float64).reshape(-1)
+    ev = getattr(bias, "evaluate", None)
+    if ev is None:
+        return torch.zeros((), dtype=torch.float64, device=device)
+    if isinstance(bias_cv, torch.Tensor) and bias_cv.ndim >= 2 and bias_cv.shape[0] > 1:
+        rows = [
+            _as_bias_value_tensor(ev(bias_cv[i]), device=device)
+            for i in range(int(bias_cv.shape[0]))
+        ]
+        return torch.stack(rows)
+    return _as_bias_value_tensor(ev(bias_cv), device=device)
+
+
 def _bias_swap_log_accepts(
     replicas: Sequence[ReplicaState],
     pair_starts: Sequence[int],
@@ -939,53 +1054,111 @@ def _bias_swap_log_accepts(
     aux_cv_names: tuple[str, ...] = (),
 ) -> torch.Tensor:
     """OneOPES Eq. 3 bias term for each neighbor pair from one CV batch."""
+    device = _replica_path_device(replicas)
     if not pair_starts:
-        return torch.zeros(0, dtype=torch.float64)
+        return torch.zeros(0, dtype=torch.float64, device=device)
     if _eq3_bias_vanishes(replicas, explore_bias):
-        return torch.zeros(len(pair_starts), dtype=torch.float64)
+        return torch.zeros(len(pair_starts), dtype=torch.float64, device=device)
     terminals = torch.cat(
         [_exchange_terminal(rep.path) for rep in replicas],
         dim=0,
     )
     cvs_batch = _cv_batch(cv_fn, terminals)
-    cvs = [cvs_batch[i] for i in range(int(cvs_batch.shape[0]))]
-    values: list[float] = []
+    left_idx = torch.tensor(list(pair_starts), dtype=torch.long, device=cvs_batch.device)
+    right_idx = left_idx + 1
+    kbt = torch.tensor(
+        [float(replicas[int(start)].config.kbt) for start in pair_starts],
+        dtype=torch.float64,
+        device=cvs_batch.device,
+    )
+    if bool((kbt <= 0).any()):
+        raise ValueError(f"replica kBT must be positive; got {kbt.tolist()}")
+
+    shared_inner = _unwrap_explore(explore_bias)
+    if shared_inner is None:
+        shared_inner = _shared_explore_inner(replicas)
+    has_aux = any(rep.auxiliary_biases for rep in replicas)
+    if (
+        shared_inner is not None
+        and not has_aux
+        and evaluate_fn is None
+        and hasattr(shared_inner, "evaluate_batch")
+    ):
+        v = _bias_value_tensor(
+            shared_inner,
+            cvs_batch,
+            evaluate_fn=None,
+            leading_ndim=leading_ndim,
+        )
+        scales = torch.tensor(
+            [
+                _explore_scale(
+                    explore_bias if explore_bias is not None else replicas[i].explore_bias,
+                )
+                for i in range(len(replicas))
+            ],
+            dtype=torch.float64,
+            device=v.device,
+        )
+        return (
+            (scales[left_idx] - scales[right_idx])
+            * (v[left_idx] - v[right_idx])
+            / kbt
+        )
+
+    values: list[torch.Tensor] = []
     for start in pair_starts:
         left = replicas[start]
         right = replicas[start + 1]
-        kbt = float(left.config.kbt)
-        if kbt <= 0.0:
-            raise ValueError(f"replica kBT must be positive; got {kbt}")
-        u_left_at_left = _replica_total_bias_from_cv(
-            left, cvs[start], evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
+        pair_cv = torch.stack([cvs_batch[start], cvs_batch[start + 1]], dim=0)
+        if left.auxiliary_biases or right.auxiliary_biases:
+            u_ll = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    left, pair_cv[0], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                ),
+                device=pair_cv.device,
+            )
+            u_lr = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    left, pair_cv[1], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                ),
+                device=pair_cv.device,
+            )
+            u_rl = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    right, pair_cv[0], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                ),
+                device=pair_cv.device,
+            )
+            u_rr = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    right, pair_cv[1], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                ),
+                device=pair_cv.device,
+            )
+            values.append((-u_lr + u_ll - u_rl + u_rr) / float(left.config.kbt))
+            continue
+        left_bias = explore_bias if explore_bias is not None else left.explore_bias
+        right_bias = explore_bias if explore_bias is not None else right.explore_bias
+        u_left = _bias_value_tensor(
+            left_bias, pair_cv, evaluate_fn=evaluate_fn, leading_ndim=leading_ndim,
         )
-        u_left_at_right = _replica_total_bias_from_cv(
-            left, cvs[start + 1], evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        u_right_at_left = _replica_total_bias_from_cv(
-            right, cvs[start], evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        )
-        u_right_at_right = _replica_total_bias_from_cv(
-            right, cvs[start + 1], evaluate_fn=evaluate_fn,
-            shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
+        u_right = _bias_value_tensor(
+            right_bias, pair_cv, evaluate_fn=evaluate_fn, leading_ndim=leading_ndim,
         )
         values.append(
-            (1.0 / kbt)
-            * (
-                -u_left_at_right
-                + u_left_at_left
-                - u_right_at_left
-                + u_right_at_right
-            ),
+            (-u_left[1] + u_left[0] - u_right[0] + u_right[1])
+            / float(left.config.kbt),
         )
-    return torch.tensor(values, dtype=torch.float64)
+    return torch.stack(values)
 
 
 def replica_swap_log_accepts(
@@ -1006,8 +1179,9 @@ def replica_swap_log_accepts(
         for start in _exchange_pair_starts(len(replicas), exchange_round=exchange_round)
         if _replica_pair_can_exchange(replicas[start], replicas[start + 1])
     ]
+    device = _replica_path_device(replicas)
     if not pair_starts:
-        return [], torch.zeros(0, dtype=torch.float64)
+        return [], torch.zeros(0, dtype=torch.float64, device=device)
     log_accept = _bias_swap_log_accepts(
         replicas,
         pair_starts,
@@ -1027,6 +1201,7 @@ def replica_swap_log_accepts(
             for start in pair_starts
         ],
         dtype=torch.bool,
+        device=log_accept.device,
     )
     path_terms = _tempering_swap_log_accepts(replicas, pair_starts)
     log_accept = log_accept + torch.where(
@@ -1049,7 +1224,9 @@ def replica_swap_log_accepts(
             )
             for start in pair_starts
         ]
-        log_accept = log_accept + torch.tensor(cond, dtype=torch.float64)
+        log_accept = log_accept + torch.tensor(
+            cond, dtype=torch.float64, device=log_accept.device,
+        )
     return pair_starts, log_accept
 
 
@@ -1065,6 +1242,7 @@ def attempt_replica_swaps_batched(
     aux_cv_names: tuple[str, ...] = (),
     path_density_fn: Callable[..., float] | None = None,
     terminal_reshoot_dgamma: float | None = None,
+    uniforms: torch.Tensor | None = None,
 ) -> list[tuple[int, bool, float]]:
     """Metropolis even/odd sweep; accepted disjoint pairs exchange path and CV."""
     rng = rng or random.Random()
@@ -1080,13 +1258,21 @@ def attempt_replica_swaps_batched(
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
     )
     results: list[tuple[int, bool, float]] = []
-    log_vals = [float(v) for v in log_accepts.detach().cpu().tolist()]
-    for start, log_accept in zip(pair_starts, log_vals, strict=True):
-        if log_accept >= 0.0:
-            accepted = True
-        else:
-            accepted = math.log(rng.random()) < log_accept
-        if accepted:
+    if not pair_starts:
+        return results
+    if uniforms is None:
+        uniforms = _device_uniforms(
+            (len(pair_starts),), log_accepts.device, log_accepts.dtype, rng,
+        )
+    else:
+        uniforms = uniforms.to(device=log_accepts.device, dtype=log_accepts.dtype)
+    accepted = (log_accepts >= 0) | (
+        torch.log(uniforms.clamp(min=1e-300)) < log_accepts
+    )
+    acc_host = accepted.tolist()
+    log_host = log_accepts.detach().tolist()
+    for start, acc, log_accept in zip(pair_starts, acc_host, log_host, strict=True):
+        if acc:
             left = replicas[start]
             right = replicas[start + 1]
             left.path, right.path = right.path, left.path
@@ -1094,7 +1280,7 @@ def attempt_replica_swaps_batched(
                 right.cv_committed,
                 left.cv_committed,
             )
-        results.append((start, accepted, log_accept))
+        results.append((start, bool(acc), float(log_accept)))
     return results
 
 
@@ -1217,18 +1403,64 @@ def _replica_accept_factors(
 ) -> torch.Tensor:
     """Per-replica Metropolis factors ``(R,)`` from (possibly scaled) explore biases."""
     r = cv_old.shape[0]
+    device = cv_old.device
+    if shooting_biases and all(b is not None for b in shooting_biases):
+        inners = [_unwrap_explore(b) for b in shooting_biases]
+        first = inners[0]
+        batch_fn = getattr(first, "compute_acceptance_factor_batch", None)
+        if (
+            first is not None
+            and callable(batch_fn)
+            and all(inner is first for inner in inners)
+        ):
+            scales = torch.tensor(
+                [_explore_scale(b) for b in shooting_biases],
+                dtype=torch.float64,
+                device=device,
+            )
+            old_b = cv_old
+            new_b = cv_new
+            if not _bias_uses_full_cv(shooting_biases[0]) and leading_ndim is not None:
+                old_b = cv_old[..., : int(leading_ndim)]
+                new_b = cv_new[..., : int(leading_ndim)]
+            from tps_cofolding.physics.bias.walls import CompositeBias
+
+            if isinstance(first, CompositeBias):
+                main_fn = getattr(first.main, "compute_acceptance_factor_batch", None)
+                if callable(main_fn):
+                    factor = main_fn(
+                        old_b[..., : int(first.main_ndim)],
+                        new_b[..., : int(first.main_ndim)],
+                    ) ** scales
+                    if first.walls:
+                        wall_factors = []
+                        for i in range(r):
+                            wf = torch.ones((), dtype=torch.float64, device=device)
+                            for wall in first.walls:
+                                part = wall.compute_acceptance_factor(cv_old[i], cv_new[i])
+                                if not isinstance(part, torch.Tensor):
+                                    part = torch.as_tensor(
+                                        part, dtype=torch.float64, device=device,
+                                    )
+                                wf = wf * part.reshape(())
+                            wall_factors.append(wf)
+                        factor = factor * torch.stack(wall_factors)
+                    return factor.to(dtype=torch.float64)
+            else:
+                return (batch_fn(old_b, new_b) ** scales).to(dtype=torch.float64)
+
     factors: list[torch.Tensor] = []
     for i in range(r):
         bias = shooting_biases[i]
         if bias is None:
-            factors.append(torch.ones((), dtype=torch.float64, device=cv_old.device))
+            factors.append(torch.ones((), dtype=torch.float64, device=device))
             continue
         old_i = _cv_for_shoot_bias(bias, cv_old[i], leading_ndim=leading_ndim)
         new_i = _cv_for_shoot_bias(bias, cv_new[i], leading_ndim=leading_ndim)
         factor = bias.compute_acceptance_factor(old_i, new_i)
         if not isinstance(factor, torch.Tensor):
-            factor = torch.tensor(float(factor), dtype=torch.float64, device=cv_old.device)
-        factors.append(factor.reshape(()).to(dtype=torch.float64))
+            factor = torch.as_tensor(factor, dtype=torch.float64, device=device)
+        factors.append(factor.reshape(()).to(dtype=torch.float64, device=device))
     return torch.stack(factors)
 
 
@@ -1496,8 +1728,11 @@ def _shoot_replicas_cross_batched(
             cv_new,
             leading_ndim=leading_ndim,
         )
-        metro, log_ratios = _metropolis_mask(factors, rng)
-        accepted_mask = [bool(metro[i] and basin_ok[i]) for i in range(r)]
+        metro, log_ratio_t = _metropolis_mask(factors, rng)
+        basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
+        accepted_t = metro & basin_t
+        accepted_mask = accepted_t.tolist()
+        log_ratios = log_ratio_t.detach().tolist()
 
     for r_idx, rep in enumerate(replicas):
         accepted = bool(accepted_mask[r_idx])
@@ -1522,7 +1757,7 @@ def _shoot_replicas_cross_batched(
             mc_step=mc_step,
             replica_idx=r_idx,
             accepted=accepted,
-            log_ratio=log_ratios[r_idx],
+            log_ratio=float(log_ratios[r_idx]),
         )
     if shared_deposit:
         _deposit_shared_explore_batch(

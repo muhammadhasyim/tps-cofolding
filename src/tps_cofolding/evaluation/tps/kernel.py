@@ -236,6 +236,26 @@ class TPSPath:
             noise_dof=_sum(self.step_noise_dof),
         )
 
+    def stat_sum_tensors(
+        self,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        """Path-summed ``(E, L, Q, D)`` as 0-dim tensors on the path device."""
+        if not (self.has_score_tempering_stats or self.has_joint_tempering_stats):
+            return None
+        device = self.trajectory.device
+
+        def _sum(tensor: torch.Tensor | None) -> torch.Tensor:
+            if tensor is None:
+                return torch.zeros((), dtype=torch.float64, device=device)
+            return tensor.to(dtype=torch.float64).sum()
+
+        return (
+            _sum(self.step_eps_quadratic),
+            _sum(self.step_score_linear),
+            _sum(self.step_score_quadratic),
+            _sum(self.step_noise_dof),
+        )
+
     @property
     def log_path_weight(self) -> float:
         """Legacy cumulative weight (noise-tempering; stale after exchange)."""

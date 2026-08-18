@@ -141,6 +141,23 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
     )
 
 
+def _device_uniforms(
+    shape: tuple[int, ...] | int,
+    device: torch.device,
+    dtype: torch.dtype,
+    rng: random.Random,
+) -> torch.Tensor:
+    """Draw ``U(0, 1)`` on ``device``, seeding the torch generator from ``rng``."""
+    seed = int(rng.getrandbits(63))
+    if device.type == "cpu":
+        gen = torch.Generator(device="cpu")
+        gen.manual_seed(seed)
+        return torch.rand(shape, generator=gen, dtype=dtype)
+    gen = torch.Generator(device=device)
+    gen.manual_seed(seed)
+    return torch.rand(shape, generator=gen, device=device, dtype=dtype)
+
+
 def _metropolis_accept_log_ratio(log_ratio: float, rng: random.Random) -> bool:
     """Metropolis accept from a host float log-ratio (no GPU sync)."""
     if log_ratio >= 0.0:
@@ -904,18 +921,23 @@ def _walker_accept_factors(
 def _metropolis_mask(
     factors: torch.Tensor,
     rng: random.Random,
-) -> tuple[list[bool], list[float]]:
-    """Per-walker Metropolis decisions from acceptance factors (host-side)."""
-    vals = factors.detach().cpu().tolist()
-    accepted: list[bool] = []
-    log_ratios: list[float] = []
-    for f in vals:
-        if f > 0.0:
-            lr = math.log(f)
-        else:
-            lr = float("-inf")
-        log_ratios.append(lr)
-        accepted.append(_metropolis_accept_log_ratio(lr, rng))
+    *,
+    uniforms: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-walker Metropolis decisions from acceptance factors on ``factors.device``."""
+    vals = factors.to(dtype=torch.float64)
+    log_ratios = torch.where(
+        vals > 0,
+        vals.log(),
+        vals.new_full(vals.shape, float("-inf")),
+    )
+    if uniforms is None:
+        uniforms = _device_uniforms(tuple(vals.shape), vals.device, vals.dtype, rng)
+    else:
+        uniforms = uniforms.to(device=vals.device, dtype=vals.dtype).reshape(vals.shape)
+    accepted = (log_ratios >= 0) | (
+        torch.log(uniforms.clamp(min=1e-300)) < log_ratios
+    )
     return accepted, log_ratios
 
 
@@ -1034,10 +1056,12 @@ def run_tps_walkers(
                 if use_bias:
                     cv_new = _cv_batch(cv_fn, cand_terminals)  # (R, D)
                     factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
-                    metro, log_ratios = _metropolis_mask(factors, rng)
-                    accepted_mask = [
-                        bool(metro[i] and basin_ok[i]) for i in range(R)
-                    ]
+                    metro, log_ratio_t = _metropolis_mask(factors, rng)
+                    basin_t = torch.tensor(
+                        basin_ok, device=metro.device, dtype=torch.bool,
+                    )
+                    accepted_mask = (metro & basin_t).tolist()
+                    log_ratios = log_ratio_t.detach().tolist()
                 else:
                     accepted_mask = list(basin_ok)
                     log_ratios = [0.0 if basin_ok[i] else float("-inf") for i in range(R)]
