@@ -68,7 +68,7 @@ export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
 export CUDA_VISIBLE_DEVICES="${GPU}"
 export BOLTZ_CACHE="${BOLTZ_CACHE:-/scratch/mh7373/.boltz}"
-export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-${ROOT}/.cache/torch_extensions_${RUN_TAG}}"
+export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-/scratch/mh7373/tps-cofolding/.cache/torch_extensions}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
 
@@ -95,6 +95,8 @@ fi
 export PYTHONPATH="${ROOT}/src:${ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 if [[ -n "${PIXI_PYTHON}" ]]; then
   PY=( "${PIXI_PYTHON}" )
+  # Raw env python does not activate pixi PATH; Triton needs ptxas.
+  export PATH="$(dirname "${PIXI_PYTHON}"):${PATH}"
 else
   PY=( pixi run --frozen -e default python )
 fi
