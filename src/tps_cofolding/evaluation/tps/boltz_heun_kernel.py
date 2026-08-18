@@ -51,6 +51,7 @@ class BoltzHeunKernel:
         batch_size: int = 1,
         score_scale: float = 1.0,
         noise_scale: float = 1.0,
+        guide_fn=None,
     ) -> TPSPath:
         """Full Boltz-2 denoising path from the Gaussian prior."""
         if batch_size != self._core.multiplicity:
@@ -66,6 +67,7 @@ class BoltzHeunKernel:
             start_step=0,
             score_scale=score_scale,
             noise_scale=noise_scale,
+            guide_fn=guide_fn,
         )
 
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
@@ -79,6 +81,7 @@ class BoltzHeunKernel:
         batch_size: int | None = None,
         noise_scale: float | torch.Tensor = 1.0,
         score_scale: float | torch.Tensor = 1.0,
+        guide_fn=None,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh stochastic draws."""
         del batch_size
@@ -87,13 +90,18 @@ class BoltzHeunKernel:
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")
+        seg_kwargs: dict = {
+            "noise_scale": noise_scale,
+            "score_scale": score_scale,
+            "schedule_power": self._schedule_power,
+        }
+        if guide_fn is not None:
+            seg_kwargs["guide_fn"] = guide_fn
         traj_frames, eps_list, r_list, t_list, meta_list = self._core.generate_segment(
             x_k,
             start_step,
             L,
-            noise_scale=noise_scale,
-            score_scale=score_scale,
-            schedule_power=self._schedule_power,
+            **seg_kwargs,
         )
         return path_from_boltz_segment(
             traj_frames,

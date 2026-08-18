@@ -1535,6 +1535,19 @@ def run_oneopes_study(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
     )
+    if replica_cfg.regrow_exchange is not None:
+        runner_kwargs["regrow_exchange"] = replica_cfg.regrow_exchange
+        rex = replica_cfg.regrow_exchange
+        logger.info(
+            "Regrow exchange enabled: mode=%s interval=%s pairs=%s "
+            "lambda_cold=%s lambda_hot=%s window=%s",
+            rex.mode,
+            rex.interval,
+            rex.pairs,
+            rex.guide_lambda_cold,
+            rex.guide_lambda_hot,
+            rex.guide_sigma_window,
+        )
     if path_mh_log_ratio_fn is not None:
         runner_kwargs["path_mh_log_ratio_fn"] = path_mh_log_ratio_fn
     if explore_biases is not None:

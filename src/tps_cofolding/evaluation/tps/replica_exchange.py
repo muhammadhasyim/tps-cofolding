@@ -37,7 +37,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     Replica0Sample,
     ReplicaCVSample,
 )
-from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, ReplicaConfig
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
 from tps_cofolding.physics.tilt import (
@@ -55,6 +55,7 @@ __all__ = [
     "ScaledExploreBias",
     "Replica0Sample",
     "ReplicaCVSample",
+    "RegrowExchangeConfig",
     "ReplicaConfig",
     "ReplicaState",
     "advance_oneopes_round",
@@ -485,28 +486,15 @@ def _path_stat_fields(replica: "ReplicaState") -> dict[str, float | None]:
     }
 
 
-def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
-    """``W_i(X_i) + W_j(X_j) - W_i(X_j) - W_j(X_i)`` across two joint rungs.
-
-    Valid across differing ``c`` because ``attempt_replica_swap`` exchanges whole
-    :class:`TPSPath` objects, i.e. the extended state ``(X, eta)``, so each
-    weight is a rescoring of a frozen noise realisation rather than a change of
-    variables through the Heun map.
-    """
+def _assert_tempering_swap_stats(left: "ReplicaState", right: "ReplicaState") -> None:
+    """Raise if a neighbour pair is missing the stats the cross term needs."""
     gi, ci = left.config.tempering_params
     gj, cj = right.config.tempering_params
     if math.isclose(gi, gj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(
         ci, cj, rel_tol=0.0, abs_tol=1e-12,
     ):
-        return 0.0
-    # Each cross term pairs one path's frozen statistics with one rung's
-    # ``(gamma, c)``, so the statistics a swap needs are set by the rungs alone:
-    # the variance channel whenever either rung tempers ``c``, and the drift
-    # channel whenever either rung's shift is non-zero. A pure temperature
-    # ladder has ``s = 0`` on every rung and so never needs ``(L_k, Q_k)``.
-    needs_variance_stats = any(
-        abs(c - 1.0) > 1e-15 for c in (ci, cj)
-    )
+        return
+    needs_variance_stats = any(abs(c - 1.0) > 1e-15 for c in (ci, cj))
     needs_drift_stats = any(
         abs(drift_shift_scale(score_scale=g, noise_scale=c)) > 1e-15
         for g, c in ((gi, ci), (gj, cj))
@@ -524,6 +512,23 @@ def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> flo
                 "step_score_linear / step_score_quadratic; got none "
                 f"(rungs ({gi}, {ci}) and ({gj}, {cj}))",
             )
+
+
+def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
+    """``W_i(X_i) + W_j(X_j) - W_i(X_j) - W_j(X_i)`` across two joint rungs.
+
+    Valid across differing ``c`` because ``attempt_replica_swap`` exchanges whole
+    :class:`TPSPath` objects, i.e. the extended state ``(X, eta)``, so each
+    weight is a rescoring of a frozen noise realisation rather than a change of
+    variables through the Heun map.
+    """
+    gi, ci = left.config.tempering_params
+    gj, cj = right.config.tempering_params
+    if math.isclose(gi, gj, rel_tol=0.0, abs_tol=1e-12) and math.isclose(
+        ci, cj, rel_tol=0.0, abs_tol=1e-12,
+    ):
+        return 0.0
+    _assert_tempering_swap_stats(left, right)
 
     def _w(state: "ReplicaState", gamma: float, c: float) -> float:
         return state.path.joint_tempering_log_weight(score_scale=gamma, noise_scale=c)
@@ -858,7 +863,7 @@ def _tempering_swap_log_accepts(
     if not pair_starts:
         return torch.zeros(0, dtype=torch.float64)
     for start in pair_starts:
-        _tempering_swap_log_path(replicas[start], replicas[start + 1])
+        _assert_tempering_swap_stats(replicas[start], replicas[start + 1])
     eps, linear, quadratic, dof = _path_stat_sum_vectors(replicas)
     gamma = torch.tensor(
         [float(rep.config.tempering_params[0]) for rep in replicas],
@@ -892,6 +897,37 @@ def _tempering_swap_log_accepts(
     )
 
 
+def _eq3_bias_vanishes(
+    replicas: Sequence[ReplicaState],
+    explore_bias: EnhancedSamplingBias | None,
+) -> bool:
+    """True when every replica sees the same V, so Eq. 3 is identically 0."""
+    if any(rep.auxiliary_biases for rep in replicas):
+        return False
+    scales: list[float] = []
+    inners: list[Any] = []
+    for replica in replicas:
+        bias = explore_bias if explore_bias is not None else replica.explore_bias
+        if bias is None:
+            scales.append(1.0)
+            inners.append(None)
+            continue
+        if isinstance(bias, ScaledExploreBias):
+            scales.append(float(bias.bias_scale))
+            inners.append(bias.inner)
+        else:
+            scales.append(1.0)
+            inners.append(bias)
+    if all(inner is None for inner in inners):
+        return True
+    if any(inner is None for inner in inners):
+        return False
+    first = inners[0]
+    if not all(inner is first for inner in inners):
+        return False
+    return all(math.isclose(scale, scales[0], rel_tol=0.0, abs_tol=1e-15) for scale in scales)
+
+
 def _bias_swap_log_accepts(
     replicas: Sequence[ReplicaState],
     pair_starts: Sequence[int],
@@ -905,14 +941,14 @@ def _bias_swap_log_accepts(
     """OneOPES Eq. 3 bias term for each neighbor pair from one CV batch."""
     if not pair_starts:
         return torch.zeros(0, dtype=torch.float64)
+    if _eq3_bias_vanishes(replicas, explore_bias):
+        return torch.zeros(len(pair_starts), dtype=torch.float64)
     terminals = torch.cat(
         [_exchange_terminal(rep.path) for rep in replicas],
         dim=0,
     )
-    cvs = [
-        cv_fn(terminals[i : i + 1])
-        for i in range(int(terminals.shape[0]))
-    ]
+    cvs_batch = _cv_batch(cv_fn, terminals)
+    cvs = [cvs_batch[i] for i in range(int(cvs_batch.shape[0]))]
     values: list[float] = []
     for start in pair_starts:
         left = replicas[start]
@@ -1747,21 +1783,25 @@ def _record_exchange_event(
     pair_start: int,
     accepted: bool,
     log_accept: float,
+    move: str = "exchange",
+    replica_pair: tuple[int, int] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     progress = state.progress
     progress.n_exchange += 1
     if accepted:
         progress.n_exchange_accepted += 1
     if state.event_stats is not None:
-        state.event_stats.append(
-            {
-                "step": mc_step,
-                "replica_pair": (pair_start, pair_start + 1),
-                "accepted": accepted,
-                "move": "exchange",
-                "log_ratio": log_accept,
-            },
-        )
+        event: dict[str, Any] = {
+            "step": mc_step,
+            "replica_pair": replica_pair if replica_pair is not None else (pair_start, pair_start + 1),
+            "accepted": accepted,
+            "move": move,
+            "log_ratio": log_accept,
+        }
+        if extra:
+            event.update(extra)
+        state.event_stats.append(event)
 
 
 def _maybe_collect_replica0(
@@ -1954,6 +1994,7 @@ def advance_oneopes_round(
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
+    regrow_exchange: RegrowExchangeConfig | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -2114,6 +2155,41 @@ def advance_oneopes_round(
             )
         state.exchange_round += 1
 
+    if (
+        regrow_exchange is not None
+        and int(regrow_exchange.interval) > 0
+        and mc_step % int(regrow_exchange.interval) == 0
+    ):
+        from tps_cofolding.evaluation.tps.regrow_exchange import run_regrow_exchange_pairs
+
+        for diag in run_regrow_exchange_pairs(
+            state.replicas,
+            kernel=kernel,
+            cfg=regrow_exchange,
+            cv_fn=cv_fn,
+            rng=rng,
+            exchange_round=state.exchange_round,
+            explore_bias=shared_for_exchange,
+            evaluate_fn=evaluate_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+        ):
+            _record_exchange_event(
+                state,
+                mc_step=mc_step,
+                pair_start=diag.pair[0],
+                accepted=diag.accepted,
+                log_accept=diag.log_accept,
+                move=f"regrow_{diag.mode}",
+                replica_pair=diag.pair,
+                extra={
+                    "log_bias": diag.log_bias,
+                    "log_path": diag.log_path,
+                    "k": diag.k,
+                    "import_hit": diag.import_hit,
+                },
+            )
+
     _maybe_collect_replica0(
         state,
         cv_fn,
@@ -2251,6 +2327,7 @@ def _run_oneopes_rounds(
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
+    regrow_exchange: RegrowExchangeConfig | None = None,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -2291,6 +2368,7 @@ def _run_oneopes_rounds(
             pg_ess_threshold=pg_ess_threshold,
             pg_ancestor_sampling=pg_ancestor_sampling,
             terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+            regrow_exchange=regrow_exchange,
         )
         if hooks is not None:
             hooks.after_round(state, rng)
@@ -2351,6 +2429,7 @@ def run_oneopes(
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
+    regrow_exchange: RegrowExchangeConfig | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -2410,6 +2489,7 @@ def run_oneopes(
         pg_ess_threshold=pg_ess_threshold,
         pg_ancestor_sampling=pg_ancestor_sampling,
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+        regrow_exchange=regrow_exchange,
     )
     return _oneopes_result_from_state(
         state,
@@ -2446,6 +2526,7 @@ def run_oneopes_batched(
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
     terminal_reshoot_dgamma: float | None = None,
+    regrow_exchange: RegrowExchangeConfig | None = None,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -2477,6 +2558,7 @@ def run_oneopes_batched(
             record_terminal_clash_count=record_terminal_clash_count,
             sparse_confidence_collector=sparse_confidence_collector,
             terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+            regrow_exchange=regrow_exchange,
         )
 
     configs = tuple(replica_configs)
@@ -2533,6 +2615,7 @@ def run_oneopes_batched(
         record_terminal_clash_count=record_terminal_clash_count,
         sparse_confidence_collector=sparse_confidence_collector,
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+        regrow_exchange=regrow_exchange,
     )
     return _oneopes_result_from_state(
         state,

@@ -289,6 +289,7 @@ class TPSForwardKernel(Protocol):
         batch_size: int = 1,
         score_scale: float | torch.Tensor = 1.0,
         noise_scale: float | torch.Tensor = 1.0,
+        guide_fn: object | None = None,
     ) -> TPSPath:
         ...
 
@@ -300,5 +301,6 @@ class TPSForwardKernel(Protocol):
         batch_size: int | None = None,
         score_scale: float | torch.Tensor = 1.0,
         noise_scale: float | torch.Tensor = 1.0,
+        guide_fn: object | None = None,
     ) -> TPSPath:
         ...

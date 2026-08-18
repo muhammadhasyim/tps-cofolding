@@ -864,13 +864,19 @@ def _cv_batch(
     cv_fn: Callable[[torch.Tensor], torch.Tensor],
     terminals: torch.Tensor,
 ) -> torch.Tensor:
-    """Evaluate ``cv_fn`` on each walker's terminal ``(R, N, 3) -> (R, D)``.
+    """Evaluate ``cv_fn`` on walker terminals ``(R, N, 3) -> (R, D)``.
 
-    Passes ``(1, N, 3)`` slices so CV functions match serial ``tps_step``
-    (which receives ``path.terminal`` with an explicit batch axis).
+    Uses one batched call when ``cv_fn`` returns a leading axis of size ``R``.
+    Falls back to ``(1, N, 3)`` slices for CVs that only handle a single
+    structure (matching serial ``tps_step``).
     """
+    n_walkers = int(terminals.shape[0])
+    raw = cv_fn(terminals)
+    batched = raw if isinstance(raw, torch.Tensor) else torch.as_tensor(raw)
+    if batched.ndim >= 1 and int(batched.shape[0]) == n_walkers:
+        return batched.reshape(n_walkers, -1)
     outs = [
-        cv_fn(terminals[i : i + 1]).reshape(-1) for i in range(terminals.shape[0])
+        cv_fn(terminals[i : i + 1]).reshape(-1) for i in range(n_walkers)
     ]
     return torch.stack(outs, dim=0)
 

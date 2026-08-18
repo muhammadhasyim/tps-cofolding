@@ -13,6 +13,7 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     DEFAULT_TARGET_KL,
     PROBE_GAMMAS,
     SYSTEM_SPECS,
+    apply_regrow_exchange,
     derive_dense_campaign,
     derive_oneopes_like_campaign,
     derive_probe_campaign,
@@ -26,6 +27,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
     validate_score_tempering_config,
 )
 from tps_cofolding.evaluation.tps.tempering_ladder import adjacent_score_rung_kl
+from scripts.dump_neighbour_rejection import neighbour_rejection_table
 from tps_cofolding.paths import repo_root
 
 
@@ -277,3 +279,57 @@ def test_derive_oneopes_like_chignolin_is_short_local_stack() -> None:
     assert committed["replicas"] == derived["replicas"]
     assert committed["bias"]["params"]["local_explore"] is True
     assert committed["study"]["terminal_reshoot_dgamma"] == pytest.approx(0.05)
+
+
+def test_neighbour_rejection_table_ignores_regrow_moves() -> None:
+    rows = neighbour_rejection_table(
+        [
+            {"move": "exchange", "replica_pair": (0, 1), "accepted": True},
+            {"move": "exchange", "replica_pair": (0, 1), "accepted": False},
+            {"move": "regrow_guided", "replica_pair": (0, 57), "accepted": True},
+        ]
+    )
+    assert rows == [
+        {"pair": [0, 1], "n_try": 2, "n_accept": 1, "accept": 0.5, "reject": 0.5},
+    ]
+
+
+def test_cryptic_explore_sibling_has_no_hill_cap() -> None:
+    path = (
+        repo_root()
+        / "data"
+        / "campaigns"
+        / "studies"
+        / "oneopes_cryptic_stochastic_heun_dense_explore.yaml"
+    )
+    assert path.is_file(), f"missing {path}"
+    campaign = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "regrow_exchange" not in (campaign.get("replicas") or {})
+    cfg = ReplicaExchangeConfig.from_dict(campaign["replicas"])
+    assert cfg.regrow_exchange is None
+    cap = (campaign.get("bias") or {}).get("params", {}).get("max_bias_height_kbt")
+    assert cap is None or float(cap) > 10.0
+    cryptic = yaml.safe_load(
+        (repo_root() / "data/campaigns/studies/oneopes_cryptic_stochastic_heun_dense.yaml").read_text(
+            encoding="utf-8",
+        )
+    )
+    assert [c["score_scale"] for c in campaign["replicas"]["configs"]] == [
+        c["score_scale"] for c in cryptic["replicas"]["configs"]
+    ]
+
+
+def test_committed_dense_yaml_has_no_regrow_block() -> None:
+    campaign = load_dense_campaign(root=repo_root())
+    assert "regrow_exchange" not in campaign["replicas"]
+    cfg = ReplicaExchangeConfig.from_dict(campaign["replicas"])
+    assert cfg.regrow_exchange is None
+
+
+def test_apply_regrow_exchange_parses() -> None:
+    campaign = load_dense_campaign(root=repo_root())
+    campaign = apply_regrow_exchange(campaign, mode="guided", guide_lambda_cold=0.05)
+    cfg = ReplicaExchangeConfig.from_dict(campaign["replicas"])
+    assert cfg.regrow_exchange is not None
+    assert cfg.regrow_exchange.mode == "guided"
+    assert cfg.regrow_exchange.pairs == ((0, -1),)

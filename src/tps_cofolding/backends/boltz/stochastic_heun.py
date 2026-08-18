@@ -149,13 +149,18 @@ def _affine_gamma_update(
     c_gate: float,
     mask: torch.Tensor | None,
     v_shift: torch.Tensor | None = None,
+    extra_shift: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``x + h v + (c²γ − 1) c_gate h v_shift + ΔW`` with Euler-style ``(L, Q)``.
+    """``x + h v + (c²γ − 1) c_gate h v_shift + extra_shift + ΔW``.
 
     ``v`` is the untempered map velocity. ``v_shift`` is the tempering
     direction and defaults to ``v``. Euler–Maruyama leaves them equal
     (exact EM weight). Stochastic Heun uses the trapezoid for ``v`` and
     the prefix-measurable predictor velocity for ``v_shift``.
+
+    ``extra_shift`` is a prefix-measurable guide (Mode G). It is added to
+    the position but stripped from the residual that feeds ``(L, Q)``, so
+    stored tempering weights stay those of the unguided kernel.
     """
     v = _apply_mask(v, mask)
     v_dir = v if v_shift is None else _apply_mask(v_shift, mask)
@@ -165,8 +170,9 @@ def _affine_gamma_update(
     gamma = as_scale_tensor(score_scale, batch=batch, like=x)
     c = as_scale_tensor(noise_scale, batch=batch, like=x)
     shift = drift_shift_scale(score_scale=gamma, noise_scale=c).view(batch, 1, 1)
-    x_next = mu_base + shift * d_k + dW
-    _residual, d_k, linear, quadratic = _lq_stats(x_next - mu_base, d_k, q, mask)
+    guide = torch.zeros_like(x) if extra_shift is None else _apply_mask(extra_shift, mask)
+    x_next = mu_base + shift * d_k + guide + dW
+    _residual, d_k, linear, quadratic = _lq_stats(x_next - mu_base - guide, d_k, q, mask)
     return x_next, d_k, linear, quadratic
 
 
@@ -182,6 +188,7 @@ def reverse_sde_euler_maruyama_step(
     c_gate: float = 1.0,
     z: torch.Tensor | None = None,
     mask: torch.Tensor | None = None,
+    extra_shift: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Euler–Maruyama of the λ-family reverse SDE in σ-time.
 
@@ -212,6 +219,7 @@ def reverse_sde_euler_maruyama_step(
         noise_scale=noise_scale,
         c_gate=float(c_gate),
         mask=mask,
+        extra_shift=extra_shift,
     )
     return x_next, base_eps, d_k, linear, quadratic
 
@@ -260,6 +268,7 @@ def reverse_sde_heun_corrector(
     noise_scale: Scale = 1.0,
     c_gate: float = 1.0,
     mask: torch.Tensor | None = None,
+    extra_shift: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Trapezoid corrector with the **same** ``ΔW`` as the predictor.
 
@@ -278,6 +287,7 @@ def reverse_sde_heun_corrector(
         c_gate=float(c_gate),
         mask=mask,
         v_shift=v0,
+        extra_shift=extra_shift,
     )
     base_eps = dW
     return x_next, base_eps, d_k, linear, quadratic
@@ -296,6 +306,7 @@ def reverse_sde_heun_step(
     c_gate: float = 1.0,
     z: torch.Tensor | None = None,
     mask: torch.Tensor | None = None,
+    extra_shift: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Stochastic Heun of the reverse SDE; Euler if ``σ' = 0`` or no denoise fn."""
     x_pred, v0, dW, h, q, z_out = reverse_sde_heun_predictor(
@@ -320,6 +331,7 @@ def reverse_sde_heun_step(
             c_gate=float(c_gate),
             z=z_out,
             mask=mask,
+            extra_shift=extra_shift,
         )
     denoised_1 = denoise(x_pred, float(sigma_next))
     v1 = reverse_sde_velocity(
@@ -336,6 +348,7 @@ def reverse_sde_heun_step(
         noise_scale=noise_scale,
         c_gate=float(c_gate),
         mask=mask,
+        extra_shift=extra_shift,
     )
     _dW, _z, base_eps = reverse_sde_brownian(
         x,
