@@ -35,6 +35,12 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     should_normalize_per_replica,
     write_pooled_reweight_fes,
 )
+from tps_cofolding.evaluation.tps.fes_box_occupancy import (
+    OccupancyFreezeHooks,
+    current_update_until,
+    parse_occupancy_freeze_config,
+    sync_occupancy_freeze,
+)
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
@@ -139,6 +145,11 @@ def resolve_numeric_bias_sigma(
     if sigma_param is None:
         return float(fallback)
     return float(sigma_param)
+
+
+def _fes_sigma_fallback(fes_cfg: dict[str, Any], default: float = 0.2) -> float:
+    raw = fes_cfg.get("dump_sigma", fes_cfg.get("sigma", default))
+    return resolve_numeric_bias_sigma(raw, cv_index=0, fallback=default)
 
 
 def resolve_integrator(
@@ -1433,6 +1444,24 @@ def run_oneopes_study(
             target_rounds,
         )
 
+    occupancy_cfg = parse_occupancy_freeze_config(campaign)
+    if occupancy_cfg is not None and initial_state is not None:
+        resume_occ = sync_occupancy_freeze(
+            r0_samples=initial_state.replica0_samples,
+            all_samples=initial_state.all_replica_samples,
+            explore_biases=explore_biases,
+            completed_round=int(initial_state.completed_round),
+            config=occupancy_cfg,
+            output_dir=out,
+        )
+        logger.info(
+            "Occupancy at resume round=%s r0=%.3f all_rung=%.3f frozen=%s",
+            int(initial_state.completed_round),
+            resume_occ.r0_occupancy,
+            resume_occ.all_rung_occupancy,
+            current_update_until(explore_biases) is not None,
+        )
+
     additional_rounds = max(0, target_rounds - (initial_state.completed_round if initial_state else 0))
 
     path_mh_log_ratio_fn = None
@@ -1526,7 +1555,7 @@ def run_oneopes_study(
     if initial_state is not None:
         runner_kwargs["initial_state"] = initial_state
 
-    hooks: CheckpointRoundHooks | None = None
+    hooks: CheckpointRoundHooks | OccupancyFreezeHooks | None = None
     if checkpoint_manager is not None and ckpt_settings.enabled:
         runtime = CheckpointRuntime(
             driver_rng=driver_rng,
@@ -1555,6 +1584,19 @@ def run_oneopes_study(
         fes_estimator = str(fes_cfg_live.get("estimator", "per_replica"))
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
+            if occupancy_cfg is not None:
+                try:
+                    sync_occupancy_freeze(
+                        r0_samples=getattr(state, "replica0_samples", ()) or (),
+                        all_samples=getattr(state, "all_replica_samples", ()) or (),
+                        explore_biases=explore_biases,
+                        completed_round=int(getattr(state, "completed_round", 0) or 0),
+                        config=occupancy_cfg,
+                        output_dir=out,
+                        checkpoint_dir=gen_dir,
+                    )
+                except Exception as exc:  # noqa: BLE001 — diagnostic only
+                    logger.warning("Checkpoint occupancy freeze failed: %s", exc)
             if dump_cvs:
                 try_write_replica0_cv_dump(
                     state.replica0_samples,
@@ -1593,15 +1635,11 @@ def run_oneopes_study(
                         stored_cv_names=stored_cv_names_live,
                         sample_cv_len=sample_cv_len,
                     )
-                    sigma_param = explore_params.get("sigma", 0.2)
-                    if isinstance(sigma_param, (list, tuple)):
-                        sigma_ckpt = (
-                            float(sigma_param[0])
-                            if cv_index == 0
-                            else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
-                        )
-                    else:
-                        sigma_ckpt = float(sigma_param)
+                    sigma_ckpt = resolve_numeric_bias_sigma(
+                        explore_params.get("sigma", 0.2),
+                        cv_index=cv_index,
+                        fallback=_fes_sigma_fallback(fes_live),
+                    )
                     fes_name = pooled_fes_filename(tempering_mode)
                     written = write_pooled_reweight_fes(
                         ckpt_samples,
@@ -1792,6 +1830,14 @@ def run_oneopes_study(
             runner_kwargs["initial_state"] = fresh_state
             runner_kwargs["n_rounds"] = additional_rounds
 
+    if occupancy_cfg is not None:
+        runner_kwargs["hooks"] = OccupancyFreezeHooks(
+            occupancy_cfg,
+            explore_biases,
+            out,
+            inner=runner_kwargs.get("hooks"),
+        )
+
     runner = run_oneopes_batched if int(n_walkers) > 1 else run_oneopes
     try:
         result = runner(**runner_kwargs)
@@ -1835,11 +1881,11 @@ def run_oneopes_study(
             stored_cv_names=stored_cv_names,
             sample_cv_len=sample_cv_len,
         )
-        sigma_param = explore_params.get("sigma", 0.2)
-        if isinstance(sigma_param, (list, tuple)):
-            sigma = float(sigma_param[0]) if cv_index == 0 else float(sigma_param[min(cv_index, len(sigma_param) - 1)])
-        else:
-            sigma = float(sigma_param)
+        sigma = resolve_numeric_bias_sigma(
+            explore_params.get("sigma", 0.2),
+            cv_index=cv_index,
+            fallback=_fes_sigma_fallback(fes_cfg if isinstance(fes_cfg, dict) else {}),
+        )
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
         try:
