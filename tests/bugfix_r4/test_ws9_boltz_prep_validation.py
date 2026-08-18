@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tps_cofolding.backends.boltz.boltz_prep_validation import (
-    ALL_ATOM_MODE_STAMP,
+    H_INVENTORY_STAMP,
     validate_h_inventory_stamp,
 )
 
@@ -19,7 +19,7 @@ def test_validate_h_inventory_stamp_ph_mismatch_raises(tmp_path) -> None:
         "pH": 7.0,
         "h_inventory_sha256": "abc123",
     }
-    (tmp_path / ALL_ATOM_MODE_STAMP).write_text(json.dumps(stamp))
+    (tmp_path / H_INVENTORY_STAMP).write_text(json.dumps(stamp))
     with pytest.raises(RuntimeError, match="pH"):
         validate_h_inventory_stamp(
             tmp_path,

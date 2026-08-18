@@ -21,7 +21,7 @@ def test_suite_plot_coverage_command_registered() -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["suite", "plot-coverage", "--help"])
     assert result.exit_code == 0, result.output
-    assert "--results-dir" in result.output
+    assert "results-dir" in result.output
 
 
 def test_suite_plot_coverage_lazy_imports_plot_helpers() -> None:

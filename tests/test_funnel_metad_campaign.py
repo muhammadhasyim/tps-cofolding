@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -22,8 +20,9 @@ from tps_cofolding.physics.bias.factory import bias_config_from_campaign, build_
     ["funnel_metad_1a9u.yaml", "funnel_metad_trypsin.yaml"],
 )
 def test_funnel_metad_campaign_yaml_parses(name: str) -> None:
-    path = Path("data/campaigns/studies") / name
-    assert path.is_file(), f"missing campaign {path}"
+    from tests.conftest import require_repo_path
+
+    path = require_repo_path(f"data/campaigns/studies/{name}")
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
     bias = bias_config_from_campaign(cfg)
     assert bias.cvs == ("funnel_proj", "funnel_radial")
@@ -58,6 +57,7 @@ def test_build_bias_accepts_funnel_wall_derived_cv() -> None:
             "kbt": 2.4943398,
             "pace": 1,
             "cvs": ["funnel_proj", "funnel_radial"],
+            "params": {"sigma": 0.2, "barrier": 50.0, "biasfactor": 10.0},
             "walls": [{"cv": "funnel_wall", "at": 0.0, "kappa": 100.0, "kind": "upper"}],
         },
         device="cpu",

@@ -165,7 +165,8 @@ class TestSuiteScoreCli:
         # path (and even individual filenames) across lines with padding
         # whitespace/box-drawing chars -- strip those before substring
         # matching so wrapping doesn't make this test flaky.
-        cleaned_output = re.sub(r"[\s│╭╮╰╯─]+", "", result.output)
+        cleaned_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+        cleaned_output = re.sub(r"[\s│╭╮╰╯─]+", "", cleaned_output)
         assert missing_scores_npz.name in cleaned_output
 
     def test_score_with_full_npz_metadata(self, tmp_path: Path) -> None:

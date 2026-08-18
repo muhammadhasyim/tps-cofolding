@@ -34,8 +34,10 @@ class LoopFakeKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
-        del batch_size
+        del batch_size, score_scale, noise_scale
         L = self.n_steps
         n_suffix = L - start_step
         frames = [x_k.unsqueeze(0)]
@@ -66,8 +68,10 @@ class ZeroStepKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
+        score_scale: float = 1.0,
+        noise_scale: float = 1.0,
     ) -> TPSPath:
-        del batch_size, start_step
+        del batch_size, start_step, score_scale, noise_scale
         return TPSPath(trajectory=x_k.unsqueeze(0), sigmas=torch.tensor([0.1]))
 
 

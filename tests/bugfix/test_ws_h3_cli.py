@@ -16,8 +16,9 @@ from tps_cofolding.cli.main import app
 
 
 def _clean_cli_output(output: str) -> str:
-    """Strip Click box-drawing chars so wrapped paths stay matchable."""
-    return re.sub(r"[\s│╭╮╰╯─]+", "", output)
+    """Strip ANSI and Click box-drawing chars so wrapped paths stay matchable."""
+    no_ansi = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return re.sub(r"[\s│╭╮╰╯─]+", "", no_ansi)
 
 
 def _write_x1_cache(path: Path, coords: np.ndarray) -> None:

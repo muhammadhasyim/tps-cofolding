@@ -266,7 +266,10 @@ def _fdt_prod_dof(name: str) -> float | None:
     root = repo_root()
     for target_id in SHOWCASE_TARGETS:
         if fdt_prod_yaml_path(target_id, root=root).name == name:
-            return 3.0 * float(resolve_n_real(target_id, root=root))
+            try:
+                return 3.0 * float(resolve_n_real(target_id, root=root))
+            except FileNotFoundError as exc:
+                pytest.skip(str(exc))
     return None
 
 

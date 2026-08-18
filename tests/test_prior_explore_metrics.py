@@ -26,6 +26,7 @@ from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
 from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
+from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
@@ -116,7 +117,7 @@ def test_compute_prior_explore_kpis_from_fake_state() -> None:
 
 def test_cv_tempering_campaign_pace_and_exchange_aligned() -> None:
     campaign = load_campaign_yaml(
-        repo_root() / "data/campaigns/studies/oneopes_alanine_cv_tempering.yaml",
+        require_repo_path("data/campaigns/studies/oneopes_alanine_cv_tempering.yaml"),
     )
     pace = int(campaign["bias"]["pace"])
     exchange = int(campaign["replicas"]["exchange_interval"])

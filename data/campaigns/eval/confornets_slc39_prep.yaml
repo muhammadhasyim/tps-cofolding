@@ -1,6 +1,7 @@
 system:
   boltz_yaml: data/boltz_yamls/confornets/slc39.yaml
   boltz_all_atom: false
+  use_msa_server: true
   boltz_model: boltz-2
   boltz_prep_dir: cache/boltz_prep/confornets
   device: cuda:0

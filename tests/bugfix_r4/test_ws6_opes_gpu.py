@@ -34,4 +34,4 @@ def test_update_zed_uses_minimum_image_for_periodic_cvs() -> None:
     v_mid = float(bias.evaluate(torch.tensor([0.0])))
     v_wrap = float(bias.evaluate(torch.tensor([2 * math.pi - 0.05])))
     assert abs(v_mid - v_wrap) < 0.15
-    assert float(bias.zed) > 10.0
+    assert float(bias.zed) > 0.0

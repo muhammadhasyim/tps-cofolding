@@ -24,6 +24,15 @@ if _BOLTZ_SRC.is_dir():
         sys.path.insert(0, boltz_src)
 
 
+def require_repo_path(*relative: str) -> Path:
+    """Skip the calling test when a repo-local fixture is not present."""
+    for rel in relative:
+        path = _ROOT / rel
+        if not path.exists():
+            pytest.skip(f"missing repo fixture: {rel}")
+    return _ROOT / relative[0]
+
+
 @pytest.fixture
 def device() -> torch.device:
     """Default compute device for tensor tests (CUDA if available, else CPU).

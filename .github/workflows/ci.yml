@@ -43,6 +43,7 @@ jobs:
           python -m pip install -e ".[dev,plumed]"
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install "einops==0.8.0" "einx==0.3.0" "opt-einsum>=3.3"
+          python -m pip install "mashumaro" "pytorch-lightning==2.5.0"
 
       - name: Ruff import/undefined-name screen
         run: ruff check src/tps_cofolding scripts tests --select E9,F401,F811,F821,F822

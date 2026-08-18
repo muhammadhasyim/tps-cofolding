@@ -119,10 +119,13 @@ def test_hypothesis_decay_false_when_flat() -> None:
 
 
 def test_manifest_paths_exist() -> None:
+    from tests.conftest import require_repo_path
+
     root = Path(__file__).resolve().parents[1]
     for rung in load_ladder():
         for rel in rung.pdb_paths:
-            assert (root / rel).is_file(), rel
+            require_repo_path(rel)
+        require_repo_path(rung.query_json)
         assert (root / rung.query_json).is_file(), rung.query_json
 
 

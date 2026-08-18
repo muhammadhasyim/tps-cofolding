@@ -94,7 +94,7 @@ class TestRunIidBaseline:
 
         fake_coords = ref[None].astype(np.float32)
         with patch(
-            "tps_cofolding.evaluation.suite.baseline_runner.generate_structures",
+            "tps_cofolding.evaluation.tps_runner.generate_structures",
             return_value=fake_coords,
         ):
             path = run_iid_baseline(

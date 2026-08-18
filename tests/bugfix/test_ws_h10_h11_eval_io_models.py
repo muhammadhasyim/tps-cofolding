@@ -209,7 +209,9 @@ def test_compute_case_metrics_pb_valid_uses_rmsd_tau_mask(
 
 def test_atomic_write_json_writes_valid_json_atomically(tmp_path: Path) -> None:
     path = tmp_path / "state.json"
-    tps_runner.atomic_write_json(path, {"step": 3, "ok": True})
+    from tps_cofolding.utils.atomic_json import atomic_write_json
+
+    atomic_write_json(path, {"step": 3, "ok": True})
     assert path.is_file()
     assert json.loads(path.read_text(encoding="utf-8")) == {"ok": True, "step": 3}
     assert not path.with_suffix(".json.tmp").exists()
@@ -272,13 +274,13 @@ def test_resolve_topo_npz_from_prep_dir_and_yaml() -> None:
         }
     }
     got = _kernel_build._resolve_topo_npz(cfg)
-    assert got == Path("cache/prep/demo/processed/structures/demo.npz")
+    assert got == Path("cache/prep/boltz_prep_demo/processed/structures/demo.npz")
 
 
 def test_resolve_topo_npz_from_data_benchmark_yaml() -> None:
     cfg = {"system": {"boltz_yaml": "data/benchmarks/mdd/demo.yaml"}}
     got = _kernel_build._resolve_topo_npz(cfg)
-    assert got == Path("cache/boltz_prep/mdd/demo/processed/structures/demo.npz")
+    assert got == Path("cache/boltz_prep/mdd/boltz_prep_demo/processed/structures/demo.npz")
 
 
 def test_resolve_topo_npz_raises_when_unresolvable() -> None:
@@ -325,7 +327,7 @@ def test_hydrogen_name_aliases_numeric_prefix_variants() -> None:
 
 
 def test_heavy_atom_name_aliases_deduplicates() -> None:
-    aliases = atom_naming.heavy_atom_name_aliases(" CA ")
+    aliases = atom_naming.heavy_atom_name_aliases("ALA", " CA ")
     assert aliases[0] == "CA"
     assert len(aliases) == len(set(aliases))
 

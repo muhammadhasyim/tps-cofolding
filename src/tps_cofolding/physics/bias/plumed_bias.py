@@ -56,11 +56,13 @@ _OPES_MODULE_METHODS = {"opes_metad", "opes_explore", "opes_multithermal"}
 _OPES_IO_DEFAULTS: dict[str, Any] = {
     "file": "KERNELS",
     "state_wfile": "STATE",
+    "state_wstride": 1,
 }
 
 _OPES_EXPANDED_IO_DEFAULTS: dict[str, Any] = {
     "file": "DeltaFs.data",
     "state_wfile": "STATE",
+    "state_wstride": 1,
 }
 
 # PLUMED METAD requires FILE= (HILLS trajectory).

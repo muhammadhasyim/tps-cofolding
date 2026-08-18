@@ -11,6 +11,7 @@ from tps_cofolding.io.boltz_npz_export import load_topo
 
 
 def test_load_topo_rejects_boltz1_connections_npz(tmp_path: Path) -> None:
+    pytest.importorskip("mashumaro")
     npz = tmp_path / "boltz1.npz"
     np.savez(
         npz,
