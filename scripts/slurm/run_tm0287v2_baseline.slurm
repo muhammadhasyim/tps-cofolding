@@ -15,8 +15,9 @@
 # Official unsteered OF3p baseline on TM_0287v2 (no ConforNet).
 set -euo pipefail
 
-ROOT="${ROOT:-/scratch/mh7373/tps-cofolding}"
-WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"
+_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/../.." && pwd)}"
+WT="${WT:-${ROOT}}"
 export MODE=baseline
 export NUM_SEEDS="${NUM_SEEDS:-20}"
 export NUM_SAMPLES="${NUM_SAMPLES:-5}"

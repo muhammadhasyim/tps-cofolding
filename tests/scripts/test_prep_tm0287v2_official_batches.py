@@ -128,3 +128,42 @@ def test_transfer_control_json_is_one_state() -> None:
     assert payload["frac_state_0"] == 0.0
     assert payload["both_boxes"] is False
     assert "6QV1_B" in payload["confornet_ckpt"]
+
+
+def test_launchers_default_wt_to_this_repo() -> None:
+    stale = "worktrees/tps-cofolding-tm0287v2-diversity"
+    paths = [
+        _REPO / "scripts" / "run_tm0287v2_official_diversity.sh",
+        _REPO / "scripts" / "submit_tm0287v2_official.sh",
+        _REPO / "scripts" / "slurm" / "run_tm0287v2_diversity.slurm",
+        _REPO / "scripts" / "slurm" / "run_tm0287v2_baseline.slurm",
+        _REPO / "scripts" / "slurm" / "run_tm0287v2_eval.slurm",
+    ]
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert stale not in text, path
+        assert 'WT="${WT:-${ROOT}}"' in text, path
+
+
+def test_memsave_slurm_is_l40s_sequential() -> None:
+    path = _REPO / "scripts" / "slurm" / "run_tm0287v2_diversity_memsave.slurm"
+    text = path.read_text(encoding="utf-8")
+    assert "#SBATCH --partition=l40s_public" in text
+    assert "#SBATCH --gres=gpu:l40s:1" in text
+    assert "MEM_SAVE=1" in text
+    assert "h200_public" not in text
+    assert 'WT="${WT:-${ROOT}}"' in text
+
+
+def test_submit_has_memsave_and_paper_gate() -> None:
+    text = (_REPO / "scripts" / "submit_tm0287v2_official.sh").read_text(encoding="utf-8")
+    assert "memsave)" in text
+    assert "run_tm0287v2_diversity_memsave.slurm" in text
+    assert "require_two_state_smoke" in text
+    assert 'paper)' in text
+
+
+def test_require_both_boxes_blocks_one_state(plot) -> None:
+    with pytest.raises(SystemExit):
+        plot.require_both_boxes({"both_boxes": False, "diversity_index": 0.0})
+    plot.require_both_boxes({"both_boxes": True, "diversity_index": 0.8})

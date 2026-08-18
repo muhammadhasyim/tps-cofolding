@@ -147,6 +147,14 @@ def rmsd_from_eval_pickle(path: Path, test_case: str = TARGET_ID) -> np.ndarray:
     return np.asarray(tc.rmsd[:, [i0, i1]], dtype=np.float64)
 
 
+def require_both_boxes(summary: dict[str, Any]) -> None:
+    """Refuse the 20-seed paper array until a smoke seed occupies both τ boxes."""
+    if not bool(summary.get("both_boxes")):
+        raise SystemExit(
+            "smoke seed does not occupy both 2 Å boxes; do not submit paper yet"
+        )
+
+
 def score_cloud(rmsd: np.ndarray, *, label: str, tau: float = TAU_A) -> dict[str, Any]:
     f0, f1 = two_state_fractions(rmsd, tau)
     return {

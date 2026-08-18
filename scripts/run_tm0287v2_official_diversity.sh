@@ -3,8 +3,9 @@
 # Does not load TM_0287v2_6QV1_B.pt.
 set -euo pipefail
 
-ROOT="${ROOT:-/scratch/mh7373/tps-cofolding}"
-WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"
+_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/.." && pwd)}"
+WT="${WT:-${ROOT}}"
 SCRATCH="${SCRATCH:-/scratch/mh7373}"
 ASSETS="${ASSETS:-${SCRATCH}/confornet_assets}"
 OUT="${OUT:-${WT}/outputs/tm0287v2_official}"

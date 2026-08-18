@@ -18,8 +18,9 @@
 # Array jobs set SEED=$SLURM_ARRAY_TASK_ID (one official seed directory each).
 set -euo pipefail
 
-ROOT="${ROOT:-/scratch/mh7373/tps-cofolding}"
-WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"
+_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/../.." && pwd)}"
+WT="${WT:-${ROOT}}"
 export MODE="${MODE:-diversity}"
 export NUM_RUNS="${NUM_RUNS:-1}"
 if [[ -n "${SLURM_ARRAY_TASK_ID:-}" && -z "${SEED:-}" ]]; then

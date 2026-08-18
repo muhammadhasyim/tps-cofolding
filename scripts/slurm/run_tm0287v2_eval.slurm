@@ -13,7 +13,9 @@
 # Official evaluate.py + 2D FES for diversity and/or baseline CIF clouds.
 set -euo pipefail
 
-WT="${WT:-/scratch/mh7373/worktrees/tps-cofolding-tm0287v2-diversity}"
+_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/../.." && pwd)}"
+WT="${WT:-${ROOT}}"
 export MODE=eval
 mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
