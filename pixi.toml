@@ -27,6 +27,13 @@ mpi4py = "*"
 tps-cofolding = { path = ".", editable = true }
 pytest = ">=7"
 hypothesis = ">=6"
+# third_party/boltz/pyproject.toml pins "numba==0.61.0", but that release
+# hard-fails on import ("Numba needs NumPy 2.1 or less") against the
+# numpy>=2.0,<2.3 pinned above. Pin numba explicitly here (a version that
+# supports numpy 2.0-2.3) so `pixi install` always resolves a working combo
+# instead of silently taking whatever `pip install -e third_party/boltz`
+# last happened to pull in.
+numba = ">=0.61.2,<0.62"
 
 [feature.gpu.system-requirements]
 cuda = "12.0"
@@ -170,7 +177,12 @@ protenix = { features = ["caches", "protenix"], no-default-feature = true }
 conformix = { features = ["caches", "conformix"], no-default-feature = true }
 
 [tasks]
-install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed]' && python -m pip install -e third_party/boltz"
+# --no-deps on the boltz install: third_party/boltz/pyproject.toml pins
+# "numpy>=1.26,<2.0" and "numba==0.61.0", both older than the pixi-pinned
+# numpy/numba above. Without --no-deps, pip "helpfully" downgrades numpy to
+# 1.26 (breaking every other pixi-managed package built against numpy 2.x)
+# and reinstalls the numba pin that can't import against numpy>=2.2.
+install-extras = "python -m pip install -e '.[boltz,allatom,analysis,cli,dev,plumed]' && python -m pip install --no-deps -e third_party/boltz"
 setup-of3p-assets = "bash scripts/setup_of3p_assets.sh"
 fetch-model-weights = "python scripts/fetch_model_weights.py"
 bootstrap-of3p = { cmd = "bash scripts/bootstrap_pixi_stack.sh of3p", cwd = "." }
