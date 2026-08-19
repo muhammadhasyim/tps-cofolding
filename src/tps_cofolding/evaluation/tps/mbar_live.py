@@ -10,9 +10,8 @@ import numpy as np
 import torch
 
 from tps_cofolding.evaluation.tps.mbar_states import solve_pooled_mbar
-from tps_cofolding.evaluation.tps.oneopes_fes import ReplicaCVSample, filter_replica_samples
+from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples
 from tps_cofolding.evaluation.tps.replica_exchange import OneOPESRunState, RoundHooks
-from tps_cofolding.physics.mbar import mbar_log_weights
 from tps_cofolding.physics.tilt import PathStatSums, joint_tempering_log_weight_from_sums
 
 __all__ = [

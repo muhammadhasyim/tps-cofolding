@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import numpy as np
 import pytest
@@ -17,7 +14,6 @@ from tps_cofolding.evaluation.tps.mbar_live import (
     compute_deposit_height_scales,
     deposit_log_weight,
     mbar_live_ready,
-    refresh_mbar_live,
     resolve_deposit_weight_mode,
 )
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
@@ -25,10 +21,8 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     unpack_run_state_payload,
 )
 from tps_cofolding.evaluation.tps.oneopes_fes import (
-    ReplicaCVSample,
     pooled_fes_out_path,
     resolve_fes_estimators,
-    write_pooled_reweight_fes,
 )
 from tps_cofolding.evaluation.tps.replica_exchange import OneOPESProgress, OneOPESRunState
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
