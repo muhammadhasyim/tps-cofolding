@@ -297,7 +297,19 @@ def build_multi_cv(
         ]
         if all(int(p.ndim) == 0 for p in tensors):
             return torch.stack(tensors)
-        stacked = torch.stack([p.reshape(-1) for p in tensors], dim=-1)
+        flats = [p.reshape(-1) for p in tensors]
+        widths = {int(p.shape[0]) for p in flats}
+        if len(widths) != 1:
+            if coords.dim() == 3 and int(coords.shape[0]) > 1:
+                return torch.stack(
+                    [_vector(coords[i]) for i in range(int(coords.shape[0]))],
+                    dim=0,
+                )
+            raise RuntimeError(
+                "multi-CV stack got mixed lengths "
+                + ", ".join(f"{int(p.shape[0])}" for p in flats)
+            )
+        stacked = torch.stack(flats, dim=-1)
         if coords.dim() == 2 or (coords.dim() == 3 and int(coords.shape[0]) == 1):
             return stacked.reshape(-1)
         return stacked

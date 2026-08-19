@@ -60,7 +60,7 @@ study:
     - 80
     dump_sigma:
     - 0.15
-    - 0.5
+    - 0.08
     grid_min: 0.0
     grid_max: 2.5
     n_bins: 100
@@ -78,7 +78,7 @@ study:
         grid_min: 1.5
         grid_max: 5.0
         n_bins: 100
-        sigma: 0.5
+        sigma: 0.08
       - cv: rmsd_to_holo
         grid_min: 0.0
         grid_max: 2.5
@@ -99,7 +99,7 @@ study:
         - 80
         sigma:
         - 0.15
-        - 0.5
+        - 0.08
         label: apo_rg_plane
       - cvs:
         - rmsd_to_apo
@@ -120,7 +120,7 @@ study:
   occupancy_freeze:
     enabled: true
     n_bins: 20
-    r0_threshold: 0.5
+    r0_threshold: 0.75
     check_interval: 10
 bias:
   engine: torch
@@ -136,10 +136,10 @@ bias:
     update_until: null
     sigma:
     - 0.15
-    - 0.5
+    - 0.08
     sigma_min:
     - 0.05
-    - 0.15
+    - 0.04
 replicas:
   mode: score_tempering
   exchange_interval: 1

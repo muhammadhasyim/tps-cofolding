@@ -34,11 +34,6 @@ study:
     keep_last: 12
     resume: auto
     exact: true
-  occupancy_freeze:
-    enabled: true
-    n_bins: 20
-    r0_threshold: 0.5
-    check_interval: 10
   native_cache_dir: cache/bm_targets/torchmd_all_atom
   fes:
     reweight_cv: d_asp3n_gly7o
@@ -97,6 +92,11 @@ study:
         - 0.12
         - 0.12
         label: calibrated_plane
+  occupancy_freeze:
+    enabled: true
+    n_bins: 20
+    r0_threshold: 0.75
+    check_interval: 10
 bias:
   engine: torch
   method: opes_explore

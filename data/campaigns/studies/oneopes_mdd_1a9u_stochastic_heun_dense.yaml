@@ -34,11 +34,6 @@ study:
     keep_last: 12
     resume: auto
     exact: true
-  occupancy_freeze:
-    enabled: true
-    n_bins: 20
-    r0_threshold: 0.5
-    check_interval: 10
   native_cache_dir: cache/bm_targets/mdd
   topo_npz: cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz
   reference_states:
@@ -61,7 +56,7 @@ study:
     - 80
     dump_sigma:
     - 0.15
-    - 10.0
+    - 5.0
     grid_min: 0.0
     grid_max: 2.5
     n_bins: 100
@@ -79,7 +74,7 @@ study:
         grid_min: 0.0
         grid_max: 160.0
         n_bins: 80
-        sigma: 10.0
+        sigma: 5.0
       profiles_2d:
       - cvs: *id001
         grid_min:
@@ -93,8 +88,13 @@ study:
         - 80
         sigma:
         - 0.15
-        - 10.0
+        - 5.0
         label: ligand_plane
+  occupancy_freeze:
+    enabled: true
+    n_bins: 20
+    r0_threshold: 0.75
+    check_interval: 10
 bias:
   engine: torch
   method: opes_explore
@@ -108,10 +108,10 @@ bias:
     max_bias_height_kbt: 1.0
     sigma:
     - 0.15
-    - 10.0
+    - 5.0
     sigma_min:
     - 0.05
-    - 2.0
+    - 1.5
 replicas:
   mode: score_tempering
   exchange_interval: 1
