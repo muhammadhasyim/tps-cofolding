@@ -4,14 +4,16 @@
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/.." && pwd)}"
-WT="${WT:-${ROOT}}"
+# Pin to this checkout. sbatch --export=ALL from another clone leaked
+# ROOT=/scratch/mh7373/tps-cofolding-git-ops and failed MSA in 2 s.
+ROOT="$(cd "${_SCRIPT_DIR}/.." && pwd)"
+WT="${ROOT}"
 SCRATCH="${SCRATCH:-/scratch/mh7373}"
 ASSETS="${ASSETS:-${SCRATCH}/confornet_assets}"
 TEST_CASE="${TEST_CASE:?TEST_CASE is required}"
 OUT="${OUT:-${WT}/outputs/membrane_paper_colabfold/${TEST_CASE}}"
-CKPT="${CKPT:-${ROOT}/.cache/openfold/of3-p2-155k.pt}"
-OF3P_PY="${OF3P_PY:-${ROOT}/.pixi/envs/of3p/bin/python}"
+CKPT="${ROOT}/.cache/openfold/of3-p2-155k.pt"
+OF3P_PY="${ROOT}/.pixi/envs/of3p/bin/python"
 MODE="${MODE:-diversity}"
 NUM_SAMPLES="${NUM_SAMPLES:-5}"
 NUM_STEPS="${NUM_STEPS:-200}"
@@ -36,7 +38,8 @@ if [[ ! -x "${OF3P_PY}" ]]; then
   echo "ERROR: of3p python missing: ${OF3P_PY}" >&2
   exit 2
 fi
-if [[ ! -f "${CKPT}" ]]; then
+# ColabFold fetch + featurize only need of3p python. Weights are for GPU diversity.
+if [[ "${MODE}" == "diversity" && ! -f "${CKPT}" ]]; then
   echo "ERROR: OF3p checkpoint missing: ${CKPT}" >&2
   exit 2
 fi
