@@ -16,8 +16,8 @@
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/../.." && pwd)}"
-WT="${WT:-${ROOT}}"
+ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"
+WT="${ROOT}"
 export MODE="${MODE:-diversity}"
 if [[ -n "${SLURM_ARRAY_TASK_ID:-}" && -z "${SEED:-}" ]]; then
   export SEED="${SLURM_ARRAY_TASK_ID}"

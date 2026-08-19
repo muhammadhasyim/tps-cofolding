@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -75,7 +77,7 @@ def test_submit_others_not_tm0287v2_array() -> None:
     text = (_REPO / "scripts" / "submit_membrane_official.sh").read_text(encoding="utf-8")
     assert "PF0708" in text or "other_membrane_test_cases" in text
     assert "--array=0-19" in text
-    assert "NUM_RECYCLES=0" in text
+    assert "NUM_RECYCLES:-0" in text
     assert "coord_mse" in text
     assert "run_membrane_diversity.slurm" in text
     assert "of3p python missing" in text
@@ -85,6 +87,75 @@ def test_submit_others_not_tm0287v2_array() -> None:
     assert 'TEST_CASE="${TEST_CASE:?TEST_CASE is required}"' in runner
     assert "--confornet-path" not in runner
     assert "--k-confornets 2" in runner
+    assert 'ROOT="$(cd "${_SCRIPT_DIR}/.." && pwd)"' in runner
+    assert 'ROOT="${ROOT:-' not in runner
+    assert 'CKPT="${ROOT}/.cache/openfold/of3-p2-155k.pt"' in runner
+    assert 'if [[ "${MODE}" == "diversity" && ! -f "${CKPT}" ]]' in runner
+    assert "--export=ALL" not in text
+    assert "SKIP_MSA" in text
+    assert "batches=local" in text
+    slurm_msa = (_REPO / "scripts" / "slurm" / "run_membrane_batches.slurm").read_text(
+        encoding="utf-8"
+    )
+    assert 'ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"' in slurm_msa
+    assert 'ROOT="${ROOT:-' not in slurm_msa
+
+
+def test_runner_ignores_leaked_root_and_skips_ckpt_outside_diversity(
+    tmp_path: Path,
+) -> None:
+    env = os.environ.copy()
+    env["ROOT"] = str(tmp_path / "tps-cofolding-git-ops")
+    env["WT"] = str(tmp_path / "tps-cofolding-git-ops")
+    env["CKPT"] = str(tmp_path / "missing.pt")
+    env["OF3P_PY"] = str(tmp_path / "missing-python")
+    env["MODE"] = "not-a-mode"
+    env["TEST_CASE"] = "PF0708"
+    proc = subprocess.run(
+        ["bash", str(_REPO / "scripts" / "run_membrane_official_diversity.sh")],
+        cwd=_REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "MODE must be batches|diversity|eval" in proc.stderr
+    assert "checkpoint missing" not in proc.stderr
+    assert "of3p python missing" not in proc.stderr
+
+
+def test_fetch_keeps_shallow_slc39_when_not_strict() -> None:
+    fetch = _load(
+        _REPO / "scripts" / "fetch_membrane_colabfold_msa.py",
+        "fetch_membrane_colabfold_msa",
+    )
+    msa = _REPO / "cache" / "of3p_msa" / "confornets" / "slc39" / "query_msa.json"
+    if not msa.is_file():
+        pytest.skip("slc39 ColabFold cache not present")
+    result = fetch.fetch_one(
+        _REPO,
+        "slc39",
+        min_rows=1024,
+        force=False,
+        skip_preflight=True,
+        settings_yaml=None,
+        write_query_only=False,
+        strict_min_rows=False,
+    )
+    assert result["n_sequences"] < 1024
+    assert result["shallow"] is True
+    with pytest.raises(SystemExit):
+        fetch.fetch_one(
+            _REPO,
+            "slc39",
+            min_rows=1024,
+            force=False,
+            skip_preflight=True,
+            settings_yaml=None,
+            write_query_only=False,
+            strict_min_rows=True,
+        )
 
 
 def test_one_seed_requires_test_case() -> None:

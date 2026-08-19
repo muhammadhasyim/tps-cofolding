@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sys
 from pathlib import Path
 
 from scripts.fetch_tm0287v2_colabfold_msa import (
@@ -66,6 +65,7 @@ def fetch_one(
     skip_preflight: bool,
     settings_yaml: Path | None,
     write_query_only: bool,
+    strict_min_rows: bool = False,
 ) -> dict:
     src = official_query_json(test_case, root)
     if not src.is_file():
@@ -108,15 +108,21 @@ def fetch_one(
     else:
         n = count_a3m_sequences(msa_path)
     logger.info("ColabFold MSA %s n_sequences=%d", msa_path, n)
-    if n < int(min_rows):
-        raise SystemExit(
-            f"{msa_path} has {n} sequences; need >= {min_rows} for 1024-row redraw"
+    shallow = n < int(min_rows)
+    if shallow:
+        msg = (
+            f"{msa_path} has {n} sequences; paper redraw wants >= {min_rows}. "
+            "Keeping the ColabFold MSA (some membrane targets are genuinely shallow)."
         )
+        if strict_min_rows:
+            raise SystemExit(msg)
+        logger.warning(msg)
     return {
         "target_id": test_case,
         "msa": str(msa_path),
         "n_sequences": n,
         "query_msa": str(msa_json),
+        "shallow": shallow,
     }
 
 
@@ -146,6 +152,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--all-others", action="store_true", help="The 14 proteins besides TM_0287v2")
     p.add_argument("--all", action="store_true", help="All 15 membrane proteins")
     p.add_argument("--min-rows", type=int, default=MIN_ROWS_FOR_REDRAW)
+    p.add_argument(
+        "--strict-min-rows",
+        action="store_true",
+        help="Abort a protein if ColabFold returns fewer than --min-rows (TM_0287v2 paper gate).",
+    )
     p.add_argument("--force", action="store_true")
     p.add_argument("--skip-preflight", action="store_true")
     p.add_argument("--msa-settings-yaml", type=Path, default=None)
@@ -178,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
                 skip_preflight=bool(args.skip_preflight),
                 settings_yaml=args.msa_settings_yaml,
                 write_query_only=bool(args.write_query_only),
+                strict_min_rows=bool(args.strict_min_rows),
             )
         )
     print(json.dumps(results, indent=2))

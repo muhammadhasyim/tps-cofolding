@@ -89,6 +89,7 @@ def featurize_one(
     min_msa_rows: int,
     skip_existing: bool,
     skip_verify: bool,
+    strict_min_rows: bool = False,
 ) -> Path:
     dest_mem = assets_dir / "membrane"
     out = dest_mem / "batch" / f"{test_case}.pt"
@@ -99,10 +100,16 @@ def featurize_one(
         raise FileNotFoundError(official_query_json(test_case, root))
     query_msa = official_colabfold_query_msa(root, test_case)
     n_raw = colabfold_row_count(query_msa, test_case)
+    verify_min = int(min_msa_rows)
     if n_raw < int(min_msa_rows):
-        raise SystemExit(
-            f"{query_msa} ColabFold npz has {n_raw} rows; need >= {min_msa_rows}"
+        msg = (
+            f"{query_msa} ColabFold npz has {n_raw} rows; paper redraw wants "
+            f">= {min_msa_rows}. Featurizing the real ColabFold MSA."
         )
+        if strict_min_rows:
+            raise SystemExit(msg)
+        logger.warning(msg)
+        verify_min = 1
     staged = dest_mem / f"query_msa_{test_case}.json"
     shutil.copy2(query_msa, staged)
     confornets_root = root / "third_party" / "confornets"
@@ -120,7 +127,7 @@ def featurize_one(
         verify_batch(
             batch_path,
             confornets_root,
-            min_msa_rows=int(min_msa_rows),
+            min_msa_rows=verify_min,
         )
     return batch_path
 
@@ -133,6 +140,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--all-others", action="store_true")
     p.add_argument("--all", action="store_true")
     p.add_argument("--min-msa-rows", type=int, default=MIN_COLABFOLD_ROWS)
+    p.add_argument(
+        "--strict-min-rows",
+        action="store_true",
+        help="Abort if a ColabFold MSA is shallower than --min-msa-rows.",
+    )
     p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--skip-featurize", action="store_true")
     p.add_argument("--skip-verify", action="store_true")
@@ -166,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
             min_msa_rows=int(args.min_msa_rows),
             skip_existing=bool(args.skip_existing),
             skip_verify=bool(args.skip_verify),
+            strict_min_rows=bool(args.strict_min_rows),
         )
     return 0
 

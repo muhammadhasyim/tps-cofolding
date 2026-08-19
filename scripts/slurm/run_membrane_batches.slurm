@@ -14,8 +14,8 @@
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${ROOT:-$(cd "${_SCRIPT_DIR}/../.." && pwd)}"
-WT="${WT:-${ROOT}}"
+ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"
+WT="${ROOT}"
 export MODE=batches
 mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
