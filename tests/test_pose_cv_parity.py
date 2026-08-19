@@ -14,7 +14,10 @@ from tps_cofolding.backends.boltz.cv_pose import (
     build_pose_cv_indexer,
     make_ligand_pocket_distance_cv,
     make_ligand_pose_rmsd_cv,
+    make_protein_ligand_contacts_cv,
 )
+from tps_cofolding.evaluation.tps.loop import _cv_batch
+from tps_cofolding.physics.bias.cv_registry import build_cv
 from tps_cofolding.evaluation.asbs_sampler_evaluator import (
     _ligand_pocket_dist_nm,
     _ligand_rmsd_mdd_style_nm,
@@ -182,3 +185,69 @@ def test_direct_pose_cvs_are_finite_at_reference() -> None:
     dist_a = float(make_ligand_pocket_distance_cv("ligand_pocket_dist", indexer)(x)) * _ANGSTROM_TO_NM
     assert rmsd_a == pytest.approx(0.0, abs=1e-6)
     assert dist_a >= 0.0
+
+
+def _two_pose_frames() -> tuple[torch.Tensor, object]:
+    ref = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [11.4, 0.0, 0.0],
+            [12.0, 1.0, 0.5],
+            [13.0, 0.5, -0.5],
+        ],
+        dtype=np.float64,
+    )
+    a = ref.copy()
+    b = ref.copy()
+    b[4:] += np.array([2.0, 0.4, -0.3])
+    structure = _make_test_structure(ref)
+    indexer = build_pose_cv_indexer(ref, structure=structure)
+    batch = torch.stack(
+        [
+            torch.as_tensor(a, dtype=torch.float64),
+            torch.as_tensor(b, dtype=torch.float64),
+        ],
+        dim=0,
+    )
+    return batch, indexer
+
+
+def test_ligand_pose_cvs_return_batch_vector() -> None:
+    """(B, N, 3) must return (B,) matching per-structure scalars."""
+    batch, indexer = _two_pose_frames()
+    pocket_fn = make_ligand_pocket_distance_cv("ligand_pocket_dist", indexer)
+    contact_fn = make_protein_ligand_contacts_cv("ligand_contacts", indexer)
+    rmsd_fn = make_ligand_pose_rmsd_cv("ligand_rmsd", indexer)
+    for fn in (pocket_fn, contact_fn, rmsd_fn):
+        out = fn(batch)
+        assert out.shape == (2,)
+        torch.testing.assert_close(out[0], fn(batch[0]))
+        torch.testing.assert_close(out[1], fn(batch[1]))
+
+
+def test_ligand_and_rmsd_to_state_stack_on_replica_batch() -> None:
+    """MEK1 dump_cvs mix: ligand CVs + rmsd_to_bound must stack on (R, N, 3).
+
+    Ligand factories used to squeeze to replica 0 (shape [1]) while
+    rmsd_to_state returned (R,), so build_multi_cv's stack died with
+    ``got [1] at entry 0 and [R] at entry 3``.
+    """
+    batch, indexer = _two_pose_frames()
+    pocket_fn = make_ligand_pocket_distance_cv("ligand_pocket_dist", indexer)
+    contact_fn = make_protein_ligand_contacts_cv("ligand_contacts", indexer)
+    lig_rmsd_fn = make_ligand_pose_rmsd_cv("ligand_rmsd", indexer)
+    state_fn = build_cv("rmsd_to_bound", reference_states={"bound": (batch[0], None)})
+
+    def _vector(coords: torch.Tensor) -> torch.Tensor:
+        parts = [pocket_fn(coords), contact_fn(coords), lig_rmsd_fn(coords), state_fn(coords)]
+        tensors = [p if p.ndim > 0 else p.reshape(()) for p in parts]
+        if all(int(p.ndim) == 0 for p in tensors):
+            return torch.stack(tensors)
+        return torch.stack([p.reshape(-1) for p in tensors], dim=-1)
+
+    out = _cv_batch(_vector, batch)
+    assert out.shape == (2, 4)
+    serial = torch.stack([_vector(batch[i]) for i in range(2)], dim=0)
+    torch.testing.assert_close(out, serial)

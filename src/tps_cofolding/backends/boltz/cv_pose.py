@@ -52,21 +52,53 @@ __all__ = [
 ]
 
 
-def _as_coords_2d(inp: torch.Tensor) -> torch.Tensor:
-    """Normalize ``(M, 3)`` or ``(1, M, 3)`` coordinate input."""
-    if inp.dim() == 3:
-        return inp[0]
-    if inp.dim() != 2:
-        raise ValueError(f"Expected coords (M, 3) or (1, M, 3), got shape {tuple(inp.shape)}")
-    return inp
+def _as_coords_n3(inp: torch.Tensor) -> torch.Tensor:
+    """Keep ``(M, 3)`` or ``(B, M, 3)``; reject other ranks."""
+    if inp.dim() in (2, 3):
+        return inp
+    raise ValueError(f"Expected coords (M, 3) or (B, M, 3), got shape {tuple(inp.shape)}")
+
+
+def _squeeze_pose_cv(values: torch.Tensor, coords: torch.Tensor) -> torch.Tensor:
+    """Scalar for one structure; ``(B,)`` when ``coords`` is a replica batch."""
+    if coords.dim() == 2 or (coords.dim() == 3 and int(coords.shape[0]) == 1):
+        return values.reshape(())
+    return values
+
+
+def _index_atoms(x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+    """Gather atoms from ``(M, 3)`` or ``(B, M, 3)``."""
+    if x.dim() == 2:
+        return x[idx]
+    return x[:, idx]
 
 
 def _nonfinite_cv_penalty(x: torch.Tensor, *, scale: float = 1e3) -> torch.Tensor:
+    if x.dim() == 3 and int(x.shape[0]) > 1:
+        return torch.full((int(x.shape[0]),), scale, device=x.device, dtype=x.dtype)
     return torch.full((), scale, device=x.device, dtype=x.dtype)
 
 
 def _zero_cv(x: torch.Tensor) -> torch.Tensor:
+    if x.dim() == 3 and int(x.shape[0]) > 1:
+        return torch.zeros(int(x.shape[0]), device=x.device, dtype=x.dtype)
     return torch.zeros((), device=x.device, dtype=x.dtype)
+
+
+def _pose_cv_from_tensor(
+    inp: torch.Tensor,
+    compute: Callable[[torch.Tensor], torch.Tensor],
+) -> torch.Tensor:
+    """Evaluate a pose CV on ``(M, 3)`` or ``(B, M, 3)``, with a nonfinite penalty."""
+    x = _as_coords_n3(inp)
+    if x.dim() == 2 or int(x.shape[0]) == 1:
+        x2 = x if x.dim() == 2 else x[0]
+        if not torch.isfinite(x2).all():
+            return _nonfinite_cv_penalty(x2)
+        return compute(x2)
+    out = compute(x)
+    finite = torch.isfinite(x).all(dim=(-1, -2))
+    return torch.where(finite, out, out.new_full(out.shape, 1e3))
 
 
 def is_heavy_atom_name(atom_name: str) -> bool:
@@ -146,33 +178,43 @@ def _kabsch_rotation_torch(
     """GPU-native Kabsch rotation for optimal superposition.
 
     Uses ``torch.linalg.svd`` for a proper rotation (det R = +1).
-    Inputs are ``(N, 3)`` tensors on any device/dtype.
+    Inputs are ``(N, 3)`` or ``(B, N, 3)`` tensors on any device/dtype.
 
     Returns
     -------
     tuple[Tensor, Tensor, Tensor]
-        ``(R, c_mob, c_ref)`` — rotation matrix (3, 3) and centres (3,) on the
-        same device as *mobile*.
+        ``(R, c_mob, c_ref)`` — rotation ``(3, 3)`` / ``(B, 3, 3)`` and centres
+        ``(3,)`` / ``(B, 3)`` on the same device as *mobile*.
     """
-    if mobile.shape[0] < 3:
+    batched = mobile.dim() == 3
+    if not batched:
+        mobile_b = mobile.unsqueeze(0)
+    else:
+        mobile_b = mobile
+    if int(mobile_b.shape[1]) < 3:
         raise ValueError("Kabsch alignment needs at least three points.")
-    c_mob = mobile.mean(dim=0)
-    c_ref = reference.mean(dim=0)
-    P = mobile - c_mob
-    Q = reference.to(device=mobile.device, dtype=mobile.dtype) - c_ref.to(mobile.device)
-    H = P.T @ Q   # (3, 3)
+    ref = reference.to(device=mobile.device, dtype=mobile.dtype)
+    if ref.dim() == 2:
+        ref_b = ref.unsqueeze(0).expand(mobile_b.shape[0], -1, -1)
+    else:
+        ref_b = ref
+    c_mob = mobile_b.mean(dim=1)
+    c_ref = ref_b.mean(dim=1)
+    p = mobile_b - c_mob.unsqueeze(1)
+    q = ref_b - c_ref.unsqueeze(1)
+    h = p.transpose(-1, -2) @ q
+    eye = torch.eye(3, device=h.device, dtype=h.dtype)
     try:
-        U, _, Vh = torch.linalg.svd(H)
+        u, _, vh = torch.linalg.svd(h)
     except torch.linalg.LinAlgError:
-        U, _, Vh = torch.linalg.svd(H + 1e-12 * torch.eye(3, device=H.device, dtype=H.dtype))
-    d = torch.linalg.det(Vh.T @ U.T).sign()
-    correction = torch.diag(torch.stack([
-        torch.ones((), device=d.device, dtype=d.dtype),
-        torch.ones((), device=d.device, dtype=d.dtype),
-        d,
-    ]))
-    R = Vh.T @ correction @ U.T
-    return R, c_mob, c_ref
+        u, _, vh = torch.linalg.svd(h + 1e-12 * eye)
+    d = torch.linalg.det(vh.transpose(-1, -2) @ u.transpose(-1, -2)).sign()
+    correction = eye.unsqueeze(0).expand(mobile_b.shape[0], -1, -1).clone()
+    correction[:, 2, 2] = d
+    rot = vh.transpose(-1, -2) @ correction @ u.transpose(-1, -2)
+    if batched:
+        return rot, c_mob, c_ref
+    return rot[0], c_mob[0], c_ref[0]
 
 
 def _kabsch_rotation(
@@ -596,11 +638,13 @@ def _ligand_displacement_from_funnel_anchor(
     x: torch.Tensor,
     indexer: PoseCVIndexer,
 ) -> torch.Tensor:
-    """Ligand COM minus funnel anchor (Å), shape ``(3,)``."""
+    """Ligand COM minus funnel anchor (Å), shape ``(3,)`` or ``(B, 3)``."""
     if len(indexer.ligand_idx) == 0:
+        if x.dim() == 3:
+            return torch.zeros(x.shape[0], 3, device=x.device, dtype=x.dtype)
         return torch.zeros(3, device=x.device, dtype=x.dtype)
     lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=x.device)
-    lig_com = x[lig_t].mean(dim=0)
+    lig_com = _index_atoms(x, lig_t).mean(dim=-2)
     anchor = torch.as_tensor(indexer.funnel_anchor, dtype=x.dtype, device=x.device)
     return lig_com - anchor
 
@@ -609,16 +653,16 @@ def funnel_proj_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Te
     """Axial ligand-COM progress along ``indexer.funnel_axis`` (PLUMED ``d1.z``)."""
     d = _ligand_displacement_from_funnel_anchor(x, indexer)
     axis = torch.as_tensor(indexer.funnel_axis, dtype=x.dtype, device=x.device)
-    return (d * axis).sum()
+    return _squeeze_pose_cv((d * axis).sum(dim=-1), x)
 
 
 def funnel_radial_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
     """Perpendicular ligand-COM distance from ``indexer.funnel_axis`` (PLUMED ``radius``)."""
     d = _ligand_displacement_from_funnel_anchor(x, indexer)
     axis = torch.as_tensor(indexer.funnel_axis, dtype=x.dtype, device=x.device)
-    axial = (d * axis).sum()
-    perp_sq = (d * d).sum() - axial * axial
-    return torch.sqrt(perp_sq.clamp(min=0.0) + 1e-24)
+    axial = (d * axis).sum(dim=-1)
+    perp_sq = (d * d).sum(dim=-1) - axial * axial
+    return _squeeze_pose_cv(torch.sqrt(perp_sq.clamp(min=0.0) + 1e-24), x)
 
 
 def funnel_wall_value(
@@ -661,10 +705,7 @@ def funnel_wall_radius_boundary(
 def make_funnel_proj_cv(name: str, indexer: PoseCVIndexer) -> Callable:
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return funnel_proj_from_coords(x, _idx)
+            return _pose_cv_from_tensor(inp, lambda x: funnel_proj_from_coords(x, _idx))
         x = _coords_torch(inp)[0]
         return funnel_proj_from_coords(x, _idx)
 
@@ -675,10 +716,7 @@ def make_funnel_proj_cv(name: str, indexer: PoseCVIndexer) -> Callable:
 def make_funnel_radial_cv(name: str, indexer: PoseCVIndexer) -> Callable:
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return funnel_radial_from_coords(x, _idx)
+            return _pose_cv_from_tensor(inp, lambda x: funnel_radial_from_coords(x, _idx))
         x = _coords_torch(inp)[0]
         return funnel_radial_from_coords(x, _idx)
 
@@ -721,16 +759,16 @@ def make_funnel_wall_cv(
 ) -> Callable:
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return funnel_wall_from_coords(
-                x,
-                _idx,
-                alpha=alpha,
-                zcc=zcc,
-                rcyl=rcyl,
-                cone_offset=cone_offset,
+            return _pose_cv_from_tensor(
+                inp,
+                lambda x: funnel_wall_from_coords(
+                    x,
+                    _idx,
+                    alpha=alpha,
+                    zcc=zcc,
+                    rcyl=rcyl,
+                    cone_offset=cone_offset,
+                ),
             )
         x = _coords_torch(inp)[0]
         return funnel_wall_from_coords(
@@ -752,34 +790,39 @@ def _ligand_displacement_from_host_com(
     x: torch.Tensor,
     indexer: PoseCVIndexer,
 ) -> torch.Tensor:
-    """Ligand COM minus protein Cα COM (Å), shape ``(3,)``."""
+    """Ligand COM minus protein Cα COM (Å), shape ``(3,)`` or ``(B, 3)``."""
     if len(indexer.ligand_idx) == 0 or len(indexer.protein_ca_idx) == 0:
+        if x.dim() == 3:
+            return torch.zeros(x.shape[0], 3, device=x.device, dtype=x.dtype)
         return torch.zeros(3, device=x.device, dtype=x.dtype)
     ca_t = torch.as_tensor(indexer.protein_ca_idx, dtype=torch.long, device=x.device)
     lig_t = torch.as_tensor(indexer.ligand_idx, dtype=torch.long, device=x.device)
-    host_com = x[ca_t].mean(dim=0)
-    lig_com = x[lig_t].mean(dim=0)
+    host_com = _index_atoms(x, ca_t).mean(dim=-2)
+    lig_com = _index_atoms(x, lig_t).mean(dim=-2)
     return lig_com - host_com
 
 
 def ligand_rho_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
     """Spherical radius ``|ligand_COM - host_CA_COM|`` (Å)."""
-    return torch.linalg.norm(_ligand_displacement_from_host_com(x, indexer))
+    return _squeeze_pose_cv(
+        torch.linalg.norm(_ligand_displacement_from_host_com(x, indexer), dim=-1),
+        x,
+    )
 
 
 def ligand_theta_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
     """Polar angle ``acos(dz/rho)`` in ``[0, pi]`` (radians)."""
     d = _ligand_displacement_from_host_com(x, indexer)
-    rho = torch.linalg.norm(d)
-    if rho < 1e-12:
-        return torch.zeros((), device=x.device, dtype=x.dtype)
-    return torch.acos((d[2] / rho).clamp(-1.0, 1.0))
+    rho = torch.linalg.norm(d, dim=-1)
+    theta = torch.acos((d[..., 2] / rho.clamp(min=1e-12)).clamp(-1.0, 1.0))
+    theta = torch.where(rho < 1e-12, torch.zeros_like(theta), theta)
+    return _squeeze_pose_cv(theta, x)
 
 
 def ligand_phi_from_coords(x: torch.Tensor, indexer: PoseCVIndexer) -> torch.Tensor:
     """Azimuth ``atan2(dy, dx)`` in ``(-pi, pi]`` (radians)."""
     d = _ligand_displacement_from_host_com(x, indexer)
-    return torch.atan2(d[1], d[0])
+    return _squeeze_pose_cv(torch.atan2(d[..., 1], d[..., 0]), x)
 
 
 def _make_ligand_spherical_cv(
@@ -789,10 +832,7 @@ def _make_ligand_spherical_cv(
 ) -> Callable:
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return fn(x, _idx)
+            return _pose_cv_from_tensor(inp, lambda x: fn(x, _idx))
         x = _coords_torch(inp)[0]
         return fn(x, _idx)
 
@@ -818,9 +858,9 @@ def _ligand_pose_rmsd_from_coords(
     x: torch.Tensor,
     indexer: PoseCVIndexer,
 ) -> torch.Tensor:
-    """GPU-native ligand pose RMSD from a ``(M, 3)`` coordinate tensor.
+    """GPU-native ligand pose RMSD from ``(M, 3)`` or ``(B, M, 3)`` coords.
 
-    Returns a scalar tensor on the same device as *x*.
+    Returns a scalar for one structure and ``(B,)`` for a replica batch.
     """
     if len(getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))) == 0 and len(
         indexer.ligand_idx,
@@ -836,31 +876,30 @@ def _ligand_pose_rmsd_from_coords(
         else indexer.ligand_idx
     )
     lig_idx_t = torch.as_tensor(lig_idx, dtype=torch.long, device=dev)
-    lig_cur = x[lig_idx_t]
+    lig_cur = _index_atoms(x, lig_idx_t)
     ref_lig_t = torch.as_tensor(indexer.ref_ligand, dtype=dtype, device=dev)
 
     # Kabsch-align on all protein Cα (MDD / reference-FES convention).
     if len(indexer.protein_ca_idx) >= 3:
-        ca_idx = indexer.protein_ca_idx
-        ref_ca = indexer.ref_protein_ca
-    else:
-        ca_idx = None
-        ref_ca = None
-
-    if ca_idx is not None:
-        ca_idx_t = torch.as_tensor(ca_idx, dtype=torch.long, device=dev)
-        ca_cur = x[ca_idx_t]
-        ref_ca_t = torch.as_tensor(ref_ca, dtype=dtype, device=dev)
-        if torch.isfinite(ca_cur).all():
-            R, c_mob, c_ref = _kabsch_rotation_torch(ca_cur, ref_ca_t)
-            lig_aligned = (lig_cur - c_mob) @ R.T + c_ref
+        ca_idx_t = torch.as_tensor(indexer.protein_ca_idx, dtype=torch.long, device=dev)
+        ca_cur = _index_atoms(x, ca_idx_t)
+        ref_ca_t = torch.as_tensor(indexer.ref_protein_ca, dtype=dtype, device=dev)
+        rot, c_mob, c_ref = _kabsch_rotation_torch(ca_cur, ref_ca_t)
+        if lig_cur.dim() == 2:
+            if torch.isfinite(ca_cur).all():
+                lig_aligned = (lig_cur - c_mob) @ rot.T + c_ref
+            else:
+                lig_aligned = lig_cur
         else:
-            lig_aligned = lig_cur
+            finite = torch.isfinite(ca_cur).all(dim=(-1, -2))
+            aligned = torch.matmul(lig_cur - c_mob.unsqueeze(1), rot.transpose(-1, -2))
+            aligned = aligned + c_ref.unsqueeze(1)
+            lig_aligned = torch.where(finite.view(-1, 1, 1), aligned, lig_cur)
     else:
         lig_aligned = lig_cur
 
-    diff_sq = ((lig_aligned - ref_lig_t) ** 2).sum(dim=-1).mean()
-    return torch.sqrt(diff_sq + 1e-24)
+    atom_msd = ((lig_aligned - ref_lig_t) ** 2).sum(dim=-1).mean(dim=-1)
+    return _squeeze_pose_cv(torch.sqrt(atom_msd + 1e-24), x)
 
 
 def ligand_pose_rmsd(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
@@ -881,10 +920,7 @@ def make_ligand_pose_rmsd_cv(name: str, indexer: PoseCVIndexer) -> Callable:
     """Return a CV callable ``(coords_or_frame) -> Tensor`` for ligand pose RMSD."""
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return _ligand_pose_rmsd_from_coords(x, _idx)
+            return _pose_cv_from_tensor(inp, lambda x: _ligand_pose_rmsd_from_coords(x, _idx))
         return ligand_pose_rmsd(inp, _idx)
 
     _cv.__name__ = name
@@ -903,12 +939,11 @@ def _ligand_pocket_distance_from_coords(
         lig_idx = indexer.ligand_idx
     if len(lig_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
         return _zero_cv(x)
-    dev = x.device
-    lig_t = torch.as_tensor(lig_idx, dtype=torch.long, device=dev)
-    site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)
-    lig_com = x[lig_t].mean(dim=0)
-    site_com = x[site_t].mean(dim=0)
-    return torch.linalg.norm(lig_com - site_com)
+    lig_t = torch.as_tensor(lig_idx, dtype=torch.long, device=x.device)
+    site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=x.device)
+    lig_com = _index_atoms(x, lig_t).mean(dim=-2)
+    site_com = _index_atoms(x, site_t).mean(dim=-2)
+    return _squeeze_pose_cv(torch.linalg.norm(lig_com - site_com, dim=-1), x)
 
 
 def ligand_pocket_distance(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
@@ -930,10 +965,7 @@ def make_ligand_pocket_distance_cv(name: str, indexer: PoseCVIndexer) -> Callabl
     """Return a CV callable ``(coords_or_frame) -> Tensor`` for ligand-pocket distance."""
     def _cv(inp, _idx: PoseCVIndexer = indexer) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            if not torch.isfinite(x).all():
-                return _nonfinite_cv_penalty(x)
-            return _ligand_pocket_distance_from_coords(x, _idx)
+            return _pose_cv_from_tensor(inp, lambda x: _ligand_pocket_distance_from_coords(x, _idx))
         return ligand_pocket_distance(inp, _idx)
 
     _cv.__name__ = name
@@ -947,16 +979,22 @@ def _prot_lig_contacts_from_coords(
     indexer: PoseCVIndexer,
     r0: float = 3.5,
 ) -> torch.Tensor:
-    """GPU-native protein-ligand contacts from a ``(M, 3)`` tensor."""
+    """GPU-native protein-ligand contacts from ``(M, 3)`` or ``(B, M, 3)``."""
     lig_idx = getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))
     if len(lig_idx) == 0:
         lig_idx = indexer.ligand_idx
     if len(lig_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
         return _zero_cv(x)
-    dev = x.device
-    prot_coords = x[torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=dev)]
-    lig_coords = x[torch.as_tensor(lig_idx, dtype=torch.long, device=dev)]
-    dists = torch.cdist(prot_coords.unsqueeze(0), lig_coords.unsqueeze(0))[0]
+    prot_coords = _index_atoms(
+        x, torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=x.device)
+    )
+    lig_coords = _index_atoms(
+        x, torch.as_tensor(lig_idx, dtype=torch.long, device=x.device)
+    )
+    if prot_coords.dim() == 2:
+        prot_coords = prot_coords.unsqueeze(0)
+        lig_coords = lig_coords.unsqueeze(0)
+    dists = torch.cdist(prot_coords, lig_coords)
     ratio = dists / r0
     r6 = ratio.pow(6)
     r12 = ratio.pow(12)
@@ -964,7 +1002,8 @@ def _prot_lig_contacts_from_coords(
     den = 1.0 - r12
     degenerate = den.abs() < 1e-9
     s = torch.where(degenerate, torch.full_like(num, 0.5), num / (den + 1e-30))
-    return s.clamp(0.0, 1.0).sum()
+    contacts = s.clamp(0.0, 1.0).sum(dim=(-2, -1))
+    return _squeeze_pose_cv(contacts, x)
 
 
 def protein_ligand_contacts(
@@ -988,8 +1027,9 @@ def make_protein_ligand_contacts_cv(
     """Return a CV callable ``(coords_or_frame) -> Tensor`` for protein-ligand contacts."""
     def _cv(inp, _idx=indexer, _r0=r0) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = _as_coords_2d(inp)
-            return _prot_lig_contacts_from_coords(x, _idx, _r0)
+            return _pose_cv_from_tensor(
+                inp, lambda x: _prot_lig_contacts_from_coords(x, _idx, _r0)
+            )
         return protein_ligand_contacts(inp, _idx, _r0)
 
     _cv.__name__ = name
@@ -1018,6 +1058,27 @@ def protein_ligand_hbond_count(
         return (dists < cutoff).sum().to(x.dtype)
 
 
+def _prot_lig_hbond_count_from_coords(
+    x: torch.Tensor,
+    indexer: PoseCVIndexer,
+    cutoff: float = 3.5,
+) -> torch.Tensor:
+    if len(indexer.ligand_no_idx) == 0 or len(indexer.pocket_no_idx) == 0:
+        return _zero_cv(x)
+    prot_no = _index_atoms(
+        x, torch.as_tensor(indexer.pocket_no_idx, dtype=torch.long, device=x.device)
+    )
+    lig_no = _index_atoms(
+        x, torch.as_tensor(indexer.ligand_no_idx, dtype=torch.long, device=x.device)
+    )
+    if prot_no.dim() == 2:
+        prot_no = prot_no.unsqueeze(0)
+        lig_no = lig_no.unsqueeze(0)
+    dists = torch.cdist(prot_no, lig_no)
+    counts = (dists < cutoff).sum(dim=(-2, -1)).to(x.dtype)
+    return _squeeze_pose_cv(counts, x)
+
+
 def make_protein_ligand_hbond_count_cv(
     name: str,
     indexer: PoseCVIndexer,
@@ -1026,12 +1087,9 @@ def make_protein_ligand_hbond_count_cv(
     """Return a CV callable ``(coords_or_frame) -> Tensor`` for H-bond count."""
     def _cv(inp, _idx=indexer, _cutoff=cutoff) -> torch.Tensor:
         if isinstance(inp, torch.Tensor):
-            x = inp[0] if inp.dim() == 3 else inp
-            dev = x.device
-            prot_no = x[torch.as_tensor(_idx.pocket_no_idx, dtype=torch.long, device=dev)]
-            lig_no = x[torch.as_tensor(_idx.ligand_no_idx, dtype=torch.long, device=dev)]
-            dists = torch.cdist(prot_no.unsqueeze(0), lig_no.unsqueeze(0))[0]
-            return (dists < _cutoff).sum().to(x.dtype)
+            return _pose_cv_from_tensor(
+                inp, lambda x: _prot_lig_hbond_count_from_coords(x, _idx, _cutoff)
+            )
         return protein_ligand_hbond_count(inp, _idx, _cutoff)
 
     _cv.__name__ = name
