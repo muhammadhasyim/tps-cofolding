@@ -157,7 +157,7 @@ export TPS_CROSS_REPLICA_SHOOT_BATCH="${n_rungs}"
   --integrator stochastic_heun \
   --seed "${SEED}" \
   --n-walkers 1 \
-  --collect-replica0-interval 10 \
+  --collect-replica0-interval "${COLLECT_INTERVAL:-1}" \
   --checkpoint-interval 50 \
   --checkpoint-keep-last 4 \
   --resume "${RESUME}" \

@@ -218,7 +218,9 @@ def test_dense_campaigns_enable_occupancy_freeze() -> None:
         assert freeze["enabled"] is True
         assert int(freeze["n_bins"]) == 20
         assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
-        assert int(freeze["check_interval"]) == 10
+        assert float(freeze["all_rung_threshold"]) == pytest.approx(0.15)
+        assert int(freeze["check_interval"]) == 1
+        assert int(campaign["study"]["collect_replica0_interval"]) == 1
         assert campaign["bias"]["params"]["update_until"] is None
 
 
@@ -385,7 +387,7 @@ def test_cryptic_local_explore_sibling_is_unshared_and_uncapped() -> None:
     assert "regrow_exchange" not in (campaign.get("replicas") or {})
     assert "terminal_reshoot_dgamma" not in (campaign.get("study") or {})
     cap = (campaign.get("bias") or {}).get("params", {}).get("max_bias_height_kbt")
-    assert cap is None or float(cap) > 10.0
+    assert cap is not None and float(cap) == pytest.approx(1.0)
     cryptic = load_dense_campaign(root=repo_root(), system="cryptic")
     assert [c["score_scale"] for c in campaign["replicas"]["configs"]] == [
         c["score_scale"] for c in cryptic["replicas"]["configs"]
@@ -422,12 +424,12 @@ def test_dense_ab_siblings_exist_for_every_system() -> None:
         assert [c["score_scale"] for c in regrow["replicas"]["configs"]] == dense_g
 
 
-def test_apply_local_explore_drops_regrow_and_hill_cap() -> None:
+def test_apply_local_explore_drops_regrow_keeps_hill_cap() -> None:
     campaign = load_dense_campaign(root=repo_root(), system="cryptic")
     campaign = apply_regrow_exchange(campaign, mode="guided")
     campaign = apply_local_explore(campaign)
     assert campaign["bias"]["params"]["local_explore"] is True
-    assert "max_bias_height_kbt" not in campaign["bias"]["params"]
+    assert float(campaign["bias"]["params"]["max_bias_height_kbt"]) == pytest.approx(1.0)
     assert "regrow_exchange" not in campaign["replicas"]
     assert campaign["name"].endswith("_local_explore")
     shared = apply_uncapped_explore(load_dense_campaign(root=repo_root(), system="cryptic"))

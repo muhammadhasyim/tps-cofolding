@@ -49,6 +49,10 @@ class OccupancyFreezeConfig:
     r0_threshold: float = DEFAULT_R0_THRESHOLD
     check_interval: int = DEFAULT_CHECK_INTERVAL
     cv_index: int = 0
+    # When set, also require ``all_rung_occupancy >= all_rung_threshold`` before
+    # latching static-V. Prevents freezing on a narrow r0-only box visit before
+    # the ladder has actually mixed into the target basin.
+    all_rung_threshold: float | None = None
 
 
 def fes_box_bin_occupancy(
@@ -151,6 +155,11 @@ def parse_occupancy_freeze_config(
         r0_threshold=float(threshold),
         check_interval=max(1, int(raw.get("check_interval", DEFAULT_CHECK_INTERVAL))),
         cv_index=int(raw.get("cv_index", 0)),
+        all_rung_threshold=(
+            None
+            if raw.get("all_rung_threshold") is None
+            else float(raw["all_rung_threshold"])
+        ),
     )
 
 
@@ -236,6 +245,10 @@ def apply_occupancy_freeze_if_ready(
     if current_update_until(freeze_stack) is not None:
         return False
     if float(report.r0_occupancy) < float(config.r0_threshold):
+        return False
+    if config.all_rung_threshold is not None and float(report.all_rung_occupancy) < float(
+        config.all_rung_threshold
+    ):
         return False
     n_patched = latch_explore_update_until(
         explore_biases,

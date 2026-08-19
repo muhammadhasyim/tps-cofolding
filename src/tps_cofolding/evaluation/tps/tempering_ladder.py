@@ -47,7 +47,7 @@ Chicago Tech. Report 348 (1992) (the log-normal ESS estimate).
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 from tps_cofolding.physics.tilt import drift_shift_scale
 
@@ -380,3 +380,37 @@ def plan_score_ladder(
         1.0 - (1.0 - hot) * i / float(n - 1)
         for i in range(n)
     )
+
+
+def path_penalty_kl_from_r0(
+    *,
+    gamma: float,
+    quadratic: float,
+    gamma_r0: float = 1.0,
+) -> float:
+    """Path-tempering KL from r0 (``gamma_r0``) to rung ``gamma``: ``0.5 (Δγ)² Q``."""
+    return adjacent_score_rung_kl(float(gamma_r0), float(gamma), float(quadratic))
+
+
+def max_replica_for_path_penalty(
+    gammas: Sequence[float],
+    *,
+    quadratic: float,
+    max_penalty_kl: float = 2.0,
+) -> int:
+    """Largest replica index whose r0→r_k path penalty is at most ``max_penalty_kl`` nats.
+
+    On dense class-ladder cells this is typically r0–r1 (neighbour-scale pooling).
+    Wider cuts (r0–r4, all-58) exceed any reweightable MBAR budget and starve ESS/n.
+    """
+    if not gammas:
+        return 0
+    g0 = float(gammas[0])
+    budget = float(max_penalty_kl)
+    best = 0
+    for k, gk in enumerate(gammas):
+        if adjacent_score_rung_kl(g0, float(gk), float(quadratic)) <= budget + 1e-9:
+            best = int(k)
+        else:
+            break
+    return best

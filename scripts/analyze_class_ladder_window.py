@@ -24,6 +24,10 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     filter_replica_samples,
     write_pooled_reweight_fes,
 )
+from tps_cofolding.evaluation.tps.tempering_ladder import (
+    max_replica_for_path_penalty,
+    path_penalty_kl_from_r0,
+)
 
 _SWAP_RE = re.compile(r"MC round (\d+) .* swap=([0-9.]+) swap_recent=([0-9.]+)")
 
@@ -145,6 +149,20 @@ def analyze_window(
         raise ValueError(f"{dump_path} missing samples or replica_ladder")
 
     result = solve_pooled_mbar(rows, ladder=ladder)
+    gammas = [float(r.get("score_scale", r.get("gamma", 0.0))) for r in ladder]
+    qlegal_max = max_replica_for_path_penalty(
+        gammas,
+        quadratic=float(spec.default_quadratic),
+        max_penalty_kl=2.0,
+    )
+    qlegal_rows = [row for row in rows if int(getattr(row, "replica_idx", 0)) <= qlegal_max]
+    qlegal_ladder = ladder[: qlegal_max + 1]
+    qlegal_result = solve_pooled_mbar(qlegal_rows, ladder=qlegal_ladder)
+    qlegal_penalty = path_penalty_kl_from_r0(
+        gamma=float(gammas[qlegal_max]),
+        quadratic=float(spec.default_quadratic),
+        gamma_r0=float(gammas[0]),
+    )
     adj = _adjacent_overlaps(result.overlap)
     isolated_cold = bool(adj and adj[0] <= 1e-12 and abs(float(ladder[0].get("score_scale", 1.0)) - 1.0) < 1e-9)
     hot_adj = adj[1:] if isolated_cold else adj
@@ -164,6 +182,21 @@ def analyze_window(
         tempering_mode="score_tempering",
         estimator="mbar",
         replica_ladder=ladder,
+    )
+    qlegal_fes_path = run_dir / "all_replicas_mbar_fes_qlegal.json"
+    write_pooled_reweight_fes(
+        qlegal_rows,
+        out_path=qlegal_fes_path,
+        cv_index=0,
+        kbt=1.0,
+        sigma=grid["sigma"],
+        grid_min=grid["grid_min"],
+        grid_max=grid["grid_max"],
+        n_bins=100,
+        burnin_fraction=0.4,
+        tempering_mode="score_tempering",
+        estimator="mbar",
+        replica_ladder=qlegal_ladder,
     )
     fes = json.loads(fes_path.read_text(encoding="utf-8"))
     _plot_fes(
@@ -243,6 +276,11 @@ def analyze_window(
         "mbar_ess_over_n": float(result.ess_over_n),
         "mbar_overlap_min": float(result.overlap_min),
         "mbar_adjacent_overlaps": adj,
+        "qlegal_max_replica": int(qlegal_max),
+        "qlegal_path_penalty_kl": float(qlegal_penalty),
+        "qlegal_mbar_ess_over_n": float(qlegal_result.ess_over_n),
+        "qlegal_mbar_overlap_min": float(qlegal_result.overlap_min),
+        "qlegal_fes": str(qlegal_fes_path),
         "isolated_cold_rung": isolated_cold,
         "hot_overlap_min": float(hot_min),
         "hot_mbar_ess_over_n": hot_ess,

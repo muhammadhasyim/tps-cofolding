@@ -1346,9 +1346,14 @@ def run_oneopes_study(
     )
 
     if collect_replica0_interval is None:
-        collect_replica0_interval = (
-            1 if int(target_rounds) <= 10_000 else max(1, int(target_rounds) // 1000)
-        )
+        study = campaign.get("study") or {}
+        yaml_collect = study.get("collect_replica0_interval")
+        if yaml_collect is not None:
+            collect_replica0_interval = max(1, int(yaml_collect))
+        else:
+            collect_replica0_interval = (
+                1 if int(target_rounds) <= 10_000 else max(1, int(target_rounds) // 1000)
+            )
     logger.info(
         "Replica-0 collection interval: every %s MC steps (%s samples expected)",
         collect_replica0_interval,
