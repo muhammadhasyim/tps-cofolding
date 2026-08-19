@@ -919,6 +919,9 @@ def _write_pooled_fes_estimators(
             summary = None
         written[estimator] = summary
     return written
+
+
+def _maybe_write_bias_epoch(
     probe: Any,
     root: Path,
     *,

@@ -271,6 +271,9 @@ def write_deposit_weight_siblings(
             probe=probe,
             extra_note=note,
         )
+
+
+def apply_uncapped_explore(campaign: dict[str, Any]) -> dict[str, Any]:
     """Shared-V sibling with ``max_bias_height_kbt`` removed."""
     out = copy.deepcopy(campaign)
     name = str(out.get("name") or "")
