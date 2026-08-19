@@ -888,9 +888,22 @@ def _cv_batch(
     structure (matching serial ``tps_step``).
     """
     n_walkers = int(terminals.shape[0])
-    raw = cv_fn(terminals)
-    batched = raw if isinstance(raw, torch.Tensor) else torch.as_tensor(raw)
-    if batched.ndim >= 1 and int(batched.shape[0]) == n_walkers:
+    try:
+        raw = cv_fn(terminals)
+        batched = raw if isinstance(raw, torch.Tensor) else torch.as_tensor(raw)
+    except RuntimeError:
+        # Defense in depth: a CV implementation that doesn't support a
+        # (R, N, 3) batch should signal this via a mismatched leading-axis
+        # width (handled below), not an exception. If one still raises
+        # (e.g. an as-yet-undiscovered shape bug in a new CV), fall back to
+        # the serial per-walker path instead of taking down the whole run.
+        logger.warning(
+            "_cv_batch: batched cv_fn(terminals) raised; falling back to "
+            "per-walker (1, N, 3) evaluation",
+            exc_info=True,
+        )
+        batched = None
+    if batched is not None and batched.ndim >= 1 and int(batched.shape[0]) == n_walkers:
         return batched.reshape(n_walkers, -1)
     outs = [
         cv_fn(terminals[i : i + 1]).reshape(-1) for i in range(n_walkers)

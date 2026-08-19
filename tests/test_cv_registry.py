@@ -156,6 +156,36 @@ def test_torsion_requires_four_atoms() -> None:
         build_cv({"type": "torsion", "atoms": [0, 1, 2]})
 
 
+def test_build_multi_cv_mixes_batch_aware_and_single_structure_cvs() -> None:
+    """Regression test for the chignolin/MEK1 SLURM crashes (2026-08-18/19).
+
+    ``end_to_end`` (routed through
+    :mod:`tps_cofolding.backends.boltz.cv_factory`) only ever evaluated the
+    first structure of a ``(B, N, 3)`` batch, unlike ``distance`` which is
+    fully batch-vectorized in :mod:`cv_registry`. Mixing the two in one
+    ``build_multi_cv`` spec list used to crash with
+    ``RuntimeError: stack expects each tensor to be equal size`` (or, after
+    the MEK1 ligand-pose fix, silently mismatch widths) once the batch had
+    more than one replica. ``build_multi_cv`` must transparently fall back
+    to a per-structure loop for the CV that can't batch, and return values
+    that match serial (single-structure) evaluation for every replica.
+    """
+    a = _square_coords(side=2.0)
+    b = _square_coords(side=5.0)
+    c = _square_coords(side=8.0)
+    batch = torch.stack([a, b, c], dim=0)
+
+    cv_fn, ndim = build_multi_cv(
+        [{"type": "distance", "atoms": [0, 2]}, "end_to_end"],
+    )
+    assert ndim == 2
+
+    out = cv_fn(batch)
+    assert out.shape == (3, 2)
+    for i, coords in enumerate((a, b, c)):
+        torch.testing.assert_close(out[i], cv_fn(coords))
+
+
 def test_build_cv_rmsd_and_rg_return_batch_vector() -> None:
     """(B, N, 3) must return (B,), matching per-slice scalars."""
     a = _square_coords(side=2.0)
