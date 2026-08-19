@@ -31,9 +31,15 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
 )
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
 from tps_cofolding.evaluation.tps.oneopes_fes import (
-    pooled_fes_filename,
+    pooled_fes_out_path,
+    resolve_fes_estimators,
     should_normalize_per_replica,
     write_pooled_reweight_fes,
+)
+from tps_cofolding.evaluation.tps.mbar_live import (
+    MbarLiveRefreshHooks,
+    apply_deposit_weight_config,
+    resolve_deposit_weight_mode,
 )
 from tps_cofolding.evaluation.tps.fes_box_occupancy import (
     OccupancyFreezeHooks,
@@ -867,7 +873,52 @@ def _mbar_fes_kwargs(
     return kwargs
 
 
-def _maybe_write_bias_epoch(
+def _write_pooled_fes_estimators(
+    samples: Sequence[Any],
+    *,
+    out_dir: Path,
+    fes_cfg: dict[str, Any],
+    cv_index: int,
+    kbt: float,
+    sigma: float,
+    tempering_mode: str | None,
+    replica_ladder: Sequence[dict[str, Any]],
+    run_root: Path,
+) -> dict[str, dict[str, Any] | None]:
+    """Write one pooled reweight FES JSON per configured estimator."""
+    written: dict[str, dict[str, Any] | None] = {}
+    grid_min = float(fes_cfg.get("grid_min", -3.14))
+    grid_max = float(fes_cfg.get("grid_max", 3.14))
+    period = float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None
+    for estimator in resolve_fes_estimators(fes_cfg):
+        fes_name = pooled_fes_out_path(tempering_mode, estimator)
+        try:
+            summary = write_pooled_reweight_fes(
+                samples,
+                out_path=out_dir / fes_name,
+                cv_index=cv_index,
+                kbt=float(kbt),
+                sigma=sigma,
+                grid_min=grid_min,
+                grid_max=grid_max,
+                n_bins=int(fes_cfg.get("n_bins", 100)),
+                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
+                period=period,
+                tempering_mode=tempering_mode,
+                normalize_per_replica=should_normalize_per_replica(tempering_mode),
+                estimator=estimator,
+                **_mbar_fes_kwargs(
+                    samples,
+                    run_root,
+                    estimator=estimator,
+                    replica_ladder=replica_ladder,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 — diagnostic only
+            logger.warning("Pooled FES (%s) failed: %s", estimator, exc)
+            summary = None
+        written[estimator] = summary
+    return written
     probe: Any,
     root: Path,
     *,
@@ -1020,6 +1071,7 @@ def run_oneopes_study(
         explore_params["walkers_mpi"] = True
     explore_mode = str(explore_params.pop("oneopes_mode", "oneopes"))
     local_explore = bool(explore_params.pop("local_explore", False))
+    deposit_weight_mode = str(explore_params.get("deposit_weight_mode", "vanilla"))
     aux_cvs_raw = explore_params.pop("aux_cvs", None)
     aux_cvs = tuple(str(c) for c in (aux_cvs_raw or ()))
     study_block = campaign.get("study") or {}
@@ -1490,6 +1542,13 @@ def run_oneopes_study(
             initial_state.completed_round,
             target_rounds,
         )
+        apply_deposit_weight_config(
+            initial_state,
+            deposit_weight_mode=deposit_weight_mode,
+            local_explore=local_explore,
+            replica_ladder=replica_ladder,
+            fes_cfg=study_block.get("fes") if isinstance(study_block.get("fes"), dict) else {},
+        )
 
     occupancy_cfg = parse_occupancy_freeze_config(campaign)
     if occupancy_cfg is not None and initial_state is not None:
@@ -1644,7 +1703,6 @@ def run_oneopes_study(
         )
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
         bias_epoch_stride = int(fes_cfg_live.get("bias_epoch_stride", 0) or 0)
-        fes_estimator = str(fes_cfg_live.get("estimator", "per_replica"))
 
         def _on_checkpoint(gen_dir: Path, state: Any) -> None:
             if occupancy_cfg is not None:
@@ -1703,35 +1761,24 @@ def run_oneopes_study(
                         cv_index=cv_index,
                         fallback=_fes_sigma_fallback(fes_live),
                     )
-                    fes_name = pooled_fes_filename(tempering_mode)
-                    written = write_pooled_reweight_fes(
+                    estimator_summaries = _write_pooled_fes_estimators(
                         ckpt_samples,
-                        out_path=Path(gen_dir) / fes_name,
+                        out_dir=Path(gen_dir),
+                        fes_cfg=fes_live,
                         cv_index=cv_index,
                         kbt=float(bias_cfg.kbt),
                         sigma=sigma_ckpt,
-                        grid_min=float(fes_live.get("grid_min", -3.14)),
-                        grid_max=float(fes_live.get("grid_max", 3.14)),
-                        n_bins=int(fes_live.get("n_bins", 100)),
-                        burnin_fraction=float(fes_live.get("burnin_fraction", 0.1)),
-                        period=(
-                            float(fes_live["period"])
-                            if fes_live.get("period") is not None
-                            else None
-                        ),
                         tempering_mode=tempering_mode,
-                        normalize_per_replica=should_normalize_per_replica(tempering_mode),
-                        estimator=fes_estimator,
-                        **_mbar_fes_kwargs(
-                            ckpt_samples,
-                            out,
-                            estimator=fes_estimator,
-                            replica_ladder=replica_ladder,
-                        ),
+                        replica_ladder=replica_ladder,
+                        run_root=out,
                     )
-                    if written is not None:
+                    for estimator, written in estimator_summaries.items():
+                        if written is None:
+                            continue
+                        fes_name = pooled_fes_out_path(tempering_mode, estimator)
                         logger.info(
-                            "Checkpoint pooled FES: %s n=%s ess=%.2f ess/n_r0=%.3f",
+                            "Checkpoint pooled FES (%s): %s n=%s ess=%.2f ess/n_r0=%.3f",
+                            estimator,
                             Path(gen_dir) / fes_name,
                             written.get("n_samples"),
                             float(written.get("effective_sample_size", 0.0)),
@@ -1874,6 +1921,13 @@ def run_oneopes_study(
                 score_tempering=score_tempering,
                 noise_tempering=noise_tempering,
             )
+            apply_deposit_weight_config(
+                fresh_state,
+                deposit_weight_mode=deposit_weight_mode,
+                local_explore=local_explore,
+                replica_ladder=replica_ladder,
+                fes_cfg=fes_cfg_live if isinstance(fes_cfg_live, dict) else {},
+            )
             gen0 = checkpoint_manager.save_generation(
                 fresh_state,
                 CheckpointRuntime(
@@ -1900,6 +1954,65 @@ def run_oneopes_study(
             out,
             inner=runner_kwargs.get("hooks"),
         )
+
+    fes_cfg_run = study_block.get("fes") or {}
+    effective_deposit_mode = resolve_deposit_weight_mode(
+        deposit_weight_mode,
+        local_explore=local_explore,
+    )
+    if (
+        effective_deposit_mode == "mbar_live"
+        and shared_explore
+        and not local_explore
+        and not isinstance(runner_kwargs.get("hooks"), MbarLiveRefreshHooks)
+    ):
+        default_refresh = 2000
+        if checkpoint_manager is not None and ckpt_settings.enabled:
+            default_refresh = (
+                ckpt_settings.interval_rounds
+                if ckpt_settings.interval_rounds > 0
+                else max(1, target_rounds)
+            )
+        refresh_interval = int(
+            fes_cfg_run.get("mbar_live_refresh_interval", default_refresh)
+            if isinstance(fes_cfg_run, dict)
+            else default_refresh
+        )
+        runner_kwargs["hooks"] = MbarLiveRefreshHooks(
+            ladder=replica_ladder,
+            refresh_interval=max(1, refresh_interval),
+            burnin_fraction=float(
+                fes_cfg_run.get("burnin_fraction", 0.1)
+                if isinstance(fes_cfg_run, dict)
+                else 0.1
+            ),
+            inner=runner_kwargs.get("hooks"),
+        )
+        logger.info(
+            "MBAR-live deposit refresh every %d MC rounds (fallback path_weight until ready)",
+            max(1, refresh_interval),
+        )
+
+    if shared_explore and runner_kwargs.get("initial_state") is None:
+        seeded_state = init_oneopes_state(
+            kernel,
+            cv_fn,
+            replica_cfg.replicas,
+            explore_bias=explore_bias,
+            explore_biases=explore_biases,
+            auxiliary_biases_list=auxiliary_biases_list,
+            shared_explore=shared_explore,
+            score_tempering=score_tempering,
+            noise_tempering=noise_tempering,
+        )
+        apply_deposit_weight_config(
+            seeded_state,
+            deposit_weight_mode=deposit_weight_mode,
+            local_explore=local_explore,
+            replica_ladder=replica_ladder,
+            fes_cfg=fes_cfg_run if isinstance(fes_cfg_run, dict) else {},
+        )
+        runner_kwargs["initial_state"] = seeded_state
 
     runner = run_oneopes_batched if int(n_walkers) > 1 else run_oneopes
     try:
@@ -1952,31 +2065,20 @@ def run_oneopes_study(
         grid_min = float(fes_cfg.get("grid_min", -3.14))
         grid_max = float(fes_cfg.get("grid_max", 3.14))
         try:
-            fes_name = pooled_fes_filename(tempering_mode)
-            fes_summary = write_pooled_reweight_fes(
+            estimator_summaries = _write_pooled_fes_estimators(
                 fes_samples,
-                out_path=out / fes_name,
+                out_dir=out,
+                fes_cfg=fes_cfg if isinstance(fes_cfg, dict) else {},
                 cv_index=cv_index,
                 kbt=float(bias_cfg.kbt),
                 sigma=sigma,
-                grid_min=grid_min,
-                grid_max=grid_max,
-                n_bins=int(fes_cfg.get("n_bins", 100)),
-                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
-                period=(
-                    float(fes_cfg["period"])
-                    if fes_cfg.get("period") is not None
-                    else None
-                ),
                 tempering_mode=tempering_mode,
-                normalize_per_replica=should_normalize_per_replica(tempering_mode),
-                estimator=str(fes_cfg.get("estimator", "per_replica")),
-                **_mbar_fes_kwargs(
-                    fes_samples,
-                    out,
-                    estimator=str(fes_cfg.get("estimator", "per_replica")),
-                    replica_ladder=replica_ladder,
-                ),
+                replica_ladder=replica_ladder,
+                run_root=out,
+            )
+            fes_summary = estimator_summaries.get("per_replica") or next(
+                (v for v in estimator_summaries.values() if v is not None),
+                None,
             )
             if fes_summary is not None:
                 logger.info(

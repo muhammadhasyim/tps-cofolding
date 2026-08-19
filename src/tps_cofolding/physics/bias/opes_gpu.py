@@ -61,11 +61,24 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Union
+from typing import Any, Callable, Literal, Union
 
 import torch
 
-__all__ = ["TorchOPESBias"]
+DepositWeightMode = Literal["vanilla", "path_weight", "mbar_live"]
+_DEPOSIT_WEIGHT_MODES: frozenset[str] = frozenset({"vanilla", "path_weight", "mbar_live"})
+
+__all__ = ["DepositWeightMode", "TorchOPESBias", "normalize_deposit_weight_mode"]
+
+
+def normalize_deposit_weight_mode(value: str | None) -> DepositWeightMode:
+    """Return a validated deposition weight mode (default ``vanilla``)."""
+    mode = str(value or "vanilla").strip().lower()
+    if mode not in _DEPOSIT_WEIGHT_MODES:
+        raise ValueError(
+            f"deposit_weight_mode must be one of {sorted(_DEPOSIT_WEIGHT_MODES)!r}; got {value!r}",
+        )
+    return mode  # type: ignore[return-value]
 
 # Maximum log/exp argument before clamping (matches _LOG_OVERFLOW_GUARD in opes.py)
 _LOG_OVERFLOW_GUARD = 700.0
@@ -213,6 +226,7 @@ class TorchOPESBias:
         excluded_region_fn: Callable[[torch.Tensor], bool] | None = None,
         calc_work: bool = False,
         num_walkers: int = 1,
+        deposit_weight_mode: DepositWeightMode | str = "vanilla",
         update_until: int | None = None,
         device: torch.device | str = "cpu",
         dtype: torch.dtype = torch.float64,
@@ -381,6 +395,7 @@ class TorchOPESBias:
         self.excluded_region_fn = excluded_region_fn
         self.calc_work = bool(calc_work)
         self.num_walkers = max(1, int(num_walkers))
+        self.deposit_weight_mode = normalize_deposit_weight_mode(deposit_weight_mode)
         self.work: float = 0.0
 
         self._delta_kernels: list[_DeltaKernel] = []
@@ -1205,6 +1220,10 @@ class TorchOPESBias:
         else:
             self.counter += n_deposited
 
+    def _weighted_explore_deposit(self) -> bool:
+        """True when explore deposits carry explicit path/MBAR importance heights."""
+        return self.explore and self.deposit_weight_mode != "vanilla"
+
     def _deposit_kernel_at(
         self,
         cv: torch.Tensor,
@@ -1217,17 +1236,22 @@ class TorchOPESBias:
         deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
         self.sum_weights = self.sum_weights + deposit_weight
         self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
+        weighted_explore = self._weighted_explore_deposit()
         self.kde_norm = (
-            torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
-            if self.explore
-            else self.sum_weights.clone()
+            self.sum_weights.clone()
+            if weighted_explore or not self.explore
+            else torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
         )
 
         sigma = self._deposition_sigma()
         kernel_height = (
-            torch.ones((), device=self.device, dtype=self.dtype)
-            if self.explore
-            else deposit_weight
+            torch.as_tensor(float(height_scale), device=self.device, dtype=self.dtype)
+            if weighted_explore
+            else (
+                torch.ones((), device=self.device, dtype=self.dtype)
+                if self.explore
+                else deposit_weight
+            )
         )
         ratio = self.sigma_0 / sigma.clamp(min=1e-300)
         height_adjusted = kernel_height * ratio.prod()
@@ -1321,6 +1345,7 @@ class TorchOPESBias:
         mc_step: int,
         *,
         height_scale: float = 1.0,
+        height_scales: torch.Tensor | None = None,
     ) -> None:
         """Deposit kernels for ``R`` walkers with a single ``_update_zed`` pass.
 
@@ -1328,13 +1353,15 @@ class TorchOPESBias:
         CVs. In explore mode (height=1) results match the per-walker loop
         exactly; in metad mode all walkers use the pre-step bias when computing
         kernel heights (standard multiple-walker OPES semantics).
+
+        When ``height_scales`` is set (shape ``(R,)``), row ``i`` uses that scale
+        instead of the scalar ``height_scale`` (path/MBAR weighted explore).
         """
         if cv_committed.ndim == 1:
-            self.update(cv_committed, mc_step, height_scale=height_scale)
-            return
-
-        if cv_committed.ndim == 1:
-            self.update(cv_committed, mc_step, height_scale=height_scale)
+            scale = height_scale
+            if height_scales is not None and int(height_scales.numel()) >= 1:
+                scale = float(height_scales.reshape(-1)[0].item())
+            self.update(cv_committed, mc_step, height_scale=scale)
             return
 
         if self._is_first_step:
@@ -1378,9 +1405,12 @@ class TorchOPESBias:
                 if self.num_walkers == 1:
                     self._increment_counter_on_deposit()
                 old_bias = self.evaluate(cv) if self.calc_work else None
+                scale_i = float(height_scale)
+                if height_scales is not None:
+                    scale_i = float(height_scales[i].reshape(()).item())
                 self._deposit_kernel_at(
                     cv,
-                    height_scale=height_scale,
+                    height_scale=scale_i,
                     old_bias=old_bias,
                     update_zed=False,
                 )
@@ -1655,6 +1685,7 @@ class TorchOPESBias:
             "calc_work": self.calc_work,
             "work": self.work,
             "num_walkers": self.num_walkers,
+            "deposit_weight_mode": self.deposit_weight_mode,
             "kernels": [
                 {"center": c[i], "sigma": s[i], "height": h[i]}
                 for i in range(self.n_kernels)
@@ -1723,6 +1754,9 @@ class TorchOPESBias:
             ),
             explore=state.get("explore", False),
             deposition_mode=state.get("deposition_mode", "standard"),
+            deposit_weight_mode=normalize_deposit_weight_mode(
+                state.get("deposit_weight_mode", "vanilla"),
+            ),
             max_bias_height_kbt=state.get("max_bias_height_kbt", None),
             no_zed=bool(state.get("no_zed", False)),
             fixed_sigma_no_shrink=bool(state.get("fixed_sigma_no_shrink", False)),
@@ -1920,6 +1954,7 @@ class TorchOPESBias:
             "calc_work": self.calc_work,
             "work": self.work,
             "num_walkers": self.num_walkers,
+            "deposit_weight_mode": self.deposit_weight_mode,
             "kernels": [
                 {"center": c[i], "sigma": s[i], "height": h[i]}
                 for i in range(self.n_kernels)

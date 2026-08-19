@@ -69,6 +69,23 @@ For **TPS eval**, set ``bias.pace: 1`` (deposit every MC step). Primary FES is w
 
 Explore-mode campaigns (`opes.mode: explore`) must **not** use `F ≈ −V/(γ−1)` (convergence-only identity).
 
+### Shared explore deposit weighting
+
+`bias.params.deposit_weight_mode` selects how shared OPES heights are set at
+deposit time:
+
+- **`vanilla`** — unit height, `kde_norm = counter` (default; unchanged behaviour).
+- **`path_weight`** — height \(\propto \exp(\log W_r)\) from the depositing path.
+- **`mbar_live`** — height from rolling MBAR optimal weights; falls back to
+  `path_weight` until the readiness gate passes.
+
+`local_explore: true` cells always use `vanilla` (per-replica banks).
+
+Dual checkpoint outputs: `study.fes.estimators: [per_replica, mbar]` writes both
+`all_replicas_*_reweight_fes.json` and `*_mbar.json`. See
+[`score_tempering_reweighting.md`](score_tempering_reweighting.md) §5 for
+comparison study design.
+
 ## Sync budget
 
 Hot paths avoid per-sample `.item()` loops. Allowed GPU→CPU sync: checkpoint/COLVAR flush, degenerate guards, plotting.

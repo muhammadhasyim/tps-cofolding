@@ -32,6 +32,8 @@ __all__ = [
     "has_score_tempering_metadata",
     "normalize_log_weights_per_replica",
     "pooled_fes_filename",
+    "pooled_fes_out_path",
+    "resolve_fes_estimators",
     "reweight_ess_summary",
     "reweight_log_weights_for_samples",
     "samples_to_arrays",
@@ -269,6 +271,33 @@ def pooled_fes_filename(tempering_mode: str | None) -> str:
     pooled multi-rung ensemble to write.
     """
     return _POOLED_FES_FILENAMES.get(str(tempering_mode), REPLICA0_FES_FILENAME)
+
+
+def resolve_fes_estimators(fes_cfg: Mapping[str, Any] | None) -> list[str]:
+    """Return ordered FES estimators from ``study.fes`` (default per-replica only)."""
+    cfg = dict(fes_cfg or {})
+    if "estimators" in cfg:
+        raw = cfg["estimators"]
+        if isinstance(raw, str):
+            return [raw.strip()]
+        return [str(item).strip() for item in raw]
+    return [str(cfg.get("estimator", "per_replica")).strip()]
+
+
+def pooled_fes_out_path(
+    tempering_mode: str | None,
+    estimator: str = "per_replica",
+) -> str:
+    """Checkpoint/run-root filename for a pooled reweight FES JSON."""
+    base = pooled_fes_filename(tempering_mode)
+    if estimator == "per_replica":
+        return base
+    if estimator == "mbar":
+        stem, ext = base.rsplit(".", 1)
+        return f"{stem}_mbar.{ext}"
+    raise ValueError(
+        f"pooled_fes_out_path supports 'per_replica' or 'mbar'; got {estimator!r}",
+    )
 
 
 def normalize_log_weights_per_replica(

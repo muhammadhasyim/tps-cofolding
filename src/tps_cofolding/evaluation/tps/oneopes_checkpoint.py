@@ -589,6 +589,14 @@ def pack_run_state_payload(
         payload["plumed"] = pack_plumed_checkpoint_payload(explore_biases)
     if evaluator_caches:
         payload["evaluator_caches"] = list(evaluator_caches)
+    if getattr(run_state, "deposit_weight_mode", "vanilla") != "vanilla":
+        payload["deposit_weight_mode"] = str(run_state.deposit_weight_mode)
+    if getattr(run_state, "replica_ladder", None):
+        payload["replica_ladder"] = list(run_state.replica_ladder)
+    if getattr(run_state, "mbar_live_payload", None):
+        payload["mbar_live_payload"] = dict(run_state.mbar_live_payload)
+    payload["mbar_live_ess_min"] = float(getattr(run_state, "mbar_live_ess_min", 0.01))
+    payload["mbar_live_overlap_min"] = float(getattr(run_state, "mbar_live_overlap_min", 0.0))
     return payload
 
 
@@ -660,6 +668,11 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         all_replica_samples=all_samples,
         progress=_deserialize_progress(payload.get("progress", {})),
         event_stats=payload.get("event_stats"),
+        deposit_weight_mode=str(payload.get("deposit_weight_mode", "vanilla")),
+        replica_ladder=payload.get("replica_ladder"),
+        mbar_live_payload=payload.get("mbar_live_payload"),
+        mbar_live_ess_min=float(payload.get("mbar_live_ess_min", 0.01)),
+        mbar_live_overlap_min=float(payload.get("mbar_live_overlap_min", 0.0)),
     )
     bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
     return run_state, bias_graph
