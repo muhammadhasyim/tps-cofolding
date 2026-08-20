@@ -214,6 +214,65 @@ def apply_regrow_exchange(
     return campaign
 
 
+def apply_deposit_weight_mode(campaign: dict[str, Any], mode: str) -> dict[str, Any]:
+    """Set ``bias.params.deposit_weight_mode``; MBAR-live cells also dual FES estimators."""
+    out = copy.deepcopy(campaign)
+    bias = dict(out.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    params["deposit_weight_mode"] = str(mode)
+    bias["params"] = params
+    out["bias"] = bias
+    if str(mode) == "mbar_live":
+        study = dict(out.get("study") or {})
+        fes = dict(study.get("fes") or {})
+        if "estimators" not in fes:
+            fes["estimators"] = ["per_replica", "mbar"]
+        study["fes"] = fes
+        out["study"] = study
+        name = str(out.get("name") or "")
+        if not name.endswith("_mbar_live"):
+            out["name"] = f"{name}_mbar_live"
+    return out
+
+
+def _deposit_mode_suffix(mode: str) -> str:
+    return "" if mode == "vanilla" else f"_{mode}"
+
+
+def write_deposit_weight_siblings(
+    base_campaign: dict[str, Any],
+    dest: Path,
+    spec: SystemSpec,
+    *,
+    deposit_weight_modes: Sequence[str],
+    quadratic: float,
+    target_kl: float,
+    probe: bool,
+    extra_note: str = "",
+) -> None:
+    """Emit regrow (or dense) variants differing only in deposit_weight_mode."""
+    for mode in deposit_weight_modes:
+        mode = str(mode).strip().lower()
+        if mode not in ("vanilla", "path_weight", "mbar_live"):
+            raise ValueError(f"unsupported deposit_weight_mode {mode!r}")
+        if mode == "vanilla":
+            continue
+        variant = apply_deposit_weight_mode(base_campaign, mode)
+        out_path = dest.with_name(
+            f"{dest.stem}{_deposit_mode_suffix(mode)}{dest.suffix}",
+        )
+        note = extra_note + f"# deposit_weight_mode: {mode}\n"
+        _write(
+            out_path,
+            variant,
+            spec,
+            quadratic=quadratic,
+            target_kl=target_kl,
+            probe=probe,
+            extra_note=note,
+        )
+
+
 def apply_uncapped_explore(campaign: dict[str, Any]) -> dict[str, Any]:
     """Shared-V sibling with ``max_bias_height_kbt`` removed."""
     out = copy.deepcopy(campaign)
@@ -846,7 +905,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--guide-lambda-cold", type=float, default=0.05)
     parser.add_argument("--guide-lambda-hot", type=float, default=0.0)
     parser.add_argument("--shoot-index-frac", type=float, default=None)
+    parser.add_argument(
+        "--deposit-weight-modes",
+        default="",
+        help=(
+            "comma-separated deposit_weight_mode variants to emit as siblings "
+            "(e.g. vanilla,mbar_live writes *_regrow_mbar_live.yaml beside *_regrow.yaml)"
+        ),
+    )
     args = parser.parse_args(argv)
+    deposit_weight_modes = tuple(
+        m.strip().lower()
+        for m in str(args.deposit_weight_modes).split(",")
+        if m.strip()
+    )
     root = args.root or repo_root()
     systems = list(SYSTEM_SPECS) if args.all else [args.system]
     for system in systems:
@@ -905,6 +977,17 @@ def main(argv: list[str] | None = None) -> int:
                 target_kl=args.target_kl,
                 probe=args.probe,
             )
+            if deposit_weight_modes:
+                write_deposit_weight_siblings(
+                    campaign,
+                    dest,
+                    spec,
+                    deposit_weight_modes=deposit_weight_modes,
+                    quadratic=q,
+                    target_kl=args.target_kl,
+                    probe=args.probe,
+                    extra_note="# Paired deposit-weight comparison cell.\n",
+                )
     return 0
 
 

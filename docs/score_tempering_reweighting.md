@@ -497,6 +497,43 @@ gone once the path is. `ReplicaCVSample` stored only the collapsed
 upgraded by any amount of post-processing. MBAR applies to runs started or
 resumed after the fields existed; everything else stays on per-replica pooling.
 
+### Shared OPES deposit modes (optional)
+
+Shared explore (`oneopes_mode: multiple_walkers` or path-tempering shared stacks)
+deposits kernels into one bank. By default (`bias.params.deposit_weight_mode:
+vanilla`) every rung deposits with unit height; path weights enter only at
+checkpoint reweighting (`estimator: per_replica`).
+
+| Mode | Kernel height at deposit | When to use |
+|------|--------------------------|-------------|
+| `vanilla` (default) | 1 | PLUMED parity, existing runs, A/B baseline |
+| `path_weight` | \(\exp(\log W_r)\) from generating rung | Encode path importance in the bias |
+| `mbar_live` | \(\exp(w_{\mathrm{MBAR}}(\Omega))\) from rolling \(f_j,N_j\) | Closer kernel FES to sample MBAR |
+
+`mbar_live` refreshes an on-the-fly MBAR solve every
+`study.fes.mbar_live_refresh_interval` MC rounds (default: checkpoint interval).
+Until `mbar_live_ready` (converged solve, overlap, ESS/n gate), deposition falls
+back to `path_weight`. **Weighted and vanilla deposition require separate runs**
+— one shared bank cannot be both.
+
+Checkpoints can write **both** sample FES estimators when configured:
+
+```yaml
+study:
+  fes:
+    estimators: [per_replica, mbar]   # default: [per_replica] only
+```
+
+That yields `all_replicas_score_reweight_fes.json` and
+`all_replicas_score_reweight_fes_mbar.json` without re-running. Compare kernel
+`FES_from_State` (diagnostic) to the MBAR sample surface from a single vanilla
+run, or compare banks across paired YAMLs from
+`scripts/generate_stochastic_heun_dense_yamls.py --deposit-weight-modes vanilla,mbar_live`.
+
+Limits: while bias is still updating, \(f_j\) drifts — MBAR-live heights are
+non-stationary. Kernel merge loses per-path identity; weights are correct at
+deposit time only, not retroactively updatable.
+
 ## 6. Code map
 
 | Piece | Location |
@@ -514,6 +551,9 @@ resumed after the fields existed; everything else stays on per-replica pooling.
 | Bias epochs + adiabaticity | `evaluation/tps/bias_epochs.py` |
 | Resolved ladder \((\gamma,c,\text{bias\_scale})\) | `evaluation/tps/replica_config.resolved_replica_ladder` |
 | Post-hoc MBAR rebuild | `scripts/mbar_fes_from_checkpoints.py` |
+| Shared explore deposit modes | `physics/bias/opes_gpu.py` (`deposit_weight_mode`) |
+| MBAR-live deposit refresh | `evaluation/tps/mbar_live.py` |
+| Dual checkpoint FES estimators | `study.fes.estimators` in OneOPES driver |
 | TPS splice | `evaluation/tps/loop._splice_path` |
 | \((\gamma,c)\) resolution | `evaluation/tps/replica_config.resolve_tempering_params` |
 | Ladder cost + planning | `evaluation/tps/tempering_ladder.py` |

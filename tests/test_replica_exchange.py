@@ -66,7 +66,14 @@ class MockBias:
         val = float(cv_committed.reshape(-1)[0].item()) if isinstance(cv_committed, torch.Tensor) else float(cv_committed)
         self.updates.append(val)
 
-    def update_batch(self, cv_committed: torch.Tensor, mc_step: int) -> None:
+    def update_batch(
+        self,
+        cv_committed: torch.Tensor,
+        mc_step: int,
+        *,
+        height_scale: float = 1.0,
+        height_scales: torch.Tensor | None = None,
+    ) -> None:
         """Shared CV-tempering path: one deposit tick for all replica CVs."""
         assert self.batch_updates is not None
         self.batch_updates.append((cv_committed.detach().clone(), int(mc_step)))

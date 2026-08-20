@@ -23,6 +23,7 @@ from tps_cofolding.evaluation.tps.oneopes_cv_dump import compute_replica0_cv_dum
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     _mbar_pooled_weights,
     filter_replica_samples,
+    reweight_log_weights_for_samples,
 )
 from tps_cofolding.evaluation.tps.tempering_ladder import max_replica_for_path_penalty
 from tps_cofolding.workflows.viz.opes_fes import evaluate_fes_kbt_grid
@@ -286,6 +287,85 @@ def mbar_payload(
     return payload, xy
 
 
+def per_replica_payload(
+    spec: SystemSpec, run: Path, max_replica: int | None
+) -> tuple[dict, np.ndarray]:
+    """Pooled per-replica reweight FES (vanilla sample estimator) on the dump grid."""
+    dump_path = _newest(run, "checkpoints/step_*/all_replicas_cv_dump.json")
+    if dump_path is None:
+        raise FileNotFoundError(f"no all_replicas_cv_dump.json under {run}")
+    dump = json.loads(dump_path.read_text())
+    rows = filter_replica_samples(dump["samples"])
+    ladder = list(dump["replica_ladder"])
+    stored = list(dump.get("stored_cv_names") or spec.dump_cvs)
+    if max_replica is not None:
+        rows = [r for r in rows if int(r.replica_idx) <= int(max_replica)]
+        ladder = ladder[: int(max_replica) + 1]
+    kbt0 = float(ladder[0].get("kbt", 2.4943398)) if ladder else 2.4943398
+    mode = str(dump.get("tempering_mode") or "score_tempering")
+    log_w = reweight_log_weights_for_samples(
+        rows,
+        kbt0=kbt0,
+        tempering_mode=mode,
+        normalize_per_replica=True,
+    )
+    payload = compute_replica0_cv_dump(
+        rows,
+        dump_cvs=list(spec.dump_cvs),
+        stored_cv_names=stored,
+        sigma=spec.sigma,
+        grid_min=[spec.grid0[0], spec.grid1[0]],
+        grid_max=[spec.grid0[1], spec.grid1[1]],
+        n_bins=list(N_BINS),
+        burnin_fraction=BURNIN,
+        period=None,
+        log_weights=log_w,
+    )
+    payload["estimator"] = "per_replica"
+    payload["max_replica"] = max_replica
+    payload["source_dump"] = str(dump_path)
+    n = len(rows)
+    start = min(n, max(0, int(np.ceil(BURNIN * n))))
+    xy = np.asarray([r.cv[:2] for r in rows[start:]], dtype=float)
+    return payload, xy
+
+
+def opes_fes_from_run(
+    run: Path,
+    axis0: np.ndarray,
+    axis1: np.ndarray,
+) -> dict | None:
+    graph = load_bias_graph(run)
+    if graph is None:
+        return None
+    state, shared = opes_state_for_cell(graph)
+    fes = evaluate_fes_kbt_grid(state, axis0, axis1, device="cpu")
+    return {
+        "fes": np.asarray(fes, dtype=float),
+        "state": state,
+        "shared": shared,
+        "n_kernels": len(state.get("kernels") or []),
+        "biasfactor": state.get("biasfactor"),
+    }
+
+
+def _parse_compare_dirs(raw: str) -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    if not raw.strip():
+        return out
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if "=" not in token:
+            raise ValueError(
+                f"compare-dirs entries must be label=path; got {token!r}",
+            )
+        label, path = token.split("=", 1)
+        out[label.strip()] = Path(path.strip())
+    return out
+
+
 def draw_fes(ax, spec: SystemSpec, g0, g1, fes, *, samples=None, kernels=None, title: str):
     fes = np.clip(np.asarray(fes, dtype=float), 0.0, FES_CLIP)
     xx, yy = np.meshgrid(g0, g1)
@@ -346,7 +426,13 @@ def _available_cells(spec: SystemSpec) -> list[str]:
     return names
 
 
-def plot_spec(spec: SystemSpec, cuts_raw: str) -> list[Path]:
+def plot_spec(
+    spec: SystemSpec,
+    cuts_raw: str,
+    *,
+    extended_grid: bool = False,
+    compare_dirs: dict[str, Path] | None = None,
+) -> list[Path]:
     names = _available_cells(spec)
     if not names:
         print(f"SKIP {spec.name}: no dump+state pair", flush=True)
@@ -396,6 +482,7 @@ def plot_spec(spec: SystemSpec, cuts_raw: str) -> list[Path]:
         tag = _cut_tag(max_replica, n_replicas)
         print(f"=== {spec.name} {tag}", flush=True)
         mbar: dict[str, tuple[dict, np.ndarray]] = {}
+        per_rep: dict[str, tuple[dict, np.ndarray]] = {}
         for name in names:
             try:
                 payload, xy = mbar_payload(spec, spec.cells[name], max_replica)
@@ -409,17 +496,30 @@ def plot_spec(spec: SystemSpec, cuts_raw: str) -> list[Path]:
                 f"overlap={payload.get('mbar_overlap_min'):.3f}",
                 flush=True,
             )
+            if extended_grid:
+                try:
+                    per_rep[name] = per_replica_payload(
+                        spec, spec.cells[name], max_replica,
+                    )
+                except Exception as exc:
+                    print(f"  {name} per_replica failed: {exc}", flush=True)
         cols = [n for n in names if n in mbar and n in opes]
+        if extended_grid:
+            cols = [n for n in cols if n in per_rep]
         if not cols:
             continue
 
+        n_rows = 4 if extended_grid else 2
         fig, axes = plt.subplots(
-            2, len(cols), figsize=(5.3 * len(cols), 8.8),
+            n_rows, len(cols), figsize=(5.3 * len(cols), 4.4 * n_rows),
             sharex=True, sharey=True, constrained_layout=True,
         )
         if len(cols) == 1:
-            axes = np.asarray(axes).reshape(2, 1)
+            axes = np.asarray(axes).reshape(n_rows, 1)
         mappable = None
+        compare = compare_dirs or {}
+        vanilla_opes_dir = compare.get("vanilla")
+        mbar_live_opes_dir = compare.get("mbar_live")
         for col, name in enumerate(cols):
             payload, xy = mbar[name]
             ess = float(payload.get("mbar_ess_over_n", float("nan")))
@@ -428,25 +528,64 @@ def plot_spec(spec: SystemSpec, cuts_raw: str) -> list[Path]:
                 np.asarray(payload["grid0"]), np.asarray(payload["grid1"]),
                 payload["fes_kbt"], samples=xy,
                 title=(
-                    f"{LABELS.get(name, name)}  ·  MBAR "
+                    f"{LABELS.get(name, name)}  ·  MBAR sample "
                     f"{_cut_label(max_replica, n_replicas)}\n"
                     f"n={payload['n_samples']}  ESS/n={ess:.2f}"
                 ),
             )
-            src = "shared" if opes[name]["shared"] else "r0"
-            draw_fes(
-                axes[1, col], spec, axis0, axis1, opes[name]["fes"],
-                kernels=opes[name]["state"].get("kernels") or [],
-                title=(
-                    f"{LABELS.get(name, name)}  ·  OPES FES_from_State "
-                    f"({src} kernels)\n"
-                    f"K={opes[name]['n_kernels']}  γ={opes[name]['biasfactor']}"
-                ),
-            )
+            if extended_grid:
+                pr_payload, pr_xy = per_rep[name]
+                draw_fes(
+                    axes[1, col], spec,
+                    np.asarray(pr_payload["grid0"]), np.asarray(pr_payload["grid1"]),
+                    pr_payload["fes_kbt"], samples=pr_xy,
+                    title=(
+                        f"{LABELS.get(name, name)}  ·  per-replica sample "
+                        f"{_cut_label(max_replica, n_replicas)}\n"
+                        f"n={pr_payload['n_samples']}"
+                    ),
+                )
+                vanilla_run = vanilla_opes_dir or spec.cells[name]
+                mbar_live_run = mbar_live_opes_dir
+                vanilla_opes = opes_fes_from_run(vanilla_run, axis0, axis1)
+                if vanilla_opes is not None:
+                    src = "shared" if vanilla_opes["shared"] else "r0"
+                    draw_fes(
+                        axes[2, col], spec, axis0, axis1, vanilla_opes["fes"],
+                        kernels=vanilla_opes["state"].get("kernels") or [],
+                        title=(
+                            f"OPES FES_from_State ({src}, vanilla deposit)\n"
+                            f"K={vanilla_opes['n_kernels']}  γ={vanilla_opes['biasfactor']}"
+                        ),
+                    )
+                if mbar_live_run is not None:
+                    live_opes = opes_fes_from_run(mbar_live_run, axis0, axis1)
+                    if live_opes is not None:
+                        src = "shared" if live_opes["shared"] else "r0"
+                        draw_fes(
+                            axes[3, col], spec, axis0, axis1, live_opes["fes"],
+                            kernels=live_opes["state"].get("kernels") or [],
+                            title=(
+                                f"OPES FES_from_State ({src}, mbar_live deposit)\n"
+                                f"K={live_opes['n_kernels']}  γ={live_opes['biasfactor']}"
+                            ),
+                        )
+            else:
+                src = "shared" if opes[name]["shared"] else "r0"
+                draw_fes(
+                    axes[1, col], spec, axis0, axis1, opes[name]["fes"],
+                    kernels=opes[name]["state"].get("kernels") or [],
+                    title=(
+                        f"{LABELS.get(name, name)}  ·  OPES FES_from_State "
+                        f"({src} kernels)\n"
+                        f"K={opes[name]['n_kernels']}  γ={opes[name]['biasfactor']}"
+                    ),
+                )
 
         for ax in axes.ravel():
             ax.set_aspect("auto")
-        for ax in axes[1, :]:
+        bottom_row = n_rows - 1
+        for ax in axes[bottom_row, :]:
             ax.set_xlabel(spec.xlabel)
         for ax in axes[:, 0]:
             ax.set_ylabel(spec.ylabel)
@@ -476,10 +615,12 @@ def plot_spec(spec: SystemSpec, cuts_raw: str) -> list[Path]:
         fig.suptitle(
             f"{spec.name}  ·  {spec.title_plane}  ·  {_cut_label(max_replica, n_replicas)}\n"
             f"{' / '.join(ckpt_bits)}  ·  "
-            f"MBAR KDE σ={spec.sigma}  ·  OPES row is FES_from_State",
+            f"{'4-way sample vs OPES grid' if extended_grid else 'MBAR KDE σ=' + str(spec.sigma) + '  ·  OPES row is FES_from_State'}",
             fontsize=11,
         )
         stem = f"{spec.dump_cvs[0]}_{spec.dump_cvs[1]}_mbar_vs_opes_{tag}"
+        if extended_grid:
+            stem = f"{spec.dump_cvs[0]}_{spec.dump_cvs[1]}_fourway_{tag}"
         png = spec.out_dir / f"{stem}.png"
         fig.savefig(png, dpi=165, bbox_inches="tight")
         if spec.name == "cryptic_gpu_ab2":
@@ -529,10 +670,31 @@ def main() -> None:
             "full ladder (diagnostic only — ESS/n will be starved on wide spans)."
         ),
     )
+    parser.add_argument(
+        "--extended-grid",
+        action="store_true",
+        help=(
+            "4-row grid: MBAR sample, per-replica sample, vanilla OPES bank, "
+            "optional mbar_live OPES bank (--compare-dirs)"
+        ),
+    )
+    parser.add_argument(
+        "--compare-dirs",
+        default="",
+        help="Optional vanilla=RUN_DIR,mbar_live=RUN_DIR for paired deposit-mode OPES rows",
+    )
     args = parser.parse_args()
+    compare_dirs = _parse_compare_dirs(args.compare_dirs)
     written: list[Path] = []
     for spec in SPECS:
-        written.extend(plot_spec(spec, args.cuts))
+        written.extend(
+            plot_spec(
+                spec,
+                args.cuts,
+                extended_grid=bool(args.extended_grid),
+                compare_dirs=compare_dirs or None,
+            ),
+        )
     print("=== wrote ===", flush=True)
     for path in written:
         print(path, flush=True)

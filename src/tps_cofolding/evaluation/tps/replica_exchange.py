@@ -7,7 +7,7 @@ import math
 import os
 import random
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -247,6 +247,11 @@ class OneOPESRunState:
     all_replica_samples: list[ReplicaCVSample]
     progress: OneOPESProgress
     event_stats: list[dict[str, Any]] | None = None
+    deposit_weight_mode: str = "vanilla"
+    replica_ladder: list[dict[str, Any]] | None = None
+    mbar_live_payload: dict[str, Any] | None = None
+    mbar_live_ess_min: float = 0.01
+    mbar_live_overlap_min: float = 0.0
 
 
 @runtime_checkable
@@ -1523,7 +1528,12 @@ def _deposit_shared_explore_batch(
     *,
     mc_step: int,
     leading_ndim: int | None,
-) -> bool:
+    deposit_weight_mode: str = "vanilla",
+    replica_ladder: Sequence[Mapping[str, Any]] | None = None,
+    mbar_live_payload: dict[str, Any] | None = None,
+    mbar_live_ess_min: float = 0.01,
+    mbar_live_overlap_min: float = 0.0,
+) -> str:
     """Deposit once into a shared explore bias via ``update_batch``.
 
     Returns True when deposition was handled (caller must skip per-replica
@@ -1533,7 +1543,7 @@ def _deposit_shared_explore_batch(
     global _SHARED_BATCH_DEPOSIT_LOGGED
     inner = _shared_explore_inner(replicas)
     if inner is None:
-        return False
+        return "vanilla"
 
     rows: list[torch.Tensor] = []
     for rep in replicas:
@@ -1542,25 +1552,65 @@ def _deposit_shared_explore_batch(
             continue
         rows.append(_leading_cv_tensor(committed, leading_ndim=leading_ndim))
     if not rows:
-        return True
+        return "vanilla"
 
     cv_batch = torch.stack(rows, dim=0)
+    height_scales = None
+    branch = "vanilla"
+    mode = str(deposit_weight_mode or "vanilla").strip().lower()
+    if mode != "vanilla":
+        from tps_cofolding.evaluation.tps.mbar_live import (
+            compute_deposit_height_scales,
+            mbar_live_from_state_dict,
+        )
+
+        height_scales, branch = compute_deposit_height_scales(
+            replicas,
+            deposit_weight_mode=mode,
+            ladder=replica_ladder or [],
+            mbar_live=mbar_live_from_state_dict(mbar_live_payload),
+            leading_ndim=leading_ndim,
+            ess_min=float(mbar_live_ess_min),
+            overlap_min=float(mbar_live_overlap_min),
+        )
+
     if not _SHARED_BATCH_DEPOSIT_LOGGED:
         logger.info(
             "OneOPES shared explore deposit via update_batch "
-            "(n_replicas=%d, one pace tick per MC round)",
+            "(n_replicas=%d, one pace tick per MC round, branch=%s)",
             len(replicas),
+            branch,
         )
         _SHARED_BATCH_DEPOSIT_LOGGED = True
 
     update_batch = getattr(inner, "update_batch", None)
     if callable(update_batch):
-        update_batch(cv_batch, mc_step)
+        update_batch(cv_batch, mc_step, height_scales=height_scales)
     else:
-        # Mock / non-torch shared inners: still one logical deposit call stream.
-        for row in cv_batch:
-            inner.update(row, mc_step)
-    return True
+        for i, row in enumerate(cv_batch):
+            scale = 1.0
+            if height_scales is not None:
+                scale = float(height_scales[i].reshape(()).item())
+            inner.update(row, mc_step, height_scale=scale)
+    return branch
+
+
+def _deposit_shared_from_state(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    leading_ndim: int | None,
+) -> None:
+    _deposit_shared_explore_batch(
+        state.replicas,
+        mc_step=mc_step,
+        leading_ndim=leading_ndim,
+        deposit_weight_mode=state.deposit_weight_mode,
+        replica_ladder=state.replica_ladder,
+        mbar_live_payload=state.mbar_live_payload,
+        mbar_live_ess_min=state.mbar_live_ess_min,
+        mbar_live_overlap_min=state.mbar_live_overlap_min,
+    )
 
 
 def _generate_suffix_chunked(
@@ -1699,8 +1749,8 @@ def _shoot_replicas_cross_batched(
                 log_ratio=float("-inf"),
             )
         if shared_deposit:
-            _deposit_shared_explore_batch(
-                replicas,
+            _deposit_shared_from_state(
+                state,
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
             )
@@ -1760,8 +1810,8 @@ def _shoot_replicas_cross_batched(
             log_ratio=float(log_ratios[r_idx]),
         )
     if shared_deposit:
-        _deposit_shared_explore_batch(
-            replicas,
+        _deposit_shared_from_state(
+            state,
             mc_step=mc_step,
             leading_ndim=leading_ndim,
         )
@@ -1972,8 +2022,8 @@ def _shoot_replicas_particle_gibbs_batched(
         )
 
     if shared_deposit:
-        _deposit_shared_explore_batch(
-            replicas,
+        _deposit_shared_from_state(
+            state,
             mc_step=mc_step,
             leading_ndim=leading_ndim,
         )
@@ -2363,8 +2413,8 @@ def advance_oneopes_round(
                     move=move_name,
                 )
         if shared_deposit and W == 1:
-            _deposit_shared_explore_batch(
-                state.replicas,
+            _deposit_shared_from_state(
+                state,
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
             )

@@ -238,6 +238,12 @@ def build_bias(
                 opes_kwargs["calc_work"] = True
             if "num_walkers" in params:
                 opes_kwargs["num_walkers"] = int(params["num_walkers"])
+            if "deposit_weight_mode" in params:
+                from tps_cofolding.physics.bias.opes_gpu import normalize_deposit_weight_mode
+
+                opes_kwargs["deposit_weight_mode"] = normalize_deposit_weight_mode(
+                    params["deposit_weight_mode"],
+                )
             if "extra_bias_fn" in params:
                 opes_kwargs["extra_bias_fn"] = params["extra_bias_fn"]
             if "excluded_region_fn" in params:
