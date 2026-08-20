@@ -20,7 +20,9 @@ from tps_cofolding.evaluation.tps.tempering_ladder import (
     effective_sample_fraction,
     estimate_log_weight_variance,
     estimate_tempering_kl,
+    max_replica_for_path_penalty,
     n_rungs_for_score_span,
+    path_penalty_kl_from_r0,
     plan_score_ladder,
     plan_tempering_ladder,
     score_rung_delta_gamma,
@@ -264,6 +266,15 @@ def test_n_rungs_only_pushes_the_hot_end_to_the_budget() -> None:
     expected_hot = 1.0 - 10.0 * score_rung_delta_gamma(quadratic=3.0e5, target_kl=1.0)
     assert ladder[-1] == pytest.approx(expected_hot)
     assert adjacent_score_rung_kl(ladder[0], ladder[1], 3.0e5) == pytest.approx(1.0)
+
+
+def test_max_replica_for_path_penalty_matches_class_ladder_budget() -> None:
+    chignolin = plan_score_ladder(quadratic=8.026e3, target_kl=1.0, gamma_hot=0.85)
+    assert max_replica_for_path_penalty(chignolin, quadratic=8.026e3, max_penalty_kl=2.0) == 1
+
+    cryptic = plan_score_ladder(quadratic=2.811e5, target_kl=1.0, gamma_hot=0.85)
+    assert max_replica_for_path_penalty(cryptic, quadratic=2.811e5, max_penalty_kl=2.0) == 1
+    assert path_penalty_kl_from_r0(gamma=float(cryptic[4]), quadratic=2.811e5) > 2.0
 
 
 def test_score_planner_rejects_nonsense_inputs() -> None:

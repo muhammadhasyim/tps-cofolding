@@ -233,7 +233,7 @@ def apply_uncapped_explore(campaign: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply_local_explore(campaign: dict[str, Any]) -> dict[str, Any]:
-    """Per-replica Explore sibling. Uncapped; no aux CV; no terminal-reshoot."""
+    """Per-replica Explore sibling. Hill cap retained; no aux CV; no terminal-reshoot."""
     out = copy.deepcopy(campaign)
     name = str(out.get("name") or "")
     if name.endswith("_explore") and not name.endswith("_local_explore"):
@@ -242,7 +242,6 @@ def apply_local_explore(campaign: dict[str, Any]) -> dict[str, Any]:
         out["name"] = f"{name}_local_explore"
     bias = dict(out.get("bias") or {})
     params = dict(bias.get("params") or {})
-    params.pop("max_bias_height_kbt", None)
     params["local_explore"] = True
     bias["params"] = params
     out["bias"] = bias
@@ -289,6 +288,7 @@ def _apply_stochastic_heun_study(
     checkpoint.setdefault("resume", "auto")
     checkpoint.setdefault("exact", True)
     study["checkpoint"] = checkpoint
+    study.setdefault("collect_replica0_interval", 1)
     fes = dict(study.get("fes") or {})
     model_fes = dict(fes.get("model_fes") or {})
     model_fes["tempering_mode"] = "score_tempering"
@@ -441,7 +441,8 @@ def derive_dense_campaign(
         "enabled": True,
         "n_bins": 20,
         "r0_threshold": 0.75,
-        "check_interval": 10,
+        "all_rung_threshold": 0.15,
+        "check_interval": 1,
     }
     campaign["study"] = study
     if spec.key == "cryptic":
@@ -774,7 +775,7 @@ def write_dense_siblings(
         probe=False,
         extra_note="# Shared V, hill cap removed. Same even/odd PT, no regrow.\n",
     )
-    local = apply_local_explore(explore)
+    local = apply_local_explore(dense)
     _write(
         src.with_name(f"{src.stem}_local_explore.yaml"),
         local,
@@ -783,7 +784,7 @@ def write_dense_siblings(
         target_kl=target_kl,
         probe=False,
         extra_note=(
-            "# Per-replica Explore (unshared V). Uncapped. "
+            "# Per-replica Explore (unshared V). Hill cap retained. "
             "No regrow, no terminal-reshoot.\n"
         ),
     )

@@ -116,11 +116,13 @@ study:
         - 0.15
         - 0.15
         label: apo_holo_spectator
+  collect_replica0_interval: 1
   occupancy_freeze:
     enabled: true
     n_bins: 20
     r0_threshold: 0.75
-    check_interval: 10
+    all_rung_threshold: 0.15
+    check_interval: 1
 bias:
   engine: torch
   method: opes_explore

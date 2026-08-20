@@ -128,6 +128,29 @@ def test_occupancy_below_threshold_does_not_freeze() -> None:
     assert current_update_until(biases) is None
 
 
+def test_occupancy_freeze_waits_for_all_rung_threshold() -> None:
+    biases = _shared_stack(update_until=None)
+    report = occupancy_from_samples(
+        _r0(*np.linspace(0.0, 1.0, 40)),
+        _r0(0.0),
+        grid_min=0.0,
+        grid_max=1.0,
+        n_bins=20,
+    )
+    assert report.r0_occupancy >= 0.50
+    assert report.all_rung_occupancy < 0.15
+    cfg = OccupancyFreezeConfig(
+        enabled=True,
+        grid_min=0.0,
+        grid_max=1.0,
+        r0_threshold=0.50,
+        all_rung_threshold=0.15,
+    )
+    assert not apply_occupancy_freeze_if_ready(
+        biases, completed_round=80, report=report, config=cfg
+    )
+
+
 def test_occupancy_freeze_latches_shared_update_until() -> None:
     biases = _shared_stack(update_until=None)
     report = occupancy_from_samples(
