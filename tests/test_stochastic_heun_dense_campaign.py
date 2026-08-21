@@ -210,6 +210,25 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
         assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
 
 
+def test_regrow_compare_cells_use_slow_pace_and_zed_rct_freeze() -> None:
+    root = repo_root()
+    names = (
+        "oneopes_cryptic_stochastic_heun_dense_regrow.yaml",
+        "oneopes_cryptic_stochastic_heun_dense_regrow_mbar_live.yaml",
+        "oneopes_cryptic_stochastic_heun_dense_regrow_path_weight.yaml",
+        "oneopes_mek1_fzc_stochastic_heun_dense_regrow.yaml",
+        "oneopes_mek1_fzc_stochastic_heun_dense_regrow_mbar_live.yaml",
+        "oneopes_mek1_fzc_stochastic_heun_dense_regrow_path_weight.yaml",
+    )
+    for name in names:
+        campaign = yaml.safe_load((root / "data/campaigns/studies" / name).read_text(encoding="utf-8"))
+        assert int(campaign["bias"]["pace"]) == 100
+        conv = campaign["study"]["opes_convergence_freeze"]
+        assert conv["enabled"] is True
+        assert list(conv["observables"]) == ["zed", "rct"]
+        assert conv["combine"] == "any"
+
+
 def test_dense_campaigns_enable_occupancy_freeze() -> None:
     root = repo_root()
     for key in SYSTEM_SPECS:
@@ -260,6 +279,11 @@ def test_derive_dense_injects_occupancy_freeze() -> None:
     assert freeze["enabled"] is True
     assert int(freeze["n_bins"]) == 20
     assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
+    conv = derived["study"]["opes_convergence_freeze"]
+    assert conv["enabled"] is True
+    assert list(conv["observables"]) == ["zed", "rct"]
+    assert conv["combine"] == "any"
+    assert int(derived["bias"]["pace"]) == 100
 
 
 def test_dense_yaml_path_is_per_system() -> None:

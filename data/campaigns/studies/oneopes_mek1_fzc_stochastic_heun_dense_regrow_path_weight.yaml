@@ -108,11 +108,21 @@ study:
     r0_threshold: 0.75
     all_rung_threshold: 0.15
     check_interval: 1
+  opes_convergence_freeze:
+    enabled: true
+    observables:
+    - zed
+    - rct
+    combine: any
+    window: 20
+    min_rounds: 400
+    min_kernels: 20
+    check_interval: 10
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 10
+  pace: 100
   cvs:
   - ligand_pocket_dist
   - ligand_contacts

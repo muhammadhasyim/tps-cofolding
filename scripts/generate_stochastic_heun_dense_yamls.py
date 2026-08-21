@@ -39,6 +39,10 @@ DEFAULT_QUADRATIC = 3.0e5
 DEFAULT_TARGET_KL = 1.0
 DEFAULT_GAMMA_HOT = 0.45
 KBT = 2.4943398
+# OneOPES biomolecule recipe: slower Explore PACE than MetaD-style dumps so
+# the system can relax between deposits. 100 MC rounds is 10x the old dense
+# default and matches the stage-B kinase / MEK1 cells.
+DEFAULT_EXPLORE_PACE = 100
 PROBE_GAMMAS: tuple[float, ...] = (1.00, 0.85, 0.70, 0.55, 0.45)
 DEFAULT_ONEOPES_LIKE_N_AUX = 1
 DEFAULT_ONEOPES_LIKE_N_HOT = 8
@@ -504,7 +508,19 @@ def derive_dense_campaign(
         "all_rung_threshold": 0.15,
         "check_interval": 1,
     }
+    study["opes_convergence_freeze"] = {
+        "enabled": True,
+        "observables": ["zed", "rct"],
+        "combine": "any",
+        "window": 20,
+        "min_rounds": 400,
+        "min_kernels": 20,
+        "check_interval": 10,
+    }
     campaign["study"] = study
+    bias = dict(campaign.get("bias") or {})
+    bias["pace"] = int(DEFAULT_EXPLORE_PACE)
+    campaign["bias"] = bias
     if spec.key == "cryptic":
         campaign = _apply_cryptic_rmsd_rg_bias(campaign)
     elif spec.key == "mek1":
