@@ -215,23 +215,24 @@ def apply_regrow_exchange(
 
 
 def apply_deposit_weight_mode(campaign: dict[str, Any], mode: str) -> dict[str, Any]:
-    """Set ``bias.params.deposit_weight_mode``; MBAR-live cells also dual FES estimators."""
+    """Set ``bias.params.deposit_weight_mode``; weighted cells also dual FES estimators."""
     out = copy.deepcopy(campaign)
     bias = dict(out.get("bias") or {})
     params = dict(bias.get("params") or {})
     params["deposit_weight_mode"] = str(mode)
     bias["params"] = params
     out["bias"] = bias
-    if str(mode) == "mbar_live":
+    if str(mode) in ("mbar_live", "path_weight"):
         study = dict(out.get("study") or {})
         fes = dict(study.get("fes") or {})
         if "estimators" not in fes:
             fes["estimators"] = ["per_replica", "mbar"]
         study["fes"] = fes
         out["study"] = study
+        suffix = f"_{mode}"
         name = str(out.get("name") or "")
-        if not name.endswith("_mbar_live"):
-            out["name"] = f"{name}_mbar_live"
+        if name and not name.endswith(suffix):
+            out["name"] = f"{name}{suffix}"
     return out
 
 

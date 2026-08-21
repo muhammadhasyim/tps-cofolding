@@ -235,3 +235,18 @@ def test_local_explore_forces_vanilla_mode() -> None:
 
 def test_resolve_fes_estimators_backward_compat() -> None:
     assert resolve_fes_estimators({"estimator": "mbar"}) == ["mbar"]
+
+
+def test_apply_deposit_weight_mode_path_weight_sibling() -> None:
+    from generate_stochastic_heun_dense_yamls import apply_deposit_weight_mode
+
+    campaign = {
+        "name": "oneopes_cryptic_stochastic_heun_dense",
+        "bias": {"params": {"barrier": 50.0}},
+        "study": {"fes": {}},
+    }
+    out = apply_deposit_weight_mode(campaign, "path_weight")
+    assert out["name"] == "oneopes_cryptic_stochastic_heun_dense_path_weight"
+    assert out["bias"]["params"]["deposit_weight_mode"] == "path_weight"
+    assert out["study"]["fes"]["estimators"] == ["per_replica", "mbar"]
+    assert campaign["name"] == "oneopes_cryptic_stochastic_heun_dense"
