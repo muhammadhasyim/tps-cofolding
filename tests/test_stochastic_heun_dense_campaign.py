@@ -210,7 +210,7 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
         assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
 
 
-def test_regrow_compare_cells_use_slow_pace_and_zed_rct_freeze() -> None:
+def test_regrow_compare_cells_use_slow_pace_and_occupancy_only_freeze() -> None:
     root = repo_root()
     names = (
         "oneopes_cryptic_stochastic_heun_dense_regrow.yaml",
@@ -224,9 +224,10 @@ def test_regrow_compare_cells_use_slow_pace_and_zed_rct_freeze() -> None:
         campaign = yaml.safe_load((root / "data/campaigns/studies" / name).read_text(encoding="utf-8"))
         assert int(campaign["bias"]["pace"]) == 100
         conv = campaign["study"]["opes_convergence_freeze"]
-        assert conv["enabled"] is True
-        assert list(conv["observables"]) == ["zed", "rct"]
-        assert conv["combine"] == "all"
+        assert conv["enabled"] is False
+        params = campaign["bias"]["params"]
+        assert float(params["compression_threshold"]) == pytest.approx(0.5)
+        assert params["recursive_merge_off"] is True
 
 
 def test_dense_campaigns_enable_occupancy_freeze() -> None:
@@ -280,9 +281,10 @@ def test_derive_dense_injects_occupancy_freeze() -> None:
     assert int(freeze["n_bins"]) == 20
     assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
     conv = derived["study"]["opes_convergence_freeze"]
-    assert conv["enabled"] is True
-    assert list(conv["observables"]) == ["zed", "rct"]
-    assert conv["combine"] == "all"
+    assert conv["enabled"] is False
+    params = derived["bias"]["params"]
+    assert float(params["compression_threshold"]) == pytest.approx(0.5)
+    assert params["recursive_merge_off"] is True
     assert int(derived["bias"]["pace"]) == 100
 
 

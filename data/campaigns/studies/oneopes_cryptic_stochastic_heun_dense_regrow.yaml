@@ -125,15 +125,7 @@ study:
     all_rung_threshold: 0.15
     check_interval: 1
   opes_convergence_freeze:
-    enabled: true
-    observables:
-    - zed
-    - rct
-    combine: all
-    window: 20
-    min_rounds: 400
-    min_kernels: 20
-    check_interval: 10
+    enabled: false
 bias:
   engine: torch
   method: opes_explore
@@ -153,6 +145,8 @@ bias:
     sigma_min:
     - 0.05
     - 0.04
+    compression_threshold: 0.5
+    recursive_merge_off: true
 replicas:
   mode: score_tempering
   exchange_interval: 1

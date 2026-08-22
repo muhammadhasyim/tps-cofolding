@@ -509,17 +509,16 @@ def derive_dense_campaign(
         "check_interval": 1,
     }
     study["opes_convergence_freeze"] = {
-        "enabled": True,
-        "observables": ["zed", "rct"],
-        "combine": "all",
-        "window": 20,
-        "min_rounds": 400,
-        "min_kernels": 20,
-        "check_interval": 10,
+        "enabled": False,
     }
     campaign["study"] = study
     bias = dict(campaign.get("bias") or {})
     bias["pace"] = int(DEFAULT_EXPLORE_PACE)
+    params = dict(bias.get("params") or {})
+    # Less kernel merging so Explore keeps reshaping the bank while occupancy climbs.
+    params["compression_threshold"] = 0.5
+    params["recursive_merge_off"] = True
+    bias["params"] = params
     campaign["bias"] = bias
     if spec.key == "cryptic":
         campaign = _apply_cryptic_rmsd_rg_bias(campaign)
