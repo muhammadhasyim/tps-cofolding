@@ -175,6 +175,7 @@ def test_sync_and_hook_persist_history(tmp_path: Path) -> None:
         min_rounds=40,
         min_kernels=10,
         check_interval=10,
+        combine="any",
     )
     history = _flat_history(n=3, start_round=10)
     report = sync_opes_convergence_freeze(
