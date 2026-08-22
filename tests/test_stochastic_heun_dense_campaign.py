@@ -226,7 +226,7 @@ def test_regrow_compare_cells_use_slow_pace_and_zed_rct_freeze() -> None:
         conv = campaign["study"]["opes_convergence_freeze"]
         assert conv["enabled"] is True
         assert list(conv["observables"]) == ["zed", "rct"]
-        assert conv["combine"] == "any"
+        assert conv["combine"] == "all"
 
 
 def test_dense_campaigns_enable_occupancy_freeze() -> None:
@@ -282,7 +282,7 @@ def test_derive_dense_injects_occupancy_freeze() -> None:
     conv = derived["study"]["opes_convergence_freeze"]
     assert conv["enabled"] is True
     assert list(conv["observables"]) == ["zed", "rct"]
-    assert conv["combine"] == "any"
+    assert conv["combine"] == "all"
     assert int(derived["bias"]["pace"]) == 100
 
 

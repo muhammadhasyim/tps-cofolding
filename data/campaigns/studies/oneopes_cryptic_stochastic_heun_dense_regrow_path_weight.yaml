@@ -133,7 +133,7 @@ study:
     observables:
     - zed
     - rct
-    combine: any
+    combine: all
     window: 20
     min_rounds: 400
     min_kernels: 20

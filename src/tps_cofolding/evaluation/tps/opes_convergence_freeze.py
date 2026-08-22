@@ -1,10 +1,12 @@
-"""Freeze OPES deposition when ``zed`` or ``rct`` has plateaued.
+"""Freeze OPES deposition when ``zed`` and ``rct`` have both plateaued.
 
 PLUMED prints both as convergence diagnostics: ``zed`` flattens once no new
 CV-space is explored, ``rct`` (``c(t)``) flattens as the bias becomes
-quasi-static. This module latches the same ``update_until`` used by occupancy
-freeze. It does not change deposit-height weighting; path-weighted Explore
-deposits stay aimed at the base-replica law.
+quasi-static. The default ``combine: all`` waits for both. ``any`` latches on
+the first plateau, which can freeze at ``min_rounds`` while replica 0 is still
+in the starting basin. This module latches the same ``update_until`` used by
+occupancy freeze. It does not change deposit-height weighting; path-weighted
+Explore deposits stay aimed at the base-replica law.
 """
 
 from __future__ import annotations
@@ -51,11 +53,11 @@ class ConvergenceSample:
 
 @dataclass(frozen=True)
 class OpesConvergenceFreezeConfig:
-    """In-process freeze when ``zed`` and/or ``rct`` stop moving."""
+    """In-process freeze when the configured observables stop moving."""
 
     enabled: bool
     observables: tuple[str, ...] = ("zed", "rct")
-    combine: CombineMode = "any"
+    combine: CombineMode = "all"
     window: int = DEFAULT_WINDOW
     rel_tol: float = DEFAULT_REL_TOL
     zed_log_tol: float = DEFAULT_ZED_LOG_TOL
@@ -116,7 +118,7 @@ def parse_opes_convergence_freeze_config(
         raise ValueError(
             f"opes_convergence_freeze.observables must be zed and/or rct; got {unknown}"
         )
-    combine = str(raw.get("combine", "any")).strip().lower()
+    combine = str(raw.get("combine", "all")).strip().lower()
     if combine not in {"any", "all"}:
         raise ValueError(f"opes_convergence_freeze.combine must be 'any' or 'all'; got {combine!r}")
     return OpesConvergenceFreezeConfig(

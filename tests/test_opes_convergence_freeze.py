@@ -38,7 +38,7 @@ def test_series_is_plateau_uses_log10_for_zed() -> None:
     assert series_is_plateau(flat_log, min_points=4, tol=0.05, mode="log10")
 
 
-def test_parse_convergence_freeze_defaults_to_zed_or_rct() -> None:
+def test_parse_convergence_freeze_defaults_to_zed_and_rct() -> None:
     campaign = {
         "study": {
             "opes_convergence_freeze": {"enabled": True},
@@ -47,7 +47,7 @@ def test_parse_convergence_freeze_defaults_to_zed_or_rct() -> None:
     cfg = parse_opes_convergence_freeze_config(campaign)
     assert cfg is not None
     assert cfg.observables == ("zed", "rct")
-    assert cfg.combine == "any"
+    assert cfg.combine == "all"
     assert cfg.window == 20
     assert cfg.min_rounds == 400
     assert cfg.min_kernels == 20

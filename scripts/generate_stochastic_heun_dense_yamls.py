@@ -511,7 +511,7 @@ def derive_dense_campaign(
     study["opes_convergence_freeze"] = {
         "enabled": True,
         "observables": ["zed", "rct"],
-        "combine": "any",
+        "combine": "all",
         "window": 20,
         "min_rounds": 400,
         "min_kernels": 20,
