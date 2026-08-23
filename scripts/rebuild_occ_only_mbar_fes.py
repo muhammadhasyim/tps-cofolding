@@ -1,4 +1,8 @@
-"""Post-hoc MBAR FES for pace100 occupancy-only path_weight runs (local + Slurm)."""
+"""Post-hoc MBAR FES for pace100 occupancy-only path_weight runs.
+
+Pools only replica windows with acceptable path penalty and MBAR overlap
+(the same qlegal / r0–rN logic as ``plot_class_ab_mbar_vs_opes.py``).
+"""
 
 from __future__ import annotations
 
@@ -12,16 +16,26 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from scripts.generate_stochastic_heun_dense_yamls import SYSTEM_SPECS
 from scripts.mbar_fes_from_checkpoints import rebuild_mbar_fes
+from tps_cofolding.evaluation.tps.tempering_ladder import (
+    max_replica_for_path_penalty,
+    path_penalty_kl_from_r0,
+)
 
 ROOT = Path("/scratch/mh7373/tps-cofolding")
 OUT = ROOT / "outputs/oneopes/deposit_weight_mbar_compare"
 KBT = 2.4943398
 BURNIN = 0.4
 EPOCH_GROUP = 0
+PATH_PENALTY_KL = 2.0
+MIN_OVERLAP = 0.05
+# Explicit cold-window sizes to try after the path-penalty auto cut.
+EXPLICIT_CUTS = (3, 1, 0)
 
 CELLS: dict[str, dict] = {
     "local_cryptic_occ_only": {
+        "system": "cryptic",
         "run": ROOT / "outputs/oneopes/cryptic_heun_dense_regrow_path_weight_pace100_occ_only_n200",
         "xlabel": "rmsd_to_apo",
         "grid_min": 0.0,
@@ -30,6 +44,7 @@ CELLS: dict[str, dict] = {
         "cv_index": 0,
     },
     "local_mek1_occ_only": {
+        "system": "mek1",
         "run": ROOT / "outputs/oneopes/mek1_heun_dense_regrow_path_weight_pace100_occ_only_n200",
         "xlabel": "ligand_pocket_dist",
         "grid_min": 0.0,
@@ -38,6 +53,7 @@ CELLS: dict[str, dict] = {
         "cv_index": 0,
     },
     "slurm_cryptic_occ_only": {
+        "system": "cryptic",
         "run": ROOT / "outputs/class_ladder_path_weight_pace100_occ_only_n50k/cryptic/regrow_path_weight",
         "xlabel": "rmsd_to_apo",
         "grid_min": 0.0,
@@ -46,6 +62,7 @@ CELLS: dict[str, dict] = {
         "cv_index": 0,
     },
     "slurm_mek1_occ_only": {
+        "system": "mek1",
         "run": ROOT / "outputs/class_ladder_path_weight_pace100_occ_only_n50k/mek1/regrow_path_weight",
         "xlabel": "ligand_pocket_dist",
         "grid_min": 0.0,
@@ -54,6 +71,7 @@ CELLS: dict[str, dict] = {
         "cv_index": 0,
     },
     "slurm_chignolin_occ_only": {
+        "system": "chignolin",
         "run": ROOT / "outputs/class_ladder_path_weight_pace100_occ_only_n50k/chignolin/regrow_path_weight",
         "xlabel": "d_asp3n_gly7o",
         "grid_min": 2.5,
@@ -62,6 +80,65 @@ CELLS: dict[str, dict] = {
         "cv_index": 0,
     },
 }
+
+
+def _cut_label(max_replica: int | None, n_replicas: int) -> str:
+    if max_replica is None:
+        return f"all {n_replicas} rungs"
+    return f"r0–r{int(max_replica)}"
+
+
+def _candidate_cuts(gammas: list[float], quadratic: float) -> list[tuple[str, int | None]]:
+    auto = max_replica_for_path_penalty(
+        gammas,
+        quadratic=float(quadratic),
+        max_penalty_kl=PATH_PENALTY_KL,
+    )
+    seen: set[int | None] = set()
+    cuts: list[tuple[str, int | None]] = []
+    for tag, value in (
+        ("auto", auto),
+        *((f"r{int(k)}", int(k)) for k in EXPLICIT_CUTS),
+        ("all", None),
+    ):
+        if value in seen:
+            continue
+        if value is not None and value >= len(gammas):
+            continue
+        if value is not None:
+            penalty = path_penalty_kl_from_r0(
+                gamma=float(gammas[int(value)]),
+                quadratic=float(quadratic),
+                gamma_r0=float(gammas[0]),
+            )
+            if penalty > PATH_PENALTY_KL + 1e-9:
+                continue
+        seen.add(value)
+        cuts.append((tag, value))
+    return cuts
+
+
+def _pick_recommended(candidates: list[dict]) -> dict:
+    """Prefer the widest cut that passes overlap QC; tie-break on ESS/n."""
+    passing = [
+        c
+        for c in candidates
+        if c.get("max_replica") is not None
+        and float(c.get("mbar_overlap_min") or 0.0) >= MIN_OVERLAP
+    ]
+    if passing:
+        return max(
+            passing,
+            key=lambda c: (
+                int(c["max_replica"]),
+                float(c.get("mbar_ess_over_n") or 0.0),
+            ),
+        )
+    # Fall back to the tightest path-penalty cut even if overlap is weak.
+    finite = [c for c in candidates if c.get("max_replica") is not None]
+    if finite:
+        return min(finite, key=lambda c: int(c["max_replica"]))
+    return candidates[-1]
 
 
 def _support(fes: np.ndarray) -> dict[str, float | int]:
@@ -79,101 +156,37 @@ def _support(fes: np.ndarray) -> dict[str, float | int]:
     }
 
 
-def _dump_coverage(run: Path) -> dict[str, object]:
-    ck = sorted((run / "checkpoints").glob("step_*"), key=lambda p: p.name)
-    for child in reversed(ck):
-        dump_path = child / "all_replicas_cv_dump.json"
-        if dump_path.is_file():
-            dump = json.loads(dump_path.read_text())
-            samples = dump.get("samples") or []
-            names = dump.get("stored_cv_names") or dump.get("dump_cvs") or []
-            cvs = np.asarray([s["cv"] for s in samples], dtype=np.float64)
-            reps = np.asarray([int(s.get("replica_idx", -1)) for s in samples], dtype=int)
-            out: dict[str, object] = {
-                "source_dump": str(dump_path),
-                "n_dump_samples": len(samples),
-                "cv_names": list(names),
+def _plot_cut_comparison(
+    name: str,
+    spec: dict,
+    candidates: list[dict],
+    chosen: dict,
+) -> Path:
+    fig, ax = plt.subplots(figsize=(6.5, 3.8), constrained_layout=True)
+    for cand in candidates:
+        if cand.get("max_replica") is None:
+            style = {"color": "C3", "ls": "--", "lw": 1.2, "alpha": 0.7}
+            label = cand["cut_label"]
+        else:
+            style = {
+                "color": "C0" if cand is chosen else "C1",
+                "ls": "-",
+                "lw": 2.0 if cand is chosen else 1.3,
+                "alpha": 1.0 if cand is chosen else 0.8,
             }
-            if cvs.size == 0:
-                return out
-            r0 = reps == 0
-            for i, name in enumerate(names[: cvs.shape[1]]):
-                col = cvs[:, i]
-                out[str(name)] = {
-                    "r0_min": float(np.min(col[r0])) if r0.any() else None,
-                    "r0_max": float(np.max(col[r0])) if r0.any() else None,
-                    "all_min": float(np.min(col)),
-                    "all_max": float(np.max(col)),
-                }
-            return out
-    return {}
-
-
-def _plot_one(name: str, spec: dict, summary: dict, coverage: dict) -> Path:
-    payload = json.loads(Path(summary["json"]).read_text())
-    grid = np.asarray(payload["grid_cv"], dtype=np.float64)
-    fes = np.asarray(payload["fes_kbt"], dtype=np.float64)
-    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.8), constrained_layout=True)
-    ax = axes[0]
-    ax.plot(grid, fes, color="C0", lw=2.0)
+            label = (
+                f"{cand['cut_label']}  ESS/n={cand.get('mbar_ess_over_n', float('nan')):.3f}  "
+                f"ovlp={cand.get('mbar_overlap_min', float('nan')):.2f}"
+            )
+        data = json.loads(Path(cand["json"]).read_text())
+        ax.plot(data["grid_cv"], data["fes_kbt"], label=label, **style)
     ax.set_xlabel(spec["xlabel"])
     ax.set_ylabel(r"$F / k_{\mathrm{B}}T$")
-    ax.set_title(
-        f"{name}  step={summary.get('source_mc_step')}  "
-        f"ESS={payload.get('effective_sample_size', float('nan')):.1f}  "
-        f"r0 ESS/n={payload.get('ess_over_n_replica0', float('nan')):.3f}"
-    )
+    ax.set_title(f"{name}  recommended={chosen['cut_label']}")
+    ax.set_ylim(-0.5, 25.0)
+    ax.legend(frameon=False, fontsize=7)
     ax.grid(alpha=0.3)
-    ax.set_ylim(-0.5, min(25.0, float(np.nanmax(fes)) + 1.0))
-
-    axh = axes[1]
-    dump_path = coverage.get("source_dump")
-    cov = coverage.get(spec["xlabel"])
-    if dump_path:
-        dump = json.loads(Path(str(dump_path)).read_text())
-        names = dump.get("stored_cv_names") or dump.get("dump_cvs") or []
-        idx = names.index(spec["xlabel"]) if spec["xlabel"] in names else 0
-        samples = dump.get("samples") or []
-        cvs = np.asarray([s["cv"][idx] for s in samples], dtype=np.float64)
-        reps = np.asarray([int(s.get("replica_idx", -1)) for s in samples], dtype=int)
-        bins = np.linspace(spec["grid_min"], spec["grid_max"], 40)
-        axh.hist(cvs, bins=bins, density=True, alpha=0.45, color="C1", label="all rungs")
-        if (reps == 0).any():
-            axh.hist(cvs[reps == 0], bins=bins, density=True, alpha=0.7, color="C0", label="replica 0")
-        axh.legend(frameon=False, fontsize=8)
-    axh.set_xlabel(spec["xlabel"])
-    axh.set_ylabel("sample density")
-    if isinstance(cov, dict):
-        axh.set_title(
-            f"r0 [{cov.get('r0_min'):.2f}, {cov.get('r0_max'):.2f}]  "
-            f"all [{cov.get('all_min'):.2f}, {cov.get('all_max'):.2f}]"
-        )
-    png = OUT / f"{name}_mbar_fes.png"
-    fig.savefig(png, dpi=150)
-    plt.close(fig)
-    return png
-
-
-def _plot_panels(index: dict) -> Path:
-    pairs = [
-        ("local_cryptic_occ_only", "slurm_cryptic_occ_only", "cryptic rmsd_to_apo"),
-        ("local_mek1_occ_only", "slurm_mek1_occ_only", "MEK1 ligand_pocket_dist"),
-    ]
-    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.0), constrained_layout=True)
-    for ax, (left, right, title) in zip(axes, pairs, strict=False):
-        for key, color, label in ((left, "C0", "local wrap"), (right, "C1", "Slurm")):
-            cell = index["cells"].get(key)
-            if not cell:
-                continue
-            data = json.loads(Path(cell["json"]).read_text())
-            ax.plot(data["grid_cv"], data["fes_kbt"], lw=1.8, color=color, label=label)
-        ax.set_ylim(-0.5, 25.0)
-        ax.set_xlabel(title.split()[-1])
-        ax.set_ylabel(r"$F / k_{\mathrm{B}}T$")
-        ax.set_title(title)
-        ax.legend(frameon=False, fontsize=8)
-        ax.grid(alpha=0.3)
-    png = OUT / "occ_only_local_vs_slurm_mbar_fes.png"
+    png = OUT / f"{name}_mbar_fes_qlegal.png"
     fig.savefig(png, dpi=150)
     plt.close(fig)
     return png
@@ -185,7 +198,13 @@ def main() -> int:
         "kbt": KBT,
         "burnin_fraction": BURNIN,
         "epoch_group": EPOCH_GROUP,
-        "note": "Ongoing occ_only path_weight runs; epoch_group=0 is approximate while bias still grows.",
+        "path_penalty_kl": PATH_PENALTY_KL,
+        "min_overlap": MIN_OVERLAP,
+        "note": (
+            "MBAR uses only cold-window replicas whose r0→r_k path penalty is "
+            f"≤ {PATH_PENALTY_KL} nats and prefers the widest cut with "
+            f"mbar_overlap_min ≥ {MIN_OVERLAP}."
+        ),
         "cells": {},
     }
     for name, spec in CELLS.items():
@@ -193,45 +212,73 @@ def main() -> int:
         if not (run / "checkpoints").is_dir():
             logging.warning("skip %s: missing checkpoints under %s", name, run)
             continue
-        out_json = OUT / f"{name}_all_replicas_mbar_fes.json"
-        logging.info("rebuilding %s from %s", name, run)
-        summary = rebuild_mbar_fes(
-            run,
-            out_path=out_json,
-            cv_index=int(spec["cv_index"]),
-            kbt=KBT,
-            sigma=float(spec["sigma"]),
-            grid_min=float(spec["grid_min"]),
-            grid_max=float(spec["grid_max"]),
-            n_bins=100,
-            burnin_fraction=BURNIN,
-            epoch_group=EPOCH_GROUP,
-        )
-        coverage = _dump_coverage(run)
-        fes = np.asarray(summary["fes_kbt"], dtype=np.float64)
-        cell = {
+        sys_key = str(spec["system"])
+        quadratic = float(SYSTEM_SPECS[sys_key].default_quadratic)
+        ck = sorted((run / "checkpoints").glob("step_*"), key=lambda p: p.name)[-1]
+        dump = json.loads((ck / "all_replicas_cv_dump.json").read_text())
+        ladder = list(dump.get("replica_ladder") or [])
+        gammas = [float(r.get("score_scale", r.get("gamma", 1.0))) for r in ladder]
+        cuts = _candidate_cuts(gammas, quadratic)
+        candidates: list[dict] = []
+        for tag, max_rep in cuts:
+            suffix = "all" if max_rep is None else f"r0r{int(max_rep)}"
+            out_json = OUT / f"{name}_{suffix}_all_replicas_mbar_fes.json"
+            logging.info("rebuilding %s cut=%s from %s", name, tag, run)
+            summary = rebuild_mbar_fes(
+                run,
+                out_path=out_json,
+                cv_index=int(spec["cv_index"]),
+                kbt=KBT,
+                sigma=float(spec["sigma"]),
+                grid_min=float(spec["grid_min"]),
+                grid_max=float(spec["grid_max"]),
+                n_bins=100,
+                burnin_fraction=BURNIN,
+                epoch_group=EPOCH_GROUP,
+                max_replica=max_rep,
+            )
+            fes = np.asarray(summary["fes_kbt"], dtype=np.float64)
+            cand = {
+                "cut_tag": tag,
+                "max_replica": max_rep,
+                "cut_label": _cut_label(max_rep, len(ladder)),
+                "path_penalty_kl": (
+                    None
+                    if max_rep is None
+                    else path_penalty_kl_from_r0(
+                        gamma=float(gammas[int(max_rep)]),
+                        quadratic=quadratic,
+                        gamma_r0=float(gammas[0]),
+                    )
+                ),
+                "json": str(out_json),
+                "source_mc_step": summary.get("source_mc_step"),
+                "effective_sample_size": summary.get("effective_sample_size"),
+                "ess_over_n_replica0": summary.get("ess_over_n_replica0"),
+                "mbar_ess_over_n": summary.get("mbar_ess_over_n"),
+                "mbar_overlap_min": summary.get("mbar_overlap_min"),
+                "support": _support(fes),
+            }
+            candidates.append(cand)
+            logging.info(
+                "  %s %s overlap=%.3f ESS/n=%.4f ESS=%.1f",
+                tag,
+                cand["cut_label"],
+                float(cand.get("mbar_overlap_min") or float("nan")),
+                float(cand.get("mbar_ess_over_n") or float("nan")),
+                float(cand.get("effective_sample_size") or float("nan")),
+            )
+        chosen = _pick_recommended(candidates)
+        png = _plot_cut_comparison(name, spec, candidates, chosen)
+        index["cells"][name] = {
             "run": str(run),
-            "json": str(out_json),
-            "source_mc_step": summary.get("source_mc_step"),
-            "effective_sample_size": summary.get("effective_sample_size"),
-            "ess_over_n_replica0": summary.get("ess_over_n_replica0"),
-            "mbar_ess_over_n": summary.get("mbar_ess_over_n"),
-            "mbar_overlap_min": summary.get("mbar_overlap_min"),
-            "support": _support(fes),
-            "coverage": coverage,
+            "system": sys_key,
+            "quadratic": quadratic,
+            "recommended": chosen,
+            "candidates": candidates,
+            "png": str(png),
         }
-        cell["png"] = str(_plot_one(name, spec, cell, coverage))
-        index["cells"][name] = cell
-        logging.info(
-            "%s step=%s ESS=%.2f r0_ESS/n=%.3f minima=%s",
-            name,
-            cell["source_mc_step"],
-            float(cell["effective_sample_size"] or float("nan")),
-            float(cell["ess_over_n_replica0"] or float("nan")),
-            cell["support"]["n_minima"],
-        )
-    index["panel_png"] = str(_plot_panels(index))
-    (OUT / "occ_only_index.json").write_text(json.dumps(index, indent=2) + "\n")
+    (OUT / "occ_only_qlegal_index.json").write_text(json.dumps(index, indent=2) + "\n")
     print(json.dumps(index, indent=2))
     return 0
 

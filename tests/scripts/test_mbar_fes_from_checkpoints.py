@@ -94,6 +94,20 @@ def _write_run(
 # --- the core rebuild -----------------------------------------------------
 
 
+def test_max_replica_truncates_ladder_and_samples(tmp_path: Path) -> None:
+    run = _write_run(tmp_path)
+    full = rebuild_mbar_fes(run, out_path=run / "mbar_all.json")
+    cut = rebuild_mbar_fes(
+        run,
+        out_path=run / "mbar_r0.json",
+        max_replica=0,
+    )
+    assert full.get("mbar_n_states") == 2
+    assert cut.get("max_replica") == 0
+    assert cut.get("n_replicas_used") == 1
+    assert cut["n_samples"] <= full["n_samples"]
+
+
 def test_rebuilds_a_surface_from_the_newest_dump(tmp_path: Path) -> None:
     run = _write_run(tmp_path)
     result = rebuild_mbar_fes(run, out_path=run / "mbar.json")

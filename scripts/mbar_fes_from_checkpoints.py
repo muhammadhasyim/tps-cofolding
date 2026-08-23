@@ -91,6 +91,7 @@ def rebuild_mbar_fes(
     period: float | None = None,
     epoch_group: int = 1,
     replica_ladder: Sequence[dict[str, Any]] | None = None,
+    max_replica: int | None = None,
 ) -> dict[str, Any]:
     """Solve MBAR over a finished run's samples and write the surface.
 
@@ -105,6 +106,10 @@ def rebuild_mbar_fes(
         Overrides the ladder recorded in the dump. Supply this only when
         reanalysing a run that predates the recorded ladder and the resolved
         ``(gamma, c)`` is known from elsewhere.
+    max_replica :
+        If set, keep only samples with ``replica_idx <= max_replica`` and
+        truncate ``replica_ladder`` to the same cold-window prefix (the
+        qlegal / path-penalty pooling used in class-ladder QC).
 
     Returns
     -------
@@ -133,6 +138,14 @@ def rebuild_mbar_fes(
             "cannot be inferred from the tempering mode alone, so pass one "
             "explicitly rather than let the estimator guess",
         )
+    if max_replica is not None:
+        mr = int(max_replica)
+        rows = [row for row in rows if int(row.replica_idx) <= mr]
+        ladder = list(ladder[: mr + 1])
+        if not rows:
+            raise ValueError(
+                f"max_replica={mr} removed all samples from {dump_path}",
+            )
 
     epochs = discover_bias_epochs(root)
     epoch_kwargs: dict[str, Any] = {}
@@ -176,6 +189,9 @@ def rebuild_mbar_fes(
         raise ValueError(f"{dump_path} produced no usable samples")
     summary["source_mc_step"] = int(mc_step)
     summary["source_dump"] = str(dump_path)
+    if max_replica is not None:
+        summary["max_replica"] = int(max_replica)
+        summary["n_replicas_used"] = len(ladder)
     return summary
 
 
@@ -197,6 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=1,
         help="archived snapshots per MBAR state; 0 collapses them all",
     )
+    parser.add_argument(
+        "--max-replica",
+        type=int,
+        default=None,
+        help="pool only replicas 0..N (qlegal cold-window MBAR)",
+    )
     return parser
 
 
@@ -216,6 +238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             burnin_fraction=args.burnin_fraction,
             period=args.period,
             epoch_group=args.epoch_group,
+            max_replica=args.max_replica,
         )
     except (FileNotFoundError, ValueError) as exc:
         logger.error("%s", exc)
