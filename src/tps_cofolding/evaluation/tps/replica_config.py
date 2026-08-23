@@ -7,28 +7,53 @@ from dataclasses import dataclass, replace
 from typing import Any, Sequence
 
 __all__ = [
+    "MW_BIAS_SHARING_MODES",
+    "MW_MODE",
     "PATH_TEMPERING_MODES",
     "REGROW_EXCHANGE_MODES",
     "RegrowExchangeConfig",
     "ReplicaConfig",
     "ReplicaExchangeConfig",
+    "expand_mw_slots",
+    "mw_group_sizes",
+    "mw_slot_group_indices",
     "replica_configs_from_campaign",
     "resolve_tempering_params",
     "resolved_replica_ladder",
     "validate_cv_umbrella_config",
     "validate_fdt_tempering_config",
     "validate_joint_tempering_config",
+    "validate_mw_config",
     "validate_noise_tempering_config",
     "validate_score_tempering_config",
 ]
 
 REGROW_EXCHANGE_MODES = frozenset({"prefix_swap", "guided", "guided_cold_only"})
 
+#: The general multiple-walker / parallel-tempering mode. Each ladder rung is a
+#: *group* of ``n_walkers`` slots that share one OPES bias; groups exchange as
+#: ordinary neighbour rungs. Named ``mw`` rather than ``multiple_walkers``
+#: because the latter is already taken by ``bias.params.oneopes_mode``, which
+#: means something different (PLUMED ``WALKERS_MPI`` across replicas).
+MW_MODE = "mw"
+
+#: ``replicas.bias_sharing`` for :data:`MW_MODE`. ``per_group`` gives every rung
+#: its own OPES instance (shared only among that rung's walkers); ``global``
+#: puts every rung on one shared kernel, reproducing the dense ``score_tempering``
+#: ladder so the two can be compared on equal footing.
+MW_BIAS_SHARING_MODES = frozenset({"per_group", "global"})
+
 # Replica modes whose replicas differ only through the diffusion kernel, so
 # their samples are reweighted by a joint (gamma, c) path weight rather than by
 # the bias alone.
 PATH_TEMPERING_MODES = frozenset(
-    {"score_tempering", "noise_tempering_edm", "fdt_tempering", "joint_tempering"},
+    {
+        "score_tempering",
+        "noise_tempering_edm",
+        "fdt_tempering",
+        "joint_tempering",
+        MW_MODE,
+    },
 )
 
 
@@ -49,6 +74,10 @@ class ReplicaConfig:
     #: :meth:`ReplicaExchangeConfig.from_dict` so a replica can resolve its own
     #: ``(gamma, c)`` without the ladder being passed around alongside it.
     tempering_mode: str | None = None
+    #: Walkers sharing this rung's thermodynamic target and OPES bias. Only
+    #: :data:`MW_MODE` reads values above 1; every other mode keeps one walker
+    #: per rung, so a rung and a slot coincide there.
+    n_walkers: int = 1
 
     @property
     def tempering_params(self) -> tuple[float, float]:
@@ -65,6 +94,9 @@ class ReplicaConfig:
         umb_c = data.get("umbrella_center")
         umb_k = data.get("umbrella_kappa")
         cond_id = data.get("conditioning_id", data.get("conditioning", "full_msa"))
+        n_walkers = int(data.get("n_walkers", 1))
+        if n_walkers < 1:
+            raise ValueError(f"replica n_walkers must be >= 1; got {n_walkers}")
         return cls(
             kbt=float(data["kbt"]),
             multithermal_temp_max=float(temp_max) if temp_max is not None else None,
@@ -75,6 +107,7 @@ class ReplicaConfig:
             umbrella_center=float(umb_c) if umb_c is not None else None,
             umbrella_kappa=float(umb_k) if umb_k is not None else None,
             conditioning_id=str(cond_id),
+            n_walkers=n_walkers,
         )
 
 
@@ -138,12 +171,28 @@ class RegrowExchangeConfig:
 
 @dataclass(frozen=True)
 class ReplicaExchangeConfig:
-    """Replica-exchange schedule plus per-replica targets."""
+    """Replica-exchange schedule plus per-replica targets.
+
+    Under :data:`MW_MODE` each entry of ``replicas`` is a *group*: one
+    thermodynamic target carrying ``n_walkers`` slots. Every other mode keeps
+    one walker per rung, so there ``replicas`` indexes slots directly.
+    """
 
     replicas: tuple[ReplicaConfig, ...]
     exchange_interval: int = 1
     mode: str | None = None
     regrow_exchange: RegrowExchangeConfig | None = None
+    bias_sharing: str = "per_group"
+
+    @property
+    def is_mw(self) -> bool:
+        """True when this ladder is a multiple-walker group ladder."""
+        return self.mode == MW_MODE
+
+    @property
+    def n_slots(self) -> int:
+        """Total walkers across every group."""
+        return sum(int(rep.n_walkers) for rep in self.replicas)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ReplicaExchangeConfig":
@@ -160,6 +209,26 @@ class ReplicaExchangeConfig:
         configs = tuple(
             replace(ReplicaConfig.from_dict(item), tempering_mode=mode) for item in raw
         )
+        sharing = str(data.get("bias_sharing", "per_group")).strip().lower()
+        if sharing not in MW_BIAS_SHARING_MODES:
+            raise ValueError(
+                f"replicas.bias_sharing must be one of {sorted(MW_BIAS_SHARING_MODES)}; "
+                f"got {sharing!r}",
+            )
+        if mode != MW_MODE:
+            offenders = [
+                idx for idx, rep in enumerate(configs) if int(rep.n_walkers) != 1
+            ]
+            if offenders:
+                raise ValueError(
+                    f"replicas.n_walkers > 1 requires mode={MW_MODE!r}; "
+                    f"got mode={mode!r} with multi-walker rungs {offenders}",
+                )
+            if "bias_sharing" in data:
+                raise ValueError(
+                    f"replicas.bias_sharing only applies to mode={MW_MODE!r}; "
+                    f"got mode={mode!r}",
+                )
         regrow_raw = data.get("regrow_exchange")
         regrow = None if regrow_raw is None else RegrowExchangeConfig.from_dict(regrow_raw)
         return cls(
@@ -167,6 +236,7 @@ class ReplicaExchangeConfig:
             exchange_interval=interval,
             mode=mode,
             regrow_exchange=regrow,
+            bias_sharing=sharing,
         )
 
 
@@ -199,6 +269,8 @@ def resolve_tempering_params(
                                 is what that mode has always sampled
     ``fdt_tempering``           ``(1/tau, sqrt(tau))`` from
                                 ``temperature_scale``
+    ``mw``                      ``(score_scale, noise_scale)`` -- a group ladder
+                                may temper either knob, or neither
     anything else               ``(score_scale, noise_scale)`` -- the general
                                 ``joint_tempering`` reading, which is ``(1, 1)``
                                 for a ladder that tempers neither
@@ -241,10 +313,17 @@ def resolved_replica_ladder(
     ``gamma`` that was sampled. Recording the resolved pair alongside the
     samples keeps downstream reweighting independent of that mapping.
 
+    Pass **groups**, never expanded slots. Under :data:`MW_MODE` a group's
+    walkers all sample the identical target, so one ladder entry per walker
+    would hand MBAR several states with identical reduced potentials; the
+    objective would then depend on them only through their pooled weight, and
+    the solve is singular along that null space. One entry per group, with
+    ``n_k`` accumulating over the group's walkers, is the well-posed reading.
+
     Parameters
     ----------
     replicas :
-        Rungs in ladder order; index in this sequence becomes ``replica_idx``.
+        Groups in ladder order; index in this sequence becomes ``replica_idx``.
     mode :
         ``replicas.mode`` override. Defaults to each rung's stamped
         ``tempering_mode``.
@@ -261,9 +340,99 @@ def resolved_replica_ladder(
                 "c": float(c),
                 "bias_scale": float(cfg.bias_scale),
                 "kbt": float(cfg.kbt),
+                "n_walkers": int(cfg.n_walkers),
             },
         )
     return ladder
+
+
+def mw_group_sizes(replicas: Sequence[ReplicaConfig]) -> tuple[int, ...]:
+    """Walkers per group, in ladder order."""
+    return tuple(int(rep.n_walkers) for rep in replicas)
+
+
+def mw_slot_group_indices(replicas: Sequence[ReplicaConfig]) -> tuple[int, ...]:
+    """Group index of each slot, in slot order.
+
+    Slots are laid out group-major: group 0's walkers first, then group 1's, and
+    so on. This is the mapping every downstream consumer needs in order to talk
+    about rungs (``replica_idx``) while the sampler talks about walkers.
+    """
+    out: list[int] = []
+    for group_idx, rep in enumerate(replicas):
+        out.extend([int(group_idx)] * int(rep.n_walkers))
+    return tuple(out)
+
+
+def expand_mw_slots(replicas: Sequence[ReplicaConfig]) -> tuple[ReplicaConfig, ...]:
+    """Repeat each group's config once per walker, group-major.
+
+    The sampler holds one path per walker, so it wants one config per slot. The
+    repeated entries are the *same* thermodynamic target on purpose: that is
+    what makes an intra-group swap free and lets walkers be permuted at will.
+    """
+    out: list[ReplicaConfig] = []
+    for rep in replicas:
+        out.extend([rep] * int(rep.n_walkers))
+    return tuple(out)
+
+
+def validate_mw_config(cfg: ReplicaExchangeConfig) -> None:
+    """Validate a multiple-walker group ladder.
+
+    A bare MW run with a single untempered group and no hot rungs is legal: that
+    is plain multiple-walker OPES, which this mode is meant to subsume. What is
+    not legal is a ladder without an untempered group, because the FES is built
+    from base-law samples, or one whose base is not group 0, because every
+    cold-replica diagnostic keys off ``replica_idx == 0``.
+    """
+    if cfg.mode != MW_MODE:
+        raise ValueError(
+            f"validate_mw_config requires mode={MW_MODE!r}; got {cfg.mode!r}",
+        )
+    _require_uniform_positive_kbt(cfg, MW_MODE)
+    if cfg.bias_sharing not in MW_BIAS_SHARING_MODES:
+        raise ValueError(
+            f"{MW_MODE} bias_sharing must be one of {sorted(MW_BIAS_SHARING_MODES)}; "
+            f"got {cfg.bias_sharing!r}",
+        )
+    pairs: list[tuple[float, float]] = []
+    for i, rep in enumerate(cfg.replicas):
+        if int(rep.n_walkers) < 1:
+            raise ValueError(
+                f"{MW_MODE} group {i} requires n_walkers >= 1; got {rep.n_walkers}",
+            )
+        gamma = float(rep.score_scale)
+        c = float(rep.noise_scale)
+        if not math.isfinite(gamma) or gamma <= 0.0:
+            raise ValueError(
+                f"{MW_MODE} group {i} score_scale must be finite and positive; got {gamma}",
+            )
+        if not math.isfinite(c) or c <= 0.0:
+            raise ValueError(
+                f"{MW_MODE} group {i} noise_scale must be finite and positive; got {c}",
+            )
+        if rep.temperature_scale is not None:
+            raise ValueError(
+                f"{MW_MODE} takes score_scale and noise_scale directly; "
+                "temperature_scale belongs to mode=fdt_tempering",
+            )
+        if rep.umbrella_center is not None or rep.umbrella_kappa is not None:
+            raise ValueError(f"{MW_MODE} does not support umbrella replicas")
+        pairs.append((gamma, c))
+
+    def _is_base(pair: tuple[float, float]) -> bool:
+        return abs(pair[0] - 1.0) < 1e-12 and abs(pair[1] - 1.0) < 1e-12
+
+    if not any(_is_base(p) for p in pairs):
+        raise ValueError(
+            f"{MW_MODE} requires one group at score_scale=noise_scale=1.0; got {pairs}",
+        )
+    if not _is_base(pairs[0]):
+        raise ValueError(
+            f"{MW_MODE} requires group 0 to be the untempered base "
+            f"(score_scale=noise_scale=1.0); got {pairs[0]}",
+        )
 
 
 def validate_fdt_tempering_config(cfg: ReplicaExchangeConfig) -> None:

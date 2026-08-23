@@ -65,12 +65,17 @@ from tps_cofolding.evaluation.tps.bias_epochs import (
     write_bias_epoch_snapshot,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
+    MW_MODE,
     ReplicaExchangeConfig,
+    expand_mw_slots,
+    mw_group_sizes,
+    mw_slot_group_indices,
     replica_configs_from_campaign,
     resolved_replica_ladder,
     validate_cv_umbrella_config,
     validate_fdt_tempering_config,
     validate_joint_tempering_config,
+    validate_mw_config,
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
@@ -331,6 +336,7 @@ def _build_compatibility_spec(
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
 ) -> CompatibilitySpec:
+    is_mw = replica_cfg.mode == MW_MODE
     return CompatibilitySpec(
         oneopes_mode=explore_mode,
         n_replicas=len(replica_cfg.replicas),
@@ -340,6 +346,7 @@ def _build_compatibility_spec(
                 "bias_scale": float(rep.bias_scale),
                 "score_scale": float(rep.score_scale),
                 "noise_scale": float(rep.noise_scale),
+                "n_walkers": int(rep.n_walkers),
             }
             for rep in replica_cfg.replicas
         ),
@@ -360,6 +367,8 @@ def _build_compatibility_spec(
         schedule_power=schedule_power,
         sigma_min_stop=sigma_min_stop,
         sigma_tempering_max=sigma_tempering_max,
+        mw_layout=mw_group_sizes(replica_cfg.replicas) if is_mw else None,
+        mw_bias_sharing=replica_cfg.bias_sharing if is_mw else None,
     )
 
 
@@ -732,11 +741,20 @@ def _build_shared_explore_bias(
     work_dir: Path,
     mpi_comm: Any | None,
     kbt0: float,
+    num_walkers: int | None = None,
+    subdir: str = "shared_explore",
 ) -> Any:
-    """One shared OPES-Explore at ``kbt0`` with multi-walker deposit bookkeeping."""
-    shared_dir = work_dir / "shared_explore"
+    """One OPES-Explore at ``kbt0`` with multi-walker deposit bookkeeping.
+
+    ``num_walkers`` must be the number of walkers that actually deposit into
+    *this* instance, because OPES advances its counter by that many per deposit
+    and normalizes ``Zed`` accordingly. It defaults to the whole ladder, which
+    is right for the shared-kernel modes; a per-group MW bias must pass its own
+    group's walker count instead.
+    """
+    shared_dir = work_dir / subdir
     shared_dir.mkdir(parents=True, exist_ok=True)
-    n = len(replica_cfg.replicas)
+    n = int(num_walkers) if num_walkers is not None else len(replica_cfg.replicas)
     explore_cfg_shared = {
         **explore_cfg,
         "kbt": float(kbt0),
@@ -754,6 +772,79 @@ def _build_shared_explore_bias(
     if hasattr(shared, "num_walkers"):
         shared.num_walkers = int(n)
     return shared
+
+
+def _is_mw_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True for the general multiple-walker group ladder."""
+    return replica_cfg.mode == MW_MODE
+
+
+def mw_layout_summary(replica_cfg: ReplicaExchangeConfig) -> str:
+    """One-line description of the walker-group layout, for logs and dry runs."""
+    sizes = mw_group_sizes(replica_cfg.replicas)
+    rungs = ", ".join(
+        f"r{g}[γ={rep.tempering_params[0]:.4g},c={rep.tempering_params[1]:.4g}]x{n}"
+        for g, (rep, n) in enumerate(zip(replica_cfg.replicas, sizes, strict=True))
+    )
+    return (
+        f"mw layout: {len(sizes)} groups / {sum(sizes)} walkers, "
+        f"bias_sharing={replica_cfg.bias_sharing}; {rungs}"
+    )
+
+
+def _build_mw_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
+    """One explore bias per group (or one globally), repeated across its walkers.
+
+    The returned lists are per *walker*, and every walker in a group holds the
+    identical bias object. That identity is what makes the group deposit as one
+    multi-walker bucket and what makes an intra-group swap free.
+    """
+    validate_mw_config(replica_cfg)
+    kbt0 = float(replica_cfg.replicas[0].kbt)
+    sizes = mw_group_sizes(replica_cfg.replicas)
+
+    if replica_cfg.bias_sharing == "global":
+        # One kernel for the whole ladder, i.e. the dense score-tempering
+        # arrangement, kept so an MW run can be A/B'd against it.
+        shared = _build_shared_explore_bias(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+            kbt0=kbt0,
+            num_walkers=sum(sizes),
+        )
+        group_biases: list[Any] = [shared for _ in sizes]
+    else:
+        group_biases = [
+            _build_shared_explore_bias(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=work_dir,
+                mpi_comm=mpi_comm,
+                kbt0=kbt0,
+                num_walkers=int(sizes[g]),
+                subdir=f"group_{g}_explore",
+            )
+            for g in range(len(sizes))
+        ]
+
+    explore_biases: list[Any] = []
+    for group_idx, rep in enumerate(replica_cfg.replicas):
+        base = group_biases[group_idx]
+        scale = float(rep.bias_scale)
+        bias = base if abs(scale - 1.0) <= 1e-12 else ScaledExploreBias(base, bias_scale=scale)
+        explore_biases.extend([bias] * int(rep.n_walkers))
+    return explore_biases, [()] * len(explore_biases)
 
 
 def _build_cv_tempering_stacks(
@@ -1065,7 +1156,17 @@ def run_oneopes_study(
         campaign = dict(campaign)
         campaign["study"] = study_mut
     replica_cfg = replica_configs_from_campaign(campaign)
-    _warn_cpu_oversubscription(len(replica_cfg.replicas), int(n_walkers))
+    mw_mode = _is_mw_mode(replica_cfg)
+    if mw_mode:
+        validate_mw_config(replica_cfg)
+        slot_configs = expand_mw_slots(replica_cfg.replicas)
+        slot_groups: tuple[int, ...] | None = mw_slot_group_indices(replica_cfg.replicas)
+        logger.info("%s", mw_layout_summary(replica_cfg))
+    else:
+        slot_configs = tuple(replica_cfg.replicas)
+        slot_groups = None
+    n_slots = len(slot_configs)
+    _warn_cpu_oversubscription(n_slots, int(n_walkers))
     bias_cfg = resolve_bias_config_from_campaign(campaign)
     study_block_early = campaign.get("study") or {}
     if reshuffle_prob is None:
@@ -1102,11 +1203,27 @@ def run_oneopes_study(
     joint_tempering = _is_joint_tempering_mode(replica_cfg)
     # Every joint-family ladder reweights with a rescorable path weight rather
     # than with the bias alone.
-    path_tempering = score_tempering or noise_tempering or fdt_tempering or joint_tempering
+    path_tempering = (
+        score_tempering or noise_tempering or fdt_tempering or joint_tempering or mw_mode
+    )
     # The modes that shift the drift (s = c^2*gamma - 1 != 0) need the Heun
     # kernel that records the (L_k, Q_k) stats. A pure FDT ladder has s == 0 on
     # every rung, so it stays on the plain kernel exactly as noise tempering does.
+    # An MW ladder is free to temper either knob, so ask its rungs directly.
     needs_mean_shift_kernel = score_tempering or joint_tempering
+    if mw_mode:
+        from tps_cofolding.physics.tilt import drift_shift_scale
+
+        needs_mean_shift_kernel = any(
+            abs(
+                drift_shift_scale(
+                    score_scale=rep.tempering_params[0],
+                    noise_scale=rep.tempering_params[1],
+                )
+            )
+            > 1e-15
+            for rep in replica_cfg.replicas
+        )
     rollout_block = campaign.get("rollout") or {}
     integrator = resolve_integrator(
         cli_integrator=integrator,
@@ -1129,6 +1246,28 @@ def run_oneopes_study(
         validate_fdt_tempering_config(replica_cfg)
     if joint_tempering:
         validate_joint_tempering_config(replica_cfg)
+    if mw_mode:
+        if int(n_walkers) > 1:
+            raise ValueError(
+                f"mode={MW_MODE} expresses walker multiplicity through "
+                "replicas[].n_walkers, not --n-walkers; pass n_walkers=1 "
+                f"(got {n_walkers})",
+            )
+        if aux_cvs:
+            raise ValueError(f"mode={MW_MODE} does not support auxiliary MultiCV replicas yet")
+        if local_explore:
+            raise ValueError(
+                f"mode={MW_MODE} owns bias sharing through replicas.bias_sharing; "
+                "drop bias.params.local_explore",
+            )
+        if replica_cfg.regrow_exchange is not None:
+            # regrow pairs name flat slot indices and its acceptance assumes one
+            # walker per rung, so under grouping a pair like (0, -1) would swap
+            # two arbitrary walkers with an unverified ratio.
+            raise ValueError(
+                f"mode={MW_MODE} does not support replicas.regrow_exchange: its "
+                "pairs index slots, not walker groups; drop the block",
+            )
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
@@ -1271,9 +1410,28 @@ def run_oneopes_study(
     resume_gen_dir: Path | None = None
 
     if bias_cfg.engine == "plumed":
+        if mw_mode:
+            raise ValueError(
+                f"mode={MW_MODE} requires engine=torch; PLUMED has no per-group "
+                "bias wiring here (use WALKERS_MPI instead)",
+            )
         explore_bias = None
         explore_biases = None  # built after checkpoint manager when resume dir is known
         auxiliary_biases_list = None
+    elif mw_mode:
+        explore_bias = None
+        explore_biases, auxiliary_biases_list = _build_mw_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+        )
+        shared_explore = False
+        logger.info(
+            "%s; reweight with explore_bias_kbt + rescorable joint path weight",
+            mw_layout_summary(replica_cfg),
+        )
     elif score_tempering:
         explore_bias = None
         use_local = score_tempering_uses_local_explore(
@@ -1390,7 +1548,11 @@ def run_oneopes_study(
             explore_bias = explore_biases[0]
 
     expected_exchange = expected_exchange_interval(bias_cfg.pace)
-    if not score_tempering:
+    # The paper's pace/10 rule is about a MD-style OneOPES cadence. A path
+    # ladder swaps whole trajectories once per MC round, so the rule does not
+    # apply and enforcing it would forbid the ladders already in flight.
+    free_cadence = score_tempering or mw_mode
+    if not free_cadence:
         validate_oneopes_cadence(
             leading_pace=bias_cfg.pace,
             exchange_interval=replica_cfg.exchange_interval,
@@ -1400,7 +1562,7 @@ def run_oneopes_study(
         "reshuffle_prob=%s shoot_min_frac=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
-        expected_exchange if not score_tempering else "n/a (score_tempering)",
+        expected_exchange if not free_cadence else f"n/a ({replica_cfg.mode})",
         reshuffle_prob,
         shoot_min_frac,
     )
@@ -1611,7 +1773,7 @@ def run_oneopes_study(
     runner_kwargs: dict[str, Any] = dict(
         kernel=kernel,
         cv_fn=cv_fn,
-        replica_configs=replica_cfg.replicas,
+        replica_configs=slot_configs,
         n_rounds=additional_rounds,
         exchange_interval=replica_cfg.exchange_interval,
         explore_bias=explore_bias,
@@ -1622,6 +1784,8 @@ def run_oneopes_study(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
     )
+    if slot_groups is not None:
+        runner_kwargs["slot_groups"] = slot_groups
     if replica_cfg.regrow_exchange is not None:
         runner_kwargs["regrow_exchange"] = replica_cfg.regrow_exchange
         rex = replica_cfg.regrow_exchange
@@ -1947,13 +2111,14 @@ def run_oneopes_study(
             fresh_state = init_oneopes_state(
                 kernel,
                 cv_fn,
-                replica_cfg.replicas,
+                slot_configs,
                 explore_bias=explore_bias,
                 explore_biases=explore_biases,
                 auxiliary_biases_list=auxiliary_biases_list,
                 shared_explore=shared_explore,
                 score_tempering=score_tempering,
                 noise_tempering=noise_tempering,
+                slot_groups=slot_groups,
             )
             apply_deposit_weight_config(
                 fresh_state,
@@ -2038,13 +2203,14 @@ def run_oneopes_study(
         seeded_state = init_oneopes_state(
             kernel,
             cv_fn,
-            replica_cfg.replicas,
+            slot_configs,
             explore_bias=explore_bias,
             explore_biases=explore_biases,
             auxiliary_biases_list=auxiliary_biases_list,
             shared_explore=shared_explore,
             score_tempering=score_tempering,
             noise_tempering=noise_tempering,
+            slot_groups=slot_groups,
         )
         apply_deposit_weight_config(
             seeded_state,
@@ -2383,6 +2549,7 @@ def main(argv: list[str] | None = None) -> int:
                 "bias_scale": r.bias_scale,
                 "score_scale": r.score_scale,
                 "noise_scale": r.noise_scale,
+                "n_walkers": r.n_walkers,
                 "umbrella_center": r.umbrella_center,
                 "umbrella_kappa": r.umbrella_kappa,
             }
@@ -2391,6 +2558,11 @@ def main(argv: list[str] | None = None) -> int:
         "mode": replica_cfg.mode,
         "integrator": (campaign.get("rollout") or {}).get("integrator"),
     }
+    if _is_mw_mode(replica_cfg):
+        layout["n_slots"] = replica_cfg.n_slots
+        layout["mw_layout"] = list(mw_group_sizes(replica_cfg.replicas))
+        layout["mw_bias_sharing"] = replica_cfg.bias_sharing
+        layout["mw_summary"] = mw_layout_summary(replica_cfg)
     print(json.dumps(layout, indent=2))
 
     if args.dry_run:

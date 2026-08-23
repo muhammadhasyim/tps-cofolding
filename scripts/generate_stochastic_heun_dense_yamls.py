@@ -13,6 +13,7 @@ Regenerate::
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --all
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system cryptic --probe
     pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system chignolin --oneopes-like
+    pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system cryptic --mw
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ PROBE_GAMMAS: tuple[float, ...] = (1.00, 0.85, 0.70, 0.55, 0.45)
 DEFAULT_ONEOPES_LIKE_N_AUX = 1
 DEFAULT_ONEOPES_LIKE_N_HOT = 8
 DEFAULT_TERMINAL_RESHOOT_DGAMMA = 0.05
+# MW cells: rung 0 carries this many walkers on one shared kernel; the hot rungs
+# stay at one walker each with a kernel per rung.
+DEFAULT_MW_BASE_WALKERS = 10
+DEFAULT_MW_BIAS_SHARING = "per_group"
 # Aux Explore layers (r1..rA) use dump CVs already computed on each class.
 ONEOPES_LIKE_AUX_CVS: dict[str, tuple[str, ...]] = {
     "chignolin": ("rg",),
@@ -180,6 +185,19 @@ def probe_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
 def oneopes_like_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
     base = root if root is not None else repo_root()
     name = _spec(system).dense_yaml.replace("_dense.yaml", "_oneopes_like.yaml")
+    return base / "data" / "campaigns" / "studies" / name
+
+
+def mw_yaml_path(
+    *,
+    root: Path | None = None,
+    system: str = "cryptic",
+    base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+) -> Path:
+    base = root if root is not None else repo_root()
+    name = _spec(system).dense_yaml.replace(
+        "_stochastic_heun_dense.yaml", f"_mw_r0x{int(base_walkers)}.yaml",
+    )
     return base / "data" / "campaigns" / "studies" / name
 
 
@@ -669,6 +687,68 @@ def derive_oneopes_like_campaign(
     return campaign
 
 
+def derive_mw_campaign(
+    dense_campaign: dict[str, Any],
+    *,
+    system: str = "cryptic",
+    base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+    bias_sharing: str = DEFAULT_MW_BIAS_SHARING,
+    deposit_weight_mode: str = "path_weight",
+) -> dict[str, Any]:
+    """Reinterpret a score-tempering ladder as an MW ladder of walker groups.
+
+    The γ ladder is untouched; what changes is that rung 0 becomes a *group* of
+    ``base_walkers`` walkers sharing one OPES kernel, while each hot rung stays
+    a one-walker group owning its own kernel. Group 0's walkers therefore stop
+    duplicating each other's exploration, and every walker still exchanges with
+    the ladder.
+    """
+    spec = _spec(system)
+    n_base = int(base_walkers)
+    if n_base < 1:
+        raise ValueError(f"base_walkers must be >= 1; got {base_walkers}")
+    if bias_sharing not in ("per_group", "global"):
+        raise ValueError(
+            f"bias_sharing must be 'per_group' or 'global'; got {bias_sharing!r}",
+        )
+    out = copy.deepcopy(dense_campaign)
+    if deposit_weight_mode != "vanilla":
+        out = apply_deposit_weight_mode(out, deposit_weight_mode)
+    out["name"] = spec.campaign_name.replace(
+        "_stochastic_heun_dense", f"_mw_r0x{n_base}",
+    )
+
+    replicas = dict(out.get("replicas") or {})
+    replicas["mode"] = "mw"
+    replicas["bias_sharing"] = str(bias_sharing)
+    configs = [dict(cfg) for cfg in replicas.get("configs") or []]
+    if not configs:
+        raise ValueError("dense campaign has no replicas.configs to convert")
+    configs[0]["n_walkers"] = n_base
+    replicas["configs"] = configs
+    # Regrow pairs index flat slots and assume one walker per rung, so they have
+    # no meaning once a rung holds several walkers.
+    replicas.pop("regrow_exchange", None)
+    out["replicas"] = replicas
+
+    bias = dict(out.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    # MW expresses bias sharing through replicas.bias_sharing.
+    params.pop("local_explore", None)
+    bias["params"] = params
+    out["bias"] = bias
+
+    study = dict(out.get("study") or {})
+    fes = dict(study.get("fes") or {})
+    model_fes = dict(fes.get("model_fes") or {})
+    model_fes["tempering_mode"] = "mw"
+    fes["model_fes"] = model_fes
+    fes.setdefault("estimators", ["per_replica", "mbar"])
+    study["fes"] = fes
+    out["study"] = study
+    return out
+
+
 def load_dense_campaign(*, root: Path | None = None, system: str = "mek1") -> dict[str, Any]:
     path = dense_yaml_path(root=root, system=system)
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -683,9 +763,17 @@ def _header(
     n_rungs: int,
     probe: bool,
     oneopes_like: bool = False,
+    mw: bool = False,
     extra_note: str = "",
 ) -> str:
-    if oneopes_like:
+    if mw:
+        kind = "mw"
+        extra = (
+            f"# Ladder: {n_rungs} groups, γ=1.0 -> {gamma_hot}, target adjacent "
+            f"KL={target_kl} nat at Q={quadratic:.1e}.\n"
+            f"# explode_max={spec.explode_max} (class CV box / corridor).\n"
+        )
+    elif oneopes_like:
         kind = "oneopes-like"
         extra = (
             f"# Short local-Explore stack: {n_rungs} rungs, γ=1.0 -> {gamma_hot}, "
@@ -719,7 +807,7 @@ def _header(
         f"{extra_note}"
         "# Regenerated by:\n"
         f"#   pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system {spec.key}"
-        f"{' --oneopes-like' if oneopes_like else ' --probe' if probe else ''}\n"
+        f"{' --mw' if mw else ' --oneopes-like' if oneopes_like else ' --probe' if probe else ''}\n"
     )
 
 
@@ -732,6 +820,7 @@ def _write(
     target_kl: float,
     probe: bool,
     oneopes_like: bool = False,
+    mw: bool = False,
     extra_note: str = "",
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -746,6 +835,7 @@ def _write(
         n_rungs=n_rungs,
         probe=probe,
         oneopes_like=oneopes_like,
+        mw=mw,
         extra_note=extra_note,
     )
     body = yaml.safe_dump(campaign, sort_keys=False, default_flow_style=False)
@@ -756,8 +846,10 @@ def _write(
             float(configs[1]["score_scale"]),
             quadratic,
         )
+        n_slots = sum(int(cfg.get("n_walkers", 1)) for cfg in configs)
+        unit = f"{n_rungs} groups / {n_slots} walkers" if mw else f"{n_rungs} rungs"
         print(
-            f"wrote {path}  ({n_rungs} rungs, gamma_hot={gamma_hot}, "
+            f"wrote {path}  ({unit}, gamma_hot={gamma_hot}, "
             f"adjacent_kl={kl:.3f} nat at Q={quadratic:.1e})"
         )
     else:
@@ -914,6 +1006,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--window", action="store_true", help="write a hot-end swap-check window YAML")
     parser.add_argument("--n-window", type=int, default=12)
+    parser.add_argument(
+        "--mw",
+        action="store_true",
+        help="write the multiple-walker cell: rung 0 as a walker group, hot rungs 1 walker each",
+    )
+    parser.add_argument("--mw-base-walkers", type=int, default=DEFAULT_MW_BASE_WALKERS)
+    parser.add_argument(
+        "--mw-bias-sharing",
+        default=DEFAULT_MW_BIAS_SHARING,
+        choices=("per_group", "global"),
+    )
     parser.add_argument("--n-aux", type=int, default=DEFAULT_ONEOPES_LIKE_N_AUX)
     parser.add_argument("--n-hot", type=int, default=DEFAULT_ONEOPES_LIKE_N_HOT)
     parser.add_argument("--quadratic", type=float, default=None)
@@ -950,6 +1053,40 @@ def main(argv: list[str] | None = None) -> int:
     systems = list(SYSTEM_SPECS) if args.all else [args.system]
     for system in systems:
         spec = _spec(system)
+        if args.mw:
+            src = dense_yaml_path(root=root, system=system)
+            if not src.is_file():
+                raise SystemExit(f"missing dense template: {src}")
+            dense = yaml.safe_load(src.read_text(encoding="utf-8"))
+            n_base = int(args.mw_base_walkers)
+            campaign = derive_mw_campaign(
+                dense,
+                system=system,
+                base_walkers=n_base,
+                bias_sharing=args.mw_bias_sharing,
+            )
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            _write(
+                mw_yaml_path(root=root, system=system, base_walkers=n_base),
+                campaign,
+                spec,
+                quadratic=q,
+                target_kl=args.target_kl,
+                probe=False,
+                mw=True,
+                extra_note=(
+                    f"# replicas.mode=mw: group 0 is γ=1.0 x{n_base} walkers on one shared\n"
+                    f"# kernel; groups 1.. are 1 walker each with their own kernel "
+                    f"(bias_sharing={args.mw_bias_sharing}).\n"
+                    "# Swaps stagger even/odd over group index and propose disjoint\n"
+                    "# cross-group walker pairs, so every base walker reaches the interface.\n"
+                    "# path_weight deposits, occupancy-only freeze, no regrow (its pairs\n"
+                    "# index slots, not groups).\n"
+                    f"# The r0 stream pools all {n_base} base walkers, so occupancy climbs "
+                    f"{n_base}x\n# faster per round at the same samples-to-freeze.\n"
+                ),
+            )
+            continue
         if args.window:
             score_campaign = _load_prod(root, spec)
             q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)

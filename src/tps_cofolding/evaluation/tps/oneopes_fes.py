@@ -49,6 +49,7 @@ _POOLED_FES_FILENAMES: dict[str, str] = {
     "noise_tempering_edm": "all_replicas_noise_reweight_fes.json",
     "fdt_tempering": "all_replicas_noise_reweight_fes.json",
     "joint_tempering": "all_replicas_joint_reweight_fes.json",
+    "mw": "all_replicas_mw_reweight_fes.json",
 }
 
 #: Written when replicas differ only through the bias, so there is no pooled
@@ -68,7 +69,15 @@ PATH_STAT_FIELDS = (
 
 @dataclass(frozen=True)
 class ReplicaCVSample:
-    """One replica terminal-CV observation (any replica index)."""
+    """One replica terminal-CV observation (any replica index).
+
+    ``replica_idx`` is a *ladder rung*, never a walker. Under
+    ``replicas.mode: mw`` a rung carries several walkers that all sample the
+    identical target, so they must land on one MBAR state: giving each walker
+    its own state would hand the solver duplicate reduced-potential rows and a
+    singular objective. ``walker_idx`` records which walker produced the row,
+    for provenance only.
+    """
 
     replica_idx: int
     mc_step: int
@@ -85,6 +94,7 @@ class ReplicaCVSample:
     path_score_linear: float | None = None
     path_score_quadratic: float | None = None
     path_noise_dof: float | None = None
+    walker_idx: int = 0
 
     @property
     def stat_sums(self) -> PathStatSums | None:
@@ -101,7 +111,12 @@ class ReplicaCVSample:
 
 @dataclass(frozen=True)
 class Replica0Sample:
-    """One replica-0 observation for paper-style reweighting."""
+    """One base-rung observation for paper-style reweighting.
+
+    Under ``replicas.mode: mw`` the base rung has several walkers, and every one
+    of them samples the base law, so all of them belong in this stream.
+    ``walker_idx`` says which one this row came from.
+    """
 
     mc_step: int
     cv: tuple[float, ...]
@@ -117,6 +132,7 @@ class Replica0Sample:
     path_score_linear: float | None = None
     path_score_quadratic: float | None = None
     path_noise_dof: float | None = None
+    walker_idx: int = 0
 
 
 def _opt_float(value: Any) -> float | None:
@@ -146,6 +162,7 @@ def filter_replica_samples(
                 clash_count=item.clash_count,
                 mean_plddt=item.mean_plddt,
                 ligand_iptm=item.ligand_iptm,
+                walker_idx=int(item.walker_idx),
                 **{name: getattr(item, name) for name in PATH_STAT_FIELDS},
             )
         elif isinstance(item, dict):
@@ -168,6 +185,7 @@ def filter_replica_samples(
                 clash_count=float(cc) if cc is not None else None,
                 mean_plddt=float(mp) if mp is not None else None,
                 ligand_iptm=float(li) if li is not None else None,
+                walker_idx=int(item.get("walker_idx", 0)),
                 **{name: _opt_float(item.get(name)) for name in PATH_STAT_FIELDS},
             )
         else:
@@ -352,10 +370,10 @@ def reweight_log_weights_for_samples(
         weights: list[float] = []
         for row in rows:
             if row.log_path_weight is None:
-                # A score-tempering base rung legitimately carries no weight;
-                # every other tempered rung must.
+                # An untempered base rung legitimately carries no weight; every
+                # other tempered rung must.
                 scale = row.replica_score_scale
-                base_rung = mode == "score_tempering" and (
+                base_rung = mode in {"score_tempering", "mw"} and (
                     scale is None or abs(float(scale) - 1.0) <= 1e-12
                 )
                 if not base_rung:

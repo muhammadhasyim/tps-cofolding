@@ -402,14 +402,14 @@ def test_batched_even_sweep_matches_serial_swap() -> None:
         serial_logs.append(log_accept)
 
     batched = make_replicas()
-    pair_starts, batched_logs = replica_swap_log_accepts(
+    pairs, batched_logs = replica_swap_log_accepts(
         batched,
         exchange_round=0,
         explore_bias=None,
         cv_fn=_terminal_x_cv,
         evaluate_fn=lambda bias, cv: bias.evaluate(cv),
     )
-    assert pair_starts == [0, 2, 4]
+    assert pairs == [(0, 1), (2, 3), (4, 5)]
     assert batched_logs.shape == (3,)
     assert torch.allclose(
         batched_logs,
@@ -422,7 +422,7 @@ def test_batched_even_sweep_matches_serial_swap() -> None:
     batched_apply = make_replicas()
     uniforms = torch.tensor([0.11, 0.42, 0.93], dtype=torch.float64)
     serial_accepted: list[bool] = []
-    for start, log_a, u in zip(pair_starts, serial_logs, uniforms.tolist(), strict=True):
+    for (start, _), log_a, u in zip(pairs, serial_logs, uniforms.tolist(), strict=True):
         accepted = True if log_a >= 0.0 else math.log(u) < log_a
         if accepted:
             left = serial_apply[start]
