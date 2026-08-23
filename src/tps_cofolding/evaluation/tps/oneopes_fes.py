@@ -49,6 +49,7 @@ _POOLED_FES_FILENAMES: dict[str, str] = {
     "noise_tempering_edm": "all_replicas_noise_reweight_fes.json",
     "fdt_tempering": "all_replicas_noise_reweight_fes.json",
     "joint_tempering": "all_replicas_joint_reweight_fes.json",
+    "mw": "all_replicas_mw_reweight_fes.json",
 }
 
 #: Written when replicas differ only through the bias, so there is no pooled
@@ -352,10 +353,10 @@ def reweight_log_weights_for_samples(
         weights: list[float] = []
         for row in rows:
             if row.log_path_weight is None:
-                # A score-tempering base rung legitimately carries no weight;
-                # every other tempered rung must.
+                # An untempered base rung legitimately carries no weight; every
+                # other tempered rung must.
                 scale = row.replica_score_scale
-                base_rung = mode == "score_tempering" and (
+                base_rung = mode in {"score_tempering", "mw"} and (
                     scale is None or abs(float(scale) - 1.0) <= 1e-12
                 )
                 if not base_rung:

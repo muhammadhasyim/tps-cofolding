@@ -62,14 +62,19 @@ __all__ = [
     "advance_oneopes_round",
     "attempt_replica_swap",
     "attempt_replica_swaps_batched",
+    "batched_deposit_slots",
     "can_batch_cross_replica_shoots",
     "cross_replica_shoot_batch_cap",
+    "deposit_bias_buckets",
+    "exchange_pair_proposals",
+    "group_slots",
     "pair_uses_terminal_reshoot",
     "replica_swap_log_accepts",
     "format_live_cv_snapshot",
     "format_mc_round_progress",
     "init_oneopes_state",
     "replica_total_bias",
+    "slot_group_indices",
     "run_oneopes",
     "run_oneopes_batched",
 ]
@@ -215,13 +220,25 @@ class ScaledExploreBias:
 
 @dataclass
 class ReplicaState:
-    """One replica's TPS path and thermodynamic target."""
+    """One walker's TPS path and thermodynamic target.
+
+    Under ``replicas.mode: mw`` several of these share a rung: they carry the
+    same ``config`` and the same ``explore_bias`` object, and ``group_idx``
+    records which rung that is. Every other mode gives each rung one walker, so
+    a slot and a rung coincide and ``group_idx`` is just the list position.
+    """
 
     config: ReplicaConfig
     path: TPSPath
     cv_committed: CVValue | None = None
     explore_bias: EnhancedSamplingBias | None = None
     auxiliary_biases: tuple[EnhancedSamplingBias, ...] = field(default_factory=tuple)
+    #: Ladder rung this walker belongs to. ``None`` means "my own rung", which
+    #: is what every single-walker-per-rung mode wants.
+    group_idx: int | None = None
+    #: Position within the rung, for sample provenance only. Walkers in a group
+    #: are exchangeable, so nothing about the dynamics may depend on this.
+    walker_idx: int = 0
 
 
 @dataclass
@@ -795,6 +812,49 @@ def _replica_total_bias_from_cv(
     return total
 
 
+def slot_group_indices(replicas: Sequence[ReplicaState]) -> tuple[int, ...]:
+    """Ladder rung of each walker, in slot order.
+
+    A walker with no ``group_idx`` is its own rung, so the fallback is the slot
+    position. That keeps every single-walker mode on exactly the indices it used
+    before groups existed.
+    """
+    return tuple(
+        int(rep.group_idx) if rep.group_idx is not None else int(i)
+        for i, rep in enumerate(replicas)
+    )
+
+
+def group_slots(replicas: Sequence[ReplicaState]) -> tuple[tuple[int, ...], ...]:
+    """Slot indices belonging to each rung, in ladder order.
+
+    Raises when the layout is not group-major and contiguous. That ordering is
+    not cosmetic: neighbour exchange walks the rung index, and the checkpoint
+    layout guard compares walker counts positionally, so a scrambled slot order
+    would silently pair the wrong rungs.
+    """
+    groups = slot_group_indices(replicas)
+    if not groups:
+        return ()
+    n_groups = max(groups) + 1
+    buckets: list[list[int]] = [[] for _ in range(n_groups)]
+    for slot, g in enumerate(groups):
+        if g < 0:
+            raise ValueError(f"replica group_idx must be >= 0; got {g} at slot {slot}")
+        buckets[g].append(slot)
+    empty = [g for g, slots in enumerate(buckets) if not slots]
+    if empty:
+        raise ValueError(
+            f"replica group indices must be contiguous from 0; groups {empty} are empty "
+            f"(layout {groups})",
+        )
+    if list(groups) != sorted(groups):
+        raise ValueError(
+            f"replica slots must be laid out group-major; got group order {groups}",
+        )
+    return tuple(tuple(slots) for slots in buckets)
+
+
 def _replica_pair_can_exchange(left: ReplicaState, right: ReplicaState) -> bool:
     """Allow isothermal Eq. 3 swaps only (equal ``kBT``)."""
     return math.isclose(float(left.config.kbt), float(right.config.kbt))
@@ -919,14 +979,14 @@ def _path_stat_sum_vectors(
 
 def _tempering_swap_log_accepts(
     replicas: Sequence[ReplicaState],
-    pair_starts: Sequence[int],
+    pairs: Sequence[tuple[int, int]],
 ) -> torch.Tensor:
-    """``Δlog W`` for each neighbor pair from stacked ``(E, L, Q, D)``."""
+    """``Δlog W`` for each proposed pair from stacked ``(E, L, Q, D)``."""
     device = _replica_path_device(replicas)
-    if not pair_starts:
+    if not pairs:
         return torch.zeros(0, dtype=torch.float64, device=device)
-    for start in pair_starts:
-        _assert_tempering_swap_stats(replicas[start], replicas[start + 1])
+    for a, b in pairs:
+        _assert_tempering_swap_stats(replicas[a], replicas[b])
     eps, linear, quadratic, dof = _path_stat_sum_vectors(replicas)
     gamma = torch.tensor(
         [float(rep.config.tempering_params[0]) for rep in replicas],
@@ -938,8 +998,8 @@ def _tempering_swap_log_accepts(
         dtype=torch.float64,
         device=device,
     )
-    left = torch.tensor(list(pair_starts), dtype=torch.long, device=device)
-    right = left + 1
+    left = torch.tensor([int(a) for a, _ in pairs], dtype=torch.long, device=device)
+    right = torch.tensor([int(b) for _, b in pairs], dtype=torch.long, device=device)
 
     def _w(
         stat_idx: torch.Tensor,
@@ -1050,7 +1110,7 @@ def _bias_value_tensor(
 
 def _bias_swap_log_accepts(
     replicas: Sequence[ReplicaState],
-    pair_starts: Sequence[int],
+    pairs: Sequence[tuple[int, int]],
     *,
     explore_bias: EnhancedSamplingBias | None,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -1058,21 +1118,25 @@ def _bias_swap_log_accepts(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
 ) -> torch.Tensor:
-    """OneOPES Eq. 3 bias term for each neighbor pair from one CV batch."""
+    """OneOPES Eq. 3 bias term for each proposed pair from one CV batch."""
     device = _replica_path_device(replicas)
-    if not pair_starts:
+    if not pairs:
         return torch.zeros(0, dtype=torch.float64, device=device)
     if _eq3_bias_vanishes(replicas, explore_bias):
-        return torch.zeros(len(pair_starts), dtype=torch.float64, device=device)
+        return torch.zeros(len(pairs), dtype=torch.float64, device=device)
     terminals = torch.cat(
         [_exchange_terminal(rep.path) for rep in replicas],
         dim=0,
     )
     cvs_batch = _cv_batch(cv_fn, terminals)
-    left_idx = torch.tensor(list(pair_starts), dtype=torch.long, device=cvs_batch.device)
-    right_idx = left_idx + 1
+    left_idx = torch.tensor(
+        [int(a) for a, _ in pairs], dtype=torch.long, device=cvs_batch.device,
+    )
+    right_idx = torch.tensor(
+        [int(b) for _, b in pairs], dtype=torch.long, device=cvs_batch.device,
+    )
     kbt = torch.tensor(
-        [float(replicas[int(start)].config.kbt) for start in pair_starts],
+        [float(replicas[int(a)].config.kbt) for a, _ in pairs],
         dtype=torch.float64,
         device=cvs_batch.device,
     )
@@ -1112,10 +1176,10 @@ def _bias_swap_log_accepts(
         )
 
     values: list[torch.Tensor] = []
-    for start in pair_starts:
-        left = replicas[start]
-        right = replicas[start + 1]
-        pair_cv = torch.stack([cvs_batch[start], cvs_batch[start + 1]], dim=0)
+    for a, b in pairs:
+        left = replicas[a]
+        right = replicas[b]
+        pair_cv = torch.stack([cvs_batch[a], cvs_batch[b]], dim=0)
         if left.auxiliary_biases or right.auxiliary_biases:
             u_ll = _as_bias_value_tensor(
                 _replica_total_bias_from_cv(
@@ -1177,19 +1241,32 @@ def replica_swap_log_accepts(
     aux_cv_names: tuple[str, ...] = (),
     path_density_fn: Callable[..., float] | None = None,
     terminal_reshoot_dgamma: float | None = None,
-) -> tuple[list[int], torch.Tensor]:
-    """Even/odd neighbor ``log_accept`` as one ``(P,)`` tensor."""
-    pair_starts = [
-        int(start)
-        for start in _exchange_pair_starts(len(replicas), exchange_round=exchange_round)
-        if _replica_pair_can_exchange(replicas[start], replicas[start + 1])
+    rng: random.Random | None = None,
+    pairs: Sequence[tuple[int, int]] | None = None,
+) -> tuple[list[tuple[int, int]], torch.Tensor]:
+    """Staggered neighbour-rung ``log_accept`` as one ``(P,)`` tensor.
+
+    ``pairs`` pins the proposal, which a reproducibility test needs; otherwise
+    it comes from :func:`exchange_pair_proposals`.
+    """
+    if pairs is None:
+        proposed = exchange_pair_proposals(
+            replicas, exchange_round=exchange_round, rng=rng,
+        )
+    else:
+        proposed = [(int(a), int(b)) for a, b in pairs]
+    _assert_pairs_are_disjoint_and_adjacent(replicas, proposed)
+    kept = [
+        (a, b)
+        for a, b in proposed
+        if _replica_pair_can_exchange(replicas[a], replicas[b])
     ]
     device = _replica_path_device(replicas)
-    if not pair_starts:
+    if not kept:
         return [], torch.zeros(0, dtype=torch.float64, device=device)
     log_accept = _bias_swap_log_accepts(
         replicas,
-        pair_starts,
+        kept,
         explore_bias=explore_bias,
         cv_fn=cv_fn,
         evaluate_fn=evaluate_fn,
@@ -1199,16 +1276,16 @@ def replica_swap_log_accepts(
     path_mask = torch.tensor(
         [
             not pair_uses_terminal_reshoot(
-                replicas[start],
-                replicas[start + 1],
+                replicas[a],
+                replicas[b],
                 dgamma_min=terminal_reshoot_dgamma,
             )
-            for start in pair_starts
+            for a, b in kept
         ],
         dtype=torch.bool,
         device=log_accept.device,
     )
-    path_terms = _tempering_swap_log_accepts(replicas, pair_starts)
+    path_terms = _tempering_swap_log_accepts(replicas, kept)
     log_accept = log_accept + torch.where(
         path_mask, path_terms, torch.zeros_like(path_terms),
     )
@@ -1217,22 +1294,22 @@ def replica_swap_log_accepts(
             (
                 0.0
                 if pair_uses_terminal_reshoot(
-                    replicas[start],
-                    replicas[start + 1],
+                    replicas[a],
+                    replicas[b],
                     dgamma_min=terminal_reshoot_dgamma,
                 )
                 else _conditioning_swap_log_path(
-                    replicas[start],
-                    replicas[start + 1],
+                    replicas[a],
+                    replicas[b],
                     path_density_fn=path_density_fn,
                 )
             )
-            for start in pair_starts
+            for a, b in kept
         ]
         log_accept = log_accept + torch.tensor(
             cond, dtype=torch.float64, device=log_accept.device,
         )
-    return pair_starts, log_accept
+    return kept, log_accept
 
 
 def attempt_replica_swaps_batched(
@@ -1248,10 +1325,11 @@ def attempt_replica_swaps_batched(
     path_density_fn: Callable[..., float] | None = None,
     terminal_reshoot_dgamma: float | None = None,
     uniforms: torch.Tensor | None = None,
-) -> list[tuple[int, bool, float]]:
-    """Metropolis even/odd sweep; accepted disjoint pairs exchange path and CV."""
+    pairs: Sequence[tuple[int, int]] | None = None,
+) -> list[tuple[tuple[int, int], bool, float]]:
+    """Metropolis sweep; accepted disjoint pairs exchange path and CV."""
     rng = rng or random.Random()
-    pair_starts, log_accepts = replica_swap_log_accepts(
+    kept, log_accepts = replica_swap_log_accepts(
         replicas,
         exchange_round=exchange_round,
         explore_bias=explore_bias,
@@ -1261,13 +1339,15 @@ def attempt_replica_swaps_batched(
         aux_cv_names=aux_cv_names,
         path_density_fn=path_density_fn,
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+        rng=rng,
+        pairs=pairs,
     )
-    results: list[tuple[int, bool, float]] = []
-    if not pair_starts:
+    results: list[tuple[tuple[int, int], bool, float]] = []
+    if not kept:
         return results
     if uniforms is None:
         uniforms = _device_uniforms(
-            (len(pair_starts),), log_accepts.device, log_accepts.dtype, rng,
+            (len(kept),), log_accepts.device, log_accepts.dtype, rng,
         )
     else:
         uniforms = uniforms.to(device=log_accepts.device, dtype=log_accepts.dtype)
@@ -1276,16 +1356,16 @@ def attempt_replica_swaps_batched(
     )
     acc_host = accepted.tolist()
     log_host = log_accepts.detach().tolist()
-    for start, acc, log_accept in zip(pair_starts, acc_host, log_host, strict=True):
+    for pair, acc, log_accept in zip(kept, acc_host, log_host, strict=True):
         if acc:
-            left = replicas[start]
-            right = replicas[start + 1]
+            left = replicas[pair[0]]
+            right = replicas[pair[1]]
             left.path, right.path = right.path, left.path
             left.cv_committed, right.cv_committed = (
                 right.cv_committed,
                 left.cv_committed,
             )
-        results.append((start, bool(acc), float(log_accept)))
+        results.append((pair, bool(acc), float(log_accept)))
     return results
 
 
@@ -1293,6 +1373,71 @@ def _exchange_pair_starts(n_replicas: int, *, exchange_round: int) -> range:
     """Staggered even/odd neighbor pairs (OneOPES replica-exchange sweeps)."""
     offset = 0 if exchange_round % 2 == 0 else 1
     return range(offset, n_replicas - 1, 2)
+
+
+def exchange_pair_proposals(
+    replicas: Sequence[ReplicaState],
+    *,
+    exchange_round: int,
+    rng: random.Random | None = None,
+) -> list[tuple[int, int]]:
+    """Disjoint slot pairs to attempt this sweep, staggered over rung index.
+
+    With one walker per rung this is the historical even/odd neighbour sweep. A
+    multi-walker rung changes two things:
+
+    * The stagger runs over the *rung* index, not the slot index. Laying 10 base
+      walkers out first and pairing neighbouring slots would make nine of ten
+      proposals intra-rung -- free, and therefore pointless -- while a single
+      walker owned the whole base/hot interface.
+    * Each rung's walkers are permuted uniformly, then the first
+      ``min(n_i, n_j)`` are paired across the interface. Every walker is equally
+      likely to be the one that hands off.
+
+    The proposal distribution is a function of the layout and the round only,
+    never of the configuration, so it is symmetric and a plain Metropolis
+    acceptance is the correct test. Pairs within one sweep are disjoint, so the
+    sweep is a product of commuting Metropolis updates on separate coordinate
+    blocks and each one preserving the target is enough for the sweep to.
+
+    ``rng=None`` keeps each rung's walkers in slot order, which is what the
+    single-walker case reduces to and what a reproducibility test wants.
+    """
+    groups = group_slots(replicas)
+    if len(groups) < 2:
+        return []
+    offset = 0 if int(exchange_round) % 2 == 0 else 1
+    pairs: list[tuple[int, int]] = []
+    for g in range(offset, len(groups) - 1, 2):
+        left_slots = list(groups[g])
+        right_slots = list(groups[g + 1])
+        if rng is not None:
+            rng.shuffle(left_slots)
+            rng.shuffle(right_slots)
+        for a, b in zip(left_slots, right_slots, strict=False):
+            pairs.append((int(a), int(b)))
+    return pairs
+
+
+def _assert_pairs_are_disjoint_and_adjacent(
+    replicas: Sequence[ReplicaState],
+    pairs: Sequence[tuple[int, int]],
+) -> None:
+    """Guard the two properties the swap ratio's correctness rests on."""
+    groups = slot_group_indices(replicas)
+    seen: set[int] = set()
+    for a, b in pairs:
+        if a in seen or b in seen:
+            raise ValueError(
+                f"exchange pairs must be disjoint; slot reused in {(a, b)} (pairs={list(pairs)})",
+            )
+        seen.add(int(a))
+        seen.add(int(b))
+        if abs(int(groups[a]) - int(groups[b])) != 1:
+            raise ValueError(
+                f"exchange pairs must join adjacent rungs; slots {(a, b)} are on "
+                f"rungs {(groups[a], groups[b])}",
+            )
 
 
 def _empty_oneopes_progress(n_replicas: int) -> OneOPESProgress:
@@ -1523,8 +1668,53 @@ def _leading_cv_tensor(
     return t
 
 
-def _deposit_shared_explore_batch(
+def deposit_bias_buckets(
     replicas: Sequence[ReplicaState],
+) -> tuple[tuple[int, ...], ...]:
+    """Slot indices grouped by the bias instance they deposit kernels into.
+
+    Buckets are keyed by the *unwrapped* explore bias, because a
+    :class:`ScaledExploreBias` owns no kernels: several rungs reading one OPES
+    instance through different scales must still deposit into it once. Slots
+    without an explore bias are dropped. Order is first appearance, so a
+    group-major layout yields buckets in ladder order.
+
+    A bucket wider than one slot is a genuine multiple-walker deposit and gets a
+    single ``update_batch`` call, i.e. one pace tick and one Zed refresh for the
+    whole bucket. A bucket of one keeps the plain per-slot ``update`` it has
+    always used.
+    """
+    buckets: list[list[int]] = []
+    index_of: dict[int, int] = {}
+    for slot, rep in enumerate(replicas):
+        inner = _unwrap_explore(rep.explore_bias)
+        if inner is None:
+            continue
+        key = id(inner)
+        if key not in index_of:
+            index_of[key] = len(buckets)
+            buckets.append([])
+        buckets[index_of[key]].append(slot)
+    return tuple(tuple(bucket) for bucket in buckets)
+
+
+def batched_deposit_slots(replicas: Sequence[ReplicaState]) -> frozenset[int]:
+    """Slots whose deposit a batched multi-walker update already covers.
+
+    The caller must not also call ``update`` on these, or every walker in the
+    bucket would deposit twice.
+    """
+    return frozenset(
+        slot
+        for bucket in deposit_bias_buckets(replicas)
+        if len(bucket) > 1
+        for slot in bucket
+    )
+
+
+def _deposit_one_bucket(
+    replicas: Sequence[ReplicaState],
+    bucket: Sequence[int],
     *,
     mc_step: int,
     leading_ndim: int | None,
@@ -1534,27 +1724,23 @@ def _deposit_shared_explore_batch(
     mbar_live_ess_min: float = 0.01,
     mbar_live_overlap_min: float = 0.0,
 ) -> str:
-    """Deposit once into a shared explore bias via ``update_batch``.
-
-    Returns True when deposition was handled (caller must skip per-replica
-    ``update``). Uses multi-walker semantics: one pace gate / Zed refresh for
-    all replica committed CVs.
-    """
-    global _SHARED_BATCH_DEPOSIT_LOGGED
-    inner = _shared_explore_inner(replicas)
+    """Deposit one bucket's committed CVs into its shared bias in one call."""
+    members = [replicas[int(slot)] for slot in bucket]
+    inner = _unwrap_explore(members[0].explore_bias)
     if inner is None:
         return "vanilla"
 
-    rows: list[torch.Tensor] = []
-    for rep in replicas:
-        committed = rep.cv_committed
-        if committed is None:
-            continue
-        rows.append(_leading_cv_tensor(committed, leading_ndim=leading_ndim))
-    if not rows:
+    kept = [rep for rep in members if rep.cv_committed is not None]
+    if not kept:
         return "vanilla"
+    cv_batch = torch.stack(
+        [
+            _leading_cv_tensor(rep.cv_committed, leading_ndim=leading_ndim)
+            for rep in kept
+        ],
+        dim=0,
+    )
 
-    cv_batch = torch.stack(rows, dim=0)
     height_scales = None
     branch = "vanilla"
     mode = str(deposit_weight_mode or "vanilla").strip().lower()
@@ -1564,8 +1750,11 @@ def _deposit_shared_explore_batch(
             mbar_live_from_state_dict,
         )
 
+        # Scales are normalized within the bucket, which is the right scope: they
+        # set relative kernel heights inside one bias, and buckets are separate
+        # biases whose heights never compete.
         height_scales, branch = compute_deposit_height_scales(
-            replicas,
+            kept,
             deposit_weight_mode=mode,
             ladder=replica_ladder or [],
             mbar_live=mbar_live_from_state_dict(mbar_live_payload),
@@ -1573,15 +1762,6 @@ def _deposit_shared_explore_batch(
             ess_min=float(mbar_live_ess_min),
             overlap_min=float(mbar_live_overlap_min),
         )
-
-    if not _SHARED_BATCH_DEPOSIT_LOGGED:
-        logger.info(
-            "OneOPES shared explore deposit via update_batch "
-            "(n_replicas=%d, one pace tick per MC round, branch=%s)",
-            len(replicas),
-            branch,
-        )
-        _SHARED_BATCH_DEPOSIT_LOGGED = True
 
     update_batch = getattr(inner, "update_batch", None)
     if callable(update_batch):
@@ -1595,13 +1775,58 @@ def _deposit_shared_explore_batch(
     return branch
 
 
+def _deposit_by_bias_group(
+    replicas: Sequence[ReplicaState],
+    *,
+    mc_step: int,
+    leading_ndim: int | None,
+    deposit_weight_mode: str = "vanilla",
+    replica_ladder: Sequence[Mapping[str, Any]] | None = None,
+    mbar_live_payload: dict[str, Any] | None = None,
+    mbar_live_ess_min: float = 0.01,
+    mbar_live_overlap_min: float = 0.0,
+) -> str:
+    """Deposit each multi-walker bias bucket once via ``update_batch``.
+
+    Single-slot buckets are left to the caller's per-slot ``update``, which is
+    what they have always used and what keeps this a no-op for every ladder
+    where each rung owns its own bias.
+    """
+    global _SHARED_BATCH_DEPOSIT_LOGGED
+    buckets = [b for b in deposit_bias_buckets(replicas) if len(b) > 1]
+    if not buckets:
+        return "vanilla"
+    branch = "vanilla"
+    for bucket in buckets:
+        branch = _deposit_one_bucket(
+            replicas,
+            bucket,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+            deposit_weight_mode=deposit_weight_mode,
+            replica_ladder=replica_ladder,
+            mbar_live_payload=mbar_live_payload,
+            mbar_live_ess_min=mbar_live_ess_min,
+            mbar_live_overlap_min=mbar_live_overlap_min,
+        )
+    if not _SHARED_BATCH_DEPOSIT_LOGGED:
+        logger.info(
+            "OneOPES batched explore deposit via update_batch "
+            "(buckets=%s, one pace tick per bucket per MC round, branch=%s)",
+            [len(b) for b in buckets],
+            branch,
+        )
+        _SHARED_BATCH_DEPOSIT_LOGGED = True
+    return branch
+
+
 def _deposit_shared_from_state(
     state: OneOPESRunState,
     *,
     mc_step: int,
     leading_ndim: int | None,
 ) -> None:
-    _deposit_shared_explore_batch(
+    _deposit_by_bias_group(
         state.replicas,
         mc_step=mc_step,
         leading_ndim=leading_ndim,
@@ -1661,7 +1886,7 @@ def _shoot_replicas_cross_batched(
     global _BATCHED_REPLICA_SHOOT_LOGGED
     replicas = state.replicas
     r = len(replicas)
-    shared_deposit = _shared_explore_inner(replicas) is not None
+    batched_slots = batched_deposit_slots(replicas)
     if not _BATCHED_REPLICA_SHOOT_LOGGED:
         logger.info(
             "OneOPES: batching cross-replica generate_suffix (n_replicas=%d, shared shoot index)",
@@ -1736,7 +1961,7 @@ def _shoot_replicas_cross_batched(
 
     if not reactive:
         for r_idx, (rep, bias) in enumerate(zip(replicas, shooting_biases, strict=True)):
-            if bias is not None and not shared_deposit:
+            if bias is not None and r_idx not in batched_slots:
                 bias.update(
                     _leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
                     mc_step,
@@ -1748,7 +1973,7 @@ def _shoot_replicas_cross_batched(
                 accepted=False,
                 log_ratio=float("-inf"),
             )
-        if shared_deposit:
+        if batched_slots:
             _deposit_shared_from_state(
                 state,
                 mc_step=mc_step,
@@ -1791,7 +2016,7 @@ def _shoot_replicas_cross_batched(
             rep.path = candidates[r_idx]
             if bias is not None and cv_new is not None:
                 rep.cv_committed = cv_new[r_idx]
-        if bias is not None and not shared_deposit:
+        if bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
                 committed = cv_old[r_idx]
@@ -1809,7 +2034,7 @@ def _shoot_replicas_cross_batched(
             accepted=accepted,
             log_ratio=float(log_ratios[r_idx]),
         )
-    if shared_deposit:
+    if batched_slots:
         _deposit_shared_from_state(
             state,
             mc_step=mc_step,
@@ -1912,7 +2137,7 @@ def _shoot_replicas_particle_gibbs_batched(
     replicas = state.replicas
     r = len(replicas)
     n_particles = max(1, int(n_particles))
-    shared_deposit = _shared_explore_inner(replicas) is not None
+    batched_slots = batched_deposit_slots(replicas)
     if not _BATCHED_REPLICA_SHOOT_LOGGED:
         logger.info(
             "OneOPES: batched Particle-Gibbs shoot "
@@ -2000,7 +2225,7 @@ def _shoot_replicas_particle_gibbs_batched(
             if bias is not None:
                 rep.cv_committed = cv_list[selected]
 
-        if bias is not None and not shared_deposit:
+        if bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
                 committed = cv_list[0]
@@ -2021,7 +2246,7 @@ def _shoot_replicas_particle_gibbs_batched(
             move="particle_gibbs",
         )
 
-    if shared_deposit:
+    if batched_slots:
         _deposit_shared_from_state(
             state,
             mc_step=mc_step,
@@ -2176,8 +2401,15 @@ def init_oneopes_state(
     n_walkers_per_replica: int = 1,
     score_tempering: bool = False,
     noise_tempering: bool = False,
+    slot_groups: Sequence[int] | None = None,
 ) -> OneOPESRunState:
-    """Initialize replica paths and return a fresh OneOPES checkpoint state."""
+    """Initialize walker paths and return a fresh OneOPES checkpoint state.
+
+    ``replica_configs`` is one entry per *walker*. Under ``replicas.mode: mw``
+    that means a rung's config is repeated once per walker and ``slot_groups``
+    says which rung each entry came from; leaving ``slot_groups`` unset makes
+    every walker its own rung, which is what every other mode wants.
+    """
     configs = tuple(replica_configs)
     if not configs:
         raise ValueError("replica_configs must be non-empty")
@@ -2223,9 +2455,23 @@ def init_oneopes_state(
             f"init_paths length {len(init_paths)} != n_replicas {n_replicas}",
         )
 
+    if slot_groups is None:
+        groups = tuple(range(n_replicas))
+    else:
+        groups = tuple(int(g) for g in slot_groups)
+        if len(groups) != n_replicas:
+            raise ValueError(
+                f"slot_groups length {len(groups)} != n_replicas {n_replicas}",
+            )
+    walker_of_slot: list[int] = []
+    seen_per_group: dict[int, int] = {}
+    for g in groups:
+        walker_of_slot.append(seen_per_group.get(g, 0))
+        seen_per_group[g] = seen_per_group.get(g, 0) + 1
+
     replicas: list[ReplicaState] = []
-    for cfg, path, exp_bias, aux_biases in zip(
-        configs, init_paths, explore_list, aux_list, strict=True,
+    for cfg, path, exp_bias, aux_biases, group_idx, walker_idx in zip(
+        configs, init_paths, explore_list, aux_list, groups, walker_of_slot, strict=True,
     ):
         cv0 = cv_fn(path.terminal) if exp_bias is not None else None
         replicas.append(
@@ -2235,8 +2481,12 @@ def init_oneopes_state(
                 cv_committed=cv0,
                 explore_bias=exp_bias,
                 auxiliary_biases=aux_biases,
+                group_idx=int(group_idx),
+                walker_idx=int(walker_idx),
             ),
         )
+    # Raises on a scrambled or gapped layout before any sampling happens.
+    group_slots(replicas)
 
     return OneOPESRunState(
         replicas=replicas,
@@ -2293,7 +2543,7 @@ def advance_oneopes_round(
     W = int(n_walkers_per_replica)
     shared_for_exchange = explore_bias if shared_explore else None
     do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
-    shared_deposit = _shared_explore_inner(state.replicas) is not None
+    batched_slots = batched_deposit_slots(state.replicas)
     particle_gibbs = str(shoot_mode) == "particle_gibbs"
 
     if (
@@ -2372,7 +2622,7 @@ def advance_oneopes_round(
                     aux_cv_names=aux_cv_names,
                     reshuffle=do_reshuffle,
                     shoot_min_frac=shoot_min_frac,
-                    deposit_bias=not shared_deposit,
+                    deposit_bias=r_idx not in batched_slots,
                     path_mh_log_ratio_fn=path_mh_log_ratio_fn,
                     **pg_kwargs,
                     **_shoot_tempering_kwargs(replica.config),
@@ -2412,7 +2662,7 @@ def advance_oneopes_round(
                     n_walkers=W,
                     move=move_name,
                 )
-        if shared_deposit and W == 1:
+        if batched_slots and W == 1:
             _deposit_shared_from_state(
                 state,
                 mc_step=mc_step,
@@ -2420,7 +2670,8 @@ def advance_oneopes_round(
             )
 
     if exchange_interval > 0 and mc_step % exchange_interval == 0:
-        for pair_start, swapped, log_accept in attempt_replica_swaps_batched(
+        groups = slot_group_indices(state.replicas)
+        for pair, swapped, log_accept in attempt_replica_swaps_batched(
             state.replicas,
             exchange_round=state.exchange_round,
             explore_bias=shared_for_exchange,
@@ -2434,9 +2685,15 @@ def advance_oneopes_round(
             _record_exchange_event(
                 state,
                 mc_step=mc_step,
-                pair_start=pair_start,
+                pair_start=pair[0],
                 accepted=swapped,
                 log_accept=log_accept,
+                replica_pair=pair,
+                extra=(
+                    {"rung_pair": (int(groups[pair[0]]), int(groups[pair[1]]))}
+                    if groups[pair[0]] != pair[0] or groups[pair[1]] != pair[1]
+                    else None
+                ),
             )
         state.exchange_round += 1
 
@@ -2715,6 +2972,7 @@ def run_oneopes(
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
     regrow_exchange: RegrowExchangeConfig | None = None,
+    slot_groups: Sequence[int] | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -2737,6 +2995,7 @@ def run_oneopes(
             shared_explore=shared_explore,
             score_tempering=score_tempering,
             noise_tempering=noise_tempering,
+            slot_groups=slot_groups,
         )
     else:
         state = initial_state

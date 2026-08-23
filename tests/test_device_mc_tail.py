@@ -85,13 +85,13 @@ def test_swap_log_accepts_stay_on_path_device_and_match_serial_u() -> None:
         )
         for gamma, linear, x in zip(gammas, linears, terminals, strict=True)
     ]
-    pair_starts, log_accepts = replica_swap_log_accepts(
+    pairs, log_accepts = replica_swap_log_accepts(
         replicas,
         exchange_round=0,
         explore_bias=None,
         cv_fn=_terminal_x_cv,
     )
-    assert pair_starts == [0, 2]
+    assert pairs == [(0, 1), (2, 3)]
     assert log_accepts.device == replicas[0].path.trajectory.device
 
     uniforms = torch.tensor([0.2, 0.8], dtype=torch.float64, device=log_accepts.device)
@@ -290,14 +290,14 @@ def test_local_explore_swap_keeps_pair_batch_when_dump_cv_has_extra_cols() -> No
             explore_bias=right_bias,
         ),
     ]
-    pair_starts, log_accepts = replica_swap_log_accepts(
+    pairs, log_accepts = replica_swap_log_accepts(
         replicas,
         exchange_round=0,
         explore_bias=None,
         cv_fn=_three_col_cv,
         leading_ndim=2,
     )
-    assert pair_starts == [0]
+    assert pairs == [(0, 1)]
     assert log_accepts.shape == (1,)
     cv_i = _three_col_cv(replicas[0].path.terminal)[0, :2]
     cv_j = _three_col_cv(replicas[1].path.terminal)[0, :2]
