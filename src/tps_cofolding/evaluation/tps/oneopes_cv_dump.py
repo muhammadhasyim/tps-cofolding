@@ -804,6 +804,7 @@ def compute_all_replicas_cv_dump(
         "samples": [
             {
                 "replica_idx": int(row.replica_idx),
+                "walker_idx": int(row.walker_idx),
                 "mc_step": int(row.mc_step),
                 "cv": list(row.cv),
                 "explore_bias_kbt": float(row.explore_bias_kbt),

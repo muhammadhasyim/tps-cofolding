@@ -174,17 +174,36 @@ class CompositeBias:
         for wall in self.walls:
             wall.update(cv_committed, mc_step)
 
-    def update_batch(self, cv_committed: torch.Tensor, mc_step: int) -> None:
-        """Deposit into the primary bias once for a multi-walker CV batch."""
+    def update_batch(
+        self,
+        cv_committed: torch.Tensor,
+        mc_step: int,
+        **kwargs: Any,
+    ) -> None:
+        """Deposit into the primary bias once for a multi-walker CV batch.
+
+        Extra keywords (``height_scale`` / ``height_scales`` for weighted
+        deposits) are forwarded to the primary bias when it accepts them, and
+        dropped for the static walls, which have no heights to scale.
+        """
         batch_fn = getattr(self.main, "update_batch", None)
         if not callable(batch_fn):
+            per_row = kwargs.pop("height_scales", None)
             for i in range(int(cv_committed.shape[0])):
-                self.update(cv_committed[i], mc_step)
+                row_kwargs = dict(kwargs)
+                if per_row is not None:
+                    row_kwargs["height_scale"] = float(per_row[i].reshape(()).item())
+                self.update(cv_committed[i], mc_step, **row_kwargs)
             return
+        accepted = {
+            name: value
+            for name, value in kwargs.items()
+            if name in inspect.signature(batch_fn).parameters
+        }
         main = cv_committed
         if main.ndim >= 2 and int(main.shape[-1]) > int(self.main_ndim):
             main = main[..., : int(self.main_ndim)]
-        batch_fn(main, mc_step)
+        batch_fn(main, mc_step, **accepted)
         for wall in self.walls:
             for i in range(int(cv_committed.shape[0])):
                 wall.update(cv_committed[i], mc_step)

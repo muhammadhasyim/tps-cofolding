@@ -121,6 +121,12 @@ class CompatibilitySpec:
     schedule_power: float | None = None
     sigma_min_stop: float | None = None
     sigma_tempering_max: float | None = None
+    #: Walkers per rung under ``replicas.mode: mw``, in ladder order. ``None``
+    #: for every mode that gives each rung one walker. Dynamics-affecting: the
+    #: layout decides which slots share a bias and which pairs are proposed, so
+    #: resuming into a different one would silently continue a different chain.
+    mw_layout: tuple[int, ...] | None = None
+    mw_bias_sharing: str | None = None
 
     def canonical_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict with stable key ordering."""
@@ -135,6 +141,8 @@ class CompatibilitySpec:
             "leading_ndim": self.leading_ndim,
             "leading_pace": self.leading_pace,
             "master_seed": int(self.master_seed),
+            "mw_bias_sharing": self.mw_bias_sharing,
+            "mw_layout": list(self.mw_layout) if self.mw_layout is not None else None,
             "n_replicas": int(self.n_replicas),
             "n_walkers_per_replica": int(self.n_walkers_per_replica),
             "oneopes_mode": str(self.oneopes_mode),
@@ -144,6 +152,7 @@ class CompatibilitySpec:
                     "bias_scale": float(cfg.get("bias_scale", 1.0)),
                     "kbt": float(cfg["kbt"]),
                     "multithermal_temp_max": cfg.get("multithermal_temp_max"),
+                    "n_walkers": int(cfg.get("n_walkers", 1)),
                     "noise_scale": float(cfg.get("noise_scale", 1.0)),
                     "score_scale": float(cfg.get("score_scale", 1.0)),
                 }
@@ -160,6 +169,7 @@ class CompatibilitySpec:
     @classmethod
     def from_canonical_dict(cls, data: dict[str, Any]) -> CompatibilitySpec:
         path_shape = data.get("path_shape")
+        mw_layout = data.get("mw_layout")
         return cls(
             oneopes_mode=str(data["oneopes_mode"]),
             n_replicas=int(data["n_replicas"]),
@@ -182,6 +192,8 @@ class CompatibilitySpec:
             schedule_power=data.get("schedule_power"),
             sigma_min_stop=data.get("sigma_min_stop"),
             sigma_tempering_max=data.get("sigma_tempering_max"),
+            mw_layout=tuple(int(n) for n in mw_layout) if mw_layout is not None else None,
+            mw_bias_sharing=data.get("mw_bias_sharing"),
         )
 
     def fingerprint(self) -> str:
@@ -412,6 +424,7 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
         "temperature_scale": config.temperature_scale,
         "tempering_mode": config.tempering_mode,
         "multithermal_temp_max": config.multithermal_temp_max,
+        "n_walkers": int(config.n_walkers),
     }
 
 
@@ -426,6 +439,7 @@ def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
         noise_scale=float(data.get("noise_scale", 1.0)),
         temperature_scale=float(tau) if tau is not None else None,
         tempering_mode=data.get("tempering_mode"),
+        n_walkers=int(data.get("n_walkers", 1)),
     )
 
 
@@ -524,12 +538,14 @@ def pack_run_state_payload(
             **_path_payload_from_replica_path(replica.path),
             "cv_committed": _cv_to_payload(replica.cv_committed),
         }
-        replicas_payload.append(
-            {
-                "config": _serialize_replica_config(replica.config),
-                **path_payload,
-            },
-        )
+        entry: dict[str, Any] = {
+            "config": _serialize_replica_config(replica.config),
+            **path_payload,
+        }
+        if replica.group_idx is not None:
+            entry["group_idx"] = int(replica.group_idx)
+            entry["walker_idx"] = int(replica.walker_idx)
+        replicas_payload.append(entry)
 
     def _sample_fields(sample: Any) -> dict[str, Any]:
         payload = {
@@ -537,6 +553,8 @@ def pack_run_state_payload(
             "cv": list(sample.cv),
             "explore_bias_kbt": float(sample.explore_bias_kbt),
         }
+        if int(getattr(sample, "walker_idx", 0)):
+            payload["walker_idx"] = int(sample.walker_idx)
         lpw = getattr(sample, "log_path_weight", None)
         if lpw is not None:
             payload["log_path_weight"] = float(lpw)
@@ -608,11 +626,14 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
 
     replicas: list[ReplicaState] = []
     for rep_data in payload.get("replicas", []):
+        group_idx = rep_data.get("group_idx")
         replicas.append(
             ReplicaState(
                 config=_deserialize_replica_config(rep_data["config"]),
                 path=_path_from_payload(rep_data),
                 cv_committed=_cv_from_payload(rep_data.get("cv_committed")),
+                group_idx=int(group_idx) if group_idx is not None else None,
+                walker_idx=int(rep_data.get("walker_idx", 0)),
             ),
         )
 
@@ -631,6 +652,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            walker_idx=int(item.get("walker_idx", 0)),
             **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("replica0_samples", [])
@@ -648,6 +670,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             clash_count=_optional_float(item, "clash_count"),
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
+            walker_idx=int(item.get("walker_idx", 0)),
             **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("all_replica_samples", [])

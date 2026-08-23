@@ -710,6 +710,7 @@ def _record_replica_sample(
             frozen_bias_kbt=_frozen_bias_kbt_if_static(
                 replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
             ),
+            walker_idx=int(replica.walker_idx),
             **_path_stat_fields(replica),
         ),
     )
@@ -750,6 +751,7 @@ def _record_replica0_sample(
             clash_count=clash_count,
             mean_plddt=mean_plddt,
             ligand_iptm=ligand_iptm,
+            walker_idx=int(replica.walker_idx),
             **_path_stat_fields(replica),
         ),
     )
@@ -2328,40 +2330,48 @@ def _maybe_collect_replica0(
 ) -> None:
     if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
         return
-    terminal = state.replicas[0].path.terminal.detach().cpu()
-    state.replica0_terminals.append(terminal)
-    clash_val: float | None = None
-    mean_plddt: float | None = None
-    ligand_iptm: float | None = None
-    if record_terminal_clash_count:
-        from tps_cofolding.evaluation.tps.loop import _terminal_clash_count
+    groups = slot_group_indices(state.replicas)
+    # Every walker on the base rung samples the base law, so all of them belong
+    # in the replica-0 stream. Confidence rescoring stays on one walker: the
+    # collector counts its own calls, so scoring all of them would silently
+    # multiply the model evaluations per round.
+    base_slots = [slot for slot, g in enumerate(groups) if g == 0]
+    for slot in base_slots:
+        replica = state.replicas[slot]
+        terminal = replica.path.terminal.detach().cpu()
+        state.replica0_terminals.append(terminal)
+        clash_val: float | None = None
+        mean_plddt: float | None = None
+        ligand_iptm: float | None = None
+        if record_terminal_clash_count:
+            from tps_cofolding.evaluation.tps.loop import _terminal_clash_count
 
-        clash_val = float(_terminal_clash_count(terminal))
-    if sparse_confidence_collector is not None:
-        sparse_diag = sparse_confidence_collector.maybe_score(terminal)
-        if sparse_diag is not None:
-            mean_plddt = sparse_diag.get("mean_plddt")
-            ligand_iptm = sparse_diag.get("ligand_iptm")
-            if clash_val is None and "clash_count" in sparse_diag:
-                clash_val = float(sparse_diag["clash_count"])
-    _record_replica0_sample(
-        state.replicas[0],
-        cv_fn,
-        mc_step=mc_step,
-        leading_ndim=leading_ndim,
-        out=state.replica0_samples,
-        score_tempering=score_tempering,
-        tempering_mode=tempering_mode,
-        clash_count=clash_val,
-        mean_plddt=mean_plddt,
-        ligand_iptm=ligand_iptm,
-    )
+            clash_val = float(_terminal_clash_count(terminal))
+        if sparse_confidence_collector is not None and slot == base_slots[0]:
+            sparse_diag = sparse_confidence_collector.maybe_score(terminal)
+            if sparse_diag is not None:
+                mean_plddt = sparse_diag.get("mean_plddt")
+                ligand_iptm = sparse_diag.get("ligand_iptm")
+                if clash_val is None and "clash_count" in sparse_diag:
+                    clash_val = float(sparse_diag["clash_count"])
+        _record_replica0_sample(
+            replica,
+            cv_fn,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+            out=state.replica0_samples,
+            score_tempering=score_tempering,
+            tempering_mode=tempering_mode,
+            clash_count=clash_val,
+            mean_plddt=mean_plddt,
+            ligand_iptm=ligand_iptm,
+        )
     if len(state.replicas) > 1:
         for r_idx, replica in enumerate(state.replicas):
             _record_replica_sample(
                 replica,
                 cv_fn,
-                replica_idx=r_idx,
+                replica_idx=int(groups[r_idx]),
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
                 out=state.all_replica_samples,
