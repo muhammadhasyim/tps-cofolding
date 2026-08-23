@@ -210,6 +210,29 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
         assert adjacent_score_rung_kl(lo, hi, 3.0e5) <= 1.0 + 1e-6
 
 
+def test_regrow_compare_cells_use_slow_pace_and_occupancy_only_freeze() -> None:
+    root = repo_root()
+    stems = {
+        "chignolin": "oneopes_chignolin_stochastic_heun_dense",
+        "mek1": "oneopes_mek1_fzc_stochastic_heun_dense",
+        "cryptic": "oneopes_cryptic_stochastic_heun_dense",
+        "1a9u": "oneopes_mdd_1a9u_stochastic_heun_dense",
+        "kinase": "oneopes_kinase_dfg_stochastic_heun_dense",
+    }
+    for stem in stems.values():
+        for suffix in ("regrow", "regrow_path_weight"):
+            name = f"{stem}_{suffix}.yaml"
+            campaign = yaml.safe_load((root / "data/campaigns/studies" / name).read_text(encoding="utf-8"))
+            assert int(campaign["bias"]["pace"]) == 100
+            conv = campaign["study"]["opes_convergence_freeze"]
+            assert conv["enabled"] is False
+            params = campaign["bias"]["params"]
+            assert float(params["compression_threshold"]) == pytest.approx(0.5)
+            assert params["recursive_merge_off"] is True
+            if suffix == "regrow_path_weight":
+                assert params["deposit_weight_mode"] == "path_weight"
+
+
 def test_dense_campaigns_enable_occupancy_freeze() -> None:
     root = repo_root()
     for key in SYSTEM_SPECS:
@@ -260,6 +283,12 @@ def test_derive_dense_injects_occupancy_freeze() -> None:
     assert freeze["enabled"] is True
     assert int(freeze["n_bins"]) == 20
     assert float(freeze["r0_threshold"]) == pytest.approx(0.75)
+    conv = derived["study"]["opes_convergence_freeze"]
+    assert conv["enabled"] is False
+    params = derived["bias"]["params"]
+    assert float(params["compression_threshold"]) == pytest.approx(0.5)
+    assert params["recursive_merge_off"] is True
+    assert int(derived["bias"]["pace"]) == 100
 
 
 def test_dense_yaml_path_is_per_system() -> None:

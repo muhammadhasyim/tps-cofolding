@@ -45,6 +45,7 @@ RESUME="${RESUME:-auto}"
 SEED="${SEED:-20260724}"
 COLLECT_INTERVAL="${COLLECT_INTERVAL:-50}"
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-5000}"
+CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST:-4}"
 N_WALKERS="${N_WALKERS:-1}"
 RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.35}"
 
@@ -196,7 +197,7 @@ ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --n-walkers "${N_WALKERS}" \
   --collect-replica0-interval "${COLLECT_INTERVAL}" \
   --checkpoint-interval "${CHECKPOINT_INTERVAL}" \
-  --checkpoint-keep-last 4 \
+  --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" \
   --resume "${RESUME}" \
   --reshuffle-prob "${RESHUFFLE_PROB}" \
   --model-id "${MODEL}" \

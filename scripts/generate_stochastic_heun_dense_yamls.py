@@ -39,6 +39,10 @@ DEFAULT_QUADRATIC = 3.0e5
 DEFAULT_TARGET_KL = 1.0
 DEFAULT_GAMMA_HOT = 0.45
 KBT = 2.4943398
+# OneOPES biomolecule recipe: slower Explore PACE than MetaD-style dumps so
+# the system can relax between deposits. 100 MC rounds is 10x the old dense
+# default and matches the stage-B kinase / MEK1 cells.
+DEFAULT_EXPLORE_PACE = 100
 PROBE_GAMMAS: tuple[float, ...] = (1.00, 0.85, 0.70, 0.55, 0.45)
 DEFAULT_ONEOPES_LIKE_N_AUX = 1
 DEFAULT_ONEOPES_LIKE_N_HOT = 8
@@ -215,23 +219,24 @@ def apply_regrow_exchange(
 
 
 def apply_deposit_weight_mode(campaign: dict[str, Any], mode: str) -> dict[str, Any]:
-    """Set ``bias.params.deposit_weight_mode``; MBAR-live cells also dual FES estimators."""
+    """Set ``bias.params.deposit_weight_mode``; weighted cells also dual FES estimators."""
     out = copy.deepcopy(campaign)
     bias = dict(out.get("bias") or {})
     params = dict(bias.get("params") or {})
     params["deposit_weight_mode"] = str(mode)
     bias["params"] = params
     out["bias"] = bias
-    if str(mode) == "mbar_live":
+    if str(mode) in ("mbar_live", "path_weight"):
         study = dict(out.get("study") or {})
         fes = dict(study.get("fes") or {})
         if "estimators" not in fes:
             fes["estimators"] = ["per_replica", "mbar"]
         study["fes"] = fes
         out["study"] = study
+        suffix = f"_{mode}"
         name = str(out.get("name") or "")
-        if not name.endswith("_mbar_live"):
-            out["name"] = f"{name}_mbar_live"
+        if name and not name.endswith(suffix):
+            out["name"] = f"{name}{suffix}"
     return out
 
 
@@ -503,7 +508,18 @@ def derive_dense_campaign(
         "all_rung_threshold": 0.15,
         "check_interval": 1,
     }
+    study["opes_convergence_freeze"] = {
+        "enabled": False,
+    }
     campaign["study"] = study
+    bias = dict(campaign.get("bias") or {})
+    bias["pace"] = int(DEFAULT_EXPLORE_PACE)
+    params = dict(bias.get("params") or {})
+    # Less kernel merging so Explore keeps reshaping the bank while occupancy climbs.
+    params["compression_threshold"] = 0.5
+    params["recursive_merge_off"] = True
+    bias["params"] = params
+    campaign["bias"] = bias
     if spec.key == "cryptic":
         campaign = _apply_cryptic_rmsd_rg_bias(campaign)
     elif spec.key == "mek1":
@@ -848,14 +864,25 @@ def write_dense_siblings(
         ),
     )
     guided = apply_regrow_exchange(copy.deepcopy(dense), mode="guided")
+    regrow_path = src.with_name(f"{src.stem}_regrow.yaml")
     _write(
-        src.with_name(f"{src.stem}_regrow.yaml"),
+        regrow_path,
         guided,
         spec,
         quadratic=quadratic,
         target_kl=target_kl,
         probe=False,
         extra_note="# Shared V + guided (Mode G) regrow on pairs (0, -1). Neighbour PT unchanged.\n",
+    )
+    write_deposit_weight_siblings(
+        guided,
+        regrow_path,
+        spec,
+        deposit_weight_modes=("path_weight",),
+        quadratic=quadratic,
+        target_kl=target_kl,
+        probe=False,
+        extra_note="# Shared V + guided regrow; path_weight deposits (pace=100, occupancy-only freeze).\n",
     )
     prefix = apply_regrow_exchange(copy.deepcopy(dense), mode="prefix_swap")
     _write(

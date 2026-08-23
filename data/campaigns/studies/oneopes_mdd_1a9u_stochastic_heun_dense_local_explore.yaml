@@ -98,11 +98,13 @@ study:
     r0_threshold: 0.75
     all_rung_threshold: 0.15
     check_interval: 1
+  opes_convergence_freeze:
+    enabled: false
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 10
+  pace: 100
   cvs: *id001
   params:
     barrier: 40.0
@@ -115,6 +117,8 @@ bias:
     sigma_min:
     - 0.05
     - 1.5
+    compression_threshold: 0.5
+    recursive_merge_off: true
     local_explore: true
 replicas:
   mode: score_tempering

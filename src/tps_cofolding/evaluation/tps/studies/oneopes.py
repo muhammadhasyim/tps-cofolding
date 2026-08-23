@@ -47,6 +47,11 @@ from tps_cofolding.evaluation.tps.fes_box_occupancy import (
     parse_occupancy_freeze_config,
     sync_occupancy_freeze,
 )
+from tps_cofolding.evaluation.tps.opes_convergence_freeze import (
+    OpesConvergenceFreezeHooks,
+    parse_opes_convergence_freeze_config,
+    sync_opes_convergence_freeze,
+)
 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
     parse_dump_cvs,
     stored_replica0_cv_names,
@@ -1570,6 +1575,21 @@ def run_oneopes_study(
             resume_occ.all_rung_occupancy,
             current_update_until(explore_biases) is not None,
         )
+    convergence_cfg = parse_opes_convergence_freeze_config(campaign)
+    if convergence_cfg is not None and initial_state is not None:
+        resume_conv = sync_opes_convergence_freeze(
+            explore_biases=explore_biases,
+            completed_round=int(initial_state.completed_round),
+            config=convergence_cfg,
+            output_dir=out,
+        )
+        logger.info(
+            "OPES convergence at resume round=%s zed=%s rct=%s frozen=%s",
+            int(initial_state.completed_round),
+            None if resume_conv.sample is None else f"{resume_conv.sample.zed:.3e}",
+            None if resume_conv.sample is None else f"{resume_conv.sample.rct:.3f}",
+            resume_conv.frozen,
+        )
 
     additional_rounds = max(0, target_rounds - (initial_state.completed_round if initial_state else 0))
 
@@ -1721,6 +1741,17 @@ def run_oneopes_study(
                     )
                 except Exception as exc:  # noqa: BLE001 — diagnostic only
                     logger.warning("Checkpoint occupancy freeze failed: %s", exc)
+            if convergence_cfg is not None:
+                try:
+                    sync_opes_convergence_freeze(
+                        explore_biases=explore_biases,
+                        completed_round=int(getattr(state, "completed_round", 0) or 0),
+                        config=convergence_cfg,
+                        output_dir=out,
+                        checkpoint_dir=gen_dir,
+                    )
+                except Exception as exc:  # noqa: BLE001 — diagnostic only
+                    logger.warning("Checkpoint OPES convergence freeze failed: %s", exc)
             if dump_cvs:
                 try_write_replica0_cv_dump(
                     state.replica0_samples,
@@ -1953,6 +1984,13 @@ def run_oneopes_study(
     if occupancy_cfg is not None:
         runner_kwargs["hooks"] = OccupancyFreezeHooks(
             occupancy_cfg,
+            explore_biases,
+            out,
+            inner=runner_kwargs.get("hooks"),
+        )
+    if convergence_cfg is not None:
+        runner_kwargs["hooks"] = OpesConvergenceFreezeHooks(
+            convergence_cfg,
             explore_biases,
             out,
             inner=runner_kwargs.get("hooks"),

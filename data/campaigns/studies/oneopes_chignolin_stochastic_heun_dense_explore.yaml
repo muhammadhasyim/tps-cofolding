@@ -100,11 +100,13 @@ study:
     r0_threshold: 0.75
     all_rung_threshold: 0.15
     check_interval: 1
+  opes_convergence_freeze:
+    enabled: false
 bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 10
+  pace: 100
   cvs:
   - d_asp3n_gly7o
   - d_asp3n_thr8o
@@ -120,6 +122,8 @@ bias:
     nlist_parameters:
     - 3.0
     - 0.5
+    compression_threshold: 0.5
+    recursive_merge_off: true
 replicas:
   mode: score_tempering
   exchange_interval: 1

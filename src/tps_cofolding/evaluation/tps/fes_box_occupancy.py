@@ -163,6 +163,11 @@ def parse_occupancy_freeze_config(
     )
 
 
+def iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
+    """Unique ``TorchOPESBias`` instances under a replica explore stack."""
+    return _iter_torch_opes(explore_biases)
+
+
 def _iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
     if not explore_biases:
         return []
@@ -197,6 +202,11 @@ def current_update_until(explore_biases: Sequence[Any] | None) -> int | None:
         if getattr(opes, "update_until", None) is not None
     ]
     return values[0] if values else None
+
+
+def is_shared_explore_stack(explore_biases: Sequence[Any] | None) -> bool:
+    """True when every replica wraps the same Torch OPES instance."""
+    return _is_shared_explore_stack(explore_biases)
 
 
 def _is_shared_explore_stack(explore_biases: Sequence[Any] | None) -> bool:
