@@ -25,11 +25,13 @@ mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
 
 # Job knobs only. Do not export the full submitter environment.
+# ROOT must be listed: Greene copies the #SBATCH file to /opt/slurm/data,
+# so the job cannot infer the checkout from BASH_SOURCE.
 _export_job() {
   local mode="$1"
-  printf 'MODE=%s,TEST_CASE=%s,OUT=%s,OBJECTIVE=%s,NUM_RECYCLES=%s,NUM_SAMPLES=%s,NUM_STEPS=%s' \
+  printf 'MODE=%s,TEST_CASE=%s,OUT=%s,OBJECTIVE=%s,NUM_RECYCLES=%s,NUM_SAMPLES=%s,NUM_STEPS=%s,ROOT=%s,WT=%s' \
     "${mode}" "${TEST_CASE}" "${out}" "${OBJECTIVE}" "${NUM_RECYCLES}" \
-    "${NUM_SAMPLES}" "${NUM_STEPS}"
+    "${NUM_SAMPLES}" "${NUM_STEPS}" "${ROOT}" "${WT}"
 }
 
 mapfile -t CASES < <(

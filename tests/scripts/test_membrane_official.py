@@ -94,11 +94,75 @@ def test_submit_others_not_tm0287v2_array() -> None:
     assert "--export=ALL" not in text
     assert "SKIP_MSA" in text
     assert "batches=local" in text
-    slurm_msa = (_REPO / "scripts" / "slurm" / "run_membrane_batches.slurm").read_text(
-        encoding="utf-8"
+    assert "ROOT=%s" in text
+    slurm_files = (
+        "run_membrane_batches.slurm",
+        "run_membrane_diversity.slurm",
+        "run_membrane_eval.slurm",
     )
-    assert 'ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"' in slurm_msa
-    assert 'ROOT="${ROOT:-' not in slurm_msa
+    for name in slurm_files:
+        slurm = (_REPO / "scripts" / "slurm" / name).read_text(encoding="utf-8")
+        assert "resolve_membrane_job_root.sh" in slurm
+        assert 'ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"' not in slurm
+
+
+def _source_job_root(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    helper = _REPO / "scripts" / "slurm" / "lib" / "resolve_membrane_job_root.sh"
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'source "{helper}" && printf "%s" "$ROOT"',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_job_root_uses_submit_dir_not_slurm_spool(tmp_path: Path) -> None:
+    """Greene copies the #SBATCH file under /opt/slurm/data; ROOT must stay the checkout."""
+    repo = tmp_path / "checkout"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "run_membrane_official_diversity.sh").write_text(
+        "#!/bin/bash\n", encoding="utf-8"
+    )
+    (repo / "scripts" / "membrane_targets.py").write_text("", encoding="utf-8")
+    env = os.environ.copy()
+    env["SLURM_SUBMIT_DIR"] = str(repo)
+    env.pop("ROOT", None)
+    env.pop("WT", None)
+    proc = _source_job_root(env)
+    assert proc.returncode == 0, proc.stderr
+    assert Path(proc.stdout).resolve() == repo.resolve()
+
+
+def test_job_root_uses_exported_root_when_submit_dir_is_spool(tmp_path: Path) -> None:
+    repo = tmp_path / "checkout"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "run_membrane_official_diversity.sh").write_text(
+        "#!/bin/bash\n", encoding="utf-8"
+    )
+    (repo / "scripts" / "membrane_targets.py").write_text("", encoding="utf-8")
+    env = os.environ.copy()
+    env["SLURM_SUBMIT_DIR"] = "/opt/slurm/data"
+    env["ROOT"] = str(repo)
+    env.pop("WT", None)
+    proc = _source_job_root(env)
+    assert proc.returncode == 0, proc.stderr
+    assert Path(proc.stdout).resolve() == repo.resolve()
+
+
+def test_job_root_rejects_spool_without_checkout() -> None:
+    env = os.environ.copy()
+    env["SLURM_SUBMIT_DIR"] = "/opt/slurm/data"
+    env["ROOT"] = "/opt/slurm/data"
+    env["WT"] = "/opt/slurm/data"
+    proc = _source_job_root(env)
+    assert proc.returncode == 2
+    assert "cannot find tps-cofolding checkout" in proc.stderr
+    assert "spool" in proc.stderr
 
 
 def test_runner_ignores_leaked_root_and_skips_ckpt_outside_diversity(
