@@ -11,9 +11,21 @@
 #SBATCH --error=logs/slurm/memb_eval_%x_%j.err
 set -euo pipefail
 
-_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "${_SCRIPT_DIR}/../.." && pwd)"
-WT="${ROOT}"
+# Greene copies this file to /opt/slurm/data; do not source via BASH_SOURCE.
+_MEMB_LIB=""
+for _cand in "${SLURM_SUBMIT_DIR:-}" "${ROOT:-}" "${WT:-}"; do
+  if [[ -f "${_cand}/scripts/slurm/lib/resolve_membrane_job_root.sh" ]]; then
+    _MEMB_LIB="${_cand}/scripts/slurm/lib/resolve_membrane_job_root.sh"
+    break
+  fi
+done
+if [[ -z "${_MEMB_LIB}" ]]; then
+  echo "ERROR: cannot find scripts/slurm/lib/resolve_membrane_job_root.sh (SLURM_SUBMIT_DIR=${SLURM_SUBMIT_DIR:-unset} ROOT=${ROOT:-unset})" >&2
+  exit 2
+fi
+# shellcheck source=scripts/slurm/lib/resolve_membrane_job_root.sh
+source "${_MEMB_LIB}"
+unset _MEMB_LIB _cand
 export MODE=eval
 mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
