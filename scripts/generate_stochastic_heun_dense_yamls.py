@@ -864,14 +864,25 @@ def write_dense_siblings(
         ),
     )
     guided = apply_regrow_exchange(copy.deepcopy(dense), mode="guided")
+    regrow_path = src.with_name(f"{src.stem}_regrow.yaml")
     _write(
-        src.with_name(f"{src.stem}_regrow.yaml"),
+        regrow_path,
         guided,
         spec,
         quadratic=quadratic,
         target_kl=target_kl,
         probe=False,
         extra_note="# Shared V + guided (Mode G) regrow on pairs (0, -1). Neighbour PT unchanged.\n",
+    )
+    write_deposit_weight_siblings(
+        guided,
+        regrow_path,
+        spec,
+        deposit_weight_modes=("path_weight",),
+        quadratic=quadratic,
+        target_kl=target_kl,
+        probe=False,
+        extra_note="# Shared V + guided regrow; path_weight deposits (pace=100, occupancy-only freeze).\n",
     )
     prefix = apply_regrow_exchange(copy.deepcopy(dense), mode="prefix_swap")
     _write(

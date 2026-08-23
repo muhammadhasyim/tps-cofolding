@@ -212,22 +212,25 @@ def test_derive_window_campaign_takes_hot_end_kl_rungs() -> None:
 
 def test_regrow_compare_cells_use_slow_pace_and_occupancy_only_freeze() -> None:
     root = repo_root()
-    names = (
-        "oneopes_cryptic_stochastic_heun_dense_regrow.yaml",
-        "oneopes_cryptic_stochastic_heun_dense_regrow_mbar_live.yaml",
-        "oneopes_cryptic_stochastic_heun_dense_regrow_path_weight.yaml",
-        "oneopes_mek1_fzc_stochastic_heun_dense_regrow.yaml",
-        "oneopes_mek1_fzc_stochastic_heun_dense_regrow_mbar_live.yaml",
-        "oneopes_mek1_fzc_stochastic_heun_dense_regrow_path_weight.yaml",
-    )
-    for name in names:
-        campaign = yaml.safe_load((root / "data/campaigns/studies" / name).read_text(encoding="utf-8"))
-        assert int(campaign["bias"]["pace"]) == 100
-        conv = campaign["study"]["opes_convergence_freeze"]
-        assert conv["enabled"] is False
-        params = campaign["bias"]["params"]
-        assert float(params["compression_threshold"]) == pytest.approx(0.5)
-        assert params["recursive_merge_off"] is True
+    stems = {
+        "chignolin": "oneopes_chignolin_stochastic_heun_dense",
+        "mek1": "oneopes_mek1_fzc_stochastic_heun_dense",
+        "cryptic": "oneopes_cryptic_stochastic_heun_dense",
+        "1a9u": "oneopes_mdd_1a9u_stochastic_heun_dense",
+        "kinase": "oneopes_kinase_dfg_stochastic_heun_dense",
+    }
+    for stem in stems.values():
+        for suffix in ("regrow", "regrow_path_weight"):
+            name = f"{stem}_{suffix}.yaml"
+            campaign = yaml.safe_load((root / "data/campaigns/studies" / name).read_text(encoding="utf-8"))
+            assert int(campaign["bias"]["pace"]) == 100
+            conv = campaign["study"]["opes_convergence_freeze"]
+            assert conv["enabled"] is False
+            params = campaign["bias"]["params"]
+            assert float(params["compression_threshold"]) == pytest.approx(0.5)
+            assert params["recursive_merge_off"] is True
+            if suffix == "regrow_path_weight":
+                assert params["deposit_weight_mode"] == "path_weight"
 
 
 def test_dense_campaigns_enable_occupancy_freeze() -> None:
