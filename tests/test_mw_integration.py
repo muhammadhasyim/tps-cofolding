@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+import yaml
 
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.mbar_states import build_reduced_potential_matrix
@@ -50,10 +51,12 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     init_oneopes_state,
     run_oneopes,
 )
+from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.utils.random_seeds import seed_rank
 from tps_cofolding.utils.rng_state import restore_rng
 
+from scripts.generate_stochastic_heun_dense_yamls import derive_mw_campaign
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
@@ -137,6 +140,65 @@ def test_bare_multiple_walker_opes_is_a_legal_mw_ladder() -> None:
     cfg = replica_configs_from_campaign({"replicas": _mw_block((8,), gammas=(1.0,))})
     validate_mw_config(cfg)
     assert cfg.n_slots == 8
+
+
+# --- shipped cell and its generator ---------------------------------------
+
+
+def test_shipped_cryptic_mw_yaml_is_the_requested_10_plus_57_layout() -> None:
+    campaign = yaml.safe_load(
+        (
+            repo_root() / "data" / "campaigns" / "studies" / "oneopes_cryptic_mw_r0x10.yaml"
+        ).read_text(encoding="utf-8"),
+    )
+    cfg = replica_configs_from_campaign(campaign)
+    validate_mw_config(cfg)
+    assert mw_group_sizes(cfg.replicas) == (10,) + (1,) * 57
+    assert cfg.n_slots == 67
+    assert cfg.bias_sharing == "per_group"
+    # Regrow pairs index slots, so MW rejects the block outright; the cell must
+    # not carry one.
+    assert cfg.regrow_exchange is None
+    assert campaign["bias"]["params"]["deposit_weight_mode"] == "path_weight"
+    assert "local_explore" not in campaign["bias"]["params"]
+    assert campaign["study"]["fes"]["model_fes"]["tempering_mode"] == MW_MODE
+
+
+def test_generator_converts_a_score_ladder_into_walker_groups() -> None:
+    dense = {
+        "name": "oneopes_cryptic_stochastic_heun_dense",
+        "bias": {"params": {"local_explore": True}},
+        "study": {"fes": {"model_fes": {"tempering_mode": "score_tempering"}}},
+        "replicas": {
+            "mode": "score_tempering",
+            "exchange_interval": 1,
+            "configs": [
+                {"kbt": KBT, "score_scale": 1.0, "bias_scale": 1.0},
+                {"kbt": KBT, "score_scale": 0.97, "bias_scale": 1.0},
+            ],
+            "regrow_exchange": {"mode": "guided", "interval": 1, "pairs": [[0, -1]]},
+        },
+    }
+    out = derive_mw_campaign(dense, system="cryptic", base_walkers=4)
+    cfg = replica_configs_from_campaign(out)
+    validate_mw_config(cfg)
+    assert mw_group_sizes(cfg.replicas) == (4, 1)
+    assert cfg.regrow_exchange is None
+    assert "local_explore" not in out["bias"]["params"]
+    assert out["name"] == "oneopes_cryptic_mw_r0x4"
+    # The γ ladder itself must survive the conversion untouched.
+    assert [c["score_scale"] for c in out["replicas"]["configs"]] == [1.0, 0.97]
+
+
+def test_generator_rejects_an_unknown_bias_sharing() -> None:
+    dense = {
+        "replicas": {
+            "mode": "score_tempering",
+            "configs": [{"kbt": KBT, "score_scale": 1.0}],
+        },
+    }
+    with pytest.raises(ValueError, match="bias_sharing"):
+        derive_mw_campaign(dense, system="cryptic", bias_sharing="per_walker")
 
 
 # --- MBAR state bookkeeping ----------------------------------------------

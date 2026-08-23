@@ -1260,6 +1260,14 @@ def run_oneopes_study(
                 f"mode={MW_MODE} owns bias sharing through replicas.bias_sharing; "
                 "drop bias.params.local_explore",
             )
+        if replica_cfg.regrow_exchange is not None:
+            # regrow pairs name flat slot indices and its acceptance assumes one
+            # walker per rung, so under grouping a pair like (0, -1) would swap
+            # two arbitrary walkers with an unverified ratio.
+            raise ValueError(
+                f"mode={MW_MODE} does not support replicas.regrow_exchange: its "
+                "pairs index slots, not walker groups; drop the block",
+            )
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
