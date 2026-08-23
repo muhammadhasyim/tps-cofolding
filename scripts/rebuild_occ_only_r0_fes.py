@@ -31,12 +31,16 @@ KBT = 2.4943398
 BURNIN = 0.4
 
 
-def _json_default(obj: object) -> object:
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    if isinstance(obj, (np.floating, np.integer)):
-        return obj.item()
-    raise TypeError(f"not JSON serializable: {type(obj)!r}")
+def _json_ready(payload: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in payload.items():
+        if isinstance(value, np.ndarray):
+            out[key] = value.tolist()
+        elif isinstance(value, (np.floating, np.integer)):
+            out[key] = value.item()
+        else:
+            out[key] = value
+    return out
 
 
 def rebuild_r0_fes(
@@ -158,7 +162,7 @@ def main() -> int:
             grid_min=float(spec["grid_min"]),
             grid_max=float(spec["grid_max"]),
         )
-        atomic_write_json(out_json, summary, default=_json_default)
+        atomic_write_json(out_json, _json_ready(summary))
         fes = np.asarray(summary["fes_kbt"], dtype=np.float64)
         png = _plot_r0_vs_mbar(name, spec, summary, qlegal_index)
         index["cells"][name] = {
@@ -179,7 +183,7 @@ def main() -> int:
             float(summary.get("ess_over_n_replica0") or float("nan")),
             index["cells"][name]["support"].get("n_minima"),
         )
-    atomic_write_json(OUT / "occ_only_r0_index.json", index, default=_json_default)
+    atomic_write_json(OUT / "occ_only_r0_index.json", index)
     print(json.dumps(index, indent=2))
     return 0
 
