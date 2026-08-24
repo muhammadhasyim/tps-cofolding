@@ -7,6 +7,7 @@ import math
 import os
 import random
 import time
+from contextlib import nullcontext
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -37,6 +38,11 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     PATH_STAT_FIELDS,
     Replica0Sample,
     ReplicaCVSample,
+)
+from tps_cofolding.evaluation.tps.phase_timing import (
+    get_round_timer,
+    notify_round_complete,
+    record_host_read,
 )
 from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, ReplicaConfig
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
@@ -77,6 +83,7 @@ __all__ = [
     "slot_group_indices",
     "run_oneopes",
     "run_oneopes_batched",
+    "run_oneopes_distributed_worker",
 ]
 
 
@@ -1356,6 +1363,8 @@ def attempt_replica_swaps_batched(
     accepted = (log_accepts >= 0) | (
         torch.log(uniforms.clamp(min=1e-300)) < log_accepts
     )
+    # Two reads for every pair in the sweep, independent of pair count.
+    record_host_read("exchange.accepts", 2)
     acc_host = accepted.tolist()
     log_host = log_accepts.detach().tolist()
     for pair, acc, log_accept in zip(kept, acc_host, log_host, strict=True):
@@ -1618,6 +1627,7 @@ def _replica_accept_factors(
 
 _BATCHED_REPLICA_SHOOT_LOGGED = False
 _SHARED_BATCH_DEPOSIT_LOGGED = False
+_SHOOT_CHUNKING_WARNED = False
 
 
 def _shared_scaled_explore_inner(
@@ -1828,19 +1838,50 @@ def _deposit_shared_from_state(
     mc_step: int,
     leading_ndim: int | None,
 ) -> None:
-    _deposit_by_bias_group(
-        state.replicas,
-        mc_step=mc_step,
-        leading_ndim=leading_ndim,
-        deposit_weight_mode=state.deposit_weight_mode,
-        replica_ladder=state.replica_ladder,
-        mbar_live_payload=state.mbar_live_payload,
-        mbar_live_ess_min=state.mbar_live_ess_min,
-        mbar_live_overlap_min=state.mbar_live_overlap_min,
+    # ``deposit`` is nested inside ``shoot``; the round total counts it once.
+    with get_round_timer().phase("deposit"):
+        _deposit_by_bias_group(
+            state.replicas,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+            deposit_weight_mode=state.deposit_weight_mode,
+            replica_ladder=state.replica_ladder,
+            mbar_live_payload=state.mbar_live_payload,
+            mbar_live_ess_min=state.mbar_live_ess_min,
+            mbar_live_overlap_min=state.mbar_live_overlap_min,
+        )
+
+
+def shoot_chunk_count(n_replicas: int) -> int:
+    """``generate_suffix`` calls one round of *n_replicas* rungs will issue."""
+    cap = cross_replica_shoot_batch_cap()
+    return max(1, -(-int(n_replicas) // cap))
+
+
+def _warn_once_if_chunked(n_replicas: int, n_chunks: int) -> None:
+    """Say so, once, when a ladder is being split across several launches.
+
+    ``cross_replica_shoot_batch_cap`` defaults to 8, so a 58-rung ladder that
+    does not set ``TPS_CROSS_REPLICA_SHOOT_BATCH`` runs eight sequential
+    denoiser launches per round instead of one, at eight times the launch
+    overhead and with no more parallelism on the device.
+    """
+    global _SHOOT_CHUNKING_WARNED
+    if n_chunks <= 1 or _SHOOT_CHUNKING_WARNED:
+        return
+    _SHOOT_CHUNKING_WARNED = True
+    logger.warning(
+        "OneOPES: %d rungs are being shot in %d generate_suffix chunks "
+        "(TPS_CROSS_REPLICA_SHOOT_BATCH=%d). Set it to %d to shoot the ladder "
+        "in one launch.",
+        n_replicas,
+        n_chunks,
+        cross_replica_shoot_batch_cap(),
+        n_replicas,
     )
 
 
-def _generate_suffix_chunked(
+def _generate_suffix_local(
     kernel: TPSForwardKernel,
     x_k: torch.Tensor,
     *,
@@ -1848,10 +1889,12 @@ def _generate_suffix_chunked(
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
 ) -> TPSPath:
-    """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    """Chunked ``generate_suffix`` without distributed or row-RNG wrappers."""
     r = int(x_k.shape[0])
     cap = cross_replica_shoot_batch_cap()
+    timer = get_round_timer()
     if r <= cap:
+        timer.count("suffix_chunks", 1)
         return kernel.generate_suffix(
             x_k,
             start_step=start_step,
@@ -1869,7 +1912,54 @@ def _generate_suffix_chunked(
                 noise_scale=noise_scale[start:end],
             ),
         )
+    timer.count("suffix_chunks", len(chunks))
+    _warn_once_if_chunked(r, len(chunks))
     return concat_paths_along_batch(chunks)
+
+
+def _generate_suffix_chunked(
+    kernel: TPSForwardKernel,
+    x_k: torch.Tensor,
+    *,
+    start_step: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
+) -> TPSPath:
+    """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        ddp_shoot_enabled,
+        generate_suffix_distributed,
+        is_distributed,
+    )
+    from tps_cofolding.evaluation.tps.row_rng import row_rng_context
+
+    seed = int(master_seed) if master_seed is not None else 0
+    step = int(mc_step) if mc_step is not None else 0
+    if ddp_shoot_enabled() and is_distributed():
+        return generate_suffix_distributed(
+            _generate_suffix_local,
+            kernel,
+            x_k,
+            start_step=int(start_step),
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=step,
+            master_seed=seed,
+        )
+
+    ctx = nullcontext()
+    if master_seed is not None and mc_step is not None:
+        ctx = row_rng_context(master_seed, mc_step, 0)
+    with ctx:
+        return _generate_suffix_local(
+            kernel,
+            x_k,
+            start_step=start_step,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
 
 
 def _shoot_replicas_cross_batched(
@@ -1913,12 +2003,16 @@ def _shoot_replicas_cross_batched(
         device=x_k.device,
         dtype=torch.float64,
     )
+    _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
+    _master_seed = int(_raw_seed) if _raw_seed else None
     suffix = _generate_suffix_chunked(
         kernel,
         x_k,
         start_step=k,
         score_scale=score_scale,
         noise_scale=noise_scale,
+        mc_step=mc_step,
+        master_seed=_master_seed,
     )
     if suffix.trajectory.shape[1] != r:
         raise RuntimeError(
@@ -2008,6 +2102,8 @@ def _shoot_replicas_cross_batched(
         metro, log_ratio_t = _metropolis_mask(factors, rng)
         basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
         accepted_t = metro & basin_t
+        # Two reads for the whole ladder, independent of replica count.
+        record_host_read("shoot.metropolis", 2)
         accepted_mask = accepted_t.tolist()
         log_ratios = log_ratio_t.detach().tolist()
 
@@ -2555,7 +2651,153 @@ def advance_oneopes_round(
     do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
     batched_slots = batched_deposit_slots(state.replicas)
     particle_gibbs = str(shoot_mode) == "particle_gibbs"
+    timer = get_round_timer()
 
+    device = state.replicas[0].path.trajectory.device
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        broadcast_shoot_active,
+        ddp_shoot_enabled,
+        is_distributed,
+    )
+
+    dist_shoot = (
+        ddp_shoot_enabled()
+        and is_distributed()
+        and not particle_gibbs
+        and not do_reshuffle
+        and path_mh_log_ratio_fn is None
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
+    )
+    dist_shoot = broadcast_shoot_active(dist_shoot, device=device)
+    _ = dist_shoot
+
+    with timer.phase("shoot"):
+        _advance_shoot_stage(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=cv_fn,
+            rng=rng,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            shoot_min_frac=shoot_min_frac,
+            path_mh_log_ratio_fn=path_mh_log_ratio_fn,
+            reshuffle_prob=reshuffle_prob,
+            do_reshuffle=do_reshuffle,
+            particle_gibbs=particle_gibbs,
+            batched_slots=batched_slots,
+            n_walkers_per_replica=W,
+            n_particles=n_particles,
+            pg_ess_threshold=pg_ess_threshold,
+            pg_ancestor_sampling=pg_ancestor_sampling,
+        )
+
+    if exchange_interval > 0 and mc_step % exchange_interval == 0:
+        with timer.phase("exchange"):
+            groups = slot_group_indices(state.replicas)
+            for pair, swapped, log_accept in attempt_replica_swaps_batched(
+                state.replicas,
+                exchange_round=state.exchange_round,
+                explore_bias=shared_for_exchange,
+                cv_fn=cv_fn,
+                evaluate_fn=evaluate_fn,
+                rng=rng,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+                terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+            ):
+                _record_exchange_event(
+                    state,
+                    mc_step=mc_step,
+                    pair_start=pair[0],
+                    accepted=swapped,
+                    log_accept=log_accept,
+                    replica_pair=pair,
+                    extra=(
+                        {"rung_pair": (int(groups[pair[0]]), int(groups[pair[1]]))}
+                        if groups[pair[0]] != pair[0] or groups[pair[1]] != pair[1]
+                        else None
+                    ),
+                )
+            state.exchange_round += 1
+
+    if (
+        regrow_exchange is not None
+        and int(regrow_exchange.interval) > 0
+        and mc_step % int(regrow_exchange.interval) == 0
+    ):
+        with timer.phase("regrow"):
+            from tps_cofolding.evaluation.tps.regrow_exchange import run_regrow_exchange_pairs
+
+            for diag in run_regrow_exchange_pairs(
+                state.replicas,
+                kernel=kernel,
+                cfg=regrow_exchange,
+                cv_fn=cv_fn,
+                rng=rng,
+                exchange_round=state.exchange_round,
+                explore_bias=shared_for_exchange,
+                evaluate_fn=evaluate_fn,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+            ):
+                _record_exchange_event(
+                    state,
+                    mc_step=mc_step,
+                    pair_start=diag.pair[0],
+                    accepted=diag.accepted,
+                    log_accept=diag.log_accept,
+                    move=f"regrow_{diag.mode}",
+                    replica_pair=diag.pair,
+                    extra={
+                        "log_bias": diag.log_bias,
+                        "log_path": diag.log_path,
+                        "k": diag.k,
+                        "import_hit": diag.import_hit,
+                    },
+                )
+
+    with timer.phase("collect"):
+        _maybe_collect_replica0(
+            state,
+            cv_fn,
+            mc_step=mc_step,
+            collect_replica0_interval=collect_replica0_interval,
+            leading_ndim=leading_ndim,
+            score_tempering=score_tempering,
+            tempering_mode=tempering_mode,
+            record_terminal_clash_count=record_terminal_clash_count,
+            sparse_confidence_collector=sparse_confidence_collector,
+        )
+    state.completed_round = mc_step
+
+
+def _advance_shoot_stage(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    basin_fn: Callable[[torch.Tensor], bool] | None,
+    reactivity_fn: Callable[[list[float]], bool] | None,
+    leading_ndim: int | None,
+    aux_cv_names: tuple[str, ...],
+    shoot_min_frac: float,
+    path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None,
+    reshuffle_prob: float,
+    do_reshuffle: bool,
+    particle_gibbs: bool,
+    batched_slots: Any,
+    n_walkers_per_replica: int,
+    n_particles: int,
+    pg_ess_threshold: float,
+    pg_ancestor_sampling: bool,
+) -> None:
+    """The shoot stage of one round: batched, particle-Gibbs, or per-replica."""
+    W = int(n_walkers_per_replica)
     if (
         particle_gibbs
         and not do_reshuffle
@@ -2678,82 +2920,6 @@ def advance_oneopes_round(
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
             )
-
-    if exchange_interval > 0 and mc_step % exchange_interval == 0:
-        groups = slot_group_indices(state.replicas)
-        for pair, swapped, log_accept in attempt_replica_swaps_batched(
-            state.replicas,
-            exchange_round=state.exchange_round,
-            explore_bias=shared_for_exchange,
-            cv_fn=cv_fn,
-            evaluate_fn=evaluate_fn,
-            rng=rng,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-            terminal_reshoot_dgamma=terminal_reshoot_dgamma,
-        ):
-            _record_exchange_event(
-                state,
-                mc_step=mc_step,
-                pair_start=pair[0],
-                accepted=swapped,
-                log_accept=log_accept,
-                replica_pair=pair,
-                extra=(
-                    {"rung_pair": (int(groups[pair[0]]), int(groups[pair[1]]))}
-                    if groups[pair[0]] != pair[0] or groups[pair[1]] != pair[1]
-                    else None
-                ),
-            )
-        state.exchange_round += 1
-
-    if (
-        regrow_exchange is not None
-        and int(regrow_exchange.interval) > 0
-        and mc_step % int(regrow_exchange.interval) == 0
-    ):
-        from tps_cofolding.evaluation.tps.regrow_exchange import run_regrow_exchange_pairs
-
-        for diag in run_regrow_exchange_pairs(
-            state.replicas,
-            kernel=kernel,
-            cfg=regrow_exchange,
-            cv_fn=cv_fn,
-            rng=rng,
-            exchange_round=state.exchange_round,
-            explore_bias=shared_for_exchange,
-            evaluate_fn=evaluate_fn,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-        ):
-            _record_exchange_event(
-                state,
-                mc_step=mc_step,
-                pair_start=diag.pair[0],
-                accepted=diag.accepted,
-                log_accept=diag.log_accept,
-                move=f"regrow_{diag.mode}",
-                replica_pair=diag.pair,
-                extra={
-                    "log_bias": diag.log_bias,
-                    "log_path": diag.log_path,
-                    "k": diag.k,
-                    "import_hit": diag.import_hit,
-                },
-            )
-
-    _maybe_collect_replica0(
-        state,
-        cv_fn,
-        mc_step=mc_step,
-        collect_replica0_interval=collect_replica0_interval,
-        leading_ndim=leading_ndim,
-        score_tempering=score_tempering,
-        tempering_mode=tempering_mode,
-        record_terminal_clash_count=record_terminal_clash_count,
-        sparse_confidence_collector=sparse_confidence_collector,
-    )
-    state.completed_round = mc_step
 
 
 def _cv_floats(cv: CVValue | None, *, n: int = 2) -> list[float] | None:
@@ -2923,8 +3089,11 @@ def _run_oneopes_rounds(
             regrow_exchange=regrow_exchange,
         )
         if hooks is not None:
-            hooks.after_round(state, rng)
+            with get_round_timer().phase("checkpoint"):
+                hooks.after_round(state, rng)
         elapsed_s = time.perf_counter() - round_t0
+        get_round_timer().finish_round(mc_step, wall_s=round(elapsed_s, 6))
+        notify_round_complete(mc_step)
         if mc_step <= 3 or mc_step % 10 == 0 or mc_step % 100 == 0:
             logger.info(
                 format_mc_round_progress(
@@ -3176,3 +3345,45 @@ def run_oneopes_batched(
         explore_bias=explore_bias,
         shared_explore=shared_explore,
     )
+
+
+def run_oneopes_distributed_worker(
+    kernel: TPSForwardKernel,
+    *,
+    n_rounds: int,
+    initial_completed_round: int = 0,
+    hooks: RoundHooks | None = None,
+    device: torch.device | None = None,
+) -> None:
+    """Non-primary ranks: participate in distributed shoot collectives only."""
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        broadcast_shoot_active,
+        generate_suffix_distributed,
+        is_distributed,
+    )
+
+    if not is_distributed():
+        return
+    if n_rounds <= 0:
+        return
+    start = int(initial_completed_round)
+    end = start + int(n_rounds)
+    dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    for mc_step in range(start + 1, end + 1):
+        is_final = mc_step == end
+        if hooks is not None:
+            hooks.before_round(mc_step, is_final)
+        active = broadcast_shoot_active(False, device=dev)
+        if active:
+            generate_suffix_distributed(
+                _generate_suffix_local,
+                kernel,
+                None,
+                start_step=0,
+                score_scale=None,
+                noise_scale=None,
+                mc_step=0,
+                master_seed=0,
+            )
+        get_round_timer().finish_round(mc_step, wall_s=0.0)
+        notify_round_complete(mc_step)

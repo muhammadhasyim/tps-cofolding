@@ -109,7 +109,10 @@ def reverse_sde_brownian(
     if q_f <= 0.0:
         raise ValueError(f"q must be positive; got {q_f}")
     if z is None:
-        z = torch.randn_like(x)
+        from tps_cofolding.evaluation.tps.row_rng import fill_standard_normal
+
+        z = torch.empty_like(x)
+        fill_standard_normal(z)
     base_eps = math.sqrt(q_f) * z
     c = as_scale_tensor(noise_scale, batch=int(x.shape[0]), like=x)
     dW = c.view(-1, 1, 1) * float(diffusion_scale) * base_eps

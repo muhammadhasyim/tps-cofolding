@@ -7,8 +7,10 @@ import json
 import os
 import random
 import signal
+import threading
 import uuid
-from dataclasses import dataclass, field
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -323,6 +325,46 @@ class CheckpointRoundHooks:
         self.plumed_biases = list(plumed_biases or [])
         self.on_checkpoint = on_checkpoint
         self._pending_dump_step: int | None = None
+        self._async = os.environ.get("TPS_ASYNC_CHECKPOINT", "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        self._executor: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="oneopes-ckpt")
+            if self._async
+            else None
+        )
+        self._pending_save: Future | None = None
+        self._save_lock = threading.Lock()
+
+    def _wait_for_pending_save(self) -> None:
+        if self._pending_save is not None:
+            self._pending_save.result()
+            self._pending_save = None
+
+    def _snapshot_state(self, state: "OneOPESRunState") -> "OneOPESRunState":
+        """CPU clone of replica paths so the next round can mutate GPU state."""
+        replicas = [
+            replace(rep, path=rep.path.to("cpu")) for rep in state.replicas
+        ]
+        return replace(state, replicas=replicas)
+
+    def _save_sync(
+        self,
+        state: "OneOPESRunState",
+        rng: random.Random,
+        *,
+        completed: int,
+        is_final: bool,
+    ) -> None:
+        self.runtime.driver_rng = rng
+        self.runtime.explore_biases = self.plumed_biases
+        gen_dir = self.manager.save_generation(state, self.runtime)
+        if self.on_checkpoint is not None:
+            self.on_checkpoint(gen_dir, state)
+        self._pending_dump_step = None
+        OneOPESCheckpointManager.request_checkpoint = False
+        if OneOPESCheckpointManager.request_exit:
+            raise SystemExit(130)
 
     def _should_checkpoint(self, completed_round: int, *, is_final: bool) -> bool:
         if OneOPESCheckpointManager.request_checkpoint:
@@ -334,6 +376,8 @@ class CheckpointRoundHooks:
         return False
 
     def before_round(self, mc_step: int, is_final: bool) -> None:
+        if self._async:
+            self._wait_for_pending_save()
         ckpt, exit_req = reduce_checkpoint_signal_flags(
             world_size=int(self.manager.world_size),
         )
@@ -353,15 +397,22 @@ class CheckpointRoundHooks:
         is_final = completed >= self.target_rounds
         if not self._should_checkpoint(completed, is_final=is_final):
             return
-        self.runtime.driver_rng = rng
-        self.runtime.explore_biases = self.plumed_biases
-        gen_dir = self.manager.save_generation(state, self.runtime)
-        if self.on_checkpoint is not None:
-            self.on_checkpoint(gen_dir, state)
-        self._pending_dump_step = None
-        OneOPESCheckpointManager.request_checkpoint = False
-        if OneOPESCheckpointManager.request_exit:
-            raise SystemExit(130)
+        if self._async and self._executor is not None:
+            synchronize_used_cuda_devices()
+            snapshot = self._snapshot_state(state)
+            rng_copy = random.Random()
+            rng_copy.setstate(rng.getstate())
+            with self._save_lock:
+                self._wait_for_pending_save()
+                self._pending_save = self._executor.submit(
+                    self._save_sync,
+                    snapshot,
+                    rng_copy,
+                    completed=completed,
+                    is_final=is_final,
+                )
+            return
+        self._save_sync(state, rng, completed=completed, is_final=is_final)
 
 
 def _cpu_tensor(value: torch.Tensor | None) -> torch.Tensor | None:
@@ -484,6 +535,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         val = getattr(path, key)
         if val is not None:
             payload[key] = _cpu_tensor(val)
+    if path.step_aug_identity:
+        payload["step_aug_identity"] = True
     return payload
 
 
@@ -510,6 +563,7 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_noise_var=_optional_tensor("step_noise_var"),
         step_rot=_optional_tensor("step_rot"),
         step_trans=_optional_tensor("step_trans"),
+        step_aug_identity=bool(rep_data.get("step_aug_identity", False)),
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
         step_score_quadratic=_optional_tensor("step_score_quadratic"),

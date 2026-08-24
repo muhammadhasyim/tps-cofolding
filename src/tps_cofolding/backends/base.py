@@ -144,6 +144,7 @@ def path_from_segment(
     rot_list: list[torch.Tensor] | None = None,
     trans_list: list[torch.Tensor] | None = None,
     logw_list: list[float] | None = None,
+    aug_identity: bool = False,
 ) -> "TPSPath":
     """Convert sampler-core segment output to :class:`TPSPath`."""
     from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -169,6 +170,11 @@ def path_from_segment(
             [float(m.get("noise_var", 0.0)) for m in meta_list],
             dtype=torch.float64,
             device=trajectory.device,
+        )
+    if aug_identity and (rot_list is not None or trans_list is not None):
+        raise ValueError(
+            "aug_identity=True records an implicit identity augmentation; "
+            "pass neither rot_list nor trans_list",
         )
     if rot_list is not None and trans_list is not None:
         if len(rot_list) != len(meta_list) or len(trans_list) != len(meta_list):
@@ -210,6 +216,7 @@ def path_from_segment(
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_aug_identity=bool(aug_identity),
         step_logw=step_logw,
         step_score_linear=step_score_linear,
         step_score_quadratic=step_score_quadratic,

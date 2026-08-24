@@ -34,6 +34,7 @@ RESUME="${RESUME:-auto}"
 N_WALKERS="${N_WALKERS:-1}"
 RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.35}"
 GPU="${GPU:-1}"
+NGPU="${NGPU:-1}"
 SHOOT_BATCH="${SHOOT_BATCH:-58}"
 YAML="${YAML:-data/campaigns/studies/oneopes_cryptic_stochastic_heun_dense.yaml}"
 OUTPUT="${OUTPUT:-outputs/oneopes/cryptic_stochastic_heun_dense}"
@@ -71,8 +72,9 @@ export BOLTZ_CACHE="${BOLTZ_CACHE:-/scratch/mh7373/.boltz}"
 export TORCH_EXTENSIONS_DIR="${TORCH_EXTENSIONS_DIR:-/scratch/mh7373/tps-cofolding/.cache/torch_extensions}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
+export TPS_ASYNC_CHECKPOINT="${TPS_ASYNC_CHECKPOINT:-1}"
 
-echo "Cryptic dense stochastic-Heun score ladder on cuda:${GPU}"
+echo "Cryptic dense stochastic-Heun score ladder on cuda:${GPU} (NGPU=${NGPU})"
 echo "  YAML=${YAML}  OUTPUT=${OUTPUT}  N_ROUNDS=${N_ROUNDS}"
 echo "  SHOOT_BATCH=${SHOOT_BATCH}  INTEGRATOR=stochastic_heun"
 
@@ -101,20 +103,41 @@ else
   PY=( pixi run --frozen -e default python )
 fi
 
-nohup "${PY[@]}" -m tps_cofolding.evaluation.tps.studies.oneopes \
-  --yaml "${YAML}" \
-  --output "${OUTPUT}" \
-  --n-rounds "${N_ROUNDS}" \
-  --device cuda:0 \
-  --integrator stochastic_heun \
-  --seed "${SEED}" \
-  --n-walkers "${N_WALKERS}" \
-  --collect-replica0-interval "${COLLECT_INTERVAL}" \
-  --checkpoint-interval "${CHECKPOINT_INTERVAL}" \
-  --checkpoint-keep-last 8 \
-  --resume "${RESUME}" \
-  --reshuffle-prob "${RESHUFFLE_PROB}" \
-  >> "${LOG_FILE}" 2>&1 &
+STUDY_ARGS=(
+  --yaml "${YAML}"
+  --output "${OUTPUT}"
+  --n-rounds "${N_ROUNDS}"
+  --device cuda:0
+  --integrator stochastic_heun
+  --seed "${SEED}"
+  --n-walkers "${N_WALKERS}"
+  --collect-replica0-interval "${COLLECT_INTERVAL}"
+  --checkpoint-interval "${CHECKPOINT_INTERVAL}"
+  --checkpoint-keep-last 8
+  --resume "${RESUME}"
+  --reshuffle-prob "${RESHUFFLE_PROB}"
+)
+
+if [[ "${NGPU}" -gt 1 ]]; then
+  export TPS_DETERMINISTIC_ROW_RNG=1
+  GPU_IDS=()
+  for ((gi=0; gi<NGPU; gi++)); do
+    GPU_IDS+=("$((GPU + gi))")
+  done
+  export CUDA_VISIBLE_DEVICES="$(
+    IFS=,
+    echo "${GPU_IDS[*]}"
+  )"
+  nohup "${PY[@]}" -m torch.distributed.run --nproc_per_node="${NGPU}" \
+    -m tps_cofolding.evaluation.tps.studies.oneopes \
+    "${STUDY_ARGS[@]}" \
+    >> "${LOG_FILE}" 2>&1 &
+else
+  export CUDA_VISIBLE_DEVICES="${GPU}"
+  nohup "${PY[@]}" -m tps_cofolding.evaluation.tps.studies.oneopes \
+    "${STUDY_ARGS[@]}" \
+    >> "${LOG_FILE}" 2>&1 &
+fi
 
 echo $! > "${PID_FILE}"
 echo "Launched PID=$(cat "${PID_FILE}")"

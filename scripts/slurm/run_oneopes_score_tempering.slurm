@@ -29,6 +29,9 @@
 #   MODE=smoke|prod
 #   SKIP_PREP=0|1
 #   OUTPUT=...   (default: outputs/perturbation_ladder/${MODEL}/${TARGET}/)
+#   SHOOT_BATCH=256   replicas per generate_suffix launch; lower it only if a
+#                     cell runs out of device memory
+#   NGPU=2            torchrun data-parallel shoot on N consecutive GPUs
 
 set -euo pipefail
 
@@ -155,6 +158,12 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+# cross_replica_shoot_batch_cap() defaults to 8, which splits a 58-rung ladder
+# into eight sequential denoiser launches per round. Shoot the whole ladder in
+# one launch unless a cell asks for less (small-memory GPUs).
+export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH:-256}"
+export TPS_ASYNC_CHECKPOINT="${TPS_ASYNC_CHECKPOINT:-1}"
+NGPU="${NGPU:-1}"
 INTEGRATOR="${INTEGRATOR:-euler}"
 
 # Record cell contract for aggregation / compute-cost
@@ -187,21 +196,41 @@ if [[ -n "${STRICT_LAYOUT:-}" ]]; then
 fi
 
 set -x
-${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
-  --yaml "${YAML}" \
-  --output "${OUTPUT}" \
-  --n-rounds "${N_ROUNDS}" \
-  --device cuda:0 \
-  --integrator "${INTEGRATOR}" \
-  --seed "${SEED}" \
-  --n-walkers "${N_WALKERS}" \
-  --collect-replica0-interval "${COLLECT_INTERVAL}" \
-  --checkpoint-interval "${CHECKPOINT_INTERVAL}" \
-  --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" \
-  --resume "${RESUME}" \
-  --reshuffle-prob "${RESHUFFLE_PROB}" \
-  --model-id "${MODEL}" \
-  "${EXTRA[@]}"
+if [[ "${NGPU}" -gt 1 ]]; then
+  export TPS_DETERMINISTIC_ROW_RNG=1
+  ${PIXI} python -m torch.distributed.run --nproc_per_node="${NGPU}" \
+    -m tps_cofolding.evaluation.tps.studies.oneopes \
+    --yaml "${YAML}" \
+    --output "${OUTPUT}" \
+    --n-rounds "${N_ROUNDS}" \
+    --device cuda:0 \
+    --integrator "${INTEGRATOR}" \
+    --seed "${SEED}" \
+    --n-walkers "${N_WALKERS}" \
+    --collect-replica0-interval "${COLLECT_INTERVAL}" \
+    --checkpoint-interval "${CHECKPOINT_INTERVAL}" \
+    --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" \
+    --resume "${RESUME}" \
+    --reshuffle-prob "${RESHUFFLE_PROB}" \
+    --model-id "${MODEL}" \
+    "${EXTRA[@]}"
+else
+  ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
+    --yaml "${YAML}" \
+    --output "${OUTPUT}" \
+    --n-rounds "${N_ROUNDS}" \
+    --device cuda:0 \
+    --integrator "${INTEGRATOR}" \
+    --seed "${SEED}" \
+    --n-walkers "${N_WALKERS}" \
+    --collect-replica0-interval "${COLLECT_INTERVAL}" \
+    --checkpoint-interval "${CHECKPOINT_INTERVAL}" \
+    --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" \
+    --resume "${RESUME}" \
+    --reshuffle-prob "${RESHUFFLE_PROB}" \
+    --model-id "${MODEL}" \
+    "${EXTRA[@]}"
+fi
 set +x
 
 # Mark done + record wall time from SLURM if available

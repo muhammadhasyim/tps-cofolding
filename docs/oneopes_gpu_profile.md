@@ -1,0 +1,146 @@
+# OneOPES round GPU profile
+
+Where the 18-26 s cryptic round goes, how to re-measure it, and what each phase
+of the round-time work is expected to move. Companion to
+[`oneopes_throughput.md`](oneopes_throughput.md), which explains why a *round*
+is not a *sample*; this file is about the wall clock of one round.
+
+## The cell under test
+
+The reference workload is the cryptic 58-rung stochastic-Heun cell that
+[`resume_occ_only_local_wrap.sh`](../scripts/resume_occ_only_local_wrap.sh)
+puts on GPU 0 (the same wrap puts a 139-rung mek1 cell on GPU 1):
+
+| Knob | Value | Where |
+|------|-------|-------|
+| Rungs (`R`) | 58 | `oneopes_cryptic_stochastic_heun_dense_regrow_path_weight.yaml` |
+| SDE steps (`L`) | 32 | `rollout.n_sde_steps` |
+| Integrator | `stochastic_heun` | 2 NFE/step except the last |
+| Compile | `reduce-overhead` | `system.boltz_compile` |
+| Shoot batch | 58 | `TPS_CROSS_REPLICA_SHOOT_BATCH` |
+| Checkpoint | every 200 rounds | `CHECKPOINT_INTERVAL` |
+
+A suffix shoot from index `k` regenerates `L - k` steps, so the denoiser work per
+round is roughly `58 x (L - k) x 2` row-evaluations, about `58 x 16 x 2 ~ 1.9k`
+at the mean shoot index.
+
+## Re-measuring
+
+```bash
+# Phase split for a live study: cheap enough to leave on.
+TPS_PHASE_TIMING=1 TPS_PHASE_TIMING_PATH=logs/phase_timing.jsonl \
+  bash scripts/resume_occ_only_local_wrap.sh
+
+# Full kernel attribution: 3 warmup + 5 measured rounds under torch.profiler.
+CUDA_VISIBLE_DEVICES=1 TPS_CROSS_REPLICA_SHOOT_BATCH=58 \
+  pixi run python scripts/bench_oneopes_round.py \
+    --yaml data/campaigns/studies/oneopes_cryptic_stochastic_heun_dense_regrow_path_weight.yaml \
+    --rounds 5 --warmup 3 --report-dir outputs/profile/cryptic_round
+
+# Does compile actually give us graphs, and does anything break them?
+pixi run python scripts/probe_compile_graphs.py --synthetic
+CUDA_VISIBLE_DEVICES=1 pixi run python scripts/probe_compile_graphs.py \
+  --yaml data/campaigns/studies/oneopes_cryptic_stochastic_heun_dense.yaml --rounds 3
+```
+
+`bench_oneopes_round.py` writes `summary.json` (wall vs device ms per round,
+launch-gap total, kernels per round, top-30 kernels), `kernels.csv`,
+`phase_timing.jsonl`, and a chrome trace. The phase timers are inert unless
+`TPS_PHASE_TIMING` is set, so leaving the instrumentation in the tree costs a
+production run one boolean check per stage.
+
+### Reading the numbers
+
+- **`device_ms_per_round`** is summed self device time over every kernel. It is
+  what the GPU was busy for.
+- **`launch_gap_ms_per_round`** is `wall - device`. It is Python, host syncs, and
+  kernel-launch latency. A large value means the round is launch-bound, and
+  making individual kernels faster will not help.
+- **`deposit` is nested inside `shoot`.** The round totals exclude it so the
+  phases sum to the round; the per-phase row still reports it.
+
+## What the probes have established
+
+### CUDA graphs do engage, and every batch shape costs a capture
+
+`triton.cudagraphs` reads `False` as a global default, which looks like graphs
+are off. It is a false negative: `torch.compile(mode="reduce-overhead")` enables
+graphs for its own compile without touching the global. Reading the live
+cudagraph-tree manager instead
+([`compile_diagnostics.cudagraphs_recorded`](../src/tps_cofolding/backends/boltz/compile_diagnostics.py))
+shows graphs are captured on this path.
+
+The consequence is the important part. Running the shoot at batch 58 and then a
+regrow pair at batch 2 produces:
+
+```
+Recompiling function forward
+  triggered by the following guard failure(s):
+  - 0/0: tensor 'x' size mismatch at index 0. expected 58, actual 2
+```
+
+one Dynamo recompile plus a second graph capture. Each distinct batch shape the
+round presents to the denoiser is paid for once in compile time and then keeps
+its own graph. This is the concrete cost of the batch-2 regrow rollout sitting
+next to the batch-58 shoot, and it is one of the reasons Phase 3 folds regrow
+into the batched path.
+
+### Only the denoiser is compiled, so the step loop cannot break its graph
+
+The compile boundary is `preconditioned_network_forward` alone
+([`gpu_core.py`](../src/tps_cofolding/backends/boltz/gpu_core.py)). The three
+step-loop constructs that look like recompile triggers all sit *outside* it:
+
+| Suspect | Verdict |
+|---------|---------|
+| `guide_fn` Python callback in `generate_segment` | Outside the compiled region. It produces `extra_shift` before the step; it cannot break the denoiser graph. |
+| `isinstance(c, torch.Tensor)` tempering branch | Outside. Python branching in the integrator, not in the traced function. |
+| `.cpu().item()` in `_stat_payload` | Outside. Costs a device sync that stalls launch-ahead, not a recompile. That is the 1.5 problem, not this one. |
+| Varying input batch size | **Real.** Each distinct size is a fresh Dynamo capture. |
+
+The batch size is the one that matters, and it matters more than a slow start
+suggests: `cache_size_limit` is finite, and a frame that exceeds it falls back
+to eager permanently. `BoltzSamplerCore` now hints the coordinate batch
+dimension dynamic before each compiled call, so every size shares one compile.
+Replaying the batch pattern of a round (`58, 2, 58, 4, 58, ...`) takes three
+captures statically and exactly one with the hint;
+`tests/test_denoiser_compile_stability.py` asserts that.
+
+### Per-round host syncs are O(1), and there is a test holding them there
+
+The batched shoot reads back Metropolis results with two `.tolist()` calls for
+the whole ladder, and the exchange sweep reads two for all pairs. Those sites are
+tagged with `record_host_read`, and
+`tests/test_phase_timing.py::test_per_round_host_reads_do_not_scale_with_replica_count`
+runs a 4-replica and a 16-replica round and asserts the counts match. Any change
+that reintroduces a per-replica or per-pair sync fails that test.
+
+## Cost model
+
+Attribution to fill in from `kernels.csv` on the target machine; the categories
+are the ones the top-30 table separates into.
+
+| Bucket | What it is | Expected lever |
+|--------|-----------|----------------|
+| GEMM | Boltz trunk and diffusion linear layers | bf16 tensor cores (Phase 4) |
+| Attention | QK^T, softmax, AV in the atom/token attention stack | bf16 for QK^T and AV, fp32 softmax (Phase 4) |
+| Elementwise | EDM update, masking, centring, tempering statistics | fusion; dropping dead per-step storage (Phase 1.4) |
+| Launch gaps | Python between kernels, host syncs, graph replays | one batch shape per round (Phase 1.1-1.3, Phase 3) |
+| Idle | Checkpoint stall, FES writes, CV dumps | async checkpoint thread (Phase 3) |
+
+The checkpoint stall is measurable without the profiler: it is the `checkpoint`
+phase in `phase_timing.jsonl`, and at a 200-round interval it amortises to a few
+percent of round time at 100% GPU idle.
+
+## Phase ledger
+
+Record one benchmark run per phase here, so each claimed factor is backed by a
+measurement rather than the estimate it started as.
+
+| Phase | Change | wall ms/round | device ms/round | gap ms/round | Notes |
+|-------|--------|---------------|-----------------|--------------|-------|
+| 0 | baseline | | | | fill from `summary.json` |
+| 1 | per-step cost | | | | |
+| 2 | second GPU | | | | |
+| 3 | bubbles removed | | | | |
+| 4 | bf16 / fewer NFE | | | | ship only on FES + ESS/n parity |

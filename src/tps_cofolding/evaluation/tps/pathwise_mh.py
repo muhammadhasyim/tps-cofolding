@@ -206,9 +206,10 @@ def require_exact_path_latents(path: TPSPath, *, label: str = "path") -> None:
     """Raise if ``path`` lacks latents required for exact pathwise MH."""
     if not path.has_exact_path_latents:
         raise ValueError(
-            f"{label} missing exact pathwise MH latents "
-            "(need step_eps, step_noise_var, step_rot, step_trans); "
-            "use BoltzHeunKernel.generate_suffix with current path_from_segment",
+            f"{label} missing exact pathwise MH latents (need step_eps, "
+            "step_noise_var, and either step_rot/step_trans or "
+            "step_aug_identity); use BoltzHeunKernel.generate_suffix with "
+            "current path_from_segment",
         )
 
 
@@ -273,8 +274,10 @@ def delta_log_translation_from_paths(
     variance: float = DEFAULT_SE3_TRANS_VAR,
 ) -> float:
     """``Σ [log p(t) - log p(t')]`` on the regenerated suffix (old − new)."""
-    old_t = old_path.step_trans
-    new_t = new_path.step_trans
+    if old_path.step_aug_identity and new_path.step_aug_identity:
+        return 0.0
+    old_t = old_path.translations()
+    new_t = new_path.translations()
     if old_t is None or new_t is None:
         raise ValueError(
             "delta_log_translation_from_paths requires step_trans on both paths",
@@ -301,9 +304,11 @@ def delta_log_k_rev_exact(
     """Exact ``Δ log K_rev`` = churn + translation (Haar cancels)."""
     require_exact_path_latents(old_path, label="old_path")
     require_exact_path_latents(new_path, label="new_path")
-    # Touch step_rot so incomplete bundles fail even if someone stubs has_exact.
-    if old_path.step_rot is None or new_path.step_rot is None:
-        raise ValueError("exact K_rev requires step_rot on both paths (Haar cancels)")
+    if not old_path.has_step_augmentation or not new_path.has_step_augmentation:
+        raise ValueError(
+            "exact K_rev requires the SE(3) augmentation on both paths "
+            "(Haar cancels, but it must be known)",
+        )
     return delta_log_churn_from_paths(old_path, new_path, shoot_index) + (
         delta_log_translation_from_paths(
             old_path,

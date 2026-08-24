@@ -294,6 +294,7 @@ def particle_gibbs_shoot(
             step_noise_var=path.step_noise_var,
             step_rot=path.step_rot,
             step_trans=path.step_trans,
+            step_aug_identity=path.step_aug_identity,
             step_logw=path.step_logw,
             step_score_linear=path.step_score_linear,
             step_score_quadratic=path.step_score_quadratic,
