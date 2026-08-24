@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from tps_cofolding.backends.base import path_from_segment as path_from_boltz_segment
+from tps_cofolding.backends.boltz.stochastic_heun import STOCHASTIC_HEUN_SOLVERS
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 if TYPE_CHECKING:
@@ -98,6 +99,8 @@ class BoltzHeunKernel:
             L,
             **seg_kwargs,
         )
+        solver = getattr(self._core, "sampling_solver", None)
+        aug_identity = solver in STOCHASTIC_HEUN_SOLVERS
         return path_from_boltz_segment(
             traj_frames,
             meta_list,
@@ -106,4 +109,5 @@ class BoltzHeunKernel:
             eps_list=eps_list if eps_list else None,
             rot_list=r_list if r_list else None,
             trans_list=t_list if t_list else None,
+            aug_identity=aug_identity,
         )

@@ -1032,9 +1032,10 @@ class BoltzSamplerCore:
         x = atom_coords
         # Stochastic Heun is a reverse-SDE integrator: Haar/translation aug
         # would make the Gaussian RN conditional on a random frame.
+        identity_aug = self.sampling_solver in STOCHASTIC_HEUN_SOLVERS
         step_fn = (
             self.single_forward_step_deterministic_identity
-            if self.sampling_solver in STOCHASTIC_HEUN_SOLVERS
+            if identity_aug
             else self.single_forward_step
         )
         for s in range(start_step, end_step):
@@ -1050,7 +1051,8 @@ class BoltzSamplerCore:
             x, eps, rr, tr, meta = out[:5]
             traj.append(x)
             eps_list.append(eps)
-            r_list.append(rr)
-            t_list.append(tr)
+            if not identity_aug:
+                r_list.append(rr)
+                t_list.append(tr)
             meta_list.append(meta)
         return traj, eps_list, r_list, t_list, meta_list

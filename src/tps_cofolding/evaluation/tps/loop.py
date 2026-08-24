@@ -62,6 +62,7 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_noise_var=suffix.step_noise_var,
         step_rot=_slice_batch_dim(suffix.step_rot, batch_dim=1),
         step_trans=_slice_batch_dim(suffix.step_trans, batch_dim=1),
+        step_aug_identity=suffix.step_aug_identity,
         step_logw=_slice_stat(suffix.step_logw),
         step_score_linear=_slice_stat(suffix.step_score_linear),
         step_score_quadratic=_slice_stat(suffix.step_score_quadratic),
@@ -79,11 +80,17 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
     if len(paths) == 1:
         return paths[0]
     n_steps = paths[0].n_steps
+    aug_identity = paths[0].step_aug_identity
     for path in paths[1:]:
         if path.n_steps != n_steps:
             raise ValueError(f"path length mismatch: {path.n_steps} != {n_steps}")
         if not torch.equal(path.sigmas, paths[0].sigmas):
             raise ValueError("sigmas must match when concatenating path chunks")
+        if path.step_aug_identity != aug_identity:
+            raise ValueError(
+                "cannot concatenate chunks with and without an implicit "
+                "identity SE(3) augmentation",
+            )
 
     def _cat_batch_dim(
         tensors: list[torch.Tensor | None],
@@ -127,6 +134,7 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
         step_noise_var=paths[0].step_noise_var,
         step_rot=_cat_batch_dim([path.step_rot for path in paths], batch_dim=1),
         step_trans=_cat_batch_dim([path.step_trans for path in paths], batch_dim=1),
+        step_aug_identity=aug_identity,
         step_logw=_cat_stat([path.step_logw for path in paths], batches),
         step_score_linear=_cat_stat([path.step_score_linear for path in paths], batches),
         step_score_quadratic=_cat_stat(
@@ -234,16 +242,20 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
             ],
             dim=0,
         )
-    if prefix.step_rot is not None and suffix.step_rot is not None:
-        assert prefix.step_trans is not None and suffix.step_trans is not None
-        step_rot = torch.cat(
-            [prefix.step_rot[:k].to(device=device), suffix.step_rot.to(device=device)],
-            dim=0,
-        )
-        step_trans = torch.cat(
-            [prefix.step_trans[:k].to(device=device), suffix.step_trans.to(device=device)],
-            dim=0,
-        )
+    step_aug_identity = prefix.step_aug_identity and suffix.step_aug_identity
+    if not step_aug_identity:
+        prefix_rot, prefix_trans = prefix.rotations(), prefix.translations()
+        suffix_rot, suffix_trans = suffix.rotations(), suffix.translations()
+        if prefix_rot is not None and suffix_rot is not None:
+            assert prefix_trans is not None and suffix_trans is not None
+            step_rot = torch.cat(
+                [prefix_rot[:k].to(device=device), suffix_rot.to(device=device)],
+                dim=0,
+            )
+            step_trans = torch.cat(
+                [prefix_trans[:k].to(device=device), suffix_trans.to(device=device)],
+                dim=0,
+            )
     step_logw = None
     if prefix.step_logw is not None or suffix.step_logw is not None:
         # Either side may omit step_logw (e.g. checkpointed prefix + non-tempering
@@ -340,6 +352,7 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_aug_identity=step_aug_identity,
         step_logw=step_logw,
         step_score_linear=step_score_linear,
         step_score_quadratic=step_score_quadratic,

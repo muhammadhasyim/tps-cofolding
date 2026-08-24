@@ -56,6 +56,10 @@ class TPSPath:
     step_noise_var: torch.Tensor | None = None
     step_rot: torch.Tensor | None = None
     step_trans: torch.Tensor | None = None
+    #: Stochastic-Heun paths use ``R = I`` and ``t = 0`` at every step. Rather
+    #: than store ``(L, B, 3, 3)`` and ``(L, B, 1, 3)`` of constants,
+    #: :meth:`rotations` and :meth:`translations` synthesize them on demand.
+    step_aug_identity: bool = False
     step_logw: torch.Tensor | None = None
     step_score_linear: torch.Tensor | None = None
     step_score_quadratic: torch.Tensor | None = None
@@ -105,6 +109,11 @@ class TPSPath:
                 )
         if (self.step_rot is None) ^ (self.step_trans is None):
             raise ValueError("step_rot and step_trans must both be set or both None")
+        if self.step_aug_identity and self.step_rot is not None:
+            raise ValueError(
+                "step_aug_identity=True means the augmentation is implicit; "
+                "do not also store step_rot / step_trans",
+            )
         for name, tensor in (
             ("step_logw", self.step_logw),
             ("step_score_linear", self.step_score_linear),
@@ -290,8 +299,37 @@ class TPSPath:
         return (
             self.step_eps is not None
             and self.step_noise_var is not None
-            and self.step_rot is not None
-            and self.step_trans is not None
+            and self.has_step_augmentation
+        )
+
+    @property
+    def has_step_augmentation(self) -> bool:
+        """True when the per-step SE(3) augmentation is known, stored or implicit."""
+        return self.step_aug_identity or (
+            self.step_rot is not None and self.step_trans is not None
+        )
+
+    def rotations(self) -> torch.Tensor | None:
+        """Per-step rotations ``(L, B, 3, 3)``, materializing an implicit identity."""
+        if self.step_rot is not None:
+            return self.step_rot
+        if not self.step_aug_identity:
+            return None
+        traj = self.trajectory
+        eye = torch.eye(3, device=traj.device, dtype=traj.dtype)
+        return eye.expand(self.n_steps, int(traj.shape[1]), 3, 3)
+
+    def translations(self) -> torch.Tensor | None:
+        """Per-step translations ``(L, B, 1, 3)``, materializing an implicit zero."""
+        if self.step_trans is not None:
+            return self.step_trans
+        if not self.step_aug_identity:
+            return None
+        traj = self.trajectory
+        return torch.zeros(
+            (self.n_steps, int(traj.shape[1]), 1, 3),
+            device=traj.device,
+            dtype=traj.dtype,
         )
 
 

@@ -484,6 +484,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         val = getattr(path, key)
         if val is not None:
             payload[key] = _cpu_tensor(val)
+    if path.step_aug_identity:
+        payload["step_aug_identity"] = True
     return payload
 
 
@@ -510,6 +512,7 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_noise_var=_optional_tensor("step_noise_var"),
         step_rot=_optional_tensor("step_rot"),
         step_trans=_optional_tensor("step_trans"),
+        step_aug_identity=bool(rep_data.get("step_aug_identity", False)),
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
         step_score_quadratic=_optional_tensor("step_score_quadratic"),
