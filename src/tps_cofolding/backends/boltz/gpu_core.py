@@ -42,12 +42,12 @@ from tps_cofolding.utils.einsum import einsum
 
 
 def _stat_payload(value: torch.Tensor | float) -> float | torch.Tensor:
-    """Keep a ``(B,)`` statistic; collapse only a singleton batch to float."""
+    """Keep a ``(B,)`` statistic on device; singleton batches stay ``(1,)``."""
     if not isinstance(value, torch.Tensor):
         return float(value)
     flat = value.detach().reshape(-1)
     if int(flat.numel()) == 1:
-        return float(flat[0].cpu().item())
+        return flat.reshape(1)
     return flat
 
 def apply_se3_augmentation_einsum(
