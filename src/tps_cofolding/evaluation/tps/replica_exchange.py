@@ -1625,6 +1625,7 @@ def _replica_accept_factors(
 
 _BATCHED_REPLICA_SHOOT_LOGGED = False
 _SHARED_BATCH_DEPOSIT_LOGGED = False
+_SHOOT_CHUNKING_WARNED = False
 
 
 def _shared_scaled_explore_inner(
@@ -1849,6 +1850,35 @@ def _deposit_shared_from_state(
         )
 
 
+def shoot_chunk_count(n_replicas: int) -> int:
+    """``generate_suffix`` calls one round of *n_replicas* rungs will issue."""
+    cap = cross_replica_shoot_batch_cap()
+    return max(1, -(-int(n_replicas) // cap))
+
+
+def _warn_once_if_chunked(n_replicas: int, n_chunks: int) -> None:
+    """Say so, once, when a ladder is being split across several launches.
+
+    ``cross_replica_shoot_batch_cap`` defaults to 8, so a 58-rung ladder that
+    does not set ``TPS_CROSS_REPLICA_SHOOT_BATCH`` runs eight sequential
+    denoiser launches per round instead of one, at eight times the launch
+    overhead and with no more parallelism on the device.
+    """
+    global _SHOOT_CHUNKING_WARNED
+    if n_chunks <= 1 or _SHOOT_CHUNKING_WARNED:
+        return
+    _SHOOT_CHUNKING_WARNED = True
+    logger.warning(
+        "OneOPES: %d rungs are being shot in %d generate_suffix chunks "
+        "(TPS_CROSS_REPLICA_SHOOT_BATCH=%d). Set it to %d to shoot the ladder "
+        "in one launch.",
+        n_replicas,
+        n_chunks,
+        cross_replica_shoot_batch_cap(),
+        n_replicas,
+    )
+
+
 def _generate_suffix_chunked(
     kernel: TPSForwardKernel,
     x_k: torch.Tensor,
@@ -1860,7 +1890,9 @@ def _generate_suffix_chunked(
     """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
     r = int(x_k.shape[0])
     cap = cross_replica_shoot_batch_cap()
+    timer = get_round_timer()
     if r <= cap:
+        timer.count("suffix_chunks", 1)
         return kernel.generate_suffix(
             x_k,
             start_step=start_step,
@@ -1878,6 +1910,8 @@ def _generate_suffix_chunked(
                 noise_scale=noise_scale[start:end],
             ),
         )
+    timer.count("suffix_chunks", len(chunks))
+    _warn_once_if_chunked(r, len(chunks))
     return concat_paths_along_batch(chunks)
 
 

@@ -29,6 +29,8 @@
 #   MODE=smoke|prod
 #   SKIP_PREP=0|1
 #   OUTPUT=...   (default: outputs/perturbation_ladder/${MODEL}/${TARGET}/)
+#   SHOOT_BATCH=256   replicas per generate_suffix launch; lower it only if a
+#                     cell runs out of device memory
 
 set -euo pipefail
 
@@ -155,6 +157,10 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+# cross_replica_shoot_batch_cap() defaults to 8, which splits a 58-rung ladder
+# into eight sequential denoiser launches per round. Shoot the whole ladder in
+# one launch unless a cell asks for less (small-memory GPUs).
+export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH:-256}"
 INTEGRATOR="${INTEGRATOR:-euler}"
 
 # Record cell contract for aggregation / compute-cost
