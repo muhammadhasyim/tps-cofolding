@@ -50,6 +50,35 @@ def _stat_payload(value: torch.Tensor | float) -> float | torch.Tensor:
         return float(flat[0].cpu().item())
     return flat
 
+def apply_se3_augmentation_einsum(
+    x: torch.Tensor, rotation: torch.Tensor, translation: torch.Tensor,
+) -> torch.Tensor:
+    """Reference SE(3) augmentation through the opt_einsum wrapper.
+
+    Kept as the numerical reference for :func:`apply_se3_augmentation`.
+    """
+    return einsum("bmd,bds->bms", x, rotation) + translation
+
+
+def apply_se3_augmentation(
+    x: torch.Tensor,
+    rotation: torch.Tensor,
+    translation: torch.Tensor,
+    *,
+    identity: bool = False,
+) -> torch.Tensor:
+    """``x @ R + t``, batched over rows, in one kernel.
+
+    The stochastic-Heun path augments with ``R = I`` and ``t = 0``, where the
+    whole expression is the input; the einsum wrapper would still issue a
+    batched GEMM plus an add per step. When the rotation is real,
+    :func:`torch.baddbmm` fuses the two into one launch.
+    """
+    if identity:
+        return x
+    return torch.baddbmm(translation, x, rotation)
+
+
 _KNOWN_SAMPLING_SOLVERS = frozenset({"euler", "heun"}) | STOCHASTIC_HEUN_SOLVERS
 
 logger = logging.getLogger(__name__)
@@ -216,6 +245,16 @@ class BoltzSamplerCore:
         self.multiplicity = multiplicity
         self._schedule: list[StepSchedule] | None = None
         self._num_sampling_steps: int | None = None
+        # Per-step constants: the atom mask cast, the real-atom count, and the
+        # identity SE(3) augmentation. All fixed for the life of the core.
+        self._mask_cache: dict[
+            tuple[torch.device, torch.dtype],
+            tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        ] = {}
+        self._identity_aug_cache: dict[
+            tuple[int, torch.device, torch.dtype],
+            tuple[torch.Tensor, torch.Tensor],
+        ] = {}
 
     def _hint_dynamic_batch(self, *tensors: torch.Tensor) -> None:
         """Mark leading dims dynamic so one compile serves every batch size."""
@@ -306,19 +345,79 @@ class BoltzSamplerCore:
             f"atom_mask batch dimension {mask.shape[0]} cannot broadcast to {batch_size}"
         )
 
+    def _mask_terms(
+        self, device: torch.device, dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """``(mask, mask_3, atom_count)`` on the requested device and dtype.
+
+        The atom mask is fixed for the lifetime of the core and the real-atom
+        count with it, so recasting and re-reducing them on every SDE step
+        allocates and copies for nothing.
+        """
+        key = (device, dtype)
+        cached = self._mask_cache.get(key)
+        if cached is None:
+            mask = self.atom_mask.to(device=device, dtype=dtype)
+            if mask.dim() == 1:
+                mask = mask.unsqueeze(0)
+            mask_3 = mask.unsqueeze(-1)
+            count = mask.sum(dim=1, keepdim=True).clamp(min=1.0).unsqueeze(-1)
+            cached = (mask, mask_3, count)
+            self._mask_cache[key] = cached
+        return cached
+
+    def _center_and_com(
+        self, atom_coords: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Centred coordinates and the centre they were shifted by, in one pass.
+
+        The step needs both, and computing them separately runs the masked
+        reduction twice.
+        """
+        _mask, mask_3, count = self._mask_terms(atom_coords.device, atom_coords.dtype)
+        center = (atom_coords * mask_3).sum(dim=1, keepdim=True) / count
+        return (atom_coords - center) * mask_3, center
+
     def _masked_center(self, atom_coords: torch.Tensor) -> torch.Tensor:
         """Center real atoms with the mask-normalized COM and zero padded atoms."""
-        mask = self.atom_mask.to(device=atom_coords.device, dtype=atom_coords.dtype)
-        mask_3 = mask.unsqueeze(-1)
-        center = self._masked_center_of_mass(atom_coords)
-        return (atom_coords - center) * mask_3
+        centered, _center = self._center_and_com(atom_coords)
+        return centered
 
     def _masked_center_of_mass(self, atom_coords: torch.Tensor) -> torch.Tensor:
         """Mask-normalized center of mass over real atoms."""
-        mask = self.atom_mask.to(device=atom_coords.device, dtype=atom_coords.dtype)
-        mask_3 = mask.unsqueeze(-1)
-        denom = mask.sum(dim=1, keepdim=True).clamp(min=1.0).unsqueeze(-1)
-        return (atom_coords * mask_3).sum(dim=1, keepdim=True) / denom
+        _mask, mask_3, count = self._mask_terms(atom_coords.device, atom_coords.dtype)
+        return (atom_coords * mask_3).sum(dim=1, keepdim=True) / count
+
+    def _step_mask(
+        self, batch_size: int, device: torch.device, dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Batch-broadcast ``(mask, mask_3)`` for one step, cached per batch size."""
+        mask, mask_3, _count = self._mask_terms(device, dtype)
+        if mask.shape[0] == 1 and batch_size > 1:
+            mask = mask.expand(batch_size, -1)
+            mask_3 = mask.unsqueeze(-1)
+        return mask, mask_3
+
+    def _identity_augmentation(
+        self, batch_size: int, device: torch.device, dtype: torch.dtype,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Cached ``(I, 0)`` SE(3) augmentation.
+
+        Callers must treat both as read-only: they are shared across steps.
+        """
+        key = (batch_size, device, dtype)
+        cached = self._identity_aug_cache.get(key)
+        if cached is None:
+            eye = (
+                torch.eye(3, device=device, dtype=dtype)
+                .unsqueeze(0)
+                .expand(batch_size, 3, 3)
+                .contiguous()
+            )
+            zeros = torch.zeros((batch_size, 1, 3), device=device, dtype=dtype)
+            cached = (eye, zeros)
+            self._identity_aug_cache[key] = cached
+        return cached
 
     def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
         """Gaussian noise scaled by σ at schedule start (uses current schedule if set)."""
@@ -591,28 +690,18 @@ class BoltzSamplerCore:
         sch = self.schedule[step_idx]
         b = atom_coords.shape[0]
         if deterministic_identity:
-            eye = torch.eye(
-                3, device=atom_coords.device, dtype=atom_coords.dtype
-            ).unsqueeze(0).expand(b, 3, 3)
-            random_r = eye.contiguous()
-            random_tr = torch.zeros(
-                (b, 1, 3), device=atom_coords.device, dtype=atom_coords.dtype
+            random_r, random_tr = self._identity_augmentation(
+                b, atom_coords.device, atom_coords.dtype,
             )
         else:
             random_r, random_tr = compute_random_augmentation(
                 b, device=atom_coords.device, dtype=atom_coords.dtype
             )
-        center_mean = self._masked_center_of_mass(atom_coords)
-        x = self._masked_center(atom_coords)
-        x = einsum("bmd,bds->bms", x, random_r) + random_tr
+        x, center_mean = self._center_and_com(atom_coords)
+        x = apply_se3_augmentation(x, random_r, random_tr, identity=deterministic_identity)
 
         noise_var = sch.noise_var
-        mask = self.atom_mask.to(device=x.device, dtype=x.dtype)
-        if mask.dim() == 1:
-            mask = mask.unsqueeze(0)
-        if mask.shape[0] == 1 and b > 1:
-            mask = mask.expand(b, -1)
-        mask_3 = mask.unsqueeze(-1)
+        mask, mask_3 = self._step_mask(b, x.device, x.dtype)
 
         if self.sampling_solver in STOCHASTIC_HEUN_SOLVERS:
             return self._stochastic_heun_forward_step(
