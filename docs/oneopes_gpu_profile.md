@@ -85,6 +85,27 @@ its own graph. This is the concrete cost of the batch-2 regrow rollout sitting
 next to the batch-58 shoot, and it is one of the reasons Phase 3 folds regrow
 into the batched path.
 
+### Only the denoiser is compiled, so the step loop cannot break its graph
+
+The compile boundary is `preconditioned_network_forward` alone
+([`gpu_core.py`](../src/tps_cofolding/backends/boltz/gpu_core.py)). The three
+step-loop constructs that look like recompile triggers all sit *outside* it:
+
+| Suspect | Verdict |
+|---------|---------|
+| `guide_fn` Python callback in `generate_segment` | Outside the compiled region. It produces `extra_shift` before the step; it cannot break the denoiser graph. |
+| `isinstance(c, torch.Tensor)` tempering branch | Outside. Python branching in the integrator, not in the traced function. |
+| `.cpu().item()` in `_stat_payload` | Outside. Costs a device sync that stalls launch-ahead, not a recompile. That is the 1.5 problem, not this one. |
+| Varying input batch size | **Real.** Each distinct size is a fresh Dynamo capture. |
+
+The batch size is the one that matters, and it matters more than a slow start
+suggests: `cache_size_limit` is finite, and a frame that exceeds it falls back
+to eager permanently. `BoltzSamplerCore` now hints the coordinate batch
+dimension dynamic before each compiled call, so every size shares one compile.
+Replaying the batch pattern of a round (`58, 2, 58, 4, 58, ...`) takes three
+captures statically and exactly one with the hint;
+`tests/test_denoiser_compile_stability.py` asserts that.
+
 ### Per-round host syncs are O(1), and there is a test holding them there
 
 The batched shoot reads back Metropolis results with two `.tolist()` calls for

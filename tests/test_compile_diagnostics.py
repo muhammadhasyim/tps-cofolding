@@ -22,13 +22,16 @@ def test_compile_status_reports_eager_when_compile_is_off() -> None:
 def test_compile_status_reports_captured_graph_count() -> None:
     core = SimpleNamespace(
         _preconditioned_pfn_compiled=object(),
-        _compile_mode="reduce-overhead",
+        compile_mode="reduce-overhead",
+        compile_dynamic_batch=True,
         sampling_solver="stochastic_heun",
         inference_dtype=None,
         _num_sampling_steps=32,
     )
     status = diag.compile_status(core)
     assert status["compile_requested"] is True
+    assert status["compile_mode"] == "reduce-overhead"
+    assert status["compile_dynamic_batch"] is True
     assert isinstance(status["cudagraphs_recorded"], int)
     line = diag.format_compile_status(status)
     assert "compiled" in line

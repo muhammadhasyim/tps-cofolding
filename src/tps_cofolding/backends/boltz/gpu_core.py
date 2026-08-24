@@ -135,6 +135,7 @@ class BoltzSamplerCore:
         multiplicity: int = 1,
         compile_model: bool = False,
         compile_mode: str = "reduce-overhead",
+        compile_dynamic_batch: bool = True,
         n_fixed_point: int = 4,
         inference_dtype: "torch.dtype | None" = None,
         quotient_space_sampling: bool = False,
@@ -149,9 +150,17 @@ class BoltzSamplerCore:
             When set, replaces the frozen Boltz-2 ``preconditioned_network_forward``
             in every diffusion step.  Adjoint SDE rollouts leave this unset
             (Boltz-only); the parameter remains for legacy TPS driver hooks.
+        compile_dynamic_batch : bool
+            Hint the coordinate batch as dynamic before every compiled call.
+            One OneOPES round presents several batch sizes to the denoiser -- the
+            full ladder for the shoot, a pair for each regrow -- and each new
+            size otherwise costs a Dynamo recompile. Enough distinct sizes
+            exhaust ``cache_size_limit`` and drop the denoiser to eager for the
+            rest of the run.
         """
         self.compile_model = compile_model
         self.compile_mode = compile_mode
+        self.compile_dynamic_batch = bool(compile_dynamic_batch)
         self.n_fixed_point = n_fixed_point
         self.inference_dtype = inference_dtype
         self.quotient_space_sampling = quotient_space_sampling
@@ -208,6 +217,19 @@ class BoltzSamplerCore:
         self._schedule: list[StepSchedule] | None = None
         self._num_sampling_steps: int | None = None
 
+    def _hint_dynamic_batch(self, *tensors: torch.Tensor) -> None:
+        """Mark leading dims dynamic so one compile serves every batch size."""
+        if not self.compile_dynamic_batch:
+            return
+        try:
+            from torch._dynamo import maybe_mark_dynamic
+        except ImportError:  # pragma: no cover - dynamo ships with torch
+            return
+        for tensor in tensors:
+            if tensor.dim() >= 1:
+                # ``maybe_`` is a hint: batch 1 still specializes, without raising.
+                maybe_mark_dynamic(tensor, 0)
+
     def _call_preconditioned_network_forward(
         self,
         x_noisy: torch.Tensor,
@@ -217,6 +239,7 @@ class BoltzSamplerCore:
     ) -> torch.Tensor:
         """Route to compiled denoiser only under inference (no autograd)."""
         if self._preconditioned_pfn_compiled is not None and not torch.is_grad_enabled():
+            self._hint_dynamic_batch(x_noisy, sigma_t_hat)
             return self._preconditioned_pfn_compiled(
                 x_noisy, sigma_t_hat, network_condition_kwargs=network_condition_kwargs
             )

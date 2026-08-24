@@ -103,7 +103,8 @@ def compile_status(core: Any) -> dict[str, Any]:
     compiled = getattr(core, "_preconditioned_pfn_compiled", None)
     return {
         "compile_requested": compiled is not None,
-        "compile_mode": getattr(core, "_compile_mode", None),
+        "compile_mode": getattr(core, "compile_mode", None),
+        "compile_dynamic_batch": getattr(core, "compile_dynamic_batch", None),
         "cudagraphs_config_default": cudagraphs_config_default(),
         "cudagraphs_recorded": cudagraphs_recorded(),
         "sampling_solver": getattr(core, "sampling_solver", None),
