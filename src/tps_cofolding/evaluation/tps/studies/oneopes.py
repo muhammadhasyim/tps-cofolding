@@ -84,6 +84,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     init_oneopes_state,
     run_oneopes,
     run_oneopes_batched,
+    run_oneopes_distributed_worker,
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_kernel_for_backend,
@@ -1330,6 +1331,9 @@ def run_oneopes_study(
     if ckpt_settings.exact:
         configure_exact_runtime(strict=True)
     master_seed = _resolve_master_seed(campaign, cli_seed=seed)
+    os.environ["TPS_MASTER_SEED"] = str(master_seed)
+    if int(world_size) > 1:
+        os.environ.setdefault("TPS_DETERMINISTIC_ROW_RNG", "1")
     rank_seed = seed_rank(master_seed, rank)
     driver_rng = random.Random(rank_seed)
     do_resume, resume_path = _resolve_resume_mode(
@@ -2223,6 +2227,29 @@ def run_oneopes_study(
 
     runner = run_oneopes_batched if int(n_walkers) > 1 else run_oneopes
     try:
+        from tps_cofolding.evaluation.tps.distributed_shoot import is_distributed, is_primary
+
+        if is_distributed() and not is_primary():
+            completed = 0
+            if runner_kwargs.get("initial_state") is not None:
+                completed = int(runner_kwargs["initial_state"].completed_round)
+            run_oneopes_distributed_worker(
+                kernel,
+                n_rounds=int(runner_kwargs.get("n_rounds", target_rounds)),
+                initial_completed_round=completed,
+                hooks=runner_kwargs.get("hooks"),
+                device=torch.device(device),
+            )
+            from tps_cofolding.evaluation.tps.distributed_torch import barrier, destroy
+
+            barrier()
+            destroy()
+            return {
+                "status": "worker",
+                "rank": int(rank),
+                "world_size": int(world_size),
+                "completed_round": completed + int(runner_kwargs.get("n_rounds", target_rounds)),
+            }
         result = runner(**runner_kwargs)
     finally:
         _finalize_plumed_biases(explore_biases)
@@ -2512,6 +2539,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO)
+
+    from tps_cofolding.evaluation.tps.distributed_torch import (
+        init_from_env,
+        set_cuda_device_from_env,
+    )
+
+    dist_rank, dist_world_size, dist_initialized = init_from_env()
+    if dist_initialized:
+        set_cuda_device_from_env()
+        if str(args.device).startswith("cuda"):
+            args.device = f"cuda:{os.environ.get('LOCAL_RANK', '0')}"
+
     campaign = load_campaign_yaml(args.yaml)
     # Inject CLI overrides into study before dry-run layout / kernel build.
     study_preview = dict(campaign.get("study") or {})
@@ -2584,6 +2623,8 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         resume_from=args.resume_from,
         reshuffle_prob=args.reshuffle_prob,
+        rank=dist_rank,
+        world_size=dist_world_size,
         model_id=args.model_id,
         query_json=args.query_json,
         protenix_json=args.protenix_json,

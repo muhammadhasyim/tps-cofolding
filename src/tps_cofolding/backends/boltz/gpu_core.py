@@ -726,7 +726,10 @@ class BoltzSamplerCore:
 
         c = noise_scale if isinstance(noise_scale, torch.Tensor) else float(noise_scale)
         if eps is None:
-            z = torch.randn(x.shape, device=x.device, dtype=x.dtype)
+            from tps_cofolding.evaluation.tps.row_rng import fill_standard_normal
+
+            z = torch.empty_like(x)
+            fill_standard_normal(z)
             base_eps = sqrt(noise_var) * z
         else:
             if eps.shape != x.shape:

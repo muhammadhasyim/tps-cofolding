@@ -7,6 +7,7 @@ import math
 import os
 import random
 import time
+from contextlib import nullcontext
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -82,6 +83,7 @@ __all__ = [
     "slot_group_indices",
     "run_oneopes",
     "run_oneopes_batched",
+    "run_oneopes_distributed_worker",
 ]
 
 
@@ -1879,7 +1881,7 @@ def _warn_once_if_chunked(n_replicas: int, n_chunks: int) -> None:
     )
 
 
-def _generate_suffix_chunked(
+def _generate_suffix_local(
     kernel: TPSForwardKernel,
     x_k: torch.Tensor,
     *,
@@ -1887,7 +1889,7 @@ def _generate_suffix_chunked(
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
 ) -> TPSPath:
-    """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    """Chunked ``generate_suffix`` without distributed or row-RNG wrappers."""
     r = int(x_k.shape[0])
     cap = cross_replica_shoot_batch_cap()
     timer = get_round_timer()
@@ -1913,6 +1915,51 @@ def _generate_suffix_chunked(
     timer.count("suffix_chunks", len(chunks))
     _warn_once_if_chunked(r, len(chunks))
     return concat_paths_along_batch(chunks)
+
+
+def _generate_suffix_chunked(
+    kernel: TPSForwardKernel,
+    x_k: torch.Tensor,
+    *,
+    start_step: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
+) -> TPSPath:
+    """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        ddp_shoot_enabled,
+        generate_suffix_distributed,
+        is_distributed,
+    )
+    from tps_cofolding.evaluation.tps.row_rng import row_rng_context
+
+    seed = int(master_seed) if master_seed is not None else 0
+    step = int(mc_step) if mc_step is not None else 0
+    if ddp_shoot_enabled() and is_distributed():
+        return generate_suffix_distributed(
+            _generate_suffix_local,
+            kernel,
+            x_k,
+            start_step=int(start_step),
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=step,
+            master_seed=seed,
+        )
+
+    ctx = nullcontext()
+    if master_seed is not None and mc_step is not None:
+        ctx = row_rng_context(master_seed, mc_step, 0)
+    with ctx:
+        return _generate_suffix_local(
+            kernel,
+            x_k,
+            start_step=start_step,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
 
 
 def _shoot_replicas_cross_batched(
@@ -1956,12 +2003,16 @@ def _shoot_replicas_cross_batched(
         device=x_k.device,
         dtype=torch.float64,
     )
+    _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
+    _master_seed = int(_raw_seed) if _raw_seed else None
     suffix = _generate_suffix_chunked(
         kernel,
         x_k,
         start_step=k,
         score_scale=score_scale,
         noise_scale=noise_scale,
+        mc_step=mc_step,
+        master_seed=_master_seed,
     )
     if suffix.trajectory.shape[1] != r:
         raise RuntimeError(
@@ -2601,6 +2652,24 @@ def advance_oneopes_round(
     batched_slots = batched_deposit_slots(state.replicas)
     particle_gibbs = str(shoot_mode) == "particle_gibbs"
     timer = get_round_timer()
+
+    device = state.replicas[0].path.trajectory.device
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        broadcast_shoot_active,
+        ddp_shoot_enabled,
+        is_distributed,
+    )
+
+    dist_shoot = (
+        ddp_shoot_enabled()
+        and is_distributed()
+        and not particle_gibbs
+        and not do_reshuffle
+        and path_mh_log_ratio_fn is None
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
+    )
+    dist_shoot = broadcast_shoot_active(dist_shoot, device=device)
+    _ = dist_shoot
 
     with timer.phase("shoot"):
         _advance_shoot_stage(
@@ -3276,3 +3345,45 @@ def run_oneopes_batched(
         explore_bias=explore_bias,
         shared_explore=shared_explore,
     )
+
+
+def run_oneopes_distributed_worker(
+    kernel: TPSForwardKernel,
+    *,
+    n_rounds: int,
+    initial_completed_round: int = 0,
+    hooks: RoundHooks | None = None,
+    device: torch.device | None = None,
+) -> None:
+    """Non-primary ranks: participate in distributed shoot collectives only."""
+    from tps_cofolding.evaluation.tps.distributed_shoot import (
+        broadcast_shoot_active,
+        generate_suffix_distributed,
+        is_distributed,
+    )
+
+    if not is_distributed():
+        return
+    if n_rounds <= 0:
+        return
+    start = int(initial_completed_round)
+    end = start + int(n_rounds)
+    dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    for mc_step in range(start + 1, end + 1):
+        is_final = mc_step == end
+        if hooks is not None:
+            hooks.before_round(mc_step, is_final)
+        active = broadcast_shoot_active(False, device=dev)
+        if active:
+            generate_suffix_distributed(
+                _generate_suffix_local,
+                kernel,
+                None,
+                start_step=0,
+                score_scale=None,
+                noise_scale=None,
+                mc_step=0,
+                master_seed=0,
+            )
+        get_round_timer().finish_round(mc_step, wall_s=0.0)
+        notify_round_complete(mc_step)

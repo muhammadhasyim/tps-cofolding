@@ -9,6 +9,8 @@ set -euo pipefail
 ROOT="/scratch/mh7373/tps-cofolding"
 cd "${ROOT}"
 
+# Optional multi-GPU data-parallel shoot (torchrun). Example:
+#   NGPU=2 GPU=0 bash scripts/resume_occ_only_local_wrap.sh
 N_ROUNDS="${N_ROUNDS:-20000}"
 SEED="${SEED:-20260724}"
 RESUME="${RESUME:-auto}"

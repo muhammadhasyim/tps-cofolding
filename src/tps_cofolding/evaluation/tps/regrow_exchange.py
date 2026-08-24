@@ -624,6 +624,175 @@ def selectors_from_config(
     return pairs, shoot
 
 
+def _bind_guided_multi_pair(
+    guide_cold: GuideField,
+    guide_hot: GuideField,
+    z_left: torch.Tensor,
+    z_right: torch.Tensor,
+    sigmas: torch.Tensor,
+) -> Callable[[torch.Tensor, int], torch.Tensor]:
+    """Guide even rows toward ``z_left`` and odd rows toward ``z_right``."""
+    z = torch.cat([z_left, z_right], dim=0)
+    sig = sigmas.detach()
+
+    def _fn(x: torch.Tensor, step_idx: int) -> torch.Tensor:
+        idx = min(max(int(step_idx), 0), int(sig.shape[0]) - 1)
+        sigma = sig[idx]
+        rows: list[torch.Tensor] = []
+        for row in range(int(x.shape[0])):
+            z_row = z[row : row + 1]
+            x_row = x[row : row + 1]
+            guide = guide_cold if row % 2 == 0 else guide_hot
+            rows.append(guide.shift(x_row, z_row, sigma=sigma, sigmas=sig))
+        return torch.cat(rows, dim=0)
+
+    return _fn
+
+
+def _run_guided_batched(
+    replicas: Sequence[ReplicaState],
+    pairs: Sequence[tuple[int, int]],
+    *,
+    kernel: TPSForwardKernel,
+    guide_cold: GuideField,
+    guide_hot: GuideField,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    explore_bias: EnhancedSamplingBias | None,
+    evaluate_fn: Callable[..., float] | None,
+    leading_ndim: int | None,
+    aux_cv_names: tuple[str, ...],
+    import_cv_tol: float,
+) -> list[RegrowExchangeDiag]:
+    """One ``generate_path(batch_size=2P)`` for guided regrow over all pairs."""
+    if not pairs:
+        return []
+    device = replicas[pairs[0][0]].path.trajectory.device
+    x_rows: list[torch.Tensor] = []
+    score_rows: list[float] = []
+    noise_rows: list[float] = []
+    z_left_rows: list[torch.Tensor] = []
+    z_right_rows: list[torch.Tensor] = []
+    sigmas = replicas[pairs[0][0]].path.sigmas
+    for i, j in pairs:
+        left, right = replicas[i], replicas[j]
+        gamma_l, c_l = left.config.tempering_params
+        gamma_r, c_r = right.config.tempering_params
+        z_left = _exchange_terminal(right.path)
+        z_right = _exchange_terminal(left.path)
+        x_rows.extend([left.path.terminal, right.path.terminal])
+        score_rows.extend([float(gamma_l), float(gamma_r)])
+        noise_rows.extend([float(c_l), float(c_r)])
+        z_left_rows.append(z_left)
+        z_right_rows.append(z_right)
+    x0 = torch.cat(x_rows, dim=0)
+    z_left = torch.cat(z_left_rows, dim=0)
+    z_right = torch.cat(z_right_rows, dim=0)
+    score = torch.tensor(score_rows, device=device, dtype=torch.float64)
+    noise = torch.tensor(noise_rows, device=device, dtype=torch.float64)
+    pair_path = kernel.generate_path(
+        batch_size=int(x0.shape[0]),
+        score_scale=score,
+        noise_scale=noise,
+        guide_fn=_bind_guided_multi_pair(
+            guide_cold, guide_hot, z_left, z_right, sigmas,
+        ),
+    )
+    diags: list[RegrowExchangeDiag] = []
+    for p_idx, (i, j) in enumerate(pairs):
+        left, right = replicas[i], replicas[j]
+        new_left = batched_suffix_for_replica(pair_path, 2 * p_idx)
+        new_right = batched_suffix_for_replica(pair_path, 2 * p_idx + 1)
+        _, _, diag = attempt_regrow_exchange(
+            left,
+            right,
+            kernel=kernel,
+            mode="guided",
+            cv_fn=cv_fn,
+            rng=rng,
+            explore_bias=explore_bias,
+            evaluate_fn=evaluate_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            proposed_left=new_left,
+            proposed_right=new_right,
+            pair=(i, j),
+            import_cv_tol=import_cv_tol,
+            guide_cold=guide_cold,
+            guide_hot=guide_hot,
+        )
+        diags.append(diag)
+    return diags
+
+
+def _run_prefix_swap_batched(
+    replicas: Sequence[ReplicaState],
+    pairs: Sequence[tuple[int, int]],
+    *,
+    kernel: TPSForwardKernel,
+    cfg: RegrowExchangeConfig,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    explore_bias: EnhancedSamplingBias | None,
+    evaluate_fn: Callable[..., float] | None,
+    leading_ndim: int | None,
+    aux_cv_names: tuple[str, ...],
+    k: int,
+) -> list[RegrowExchangeDiag]:
+    """One batched ``generate_suffix`` over ``2P`` rows for prefix-swap regrow."""
+    if not pairs:
+        return []
+    device = replicas[pairs[0][0]].path.trajectory.device
+    x_rows: list[torch.Tensor] = []
+    score_rows: list[float] = []
+    noise_rows: list[float] = []
+    for i, j in pairs:
+        left, right = replicas[i], replicas[j]
+        gamma_l, c_l = left.config.tempering_params
+        gamma_r, c_r = right.config.tempering_params
+        x_rows.append(right.path.trajectory[k : k + 1])
+        x_rows.append(left.path.trajectory[k : k + 1])
+        score_rows.extend([float(gamma_l), float(gamma_r)])
+        noise_rows.extend([float(c_l), float(c_r)])
+    x_k = torch.cat(x_rows, dim=0)
+    score = torch.tensor(score_rows, device=device, dtype=torch.float64)
+    noise = torch.tensor(noise_rows, device=device, dtype=torch.float64)
+    suffix = kernel.generate_suffix(
+        x_k, k, score_scale=score, noise_scale=noise,
+    )
+    diags: list[RegrowExchangeDiag] = []
+    for p_idx, (i, j) in enumerate(pairs):
+        new_left = _splice_path(
+            replicas[j].path,
+            batched_suffix_for_replica(suffix, 2 * p_idx),
+            k,
+        )
+        new_right = _splice_path(
+            replicas[i].path,
+            batched_suffix_for_replica(suffix, 2 * p_idx + 1),
+            k,
+        )
+        _, _, diag = attempt_regrow_exchange(
+            replicas[i],
+            replicas[j],
+            kernel=kernel,
+            mode="prefix_swap",
+            cv_fn=cv_fn,
+            rng=rng,
+            explore_bias=explore_bias,
+            evaluate_fn=evaluate_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            k=k,
+            proposed_left=new_left,
+            proposed_right=new_right,
+            pair=(i, j),
+            import_cv_tol=cfg.import_cv_tol,
+        )
+        diags.append(diag)
+    return diags
+
+
 def run_regrow_exchange_pairs(
     replicas: Sequence[ReplicaState],
     *,
@@ -647,6 +816,35 @@ def run_regrow_exchange_pairs(
     k: int | None = None
     if cfg.mode == "prefix_swap":
         k = shoot_sel(rng, replicas[0].path.n_steps)
+    if cfg.mode == "prefix_swap" and len(pairs) > 1 and k is not None:
+        return _run_prefix_swap_batched(
+            replicas,
+            pairs,
+            kernel=kernel,
+            cfg=cfg,
+            cv_fn=cv_fn,
+            rng=rng,
+            explore_bias=explore_bias,
+            evaluate_fn=evaluate_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            k=int(k),
+        )
+    if cfg.mode == "guided" and len(pairs) > 1:
+        return _run_guided_batched(
+            replicas,
+            pairs,
+            kernel=kernel,
+            guide_cold=guide_cold,
+            guide_hot=guide_hot,
+            cv_fn=cv_fn,
+            rng=rng,
+            explore_bias=explore_bias,
+            evaluate_fn=evaluate_fn,
+            leading_ndim=leading_ndim,
+            aux_cv_names=aux_cv_names,
+            import_cv_tol=cfg.import_cv_tol,
+        )
     diags: list[RegrowExchangeDiag] = []
     for i, j in pairs:
         _accepted, _log, diag = attempt_regrow_exchange(
