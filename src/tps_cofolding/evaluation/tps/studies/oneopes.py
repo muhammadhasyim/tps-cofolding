@@ -11,7 +11,7 @@ import random
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import yaml
 
@@ -1104,6 +1104,138 @@ def _build_noise_tempering_stacks(
     )
 
 
+@dataclass(frozen=True)
+class RoundScheduleConfig:
+    """Validated round-schedule knobs threaded into ``advance_oneopes_round``."""
+
+    move_schedule: str
+    exchange_prob: float
+    deposit_timing: str
+    terminal_reshoot_dgamma: float | None
+
+
+def validate_round_schedule(
+    study_block: Mapping[str, Any],
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    n_walkers: int = 1,
+    auxiliary_biases_list: Sequence[Any] | None = None,
+    explore_biases: Sequence[Any] | None = None,
+) -> RoundScheduleConfig:
+    """Validate ``study.{move_schedule,exchange_prob,deposit_timing,terminal_reshoot_dgamma}``.
+
+    This is the single source of truth for the round-schedule predicates:
+    ``run_oneopes_study`` calls it with the real per-round objects it already
+    has in hand (``auxiliary_biases_list``, ``explore_biases``); campaign
+    generator gate tests call it directly on a parsed campaign's
+    ``study``/``replicas`` blocks so a generated study block is checked
+    against these exact predicates rather than a re-implementation of them.
+
+    Parameters
+    ----------
+    study_block:
+        The parsed campaign's ``study`` mapping.
+    replica_cfg:
+        The parsed ``replicas`` block (``replica_configs_from_campaign``).
+    n_walkers:
+        CLI-level walker-batching knob (distinct from MW's
+        ``replicas[].n_walkers`` group size; see the MW guard in
+        ``run_oneopes_study``).
+    auxiliary_biases_list:
+        Per-replica auxiliary bias tuples, if already built.
+    explore_biases:
+        Per-replica explore bias objects, if already built.
+
+    Returns
+    -------
+    RoundScheduleConfig
+        The validated, defaulted knobs.
+
+    Raises
+    ------
+    ValueError
+        If any predicate fails.
+    """
+    allow_biased_terminal_reshoot = bool(
+        study_block.get("allow_biased_terminal_reshoot", False),
+    )
+    raw_reshoot = study_block.get("terminal_reshoot_dgamma")
+    terminal_reshoot_dgamma: float | None = None
+    if raw_reshoot is not None and str(raw_reshoot).strip() != "":
+        if not allow_biased_terminal_reshoot:
+            raise ValueError(
+                "study.terminal_reshoot_dgamma omits forward/reverse path-generation "
+                "weight terms in the swap acceptance ratio, so accepted swaps violate "
+                "detailed balance relative to the product-of-path ensemble. "
+                "Set study.allow_biased_terminal_reshoot: true to acknowledge this "
+                "approximation and proceed.",
+            )
+        terminal_reshoot_dgamma = float(raw_reshoot)
+
+    move_schedule = str(study_block.get("move_schedule", "composed"))
+    if move_schedule not in ("composed", "mixture"):
+        raise ValueError(
+            f"study.move_schedule must be 'composed' or 'mixture'; got {move_schedule!r}",
+        )
+    exchange_prob = float(study_block.get("exchange_prob", 0.5))
+    if not (0.0 < exchange_prob < 1.0):
+        raise ValueError(
+            f"study.exchange_prob must satisfy 0.0 < exchange_prob < 1.0; got {exchange_prob}",
+        )
+    if move_schedule == "mixture":
+        if replica_cfg.exchange_interval <= 0:
+            raise ValueError(
+                "study.move_schedule='mixture' requires exchange_interval > 0 "
+                "(mixture draws exchange moves from the categorical; use "
+                "move_schedule='composed' for a single-replica OPES cell "
+                "or set exchange_interval >= 1)",
+            )
+        if len(replica_cfg.replicas) < 2:
+            raise ValueError(
+                "study.move_schedule='mixture' requires at least 2 rungs "
+                f"(got {len(replica_cfg.replicas)}); use move_schedule='composed' "
+                "for a single-replica OPES cell",
+            )
+
+    deposit_timing = str(study_block.get("deposit_timing", "inline"))
+    if deposit_timing not in ("inline", "end_of_round"):
+        raise ValueError(
+            f"study.deposit_timing must be 'inline' or 'end_of_round'; got {deposit_timing!r}",
+        )
+    if deposit_timing == "end_of_round":
+        # n_walkers is the CLI-level walker-batching knob (--n-walkers), not MW's
+        # replicas[].n_walkers group size; run_oneopes_study already forces the
+        # CLI knob to 1 under mode=MW, so MW campaigns reach this check with
+        # n_walkers=1 regardless of how many walkers each group holds.
+        if int(n_walkers) != 1:
+            raise ValueError(
+                "deposit_timing='end_of_round' requires n_walkers_per_replica == 1; "
+                f"got {n_walkers}",
+            )
+        if auxiliary_biases_list is not None and any(auxiliary_biases_list):
+            raise ValueError(
+                "deposit_timing='end_of_round' requires no replica to have "
+                "auxiliary_biases (batched shoot paths cannot suppress "
+                "per-replica composite deposits)",
+            )
+        if explore_biases is not None and any(
+            b is not None and _bias_uses_full_cv(b) for b in explore_biases
+        ):
+            raise ValueError(
+                "deposit_timing='end_of_round' requires no replica's explore bias "
+                "to use the full CV (composite / wall-bearing / SliceCVBias); "
+                "end-of-round deposits truncate to leading_ndim and cannot "
+                "pass aux_values to composite biases",
+            )
+
+    return RoundScheduleConfig(
+        move_schedule=move_schedule,
+        exchange_prob=exchange_prob,
+        deposit_timing=deposit_timing,
+        terminal_reshoot_dgamma=terminal_reshoot_dgamma,
+    )
+
+
 def run_oneopes_study(
     campaign: dict[str, Any],
     *,
@@ -1819,47 +1951,21 @@ def run_oneopes_study(
         runner_kwargs["noise_tempering"] = True
     if tempering_mode is not None:
         runner_kwargs["tempering_mode"] = tempering_mode
-    allow_biased_terminal_reshoot = bool(
-        study_block.get("allow_biased_terminal_reshoot", False),
+    schedule = validate_round_schedule(
+        study_block,
+        replica_cfg,
+        n_walkers=n_walkers,
+        auxiliary_biases_list=auxiliary_biases_list,
+        explore_biases=explore_biases,
     )
-    raw_reshoot = study_block.get("terminal_reshoot_dgamma")
-    if raw_reshoot is not None and str(raw_reshoot).strip() != "":
-        if not allow_biased_terminal_reshoot:
-            raise ValueError(
-                "study.terminal_reshoot_dgamma omits forward/reverse path-generation "
-                "weight terms in the swap acceptance ratio, so accepted swaps violate "
-                "detailed balance relative to the product-of-path ensemble. "
-                "Set study.allow_biased_terminal_reshoot: true to acknowledge this "
-                "approximation and proceed.",
-            )
-        runner_kwargs["terminal_reshoot_dgamma"] = float(raw_reshoot)
-
-    move_schedule = str(study_block.get("move_schedule", "composed"))
-    if move_schedule not in ("composed", "mixture"):
-        raise ValueError(
-            f"study.move_schedule must be 'composed' or 'mixture'; got {move_schedule!r}",
-        )
-    exchange_prob = float(study_block.get("exchange_prob", 0.5))
-    if not (0.0 < exchange_prob < 1.0):
-        raise ValueError(
-            f"study.exchange_prob must satisfy 0.0 < exchange_prob < 1.0; got {exchange_prob}",
-        )
-    if move_schedule == "mixture":
-        if replica_cfg.exchange_interval <= 0:
-            raise ValueError(
-                "study.move_schedule='mixture' requires exchange_interval > 0 "
-                "(mixture draws exchange moves from the categorical; use "
-                "move_schedule='composed' for a single-replica OPES cell "
-                "or set exchange_interval >= 1)",
-            )
-        if len(replica_cfg.replicas) < 2:
-            raise ValueError(
-                "study.move_schedule='mixture' requires at least 2 rungs "
-                f"(got {len(replica_cfg.replicas)}); use move_schedule='composed' "
-                "for a single-replica OPES cell",
-            )
+    move_schedule = schedule.move_schedule
+    exchange_prob = schedule.exchange_prob
+    deposit_timing = schedule.deposit_timing
+    if schedule.terminal_reshoot_dgamma is not None:
+        runner_kwargs["terminal_reshoot_dgamma"] = schedule.terminal_reshoot_dgamma
     runner_kwargs["move_schedule"] = move_schedule
     runner_kwargs["exchange_prob"] = exchange_prob
+    runner_kwargs["deposit_timing"] = deposit_timing
     has_regrow = replica_cfg.regrow_exchange is not None
     if move_schedule == "mixture":
         local_frac = 1.0 - exchange_prob
@@ -1867,44 +1973,27 @@ def run_oneopes_study(
     else:
         local_frac = 1.0
         exchange_frac = 0.0
-    logger.info(
-        "OneOPES round schedule: move_schedule=%s exchange_prob=%s deposit_timing=%s "
-        "local_move_fraction=%.3f exchange_fraction=%.3f%s",
-        move_schedule,
-        exchange_prob,
-        str(study_block.get("deposit_timing", "inline")),
-        local_frac,
-        exchange_frac,
-        " (p_ex/2 split: regrow configured)" if has_regrow and move_schedule == "mixture" else "",
-    )
-
-    deposit_timing = str(study_block.get("deposit_timing", "inline"))
-    if deposit_timing not in ("inline", "end_of_round"):
-        raise ValueError(
-            f"study.deposit_timing must be 'inline' or 'end_of_round'; got {deposit_timing!r}",
+    if has_regrow and move_schedule == "mixture":
+        logger.info(
+            "OneOPES round schedule: move_schedule=%s exchange_prob=%s deposit_timing=%s "
+            "local_move_fraction=%.3f exchange_fraction=%.3f "
+            "(p_ex/2 split: regrow configured)",
+            move_schedule,
+            exchange_prob,
+            deposit_timing,
+            local_frac,
+            exchange_frac,
         )
-    if deposit_timing == "end_of_round":
-        if int(n_walkers) != 1:
-            raise ValueError(
-                "deposit_timing='end_of_round' requires n_walkers_per_replica == 1; "
-                f"got {n_walkers}",
-            )
-        if auxiliary_biases_list is not None and any(auxiliary_biases_list):
-            raise ValueError(
-                "deposit_timing='end_of_round' requires no replica to have "
-                "auxiliary_biases (batched shoot paths cannot suppress "
-                "per-replica composite deposits)",
-            )
-        if explore_biases is not None and any(
-            b is not None and _bias_uses_full_cv(b) for b in explore_biases
-        ):
-            raise ValueError(
-                "deposit_timing='end_of_round' requires no replica's explore bias "
-                "to use the full CV (composite / wall-bearing / SliceCVBias); "
-                "end-of-round deposits truncate to leading_ndim and cannot "
-                "pass aux_values to composite biases",
-            )
-    runner_kwargs["deposit_timing"] = deposit_timing
+    else:
+        logger.info(
+            "OneOPES round schedule: move_schedule=%s exchange_prob=%s deposit_timing=%s "
+            "local_move_fraction=%.3f exchange_fraction=%.3f",
+            move_schedule,
+            exchange_prob,
+            deposit_timing,
+            local_frac,
+            exchange_frac,
+        )
 
     shoot_mode = str(study_block.get("shoot_mode", "single"))
     if shoot_mode not in ("single", "particle_gibbs"):
