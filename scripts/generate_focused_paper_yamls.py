@@ -53,6 +53,9 @@ def _opes_variant(score_yaml: dict, *, target_id: str) -> dict:
     if "model_fes" in (out.get("study") or {}).get("fes", {}):
         out["study"]["fes"]["model_fes"]["tempering_mode"] = "single_replica"
     out["replicas"] = _single_replica_block()
+    study = out.setdefault("study", {})
+    study["move_schedule"] = "composed"
+    study.pop("deposit_timing", None)
     return out
 
 

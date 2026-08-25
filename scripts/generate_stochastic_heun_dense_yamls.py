@@ -677,6 +677,9 @@ def derive_oneopes_like_campaign(
         "check_interval": 10,
     }
     study["terminal_reshoot_dgamma"] = float(terminal_reshoot_dgamma)
+    study["allow_biased_terminal_reshoot"] = True
+    # end_of_round cannot express per-replica composite / aux deposits under oneopes_multicv
+    study["deposit_timing"] = "inline"
     fes = dict(study.get("fes") or {})
     fes["estimator"] = "mbar"
     dump = list(fes.get("dump_cvs") or [])

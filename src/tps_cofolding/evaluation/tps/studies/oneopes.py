@@ -81,6 +81,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
+    _bias_uses_full_cv,
     init_oneopes_state,
     run_oneopes,
     run_oneopes_batched,
@@ -1843,12 +1844,38 @@ def run_oneopes_study(
         raise ValueError(
             f"study.exchange_prob must satisfy 0.0 < exchange_prob < 1.0; got {exchange_prob}",
         )
+    if move_schedule == "mixture":
+        if replica_cfg.exchange_interval <= 0:
+            raise ValueError(
+                "study.move_schedule='mixture' requires exchange_interval > 0 "
+                "(mixture draws exchange moves from the categorical; use "
+                "move_schedule='composed' for a single-replica OPES cell "
+                "or set exchange_interval >= 1)",
+            )
+        if len(replica_cfg.replicas) < 2:
+            raise ValueError(
+                "study.move_schedule='mixture' requires at least 2 rungs "
+                f"(got {len(replica_cfg.replicas)}); use move_schedule='composed' "
+                "for a single-replica OPES cell",
+            )
     runner_kwargs["move_schedule"] = move_schedule
     runner_kwargs["exchange_prob"] = exchange_prob
+    has_regrow = replica_cfg.regrow_exchange is not None
+    if move_schedule == "mixture":
+        local_frac = 1.0 - exchange_prob
+        exchange_frac = exchange_prob / 2.0 if has_regrow else exchange_prob
+    else:
+        local_frac = 1.0
+        exchange_frac = 0.0
     logger.info(
-        "OneOPES round schedule: move_schedule=%s exchange_prob=%s",
+        "OneOPES round schedule: move_schedule=%s exchange_prob=%s deposit_timing=%s "
+        "local_move_fraction=%.3f exchange_fraction=%.3f%s",
         move_schedule,
         exchange_prob,
+        str(study_block.get("deposit_timing", "inline")),
+        local_frac,
+        exchange_frac,
+        " (p_ex/2 split: regrow configured)" if has_regrow and move_schedule == "mixture" else "",
     )
 
     deposit_timing = str(study_block.get("deposit_timing", "inline"))
@@ -1867,6 +1894,15 @@ def run_oneopes_study(
                 "deposit_timing='end_of_round' requires no replica to have "
                 "auxiliary_biases (batched shoot paths cannot suppress "
                 "per-replica composite deposits)",
+            )
+        if explore_biases is not None and any(
+            b is not None and _bias_uses_full_cv(b) for b in explore_biases
+        ):
+            raise ValueError(
+                "deposit_timing='end_of_round' requires no replica's explore bias "
+                "to use the full CV (composite / wall-bearing / SliceCVBias); "
+                "end-of-round deposits truncate to leading_ndim and cannot "
+                "pass aux_values to composite biases",
             )
     runner_kwargs["deposit_timing"] = deposit_timing
 
@@ -2173,6 +2209,7 @@ def run_oneopes_study(
                 slot_groups=slot_groups,
                 move_schedule=move_schedule,
                 exchange_prob=exchange_prob,
+                deposit_timing=deposit_timing,
             )
             apply_deposit_weight_config(
                 fresh_state,
@@ -2267,6 +2304,7 @@ def run_oneopes_study(
             slot_groups=slot_groups,
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
+            deposit_timing=deposit_timing,
         )
         apply_deposit_weight_config(
             seeded_state,

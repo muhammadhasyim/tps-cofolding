@@ -152,6 +152,57 @@ def test_run_oneopes_study_threads_deposit_timing(tmp_path: Path) -> None:
         assert kwargs["deposit_timing"] == "end_of_round"
 
 
+def test_run_oneopes_study_initial_state_carries_deposit_timing(tmp_path: Path) -> None:
+    """deposit_timing must propagate to init_oneopes_state -> initial_state field."""
+    campaign = load_campaign_yaml(
+        require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
+    )
+    campaign.setdefault("study", {})["checkpoint"] = {"enabled": False}
+    campaign["study"]["deposit_timing"] = "end_of_round"
+    kernel = LoopFakeKernel()
+    explore = MockBias(scale=0.0)
+
+    def _fake_build_bias(cfg, **kwargs):
+        method = cfg.get("method") if isinstance(cfg, dict) else cfg.method
+        if method == "opes_explore":
+            return explore
+        return MockBias(scale=0.0)
+
+    from tps_cofolding.evaluation.tps.replica_exchange import (
+        init_oneopes_state as _real_init,
+    )
+
+    captured_states: list = []
+
+    def _spy_init(*args, **kwargs):
+        state = _real_init(*args, **kwargs)
+        captured_states.append(state)
+        return state
+
+    with patch(
+        "tps_cofolding.evaluation.tps.studies.oneopes.build_bias_from_config",
+        side_effect=_fake_build_bias,
+    ), patch(
+        "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
+        side_effect=lambda *a, **k: explore,
+    ), patch(
+        "tps_cofolding.evaluation.tps.studies.oneopes.init_oneopes_state",
+        side_effect=_spy_init,
+    ):
+        run_oneopes_study(
+            campaign,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            n_rounds=2,
+            output_dir=tmp_path,
+            device="cpu",
+        )
+
+    assert captured_states, "init_oneopes_state was never called"
+    for state in captured_states:
+        assert state.deposit_timing == "end_of_round"
+
+
 def test_run_oneopes_study_rejects_bogus_deposit_timing(tmp_path: Path) -> None:
     campaign = load_campaign_yaml(
         require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
@@ -239,6 +290,77 @@ def test_run_oneopes_study_rejects_bogus_move_schedule(tmp_path: Path) -> None:
         "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
         side_effect=lambda *a, **k: explore,
     ), pytest.raises(ValueError, match="move_schedule"):
+        run_oneopes_study(
+            campaign,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            n_rounds=2,
+            output_dir=tmp_path,
+            device="cpu",
+        )
+
+
+def test_run_oneopes_study_rejects_mixture_with_single_rung(tmp_path: Path) -> None:
+    """mixture schedule requires >= 2 rungs and exchange_interval > 0."""
+    campaign = load_campaign_yaml(
+        require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
+    )
+    campaign.setdefault("study", {})["checkpoint"] = {"enabled": False}
+    campaign["study"]["move_schedule"] = "mixture"
+    campaign["replicas"] = {
+        "exchange_interval": 0,
+        "configs": [{"kbt": 2.4943398, "score_scale": 1.0}],
+    }
+    kernel = LoopFakeKernel()
+    explore = MockBias(scale=0.0)
+
+    def _fake_build_bias(cfg, **kwargs):
+        method = cfg.get("method") if isinstance(cfg, dict) else cfg.method
+        if method == "opes_explore":
+            return explore
+        return MockBias(scale=0.0)
+
+    with patch(
+        "tps_cofolding.evaluation.tps.studies.oneopes.build_bias_from_config",
+        side_effect=_fake_build_bias,
+    ), patch(
+        "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
+        side_effect=lambda *a, **k: explore,
+    ), pytest.raises(ValueError, match="exchange_interval"):
+        run_oneopes_study(
+            campaign,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            n_rounds=2,
+            output_dir=tmp_path,
+            device="cpu",
+        )
+
+
+def test_run_oneopes_study_rejects_end_of_round_with_full_cv_explore(tmp_path: Path) -> None:
+    """end_of_round must reject explore biases that use the full CV (composite/wall)."""
+    from tps_cofolding.physics.bias.walls import CompositeBias, OneSidedWallBias
+
+    campaign = load_campaign_yaml(
+        require_repo_path("data/campaigns/studies/oneopes_trypsin.yaml"),
+    )
+    campaign.setdefault("study", {})["checkpoint"] = {"enabled": False}
+    campaign["study"]["deposit_timing"] = "end_of_round"
+    kernel = LoopFakeKernel()
+    plain = MockBias(scale=0.0)
+    wall = OneSidedWallBias(at=5.0, kappa=100.0, exp=2, cv_index=0, direction="upper")
+    composite = CompositeBias(main=plain, walls=[wall], cv_names=("cv0",), main_ndim=1)
+
+    def _fake_build_bias(cfg, **kwargs):
+        return composite
+
+    with patch(
+        "tps_cofolding.evaluation.tps.studies.oneopes.build_bias_from_config",
+        side_effect=_fake_build_bias,
+    ), patch(
+        "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
+        side_effect=lambda *a, **k: composite,
+    ), pytest.raises(ValueError, match="full CV"):
         run_oneopes_study(
             campaign,
             kernel=kernel,

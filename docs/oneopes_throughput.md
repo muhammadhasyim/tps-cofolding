@@ -60,3 +60,40 @@ N_WALKERS=4 RESUME=never OUTPUT=outputs/oneopes/alanine_1m_cuda1_w4 \
 
 See also [`oneopes_checkpointing.md`](oneopes_checkpointing.md) for resume /
 fingerprint rules.
+
+## Mixture round schedule keys
+
+The following `study:` keys control the round-move schedule introduced for
+reversible replica exchange:
+
+| Key | Values | Default | Purpose |
+|-----|--------|---------|---------|
+| `move_schedule` | `composed`, `mixture` | `composed` | `composed`: deterministic shoot-then-exchange. `mixture`: categorical draw per round (exchange *or* shoot). |
+| `exchange_prob` | (0, 1) | 0.5 | Under `mixture`, probability of drawing an exchange move. Ignored under `composed`. |
+| `deposit_timing` | `inline`, `end_of_round` | `inline` | `inline`: deposit immediately after each accepted shoot. `end_of_round`: batch deposit after all replicas advance (required for provably correct bias under `mixture`). |
+| `allow_biased_terminal_reshoot` | bool | `false` | Opt-in to `terminal_reshoot_dgamma` which omits path-generation weight terms in the swap acceptance ratio (an approximation). |
+
+### Budget rescale under `mixture`
+
+Under `mixture`, only a fraction `1 - exchange_prob` of rounds perform a local
+(shoot) move. To match the number of local moves a `composed` campaign achieves
+in `N` rounds, scale the round budget by approximately `1 / (1 - exchange_prob)`.
+
+For example, with `exchange_prob: 0.5`, double the round count relative to a
+`composed` baseline targeting the same number of accepted proposals.
+
+When `regrow_exchange` is configured, the `exchange_prob` mass is split evenly
+between standard exchange and regrow exchange, so the effective exchange
+fraction per type is `exchange_prob / 2`.
+
+The startup log line reports the realized local-move and exchange fractions for
+the configured schedule.
+
+### `allow_biased_terminal_reshoot`
+
+**Warning:** setting this key to `true` acknowledges that `terminal_reshoot_dgamma`
+omits forward/reverse path-generation weight terms from the swap acceptance
+ratio. Accepted swaps therefore violate detailed balance relative to the
+product-of-path ensemble. Use only when the large-Δγ pair approximation is
+acceptable for the scientific question (e.g., the OneOPES-like exploratory
+campaigns where rate accuracy is not the objective).

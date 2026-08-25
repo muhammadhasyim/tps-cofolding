@@ -28,6 +28,9 @@ adjoint_sde:
 study:
   seed: 20260722
   reshuffle_prob: 0.35
+  move_schedule: mixture
+  deposit_timing: inline
+  allow_biased_terminal_reshoot: true
   shoot_min_frac: 0.0
   checkpoint:
     enabled: true
