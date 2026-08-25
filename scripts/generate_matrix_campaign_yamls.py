@@ -79,6 +79,8 @@ def mdd_campaign(tid: str) -> dict:
         "study": {
             "seed": 20260725,
             "reshuffle_prob": 0.35,
+            "move_schedule": "mixture",
+            "deposit_timing": "end_of_round",
             "shoot_min_frac": 0.0,
             "checkpoint": {
                 "enabled": True,
@@ -172,6 +174,8 @@ def confornets_campaign(tid: str) -> dict:
         "study": {
             "seed": 20260725,
             "reshuffle_prob": 0.35,
+            "move_schedule": "mixture",
+            "deposit_timing": "end_of_round",
             "shoot_min_frac": 0.0,
             "checkpoint": {
                 "enabled": True,

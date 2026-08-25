@@ -105,6 +105,8 @@ def _write_campaign(path: Path, *, tid: str, group: str, grid_max: float, sigma:
             "of3p_query_json": f"data/of3p_queries/confornets/{tid}.json",
             "of3p_batch_cache": f"cache/of3p_batches/confornets/{tid}",
             "reshuffle_prob": 0.35,
+            "move_schedule": "mixture",
+            "deposit_timing": "end_of_round",
             "shoot_min_frac": 0.0,
             "checkpoint": {
                 "enabled": True,

@@ -82,6 +82,8 @@ def slc39_score_tempering() -> dict:
         "study": {
             "seed": 20260727,
             "reshuffle_prob": 0.35,
+            "move_schedule": "mixture",
+            "deposit_timing": "end_of_round",
             "shoot_min_frac": 0.0,
             "checkpoint": {
                 "enabled": True,

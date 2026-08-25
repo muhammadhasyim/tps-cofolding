@@ -363,6 +363,8 @@ def _apply_stochastic_heun_study(
     campaign["adjoint_sde"] = adjoint
 
     study = dict(campaign.get("study") or {})
+    study.setdefault("move_schedule", "mixture")
+    study.setdefault("deposit_timing", "end_of_round")
     checkpoint = dict(study.get("checkpoint") or {})
     checkpoint.setdefault("enabled", True)
     checkpoint.setdefault("interval_rounds", 200)
