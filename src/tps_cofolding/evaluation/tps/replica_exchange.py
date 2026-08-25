@@ -276,6 +276,8 @@ class OneOPESRunState:
     mbar_live_payload: dict[str, Any] | None = None
     mbar_live_ess_min: float = 0.01
     mbar_live_overlap_min: float = 0.0
+    move_schedule: str = "composed"
+    exchange_prob: float = 0.5
 
 
 @runtime_checkable
@@ -2589,6 +2591,8 @@ def init_oneopes_state(
     score_tempering: bool = False,
     noise_tempering: bool = False,
     slot_groups: Sequence[int] | None = None,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
 ) -> OneOPESRunState:
     """Initialize walker paths and return a fresh OneOPES checkpoint state.
 
@@ -2684,6 +2688,8 @@ def init_oneopes_state(
         all_replica_samples=[],
         progress=_empty_oneopes_progress(n_replicas),
         event_stats=[],
+        move_schedule=str(move_schedule),
+        exchange_prob=float(exchange_prob),
     )
 
 
@@ -3235,6 +3241,8 @@ def _run_oneopes_rounds(
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
     regrow_exchange: RegrowExchangeConfig | None = None,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -3276,6 +3284,8 @@ def _run_oneopes_rounds(
             pg_ancestor_sampling=pg_ancestor_sampling,
             terminal_reshoot_dgamma=terminal_reshoot_dgamma,
             regrow_exchange=regrow_exchange,
+            move_schedule=move_schedule,
+            exchange_prob=exchange_prob,
         )
         if hooks is not None:
             with get_round_timer().phase("checkpoint"):
@@ -3341,6 +3351,8 @@ def run_oneopes(
     terminal_reshoot_dgamma: float | None = None,
     regrow_exchange: RegrowExchangeConfig | None = None,
     slot_groups: Sequence[int] | None = None,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -3364,6 +3376,8 @@ def run_oneopes(
             score_tempering=score_tempering,
             noise_tempering=noise_tempering,
             slot_groups=slot_groups,
+            move_schedule=move_schedule,
+            exchange_prob=exchange_prob,
         )
     else:
         state = initial_state
@@ -3402,6 +3416,8 @@ def run_oneopes(
         pg_ancestor_sampling=pg_ancestor_sampling,
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
         regrow_exchange=regrow_exchange,
+        move_schedule=move_schedule,
+        exchange_prob=exchange_prob,
     )
     return _oneopes_result_from_state(
         state,
@@ -3439,6 +3455,8 @@ def run_oneopes_batched(
     sparse_confidence_collector: Any | None = None,
     terminal_reshoot_dgamma: float | None = None,
     regrow_exchange: RegrowExchangeConfig | None = None,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -3471,6 +3489,8 @@ def run_oneopes_batched(
             sparse_confidence_collector=sparse_confidence_collector,
             terminal_reshoot_dgamma=terminal_reshoot_dgamma,
             regrow_exchange=regrow_exchange,
+            move_schedule=move_schedule,
+            exchange_prob=exchange_prob,
         )
 
     configs = tuple(replica_configs)
@@ -3496,6 +3516,8 @@ def run_oneopes_batched(
             init_paths=init_paths,
             shared_explore=shared_explore,
             n_walkers_per_replica=W,
+            move_schedule=move_schedule,
+            exchange_prob=exchange_prob,
         )
     else:
         state = initial_state
@@ -3528,6 +3550,8 @@ def run_oneopes_batched(
         sparse_confidence_collector=sparse_confidence_collector,
         terminal_reshoot_dgamma=terminal_reshoot_dgamma,
         regrow_exchange=regrow_exchange,
+        move_schedule=move_schedule,
+        exchange_prob=exchange_prob,
     )
     return _oneopes_result_from_state(
         state,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 from pathlib import Path
@@ -158,6 +159,31 @@ def test_pack_unpack_roundtrip() -> None:
         restored.replicas[0].path.trajectory,
         run_state.replicas[0].path.trajectory,
     )
+
+
+def test_pack_unpack_roundtrip_move_schedule_and_exchange_prob() -> None:
+    run_state = dataclasses.replace(
+        _make_run_state(completed_round=7),
+        move_schedule="mixture",
+        exchange_prob=0.3,
+    )
+    payload = pack_run_state_payload(run_state)
+    assert payload["move_schedule"] == "mixture"
+    assert payload["exchange_prob"] == pytest.approx(0.3)
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.move_schedule == "mixture"
+    assert restored.exchange_prob == pytest.approx(0.3)
+
+
+def test_pack_omits_default_move_schedule_and_exchange_prob() -> None:
+    """Old-checkpoint byte-compatibility: defaults must not grow the payload."""
+    run_state = _make_run_state(completed_round=7)
+    payload = pack_run_state_payload(run_state)
+    assert "move_schedule" not in payload
+    assert "exchange_prob" not in payload
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.move_schedule == "composed"
+    assert restored.exchange_prob == pytest.approx(0.5)
 
 
 def test_staging_failure_leaves_previous_generation_loadable(tmp_path: Path) -> None:

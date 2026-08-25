@@ -1822,6 +1822,24 @@ def run_oneopes_study(
     if raw_reshoot is not None and str(raw_reshoot).strip() != "":
         runner_kwargs["terminal_reshoot_dgamma"] = float(raw_reshoot)
 
+    move_schedule = str(study_block.get("move_schedule", "composed"))
+    if move_schedule not in ("composed", "mixture"):
+        raise ValueError(
+            f"study.move_schedule must be 'composed' or 'mixture'; got {move_schedule!r}",
+        )
+    exchange_prob = float(study_block.get("exchange_prob", 0.5))
+    if not (0.0 < exchange_prob < 1.0):
+        raise ValueError(
+            f"study.exchange_prob must satisfy 0.0 < exchange_prob < 1.0; got {exchange_prob}",
+        )
+    runner_kwargs["move_schedule"] = move_schedule
+    runner_kwargs["exchange_prob"] = exchange_prob
+    logger.info(
+        "OneOPES round schedule: move_schedule=%s exchange_prob=%s",
+        move_schedule,
+        exchange_prob,
+    )
+
     shoot_mode = str(study_block.get("shoot_mode", "single"))
     if shoot_mode not in ("single", "particle_gibbs"):
         raise ValueError(
@@ -2123,6 +2141,8 @@ def run_oneopes_study(
                 score_tempering=score_tempering,
                 noise_tempering=noise_tempering,
                 slot_groups=slot_groups,
+                move_schedule=move_schedule,
+                exchange_prob=exchange_prob,
             )
             apply_deposit_weight_config(
                 fresh_state,
@@ -2215,6 +2235,8 @@ def run_oneopes_study(
             score_tempering=score_tempering,
             noise_tempering=noise_tempering,
             slot_groups=slot_groups,
+            move_schedule=move_schedule,
+            exchange_prob=exchange_prob,
         )
         apply_deposit_weight_config(
             seeded_state,

@@ -70,6 +70,8 @@ except ImportError:
         all_replica_samples: list[ReplicaCVSample]
         progress: OneOPESProgress
         event_stats: list[dict[str, Any]] | None = None
+        move_schedule: str = "composed"
+        exchange_prob: float = 0.5
 
 __all__ = [
     "CheckpointError",
@@ -669,6 +671,10 @@ def pack_run_state_payload(
         payload["mbar_live_payload"] = dict(run_state.mbar_live_payload)
     payload["mbar_live_ess_min"] = float(getattr(run_state, "mbar_live_ess_min", 0.01))
     payload["mbar_live_overlap_min"] = float(getattr(run_state, "mbar_live_overlap_min", 0.0))
+    if getattr(run_state, "move_schedule", "composed") != "composed":
+        payload["move_schedule"] = str(run_state.move_schedule)
+    if getattr(run_state, "exchange_prob", 0.5) != 0.5:
+        payload["exchange_prob"] = float(run_state.exchange_prob)
     return payload
 
 
@@ -750,6 +756,8 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         mbar_live_payload=payload.get("mbar_live_payload"),
         mbar_live_ess_min=float(payload.get("mbar_live_ess_min", 0.01)),
         mbar_live_overlap_min=float(payload.get("mbar_live_overlap_min", 0.0)),
+        move_schedule=str(payload.get("move_schedule", "composed")),
+        exchange_prob=float(payload.get("exchange_prob", 0.5)),
     )
     bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
     return run_state, bias_graph
@@ -1086,6 +1094,8 @@ class OneOPESCheckpointManager:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "completed_round": completed_round,
                     "exchange_round": int(run_state.exchange_round),
+                    "move_schedule": str(run_state.move_schedule),
+                    "exchange_prob": float(run_state.exchange_prob),
                     "target_rounds": runtime.target_rounds,
                     "world_size": self.world_size,
                     "master_seed": runtime.master_seed,
