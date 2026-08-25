@@ -2687,6 +2687,68 @@ def init_oneopes_state(
     )
 
 
+def _draw_round_move(
+    rng: random.Random,
+    *,
+    reshuffle_prob: float,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
+    has_regrow: bool = False,
+) -> str:
+    """Choose this round's move: 'reshuffle', 'shoot', 'exchange', or 'regrow'.
+
+    'composed' returns only 'reshuffle'/'shoot' (the legacy per-round local-move
+    coin); the caller still gates the exchange and regrow sweeps by their own
+    mc_step % interval checks, so more than one stage can run in the same round.
+
+    'mixture' draws exactly one move for the whole round from a categorical
+    over {reshuffle, shoot, exchange[, regrow]}, matching the mixture-round
+    definition R^mix_sigma = p_rs L_rs + p_sh L_sh + p_ex S_sigma in the
+    theory appendix (Task 7/8/9 will write that appendix; you do not need to
+    read it, just keep this docstring's formula as the contract).
+    """
+    if move_schedule not in ("composed", "mixture"):
+        raise ValueError(
+            f"move_schedule must be 'composed' or 'mixture', got {move_schedule!r}",
+        )
+    if move_schedule == "composed":
+        rp = float(reshuffle_prob)
+        return "reshuffle" if rp > 0.0 and rng.random() < rp else "shoot"
+
+    p_ex = float(exchange_prob)
+    if not (0.0 < p_ex < 1.0):
+        raise ValueError(
+            f"exchange_prob must be in (0, 1) for move_schedule='mixture', got {p_ex}",
+        )
+    rp = float(reshuffle_prob)
+    if has_regrow:
+        p_exchange = p_ex / 2.0
+        p_regrow = p_ex / 2.0
+    else:
+        p_exchange = p_ex
+        p_regrow = 0.0
+    p_reshuffle = (1.0 - p_ex) * rp
+    p_shoot = (1.0 - p_ex) * (1.0 - rp)
+
+    categories: list[tuple[str, float]] = [
+        ("reshuffle", p_reshuffle),
+        ("shoot", p_shoot),
+        ("exchange", p_exchange),
+    ]
+    if has_regrow:
+        categories.append(("regrow", p_regrow))
+
+    u = rng.random()
+    cdf = 0.0
+    selected = categories[-1][0]
+    for name, w in categories:
+        cdf += w
+        if u <= cdf:
+            selected = name
+            break
+    return selected
+
+
 def advance_oneopes_round(
     state: OneOPESRunState,
     mc_step: int,
@@ -2717,6 +2779,8 @@ def advance_oneopes_round(
     pg_ancestor_sampling: bool = False,
     terminal_reshoot_dgamma: float | None = None,
     regrow_exchange: RegrowExchangeConfig | None = None,
+    move_schedule: str = "composed",
+    exchange_prob: float = 0.5,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -2729,7 +2793,29 @@ def advance_oneopes_round(
 
     W = int(n_walkers_per_replica)
     shared_for_exchange = explore_bias if shared_explore else None
-    do_reshuffle = float(reshuffle_prob) > 0.0 and rng.random() < float(reshuffle_prob)
+    move_kind = _draw_round_move(
+        rng,
+        reshuffle_prob=reshuffle_prob,
+        move_schedule=move_schedule,
+        exchange_prob=exchange_prob,
+        has_regrow=regrow_exchange is not None,
+    )
+    do_reshuffle = move_kind == "reshuffle"
+    do_local_move = move_schedule != "mixture" or move_kind in ("reshuffle", "shoot")
+    do_exchange_sweep = (
+        move_kind == "exchange"
+        if move_schedule == "mixture"
+        else (exchange_interval > 0 and mc_step % exchange_interval == 0)
+    )
+    do_regrow_sweep = (
+        move_kind == "regrow"
+        if move_schedule == "mixture"
+        else (
+            regrow_exchange is not None
+            and int(regrow_exchange.interval) > 0
+            and mc_step % int(regrow_exchange.interval) == 0
+        )
+    )
     batched_slots = batched_deposit_slots(state.replicas)
     particle_gibbs = str(shoot_mode) == "particle_gibbs"
     timer = get_round_timer()
@@ -2752,31 +2838,34 @@ def advance_oneopes_round(
     dist_shoot = broadcast_shoot_active(dist_shoot, device=device)
     _ = dist_shoot
 
-    with timer.phase("shoot"):
-        move = _advance_shoot_stage(
-            state,
-            mc_step=mc_step,
-            kernel=kernel,
-            cv_fn=cv_fn,
-            rng=rng,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-            shoot_min_frac=shoot_min_frac,
-            path_mh_log_ratio_fn=path_mh_log_ratio_fn,
-            reshuffle_prob=reshuffle_prob,
-            do_reshuffle=do_reshuffle,
-            particle_gibbs=particle_gibbs,
-            batched_slots=batched_slots,
-            n_walkers_per_replica=W,
-            n_particles=n_particles,
-            pg_ess_threshold=pg_ess_threshold,
-            pg_ancestor_sampling=pg_ancestor_sampling,
-        )
+    if do_local_move:
+        with timer.phase("shoot"):
+            move = _advance_shoot_stage(
+                state,
+                mc_step=mc_step,
+                kernel=kernel,
+                cv_fn=cv_fn,
+                rng=rng,
+                basin_fn=basin_fn,
+                reactivity_fn=reactivity_fn,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+                shoot_min_frac=shoot_min_frac,
+                path_mh_log_ratio_fn=path_mh_log_ratio_fn,
+                reshuffle_prob=reshuffle_prob,
+                do_reshuffle=do_reshuffle,
+                particle_gibbs=particle_gibbs,
+                batched_slots=batched_slots,
+                n_walkers_per_replica=W,
+                n_particles=n_particles,
+                pg_ess_threshold=pg_ess_threshold,
+                pg_ancestor_sampling=pg_ancestor_sampling,
+            )
+    else:
+        move = move_kind
     timer.note(move=move)
 
-    if exchange_interval > 0 and mc_step % exchange_interval == 0:
+    if do_exchange_sweep:
         with timer.phase("exchange"):
             groups = slot_group_indices(state.replicas)
             for pair, swapped, log_accept in attempt_replica_swaps_batched(
@@ -2805,11 +2894,7 @@ def advance_oneopes_round(
                 )
             state.exchange_round += 1
 
-    if (
-        regrow_exchange is not None
-        and int(regrow_exchange.interval) > 0
-        and mc_step % int(regrow_exchange.interval) == 0
-    ):
+    if regrow_exchange is not None and do_regrow_sweep:
         with timer.phase("regrow"):
             from tps_cofolding.evaluation.tps.regrow_exchange import run_regrow_exchange_pairs
 

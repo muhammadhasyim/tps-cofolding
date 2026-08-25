@@ -20,6 +20,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESResult,
     ReplicaState,
     ScaledExploreBias,
+    _draw_round_move,
     _exchange_pair_starts,
     advance_oneopes_round,
     attempt_replica_swap,
@@ -488,3 +489,103 @@ def test_format_live_cv_snapshot_tracks_gamma_and_span() -> None:
     assert "r0[γ=1.00]=[5.12,4.88]" in msg
     assert "r1[γ=0.50]=[7.31,6.02]" in msg
     assert "span=[5.12-7.31,4.88-6.02]" in msg
+
+
+def test_draw_round_move_composed_returns_only_reshuffle_or_shoot() -> None:
+    rng = random.Random(1234)
+    for _ in range(200):
+        move = _draw_round_move(rng, reshuffle_prob=0.3, move_schedule="composed")
+        assert move in ("reshuffle", "shoot")
+
+
+def test_draw_round_move_composed_matches_manual_coin_flip() -> None:
+    for reshuffle_prob in (0.0, 0.25, 0.7, 1.0):
+        for seed in (0, 1, 7, 42):
+            rng_ref = random.Random(seed)
+            expected = (
+                "reshuffle"
+                if reshuffle_prob > 0.0 and rng_ref.random() < reshuffle_prob
+                else "shoot"
+            )
+            rng_actual = random.Random(seed)
+            actual = _draw_round_move(
+                rng_actual,
+                reshuffle_prob=reshuffle_prob,
+                move_schedule="composed",
+            )
+            assert actual == expected
+            # Same number/position of rng draws: both rngs must now be in sync.
+            assert rng_ref.random() == rng_actual.random()
+
+
+def test_draw_round_move_composed_zero_prob_never_calls_rng() -> None:
+    # float(reshuffle_prob) > 0.0 short-circuits, so no rng.random() call happens.
+    rng = random.Random(0)
+    move = _draw_round_move(rng, reshuffle_prob=0.0, move_schedule="composed")
+    assert move == "shoot"
+    rng_untouched = random.Random(0)
+    assert rng.random() == rng_untouched.random()
+
+
+@pytest.mark.parametrize(
+    "reshuffle_prob,exchange_prob,has_regrow",
+    [
+        (0.2, 0.5, False),
+        (0.2, 0.5, True),
+        (0.0, 0.3, False),
+        (0.5, 0.8, True),
+    ],
+)
+def test_draw_round_move_mixture_matches_expected_frequencies(
+    reshuffle_prob: float,
+    exchange_prob: float,
+    has_regrow: bool,
+) -> None:
+    n_draws = 40_000
+    rng = random.Random(2024)
+    counts = {"reshuffle": 0, "shoot": 0, "exchange": 0, "regrow": 0}
+    for _ in range(n_draws):
+        move = _draw_round_move(
+            rng,
+            reshuffle_prob=reshuffle_prob,
+            move_schedule="mixture",
+            exchange_prob=exchange_prob,
+            has_regrow=has_regrow,
+        )
+        assert move in counts
+        counts[move] += 1
+
+    if has_regrow:
+        expected_exchange = exchange_prob / 2.0
+        expected_regrow = exchange_prob / 2.0
+    else:
+        expected_exchange = exchange_prob
+        expected_regrow = 0.0
+    expected = {
+        "reshuffle": (1.0 - exchange_prob) * reshuffle_prob,
+        "shoot": (1.0 - exchange_prob) * (1.0 - reshuffle_prob),
+        "exchange": expected_exchange,
+        "regrow": expected_regrow,
+    }
+    tol = 0.02
+    for name, p in expected.items():
+        empirical = counts[name] / n_draws
+        assert abs(empirical - p) < tol, (name, empirical, p)
+    if not has_regrow:
+        assert counts["regrow"] == 0
+
+
+def test_draw_round_move_invalid_move_schedule_raises() -> None:
+    with pytest.raises(ValueError, match="move_schedule"):
+        _draw_round_move(random.Random(0), reshuffle_prob=0.1, move_schedule="bogus")
+
+
+@pytest.mark.parametrize("exchange_prob", [0.0, 1.0, -0.1, 1.5])
+def test_draw_round_move_invalid_exchange_prob_raises(exchange_prob: float) -> None:
+    with pytest.raises(ValueError, match="exchange_prob"):
+        _draw_round_move(
+            random.Random(0),
+            reshuffle_prob=0.1,
+            move_schedule="mixture",
+            exchange_prob=exchange_prob,
+        )
