@@ -883,7 +883,15 @@ def pair_uses_terminal_reshoot(
     *,
     dgamma_min: float | None,
 ) -> bool:
-    """True when ``|Δγ|`` is large enough to import terminals instead of paths."""
+    """True when ``|Δγ|`` is large enough to import terminals instead of paths.
+
+    When true, callers swap full paths but compute an acceptance ratio that
+    omits the forward/reverse path-generation weight terms that a true
+    terminal-only reshoot would require, so accepted swaps do not sample the
+    intended product-of-path ensemble. This is an approximate/legacy option;
+    YAML campaigns must opt in via ``study.allow_biased_terminal_reshoot`` in
+    :mod:`tps_cofolding.evaluation.tps.studies.oneopes`.
+    """
     if dgamma_min is None:
         return False
     threshold = float(dgamma_min)
@@ -1290,6 +1298,7 @@ def replica_swap_log_accepts(
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
     )
+    # Terminal-reshoot pairs omit path-generation weights; see pair_uses_terminal_reshoot.
     path_mask = torch.tensor(
         [
             not pair_uses_terminal_reshoot(

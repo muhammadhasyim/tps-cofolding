@@ -1818,8 +1818,19 @@ def run_oneopes_study(
         runner_kwargs["noise_tempering"] = True
     if tempering_mode is not None:
         runner_kwargs["tempering_mode"] = tempering_mode
+    allow_biased_terminal_reshoot = bool(
+        study_block.get("allow_biased_terminal_reshoot", False),
+    )
     raw_reshoot = study_block.get("terminal_reshoot_dgamma")
     if raw_reshoot is not None and str(raw_reshoot).strip() != "":
+        if not allow_biased_terminal_reshoot:
+            raise ValueError(
+                "study.terminal_reshoot_dgamma omits forward/reverse path-generation "
+                "weight terms in the swap acceptance ratio, so accepted swaps violate "
+                "detailed balance relative to the product-of-path ensemble. "
+                "Set study.allow_biased_terminal_reshoot: true to acknowledge this "
+                "approximation and proceed.",
+            )
         runner_kwargs["terminal_reshoot_dgamma"] = float(raw_reshoot)
 
     move_schedule = str(study_block.get("move_schedule", "composed"))
