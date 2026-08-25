@@ -1,4 +1,4 @@
-"""OneOPES study driver (per-replica local bias stacks + replica exchange)."""
+"""Replica-exchange study driver (per-rung OPES stacks, grouped walkers, and seed-law exchange)."""
 
 from __future__ import annotations
 

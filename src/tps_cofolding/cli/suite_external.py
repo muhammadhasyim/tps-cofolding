@@ -1,4 +1,4 @@
-"""``tps-cofolding suite external`` — isolated-env baseline runners.
+"""DEPRECATED. ``tps-cofolding suite external`` — isolated-env baseline runners.
 
 Each subcommand shells out into the appropriate pixi environment (or uses the
 current interpreter when already inside it), then adapts CIF/PDB outputs into

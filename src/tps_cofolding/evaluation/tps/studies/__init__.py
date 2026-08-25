@@ -1,29 +1,9 @@
-"""PLUMED-study drivers built on the TPS+OPES engine."""
+"""TPS+OPES study drivers.
 
-from tps_cofolding.evaluation.tps.studies.funnel_metad import (
-    FunnelMetadStudyConfig,
-    FunnelMetadStudyResult,
-    load_funnel_metad_study_config,
-    resolve_funnel_metad_campaign_path,
-    run_funnel_metad_study,
-)
-from tps_cofolding.evaluation.tps.studies.vmetad import (
-    VmetadStudyConfig,
-    VmetadStudyResult,
-    load_vmetad_study_config,
-    resolve_vmetad_campaign_path,
-    run_vmetad_study,
-)
+The supported driver is score-tempered replica exchange
+(:mod:`tps_cofolding.evaluation.tps.studies.oneopes`).
 
-__all__ = [
-    "FunnelMetadStudyConfig",
-    "FunnelMetadStudyResult",
-    "VmetadStudyConfig",
-    "VmetadStudyResult",
-    "load_funnel_metad_study_config",
-    "load_vmetad_study_config",
-    "resolve_funnel_metad_campaign_path",
-    "resolve_vmetad_campaign_path",
-    "run_funnel_metad_study",
-    "run_vmetad_study",
-]
+Volume MetaD, Funnel MetaD, and OPES-Explore comparison studies are deprecated.
+"""
+
+__all__: list[str] = []

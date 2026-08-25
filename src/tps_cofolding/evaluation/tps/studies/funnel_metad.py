@@ -19,6 +19,7 @@ import numpy as np
 import torch
 import yaml
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.tps.fes_runner import (
     TpsFesCollection,
     _run_tps_collect,
@@ -35,6 +36,11 @@ from tps_cofolding.physics.bias.cv_registry import make_gpu_cv_fn_from_specs
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
 from tps_cofolding.physics.bias.opes_postprocess.funnel_binding import standard_state_dg_bind
 from tps_cofolding.paths import repo_root
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.studies.funnel_metad",
+    replacement="tps_cofolding.evaluation.tps.studies.oneopes",
+)
 
 logger = logging.getLogger(__name__)
 

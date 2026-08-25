@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.tps.studies._kernel_build import build_live_boltz_kernel
 from tps_cofolding.evaluation.tps.studies.funnel_metad import (
     FunnelMetadStudyResult,
@@ -14,6 +15,11 @@ from tps_cofolding.evaluation.tps.studies.funnel_metad import (
     run_funnel_metad_study,
 )
 from tps_cofolding.physics.bias.factory import BiasConfig, build_bias_from_config, bias_config_from_campaign
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.studies.funnel_metad_driver",
+    replacement="tps_cofolding.evaluation.tps.studies.oneopes",
+)
 
 logger = logging.getLogger(__name__)
 

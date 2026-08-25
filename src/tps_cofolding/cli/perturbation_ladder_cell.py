@@ -1,6 +1,6 @@
 """Run one cell of the perturbation × sampler benchmark matrix.
 
-Production matrix cells must use the OneOPES study driver
+Production matrix cells must use the replica-exchange study driver
 (``scripts/slurm/run_oneopes_score_tempering.slurm`` with TARGET+MODEL).
 This CLI only remains for dry plumbing tests behind ``--allow-placeholder``.
 """
@@ -50,13 +50,13 @@ def main(
     """Dispatch one matrix cell.
 
     Without ``--allow-placeholder``, this entrypoint refuses to write synthetic
-    ensembles. Live sampling must go through the OneOPES study driver.
+    ensembles. Live sampling must go through the replica-exchange study driver.
     """
     if not allow_placeholder:
         raise RuntimeError(
             "perturbation_ladder_cell refuses to write placeholder ensembles by "
             "default. Use scripts/slurm/run_oneopes_score_tempering.slurm with "
-            "TARGET+MODEL for live TPS-OPES-PT, or pass --allow-placeholder only "
+            "TARGET+MODEL for live replica-exchange sampling, or pass --allow-placeholder only "
             "for dry plumbing tests."
         )
 

@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "tps_cofolding.data.msa_fetch",
+    replacement="precomputed MSA files referenced by existing Boltz YAML",
+)
+
 DEFAULT_MSA_SERVER_URL = "https://api.colabfold.com"
 # Stub files are ``>query\\nSEQ\\n`` (~2 lines / 1 sequence).
 MIN_REAL_MSA_SEQUENCES = 10

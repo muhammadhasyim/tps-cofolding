@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# DEPRECATED: `tps-cofolding suite` is unregistered. Prefer replica-exchange study jobs.
 # Submit the perturbation-as-model × target TPS-OPES-PT matrix.
 #
 # Models (7 ready): boltz2, shallow_msa_8, afsample3_p0.2, confornet_phi,

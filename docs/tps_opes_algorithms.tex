@@ -35,7 +35,7 @@
   {\small Transition-path-sampling MCMC over a diffusion model, biased along
   collective variables with well-tempered OPES.\\[1pt]
   Target: the Boltz generative model law (no physical energy $U$).
-  Parallel tempering via score rescaling: Algorithms~\ref{alg:oneopes}--\ref{alg:swap}.}
+  Parallel replica exchange via score rescaling: Algorithms~\ref{alg:oneopes}--\ref{alg:swap}.}
 \end{center}
 
 % =====================================================================
@@ -152,10 +152,10 @@
 \clearpage
 
 % =====================================================================
-% Algorithm 4 -- OneOPES parallel-tempering MC round
+% Algorithm 4 -- replica-exchange MC round
 % =====================================================================
 \begin{algorithm}[t]
-\caption{OneOPES MC round: shared-explore TPS + staggered replica exchange}
+\caption{Replica-exchange MC round: shared-explore TPS + staggered neighbor swaps}
 \label{alg:oneopes}
 \begin{algorithmic}[1]
 \Require $N$ replicas with uniform $k_BT$ and score-scale ladder
@@ -233,7 +233,7 @@
 % Algorithm 6 -- cross-gamma replica swap
 % =====================================================================
 \begin{algorithm}[t]
-\caption{$\op{AttemptSwap}$: isothermal OneOPES Eq.~3 $+$ cross-$\gscore$ path correction}
+\caption{$\op{AttemptSwap}$: shared-bias swap $+$ cross-$\gscore$ path correction}
 \label{alg:swap}
 \begin{algorithmic}[1]
 \Require neighbor replicas $(i,j)$ with paths $\Xpath_i,\Xpath_j$, score scales
@@ -244,7 +244,7 @@
         \Comment{exchange energy on terminal frame}
 \State $\log\alpha \gets \beta\bigl(
         -\bias_i(x_j)+\bias_i(x_i)-\bias_j(x_i)+\bias_j(x_j)\bigr)$
-        \Comment{isothermal OneOPES Eq.~3}
+        \Comment{shared-bias Metropolis term}
 \State $\log\alpha \mathrel{+}=
         \log\Wpath_{\gscore_i}(\Xpath_i)+\log\Wpath_{\gscore_j}(\Xpath_j)
         -\log\Wpath_{\gscore_i}(\Xpath_j)-\log\Wpath_{\gscore_j}(\Xpath_i)$
@@ -320,7 +320,7 @@ No physical energy $U$ appears. Mild ladders ($\gscore$ near $1$) and ESS
 monitoring are required: high-dimensional path weights can degenerate.
 
 \paragraph{Exchange.}
-Neighbor swaps combine isothermal OneOPES Eq.~3 (cross-evaluated total bias
+Neighbor swaps combine the shared-bias Metropolis term (cross-evaluated total bias
 on the terminal frame) with the path correction from rescoring $(L,Q)$ at
 the swapped $\gscore$ (Alg.~\ref{alg:swap}). Even/odd staggering avoids
 deadlock. Shoot acceptance itself remains OPES-only: for fixed $\bias$,

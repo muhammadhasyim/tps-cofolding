@@ -26,7 +26,13 @@ from typing import Any, Literal
 
 import torch
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.particle_gibbs",
+    replacement="the default single-suffix TPS shoot",
+)
 
 
 def systematic_resample(

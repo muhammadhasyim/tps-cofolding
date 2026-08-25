@@ -21,6 +21,7 @@ import numpy as np
 import torch
 import yaml
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.tps.fes_runner import TpsFesCollection, _run_tps_collect, _torch_opes_bias
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
 from tps_cofolding.evaluation.tps.opes_fes_estimate import (
@@ -39,6 +40,11 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
 )
 from tps_cofolding.physics.bias.opes_postprocess.funnel_binding import standard_state_dg_sphere
 from tps_cofolding.paths import repo_root
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.studies.vmetad",
+    replacement="tps_cofolding.evaluation.tps.studies.oneopes",
+)
 
 logger = logging.getLogger(__name__)
 

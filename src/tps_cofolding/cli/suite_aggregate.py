@@ -1,4 +1,4 @@
-"""``tps-cofolding suite aggregate`` — cross-case metrics aggregation."""
+"""DEPRECATED. ``tps-cofolding suite aggregate`` — cross-case metrics aggregation."""
 
 from __future__ import annotations
 

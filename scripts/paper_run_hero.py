@@ -7,6 +7,13 @@ import argparse
 import subprocess
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/paper_run_hero.py",
+    replacement="tps-cofolding study replica-exchange",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HERO_MANIFEST = REPO_ROOT / "data/benchmarks/hero/mek1_fzc_7xlp.yaml"
 HERO_CAMPAIGN = REPO_ROOT / "data/campaigns/studies/hero_mek1_fzc_7xlp.yaml"

@@ -28,6 +28,13 @@ from typing import Any
 
 import yaml
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/generate_pt24_particle_gibbs_yamls.py",
+    replacement="existing OneOPES campaign YAML under data/campaigns/studies/",
+)
+
 # System id -> source prod YAML stem (all under data/campaigns/studies/).
 PROD_YAML_BY_SYSTEM: dict[str, str] = {
     "chignolin": "oneopes_chignolin_score_tempering_prod.yaml",

@@ -12,6 +12,7 @@ from typing import Any, Literal
 import numpy as np
 import torch
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.suite.landscape import (
     count_basins_discovered,
     first_passage_kmc_times,
@@ -34,6 +35,11 @@ from tps_cofolding.physics.bias.factory import (
     BiasConfig,
     composite_cv_names_for_bias,
     resolve_bias_config_from_campaign,
+)
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.studies.opes_explore_compare",
+    replacement="tps_cofolding.evaluation.tps.studies.oneopes",
 )
 
 logger = logging.getLogger(__name__)

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
     BoltzReverseSDECore,
     sigmas_from_meta,
@@ -14,6 +15,11 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
+
+warn_deprecated(
+    "tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel",
+    replacement="tps_cofolding.evaluation.tps.boltz_heun_kernel.BoltzHeunKernel",
+)
 
 __all__ = ["BoltzReverseSDEKernel"]
 

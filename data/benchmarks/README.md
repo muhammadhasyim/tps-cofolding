@@ -1,7 +1,9 @@
-# TPS-OPES Evaluation Suite — benchmark manifests
+# TPS-OPES benchmark manifests (deprecated scoring path)
 
-YAML case manifests for the TPS-OPES Evaluation Suite and paper benchmarks.
-Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchmark_case``.
+YAML case manifests used by the retired evaluation suite and paper batch
+scripts. Suite scoring (`tps_cofolding.evaluation.suite` and
+`tps-cofolding suite`) is deprecated; see ``docs/deprecated.md``.
+FES estimation (`run_tps_fes`, replica exchange) remains supported.
 
 ## Layout
 
@@ -13,8 +15,8 @@ Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchma
 | `hero/mek1_fzc_7xlp.yaml` | Figure 1 hero (MEK1/FZC 7XLP four-basin landscape) |
 | `pilot/*.yaml` | Transfer pilots: kinase DFG-in/out, cryptic apo/holo (Figure 6) |
 | `pilot/chignolin_multistate.yaml` | **Runnable** F6 pilot (chignolin folded/extended; TorchMD CVs) |
-| `pilot/kinase_dfg_in_out.yaml` | Src DFG-in/out (`2SRC`/`1Y57`); prep then OneOPES score tempering |
-| `pilot/cryptic_apo_holo.yaml` | EF-Tu apo/holo (`1EXM`/`1HA3`); prep then OneOPES score tempering |
+| `pilot/kinase_dfg_in_out.yaml` | Src DFG-in/out (`2SRC`/`1Y57`); prep then score-tempering replica exchange |
+| `pilot/cryptic_apo_holo.yaml` | EF-Tu apo/holo (`1EXM`/`1HA3`); prep then score-tempering replica exchange |
 | `trypsin/benzamidine.yaml` | Trypsin thermodynamics case (Figure 4 funnel MetaD) |
 
 ## Figure status (paper suite)
@@ -26,7 +28,7 @@ Each file validates against ``tps_cofolding.evaluation.suite.config.load_benchma
 | F3 | MD reference FES | `scripts/paper_generate_reference_fes.py` |
 | F4 | Trypsin funnel MetaD | Prep `scripts/prep_trypsin_benzamidine.py`; run `scripts/paper_run_funnel_metad.py` |
 | F5 | Memorization SuCOS | `scripts/paper_run_memorization_panel.py --score-only` after F3 |
-| F6 | Transfer pilots | **Chignolin multistate runnable**; kinase/cryptic ready after prep (see OneOPES below) |
+| F6 | Transfer pilots | **Chignolin multistate runnable**; kinase/cryptic ready after prep (see replica exchange below) |
 
 ## Paper batch scripts
 
@@ -54,7 +56,7 @@ pixi run python scripts/prep_trypsin_benzamidine.py
 pixi run python scripts/paper_run_funnel_metad.py --dry-run
 ```
 
-## Score-tempering OneOPES (applicability systems)
+## Score-tempering replica exchange (applicability systems)
 
 Replica-exchange score tempering (`replicas.mode: score_tempering`) for kinase DFG,
 cryptic apo/holo, and MEK1/FZC — same production pattern as chignolin/trypsin.
@@ -95,7 +97,10 @@ ls logs/slurm/oneopes_st_*.out
 ```
 
 
-## Baseline CLI (B0/B1/B2)
+## Baseline CLI (B0/B1/B2) — deprecated
+
+The `tps-cofolding suite` command group is unregistered. The examples below
+are historical; use `tps-cofolding eval` / `study replica-exchange` for FES work.
 
 ```bash
 # B1 i.i.d. multi-sample Boltz-2

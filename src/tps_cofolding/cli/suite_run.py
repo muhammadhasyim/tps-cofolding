@@ -1,4 +1,4 @@
-"""``tps-cofolding suite run`` — TPS+OPES benchmark case driver."""
+"""DEPRECATED. ``tps-cofolding suite run`` — TPS+OPES benchmark case driver."""
 
 from __future__ import annotations
 

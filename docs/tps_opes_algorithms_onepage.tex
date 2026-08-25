@@ -1,6 +1,6 @@
 % =====================================================================
 %  Standalone one-page (3-column, landscape) version of the
-%  Boltz-2 TPS+OPES sampler pseudocode + OneOPES score tempering.
+%  Boltz-2 TPS+OPES sampler pseudocode + score-tempered replica exchange.
 %  Compile:  tectonic tps_opes_algorithms_onepage.tex
 %            (or latexmk -pdf ... with a working TeX Live)
 %  May spill to a second landscape page for Algorithms 4--6.
@@ -106,7 +106,7 @@
 
 \vskip10pt
 \begin{center}
-  {\footnotesize\bfseries OneOPES parallel tempering via score rescaling
+  {\footnotesize\bfseries Replica exchange via score rescaling
   ($\gscore=\texttt{score\_scale}$; shared OPES-Explore; reverse-SDE Euler)}
 \end{center}
 \vskip2pt
@@ -114,7 +114,7 @@
 \noindent
 % ================= Row 2, Col 1: OneOPES round =================
 \begin{minipage}[t]{0.325\textwidth}
-\begin{alg}{OneOPES MC round}
+\begin{alg}{Replica-exchange MC round}
 \Require $N$ replicas, ladder $\{\gscore_i\}$ (one $\gscore{=}1$), shared explore $\bias$, $\tau_{\mathrm{ex}}$, $p_{\mathrm{rs}}$
 \For{$i=0,\dots,N{-}1$}
   \State shoot/reshuffle with $\gscore_i$ (Alg.\,5 suffix)

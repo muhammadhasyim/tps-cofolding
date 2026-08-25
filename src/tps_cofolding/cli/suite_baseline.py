@@ -1,4 +1,4 @@
-"""``tps-cofolding suite baseline`` — B0/B1/B2 baseline runners + scoring."""
+"""DEPRECATED. ``tps-cofolding suite baseline`` — B0/B1/B2 baseline runners + scoring."""
 
 from __future__ import annotations
 

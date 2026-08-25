@@ -23,6 +23,57 @@ if _BOLTZ_SRC.is_dir():
     if boltz_src not in sys.path:
         sys.path.insert(0, boltz_src)
 
+DEPRECATED_FEATURE_REASON = (
+    "deprecated feature (not part of the supported TPS+OPES core)"
+)
+
+# Path fragments relative to the repo tests/ tree. Matching files are skipped.
+_DEPRECATED_TEST_PATH_PARTS = (
+    "/evaluation/suite/",
+    "/cli/test_suite_",
+    "/cli/test_study_vmetad.py",
+    "/test_funnel_metad_campaign.py",
+    "/test_vmetad_campaign.py",
+    "/test_opes_explore_compare.py",
+    "/test_particle_gibbs_reductions.py",
+    "/test_msa_fetch.py",
+    "/test_landscape_basin_metrics.py",
+    "/evaluation/test_paper_rescore_landscape.py",
+    "/bugfix_r4/test_ws3_studies.py",
+    "/bugfix_r4/test_ws16_suite_",
+    "/bugfix_r4/test_ws2_report_",
+    "/bugfix_r4/test_ws2_recall_zero_weights.py",
+    "/bugfix_r4/test_ws2_basins_rmsd_to.py",
+    "/bugfix_r4/test_ws14_prep_common.py",
+    "/bugfix_r4/test_ws14_msa_backends.py",
+    "/bugfix/test_ws_d_suite_precision.py",
+    "/bugfix/test_ws_a_landscape.py",
+)
+
+# Node-id fragments for mixed files that still contain supported tests.
+_DEPRECATED_TEST_NODE_PARTS = (
+    "test_ws_h3_cli.py::test_suite_score_",
+    "test_ws_h3_cli.py::test_study_rejects_unsupported_benchmark",
+    "test_ws_h3_cli.py::test_study_vmetad_",
+    "test_ws_h3_cli.py::test_study_opes_explore_",
+)
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Skip tests that cover retired studies, suite scoring, and data-prep paths."""
+    del config
+    skip_deprecated = pytest.mark.skip(reason=DEPRECATED_FEATURE_REASON)
+    for item in items:
+        path = item.path.as_posix()
+        nodeid = item.nodeid
+        if any(part in path for part in _DEPRECATED_TEST_PATH_PARTS):
+            item.add_marker(skip_deprecated)
+            continue
+        if any(part in nodeid for part in _DEPRECATED_TEST_NODE_PARTS):
+            item.add_marker(skip_deprecated)
+
 
 def require_repo_path(*relative: str) -> Path:
     """Skip the calling test when a repo-local fixture is not present."""

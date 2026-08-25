@@ -63,7 +63,7 @@ bias:
 
 Standard metadynamics: `method: metad` with e.g. `params: {height: 1.0, sigma: 0.1, biasfactor: 6.0}` (PLUMED only). A default `FILE=HILLS` is injected under the run work directory unless overridden in `params`.
 
-Well-tempered metadynamics uses the same `method: metad` with a finite `biasfactor` in `params`. Rigorous unbiased weights for the evaluation suite require this keyword (Tiwary–Parrinello correction).
+Well-tempered metadynamics uses the same `method: metad` with a finite `biasfactor` in `params`. Rigorous unbiased weights require this keyword (Tiwary–Parrinello correction).
 
 ## Reweighting and terminal ensemble artifacts
 
@@ -85,7 +85,7 @@ Method-specific reweighting (`src/tps_cofolding/physics/bias/reweighting.py`):
 
 Optional full-trajectory COLVAR files (for FES reweighting plots) are enabled with `fes_reweight: true` and a `colvar_path` in the eval campaign — now supported for PLUMED as well as torch OPES.
 
-**Non-goals:** multi-window WHAM/MBAR umbrella ladders and pooled multi-replica reweighting across full OneOPES replica-exchange ladders (suite scores `replica0` terminals only).
+**Non-goals:** multi-window WHAM/MBAR umbrella ladders and pooled multi-replica reweighting across full replica-exchange ladders.
 
 ## Torch fallback
 

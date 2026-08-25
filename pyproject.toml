@@ -78,6 +78,7 @@ markers = [
   "parity: Torch vs PLUMED numerical parity (live Opes.so)",
   "slow: long-running test",
   "integration: requires external MD data",
+  "deprecated: covers a retired study, suite-scoring, or data-prep feature",
 ]
 
 [tool.ruff]

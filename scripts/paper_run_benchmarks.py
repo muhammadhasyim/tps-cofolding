@@ -28,6 +28,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/paper_run_benchmarks.py",
+    replacement="tps-cofolding eval / study replica-exchange",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 DEFAULT_EVAL_YAML = REPO_ROOT / "data/campaigns/eval/mdd_tps_boltz_eval.yaml"

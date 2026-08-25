@@ -92,7 +92,7 @@ The underlying engine remains:
 - Campaign YAML (`bias:`, `system:`, `rollout:`)
 - CLI `tps-cofolding eval ...`
 
-Use these for benchmark suite automation; prefer the OpenMM-style API for interactive scripts and new workflows.
+Use these for FES collection from campaign YAML; prefer the OpenMM-style API for interactive scripts and new workflows.
 
 ## Out of scope (v1 follow-ups)
 

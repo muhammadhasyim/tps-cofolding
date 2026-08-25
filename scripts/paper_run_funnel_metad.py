@@ -7,6 +7,13 @@ import argparse
 import subprocess
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/paper_run_funnel_metad.py",
+    replacement="tps-cofolding study replica-exchange",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CAMPAIGN = REPO_ROOT / "data/campaigns/studies/funnel_metad_trypsin.yaml"
 DEFAULT_OUTPUT = REPO_ROOT / "outputs/funnel_metad/benzamidine"

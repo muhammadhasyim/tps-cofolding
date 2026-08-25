@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
+# DEPRECATED: `tps-cofolding suite` is unregistered. Prefer replica-exchange study jobs.
 # Submit a methods × systems matrix for the multi-model conformational benchmark.
-# Extends the OneOPES score-tempering SLURM pattern with resumable per-cell state.
+# Extends the score-tempering replica-exchange SLURM pattern with resumable per-cell state.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -51,13 +52,13 @@ mkdir -p "\$CELL_OUT"
 
 case "$method" in
   boltz2_tps)
-    # Prefer existing OneOPES campaign when present; otherwise suite baseline iid.
+    # Prefer existing replica-exchange campaign when present; otherwise suite baseline iid.
     if [[ -f data/campaigns/studies/oneopes_${system}_score_tempering_aggressive.yaml ]]; then
-      pixi run tps-cofolding study oneopes \\
+      pixi run tps-cofolding study replica-exchange \\
         --campaign data/campaigns/studies/oneopes_${system}_score_tempering_aggressive.yaml \\
         --output "\$CELL_OUT" || true
     else
-      echo "No OneOPES campaign for $system; writing placeholder"
+      echo "No replica-exchange campaign for $system; writing placeholder"
     fi
     ;;
   of3p_iid)

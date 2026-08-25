@@ -1,4 +1,4 @@
-"""Unified CLI for tps-cofolding benchmarks."""
+"""Unified CLI for tps-cofolding (prep, eval, plot, study replica-exchange)."""
 
 from tps_cofolding.cli.main import app
 

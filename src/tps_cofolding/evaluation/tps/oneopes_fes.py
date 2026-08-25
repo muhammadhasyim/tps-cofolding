@@ -1,4 +1,4 @@
-"""Replica-0 reweighted FES helpers for OneOPES studies."""
+"""Replica-0 reweighted FES helpers for replica-exchange studies."""
 
 from __future__ import annotations
 

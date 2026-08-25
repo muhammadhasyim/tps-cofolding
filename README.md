@@ -8,7 +8,7 @@ Primary model FES metric: **OPES kernel STATE** (PLUMED `FES_from_State` parity)
 
 - Efficient **model-distribution** sampler along important CVs (perturbed or unperturbed Boltz-family checkpoints).
 - **MDD panel** prep/eval CLI (`tps-cofolding prep|ref-fes|eval|plot mdd …`).
-- OPES/PLUMED bias stack, TPS kernel, suite automation under `evaluation/`.
+- OPES/PLUMED bias stack and TPS kernel under `evaluation/tps/`.
 
 Removed from main: in-repo Amber/TorchMD/GB99dms force fields, fine-tuning (`training/`), and toy benchmarks (alanine, trypsin, GB99dms catalog, TorchMD thermodynamics ingest).
 
@@ -31,7 +31,9 @@ sim.step(1000)
 
 Dry-run without GPU: `python examples/openmm_style_tps.py --dry-run`.
 
-Campaign YAML / `run_tps_fes` remains available for benchmark suite automation.
+Campaign YAML / `run_tps_fes` remains available for FES collection. Retired
+studies, suite scoring, and paper batch scripts are listed in
+[`docs/deprecated.md`](docs/deprecated.md).
 
 ## Setup
 
@@ -100,7 +102,7 @@ tps-cofolding eval mdd --target 1a9u \
   -o outputs/tps_fes/1a9u
 ```
 
-Study/suite drivers: `tps-cofolding suite …` and campaign YAMLs under `data/campaigns/studies/`.
+Replica-exchange studies: `tps-cofolding study replica-exchange --yaml data/campaigns/studies/…`.
 
 ## Tests
 

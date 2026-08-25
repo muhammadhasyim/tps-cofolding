@@ -1,4 +1,4 @@
-"""``tps-cofolding suite`` commands: score/run/aggregate a benchmark case (see suite package)."""
+"""DEPRECATED. ``tps-cofolding suite`` commands (unregistered from the public CLI)."""
 
 from __future__ import annotations
 
@@ -8,13 +8,19 @@ from typing import Annotated, Any
 import numpy as np
 import typer
 
-suite_app = typer.Typer(help="Score, run, and aggregate TPS+OPES benchmark cases.")
-
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.cli.suite_aggregate import register_aggregate_command
 from tps_cofolding.cli.suite_baseline import register_baseline_commands
 from tps_cofolding.cli.suite_external import register_external_commands
 from tps_cofolding.cli.suite_plot_coverage import register_plot_coverage_command
 from tps_cofolding.cli.suite_run import register_run_command
+
+suite_app = typer.Typer(help="Deprecated benchmark scoring CLI (not registered).")
+
+warn_deprecated(
+    "tps_cofolding.cli.suite_commands",
+    replacement="tps-cofolding eval / tps-cofolding study replica-exchange",
+)
 
 register_aggregate_command(suite_app)
 register_baseline_commands(suite_app)

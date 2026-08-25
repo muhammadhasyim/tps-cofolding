@@ -1,4 +1,4 @@
-"""Unified ``tps-cofolding`` CLI: prep, ref-fes, eval, plot."""
+"""Unified ``tps-cofolding`` CLI: prep, ref-fes, eval, plot, study replica-exchange."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typing import Annotated
 
 import typer
 
-from tps_cofolding.cli.suite_commands import suite_app
 from tps_cofolding.cli.study_commands import register_study_commands
 from tps_cofolding.paths import repo_root
 
@@ -27,7 +26,6 @@ app.add_typer(prep_app, name="prep")
 app.add_typer(ref_fes_app, name="ref-fes")
 app.add_typer(eval_app, name="eval")
 app.add_typer(plot_app, name="plot")
-app.add_typer(suite_app, name="suite")
 register_study_commands(app)
 
 Benchmark = Annotated[str, typer.Argument(help="Benchmark: mdd")]

@@ -1,5 +1,6 @@
 """TPS-OPES Evaluation Suite core metrics (recall, precision, ranking, landscape)."""
 
+from tps_cofolding._deprecation import warn_deprecated
 from tps_cofolding.evaluation.suite.aggregate import (
     PUBLISHED_REFERENCE,
     collect_metrics_from_dir,
@@ -63,6 +64,11 @@ from tps_cofolding.evaluation.suite.stratify import (
     generalization_slope,
     parse_sucos_bins,
     stratify_metrics_by_bin,
+)
+
+warn_deprecated(
+    "tps_cofolding.evaluation.suite",
+    replacement="tps_cofolding.evaluation.tps FES estimation (run_tps_fes, oneopes)",
 )
 
 __all__ = [

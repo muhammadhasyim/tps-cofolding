@@ -1,6 +1,6 @@
-# OneOPES continuation-equivalent checkpointing
+# Replica-exchange continuation-equivalent checkpointing
 
-This document describes the checkpoint contract for OneOPES replica-exchange TPS
+This document describes the checkpoint contract for replica-exchange TPS
 campaigns. A valid published checkpoint is **continuation-equivalent**: resuming
 with the same software stack, hardware topology, and campaign physics reproduces
 the same future stochastic trajectory as an uninterrupted run.
@@ -124,7 +124,7 @@ resumable.
 
 ```bash
 # Fresh long run with explicit seed and checkpoints every 10k rounds
-pixi run study oneopes \
+pixi run study replica-exchange \
   --yaml data/campaigns/studies/oneopes_alanine_cv_tempering.yaml \
   --output outputs/oneopes_cv_tempering \
   --n-rounds 1000000 \
@@ -132,7 +132,7 @@ pixi run study oneopes \
   --checkpoint-interval 10000
 
 # Resume (auto discovers LATEST)
-pixi run study oneopes \
+pixi run study replica-exchange \
   --yaml data/campaigns/studies/oneopes_alanine_cv_tempering.yaml \
   --output outputs/oneopes_cv_tempering \
   --n-rounds 1000000 \

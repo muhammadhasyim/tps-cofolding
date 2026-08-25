@@ -1,4 +1,4 @@
-"""``tps-cofolding suite plot-coverage`` — coverage curves for Figure 2."""
+"""DEPRECATED. ``tps-cofolding suite plot-coverage`` — coverage curves for Figure 2."""
 
 from __future__ import annotations
 

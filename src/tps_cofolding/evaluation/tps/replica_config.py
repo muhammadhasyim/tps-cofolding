@@ -1,4 +1,4 @@
-"""Parse ``replicas:`` blocks from OneOPES campaign YAML."""
+"""Parse ``replicas:`` blocks from replica-exchange campaign YAML."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ __all__ = [
 
 REGROW_EXCHANGE_MODES = frozenset({"prefix_swap", "guided", "guided_cold_only"})
 
-#: The general multiple-walker / parallel-tempering mode. Each ladder rung is a
+#: The multiple-walker replica-exchange mode. Each ladder rung is a
 #: *group* of ``n_walkers`` slots that share one OPES bias; groups exchange as
 #: ordinary neighbour rungs. Named ``mw`` rather than ``multiple_walkers``
 #: because the latter is already taken by ``bias.params.oneopes_mode``, which
@@ -59,7 +59,7 @@ PATH_TEMPERING_MODES = frozenset(
 
 @dataclass(frozen=True)
 class ReplicaConfig:
-    """Per-replica thermodynamic target for OneOPES replica exchange."""
+    """Per-replica thermodynamic target for replica exchange."""
 
     kbt: float
     multithermal_temp_max: float | None = None

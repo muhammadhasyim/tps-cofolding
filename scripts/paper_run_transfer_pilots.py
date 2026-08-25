@@ -9,6 +9,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/paper_run_transfer_pilots.py",
+    replacement="tps-cofolding study replica-exchange",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PILOT_DIR = REPO_ROOT / "data/benchmarks/pilot"
 DEFAULT_CAMPAIGN = REPO_ROOT / "data/campaigns/eval/mdd_tps_boltz_eval.yaml"

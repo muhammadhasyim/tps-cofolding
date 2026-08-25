@@ -9,6 +9,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tps_cofolding._deprecation import warn_deprecated
+
+warn_deprecated(
+    "scripts/paper_run_memorization_panel.py",
+    replacement="tps-cofolding eval / study replica-exchange",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MEM_DIR = REPO_ROOT / "data/benchmarks/memorization"
 DEFAULT_CAMPAIGN = REPO_ROOT / "data/campaigns/eval/mdd_tps_boltz_eval.yaml"
