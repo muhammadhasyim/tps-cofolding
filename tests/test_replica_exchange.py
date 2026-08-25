@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -678,3 +679,120 @@ def test_format_mc_round_progress_includes_round_level_counters() -> None:
     )
     assert "local_rounds=4" in line
     assert "exchange_rounds=2" in line
+
+
+def _independent_state(n_replicas: int = 3):
+    """Fresh state with one independent (unshared) explore bias per replica."""
+    kernel = LoopFakeKernel()
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        tuple(ReplicaConfig(kbt=1.0, score_scale=1.0) for _ in range(n_replicas)),
+        explore_biases=tuple(MockBias(scale=0.1 * (i + 1)) for i in range(n_replicas)),
+    )
+    return kernel, state
+
+
+def test_advance_oneopes_round_end_of_round_rejects_multi_walker() -> None:
+    kernel, state = _independent_state(n_replicas=2)
+    with pytest.raises(ValueError, match="n_walkers_per_replica"):
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            rng=random.Random(0),
+            collect_replica0_interval=1,
+            n_walkers_per_replica=2,
+            deposit_timing="end_of_round",
+        )
+    # Rejected before any round ran.
+    assert state.completed_round == 0
+
+
+def test_advance_oneopes_round_end_of_round_rejects_auxiliary_biases() -> None:
+    kernel, state = _independent_state(n_replicas=2)
+    state.replicas[0].auxiliary_biases = (MockBias(scale=0.05),)
+    with pytest.raises(ValueError, match="auxiliary_biases"):
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            rng=random.Random(0),
+            collect_replica0_interval=1,
+            deposit_timing="end_of_round",
+        )
+    assert state.completed_round == 0
+
+
+def test_advance_oneopes_round_end_of_round_matches_inline_deposit_totals() -> None:
+    """No exchange within the round: end_of_round deposits neither lose nor
+
+    duplicate any kernel relative to inline, for the same rng draws.
+    """
+    n_rounds = 5
+
+    def _run(deposit_timing: str):
+        kernel, state = _independent_state(n_replicas=3)
+        rng = random.Random(42)
+        for mc_step in range(1, n_rounds + 1):
+            advance_oneopes_round(
+                state,
+                mc_step=mc_step,
+                kernel=kernel,
+                cv_fn=_terminal_x_cv,
+                exchange_interval=0,
+                reactivity_fn=_always_reactive,
+                rng=rng,
+                collect_replica0_interval=1,
+                deposit_timing=deposit_timing,
+            )
+        return state
+
+    state_inline = _run("inline")
+    state_end = _run("end_of_round")
+
+    for rep in state_inline.replicas:
+        assert rep.explore_bias.n_kernels == n_rounds
+    for rep in state_end.replicas:
+        assert rep.explore_bias.n_kernels == n_rounds
+    # With no exchange in the round, deferring the deposit to after
+    # exchange/regrow cannot change what's committed within the round, so the
+    # two modes deposit exactly the same CVs (bit-identical here, though the
+    # test only requires the counts/values to match, not the timing).
+    for rep_inline, rep_end in zip(state_inline.replicas, state_end.replicas, strict=True):
+        assert rep_end.explore_bias.updates == pytest.approx(rep_inline.explore_bias.updates)
+
+
+def test_advance_oneopes_round_end_of_round_mixture_no_local_move_skips_deposit() -> None:
+    """A mixture round drawing 'exchange' must not re-deposit a stale cv_committed."""
+    kernel, state = _independent_state(n_replicas=2)
+    for rep in state.replicas:
+        rep.cv_committed = torch.tensor([1.0])
+
+    with patch(
+        "tps_cofolding.evaluation.tps.replica_exchange._draw_round_move",
+        return_value="exchange",
+    ):
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            rng=random.Random(0),
+            collect_replica0_interval=1,
+            move_schedule="mixture",
+            exchange_prob=0.5,
+            deposit_timing="end_of_round",
+        )
+    assert state.progress.n_local_rounds == 0
+    assert state.progress.n_exchange_rounds == 1
+    for rep in state.replicas:
+        assert rep.explore_bias.n_kernels == 0

@@ -1851,6 +1851,25 @@ def run_oneopes_study(
         exchange_prob,
     )
 
+    deposit_timing = str(study_block.get("deposit_timing", "inline"))
+    if deposit_timing not in ("inline", "end_of_round"):
+        raise ValueError(
+            f"study.deposit_timing must be 'inline' or 'end_of_round'; got {deposit_timing!r}",
+        )
+    if deposit_timing == "end_of_round":
+        if int(n_walkers) != 1:
+            raise ValueError(
+                "deposit_timing='end_of_round' requires n_walkers_per_replica == 1; "
+                f"got {n_walkers}",
+            )
+        if auxiliary_biases_list is not None and any(auxiliary_biases_list):
+            raise ValueError(
+                "deposit_timing='end_of_round' requires no replica to have "
+                "auxiliary_biases (batched shoot paths cannot suppress "
+                "per-replica composite deposits)",
+            )
+    runner_kwargs["deposit_timing"] = deposit_timing
+
     shoot_mode = str(study_block.get("shoot_mode", "single"))
     if shoot_mode not in ("single", "particle_gibbs"):
         raise ValueError(

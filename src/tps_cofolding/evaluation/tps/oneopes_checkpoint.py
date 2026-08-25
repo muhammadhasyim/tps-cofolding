@@ -74,6 +74,7 @@ except ImportError:
         event_stats: list[dict[str, Any]] | None = None
         move_schedule: str = "composed"
         exchange_prob: float = 0.5
+        deposit_timing: str = "inline"
 
 __all__ = [
     "CheckpointError",
@@ -681,6 +682,8 @@ def pack_run_state_payload(
         payload["move_schedule"] = str(run_state.move_schedule)
     if getattr(run_state, "exchange_prob", 0.5) != 0.5:
         payload["exchange_prob"] = float(run_state.exchange_prob)
+    if getattr(run_state, "deposit_timing", "inline") != "inline":
+        payload["deposit_timing"] = str(run_state.deposit_timing)
     return payload
 
 
@@ -764,6 +767,7 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         mbar_live_overlap_min=float(payload.get("mbar_live_overlap_min", 0.0)),
         move_schedule=str(payload.get("move_schedule", "composed")),
         exchange_prob=float(payload.get("exchange_prob", 0.5)),
+        deposit_timing=str(payload.get("deposit_timing", "inline")),
     )
     bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
     return run_state, bias_graph
@@ -1102,6 +1106,7 @@ class OneOPESCheckpointManager:
                     "exchange_round": int(run_state.exchange_round),
                     "move_schedule": str(run_state.move_schedule),
                     "exchange_prob": float(run_state.exchange_prob),
+                    "deposit_timing": str(run_state.deposit_timing),
                     "target_rounds": runtime.target_rounds,
                     "world_size": self.world_size,
                     "master_seed": runtime.master_seed,

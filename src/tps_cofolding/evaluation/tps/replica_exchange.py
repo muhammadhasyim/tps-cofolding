@@ -284,6 +284,7 @@ class OneOPESRunState:
     mbar_live_overlap_min: float = 0.0
     move_schedule: str = "composed"
     exchange_prob: float = 0.5
+    deposit_timing: str = "inline"
 
 
 @runtime_checkable
@@ -2048,6 +2049,7 @@ def _shoot_replicas_cross_batched(
     leading_ndim: int | None,
     shoot_min_frac: float = 0.0,
     reshuffle: bool = False,
+    deposit_bias: bool = True,
 ) -> None:
     """One shared shoot index ``k``; one batched suffix (or full path) for all replicas."""
     global _BATCHED_REPLICA_SHOOT_LOGGED
@@ -2150,7 +2152,7 @@ def _shoot_replicas_cross_batched(
 
     if not reactive:
         for r_idx, (rep, bias) in enumerate(zip(replicas, shooting_biases, strict=True)):
-            if bias is not None and r_idx not in batched_slots:
+            if deposit_bias and bias is not None and r_idx not in batched_slots:
                 bias.update(
                     _leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
                     mc_step,
@@ -2163,7 +2165,7 @@ def _shoot_replicas_cross_batched(
                 log_ratio=float("-inf"),
                 move=move,
             )
-        if batched_slots:
+        if deposit_bias and batched_slots:
             _deposit_shared_from_state(
                 state,
                 mc_step=mc_step,
@@ -2211,7 +2213,7 @@ def _shoot_replicas_cross_batched(
             rep.path = candidates[r_idx]
             if bias is not None and cv_new is not None:
                 rep.cv_committed = cv_new[r_idx]
-        if bias is not None and r_idx not in batched_slots:
+        if deposit_bias and bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
                 committed = cv_old[r_idx]
@@ -2230,7 +2232,7 @@ def _shoot_replicas_cross_batched(
             log_ratio=float(log_ratios[r_idx]),
             move=move,
         )
-    if batched_slots:
+    if deposit_bias and batched_slots:
         _deposit_shared_from_state(
             state,
             mc_step=mc_step,
@@ -2311,6 +2313,7 @@ def _shoot_replicas_particle_gibbs_batched(
     n_particles: int = 2,
     pg_ess_threshold: float = 0.5,
     pg_ancestor_sampling: bool = False,
+    deposit_bias: bool = True,
 ) -> None:
     """Conditional-SMC (Particle Gibbs) shoot: one batched suffix per particle.
 
@@ -2421,7 +2424,7 @@ def _shoot_replicas_particle_gibbs_batched(
             if bias is not None:
                 rep.cv_committed = cv_list[selected]
 
-        if bias is not None and r_idx not in batched_slots:
+        if deposit_bias and bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
                 committed = cv_list[0]
@@ -2442,7 +2445,7 @@ def _shoot_replicas_particle_gibbs_batched(
             move="particle_gibbs",
         )
 
-    if batched_slots:
+    if deposit_bias and batched_slots:
         _deposit_shared_from_state(
             state,
             mc_step=mc_step,
@@ -2608,6 +2611,7 @@ def init_oneopes_state(
     slot_groups: Sequence[int] | None = None,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
+    deposit_timing: str = "inline",
 ) -> OneOPESRunState:
     """Initialize walker paths and return a fresh OneOPES checkpoint state.
 
@@ -2705,6 +2709,7 @@ def init_oneopes_state(
         event_stats=[],
         move_schedule=str(move_schedule),
         exchange_prob=float(exchange_prob),
+        deposit_timing=str(deposit_timing),
     )
 
 
@@ -2802,6 +2807,7 @@ def advance_oneopes_round(
     regrow_exchange: RegrowExchangeConfig | None = None,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
+    deposit_timing: str = "inline",
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -2811,6 +2817,22 @@ def advance_oneopes_round(
         raise ValueError(
             f"mc_step {mc_step} must equal completed_round + 1 ({expected})",
         )
+    if deposit_timing not in ("inline", "end_of_round"):
+        raise ValueError(
+            f"deposit_timing must be 'inline' or 'end_of_round'; got {deposit_timing!r}",
+        )
+    if deposit_timing == "end_of_round":
+        if int(n_walkers_per_replica) != 1:
+            raise ValueError(
+                "deposit_timing='end_of_round' requires n_walkers_per_replica == 1; "
+                f"got {n_walkers_per_replica}",
+            )
+        if any(rep.auxiliary_biases for rep in state.replicas):
+            raise ValueError(
+                "deposit_timing='end_of_round' requires no replica to have "
+                "auxiliary_biases (batched shoot paths cannot suppress "
+                "per-replica composite deposits)",
+            )
 
     W = int(n_walkers_per_replica)
     shared_for_exchange = explore_bias if shared_explore else None
@@ -2882,6 +2904,7 @@ def advance_oneopes_round(
                 n_particles=n_particles,
                 pg_ess_threshold=pg_ess_threshold,
                 pg_ancestor_sampling=pg_ancestor_sampling,
+                deposit_bias=(deposit_timing == "inline"),
             )
     else:
         move = move_kind
@@ -2951,6 +2974,33 @@ def advance_oneopes_round(
                     },
                 )
 
+    if deposit_timing == "end_of_round" and do_local_move:
+        with timer.phase("deposit"):
+            for r_idx, rep in enumerate(state.replicas):
+                if r_idx in batched_slots:
+                    continue
+                bias = _shooting_bias_for_replica(rep, rep.explore_bias)
+                if bias is None or rep.cv_committed is None:
+                    continue
+                committed = rep.cv_committed
+                if isinstance(committed, torch.Tensor):
+                    bias.update(
+                        _leading_cv_for_bias(committed, leading_ndim=leading_ndim),
+                        mc_step,
+                    )
+                else:
+                    bias.update(committed, mc_step)
+            _deposit_by_bias_group(
+                state.replicas,
+                mc_step=mc_step,
+                leading_ndim=leading_ndim,
+                deposit_weight_mode=state.deposit_weight_mode,
+                replica_ladder=state.replica_ladder,
+                mbar_live_payload=state.mbar_live_payload,
+                mbar_live_ess_min=state.mbar_live_ess_min,
+                mbar_live_overlap_min=state.mbar_live_overlap_min,
+            )
+
     with timer.phase("collect"):
         _maybe_collect_replica0(
             state,
@@ -2987,6 +3037,7 @@ def _advance_shoot_stage(
     n_particles: int,
     pg_ess_threshold: float,
     pg_ancestor_sampling: bool,
+    deposit_bias: bool = True,
 ) -> str:
     """The shoot stage of one round: batched, particle-Gibbs, or per-replica."""
     W = int(n_walkers_per_replica)
@@ -3009,6 +3060,7 @@ def _advance_shoot_stage(
             n_particles=int(n_particles),
             pg_ess_threshold=float(pg_ess_threshold),
             pg_ancestor_sampling=bool(pg_ancestor_sampling),
+            deposit_bias=deposit_bias,
         )
         return "particle_gibbs"
     if (
@@ -3028,6 +3080,7 @@ def _advance_shoot_stage(
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
             reshuffle=True,
+            deposit_bias=deposit_bias,
         )
         return "reshuffle"
     if (
@@ -3049,6 +3102,7 @@ def _advance_shoot_stage(
             reactivity_fn=reactivity_fn,
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
+            deposit_bias=deposit_bias,
         )
         return "shoot"
     else:
@@ -3087,7 +3141,7 @@ def _advance_shoot_stage(
                     aux_cv_names=aux_cv_names,
                     reshuffle=do_reshuffle,
                     shoot_min_frac=shoot_min_frac,
-                    deposit_bias=r_idx not in batched_slots,
+                    deposit_bias=deposit_bias and (r_idx not in batched_slots),
                     path_mh_log_ratio_fn=path_mh_log_ratio_fn,
                     **pg_kwargs,
                     **_shoot_tempering_kwargs(replica.config),
@@ -3127,7 +3181,7 @@ def _advance_shoot_stage(
                     n_walkers=W,
                     move=move_name,
                 )
-        if batched_slots and W == 1:
+        if deposit_bias and batched_slots and W == 1:
             _deposit_shared_from_state(
                 state,
                 mc_step=mc_step,
@@ -3264,6 +3318,7 @@ def _run_oneopes_rounds(
     regrow_exchange: RegrowExchangeConfig | None = None,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
+    deposit_timing: str = "inline",
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -3307,6 +3362,7 @@ def _run_oneopes_rounds(
             regrow_exchange=regrow_exchange,
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
+            deposit_timing=deposit_timing,
         )
         if hooks is not None:
             with get_round_timer().phase("checkpoint"):
@@ -3374,6 +3430,7 @@ def run_oneopes(
     slot_groups: Sequence[int] | None = None,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
+    deposit_timing: str = "inline",
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -3399,6 +3456,7 @@ def run_oneopes(
             slot_groups=slot_groups,
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
+            deposit_timing=deposit_timing,
         )
     else:
         state = initial_state
@@ -3439,6 +3497,7 @@ def run_oneopes(
         regrow_exchange=regrow_exchange,
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
+        deposit_timing=deposit_timing,
     )
     return _oneopes_result_from_state(
         state,
@@ -3478,6 +3537,7 @@ def run_oneopes_batched(
     regrow_exchange: RegrowExchangeConfig | None = None,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
+    deposit_timing: str = "inline",
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -3512,6 +3572,7 @@ def run_oneopes_batched(
             regrow_exchange=regrow_exchange,
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
+            deposit_timing=deposit_timing,
         )
 
     configs = tuple(replica_configs)
@@ -3539,6 +3600,7 @@ def run_oneopes_batched(
             n_walkers_per_replica=W,
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
+            deposit_timing=deposit_timing,
         )
     else:
         state = initial_state
@@ -3573,6 +3635,7 @@ def run_oneopes_batched(
         regrow_exchange=regrow_exchange,
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
+        deposit_timing=deposit_timing,
     )
     return _oneopes_result_from_state(
         state,

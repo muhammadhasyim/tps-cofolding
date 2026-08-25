@@ -186,6 +186,26 @@ def test_pack_omits_default_move_schedule_and_exchange_prob() -> None:
     assert restored.exchange_prob == pytest.approx(0.5)
 
 
+def test_pack_unpack_roundtrip_deposit_timing() -> None:
+    run_state = dataclasses.replace(
+        _make_run_state(completed_round=7),
+        deposit_timing="end_of_round",
+    )
+    payload = pack_run_state_payload(run_state)
+    assert payload["deposit_timing"] == "end_of_round"
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.deposit_timing == "end_of_round"
+
+
+def test_pack_omits_default_deposit_timing() -> None:
+    """Old-checkpoint byte-compatibility: the default must not grow the payload."""
+    run_state = _make_run_state(completed_round=7)
+    payload = pack_run_state_payload(run_state)
+    assert "deposit_timing" not in payload
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.deposit_timing == "inline"
+
+
 def test_pack_unpack_roundtrip_round_level_move_counters() -> None:
     run_state = _make_run_state(completed_round=7)
     run_state.progress.n_local_rounds = 5
