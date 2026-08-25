@@ -165,6 +165,7 @@ class BoltzSamplerCore:
         compile_model: bool = False,
         compile_mode: str = "reduce-overhead",
         compile_dynamic_batch: bool = True,
+        compile_batch_pad: int | None = None,
         n_fixed_point: int = 4,
         inference_dtype: "torch.dtype | None" = None,
         quotient_space_sampling: bool = False,
@@ -189,7 +190,15 @@ class BoltzSamplerCore:
         """
         self.compile_model = compile_model
         self.compile_mode = compile_mode
-        self.compile_dynamic_batch = bool(compile_dynamic_batch)
+        if compile_batch_pad is None:
+            raw_pad = os.environ.get("TPS_COMPILE_BATCH_PAD", "").strip()
+            compile_batch_pad = int(raw_pad) if raw_pad else None
+        if compile_batch_pad is not None and int(compile_batch_pad) < 1:
+            raise ValueError(f"compile_batch_pad must be >= 1; got {compile_batch_pad}")
+        self.compile_batch_pad = int(compile_batch_pad) if compile_batch_pad is not None else None
+        # A fixed pad size is the static-shape path; the dynamic hint would
+        # prevent CUDA-graph capture of that one shape.
+        self.compile_dynamic_batch = bool(compile_dynamic_batch) and self.compile_batch_pad is None
         self.n_fixed_point = n_fixed_point
         self.inference_dtype = inference_dtype
         self.quotient_space_sampling = quotient_space_sampling
@@ -242,6 +251,11 @@ class BoltzSamplerCore:
         # Keep masks on the same device as the score network (required for rigid align / batching).
         self.atom_mask = atom_mask.to(device=self.diffusion.device)
         self.network_condition_kwargs = network_condition_kwargs
+        # Strip once. Reuse the same tensor objects on every NFE so compile
+        # guards stay stable and we do not clone token_trans_bias per call.
+        self._forward_kwargs = _kwargs_for_preconditioned_forward(
+            dict(self.network_condition_kwargs),
+        )
         self.multiplicity = multiplicity
         self._schedule: list[StepSchedule] | None = None
         self._num_sampling_steps: int | None = None
@@ -442,8 +456,55 @@ class BoltzSamplerCore:
         """Single denoiser evaluation at ``(x_noisy, sigma)``."""
         from tps_cofolding.evaluation.nfe_accounting import increment_nfe
 
-        increment_nfe(int(batch_size))
-        sample_ids = torch.arange(batch_size, device=x_noisy.device)
+        real_batch = int(batch_size)
+        increment_nfe(real_batch)
+        x_work, sigma_work, padded_batch = self._maybe_pad_denoiser_batch(
+            x_noisy, sigma, real_batch,
+        )
+        sample_ids = torch.arange(padded_batch, device=x_work.device)
+        if self.score_provider is not None:
+            kw = dict(self.network_condition_kwargs)
+            kw.pop("steering_args", None)
+            kw.pop("multiplicity", None)
+            kwargs = dict(multiplicity=sample_ids.numel(), **kw)
+            with torch.no_grad():
+                if hasattr(self.score_provider, "denoiser_x_hat_forward"):
+                    out = self.score_provider.denoiser_x_hat_forward(
+                        x_work,
+                        sigma_work,
+                        network_condition_kwargs=kwargs,
+                    ).to(x_noisy.dtype)
+                else:
+                    out = self.score_provider.compute_denoiser(
+                        x_work,
+                        sigma_work,
+                        atom_mask=self._batched_atom_mask(padded_batch, x_work.device),
+                        network_condition_kwargs=kwargs,
+                    ).to(x_noisy.dtype)
+            return out[:real_batch]
+        kw = self._forward_kwargs
+        kwargs = dict(multiplicity=sample_ids.numel(), **kw)
+        if self.inference_dtype is not None and x_work.device.type == "cuda":
+            with torch.autocast("cuda", dtype=self.inference_dtype):
+                out = self._call_preconditioned_network_forward(
+                    x_work, sigma_work, network_condition_kwargs=kwargs
+                )
+            return out[:real_batch].to(x_noisy.dtype)
+        out = self._call_preconditioned_network_forward(
+            x_work, sigma_work, network_condition_kwargs=kwargs
+        )
+        return out[:real_batch]
+
+    def _maybe_pad_denoiser_batch(
+        self,
+        x_noisy: torch.Tensor,
+        sigma: torch.Tensor | float,
+        batch_size: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, int]:
+        """Pad coordinates and sigma to ``compile_batch_pad`` when set.
+
+        Dummy rows keep the compiled graph at one static leading dimension.
+        """
         if isinstance(sigma, (int, float)):
             sigma_t = torch.full(
                 (batch_size,),
@@ -459,36 +520,19 @@ class BoltzSamplerCore:
                 raise ValueError(
                     f"sigma batch {sigma_t.shape[0]} != coordinate batch {batch_size}"
                 )
-        if self.score_provider is not None:
-            kw = dict(self.network_condition_kwargs)
-            kw.pop("steering_args", None)
-            kw.pop("multiplicity", None)
-            kwargs = dict(multiplicity=sample_ids.numel(), **kw)
-            with torch.no_grad():
-                if hasattr(self.score_provider, "denoiser_x_hat_forward"):
-                    return self.score_provider.denoiser_x_hat_forward(
-                        x_noisy,
-                        sigma_t,
-                        network_condition_kwargs=kwargs,
-                    ).to(x_noisy.dtype)
-                return self.score_provider.compute_denoiser(
-                    x_noisy,
-                    sigma_t,
-                    atom_mask=self._batched_atom_mask(batch_size, x_noisy.device),
-                    network_condition_kwargs=kwargs,
-                ).to(x_noisy.dtype)
-        kw = _kwargs_for_preconditioned_forward(dict(self.network_condition_kwargs))
-        kw.pop("multiplicity", None)
-        kwargs = dict(multiplicity=sample_ids.numel(), **kw)
-        if self.inference_dtype is not None and x_noisy.device.type == "cuda":
-            with torch.autocast("cuda", dtype=self.inference_dtype):
-                out = self._call_preconditioned_network_forward(
-                    x_noisy, sigma_t, network_condition_kwargs=kwargs
-                )
-            return out.to(x_noisy.dtype)
-        return self._call_preconditioned_network_forward(
-            x_noisy, sigma_t, network_condition_kwargs=kwargs
+        pad = self.compile_batch_pad
+        if pad is None or batch_size >= pad:
+            return x_noisy, sigma_t, batch_size
+        n_pad = pad - batch_size
+        x_pad = torch.cat(
+            [x_noisy, x_noisy.new_zeros((n_pad, *x_noisy.shape[1:]))],
+            dim=0,
         )
+        sigma_pad = torch.cat(
+            [sigma_t, sigma_t.new_zeros((n_pad,))],
+            dim=0,
+        )
+        return x_pad, sigma_pad, pad
 
     def _velocity_from_denoise(
         self,
@@ -1027,12 +1071,9 @@ class BoltzSamplerCore:
                 "guide_fn is only defined for stochastic_heun "
                 f"(got sampling_solver={self.sampling_solver!r})"
             )
-        traj = [atom_coords]
-        eps_list: list[torch.Tensor] = []
-        r_list: list[torch.Tensor] = []
-        t_list: list[torch.Tensor] = []
-        meta_list: list[dict[str, Any]] = []
-        x = atom_coords
+        n_steps = int(end_step) - int(start_step)
+        if n_steps < 0:
+            raise ValueError(f"end_step {end_step} < start_step {start_step}")
         # Stochastic Heun is a reverse-SDE integrator: Haar/translation aug
         # would make the Gaussian RN conditional on a random frame.
         identity_aug = self.sampling_solver in STOCHASTIC_HEUN_SOLVERS
@@ -1041,7 +1082,14 @@ class BoltzSamplerCore:
             if identity_aug
             else self.single_forward_step
         )
-        for s in range(start_step, end_step):
+        traj_buf = atom_coords.new_empty((n_steps + 1, *atom_coords.shape))
+        traj_buf[0] = atom_coords
+        eps_buf = atom_coords.new_empty((n_steps, *atom_coords.shape)) if n_steps else None
+        r_buf: torch.Tensor | None = None
+        t_buf: torch.Tensor | None = None
+        meta_list: list[dict[str, Any]] = []
+        x = atom_coords
+        for i, s in enumerate(range(start_step, end_step)):
             extra_shift = None if guide_fn is None else guide_fn(x, s)
             out = step_fn(
                 x,
@@ -1052,10 +1100,18 @@ class BoltzSamplerCore:
                 extra_shift=extra_shift,
             )
             x, eps, rr, tr, meta = out[:5]
-            traj.append(x)
-            eps_list.append(eps)
+            traj_buf[i + 1] = x
+            if eps_buf is not None:
+                eps_buf[i] = eps
             if not identity_aug:
-                r_list.append(rr)
-                t_list.append(tr)
+                if r_buf is None:
+                    r_buf = rr.new_empty((n_steps, *rr.shape))
+                    t_buf = tr.new_empty((n_steps, *tr.shape))
+                r_buf[i] = rr
+                t_buf[i] = tr
             meta_list.append(meta)
+        traj = [traj_buf[i] for i in range(n_steps + 1)]
+        eps_list = [eps_buf[i] for i in range(n_steps)] if eps_buf is not None else []
+        r_list = [r_buf[i] for i in range(n_steps)] if r_buf is not None else []
+        t_list = [t_buf[i] for i in range(n_steps)] if t_buf is not None else []
         return traj, eps_list, r_list, t_list, meta_list

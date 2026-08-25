@@ -261,7 +261,7 @@ class OneOPESProgress:
 
 @dataclass
 class OneOPESRunState:
-    """Checkpointable OneOPES runner state between MC rounds."""
+    """Checkpointable replica-exchange runner state between MC rounds."""
 
     replicas: list[ReplicaState]
     completed_round: int
@@ -280,7 +280,7 @@ class OneOPESRunState:
 
 @runtime_checkable
 class RoundHooks(Protocol):
-    """Optional callbacks invoked around each OneOPES MC round."""
+    """Optional callbacks invoked around each replica-exchange MC round."""
 
     def before_round(self, mc_step: int, is_final: bool) -> None: ...
 
@@ -1881,6 +1881,63 @@ def _warn_once_if_chunked(n_replicas: int, n_chunks: int) -> None:
     )
 
 
+def _generate_path_local(
+    kernel: TPSForwardKernel,
+    *,
+    batch_size: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+) -> TPSPath:
+    """Chunked ``generate_path`` without distributed or row-RNG wrappers."""
+    r = int(batch_size)
+    cap = cross_replica_shoot_batch_cap()
+    timer = get_round_timer()
+    if r <= cap:
+        timer.count("path_chunks", 1)
+        return kernel.generate_path(
+            batch_size=r,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+    chunks: list[TPSPath] = []
+    for start in range(0, r, cap):
+        end = min(start + cap, r)
+        chunks.append(
+            kernel.generate_path(
+                batch_size=end - start,
+                score_scale=score_scale[start:end],
+                noise_scale=noise_scale[start:end],
+            ),
+        )
+    timer.count("path_chunks", len(chunks))
+    _warn_once_if_chunked(r, len(chunks))
+    return concat_paths_along_batch(chunks)
+
+
+def _generate_path_chunked(
+    kernel: TPSForwardKernel,
+    *,
+    batch_size: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
+) -> TPSPath:
+    """``generate_path`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
+    from tps_cofolding.evaluation.tps.row_rng import row_rng_context
+
+    ctx = nullcontext()
+    if master_seed is not None and mc_step is not None:
+        ctx = row_rng_context(master_seed, int(mc_step), 0)
+    with ctx:
+        return _generate_path_local(
+            kernel,
+            batch_size=batch_size,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+
+
 def _generate_suffix_local(
     kernel: TPSForwardKernel,
     x_k: torch.Tensor,
@@ -1973,61 +2030,80 @@ def _shoot_replicas_cross_batched(
     reactivity_fn: Callable[[list[float]], bool] | None,
     leading_ndim: int | None,
     shoot_min_frac: float = 0.0,
+    reshuffle: bool = False,
 ) -> None:
-    """One shared shoot index ``k``; one batched suffix for all replicas."""
+    """One shared shoot index ``k``; one batched suffix (or full path) for all replicas."""
     global _BATCHED_REPLICA_SHOOT_LOGGED
     replicas = state.replicas
     r = len(replicas)
     batched_slots = batched_deposit_slots(replicas)
+    move = "reshuffle" if reshuffle else "shoot"
     if not _BATCHED_REPLICA_SHOOT_LOGGED:
         logger.info(
-            "OneOPES: batching cross-replica generate_suffix (n_replicas=%d, shared shoot index)",
+            "OneOPES: batching cross-replica %s (n_replicas=%d%s)",
+            "generate_path" if reshuffle else "generate_suffix",
             r,
+            "" if reshuffle else ", shared shoot index",
         )
         _BATCHED_REPLICA_SHOOT_LOGGED = True
-    L = replicas[0].path.n_steps
-    k = (
-        _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
-        if L > 1
-        else max(L, 0)
-    )
-
-    x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
+    device = replicas[0].path.trajectory.device
     score_scale = torch.tensor(
         [float(rep.config.score_scale) for rep in replicas],
-        device=x_k.device,
+        device=device,
         dtype=torch.float64,
     )
     noise_scale = torch.tensor(
         [float(rep.config.noise_scale) for rep in replicas],
-        device=x_k.device,
+        device=device,
         dtype=torch.float64,
     )
     _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
     _master_seed = int(_raw_seed) if _raw_seed else None
-    suffix = _generate_suffix_chunked(
-        kernel,
-        x_k,
-        start_step=k,
-        score_scale=score_scale,
-        noise_scale=noise_scale,
-        mc_step=mc_step,
-        master_seed=_master_seed,
-    )
+    if reshuffle:
+        k = 0
+        suffix = _generate_path_chunked(
+            kernel,
+            batch_size=r,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=mc_step,
+            master_seed=_master_seed,
+        )
+        candidate_sigmas = _sigmas_list(suffix)
+        x_k = replicas[0].path.terminal
+    else:
+        L = replicas[0].path.n_steps
+        k = (
+            _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
+            if L > 1
+            else max(L, 0)
+        )
+
+        x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
+        score_scale = score_scale.to(device=x_k.device)
+        noise_scale = noise_scale.to(device=x_k.device)
+        suffix = _generate_suffix_chunked(
+            kernel,
+            x_k,
+            start_step=k,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=mc_step,
+            master_seed=_master_seed,
+        )
+        suffix_sigmas = _sigmas_list(suffix)
+        prefix_sigmas = _sigmas_list(replicas[0].path)
+        candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
     if suffix.trajectory.shape[1] != r:
         raise RuntimeError(
-            f"batched generate_suffix returned walker dim {suffix.trajectory.shape[1]} "
-            f"!= n_replicas {r}",
+            f"batched generate_{'path' if reshuffle else 'suffix'} returned walker dim "
+            f"{suffix.trajectory.shape[1]} != n_replicas {r}",
         )
 
     shooting_biases = [
         _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
     ]
 
-    # Shared sigma ladder for this k (identical schedule across replicas).
-    suffix_sigmas = _sigmas_list(suffix)
-    prefix_sigmas = _sigmas_list(replicas[0].path)
-    candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
     reactive = _is_reactive(
         candidate_sigmas,
         sigma_a_range=_DEFAULT_SIGMA_A,
@@ -2068,6 +2144,7 @@ def _shoot_replicas_cross_batched(
                 replica_idx=r_idx,
                 accepted=False,
                 log_ratio=float("-inf"),
+                move=move,
             )
         if batched_slots:
             _deposit_shared_from_state(
@@ -2080,7 +2157,10 @@ def _shoot_replicas_cross_batched(
     candidates: list[TPSPath] = []
     for r_idx, rep in enumerate(replicas):
         suffix_i = batched_suffix_for_replica(suffix, r_idx)
-        candidates.append(_splice_path(rep.path, suffix_i, k))
+        if reshuffle:
+            candidates.append(suffix_i)
+        else:
+            candidates.append(_splice_path(rep.path, suffix_i, k))
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)  # (R, N, 3)
     basin_ok = [True] * r
@@ -2131,6 +2211,7 @@ def _shoot_replicas_cross_batched(
             replica_idx=r_idx,
             accepted=accepted,
             log_ratio=float(log_ratios[r_idx]),
+            move=move,
         )
     if batched_slots:
         _deposit_shared_from_state(
@@ -2672,7 +2753,7 @@ def advance_oneopes_round(
     _ = dist_shoot
 
     with timer.phase("shoot"):
-        _advance_shoot_stage(
+        move = _advance_shoot_stage(
             state,
             mc_step=mc_step,
             kernel=kernel,
@@ -2693,6 +2774,7 @@ def advance_oneopes_round(
             pg_ess_threshold=pg_ess_threshold,
             pg_ancestor_sampling=pg_ancestor_sampling,
         )
+    timer.note(move=move)
 
     if exchange_interval > 0 and mc_step % exchange_interval == 0:
         with timer.phase("exchange"):
@@ -2795,7 +2877,7 @@ def _advance_shoot_stage(
     n_particles: int,
     pg_ess_threshold: float,
     pg_ancestor_sampling: bool,
-) -> None:
+) -> str:
     """The shoot stage of one round: batched, particle-Gibbs, or per-replica."""
     W = int(n_walkers_per_replica)
     if (
@@ -2818,7 +2900,27 @@ def _advance_shoot_stage(
             pg_ess_threshold=float(pg_ess_threshold),
             pg_ancestor_sampling=bool(pg_ancestor_sampling),
         )
-    elif (
+        return "particle_gibbs"
+    if (
+        do_reshuffle
+        and not particle_gibbs
+        and path_mh_log_ratio_fn is None
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
+    ):
+        _shoot_replicas_cross_batched(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=cv_fn,
+            rng=rng,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            leading_ndim=leading_ndim,
+            shoot_min_frac=shoot_min_frac,
+            reshuffle=True,
+        )
+        return "reshuffle"
+    if (
         not particle_gibbs
         and not do_reshuffle
         and path_mh_log_ratio_fn is None
@@ -2838,6 +2940,7 @@ def _advance_shoot_stage(
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
         )
+        return "shoot"
     else:
         if do_reshuffle:
             move_name = "reshuffle"
@@ -2920,6 +3023,7 @@ def _advance_shoot_stage(
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
             )
+        return move_name
 
 
 def _cv_floats(cv: CVValue | None, *, n: int = 2) -> list[float] | None:

@@ -184,6 +184,11 @@ def build_boltz_eval_session(
         inference_dtype=boltz_inference_dtype,
         compile_model=bool(sys_cfg.get("boltz_compile", False)),
         compile_mode=str(sys_cfg.get("boltz_compile_mode", "reduce-overhead")),
+        compile_batch_pad=(
+            int(sys_cfg["boltz_compile_batch_pad"])
+            if sys_cfg.get("boltz_compile_batch_pad") is not None
+            else None
+        ),
         denoiser_variant=resolve_denoiser_variant(sys_cfg),
         boltz_all_atom=boltz_all_atom,
         extend_all_atom=extend_all_atom,

@@ -82,6 +82,12 @@ class RoundPhaseTimer:
     _pending: list[tuple[str, Any, Any, float]] = field(default_factory=list)
     _wall_only: dict[str, PhaseStats] = field(default_factory=dict)
     _counters: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    _notes: dict[str, Any] = field(default_factory=dict)
+
+    def note(self, **kwargs: Any) -> None:
+        """Attach per-round tags (``move``, etc.) folded into ``finish_round``."""
+        if self.enabled:
+            self._notes.update(kwargs)
 
     @contextlib.contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -143,10 +149,12 @@ class RoundPhaseTimer:
         top_level = [s for name, s in stats.items() if name not in NESTED_PHASES]
         record["round_device_ms"] = round(sum(s.device_ms for s in top_level), 4)
         record["round_wall_ms"] = round(sum(s.wall_ms for s in top_level), 4)
+        record.update(self._notes)
         record.update(extra)
         self._pending.clear()
         self._wall_only.clear()
         self._counters.clear()
+        self._notes.clear()
         self.rounds.append(record)
         self._append_jsonl(record)
         return record

@@ -50,3 +50,6 @@
 [submodule "third_party/afsample3"]
 	path = third_party/afsample3
 	url = https://github.com/wallnerlab/afsample3.git
+[submodule "third_party/so3lr"]
+	path = third_party/so3lr
+	url = https://github.com/general-molecular-simulations/so3lr

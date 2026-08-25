@@ -90,3 +90,28 @@ def test_dynamic_hint_collapses_a_round_onto_one_compile() -> None:
     dynamic = _compiles_for(ROUND_BATCH_SIZES, hint=True)
     assert static > 1, "expected a static compile to recapture on each new batch size"
     assert dynamic == 1
+
+
+def test_compile_batch_pad_disables_dynamic_hint() -> None:
+    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
+    core.compile_dynamic_batch = True
+    core.compile_batch_pad = 8
+    # Mirror __init__: a fixed pad is the static-shape path.
+    core.compile_dynamic_batch = bool(True) and core.compile_batch_pad is None
+    x = torch.randn(2, 3, 3)
+    BoltzSamplerCore._hint_dynamic_batch(core, x)
+    assert _dynamic_dims(x) == set()
+
+
+def test_maybe_pad_denoiser_batch_pads_leading_dim() -> None:
+    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
+    core.compile_batch_pad = 8
+    x = torch.randn(3, 4, 3)
+    x_pad, sigma_pad, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(
+        core, x, 0.5, 3,
+    )
+    assert padded == 8
+    assert x_pad.shape == (8, 4, 3)
+    assert sigma_pad.shape == (8,)
+    assert torch.equal(x_pad[:3], x)
+    assert torch.count_nonzero(x_pad[3:]) == 0

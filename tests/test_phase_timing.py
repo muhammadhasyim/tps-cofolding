@@ -34,8 +34,20 @@ def test_disabled_timer_records_nothing() -> None:
     with timer.phase("shoot"):
         pass
     timer.count("chunks", 4)
+    timer.note(move="shoot")
     assert timer.finish_round(1) is None
     assert timer.rounds == []
+
+
+def test_enabled_timer_records_move_note() -> None:
+    timer = RoundPhaseTimer(enabled=True)
+    with timer.phase("shoot"):
+        pass
+    timer.note(move="reshuffle")
+    record = timer.finish_round(1, wall_s=0.5)
+    assert record is not None
+    assert record["move"] == "reshuffle"
+    assert record["wall_s"] == 0.5
 
 
 def test_enabled_timer_splits_phases_and_resets_between_rounds() -> None:
@@ -193,4 +205,5 @@ def test_advance_round_records_every_active_phase() -> None:
 
     assert record is not None
     assert {"shoot", "exchange", "collect"} <= set(record["phases"])
+    assert record["move"] == "shoot"
     assert torch.is_tensor(state.replicas[0].path.trajectory)

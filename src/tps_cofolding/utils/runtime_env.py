@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,21 @@ def apply_campaign_cuda_alloc_conf(sde_cfg: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _persistent_compile_cache_defaults() -> tuple[tuple[str, str], ...]:
+    """Repo-local inductor/triton caches so ``torch.compile`` is paid once."""
+    from tps_cofolding.paths import repo_root
+
+    cache_root = Path(os.environ.get("TPS_COFOLDING_CACHE_ROOT", repo_root() / ".cache"))
+    inductor = cache_root / "torchinductor"
+    triton = cache_root / "triton"
+    inductor.mkdir(parents=True, exist_ok=True)
+    triton.mkdir(parents=True, exist_ok=True)
+    return (
+        ("TORCHINDUCTOR_CACHE_DIR", str(inductor)),
+        ("TRITON_CACHE_DIR", str(triton)),
+    )
+
+
 def configure_runtime_defaults() -> dict[str, str]:
     """Apply convenience env defaults via ``setdefault`` (never overrides).
 
@@ -83,7 +99,8 @@ def configure_runtime_defaults() -> dict[str, str]:
     useful for debug logging and tests.
     """
     applied: dict[str, str] = {}
-    for name, default in _CONVENIENCE_DEFAULTS:
+    defaults = _CONVENIENCE_DEFAULTS + _persistent_compile_cache_defaults()
+    for name, default in defaults:
         if name == "PYTORCH_CUDA_ALLOC_CONF" and _cuda_alloc_conf_already_set():
             continue
         if name not in os.environ:

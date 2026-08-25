@@ -105,6 +105,7 @@ def compile_status(core: Any) -> dict[str, Any]:
         "compile_requested": compiled is not None,
         "compile_mode": getattr(core, "compile_mode", None),
         "compile_dynamic_batch": getattr(core, "compile_dynamic_batch", None),
+        "compile_batch_pad": getattr(core, "compile_batch_pad", None),
         "cudagraphs_config_default": cudagraphs_config_default(),
         "cudagraphs_recorded": cudagraphs_recorded(),
         "sampling_solver": getattr(core, "sampling_solver", None),

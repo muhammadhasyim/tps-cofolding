@@ -217,10 +217,14 @@ def test_seed_all_differs_for_different_seeds():
 def test_configure_runtime_defaults_sets_missing_only(monkeypatch):
     monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
     monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
+    monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
+    monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
 
     applied = runtime_env.configure_runtime_defaults()
     assert applied["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:True"
     assert applied["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "1"
+    assert "torchinductor" in applied["TORCHINDUCTOR_CACHE_DIR"]
+    assert "triton" in applied["TRITON_CACHE_DIR"]
 
     applied_again = runtime_env.configure_runtime_defaults()
     assert applied_again == {}

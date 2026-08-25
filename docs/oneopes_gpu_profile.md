@@ -134,13 +134,32 @@ percent of round time at 100% GPU idle.
 
 ## Phase ledger
 
-Record one benchmark run per phase here, so each claimed factor is backed by a
-measurement rather than the estimate it started as.
+Every number in this table comes from a SLURM cell. Local wall-clock next to
+the gl053 burners is not a measurement. MW cells write
+`outputs/class_ladder_mw_r0x10_pace100_occ_only_n50k/<sys>/mw_r0x10/phase_timing.jsonl`
+when submitted via `submit_class_ladder_mw.sh`.
 
 | Phase | Change | wall ms/round | device ms/round | gap ms/round | Notes |
 |-------|--------|---------------|-----------------|--------------|-------|
-| 0 | baseline | | | | fill from `summary.json` |
-| 1 | per-step cost | | | | |
-| 2 | second GPU | | | | |
-| 3 | bubbles removed | | | | |
-| 4 | bf16 / fewer NFE | | | | ship only on FES + ESS/n parity |
+| 0 | baseline (serial reshuffle, fp32, einsum attn) | ~75000 | | | live mek1 MW, 2026-08-25, L40S, B=148. Confirm shoot/reshuffle split from `move` in jsonl |
+| 1 | batched reshuffle (`generate_path` at B=R) | | | | correctness: `tests/test_batched_reshuffle.py`. Expected ~2x mean |
+| 2 | `boltz_inference_dtype: bfloat16` | | | | ships on FES + ESS/n parity vs fp32 (chignolin/cryptic) |
+| 3 | SDPA token attention | | | | allclose vs einsum: `tests/test_attention_pair_bias_sdpa.py` |
+| 4 | static pad + cached kwargs + prealloc traj | | | | `TPS_COMPILE_BATCH_PAD`; expected 1.2-1.4x |
+| 5 | 4-GPU `TPS_DDP_SHOOT` (decision) | | | | remaining gap to ~3 s/round; see below |
+
+## Phase 5: DDP row-sharding
+
+Phases 1-4 are expected to land around 9-14 s/round on one L40S. The 0.1 s/step
+target at B=148 and L=32 is 3.2 s/round and needs ~1200 row-NFE/s. That last
+factor is not a single-GPU lever.
+
+`src/tps_cofolding/evaluation/tps/distributed_shoot.py` already shards shoot
+rows across ranks (`replica_shard_indices`) when `WORLD_SIZE > 1` and
+`TPS_DDP_SHOOT` is unset-or-true. Running each MW cell with `--gres=gpu:4`
+divides 148 rows four ways and should put the round near 2.5-4 s.
+
+Do not flip this on while `QOSMaxGRESPerUser` is binding on `l40s_public` and
+`a100_chemistry`. Measure Phases 1-4 on the existing 1-GPU cells first. If the
+ledger is still above ~8 s/round after those land, submit one 4-GPU mek1 cell
+and compare `phase_timing.jsonl` before expanding.

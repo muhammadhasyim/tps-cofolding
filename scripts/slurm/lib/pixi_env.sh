@@ -5,7 +5,7 @@
 #   ROOT="${SLURM_SUBMIT_DIR:-$(pwd)}"
 #   source "${ROOT}/scripts/slurm/lib/pixi_env.sh"
 #   PIXI="pixi run --frozen -e ${TPS_COFOLDING_PIXI_ENV}"
-#   ${PIXI} tps-cofolding suite ...
+#   ${PIXI} tps-cofolding study replica-exchange ...
 
 ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}}"
 # shellcheck source=scripts/pixi/env.sh
@@ -19,6 +19,7 @@ export XDG_CACHE_HOME="${ROOT}/.cache/xdg"
 export TORCH_HOME="${ROOT}/.cache/torch"
 export HF_HOME="${ROOT}/.cache/huggingface"
 export TRITON_CACHE_DIR="${ROOT}/.cache/triton"
+export TORCHINDUCTOR_CACHE_DIR="${ROOT}/.cache/torchinductor"
 export TORCH_EXTENSIONS_DIR="${ROOT}/.cache/torch_extensions"
 export WANDB_DIR="${ROOT}/.cache/wandb"
 export PIXI_HOME="${PIXI_HOME:-${ROOT}/.pixi-home}"

@@ -289,6 +289,7 @@ def build_boltz_inference_session(
     inference_dtype: "torch.dtype | None" = None,
     compile_model: bool = False,
     compile_mode: str = "reduce-overhead",
+    compile_batch_pad: int | None = None,
     use_msa_server: bool = False,
     msa_server_url: str = "https://api.colabfold.com",
     boltz_prep_disk_max_entries: int = 0,
@@ -532,6 +533,7 @@ def build_boltz_inference_session(
         inference_dtype=inference_dtype,
         compile_model=compile_model,
         compile_mode=compile_mode,
+        compile_batch_pad=compile_batch_pad,
         sampling_solver=sampling_solver,
     )
     core.build_schedule(diffusion_steps)
@@ -739,6 +741,7 @@ def build_boltz_inference_bundle_given_model(
     inference_dtype: "torch.dtype | None" = None,
     compile_model: bool = False,
     compile_mode: str = "reduce-overhead",
+    compile_batch_pad: int | None = None,
     use_msa_server: bool = False,
     msa_server_url: str = "https://api.colabfold.com",
     boltz_prep_disk_max_entries: int = 0,
@@ -860,6 +863,7 @@ def build_boltz_inference_bundle_given_model(
         inference_dtype=inference_dtype,
         compile_model=compile_model,
         compile_mode=compile_mode,
+        compile_batch_pad=compile_batch_pad,
         sampling_solver=sampling_solver,
     )
     core.build_schedule(diffusion_steps)

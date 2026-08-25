@@ -746,6 +746,9 @@ def derive_mw_campaign(
     fes.setdefault("estimators", ["per_replica", "mbar"])
     study["fes"] = fes
     out["study"] = study
+    system = dict(out.get("system") or {})
+    system["boltz_inference_dtype"] = "bfloat16"
+    out["system"] = system
     return out
 
 
