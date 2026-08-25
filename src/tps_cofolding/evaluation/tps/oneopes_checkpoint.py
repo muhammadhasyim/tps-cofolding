@@ -59,6 +59,8 @@ except ImportError:
         n_exchange: int = 0
         n_exchange_accepted: int = 0
         per_replica: list[dict[str, int]] = field(default_factory=list)
+        n_local_rounds: int = 0
+        n_exchange_rounds: int = 0
 
     @dataclass
     class OneOPESRunState:
@@ -503,6 +505,8 @@ def _serialize_progress(progress: OneOPESProgress) -> dict[str, Any]:
         "n_exchange": int(progress.n_exchange),
         "n_exchange_accepted": int(progress.n_exchange_accepted),
         "per_replica": list(progress.per_replica),
+        "n_local_rounds": int(progress.n_local_rounds),
+        "n_exchange_rounds": int(progress.n_exchange_rounds),
     }
 
 
@@ -513,6 +517,8 @@ def _deserialize_progress(data: dict[str, Any]) -> OneOPESProgress:
         n_exchange=int(data.get("n_exchange", 0)),
         n_exchange_accepted=int(data.get("n_exchange_accepted", 0)),
         per_replica=list(data.get("per_replica", [])),
+        n_local_rounds=int(data.get("n_local_rounds", 0)),
+        n_exchange_rounds=int(data.get("n_exchange_rounds", 0)),
     )
 
 

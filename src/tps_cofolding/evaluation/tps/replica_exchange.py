@@ -257,6 +257,12 @@ class OneOPESProgress:
     n_exchange: int
     n_exchange_accepted: int
     per_replica: list[dict[str, int]]
+    #: Rounds in which the local-move stage (shoot or reshuffle) actually ran.
+    n_local_rounds: int = 0
+    #: Rounds in which the exchange sweep and/or the regrow sweep actually
+    #: ran (incremented once per round even if both fired, e.g. under
+    #: ``move_schedule="composed"``).
+    n_exchange_rounds: int = 0
 
 
 @dataclass
@@ -2845,6 +2851,7 @@ def advance_oneopes_round(
     _ = dist_shoot
 
     if do_local_move:
+        state.progress.n_local_rounds += 1
         with timer.phase("shoot"):
             move = _advance_shoot_stage(
                 state,
@@ -2870,6 +2877,9 @@ def advance_oneopes_round(
     else:
         move = move_kind
     timer.note(move=move)
+
+    if do_exchange_sweep or (regrow_exchange is not None and do_regrow_sweep):
+        state.progress.n_exchange_rounds += 1
 
     if do_exchange_sweep:
         with timer.phase("exchange"):
@@ -3169,6 +3179,8 @@ def format_mc_round_progress(
         f"n_exchange={progress.n_exchange}",
         f"n_exchange_accepted={progress.n_exchange_accepted}",
         f"swap={swap_frac:.2f}",
+        f"local_rounds={progress.n_local_rounds}",
+        f"exchange_rounds={progress.n_exchange_rounds}",
     ]
     if recent_swap is not None:
         parts.append(f"swap_recent={recent_swap:.2f}")

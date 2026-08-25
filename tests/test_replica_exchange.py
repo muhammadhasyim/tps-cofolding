@@ -589,3 +589,92 @@ def test_draw_round_move_invalid_exchange_prob_raises(exchange_prob: float) -> N
             move_schedule="mixture",
             exchange_prob=exchange_prob,
         )
+
+
+def _mixture_state(n_replicas: int = 3):
+    kernel = LoopFakeKernel()
+    shared = MockBias(scale=0.1)
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        tuple(ReplicaConfig(kbt=1.0, bias_scale=float(i + 1)) for i in range(n_replicas)),
+        explore_biases=tuple(
+            ScaledExploreBias(shared, bias_scale=float(i + 1)) for i in range(n_replicas)
+        ),
+    )
+    return kernel, state
+
+
+def test_advance_oneopes_round_mixture_counts_local_and_exchange_rounds() -> None:
+    """Without regrow_exchange, mixture rounds are exactly local xor exchange."""
+    kernel, state = _mixture_state()
+    rng = random.Random(42)
+    n_rounds = 40
+    for mc_step in range(1, n_rounds + 1):
+        advance_oneopes_round(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            reshuffle_prob=0.3,
+            move_schedule="mixture",
+            exchange_prob=0.4,
+            rng=rng,
+            collect_replica0_interval=1,
+        )
+    assert state.completed_round == n_rounds
+    progress = state.progress
+    assert progress.n_local_rounds + progress.n_exchange_rounds == n_rounds
+    # The seed/probabilities above must exercise both branches; otherwise the
+    # equality above would be a vacuous (all-one-kind) pass.
+    assert progress.n_local_rounds > 0
+    assert progress.n_exchange_rounds > 0
+
+
+def test_advance_oneopes_round_composed_local_and_exchange_can_both_fire() -> None:
+    """Composed mode: local move always runs; exchange runs on its own interval."""
+    kernel, state = _mixture_state()
+    rng = random.Random(7)
+    n_rounds = 6
+    for mc_step in range(1, n_rounds + 1):
+        advance_oneopes_round(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=1,
+            reactivity_fn=_always_reactive,
+            move_schedule="composed",
+            rng=rng,
+            collect_replica0_interval=1,
+        )
+    progress = state.progress
+    assert progress.n_local_rounds >= 0
+    assert progress.n_exchange_rounds >= 0
+    # composed mode: local-move stage runs every round, exchange_interval=1
+    # runs the exchange sweep every round too -> both counters equal n_rounds,
+    # confirming composed-mode double-counting (not mutual exclusion).
+    assert progress.n_local_rounds == n_rounds
+    assert progress.n_exchange_rounds == n_rounds
+
+
+def test_format_mc_round_progress_includes_round_level_counters() -> None:
+    progress = OneOPESProgress(
+        n_shoot=5,
+        n_shoot_accepted=2,
+        n_exchange=3,
+        n_exchange_accepted=1,
+        per_replica=[],
+        n_local_rounds=4,
+        n_exchange_rounds=2,
+    )
+    line = format_mc_round_progress(
+        progress,
+        mc_step=6,
+        elapsed_s=1.0,
+        n_replica0_samples=1,
+    )
+    assert "local_rounds=4" in line
+    assert "exchange_rounds=2" in line

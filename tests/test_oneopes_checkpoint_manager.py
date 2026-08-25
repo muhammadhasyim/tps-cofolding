@@ -186,6 +186,29 @@ def test_pack_omits_default_move_schedule_and_exchange_prob() -> None:
     assert restored.exchange_prob == pytest.approx(0.5)
 
 
+def test_pack_unpack_roundtrip_round_level_move_counters() -> None:
+    run_state = _make_run_state(completed_round=7)
+    run_state.progress.n_local_rounds = 5
+    run_state.progress.n_exchange_rounds = 2
+    payload = pack_run_state_payload(run_state)
+    assert payload["progress"]["n_local_rounds"] == 5
+    assert payload["progress"]["n_exchange_rounds"] == 2
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.progress.n_local_rounds == 5
+    assert restored.progress.n_exchange_rounds == 2
+
+
+def test_unpack_old_style_progress_payload_defaults_round_counters_to_zero() -> None:
+    """Checkpoints written before this field existed must still load."""
+    run_state = _make_run_state(completed_round=7)
+    payload = pack_run_state_payload(run_state)
+    payload["progress"].pop("n_local_rounds", None)
+    payload["progress"].pop("n_exchange_rounds", None)
+    restored, _bias = unpack_run_state_payload(payload)
+    assert restored.progress.n_local_rounds == 0
+    assert restored.progress.n_exchange_rounds == 0
+
+
 def test_staging_failure_leaves_previous_generation_loadable(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     gen1 = _save(manager, _make_run_state(completed_round=5))

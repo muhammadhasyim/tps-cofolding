@@ -187,6 +187,59 @@ def test_per_round_host_reads_do_not_scale_with_replica_count() -> None:
     assert large == small
 
 
+def test_finish_round_and_summary_tolerate_single_phase_mixture_rounds() -> None:
+    """Mixture rounds where a round runs only local-move or only exchange must
+    not crash finish_round/summary, and must produce sane (non-negative,
+    finite) aggregates even though "shoot"/"exchange" are missing from some
+    rounds' ``phases`` dicts.
+    """
+    kernel = LoopFakeKernel()
+    state = _oneopes_state(3, kernel)
+    rng = random.Random(3)
+    n_rounds = 20
+    with phase_timing_enabled() as timer:
+        for mc_step in range(1, n_rounds + 1):
+            advance_oneopes_round(
+                state,
+                mc_step=mc_step,
+                kernel=kernel,
+                cv_fn=_terminal_x_cv,
+                exchange_interval=0,
+                reactivity_fn=_always_reactive,
+                reshuffle_prob=0.3,
+                move_schedule="mixture",
+                exchange_prob=0.4,
+                rng=rng,
+                collect_replica0_interval=1,
+            )
+            record = timer.finish_round(mc_step)
+            assert record is not None
+            # Each mixture round runs exactly one of {"shoot"/"reshuffle" via
+            # the "shoot" phase (which may also record the nested "deposit"
+            # phase), "exchange"} plus the always-on "collect".
+            assert set(record["phases"]) <= {"shoot", "deposit", "exchange", "collect"}
+            assert "collect" in record["phases"]
+
+    # Confirm the run actually mixed phases across rounds (not a vacuous
+    # single-branch pass): some rounds ran "shoot", others ran "exchange".
+    phase_sets = [frozenset(r["phases"]) for r in timer.rounds]
+    assert any("shoot" in s for s in phase_sets)
+    assert any("exchange" in s for s in phase_sets)
+    assert len(timer.rounds) == n_rounds
+
+    summary = timer.summary()
+    assert set(summary) <= {"shoot", "deposit", "exchange", "collect"}
+    for name, stats in summary.items():
+        for key in ("device_ms_per_round", "wall_ms_per_round", "calls_per_round"):
+            value = stats[key]
+            assert value == value  # not NaN
+            assert value >= 0.0
+            assert value != float("inf")
+        # calls_per_round averages over every round, including rounds that
+        # skipped this phase, so it must be <= 1 (at most one call/round).
+        assert stats["calls_per_round"] <= 1.0
+
+
 def test_advance_round_records_every_active_phase() -> None:
     kernel = LoopFakeKernel()
     state = _oneopes_state(3, kernel)
