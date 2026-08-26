@@ -60,6 +60,10 @@ ONEOPES_LIKE_AUX_CVS: dict[str, tuple[str, ...]] = {
     "1a9u": ("ligand_rmsd",),
     "kinase": ("rg",),
 }
+# Spectator dump CVs (not OPES bias). Spherical ligand COM orientation
+# relative to the protein Cα COM; Nature Protocols distance×torsion analogue.
+LIGAND_ORIENTATION_DUMP_CVS: tuple[str, ...] = ("ligand_theta", "ligand_phi")
+LIGAND_ORIENTATION_SYSTEMS: frozenset[str] = frozenset({"mek1", "1a9u"})
 
 
 @dataclass(frozen=True)
@@ -204,12 +208,143 @@ def mw_yaml_path(
 DEFAULT_REGROW = {
     "mode": "guided",
     "interval": 1,
-    "pairs": [[0, -1]],
+    "pair_schedule": "staggered_neighbor",
+    "regrow_pair_batch": 12,
     "guide_lambda_cold": 0.05,
     "guide_lambda_hot": 0.0,
     "guide_sigma_window": [0.25, 0.85],
     "import_cv_tol": 0.25,
 }
+
+DEFAULT_TUBE_REGROW_TEST = {
+    # One chunk for MEK1 staggered regrow (~69 pairs → 138 rows under pad=148).
+    "regrow_pair_batch": 70,
+    "tube": {
+        "schedule": "sigma_aware",
+        "alpha": 0.8,
+        "K": 0.5,
+        "sigma_max": 1.0,
+        "sigma_min": 0.032,
+        "schedule_power": 2.0,
+    },
+}
+
+
+def tube_regrow_test_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
+    base = root if root is not None else repo_root()
+    name = _spec(system).campaign_name.replace(
+        "_stochastic_heun_dense", "_tube_regrow_test",
+    )
+    return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
+
+
+def tube_mw_exchange_test_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
+    base = root if root is not None else repo_root()
+    name = _spec(system).campaign_name.replace(
+        "_stochastic_heun_dense", "_tube_mw_exchange_test",
+    )
+    return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
+
+
+def _derive_tube_local_test_common(
+    dense: dict[str, Any],
+    *,
+    system: str,
+    campaign_suffix: str,
+    base_walkers: int,
+) -> dict[str, Any]:
+    n_base = int(base_walkers)
+    if n_base < 1:
+        raise ValueError(f"base_walkers must be >= 1; got {base_walkers}")
+    spec = _spec(system)
+    out = copy.deepcopy(dense)
+    out["name"] = spec.campaign_name.replace("_stochastic_heun_dense", campaign_suffix)
+
+    system_cfg = dict(out.get("system") or {})
+    system_cfg["boltz_inference_dtype"] = "bfloat16"
+    out["system"] = system_cfg
+
+    study = dict(out.get("study") or {})
+    study["reshuffle_prob"] = 0.0
+    study["tube_prob"] = 1.0
+    study["shoot_min_frac"] = 0.0
+    study["opes_steer_lambda"] = 0.0
+    study["tube"] = dict(DEFAULT_TUBE_REGROW_TEST["tube"])
+    checkpoint = dict(study.get("checkpoint") or {})
+    checkpoint.setdefault("interval_rounds", 100)
+    checkpoint.setdefault("keep_last", 8)
+    study["checkpoint"] = checkpoint
+    fes = dict(study.get("fes") or {})
+    model_fes = dict(fes.get("model_fes") or {})
+    model_fes["tempering_mode"] = "mw"
+    fes["model_fes"] = model_fes
+    fes.setdefault("estimators", ["per_replica", "mbar"])
+    study["fes"] = fes
+    out["study"] = study
+
+    replicas = dict(out.get("replicas") or {})
+    replicas["mode"] = "mw"
+    configs = [dict(cfg) for cfg in replicas.get("configs") or []]
+    if not configs:
+        raise ValueError("dense campaign has no replicas.configs to convert")
+    configs[0]["n_walkers"] = n_base
+    replicas["configs"] = configs
+    out["replicas"] = replicas
+
+    bias = dict(out.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    params.pop("local_explore", None)
+    params["deposit_weight_mode"] = "vanilla"
+    bias["params"] = params
+    bias["pace"] = 50
+    out["bias"] = bias
+    return out
+
+
+def derive_tube_regrow_test_campaign(
+    dense: dict[str, Any],
+    *,
+    system: str,
+    regrow_pair_batch: int = DEFAULT_TUBE_REGROW_TEST["regrow_pair_batch"],
+    base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+) -> dict[str, Any]:
+    """MW r0×N + tube-only local moves + staggered guided regrow; no PT or shoot."""
+    out = _derive_tube_local_test_common(
+        dense,
+        system=system,
+        campaign_suffix="_tube_regrow_test",
+        base_walkers=base_walkers,
+    )
+    replicas = dict(out.get("replicas") or {})
+    replicas["bias_sharing"] = "per_group"
+    replicas["exchange_interval"] = 0
+    block = dict(DEFAULT_REGROW)
+    block["regrow_pair_batch"] = int(regrow_pair_batch)
+    block.setdefault("pair_schedule", "staggered_neighbor")
+    replicas["regrow_exchange"] = block
+    out["replicas"] = replicas
+    return out
+
+
+def derive_tube_mw_exchange_test_campaign(
+    dense: dict[str, Any],
+    *,
+    system: str,
+    base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+) -> dict[str, Any]:
+    """MW r0×N + tube-only local moves + production MW exchange; no regrow or shoot."""
+    out = _derive_tube_local_test_common(
+        dense,
+        system=system,
+        campaign_suffix="_tube_mw_exchange_test",
+        base_walkers=base_walkers,
+    )
+    replicas = dict(out.get("replicas") or {})
+    replicas["bias_sharing"] = "global"
+    replicas["exchange_interval"] = 1
+    replicas.pop("regrow_exchange", None)
+    out["replicas"] = replicas
+    return out
 
 
 def apply_regrow_exchange(
@@ -370,6 +505,46 @@ def _apply_stochastic_heun_study(
     fes = dict(study.get("fes") or {})
     model_fes = dict(fes.get("model_fes") or {})
     model_fes["tempering_mode"] = "score_tempering"
+    fes["model_fes"] = model_fes
+    study["fes"] = fes
+    campaign["study"] = study
+    return campaign
+
+
+def _ensure_ligand_orientation_dump_cvs(campaign: dict[str, Any]) -> dict[str, Any]:
+    """Append ligand θ/φ dump CVs and 1D model-FES profiles when missing."""
+    study = dict(campaign.get("study") or {})
+    fes = dict(study.get("fes") or {})
+    dump = list(fes.get("dump_cvs") or [])
+    for cv in LIGAND_ORIENTATION_DUMP_CVS:
+        if cv not in dump:
+            dump.append(cv)
+    fes["dump_cvs"] = dump
+    model_fes = dict(fes.get("model_fes") or {})
+    profiles_1d = [dict(p) for p in (model_fes.get("profiles_1d") or [])]
+    have = {str(p.get("cv")) for p in profiles_1d}
+    extras = (
+        {
+            "cv": "ligand_theta",
+            "grid_min": 0.0,
+            "grid_max": 3.1416,
+            "n_bins": 72,
+            "sigma": 0.08,
+        },
+        {
+            "cv": "ligand_phi",
+            "grid_min": -3.1416,
+            "grid_max": 3.1416,
+            "n_bins": 72,
+            "sigma": 0.25,
+            "period": 6.2832,
+        },
+    )
+    for prof in extras:
+        if str(prof["cv"]) not in have:
+            profiles_1d.append(dict(prof))
+    if profiles_1d:
+        model_fes["profiles_1d"] = profiles_1d
     fes["model_fes"] = model_fes
     study["fes"] = fes
     campaign["study"] = study
@@ -548,6 +723,8 @@ def derive_dense_campaign(
             sigma=(0.15, A9U_CONTACT_SIGMA),
             sigma_min=(0.05, A9U_CONTACT_SIGMA_MIN),
         )
+    if spec.key in LIGAND_ORIENTATION_SYSTEMS:
+        campaign = _ensure_ligand_orientation_dump_cvs(campaign)
     return campaign
 
 
@@ -725,9 +902,14 @@ def derive_mw_campaign(
         raise ValueError("dense campaign has no replicas.configs to convert")
     configs[0]["n_walkers"] = n_base
     replicas["configs"] = configs
-    # Regrow pairs index flat slots and assume one walker per rung, so they have
-    # no meaning once a rung holds several walkers.
-    replicas.pop("regrow_exchange", None)
+    regrow = replicas.get("regrow_exchange")
+    if isinstance(regrow, dict) and str(regrow.get("pair_schedule", "staggered_neighbor")) == "fixed":
+        # Fixed pairs index flat slots and assume one walker per rung.
+        replicas.pop("regrow_exchange", None)
+    elif isinstance(regrow, dict):
+        regrow = dict(regrow)
+        regrow.setdefault("pair_schedule", "staggered_neighbor")
+        replicas["regrow_exchange"] = regrow
     out["replicas"] = replicas
 
     bias = dict(out.get("bias") or {})
@@ -1027,6 +1209,37 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--guide-lambda-cold", type=float, default=0.05)
     parser.add_argument("--guide-lambda-hot", type=float, default=0.0)
     parser.add_argument(
+        "--tube-regrow-test",
+        action="store_true",
+        help=(
+            "write a tube+staggered-regrow local test YAML "
+            "(tube_prob=1, exchange_interval=0, bf16, no PT/shoot)"
+        ),
+    )
+    parser.add_argument(
+        "--tube-mw-exchange-test",
+        action="store_true",
+        help=(
+            "write a tube+MW-exchange local test YAML "
+            "(tube_prob=1, exchange_interval=1, bias_sharing=global, no regrow/shoot)"
+        ),
+    )
+    parser.add_argument(
+        "--tube-regrow-pair-batch",
+        type=int,
+        default=DEFAULT_TUBE_REGROW_TEST["regrow_pair_batch"],
+        help="regrow_pair_batch for --tube-regrow-test (default 70)",
+    )
+    parser.add_argument(
+        "--tube-regrow-base-walkers",
+        type=int,
+        default=DEFAULT_MW_BASE_WALKERS,
+        help=(
+            "γ=1 group size for --tube-regrow-test "
+            f"(default {DEFAULT_MW_BASE_WALKERS}; CLI still uses --n-walkers 1)"
+        ),
+    )
+    parser.add_argument(
         "--deposit-weight-modes",
         default="",
         help=(
@@ -1044,6 +1257,66 @@ def main(argv: list[str] | None = None) -> int:
     systems = list(SYSTEM_SPECS) if args.all else [args.system]
     for system in systems:
         spec = _spec(system)
+        if args.tube_regrow_test:
+            src = dense_yaml_path(root=root, system=system)
+            if not src.is_file():
+                raise SystemExit(f"missing dense template: {src}")
+            dense = yaml.safe_load(src.read_text(encoding="utf-8"))
+            n_base = int(args.tube_regrow_base_walkers)
+            campaign = derive_tube_regrow_test_campaign(
+                dense,
+                system=system,
+                regrow_pair_batch=args.tube_regrow_pair_batch,
+                base_walkers=n_base,
+            )
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            _write(
+                tube_regrow_test_yaml_path(root=root, system=system),
+                campaign,
+                spec,
+                quadratic=q,
+                target_kl=args.target_kl,
+                probe=False,
+                mw=True,
+                extra_note=(
+                    f"# Local test: MW r0×{n_base} + Brownian tube local moves + "
+                    "staggered guided regrow (no PT, no shoot).\n"
+                    "# Tube-only local proposals (tube_prob=1); staggered-neighbor "
+                    "regrow each round.\n"
+                    f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
+                    "each (bias_sharing=per_group).\n"
+                ),
+            )
+            continue
+        if args.tube_mw_exchange_test:
+            src = dense_yaml_path(root=root, system=system)
+            if not src.is_file():
+                raise SystemExit(f"missing dense template: {src}")
+            dense = yaml.safe_load(src.read_text(encoding="utf-8"))
+            n_base = int(args.tube_regrow_base_walkers)
+            campaign = derive_tube_mw_exchange_test_campaign(
+                dense,
+                system=system,
+                base_walkers=n_base,
+            )
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            _write(
+                tube_mw_exchange_test_yaml_path(root=root, system=system),
+                campaign,
+                spec,
+                quadratic=q,
+                target_kl=args.target_kl,
+                probe=False,
+                mw=True,
+                extra_note=(
+                    f"# Local test: MW r0×{n_base} + Brownian tube local moves + "
+                    "production MW exchange (same as shmw).\n"
+                    "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
+                    "no regrow, no shoot.\n"
+                    f"# Group 0 pools {n_base} γ=1 walkers; bias_sharing=global.\n"
+                ),
+            )
+            continue
         if args.mw:
             src = dense_yaml_path(root=root, system=system)
             if not src.is_file():

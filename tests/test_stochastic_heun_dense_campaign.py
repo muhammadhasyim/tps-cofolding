@@ -11,6 +11,7 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     CRYPTIC_RG_GRID,
     CRYPTIC_RG_SIGMA,
     DEFAULT_TARGET_KL,
+    LIGAND_ORIENTATION_DUMP_CVS,
     PROBE_GAMMAS,
     SYSTEM_SPECS,
     apply_local_explore,
@@ -19,6 +20,8 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     derive_dense_campaign,
     derive_oneopes_like_campaign,
     derive_probe_campaign,
+    derive_tube_regrow_test_campaign,
+    derive_tube_mw_exchange_test_campaign,
     derive_window_campaign,
     dense_yaml_path,
     load_dense_campaign,
@@ -70,6 +73,35 @@ def test_dense_ladder_is_much_tighter_than_hot48() -> None:
     assert dense_delta < 0.3 * hot48_delta
     assert adjacent_score_rung_kl(gammas[0], gammas[1], spec.default_quadratic) < 1.1
     assert adjacent_score_rung_kl(1.0, 1.0 - hot48_delta, spec.default_quadratic) > 10.0
+
+
+def test_ligand_systems_dump_orientation_cvs() -> None:
+    """MEK1 / 1a9u dump lists include spherical ligand θ, φ for analysis."""
+    root = repo_root()
+    studies = root / "data" / "campaigns" / "studies"
+    mek1_prod = yaml.safe_load(
+        (studies / "oneopes_mek1_fzc_score_tempering_prod.yaml").read_text(encoding="utf-8"),
+    )
+    derived = derive_dense_campaign(mek1_prod, system="mek1")
+    for name in LIGAND_ORIENTATION_DUMP_CVS:
+        assert name in derived["study"]["fes"]["dump_cvs"]
+        assert name in mek1_prod["study"]["fes"]["dump_cvs"]
+    onea9u_prod = yaml.safe_load(
+        (studies / "oneopes_mdd_1a9u_score_tempering_prod.yaml").read_text(encoding="utf-8"),
+    )
+    derived_1a9u = derive_dense_campaign(onea9u_prod, system="1a9u")
+    for name in LIGAND_ORIENTATION_DUMP_CVS:
+        assert name in derived_1a9u["study"]["fes"]["dump_cvs"]
+        assert name in onea9u_prod["study"]["fes"]["dump_cvs"]
+    for rel in (
+        "oneopes_mek1_fzc_mw_r0x10.yaml",
+        "oneopes_mek1_fzc_tube_regrow_test.yaml",
+        "oneopes_mdd_1a9u_mw_r0x10.yaml",
+    ):
+        campaign = yaml.safe_load((studies / rel).read_text(encoding="utf-8"))
+        dump = campaign["study"]["fes"]["dump_cvs"]
+        for name in LIGAND_ORIENTATION_DUMP_CVS:
+            assert name in dump, f"{rel} missing {name} in dump_cvs={dump}"
 
 
 def test_derive_matches_committed_yaml() -> None:
@@ -338,6 +370,60 @@ def test_derive_oneopes_like_chignolin_is_short_local_stack() -> None:
     assert committed["study"]["terminal_reshoot_dgamma"] == pytest.approx(0.05)
 
 
+def test_derive_tube_regrow_test_uses_mw_r0x10_with_tube_and_regrow() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="1a9u")
+    derived = derive_tube_regrow_test_campaign(dense, system="1a9u", base_walkers=10)
+    assert derived["name"] == "oneopes_mdd_1a9u_tube_regrow_test"
+    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    assert derived["study"]["fes"]["model_fes"]["tempering_mode"] == "mw"
+    replicas = derived["replicas"]
+    assert replicas["mode"] == "mw"
+    assert replicas["bias_sharing"] == "per_group"
+    assert replicas["exchange_interval"] == 0
+    assert int(replicas["configs"][0]["n_walkers"]) == 10
+    regrow = replicas["regrow_exchange"]
+    assert regrow["pair_schedule"] == "staggered_neighbor"
+    assert int(regrow["regrow_pair_batch"]) == 70
+    cfg = ReplicaExchangeConfig.from_dict(replicas)
+    assert cfg.mode == "mw"
+    assert cfg.replicas[0].n_walkers == 10
+
+
+def test_derive_tube_mw_exchange_test_uses_mw_exchange_not_regrow() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="mek1")
+    derived = derive_tube_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
+    assert derived["name"] == "oneopes_mek1_fzc_tube_mw_exchange_test"
+    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    replicas = derived["replicas"]
+    assert replicas["mode"] == "mw"
+    assert replicas["bias_sharing"] == "global"
+    assert replicas["exchange_interval"] == 1
+    assert "regrow_exchange" not in replicas
+    assert int(replicas["configs"][0]["n_walkers"]) == 10
+    assert derived["bias"]["pace"] == 50
+    assert derived["bias"]["params"]["deposit_weight_mode"] == "vanilla"
+
+
+def test_derive_tube_mw_exchange_test_for_1a9u() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="1a9u")
+    derived = derive_tube_mw_exchange_test_campaign(dense, system="1a9u", base_walkers=10)
+    assert derived["name"] == "oneopes_mdd_1a9u_tube_mw_exchange_test"
+    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    assert derived["study"]["reshuffle_prob"] == pytest.approx(0.0)
+    replicas = derived["replicas"]
+    assert replicas["mode"] == "mw"
+    assert replicas["bias_sharing"] == "global"
+    assert replicas["exchange_interval"] == 1
+    assert "regrow_exchange" not in replicas
+    assert int(replicas["configs"][0]["n_walkers"]) == 10
+    assert derived["bias"]["params"]["deposit_weight_mode"] == "vanilla"
+    yaml_path = root / "data" / "campaigns" / "studies" / f"{derived['name']}.yaml"
+    assert yaml_path.is_file(), f"missing generated YAML {yaml_path}"
+
+
 def test_neighbour_rejection_table_ignores_regrow_moves() -> None:
     rows = neighbour_rejection_table(
         [
@@ -399,7 +485,8 @@ def test_apply_regrow_exchange_parses() -> None:
     cfg = ReplicaExchangeConfig.from_dict(campaign["replicas"])
     assert cfg.regrow_exchange is not None
     assert cfg.regrow_exchange.mode == "guided"
-    assert cfg.regrow_exchange.pairs == ((0, -1),)
+    assert cfg.regrow_exchange.pair_schedule == "staggered_neighbor"
+    assert cfg.regrow_exchange.regrow_pair_batch == 12
 
 
 def test_cryptic_local_explore_sibling_is_unshared_and_uncapped() -> None:
