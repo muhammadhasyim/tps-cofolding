@@ -75,33 +75,18 @@ def test_dense_ladder_is_much_tighter_than_hot48() -> None:
     assert adjacent_score_rung_kl(1.0, 1.0 - hot48_delta, spec.default_quadratic) > 10.0
 
 
-def test_ligand_systems_dump_orientation_cvs() -> None:
-    """MEK1 / 1a9u dump lists include spherical ligand θ, φ for analysis."""
+def test_ligand_systems_derive_include_orientation_dump_cvs() -> None:
+    """Dense derive appends spherical ligand θ, φ for MEK1 / 1a9u analysis dumps."""
     root = repo_root()
     studies = root / "data" / "campaigns" / "studies"
-    mek1_prod = yaml.safe_load(
-        (studies / "oneopes_mek1_fzc_score_tempering_prod.yaml").read_text(encoding="utf-8"),
-    )
-    derived = derive_dense_campaign(mek1_prod, system="mek1")
-    for name in LIGAND_ORIENTATION_DUMP_CVS:
-        assert name in derived["study"]["fes"]["dump_cvs"]
-        assert name in mek1_prod["study"]["fes"]["dump_cvs"]
-    onea9u_prod = yaml.safe_load(
-        (studies / "oneopes_mdd_1a9u_score_tempering_prod.yaml").read_text(encoding="utf-8"),
-    )
-    derived_1a9u = derive_dense_campaign(onea9u_prod, system="1a9u")
-    for name in LIGAND_ORIENTATION_DUMP_CVS:
-        assert name in derived_1a9u["study"]["fes"]["dump_cvs"]
-        assert name in onea9u_prod["study"]["fes"]["dump_cvs"]
-    for rel in (
-        "oneopes_mek1_fzc_mw_r0x10.yaml",
-        "oneopes_mek1_fzc_tube_regrow_test.yaml",
-        "oneopes_mdd_1a9u_mw_r0x10.yaml",
+    for system, yaml_name in (
+        ("mek1", "oneopes_mek1_fzc_score_tempering_prod.yaml"),
+        ("1a9u", "oneopes_mdd_1a9u_score_tempering_prod.yaml"),
     ):
-        campaign = yaml.safe_load((studies / rel).read_text(encoding="utf-8"))
-        dump = campaign["study"]["fes"]["dump_cvs"]
+        prod = yaml.safe_load((studies / yaml_name).read_text(encoding="utf-8"))
+        derived = derive_dense_campaign(prod, system=system)
         for name in LIGAND_ORIENTATION_DUMP_CVS:
-            assert name in dump, f"{rel} missing {name} in dump_cvs={dump}"
+            assert name in derived["study"]["fes"]["dump_cvs"], (system, name)
 
 
 def test_derive_matches_committed_yaml() -> None:

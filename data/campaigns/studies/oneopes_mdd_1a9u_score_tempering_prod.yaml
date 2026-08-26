@@ -40,7 +40,11 @@ study:
     cv_names: &id001
     - ligand_rmsd
     - ligand_contacts
-    dump_cvs: *id001
+    dump_cvs:
+    - ligand_rmsd
+    - ligand_contacts
+    - ligand_theta
+    - ligand_phi
     dump_grid_min:
     - 0.0
     - 0.0
