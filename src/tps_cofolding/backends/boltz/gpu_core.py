@@ -14,7 +14,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from math import log, sqrt
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 
@@ -1064,6 +1064,7 @@ class BoltzSamplerCore:
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
         guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
+        eps_overrides: Sequence[torch.Tensor | None] | None = None,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
         if guide_fn is not None and self.sampling_solver not in STOCHASTIC_HEUN_SOLVERS:
@@ -1091,9 +1092,18 @@ class BoltzSamplerCore:
         x = atom_coords
         for i, s in enumerate(range(start_step, end_step)):
             extra_shift = None if guide_fn is None else guide_fn(x, s)
+            step_eps = None
+            if eps_overrides is not None:
+                if len(eps_overrides) != n_steps:
+                    raise ValueError(
+                        f"eps_overrides length {len(eps_overrides)} != "
+                        f"segment length {n_steps}",
+                    )
+                step_eps = eps_overrides[i]
             out = step_fn(
                 x,
                 s,
+                eps=step_eps,
                 noise_scale=noise_scale,
                 score_scale=score_scale,
                 schedule_power=float(schedule_power),

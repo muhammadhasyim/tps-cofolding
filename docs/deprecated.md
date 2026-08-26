@@ -22,7 +22,6 @@ Use `tps-cofolding study replica-exchange` instead.
 ## Kernels
 
 - `tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel` — use `BoltzHeunKernel`
-- `tps_cofolding.evaluation.tps.particle_gibbs` — use the default single-suffix shoot
 
 ## Benchmark suite scoring
 
@@ -42,6 +41,5 @@ Native-target loaders used by FES evaluation remain supported.
 ## Paper reproduction scripts
 
 - `scripts/paper_run_*.py`
-- `scripts/generate_pt24_particle_gibbs_yamls.py`
 
 `scripts/paper_generate_reference_fes.py` is kept (MD reference FES).

@@ -184,9 +184,6 @@ EXTRA=()
 [[ -n "${OF3P_QUERY_JSON:-}" ]] && EXTRA+=(--query-json "${OF3P_QUERY_JSON}")
 [[ -n "${PROTENIX_JSON:-}" ]] && EXTRA+=(--protenix-json "${PROTENIX_JSON}")
 [[ -n "${CHECKPOINT:-}" ]] && EXTRA+=(--checkpoint "${CHECKPOINT}")
-# Particle Gibbs / shoot-mode passthrough (default single when unset).
-[[ -n "${SHOOT_MODE:-}" ]] && EXTRA+=(--shoot-mode "${SHOOT_MODE}")
-[[ -n "${N_PARTICLES:-}" ]] && EXTRA+=(--n-particles "${N_PARTICLES}")
 if [[ -n "${STRICT_LAYOUT:-}" ]]; then
   if [[ "${STRICT_LAYOUT}" == "0" || "${STRICT_LAYOUT}" == "false" ]]; then
     EXTRA+=(--no-strict-layout)

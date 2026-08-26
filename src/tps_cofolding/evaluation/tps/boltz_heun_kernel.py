@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -78,8 +79,9 @@ class BoltzHeunKernel:
         noise_scale: float | torch.Tensor = 1.0,
         score_scale: float | torch.Tensor = 1.0,
         guide_fn=None,
+        step_eps_override: Sequence[torch.Tensor] | None = None,
     ) -> TPSPath:
-        """Forward-integrate from ``start_step`` with fresh stochastic draws."""
+        """Forward-integrate from ``start_step`` with fresh or replayed noise."""
         del batch_size
         if self._core._schedule is None:
             self._core.build_schedule(self.n_steps if self._n_steps_override else None)
@@ -93,6 +95,8 @@ class BoltzHeunKernel:
         }
         if guide_fn is not None:
             seg_kwargs["guide_fn"] = guide_fn
+        if step_eps_override is not None:
+            seg_kwargs["eps_overrides"] = list(step_eps_override)
         traj_frames, eps_list, r_list, t_list, meta_list = self._core.generate_segment(
             x_k,
             start_step,

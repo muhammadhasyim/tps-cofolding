@@ -370,9 +370,9 @@ $(\Xpath,\boldsymbol\eta)$, are exchanged.
 \clearpage
 
 % =====================================================================
-% Unified drift-tilt + Particle Gibbs shooting
+% Unified drift-tilt shooting
 % =====================================================================
-\section*{Unified Level-C drift tilts and Particle-Gibbs shooting}
+\section*{Unified Level-C drift tilts}
 
 \paragraph{One Radon--Nikodym primitive.}
 Every Level-C perturbation (score tempering, FKC/OPES steering, ConforMix
@@ -407,21 +407,6 @@ $P_0^{c}(\Xpath_{k:L}\mid x_k)\,\mathrm{e}^{-\beta\bias(\cv(x_L))}
 $\pi(\cdot\mid\Xpath_{0:k})$ exactly. The existing FKC per-step $\log w$ is
 the intermediate potential; TPS adds back the terminal
 $\mathrm{e}^{-\beta\bias}$ that RAM deliberately omits.
-
-\begin{algorithm}[t]
-\caption{\texttt{ParticleGibbsShoot} (conditional SMC)}
-\label{alg:pg}
-\begin{algorithmic}[1]
-\Require path $\Xpath$, shoot index $k$, $N$ particles, bias $\bias$, optional tilts
-\State pin particle $1$ to the current suffix $\Xpath_{k:L}$ (immortal reference)
-\State propose particles $2,\dots,N$ from $x_k$ under $\tilde K$
-\State weight by FK potentials $G_j$ (tilt RN + terminal $\mathrm{e}^{-\beta\bias}$)
-\State ESS-gated \emph{conditional} systematic resampling (ancestor of index $1$ forced to $1$)
-\State draw $i^\star\propto w_L^{i}$ and splice; \textbf{no Metropolis accept/reject}
-\Statex \hfill{\footnotesize\itshape\color{gray}$\triangleright$\,
-        $N{=}2$, no tilt, no intermediate resample $\Rightarrow$ Barker rule}
-\end{algorithmic}
-\end{algorithm}
 
 \paragraph{Generalised swap (perturbation ladder).}
 In addition to Alg.~\ref{alg:swap}'s score-tempering correction, when replicas

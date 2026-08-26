@@ -46,8 +46,6 @@ class TPSPath:
       ``(gamma, c)``; see :func:`tps_cofolding.physics.tilt.joint_tempering_log_weight_from_stats`.
     * ``step_tilt_logw`` — per-step composite RN increments (shape ``(L,)`` or
       ``(L, B)``).
-    * ``ancestor_indices`` — cSMC genealogy for Particle-Gibbs shooting,
-      shape ``(n_resample_events, N_particles)``.
     """
 
     trajectory: torch.Tensor
@@ -66,7 +64,6 @@ class TPSPath:
     step_eps_quadratic: torch.Tensor | None = None
     step_noise_dof: torch.Tensor | None = None
     step_tilt_logw: torch.Tensor | None = None
-    ancestor_indices: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -160,12 +157,6 @@ class TPSPath:
             if int(self.step_tilt_logw.shape[0]) != n_steps:
                 raise ValueError(
                     f"step_tilt_logw length {self.step_tilt_logw.shape[0]} != n_steps {n_steps}",
-                )
-        if self.ancestor_indices is not None:
-            if self.ancestor_indices.ndim != 2:
-                raise ValueError(
-                    f"ancestor_indices must be (n_events, N_particles), "
-                    f"got {tuple(self.ancestor_indices.shape)}"
                 )
 
     @property
@@ -291,7 +282,6 @@ class TPSPath:
             step_eps_quadratic=_mv(self.step_eps_quadratic),
             step_noise_dof=_mv(self.step_noise_dof),
             step_tilt_logw=_mv(self.step_tilt_logw),
-            ancestor_indices=_mv(self.ancestor_indices),
         )
 
     @property

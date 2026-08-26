@@ -218,7 +218,6 @@ def apply_regrow_exchange(
     mode: str = "guided",
     guide_lambda_cold: float = 0.05,
     guide_lambda_hot: float = 0.0,
-    shoot_index_frac: float | None = None,
 ) -> dict[str, Any]:
     """Attach a ``replicas.regrow_exchange`` block; neighbour swap is unchanged."""
     replicas = dict(campaign.get("replicas") or {})
@@ -226,11 +225,6 @@ def apply_regrow_exchange(
     block["mode"] = str(mode)
     block["guide_lambda_cold"] = float(guide_lambda_cold)
     block["guide_lambda_hot"] = float(guide_lambda_hot)
-    if shoot_index_frac is not None:
-        block["shoot_index_frac"] = float(shoot_index_frac)
-    if str(mode) == "prefix_swap":
-        # Mode A reach at k/L=0.25 is ~2 neighbour rungs, not r0↔hot.
-        block["pairs"] = [[0, 2]]
     replicas["regrow_exchange"] = block
     campaign["replicas"] = replicas
     return campaign
@@ -984,16 +978,6 @@ def write_dense_siblings(
         probe=False,
         extra_note="# Shared V + guided regrow; path_weight deposits (pace=100, occupancy-only freeze).\n",
     )
-    prefix = apply_regrow_exchange(copy.deepcopy(dense), mode="prefix_swap")
-    _write(
-        src.with_name(f"{src.stem}_regrow_prefix_swap.yaml"),
-        prefix,
-        spec,
-        quadratic=quadratic,
-        target_kl=target_kl,
-        probe=False,
-        extra_note="# Shared V + prefix_swap (Mode A) on pairs (0, 2). Neighbour PT unchanged.\n",
-    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1033,16 +1017,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--regrow-exchange",
         action="store_true",
-        help="write a sibling *_regrow.yaml with replicas.regrow_exchange (Mode G default)",
+        help="write a sibling *_regrow.yaml with replicas.regrow_exchange",
     )
     parser.add_argument(
         "--regrow-mode",
         default="guided",
-        choices=("guided", "guided_cold_only", "prefix_swap"),
+        choices=("guided",),
     )
     parser.add_argument("--guide-lambda-cold", type=float, default=0.05)
     parser.add_argument("--guide-lambda-hot", type=float, default=0.0)
-    parser.add_argument("--shoot-index-frac", type=float, default=None)
     parser.add_argument(
         "--deposit-weight-modes",
         default="",
@@ -1136,7 +1119,6 @@ def main(argv: list[str] | None = None) -> int:
                 mode=args.regrow_mode,
                 guide_lambda_cold=args.guide_lambda_cold,
                 guide_lambda_hot=args.guide_lambda_hot,
-                shoot_index_frac=args.shoot_index_frac,
             )
             tag = "regrow" if args.regrow_mode == "guided" else f"regrow_{args.regrow_mode}"
             dest = src.with_name(f"{src.stem}_{tag}.yaml")

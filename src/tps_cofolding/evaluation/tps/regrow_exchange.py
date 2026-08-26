@@ -1,8 +1,8 @@
-"""Regrow-exchange moves: guided import (Mode G) and prefix swap (Mode A).
+"""Regrow-exchange moves: guided import of partner terminals.
 
 Metropolis–Hastings lives in latent space ``ξ = (x_0, {dW_m})``. The new
-suffix (or full path) is drawn at the destination ``γ``, so its reverse
-density cancels against the proposal and does not enter the ratio.
+path is drawn at the destination ``γ``, so its reverse density cancels
+against the proposal and does not enter the ratio.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from tps_cofolding.core.bridge import (
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
 from tps_cofolding.evaluation.tps.loop import (
     _device_uniforms,
-    _splice_path,
     batched_suffix_for_replica,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
@@ -37,19 +36,14 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     replica_total_bias,
 )
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
-from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_stats
 
 __all__ = [
     "FixedPairSelector",
-    "FixedShootLevelSelector",
     "GuideField",
     "PairSelector",
     "RegrowExchangeDiag",
-    "ShootLevelSelector",
-    "UniformShootLevelSelector",
     "attempt_regrow_exchange",
     "guided_log_rn",
-    "prefix_swap_cross_log_weight",
     "require_state_independent_selector",
     "run_regrow_exchange_pairs",
 ]
@@ -88,13 +82,6 @@ class PairSelector:
         raise NotImplementedError
 
 
-class ShootLevelSelector:
-    """``(rng, n_steps) -> k``. No replica state."""
-
-    def __call__(self, rng: random.Random, n_steps: int) -> int:
-        raise NotImplementedError
-
-
 @dataclass(frozen=True)
 class FixedPairSelector(PairSelector):
     pairs: tuple[tuple[int, int], ...]
@@ -118,29 +105,6 @@ class FixedPairSelector(PairSelector):
                 )
             out.append((i, j))
         return out
-
-
-@dataclass(frozen=True)
-class FixedShootLevelSelector(ShootLevelSelector):
-    frac: float
-
-    def __call__(self, rng: random.Random, n_steps: int) -> int:
-        del rng
-        l = int(n_steps)
-        if l < 0:
-            raise ValueError(f"n_steps must be non-negative; got {l}")
-        return int(round(float(self.frac) * l))
-
-
-@dataclass(frozen=True)
-class UniformShootLevelSelector(ShootLevelSelector):
-    """Uniform ``k`` on ``[1, L-1]`` when ``L >= 2``, else ``0``."""
-
-    def __call__(self, rng: random.Random, n_steps: int) -> int:
-        l = int(n_steps)
-        if l <= 1:
-            return 0
-        return int(rng.randint(1, l - 1))
 
 
 @dataclass(frozen=True)
@@ -276,33 +240,6 @@ def guided_log_rn(
     return total.reshape(()) if batch == 1 else total
 
 
-def _prefix_log_weight(path: TPSPath, *, score_scale: float, noise_scale: float, k: int) -> float:
-    if int(k) <= 0:
-        return 0.0
-    kk = int(k)
-    return joint_tempering_log_weight_from_stats(
-        None if path.step_eps_quadratic is None else path.step_eps_quadratic[:kk],
-        None if path.step_score_linear is None else path.step_score_linear[:kk],
-        None if path.step_score_quadratic is None else path.step_score_quadratic[:kk],
-        None if path.step_noise_dof is None else path.step_noise_dof[:kk],
-        score_scale=score_scale,
-        noise_scale=noise_scale,
-    )
-
-
-def prefix_swap_cross_log_weight(left: ReplicaState, right: ReplicaState, k: int) -> float:
-    """``W_i^{<k}(pre_i) + W_j^{<k}(pre_j) − W_i^{<k}(pre_j) − W_j^{<k}(pre_i)``."""
-    gi, ci = left.config.tempering_params
-    gj, cj = right.config.tempering_params
-    kk = int(k)
-    return (
-        _prefix_log_weight(left.path, score_scale=gi, noise_scale=ci, k=kk)
-        + _prefix_log_weight(right.path, score_scale=gj, noise_scale=cj, k=kk)
-        - _prefix_log_weight(right.path, score_scale=gi, noise_scale=ci, k=kk)
-        - _prefix_log_weight(left.path, score_scale=gj, noise_scale=cj, k=kk)
-    )
-
-
 @dataclass
 class RegrowExchangeDiag:
     accepted: bool
@@ -310,12 +247,12 @@ class RegrowExchangeDiag:
     log_bias: float
     log_path: float
     mode: str
-    k: int | None
     import_hit: bool | None
     pair: tuple[int, int]
 
 
 def _assert_pair_guards(left: ReplicaState, right: ReplicaState, *, mode: str) -> None:
+    del mode
     if not math.isclose(float(left.config.kbt), float(right.config.kbt)):
         raise ValueError(
             f"regrow exchange requires equal kbt; got {left.config.kbt} vs {right.config.kbt}",
@@ -327,9 +264,8 @@ def _assert_pair_guards(left: ReplicaState, right: ReplicaState, *, mode: str) -
         )
     if int(left.path.terminal.shape[0]) != 1 or int(right.path.terminal.shape[0]) != 1:
         raise ValueError("regrow exchange requires n_walkers == 1")
-    if mode in {"guided", "guided_cold_only"}:
-        if left.path.step_eps is None or right.path.step_eps is None:
-            raise ValueError("guided regrow requires step_eps on both current paths")
+    if left.path.step_eps is None or right.path.step_eps is None:
+        raise ValueError("guided regrow requires step_eps on both current paths")
 
 
 def _bias_delta(
@@ -456,7 +392,6 @@ def attempt_regrow_exchange(
     evaluate_fn: Callable[..., float] | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
-    k: int | None = None,
     guide_cold: GuideField | None = None,
     guide_hot: GuideField | None = None,
     import_cv_tol: float = 0.25,
@@ -474,70 +409,29 @@ def attempt_regrow_exchange(
     old_right_x = _exchange_terminal(right.path)
     z_left = old_right_x
     z_right = old_left_x
-    log_path = 0.0
-    used_k: int | None = None
-
-    if name == "prefix_swap":
-        if k is None:
-            raise ValueError("prefix_swap requires k")
-        used_k = int(k)
-        l = left.path.n_steps
-        if used_k < 0 or used_k > l:
-            raise ValueError(f"k={used_k} out of range [0, {l}]")
-        gamma_l, c_l = left.config.tempering_params
-        gamma_r, c_r = right.config.tempering_params
-        if proposed_left is None:
-            x_k = right.path.trajectory[used_k]
-            suffix = kernel.generate_suffix(
-                x_k, used_k, score_scale=float(gamma_l), noise_scale=float(c_l),
-            )
-            new_left = _splice_path(right.path, suffix, used_k)
-        else:
-            new_left = proposed_left
-        if proposed_right is None:
-            x_k = left.path.trajectory[used_k]
-            suffix = kernel.generate_suffix(
-                x_k, used_k, score_scale=float(gamma_r), noise_scale=float(c_r),
-            )
-            new_right = _splice_path(left.path, suffix, used_k)
-        else:
-            new_right = proposed_right
-        log_path = prefix_swap_cross_log_weight(left, right, used_k)
-    elif name == "guided_cold_only":
-        if guide_cold is None:
-            raise ValueError("guided_cold_only requires guide_cold")
-        _, c_l = left.config.tempering_params
+    if guide_cold is None or guide_hot is None:
+        raise ValueError("guided mode requires guide_cold and guide_hot")
+    _, c_l = left.config.tempering_params
+    _, c_r = right.config.tempering_params
+    if proposed_left is None and proposed_right is None:
+        new_left, new_right = _generate_guided_pair(
+            kernel, left, right, guide_cold, guide_hot, z_left, z_right,
+        )
+    else:
         new_left = proposed_left if proposed_left is not None else _generate_guided(
             kernel, left, guide_cold, z_left,
         )
-        new_right = right.path
-        log_path = guided_log_rn(new_left, z_left, guide_cold, noise_scale=c_l) - guided_log_rn(
-            left.path, z_left, guide_cold, noise_scale=c_l,
+        new_right = proposed_right if proposed_right is not None else _generate_guided(
+            kernel, right, guide_hot, z_right,
         )
-    else:
-        if guide_cold is None or guide_hot is None:
-            raise ValueError("guided mode requires guide_cold and guide_hot")
-        _, c_l = left.config.tempering_params
-        _, c_r = right.config.tempering_params
-        if proposed_left is None and proposed_right is None:
-            new_left, new_right = _generate_guided_pair(
-                kernel, left, right, guide_cold, guide_hot, z_left, z_right,
-            )
-        else:
-            new_left = proposed_left if proposed_left is not None else _generate_guided(
-                kernel, left, guide_cold, z_left,
-            )
-            new_right = proposed_right if proposed_right is not None else _generate_guided(
-                kernel, right, guide_hot, z_right,
-            )
-        z_left_rev = _exchange_terminal(new_right)
-        z_right_rev = _exchange_terminal(new_left)
-        log_path = (
-            guided_log_rn(new_left, z_left, guide_cold, noise_scale=c_l)
-            - guided_log_rn(left.path, z_left_rev, guide_cold, noise_scale=c_l)
-            + guided_log_rn(new_right, z_right, guide_hot, noise_scale=c_r)
-            - guided_log_rn(right.path, z_right_rev, guide_hot, noise_scale=c_r)
-        )
+    z_left_rev = _exchange_terminal(new_right)
+    z_right_rev = _exchange_terminal(new_left)
+    log_path = (
+        guided_log_rn(new_left, z_left, guide_cold, noise_scale=c_l)
+        - guided_log_rn(left.path, z_left_rev, guide_cold, noise_scale=c_l)
+        + guided_log_rn(new_right, z_right, guide_hot, noise_scale=c_r)
+        - guided_log_rn(right.path, z_right_rev, guide_hot, noise_scale=c_r)
+    )
 
     log_bias = _bias_delta(
         left,
@@ -550,18 +444,17 @@ def attempt_regrow_exchange(
         aux_cv_names=aux_cv_names,
         kbt=kbt,
     )
-    if name != "guided_cold_only":
-        log_bias += _bias_delta(
-            right,
-            old_right_x,
-            _exchange_terminal(new_right),
-            cv_fn=cv_fn,
-            explore_bias=explore_bias,
-            evaluate_fn=evaluate_fn,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-            kbt=kbt,
-        )
+    log_bias += _bias_delta(
+        right,
+        old_right_x,
+        _exchange_terminal(new_right),
+        cv_fn=cv_fn,
+        explore_bias=explore_bias,
+        evaluate_fn=evaluate_fn,
+        leading_ndim=leading_ndim,
+        aux_cv_names=aux_cv_names,
+        kbt=kbt,
+    )
     if isinstance(log_path, torch.Tensor):
         log_accept_t = log_path.to(dtype=torch.float64).reshape(()) + float(log_bias)
         uniforms = _device_uniforms((), log_accept_t.device, log_accept_t.dtype, rng)
@@ -579,11 +472,9 @@ def attempt_regrow_exchange(
     import_hit: bool | None = None
     if accepted:
         left.path = new_left
-        if name != "guided_cold_only":
-            right.path = new_right
+        right.path = new_right
         left.cv_committed = cv_fn(left.path.terminal)
-        if name != "guided_cold_only":
-            right.cv_committed = cv_fn(right.path.terminal)
+        right.cv_committed = cv_fn(right.path.terminal)
         import_hit = (
             _cv_distance(cv_fn, _exchange_terminal(left.path), z_left) <= float(import_cv_tol)
         )
@@ -593,7 +484,6 @@ def attempt_regrow_exchange(
         log_bias=float(log_bias),
         log_path=float(log_path),
         mode=name,
-        k=used_k,
         import_hit=import_hit,
         pair=pair,
     )
@@ -611,17 +501,10 @@ def _guides_from_config(
     )
 
 
-def selectors_from_config(
-    cfg: RegrowExchangeConfig,
-) -> tuple[PairSelector, ShootLevelSelector]:
+def pair_selector_from_config(cfg: RegrowExchangeConfig) -> PairSelector:
     pairs = FixedPairSelector(cfg.pairs)
     require_state_independent_selector(pairs.__call__, label="pair")
-    if cfg.shoot_index_frac is None:
-        shoot = UniformShootLevelSelector()
-    else:
-        shoot = FixedShootLevelSelector(cfg.shoot_index_frac)
-    require_state_independent_selector(shoot.__call__, label="shoot-level")
-    return pairs, shoot
+    return pairs
 
 
 def _bind_guided_multi_pair(
@@ -725,74 +608,6 @@ def _run_guided_batched(
     return diags
 
 
-def _run_prefix_swap_batched(
-    replicas: Sequence[ReplicaState],
-    pairs: Sequence[tuple[int, int]],
-    *,
-    kernel: TPSForwardKernel,
-    cfg: RegrowExchangeConfig,
-    cv_fn: Callable[[torch.Tensor], CVValue],
-    rng: random.Random,
-    explore_bias: EnhancedSamplingBias | None,
-    evaluate_fn: Callable[..., float] | None,
-    leading_ndim: int | None,
-    aux_cv_names: tuple[str, ...],
-    k: int,
-) -> list[RegrowExchangeDiag]:
-    """One batched ``generate_suffix`` over ``2P`` rows for prefix-swap regrow."""
-    if not pairs:
-        return []
-    device = replicas[pairs[0][0]].path.trajectory.device
-    x_rows: list[torch.Tensor] = []
-    score_rows: list[float] = []
-    noise_rows: list[float] = []
-    for i, j in pairs:
-        left, right = replicas[i], replicas[j]
-        gamma_l, c_l = left.config.tempering_params
-        gamma_r, c_r = right.config.tempering_params
-        x_rows.append(right.path.trajectory[k : k + 1])
-        x_rows.append(left.path.trajectory[k : k + 1])
-        score_rows.extend([float(gamma_l), float(gamma_r)])
-        noise_rows.extend([float(c_l), float(c_r)])
-    x_k = torch.cat(x_rows, dim=0)
-    score = torch.tensor(score_rows, device=device, dtype=torch.float64)
-    noise = torch.tensor(noise_rows, device=device, dtype=torch.float64)
-    suffix = kernel.generate_suffix(
-        x_k, k, score_scale=score, noise_scale=noise,
-    )
-    diags: list[RegrowExchangeDiag] = []
-    for p_idx, (i, j) in enumerate(pairs):
-        new_left = _splice_path(
-            replicas[j].path,
-            batched_suffix_for_replica(suffix, 2 * p_idx),
-            k,
-        )
-        new_right = _splice_path(
-            replicas[i].path,
-            batched_suffix_for_replica(suffix, 2 * p_idx + 1),
-            k,
-        )
-        _, _, diag = attempt_regrow_exchange(
-            replicas[i],
-            replicas[j],
-            kernel=kernel,
-            mode="prefix_swap",
-            cv_fn=cv_fn,
-            rng=rng,
-            explore_bias=explore_bias,
-            evaluate_fn=evaluate_fn,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-            k=k,
-            proposed_left=new_left,
-            proposed_right=new_right,
-            pair=(i, j),
-            import_cv_tol=cfg.import_cv_tol,
-        )
-        diags.append(diag)
-    return diags
-
-
 def run_regrow_exchange_pairs(
     replicas: Sequence[ReplicaState],
     *,
@@ -807,30 +622,15 @@ def run_regrow_exchange_pairs(
     aux_cv_names: tuple[str, ...] = (),
     mask: torch.Tensor | None = None,
 ) -> list[RegrowExchangeDiag]:
-    """Attempt every configured pair. Pair and ``k`` selectors see no state."""
+    """Attempt every configured pair. Pair selectors see no replica state."""
     if cfg.interval <= 0:
         return []
-    pair_sel, shoot_sel = selectors_from_config(cfg)
+    if str(cfg.mode) != "guided":
+        raise ValueError(f"unknown regrow mode {cfg.mode!r}")
+    pair_sel = pair_selector_from_config(cfg)
     pairs = pair_sel(rng, len(replicas), exchange_round)
     guide_cold, guide_hot = _guides_from_config(cfg, mask)
-    k: int | None = None
-    if cfg.mode == "prefix_swap":
-        k = shoot_sel(rng, replicas[0].path.n_steps)
-    if cfg.mode == "prefix_swap" and len(pairs) > 1 and k is not None:
-        return _run_prefix_swap_batched(
-            replicas,
-            pairs,
-            kernel=kernel,
-            cfg=cfg,
-            cv_fn=cv_fn,
-            rng=rng,
-            explore_bias=explore_bias,
-            evaluate_fn=evaluate_fn,
-            leading_ndim=leading_ndim,
-            aux_cv_names=aux_cv_names,
-            k=int(k),
-        )
-    if cfg.mode == "guided" and len(pairs) > 1:
+    if len(pairs) > 1:
         return _run_guided_batched(
             replicas,
             pairs,
@@ -858,7 +658,6 @@ def run_regrow_exchange_pairs(
             evaluate_fn=evaluate_fn,
             leading_ndim=leading_ndim,
             aux_cv_names=aux_cv_names,
-            k=k,
             guide_cold=guide_cold,
             guide_hot=guide_hot,
             import_cv_tol=cfg.import_cv_tol,

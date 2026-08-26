@@ -32,7 +32,14 @@ class LoopFakeKernel:
         traj = base.expand(L + 1, batch_size, 2, 3).clone()
         traj[-1, :, 0, 0] = 1.0 + self.terminal_shift
         sigmas = torch.linspace(10.0, 0.1, L + 1)
-        return TPSPath(trajectory=traj, sigmas=sigmas)
+        step_eps = torch.randn(L, batch_size, 2, 3)
+        step_noise_var = torch.linspace(0.2, 0.01, L)
+        return TPSPath(
+            trajectory=traj,
+            sigmas=sigmas,
+            step_eps=step_eps,
+            step_noise_var=step_noise_var,
+        )
 
     def generate_suffix(
         self,
@@ -42,19 +49,32 @@ class LoopFakeKernel:
         batch_size: int | None = None,
         score_scale: float = 1.0,
         noise_scale: float = 1.0,
+        step_eps_override: list[torch.Tensor] | None = None,
     ) -> TPSPath:
         del score_scale, noise_scale
         del batch_size
         L = self.n_steps
         n_suffix = L - start_step
         frames = [x_k.unsqueeze(0)]
+        eps_rows: list[torch.Tensor] = []
         for j in range(n_suffix):
             frame = x_k.clone()
+            if step_eps_override is not None:
+                eps = step_eps_override[j]
+                eps_rows.append(eps)
+                frame = frame + eps.sum(dim=(-2, -1), keepdim=True) * 0.01
             frame[..., 0, 0] = float(start_step + j + 1)
             frames.append(frame.unsqueeze(0))
         traj = torch.cat(frames, dim=0)
         sigmas = torch.linspace(5.0, 0.1, n_suffix + 1)
-        return TPSPath(trajectory=traj, sigmas=sigmas)
+        step_eps = torch.stack(eps_rows, dim=0) if eps_rows else None
+        step_noise_var = torch.linspace(0.15, 0.01, n_suffix) if eps_rows else None
+        return TPSPath(
+            trajectory=traj,
+            sigmas=sigmas,
+            step_eps=step_eps,
+            step_noise_var=step_noise_var,
+        )
 
 
 class _TrackingOPES(TorchOPESBias):

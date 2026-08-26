@@ -28,7 +28,7 @@ __all__ = [
     "validate_score_tempering_config",
 ]
 
-REGROW_EXCHANGE_MODES = frozenset({"prefix_swap", "guided", "guided_cold_only"})
+REGROW_EXCHANGE_MODES = frozenset({"guided"})
 
 #: The multiple-walker replica-exchange mode. Each ladder rung is a
 #: *group* of ``n_walkers`` slots that share one OPES bias; groups exchange as
@@ -113,16 +113,15 @@ class ReplicaConfig:
 
 @dataclass(frozen=True)
 class RegrowExchangeConfig:
-    """Terminal-import move that sits on top of neighbour path swap.
+    """Guided terminal-import move that sits on top of neighbour path swap.
 
-    Selectors for ``k`` and partner rungs take only ``(rng, n_steps)`` /
-    ``(rng, n_replicas, exchange_round)``. They never receive replica state.
+    Pair selectors take only ``(rng, n_replicas, exchange_round)``. They never
+    receive replica state.
     """
 
     mode: str
     interval: int = 1
     pairs: tuple[tuple[int, int], ...] = ((0, -1),)
-    shoot_index_frac: float | None = None
     guide_lambda_cold: float = 0.0
     guide_lambda_hot: float = 0.0
     guide_sigma_window: tuple[float, float] = (0.25, 0.85)
@@ -147,10 +146,6 @@ class RegrowExchangeConfig:
             if not isinstance(item, (list, tuple)) or len(item) != 2:
                 raise ValueError(f"regrow_exchange pair must be [i, j]; got {item!r}")
             pairs.append((int(item[0]), int(item[1])))
-        frac_raw = data.get("shoot_index_frac")
-        frac = None if frac_raw is None else float(frac_raw)
-        if frac is not None and not (0.0 <= frac <= 1.0):
-            raise ValueError(f"shoot_index_frac must be in [0, 1]; got {frac}")
         window = data.get("guide_sigma_window", [0.25, 0.85])
         if not isinstance(window, (list, tuple)) or len(window) != 2:
             raise ValueError("guide_sigma_window must be [lo, hi] in log-σ fractions")
@@ -161,7 +156,6 @@ class RegrowExchangeConfig:
             mode=mode,
             interval=interval,
             pairs=tuple(pairs),
-            shoot_index_frac=frac,
             guide_lambda_cold=float(data.get("guide_lambda_cold", 0.0)),
             guide_lambda_hot=float(data.get("guide_lambda_hot", 0.0)),
             guide_sigma_window=(w_lo, w_hi),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import math
 import random
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import pytest
 import torch
@@ -14,11 +14,9 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.pathwise_mh import isotropic_gaussian_log_density
 from tps_cofolding.evaluation.tps.regrow_exchange import (
     FixedPairSelector,
-    FixedShootLevelSelector,
     GuideField,
     attempt_regrow_exchange,
     guided_log_rn,
-    prefix_swap_cross_log_weight,
     require_state_independent_selector,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
@@ -28,9 +26,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ReplicaState,
-    _tempering_swap_log_path,
 )
-from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_stats
 
 
 def _cv_x(x: torch.Tensor) -> torch.Tensor:
@@ -247,150 +243,16 @@ def test_sequential_new_terminal_guide_breaks_antisymmetry() -> None:
 
 
 def test_selectors_reject_replica_state_parameter() -> None:
-    def bad_k(rng, n_steps, path=None):
-        del rng, n_steps, path
-        return 1
+    def bad_pair(rng, n_replicas, exchange_round, replicas=None):
+        del rng, n_replicas, exchange_round, replicas
+        return [(0, 1)]
 
     with pytest.raises(TypeError, match="replica state"):
-        require_state_independent_selector(bad_k, label="shoot-level")
-    require_state_independent_selector(FixedShootLevelSelector(0.5).__call__, label="shoot-level")
+        require_state_independent_selector(bad_pair, label="pair")
     require_state_independent_selector(FixedPairSelector(((0, -1),)).__call__, label="pair")
     names = set(inspect.signature(FixedPairSelector.__call__).parameters)
     assert "path" not in names and "replicas" not in names
 
-
-def test_state_dependent_k_without_storing_k_breaks_antisymmetry() -> None:
-    """If k is redrawn from the destination state, the written ratio does not flip."""
-    def k_from_terminal(path: TPSPath) -> int:
-        return 1 if float(path.terminal.reshape(-1)[0]) > 0.0 else 2
-
-    def stats_path(seed: int, shift: float) -> TPSPath:
-        base = _gaussian_path(seed=seed, n_steps=4)
-        linear = torch.linspace(0.2, 1.1, 4, dtype=torch.float64) + shift
-        quadratic = torch.full((4,), 3.0, dtype=torch.float64)
-        return replace(base, step_score_linear=linear, step_score_quadratic=quadratic)
-
-    left_path = stats_path(1, 0.0)
-    right_path = stats_path(2, 0.4)
-    new_left = stats_path(3, -0.2)
-    new_right = stats_path(4, 0.8)
-    k_fwd = k_from_terminal(left_path)
-    k_rev = k_from_terminal(new_left)
-    assert k_fwd != k_rev
-    left = _replica(left_path, score_scale=1.0)
-    right = _replica(right_path, score_scale=0.7)
-    log_fwd = prefix_swap_cross_log_weight(left, right, k_fwd)
-    left_r = _replica(new_left, score_scale=1.0)
-    right_r = _replica(new_right, score_scale=0.7)
-    log_rev = prefix_swap_cross_log_weight(left_r, right_r, k_rev)
-    assert abs(log_fwd + log_rev) > 1e-8
-
-
-def test_prefix_equal_gamma_cross_term_is_zero() -> None:
-    path_a = replace(
-        _gaussian_path(seed=1),
-        step_score_linear=torch.ones(4, dtype=torch.float64),
-        step_score_quadratic=torch.full((4,), 2.0, dtype=torch.float64),
-    )
-    path_b = replace(
-        _gaussian_path(seed=2),
-        step_score_linear=torch.zeros(4, dtype=torch.float64),
-        step_score_quadratic=torch.full((4,), 5.0, dtype=torch.float64),
-    )
-    left = _replica(path_a, score_scale=0.9)
-    right = _replica(path_b, score_scale=0.9)
-    assert prefix_swap_cross_log_weight(left, right, 3) == pytest.approx(0.0, abs=1e-12)
-
-
-def test_prefix_k_equals_l_matches_tempering_swap() -> None:
-    def _with_stats(seed: int, lin: float) -> TPSPath:
-        p = _gaussian_path(seed=seed)
-        return replace(
-            p,
-            step_score_linear=torch.full((p.n_steps,), lin, dtype=torch.float64),
-            step_score_quadratic=torch.full((p.n_steps,), 4.0, dtype=torch.float64),
-        )
-
-    left = _replica(_with_stats(1, 0.3), score_scale=1.0)
-    right = _replica(_with_stats(2, 1.1), score_scale=0.75)
-    k = left.path.n_steps
-    got = prefix_swap_cross_log_weight(left, right, k)
-    expect = _tempering_swap_log_path(left, right)
-    assert got == pytest.approx(expect, abs=1e-9)
-
-
-def test_prefix_k_l_exchanges_terminals() -> None:
-    def _st(p: TPSPath, lin: float) -> TPSPath:
-        return replace(
-            p,
-            step_score_linear=torch.full((p.n_steps,), lin, dtype=torch.float64),
-            step_score_quadratic=torch.full((p.n_steps,), 2.0, dtype=torch.float64),
-        )
-
-    left_path = _st(_gaussian_path(seed=5), 0.4)
-    right_path = _st(_gaussian_path(seed=6), 0.9)
-    left = _replica(left_path, score_scale=1.0)
-    right = _replica(right_path, score_scale=0.8)
-    kernel = GaussianRegrowKernel(n_steps=left_path.n_steps)
-    k = left_path.n_steps
-    attempt_regrow_exchange(
-        left,
-        right,
-        kernel=kernel,
-        mode="prefix_swap",
-        cv_fn=_cv_x,
-        rng=random.Random(1),
-        k=k,
-        proposed_left=right_path,
-        proposed_right=left_path,
-    )
-    assert torch.allclose(left.path.terminal, right_path.terminal)
-    assert torch.allclose(right.path.terminal, left_path.terminal)
-
-
-def test_prefix_reverse_ratio_antisymmetric() -> None:
-    def _with_stats(seed: int, lin: float) -> TPSPath:
-        p = _gaussian_path(seed=seed)
-        return replace(
-            p,
-            step_score_linear=torch.full((p.n_steps,), lin, dtype=torch.float64),
-            step_score_quadratic=torch.full((p.n_steps,), 2.5, dtype=torch.float64),
-        )
-
-    left_path = _with_stats(1, 0.2)
-    right_path = _with_stats(2, 0.9)
-    # Reverse uses the same k and the exchanged prefixes (k = L here).
-    new_left = right_path
-    new_right = left_path
-    kernel = GaussianRegrowKernel()
-    k = left_path.n_steps
-    left = _replica(left_path, score_scale=1.0)
-    right = _replica(right_path, score_scale=0.6)
-    _, log_fwd, _ = attempt_regrow_exchange(
-        left,
-        right,
-        kernel=kernel,
-        mode="prefix_swap",
-        cv_fn=_cv_x,
-        rng=random.Random(0),
-        k=k,
-        proposed_left=new_left,
-        proposed_right=new_right,
-    )
-    left_r = _replica(new_left, score_scale=1.0)
-    right_r = _replica(new_right, score_scale=0.6)
-    _, log_rev, _ = attempt_regrow_exchange(
-        left_r,
-        right_r,
-        kernel=kernel,
-        mode="prefix_swap",
-        cv_fn=_cv_x,
-        rng=random.Random(0),
-        k=k,
-        proposed_left=left_path,
-        proposed_right=right_path,
-    )
-    assert log_fwd + log_rev == pytest.approx(0.0, abs=1e-6)
 
 
 def test_regrow_config_parse_and_reject_bad_mode() -> None:
@@ -417,42 +279,6 @@ def test_regrow_config_parse_and_reject_bad_mode() -> None:
     assert cfg.regrow_exchange.guide_lambda_cold == pytest.approx(0.05)
     with pytest.raises(ValueError, match="regrow_exchange.mode"):
         RegrowExchangeConfig.from_dict({"mode": "forward_noise"})
-
-
-def test_joint_weight_on_prefix_matches_direct_slice() -> None:
-    path = replace(
-        _gaussian_path(seed=8),
-        step_score_linear=torch.tensor([0.1, 0.2, 0.3, 0.4], dtype=torch.float64),
-        step_score_quadratic=torch.tensor([1.0, 1.0, 1.0, 1.0], dtype=torch.float64),
-    )
-    k = 2
-    sliced = joint_tempering_log_weight_from_stats(
-        None,
-        path.step_score_linear[:k],
-        path.step_score_quadratic[:k],
-        None,
-        score_scale=0.8,
-        noise_scale=1.0,
-    )
-    left = _replica(path, score_scale=0.8)
-    assert prefix_swap_cross_log_weight(left, left, k) == pytest.approx(0.0)
-    other = _replica(
-        replace(
-            path,
-            step_score_linear=torch.zeros(4, dtype=torch.float64),
-            step_score_quadratic=torch.ones(4, dtype=torch.float64),
-        ),
-        score_scale=1.0,
-    )
-    cross = prefix_swap_cross_log_weight(other, left, k)
-    w_left_at_08 = sliced
-    w_other_at_08 = joint_tempering_log_weight_from_stats(
-        None,
-        other.path.step_score_linear[:k],
-        other.path.step_score_quadratic[:k],
-        None,
-        score_scale=0.8,
-        noise_scale=1.0,
-    )
-    expect = 0.0 + w_left_at_08 - 0.0 - w_other_at_08
-    assert cross == pytest.approx(expect, abs=1e-9)
+    for retired in ("prefix_swap", "guided_cold_only"):
+        with pytest.raises(ValueError, match="regrow_exchange.mode"):
+            RegrowExchangeConfig.from_dict({"mode": retired})

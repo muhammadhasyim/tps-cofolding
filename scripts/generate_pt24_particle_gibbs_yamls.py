@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Expand each system's score-tempering prod ladder to N rungs for the PT24 campaign.
 
-The Particle Gibbs / standard PT24 campaign runs a finer replica ladder than the
+The PT24 campaign runs a finer replica ladder than the
 8-rung publication track so adjacent rungs overlap more (better swap mixing) and
 so the intra-job GPU batch is fully saturated. This generator does *not* retune
 the physics: it copies each ``oneopes_{sys}_score_tempering_prod.yaml`` verbatim
@@ -9,10 +9,6 @@ and only resamples ``replicas.configs`` onto ``--n-rungs`` points by linear
 interpolation of every per-rung numeric knob (``score_scale``, ``bias_scale``,
 ...). Endpoints are preserved exactly, so ``barrier``, ``biasfactor``, ``sigma``,
 CVs, walls, seed and ``integrator: heun`` are untouched.
-
-The sampler arm (standard Metropolis vs Particle Gibbs) is a launch-time CLI
-override (``--shoot-mode`` / ``--n-particles``), so a single YAML per system
-feeds both arms and both models.
 
 Example::
 
@@ -138,11 +134,10 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     header = (
-        f"# PT24 finer score-tempering ladder ({args.n_rungs} rungs) for the\n"
-        "# Particle Gibbs / standard TPS-OPES-PT campaign. Auto-generated from the\n"
-        "# 8-rung prod YAML by linear interpolation of the rung ladder; barrier,\n"
-        "# biasfactor, sigma, CVs, walls, seed and integrator=heun are unchanged.\n"
-        "# The sampler arm (single vs particle_gibbs) is a --shoot-mode CLI override.\n"
+        f"# PT24 finer score-tempering ladder ({args.n_rungs} rungs).\n"
+        "# Auto-generated from the 8-rung prod YAML by linear interpolation of\n"
+        "# the rung ladder; barrier, biasfactor, sigma, CVs, walls, seed and\n"
+        "# integrator=heun are unchanged.\n"
         "# Regenerate: pixi run python scripts/generate_pt24_particle_gibbs_yamls.py\n"
     )
 

@@ -1,8 +1,7 @@
-# PT24 finer score-tempering ladder (24 rungs) for the
-# Particle Gibbs / standard TPS-OPES-PT campaign. Auto-generated from the
-# 8-rung prod YAML by linear interpolation of the rung ladder; barrier,
-# biasfactor, sigma, CVs, walls, seed and integrator=heun are unchanged.
-# The sampler arm (single vs particle_gibbs) is a --shoot-mode CLI override.
+# PT24 finer score-tempering ladder (24 rungs).
+# Auto-generated from the 8-rung prod YAML by linear interpolation of
+# the rung ladder; barrier, biasfactor, sigma, CVs, walls, seed and
+# integrator=heun are unchanged.
 # Regenerate: pixi run python scripts/generate_pt24_particle_gibbs_yamls.py
 name: oneopes_mdd_1a9u_score_tempering_pt24
 system:

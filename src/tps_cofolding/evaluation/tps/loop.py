@@ -1,4 +1,4 @@
-"""Architecture-agnostic TPS MCMC loop (forward shooting + reshuffle + OPES)."""
+"""Architecture-agnostic TPS MCMC loop (forward shooting + tube + reshuffle + OPES)."""
 
 from __future__ import annotations
 
@@ -69,7 +69,6 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_eps_quadratic=_slice_stat(suffix.step_eps_quadratic),
         step_noise_dof=_slice_stat(suffix.step_noise_dof),
         step_tilt_logw=tilt,
-        ancestor_indices=suffix.ancestor_indices,
     )
 
 
@@ -145,7 +144,6 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
         ),
         step_noise_dof=_cat_stat([path.step_noise_dof for path in paths], batches),
         step_tilt_logw=_cat_stat([path.step_tilt_logw for path in paths], batches),
-        ancestor_indices=paths[0].ancestor_indices,
     )
 
 
@@ -359,7 +357,6 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_eps_quadratic=step_eps_quadratic,
         step_noise_dof=step_noise_dof,
         step_tilt_logw=step_tilt_logw,
-        ancestor_indices=suffix.ancestor_indices,
     )
 
 
@@ -405,6 +402,27 @@ def _sample_shoot_index(L: int, rng: random.Random, *, shoot_min_frac: float = 0
     frac = min(max(float(shoot_min_frac), 0.0), 1.0)
     lo = min(max(1, math.ceil(frac * (L - 1))), L - 1)
     return rng.randint(lo, L - 1)
+
+
+def _sample_local_move(
+    rng: random.Random,
+    *,
+    reshuffle_prob: float,
+    tube_prob: float,
+) -> str:
+    """Sample among reshuffle, tube, and shoot local moves."""
+    rp = max(float(reshuffle_prob), 0.0)
+    tp = max(float(tube_prob), 0.0)
+    if rp + tp > 1.0 + 1e-12:
+        raise ValueError(
+            f"reshuffle_prob + tube_prob must be <= 1; got {rp} + {tp}",
+        )
+    u = rng.random()
+    if rp > 0.0 and u < rp:
+        return "reshuffle"
+    if tp > 0.0 and u < rp + tp:
+        return "tube"
+    return "shoot"
 
 
 def _aux_dict_from_cv(
@@ -469,14 +487,13 @@ def tps_step(
     aux_cv_names: tuple[str, ...] = (),
     step_diag: dict[str, Any] | None = None,
     reshuffle: bool = False,
+    tube: bool = False,
+    tube_config: Any | None = None,
     deposit_bias: bool = True,
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
     noise_scale: float = 1.0,
     score_scale: float = 1.0,
-    shoot_mode: str = "single",
-    n_particles: int = 2,
-    pg_ess_threshold: float = 0.5,
-    pg_ancestor_sampling: bool = False,
+    opes_steer_lambda: float = 0.0,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
@@ -495,18 +512,7 @@ def tps_step(
     When ``path_mh_log_ratio_fn`` is set, its return value
     ``Δlog q_fwd + Δlog K_rev`` is added to the Metropolis log-ratio (exact
     pathwise MH; see ``pathwise_mh`` and ``notes/pathwise_boltzmann_tps_mh.tex``).
-
-    ``shoot_mode="particle_gibbs"`` runs conditional-SMC (Particle Gibbs)
-    shooting: invariance lives in the weighted particle draw (no Metropolis
-    accept/reject). Terminal FK potential includes ``exp(-βV)`` that the
-    FKC RAM path deliberately omits.
     """
-    mode = str(shoot_mode or "single").strip().lower()
-    if mode not in ("single", "particle_gibbs"):
-        raise ValueError(
-            f"shoot_mode must be 'single' or 'particle_gibbs', got {shoot_mode!r}"
-        )
-
     L = current_path.n_steps
     rng = rng or random.Random()
 
@@ -533,8 +539,8 @@ def tps_step(
 
     shoot_k = 0
     if reshuffle:
-        if mode == "particle_gibbs":
-            raise ValueError("shoot_mode='particle_gibbs' is incompatible with reshuffle=True")
+        if tube:
+            raise ValueError("tube=True is incompatible with reshuffle=True")
         candidate = kernel.generate_path(
             batch_size=current_path.terminal.shape[0],
             noise_scale=float(noise_scale),
@@ -542,43 +548,6 @@ def tps_step(
         )
         candidate_sigmas = _sigmas_list(candidate)
         shoot_k = 0
-    elif mode == "particle_gibbs":
-        if shoot_index is None:
-            if L == 0:
-                k = 0
-            elif L == 1:
-                k = 1
-            else:
-                k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
-        else:
-            k = int(shoot_index)
-        shoot_k = k
-        from tps_cofolding.evaluation.tps.particle_gibbs import particle_gibbs_shoot
-
-        pg = particle_gibbs_shoot(
-            kernel,
-            current_path,
-            shoot_k=k,
-            n_particles=int(n_particles),
-            opes_bias=opes_bias,
-            cv_fn=cv_fn,
-            score_scale=float(score_scale),
-            noise_scale=float(noise_scale),
-            ess_threshold=float(pg_ess_threshold),
-            ancestor_sampling=bool(pg_ancestor_sampling),
-            rng=rng,
-            splice_fn=_splice_path,
-            leading_ndim=leading_ndim,
-        )
-        candidate = pg.path
-        candidate_sigmas = _sigmas_list(candidate)
-        if step_diag is not None:
-            step_diag["shoot_mode"] = "particle_gibbs"
-            step_diag["pg_selected_index"] = int(pg.selected_index)
-            step_diag["pg_n_particles"] = int(pg.n_particles)
-            step_diag["pg_log_weights"] = [
-                float(x) for x in pg.log_weights.detach().cpu().tolist()
-            ]
     else:
         if shoot_index is None:
             if L == 0:
@@ -592,12 +561,51 @@ def tps_step(
         shoot_k = k
 
         x_k = current_path.trajectory[k]
-        suffix = kernel.generate_suffix(
-            x_k,
-            start_step=k,
-            noise_scale=float(noise_scale),
-            score_scale=float(score_scale),
-        )
+        step_eps_override = None
+        if tube:
+            from tps_cofolding.evaluation.tps.brownian_tube import (
+                TubeConfig,
+                alpha_schedule_for_suffix,
+                perturb_suffix_step_eps,
+            )
+
+            if current_path.step_eps is None or current_path.step_noise_var is None:
+                logger.warning(
+                    "Brownian tube requested but path lacks step_eps; falling back to shoot",
+                )
+            else:
+                cfg = tube_config if tube_config is not None else TubeConfig()
+                alphas = alpha_schedule_for_suffix(
+                    cfg,
+                    shoot_index=k,
+                    sigmas=current_path.sigmas,
+                    n_steps=L,
+                )
+                step_eps_override = perturb_suffix_step_eps(
+                    current_path.step_eps,
+                    current_path.step_noise_var,
+                    alphas,
+                    shoot_index=k,
+                    noise_scale=float(noise_scale),
+                    rng=rng,
+                )
+        suffix_kwargs: dict[str, Any] = {
+            "noise_scale": float(noise_scale),
+            "score_scale": float(score_scale),
+        }
+        if float(opes_steer_lambda) > 0.0 and use_bias and cv_fn is not None:
+            from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
+
+            guide_fn = make_opes_steer_guide_fn(
+                opes_bias,
+                cv_fn,
+                lambda_t=float(opes_steer_lambda),
+            )
+            if guide_fn is not None:
+                suffix_kwargs["guide_fn"] = guide_fn
+        if step_eps_override is not None:
+            suffix_kwargs["step_eps_override"] = step_eps_override
+        suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
         candidate = _splice_path(current_path, suffix, k)
         if current_sigmas is not None:
             candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
@@ -635,15 +643,7 @@ def tps_step(
     clash_new = (
         _terminal_clash_count(candidate.terminal) if step_diag is not None else None
     )
-    if mode == "particle_gibbs":
-        # Invariance lives in the weighted draw — always commit the selected path.
-        accepted = True
-        log_ratio = 0.0
-        if use_bias:
-            cv_new = cv_fn(candidate.terminal)
-        if step_diag is not None:
-            step_diag["pg_committed"] = True
-    elif use_bias:
+    if use_bias:
         cv_new = cv_fn(candidate.terminal)
         if is_composite:
             aux_old = _aux_dict_from_cv(
@@ -729,6 +729,8 @@ def run_tps(
     sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
+    tube_prob: float = 0.0,
+    tube_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     log_path: Path | None = None,
     step_callback: Callable[[int, dict[str, Any]], None] | None = None,
@@ -769,10 +771,15 @@ def run_tps(
     try:
         for mc_step in range(mc_step_start + 1, mc_step_start + n_rounds + 1):
             step_t0 = time.perf_counter()
-            do_reshuffle = reshuffle_prob > 0.0 and rng.random() < reshuffle_prob
+            move = _sample_local_move(
+                rng,
+                reshuffle_prob=reshuffle_prob,
+                tube_prob=tube_prob,
+            )
+            do_reshuffle = move == "reshuffle"
+            do_tube = move == "tube"
             accepted = False
             log_ratio = 0.0
-            move = "shoot"
 
             if do_reshuffle:
                 move = "reshuffle"
@@ -847,6 +854,8 @@ def run_tps(
                     sigmas_cache=sigmas_cache,
                     pre_opes_update_callback=_pre_update,
                     step_diag=step_diag,
+                    tube=do_tube,
+                    tube_config=tube_config,
                 )
 
             elapsed_s = time.perf_counter() - step_t0
@@ -980,6 +989,8 @@ def run_tps_walkers(
     sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
+    tube_prob: float = 0.0,
+    tube_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     log_path: Path | None = None,
     step_callback: Callable[[int, dict[str, Any]], None] | None = None,
@@ -1030,6 +1041,8 @@ def run_tps_walkers(
             f"init_path walker dim {current_traj.shape[1]} != n_walkers {R}",
         )
     current_sigmas = init_path.sigmas
+    current_step_eps = init_path.step_eps
+    current_step_noise_var = init_path.step_noise_var
 
     cv_committed: torch.Tensor | None = None
     if use_bias:
@@ -1043,24 +1056,66 @@ def run_tps_walkers(
     try:
         for mc_step in range(mc_step_start + 1, mc_step_start + n_rounds + 1):
             step_t0 = time.perf_counter()
-            do_reshuffle = reshuffle_prob > 0.0 and rng.random() < reshuffle_prob
-            move = "reshuffle" if do_reshuffle else "shoot"
+            move = _sample_local_move(
+                rng,
+                reshuffle_prob=reshuffle_prob,
+                tube_prob=tube_prob,
+            )
+            do_reshuffle = move == "reshuffle"
+            do_tube = move == "tube"
 
             if do_reshuffle:
                 candidate = kernel.generate_path(batch_size=R)
                 cand_traj = candidate.trajectory
                 cand_sigmas_list = _sigmas_list(candidate)
+                cand_step_eps = candidate.step_eps
+                cand_step_noise_var = candidate.step_noise_var
             else:
                 L = int(current_traj.shape[0]) - 1
                 k = _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac) if L > 1 else max(L, 0)
                 x_k = current_traj[k]  # (R, N, 3)
-                suffix = kernel.generate_suffix(x_k, start_step=k)
+                suffix_kwargs: dict[str, Any] = {}
+                if (
+                    do_tube
+                    and current_step_eps is not None
+                    and current_step_noise_var is not None
+                ):
+                    from tps_cofolding.evaluation.tps.brownian_tube import (
+                        TubeConfig,
+                        alpha_schedule_for_suffix,
+                        perturb_suffix_step_eps,
+                    )
+
+                    cfg = tube_config if tube_config is not None else TubeConfig()
+                    alphas = alpha_schedule_for_suffix(
+                        cfg,
+                        shoot_index=k,
+                        sigmas=current_sigmas,
+                        n_steps=L,
+                    )
+                    suffix_kwargs["step_eps_override"] = perturb_suffix_step_eps(
+                        current_step_eps,
+                        current_step_noise_var,
+                        alphas,
+                        shoot_index=k,
+                        noise_scale=1.0,
+                        rng=rng,
+                    )
+                suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
                 cand_traj = torch.cat([current_traj[:k], suffix.trajectory], dim=0)
                 cand_sigmas_list = _splice_sigmas_list(
                     _sigmas_list_from_tensor(current_sigmas),
                     _sigmas_list(suffix),
                     k,
                 )
+                if suffix.step_eps is not None and current_step_eps is not None:
+                    cand_step_eps = torch.cat(
+                        [current_step_eps[:k], suffix.step_eps],
+                        dim=0,
+                    )
+                else:
+                    cand_step_eps = suffix.step_eps
+                cand_step_noise_var = suffix.step_noise_var or current_step_noise_var
 
             reactive = _is_reactive(
                 cand_sigmas_list,
@@ -1104,6 +1159,16 @@ def run_tps_walkers(
                     device=current_sigmas.device,
                     dtype=current_sigmas.dtype,
                 )
+                if cand_step_eps is not None and current_step_eps is not None:
+                    current_step_eps = torch.where(
+                        mask_t.view(1, R, 1, 1),
+                        cand_step_eps,
+                        current_step_eps,
+                    )
+                elif cand_step_eps is not None:
+                    current_step_eps = cand_step_eps
+                if cand_step_noise_var is not None:
+                    current_step_noise_var = cand_step_noise_var
                 if use_bias:
                     cv_committed = torch.where(mask_t.view(R, 1), cv_new, cv_committed)
 
@@ -1157,5 +1222,10 @@ def run_tps_walkers(
         if log_fh is not None:
             log_fh.close()
 
-    final_path = TPSPath(trajectory=current_traj, sigmas=current_sigmas)
+    final_path = TPSPath(
+        trajectory=current_traj,
+        sigmas=current_sigmas,
+        step_eps=current_step_eps,
+        step_noise_var=current_step_noise_var,
+    )
     return final_path, opes_bias, stats

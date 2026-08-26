@@ -35,7 +35,6 @@ _DEPRECATED_TEST_PATH_PARTS = (
     "/test_funnel_metad_campaign.py",
     "/test_vmetad_campaign.py",
     "/test_opes_explore_compare.py",
-    "/test_particle_gibbs_reductions.py",
     "/test_msa_fetch.py",
     "/test_landscape_basin_metrics.py",
     "/evaluation/test_paper_rescore_landscape.py",
