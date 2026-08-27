@@ -573,4 +573,4 @@ replicas:
   - kbt: 2.4943398
     score_scale: 0.7
     bias_scale: 1.0
-  bias_sharing: global
+  bias_sharing: per_group
