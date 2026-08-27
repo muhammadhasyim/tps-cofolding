@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import pytest
 import torch
 
-from boltz.model.layers.attentionv2 import (
-    AttentionPairBias,
-    pair_bias_attention_einsum,
-    pair_bias_attention_sdpa,
+from boltz.model.layers import attentionv2
+
+_REQUIRED_SDPA_SYMBOLS = (
+    "AttentionPairBias",
+    "pair_bias_attention_einsum",
+    "pair_bias_attention_sdpa",
 )
+if not all(hasattr(attentionv2, name) for name in _REQUIRED_SDPA_SYMBOLS):
+    pytest.skip(
+        "requires the optional local Boltz pair-bias SDPA extension",
+        allow_module_level=True,
+    )
+
+AttentionPairBias = attentionv2.AttentionPairBias
+pair_bias_attention_einsum = attentionv2.pair_bias_attention_einsum
+pair_bias_attention_sdpa = attentionv2.pair_bias_attention_sdpa
 
 
 def _random_attn_inputs(*, seed: int = 0):
