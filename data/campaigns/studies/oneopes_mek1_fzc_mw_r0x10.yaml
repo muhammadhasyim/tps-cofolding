@@ -150,7 +150,7 @@ bias:
     - 5.0
     compression_threshold: 0.5
     recursive_merge_off: true
-    deposit_weight_mode: vanilla
+    deposit_weight_mode: path_weight
 replicas:
   mode: mw
   exchange_interval: 1
