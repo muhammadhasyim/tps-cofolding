@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 import torch
 
 from tps_cofolding.evaluation.tps.row_rng import (
