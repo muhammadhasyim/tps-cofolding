@@ -28,7 +28,6 @@ def make_opes_steer_guide_fn(
         )
 
     def _guide(x: torch.Tensor, step_idx: int) -> torch.Tensor:
-        del step_idx
         lam = float(lambda_t)
         frame = x
         if frame.ndim == 3 and frame.shape[0] == 1:

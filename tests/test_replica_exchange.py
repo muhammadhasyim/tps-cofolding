@@ -537,11 +537,8 @@ def test_draw_round_move_composed_matches_manual_coin_flip() -> None:
     for reshuffle_prob in (0.0, 0.25, 0.7, 1.0):
         for seed in (0, 1, 7, 42):
             rng_ref = random.Random(seed)
-            expected = (
-                "reshuffle"
-                if reshuffle_prob > 0.0 and rng_ref.random() < reshuffle_prob
-                else "shoot"
-            )
+            u = rng_ref.random()
+            expected = "reshuffle" if reshuffle_prob > 0.0 and u < reshuffle_prob else "shoot"
             rng_actual = random.Random(seed)
             actual = _draw_round_move(
                 rng_actual,
@@ -553,13 +550,14 @@ def test_draw_round_move_composed_matches_manual_coin_flip() -> None:
             assert rng_ref.random() == rng_actual.random()
 
 
-def test_draw_round_move_composed_zero_prob_never_calls_rng() -> None:
-    # float(reshuffle_prob) > 0.0 short-circuits, so no rng.random() call happens.
+def test_draw_round_move_composed_zero_prob_consumes_scheduler_coin() -> None:
+    # Composed scheduling always draws once so reshuffle/tube/shoot share one coin.
     rng = random.Random(0)
     move = _draw_round_move(rng, reshuffle_prob=0.0, move_schedule="composed")
     assert move == "shoot"
-    rng_untouched = random.Random(0)
-    assert rng.random() == rng_untouched.random()
+    rng_ref = random.Random(0)
+    rng_ref.random()
+    assert rng.random() == rng_ref.random()
 
 
 @pytest.mark.parametrize(

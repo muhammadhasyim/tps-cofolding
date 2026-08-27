@@ -1042,6 +1042,7 @@ class BoltzSamplerCore:
         atom_coords: torch.Tensor,
         step_idx: int,
         *,
+        eps: torch.Tensor | None = None,
         noise_scale: Scale = 1.0,
         score_scale: Scale = 1.0,
         schedule_power: float = 2.0,
@@ -1065,7 +1066,7 @@ class BoltzSamplerCore:
         x_next, eps, random_r, random_tr, meta, _, _ = self._single_forward_step_core(
             atom_coords,
             step_idx,
-            eps=None,
+            eps=eps,
             noise_scale=noise_scale,
             score_scale=score_scale,
             schedule_power=float(schedule_power),

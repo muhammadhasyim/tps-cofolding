@@ -21,6 +21,14 @@ NUM_RECYCLES="${NUM_RECYCLES:-0}"
 OBJECTIVE="${OBJECTIVE:-coord_mse}"
 SEED="${SEED:-}"
 
+case "${MODE}" in
+  batches|diversity|eval) ;;
+  *)
+    echo "ERROR: MODE must be batches|diversity|eval (got ${MODE})" >&2
+    exit 2
+    ;;
+esac
+
 export TMPDIR="${TMPDIR:-${SCRATCH}/tmp/membrane-official/${TEST_CASE}/${SLURM_JOB_ID:-local}}"
 export XDG_CACHE_HOME="${ROOT}/.cache/xdg"
 export TRITON_CACHE_DIR="${ROOT}/.cache/triton"

@@ -133,7 +133,7 @@ bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 50
+  pace: 100
   cvs:
   - ligand_pocket_dist
   - ligand_contacts
@@ -150,7 +150,7 @@ bias:
     - 5.0
     compression_threshold: 0.5
     recursive_merge_off: true
-    deposit_weight_mode: vanilla
+    deposit_weight_mode: path_weight
 replicas:
   mode: mw
   exchange_interval: 1
@@ -573,4 +573,4 @@ replicas:
   - kbt: 2.4943398
     score_scale: 0.7
     bias_scale: 1.0
-  bias_sharing: global
+  bias_sharing: per_group

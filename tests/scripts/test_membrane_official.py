@@ -23,6 +23,9 @@ def _load(path: Path, name: str):
 
 @pytest.fixture(scope="module")
 def targets():
+    references = _REPO / "third_party" / "confornets" / "assets" / "membrane" / "references.csv"
+    if not references.is_file():
+        pytest.skip("confornets membrane assets not checked out")
     return _load(_REPO / "scripts" / "membrane_targets.py", "membrane_targets")
 
 
