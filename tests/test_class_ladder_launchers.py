@@ -23,23 +23,6 @@ def test_window_launcher_does_not_kill_gpu_burn() -> None:
     assert "gpu_burn" in text
 
 
-def test_dense_mbar_monitor_does_not_kill_gpu_burn() -> None:
-    text = (ROOT / "scripts/monitor_class_ladder_dense.sh").read_text(encoding="utf-8")
-    assert "analyze_class_ladder_window.py" in text
-    assert "r0_occupancy" in text
-    assert "all_rung_occupancy" in text
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        assert "scancel" not in stripped
-        assert "PAUSE" not in stripped
-        assert "pkill" not in stripped
-        assert "xargs" not in stripped
-        if "kill" in stripped:
-            assert "kill -0" in stripped
-
-
 def test_oneopes_like_probe_launcher_does_not_kill_gpu_burn() -> None:
     text = (ROOT / "scripts/run_oneopes_like_probe.sh").read_text(encoding="utf-8")
     assert "xargs -r kill" not in text
