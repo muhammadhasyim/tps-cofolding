@@ -133,7 +133,7 @@ bias:
   engine: torch
   method: opes_explore
   kbt: 2.4943398
-  pace: 50
+  pace: 100
   cvs:
   - ligand_pocket_dist
   - ligand_contacts
