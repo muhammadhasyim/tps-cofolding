@@ -2412,6 +2412,8 @@ def run_oneopes_study(
         from tps_cofolding.evaluation.tps.distributed_shoot import is_distributed, is_primary
 
         if is_distributed() and not is_primary():
+            import torch
+
             completed = 0
             if runner_kwargs.get("initial_state") is not None:
                 completed = int(runner_kwargs["initial_state"].completed_round)
