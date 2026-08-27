@@ -505,6 +505,61 @@ def _replica0_explore_bias_kbt(
     return _cv_tuple(cv_full), float(bias_kbt)
 
 
+def _can_batch_initial_seeding(
+    configs: Sequence[ReplicaConfig],
+    *,
+    n_walkers_per_replica: int,
+) -> bool:
+    """True when initial paths can be seeded in one cross-replica launch."""
+    if int(n_walkers_per_replica) != 1:
+        return False
+    if len(configs) < 2:
+        return False
+    noise_scales = {float(cfg.noise_scale) for cfg in configs}
+    return len(noise_scales) == 1
+
+
+def _seed_initial_paths(
+    kernel: TPSForwardKernel,
+    configs: Sequence[ReplicaConfig],
+    *,
+    n_walkers_per_replica: int,
+) -> tuple[TPSPath, ...]:
+    """Generate one initial path per slot, batching when eligible."""
+    W = int(n_walkers_per_replica)
+    n_replicas = len(configs)
+    if _can_batch_initial_seeding(configs, n_walkers_per_replica=W):
+        device = kernel.device
+        score_scale = torch.tensor(
+            [float(cfg.score_scale) for cfg in configs],
+            device=device,
+            dtype=torch.float64,
+        )
+        noise_scale = torch.tensor(
+            [float(cfg.noise_scale) for cfg in configs],
+            device=device,
+            dtype=torch.float64,
+        )
+        batched = _generate_path_chunked(
+            kernel,
+            batch_size=n_replicas,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+        if batched.trajectory.shape[1] != n_replicas:
+            raise RuntimeError(
+                f"batched initial generate_path returned walker dim "
+                f"{batched.trajectory.shape[1]} != n_replicas {n_replicas}",
+            )
+        return tuple(
+            batched_suffix_for_replica(batched, r_idx) for r_idx in range(n_replicas)
+        )
+    return tuple(
+        kernel.generate_path(batch_size=W, **_sampler_tempering_kwargs(cfg))
+        for cfg in configs
+    )
+
+
 def _sampler_tempering_kwargs(config: ReplicaConfig) -> dict[str, float]:
     """Knobs to hand the sampler for this rung, omitting the untempered ones.
 
@@ -1963,6 +2018,7 @@ def _generate_suffix_local(
     start_step: int,
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
+    step_eps_override: Sequence[torch.Tensor] | None = None,
 ) -> TPSPath:
     """Chunked ``generate_suffix`` without distributed or row-RNG wrappers."""
     r = int(x_k.shape[0])
@@ -1970,21 +2026,31 @@ def _generate_suffix_local(
     timer = get_round_timer()
     if r <= cap:
         timer.count("suffix_chunks", 1)
+        suffix_kwargs: dict[str, Any] = {}
+        if step_eps_override is not None:
+            suffix_kwargs["step_eps_override"] = list(step_eps_override)
         return kernel.generate_suffix(
             x_k,
             start_step=start_step,
             score_scale=score_scale,
             noise_scale=noise_scale,
+            **suffix_kwargs,
         )
     chunks: list[TPSPath] = []
     for start in range(0, r, cap):
         end = min(start + cap, r)
+        chunk_kwargs: dict[str, Any] = {}
+        if step_eps_override is not None:
+            chunk_kwargs["step_eps_override"] = [
+                eps[start:end] for eps in step_eps_override
+            ]
         chunks.append(
             kernel.generate_suffix(
                 x_k[start:end],
                 start_step=start_step,
                 score_scale=score_scale[start:end],
                 noise_scale=noise_scale[start:end],
+                **chunk_kwargs,
             ),
         )
     timer.count("suffix_chunks", len(chunks))
@@ -2001,6 +2067,7 @@ def _generate_suffix_chunked(
     noise_scale: torch.Tensor,
     mc_step: int | None = None,
     master_seed: int | None = None,
+    step_eps_override: Sequence[torch.Tensor] | None = None,
 ) -> TPSPath:
     """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
     from tps_cofolding.evaluation.tps.distributed_shoot import (
@@ -2022,6 +2089,7 @@ def _generate_suffix_chunked(
             noise_scale=noise_scale,
             mc_step=step,
             master_seed=seed,
+            step_eps_override=step_eps_override,
         )
 
     ctx = nullcontext()
@@ -2034,6 +2102,234 @@ def _generate_suffix_chunked(
             start_step=start_step,
             score_scale=score_scale,
             noise_scale=noise_scale,
+            step_eps_override=step_eps_override,
+        )
+
+
+def _batched_tube_step_eps_overrides(
+    replicas: Sequence[ReplicaState],
+    *,
+    shoot_index: int,
+    tube_config: Any,
+    rng: random.Random,
+) -> list[torch.Tensor]:
+    """Per-suffix-step batched ``step_eps`` overrides for cross-replica tube."""
+    from tps_cofolding.evaluation.tps.brownian_tube import (
+        TubeConfig,
+        alpha_schedule_for_suffix,
+        perturb_step_eps,
+    )
+
+    cfg = tube_config if tube_config is not None else TubeConfig()
+    L = replicas[0].path.n_steps
+    alphas = alpha_schedule_for_suffix(
+        cfg,
+        shoot_index=shoot_index,
+        sigmas=replicas[0].path.sigmas,
+        n_steps=L,
+    )
+    overrides: list[torch.Tensor] = []
+    for j, alpha_m in enumerate(alphas):
+        m = shoot_index + j
+        rows: list[torch.Tensor] = []
+        for rep in replicas:
+            step_eps = rep.path.step_eps
+            step_noise_var = rep.path.step_noise_var
+            if step_eps is None or step_noise_var is None:
+                raise ValueError("batched tube requires step_eps on every replica path")
+            q_m = float(step_noise_var[m].item())
+            _, c = rep.config.tempering_params
+            rows.append(
+                perturb_step_eps(
+                    step_eps[m],
+                    alpha_m,
+                    q_m,
+                    float(c),
+                    rng=rng,
+                ),
+            )
+        overrides.append(torch.cat(rows, dim=0))
+    return overrides
+
+
+def _tube_replicas_cross_batched(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    basin_fn: Callable[[torch.Tensor], bool] | None,
+    reactivity_fn: Callable[[list[float]], bool] | None,
+    leading_ndim: int | None,
+    shoot_min_frac: float = 0.0,
+    tube_config: Any | None = None,
+    deposit_bias: bool = True,
+) -> None:
+    """Shared shoot index and one batched tube suffix for all replicas."""
+    replicas = state.replicas
+    r = len(replicas)
+    batched_slots = batched_deposit_slots(replicas)
+    device = replicas[0].path.trajectory.device
+    score_scale = torch.tensor(
+        [float(rep.config.score_scale) for rep in replicas],
+        device=device,
+        dtype=torch.float64,
+    )
+    noise_scale = torch.tensor(
+        [float(rep.config.noise_scale) for rep in replicas],
+        device=device,
+        dtype=torch.float64,
+    )
+    L = replicas[0].path.n_steps
+    k = (
+        _sample_shoot_index(L, rng, shoot_min_frac=shoot_min_frac)
+        if L > 1
+        else max(L, 0)
+    )
+    x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
+    score_scale = score_scale.to(device=x_k.device)
+    noise_scale = noise_scale.to(device=x_k.device)
+    step_eps_override = _batched_tube_step_eps_overrides(
+        replicas,
+        shoot_index=k,
+        tube_config=tube_config,
+        rng=rng,
+    )
+    _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
+    _master_seed = int(_raw_seed) if _raw_seed else None
+    suffix = _generate_suffix_chunked(
+        kernel,
+        x_k,
+        start_step=k,
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+        mc_step=mc_step,
+        master_seed=_master_seed,
+        step_eps_override=step_eps_override,
+    )
+    suffix_sigmas = _sigmas_list(suffix)
+    prefix_sigmas = _sigmas_list(replicas[0].path)
+    candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
+    if suffix.trajectory.shape[1] != r:
+        raise RuntimeError(
+            f"batched tube generate_suffix returned walker dim "
+            f"{suffix.trajectory.shape[1]} != n_replicas {r}",
+        )
+
+    shooting_biases = [
+        _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
+    ]
+    reactive = _is_reactive(
+        candidate_sigmas,
+        sigma_a_range=_DEFAULT_SIGMA_A,
+        sigma_b_range=_DEFAULT_SIGMA_B,
+        reactivity_fn=reactivity_fn,
+    )
+
+    cv_old_list: list[torch.Tensor] = []
+    for rep, bias in zip(replicas, shooting_biases, strict=True):
+        if bias is None:
+            cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
+            continue
+        needs_full = _bias_uses_full_cv(bias)
+        if rep.cv_committed is None:
+            rep.cv_committed = cv_fn(rep.path.terminal)
+        elif needs_full:
+            flat = rep.cv_committed.reshape(-1) if isinstance(
+                rep.cv_committed, torch.Tensor,
+            ) else torch.as_tensor(rep.cv_committed).reshape(-1)
+            if int(flat.numel()) <= int(leading_ndim or 0):
+                rep.cv_committed = cv_fn(rep.path.terminal)
+        cv_t = rep.cv_committed
+        if not isinstance(cv_t, torch.Tensor):
+            cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
+        cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
+    cv_old = torch.stack(cv_old_list, dim=0)
+
+    if not reactive:
+        for r_idx, (rep, bias) in enumerate(zip(replicas, shooting_biases, strict=True)):
+            if deposit_bias and bias is not None and r_idx not in batched_slots:
+                bias.update(
+                    _leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
+                    mc_step,
+                )
+            _record_shoot_event(
+                state,
+                mc_step=mc_step,
+                replica_idx=r_idx,
+                accepted=False,
+                log_ratio=float("-inf"),
+                move="tube",
+            )
+        if deposit_bias and batched_slots:
+            _deposit_shared_from_state(
+                state,
+                mc_step=mc_step,
+                leading_ndim=leading_ndim,
+            )
+        return
+
+    candidates: list[TPSPath] = []
+    for r_idx, rep in enumerate(replicas):
+        suffix_i = batched_suffix_for_replica(suffix, r_idx)
+        candidates.append(_splice_path(rep.path, suffix_i, k))
+
+    cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)
+    basin_ok = [True] * r
+    if basin_fn is not None:
+        basin_ok = [bool(basin_fn(cand_terminals[i : i + 1])) for i in range(r)]
+
+    any_bias = any(b is not None for b in shooting_biases)
+    accepted_mask = list(basin_ok)
+    log_ratios = [0.0 if ok else float("-inf") for ok in basin_ok]
+    cv_new: torch.Tensor | None = None
+    if any_bias:
+        cv_new = _cv_batch(cv_fn, cand_terminals)
+        factors = _replica_accept_factors(
+            shooting_biases,
+            cv_old,
+            cv_new,
+            leading_ndim=leading_ndim,
+        )
+        metro, log_ratio_t = _metropolis_mask(factors, rng)
+        basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
+        accepted_t = metro & basin_t
+        record_host_read("shoot.metropolis", 2)
+        accepted_mask = accepted_t.tolist()
+        log_ratios = log_ratio_t.detach().tolist()
+
+    for r_idx, rep in enumerate(replicas):
+        accepted = bool(accepted_mask[r_idx])
+        bias = shooting_biases[r_idx]
+        if accepted:
+            rep.path = candidates[r_idx]
+            if bias is not None and cv_new is not None:
+                rep.cv_committed = cv_new[r_idx]
+        if deposit_bias and bias is not None and r_idx not in batched_slots:
+            committed = rep.cv_committed
+            if committed is None:
+                committed = cv_old[r_idx]
+            if isinstance(committed, torch.Tensor):
+                bias.update(
+                    _leading_cv_for_bias(committed, leading_ndim=leading_ndim),
+                    mc_step,
+                )
+            else:
+                bias.update(committed, mc_step)
+        _record_shoot_event(
+            state,
+            mc_step=mc_step,
+            replica_idx=r_idx,
+            accepted=accepted,
+            log_ratio=float(log_ratios[r_idx]),
+            move="tube",
+        )
+    if deposit_bias and batched_slots:
+        _deposit_shared_from_state(
+            state,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
         )
 
 
@@ -2442,11 +2738,21 @@ def init_oneopes_state(
     aux_list = _resolve_auxiliary_biases_list(configs, auxiliary_biases_list)
 
     if init_paths is None:
-        # The resolver returns (1, 1) for non-tempering ladders, so this covers
-        # the untempered case without a separate branch.
-        init_paths = tuple(
-            kernel.generate_path(batch_size=W, **_sampler_tempering_kwargs(cfg))
-            for cfg in configs
+        batch_ok = _can_batch_initial_seeding(configs, n_walkers_per_replica=W)
+        logger.info(
+            "OneOPES: seeding %d initial paths (%s)",
+            n_replicas,
+            "batched cross-replica" if batch_ok else "serial per-slot",
+        )
+        seed_t0 = time.perf_counter()
+        init_paths = _seed_initial_paths(
+            kernel,
+            configs,
+            n_walkers_per_replica=W,
+        )
+        logger.info(
+            "OneOPES: initial path seeding done in %.1fs",
+            time.perf_counter() - seed_t0,
         )
     elif len(init_paths) != n_replicas:
         raise ValueError(
@@ -2723,12 +3029,13 @@ def advance_oneopes_round(
     if do_exchange_sweep or (regrow_exchange is not None and do_regrow_sweep):
         state.progress.n_exchange_rounds += 1
 
+    sweep_round = state.exchange_round
     if do_exchange_sweep:
         with timer.phase("exchange"):
             groups = slot_group_indices(state.replicas)
             for pair, swapped, log_accept in attempt_replica_swaps_batched(
                 state.replicas,
-                exchange_round=state.exchange_round,
+                exchange_round=sweep_round,
                 explore_bias=shared_for_exchange,
                 cv_fn=cv_fn,
                 evaluate_fn=evaluate_fn,
@@ -2750,7 +3057,6 @@ def advance_oneopes_round(
                         else None
                     ),
                 )
-            state.exchange_round += 1
 
     if regrow_exchange is not None and do_regrow_sweep:
         with timer.phase("regrow"):
@@ -2762,7 +3068,7 @@ def advance_oneopes_round(
                 cfg=regrow_exchange,
                 cv_fn=cv_fn,
                 rng=rng,
-                exchange_round=state.exchange_round,
+                exchange_round=sweep_round,
                 explore_bias=shared_for_exchange,
                 evaluate_fn=evaluate_fn,
                 leading_ndim=leading_ndim,
@@ -2782,6 +3088,9 @@ def advance_oneopes_round(
                         "import_hit": diag.import_hit,
                     },
                 )
+
+    if do_exchange_sweep or (regrow_exchange is not None and do_regrow_sweep):
+        state.exchange_round += 1
 
     if deposit_timing == "end_of_round" and do_local_move:
         with timer.phase("deposit"):
@@ -2849,6 +3158,31 @@ def _advance_shoot_stage(
 ) -> str:
     """The shoot stage of one round: batched or per-replica."""
     W = int(n_walkers_per_replica)
+    tube_batch_ok = (
+        do_tube
+        and not do_reshuffle
+        and path_mh_log_ratio_fn is None
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
+        and all(
+            rep.path.step_eps is not None and rep.path.step_noise_var is not None
+            for rep in state.replicas
+        )
+    )
+    if tube_batch_ok:
+        _tube_replicas_cross_batched(
+            state,
+            mc_step=mc_step,
+            kernel=kernel,
+            cv_fn=cv_fn,
+            rng=rng,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            leading_ndim=leading_ndim,
+            shoot_min_frac=shoot_min_frac,
+            tube_config=tube_config,
+            deposit_bias=deposit_bias,
+        )
+        return "tube"
     if (
         do_reshuffle
         and path_mh_log_ratio_fn is None

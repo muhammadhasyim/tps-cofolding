@@ -718,17 +718,24 @@ def compute_all_replicas_cv_dump(
         modes = {row.tempering_mode for row in rows if row.tempering_mode}
         if len(modes) == 1:
             mode = next(iter(modes))
+    # This is the legacy equal-rung-prior diagnostic (see
+    # ``resolve_pooling_policy`` in ``oneopes_fes`` for the statistically
+    # valid alternative used by offline analysis). ``normalize`` must drive
+    # both the weights and the ESS summary, and the stamped metadata below,
+    # consistently -- it used to hardcode ``True`` for the ESS/metadata even
+    # on bias-only modes where the primary weights were not normalized.
+    normalize = should_normalize_per_replica(mode)
     log_weights = reweight_log_weights_for_samples(
         rows,
         kbt0=float(kbt0),
         tempering_mode=mode,
-        normalize_per_replica=should_normalize_per_replica(mode),
+        normalize_per_replica=normalize,
     )
     ess_meta = reweight_ess_summary(
         rows,
         kbt0=float(kbt0),
         tempering_mode=mode,
-        normalize_per_replica=True,
+        normalize_per_replica=normalize,
     )
 
     pooled_payload = compute_replica0_cv_dump(
@@ -799,7 +806,7 @@ def compute_all_replicas_cv_dump(
         "ess_over_n_pooled": float(ess_meta["ess_over_n_pooled"]),
         "ess_over_n_pooled_raw": float(ess_meta["ess_over_n_pooled_raw"]),
         "ess_over_n_replica0": float(ess_meta["ess_over_n_replica0"]),
-        "normalize_per_replica": True,
+        "normalize_per_replica": normalize,
         "tempering_mode": mode,
         "samples": [
             {

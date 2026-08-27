@@ -441,14 +441,17 @@ class ScoreTemperingFakeKernel:
         self,
         *,
         batch_size: int = 1,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
-        del batch_size, noise_scale
+        del noise_scale
+        batch = int(batch_size)
+        x_k = torch.zeros(batch, 1, 3)
         return self.generate_suffix(
-            torch.zeros(1, 1, 3),
+            x_k,
             start_step=0,
             score_scale=score_scale,
+            batch_size=batch,
         )
 
     def generate_suffix(

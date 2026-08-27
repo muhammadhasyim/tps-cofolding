@@ -9,10 +9,11 @@ objects.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import torch
+from boltz.model.layers.confidence_utils import compute_aggregated_metric
 
 from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
 from tps_cofolding.backends.boltz.cv_geometric import _coords_torch
@@ -45,6 +46,7 @@ __all__ = [
     "make_ligand_pocket_distance_cv",
     "make_ligand_rho_cv",
     "make_ligand_theta_cv",
+    "make_pocket_plddt_cv",
     "make_protein_ligand_contacts_cv",
     "make_protein_ligand_hbond_count_cv",
     "protein_ligand_contacts",
@@ -1033,6 +1035,131 @@ def make_protein_ligand_contacts_cv(
         return protein_ligand_contacts(inp, _idx, _r0)
 
     _cv.__name__ = name
+    return _cv
+
+
+def _atom_plddt_from_confidence_output(
+    out: Mapping[str, Any],
+    feats: Mapping[str, Any],
+    *,
+    n_atoms: int,
+    token_level_confidence: bool,
+) -> torch.Tensor:
+    """Return per-atom pLDDT on the 0–100 scale, shape ``(B, n_atoms)``.
+
+    Prefers ``plddt_logits`` + :func:`compute_aggregated_metric` (0–1, then
+    ×100). Trunk ``(s, z)`` are frozen at session init — the same
+    approximation as post-hoc confidence rescoring.
+    """
+    logits = out.get("plddt_logits")
+    if logits is not None:
+        raw = compute_aggregated_metric(logits)
+        if raw.dim() == 1:
+            raw = raw.unsqueeze(0)
+        raw = raw * 100.0
+    else:
+        raw = out.get("plddt")
+        if raw is None:
+            raise RuntimeError(
+                "confidence module returned neither plddt_logits nor plddt",
+            )
+        if raw.dim() == 1:
+            raw = raw.unsqueeze(0)
+        if float(raw.max()) <= 1.5:
+            raw = raw * 100.0
+
+    n_tokens = int(raw.shape[-1])
+    atom_to_token = feats.get("atom_to_token") if token_level_confidence else None
+    if (
+        token_level_confidence
+        and atom_to_token is not None
+        and n_tokens != n_atoms
+    ):
+        token_idx = atom_to_token[0].argmax(dim=-1).to(device=raw.device)
+        return raw[:, token_idx]
+    if n_tokens != n_atoms:
+        raise RuntimeError(
+            f"pLDDT width {n_tokens} does not match atom count {n_atoms}",
+        )
+    return raw
+
+
+def make_pocket_plddt_cv(
+    name: str,
+    indexer: PoseCVIndexer,
+    *,
+    confidence_module: Any,
+    network_kwargs: Mapping[str, Any],
+) -> Callable:
+    """Mean Boltz pLDDT over ``indexer.pocket_heavy_idx``.
+
+    The pocket environment is the same 6 Å residue-complete heavy-atom
+    shell used by :func:`make_protein_ligand_contacts_cv`. Confidence is
+    evaluated on denoised coordinates with trunk representations frozen
+    at session init (Boltz-2 Algorithm 31).
+
+    Parameters
+    ----------
+    name
+        Callable ``__name__`` (logging / dump column).
+    indexer
+        Pose indexer whose ``pocket_heavy_idx`` defines the average.
+    confidence_module
+        ``model.confidence_module``.
+    network_kwargs
+        Trunk + distogram kwargs from
+        :func:`tps_cofolding.evaluation.confidence_rescore.build_confidence_network_kwargs`.
+
+    Returns
+    -------
+    Callable
+        ``(N, 3) -> scalar`` or ``(B, N, 3) -> (B,)``. A batched call
+        issues one confidence forward with ``multiplicity=B``.
+    """
+    pocket_idx = np.asarray(indexer.pocket_heavy_idx, dtype=np.int64)
+    s_inputs = network_kwargs["s_inputs"]
+    s_repr = network_kwargs.get("s", network_kwargs.get("s_trunk"))
+    z_repr = network_kwargs.get("z", network_kwargs.get("z_trunk"))
+    feats = network_kwargs["feats"]
+    pred_distogram_logits = network_kwargs["pred_distogram_logits"]
+    token_level = bool(getattr(confidence_module, "token_level_confidence", True))
+    if s_repr is None or z_repr is None or pred_distogram_logits is None:
+        raise KeyError(
+            "make_pocket_plddt_cv: network_kwargs missing s/z/pred_distogram_logits",
+        )
+
+    def _cv(inp: torch.Tensor) -> torch.Tensor:
+        if not isinstance(inp, torch.Tensor):
+            x = _coords_torch(inp)[0]
+        else:
+            x = _as_coords_n3(inp)
+        batched = x.unsqueeze(0) if x.dim() == 2 else x
+        batch = int(batched.shape[0])
+        n_atoms = int(batched.shape[1])
+        if pocket_idx.size == 0:
+            return _zero_cv(x)
+        with torch.no_grad():
+            out = confidence_module(
+                s_inputs=s_inputs.detach(),
+                s=s_repr.detach(),
+                z=z_repr.detach(),
+                x_pred=batched.detach(),
+                feats=feats,
+                pred_distogram_logits=pred_distogram_logits.detach(),
+                multiplicity=batch,
+            )
+        atom_plddt = _atom_plddt_from_confidence_output(
+            out,
+            feats,
+            n_atoms=n_atoms,
+            token_level_confidence=token_level,
+        )
+        pocket_t = torch.as_tensor(pocket_idx, dtype=torch.long, device=atom_plddt.device)
+        values = atom_plddt[:, pocket_t].mean(dim=-1).to(dtype=x.dtype, device=x.device)
+        return _squeeze_pose_cv(values, x)
+
+    _cv.__name__ = name
+    _cv.pocket_heavy_idx = pocket_idx
     return _cv
 
 

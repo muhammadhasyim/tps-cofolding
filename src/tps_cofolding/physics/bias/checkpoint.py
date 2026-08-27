@@ -19,6 +19,7 @@ __all__ = [
     "BiasGraphCheckpoint",
     "BiasNodeRecord",
     "build_bias_graph_checkpoint",
+    "group_of_replica_from_bias_graph",
     "restore_bias_graph_checkpoint",
     "CheckpointError",
 ]
@@ -297,6 +298,53 @@ def restore_bias_graph_checkpoint(
                 raise CheckpointError(f"alias mismatch rebuilding node {node_id}")
 
     return built
+
+
+def group_of_replica_from_bias_graph(checkpoint: BiasGraphCheckpoint) -> dict[int, int]:
+    """Infer Explore-sharing groups directly from the serialized object graph.
+
+    Two rungs are the same group -- the unit
+    :func:`~tps_cofolding.evaluation.tps.itre.solve_itre_offsets` must solve
+    one shared ``c(t)`` for -- iff their checkpoint's explore-bias node
+    resolves to the identical *leaf* node, i.e. they literally deposit into
+    the same live kernel bank at save time (:func:`build_bias_graph_checkpoint`
+    deduplicates leaves by ``id(obj)``). Wrapper nodes such as
+    ``ScaledExploreBias`` are per-replica even when they share an inner
+    kernel bank (each rung's own scale is a distinct object), so the wrapper
+    id alone is not the group key: this follows ``inner_id`` down to the leaf
+    before grouping.
+
+    Reading the topology straight off what was serialized is correct
+    regardless of ``replicas.bias_sharing`` config, and needs no knowledge of
+    it. A rung with no explore bias at all gets its own singleton (negative)
+    group id, since there is nothing to share.
+    """
+
+    def _leaf(node_id: str) -> str:
+        seen: set[str] = set()
+        current = node_id
+        while current not in seen:
+            seen.add(current)
+            record = checkpoint.nodes.get(current)
+            if record is None or record.inner_id is None:
+                return current
+            current = record.inner_id
+        raise CheckpointError(f"cyclic bias node chain starting at {node_id!r}")
+
+    groups: dict[int, int] = {}
+    node_to_group: dict[str, int] = {}
+    next_singleton = -1
+    for replica_idx, slot in enumerate(checkpoint.replica_slots):
+        node_id = slot.get("explore")
+        if node_id is None:
+            groups[replica_idx] = next_singleton
+            next_singleton -= 1
+            continue
+        leaf_id = _leaf(node_id)
+        if leaf_id not in node_to_group:
+            node_to_group[leaf_id] = len(node_to_group)
+        groups[replica_idx] = node_to_group[leaf_id]
+    return groups
 
 
 def attach_bias_graph_to_replicas(

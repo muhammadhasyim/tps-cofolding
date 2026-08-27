@@ -24,6 +24,7 @@ __all__ = [
     "ReweightResult",
     "compute_unbiased_weights",
     "evaluate_bias_kbt",
+    "evaluate_bias_kbt_batch",
     "is_uniform_weights",
     "resolve_bias_method_engine",
 ]
@@ -74,6 +75,59 @@ def evaluate_bias_kbt(
         kbt = float(getattr(inner, "kbt", 1.0))
         return float(v.reshape(()).item()) / kbt if isinstance(v, torch.Tensor) else float(v) / kbt
     return 0.0
+
+
+def evaluate_bias_kbt_batch(
+    bias: EnhancedSamplingBias | None,
+    cv: np.ndarray,
+) -> np.ndarray:
+    """Batched sibling of :func:`evaluate_bias_kbt`: ``V(s)/kBT`` for many ``s``.
+
+    Reconstructing a group's history for ITRE (:mod:`tps_cofolding.evaluation.tps.itre`)
+    means evaluating one archived bias at every sample it might be causally
+    relevant to, which is a large batch, not a scalar. Only
+    :class:`~tps_cofolding.physics.bias.opes_gpu.TorchOPESBias` gets a
+    genuinely batched fast path (via ``batch_evaluate``); every other bias
+    type falls back to one :func:`evaluate_bias_kbt` call per row, which is
+    correct but not the intended use for a hot loop.
+
+    ``bias_scale`` on a wrapping :class:`ScaledExploreBias` is deliberately
+    ignored here, exactly as :func:`evaluate_bias_kbt` ignores it: the
+    recorded ``explore_bias_kbt`` on a sample is always the *unscaled* inner
+    bias, with scale applied separately downstream (see
+    ``bias_scale_by_replica`` in
+    :func:`~tps_cofolding.evaluation.tps.oneopes_fes.reweight_log_weights_for_samples`),
+    so a cross-evaluator must match that convention or ITRE's "own epoch
+    equals recorded bias" identity breaks.
+    """
+    from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+
+    # replica_exchange imports this module, so ScaledExploreBias is imported
+    # here rather than at module scope, matching evaluate_bias_kbt above.
+    from tps_cofolding.evaluation.tps.replica_exchange import ScaledExploreBias
+
+    cv_arr = np.asarray(cv, dtype=np.float64)
+    if cv_arr.ndim == 1:
+        cv_arr = cv_arr.reshape(-1, 1)
+    n = cv_arr.shape[0]
+    if bias is None:
+        return np.zeros(n, dtype=np.float64)
+    if isinstance(bias, ScaledExploreBias):
+        return evaluate_bias_kbt_batch(bias.inner, cv_arr)
+    inner = unwrap_main_bias(bias)
+    if isinstance(inner, TorchOPESBias):
+        # A bias only ever sees its own leading CVs (see
+        # ``_leading_cv_for_bias`` in replica_exchange.py); a caller passing
+        # the full recorded CV tuple, including trailing diagnostic columns
+        # the bias never used, must not fail dimension matching.
+        leading = cv_arr[:, : inner.ndim] if cv_arr.shape[1] > inner.ndim else cv_arr
+        points = torch.as_tensor(leading, dtype=torch.float64, device=inner.device)
+        values = inner.batch_evaluate(points)
+        return (values / float(inner.kbt)).detach().cpu().numpy().astype(np.float64)
+    return np.asarray(
+        [evaluate_bias_kbt(bias, cv_arr[i]) for i in range(n)],
+        dtype=np.float64,
+    )
 
 
 def is_uniform_weights(weights: np.ndarray, *, rtol: float = 1e-6) -> bool:

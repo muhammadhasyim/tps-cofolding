@@ -430,6 +430,23 @@ def test_fes_reweight_grid_kbt_mintozero() -> None:
     assert float(fes.min()) == pytest.approx(0.0)
 
 
+def test_fes_reweight_grid_kbt_chunked_matches_dense() -> None:
+    rng = np.random.default_rng(0)
+    samples = torch.tensor(rng.normal(size=(200, 2)), dtype=torch.float64)
+    bias = torch.tensor(rng.normal(size=(200,)), dtype=torch.float64)
+    sigma = torch.tensor([0.2, 0.3], dtype=torch.float64)
+    g0 = torch.linspace(-2.0, 2.0, 40)
+    g1 = torch.linspace(-2.0, 2.0, 40)
+    grid = torch.stack(torch.meshgrid(g0, g1, indexing="ij"), dim=-1).reshape(-1, 2)
+    dense = fes_reweight.fes_reweight_grid_kbt(
+        grid, samples, bias, sigma, mintozero=True, grid_chunk_size=10_000,
+    )
+    chunked = fes_reweight.fes_reweight_grid_kbt(
+        grid, samples, bias, sigma, mintozero=True, grid_chunk_size=7,
+    )
+    torch.testing.assert_close(dense, chunked, rtol=1e-6, atol=1e-6)
+
+
 def test_effective_sample_size_uniform_weights() -> None:
     w = torch.ones(4, dtype=torch.float64)
     assert float(fes_reweight.effective_sample_size(w)) == pytest.approx(4.0)

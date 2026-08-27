@@ -68,11 +68,27 @@ def test_validate_dump_cvs_allows_pose_extras_for_trypsin() -> None:
             "ligand_pocket_dist",
             "ligand_contacts",
             "ligand_rmsd",
+            "ligand_theta",
             "ligand_phi",
         ],
         bias_cvs=["funnel_proj", "funnel_radial"],
         aux_names=(),
         benchmark="trypsin",
+    )
+
+
+def test_validate_dump_cvs_allows_ligand_orientation_for_mdd() -> None:
+    validate_dump_cvs_known(
+        [
+            "ligand_pocket_dist",
+            "ligand_contacts",
+            "ligand_rmsd",
+            "ligand_theta",
+            "ligand_phi",
+        ],
+        bias_cvs=["ligand_pocket_dist", "ligand_contacts"],
+        aux_names=(),
+        benchmark="mdd",
     )
 
 

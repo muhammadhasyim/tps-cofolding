@@ -164,6 +164,32 @@ def test_shipped_cryptic_mw_yaml_is_the_requested_10_plus_57_layout() -> None:
     assert campaign["study"]["fes"]["model_fes"]["tempering_mode"] == MW_MODE
 
 
+def test_generator_keeps_staggered_regrow_on_mw_conversion() -> None:
+    dense = {
+        "name": "oneopes_cryptic_stochastic_heun_dense",
+        "bias": {"params": {"local_explore": True}},
+        "study": {"fes": {"model_fes": {"tempering_mode": "score_tempering"}}},
+        "replicas": {
+            "mode": "score_tempering",
+            "exchange_interval": 1,
+            "configs": [
+                {"kbt": KBT, "score_scale": 1.0, "bias_scale": 1.0},
+                {"kbt": KBT, "score_scale": 0.97, "bias_scale": 1.0},
+            ],
+            "regrow_exchange": {
+                "mode": "guided",
+                "interval": 1,
+                "pair_schedule": "staggered_neighbor",
+            },
+        },
+    }
+    out = derive_mw_campaign(dense, system="cryptic", base_walkers=4)
+    cfg = replica_configs_from_campaign(out)
+    validate_mw_config(cfg)
+    assert cfg.regrow_exchange is not None
+    assert cfg.regrow_exchange.pair_schedule == "staggered_neighbor"
+
+
 def test_generator_converts_a_score_ladder_into_walker_groups() -> None:
     dense = {
         "name": "oneopes_cryptic_stochastic_heun_dense",
@@ -176,7 +202,12 @@ def test_generator_converts_a_score_ladder_into_walker_groups() -> None:
                 {"kbt": KBT, "score_scale": 1.0, "bias_scale": 1.0},
                 {"kbt": KBT, "score_scale": 0.97, "bias_scale": 1.0},
             ],
-            "regrow_exchange": {"mode": "guided", "interval": 1, "pairs": [[0, -1]]},
+            "regrow_exchange": {
+                "mode": "guided",
+                "interval": 1,
+                "pair_schedule": "fixed",
+                "pairs": [[0, -1]],
+            },
         },
     }
     out = derive_mw_campaign(dense, system="cryptic", base_walkers=4)

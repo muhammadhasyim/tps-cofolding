@@ -1407,13 +1407,14 @@ def run_oneopes_study(
                 "drop bias.params.local_explore",
             )
         if replica_cfg.regrow_exchange is not None:
-            # regrow pairs name flat slot indices and its acceptance assumes one
-            # walker per rung, so under grouping a pair like (0, -1) would swap
-            # two arbitrary walkers with an unverified ratio.
-            raise ValueError(
-                f"mode={MW_MODE} does not support replicas.regrow_exchange: its "
-                "pairs index slots, not walker groups; drop the block",
-            )
+            rex = replica_cfg.regrow_exchange
+            if rex.pair_schedule == "fixed":
+                raise ValueError(
+                    f"mode={MW_MODE} does not support regrow_exchange with "
+                    "pair_schedule=fixed: pairs index flat slots, not walker "
+                    "groups; use pair_schedule=staggered_neighbor or drop the "
+                    "block",
+                )
     if cv_tempering and aux_cvs:
         raise ValueError(
             "cv_tempering does not support auxiliary MultiCV replicas yet",
@@ -1943,11 +1944,12 @@ def run_oneopes_study(
         runner_kwargs["regrow_exchange"] = replica_cfg.regrow_exchange
         rex = replica_cfg.regrow_exchange
         logger.info(
-            "Regrow exchange enabled: mode=%s interval=%s pairs=%s "
-            "lambda_cold=%s lambda_hot=%s window=%s",
+            "Regrow exchange enabled: mode=%s interval=%s pair_schedule=%s "
+            "regrow_pair_batch=%s lambda_cold=%s lambda_hot=%s window=%s",
             rex.mode,
             rex.interval,
-            rex.pairs,
+            rex.pair_schedule,
+            rex.regrow_pair_batch,
             rex.guide_lambda_cold,
             rex.guide_lambda_hot,
             rex.guide_sigma_window,

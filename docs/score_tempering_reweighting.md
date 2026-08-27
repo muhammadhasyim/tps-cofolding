@@ -301,13 +301,15 @@ replicas:
 ## 9. Multi-state pooling with MBAR
 
 Sections 4 and 8 give each sample a weight against the base law, but they do
-not say how to combine samples from rungs that overlap. The pooled FES writer
-has so far normalized every rung to unit total mass before pooling
-(`normalize_per_replica`), which gives a rung that contributed almost nothing
-the same influence as one that carried the run. That is a choice of prior on
-the rungs rather than an estimator. This section states the multi-state estimator
-that replaces it, the conditions under which it is valid, and what the run has
-to record for it to be available at all.
+not say how to combine samples from rungs that overlap. The pooled FES writer used to normalize every rung to unit total mass before
+pooling (`equal_rung_legacy` / `normalize_per_replica`). That gives a rung
+that contributed almost nothing the same influence as one that carried the
+run: a prior on the rungs, not an estimator. The statistically valid direct
+readings are `opes_global` (shared Explore) and `opes_r0` (per-group MW);
+equal-rung pooling is retained only as a labeled diagnostic. This section
+states the multi-state estimator that is the rigorous reference, the
+conditions under which it is valid, and what the run has to record for it
+to be available at all.
 
 ### Reduced potentials are analytic here
 
@@ -372,6 +374,77 @@ as the barriers being measured. `tests/test_bias_scale_reweighting.py` pins
 both conventions and demonstrates the resulting bias on a Gaussian rung where
 the answer is known in closed form. The per-replica estimator is left as it
 is; MBAR is the fix.
+
+### Direct OPES pooling policies
+
+The sample log-factor is
+
+\[
+\log w_n=\log W_n+a_{r(n)}\,\beta V_{r(n)}(s_n),
+\]
+
+with \(\log W_n\) the §8 path weight and \(a_r\) the rung's `bias_scale`. How
+those factors are pooled is a separate choice, exposed as
+`resolve_pooling_policy` / `reweight_log_weights_pooled`:
+
+| Policy | When it is valid | What it does |
+|--------|------------------|--------------|
+| `opes_global` | One shared Explore bank (global MW, or any path-tempering mode that deposits into one kernel set) | One self-normalization over every finite post-burn-in weight. The relative Girsanov scale across rungs is kept. |
+| `opes_r0` | `replicas.mode: mw` with `bias_sharing: per_group` | Textbook single-state OPES SNIS on the untempered group's own samples. Other rungs get \(-\infty\). |
+| `equal_rung_legacy` | Never the headline estimate | Per-rung `logsumexp` so every rung has unit total mass. A diagnostic of the old default; it promotes a low-ESS hot rung to the same influence as r0. |
+| `mbar` | Path statistics present and overlap adequate | Multi-state mixture estimator of §9. The rigorous reference across tempered rungs. |
+
+Burn-in for the SNIS policies is by each rung's own `mc_step` order, not by
+position in the pooled dump. ESS is reported from the weights that actually
+enter the histogram. The production resolver inspects `mw_bias_sharing` and
+never silently substitutes equal-rung pooling.
+
+### ITRE (time-dependent Explore)
+
+ITRE (Giberti, Cheng, Tribello & Ceriotti, *JCTC* **16**, 100 (2020)) is a
+**sample unbiasing** method for a **time-dependent** CV bias. It is not a
+tempering method and it does not touch OPES STATE kernels.
+
+While \(V(s,t)\) is still depositing, the umbrella weight \(e^{\beta V(s)}\)
+is missing a scalar offset \(c(t)\):
+
+\[
+w(t)\propto\exp\bigl(\beta[V(s(t),t)-c(t)]\bigr).
+\]
+
+ITRE solves \(c(t)\) from the trajectory (no CV grid). The implementation
+(`tps_cofolding.evaluation.tps.itre`) discretizes time onto archived bias
+snapshots and solves Eq. 13 of the paper in log space, one \(c(t)\) per
+Explore-sharing group. Shared Explore / global MW is the cooperative-walker
+case: one \(c_\Sigma(t)\) from every walker that sees the same kernel bank.
+Per-group MW is independent ITRE on each bank.
+
+ITRE supplies only the first factor below. Path tempering is still MBAR /
+`log W`:
+
+\[
+w_{r,w}(t)
+\propto
+\exp\bigl(\beta[V_r(s,t)-c_r(t)]\bigr)
+\times
+W_r(\gamma_r,c_r).
+\]
+
+After `update_until` freezes deposition there is one epoch and ITRE reduces
+to ordinary SNIS. On the MEK1 / 1a9u shmw cells, `fes.bias_epoch_stride` was
+never set, so the only history is the surviving generation checkpoints
+(typically 4–5 knots). Report those surfaces as a **first-pass, coarse-epoch**
+ITRE estimate. Validity diagnostics written into the FES JSON:
+
+- `itre_converged` / `itre_residual_max` — inner fixed-point residual
+- `itre_stride_max_abs_df` — max \(|\Delta F|\) vs a stride-2 coarsening
+- `mbar_overlap_min` — do not trust a pooled surface when this is \(\approx 0\)
+
+STATE kernels answer “what FES does the **bias** currently believe?”
+(r0 / group-0 bank on per-group runs). REWEIGHT + ITRE answers “what FES do
+the **samples** imply after undoing \(V(t)\)?” MBAR answers “how should those
+samples be pooled across **tempered rungs**?” Equal-rung pooling is appendix
+only.
 
 ### Estimator hierarchy
 

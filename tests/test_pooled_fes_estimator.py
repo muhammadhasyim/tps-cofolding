@@ -79,6 +79,7 @@ def _ladder_rows() -> tuple[list[ReplicaCVSample], list[dict[str, float]]]:
 
 def _write(tmp_path: Path, rows, **kwargs) -> dict:
     out = tmp_path / "fes.json"
+    kwargs.setdefault("tempering_mode", "noise_tempering_edm")
     summary = write_pooled_reweight_fes(
         rows,
         out_path=out,
@@ -89,7 +90,6 @@ def _write(tmp_path: Path, rows, **kwargs) -> dict:
         grid_max=3.0,
         n_bins=40,
         burnin_fraction=0.1,
-        tempering_mode="noise_tempering_edm",
         **kwargs,
     )
     assert summary is not None
@@ -215,6 +215,58 @@ def test_an_unknown_estimator_is_rejected(tmp_path: Path) -> None:
     rows, _ = _ladder_rows()
     with pytest.raises(ValueError, match="estimator"):
         _write(tmp_path, rows, estimator="mbra")
+
+
+# --- the "opes" estimator: the correct direct SNIS, not equal-rung ---------
+
+
+def test_opes_estimator_records_its_pooling_policy(tmp_path: Path) -> None:
+    rows, ladder = _ladder_rows()
+    summary = _write(tmp_path, rows, estimator="opes", replica_ladder=ladder)
+    assert summary["estimator"] == "opes"
+    # noise_tempering_edm always shares one kernel set across the ladder.
+    assert summary["opes_pooling_policy"] == "opes_global"
+    assert 0.0 <= summary["opes_ess_over_n"] <= 1.0
+    assert summary["opes_n_used"] > 0
+
+
+def test_opes_estimator_restricts_to_r0_for_per_group_mw(tmp_path: Path) -> None:
+    rows = [
+        ReplicaCVSample(
+            **{**row.__dict__, "tempering_mode": "mw"},
+        )
+        for row in _ladder_rows()[0]
+    ]
+    ladder = _ladder_rows()[1]
+    summary = _write(
+        tmp_path,
+        rows,
+        estimator="opes",
+        replica_ladder=ladder,
+        tempering_mode="mw",
+        bias_sharing="per_group",
+    )
+    assert summary["opes_pooling_policy"] == "opes_r0"
+    n_r0 = sum(1 for row in rows if row.replica_idx == 0)
+    # burn-in trims a bit off the top; allow it without pinning the exact count.
+    assert 0 < summary["opes_n_used"] <= n_r0
+
+
+def test_opes_estimator_shares_global_policy_for_global_mw(tmp_path: Path) -> None:
+    rows = [
+        ReplicaCVSample(**{**row.__dict__, "tempering_mode": "mw"})
+        for row in _ladder_rows()[0]
+    ]
+    ladder = _ladder_rows()[1]
+    summary = _write(
+        tmp_path,
+        rows,
+        estimator="opes",
+        replica_ladder=ladder,
+        tempering_mode="mw",
+        bias_sharing="global",
+    )
+    assert summary["opes_pooling_policy"] == "opes_global"
 
 
 # --- epoch states end to end ----------------------------------------------

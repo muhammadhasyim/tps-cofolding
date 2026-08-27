@@ -140,6 +140,11 @@ per-pair acceptance, the `log α` split (bias vs `Λ` or prefix `W`), and
 whether the new r0 terminal lands near the imported CV. Success is r0
 leaving the basin it is stuck in.
 
+**Default pair schedule:** `staggered_neighbor` reuses the same even/odd
+neighbour sweep as replica exchange (~69 pairs on a 139-rung ladder).
+`pair_schedule: fixed` with `pairs: [[0, -1]]` remains for endpoint-only
+funnel experiments.
+
 ## Files
 
 - `evaluation/tps/regrow_exchange.py`

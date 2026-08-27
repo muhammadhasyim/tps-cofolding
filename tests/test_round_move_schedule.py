@@ -29,7 +29,7 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     pack_run_state_payload,
     unpack_run_state_payload,
 )
-from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESRunState,
     ReplicaState,
@@ -999,3 +999,77 @@ def test_terminal_reshoot_dgamma_gate_is_covered_by_test_terminal_reshoot() -> N
         terminal_reshoot_tests, "test_run_oneopes_study_rejects_terminal_reshoot_without_opt_in",
     )
     assert hasattr(terminal_reshoot_tests, "test_run_oneopes_study_accepts_terminal_reshoot_with_opt_in")
+
+
+# ---------------------------------------------------------------------------
+# Staggered-neighbor regrow shares PT exchange_round phasing.
+# ---------------------------------------------------------------------------
+
+
+def test_exchange_round_advances_on_regrow_only() -> None:
+    kernel, state = _mixture_state(n_replicas=4)
+    rng = random.Random(21)
+    regrow_cfg = RegrowExchangeConfig.from_dict(
+        {"mode": "guided", "interval": 1, "pair_schedule": "staggered_neighbor"},
+    )
+    assert state.exchange_round == 0
+    with patch(
+        "tps_cofolding.evaluation.tps.regrow_exchange.run_regrow_exchange_pairs",
+        return_value=[],
+    ):
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            move_schedule="composed",
+            rng=rng,
+            regrow_exchange=regrow_cfg,
+            collect_replica0_interval=1,
+        )
+    assert state.exchange_round == 1
+
+
+def test_exchange_round_same_phase_pt_and_regrow() -> None:
+    kernel, state = _mixture_state(n_replicas=4)
+    rng = random.Random(33)
+    regrow_cfg = RegrowExchangeConfig.from_dict(
+        {"mode": "guided", "interval": 1, "pair_schedule": "staggered_neighbor"},
+    )
+    pt_rounds: list[int] = []
+    regrow_rounds: list[int] = []
+
+    from tps_cofolding.evaluation.tps import replica_exchange as re_mod
+
+    real_swaps = re_mod.attempt_replica_swaps_batched
+
+    def _spy_swaps(*args, **kwargs):
+        pt_rounds.append(int(kwargs.get("exchange_round", args[1] if len(args) > 1 else -1)))
+        return real_swaps(*args, **kwargs)
+
+    def _spy_regrow(*args, **kwargs):
+        regrow_rounds.append(int(kwargs.get("exchange_round", -1)))
+        return []
+
+    with patch.object(re_mod, "attempt_replica_swaps_batched", side_effect=_spy_swaps):
+        with patch(
+            "tps_cofolding.evaluation.tps.regrow_exchange.run_regrow_exchange_pairs",
+            side_effect=_spy_regrow,
+        ):
+            advance_oneopes_round(
+                state,
+                mc_step=1,
+                kernel=kernel,
+                cv_fn=_terminal_x_cv,
+                exchange_interval=1,
+                reactivity_fn=_always_reactive,
+                move_schedule="composed",
+                rng=rng,
+                regrow_exchange=regrow_cfg,
+                collect_replica0_interval=1,
+            )
+    assert pt_rounds == [0]
+    assert regrow_rounds == [0]
+    assert state.exchange_round == 1

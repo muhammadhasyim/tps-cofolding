@@ -685,6 +685,40 @@ def pack_run_state_payload(
     return payload
 
 
+def load_bias_graph_from_checkpoint_payload(
+    payload: dict[str, Any],
+) -> tuple[BiasGraphCheckpoint, int, tuple[int, ...]]:
+    """Extract the bias graph, completed round, and slot->rung map.
+
+    Lighter than :func:`unpack_run_state_payload` when only the bias history
+    is wanted -- e.g. building ITRE's per-epoch cross-evaluator
+    (:mod:`tps_cofolding.evaluation.tps.itre_checkpoint_history`) from old
+    generation checkpoints -- since it skips reconstructing every replica's
+    path and sample history, which is most of the payload's size.
+
+    Returns
+    -------
+    tuple
+        ``(bias_graph, completed_round, rung_of_slot)``.
+        ``bias_graph.replica_slots`` and ``rung_of_slot`` are both indexed by
+        *slot* (flattened per-walker position), not by ladder rung: under
+        ``replicas.mode: mw`` several slots share one rung, and
+        ``rung_of_slot[slot]`` is that slot's rung
+        (``ReplicaCVSample.replica_idx``'s indexing), falling back to the
+        slot index itself when the payload recorded no ``group_idx`` --
+        mirroring :func:`~tps_cofolding.evaluation.tps.replica_exchange.slot_group_indices`.
+    """
+    schema = int(payload.get("schema_version", 0))
+    if schema != SCHEMA_VERSION:
+        raise CheckpointError(f"unsupported state.pt schema_version={schema}")
+    bias_graph = _deserialize_bias_graph(payload["bias_graph"])
+    rung_of_slot = tuple(
+        int(rep_data.get("group_idx", slot))
+        for slot, rep_data in enumerate(payload.get("replicas", []))
+    )
+    return bias_graph, int(payload.get("completed_round", 0)), rung_of_slot
+
+
 def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, BiasGraphCheckpoint]:
     """Restore :class:`OneOPESRunState` and bias graph from a checkpoint payload."""
     schema = int(payload.get("schema_version", 0))

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import math
+import os
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -32,7 +33,9 @@ from tps_cofolding.evaluation.tps.replica_config import (
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ReplicaState,
+    _assert_pairs_are_disjoint_and_adjacent,
     _exchange_terminal,
+    exchange_pair_proposals,
     replica_total_bias,
 )
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
@@ -45,6 +48,7 @@ __all__ = [
     "attempt_regrow_exchange",
     "guided_log_rn",
     "require_state_independent_selector",
+    "regrow_exchange_pairs",
     "run_regrow_exchange_pairs",
 ]
 
@@ -502,9 +506,41 @@ def _guides_from_config(
 
 
 def pair_selector_from_config(cfg: RegrowExchangeConfig) -> PairSelector:
+    if cfg.pair_schedule != "fixed":
+        raise ValueError(
+            f"pair_selector_from_config requires pair_schedule=fixed; got {cfg.pair_schedule!r}",
+        )
     pairs = FixedPairSelector(cfg.pairs)
     require_state_independent_selector(pairs.__call__, label="pair")
     return pairs
+
+
+def _resolve_regrow_pair_batch(cfg: RegrowExchangeConfig) -> int:
+    env = os.environ.get("TPS_REGROW_PAIR_BATCH")
+    if env is not None:
+        return max(1, int(env))
+    return max(1, int(cfg.regrow_pair_batch))
+
+
+def regrow_exchange_pairs(
+    replicas: Sequence[ReplicaState],
+    cfg: RegrowExchangeConfig,
+    *,
+    rng: random.Random,
+    exchange_round: int,
+) -> list[tuple[int, int]]:
+    """Pair list for this regrow sweep (same topology as PT when staggered)."""
+    if cfg.pair_schedule == "staggered_neighbor":
+        pairs = exchange_pair_proposals(
+            replicas,
+            exchange_round=exchange_round,
+            rng=rng,
+        )
+        _assert_pairs_are_disjoint_and_adjacent(replicas, pairs)
+        return pairs
+    if cfg.pair_schedule == "fixed":
+        return pair_selector_from_config(cfg)(rng, len(replicas), exchange_round)
+    raise ValueError(f"unknown regrow pair_schedule {cfg.pair_schedule!r}")
 
 
 def _bind_guided_multi_pair(
@@ -532,7 +568,7 @@ def _bind_guided_multi_pair(
     return _fn
 
 
-def _run_guided_batched(
+def _run_guided_batched_chunk(
     replicas: Sequence[ReplicaState],
     pairs: Sequence[tuple[int, int]],
     *,
@@ -547,7 +583,7 @@ def _run_guided_batched(
     aux_cv_names: tuple[str, ...],
     import_cv_tol: float,
 ) -> list[RegrowExchangeDiag]:
-    """One ``generate_path(batch_size=2P)`` for guided regrow over all pairs."""
+    """One ``generate_path(batch_size=2P)`` for guided regrow over ``pairs``."""
     if not pairs:
         return []
     device = replicas[pairs[0][0]].path.trajectory.device
@@ -608,6 +644,49 @@ def _run_guided_batched(
     return diags
 
 
+def _run_guided_batched(
+    replicas: Sequence[ReplicaState],
+    pairs: Sequence[tuple[int, int]],
+    *,
+    kernel: TPSForwardKernel,
+    guide_cold: GuideField,
+    guide_hot: GuideField,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    explore_bias: EnhancedSamplingBias | None,
+    evaluate_fn: Callable[..., float] | None,
+    leading_ndim: int | None,
+    aux_cv_names: tuple[str, ...],
+    import_cv_tol: float,
+    pair_batch: int,
+) -> list[RegrowExchangeDiag]:
+    """Chunked batched guided regrow over all ``pairs``."""
+    if not pairs:
+        return []
+    batch = max(1, int(pair_batch))
+    pairs_list = list(pairs)
+    diags: list[RegrowExchangeDiag] = []
+    for start in range(0, len(pairs_list), batch):
+        chunk = pairs_list[start : start + batch]
+        diags.extend(
+            _run_guided_batched_chunk(
+                replicas,
+                chunk,
+                kernel=kernel,
+                guide_cold=guide_cold,
+                guide_hot=guide_hot,
+                cv_fn=cv_fn,
+                rng=rng,
+                explore_bias=explore_bias,
+                evaluate_fn=evaluate_fn,
+                leading_ndim=leading_ndim,
+                aux_cv_names=aux_cv_names,
+                import_cv_tol=import_cv_tol,
+            ),
+        )
+    return diags
+
+
 def run_regrow_exchange_pairs(
     replicas: Sequence[ReplicaState],
     *,
@@ -622,14 +701,19 @@ def run_regrow_exchange_pairs(
     aux_cv_names: tuple[str, ...] = (),
     mask: torch.Tensor | None = None,
 ) -> list[RegrowExchangeDiag]:
-    """Attempt every configured pair. Pair selectors see no replica state."""
+    """Attempt every configured pair."""
     if cfg.interval <= 0:
         return []
     if str(cfg.mode) != "guided":
         raise ValueError(f"unknown regrow mode {cfg.mode!r}")
-    pair_sel = pair_selector_from_config(cfg)
-    pairs = pair_sel(rng, len(replicas), exchange_round)
+    pairs = regrow_exchange_pairs(
+        replicas,
+        cfg,
+        rng=rng,
+        exchange_round=exchange_round,
+    )
     guide_cold, guide_hot = _guides_from_config(cfg, mask)
+    pair_batch = _resolve_regrow_pair_batch(cfg)
     if len(pairs) > 1:
         return _run_guided_batched(
             replicas,
@@ -644,6 +728,7 @@ def run_regrow_exchange_pairs(
             leading_ndim=leading_ndim,
             aux_cv_names=aux_cv_names,
             import_cv_tol=cfg.import_cv_tol,
+            pair_batch=pair_batch,
         )
     diags: list[RegrowExchangeDiag] = []
     for i, j in pairs:

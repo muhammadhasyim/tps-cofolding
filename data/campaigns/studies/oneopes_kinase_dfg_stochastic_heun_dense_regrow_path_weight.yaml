@@ -310,9 +310,8 @@ replicas:
   regrow_exchange:
     mode: guided
     interval: 1
-    pairs:
-    - - 0
-      - -1
+    pair_schedule: staggered_neighbor
+    regrow_pair_batch: 12
     guide_lambda_cold: 0.05
     guide_lambda_hot: 0.0
     guide_sigma_window:

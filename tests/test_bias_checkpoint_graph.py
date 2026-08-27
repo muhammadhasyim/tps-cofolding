@@ -10,6 +10,7 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.physics.bias.checkpoint import (
     attach_bias_graph_to_replicas,
     build_bias_graph_checkpoint,
+    group_of_replica_from_bias_graph,
     restore_bias_graph_checkpoint,
 )
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
@@ -48,6 +49,50 @@ def test_shared_cv_tempering_inner_deduplicated() -> None:
     inner0 = replicas[0].explore_bias.inner  # type: ignore[attr-defined]
     inner1 = replicas[1].explore_bias.inner  # type: ignore[attr-defined]
     assert inner0 is inner1
+
+
+def test_group_of_replica_from_bias_graph_shares_a_group_for_shared_inner() -> None:
+    """Two rungs sharing one live bias object -- global sharing -- are one group."""
+    shared = TorchOPESBias(ndim=1, kbt=2.5, barrier=5.0, explore=True, device="cpu")
+    rep0 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=0.5),
+        path=_make_path(),
+        explore_bias=ScaledExploreBias(shared, bias_scale=0.5),
+    )
+    rep1 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=1.5),
+        path=_make_path(),
+        explore_bias=ScaledExploreBias(shared, bias_scale=1.5),
+    )
+    ckpt = build_bias_graph_checkpoint([rep0, rep1])
+    groups = group_of_replica_from_bias_graph(ckpt)
+    assert groups[0] == groups[1]
+
+
+def test_group_of_replica_from_bias_graph_splits_independent_biases() -> None:
+    """Two rungs with their own independent bias -- per_group sharing -- differ."""
+    rep0 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=1.0),
+        path=_make_path(),
+        explore_bias=TorchOPESBias(ndim=1, kbt=2.5, barrier=5.0, explore=True, device="cpu"),
+    )
+    rep1 = ReplicaState(
+        config=ReplicaConfig(kbt=2.5, bias_scale=1.0),
+        path=_make_path(),
+        explore_bias=TorchOPESBias(ndim=1, kbt=2.5, barrier=5.0, explore=True, device="cpu"),
+    )
+    ckpt = build_bias_graph_checkpoint([rep0, rep1])
+    groups = group_of_replica_from_bias_graph(ckpt)
+    assert groups[0] != groups[1]
+
+
+def test_group_of_replica_from_bias_graph_gives_singleton_group_with_no_bias() -> None:
+    rep0 = ReplicaState(config=ReplicaConfig(kbt=2.5, bias_scale=1.0), path=_make_path())
+    rep1 = ReplicaState(config=ReplicaConfig(kbt=2.5, bias_scale=1.0), path=_make_path())
+    ckpt = build_bias_graph_checkpoint([rep0, rep1])
+    groups = group_of_replica_from_bias_graph(ckpt)
+    assert groups[0] != groups[1]
+    assert groups[0] < 0 and groups[1] < 0
 
 
 def test_opes_is_first_step_roundtrip() -> None:

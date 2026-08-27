@@ -34,6 +34,7 @@ from tps_cofolding.backends.boltz.cv_pose import (
     make_ligand_pocket_distance_cv,
     make_ligand_rho_cv,
     make_ligand_theta_cv,
+    make_pocket_plddt_cv,
     make_protein_ligand_contacts_cv,
     make_protein_ligand_hbond_count_cv,
 )
@@ -66,6 +67,7 @@ SINGLE_CV_NAMES: list[str] = [
     "ligand_rmsd",
     "ligand_pocket_dist",
     "ligand_contacts",
+    "pocket_plddt",
     "ligand_hbonds",
     "funnel_proj",
     "funnel_radial",
@@ -84,7 +86,7 @@ def bias_cv_string_needs_topo_early(bias_cv_raw: str, list_posebusters_cvs: bool
     if list_posebusters_cvs:
         return True
     low = bias_cv_raw.lower()
-    for key in ("openmm", "ligand_", "funnel_", "training_sucos", "posebusters"):
+    for key in ("openmm", "ligand_", "pocket_plddt", "funnel_", "training_sucos", "posebusters"):
         if key in low:
             return True
     return False
@@ -106,6 +108,7 @@ _FKC_NON_DIFFERENTIABLE_CVS: frozenset[str] = frozenset(
         "openmm",
         "openmm_energy",
         "ligand_hbonds",
+        "pocket_plddt",
     }
 )
 """CV types that are NOT autograd-differentiable and must not be used as FKC
@@ -129,6 +132,7 @@ def cv_names_require_topo_npz(cv_names: list[str]) -> bool:
         "ligand_rmsd",
         "ligand_pocket_dist",
         "ligand_contacts",
+        "pocket_plddt",
         "ligand_hbonds",
         "funnel_proj",
         "funnel_radial",
@@ -169,6 +173,8 @@ def make_cv_function(
     funnel_rcyl_a: float = 2.0,
     funnel_cone_offset_a: float = 16.0,
     residue_index: "torch.Tensor | None" = None,
+    confidence_module: Any | None = None,
+    confidence_network_kwargs: dict[str, Any] | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
     """Build a scalar GPU-native CV function.
 
@@ -428,6 +434,7 @@ def make_cv_function(
         "ligand_rmsd",
         "ligand_pocket_dist",
         "ligand_contacts",
+        "pocket_plddt",
         "ligand_hbonds",
         "funnel_proj",
         "funnel_radial",
@@ -482,6 +489,18 @@ def make_cv_function(
             return make_ligand_pocket_distance_cv(cv_type, indexer)
         if cv_type == "ligand_contacts":
             return make_protein_ligand_contacts_cv(cv_type, indexer, r0=contact_r0)
+        if cv_type == "pocket_plddt":
+            if confidence_module is None or confidence_network_kwargs is None:
+                raise ValueError(
+                    "--bias-cv pocket_plddt requires a Boltz confidence_module "
+                    "and confidence_network_kwargs from the live session."
+                )
+            return make_pocket_plddt_cv(
+                cv_type,
+                indexer,
+                confidence_module=confidence_module,
+                network_kwargs=confidence_network_kwargs,
+            )
         if cv_type == "ligand_hbonds":
             return make_protein_ligand_hbond_count_cv(cv_type, indexer, cutoff=hbond_cutoff)
         if cv_type == "funnel_proj":
@@ -587,6 +606,8 @@ def make_multi_cv_function(
     funnel_rcyl_a: float = 2.0,
     funnel_cone_offset_a: float = 16.0,
     residue_index: "torch.Tensor | None" = None,
+    confidence_module: Any | None = None,
+    confidence_network_kwargs: dict[str, Any] | None = None,
 ) -> tuple[Callable[[torch.Tensor], torch.Tensor], int]:
     """Build a vector GPU-native CV function for multi-dimensional OPES bias.
 
@@ -662,6 +683,8 @@ def make_multi_cv_function(
                 funnel_rcyl_a=funnel_rcyl_a,
                 funnel_cone_offset_a=funnel_cone_offset_a,
                 residue_index=residue_index,
+                confidence_module=confidence_module,
+                confidence_network_kwargs=confidence_network_kwargs,
             )
             for name in cv_names
         ]

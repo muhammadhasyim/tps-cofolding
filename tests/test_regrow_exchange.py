@@ -15,9 +15,12 @@ from tps_cofolding.evaluation.tps.pathwise_mh import isotropic_gaussian_log_dens
 from tps_cofolding.evaluation.tps.regrow_exchange import (
     FixedPairSelector,
     GuideField,
+    _run_guided_batched,
     attempt_regrow_exchange,
     guided_log_rn,
+    regrow_exchange_pairs,
     require_state_independent_selector,
+    run_regrow_exchange_pairs,
 )
 from tps_cofolding.evaluation.tps.replica_config import (
     RegrowExchangeConfig,
@@ -26,6 +29,7 @@ from tps_cofolding.evaluation.tps.replica_config import (
 )
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ReplicaState,
+    exchange_pair_proposals,
 )
 
 
@@ -267,6 +271,7 @@ def test_regrow_config_parse_and_reject_bad_mode() -> None:
             "regrow_exchange": {
                 "mode": "guided",
                 "interval": 1,
+                "pair_schedule": "fixed",
                 "pairs": [[0, -1]],
                 "guide_lambda_cold": 0.05,
                 "guide_lambda_hot": 0.0,
@@ -282,3 +287,126 @@ def test_regrow_config_parse_and_reject_bad_mode() -> None:
     for retired in ("prefix_swap", "guided_cold_only"):
         with pytest.raises(ValueError, match="regrow_exchange.mode"):
             RegrowExchangeConfig.from_dict({"mode": retired})
+
+
+def _make_ladder_replicas(n: int) -> list[ReplicaState]:
+    path = _gaussian_path(seed=0)
+    return [
+        _replica(path, score_scale=1.0 - 0.002 * i)
+        for i in range(int(n))
+    ]
+
+
+def test_config_parses_pair_schedule() -> None:
+    cfg = RegrowExchangeConfig.from_dict(
+        {
+            "mode": "guided",
+            "interval": 1,
+            "pair_schedule": "staggered_neighbor",
+            "regrow_pair_batch": 8,
+        },
+    )
+    assert cfg.pair_schedule == "staggered_neighbor"
+    assert cfg.regrow_pair_batch == 8
+    fixed = RegrowExchangeConfig.from_dict(
+        {
+            "mode": "guided",
+            "pair_schedule": "fixed",
+            "pairs": [[0, -1]],
+        },
+    )
+    assert fixed.pairs == ((0, -1),)
+    with pytest.raises(ValueError, match="pair_schedule"):
+        RegrowExchangeConfig.from_dict({"mode": "guided", "pair_schedule": "bogus"})
+
+
+def test_staggered_regrow_pair_count() -> None:
+    replicas = _make_ladder_replicas(139)
+    cfg = RegrowExchangeConfig.from_dict({"mode": "guided", "pair_schedule": "staggered_neighbor"})
+    even = regrow_exchange_pairs(replicas, cfg, rng=random.Random(0), exchange_round=0)
+    odd = regrow_exchange_pairs(replicas, cfg, rng=random.Random(0), exchange_round=1)
+    assert len(even) == 69
+    assert len(odd) == 69
+    assert even == exchange_pair_proposals(replicas, exchange_round=0, rng=random.Random(0))
+    assert odd == exchange_pair_proposals(replicas, exchange_round=1, rng=random.Random(0))
+
+
+def test_regrow_matches_pt_pairs() -> None:
+    replicas = _make_ladder_replicas(20)
+    cfg = RegrowExchangeConfig.from_dict({"mode": "guided", "pair_schedule": "staggered_neighbor"})
+    rng = random.Random(17)
+    for exchange_round in (0, 1, 2):
+        pt_pairs = exchange_pair_proposals(replicas, exchange_round=exchange_round, rng=rng)
+        regrow_pairs = regrow_exchange_pairs(
+            replicas, cfg, rng=rng, exchange_round=exchange_round,
+        )
+        assert regrow_pairs == pt_pairs
+
+
+def test_fixed_pair_backward_compat() -> None:
+    replicas = _make_ladder_replicas(10)
+    cfg = RegrowExchangeConfig.from_dict(
+        {
+            "mode": "guided",
+            "pair_schedule": "fixed",
+            "pairs": [[0, -1]],
+        },
+    )
+    pairs = regrow_exchange_pairs(replicas, cfg, rng=random.Random(0), exchange_round=0)
+    assert pairs == [(0, 9)]
+
+
+def test_regrow_batched_chunks() -> None:
+    replicas = _make_ladder_replicas(4)
+    pairs = [(0, 1), (1, 2), (2, 3), (0, 1), (1, 2), (2, 3), (0, 1), (1, 2), (2, 3), (0, 1)]
+    kernel = GaussianRegrowKernel()
+    guide = GuideField(lambda0=0.1, window=(0.0, 1.0))
+    calls = {"n": 0}
+    real_generate = kernel.generate_path
+
+    def counting_generate(**kwargs):
+        calls["n"] += 1
+        return real_generate(**kwargs)
+
+    kernel.generate_path = counting_generate  # type: ignore[method-assign]
+    cfg = RegrowExchangeConfig.from_dict(
+        {
+            "mode": "guided",
+            "pair_schedule": "fixed",
+            "pairs": [[0, 1]],
+            "regrow_pair_batch": 3,
+        },
+    )
+    diags = _run_guided_batched(
+        replicas,
+        pairs,
+        kernel=kernel,
+        guide_cold=guide,
+        guide_hot=guide,
+        cv_fn=_cv_x,
+        rng=random.Random(0),
+        explore_bias=None,
+        evaluate_fn=None,
+        leading_ndim=None,
+        aux_cv_names=(),
+        import_cv_tol=cfg.import_cv_tol,
+        pair_batch=cfg.regrow_pair_batch,
+    )
+    assert calls["n"] == 4
+    assert len(diags) == 10
+
+
+def test_run_regrow_exchange_pairs_staggered_on_small_ladder() -> None:
+    replicas = _make_ladder_replicas(6)
+    cfg = RegrowExchangeConfig.from_dict({"mode": "guided", "pair_schedule": "staggered_neighbor"})
+    kernel = GaussianRegrowKernel()
+    diags = run_regrow_exchange_pairs(
+        replicas,
+        kernel=kernel,
+        cfg=cfg,
+        cv_fn=_cv_x,
+        rng=random.Random(0),
+        exchange_round=0,
+    )
+    assert len(diags) == 3
+    assert {d.pair for d in diags} == {(0, 1), (2, 3), (4, 5)}

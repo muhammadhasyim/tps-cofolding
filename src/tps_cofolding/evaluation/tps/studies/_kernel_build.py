@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.cv_factory import cv_names_require_topo_npz
+from tps_cofolding.evaluation.confidence_rescore import build_confidence_network_kwargs
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
 from tps_cofolding.physics.bias.cv_registry import (
@@ -1071,6 +1072,7 @@ def build_study_cv_fn_with_context(
     if session is not None:
         bundle = getattr(session, "bundle", session)
         all_atom_topology = getattr(bundle, "all_atom_topology", None)
+    pocket_plddt_kwargs = _pocket_plddt_factory_kwargs(session, name_list)
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
         name_list,
         reference_coords=native_ang,
@@ -1079,8 +1081,39 @@ def build_study_cv_fn_with_context(
         scale_distance_to_nm=True,
         reference_states=reference_states or None,
         **funnel_kwargs,
+        **pocket_plddt_kwargs,
     )
     return cv_fn
+
+
+def _pocket_plddt_factory_kwargs(
+    session: Any,
+    name_list: list[str],
+) -> dict[str, Any]:
+    """Confidence-module kwargs for a live ``pocket_plddt`` bias CV."""
+    if "pocket_plddt" not in name_list:
+        return {}
+    if session is None:
+        raise ValueError("pocket_plddt requires kernel_context with a Boltz session")
+    bundle = getattr(session, "bundle", session)
+    model = getattr(bundle, "model", None)
+    batch = getattr(bundle, "batch", None)
+    if model is None or not hasattr(model, "confidence_module"):
+        raise ValueError(
+            "pocket_plddt requires a Boltz model loaded with confidence_module",
+        )
+    if batch is None:
+        raise ValueError("pocket_plddt requires session.bundle.batch for the trunk forward")
+    steps = int(getattr(session, "recycling_steps", 1))
+    network_kwargs = build_confidence_network_kwargs(
+        model,
+        batch,
+        recycling_steps=steps,
+    )
+    return {
+        "confidence_module": model.confidence_module,
+        "confidence_network_kwargs": network_kwargs,
+    }
 
 
 def _live_atom_count(kernel_context: dict[str, Any] | None) -> int | None:

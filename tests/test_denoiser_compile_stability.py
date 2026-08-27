@@ -17,6 +17,9 @@ from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 # The batch sizes one round actually presents: the ladder, then regrow pairs.
 ROUND_BATCH_SIZES = (58, 58, 2, 58, 4, 58, 6, 58, 8, 58, 10, 58, 12, 58)
 
+# Tube suffix at B=R, then staggered regrow chunks (MEK1: R=139, pair_batch=24).
+TUBE_REGROW_ROUND_BATCH_SIZES = (139, 48, 48, 42)
+
 
 class _Stub:
     """Just enough of a core to exercise the real hint method."""
@@ -85,6 +88,61 @@ def _compiles_for(batch_sizes, *, hint: bool) -> int:
 
 
 @pytest.mark.slow
+def test_dynamic_hint_collapses_tube_regrow_round_onto_one_compile() -> None:
+    static = _compiles_for(TUBE_REGROW_ROUND_BATCH_SIZES, hint=False)
+    dynamic = _compiles_for(TUBE_REGROW_ROUND_BATCH_SIZES, hint=True)
+    assert static > 1, "expected a static compile to recapture on each new batch size"
+    assert dynamic == 1
+
+
+def test_tube_regrow_pad_uses_bounded_buckets_not_always_max() -> None:
+    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
+    core.compile_batch_pad = 139
+    core._compile_batch_buckets = BoltzSamplerCore._build_compile_batch_buckets(139, 4)
+    padded_sizes: set[int] = set()
+    for batch_size in TUBE_REGROW_ROUND_BATCH_SIZES:
+        x = torch.randn(batch_size, 4, 3)
+        _, _, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(
+            core, x, 0.5, batch_size,
+        )
+        padded_sizes.add(padded)
+        assert padded >= batch_size
+        assert padded <= 139
+    assert len(padded_sizes) <= 4
+
+
+def test_pad_148_batch_1_does_not_pad_to_full_ladder() -> None:
+    """Regression: serial init seeding at batch=1 must not pay batch-148 rollout cost."""
+    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
+    core.compile_batch_pad = 148
+    core._compile_batch_buckets = BoltzSamplerCore._build_compile_batch_buckets(148, 4)
+    x = torch.randn(1, 4, 3)
+    _, _, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(core, x, 0.5, 1)
+    assert padded < 148
+    assert padded >= 1
+
+
+def test_compile_batch_bucket_count_stays_under_cache_limit() -> None:
+    buckets = BoltzSamplerCore._build_compile_batch_buckets(148, 4)
+    assert len(buckets) <= 8
+
+
+def test_maybe_pad_denoiser_batch_pads_leading_dim() -> None:
+    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
+    core.compile_batch_pad = 8
+    core._compile_batch_buckets = BoltzSamplerCore._build_compile_batch_buckets(8, 4)
+    x = torch.randn(3, 4, 3)
+    x_pad, sigma_pad, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(
+        core, x, 0.5, 3,
+    )
+    assert padded == 4
+    assert x_pad.shape == (4, 4, 3)
+    assert sigma_pad.shape == (4,)
+    assert torch.equal(x_pad[:3], x)
+    assert torch.count_nonzero(x_pad[3:]) == 0
+
+
+@pytest.mark.slow
 def test_dynamic_hint_collapses_a_round_onto_one_compile() -> None:
     static = _compiles_for(ROUND_BATCH_SIZES, hint=False)
     dynamic = _compiles_for(ROUND_BATCH_SIZES, hint=True)
@@ -101,17 +159,3 @@ def test_compile_batch_pad_disables_dynamic_hint() -> None:
     x = torch.randn(2, 3, 3)
     BoltzSamplerCore._hint_dynamic_batch(core, x)
     assert _dynamic_dims(x) == set()
-
-
-def test_maybe_pad_denoiser_batch_pads_leading_dim() -> None:
-    core = BoltzSamplerCore.__new__(BoltzSamplerCore)
-    core.compile_batch_pad = 8
-    x = torch.randn(3, 4, 3)
-    x_pad, sigma_pad, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(
-        core, x, 0.5, 3,
-    )
-    assert padded == 8
-    assert x_pad.shape == (8, 4, 3)
-    assert sigma_pad.shape == (8,)
-    assert torch.equal(x_pad[:3], x)
-    assert torch.count_nonzero(x_pad[3:]) == 0

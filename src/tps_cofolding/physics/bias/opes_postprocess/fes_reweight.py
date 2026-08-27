@@ -86,17 +86,37 @@ def fes_reweight_grid_kbt(
     *,
     period: torch.Tensor | None = None,
     mintozero: bool = True,
+    grid_chunk_size: int | None = None,
 ) -> torch.Tensor:
-    """Reweighted F/kBT (``kbt=1`` in logsumexp)."""
+    """Reweighted F/kBT (``kbt=1`` in logsumexp).
+
+    When ``grid_chunk_size`` is omitted and ``n_grid * n_samples`` is large,
+    grid points are processed in chunks so peak memory stays bounded (~1 GB per
+    chunk for 300k samples) instead of materializing the full ``(P, S)`` tensor.
+    """
     if grid_cv.dim() == 1:
         grid_cv = grid_cv.unsqueeze(0)
     if sample_cv.dim() == 1:
         sample_cv = sample_cv.unsqueeze(0)
     _validate_reweight_ndim(grid_cv, sigma)
     bias_kbt = bias_kbt.reshape(-1).to(device=grid_cv.device, dtype=grid_cv.dtype)
-    dist2 = _dist_sq_batch(grid_cv, sample_cv, sigma, period=period)
-    arg = bias_kbt.unsqueeze(0) - 0.5 * dist2
-    fes = -torch.logsumexp(arg, dim=1)
+    n_grid = int(grid_cv.shape[0])
+    n_samples = int(sample_cv.shape[0])
+    chunk = grid_chunk_size
+    if chunk is None and n_grid * n_samples > 50_000_000:
+        chunk = max(1, 50_000_000 // max(n_samples, 1))
+    if chunk is None or chunk >= n_grid:
+        dist2 = _dist_sq_batch(grid_cv, sample_cv, sigma, period=period)
+        arg = bias_kbt.unsqueeze(0) - 0.5 * dist2
+        fes = -torch.logsumexp(arg, dim=1)
+    else:
+        parts: list[torch.Tensor] = []
+        for start in range(0, n_grid, chunk):
+            end = min(start + chunk, n_grid)
+            dist2 = _dist_sq_batch(grid_cv[start:end], sample_cv, sigma, period=period)
+            arg = bias_kbt.unsqueeze(0) - 0.5 * dist2
+            parts.append(-torch.logsumexp(arg, dim=1))
+        fes = torch.cat(parts, dim=0)
     if mintozero:
         fes = fes - fes.min()
     return fes

@@ -106,6 +106,31 @@ Replaying the batch pattern of a round (`58, 2, 58, 4, 58, ...`) takes three
 captures statically and exactly one with the hint;
 `tests/test_denoiser_compile_stability.py` asserts that.
 
+### Init seeding and pad-to-max were the two-hour stall, not compile warmup
+
+On gl005 (2026-08-26), the completed MEK1 `mw_shoot_exchange` local A/B run timed
+init separately from production using the gen-0 checkpoint mtime:
+
+| Window | Wall time |
+|--------|-----------|
+| Process start → gen-0 checkpoint (148 serial `generate_path(batch=1)` + pad) | **118 min** |
+| 100 MC rounds (`phase_timing.jsonl` sum) | **42 min** |
+
+Each padded batch-1 call cost the same as a real batch-148 rollout (~48 s device
+for round 1 reshuffle). `init_oneopes_state` now batches eligible ladders in one
+cross-replica `generate_path` (see `_seed_initial_paths` in
+[`replica_exchange.py`](../src/tps_cofolding/evaluation/tps/replica_exchange.py)),
+and logs `"OneOPES: seeding N initial paths (batched cross-replica|serial per-slot)"`
+plus elapsed seconds so a slow init is visible in the study log.
+
+`TPS_COMPILE_BATCH_PAD=R` still collapses Dynamo shapes, but padding every call
+to the full ladder width made batch-1 init and small regrow chunks pay for
+148-row rollouts. `BoltzSamplerCore` now buckets pad targets (default four halving
+steps up to `R`, env `TPS_COMPILE_BATCH_BUCKETS`): for `pad=148` the ladder is
+`(19, 37, 74, 148)`. Regrow chunks of 48/48/42 bucket to 74 instead of 148
+(~2× regrow savings). Pair with `regrow_pair_batch` wide enough to fit one
+staggered sweep when possible.
+
 ### Per-round host syncs are O(1), and there is a test holding them there
 
 The batched shoot reads back Metropolis results with two `.tolist()` calls for
@@ -163,3 +188,16 @@ Do not flip this on while `QOSMaxGRESPerUser` is binding on `l40s_public` and
 `a100_chemistry`. Measure Phases 1-4 on the existing 1-GPU cells first. If the
 ledger is still above ~8 s/round after those land, submit one 4-GPU mek1 cell
 and compare `phase_timing.jsonl` before expanding.
+
+## Tube + staggered regrow ledger
+
+Local tube+regrow tests write `outputs/oneopes/<sys>_tube_regrow_test/phase_timing.jsonl`
+when launched via `scripts/run_tube_regrow_local.sh` (`TPS_PHASE_TIMING=1` by default).
+SLURM cells write `outputs/tube_regrow_bf16_pad/<sys>/phase_timing.jsonl` via
+`scripts/slurm/submit_tube_regrow_test.sh` (job prefix `shtr_*`).
+Split `phases.shoot` (tube suffix) vs `phases.regrow` (staggered guided regrow chunks).
+
+| Phase | Change | wall ms/round | shoot ms/round | regrow ms/round | Notes |
+|-------|--------|---------------|----------------|-----------------|-------|
+| 0 | fp32, no compile pad, sequential tube | ~74000 | | | mek1 tube+regrow, 2026-08-25, L40S, R=139, pair_batch=24 |
+| 1 | bf16 + `TPS_COMPILE_BATCH_PAD=R` + persistent Inductor/Triton cache | | | | via `run_tube_regrow_local.sh`; target ~25-35 s/round |

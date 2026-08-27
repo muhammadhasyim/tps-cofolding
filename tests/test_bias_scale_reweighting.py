@@ -243,3 +243,51 @@ def test_pooling_a_scaled_rung_shrinks_the_reweighted_ensemble() -> None:
     assert legacy == pytest.approx(expected_legacy, rel=0.05)
     assert mbar == pytest.approx(1.0, rel=0.05)
     assert legacy < 0.97, "the shrunken rung has to show up in the pooled estimate"
+
+
+# --- the fix: an explicit bias_scale_by_replica correction ------------------
+
+
+def test_bias_scale_by_replica_closes_the_deficit() -> None:
+    """Passing the per-rung scale reproduces ``s beta V``, not ``beta V``."""
+    rows = _draw_rung(1, BIAS_SCALE, seed=8, n_samples=256)
+    corrected = reweight_log_weights_for_samples(
+        rows,
+        kbt0=1.0,
+        tempering_mode="score_tempering",
+        bias_scale_by_replica={1: BIAS_SCALE},
+    )
+    expected = np.asarray(
+        [BIAS_SCALE * row.explore_bias_kbt for row in rows], dtype=np.float64,
+    )
+    np.testing.assert_allclose(corrected, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_bias_scale_by_replica_defaults_to_the_legacy_uncorrected_weight() -> None:
+    """Omitting the map must not change behaviour for existing call sites."""
+    rows = _draw_rung(1, BIAS_SCALE, seed=9, n_samples=64)
+    legacy = reweight_log_weights_for_samples(
+        rows, kbt0=1.0, tempering_mode="score_tempering",
+    )
+    unmapped = reweight_log_weights_for_samples(
+        rows, kbt0=1.0, tempering_mode="score_tempering", bias_scale_by_replica={},
+    )
+    np.testing.assert_allclose(unmapped, legacy)
+
+
+def test_bias_scale_by_replica_recovers_the_base_law_after_pooling() -> None:
+    """With the correction applied, direct pooling matches MBAR's base-law estimate."""
+    rows = _draw_rung(0, 1.0, seed=10) + _draw_rung(1, BIAS_SCALE, seed=11)
+    scale_map = {0: 1.0, 1: BIAS_SCALE}
+
+    corrected = _weighted_second_moment(
+        rows,
+        reweight_log_weights_for_samples(
+            rows,
+            kbt0=1.0,
+            tempering_mode="score_tempering",
+            normalize_per_replica=True,
+            bias_scale_by_replica=scale_map,
+        ),
+    )
+    assert corrected == pytest.approx(1.0, rel=0.05)

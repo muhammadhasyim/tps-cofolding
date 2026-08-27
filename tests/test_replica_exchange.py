@@ -40,6 +40,40 @@ from tests.conftest import require_repo_path
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
 
+class _CountingKernel:
+    """Wrap ``LoopFakeKernel`` and record ``generate_path`` batch arguments."""
+
+    def __init__(self, *, n_steps: int = 4) -> None:
+        self._inner = LoopFakeKernel(n_steps=n_steps)
+        self.calls: list[dict[str, object]] = []
+
+    @property
+    def device(self) -> torch.device:
+        return self._inner.device
+
+    def generate_path(
+        self,
+        *,
+        batch_size: int = 1,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
+        guide_fn=None,
+    ) -> TPSPath:
+        del guide_fn
+        self.calls.append(
+            {
+                "batch_size": int(batch_size),
+                "score_scale": score_scale,
+                "noise_scale": noise_scale,
+            },
+        )
+        return self._inner.generate_path(
+            batch_size=int(batch_size),
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+
+
 @dataclass
 class MockBias:
     """Scalar bias V = scale * cv for unit tests."""
@@ -661,6 +695,38 @@ def test_advance_oneopes_round_composed_local_and_exchange_can_both_fire() -> No
     assert progress.n_exchange_rounds == n_rounds
 
 
+def test_advance_oneopes_round_batched_tube(monkeypatch) -> None:
+    """Tube local moves batch all replicas into one generate_suffix call."""
+    monkeypatch.setenv("TPS_CROSS_REPLICA_SHOOT_BATCH", "8")
+    kernel, state = _mixture_state(n_replicas=4)
+    calls: list[int] = []
+    real_generate_suffix = kernel.generate_suffix
+
+    def _counting_suffix(x_k, start_step, **kwargs):
+        calls.append(int(x_k.shape[0]))
+        return real_generate_suffix(x_k, start_step, **kwargs)
+
+    kernel.generate_suffix = _counting_suffix  # type: ignore[method-assign]
+    from tps_cofolding.evaluation.tps.brownian_tube import TubeConfig
+
+    advance_oneopes_round(
+        state,
+        mc_step=1,
+        kernel=kernel,
+        cv_fn=_terminal_x_cv,
+        exchange_interval=0,
+        reactivity_fn=_always_reactive,
+        move_schedule="composed",
+        tube_prob=1.0,
+        tube_config=TubeConfig(alpha=0.8),
+        rng=__import__("random").Random(3),
+        collect_replica0_interval=1,
+    )
+    assert calls == [4]
+    assert state.progress.n_local_rounds == 1
+    assert state.progress.n_shoot == 4
+
+
 def test_format_mc_round_progress_includes_round_level_counters() -> None:
     progress = OneOPESProgress(
         n_shoot=5,
@@ -796,3 +862,74 @@ def test_advance_oneopes_round_end_of_round_mixture_no_local_move_skips_deposit(
     assert state.progress.n_exchange_rounds == 1
     for rep in state.replicas:
         assert rep.explore_bias.n_kernels == 0
+
+
+def test_init_oneopes_state_batches_initial_paths_for_uniform_noise_ladder() -> None:
+    """MW-scale ladders should seed in one cross-replica ``generate_path`` call."""
+    kernel = _CountingKernel()
+    configs = tuple(ReplicaConfig(kbt=2.5, score_scale=1.0 - 0.002 * i) for i in range(8))
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        score_tempering=True,
+    )
+    assert len(state.replicas) == 8
+    assert len(kernel.calls) == 1
+    assert kernel.calls[0]["batch_size"] == 8
+    score_scale = kernel.calls[0]["score_scale"]
+    assert isinstance(score_scale, torch.Tensor)
+    assert score_scale.shape == (8,)
+    expected = torch.tensor([float(cfg.score_scale) for cfg in configs], dtype=torch.float64)
+    assert torch.allclose(score_scale.cpu(), expected)
+
+
+def test_init_oneopes_state_serial_seeding_for_non_uniform_noise_scale() -> None:
+    kernel = _CountingKernel()
+    configs = (
+        ReplicaConfig(kbt=2.5, noise_scale=1.0),
+        ReplicaConfig(kbt=2.5, noise_scale=1.05),
+    )
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        noise_tempering=True,
+    )
+    assert len(state.replicas) == 2
+    assert len(kernel.calls) == 2
+    assert all(int(call["batch_size"]) == 1 for call in kernel.calls)
+
+
+def test_init_oneopes_state_serial_seeding_for_multi_walker_replica() -> None:
+    kernel = _CountingKernel()
+    configs = (ReplicaConfig(kbt=2.5),)
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        n_walkers_per_replica=2,
+    )
+    assert len(state.replicas) == 1
+    assert len(kernel.calls) == 1
+    assert kernel.calls[0]["batch_size"] == 2
+
+
+def test_init_oneopes_state_batched_seeding_assigns_distinct_path_rows() -> None:
+    kernel = _CountingKernel()
+    configs = tuple(ReplicaConfig(kbt=2.5, score_scale=1.0 - 0.01 * i) for i in range(4))
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        score_tempering=True,
+    )
+    paths = [rep.path for rep in state.replicas]
+    assert all(path.trajectory.shape[1] == 1 for path in paths)
+    ptrs = {path.trajectory.data_ptr() for path in paths}
+    assert len(ptrs) == len(paths)
+

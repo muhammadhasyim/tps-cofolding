@@ -156,6 +156,30 @@ class BoltzSamplerCore:
     global reshuffle move and optional OPES terminal tilt.
     """
 
+    @staticmethod
+    def _build_compile_batch_buckets(pad: int, n_buckets: int) -> tuple[int, ...]:
+        """Halving ladder of static compile shapes up to ``pad``."""
+        if n_buckets < 1:
+            raise ValueError(f"compile_batch_buckets must be >= 1; got {n_buckets}")
+        if pad < 1:
+            raise ValueError(f"compile_batch_pad must be >= 1; got {pad}")
+        sizes: list[int] = [pad]
+        size = pad
+        for _ in range(n_buckets - 1):
+            size = max(1, -(-size // 2))
+            sizes.append(size)
+        return tuple(sorted(set(sizes)))
+
+    def _pad_target_for_batch(self, batch_size: int) -> int | None:
+        """Smallest compile bucket at or above ``batch_size``, or None if no pad."""
+        pad = self.compile_batch_pad
+        if pad is None or batch_size >= pad:
+            return None
+        for bucket in self._compile_batch_buckets:
+            if bucket >= batch_size:
+                return bucket
+        return pad
+
     def __init__(
         self,
         diffusion_module: Any,
@@ -166,6 +190,7 @@ class BoltzSamplerCore:
         compile_mode: str = "reduce-overhead",
         compile_dynamic_batch: bool = True,
         compile_batch_pad: int | None = None,
+        compile_batch_buckets: int | None = None,
         n_fixed_point: int = 4,
         inference_dtype: "torch.dtype | None" = None,
         quotient_space_sampling: bool = False,
@@ -196,6 +221,19 @@ class BoltzSamplerCore:
         if compile_batch_pad is not None and int(compile_batch_pad) < 1:
             raise ValueError(f"compile_batch_pad must be >= 1; got {compile_batch_pad}")
         self.compile_batch_pad = int(compile_batch_pad) if compile_batch_pad is not None else None
+        if compile_batch_buckets is None:
+            raw_buckets = os.environ.get("TPS_COMPILE_BATCH_BUCKETS", "").strip()
+            compile_batch_buckets = int(raw_buckets) if raw_buckets else 4
+        if int(compile_batch_buckets) < 1:
+            raise ValueError(
+                f"compile_batch_buckets must be >= 1; got {compile_batch_buckets}",
+            )
+        self._compile_batch_buckets: tuple[int, ...] = ()
+        if self.compile_batch_pad is not None:
+            self._compile_batch_buckets = self._build_compile_batch_buckets(
+                self.compile_batch_pad,
+                int(compile_batch_buckets),
+            )
         # A fixed pad size is the static-shape path; the dynamic hint would
         # prevent CUDA-graph capture of that one shape.
         self.compile_dynamic_batch = bool(compile_dynamic_batch) and self.compile_batch_pad is None
@@ -520,10 +558,10 @@ class BoltzSamplerCore:
                 raise ValueError(
                     f"sigma batch {sigma_t.shape[0]} != coordinate batch {batch_size}"
                 )
-        pad = self.compile_batch_pad
-        if pad is None or batch_size >= pad:
+        target = self._pad_target_for_batch(batch_size)
+        if target is None or batch_size >= target:
             return x_noisy, sigma_t, batch_size
-        n_pad = pad - batch_size
+        n_pad = target - batch_size
         x_pad = torch.cat(
             [x_noisy, x_noisy.new_zeros((n_pad, *x_noisy.shape[1:]))],
             dim=0,
@@ -532,7 +570,7 @@ class BoltzSamplerCore:
             [sigma_t, sigma_t.new_zeros((n_pad,))],
             dim=0,
         )
-        return x_pad, sigma_pad, pad
+        return x_pad, sigma_pad, target
 
     def _velocity_from_denoise(
         self,

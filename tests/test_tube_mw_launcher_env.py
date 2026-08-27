@@ -23,6 +23,10 @@ def test_tube_mw_launcher_sets_throughput_env() -> None:
     assert "phase_timing.jsonl" in text
     assert "reshuffle-prob 0.0" in text
     assert "oneopes_mdd_1a9u_tube_mw_exchange_test.yaml" in text
+    assert "oneopes_mek1_fzc_tube_mw_pocket_plddt.yaml" in text
+    assert "oneopes_mdd_1a9u_tube_mw_pocket_plddt.yaml" in text
+    assert "VARIANT" in text
+    assert "tube_mw_pocket_plddt" in text
     assert "[1a9u]=148" in text
     assert "[mek1]=148" in text
 

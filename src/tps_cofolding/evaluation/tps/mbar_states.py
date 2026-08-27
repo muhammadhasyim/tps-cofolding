@@ -67,16 +67,27 @@ from tps_cofolding.physics.mbar import (
 from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_sums
 
 __all__ = [
+    "BiasKbtFn",
     "MBARPooledResult",
     "MBARStates",
     "MissingPathStatistics",
+    "PerReplicaBiasKbtFn",
     "build_reduced_potential_matrix",
     "mbar_pooled_log_weights",
     "solve_pooled_mbar",
 ]
 
 #: Evaluates ``beta V_b`` at a batch of CVs: ``(epoch, cv[N, D]) -> [N]``.
+#: Assumes one bias shared across every rung (up to ``bias_scale``); wrong for
+#: an ``mw`` ladder with independent per-group kernels -- use
+#: :data:`PerReplicaBiasKbtFn` there instead.
 BiasKbtFn = Callable[[int, np.ndarray], np.ndarray]
+
+#: Evaluates rung ``i``'s own ``beta V`` at a batch of CVs, at bias epoch
+#: ``b``: ``(replica_idx, epoch, cv[N, D]) -> [N]``. This is the correct
+#: cross-evaluator for an ``mw`` ladder with ``bias_sharing="per_group"``,
+#: where each rung's OPES kernels are independent of every other rung's.
+PerReplicaBiasKbtFn = Callable[[int, int, np.ndarray], np.ndarray]
 
 
 class MissingPathStatistics(RuntimeError):
@@ -196,6 +207,7 @@ def build_reduced_potential_matrix(
     ladder: Sequence[Mapping[str, Any]],
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: BiasKbtFn | None = None,
+    per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
 ) -> MBARStates:
     """Build ``u~_{i,b}(Omega_n)`` for every ``(rung, epoch)`` state.
 
@@ -212,10 +224,19 @@ def build_reduced_potential_matrix(
         Bias epoch of each sample. ``None`` puts every sample in epoch 0, the
         freeze-then-static reading.
     bias_kbt_fn :
-        Evaluates ``beta V_b`` at a batch of CVs. Required whenever more than
-        one epoch is present, because a sample only ever recorded the bias of
-        its *own* epoch. With a single epoch it defaults to that recorded
-        value, preferring ``frozen_bias_kbt`` when the run froze deposition.
+        Evaluates ``beta V_b`` at a batch of CVs, assuming one bias shared
+        across every rung. Required whenever more than one epoch is present,
+        because a sample only ever recorded the bias of its *own* epoch. With
+        a single epoch it defaults to that recorded value, preferring
+        ``frozen_bias_kbt`` when the run froze deposition. Ignored when
+        ``per_replica_bias_kbt_fn`` is given.
+    per_replica_bias_kbt_fn :
+        Evaluates rung ``i``'s own ``beta V_b`` at a batch of CVs. Use this
+        instead of ``bias_kbt_fn`` for an ``mw`` ladder with
+        ``bias_sharing="per_group"``, where cross-evaluating state ``i`` at a
+        sample drawn on a *different* rung needs rung ``i``'s own kernels, not
+        the sample's own recorded bias (which is a different rung's bias
+        entirely). Takes priority over ``bias_kbt_fn`` if both are given.
 
     Returns
     -------
@@ -227,7 +248,7 @@ def build_reduced_potential_matrix(
         If any sample predates the persisted statistics.
     ValueError
         If the ladder omits a replica, the epoch labels do not match the rows,
-        or several epochs are requested without ``bias_kbt_fn``.
+        or several epochs are requested without a bias evaluator.
     """
     samples = filter_replica_samples(list(rows))
     if not samples:
@@ -244,29 +265,46 @@ def build_reduced_potential_matrix(
 
     epochs = _resolve_epochs(samples, sample_epochs)
     unique_epochs = sorted(set(epochs.tolist()))
-    if len(unique_epochs) > 1 and bias_kbt_fn is None:
+    if len(unique_epochs) > 1 and bias_kbt_fn is None and per_replica_bias_kbt_fn is None:
         raise ValueError(
-            f"{len(unique_epochs)} bias epochs need bias_kbt_fn to evaluate each "
-            "epoch's bias at every sample; a sample only recorded its own epoch",
+            f"{len(unique_epochs)} bias epochs need bias_kbt_fn (or "
+            "per_replica_bias_kbt_fn) to evaluate each epoch's bias at every "
+            "sample; a sample only recorded its own epoch",
         )
 
     cv = np.asarray([row.cv for row in samples], dtype=np.float64)
     if cv.ndim == 1:
         cv = cv.reshape(-1, 1)
-    bias_by_epoch = {
-        epoch: (
-            _recorded_bias(samples)
-            if bias_kbt_fn is None
-            else np.asarray(bias_kbt_fn(epoch, cv), dtype=np.float64).reshape(-1)
-        )
-        for epoch in unique_epochs
-    }
-    for epoch, values in bias_by_epoch.items():
-        if values.shape[0] != len(samples):
-            raise ValueError(
-                f"bias_kbt_fn returned {values.shape[0]} values for epoch {epoch}; "
-                f"expected {len(samples)}",
+
+    bias_by_epoch: dict[int, np.ndarray] = {}
+    bias_by_state: dict[tuple[int, int], np.ndarray] = {}
+    if per_replica_bias_kbt_fn is not None:
+        for idx in rungs:
+            for epoch in unique_epochs:
+                values = np.asarray(
+                    per_replica_bias_kbt_fn(idx, epoch, cv), dtype=np.float64,
+                ).reshape(-1)
+                if values.shape[0] != len(samples):
+                    raise ValueError(
+                        f"per_replica_bias_kbt_fn returned {values.shape[0]} values "
+                        f"for (replica {idx}, epoch {epoch}); expected {len(samples)}",
+                    )
+                bias_by_state[(idx, epoch)] = values
+    else:
+        bias_by_epoch = {
+            epoch: (
+                _recorded_bias(samples)
+                if bias_kbt_fn is None
+                else np.asarray(bias_kbt_fn(epoch, cv), dtype=np.float64).reshape(-1)
             )
+            for epoch in unique_epochs
+        }
+        for epoch, values in bias_by_epoch.items():
+            if values.shape[0] != len(samples):
+                raise ValueError(
+                    f"bias_kbt_fn returned {values.shape[0]} values for epoch "
+                    f"{epoch}; expected {len(samples)}",
+                )
 
     replica_of_sample = np.asarray(
         [int(row.replica_idx) for row in samples], dtype=np.int64,
@@ -294,7 +332,12 @@ def build_reduced_potential_matrix(
     u_kn = np.empty((len(state_keys), len(samples)), dtype=np.float64)
     for k, (idx, epoch) in enumerate(state_keys):
         bias_scale = rungs[idx][2]
-        u_kn[k] = log_w_by_replica[idx] + bias_scale * bias_by_epoch[epoch]
+        bias_at_state = (
+            bias_by_state[(idx, epoch)]
+            if per_replica_bias_kbt_fn is not None
+            else bias_by_epoch[epoch]
+        )
+        u_kn[k] = log_w_by_replica[idx] + bias_scale * bias_at_state
 
     state_of_sample = np.asarray(
         [key_to_state[(int(r), int(b))] for r, b in zip(replica_of_sample, epochs)],
@@ -348,6 +391,7 @@ def solve_pooled_mbar(
     ladder: Sequence[Mapping[str, Any]],
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: BiasKbtFn | None = None,
+    per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
     tol: float = 1e-11,
     max_iter: int = 1000,
 ) -> MBARPooledResult:
@@ -361,6 +405,7 @@ def solve_pooled_mbar(
         ladder=ladder,
         sample_epochs=sample_epochs,
         bias_kbt_fn=bias_kbt_fn,
+        per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
     )
     solution = solve_mbar_free_energies(
         states.u_kn, states.n_k, tol=tol, max_iter=max_iter,
@@ -383,6 +428,7 @@ def mbar_pooled_log_weights(
     ladder: Sequence[Mapping[str, Any]],
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: BiasKbtFn | None = None,
+    per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
 ) -> np.ndarray:
     """Base-state ``log w_n``, a drop-in for the per-replica pooled weights."""
     return solve_pooled_mbar(
@@ -390,6 +436,7 @@ def mbar_pooled_log_weights(
         ladder=ladder,
         sample_epochs=sample_epochs,
         bias_kbt_fn=bias_kbt_fn,
+        per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
     ).log_weights
 
 

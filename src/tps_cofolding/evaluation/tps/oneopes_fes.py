@@ -17,7 +17,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid,
     fes_reweight_grid_kbt,
 )
-from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
+from tps_cofolding.evaluation.tps.replica_config import MW_MODE, PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 from tps_cofolding.physics.tilt import PathStatSums
 from tps_cofolding.utils.atomic_json import atomic_write_json
@@ -30,12 +30,16 @@ __all__ = [
     "filter_replica_samples",
     "has_noise_tempering_metadata",
     "has_score_tempering_metadata",
+    "mbar_analysis_log_weights",
     "normalize_log_weights_per_replica",
+    "OPES_POOLING_POLICIES",
     "pooled_fes_filename",
     "pooled_fes_out_path",
     "resolve_fes_estimators",
+    "resolve_pooling_policy",
     "reweight_ess_summary",
     "reweight_log_weights_for_samples",
+    "reweight_log_weights_pooled",
     "samples_to_arrays",
     "should_normalize_per_replica",
     "write_pooled_reweight_fes",
@@ -282,6 +286,124 @@ def should_normalize_per_replica(tempering_mode: str | None) -> bool:
     return tempering_mode in PATH_TEMPERING_MODES
 
 
+#: Explicit direct-reweighting pooling policies. ``"opes_global"`` and
+#: ``"opes_r0"`` are the statistically valid self-normalized-importance-
+#: sampling (SNIS) readings for, respectively, a shared-bias and a per-group
+#: ladder; ``"equal_rung_legacy"`` is the old default, retained only as a
+#: clearly labeled diagnostic (see :func:`resolve_pooling_policy`).
+OPES_POOLING_POLICIES = ("opes_global", "opes_r0", "equal_rung_legacy")
+
+
+def resolve_pooling_policy(
+    tempering_mode: str | None,
+    *,
+    bias_sharing: str = "global",
+) -> str:
+    """Return the statistically valid SNIS pooling policy for a ladder.
+
+    Every :data:`PATH_TEMPERING_MODES` ladder except an ``mw`` ladder with
+    ``bias_sharing="per_group"`` runs one shared OPES kernel set across the
+    whole ladder -- rungs differ only through their ``(gamma, c, bias_scale)``
+    -- so a single global self-normalization over every rung's raw Girsanov
+    weight is a valid direct estimator: ``"opes_global"``. An ``mw`` ladder
+    with independent per-group kernels has no such common normalizer across
+    rungs (only within a group), so pooling naively there just hands whichever
+    rung sampled the least-visited region the same total mass as the rung that
+    carried the run -- the "equal-rung prior" this module used to apply
+    everywhere. The correct direct estimator in that case restricts to the
+    untempered group's own samples: ``"opes_r0"``, textbook single-state OPES
+    SNIS. Bias-only modes (not in :data:`PATH_TEMPERING_MODES`) never pool
+    across rungs at all, so they get ``"none"``.
+    """
+    if tempering_mode not in PATH_TEMPERING_MODES:
+        return "none"
+    if tempering_mode == MW_MODE and str(bias_sharing).strip().lower() == "per_group":
+        return "opes_r0"
+    return "opes_global"
+
+
+def _post_burnin_indices(
+    rows: Sequence[ReplicaCVSample],
+    *,
+    burnin_fraction: float,
+) -> list[int]:
+    """Indices surviving each rung's own ``mc_step``-ordered burn-in cut.
+
+    Positional slicing of the pooled sequence is only correct when storage
+    order happens to lay out one rung's full trajectory after another.
+    Interleaved collection order (round-major, rung-minor) is the common case
+    and would otherwise burn the wrong fraction of a given rung's history.
+    """
+    by_replica: dict[int, list[int]] = {}
+    for i, row in enumerate(rows):
+        by_replica.setdefault(int(row.replica_idx), []).append(i)
+    kept: list[int] = []
+    for indices in by_replica.values():
+        ordered = sorted(indices, key=lambda i: rows[i].mc_step)
+        n = len(ordered)
+        start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+        kept.extend(ordered[start:])
+    kept.sort()
+    return kept
+
+
+def reweight_log_weights_pooled(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    policy: str,
+    tempering_mode: str | None = None,
+    bias_scale_by_replica: Mapping[int, float] | None = None,
+    burnin_fraction: float = 0.0,
+) -> np.ndarray:
+    """Full-length pooled log-weights under an explicit, named policy.
+
+    ``policy`` must be one of :data:`OPES_POOLING_POLICIES`; use
+    :func:`resolve_pooling_policy` to pick the statistically valid one for a
+    ladder's bias topology rather than guessing. Every burned-in or
+    (under ``"opes_r0"``) non-base-rung sample gets ``-inf``, not a small
+    finite weight, so it is excluded from any downstream ``logsumexp`` or ESS
+    rather than merely down-weighted.
+
+    Burn-in is applied by each rung's own ``mc_step`` order (see
+    :func:`_post_burnin_indices`), not by position in ``samples``.
+    """
+    rows = filter_replica_samples(samples)
+    n = len(rows)
+    log_w = np.full(n, -np.inf, dtype=np.float64)
+    if n == 0:
+        return log_w
+    mode = tempering_mode or _resolve_tempering_mode(rows)
+    kept_idx = _post_burnin_indices(rows, burnin_fraction=burnin_fraction)
+    kept_rows = [rows[i] for i in kept_idx]
+    if not kept_rows:
+        return log_w
+    raw = reweight_log_weights_for_samples(
+        kept_rows,
+        kbt0=float(kbt0),
+        tempering_mode=mode,
+        normalize_per_replica=False,
+        bias_scale_by_replica=bias_scale_by_replica,
+    )
+    if policy == "opes_global":
+        for i, value in zip(kept_idx, raw):
+            log_w[i] = value
+    elif policy == "opes_r0":
+        for i, row, value in zip(kept_idx, kept_rows, raw):
+            if int(row.replica_idx) == 0:
+                log_w[i] = value
+    elif policy == "equal_rung_legacy":
+        ridx = np.asarray([int(r.replica_idx) for r in kept_rows], dtype=np.int64)
+        normalized = normalize_log_weights_per_replica(raw, ridx)
+        for i, value in zip(kept_idx, normalized):
+            log_w[i] = value
+    else:
+        raise ValueError(
+            f"policy must be one of {OPES_POOLING_POLICIES}; got {policy!r}",
+        )
+    return log_w
+
+
 def pooled_fes_filename(tempering_mode: str | None) -> str:
     """Canonical reweight-FES filename for a replica mode.
 
@@ -310,11 +432,11 @@ def pooled_fes_out_path(
     base = pooled_fes_filename(tempering_mode)
     if estimator == "per_replica":
         return base
-    if estimator == "mbar":
+    if estimator in ("mbar", "opes"):
         stem, ext = base.rsplit(".", 1)
-        return f"{stem}_mbar.{ext}"
+        return f"{stem}_{estimator}.{ext}"
     raise ValueError(
-        f"pooled_fes_out_path supports 'per_replica' or 'mbar'; got {estimator!r}",
+        f"pooled_fes_out_path supports 'per_replica', 'mbar', or 'opes'; got {estimator!r}",
     )
 
 
@@ -350,11 +472,21 @@ def reweight_log_weights_for_samples(
     kbt0: float,
     tempering_mode: str | None = None,
     normalize_per_replica: bool = False,
+    bias_scale_by_replica: Mapping[int, float] | None = None,
 ) -> np.ndarray:
     """Log-weights for unbiased sampling at base temperature ``kbt0``.
 
     Score/noise path reweighting uses ``explore_bias_kbt + log_path_weight``;
     ``kbt0`` is retained for call-site compatibility.
+
+    ``explore_bias_kbt``/``frozen_bias_kbt`` are recorded *unscaled* -- a rung
+    with ``bias_scale = s`` actually sampled under ``e^{-beta s V}``, so
+    undoing it needs ``+beta s V``, not ``+beta V`` (see
+    :mod:`tests.test_bias_scale_reweighting`). Pass ``bias_scale_by_replica``
+    (``replica_idx -> s``, from
+    :func:`~tps_cofolding.evaluation.tps.replica_config.resolved_replica_ladder`)
+    to apply that correction; omitting it reproduces the legacy (uncorrected)
+    weights for call sites that have not opted in.
 
     When ``normalize_per_replica`` is true (recommended for pooled score/noise
     FES), each replica's weights are shifted by ``-logsumexp`` so every rung
@@ -366,6 +498,11 @@ def reweight_log_weights_for_samples(
     if not rows:
         return np.empty(0, dtype=np.float64)
     mode = tempering_mode or _resolve_tempering_mode(rows)
+    scale_by_replica = bias_scale_by_replica or {}
+
+    def _scale(replica_idx: int) -> float:
+        return float(scale_by_replica.get(int(replica_idx), 1.0))
+
     if mode in PATH_TEMPERING_MODES:
         weights: list[float] = []
         for row in rows:
@@ -388,14 +525,17 @@ def reweight_log_weights_for_samples(
                 if row.frozen_bias_kbt is not None
                 else float(row.explore_bias_kbt)
             )
-            weights.append(bias_kbt + path_w)
+            weights.append(_scale(row.replica_idx) * bias_kbt + path_w)
         log_w = np.asarray(weights, dtype=np.float64)
     else:
         log_w = np.asarray(
             [
-                float(row.frozen_bias_kbt)
-                if row.frozen_bias_kbt is not None
-                else float(row.explore_bias_kbt)
+                _scale(row.replica_idx)
+                * (
+                    float(row.frozen_bias_kbt)
+                    if row.frozen_bias_kbt is not None
+                    else float(row.explore_bias_kbt)
+                )
                 for row in rows
             ],
             dtype=np.float64,
@@ -528,17 +668,26 @@ def compute_replica0_reweight_fes(
     delta_f_at: float | None = None,
     n_blocks: int | None = None,
     log_weights: np.ndarray | None = None,
+    apply_burnin: bool = True,
 ) -> dict[str, Any]:
     """Build 1D reweighted FES over ``cv_index`` (paper replica-0 analysis).
 
     When ``log_weights`` is provided, it replaces ``explore_bias_kbt`` as the
-    reweighting log-factor.
+    reweighting log-factor. Set ``apply_burnin=False`` when ``log_weights``
+    already encodes its own (e.g. per-rung ``mc_step``) burn-in cut as
+    ``-inf`` entries, so this function does not re-burn a second, positional
+    fraction on top of it; ``burnin_fraction`` is still recorded in the
+    output either way.
     """
     _, cv, bias_kbt = samples_to_arrays(samples)
     n = cv.shape[0]
     if n == 0:
         raise ValueError("no replica-0 samples for reweighting")
-    start = min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+    start = (
+        min(n, max(0, int(math.ceil(float(burnin_fraction) * n))))
+        if apply_burnin
+        else 0
+    )
     cv = cv[start:]
     bias_kbt = bias_kbt[start:]
     if log_weights is not None:
@@ -630,6 +779,7 @@ def _mbar_pooled_weights(
     replica_ladder: Sequence[Mapping[str, Any]] | None,
     sample_epochs: Sequence[int] | None,
     bias_kbt_fn: Any,
+    per_replica_bias_kbt_fn: Any = None,
 ) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
     """Solve MBAR over the retained rows, or explain why it could not be done.
 
@@ -667,6 +817,7 @@ def _mbar_pooled_weights(
             ladder=replica_ladder,
             sample_epochs=epochs,
             bias_kbt_fn=bias_kbt_fn,
+            per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
         )
     except (MissingPathStatistics, ValueError) as exc:
         return None, {}, str(exc)
@@ -683,6 +834,38 @@ def _mbar_pooled_weights(
         "mbar_gradient_norm": float(result.solution.gradient_norm),
     }
     return log_w, diagnostics, None
+
+
+def mbar_analysis_log_weights(
+    rows: Sequence[ReplicaCVSample],
+    *,
+    replica_ladder: Sequence[Mapping[str, Any]],
+    burnin_fraction: float = 0.1,
+    sample_epochs: Sequence[int] | None = None,
+    bias_kbt_fn: Any = None,
+    per_replica_bias_kbt_fn: Any = None,
+) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
+    """Base-measure log weights from the expanded-ensemble / MBAR kernel.
+
+    Uses every rung in ``replica_ladder``. A path-penalty (Q-legal) cut is the
+    caller's job: this function does not drop hot rungs. The returned weights
+    are the same log-sum-exp kernel used for live deposits.
+
+    Pass ``per_replica_bias_kbt_fn`` (see
+    :data:`~tps_cofolding.evaluation.tps.mbar_states.PerReplicaBiasKbtFn`) for
+    an ``mw`` ladder with independent per-group kernels; ``bias_kbt_fn`` alone
+    assumes one bias shared across every rung and cross-evaluates every state
+    at a sample using that sample's own recorded bias, which is only correct
+    when the kernels really are shared.
+    """
+    return _mbar_pooled_weights(
+        rows,
+        burnin_fraction=float(burnin_fraction),
+        replica_ladder=replica_ladder,
+        sample_epochs=sample_epochs,
+        bias_kbt_fn=bias_kbt_fn,
+        per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
+    )
 
 
 def write_pooled_reweight_fes(
@@ -703,7 +886,9 @@ def write_pooled_reweight_fes(
     replica_ladder: Sequence[Mapping[str, Any]] | None = None,
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: Any = None,
+    per_replica_bias_kbt_fn: Any = None,
     adiabaticity: Mapping[str, Any] | None = None,
+    bias_sharing: str = "global",
 ) -> dict[str, Any] | None:
     """Write canonical pooled (or replica-0) 1-D reweight FES JSON.
 
@@ -713,15 +898,27 @@ def write_pooled_reweight_fes(
     Parameters
     ----------
     estimator :
-        ``"per_replica"`` (default) gives every rung equal total weight.
+        ``"per_replica"`` (default) gives every rung equal total weight; this
+        is the legacy "equal-rung prior" estimator, kept unchanged so runs
+        already in flight keep their exact outputs.
+        ``"opes"`` picks the *statistically valid* direct SNIS policy for
+        ``bias_sharing`` via :func:`resolve_pooling_policy` (``opes_global``
+        for a shared kernel set, ``opes_r0`` for independent per-group
+        kernels) -- use this instead of ``"per_replica"`` for new analysis.
         ``"mbar"`` solves the multi-state estimator over ``(rung, epoch)``
         states instead; see
-        :mod:`tps_cofolding.evaluation.tps.mbar_states`. The default is
-        deliberately unchanged so runs already in flight keep their outputs.
-    replica_ladder, sample_epochs, bias_kbt_fn :
+        :mod:`tps_cofolding.evaluation.tps.mbar_states`.
+    replica_ladder, sample_epochs, bias_kbt_fn, per_replica_bias_kbt_fn :
         MBAR inputs; see
         :func:`~tps_cofolding.evaluation.tps.mbar_states.build_reduced_potential_matrix`.
-        Ignored under the per-replica estimator.
+        Use ``per_replica_bias_kbt_fn`` instead of ``bias_kbt_fn`` for an
+        ``mw`` ladder with independent per-group kernels.
+        ``replica_ladder`` also supplies each rung's ``bias_scale`` for the
+        ``"opes"`` estimator's Girsanov correction. Ignored under the
+        per-replica estimator.
+    bias_sharing :
+        ``"global"`` (default) or ``"per_group"``; only consulted by the
+        ``"opes"`` estimator, see :func:`resolve_pooling_policy`.
     adiabaticity :
         Report from
         :func:`~tps_cofolding.evaluation.tps.bias_epochs.adiabaticity_report`,
@@ -734,9 +931,9 @@ def write_pooled_reweight_fes(
     per-replica estimator and records ``estimator_fallback_reason`` rather than
     failing the run or silently producing a different surface.
     """
-    if estimator not in ("per_replica", "mbar"):
+    if estimator not in ("per_replica", "mbar", "opes"):
         raise ValueError(
-            f"estimator must be 'per_replica' or 'mbar'; got {estimator!r}",
+            f"estimator must be 'per_replica', 'mbar', or 'opes'; got {estimator!r}",
         )
     rows = filter_replica_samples(samples)
     if not rows:
@@ -746,6 +943,7 @@ def write_pooled_reweight_fes(
     extra: dict[str, Any] = {}
     fallback_reason: str | None = None
     path_log_w: np.ndarray | None = None
+    apply_burnin = True
     if estimator == "mbar":
         path_log_w, extra, fallback_reason = _mbar_pooled_weights(
             rows,
@@ -753,7 +951,47 @@ def write_pooled_reweight_fes(
             replica_ladder=replica_ladder,
             sample_epochs=sample_epochs,
             bias_kbt_fn=bias_kbt_fn,
+            per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
         )
+    elif estimator == "opes":
+        policy = resolve_pooling_policy(mode, bias_sharing=bias_sharing)
+        bias_scale_map = (
+            {
+                int(rung["replica_idx"]): float(rung.get("bias_scale", 1.0))
+                for rung in replica_ladder
+            }
+            if replica_ladder
+            else None
+        )
+        path_log_w = reweight_log_weights_pooled(
+            rows,
+            kbt0=float(kbt),
+            policy=policy,
+            tempering_mode=mode,
+            bias_scale_by_replica=bias_scale_map,
+            burnin_fraction=float(burnin_fraction),
+        )
+        finite = np.isfinite(path_log_w)
+        n_finite = int(np.count_nonzero(finite))
+        extra["opes_pooling_policy"] = policy
+        extra["opes_n_used"] = n_finite
+        extra["opes_ess_over_n"] = (
+            float(
+                effective_sample_size_np(
+                    np.exp(
+                        np.clip(
+                            path_log_w[finite] - float(np.max(path_log_w[finite])),
+                            -700.0,
+                            0.0,
+                        ),
+                    ),
+                )
+                / float(n_finite),
+            )
+            if n_finite > 0
+            else float("nan")
+        )
+        apply_burnin = False
     if path_log_w is None:
         path_log_w = reweight_log_weights_for_samples(
             rows,
@@ -775,6 +1013,7 @@ def write_pooled_reweight_fes(
         burnin_fraction=float(burnin_fraction),
         period=float(period) if period is not None else None,
         log_weights=path_log_w,
+        apply_burnin=apply_burnin,
     )
     try:
         fes_summary.update(
@@ -790,7 +1029,7 @@ def write_pooled_reweight_fes(
         # so it does not need the collapsed log_path_weight that the
         # per-replica summary insists on. Losing the side-by-side ESS
         # comparison is not a reason to lose the surface.
-        if not (estimator == "mbar" and fallback_reason is None):
+        if not (estimator in ("mbar", "opes") and fallback_reason is None):
             raise
     fes_summary["tempering_mode"] = mode
     fes_summary["normalize_per_replica"] = bool(normalize_per_replica)

@@ -69,6 +69,30 @@ For **TPS eval**, set ``bias.pace: 1`` (deposit every MC step). Primary FES is w
 
 Explore-mode campaigns (`opes.mode: explore`) must **not** use `F ≈ −V/(γ−1)` (convergence-only identity).
 
+## OneOPES pooled estimators (eval)
+
+For tempered MW / path-tempering cells the sample log-factor is
+\(\log W + a_r\,\beta V\). How those weights are pooled is named explicitly
+(`resolve_pooling_policy` in `oneopes_fes.py`):
+
+| Label | Formula / rule | Valid when |
+|-------|----------------|------------|
+| **OPES SNIS** (`opes_global` / `opes_r0`) | Global self-normalization, or r0-only SNIS | Shared Explore → `opes_global`. Per-group MW → `opes_r0`. |
+| **ITRE–Girsanov** | \(\exp(\beta[V(s,t)-c(t)])\times W_r\) | Explore still depositing. \(c(t)\) is one offset per Explore-sharing group (Giberti et al., *JCTC* 2020). Does not replace MBAR. |
+| **MBAR** | Multistate mixture on \((E,L,Q,D)\) | Path statistics present and `mbar_overlap_min` adequate. Rigorous cross-rung reference. |
+| **STATE kernels** | Bias object's own KDE, \(F/k_BT=-\mathrm{sf}\,\log(\hat P/\max\hat P)\) | Diagnostic of the current kernel bank. On per-group runs this is the **r0 / group-0** bank, not a pooled landscape. ITRE never edits kernels. |
+| **equal-rung legacy** | Per-rung `logsumexp` to unit mass | Diagnostic only. Not a statistically valid pooled estimator. |
+
+Burn-in for SNIS is by each rung's own MC time. ITRE is the method that lets
+you **keep** the Explore transient once \(c(t)\) is solved; after
+`update_until` freezes \(V\), ITRE buys almost nothing. On runs that never
+set `fes.bias_epoch_stride`, ITRE is reconstructed from surviving generation
+checkpoints and must be labeled a coarse-epoch estimate.
+
+Grand-panel regeneration: `scripts/plot_oneopes_grand_fes_panels.py`.
+Replica-0 ITRE vs direct OPES: `scripts/compare_itre_r0_fes.py`.
+See also [`score_tempering_reweighting.md`](score_tempering_reweighting.md) §9.
+
 ### Shared explore deposit weighting
 
 `bias.params.deposit_weight_mode` selects how shared OPES heights are set at

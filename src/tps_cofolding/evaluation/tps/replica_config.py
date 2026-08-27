@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 from typing import Any, Sequence
 
@@ -11,6 +12,7 @@ __all__ = [
     "MW_MODE",
     "PATH_TEMPERING_MODES",
     "REGROW_EXCHANGE_MODES",
+    "REGROW_PAIR_SCHEDULES",
     "RegrowExchangeConfig",
     "ReplicaConfig",
     "ReplicaExchangeConfig",
@@ -29,6 +31,7 @@ __all__ = [
 ]
 
 REGROW_EXCHANGE_MODES = frozenset({"guided"})
+REGROW_PAIR_SCHEDULES = frozenset({"fixed", "staggered_neighbor"})
 
 #: The multiple-walker replica-exchange mode. Each ladder rung is a
 #: *group* of ``n_walkers`` slots that share one OPES bias; groups exchange as
@@ -115,13 +118,17 @@ class ReplicaConfig:
 class RegrowExchangeConfig:
     """Guided terminal-import move that sits on top of neighbour path swap.
 
-    Pair selectors take only ``(rng, n_replicas, exchange_round)``. They never
-    receive replica state.
+    With ``pair_schedule=staggered_neighbor``, pair proposals reuse the same
+    staggered even/odd neighbour sweep as replica exchange (layout-derived,
+    MW-aware). ``pair_schedule=fixed`` keeps YAML ``pairs`` for endpoint-only
+    experiments.
     """
 
     mode: str
     interval: int = 1
+    pair_schedule: str = "staggered_neighbor"
     pairs: tuple[tuple[int, int], ...] = ((0, -1),)
+    regrow_pair_batch: int = 12
     guide_lambda_cold: float = 0.0
     guide_lambda_hot: float = 0.0
     guide_sigma_window: tuple[float, float] = (0.25, 0.85)
@@ -138,11 +145,28 @@ class RegrowExchangeConfig:
         interval = int(data.get("interval", 1))
         if interval < 0:
             raise ValueError("regrow_exchange.interval must be >= 0 (0 disables the move)")
+        pair_schedule = str(data.get("pair_schedule", "staggered_neighbor")).strip().lower()
+        if pair_schedule not in REGROW_PAIR_SCHEDULES:
+            raise ValueError(
+                f"regrow_exchange.pair_schedule must be one of "
+                f"{sorted(REGROW_PAIR_SCHEDULES)}; got {pair_schedule!r}",
+            )
+        regrow_pair_batch = int(data.get("regrow_pair_batch", 12))
+        if regrow_pair_batch < 1:
+            raise ValueError(
+                f"regrow_exchange.regrow_pair_batch must be >= 1; got {regrow_pair_batch}",
+            )
         raw_pairs = data.get("pairs", [[0, -1]])
-        if not isinstance(raw_pairs, list) or not raw_pairs:
-            raise ValueError("regrow_exchange.pairs must be a non-empty list of [i, j]")
+        if pair_schedule == "fixed":
+            if not isinstance(raw_pairs, list) or not raw_pairs:
+                raise ValueError("regrow_exchange.pairs must be a non-empty list of [i, j]")
+        elif "pairs" in data:
+            warnings.warn(
+                "regrow_exchange.pairs is ignored when pair_schedule=staggered_neighbor",
+                stacklevel=2,
+            )
         pairs: list[tuple[int, int]] = []
-        for item in raw_pairs:
+        for item in raw_pairs if isinstance(raw_pairs, list) else [[0, -1]]:
             if not isinstance(item, (list, tuple)) or len(item) != 2:
                 raise ValueError(f"regrow_exchange pair must be [i, j]; got {item!r}")
             pairs.append((int(item[0]), int(item[1])))
@@ -155,7 +179,9 @@ class RegrowExchangeConfig:
         return cls(
             mode=mode,
             interval=interval,
+            pair_schedule=pair_schedule,
             pairs=tuple(pairs),
+            regrow_pair_batch=regrow_pair_batch,
             guide_lambda_cold=float(data.get("guide_lambda_cold", 0.0)),
             guide_lambda_hot=float(data.get("guide_lambda_hot", 0.0)),
             guide_sigma_window=(w_lo, w_hi),

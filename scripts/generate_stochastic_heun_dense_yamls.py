@@ -166,6 +166,14 @@ MEK1_CONTACT_SIGMA = 18.0
 MEK1_CONTACT_SIGMA_MIN = 5.0
 A9U_CONTACT_SIGMA = 5.0
 A9U_CONTACT_SIGMA_MIN = 1.5
+POCKET_PLDDT_BIAS_CVS = ("ligand_pocket_dist", "ligand_contacts", "pocket_plddt")
+POCKET_PLDDT_SIGMA = 4.0
+POCKET_PLDDT_SIGMA_MIN = 1.5
+POCKET_PLDDT_GRID = (0.0, 100.0)
+POCKET_DIST_SIGMA = 0.15
+POCKET_DIST_SIGMA_MIN = 0.05
+# Slightly larger late-path tube than the 2D control (alpha 0.8).
+POCKET_PLDDT_TUBE_ALPHA = 0.7
 
 
 def _spec(system: str) -> SystemSpec:
@@ -242,6 +250,14 @@ def tube_mw_exchange_test_yaml_path(*, root: Path | None = None, system: str = "
     base = root if root is not None else repo_root()
     name = _spec(system).campaign_name.replace(
         "_stochastic_heun_dense", "_tube_mw_exchange_test",
+    )
+    return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
+
+
+def tube_mw_pocket_plddt_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
+    base = root if root is not None else repo_root()
+    name = _spec(system).campaign_name.replace(
+        "_stochastic_heun_dense", "_tube_mw_pocket_plddt",
     )
     return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
 
@@ -344,6 +360,124 @@ def derive_tube_mw_exchange_test_campaign(
     replicas["exchange_interval"] = 1
     replicas.pop("regrow_exchange", None)
     out["replicas"] = replicas
+    return out
+
+
+def derive_tube_mw_pocket_plddt_campaign(
+    dense: dict[str, Any],
+    *,
+    system: str,
+    base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+) -> dict[str, Any]:
+    """Tube MW + exchange with 3D bias: pocket dist, contacts, pocket pLDDT."""
+    out = derive_tube_mw_exchange_test_campaign(
+        dense,
+        system=system,
+        base_walkers=base_walkers,
+    )
+    spec = _spec(system)
+    out["name"] = spec.campaign_name.replace(
+        "_stochastic_heun_dense",
+        "_tube_mw_pocket_plddt",
+    )
+    contact_sigma = MEK1_CONTACT_SIGMA if spec.key == "mek1" else A9U_CONTACT_SIGMA
+    contact_sigma_min = (
+        MEK1_CONTACT_SIGMA_MIN if spec.key == "mek1" else A9U_CONTACT_SIGMA_MIN
+    )
+    contact_max = 650.0 if spec.key == "mek1" else 160.0
+    dist_max = float(spec.explode_max)
+    plddt_lo, plddt_hi = POCKET_PLDDT_GRID
+
+    bias = dict(out.get("bias") or {})
+    params = dict(bias.get("params") or {})
+    bias["cvs"] = list(POCKET_PLDDT_BIAS_CVS)
+    params["sigma"] = [POCKET_DIST_SIGMA, float(contact_sigma), POCKET_PLDDT_SIGMA]
+    params["sigma_min"] = [
+        POCKET_DIST_SIGMA_MIN,
+        float(contact_sigma_min),
+        POCKET_PLDDT_SIGMA_MIN,
+    ]
+    bias["params"] = params
+    out["bias"] = bias
+
+    study = dict(out.get("study") or {})
+    fes = dict(study.get("fes") or {})
+    dump = list(fes.get("dump_cvs") or [])
+    leading = list(POCKET_PLDDT_BIAS_CVS)
+    extras = [c for c in dump if c not in leading]
+    for extra in ("ligand_rmsd", "rmsd_to_bound", *LIGAND_ORIENTATION_DUMP_CVS):
+        if extra not in extras and extra not in leading:
+            extras.append(extra)
+    if spec.key != "mek1":
+        extras = [c for c in extras if c != "rmsd_to_bound"]
+    fes["reweight_cv"] = "ligand_pocket_dist"
+    fes["cv_names"] = list(leading)
+    fes["dump_cvs"] = leading + extras
+    fes["dump_grid_min"] = [0.0, 0.0]
+    fes["dump_grid_max"] = [dist_max, contact_max]
+    fes["dump_n_bins"] = [80, 80]
+    fes["dump_sigma"] = [POCKET_DIST_SIGMA, float(contact_sigma)]
+    fes["grid_min"] = 0.0
+    fes["grid_max"] = dist_max
+    model_fes = dict(fes.get("model_fes") or {})
+    model_fes["tempering_mode"] = "mw"
+    model_fes["profiles_1d"] = [
+        {
+            "cv": "ligand_pocket_dist",
+            "grid_min": 0.0,
+            "grid_max": dist_max,
+            "n_bins": 100,
+            "sigma": POCKET_DIST_SIGMA,
+        },
+        {
+            "cv": "ligand_contacts",
+            "grid_min": 0.0,
+            "grid_max": contact_max,
+            "n_bins": 80,
+            "sigma": float(contact_sigma),
+        },
+        {
+            "cv": "pocket_plddt",
+            "grid_min": plddt_lo,
+            "grid_max": plddt_hi,
+            "n_bins": 80,
+            "sigma": POCKET_PLDDT_SIGMA,
+        },
+    ]
+    model_fes["profiles_2d"] = [
+        {
+            "cvs": ["ligand_pocket_dist", "ligand_contacts"],
+            "grid_min": [0.0, 0.0],
+            "grid_max": [dist_max, contact_max],
+            "n_bins": [80, 80],
+            "sigma": [POCKET_DIST_SIGMA, float(contact_sigma)],
+            "label": "distance_contacts",
+        },
+        {
+            "cvs": ["ligand_pocket_dist", "pocket_plddt"],
+            "grid_min": [0.0, plddt_lo],
+            "grid_max": [dist_max, plddt_hi],
+            "n_bins": [80, 80],
+            "sigma": [POCKET_DIST_SIGMA, POCKET_PLDDT_SIGMA],
+            "label": "distance_plddt",
+        },
+        {
+            "cvs": ["ligand_contacts", "pocket_plddt"],
+            "grid_min": [0.0, plddt_lo],
+            "grid_max": [contact_max, plddt_hi],
+            "n_bins": [80, 80],
+            "sigma": [float(contact_sigma), POCKET_PLDDT_SIGMA],
+            "label": "contacts_plddt",
+        },
+    ]
+    fes["model_fes"] = model_fes
+    study["fes"] = fes
+    tube = dict(study.get("tube") or DEFAULT_TUBE_REGROW_TEST["tube"])
+    tube["alpha"] = float(POCKET_PLDDT_TUBE_ALPHA)
+    study["tube"] = tube
+    out["study"] = study
+    if spec.key in LIGAND_ORIENTATION_SYSTEMS:
+        out = _ensure_ligand_orientation_dump_cvs(out)
     return out
 
 
@@ -1225,6 +1359,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--tube-mw-pocket-plddt",
+        action="store_true",
+        help=(
+            "write a 3D tube+MW-exchange YAML "
+            "(ligand_pocket_dist, ligand_contacts, pocket_plddt)"
+        ),
+    )
+    parser.add_argument(
         "--tube-regrow-pair-batch",
         type=int,
         default=DEFAULT_TUBE_REGROW_TEST["regrow_pair_batch"],
@@ -1313,6 +1455,36 @@ def main(argv: list[str] | None = None) -> int:
                     "production MW exchange (same as shmw).\n"
                     "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
                     "no regrow, no shoot.\n"
+                    f"# Group 0 pools {n_base} γ=1 walkers; bias_sharing=global.\n"
+                ),
+            )
+            continue
+        if args.tube_mw_pocket_plddt:
+            src = dense_yaml_path(root=root, system=system)
+            if not src.is_file():
+                raise SystemExit(f"missing dense template: {src}")
+            dense = yaml.safe_load(src.read_text(encoding="utf-8"))
+            n_base = int(args.tube_regrow_base_walkers)
+            campaign = derive_tube_mw_pocket_plddt_campaign(
+                dense,
+                system=system,
+                base_walkers=n_base,
+            )
+            q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
+            _write(
+                tube_mw_pocket_plddt_yaml_path(root=root, system=system),
+                campaign,
+                spec,
+                quadratic=q,
+                target_kl=args.target_kl,
+                probe=False,
+                mw=True,
+                extra_note=(
+                    f"# Local test: MW r0×{n_base} + tube + MW exchange.\n"
+                    "# Bias CVs: ligand_pocket_dist, ligand_contacts, pocket_plddt.\n"
+                    "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
+                    "no regrow, no shoot.\n"
+                    "# Tube alpha_min=0.7 (sigma_aware; slightly larger than 0.8 control).\n"
                     f"# Group 0 pools {n_base} γ=1 walkers; bias_sharing=global.\n"
                 ),
             )

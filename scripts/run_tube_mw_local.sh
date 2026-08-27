@@ -7,6 +7,8 @@
 # Usage:
 #   SYSTEM=1a9u GPU=0 FRESH=1 N_ROUNDS=10000 bash scripts/run_tube_mw_local.sh
 #   SYSTEM=mek1 GPU=1 FRESH=1 N_ROUNDS=10000 bash scripts/run_tube_mw_local.sh
+#   HOST=$(hostname -s) VARIANT=pocket_plddt SYSTEM=mek1 GPU=0 FRESH=1 \
+#     bash scripts/run_tube_mw_local.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,6 +18,7 @@ source "${ROOT}/scripts/pixi/env.sh"
 
 HOST="${HOST:-gl005}"
 SYSTEM="${SYSTEM:?set SYSTEM=mek1|1a9u|cryptic|chignolin|kinase}"
+VARIANT="${VARIANT:-exchange_test}"
 GPU="${GPU:-0}"
 N_ROUNDS="${N_ROUNDS:-10000}"
 SEED="${SEED:-20260724}"
@@ -23,17 +26,29 @@ COLLECT_INTERVAL="${COLLECT_INTERVAL:-1}"
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-50}"
 RESUME="${RESUME:-never}"
 FRESH="${FRESH:-1}"
-OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/tube_mw_local}"
-LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/tube_mw_local}"
+if [[ "${VARIANT}" == "pocket_plddt" ]]; then
+  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/tube_mw_pocket_plddt}"
+  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/tube_mw_pocket_plddt}"
+else
+  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/tube_mw_local}"
+  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/tube_mw_local}"
+fi
 BURN_PAUSE_FILE="${BURN_PAUSE_FILE:-/scratch/mh7373/cofolding-boltzmann/logs/gpu_burn/PAUSE}"
 
-declare -A YAML_FOR=(
-  [mek1]="data/campaigns/studies/oneopes_mek1_fzc_tube_mw_exchange_test.yaml"
-  [1a9u]="data/campaigns/studies/oneopes_mdd_1a9u_tube_mw_exchange_test.yaml"
-  [cryptic]="data/campaigns/studies/oneopes_cryptic_tube_mw_exchange_test.yaml"
-  [chignolin]="data/campaigns/studies/oneopes_chignolin_tube_mw_exchange_test.yaml"
-  [kinase]="data/campaigns/studies/oneopes_kinase_dfg_tube_mw_exchange_test.yaml"
-)
+if [[ "${VARIANT}" == "pocket_plddt" ]]; then
+  declare -A YAML_FOR=(
+    [mek1]="data/campaigns/studies/oneopes_mek1_fzc_tube_mw_pocket_plddt.yaml"
+    [1a9u]="data/campaigns/studies/oneopes_mdd_1a9u_tube_mw_pocket_plddt.yaml"
+  )
+else
+  declare -A YAML_FOR=(
+    [mek1]="data/campaigns/studies/oneopes_mek1_fzc_tube_mw_exchange_test.yaml"
+    [1a9u]="data/campaigns/studies/oneopes_mdd_1a9u_tube_mw_exchange_test.yaml"
+    [cryptic]="data/campaigns/studies/oneopes_cryptic_tube_mw_exchange_test.yaml"
+    [chignolin]="data/campaigns/studies/oneopes_chignolin_tube_mw_exchange_test.yaml"
+    [kinase]="data/campaigns/studies/oneopes_kinase_dfg_tube_mw_exchange_test.yaml"
+  )
+fi
 # Walker slot count (r0×10 + ladder) — pad compile/batch to keep GPU busy.
 declare -A BATCH_FOR=(
   [mek1]=148
@@ -54,14 +69,18 @@ if [[ -z "${YAML}" ]]; then
 fi
 if [[ ! -f "${YAML}" ]]; then
   echo "ERROR: missing ${YAML}" >&2
-  echo "  generate: pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system ${SYSTEM} --tube-mw-exchange-test" >&2
+  if [[ "${VARIANT}" == "pocket_plddt" ]]; then
+    echo "  generate: pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system ${SYSTEM} --tube-mw-pocket-plddt" >&2
+  else
+    echo "  generate: pixi run python scripts/generate_stochastic_heun_dense_yamls.py --system ${SYSTEM} --tube-mw-exchange-test" >&2
+  fi
   exit 1
 fi
 
 _on_host() { [[ "$(hostname -s)" == "${HOST}" ]]; }
 if ! _on_host; then
   exec ssh -o BatchMode=yes -o ConnectTimeout=15 "${HOST}" \
-    "cd '${ROOT}' && SYSTEM='${SYSTEM}' GPU='${GPU}' N_ROUNDS='${N_ROUNDS}' SEED='${SEED}' \
+    "cd '${ROOT}' && SYSTEM='${SYSTEM}' VARIANT='${VARIANT}' GPU='${GPU}' N_ROUNDS='${N_ROUNDS}' SEED='${SEED}' \
      COLLECT_INTERVAL='${COLLECT_INTERVAL}' CHECKPOINT_INTERVAL='${CHECKPOINT_INTERVAL}' \
      RESUME='${RESUME}' FRESH='${FRESH}' OUT_ROOT='${OUT_ROOT}' LOG_ROOT='${LOG_ROOT}' \
      YAML='${YAML}' OUTPUT='${OUTPUT}' LOG_DIR='${LOG_DIR}' SHOOT_BATCH='${SHOOT_BATCH}' \
