@@ -33,7 +33,6 @@ from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, Re
 from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESRunState,
     ReplicaState,
-    _draw_round_move,
     _replica_accept_factors,
     advance_oneopes_round,
     init_oneopes_state,
