@@ -261,7 +261,6 @@ def merge_path_from_shards(
     n_replicas: int,
 ) -> "TPSPath":
     """Stitch per-rank suffix paths into one batched :class:`TPSPath`."""
-    from tps_cofolding.evaluation.tps.kernel import TPSPath
     from tps_cofolding.evaluation.tps.loop import concat_paths_along_batch
 
     chunks: list[TPSPath] = []
