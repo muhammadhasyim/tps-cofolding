@@ -183,6 +183,11 @@ class TorchOPESBias:
         Deposit a kernel every ``pace`` MC steps.  Default: 1.
     sigma_min : float or Tensor
         Per-dimension lower bound on adaptive sigma.  Default: 0.0.
+    sigma_max : float or Tensor
+        Per-dimension upper bound on adaptive / merged sigma.  ``0`` disables
+        the ceiling.  Without a cap, a runaway Welford estimate on a
+        multi-walker r0 bank can produce a single kernel that covers the
+        whole CV space.
     fixed_sigma : float or Tensor or None
         If set, use this fixed sigma instead of adaptive widths.
     explore : bool
@@ -208,6 +213,7 @@ class TorchOPESBias:
         compression_threshold: float = 1.0,
         pace: int = 1,
         sigma_min: float | torch.Tensor = 0.0,
+        sigma_max: float | torch.Tensor = 0.0,
         fixed_sigma: float | torch.Tensor | None = None,
         fixed_sigma_no_shrink: bool = False,
         adaptive_sigma: bool = False,
@@ -341,8 +347,9 @@ class TorchOPESBias:
                 (self.ndim,), sigma0_val, device=self.device, dtype=self.dtype,
             )
 
-        # ----- sigma_min -----
+        # ----- sigma_min / sigma_max (max=0 means no ceiling) -----
         self.sigma_min = _ensure_1d(sigma_min, self.ndim, self.device, self.dtype)
+        self.sigma_max = _ensure_1d(sigma_max, self.ndim, self.device, self.dtype)
 
         # ----- adaptive sigma (PLUMED SIGMA=ADAPTIVE; explicit flag from factory) -----
         self.adaptive_sigma = bool(adaptive_sigma)
@@ -358,6 +365,8 @@ class TorchOPESBias:
         self.adaptive_counter: int = 0
         self.av_cv = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
         self.av_M2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
+        # PLUMED OPESmetad.cpp:1047-1050 applies av_M2 *= biasfactor once.
+        self._av_m2_biasfactor_applied: bool = False
 
         # Legacy cumulative Welford (unused when adaptive_sigma; kept for state I/O).
         self._welford_n: int = 0
@@ -832,10 +841,13 @@ class TorchOPESBias:
         )
 
     def _apply_sigma_floor(self, sigma: torch.Tensor) -> torch.Tensor:
-        has_floor = bool((self.sigma_min > 0).any().item())
-        if has_floor:
-            return torch.maximum(sigma, self.sigma_min)
-        return torch.clamp(sigma, min=1e-6)
+        """Clamp kernel width to ``[sigma_min, sigma_max]`` (max=0: no ceiling)."""
+        out = torch.clamp(sigma, min=1e-6)
+        if bool((self.sigma_min > 0).any().item()):
+            out = torch.maximum(out, self.sigma_min)
+        if bool((self.sigma_max > 0).any().item()):
+            out = torch.minimum(out, self.sigma_max)
+        return out
 
     def _silverman_rescale(self, sigma: torch.Tensor) -> torch.Tensor:
         """Silverman bandwidth rescaling (PLUMED OPESmetad.cpp:1081-1092)."""
@@ -870,10 +882,16 @@ class TorchOPESBias:
                 device=self.device,
                 dtype=self.dtype,
             )
-            if self.counter == 1 + self.num_walkers:
+            if (
+                self.counter == 1 + self.num_walkers
+                and not self._av_m2_biasfactor_applied
+            ):
                 # PLUMED OPESmetad.cpp:1047-1056 — first deposit scales av_M2 by
                 # biasfactor even in explore mode (factor=1 for sigma divisor).
+                # Multi-walker update_batch calls this once per walker while
+                # counter stays at 1+N; apply the scale only once.
                 self.av_M2 = self.av_M2 * bf_t
+                self._av_m2_biasfactor_applied = True
                 variance0 = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
                 self.sigma_0 = self._apply_sigma_floor(torch.sqrt(variance0))
             variance = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
@@ -1017,7 +1035,7 @@ class TorchOPESBias:
         ss_k1 = old_h * (old_s ** 2 + old_c ** 2)
         ss_k2 = nh * (new_sigma ** 2 + new_center ** 2)
         merged_var = (ss_k1 + ss_k2) / total_h - merged_c ** 2
-        merged_s = torch.sqrt(merged_var.clamp(min=1e-32))
+        merged_s = self._apply_sigma_floor(torch.sqrt(merged_var.clamp(min=1e-32)))
 
         if self.cv_period is not None:
             merged_c = _bring_back_in_pbc(merged_c, self.cv_period)
@@ -1049,7 +1067,7 @@ class TorchOPESBias:
         if merge_idx == -1:
             self._grow_if_needed()
             self.centers[self.n_kernels] = center
-            self.sigmas[self.n_kernels] = sigma
+            self.sigmas[self.n_kernels] = self._apply_sigma_floor(sigma)
             self.heights[self.n_kernels] = h_val
             self.n_kernels += 1
             self._sync_has_kernels()
@@ -1233,10 +1251,19 @@ class TorchOPESBias:
         update_zed: bool = True,
     ) -> None:
         """Deposit one kernel at ``cv`` and refresh Zed / work."""
-        deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
+        weighted_explore = self._weighted_explore_deposit()
+        # Path/MBAR explore heights are the importance scales themselves. Do
+        # *not* fold PLUMED ``exp(V/kT)`` into ``sum_weights``/``kde_norm``:
+        # mid-batch ``kde_norm = sum_weights`` with a stale Zed collapses the
+        # norm after the first deposit and the next walker hits exp(700).
+        if weighted_explore:
+            deposit_weight = torch.as_tensor(
+                float(height_scale), device=self.device, dtype=self.dtype,
+            )
+        else:
+            deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
         self.sum_weights = self.sum_weights + deposit_weight
         self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
-        weighted_explore = self._weighted_explore_deposit()
         self.kde_norm = (
             self.sum_weights.clone()
             if weighted_explore or not self.explore
@@ -1433,19 +1460,34 @@ class TorchOPESBias:
         coords : Tensor, shape (M, 3) or (B, M, 3)
             Atom coordinates.
         cv_fn : Callable
-            Collective variable function ``(M, 3) -> Tensor (ndim,)``.
-            Must be differentiable (no ``torch.no_grad()`` inside).
+            Collective variable ``(M, 3) -> (ndim,)`` or batched
+            ``(B, M, 3) -> (B, ndim)``. Must be differentiable (no
+            ``torch.no_grad()`` inside).
 
         Returns
         -------
-        V : Tensor, scalar
+        V : Tensor
+            Scalar for a single frame, or ``(B,)`` when ``cv_fn`` returns
+            a batch of CVs. Uses the vectorized KDE (``evaluate_batch``)
+            so a replica batch stays one GPU launch.
         grad_coords : Tensor, same shape as coords
         """
         if self.n_kernels == 0 or not self._has_kernels:
             zero = torch.zeros((), device=self.device, dtype=self.dtype)
             return zero, torch.zeros_like(coords, dtype=self.dtype)
         x = coords.detach().requires_grad_(True)
-        cv = cv_fn(x)  # (ndim,)
+        cv = cv_fn(x)
+        if cv.ndim >= 2:
+            V = self.evaluate_batch(cv)
+            if not V.requires_grad:
+                return V.detach(), torch.zeros_like(coords, dtype=self.dtype)
+            grad = torch.autograd.grad(
+                V,
+                x,
+                grad_outputs=torch.ones_like(V),
+                create_graph=False,
+            )[0]
+            return V.detach(), grad.detach()
         V = self.evaluate(cv)
         if not V.requires_grad:
             # V evaluated to a constant (e.g. non-finite cv guard hit)
@@ -1464,22 +1506,23 @@ class TorchOPESBias:
         ----------
         coords_batch : Tensor, shape (B, M, 3)
         cv_fn : Callable
-            Collective variable function ``(M, 3) -> Tensor (ndim,)``.
+            Collective variable ``(B, M, 3) -> (B, ndim)`` (preferred) or
+            single-frame ``(M, 3) -> (ndim,)``.
 
         Returns
         -------
         V_batch : Tensor (B,)
         grad_batch : Tensor (B, M, 3)
         """
-        B = coords_batch.shape[0]
+        V, g = self.evaluate_with_grad(coords_batch, cv_fn)
+        if V.ndim == 1 and int(V.shape[0]) == int(coords_batch.shape[0]):
+            return V, g
         V_list, grad_list = [], []
-        for i in range(B):
+        for i in range(int(coords_batch.shape[0])):
             V_i, g_i = self.evaluate_with_grad(coords_batch[i], cv_fn)
             V_list.append(V_i)
             grad_list.append(g_i)
-        V_batch = torch.stack(V_list)   # (B,)
-        grad_batch = torch.stack(grad_list)  # (B, M, 3)
-        return V_batch, grad_batch
+        return torch.stack(V_list), torch.stack(grad_list)
 
     def batch_update(
         self,
@@ -1651,12 +1694,14 @@ class TorchOPESBias:
             "pace": self.pace,
             "update_until": self.update_until,
             "sigma_min": self.sigma_min.cpu().tolist(),
+            "sigma_max": self.sigma_max.cpu().tolist(),
             "fixed_sigma": self.fixed_sigma.cpu().tolist() if self.fixed_sigma is not None else None,
             "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
             "adaptive_counter": self.adaptive_counter,
             "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.cpu().tolist(),
             "av_M2": self.av_M2.cpu().tolist(),
+            "av_m2_biasfactor_applied": self._av_m2_biasfactor_applied,
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,
@@ -1731,6 +1776,7 @@ class TorchOPESBias:
             return val
 
         sigma_min_list = _load_list("sigma_min", [0.0] * ndim)
+        sigma_max_list = _load_list("sigma_max", [0.0] * ndim)
         fixed_sigma_list = state.get("fixed_sigma", None)
         if fixed_sigma_list is not None and isinstance(fixed_sigma_list, (int, float)):
             fixed_sigma_list = [fixed_sigma_list] * ndim
@@ -1748,6 +1794,7 @@ class TorchOPESBias:
             compression_threshold=state["compression_threshold"],
             pace=state["pace"],
             sigma_min=torch.tensor(sigma_min_list, dtype=dtype),
+            sigma_max=torch.tensor(sigma_max_list, dtype=dtype),
             fixed_sigma=(
                 torch.tensor(fixed_sigma_list, dtype=dtype)
                 if fixed_sigma_list is not None else None
@@ -1819,6 +1866,12 @@ class TorchOPESBias:
         av_m2 = _load_list("av_M2", [0.0] * ndim)
         bias.av_cv = torch.tensor(av_cv, device=bias.device, dtype=dtype)
         bias.av_M2 = torch.tensor(av_m2, device=bias.device, dtype=dtype)
+        if "av_m2_biasfactor_applied" in state:
+            bias._av_m2_biasfactor_applied = bool(state["av_m2_biasfactor_applied"])
+        else:
+            bias._av_m2_biasfactor_applied = int(state.get("counter", 1)) > (
+                1 + int(state.get("num_walkers", 1))
+            )
 
         # Restore kernels
         kernels = state.get("kernels", [])
@@ -1893,6 +1946,7 @@ class TorchOPESBias:
         self.adaptive_counter = 0
         self.av_cv.zero_()
         self.av_M2.zero_()
+        self._av_m2_biasfactor_applied = False
         self._is_first_step = True
         self._n_merges = 0
         self.work = 0.0
@@ -1917,6 +1971,7 @@ class TorchOPESBias:
             "pace": self.pace,
             "update_until": self.update_until,
             "sigma_min": self.sigma_min.detach().cpu().tolist(),
+            "sigma_max": self.sigma_max.detach().cpu().tolist(),
             "fixed_sigma": (
                 self.fixed_sigma.detach().cpu().tolist()
                 if self.fixed_sigma is not None else None
@@ -1926,6 +1981,7 @@ class TorchOPESBias:
             "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.detach().cpu().tolist(),
             "av_M2": self.av_M2.detach().cpu().tolist(),
+            "av_m2_biasfactor_applied": self._av_m2_biasfactor_applied,
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,
@@ -1992,6 +2048,7 @@ class TorchOPESBias:
         self.adaptive_sigma_stride = restored.adaptive_sigma_stride
         self.av_cv = restored.av_cv
         self.av_M2 = restored.av_M2
+        self._av_m2_biasfactor_applied = restored._av_m2_biasfactor_applied
         self.adaptive_sigma = restored.adaptive_sigma
         self.calc_work = restored.calc_work
         self.work = restored.work
@@ -2061,6 +2118,7 @@ class TorchOPESBias:
             "kde_norm",
             "sigma_0",
             "sigma_min",
+            "sigma_max",
             "_welford_mean",
             "_welford_m2",
         ):
