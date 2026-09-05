@@ -19,6 +19,16 @@ runs=(
   outputs/shoot_edm_class_ladder_journal/mek1/steer
   outputs/mek1_fes_survey_100kbt_fixedsigma_pathweight_journal_v3/replay
   outputs/mek1_fes_survey_100kbt_fixedsigma_pathweight_journal_v3/metad
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/chignolin/explore
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/chignolin/metad
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/mek1/explore
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/mek1/metad
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/cryptic/explore
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/cryptic/metad
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/1a9u/explore
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/1a9u/metad
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/kinase/explore
+  outputs/fes_survey_100kbt_pathweight_journal_v3_slurm/kinase/metad
 )
 
 for run in "${runs[@]}"; do
