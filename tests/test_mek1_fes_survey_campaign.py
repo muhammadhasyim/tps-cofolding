@@ -12,6 +12,7 @@ from tps_cofolding.physics.bias.cv_registry import _ANGSTROM_TO_NM
 ROOT = Path(__file__).resolve().parents[1]
 STUDIES = ROOT / "data/campaigns/studies"
 LOCAL = ROOT / "scripts/run_mek1_fes_survey_local.sh"
+SLURM = ROOT / "scripts/slurm/submit_mek1_fes_survey.sh"
 GEOM = STUDIES / "oneopes_mek1_fzc_shoot_edm_mw_geom.yaml"
 
 EXPLORE = "oneopes_mek1_fzc_fes_survey_explore.yaml"
@@ -128,3 +129,17 @@ def test_survey_launcher_uses_fresh_root_and_never_resumes() -> None:
     assert "--resume" in text
     assert "gpu_burn.py" in text
     assert _ANGSTROM_TO_NM == 0.1
+
+
+def test_survey_slurm_submitter_uses_fresh_root_and_never_resumes() -> None:
+    assert SLURM.is_file(), f"missing {SLURM}"
+    text = SLURM.read_text(encoding="utf-8")
+    assert EXPLORE in text
+    assert METAD in text
+    assert "outputs/mek1_fes_survey_100kbt_fixedsigma_pathweight_journal_v3_slurm" in text
+    assert 'RESUME="${RESUME:-never}"' in text
+    assert "mek1fes_replay" in text
+    assert "mek1fes_metad" in text
+    assert "gpu168" in text
+    assert 'RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.5}"' in text
+    assert 'CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-50}"' in text
