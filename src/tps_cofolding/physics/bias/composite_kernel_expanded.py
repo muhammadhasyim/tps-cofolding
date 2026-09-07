@@ -71,7 +71,10 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         sums_old_batch: Sequence[PathStatSums],
         sums_new_batch: Sequence[PathStatSums],
     ) -> torch.Tensor:
-        f_k = self.kernel.compute_acceptance_factor_batch(cv_old_batch, cv_new_batch)
+        ndim = self.main_ndim
+        cv_old_k = cv_old_batch[..., :ndim]
+        cv_new_k = cv_new_batch[..., :ndim]
+        f_k = self.kernel.compute_acceptance_factor_batch(cv_old_k, cv_new_k)
         f_e = self.expanded.compute_acceptance_factor_from_path_sums_batch(
             sums_old_batch,
             sums_new_batch,
@@ -118,7 +121,8 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         batch_kwargs: dict[str, Any] = {}
         if height_scales is not None:
             batch_kwargs["height_scales"] = height_scales
-        self.kernel.update_batch(cv_committed, mc_step, **batch_kwargs)
+        cv_k = cv_committed[..., : self.main_ndim]
+        self.kernel.update_batch(cv_k, mc_step, **batch_kwargs)
         self.expanded.update_batch_from_path_sums(sums_batch, mc_step)
 
     def state_dict(self) -> dict[str, Any]:

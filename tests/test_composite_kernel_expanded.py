@@ -62,6 +62,30 @@ def _composite(*, explore: bool = True) -> CompositeKernelExpandedScorePT:
     )
 
 
+def test_batch_acceptance_slices_dump_cv_extras() -> None:
+    """Batched shoot may pass dump extras; kernel half uses leading ndim only."""
+    comp = _composite()
+    cv_old = torch.randn(4, 6, dtype=torch.float64)
+    cv_new = torch.randn(4, 6, dtype=torch.float64)
+    cv_old[:, :2] = torch.tensor([[0.5, 0.1], [0.6, 0.12], [0.55, 0.11], [0.52, 0.09]])
+    cv_new[:, :2] = torch.tensor([[0.51, 0.11], [0.59, 0.13], [0.54, 0.10], [0.53, 0.08]])
+    sums_old = [_sums(), _sums(), _sums(), _sums()]
+    sums_new = [_sums(linear=0.2), _sums(linear=0.3), _sums(linear=0.25), _sums(linear=0.15)]
+    f_batch = comp.compute_acceptance_factor_from_path_sums_batch(
+        cv_old, cv_new, sums_old, sums_new,
+    )
+    f_scalar = torch.stack(
+        [
+            comp.compute_acceptance_factor(
+                cv_old[i, :2], cv_new[i, :2], sums_old=sums_old[i], sums_new=sums_new[i],
+            )
+            for i in range(4)
+        ],
+    )
+    assert f_batch.shape == (4,)
+    assert torch.allclose(f_batch, f_scalar)
+
+
 def test_acceptance_is_product_of_halves() -> None:
     comp = _composite()
     cv_old = torch.tensor([0.5, 0.1], dtype=torch.float64)

@@ -53,7 +53,13 @@ def convert(doc: dict, *, system: str, variant: str, kernel_method: str) -> dict
     out_stem = OUT_NAME_BY_SYSTEM[system][0 if variant == "explore" else 1].replace(".yaml", "")
     doc["name"] = out_stem
     study = doc.setdefault("study", {})
-    study["occupancy_freeze"] = {"enabled": False}
+    occ = dict(study.get("occupancy_freeze") or {})
+    occ.setdefault("enabled", True)
+    occ.setdefault("n_bins", 80)
+    occ.setdefault("r0_threshold", 0.75)
+    occ.setdefault("all_rung_threshold", 0.15)
+    occ.setdefault("check_interval", 1)
+    study["occupancy_freeze"] = occ
     study.setdefault("opes_convergence_freeze", {})["enabled"] = False
 
     bias = doc.get("bias") or {}
