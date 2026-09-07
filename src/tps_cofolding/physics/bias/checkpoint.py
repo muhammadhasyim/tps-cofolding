@@ -10,7 +10,9 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
 )
 from tps_cofolding.physics.bias import EnhancedSamplingBias
+from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeKernelExpandedScorePT
 from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
+from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
 from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
@@ -83,12 +85,36 @@ def _register_node(
 ) -> str:
     if isinstance(bias, TorchOPESBias):
         return _register_torch_opes(bias, nodes=nodes, registry=registry)
+    if isinstance(bias, CompositeKernelExpandedScorePT):
+        kernel_id = _register_torch_opes(bias.kernel, nodes=nodes, registry=registry)
+        expanded_id = _register_node(bias.expanded, nodes=nodes, registry=registry)
+        node_id = _serialize_bias(bias, registry)
+        if node_id not in nodes:
+            nodes[node_id] = BiasNodeRecord(
+                node_id=node_id,
+                node_type="CompositeKernelExpandedScorePT",
+                inner_id=kernel_id,
+                state={
+                    "cv_names": list(bias.cv_names),
+                    "expanded_id": expanded_id,
+                },
+            )
+        return node_id
     if isinstance(bias, TorchOPESExpanded):
         node_id = _serialize_bias(bias, registry)
         if node_id not in nodes:
             nodes[node_id] = BiasNodeRecord(
                 node_id=node_id,
                 node_type="TorchOPESExpanded",
+                state=bias.state_dict(),
+            )
+        return node_id
+    if isinstance(bias, TorchOPESExpandedScorePT):
+        node_id = _serialize_bias(bias, registry)
+        if node_id not in nodes:
+            nodes[node_id] = BiasNodeRecord(
+                node_id=node_id,
+                node_type="TorchOPESExpandedScorePT",
                 state=bias.state_dict(),
             )
         return node_id
@@ -208,13 +234,17 @@ def restore_bias_graph_checkpoint(
 
     # Build leaves first.
     for node_id, record in nodes.items():
-        if record.node_type in {"TorchOPESBias", "TorchOPESExpanded"}:
+        if record.node_type in {"TorchOPESBias", "TorchOPESExpanded", "TorchOPESExpandedScorePT"}:
             if record.state is None:
                 raise CheckpointError(f"node {node_id} missing state payload")
             if record.node_type == "TorchOPESBias":
                 built[node_id] = TorchOPESBias.from_state_dict(record.state, device=device)
-            else:
+            elif record.node_type == "TorchOPESExpanded":
                 built[node_id] = TorchOPESExpanded.from_state_dict(record.state, device=device)
+            else:
+                built[node_id] = TorchOPESExpandedScorePT.from_state_dict(
+                    record.state, device=device,
+                )
         elif record.node_type == "HarmonicUmbrellaBias":
             if record.state is None:
                 raise CheckpointError(f"node {node_id} missing state payload")
@@ -248,6 +278,35 @@ def restore_bias_graph_checkpoint(
             built[node_id] = SliceCVBias(
                 built[record.inner_id],
                 cv_index=int(record.cv_index or 0),
+            )
+        elif record.node_type == "CompositeKernelExpandedScorePT":
+            if record.inner_id is None or record.inner_id not in built:
+                raise CheckpointError(
+                    f"CompositeKernelExpandedScorePT {node_id} missing kernel",
+                )
+            if record.state is None:
+                raise CheckpointError(
+                    f"CompositeKernelExpandedScorePT {node_id} missing state payload",
+                )
+            expanded_id = record.state.get("expanded_id")
+            if expanded_id is None or expanded_id not in built:
+                raise CheckpointError(
+                    f"CompositeKernelExpandedScorePT {node_id} missing expanded",
+                )
+            kernel = built[record.inner_id]
+            expanded = built[expanded_id]
+            if not isinstance(kernel, TorchOPESBias):
+                raise CheckpointError(
+                    f"CompositeKernelExpandedScorePT {node_id} kernel type mismatch",
+                )
+            if not isinstance(expanded, TorchOPESExpandedScorePT):
+                raise CheckpointError(
+                    f"CompositeKernelExpandedScorePT {node_id} expanded type mismatch",
+                )
+            built[node_id] = CompositeKernelExpandedScorePT(
+                kernel=kernel,
+                expanded=expanded,
+                cv_names=tuple(record.state.get("cv_names") or ()),
             )
         elif record.node_type == "CompositeBias":
             from tps_cofolding.physics.bias.walls import CompositeBias, OneSidedWallBias
