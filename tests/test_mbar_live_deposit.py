@@ -76,6 +76,50 @@ def test_deposit_weight_mode_vanilla_unchanged() -> None:
     assert seq.counter == bat.counter
 
 
+def test_path_weight_explore_sum_weights_tracks_scales_not_exp_v() -> None:
+    """Weighted explore must accumulate Σ W_r into sum_weights / kde_norm.
+
+    Folding PLUMED ``exp(V/kT)`` into ``kde_norm`` mid-batch (while Zed is
+    stale) collapses the norm after the first deposit and the next walker
+    hits ``exp(700)`` overflow. Path/MBAR scales alone stay O(1).
+    """
+    torch.manual_seed(0)
+    kbt = 2.4943398
+    n_walkers = 8
+    bias = TorchOPESBias(
+        ndim=2,
+        kbt=kbt,
+        barrier=250.0,
+        biasfactor=50.0,
+        pace=1,
+        fixed_sigma=[0.02, 0.02],
+        sigma_min=[0.01, 0.01],
+        explore=True,
+        max_bias_height_kbt=1.0,
+        deposit_weight_mode="path_weight",
+        num_walkers=n_walkers,
+        compression_threshold=0.5,
+        recursive_merge=False,
+        device="cpu",
+        dtype=torch.float64,
+    )
+    scales = torch.ones(n_walkers, dtype=torch.float64)
+    scales[1:] = 0.05
+    # Skip the first-step no-op, then deposit one MW pace tick.
+    bias.update_batch(0.05 * torch.randn(n_walkers, 2), mc_step=0, height_scales=scales)
+    bias.update_batch(0.05 * torch.randn(n_walkers, 2), mc_step=1, height_scales=scales)
+
+    sum_w = float(bias.sum_weights.item())
+    kde_n = float(bias.kde_norm.item())
+    assert sum_w < 1.0e6, f"sum_weights overflowed: {sum_w:g}"
+    assert kde_n < 1.0e6, f"kde_norm overflowed: {kde_n:g}"
+    # After one real deposit pass, norm ≈ Σ height_scales (init ε^prefactor ≈ 0).
+    assert sum_w == pytest.approx(float(scales.sum().item()), rel=0.05, abs=0.05)
+    assert kde_n == pytest.approx(sum_w, rel=1e-6, abs=1e-6)
+    v_kbt = float(bias.evaluate(torch.zeros(2, dtype=torch.float64)).item()) / kbt
+    assert abs(v_kbt) < 200.0, f"V/kBT still exploded: {v_kbt:g}"
+
+
 def test_path_weight_downweights_hot_far_kernel() -> None:
     """Hot replica with large path penalty gets smaller deposit height than cold."""
     cold_sums = _path_sums(quad=0.5)

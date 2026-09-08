@@ -122,6 +122,32 @@ the acceptance ratio when \(V_i\) is fixed:
 **Adaptive OPES:** while \(V\) is updating, there is no single fixed \(\pi_i\).
 For production-quality reweighting, freeze the bias before accumulating path weights.
 
+### FKC-steered tube (optional)
+
+Tube proposals keep Stoltz suffix noise (`step_eps` refresh) and may add an
+OPES steer drift \(a_j=\tfrac12 h_j\lambda\nabla_x b\) with \(b=-V/k_BT\)
+(`study.opes_steer_lambda`, default 0). Shared prefix implies
+\(Q(X'|X)=\widetilde K(\mathrm{suffix}'\mid x_k)\), so the Metropolis ratio
+for that round’s \(\pi_V\propto P\,e^{-V}\) is
+
+\[
+\frac{\pi(X')}{\pi(X)}\frac{Q(X|X')}{Q(X'|X)}
+=e^{-\Delta V/k_BT}\frac{w(X')}{w(X)},
+\qquad
+\log w=\sum_j\Bigl(-\frac{a_j\cdot r_j}{h_j}+\frac{\|a_j\|^2}{2h_j}\Bigr).
+\]
+
+\(\Lambda=\log w\) is `opes_steer_log_rn` (same `log_rn_increment` as guided
+regrow). Replay \(\Lambda\) on both the proposed and committed suffixes with
+the **same committed \(V\)** (deposit after MH). Residual \(r_j\) is the
+stored unsteered `step_eps`. \(\lambda=0\) is bit-identical to unsteered tube.
+
+Steer force uses a 2-D geometric slice of the 3-D KDE: `ligand_pocket_dist`
+and `ligand_contacts` only, with committed `pocket_plddt` held as a detached
+constant. Terminal MH and kernel deposits stay on the full 3-D \(V\).
+`path_mh_log_ratio_fn` is **not** used for this weight (that flag disables
+cross-replica tube batching).
+
 ### FES reweight (pooled replicas)
 
 \[
@@ -399,6 +425,14 @@ position in the pooled dump. ESS is reported from the weights that actually
 enter the histogram. The production resolver inspects `mw_bias_sharing` and
 never silently substitutes equal-rung pooling.
 
+Tube MW production cells default to `replicas.bias_sharing: per_group`: the
+ten γ=1 walkers share one Explore bank, and each tempered rung deposits into
+its own bank. `bias_sharing: global` is kept only so an MW run can be A/B'd
+against a dense score-tempering ladder that uses one kernel set. A global
+bank does not flatten r0: occupancy is the fraction of CV bins *visited by
+γ=1 samples*, and kernels deposited at a distant CV (hot-rung pocket
+distance of a few nm, σ ≈ 0.15 nm) do not contribute at the r0 well.
+
 ### ITRE (time-dependent Explore)
 
 ITRE (Giberti, Cheng, Tribello & Ceriotti, *JCTC* **16**, 100 (2020)) is a
@@ -572,9 +606,12 @@ resumed after the fields existed; everything else stays on per-replica pooling.
 
 ### Shared OPES deposit modes (optional)
 
-Shared explore (`oneopes_mode: multiple_walkers` or path-tempering shared stacks)
-deposits kernels into one bank. By default (`bias.params.deposit_weight_mode:
-vanilla`) every rung deposits with unit height; path weights enter only at
+Shared explore (path-tempering shared stacks, or MW with
+`bias_sharing: global`) deposits kernels into one bank. MW
+`bias_sharing: per_group` does not: each rung has its own bank, and only
+the γ=1 walkers share the group-0 bank. By default
+(`bias.params.deposit_weight_mode: vanilla`) every walker that hits a
+given bank deposits with unit height; path weights enter only at
 checkpoint reweighting (`estimator: per_replica`).
 
 | Mode | Kernel height at deposit | When to use |
@@ -607,6 +644,174 @@ Limits: while bias is still updating, \(f_j\) drifts — MBAR-live heights are
 non-stationary. Kernel merge loses per-path identity; weights are correct at
 deposit time only, not retroactively updatable.
 
+## 10. OPES-Expanded score-PT (one global bias, every rung and walker)
+
+Sections 8 and 9 treat the score/noise ladder as a *sampling* device: each rung
+runs its own tempered path law, and the tempered samples are pooled after the
+fact (MBAR, or the `opes_global` SNIS of §4/§9). OPES-Expanded score-PT
+(`bias.method: opes_expanded_score_pt`, `TorchOPESExpandedScorePT`) instead
+treats the ladder as the **expansion** of an OPES-Expanded bias (Invernizzi,
+Piaggi & Parrinello, *JCTC* 2020, arXiv:2007.03055): one analytic, adaptive
+\(v(\mathbf X)\), shared by every rung and every walker
+(`replicas.bias_sharing: global`), that biases the *union* of the ladder's
+target laws toward equal visitation rather than merely reweighting samples
+drawn under fixed, unbiased tempered laws.
+
+### Expansion CV: the rung's own path weight
+
+The expansion parameter \(\lambda\) is the ladder rung \(r\), i.e. the pair
+\((\gamma_r,c_r)\) already resolved by `replica_config.resolve_tempering_params`.
+The expansion CV at rung \(r\) is the §8 path weight, negated:
+
+\[
+\Delta u_r(\mathbf X) = -\log W_r(\mathbf X),
+\qquad
+\log W_r(\mathbf X) = \log W_{\gamma_r,c_r}(\mathbf X)
+\]
+
+computed from the same rescorable \((E,L,Q,D)\) sums every rung already
+stores (`TPSPath.stat_sums`, `PathStatSums`). Rung 0 is the reference
+\((\gamma_0,c_0)=(1,1)\), so \(\Delta u_0\equiv0\) identically. Because
+\(W_r\) is an honest Girsanov density ratio between two Gaussian *proposal*
+kernels, \(E_{P_1}[e^{-\Delta u_r}]=E_{P_1}[W_r]=1\) — there is no free energy
+to learn at that expectation. Flipping the sign the other way,
+\(E_{P_1}[e^{\Delta u_r}]=E_{P_r}[W_r]\), the (generally \(>1\), generally
+unknown) second moment of the likelihood ratio: a genuine \(\Delta F_r\),
+exactly analogous to the free-energy term OPES-Expanded estimates for
+multicanonical or multi-umbrella targets, except here the target family is
+the score/noise-tempering ladder rather than a temperature or window grid.
+
+### The shared bias and its DeltaF update
+
+With \(R\) rungs sharing one bias,
+
+\[
+\boxed{
+v(\mathbf X) = -k_BT\,\log\!\left(\frac1R\sum_{r=1}^{R}
+\exp\!\bigl(-\Delta u_r(\mathbf X)+\Delta F_r/k_BT\bigr)\right)
+}
+\]
+
+which — writing \(\Delta u_r=-\log W_r\) — is
+\(-k_BT\log\bigl(\frac1R\sum_r W_r(\mathbf X)\,e^{\Delta F_r/k_BT}\bigr)\): the
+bias favors configurations that *any* rung's tempered law would find likely,
+weighted by how poorly-explored (large \(\Delta F_r\)) that rung still is.
+\(\Delta F_r\) is estimated online from committed TPS observations by the same
+stochastic-approximation recursion as `TorchOPESExpanded`
+(`opes_expanded_gpu.py`, PLUMED's `OPES_EXPANDED`), generalized here to path
+observations rather than instantaneous CVs:
+
+\[
+\Delta F_r^{(n)} = -k_BT\,\log\!\left(
+\frac{\sum_{k\le n} W_r(\mathbf X_k)\,e^{v_{n-1}(\mathbf X_k)/k_BT}}
+     {\sum_{k\le n} e^{v_{n-1}(\mathbf X_k)/k_BT}}
+\right).
+\]
+
+Each accepted-or-rejected TPS MC proposal contributes exactly one observation
+\(\mathbf X_k\) — the *committed* path at that kMC tick, same semantics as
+every other bias's `update()` call (§4) — regardless of which rung's walker
+produced it: under `bias_sharing: global` every walker's proposal moves the
+same shared \(\Delta F\) vector. Before the online estimator has seen its
+first `observation_steps` proposals, \(v\equiv0\) and the Metropolis
+acceptance factor is exactly 1, matching `TorchOPESExpanded`'s pre-init
+behavior.
+
+### MH acceptance and deposit use path stats, not a CV
+
+Because \(v\) is a function of the path's \((E,L,Q,D)\) sums, not of a
+terminal CV, `loop.tps_step` branches on
+`as_expanded_score_pt_bias(opes_bias)`: when present, the Metropolis factor is
+`expanded.compute_acceptance_factor_from_path_sums(sums_old, sums_new)` and the
+per-tick deposit is `expanded.update_from_path_sums(sums_committed, mc_step)`
+— `cv_fn` is not required (`bias.cvs: []` is the expected campaign shape) and,
+if still supplied for FES dump columns, is not consulted for acceptance.
+`replica_exchange.can_batch_cross_replica_shoots` returns `False` whenever any
+replica's bias resolves to `TorchOPESExpandedScorePT`, since the cross-replica
+batched shoot path only implements the CV-kernel batched-acceptance protocol;
+v1 also requires `n_walkers: 1` per rung for the same reason (`run_tps_walkers`
+does not yet propagate per-walker path sums). Under `bias_sharing: global`
+every rung's slot resolves to the identical bias object
+(`replica_exchange.deposit_bias_buckets` groups them into one bucket), so the
+actual deposit happens once per MC round via
+`_deposit_one_bucket → expanded.update_batch_from_path_sums`, not through each
+replica's own `tps_step` call (which is passed `deposit_bias=False` for a
+slot already covered by the shared bucket).
+
+### Observation journal and reference-FES reweighting
+
+Every bucket deposit also appends one `ExpandedObservationRecord` per walker
+(`deposit_journal.append_expanded_observation_records`) — the path's
+\((E,L,Q,D)\), rung \((\gamma_r,c_r)\), committed CV (if any), and
+\(v(\mathbf X_k)/k_BT\) evaluated **before** that tick's \(\Delta F\) update —
+parallel to but separate from the Gaussian `DepositRecord` (§ above), since
+there is no kernel bank, height, or \(\sigma\) to record. `OneOPESRunState`
+persists it in `expanded_journal` and checkpoints it the same way as
+`deposit_journal` (`state.pt` payload plus an `expanded_journal.jsonl`
+sidecar).
+
+This journal is what makes the reference-FES estimator possible: exactly as
+§4/§9's `opes_global` SNIS reduces to `explore_bias_kbt + log_path_weight` for
+a fixed kernel bank, the expanded analogue is
+
+\[
+\boxed{\log w_k = v(\mathbf X_k)/k_BT + \log W_{r_k}(\mathbf X_k)}
+\]
+
+implemented as `deposit_journal.expanded_pt_reference_log_weights`, replaying
+each journaled observation's \((E,L,Q,D)\) against the bias's **final**
+(checkpointed) \(\Delta F\) — not the live, per-tick `v_kbt` the journal
+stored, which is a moving target and only a deposit-time diagnostic. Replaying
+against one fixed, converged \(\Delta F\) is what makes the SNIS weight
+statistically valid, the same reason §9 insists on freezing an adaptive bias
+before its samples are trusted. `deposit_journal.write_expanded_pt_reweight_fes`
+bins those log-weights against each observation's terminal CV onto a 1-D grid
+(reusing `oneopes_fes.compute_replica0_reweight_fes`'s KDE reweighting core)
+and writes the `opes_expanded_pt`-labeled FES JSON — the expanded-bias
+counterpart of `write_pooled_reweight_fes(..., estimator="opes")`.
+
+### OneOPES composite (kernel + expanded)
+
+When `bias.method: opes_composite_score_pt`, the total bias is
+\(V_{\mathrm{tot}} = V_{\mathrm{kernels}}(s) + v_{\mathrm{expanded}}(\mathbf X)\).
+Both halves share one object graph under `bias_sharing: global`; the kernel
+half may use `deposit_weight_mode: path_weight` while the expanded half always
+learns \(\Delta F_r\) from vanilla path-sum deposits.
+
+The reference-FES SNIS log-weight combines frozen kernel evaluation at the
+journaled CV with the expanded replay:
+
+\[
+\boxed{
+\log w_k =
+V_{\mathrm{kernels}}(s_k)/k_BT +
+v(\mathbf X_k)/k_BT +
+\log W_{r_k}(\mathbf X_k)
+}
+\]
+
+implemented as `deposit_journal.composite_reference_log_weights` (requires both
+`deposit_journal.jsonl` and `expanded_journal.jsonl`) and written by
+`deposit_journal.write_composite_reweight_fes`. Checkpointing registers a
+`CompositeKernelExpandedScorePT` graph node whose `inner_id` resolves to the
+shared kernel leaf for ITRE grouping, with the expanded half as a sibling leaf.
+
+### Checkpoint and non-goals
+
+`TorchOPESExpandedScorePT.state_dict()` / `from_state_dict()` round-trip
+\(\Delta F\), the observation-window buffer, and `rct`, and are wired into
+`physics/bias/checkpoint.py` alongside `TorchOPESBias` and `TorchOPESExpanded`
+(same node-graph dedup, so every rung's slot resolves to the one shared leaf
+object on restore). `bias_sharing: per_group` is not supported for this method
+— it would give every rung its own \(\Delta F\), defeating the point of a
+global expansion target — nor is combining it with `opes_steer_lambda > 0`
+(`loop.tps_step` raises) or `deposit_weight_mode` other than `vanilla` (the
+weight already enters through \(\Delta u_r\), not a kernel height). CV
+multi-umbrella augmentation (adding \((s-s_{\mathrm{umb}})^2/2\sigma^2\) on a
+grid, PLUMED's `ECV_UMBRELLAS_LINE` analogue, combined multiplicatively with
+the score ladder per OPES-Expanded §V) is designed but deferred to a later
+iteration.
+
 ## 6. Code map
 
 | Piece | Location |
@@ -632,3 +837,10 @@ deposit time only, not retroactively updatable.
 | Ladder cost + planning | `evaluation/tps/tempering_ladder.py` |
 | Sample + FES | `evaluation/tps/oneopes_fes.py` |
 | Config | `replicas.mode`: `score_tempering`, `noise_tempering_edm`, `fdt_tempering`, `joint_tempering` |
+| OPES-Expanded score-PT bias | `physics/bias/opes_expanded_score_pt.TorchOPESExpandedScorePT` |
+| Expanded MH + deposit wiring | `evaluation/tps/loop.tps_step`, `evaluation/tps/replica_exchange._deposit_one_bucket` |
+| Expanded observation journal | `evaluation/tps/deposit_journal.ExpandedObservationRecord` |
+| Expanded reference-FES reweight | `evaluation/tps/deposit_journal.expanded_pt_reference_log_weights` |
+| Expanded reference-FES writer | `evaluation/tps/deposit_journal.write_expanded_pt_reweight_fes` |
+| Expanded bias checkpoint node | `physics/bias/checkpoint.py` (`TorchOPESExpandedScorePT` node type) |
+| Config | `bias.method: opes_expanded_score_pt` with `replicas.mode: mw`, `replicas.bias_sharing: global` |

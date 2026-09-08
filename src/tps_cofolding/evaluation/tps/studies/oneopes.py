@@ -9,7 +9,7 @@ import math
 import os
 import random
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -79,6 +79,12 @@ from tps_cofolding.evaluation.tps.replica_config import (
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
+from tps_cofolding.evaluation.tps.opes_steer_rn import (
+    dedicated_steer_cv_names,
+    default_steer_cv_names,
+    validate_steer_cv_names,
+)
+from tps_cofolding.evaluation.tps.loop import parse_shoot_index_config
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
     _bias_uses_full_cv,
@@ -781,6 +787,61 @@ def _is_mw_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     return replica_cfg.mode == MW_MODE
 
 
+def validate_composite_score_pt_campaign(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    mw_mode: bool,
+    bias_cvs: Sequence[str],
+) -> None:
+    """Fail fast on ``bias.method: opes_composite_score_pt`` config mistakes."""
+    if not mw_mode or replica_cfg.bias_sharing != "global":
+        raise ValueError(
+            "bias.method: opes_composite_score_pt requires "
+            f"replicas.mode: {MW_MODE} and replicas.bias_sharing: global",
+        )
+    if not bias_cvs:
+        raise ValueError(
+            "bias.method: opes_composite_score_pt requires non-empty bias.cvs "
+            "for the shared CV kernel bank",
+        )
+    if any(abs(float(rep.bias_scale) - 1.0) > 1e-12 for rep in replica_cfg.replicas):
+        raise ValueError(
+            "opes_composite_score_pt does not yet support per-rung bias_scale "
+            "!= 1.0",
+        )
+
+
+def validate_expanded_score_pt_campaign(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    mw_mode: bool,
+    deposit_weight_mode: str,
+) -> None:
+    """Fail fast on ``bias.method: opes_expanded_score_pt`` config mistakes."""
+    if not mw_mode or replica_cfg.bias_sharing != "global":
+        raise ValueError(
+            "bias.method: opes_expanded_score_pt requires "
+            f"replicas.mode: {MW_MODE} and replicas.bias_sharing: global",
+        )
+    if str(deposit_weight_mode) != "vanilla":
+        raise ValueError(
+            "opes_expanded_score_pt learns DeltaF directly from path weights "
+            "at deposit time; set bias.params.deposit_weight_mode to 'vanilla' "
+            "(or omit it)",
+        )
+    if any(abs(float(rep.bias_scale) - 1.0) > 1e-12 for rep in replica_cfg.replicas):
+        raise ValueError(
+            "opes_expanded_score_pt does not yet support per-rung bias_scale "
+            "!= 1.0 (ScaledExploreBias wraps the CV-based protocol, which this "
+            "path-sums bias does not implement)",
+        )
+    if any(int(rep.n_walkers) != 1 for rep in replica_cfg.replicas):
+        raise ValueError(
+            "opes_expanded_score_pt requires n_walkers: 1 on every rung "
+            "(run_tps_walkers does not yet propagate per-walker PathStatSums)",
+        )
+
+
 def mw_layout_summary(replica_cfg: ReplicaExchangeConfig) -> str:
     """One-line description of the walker-group layout, for logs and dry runs."""
     sizes = mw_group_sizes(replica_cfg.replicas)
@@ -811,6 +872,22 @@ def _build_mw_stacks(
     validate_mw_config(replica_cfg)
     kbt0 = float(replica_cfg.replicas[0].kbt)
     sizes = mw_group_sizes(replica_cfg.replicas)
+
+    if explore_cfg.get("method") in {"opes_expanded_score_pt", "opes_composite_score_pt"}:
+        # Enforced by the caller (bias_sharing: global, deposit_weight_mode:
+        # vanilla, bias_scale: 1.0 on every rung); the ladder itself IS the
+        # expansion, so every rung's (gamma, c) is threaded into bias.params
+        # here rather than read from a single-rung YAML block.
+        score_scales = [float(rep.tempering_params[0]) for rep in replica_cfg.replicas]
+        noise_scales = [float(rep.tempering_params[1]) for rep in replica_cfg.replicas]
+        explore_cfg = {
+            **explore_cfg,
+            "params": {
+                **dict(explore_cfg.get("params") or {}),
+                "score_scales": score_scales,
+                "noise_scales": noise_scales,
+            },
+        }
 
     if replica_cfg.bias_sharing == "global":
         # One kernel for the whole ladder, i.e. the dense score-tempering
@@ -1308,8 +1385,20 @@ def run_oneopes_study(
     else:
         reshuffle_prob = float(reshuffle_prob)
     shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
+    shoot_index_config = parse_shoot_index_config(study_block_early)
     tube_prob = float(study_block_early.get("tube_prob", 0.0))
     opes_steer_lambda = float(study_block_early.get("opes_steer_lambda", 0.0))
+    steer_cv_names_raw = study_block_early.get("steer_cv_names")
+    if steer_cv_names_raw is None:
+        steer_cv_names = default_steer_cv_names(tuple(bias_cfg.cvs))
+    else:
+        steer_cv_names = tuple(str(name) for name in steer_cv_names_raw)
+    if float(opes_steer_lambda) > 0.0:
+        validate_steer_cv_names(steer_cv_names)
+        if not steer_cv_names:
+            raise ValueError(
+                "opes_steer_lambda > 0 requires at least one differentiable steer CV",
+            )
     from tps_cofolding.evaluation.tps.brownian_tube import tube_config_from_dict
 
     tube_config = tube_config_from_dict(study_block_early.get("tube"))
@@ -1431,9 +1520,29 @@ def run_oneopes_study(
         raise ValueError("cv_umbrella cannot be combined with other replica modes")
     if cv_umbrella and aux_cvs:
         raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
+    expanded_score_pt = bias_cfg.method == "opes_expanded_score_pt"
+    composite_score_pt = bias_cfg.method == "opes_composite_score_pt"
+    if expanded_score_pt:
+        validate_expanded_score_pt_campaign(
+            replica_cfg,
+            mw_mode=mw_mode,
+            deposit_weight_mode=deposit_weight_mode,
+        )
+    if composite_score_pt:
+        validate_composite_score_pt_campaign(
+            replica_cfg,
+            mw_mode=mw_mode,
+            bias_cvs=bias_cfg.cvs,
+        )
+    if composite_score_pt:
+        explore_method = "opes_composite_score_pt"
+    elif expanded_score_pt:
+        explore_method = "opes_expanded_score_pt"
+    else:
+        explore_method = bias_cfg.method
     explore_cfg = {
         "engine": bias_cfg.engine,
-        "method": "opes_explore",
+        "method": explore_method,
         "cvs": list(bias_cfg.cvs),
         "kbt": bias_cfg.kbt,
         "pace": bias_cfg.pace,
@@ -1543,6 +1652,28 @@ def run_oneopes_study(
     else:
         leading_ndim = len(bias_cfg.cvs)
         aux_names = aux_cvs
+
+    steer_cv_fn = None
+    steer_names = dedicated_steer_cv_names(
+        opes_steer_lambda=float(opes_steer_lambda),
+        steer_cv_names=steer_cv_names,
+        bias_cv_names=tuple(bias_cfg.cvs),
+    )
+    if steer_names is not None:
+        # Always a dedicated CV: the study ``cv_fn`` may include dump extras
+        # that are not on the OPES KDE, even when steer names equal bias CVs.
+        steer_cfg = replace(bias_cfg, cvs=steer_names)
+        steer_cv_fn = build_study_cv_fn_with_context(
+            campaign,
+            steer_cfg,
+            kernel_context=kernel_context,
+        )
+        logger.info(
+            "OPES FKC tube steer: lambda=%s steer_cvs=%s frozen_tail=%s",
+            opes_steer_lambda,
+            list(steer_names),
+            [name for name in bias_cfg.cvs if name not in steer_names],
+        )
 
     from tps_cofolding.evaluation.nfe_accounting import reset_nfe_counter
 
@@ -1709,13 +1840,14 @@ def run_oneopes_study(
         )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
-        "reshuffle_prob=%s tube_prob=%s shoot_min_frac=%s",
+        "reshuffle_prob=%s tube_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange if not free_cadence else f"n/a ({replica_cfg.mode})",
         reshuffle_prob,
         tube_prob,
         shoot_min_frac,
+        shoot_index_config.mode,
     )
 
     if collect_replica0_interval is None:
@@ -1936,7 +2068,9 @@ def run_oneopes_study(
         tube_prob=float(tube_prob),
         tube_config=tube_config,
         shoot_min_frac=float(shoot_min_frac),
+        shoot_index_config=shoot_index_config,
         opes_steer_lambda=float(opes_steer_lambda),
+        steer_cv_fn=steer_cv_fn,
     )
     if slot_groups is not None:
         runner_kwargs["slot_groups"] = slot_groups
