@@ -108,9 +108,11 @@ def build_bias(
         ``"torch"`` (GPU-native :class:`TorchOPESBias` / :class:`HarmonicUmbrellaBias`,
         the default/fallback) or ``"plumed"`` (delegate to a live PLUMED kernel).
     method
-        ``"opes_metad"``, ``"opes_explore"``, ``"opes_multithermal"``, ``"metad"``, or ``"restraint"``.
-        ``engine=torch`` only implements ``opes_metad``/``opes_explore``/``restraint``
-        (no torch-native standard metadynamics or multithermal; use ``engine=plumed``).
+        ``"opes_metad"``, ``"opes_explore"``, ``"opes_multithermal"``,
+        ``"opes_expanded_score_pt"``, ``"metad"``, or ``"restraint"``.
+        ``engine=torch`` only implements
+        ``opes_metad``/``opes_explore``/``opes_multithermal``/``opes_expanded_score_pt``/``restraint``
+        (no torch-native standard metadynamics; use ``engine=plumed``).
     params
         Method-specific keyword parameters, e.g. ``{"barrier": 50.0, "biasfactor": 10.0}``
         for OPES/metadynamics, or ``{"at": 0.0, "kappa": 500.0}`` for restraint.
@@ -128,7 +130,7 @@ def build_bias(
     wall_specs = tuple(walls or ())
     cv_names = tuple(cvs)
     ndim = len(cv_names)
-    if ndim == 0 and method != "opes_multithermal":
+    if ndim == 0 and method not in {"opes_multithermal", "opes_expanded_score_pt", "opes_composite_score_pt"}:
         raise ValueError("build_bias requires at least one CV name")
     composite_cv_names = tuple(
         dict.fromkeys([*cv_names, *(spec.cv for spec in wall_specs)]),
@@ -171,9 +173,96 @@ def build_bias(
                 device=device,
                 mpi_comm=engine_kwargs.get("mpi_comm"),
             )
+        elif method == "opes_expanded_score_pt":
+            from tps_cofolding.physics.bias.opes_expanded_score_pt import (
+                TorchOPESExpandedScorePT,
+            )
+
+            score_scales = params.get("score_scales")
+            noise_scales = params.get("noise_scales")
+            if score_scales is None or noise_scales is None:
+                raise ValueError(
+                    "method=opes_expanded_score_pt requires params['score_scales'] and "
+                    "params['noise_scales'] (the replica ladder's (gamma_r, c_r) values, "
+                    "rung 0 = reference); build via the OneOPES study, which fills these "
+                    "in from replicas.configs",
+                )
+            observation_steps = int(
+                params.get("observation_steps", params.get("OBSERVATION_STEPS", 100)),
+            )
+            main = TorchOPESExpandedScorePT(
+                kbt=float(kbt),
+                score_scales=[float(g) for g in score_scales],
+                noise_scales=[float(c) for c in noise_scales],
+                pace=int(pace),
+                observation_steps=observation_steps,
+                device=device,
+            )
+        elif method == "opes_composite_score_pt":
+            from tps_cofolding.physics.bias.composite_kernel_expanded import (
+                CompositeKernelExpandedScorePT,
+            )
+            from tps_cofolding.physics.bias.opes_expanded_score_pt import (
+                TorchOPESExpandedScorePT,
+            )
+
+            kernel_method = str(params.get("kernel_method", "opes_explore")).strip().lower()
+            if kernel_method not in _TORCH_OPES_METHODS:
+                raise ValueError(
+                    f"method=opes_composite_score_pt params.kernel_method must be one of "
+                    f"{sorted(_TORCH_OPES_METHODS)!r}; got {kernel_method!r}",
+                )
+            score_scales = params.get("score_scales")
+            noise_scales = params.get("noise_scales")
+            if score_scales is None or noise_scales is None:
+                raise ValueError(
+                    "method=opes_composite_score_pt requires params['score_scales'] and "
+                    "params['noise_scales']; build via the OneOPES study",
+                )
+            observation_steps = int(
+                params.get("observation_steps", params.get("OBSERVATION_STEPS", 100)),
+            )
+            expanded = TorchOPESExpandedScorePT(
+                kbt=float(kbt),
+                score_scales=[float(g) for g in score_scales],
+                noise_scales=[float(c) for c in noise_scales],
+                pace=int(pace),
+                observation_steps=observation_steps,
+                device=device,
+            )
+            kernel_params = dict(params)
+            kernel_params.pop("score_scales", None)
+            kernel_params.pop("noise_scales", None)
+            kernel_params.pop("kernel_method", None)
+            kernel = build_bias(
+                cv_names,
+                engine="torch",
+                method=kernel_method,
+                kbt=float(kbt),
+                pace=int(pace),
+                params=kernel_params,
+                device=device,
+                **engine_kwargs,
+            )
+            kernel_inner = kernel
+            from tps_cofolding.physics.bias.walls import CompositeBias as WallCompositeBias
+
+            if isinstance(kernel, WallCompositeBias):
+                raise ValueError(
+                    "method=opes_composite_score_pt does not support bias walls in v1",
+                )
+            if not isinstance(kernel_inner, TorchOPESBias):
+                raise TypeError(
+                    f"expected TorchOPESBias kernel half, got {type(kernel_inner)!r}",
+                )
+            main = CompositeKernelExpandedScorePT(
+                kernel=kernel_inner,
+                expanded=expanded,
+                cv_names=cv_names,
+            )
         elif method not in _TORCH_OPES_METHODS:
             raise ValueError(
-                f"engine=torch supports methods {sorted({*_TORCH_OPES_METHODS, 'restraint'})}, got {method!r} "
+                f"engine=torch supports methods {sorted({*_TORCH_OPES_METHODS, 'restraint', 'opes_multithermal', 'opes_expanded_score_pt', 'opes_composite_score_pt'})}, got {method!r} "
                 "(use engine=plumed for metad or other PLUMED-only methods)",
             )
         else:
@@ -201,6 +290,8 @@ def build_bias(
                 opes_kwargs["fixed_sigma_no_shrink"] = bool(params["fixed_sigma_no_shrink"])
             if "sigma_min" in params:
                 opes_kwargs["sigma_min"] = params["sigma_min"]
+            if "sigma_max" in params:
+                opes_kwargs["sigma_max"] = params["sigma_max"]
             stride_raw = params.get("adaptive_sigma_stride", params.get("ADAPTIVE_SIGMA_STRIDE"))
             if stride_raw is not None:
                 is_adaptive = (
