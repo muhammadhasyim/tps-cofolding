@@ -1,4 +1,10 @@
-"""Closed-loop min-energy CV feedback as Mode-G ``extra_shift``."""
+"""Closed-loop min-energy CV feedback for controlled latent noise.
+
+The controller returns the mean ``u_m`` of the Brownian increment used by the
+unchanged stochastic-Heun map.  This is deliberately *not* an ``extra_shift``
+of the resulting coordinates.  With ``dW ~ N(u_m, Q_m)`` the exact discrete
+proposal correction is the Gaussian latent ratio ``log p(dW)/q_u(dW)``.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,7 @@ __all__ = [
     "heun_omitted_logdet_residual",
     "local_feedback_extra_shift",
     "local_feedback_log_rn",
+    "local_feedback_noise_mean",
     "make_local_feedback_guide_fn",
 ]
 
@@ -34,15 +41,18 @@ def _jac_rows(
         s = cv_fn(work)
         if s.dim() == 1:
             s = s.unsqueeze(0)
-        # Study CVs may upcast to float64. Grads and s* math must stay on
-        # the coord dtype so extra_shift cannot promote the Heun state.
         s = s.to(dtype=work.dtype)
         g0 = torch.autograd.grad(s[:, 0].sum(), work, retain_graph=True)[0]
         g1 = torch.autograd.grad(s[:, 1].sum(), work)[0]
         return s.detach(), g0.detach(), g1.detach()
 
 
-def _solve_2x2(c00: torch.Tensor, c01: torch.Tensor, c11: torch.Tensor, e: torch.Tensor) -> torch.Tensor:
+def _solve_2x2(
+    c00: torch.Tensor,
+    c01: torch.Tensor,
+    c11: torch.Tensor,
+    e: torch.Tensor,
+) -> torch.Tensor:
     det = c00 * c11 - c01 * c01
     inv00 = c11 / det
     inv11 = c00 / det
@@ -52,7 +62,7 @@ def _solve_2x2(c00: torch.Tensor, c01: torch.Tensor, c11: torch.Tensor, e: torch
     return torch.stack([u0, u1], dim=-1)
 
 
-def local_feedback_extra_shift(
+def local_feedback_noise_mean(
     x_hat: torch.Tensor,
     s_star: torch.Tensor,
     cv_fn: Callable[[torch.Tensor], torch.Tensor],
@@ -63,9 +73,17 @@ def local_feedback_extra_shift(
     eps: float = 1e-8,
     period: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Mean-shift ``a = λ Jᵀ (JJᵀ + εI)⁻¹ e`` with ``λ = q / (τ + τ_min)``."""
+    """Minimum-energy latent-noise mean ``u = λ J^T(JJ^T+eps I)^-1 e``.
+
+    ``lambda = q_m / (tau_m + tau_min)`` is the VE bridge fraction.  Because
+    the same shifted Brownian increment enters both the Heun predictor and
+    corrector, this controller is only a local efficiency approximation to the
+    exact Doob bridge; the MH/SMC correction remains exact in latent space.
+    """
     s_hat, g0, g1 = _jac_rows(cv_fn, x_hat)
     n_lead = int(s_star.shape[-1])
+    if n_lead != 2:
+        raise ValueError(f"local feedback currently requires 2 leading CVs; got {n_lead}")
     if int(s_hat.shape[-1]) < n_lead:
         raise ValueError(
             f"cv_fn returned {int(s_hat.shape[-1])} CVs; need at least {n_lead} for s*"
@@ -73,9 +91,7 @@ def local_feedback_extra_shift(
     s_hat = s_hat[..., :n_lead]
     lead_period = period
     if lead_period is not None:
-        lead_period = lead_period.to(device=s_hat.device, dtype=s_hat.dtype).reshape(-1)[
-            :n_lead
-        ]
+        lead_period = lead_period.to(device=s_hat.device, dtype=s_hat.dtype).reshape(-1)[:n_lead]
     e = _period_wrap(
         s_star.to(dtype=s_hat.dtype, device=s_hat.device) - s_hat,
         lead_period,
@@ -83,7 +99,7 @@ def local_feedback_extra_shift(
     c00 = (g0 * g0).sum(dim=(-2, -1)) + float(eps)
     c11 = (g1 * g1).sum(dim=(-2, -1)) + float(eps)
     c01 = (g0 * g1).sum(dim=(-2, -1))
-    u = _solve_2x2(c00, c01, c11, e)
+    coeff = _solve_2x2(c00, c01, c11, e)
     q_t = torch.as_tensor(q_m, dtype=x_hat.dtype, device=x_hat.device)
     tau_t = torch.as_tensor(tau_m, dtype=x_hat.dtype, device=x_hat.device)
     lam = q_t / (tau_t + float(tau_min))
@@ -91,18 +107,23 @@ def local_feedback_extra_shift(
         lam = lam.unsqueeze(0)
     if int(lam.shape[0]) == 1 and int(x_hat.shape[0]) > 1:
         lam = lam.expand(int(x_hat.shape[0]))
-    a = u[:, 0, None, None] * g0 + u[:, 1, None, None] * g1
-    shift = a * lam.reshape(-1, 1, 1)
-    return shift.to(dtype=x_hat.dtype, device=x_hat.device)
+    direction = coeff[:, 0, None, None] * g0 + coeff[:, 1, None, None] * g1
+    return (direction * lam.reshape(-1, 1, 1)).to(dtype=x_hat.dtype, device=x_hat.device)
+
+
+# Compatibility name for callers/tests from the first terminal-MALA implementation.
+# Its semantics are now the latent-noise mean, not a coordinate displacement.
+def local_feedback_extra_shift(*args, **kwargs) -> torch.Tensor:
+    return local_feedback_noise_mean(*args, **kwargs)
 
 
 def local_feedback_log_rn(
-    a: torch.Tensor,
-    residual: torch.Tensor,
+    u: torch.Tensor,
+    dW: torch.Tensor,
     q_m: float | torch.Tensor,
 ) -> torch.Tensor:
-    """Girsanov increment treating Mode G as an isotropic mean shift."""
-    return log_rn_increment(a, residual, q_m)
+    """Exact ``log p(dW)/q_u(dW)`` for equal-covariance Gaussian latent laws."""
+    return log_rn_increment(u, dW, q_m)
 
 
 def make_local_feedback_guide_fn(
@@ -114,7 +135,7 @@ def make_local_feedback_guide_fn(
     eps: float = 1e-8,
     period: torch.Tensor | None = None,
 ) -> Callable[[torch.Tensor, int], torch.Tensor]:
-    """``guide_fn(x, step)`` closing over the terminal target and σ-ladder."""
+    """``guide_fn(x, step)`` returning the Brownian increment mean ``u_m``."""
     sigma_l = torch.as_tensor(sigmas).reshape(-1)
     sigma_l2 = float(sigma_l[-1] ** 2)
 
@@ -127,7 +148,7 @@ def make_local_feedback_guide_fn(
         target = s_star.to(device=x.device, dtype=x.dtype)
         if int(target.shape[0]) == 1 and int(x.shape[0]) > 1:
             target = target.expand(int(x.shape[0]), -1)
-        return local_feedback_extra_shift(
+        return local_feedback_noise_mean(
             x,
             target,
             cv_fn,
@@ -150,12 +171,13 @@ def heun_omitted_logdet_residual(
     h_sigma: float,
     q: float,
 ) -> torch.Tensor:
-    """Euler RN minus the exact linear-Heun RN (omitted noise Jacobian).
+    """Diagnostic: old coordinate-space Euler RN minus exact linear-Heun RN.
 
-    For ``v = −α x`` the corrector makes ``x_next`` noise ``(1 − α h / 2) dW``.
-    Scoring ``N(μ + a, q I)`` therefore uses the wrong covariance. The
-    mismatch grows with ``||a||``.
+    Production guidance no longer uses this coordinate-space correction; it is
+    retained to guard against accidentally reintroducing ``extra_shift`` based
+    Hastings factors.
     """
+    del x
     scale = 1.0 - 0.5 * float(alpha) * float(h_sigma)
     approx = log_rn_increment(a, dW, float(q))
     n_dof = float(dW[0].numel())

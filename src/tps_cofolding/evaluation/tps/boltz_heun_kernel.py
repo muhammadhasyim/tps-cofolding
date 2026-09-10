@@ -1,15 +1,30 @@
-"""Boltz-2 native EDM Heun kernel for architecture-agnostic TPS."""
+"""Boltz-2 native EDM Heun kernel for architecture-agnostic TPS.
+
+Guided stochastic-Heun propagation follows the controlled-SMC contract: the
+Heun map itself is unchanged, while ``guide_fn`` supplies a mean shift of the
+stored Brownian increment ``dW``.  The exact latent proposal ratio
+``log p(dW) / q_u(dW)`` is recorded in ``guide_log_rn``; no coordinate-space
+Heun Jacobian is required.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+import math
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
 
 import torch
 
 from tps_cofolding.backends.base import path_from_segment as path_from_boltz_segment
-from tps_cofolding.backends.boltz.stochastic_heun import STOCHASTIC_HEUN_SOLVERS
+from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+from tps_cofolding.backends.boltz.stochastic_heun import (
+    STOCHASTIC_HEUN_SOLVERS,
+    reverse_sde_sigma_increment,
+    reverse_sde_step_variance,
+    reverse_sde_velocity,
+)
 from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.physics.tilt import as_scale_tensor, drift_shift_scale, log_rn_increment
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
@@ -17,8 +32,21 @@ if TYPE_CHECKING:
 __all__ = ["BoltzHeunKernel", "path_from_boltz_segment"]
 
 
+def _stat_payload(value: torch.Tensor | float) -> float | torch.Tensor:
+    if not isinstance(value, torch.Tensor):
+        return float(value)
+    flat = value.detach().reshape(-1)
+    if int(flat.numel()) == 1:
+        return flat.reshape(1)
+    return flat
+
+
+def _masked(t: torch.Tensor, mask_3: torch.Tensor) -> torch.Tensor:
+    return t * mask_3
+
+
 class BoltzHeunKernel:
-    """TPS forward kernel wrapping Boltz-2's Karras-style Heun EDM sampler."""
+    """TPS forward kernel wrapping Boltz-2's stochastic-Heun sampler."""
 
     def __init__(
         self,
@@ -70,6 +98,257 @@ class BoltzHeunKernel:
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
         return path.score_tempering_log_weight(score_scale)
 
+    def _guided_segment(
+        self,
+        atom_coords: torch.Tensor,
+        start_step: int,
+        end_step: int,
+        *,
+        noise_scale: float | torch.Tensor,
+        score_scale: float | torch.Tensor,
+        guide_fn: Callable[[torch.Tensor, int], torch.Tensor],
+        eps_overrides: Sequence[torch.Tensor | None] | None,
+    ) -> tuple[
+        list[torch.Tensor],
+        list[torch.Tensor],
+        list[torch.Tensor],
+        list[torch.Tensor],
+        list[dict[str, Any]],
+    ]:
+        """Controlled latent-noise stochastic Heun with one unchanged map ``F0``.
+
+        ``guide_fn(x, step)`` returns the mean ``u`` of the *actual* Brownian
+        increment.  We draw ``dW ~ N(u, c^2 q I)`` and use that same realised
+        increment in both predictor and corrector.  Statistics used by score /
+        noise tempering are computed from the centered increment ``dW-u``.
+
+        When ``eps_overrides`` is supplied together with a guide, each override
+        is interpreted as a centered increment.  Callers implementing a tube
+        around an already-guided path must therefore center the stored ``dW``
+        before refreshing it.
+        """
+        core = self._core
+        if core.sampling_solver not in STOCHASTIC_HEUN_SOLVERS:
+            raise ValueError(
+                "controlled latent guidance requires stochastic_heun; "
+                f"got sampling_solver={core.sampling_solver!r}",
+            )
+        n_steps = int(end_step) - int(start_step)
+        if n_steps < 0:
+            raise ValueError(f"end_step {end_step} < start_step {start_step}")
+        if eps_overrides is not None and len(eps_overrides) != n_steps:
+            raise ValueError(
+                f"eps_overrides length {len(eps_overrides)} != segment length {n_steps}",
+            )
+
+        traj: list[torch.Tensor] = [atom_coords]
+        eps_list: list[torch.Tensor] = []
+        meta_list: list[dict[str, Any]] = []
+        x_in = atom_coords
+
+        for local_idx, step_idx in enumerate(range(int(start_step), int(end_step))):
+            sch = core.schedule[step_idx]
+            batch = int(x_in.shape[0])
+            x, center_mean = core._center_and_com(x_in)
+            mask, mask_3 = core._step_mask(batch, x.device, x.dtype)
+            sigma_k = float(sch.sigma_tm)
+            sigma_kp1 = float(sch.sigma_t)
+
+            try:
+                q_base = reverse_sde_step_variance(sigma_k, sigma_kp1)
+                h_sigma = reverse_sde_sigma_increment(sigma_k, sigma_kp1)
+            except ValueError:
+                denoised = core._call_denoiser(
+                    x, max(sigma_k, sigma_kp1, 1e-6), batch_size=batch,
+                )
+                zero = torch.zeros_like(x)
+                meta_list.append(
+                    {
+                        "sigma_tm": sigma_k,
+                        "sigma_t": sigma_kp1,
+                        "t_hat": sigma_k,
+                        "noise_var": 0.0,
+                        "step_scale": 1.0,
+                        "center_mean": center_mean,
+                        "log_w_k": 0.0,
+                        "noise_scale": noise_scale,
+                        "score_scale": score_scale,
+                        "score_linear": 0.0,
+                        "score_quadratic": 0.0,
+                        "eps_quadratic": 0.0,
+                        "noise_dof": 0.0,
+                        "guide_log_rn": torch.zeros(
+                            batch, dtype=torch.float64, device=x.device,
+                        ),
+                        "sampling_solver": str(core.sampling_solver),
+                    }
+                )
+                x_in = denoised
+                traj.append(x_in)
+                eps_list.append(zero)
+                continue
+
+            denoised_0 = core._call_denoiser(x, sigma_k, batch_size=batch)
+            v0 = _masked(reverse_sde_velocity(x, denoised_0, sigma_k), mask_3)
+
+            u = guide_fn(x, step_idx)
+            u = _masked(u.detach().to(dtype=x.dtype, device=x.device), mask_3)
+            if u.shape != x.shape:
+                raise ValueError(
+                    f"guide mean shape {tuple(u.shape)} != state shape {tuple(x.shape)}",
+                )
+
+            c = as_scale_tensor(noise_scale, batch=batch, like=x)
+            if bool((c <= 0).any()):
+                raise ValueError("noise_scale must be strictly positive")
+            c3 = c.view(batch, 1, 1)
+            q_eff = (c * c) * float(q_base)
+
+            override = None if eps_overrides is None else eps_overrides[local_idx]
+            if override is None:
+                from tps_cofolding.evaluation.tps.row_rng import fill_standard_normal
+
+                z = torch.empty_like(x)
+                fill_standard_normal(z)
+                centered = c3 * math.sqrt(float(q_base)) * z
+            else:
+                centered = _masked(
+                    override.detach().to(dtype=x.dtype, device=x.device), mask_3,
+                )
+                if centered.shape != x.shape:
+                    raise ValueError(
+                        f"centered eps override shape {tuple(centered.shape)} "
+                        f"!= state shape {tuple(x.shape)}",
+                    )
+
+            dW = centered + u
+            x_pred = x + float(h_sigma) * v0 + dW
+            use_euler = (
+                sigma_kp1 <= 0.0
+                or step_idx >= core.num_sampling_steps - 1
+            )
+            if use_euler:
+                denoised_1 = denoised_0
+                v_eff = v0
+            else:
+                denoised_1 = core._call_denoiser(x_pred, sigma_kp1, batch_size=batch)
+                v1 = _masked(
+                    reverse_sde_velocity(x_pred, denoised_1, sigma_kp1), mask_3,
+                )
+                v_eff = 0.5 * (v0 + v1)
+
+            sigma_max = float(core.schedule[0].sigma_tm)
+            sigma_min = float(core.schedule[-1].sigma_t)
+            c_gate = tempering_schedule_c(
+                sigma_k,
+                sigma_max=sigma_max,
+                sigma_min=sigma_min,
+                power=float(self._schedule_power),
+            )
+            d_k = float(c_gate) * float(h_sigma) * v0
+            shift = drift_shift_scale(score_scale=score_scale, noise_scale=noise_scale)
+            if isinstance(shift, torch.Tensor):
+                shift_b = shift.to(device=x.device, dtype=x.dtype).reshape(-1)
+                if int(shift_b.numel()) == 1:
+                    shift_b = shift_b.expand(batch)
+                shift3 = shift_b.view(batch, 1, 1)
+            else:
+                shift3 = x.new_full((batch, 1, 1), float(shift))
+
+            mu_base = x + float(h_sigma) * v_eff
+            x_next = mu_base + shift3 * d_k + dW
+
+            # Guidance changes only q(dW); remove u from the residual used by
+            # the existing score/noise-tempering sufficient statistics.
+            residual_centered = _masked(x_next - mu_base - u, mask_3)
+            q_safe = max(float(q_base), 1e-12)
+            linear = (residual_centered * d_k).sum(dim=(-2, -1)) / q_safe
+            quadratic = (d_k * d_k).sum(dim=(-2, -1)) / q_safe
+            eps_quadratic = (residual_centered * residual_centered).sum(dim=(-2, -1)) / q_safe
+            noise_dof = 3.0 * mask.sum(dim=-1).to(dtype=x.dtype)
+
+            log_w_k: float | torch.Tensor = 0.0
+            c64 = c.to(dtype=torch.float64)
+            if not bool(torch.allclose(c64, torch.ones_like(c64))):
+                e64 = eps_quadratic.to(dtype=torch.float64)
+                d64 = noise_dof.to(dtype=torch.float64)
+                log_w_k = _stat_payload(
+                    d64 * torch.log(c64)
+                    + 0.5 * (1.0 / (c64 * c64) - 1.0) * e64
+                )
+
+            guide_log_rn = log_rn_increment(u, dW, q_eff).to(dtype=torch.float64)
+            meta_list.append(
+                {
+                    "sigma_tm": sigma_k,
+                    "sigma_t": sigma_kp1,
+                    "t_hat": sigma_k,
+                    "noise_var": float(q_base),
+                    "step_scale": 1.0,
+                    "center_mean": center_mean,
+                    "log_w_k": log_w_k,
+                    "noise_scale": noise_scale,
+                    "score_scale": score_scale,
+                    "score_linear": _stat_payload(linear),
+                    "score_quadratic": _stat_payload(quadratic),
+                    "eps_quadratic": _stat_payload(eps_quadratic),
+                    "noise_dof": _stat_payload(noise_dof),
+                    "guide_log_rn": guide_log_rn,
+                    "guide_noise_mean": u.detach(),
+                    "sampling_solver": str(core.sampling_solver),
+                }
+            )
+            x_in = x_next
+            traj.append(x_in)
+            eps_list.append(dW.detach())
+
+        # Stochastic-Heun uses an implicit identity SE(3) augmentation.
+        return traj, eps_list, [], [], meta_list
+
+    def generate_segment(
+        self,
+        atom_coords: torch.Tensor,
+        start_step: int,
+        end_step: int,
+        *,
+        noise_scale: float | torch.Tensor = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        schedule_power: float | None = None,
+        guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
+        eps_overrides: Sequence[torch.Tensor | None] | None = None,
+    ):
+        """Segment API used by cSMC; guided calls use controlled latent noise."""
+        if self._core._schedule is None:
+            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        if guide_fn is None:
+            return self._core.generate_segment(
+                atom_coords,
+                int(start_step),
+                int(end_step),
+                noise_scale=noise_scale,
+                score_scale=score_scale,
+                schedule_power=(
+                    self._schedule_power if schedule_power is None else float(schedule_power)
+                ),
+                eps_overrides=eps_overrides,
+            )
+        if schedule_power is not None and not math.isclose(
+            float(schedule_power), self._schedule_power,
+        ):
+            raise ValueError(
+                "guided BoltzHeunKernel uses its configured schedule_power; "
+                f"got override {schedule_power} != {self._schedule_power}",
+            )
+        return self._guided_segment(
+            atom_coords,
+            int(start_step),
+            int(end_step),
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            guide_fn=guide_fn,
+            eps_overrides=eps_overrides,
+        )
+
     def generate_suffix(
         self,
         x_k: torch.Tensor,
@@ -88,20 +367,14 @@ class BoltzHeunKernel:
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")
-        seg_kwargs: dict = {
-            "noise_scale": noise_scale,
-            "score_scale": score_scale,
-            "schedule_power": self._schedule_power,
-        }
-        if guide_fn is not None:
-            seg_kwargs["guide_fn"] = guide_fn
-        if step_eps_override is not None:
-            seg_kwargs["eps_overrides"] = list(step_eps_override)
-        traj_frames, eps_list, r_list, t_list, meta_list = self._core.generate_segment(
+        traj_frames, eps_list, r_list, t_list, meta_list = self.generate_segment(
             x_k,
             start_step,
             L,
-            **seg_kwargs,
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            guide_fn=guide_fn,
+            eps_overrides=(list(step_eps_override) if step_eps_override is not None else None),
         )
         solver = getattr(self._core, "sampling_solver", None)
         aug_identity = solver in STOCHASTIC_HEUN_SOLVERS
