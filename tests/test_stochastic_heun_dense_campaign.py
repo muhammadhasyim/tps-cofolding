@@ -335,8 +335,8 @@ def test_derive_oneopes_like_chignolin_is_short_local_stack() -> None:
     assert len(gammas) <= 16
     assert gammas[-1] == pytest.approx(SYSTEM_SPECS["chignolin"].default_gamma_hot)
     assert derived["bias"]["params"]["local_explore"] is True
-    assert derived["bias"]["params"]["oneopes_mode"] == "oneopes_multicv"
     assert derived["bias"]["params"]["aux_cvs"] == ["rg"]
+    assert "oneopes_mode" not in derived["bias"]["params"]
     assert derived["bias"]["params"]["update_until"] is None
     freeze = derived["study"]["occupancy_freeze"]
     assert freeze["enabled"] is True
@@ -383,12 +383,30 @@ def test_derive_tube_mw_exchange_test_uses_mw_exchange_not_regrow() -> None:
     assert derived["study"]["tube_prob"] == pytest.approx(1.0)
     replicas = derived["replicas"]
     assert replicas["mode"] == "mw"
-    assert replicas["bias_sharing"] == "global"
+    assert replicas["bias_sharing"] == "per_group"
     assert replicas["exchange_interval"] == 1
     assert "regrow_exchange" not in replicas
     assert int(replicas["configs"][0]["n_walkers"]) == 10
     assert derived["bias"]["pace"] == 50
     assert derived["bias"]["params"]["deposit_weight_mode"] == "vanilla"
+
+
+def test_derive_tube_mw_exchange_test_keeps_explicit_global_sharing() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="mek1")
+    derived = derive_tube_mw_exchange_test_campaign(
+        dense, system="mek1", base_walkers=10, bias_sharing="global",
+    )
+    assert derived["replicas"]["bias_sharing"] == "global"
+
+
+def test_derive_tube_mw_exchange_test_rejects_unknown_sharing() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="mek1")
+    with pytest.raises(ValueError, match="bias_sharing"):
+        derive_tube_mw_exchange_test_campaign(
+            dense, system="mek1", bias_sharing="per_walker",
+        )
 
 
 def test_derive_tube_mw_exchange_test_for_1a9u() -> None:
@@ -400,7 +418,7 @@ def test_derive_tube_mw_exchange_test_for_1a9u() -> None:
     assert derived["study"]["reshuffle_prob"] == pytest.approx(0.0)
     replicas = derived["replicas"]
     assert replicas["mode"] == "mw"
-    assert replicas["bias_sharing"] == "global"
+    assert replicas["bias_sharing"] == "per_group"
     assert replicas["exchange_interval"] == 1
     assert "regrow_exchange" not in replicas
     assert int(replicas["configs"][0]["n_walkers"]) == 10

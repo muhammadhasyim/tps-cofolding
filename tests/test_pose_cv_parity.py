@@ -92,11 +92,84 @@ def _posthoc_nm_vector(coords: np.ndarray, ref: np.ndarray, indexer) -> np.ndarr
             _ligand_pocket_dist_nm(
                 coords,
                 ligand_heavy_idx=indexer.ligand_heavy_idx,
-                pocket_heavy_idx=indexer.pocket_heavy_idx,
+                pocket_ca_idx=indexer.pocket_ca_idx,
             ),
         ],
         dtype=np.float64,
     )
+
+
+def _make_sidechain_pocket_structure():
+    """Three ALA-like residues (CA+CB) plus one ligand atom.
+
+    Cβ atoms sit far from the ligand so pocket-heavy COM ≠ pocket-Cα COM.
+    """
+    from types import SimpleNamespace
+
+    coords = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [3.8, 0.0, 0.0],
+            [3.8, 20.0, 0.0],
+            [7.6, 0.0, 0.0],
+            [7.6, 20.0, 0.0],
+            [3.8, 1.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    atoms = [
+        {"name": "CA"},
+        {"name": "CB"},
+        {"name": "CA"},
+        {"name": "CB"},
+        {"name": "CA"},
+        {"name": "CB"},
+        {"name": "C1"},
+    ]
+    prot_chain = {
+        "mol_type": PROTEIN_MOL_TYPE,
+        "atom_idx": 0,
+        "atom_num": 6,
+        "res_idx": 0,
+        "res_num": 3,
+    }
+    lig_chain = {
+        "mol_type": NONPOLYMER_MOL_TYPE,
+        "atom_idx": 6,
+        "atom_num": 1,
+        "res_idx": 3,
+        "res_num": 1,
+    }
+    residues = [
+        {"atom_idx": 0, "atom_num": 2},
+        {"atom_idx": 2, "atom_num": 2},
+        {"atom_idx": 4, "atom_num": 2},
+        {"atom_idx": 6, "atom_num": 1},
+    ]
+    structure = SimpleNamespace(chains=[prot_chain, lig_chain], atoms=atoms, residues=residues)
+    return coords, structure
+
+
+def test_ligand_pocket_dist_uses_pocket_ca_com_not_heavy_com() -> None:
+    """Blog s2 is |COM(ligand) − COM(pocket Cα)|, not pocket-heavy COM."""
+    coords, structure = _make_sidechain_pocket_structure()
+    indexer = build_pose_cv_indexer(coords, structure=structure)
+    assert indexer.pocket_ca_idx.size == 3
+    assert indexer.pocket_heavy_idx.size == 6
+
+    x = torch.as_tensor(coords, dtype=torch.float64)
+    live = float(_ligand_pocket_distance_from_coords(x, indexer))
+
+    lig_com = coords[indexer.ligand_heavy_idx].mean(axis=0)
+    ca_com = coords[indexer.pocket_ca_idx].mean(axis=0)
+    heavy_com = coords[indexer.pocket_heavy_idx].mean(axis=0)
+    want_ca = float(np.linalg.norm(lig_com - ca_com))
+    want_heavy = float(np.linalg.norm(lig_com - heavy_com))
+    assert want_ca == pytest.approx(1.0, abs=1e-6)
+    assert want_heavy == pytest.approx(9.0, abs=1e-6)
+    assert live == pytest.approx(want_ca, abs=1e-6)
+    assert live != pytest.approx(want_heavy, abs=0.5)
 
 
 def test_live_cv_fn_matches_posthoc_on_synthetic_pose() -> None:

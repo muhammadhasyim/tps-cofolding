@@ -17,6 +17,17 @@ from typing import Any, Sequence
 
 import torch
 
+from tps_cofolding.evaluation.tps.deposit_journal import (
+    expanded_records_from_payload,
+    expanded_records_to_payload,
+    multithermal_records_from_payload,
+    multithermal_records_to_payload,
+    records_from_payload,
+    records_to_payload,
+    save_deposit_journal_jsonl,
+    save_expanded_journal_jsonl,
+    save_multithermal_journal_jsonl,
+)
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     PATH_STAT_FIELDS,
@@ -75,6 +86,9 @@ except ImportError:
         move_schedule: str = "composed"
         exchange_prob: float = 0.5
         deposit_timing: str = "inline"
+        deposit_journal: list = field(default_factory=list)
+        expanded_journal: list = field(default_factory=list)
+        multithermal_journal: list = field(default_factory=list)
 
 __all__ = [
     "CheckpointError",
@@ -638,6 +652,15 @@ def pack_run_state_payload(
             stat = getattr(sample, name, None)
             if stat is not None:
                 payload[name] = float(stat)
+        for name in (
+            "multithermal_bias_kbt",
+            "kernel_bias_kbt",
+            "frozen_total_bias_kbt",
+            "frozen_bias_kbt",
+        ):
+            val = getattr(sample, name, None)
+            if val is not None:
+                payload[name] = float(val)
         return payload
 
     samples_payload = [_sample_fields(sample) for sample in run_state.replica0_samples]
@@ -682,6 +705,15 @@ def pack_run_state_payload(
         payload["exchange_prob"] = float(run_state.exchange_prob)
     if getattr(run_state, "deposit_timing", "inline") != "inline":
         payload["deposit_timing"] = str(run_state.deposit_timing)
+    journal = getattr(run_state, "deposit_journal", None) or []
+    if journal:
+        payload["deposit_journal"] = records_to_payload(journal)
+    expanded_journal = getattr(run_state, "expanded_journal", None) or []
+    if expanded_journal:
+        payload["expanded_journal"] = expanded_records_to_payload(expanded_journal)
+    multithermal_journal = getattr(run_state, "multithermal_journal", None) or []
+    if multithermal_journal:
+        payload["multithermal_journal"] = multithermal_records_to_payload(multithermal_journal)
     return payload
 
 
@@ -754,6 +786,10 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
             walker_idx=int(item.get("walker_idx", 0)),
+            multithermal_bias_kbt=_optional_float(item, "multithermal_bias_kbt"),
+            kernel_bias_kbt=_optional_float(item, "kernel_bias_kbt"),
+            frozen_total_bias_kbt=_optional_float(item, "frozen_total_bias_kbt"),
+            frozen_bias_kbt=_optional_float(item, "frozen_bias_kbt"),
             **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("replica0_samples", [])
@@ -772,6 +808,10 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             mean_plddt=_optional_float(item, "mean_plddt"),
             ligand_iptm=_optional_float(item, "ligand_iptm"),
             walker_idx=int(item.get("walker_idx", 0)),
+            multithermal_bias_kbt=_optional_float(item, "multithermal_bias_kbt"),
+            kernel_bias_kbt=_optional_float(item, "kernel_bias_kbt"),
+            frozen_total_bias_kbt=_optional_float(item, "frozen_total_bias_kbt"),
+            frozen_bias_kbt=_optional_float(item, "frozen_bias_kbt"),
             **{name: _optional_float(item, name) for name in PATH_STAT_FIELDS},
         )
         for item in payload.get("all_replica_samples", [])
@@ -800,6 +840,11 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
         move_schedule=str(payload.get("move_schedule", "composed")),
         exchange_prob=float(payload.get("exchange_prob", 0.5)),
         deposit_timing=str(payload.get("deposit_timing", "inline")),
+        deposit_journal=records_from_payload(payload.get("deposit_journal") or []),
+        expanded_journal=expanded_records_from_payload(payload.get("expanded_journal") or []),
+        multithermal_journal=multithermal_records_from_payload(
+            payload.get("multithermal_journal") or [],
+        ),
     )
     bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
     return run_state, bias_graph
@@ -1075,6 +1120,21 @@ class OneOPESCheckpointManager:
             with state_path.open("rb") as fh:
                 os.fsync(fh.fileno())
 
+            journal = getattr(run_state, "deposit_journal", None) or []
+            if journal:
+                journal_path = rank_dir / "deposit_journal.jsonl"
+                save_deposit_journal_jsonl(journal_path, journal)
+
+            expanded_journal = getattr(run_state, "expanded_journal", None) or []
+            if expanded_journal:
+                expanded_journal_path = rank_dir / "expanded_journal.jsonl"
+                save_expanded_journal_jsonl(expanded_journal_path, expanded_journal)
+
+            multithermal_journal = getattr(run_state, "multithermal_journal", None) or []
+            if multithermal_journal:
+                multithermal_journal_path = rank_dir / "multithermal_journal.jsonl"
+                save_multithermal_journal_jsonl(multithermal_journal_path, multithermal_journal)
+
             file_entries: list[dict[str, Any]] = []
             rel_state = f"rank_{self.rank:03d}/state.pt"
             file_entries.append(
@@ -1085,6 +1145,33 @@ class OneOPESCheckpointManager:
                     "rank": self.rank,
                 },
             )
+            if journal:
+                file_entries.append(
+                    {
+                        "path": f"rank_{self.rank:03d}/deposit_journal.jsonl",
+                        "bytes": journal_path.stat().st_size,
+                        "sha256": _sha256_file(journal_path),
+                        "rank": self.rank,
+                    },
+                )
+            if expanded_journal:
+                file_entries.append(
+                    {
+                        "path": f"rank_{self.rank:03d}/expanded_journal.jsonl",
+                        "bytes": expanded_journal_path.stat().st_size,
+                        "sha256": _sha256_file(expanded_journal_path),
+                        "rank": self.rank,
+                    },
+                )
+            if multithermal_journal:
+                file_entries.append(
+                    {
+                        "path": f"rank_{self.rank:03d}/multithermal_journal.jsonl",
+                        "bytes": multithermal_journal_path.stat().st_size,
+                        "sha256": _sha256_file(multithermal_journal_path),
+                        "rank": self.rank,
+                    },
+                )
 
             if hooks_context:
                 hooks_path = rank_dir / "hooks.json"

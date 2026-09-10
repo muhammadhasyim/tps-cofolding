@@ -114,6 +114,33 @@ class OneSidedWallBias:
         exponent = max(-_LOG_OVERFLOW_GUARD, min(_LOG_OVERFLOW_GUARD, exponent))
         return torch.exp(torch.tensor(exponent, dtype=torch.float64))
 
+    def wall_energy_batch(self, cv: torch.Tensor) -> torch.Tensor:
+        """Vectorized :meth:`wall_energy` over a ``(R,)`` column of CV values."""
+        if self.kind == "upper":
+            delta = torch.clamp(cv - float(self.at), min=0.0)
+        elif self.kind == "lower":
+            delta = torch.clamp(float(self.at) - cv, min=0.0)
+        else:
+            raise ValueError(f"unknown wall kind {self.kind!r}")
+        return 0.5 * float(self.kappa) * delta * delta
+
+    def compute_acceptance_factor_batch(
+        self,
+        cv_old: torch.Tensor,
+        cv_new: torch.Tensor,
+    ) -> torch.Tensor:
+        """Batched sibling of :meth:`compute_acceptance_factor`: one launch
+        over ``(R, D)`` CVs, no per-row ``.item()``."""
+        v_old = self.wall_energy_batch(cv_old[..., self.cv_index])
+        v_new = self.wall_energy_batch(cv_new[..., self.cv_index])
+        exponent = -(v_new - v_old) / float(self.kbt)
+        exponent = torch.clamp(exponent, min=-_LOG_OVERFLOW_GUARD, max=_LOG_OVERFLOW_GUARD)
+        return torch.exp(exponent)
+
+    def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
+        """Batched wall energy at ``(R, D)`` CVs, shape ``(R,)``, no ``.item()``."""
+        return self.wall_energy_batch(cv[..., self.cv_index])
+
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         """Walls are static; nothing to advance per kMC tick."""
 

@@ -11,14 +11,18 @@ __all__ = [
     "MW_BIAS_SHARING_MODES",
     "MW_MODE",
     "PATH_TEMPERING_MODES",
+    "PRESET_ALIASES",
+    "REMOVED_TEMPERING_MODES",
     "REGROW_EXCHANGE_MODES",
     "REGROW_PAIR_SCHEDULES",
+    "TEMPERING_PRESETS",
     "RegrowExchangeConfig",
     "ReplicaConfig",
     "ReplicaExchangeConfig",
     "expand_mw_slots",
     "mw_group_sizes",
     "mw_slot_group_indices",
+    "normalize_tempering_preset",
     "replica_configs_from_campaign",
     "resolve_tempering_params",
     "resolved_replica_ladder",
@@ -33,31 +37,69 @@ __all__ = [
 REGROW_EXCHANGE_MODES = frozenset({"guided"})
 REGROW_PAIR_SCHEDULES = frozenset({"fixed", "staggered_neighbor"})
 
-#: The multiple-walker replica-exchange mode. Each ladder rung is a
-#: *group* of ``n_walkers`` slots that share one OPES bias; groups exchange as
-#: ordinary neighbour rungs. Named ``mw`` rather than ``multiple_walkers``
-#: because the latter is already taken by ``bias.params.oneopes_mode``, which
-#: means something different (PLUMED ``WALKERS_MPI`` across replicas).
+#: Layout flag for older YAMLs. Walker multiplicity is ``n_walkers``; this
+#: name is kept so existing ``mode: mw`` campaigns still parse.
 MW_MODE = "mw"
 
-#: ``replicas.bias_sharing`` for :data:`MW_MODE`. ``per_group`` gives every rung
-#: its own OPES instance (shared only among that rung's walkers); ``global``
-#: puts every rung on one shared kernel, reproducing the dense ``score_tempering``
-#: ladder so the two can be compared on equal footing.
+#: ``replicas.bias_sharing``. ``per_group`` gives every rung its own OPES
+#: instance (shared only among that rung's walkers); ``global`` puts every
+#: rung on one shared kernel.
 MW_BIAS_SHARING_MODES = frozenset({"per_group", "global"})
 
-# Replica modes whose replicas differ only through the diffusion kernel, so
-# their samples are reweighted by a joint (gamma, c) path weight rather than by
-# the bias alone.
+#: Canonical ``(gamma, c)`` corners of the joint tempered seed.
+TEMPERING_PRESETS = frozenset({"score", "noise", "joint"})
+PRESET_ALIASES = {
+    "score_tempering": "score",
+    "noise_tempering_edm": "noise",
+    "joint_tempering": "joint",
+}
+REMOVED_TEMPERING_MODES = frozenset({"fdt_tempering", "cv_umbrella"})
+_LAYOUT_ONLY = frozenset({MW_MODE, "cv_tempering", ""})
+
+# Replica labels whose samples are reweighted by a joint (gamma, c) path weight.
+# ``fdt_tempering`` stays here so old dumps still pool; the parser rejects it.
 PATH_TEMPERING_MODES = frozenset(
     {
-        "score_tempering",
-        "noise_tempering_edm",
-        "fdt_tempering",
-        "joint_tempering",
+        "score",
+        "noise",
+        "joint",
+        *PRESET_ALIASES.keys(),
         MW_MODE,
+        "fdt_tempering",
     },
 )
+
+
+def normalize_tempering_preset(name: str | None) -> str | None:
+    """Map a YAML ``mode`` / ``preset`` string onto ``score`` / ``noise`` / ``joint``.
+
+    ``mw`` and ``cv_tempering`` are layout / bias-scale settings, not seed-law
+    corners, so they return ``None`` (joint reading of the knobs). Removed
+    names raise.
+    """
+    if name is None:
+        return None
+    raw = str(name).strip().lower()
+    if raw in REMOVED_TEMPERING_MODES:
+        if raw == "fdt_tempering":
+            raise ValueError(
+                "fdt_tempering was removed; use preset: noise with "
+                "noise_scale = sqrt(tau) (same seed law, s = 0)"
+            )
+        raise ValueError(
+            "cv_umbrella was removed; use bias.method: restraint for a fixed "
+            "window, or opes_explore / opes_composite for adaptive flattening"
+        )
+    if raw in _LAYOUT_ONLY:
+        return None
+    if raw in TEMPERING_PRESETS:
+        return raw
+    if raw in PRESET_ALIASES:
+        return PRESET_ALIASES[raw]
+    raise ValueError(
+        f"unknown replicas.preset/mode {name!r}; expected one of "
+        f"{sorted(TEMPERING_PRESETS | set(PRESET_ALIASES) | {MW_MODE, 'cv_tempering'})}"
+    )
 
 
 @dataclass(frozen=True)
@@ -77,9 +119,8 @@ class ReplicaConfig:
     #: :meth:`ReplicaExchangeConfig.from_dict` so a replica can resolve its own
     #: ``(gamma, c)`` without the ladder being passed around alongside it.
     tempering_mode: str | None = None
-    #: Walkers sharing this rung's thermodynamic target and OPES bias. Only
-    #: :data:`MW_MODE` reads values above 1; every other mode keeps one walker
-    #: per rung, so a rung and a slot coincide there.
+    #: Walkers sharing this rung's thermodynamic target and OPES bias
+    #: (paper \(n_i\)). Values above 1 expand slots regardless of ``preset``.
     n_walkers: int = 1
 
     @property
@@ -201,13 +242,19 @@ class ReplicaExchangeConfig:
     replicas: tuple[ReplicaConfig, ...]
     exchange_interval: int = 1
     mode: str | None = None
+    preset: str | None = None
     regrow_exchange: RegrowExchangeConfig | None = None
     bias_sharing: str = "per_group"
 
     @property
     def is_mw(self) -> bool:
-        """True when this ladder is a multiple-walker group ladder."""
-        return self.mode == MW_MODE
+        """True when any rung has more than one walker, or YAML said ``mode: mw``."""
+        return self.mode == MW_MODE or self.has_multi_walkers
+
+    @property
+    def has_multi_walkers(self) -> bool:
+        """True when any group carries ``n_walkers > 1``."""
+        return any(int(rep.n_walkers) > 1 for rep in self.replicas)
 
     @property
     def n_slots(self) -> int:
@@ -226,8 +273,26 @@ class ReplicaExchangeConfig:
             raise ValueError("exchange_interval must be >= 0 (0 disables exchange)")
         mode_raw = data.get("mode")
         mode = str(mode_raw).strip().lower() if mode_raw is not None else None
+        preset_raw = data.get("preset")
+        preset_from_field = (
+            normalize_tempering_preset(str(preset_raw))
+            if preset_raw is not None
+            else None
+        )
+        preset_from_mode = normalize_tempering_preset(mode)
+        if (
+            preset_from_field is not None
+            and preset_from_mode is not None
+            and preset_from_field != preset_from_mode
+        ):
+            raise ValueError(
+                f"replicas.preset {preset_from_field!r} disagrees with "
+                f"replicas.mode {mode!r}"
+            )
+        preset = preset_from_field if preset_from_field is not None else preset_from_mode
+        stamp = preset if preset is not None else mode
         configs = tuple(
-            replace(ReplicaConfig.from_dict(item), tempering_mode=mode) for item in raw
+            replace(ReplicaConfig.from_dict(item), tempering_mode=stamp) for item in raw
         )
         sharing = str(data.get("bias_sharing", "per_group")).strip().lower()
         if sharing not in MW_BIAS_SHARING_MODES:
@@ -235,26 +300,13 @@ class ReplicaExchangeConfig:
                 f"replicas.bias_sharing must be one of {sorted(MW_BIAS_SHARING_MODES)}; "
                 f"got {sharing!r}",
             )
-        if mode != MW_MODE:
-            offenders = [
-                idx for idx, rep in enumerate(configs) if int(rep.n_walkers) != 1
-            ]
-            if offenders:
-                raise ValueError(
-                    f"replicas.n_walkers > 1 requires mode={MW_MODE!r}; "
-                    f"got mode={mode!r} with multi-walker rungs {offenders}",
-                )
-            if "bias_sharing" in data:
-                raise ValueError(
-                    f"replicas.bias_sharing only applies to mode={MW_MODE!r}; "
-                    f"got mode={mode!r}",
-                )
         regrow_raw = data.get("regrow_exchange")
         regrow = None if regrow_raw is None else RegrowExchangeConfig.from_dict(regrow_raw)
         return cls(
             replicas=configs,
             exchange_interval=interval,
             mode=mode,
+            preset=preset,
             regrow_exchange=regrow,
             bias_sharing=sharing,
         )
@@ -282,41 +334,25 @@ def resolve_tempering_params(
     multiplier ``s = c^2 gamma - 1``.
 
     ==========================  ==========================================
-    ``replicas.mode``           ``(gamma, c)``
+    ``replicas.preset``         ``(gamma, c)``
     ==========================  ==========================================
-    ``score_tempering``         ``(score_scale, 1)`` -- fixed variance
-    ``noise_tempering_edm``     ``(1/c^2, noise_scale)`` -- ``s = 0``, which
-                                is what that mode has always sampled
-    ``fdt_tempering``           ``(1/tau, sqrt(tau))`` from
-                                ``temperature_scale``
-    ``mw``                      ``(score_scale, noise_scale)`` -- a group ladder
-                                may temper either knob, or neither
-    anything else               ``(score_scale, noise_scale)`` -- the general
-                                ``joint_tempering`` reading, which is ``(1, 1)``
-                                for a ladder that tempers neither
+    ``score``                   ``(score_scale, 1)`` -- fixed variance
+    ``noise``                   ``(1/c^2, noise_scale)`` -- ``m = 0``
+    ``joint`` / anything else   ``(score_scale, noise_scale)``
     ==========================  ==========================================
+
+    Old YAML names (``score_tempering``, ``noise_tempering_edm``,
+    ``joint_tempering``) normalize to these presets. ``mw`` and
+    ``cv_tempering`` are layout / ``a_i`` settings and read both knobs.
     """
-    name = str(mode).strip().lower() if mode is not None else ""
-    if name == "score_tempering":
+    preset = normalize_tempering_preset(mode)
+    if preset == "score":
         return float(cfg.score_scale), 1.0
-    if name == "noise_tempering_edm":
-        # Pure variance tempering is the FDT ladder at tau = c^2: the drift is
-        # unchanged, so gamma must be 1/c^2 rather than the nominal 1.0. Reading
-        # noise_scale alone would imply s = c^2 - 1 and shift the drift.
+    if preset == "noise":
         c = float(cfg.noise_scale)
         if not math.isfinite(c) or c <= 0.0:
             raise ValueError(f"noise_scale must be finite and positive; got {c}")
         return 1.0 / (c * c), c
-    if name == "fdt_tempering":
-        tau = cfg.temperature_scale
-        if tau is None:
-            raise ValueError("fdt_tempering replica requires temperature_scale")
-        tau = float(tau)
-        if not math.isfinite(tau) or tau <= 0.0:
-            raise ValueError(
-                f"fdt_tempering temperature_scale must be finite and positive; got {tau}",
-            )
-        return 1.0 / tau, math.sqrt(tau)
     return float(cfg.score_scale), float(cfg.noise_scale)
 
 
@@ -406,9 +442,10 @@ def validate_mw_config(cfg: ReplicaExchangeConfig) -> None:
     from base-law samples, or one whose base is not group 0, because every
     cold-replica diagnostic keys off ``replica_idx == 0``.
     """
-    if cfg.mode != MW_MODE:
+    if cfg.mode != MW_MODE and not cfg.has_multi_walkers:
         raise ValueError(
-            f"validate_mw_config requires mode={MW_MODE!r}; got {cfg.mode!r}",
+            f"validate_mw_config requires mode={MW_MODE!r} or n_walkers>1; "
+            f"got mode={cfg.mode!r}",
         )
     _require_uniform_positive_kbt(cfg, MW_MODE)
     if cfg.bias_sharing not in MW_BIAS_SHARING_MODES:
@@ -456,46 +493,20 @@ def validate_mw_config(cfg: ReplicaExchangeConfig) -> None:
 
 
 def validate_fdt_tempering_config(cfg: ReplicaExchangeConfig) -> None:
-    """Validate a fluctuation-dissipation temperature ladder ``T_i = tau_i T_0``."""
-    if cfg.mode != "fdt_tempering":
-        raise ValueError(
-            f"validate_fdt_tempering_config requires mode=fdt_tempering; got {cfg.mode!r}",
-        )
-    _require_uniform_positive_kbt(cfg, "fdt_tempering")
-    taus: list[float] = []
-    for i, rep in enumerate(cfg.replicas):
-        if rep.temperature_scale is None:
-            raise ValueError(f"fdt_tempering replica {i} requires temperature_scale")
-        tau = float(rep.temperature_scale)
-        if not math.isfinite(tau) or tau <= 0.0:
-            raise ValueError(
-                f"fdt_tempering replica {i} temperature_scale must be finite and "
-                f"positive; got {tau}",
-            )
-        if abs(float(rep.score_scale) - 1.0) > 1e-12:
-            raise ValueError(
-                "fdt_tempering derives gamma from temperature_scale; "
-                "set score_scale=1.0 (use joint_tempering to move both knobs)",
-            )
-        if abs(float(rep.noise_scale) - 1.0) > 1e-12:
-            raise ValueError(
-                "fdt_tempering derives noise_scale from temperature_scale; "
-                "leave noise_scale=1.0 (use joint_tempering to move both knobs)",
-            )
-        taus.append(tau)
-    if not any(abs(t - 1.0) < 1e-12 for t in taus):
-        raise ValueError(
-            f"fdt_tempering requires one replica at temperature_scale=1.0; got {taus}",
-        )
-    if all(abs(t - 1.0) < 1e-12 for t in taus):
-        raise ValueError("fdt_tempering requires at least one non-unity temperature_scale")
+    """Removed. FDT is ``preset: noise`` with ``noise_scale = sqrt(tau)``."""
+    del cfg
+    raise ValueError(
+        "fdt_tempering was removed; use preset: noise with "
+        "noise_scale = sqrt(tau) (same seed law, s = 0)"
+    )
 
 
 def validate_joint_tempering_config(cfg: ReplicaExchangeConfig) -> None:
     """Validate a general ``(gamma, c)`` ladder with both knobs free."""
-    if cfg.mode != "joint_tempering":
+    if cfg.preset != "joint" and cfg.mode not in {"joint", "joint_tempering"}:
         raise ValueError(
-            f"validate_joint_tempering_config requires mode=joint_tempering; got {cfg.mode!r}",
+            f"validate_joint_tempering_config requires preset=joint; got "
+            f"preset={cfg.preset!r} mode={cfg.mode!r}",
         )
     _require_uniform_positive_kbt(cfg, "joint_tempering")
     pairs: list[tuple[float, float]] = []
@@ -537,9 +548,10 @@ def _require_uniform_positive_kbt(cfg: ReplicaExchangeConfig, mode: str) -> None
 
 def validate_noise_tempering_config(cfg: ReplicaExchangeConfig) -> None:
     """Require uniform ``kbt`` and at least one non-unity ``noise_scale`` ladder."""
-    if cfg.mode != "noise_tempering_edm":
+    if cfg.preset != "noise" and cfg.mode not in {"noise", "noise_tempering_edm"}:
         raise ValueError(
-            f"validate_noise_tempering_config requires mode=noise_tempering_edm; got {cfg.mode!r}",
+            f"validate_noise_tempering_config requires preset=noise; got "
+            f"preset={cfg.preset!r} mode={cfg.mode!r}",
         )
     kbts = {float(rep.kbt) for rep in cfg.replicas}
     if len(kbts) != 1:
@@ -577,9 +589,10 @@ def validate_score_tempering_config(
     n_walkers_per_replica: int = 1,
 ) -> None:
     """Validate reverse-SDE score-tempering replica ladder."""
-    if cfg.mode != "score_tempering":
+    if cfg.preset != "score" and cfg.mode not in {"score", "score_tempering"}:
         raise ValueError(
-            f"validate_score_tempering_config requires mode=score_tempering; got {cfg.mode!r}",
+            f"validate_score_tempering_config requires preset=score; got "
+            f"preset={cfg.preset!r} mode={cfg.mode!r}",
         )
     kbts = {float(rep.kbt) for rep in cfg.replicas}
     if len(kbts) != 1:
@@ -605,42 +618,9 @@ def validate_score_tempering_config(
 
 
 def validate_cv_umbrella_config(cfg: ReplicaExchangeConfig) -> None:
-    """Validate CV-window umbrella ladder (shared OPES + per-replica restraint)."""
-    if cfg.mode != "cv_umbrella":
-        raise ValueError(
-            f"validate_cv_umbrella_config requires mode=cv_umbrella; got {cfg.mode!r}",
-        )
-    kbts = {float(rep.kbt) for rep in cfg.replicas}
-    if len(kbts) != 1:
-        raise ValueError(
-            "cv_umbrella requires uniform kbt across replicas; "
-            f"got {sorted(kbts)}",
-        )
-    if float(next(iter(kbts))) <= 0.0:
-        raise ValueError("cv_umbrella kbt must be positive")
-    centers: list[float] = []
-    for i, rep in enumerate(cfg.replicas):
-        if rep.umbrella_center is None or rep.umbrella_kappa is None:
-            raise ValueError(
-                f"cv_umbrella replica {i} requires umbrella_center and umbrella_kappa",
-            )
-        if not math.isfinite(float(rep.umbrella_center)):
-            raise ValueError(
-                f"cv_umbrella replica {i} umbrella_center must be finite; "
-                f"got {rep.umbrella_center}",
-            )
-        if not math.isfinite(float(rep.umbrella_kappa)) or float(rep.umbrella_kappa) <= 0.0:
-            raise ValueError(
-                f"cv_umbrella replica {i} umbrella_kappa must be positive; "
-                f"got {rep.umbrella_kappa}",
-            )
-        if abs(float(rep.score_scale) - 1.0) > 1e-12:
-            raise ValueError("cv_umbrella does not support score_scale != 1.0")
-        if abs(float(rep.noise_scale) - 1.0) > 1e-12:
-            raise ValueError("cv_umbrella does not support noise_scale != 1.0")
-        centers.append(float(rep.umbrella_center))
-    if len(set(centers)) < 2:
-        raise ValueError(
-            "cv_umbrella requires at least two distinct umbrella_center values; "
-            f"got {centers}",
-        )
+    """Removed. Use ``bias.method: restraint`` or adaptive OPES."""
+    del cfg
+    raise ValueError(
+        "cv_umbrella was removed; use bias.method: restraint for a fixed "
+        "window, or opes_explore / opes_composite for adaptive flattening"
+    )

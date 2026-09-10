@@ -29,7 +29,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--grad-clip", type=float, default=10.0)
     parser.add_argument("--log-every", type=int, default=1)
     parser.add_argument("--save-steps", type=int, nargs="+", default=[5, 10, 15, 20])
-    return parser.parse_args(argv)
+    parser.add_argument("--compute-confidence", action="store_true")
+    parser.add_argument("--save-full-confidence", action="store_true")
+    args = parser.parse_args(argv)
+    if args.save_full_confidence:
+        args.compute_confidence = True
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generate opes_composite_score_pt campaign YAMLs from FES-survey templates.
+"""Generate paper-faithful opes_composite campaign YAMLs.
 
-Clones each system's tuned Explore/Metad MW ladder (CV grid, path_weight,
-sigma_min/max), sets ``bias.method: opes_composite_score_pt`` with
-``params.kernel_method`` preserved from the source kernel method, and adds
-expanded params (``observation_steps`` scaled with ladder length). Keeps
-``bias_sharing: global`` and group-0 ``n_walkers: 10`` for 148-slot throughput.
+Clones each system's tuned Explore/Metad MW ladder, sets
+``bias.method: opes_composite`` with local per-group kernels, and
+attaches ``multithermal_temp_max`` on rungs ``>= multithermal_start_replica``.
+Uses ``replicas.bias_sharing: per_group`` so r0 walkers share one explore bank
+while hot rungs keep independent local stacks. Do not resume old global
+score-PT composite checkpoints into these roots.
 """
 
 from __future__ import annotations
@@ -36,11 +37,20 @@ OUT_NAME_BY_SYSTEM = {
 
 OBS_STEPS_BASE = 100
 OBS_STEPS_BASE_RUNGS = 11
+MULTITHERMAL_START = 4
+TEMP_MAX_LO = 350.0
+TEMP_MAX_HI = 400.0
 
 
 def observation_steps_for_ladder(n_rungs: int) -> int:
     """Scale initialization window ~linearly with ladder length."""
     return max(OBS_STEPS_BASE, int(round(OBS_STEPS_BASE * n_rungs / OBS_STEPS_BASE_RUNGS)))
+
+
+def _temp_max_for_rung(idx: int, n_rungs: int) -> float:
+    span = max(1, n_rungs - 1 - MULTITHERMAL_START)
+    frac = (idx - MULTITHERMAL_START) / span
+    return round(TEMP_MAX_LO + frac * (TEMP_MAX_HI - TEMP_MAX_LO), 2)
 
 
 def convert(doc: dict, *, system: str, variant: str, kernel_method: str) -> dict:
@@ -64,22 +74,50 @@ def convert(doc: dict, *, system: str, variant: str, kernel_method: str) -> dict
 
     bias = doc.get("bias") or {}
     params = dict(bias.get("params") or {})
+    params.pop("score_scales", None)
+    params.pop("noise_scales", None)
     params["kernel_method"] = kernel_method
     params["observation_steps"] = observation_steps_for_ladder(n_rungs)
+    params["multithermal_start_replica"] = MULTITHERMAL_START
     doc["bias"] = {
         "engine": "torch",
-        "method": "opes_composite_score_pt",
+        "method": "opes_composite",
         "kbt": bias.get("kbt", 2.49434),
         "pace": bias.get("pace", 1),
         "cvs": list(bias.get("cvs") or []),
         "params": params,
     }
 
-    for rep in configs:
+    for idx, rep in enumerate(configs):
         rep.setdefault("bias_scale", 1.0)
+        if idx >= MULTITHERMAL_START:
+            rep["multithermal_temp_max"] = float(_temp_max_for_rung(idx, n_rungs))
+        else:
+            rep.pop("multithermal_temp_max", None)
 
-    replicas["bias_sharing"] = "global"
-    replicas["mode"] = "mw"
+    fes = study.setdefault("fes", {})
+    model_fes = fes.setdefault("model_fes", {})
+    model_fes["tempering_mode"] = "score"
+    estimators = [str(item) for item in (fes.get("estimators") or ["per_replica"])]
+    if "opes" not in estimators:
+        if "per_replica" in estimators:
+            estimators.insert(estimators.index("per_replica") + 1, "opes")
+        else:
+            estimators.insert(0, "opes")
+    fes["estimators"] = estimators
+
+    kept = {
+        key: value
+        for key, value in replicas.items()
+        if key not in {"preset", "mode", "bias_sharing", "configs"}
+    }
+    doc["replicas"] = {
+        "preset": "score",
+        "mode": "mw",
+        "bias_sharing": "per_group",
+        **kept,
+        "configs": configs,
+    }
     return doc
 
 
@@ -108,11 +146,14 @@ def main() -> None:
             converted = convert(doc, system=system, variant=variant, kernel_method=kernel_method)
             obs = converted["bias"]["params"]["observation_steps"]
             header = (
-                f"# {system} TPS-OPES composite (kernel + expanded score-PT), {variant}.\n"
-                f"# Generated from {src_name} — global CV kernel bank + analytic expanded.\n"
-                f"# bias.method: opes_composite_score_pt, kernel_method: {kernel_method},\n"
-                f"# {n_rungs} rungs, observation_steps={obs}, deposit_weight_mode from source.\n"
-                f"# Do not resume expanded-only or kernel-only checkpoints into this root.\n"
+                f"# {system} paper-faithful OneOPES composite "
+                f"(local explore + path-weight multithermal), {variant}.\n"
+                f"# Generated from {src_name} — preset: score, mode: mw, "
+                f"per_group kernels; TEMP_MAX on rungs >= {MULTITHERMAL_START}.\n"
+                f"# bias.method: opes_composite, kernel_method: {kernel_method},\n"
+                f"# {n_rungs} rungs, observation_steps={obs}.\n"
+                "# Do not resume old global-composite / score-PT composite "
+                "checkpoints into this root.\n"
             )
             if args.dry_run:
                 print(f"DRY_RUN would write {dst} ({n_rungs} rungs, observation_steps={obs})")

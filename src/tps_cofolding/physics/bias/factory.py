@@ -51,6 +51,7 @@ __all__ = [
 ]
 
 _TORCH_OPES_METHODS = {"opes_metad", "opes_explore"}
+COMPOSITE_BIAS_METHODS = frozenset({"opes_composite", "opes_composite_score_pt"})
 
 
 @dataclass(frozen=True)
@@ -73,9 +74,12 @@ class BiasConfig:
             if not isinstance(walls_raw, list):
                 raise ValueError("bias config 'walls' must be a list")
             walls = wall_specs_from_dicts(walls_raw)
+        method = str(data.get("method", "opes_metad")).strip().lower()
+        if method == "opes_composite_score_pt":
+            method = "opes_composite"
         return cls(
             engine=str(data.get("engine", "plumed")).strip().lower(),
-            method=str(data.get("method", "opes_metad")).strip().lower(),
+            method=method,
             cvs=tuple(str(c) for c in data.get("cvs", ())),
             kbt=float(data.get("kbt", 2.4943398)),
             pace=int(data.get("pace", 1)),
@@ -126,11 +130,18 @@ def build_bias(
     """
     engine = engine.strip().lower()
     method = method.strip().lower()
+    if method == "opes_composite_score_pt":
+        method = "opes_composite"
     params = dict(params or {})
     wall_specs = tuple(walls or ())
     cv_names = tuple(cvs)
     ndim = len(cv_names)
-    if ndim == 0 and method not in {"opes_multithermal", "opes_expanded_score_pt", "opes_composite_score_pt"}:
+    if ndim == 0 and method not in {
+        "opes_multithermal",
+        "opes_expanded_score_pt",
+        *COMPOSITE_BIAS_METHODS,
+        "opes_composite",
+    }:
         raise ValueError("build_bias requires at least one CV name")
     composite_cv_names = tuple(
         dict.fromkeys([*cv_names, *(spec.cv for spec in wall_specs)]),
@@ -198,42 +209,34 @@ def build_bias(
                 observation_steps=observation_steps,
                 device=device,
             )
-        elif method == "opes_composite_score_pt":
+        elif method == "opes_composite":
             from tps_cofolding.physics.bias.composite_kernel_expanded import (
-                CompositeKernelExpandedScorePT,
+                CompositeOpesBias,
             )
-            from tps_cofolding.physics.bias.opes_expanded_score_pt import (
-                TorchOPESExpandedScorePT,
-            )
+            from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 
             kernel_method = str(params.get("kernel_method", "opes_explore")).strip().lower()
             if kernel_method not in _TORCH_OPES_METHODS:
                 raise ValueError(
-                    f"method=opes_composite_score_pt params.kernel_method must be one of "
+                    f"method=opes_composite params.kernel_method must be one of "
                     f"{sorted(_TORCH_OPES_METHODS)!r}; got {kernel_method!r}",
                 )
-            score_scales = params.get("score_scales")
-            noise_scales = params.get("noise_scales")
-            if score_scales is None or noise_scales is None:
-                raise ValueError(
-                    "method=opes_composite_score_pt requires params['score_scales'] and "
-                    "params['noise_scales']; build via the OneOPES study",
-                )
-            observation_steps = int(
-                params.get("observation_steps", params.get("OBSERVATION_STEPS", 100)),
-            )
-            expanded = TorchOPESExpandedScorePT(
-                kbt=float(kbt),
-                score_scales=[float(g) for g in score_scales],
-                noise_scales=[float(c) for c in noise_scales],
-                pace=int(pace),
-                observation_steps=observation_steps,
-                device=device,
-            )
             kernel_params = dict(params)
-            kernel_params.pop("score_scales", None)
-            kernel_params.pop("noise_scales", None)
-            kernel_params.pop("kernel_method", None)
+            for key in (
+                "kernel_method",
+                "multithermal_temp_max",
+                "multithermal_pace",
+                "observation_steps",
+                "OBSERVATION_STEPS",
+                "score_scale",
+                "noise_scale",
+                "score_scales",
+                "noise_scales",
+                "TEMP_MAX",
+                "temp_max",
+                "multithermal_start_replica",
+            ):
+                kernel_params.pop(key, None)
             kernel = build_bias(
                 cv_names,
                 engine="torch",
@@ -244,25 +247,46 @@ def build_bias(
                 device=device,
                 **engine_kwargs,
             )
-            kernel_inner = kernel
             from tps_cofolding.physics.bias.walls import CompositeBias as WallCompositeBias
 
             if isinstance(kernel, WallCompositeBias):
                 raise ValueError(
-                    "method=opes_composite_score_pt does not support bias walls in v1",
+                    "method=opes_composite does not support bias walls in v1",
                 )
-            if not isinstance(kernel_inner, TorchOPESBias):
+            if not isinstance(kernel, TorchOPESBias):
                 raise TypeError(
-                    f"expected TorchOPESBias kernel half, got {type(kernel_inner)!r}",
+                    f"expected TorchOPESBias kernel half, got {type(kernel)!r}",
                 )
-            main = CompositeKernelExpandedScorePT(
-                kernel=kernel_inner,
-                expanded=expanded,
+            temp_max_raw = params.get(
+                "multithermal_temp_max",
+                params.get("TEMP_MAX", params.get("temp_max")),
+            )
+            multithermal = None
+            if temp_max_raw is not None:
+                observation_steps = int(
+                    params.get("observation_steps", params.get("OBSERVATION_STEPS", 100)),
+                )
+                mt_pace = int(params.get("multithermal_pace", max(1, int(pace) // 100 or 1)))
+                if int(pace) == 1:
+                    mt_pace = 1
+                multithermal = TorchOPESExpanded(
+                    kbt=float(kbt),
+                    temp_max=float(temp_max_raw),
+                    pace=mt_pace,
+                    observation_steps=observation_steps,
+                    device=device,
+                    mpi_comm=engine_kwargs.get("mpi_comm"),
+                )
+            main = CompositeOpesBias(
+                kernel=kernel,
+                multithermal=multithermal,
                 cv_names=cv_names,
+                score_scale=float(params.get("score_scale", 1.0)),
+                noise_scale=float(params.get("noise_scale", 1.0)),
             )
         elif method not in _TORCH_OPES_METHODS:
             raise ValueError(
-                f"engine=torch supports methods {sorted({*_TORCH_OPES_METHODS, 'restraint', 'opes_multithermal', 'opes_expanded_score_pt', 'opes_composite_score_pt'})}, got {method!r} "
+                f"engine=torch supports methods {sorted({*_TORCH_OPES_METHODS, 'restraint', 'opes_multithermal', 'opes_expanded_score_pt', 'opes_composite'})}, got {method!r} "
                 "(use engine=plumed for metad or other PLUMED-only methods)",
             )
         else:
@@ -385,7 +409,9 @@ def build_bias(
                 multithermal_pace=params.get("multithermal_pace"),
                 aux_cvs=params.get("aux_cvs"),
                 aux_params=params.get("aux_params"),
-                mode=str(params.get("oneopes_mode", "oneopes_multicv" if params.get("aux_cvs") else "oneopes")),
+                mode=str(
+                    params.get("aux_cvs") and "oneopes_multicv" or "oneopes"
+                ),
                 walkers_mpi=bool(params.get("walkers_mpi", False)),
                 kbt=float(kbt),
                 work_dir=engine_kwargs.get("work_dir"),

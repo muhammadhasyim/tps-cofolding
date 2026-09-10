@@ -19,10 +19,12 @@ from tps_cofolding.evaluation.tps.replica_config import (
 from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESProgress,
     OneOPESResult,
+    OneOPESRunState,
     ReplicaState,
     ScaledExploreBias,
     _draw_round_move,
     _exchange_pair_starts,
+    _maybe_collect_replica0,
     advance_oneopes_round,
     attempt_replica_swap,
     attempt_replica_swaps_batched,
@@ -932,4 +934,61 @@ def test_init_oneopes_state_batched_seeding_assigns_distinct_path_rows() -> None
     assert all(path.trajectory.shape[1] == 1 for path in paths)
     ptrs = {path.trajectory.data_ptr() for path in paths}
     assert len(ptrs) == len(paths)
+
+
+def _batch_safe_terminal_x_cv(coords: torch.Tensor) -> torch.Tensor:
+    """``(B, N, 3) -> (B,)`` or ``(N, 3) / (1, N, 3) -> scalar``."""
+    if coords.dim() == 2 or (coords.dim() == 3 and int(coords.shape[0]) == 1):
+        x = coords if coords.dim() == 2 else coords[0]
+        return x[0, 0].reshape(())
+    return coords[:, 0, 0]
+
+
+def test_maybe_collect_replica0_batches_cv_fn_across_walkers() -> None:
+    """Collect must not call pocket-style CVs once per walker."""
+    n_walkers = 5
+    replicas = [
+        ReplicaState(
+            config=ReplicaConfig(kbt=2.5),
+            path=_make_path(0.4 + 0.1 * i),
+            group_idx=0 if i < 2 else 1,
+            walker_idx=i if i < 2 else i - 2,
+        )
+        for i in range(n_walkers)
+    ]
+    state = OneOPESRunState(
+        replicas=replicas,
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=OneOPESProgress(
+            n_shoot=0,
+            n_shoot_accepted=0,
+            n_exchange=0,
+            n_exchange_accepted=0,
+            per_replica=[],
+        ),
+    )
+    calls: list[tuple[int, ...]] = []
+
+    def cv_fn(coords: torch.Tensor) -> torch.Tensor:
+        calls.append(tuple(coords.shape))
+        return _batch_safe_terminal_x_cv(coords)
+
+    _maybe_collect_replica0(
+        state,
+        cv_fn,
+        mc_step=1,
+        collect_replica0_interval=1,
+        leading_ndim=1,
+        record_terminal_clash_count=False,
+    )
+    assert calls == [(n_walkers, 2, 3)]
+    assert len(state.replica0_samples) == 2
+    assert len(state.all_replica_samples) == n_walkers
+    serial = [_batch_safe_terminal_x_cv(rep.path.terminal) for rep in replicas]
+    for sample, expected in zip(state.all_replica_samples, serial, strict=True):
+        assert sample.cv[0] == pytest.approx(float(expected))
 

@@ -111,20 +111,16 @@ def test_fdt_normalization_equalizes_replica_mass() -> None:
 # --- resolve_pooling_policy: the SNIS policy must match the bias topology --
 
 
-@pytest.mark.parametrize("mode", sorted(PATH_TEMPERING_MODES - {MW_MODE}))
-def test_non_mw_path_tempering_always_pools_globally(mode: str) -> None:
-    """Score/noise/fdt/joint ladders always run one shared kernel set."""
+@pytest.mark.parametrize("mode", sorted(PATH_TEMPERING_MODES))
+def test_path_tempering_global_sharing_pools_globally(mode: str) -> None:
+    """A shared kernel set has one global SNIS normalizer."""
     assert resolve_pooling_policy(mode, bias_sharing="global") == "opes_global"
-    assert resolve_pooling_policy(mode, bias_sharing="per_group") == "opes_global"
 
 
-def test_mw_global_bias_sharing_pools_globally() -> None:
-    assert resolve_pooling_policy(MW_MODE, bias_sharing="global") == "opes_global"
-
-
-def test_mw_per_group_bias_sharing_restricts_to_r0() -> None:
+@pytest.mark.parametrize("mode", sorted(PATH_TEMPERING_MODES))
+def test_per_group_bias_sharing_restricts_to_r0(mode: str) -> None:
     """Independent per-group kernels have no common cross-rung normalizer."""
-    assert resolve_pooling_policy(MW_MODE, bias_sharing="per_group") == "opes_r0"
+    assert resolve_pooling_policy(mode, bias_sharing="per_group") == "opes_r0"
 
 
 @pytest.mark.parametrize("mode", ["cv_tempering", "cv_umbrella", None, ""])

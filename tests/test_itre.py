@@ -167,9 +167,16 @@ def test_per_group_mw_gives_every_rung_its_own_group() -> None:
     assert groups == {0: 0, 1: 1, 2: 2}
 
 
-def test_non_mw_modes_always_share_one_group() -> None:
+def test_per_group_score_preset_gives_every_rung_its_own_group() -> None:
     groups = default_itre_groups(
-        [0, 1, 2], tempering_mode="score_tempering", bias_sharing="per_group",
+        [0, 1, 2], tempering_mode="score", bias_sharing="per_group",
+    )
+    assert groups == {0: 0, 1: 1, 2: 2}
+
+
+def test_global_sharing_ignores_preset_name() -> None:
+    groups = default_itre_groups(
+        [0, 1, 2], tempering_mode="score", bias_sharing="global",
     )
     assert set(groups.values()) == {0}
 

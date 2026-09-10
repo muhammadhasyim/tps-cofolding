@@ -1,44 +1,67 @@
-"""OneOPES composite: shared CV kernel bank + score-PT OPES-Expanded."""
+"""Composite flatten: local CV kernels plus optional expanded term on hot rungs."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Sequence
 
 import torch
 
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
-from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
+from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
-from tps_cofolding.physics.tilt import PathStatSums
+from tps_cofolding.physics.tilt import PathStatSums, joint_tempering_log_weight_from_sums
 
-__all__ = ["CompositeKernelExpandedScorePT"]
+__all__ = ["CompositeOpesBias", "CompositeOneOPESBias"]
 
 
-def _leading_cv(cv: CVValue, ndim: int) -> CVValue:
+def _leading_cv(cv: CVValue, ndim: int) -> torch.Tensor:
     if isinstance(cv, torch.Tensor):
         flat = cv.reshape(-1)
         if flat.numel() < ndim:
             raise ValueError(f"CV tensor has {flat.numel()} values, need {ndim}")
         return flat[:ndim]
     if isinstance(cv, (list, tuple)):
-        return cv[:ndim]
+        vals = list(cv[:ndim])
+        if len(vals) < ndim:
+            raise ValueError(f"CV sequence has {len(vals)} values, need {ndim}")
+        return torch.as_tensor(vals, dtype=torch.float64)
     if ndim != 1:
         raise ValueError(f"scalar CV cannot satisfy ndim={ndim}")
-    return cv
+    return torch.as_tensor([float(cv)], dtype=torch.float64)
+
+
+def path_weight_surrogate(
+    sums: PathStatSums,
+    *,
+    score_scale: float,
+    noise_scale: float,
+) -> float:
+    """Scalar energy analogue ``u = -log W_r`` at a rung's ``(gamma, c)``."""
+    return -float(
+        joint_tempering_log_weight_from_sums(
+            sums,
+            score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
+        ),
+    )
 
 
 @dataclass
-class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
-    """Sum of a shared CV-kernel OPES bias and score-PT OPES-Expanded.
+class CompositeOpesBias(EnhancedSamplingBias):
+    """Local OPES-Explore plus optional per-rung OPES-Expanded on ``-log W``.
 
-    Metropolis acceptance uses the product of the kernel and expanded factors.
-    Deposits advance both halves on every committed observation.
+    Cold rungs leave ``multithermal`` unset. Hot rungs attach a
+    :class:`TorchOPESExpanded` whose expansion coordinate is the path-weight
+    surrogate rather than physical energy.
     """
 
     kernel: TorchOPESBias
-    expanded: TorchOPESExpandedScorePT
+    multithermal: TorchOPESExpanded | None
     cv_names: tuple[str, ...]
+    score_scale: float = 1.0
+    noise_scale: float = 1.0
 
     @property
     def kbt(self) -> float:
@@ -47,6 +70,17 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
     @property
     def main_ndim(self) -> int:
         return int(self.kernel.ndim)
+
+    def surrogate_energy(self, sums: PathStatSums) -> float:
+        """``u_r = -log W_r`` at this replica's tempering parameters."""
+        return path_weight_surrogate(
+            sums,
+            score_scale=self.score_scale,
+            noise_scale=self.noise_scale,
+        )
+
+    def _multithermal_ready(self) -> bool:
+        return self.multithermal is not None and bool(self.multithermal.initialized)
 
     def compute_acceptance_factor(
         self,
@@ -61,8 +95,12 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         cv_old_k = _leading_cv(cv_old, self.main_ndim)
         cv_new_k = _leading_cv(cv_new, self.main_ndim)
         f_k = self.kernel.compute_acceptance_factor(cv_old_k, cv_new_k)
-        f_e = self.expanded.compute_acceptance_factor_from_path_sums(sums_old, sums_new)
-        return f_k * f_e
+        if not self._multithermal_ready():
+            return f_k
+        assert self.multithermal is not None
+        u_old = self.surrogate_energy(sums_old)
+        u_new = self.surrogate_energy(sums_new)
+        return f_k * self.multithermal.compute_acceptance_factor(u_old, u_new)
 
     def compute_acceptance_factor_from_path_sums_batch(
         self,
@@ -75,21 +113,52 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         cv_old_k = cv_old_batch[..., :ndim]
         cv_new_k = cv_new_batch[..., :ndim]
         f_k = self.kernel.compute_acceptance_factor_batch(cv_old_k, cv_new_k)
-        f_e = self.expanded.compute_acceptance_factor_from_path_sums_batch(
-            sums_old_batch,
-            sums_new_batch,
-        )
-        return f_k * f_e
+        if not self._multithermal_ready():
+            return f_k
+        assert self.multithermal is not None
+        factors = [
+            self.multithermal.compute_acceptance_factor(
+                self.surrogate_energy(sums_old),
+                self.surrogate_energy(sums_new),
+            )
+            for sums_old, sums_new in zip(sums_old_batch, sums_new_batch, strict=True)
+        ]
+        return f_k * torch.stack(factors)
 
     def evaluate(self, cv: CVValue, *, sums: PathStatSums | None = None) -> float:
         cv_k = _leading_cv(cv, self.main_ndim)
         total = float(self.kernel.evaluate(cv_k).item())
-        if sums is not None:
-            total += float(self.expanded.evaluate_from_sums(sums))
+        if sums is not None and self._multithermal_ready():
+            assert self.multithermal is not None
+            total += float(self.multithermal.evaluate(self.surrogate_energy(sums)))
         return total
+
+    def evaluate_kernel_kbt(self, cv: CVValue) -> float:
+        """Explore-only ``V_kernel / kBT`` for paper replica-0 reweight."""
+        cv_k = _leading_cv(cv, self.main_ndim)
+        return float(self.kernel.evaluate(cv_k).item()) / self.kbt
+
+    def evaluate_multithermal_kbt(self, sums: PathStatSums | None) -> float:
+        """``V_mt / kBT``; 0 when the rung has no initialized multithermal."""
+        if sums is None or not self._multithermal_ready():
+            return 0.0
+        assert self.multithermal is not None
+        return float(self.multithermal.evaluate(self.surrogate_energy(sums))) / self.kbt
 
     def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
         return self.kernel.evaluate_batch(cv[..., : self.main_ndim])
+
+    def evaluate_with_grad(
+        self,
+        coords: torch.Tensor,
+        cv_fn: Callable[[torch.Tensor], torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``∇_x V`` of the CV kernel only (multithermal has no coordinate force).
+
+        Metropolis ``ΔV`` still uses :meth:`compute_acceptance_factor` (kernel
+        × optional path-weight expanded term).
+        """
+        return self.kernel.evaluate_with_grad(coords, cv_fn)
 
     def update(
         self,
@@ -103,10 +172,15 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         accepted = {
             key: value
             for key, value in kwargs.items()
-            if key in ("height_scale",)
+            if key in ("height_scale", "walker_idx")
         }
         self.kernel.update(cv_k, mc_step, **accepted)
-        self.expanded.update_from_path_sums(sums_committed, mc_step)
+        if self.multithermal is not None:
+            self.multithermal.update(self.surrogate_energy(sums_committed), mc_step)
+
+    def notify_walker_discontinuity(self, walker_idx: int = 0) -> None:
+        """Forward a path-swap recenter to the local kernel bank."""
+        self.kernel.notify_walker_discontinuity(walker_idx)
 
     def update_batch(
         self,
@@ -115,21 +189,31 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         *,
         sums_batch: Sequence[PathStatSums],
         height_scales: torch.Tensor | None = None,
+        walker_ids: Sequence[int] | None = None,
         **kwargs: Any,
     ) -> None:
         del kwargs
         batch_kwargs: dict[str, Any] = {}
         if height_scales is not None:
             batch_kwargs["height_scales"] = height_scales
+        if walker_ids is not None:
+            batch_kwargs["walker_ids"] = walker_ids
         cv_k = cv_committed[..., : self.main_ndim]
         self.kernel.update_batch(cv_k, mc_step, **batch_kwargs)
-        self.expanded.update_batch_from_path_sums(sums_batch, mc_step)
+        if self.multithermal is None:
+            return
+        for sums in sums_batch:
+            self.multithermal.update(self.surrogate_energy(sums), mc_step)
 
     def state_dict(self) -> dict[str, Any]:
         return {
             "cv_names": list(self.cv_names),
+            "score_scale": float(self.score_scale),
+            "noise_scale": float(self.noise_scale),
             "kernel": self.kernel.state_dict(),
-            "expanded": self.expanded.state_dict(),
+            "multithermal": (
+                None if self.multithermal is None else self.multithermal.state_dict()
+            ),
         }
 
     @classmethod
@@ -139,11 +223,23 @@ class CompositeKernelExpandedScorePT(EnhancedSamplingBias):
         *,
         cv_names: tuple[str, ...] | None = None,
         device: str = "cpu",
-    ) -> CompositeKernelExpandedScorePT:
+    ) -> CompositeOpesBias:
         names = tuple(cv_names or state.get("cv_names") or ())
         kernel = TorchOPESBias.from_state_dict(state["kernel"], device=device)
-        expanded = TorchOPESExpandedScorePT.from_state_dict(
-            state["expanded"],
-            device=device,
+        mt_state = state.get("multithermal")
+        multithermal = (
+            None
+            if mt_state is None
+            else TorchOPESExpanded.from_state_dict(mt_state, device=device)
         )
-        return cls(kernel=kernel, expanded=expanded, cv_names=names)
+        return cls(
+            kernel=kernel,
+            multithermal=multithermal,
+            cv_names=names,
+            score_scale=float(state.get("score_scale", 1.0)),
+            noise_scale=float(state.get("noise_scale", 1.0)),
+        )
+
+
+#: Checkpoint / import alias. Rizzi OneOPES is this composite stack.
+CompositeOneOPESBias = CompositeOpesBias

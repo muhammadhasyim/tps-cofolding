@@ -90,3 +90,64 @@ def test_collapsed_placeholder_fails_sanity() -> None:
     ok, reason = native_geometry_sanity_check(collapsed, aa_topo)
     assert not ok
     assert "Rg" in reason or "pocket" in reason.lower()
+
+
+def _holo_overlay_native_ang() -> tuple[np.ndarray, object]:
+    """Map 7XLP onto the Boltz MEK1 structure (no live session)."""
+    from tps_cofolding.backends.boltz.cv_pose import build_pose_cv_indexer
+    from tps_cofolding.data.native_targets.bm_target_holo import (
+        map_heavy_coords_from_holo,
+        parse_pdb_holo_records,
+    )
+    from tps_cofolding.data.native_targets.bm_target_pdb import resolve_bm_pdb_text
+    from tps_cofolding.io.boltz_npz_export import load_topo
+
+    topo = Path(
+        "cache/boltz_prep/hero/boltz_prep_mek1_fzc_7xlp/processed/structures/mek1_fzc_7xlp.npz"
+    )
+    structure, _ = load_topo(topo)
+    pdb_text = resolve_bm_pdb_text(
+        _7XLP,
+        use_pdbfixer=False,
+        keep_ligands=True,
+        remove_heterogens=False,
+    )
+    holo = parse_pdb_holo_records(_7XLP, pdb_text=pdb_text)
+    heavy, _n_miss, _keys, _ = map_heavy_coords_from_holo(
+        structure,
+        holo,
+        target_name="mek1_fzc_7xlp",
+    )
+    native = np.zeros((len(structure.atoms), 3), dtype=np.float64)
+    native[: int(heavy.shape[0])] = heavy
+    indexer = build_pose_cv_indexer(native, structure=structure)
+    return native, indexer
+
+
+@pytest.mark.skipif(not _7XLP.is_file(), reason="7XLP reference missing")
+def test_7xlp_overlay_self_cvs_are_native_pose() -> None:
+    """Protein-frame ligand RMSD is 0 on the overlay; pocket is a local shell."""
+    import torch
+
+    from tps_cofolding.backends.boltz.cv_pose import (
+        _ligand_pocket_distance_from_coords,
+        _ligand_pose_rmsd_from_coords,
+    )
+
+    native, indexer = _holo_overlay_native_ang()
+    ca = native[indexer.protein_ca_idx]
+    ca_rg = float(np.sqrt(np.mean(np.sum((ca - ca.mean(axis=0)) ** 2, axis=1))))
+    assert ca_rg > 10.0
+    assert 10 <= int(indexer.pocket_ca_idx.size) < 80
+    assert int(indexer.pocket_ca_idx.size) < 348
+
+    x = torch.as_tensor(native, dtype=torch.float64)
+    s1 = float(_ligand_pose_rmsd_from_coords(x, indexer))
+    s2 = float(_ligand_pocket_distance_from_coords(x, indexer))
+    lig_com = native[indexer.ligand_heavy_idx].mean(axis=0)
+    closest_ca = float(
+        np.linalg.norm(native[indexer.pocket_ca_idx] - lig_com, axis=1).min()
+    )
+    assert s1 == pytest.approx(0.0, abs=1e-6)
+    assert 0.2 < s2 < 2.0
+    assert closest_ca == pytest.approx(5.4, abs=0.3)

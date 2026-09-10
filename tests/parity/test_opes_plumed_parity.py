@@ -358,8 +358,8 @@ def test_save_load_roundtrip_adaptive_state(tmp_path: Path) -> None:
     bias.save_state(path)
     restored = TorchOPESBias.load_state(path, device="cpu")
     assert restored.adaptive_counter == bias.adaptive_counter
-    assert restored.av_cv.tolist() == pytest.approx(bias.av_cv.tolist())
-    assert restored.av_M2.tolist() == pytest.approx(bias.av_M2.tolist())
+    torch.testing.assert_close(restored.av_cv, bias.av_cv)
+    torch.testing.assert_close(restored.av_M2, bias.av_M2)
     assert restored.sigma_0.tolist() == pytest.approx(sigma_before.tolist())
 
 

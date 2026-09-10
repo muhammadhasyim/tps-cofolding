@@ -153,8 +153,8 @@ def test_degenerate_cell_recommends_a_tighter_target_kl() -> None:
     cells = [CellEss("boltz2", "mek1", 4000, 1e-4, 1e-9, 800, "degenerate")]
     cmd = retune_command(cells)
     assert cmd is not None
-    assert "generate_fdt_tempering_prod_yamls.py" in cmd
-    assert f"--target-kl {RETUNE_TARGET_KL}" in cmd
+    assert "plan_tempering_ladder" in cmd
+    assert f"target_kl={RETUNE_TARGET_KL}" in cmd
 
 
 def test_marginal_alone_does_not_trigger_a_retune() -> None:

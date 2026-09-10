@@ -17,7 +17,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid,
     fes_reweight_grid_kbt,
 )
-from tps_cofolding.evaluation.tps.replica_config import MW_MODE, PATH_TEMPERING_MODES
+from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 from tps_cofolding.physics.tilt import PathStatSums
 from tps_cofolding.utils.atomic_json import atomic_write_json
@@ -32,6 +32,7 @@ __all__ = [
     "has_score_tempering_metadata",
     "mbar_analysis_log_weights",
     "normalize_log_weights_per_replica",
+    "per_replica_composite_bias_kbt_fn",
     "OPES_POOLING_POLICIES",
     "pooled_fes_filename",
     "pooled_fes_out_path",
@@ -45,13 +46,15 @@ __all__ = [
     "write_pooled_reweight_fes",
 ]
 
-#: Pooled reweight-FES filename per replica mode. Every path-tempered ladder
-#: pools across rungs; ``fdt_tempering`` is a variance ladder and so shares the
-#: noise consumer's filename.
+#: Pooled reweight-FES filename per resolved preset. Aliases keep old dumps
+#: loading: ``fdt_tempering`` is the same seed law as ``noise``.
 _POOLED_FES_FILENAMES: dict[str, str] = {
+    "score": "all_replicas_score_reweight_fes.json",
     "score_tempering": "all_replicas_score_reweight_fes.json",
+    "noise": "all_replicas_noise_reweight_fes.json",
     "noise_tempering_edm": "all_replicas_noise_reweight_fes.json",
     "fdt_tempering": "all_replicas_noise_reweight_fes.json",
+    "joint": "all_replicas_joint_reweight_fes.json",
     "joint_tempering": "all_replicas_joint_reweight_fes.json",
     "mw": "all_replicas_mw_reweight_fes.json",
 }
@@ -99,6 +102,9 @@ class ReplicaCVSample:
     path_score_quadratic: float | None = None
     path_noise_dof: float | None = None
     walker_idx: int = 0
+    multithermal_bias_kbt: float | None = None
+    kernel_bias_kbt: float | None = None
+    frozen_total_bias_kbt: float | None = None
 
     @property
     def stat_sums(self) -> PathStatSums | None:
@@ -137,6 +143,9 @@ class Replica0Sample:
     path_score_quadratic: float | None = None
     path_noise_dof: float | None = None
     walker_idx: int = 0
+    multithermal_bias_kbt: float | None = None
+    kernel_bias_kbt: float | None = None
+    frozen_total_bias_kbt: float | None = None
 
 
 def _opt_float(value: Any) -> float | None:
@@ -167,6 +176,9 @@ def filter_replica_samples(
                 mean_plddt=item.mean_plddt,
                 ligand_iptm=item.ligand_iptm,
                 walker_idx=int(item.walker_idx),
+                multithermal_bias_kbt=item.multithermal_bias_kbt,
+                kernel_bias_kbt=item.kernel_bias_kbt,
+                frozen_total_bias_kbt=item.frozen_total_bias_kbt,
                 **{name: getattr(item, name) for name in PATH_STAT_FIELDS},
             )
         elif isinstance(item, dict):
@@ -190,6 +202,9 @@ def filter_replica_samples(
                 mean_plddt=float(mp) if mp is not None else None,
                 ligand_iptm=float(li) if li is not None else None,
                 walker_idx=int(item.get("walker_idx", 0)),
+                multithermal_bias_kbt=_opt_float(item.get("multithermal_bias_kbt")),
+                kernel_bias_kbt=_opt_float(item.get("kernel_bias_kbt")),
+                frozen_total_bias_kbt=_opt_float(item.get("frozen_total_bias_kbt")),
                 **{name: _opt_float(item.get(name)) for name in PATH_STAT_FIELDS},
             )
         else:
@@ -301,23 +316,25 @@ def resolve_pooling_policy(
 ) -> str:
     """Return the statistically valid SNIS pooling policy for a ladder.
 
-    Every :data:`PATH_TEMPERING_MODES` ladder except an ``mw`` ladder with
-    ``bias_sharing="per_group"`` runs one shared OPES kernel set across the
-    whole ladder -- rungs differ only through their ``(gamma, c, bias_scale)``
-    -- so a single global self-normalization over every rung's raw Girsanov
-    weight is a valid direct estimator: ``"opes_global"``. An ``mw`` ladder
-    with independent per-group kernels has no such common normalizer across
-    rungs (only within a group), so pooling naively there just hands whichever
-    rung sampled the least-visited region the same total mass as the rung that
-    carried the run -- the "equal-rung prior" this module used to apply
-    everywhere. The correct direct estimator in that case restricts to the
-    untempered group's own samples: ``"opes_r0"``, textbook single-state OPES
-    SNIS. Bias-only modes (not in :data:`PATH_TEMPERING_MODES`) never pool
-    across rungs at all, so they get ``"none"``.
+    Every :data:`PATH_TEMPERING_MODES` ladder with ``bias_sharing="global"``
+    runs one shared OPES kernel set across the whole ladder -- rungs differ
+    only through their ``(gamma, c, bias_scale)`` -- so a single global
+    self-normalization over every rung's raw Girsanov weight is a valid
+    direct estimator: ``"opes_global"``. Independent per-group kernels
+    (``bias_sharing="per_group"``, including paper OneOPES with
+    ``preset: score`` plus walker multiplicity) have no such common
+    normalizer across rungs (only within a group), so pooling naively there
+    just hands whichever rung sampled the least-visited region the same
+    total mass as the rung that carried the run -- the "equal-rung prior"
+    this module used to apply everywhere. The correct direct estimator in
+    that case restricts to the untempered group's own samples:
+    ``"opes_r0"``, textbook single-state OPES SNIS. Bias-only modes (not in
+    :data:`PATH_TEMPERING_MODES`) never pool across rungs at all, so they
+    get ``"none"``.
     """
     if tempering_mode not in PATH_TEMPERING_MODES:
         return "none"
-    if tempering_mode == MW_MODE and str(bias_sharing).strip().lower() == "per_group":
+    if str(bias_sharing).strip().lower() == "per_group":
         return "opes_r0"
     return "opes_global"
 
@@ -510,7 +527,7 @@ def reweight_log_weights_for_samples(
                 # An untempered base rung legitimately carries no weight; every
                 # other tempered rung must.
                 scale = row.replica_score_scale
-                base_rung = mode in {"score_tempering", "mw"} and (
+                base_rung = mode in {"score", "score_tempering", "mw"} and (
                     scale is None or abs(float(scale) - 1.0) <= 1e-12
                 )
                 if not base_rung:
@@ -520,12 +537,17 @@ def reweight_log_weights_for_samples(
                     )
             path_w = 0.0 if row.log_path_weight is None else float(row.log_path_weight)
             # Prefer static frozen bias for production reweighting when present.
-            bias_kbt = (
-                float(row.frozen_bias_kbt)
-                if row.frozen_bias_kbt is not None
-                else float(row.explore_bias_kbt)
-            )
-            weights.append(_scale(row.replica_idx) * bias_kbt + path_w)
+            if row.frozen_total_bias_kbt is not None:
+                bias_kbt = float(row.frozen_total_bias_kbt)
+                mt_kbt = 0.0
+            else:
+                bias_kbt = (
+                    float(row.frozen_bias_kbt)
+                    if row.frozen_bias_kbt is not None
+                    else float(row.explore_bias_kbt)
+                )
+                mt_kbt = float(row.multithermal_bias_kbt or 0.0)
+            weights.append(_scale(row.replica_idx) * bias_kbt + mt_kbt + path_w)
         log_w = np.asarray(weights, dtype=np.float64)
     else:
         log_w = np.asarray(
@@ -1048,3 +1070,26 @@ def write_pooled_reweight_fes(
         },
     )
     return fes_summary
+
+
+def per_replica_composite_bias_kbt_fn(
+    composites: Mapping[int, Any],
+    samples: Sequence[ReplicaCVSample],
+):
+    """Cross-evaluate each rung's local kernel + multithermal at every sample.
+
+    ``composites`` is ``replica_idx -> CompositeOpesBias``. Closed over
+    ``samples`` so each row's path sums can be rescored under that rung's
+    ``(gamma, c)``. Signature matches :data:`PerReplicaBiasKbtFn`.
+    """
+
+    def _fn(replica_idx: int, epoch: int, cv: np.ndarray) -> np.ndarray:
+        del epoch
+        bias = composites[int(replica_idx)]
+        out = np.empty(len(samples), dtype=np.float64)
+        for i, row in enumerate(samples):
+            kernel = float(bias.evaluate_kernel_kbt(cv[i]))
+            out[i] = kernel + float(bias.evaluate_multithermal_kbt(row.stat_sums))
+        return out
+
+    return _fn

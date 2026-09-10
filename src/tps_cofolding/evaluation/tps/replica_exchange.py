@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 import os
@@ -14,9 +15,22 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import torch
 
+from tps_cofolding.evaluation.tps.fkc_steer import (
+    frozen_steer_tail,
+    resolve_steer_bias,
+    steer_target_ndim,
+)
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
 from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
 from tps_cofolding.evaluation.tps.opes_steer_rn import make_steer_cv_fn, opes_steer_log_rn
+from tps_cofolding.evaluation.tps.particle_gibbs import (
+    csmc_replica_chunk_size,
+    csmc_suffix_update_batch,
+    format_csmc_cohort_log,
+    partition_csmc_cohorts,
+    require_csmc_split_wired,
+    resolve_replica_particle_n,
+)
 
 if TYPE_CHECKING:
     from tps_cofolding.physics.bias.walls import CompositeBias
@@ -41,8 +55,12 @@ from tps_cofolding.evaluation.tps.loop import (
 from tps_cofolding.evaluation.tps.deposit_journal import (
     DepositRecord,
     ExpandedObservationRecord,
+    MultithermalObservationRecord,
     append_deposit_records,
     append_expanded_observation_records,
+    append_multithermal_observation_records,
+    journal_raw_deposits,
+    replace_journal_with_live_kernels,
 )
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     PATH_STAT_FIELDS,
@@ -58,12 +76,14 @@ from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, Re
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.introspection import (
     as_composite_kernel_expanded_bias,
+    as_composite_oneopes_bias,
     as_expanded_score_pt_bias,
 )
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt
 from tps_cofolding.physics.tilt import (
     drift_shift_scale,
     joint_tempering_log_weight_from_sum_tensors,
+    joint_tempering_log_weight_from_sums,
 )
 
 logger = logging.getLogger(__name__)
@@ -227,6 +247,24 @@ class ScaledExploreBias:
             ],
         )
 
+    def evaluate_with_grad(
+        self,
+        coords: torch.Tensor,
+        cv_fn: Callable[[torch.Tensor], torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Delegate ``∇_x V`` to the unscaled inner CV kernel."""
+        inner = self.inner
+        fn = getattr(inner, "evaluate_with_grad", None)
+        if callable(fn):
+            return fn(coords, cv_fn)
+        kernel = getattr(inner, "kernel", None)
+        nested = getattr(kernel, "evaluate_with_grad", None)
+        if callable(nested):
+            return nested(coords, cv_fn)
+        raise ValueError(
+            "opes_steer_lambda > 0 requires a torch OPES bias with evaluate_with_grad",
+        )
+
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         self.inner.update(cv_committed, mc_step)
 
@@ -304,6 +342,8 @@ class OneOPESRunState:
     #: Parallel sidecar for ``opes_expanded_score_pt``: one row per path
     #: observation, ``v(S)`` evaluated before that tick's DeltaF update.
     expanded_journal: list[ExpandedObservationRecord] = field(default_factory=list)
+    #: Sidecar for paper-faithful composite multithermal observations.
+    multithermal_journal: list[MultithermalObservationRecord] = field(default_factory=list)
 
 
 @runtime_checkable
@@ -415,6 +455,21 @@ def _aux_values_from_cv(
     return out or None
 
 
+def _path_weight_surrogate(
+    path: TPSPath,
+    score_scale: float,
+    noise_scale: float,
+) -> float:
+    """Scalar energy analogue ``u = -log W`` at ``(score_scale, noise_scale)``."""
+    return -float(
+        joint_tempering_log_weight_from_sums(
+            _path_stat_sums(path),
+            score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
+        ),
+    )
+
+
 def _bias_energy(
     bias: EnhancedSamplingBias | None,
     cv: CVValue | None,
@@ -422,9 +477,13 @@ def _bias_energy(
     energy: float | None = None,
     aux_values: dict[str, float] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
+    sums: Any | None = None,
 ) -> float:
     if bias is None or cv is None:
         return 0.0
+    composite = as_composite_oneopes_bias(bias)
+    if composite is not None:
+        return float(composite.evaluate(cv, sums=sums))
     if _is_plumed_composite_bias(bias):
         return float(
             bias.evaluate(cv, energy=energy, aux_values=aux_values),  # type: ignore[attr-defined]
@@ -512,7 +571,7 @@ def _explore_bias_kbt_from_cv(
 ) -> tuple[tuple[float, ...], float]:
     """Instantaneous bias from a precomputed CV (explore V/kBT + aux restraints).
 
-    Auxiliary harmonic umbrellas (``cv_umbrella``) must be included so
+    Auxiliary harmonic restraints (``bias.method: restraint``) must be included so
     ``log w = explore_bias_kbt (+ path weight)`` recovers the model marginal.
     """
     cv_leading = _leading_cv_for_bias(cv_full, leading_ndim=leading_ndim)
@@ -818,6 +877,18 @@ def _record_replica_sample(
         leading_ndim=leading_ndim,
         cv_full=cv_full,
     )
+    composite = as_composite_oneopes_bias(replica.explore_bias)
+    kernel_kbt = None
+    mt_kbt = 0.0
+    if composite is not None:
+        kernel_kbt = composite.evaluate_kernel_kbt(
+            _leading_cv_for_bias(cv_full if cv_full is not None else cv_tuple, leading_ndim=leading_ndim),
+        )
+        mt_kbt = composite.evaluate_multithermal_kbt(_path_stat_sums(replica.path))
+    frozen = _frozen_bias_kbt_if_static(
+        replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
+    )
+    frozen_total = None if frozen is None else float(frozen) + float(mt_kbt)
     out.append(
         ReplicaCVSample(
             replica_idx=int(replica_idx),
@@ -829,10 +900,11 @@ def _record_replica_sample(
             ),
             replica_score_scale=float(replica.config.score_scale),
             tempering_mode=tempering_mode,
-            frozen_bias_kbt=_frozen_bias_kbt_if_static(
-                replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
-            ),
+            frozen_bias_kbt=frozen,
             walker_idx=int(replica.walker_idx),
+            multithermal_bias_kbt=float(mt_kbt),
+            kernel_bias_kbt=kernel_kbt,
+            frozen_total_bias_kbt=frozen_total,
             **_path_stat_fields(replica),
         ),
     )
@@ -859,6 +931,18 @@ def _record_replica0_sample(
         leading_ndim=leading_ndim,
         cv_full=cv_full,
     )
+    composite = as_composite_oneopes_bias(replica.explore_bias)
+    kernel_kbt = None
+    mt_kbt = 0.0
+    if composite is not None:
+        kernel_kbt = composite.evaluate_kernel_kbt(
+            _leading_cv_for_bias(cv_tuple, leading_ndim=leading_ndim),
+        )
+        mt_kbt = composite.evaluate_multithermal_kbt(_path_stat_sums(replica.path))
+    frozen = _frozen_bias_kbt_if_static(
+        replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
+    )
+    frozen_total = None if frozen is None else float(frozen) + float(mt_kbt)
     out.append(
         Replica0Sample(
             mc_step=int(mc_step),
@@ -869,13 +953,14 @@ def _record_replica0_sample(
             ),
             replica_score_scale=float(replica.config.score_scale),
             tempering_mode=tempering_mode,
-            frozen_bias_kbt=_frozen_bias_kbt_if_static(
-                replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
-            ),
+            frozen_bias_kbt=frozen,
             clash_count=clash_count,
             mean_plddt=mean_plddt,
             ligand_iptm=ligand_iptm,
             walker_idx=int(replica.walker_idx),
+            multithermal_bias_kbt=float(mt_kbt),
+            kernel_bias_kbt=kernel_kbt,
+            frozen_total_bias_kbt=frozen_total,
             **_path_stat_fields(replica),
         ),
     )
@@ -890,8 +975,10 @@ def replica_total_bias(
     shared_explore_bias: EnhancedSamplingBias | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
+    path: TPSPath | None = None,
 ) -> float:
     """Return V_i^TOT(x) (explore + auxiliary) for isothermal OneOPES Eq. 3 exchange."""
+    sums = None if path is None else _path_stat_sums(path)
     return _replica_total_bias_from_cv(
         replica,
         cv_fn(x),
@@ -899,6 +986,7 @@ def replica_total_bias(
         shared_explore_bias=shared_explore_bias,
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
+        sums=sums,
     )
 
 
@@ -910,6 +998,7 @@ def _replica_total_bias_from_cv(
     shared_explore_bias: EnhancedSamplingBias | None = None,
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
+    sums: Any | None = None,
 ) -> float:
     """``replica_total_bias`` after the CV of ``x`` has already been evaluated."""
     n_leading = leading_ndim
@@ -934,6 +1023,7 @@ def _replica_total_bias_from_cv(
             bias_cv,
             aux_values=aux_values,
             evaluate_fn=evaluate_fn,
+            sums=sums,
         )
     return total
 
@@ -1044,24 +1134,28 @@ def attempt_replica_swap(
         shared_explore_bias=explore_bias,
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
+        path=left.path,
     )
     u_left_at_right = replica_total_bias(
         left, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
         shared_explore_bias=explore_bias,
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
+        path=right.path,
     )
     u_right_at_left = replica_total_bias(
         right, x_left, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
         shared_explore_bias=explore_bias,
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
+        path=left.path,
     )
     u_right_at_right = replica_total_bias(
         right, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
         shared_explore_bias=explore_bias,
         leading_ndim=leading_ndim,
         aux_cv_names=aux_cv_names,
+        path=right.path,
     )
     log_accept = beta * (
         -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
@@ -1082,6 +1176,8 @@ def attempt_replica_swap(
     if accepted:
         left.path, right.path = right.path, left.path
         left.cv_committed, right.cv_committed = right.cv_committed, left.cv_committed
+        _notify_explore_walker_discontinuity(left.explore_bias, left.walker_idx)
+        _notify_explore_walker_discontinuity(right.explore_bias, right.walker_idx)
 
     return accepted, log_accept
 
@@ -1205,6 +1301,26 @@ def _unwrap_explore(bias: EnhancedSamplingBias | None) -> EnhancedSamplingBias |
     return bias
 
 
+def _notify_explore_walker_discontinuity(
+    bias: EnhancedSamplingBias | None,
+    walker_idx: int,
+) -> None:
+    """Recenter adaptive σ after an accepted path swap (do not add the jump to M2)."""
+    inner = _unwrap_explore(bias)
+    if inner is None:
+        return
+    fn = getattr(inner, "notify_walker_discontinuity", None)
+    if callable(fn):
+        fn(int(walker_idx))
+        return
+    for attr in ("kernel", "main", "inner"):
+        nested = getattr(inner, attr, None)
+        nested_fn = getattr(nested, "notify_walker_discontinuity", None)
+        if callable(nested_fn):
+            nested_fn(int(walker_idx))
+            return
+
+
 def _bias_value_tensor(
     bias: EnhancedSamplingBias | None,
     cv: torch.Tensor,
@@ -1263,6 +1379,53 @@ def _bias_swap_log_accepts(
         dim=0,
     )
     cvs_batch = _cv_batch(cv_fn, terminals)
+    if any(
+        as_composite_oneopes_bias(
+            explore_bias if explore_bias is not None else rep.explore_bias,
+        )
+        is not None
+        for rep in replicas
+    ):
+        values: list[torch.Tensor] = []
+        for a, b in pairs:
+            left = replicas[a]
+            right = replicas[b]
+            sums_l = _path_stat_sums(left.path)
+            sums_r = _path_stat_sums(right.path)
+            u_ll = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    left, cvs_batch[a], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_l,
+                ),
+                device=cvs_batch.device,
+            )
+            u_lr = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    left, cvs_batch[b], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_r,
+                ),
+                device=cvs_batch.device,
+            )
+            u_rl = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    right, cvs_batch[a], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_l,
+                ),
+                device=cvs_batch.device,
+            )
+            u_rr = _as_bias_value_tensor(
+                _replica_total_bias_from_cv(
+                    right, cvs_batch[b], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_r,
+                ),
+                device=cvs_batch.device,
+            )
+            values.append((-u_lr + u_ll - u_rl + u_rr) / float(left.config.kbt))
+        return torch.stack(values)
     left_idx = torch.tensor(
         [int(a) for a, _ in pairs], dtype=torch.long, device=cvs_batch.device,
     )
@@ -1502,6 +1665,8 @@ def attempt_replica_swaps_batched(
                 right.cv_committed,
                 left.cv_committed,
             )
+            _notify_explore_walker_discontinuity(left.explore_bias, left.walker_idx)
+            _notify_explore_walker_discontinuity(right.explore_bias, right.walker_idx)
         results.append((pair, bool(acc), float(log_accept)))
     return results
 
@@ -1639,8 +1804,9 @@ def can_batch_cross_replica_shoots(
 ) -> bool:
     """True when one round can use a single batched ``generate_suffix``.
 
-    Requires walker dim 1, no auxiliary biases, and at least two replicas with
-    matching path lengths and identical noise scales. Score-scale ladders are
+    Requires walker dim 1 and at least two replicas with matching path
+    lengths and identical noise scales. Auxiliary MultiCV biases are
+    CV-space only and do not block batching. Score-scale ladders are
     allowed: ``generate_suffix`` receives a per-row ``γ`` vector.
 
     ``reshuffle_prob`` is accepted for API compatibility but ignored here:
@@ -1681,8 +1847,6 @@ def can_batch_cross_replica_shoots(
         if replica.path.trajectory.shape[1] != 1:
             return False
         if replica.path.n_steps != L0:
-            return False
-        if replica.auxiliary_biases:
             return False
     return True
 
@@ -1870,6 +2034,58 @@ def batched_deposit_slots(replicas: Sequence[ReplicaState]) -> frozenset[int]:
     )
 
 
+def _journal_replica_indices(
+    kept: Sequence[ReplicaState],
+    slots: Sequence[int] | None,
+) -> tuple[int, ...]:
+    out: list[int] = []
+    for i, rep in enumerate(kept):
+        slot = int(slots[i]) if slots is not None and i < len(slots) else i
+        group = getattr(rep, "group_idx", None)
+        out.append(int(group) if group is not None else slot)
+    return tuple(out)
+
+
+def _record_kernel_journal(
+    journal: list[DepositRecord] | None,
+    *,
+    inner: Any,
+    kept: Sequence[ReplicaState],
+    slots: Sequence[int] | None,
+    mc_step: int,
+    height_scales: torch.Tensor | None,
+    leading_ndim: int | None,
+    deposit_weight_branch: str | None = None,
+    after_update: bool,
+) -> None:
+    """Raw walker rows only when merge is off; otherwise snapshot the live bank."""
+    if journal is None:
+        return
+    raw = journal_raw_deposits(inner)
+    if raw and not after_update:
+        append_deposit_records(
+            journal,
+            kept=kept,
+            slots=slots,
+            mc_step=mc_step,
+            height_scales=height_scales,
+            leading_ndim=leading_ndim,
+            inner=inner,
+            deposit_weight_branch=deposit_weight_branch,
+        )
+        return
+    if (not raw) and after_update:
+        replace_journal_with_live_kernels(
+            journal,
+            inner,
+            replica_indices=_journal_replica_indices(kept, slots),
+            mc_step=mc_step,
+            kept=kept,
+            leading_ndim=leading_ndim,
+            deposit_weight_branch=deposit_weight_branch,
+        )
+
+
 def _journal_and_update_single(
     journal: list[DepositRecord] | None,
     *,
@@ -1879,20 +2095,61 @@ def _journal_and_update_single(
     cv: CVValue,
     mc_step: int,
     leading_ndim: int | None,
+    multithermal_journal: list[MultithermalObservationRecord] | None = None,
+    deposit_weight_branch: str | None = None,
 ) -> None:
     """Record one single-slot deposit, then call ``bias.update`` unchanged."""
     kept = replica if replica.cv_committed is not None else replace(replica, cv_committed=cv)
     inner = _unwrap_explore(bias)
-    append_deposit_records(
+    composite = as_composite_oneopes_bias(inner)
+    kernel = composite.kernel if composite is not None else (inner if inner is not None else bias)
+    _record_kernel_journal(
         journal,
+        inner=kernel,
         kept=(kept,),
         slots=(int(slot),),
         mc_step=mc_step,
         height_scales=None,
         leading_ndim=leading_ndim,
-        inner=inner if inner is not None else bias,
+        deposit_weight_branch=deposit_weight_branch,
+        after_update=False,
     )
+    if composite is not None:
+        append_multithermal_observation_records(
+            multithermal_journal,
+            kept=(kept,),
+            slots=(int(slot),),
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+            bias=composite.multithermal,
+            score_scale=float(composite.score_scale),
+            noise_scale=float(composite.noise_scale),
+        )
+        composite.update(cv, mc_step, sums_committed=_path_stat_sums(replica.path))
+        _record_kernel_journal(
+            journal,
+            inner=kernel,
+            kept=(kept,),
+            slots=(int(slot),),
+            mc_step=mc_step,
+            height_scales=None,
+            leading_ndim=leading_ndim,
+            deposit_weight_branch=deposit_weight_branch,
+            after_update=True,
+        )
+        return
     bias.update(cv, mc_step)
+    _record_kernel_journal(
+        journal,
+        inner=kernel,
+        kept=(kept,),
+        slots=(int(slot),),
+        mc_step=mc_step,
+        height_scales=None,
+        leading_ndim=leading_ndim,
+        deposit_weight_branch=deposit_weight_branch,
+        after_update=True,
+    )
 
 
 def _deposit_one_bucket(
@@ -1908,6 +2165,7 @@ def _deposit_one_bucket(
     mbar_live_overlap_min: float = 0.0,
     deposit_journal: list[DepositRecord] | None = None,
     expanded_journal: list[ExpandedObservationRecord] | None = None,
+    multithermal_journal: list[MultithermalObservationRecord] | None = None,
 ) -> str:
     """Deposit one bucket's committed CVs into its shared bias in one call."""
     members = [replicas[int(slot)] for slot in bucket]
@@ -1947,29 +2205,45 @@ def _deposit_one_bucket(
                     ess_min=float(mbar_live_ess_min),
                     overlap_min=float(mbar_live_overlap_min),
                 )
-            append_deposit_records(
+            _record_kernel_journal(
                 deposit_journal,
+                inner=composite.kernel,
                 kept=kept,
                 slots=kept_slots,
                 mc_step=mc_step,
                 height_scales=height_scales,
                 leading_ndim=leading_ndim,
-                inner=composite.kernel,
+                deposit_weight_branch=branch,
+                after_update=False,
             )
-            append_expanded_observation_records(
-                expanded_journal,
-                kept=members,
-                slots=bucket,
+            append_multithermal_observation_records(
+                multithermal_journal,
+                kept=kept,
+                slots=kept_slots,
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
-                bias=composite.expanded,
+                bias=composite.multithermal,
+                score_scale=float(composite.score_scale),
+                noise_scale=float(composite.noise_scale),
             )
-            sums_batch = [_path_stat_sums(replicas[int(slot)].path) for slot in bucket]
+            sums_batch = [_path_stat_sums(rep.path) for rep in kept]
             composite.update_batch(
                 cv_batch,
                 mc_step,
                 sums_batch=sums_batch,
                 height_scales=height_scales,
+                walker_ids=[int(rep.walker_idx) for rep in kept],
+            )
+            _record_kernel_journal(
+                deposit_journal,
+                inner=composite.kernel,
+                kept=kept,
+                slots=kept_slots,
+                mc_step=mc_step,
+                height_scales=height_scales,
+                leading_ndim=leading_ndim,
+                deposit_weight_branch=branch,
+                after_update=True,
             )
         return branch
 
@@ -2029,25 +2303,42 @@ def _deposit_one_bucket(
             overlap_min=float(mbar_live_overlap_min),
         )
 
-    append_deposit_records(
+    _record_kernel_journal(
         deposit_journal,
+        inner=inner,
         kept=kept,
         slots=kept_slots,
         mc_step=mc_step,
         height_scales=height_scales,
         leading_ndim=leading_ndim,
-        inner=inner,
+        after_update=False,
     )
 
     update_batch = getattr(inner, "update_batch", None)
     if callable(update_batch):
-        update_batch(cv_batch, mc_step, height_scales=height_scales)
+        batch_kwargs: dict[str, Any] = {"height_scales": height_scales}
+        try:
+            if "walker_ids" in inspect.signature(update_batch).parameters:
+                batch_kwargs["walker_ids"] = [int(rep.walker_idx) for rep in kept]
+        except (TypeError, ValueError):
+            pass
+        update_batch(cv_batch, mc_step, **batch_kwargs)
     else:
         for i, row in enumerate(cv_batch):
             scale = 1.0
             if height_scales is not None:
                 scale = float(height_scales[i].reshape(()).item())
             inner.update(row, mc_step, height_scale=scale)
+    _record_kernel_journal(
+        deposit_journal,
+        inner=inner,
+        kept=kept,
+        slots=kept_slots,
+        mc_step=mc_step,
+        height_scales=height_scales,
+        leading_ndim=leading_ndim,
+        after_update=True,
+    )
     return branch
 
 
@@ -2063,6 +2354,7 @@ def _deposit_by_bias_group(
     mbar_live_overlap_min: float = 0.0,
     deposit_journal: list[DepositRecord] | None = None,
     expanded_journal: list[ExpandedObservationRecord] | None = None,
+    multithermal_journal: list[MultithermalObservationRecord] | None = None,
 ) -> str:
     """Deposit each multi-walker bias bucket once via ``update_batch``.
 
@@ -2088,6 +2380,7 @@ def _deposit_by_bias_group(
             mbar_live_overlap_min=mbar_live_overlap_min,
             deposit_journal=deposit_journal,
             expanded_journal=expanded_journal,
+            multithermal_journal=multithermal_journal,
         )
     if not _SHARED_BATCH_DEPOSIT_LOGGED:
         logger.info(
@@ -2119,6 +2412,7 @@ def _deposit_shared_from_state(
             mbar_live_overlap_min=state.mbar_live_overlap_min,
             deposit_journal=state.deposit_journal,
             expanded_journal=state.expanded_journal,
+            multithermal_journal=state.multithermal_journal,
         )
 
 
@@ -2359,18 +2653,17 @@ def _batched_tube_step_eps_overrides(
 
 def _frozen_steer_tail(rep: ReplicaState, *, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Committed ``pocket_plddt`` (last CV component), or zero if missing."""
-    committed = rep.cv_committed
-    if committed is None:
-        return torch.zeros((), device=device, dtype=dtype)
-    tail = torch.as_tensor(committed, device=device, dtype=dtype).reshape(-1)
-    if tail.numel() == 0:
-        return torch.zeros((), device=device, dtype=dtype)
-    return tail[-1]
+    return frozen_steer_tail(rep.cv_committed, device=device, dtype=dtype)
 
 
 def _steer_target_ndim(bias: EnhancedSamplingBias | None) -> int | None:
-    ndim = getattr(bias, "ndim", None)
-    return int(ndim) if ndim is not None else None
+    return steer_target_ndim(bias)
+
+
+def _resolved_steer_biases(
+    shooting_biases: Sequence[EnhancedSamplingBias | None],
+) -> list[Any]:
+    return [resolve_steer_bias(bias)[0] for bias in shooting_biases]
 
 
 def _steer_cv_for_replica(
@@ -2399,7 +2692,7 @@ def _tube_steer_guide_fn(
     """One batched ``guide_fn``; per-row when replica biases are distinct."""
     if float(lambda_t) <= 0.0:
         return None
-    inners = [_unwrap_explore(bias) for bias in shooting_biases]
+    inners = _resolved_steer_biases(shooting_biases)
     if not any(b is not None and hasattr(b, "evaluate_with_grad") for b in inners):
         return None
     device = replicas[0].path.trajectory.device
@@ -2508,7 +2801,7 @@ def _tube_steer_log_rn_delta_all(
     zero = torch.zeros(n, dtype=torch.float64)
     if n == 0 or float(lambda_t) <= 0.0:
         return zero
-    inners = [_unwrap_explore(bias) for bias in shooting_biases]
+    inners = _resolved_steer_biases(shooting_biases)
     noise = [float(rep.config.noise_scale) for rep in replicas]
     shared = (
         inners[0] is not None
@@ -2568,7 +2861,7 @@ def _tube_steer_log_rn_delta_all(
             noise_scale=float(rep.config.noise_scale),
         )
         for r_idx, (rep, bias) in enumerate(
-            zip(replicas, shooting_biases, strict=True),
+            zip(replicas, inners, strict=True),
         )
     ]
     return torch.tensor(rows, dtype=torch.float64)
@@ -2697,6 +2990,7 @@ def _tube_replicas_cross_batched(
                     cv=_leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
                     mc_step=mc_step,
                     leading_ndim=leading_ndim,
+                    multithermal_journal=state.multithermal_journal,
                 )
             _record_shoot_event(
                 state,
@@ -2781,6 +3075,7 @@ def _tube_replicas_cross_batched(
                 cv=cv_dep,
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
+                multithermal_journal=state.multithermal_journal,
             )
         _record_shoot_event(
             state,
@@ -2789,6 +3084,210 @@ def _tube_replicas_cross_batched(
             accepted=accepted,
             log_ratio=float(log_ratios[r_idx]),
             move="tube",
+        )
+    if deposit_bias and batched_slots:
+        _deposit_shared_from_state(
+            state,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+        )
+
+
+def _deposit_after_csmc_cohorts(
+    state: OneOPESRunState,
+    *,
+    shooting_biases: Sequence[EnhancedSamplingBias | None],
+    batched_slots: Any,
+    mc_step: int,
+    leading_ndim: int | None,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+) -> None:
+    """One explore deposit after every cSMC cohort has committed its path."""
+    for r_idx, (rep, bias) in enumerate(zip(state.replicas, shooting_biases, strict=True)):
+        if bias is None or r_idx in batched_slots:
+            continue
+        committed = rep.cv_committed
+        if committed is None:
+            committed = cv_fn(rep.path.terminal)
+            if not isinstance(committed, torch.Tensor):
+                committed = torch.as_tensor(committed, dtype=torch.float64)
+            rep.cv_committed = committed
+        cv_dep = (
+            _leading_cv_for_bias(committed, leading_ndim=leading_ndim)
+            if isinstance(committed, torch.Tensor)
+            else committed
+        )
+        _journal_and_update_single(
+            state.deposit_journal,
+            replica=rep,
+            slot=r_idx,
+            bias=bias,
+            cv=cv_dep,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+            multithermal_journal=state.multithermal_journal,
+        )
+    if batched_slots:
+        _deposit_shared_from_state(
+            state,
+            mc_step=mc_step,
+            leading_ndim=leading_ndim,
+        )
+    for rep in state.replicas:
+        if not rep.auxiliary_biases:
+            continue
+        committed_full = rep.cv_committed
+        if committed_full is None:
+            committed_full = cv_fn(rep.path.terminal)
+            if not isinstance(committed_full, torch.Tensor):
+                committed_full = torch.as_tensor(committed_full, dtype=torch.float64)
+            rep.cv_committed = committed_full
+        for aux in rep.auxiliary_biases:
+            aux.update(committed_full, mc_step)
+
+
+def _csmc_replicas_cross_batched(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    kernel: TPSForwardKernel,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    rng: random.Random,
+    basin_fn: Callable[[torch.Tensor], bool] | None,
+    reactivity_fn: Callable[[list[float]], bool] | None,
+    leading_ndim: int | None,
+    shoot_index: int,
+    deposit_bias: bool,
+    opes_steer_lambda: float,
+    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
+    particle_gibbs_n: int,
+    particle_gibbs_resample: str,
+    shooting_biases: Sequence[EnhancedSamplingBias | None],
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+    batched_slots: Any,
+    move: str,
+    slot_indices: Sequence[int] | None = None,
+) -> None:
+    """Particle-Gibbs cSMC shoot: one legal draw per replica, no extra MH."""
+    replicas = state.replicas
+    slots = tuple(range(len(replicas)) if slot_indices is None else slot_indices)
+    n_r = len(slots)
+    n_p = int(particle_gibbs_n)
+    cohort = [replicas[i] for i in slots]
+    if any(rep.path.step_eps is None for rep in cohort):
+        raise ValueError(
+            "particle_gibbs_n >= 2 requires path.step_eps "
+            "(stochastic_heun residual replay)",
+        )
+    device = replicas[0].path.trajectory.device
+    k = int(shoot_index)
+    cap = cross_replica_shoot_batch_cap()
+    chunk_r = csmc_replica_chunk_size(n_p, cap)
+    if int(mc_step) <= 1:
+        logger.info(
+            "OneOPES: Particle Gibbs cSMC (n_replicas=%s n_particles=%s "
+            "batch_cap=%s replica_chunk=%s particle_rows=%s)",
+            n_r,
+            n_p,
+            cap,
+            chunk_r,
+            min(chunk_r, n_r) * n_p,
+        )
+    used_cv = steer_cv_fn if steer_cv_fn is not None else cv_fn
+
+    cv_old_by_slot: dict[int, torch.Tensor] = {}
+    for r_idx in slots:
+        rep = replicas[r_idx]
+        bias = shooting_biases[r_idx]
+        if bias is None:
+            cv_old_by_slot[r_idx] = torch.zeros(1, device=device, dtype=torch.float64)
+            continue
+        if rep.cv_committed is None:
+            rep.cv_committed = cv_fn(rep.path.terminal)
+        cv_t = rep.cv_committed
+        if not isinstance(cv_t, torch.Tensor):
+            cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=device)
+        cv_old_by_slot[r_idx] = cv_t.reshape(-1).to(device=device, dtype=torch.float64)
+
+    drawn_by_slot: dict[int, TPSPath | None] = {}
+    for start in range(0, n_r, chunk_r):
+        end = min(start + chunk_r, n_r)
+        chunk_slots = slots[start:end]
+        chunk_reps = [replicas[i] for i in chunk_slots]
+        chunk_biases = [shooting_biases[i] for i in chunk_slots]
+        chunk_guide = _tube_steer_guide_fn(
+            chunk_reps,
+            chunk_biases,
+            cv_fn=cv_fn,
+            steer_cv_fn=steer_cv_fn,
+            lambda_t=float(opes_steer_lambda),
+            sigmas=replicas[0].path.sigmas,
+        )
+        idx = torch.tensor(chunk_slots, device=score_scale.device, dtype=torch.long)
+        chunk_drawn = csmc_suffix_update_batch(
+            kernel,
+            [rep.path for rep in chunk_reps],
+            shoot_index=k,
+            n_particles=n_p,
+            resample=str(particle_gibbs_resample),
+            opes_biases=chunk_biases,
+            cv_fn=cv_fn,
+            steer_cv_fn=used_cv,
+            opes_steer_lambda=float(opes_steer_lambda),
+            noise_scales=noise_scale[idx],
+            score_scales=score_scale[idx],
+            rng=rng,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+            guide_fn=chunk_guide,
+            auxiliary_biases=[list(rep.auxiliary_biases) for rep in chunk_reps],
+        )
+        for slot, drawn in zip(chunk_slots, chunk_drawn, strict=True):
+            drawn_by_slot[slot] = drawn
+
+    for r_idx in slots:
+        rep = replicas[r_idx]
+        bias = shooting_biases[r_idx]
+        drawn = drawn_by_slot[r_idx]
+        accepted = drawn is not None
+        if accepted:
+            assert drawn is not None
+            rep.path = drawn
+            if bias is not None:
+                cv_new = cv_fn(drawn.terminal)
+                if isinstance(cv_new, torch.Tensor):
+                    rep.cv_committed = cv_new
+                else:
+                    rep.cv_committed = torch.as_tensor(
+                        cv_new, dtype=torch.float64, device=device,
+                    )
+        if deposit_bias and bias is not None and r_idx not in batched_slots:
+            committed = rep.cv_committed
+            if committed is None:
+                committed = cv_old_by_slot[r_idx]
+            cv_dep = (
+                _leading_cv_for_bias(committed, leading_ndim=leading_ndim)
+                if isinstance(committed, torch.Tensor)
+                else committed
+            )
+            _journal_and_update_single(
+                state.deposit_journal,
+                replica=rep,
+                slot=r_idx,
+                bias=bias,
+                cv=cv_dep,
+                mc_step=mc_step,
+                leading_ndim=leading_ndim,
+                multithermal_journal=state.multithermal_journal,
+            )
+        _record_shoot_event(
+            state,
+            mc_step=mc_step,
+            replica_idx=r_idx,
+            accepted=accepted,
+            log_ratio=0.0 if accepted else float("-inf"),
+            move=move,
         )
     if deposit_bias and batched_slots:
         _deposit_shared_from_state(
@@ -2812,6 +3311,12 @@ def _shoot_replicas_cross_batched(
     shoot_index_config: ShootIndexConfig | None = None,
     reshuffle: bool = False,
     deposit_bias: bool = True,
+    opes_steer_lambda: float = 0.0,
+    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
 ) -> None:
     """One shared shoot index ``k``; one batched suffix (or full path) for all replicas."""
     global _BATCHED_REPLICA_SHOOT_LOGGED
@@ -2840,6 +3345,9 @@ def _shoot_replicas_cross_batched(
     )
     _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
     _master_seed = int(_raw_seed) if _raw_seed else None
+    shooting_biases = [
+        _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
+    ]
     if reshuffle:
         k = 0
         suffix = _generate_path_chunked(
@@ -2865,10 +3373,69 @@ def _shoot_replicas_cross_batched(
             if L > 1
             else max(L, 0)
         )
+        cohorts = partition_csmc_cohorts(
+            replicas,
+            n=int(particle_gibbs_n),
+            n_r0=particle_gibbs_n_r0,
+            n_hot=particle_gibbs_n_hot,
+        )
+        if cohorts:
+            require_csmc_split_wired(
+                replicas,
+                n=int(particle_gibbs_n),
+                n_r0=particle_gibbs_n_r0,
+                n_hot=particle_gibbs_n_hot,
+            )
+            if int(mc_step) <= 1:
+                logger.info(
+                    "Particle Gibbs cSMC cohorts: %s",
+                    format_csmc_cohort_log(replicas, cohorts),
+                )
+            for n_p, slots in cohorts:
+                _csmc_replicas_cross_batched(
+                    state,
+                    mc_step=mc_step,
+                    kernel=kernel,
+                    cv_fn=cv_fn,
+                    rng=rng,
+                    basin_fn=basin_fn,
+                    reactivity_fn=reactivity_fn,
+                    leading_ndim=leading_ndim,
+                    shoot_index=k,
+                    deposit_bias=False,
+                    opes_steer_lambda=opes_steer_lambda,
+                    steer_cv_fn=steer_cv_fn,
+                    particle_gibbs_n=int(n_p),
+                    particle_gibbs_resample=str(particle_gibbs_resample),
+                    shooting_biases=shooting_biases,
+                    score_scale=score_scale,
+                    noise_scale=noise_scale,
+                    batched_slots=batched_slots,
+                    move=move,
+                    slot_indices=slots,
+                )
+            if deposit_bias:
+                _deposit_after_csmc_cohorts(
+                    state,
+                    shooting_biases=shooting_biases,
+                    batched_slots=batched_slots,
+                    mc_step=mc_step,
+                    leading_ndim=leading_ndim,
+                    cv_fn=cv_fn,
+                )
+            return
 
         x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
         score_scale = score_scale.to(device=x_k.device)
         noise_scale = noise_scale.to(device=x_k.device)
+        guide_fn = _tube_steer_guide_fn(
+            replicas,
+            shooting_biases,
+            cv_fn=cv_fn,
+            steer_cv_fn=steer_cv_fn,
+            lambda_t=float(opes_steer_lambda),
+            sigmas=replicas[0].path.sigmas,
+        )
         suffix = _generate_suffix_chunked(
             kernel,
             x_k,
@@ -2877,6 +3444,7 @@ def _shoot_replicas_cross_batched(
             noise_scale=noise_scale,
             mc_step=mc_step,
             master_seed=_master_seed,
+            guide_fn=guide_fn,
         )
         suffix_sigmas = _sigmas_list(suffix)
         prefix_sigmas = _sigmas_list(replicas[0].path)
@@ -2886,10 +3454,6 @@ def _shoot_replicas_cross_batched(
             f"batched generate_{'path' if reshuffle else 'suffix'} returned walker dim "
             f"{suffix.trajectory.shape[1]} != n_replicas {r}",
         )
-
-    shooting_biases = [
-        _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
-    ]
 
     reactive = _is_reactive(
         candidate_sigmas,
@@ -2929,6 +3493,7 @@ def _shoot_replicas_cross_batched(
                     cv=_leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
                     mc_step=mc_step,
                     leading_ndim=leading_ndim,
+                    multithermal_journal=state.multithermal_journal,
                 )
             _record_shoot_event(
                 state,
@@ -2994,6 +3559,20 @@ def _shoot_replicas_cross_batched(
                 cv_new,
                 leading_ndim=leading_ndim,
             )
+        if float(opes_steer_lambda) > 0.0 and not reshuffle:
+            rn_delta = _tube_steer_log_rn_delta_all(
+                replicas=replicas,
+                candidates=candidates,
+                shooting_biases=shooting_biases,
+                cv_fn=cv_fn,
+                steer_cv_fn=steer_cv_fn,
+                lambda_t=float(opes_steer_lambda),
+                shoot_index=k,
+                device=x_k.device,
+            )
+            factors = factors * torch.exp(
+                rn_delta.to(device=factors.device, dtype=factors.dtype),
+            )
         metro, log_ratio_t = _metropolis_mask(factors, rng)
         basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
         accepted_t = metro & basin_t
@@ -3026,6 +3605,7 @@ def _shoot_replicas_cross_batched(
                 cv=cv_dep,
                 mc_step=mc_step,
                 leading_ndim=leading_ndim,
+                multithermal_journal=state.multithermal_journal,
             )
         _record_shoot_event(
             state,
@@ -3421,6 +4001,10 @@ def advance_oneopes_round(
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
     rng: random.Random,
     collect_replica0_interval: int = 1,
     shared_explore: bool = False,
@@ -3539,6 +4123,10 @@ def advance_oneopes_round(
                 tube_config=tube_config,
                 opes_steer_lambda=opes_steer_lambda,
                 steer_cv_fn=steer_cv_fn,
+                particle_gibbs_n=particle_gibbs_n,
+                particle_gibbs_n_r0=particle_gibbs_n_r0,
+                particle_gibbs_n_hot=particle_gibbs_n_hot,
+                particle_gibbs_resample=particle_gibbs_resample,
                 batched_slots=batched_slots,
                 n_walkers_per_replica=W,
                 deposit_bias=(deposit_timing == "inline"),
@@ -3635,6 +4223,7 @@ def advance_oneopes_round(
                     cv=cv_dep,
                     mc_step=mc_step,
                     leading_ndim=leading_ndim,
+                    multithermal_journal=state.multithermal_journal,
                 )
             _deposit_by_bias_group(
                 state.replicas,
@@ -3647,6 +4236,7 @@ def advance_oneopes_round(
                 mbar_live_overlap_min=state.mbar_live_overlap_min,
                 deposit_journal=state.deposit_journal,
                 expanded_journal=state.expanded_journal,
+                multithermal_journal=state.multithermal_journal,
             )
 
     with timer.phase("collect"):
@@ -3684,6 +4274,10 @@ def _advance_shoot_stage(
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
     batched_slots: Any,
     n_walkers_per_replica: int,
     deposit_bias: bool = True,
@@ -3738,6 +4332,8 @@ def _advance_shoot_stage(
             shoot_index_config=shoot_index_config,
             reshuffle=True,
             deposit_bias=deposit_bias,
+            opes_steer_lambda=opes_steer_lambda,
+            steer_cv_fn=steer_cv_fn,
         )
         return "reshuffle"
     if (
@@ -3762,6 +4358,12 @@ def _advance_shoot_stage(
             shoot_min_frac=shoot_min_frac,
             shoot_index_config=shoot_index_config,
             deposit_bias=deposit_bias,
+            opes_steer_lambda=opes_steer_lambda,
+            steer_cv_fn=steer_cv_fn,
+            particle_gibbs_n=particle_gibbs_n,
+            particle_gibbs_n_r0=particle_gibbs_n_r0,
+            particle_gibbs_n_hot=particle_gibbs_n_hot,
+            particle_gibbs_resample=particle_gibbs_resample,
         )
         return "shoot"
     else:
@@ -3795,6 +4397,13 @@ def _advance_shoot_stage(
                     tube_config=tube_config,
                     opes_steer_lambda=opes_steer_lambda,
                     steer_cv_fn=steer_cv_fn,
+                    particle_gibbs_n=resolve_replica_particle_n(
+                        replica,
+                        n=int(particle_gibbs_n),
+                        n_r0=particle_gibbs_n_r0,
+                        n_hot=particle_gibbs_n_hot,
+                    ),
+                    particle_gibbs_resample=particle_gibbs_resample,
                     shoot_min_frac=shoot_min_frac,
                     shoot_index_config=shoot_index_config,
                     deposit_bias=deposit_bias and (r_idx not in batched_slots),
@@ -3959,6 +4568,10 @@ def _run_oneopes_rounds(
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
     rng: random.Random,
     collect_replica0_interval: int = 1,
     shared_explore: bool = False,
@@ -4005,6 +4618,10 @@ def _run_oneopes_rounds(
             tube_config=tube_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
+            particle_gibbs_n=particle_gibbs_n,
+            particle_gibbs_n_r0=particle_gibbs_n_r0,
+            particle_gibbs_n_hot=particle_gibbs_n_hot,
+            particle_gibbs_resample=particle_gibbs_resample,
             rng=rng,
             collect_replica0_interval=collect_replica0_interval,
             shared_explore=shared_explore,
@@ -4070,6 +4687,10 @@ def run_oneopes(
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
     seed: int | None = None,
     rng: random.Random | None = None,
     collect_replica0_interval: int = 1,
@@ -4142,6 +4763,10 @@ def run_oneopes(
         tube_config=tube_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,
+        particle_gibbs_n=particle_gibbs_n,
+        particle_gibbs_n_r0=particle_gibbs_n_r0,
+        particle_gibbs_n_hot=particle_gibbs_n_hot,
+        particle_gibbs_resample=particle_gibbs_resample,
         rng=rng,
         collect_replica0_interval=collect_replica0_interval,
         shared_explore=shared_explore,
@@ -4188,6 +4813,10 @@ def run_oneopes_batched(
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+    particle_gibbs_resample: str = "systematic",
     seed: int | None = None,
     rng: random.Random | None = None,
     collect_replica0_interval: int = 1,
@@ -4229,6 +4858,10 @@ def run_oneopes_batched(
             tube_config=tube_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
+            particle_gibbs_n=particle_gibbs_n,
+            particle_gibbs_n_r0=particle_gibbs_n_r0,
+            particle_gibbs_n_hot=particle_gibbs_n_hot,
+            particle_gibbs_resample=particle_gibbs_resample,
             seed=seed,
             rng=rng,
             collect_replica0_interval=collect_replica0_interval,
@@ -4298,6 +4931,10 @@ def run_oneopes_batched(
         tube_config=tube_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,
+        particle_gibbs_n=particle_gibbs_n,
+        particle_gibbs_n_r0=particle_gibbs_n_r0,
+        particle_gibbs_n_hot=particle_gibbs_n_hot,
+        particle_gibbs_resample=particle_gibbs_resample,
         rng=rng,
         collect_replica0_interval=collect_replica0_interval,
         shared_explore=shared_explore,

@@ -48,11 +48,13 @@ def _state_constant_lines(
     ]
     if bias.adaptive_sigma:
         lines.append(f"#! SET adaptive_sigma 1")
-        lines.append(f"#! SET adaptive_counter {bias.adaptive_counter}")
+        lines.append(f"#! SET adaptive_counter {bias._export_adaptive_counter()}")
+        av_cv = bias._export_av_cv()
+        av_m2 = bias._export_av_M2()
         for name, idx in zip(cv_names, range(bias.ndim), strict=True):
             lines.append(f"#! SET sigma0_{name} {float(bias.sigma_0[idx].item()):g}")
-            lines.append(f"#! SET av_cv_{name} {float(bias.av_cv[idx].item()):g}")
-            lines.append(f"#! SET av_M2_{name} {float(bias.av_M2[idx].item()):g}")
+            lines.append(f"#! SET av_cv_{name} {float(av_cv[idx].item()):g}")
+            lines.append(f"#! SET av_M2_{name} {float(av_m2[idx].item()):g}")
     elif bias.fixed_sigma is not None:
         lines.append(
             "#! SET fixed_sigma "

@@ -20,6 +20,7 @@ from scripts.membrane_targets import (
     other_membrane_test_cases,
     repo_root,
 )
+from scripts.pf0708_transfer_ladder import merge_ladder_references, write_ladder_assets
 from scripts.prep_tm0287v2_official_batches import (
     COLABFOLD_MAX_SEQ_PER_SPECIES,
     MIN_COLABFOLD_ROWS,
@@ -52,6 +53,10 @@ def stage_all_membrane_assets(root: Path, assets_dir: Path) -> Path:
         src_mem.joinpath("references.csv").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    ladder_csv = src_mem / "transfer_ladder.csv"
+    if ladder_csv.is_file():
+        write_ladder_assets(src_mem, dest_mem)
+        merge_ladder_references(dest_mem / "references.csv", dest_mem / "transfer_ladder.csv")
     shutil.copy2(src_assets / "config.yaml", assets_dir / "config.yaml")
     return dest_mem
 

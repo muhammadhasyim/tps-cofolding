@@ -1,5 +1,5 @@
-# Derived from oneopes_kinase_dfg_score_tempering_prod.yaml by scripts/generate_fdt_tempering_prod_yamls.py
-# FDT ladder: target_kl=1.0 nat, n_rungs=7
+# Converted from fdt_tempering: preset noise, noise_scale = sqrt(tau).
+# Same seed law (m = 0). Filenames kept for existing job roots.
 name: oneopes_kinase_dfg_fdt_tempering_prod
 system:
   benchmark: pilot
@@ -57,7 +57,7 @@ study:
     n_bins: 100
     burnin_fraction: 0.4
     model_fes:
-      tempering_mode: fdt_tempering
+      tempering_mode: noise
       burnin_fraction: 0.4
       profiles_1d:
       - cv: rmsd_to_dfg_in
@@ -107,20 +107,20 @@ bias:
     - 0.05
     - 0.05
 replicas:
-  mode: fdt_tempering
   exchange_interval: 1
   configs:
   - kbt: 2.4943398
-    temperature_scale: 1.0
+    noise_scale: 1.0
   - kbt: 2.4943398
-    temperature_scale: 1.003392
+    noise_scale: 1.001694564226042
   - kbt: 2.4943398
-    temperature_scale: 1.006795
+    noise_scale: 1.0033917480226755
   - kbt: 2.4943398
-    temperature_scale: 1.01021
+    noise_scale: 1.0050920355867914
   - kbt: 2.4943398
-    temperature_scale: 1.013636
+    noise_scale: 1.0067949145680066
   - kbt: 2.4943398
-    temperature_scale: 1.017074
+    noise_scale: 1.0085008676248126
   - kbt: 2.4943398
-    temperature_scale: 1.020524
+    noise_scale: 1.0102098791835288
+  preset: noise

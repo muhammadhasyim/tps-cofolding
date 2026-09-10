@@ -51,11 +51,31 @@ from tps_cofolding.evaluation.tps.tempering_ladder import (
 )
 from tps_cofolding.paths import repo_root
 
-from scripts.generate_fdt_tempering_prod_yamls import (
-    SHOWCASE_TARGETS,
-    fdt_prod_yaml_path,
-    resolve_n_real,
+from tps_cofolding.config.target_registry import require_target
+
+FDT_PROD_TARGETS: dict[str, str] = {
+    "oneopes_chignolin_fdt_tempering_prod.yaml": "chignolin",
+    "oneopes_cryptic_fdt_tempering_prod.yaml": "cryptic",
+    "oneopes_mdd_1a9u_fdt_tempering_prod.yaml": "1a9u",
+    "oneopes_kinase_dfg_fdt_tempering_prod.yaml": "kinase",
+    "oneopes_mek1_fzc_fdt_tempering_prod.yaml": "mek1",
+}
+_NOISE_PRESETS = frozenset(
+    {"noise", "noise_tempering_edm", "joint", "joint_tempering"},
 )
+
+
+def _resolve_n_real(target_id: str, *, root: Path) -> int:
+    spec = require_target(target_id, root=root)
+    marker = spec.native_marker
+    if not marker.is_file():
+        raise FileNotFoundError(
+            f"native marker missing for {target_id}: {marker}; run prep first",
+        )
+    from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
+
+    _, mask, _, _ = load_x1_cache(marker)
+    return int(mask.reshape(-1).sum().item())
 
 STUDIES = Path("data/campaigns/studies")
 
@@ -243,18 +263,17 @@ def _variance_tempered_ladders() -> list[tuple[str, dict]]:
             continue
         cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         replicas = cfg.get("replicas") or {}
-        mode = str(replicas.get("mode", "")).lower()
-        if mode in {"fdt_tempering", "joint_tempering", "noise_tempering_edm"}:
+        preset = str(replicas.get("preset") or replicas.get("mode") or "").lower()
+        if preset in _NOISE_PRESETS or path.name.endswith("_fdt_tempering_prod.yaml"):
             found.append((path.name, cfg))
     return found
 
 
 def _taus(replicas: dict) -> list[float]:
     """Every rung's ``tau = c^2``, however the ladder spells it."""
-    mode = str(replicas.get("mode", "")).lower()
     taus: list[float] = []
     for rung in replicas["configs"]:
-        if mode == "fdt_tempering":
+        if "temperature_scale" in rung:
             taus.append(float(rung["temperature_scale"]))
         else:
             taus.append(float(rung.get("noise_scale", 1.0)) ** 2)
@@ -264,13 +283,13 @@ def _taus(replicas: dict) -> list[float]:
 def _fdt_prod_dof(name: str) -> float | None:
     """Return churn DOF for showcase FDT prod YAMLs, else None."""
     root = repo_root()
-    for target_id in SHOWCASE_TARGETS:
-        if fdt_prod_yaml_path(target_id, root=root).name == name:
-            try:
-                return 3.0 * float(resolve_n_real(target_id, root=root))
-            except FileNotFoundError as exc:
-                pytest.skip(str(exc))
-    return None
+    target_id = FDT_PROD_TARGETS.get(name)
+    if target_id is None:
+        return None
+    try:
+        return 3.0 * float(_resolve_n_real(target_id, root=root))
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
 
 
 def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
@@ -281,7 +300,7 @@ def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
     """
     ladders = _variance_tempered_ladders()
     assert ladders, (
-        "expected at least one fdt_tempering prod YAML under data/campaigns/studies/"
+        "expected at least one noise/joint prod YAML under data/campaigns/studies/"
     )
     for name, cfg in ladders:
         n_churn = int((cfg.get("rollout") or {}).get("n_sde_steps", 32))
@@ -299,8 +318,8 @@ def test_committed_variance_ladders_stay_within_the_kl_budget() -> None:
             )
 
 
-def test_fdt_prod_campaigns_use_heun_and_fdt_mode() -> None:
-    """Showcase FDT prod track must not inherit reverse_sde_euler or score mode."""
+def test_fdt_prod_campaigns_use_heun_and_noise_preset() -> None:
+    """Converted FDT track is ``preset: noise`` with explicit EDM Heun."""
     fdt_names = sorted(
         path.name
         for path in STUDIES.glob("*_fdt_tempering_prod.yaml")
@@ -310,8 +329,8 @@ def test_fdt_prod_campaigns_use_heun_and_fdt_mode() -> None:
         cfg = yaml.safe_load((STUDIES / name).read_text(encoding="utf-8"))
         assert str((cfg.get("rollout") or {}).get("integrator", "")).lower() == "heun", name
         replicas = cfg.get("replicas") or {}
-        assert replicas.get("mode") == "fdt_tempering", name
-        assert cfg["study"]["fes"]["model_fes"]["tempering_mode"] == "fdt_tempering", name
+        assert replicas.get("preset") == "noise", name
+        assert cfg["study"]["fes"]["model_fes"]["tempering_mode"] == "noise", name
 
 
 def test_a_percent_wide_temperature_ladder_would_be_rejected() -> None:

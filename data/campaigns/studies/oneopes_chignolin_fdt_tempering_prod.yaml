@@ -1,5 +1,5 @@
-# Derived from oneopes_chignolin_score_tempering_prod.yaml by scripts/generate_fdt_tempering_prod_yamls.py
-# FDT ladder: target_kl=1.0 nat, n_rungs=7
+# Converted from fdt_tempering: preset noise, noise_scale = sqrt(tau).
+# Same seed law (m = 0). Filenames kept for existing job roots.
 name: oneopes_chignolin_fdt_tempering_prod
 system:
   benchmark: chignolin
@@ -56,7 +56,7 @@ study:
     n_bins: 100
     burnin_fraction: 0.4
     model_fes:
-      tempering_mode: fdt_tempering
+      tempering_mode: noise
       burnin_fraction: 0.4
       profiles_1d:
       - cv: d_asp3n_gly7o
@@ -108,20 +108,20 @@ bias:
     - 3.0
     - 0.5
 replicas:
-  mode: fdt_tempering
   exchange_interval: 1
   configs:
   - kbt: 2.4943398
-    temperature_scale: 1.0
+    noise_scale: 1.0
   - kbt: 2.4943398
-    temperature_scale: 1.017541
+    noise_scale: 1.0087323728323583
   - kbt: 2.4943398
-    temperature_scale: 1.035389
+    noise_scale: 1.0175406625781596
   - kbt: 2.4943398
-    temperature_scale: 1.05355
+    noise_scale: 1.0264258375547646
   - kbt: 2.4943398
-    temperature_scale: 1.07203
+    noise_scale: 1.0353888158561497
   - kbt: 2.4943398
-    temperature_scale: 1.090834
+    noise_scale: 1.0444299880796224
   - kbt: 2.4943398
-    temperature_scale: 1.109968
+    noise_scale: 1.0535501886478877
+  preset: noise

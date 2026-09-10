@@ -9,28 +9,33 @@ import pytest
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig, ReplicaExchangeConfig
 from tps_cofolding.evaluation.tps.studies.oneopes import (
     MW_MODE,
-    _build_mw_stacks,
+    _build_composite_oneopes_stacks,
     validate_composite_score_pt_campaign,
     validate_expanded_score_pt_campaign,
 )
-from tps_cofolding.physics.bias.introspection import as_composite_kernel_expanded_bias
+from tps_cofolding.physics.bias.introspection import as_composite_oneopes_bias
 
 
-def _mw_cfg(*, n_walkers_r0: int = 10) -> ReplicaExchangeConfig:
+def _mw_cfg(*, n_walkers_r0: int = 10, sharing: str = "per_group") -> ReplicaExchangeConfig:
     replicas = [
         ReplicaConfig(kbt=2.5, score_scale=1.0, n_walkers=n_walkers_r0),
-        ReplicaConfig(kbt=2.5, score_scale=0.5, n_walkers=1),
+        ReplicaConfig(kbt=2.5, score_scale=0.5, n_walkers=1, multithermal_temp_max=400.0),
     ]
     return ReplicaExchangeConfig(
         mode=MW_MODE,
-        bias_sharing="global",
+        bias_sharing=sharing,
         replicas=replicas,
     )
 
 
 def test_validate_composite_allows_path_weight_and_r0_walkers() -> None:
     cfg = _mw_cfg(n_walkers_r0=10)
-    validate_composite_score_pt_campaign(cfg, mw_mode=True, bias_cvs=("a", "b"))
+    validate_composite_score_pt_campaign(
+        cfg,
+        mw_mode=True,
+        bias_cvs=("a", "b"),
+        multithermal_start_replica=1,
+    )
 
 
 def test_validate_composite_rejects_empty_cvs() -> None:
@@ -39,15 +44,21 @@ def test_validate_composite_rejects_empty_cvs() -> None:
         validate_composite_score_pt_campaign(cfg, mw_mode=True, bias_cvs=())
 
 
+def test_validate_composite_rejects_global_sharing() -> None:
+    cfg = _mw_cfg(sharing="global")
+    with pytest.raises(ValueError, match="per_group"):
+        validate_composite_score_pt_campaign(cfg, mw_mode=True, bias_cvs=("a", "b"))
+
+
 def test_validate_expanded_still_requires_n_walkers_one() -> None:
-    cfg = _mw_cfg(n_walkers_r0=10)
+    cfg = _mw_cfg(n_walkers_r0=10, sharing="global")
     with pytest.raises(ValueError, match="n_walkers: 1"):
         validate_expanded_score_pt_campaign(
             cfg, mw_mode=True, deposit_weight_mode="vanilla",
         )
 
 
-def test_build_mw_stacks_shares_one_composite(tmp_path: Path) -> None:
+def test_build_composite_stacks_shares_r0_not_across_groups(tmp_path: Path) -> None:
     replica_cfg = _mw_cfg(n_walkers_r0=3)
     explore_cfg = {
         "engine": "torch",
@@ -60,10 +71,10 @@ def test_build_mw_stacks_shares_one_composite(tmp_path: Path) -> None:
             "barrier": 50.0,
             "biasfactor": 50.0,
             "sigma": [0.05, 0.02],
-            "deposit_weight_mode": "path_weight",
+            "multithermal_start_replica": 1,
         },
     }
-    explore_biases, aux = _build_mw_stacks(
+    explore_biases, aux = _build_composite_oneopes_stacks(
         replica_cfg,
         explore_cfg=explore_cfg,
         device="cpu",
@@ -72,7 +83,12 @@ def test_build_mw_stacks_shares_one_composite(tmp_path: Path) -> None:
     )
     assert len(explore_biases) == 4  # r0 x3 + r1 x1
     assert aux == [()] * 4
-    shared = as_composite_kernel_expanded_bias(explore_biases[0])
-    assert shared is not None
-    assert all(as_composite_kernel_expanded_bias(b) is shared for b in explore_biases)
-    assert len(shared.expanded.score_scales) == 2
+    r0 = as_composite_oneopes_bias(explore_biases[0])
+    r1 = as_composite_oneopes_bias(explore_biases[3])
+    assert r0 is not None and r1 is not None
+    assert all(as_composite_oneopes_bias(b) is r0 for b in explore_biases[:3])
+    assert r0 is not r1
+    assert r0.kernel is not r1.kernel
+    assert r0.multithermal is None
+    assert r1.multithermal is not None
+    assert r1.score_scale == pytest.approx(0.5)

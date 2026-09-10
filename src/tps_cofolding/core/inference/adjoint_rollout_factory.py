@@ -1,19 +1,18 @@
-"""Build TPS/FKC+OPES rollout callables (inference uses ``edm_sampler`` instead)."""
+"""Rejected training-rollout flags. Paper TPS–OPES is the OneOPES study loop."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any, Literal
 
-logger = logging.getLogger(__name__)
-
 RolloutFn = Callable[[], tuple[Any, ...]]
-SampleMode = Literal["am_sde", "tps_opes", "fkc_opes"]
+SampleMode = Literal["tps_opes", "fkc_opes"]
 
-_TRAINING_ROLLOUT_REMOVED = (
-    "AM-SDE TPS/FKC+OPES training rollouts were removed from main. "
-    "Use boltz_eval_session + edm_sampler for model FES sampling."
+_REMOVED_ROLLOUT_FLAGS = (
+    "rollout.use_tps_opes, use_fkc_opes, and use_am_sde selected a deleted "
+    "AM-SDE training rollout. Paper TPS–OPES is "
+    "evaluation.tps.studies.oneopes with the EDM kernel; FKC remains a "
+    "theory-DAG cousin, not a production sampler."
 )
 
 
@@ -32,32 +31,9 @@ def _resolve_rollout_integrator_from_cfg(
 
 
 def infer_default_sample_mode(cfg: dict[str, Any]) -> SampleMode:
-    """Infer sampling mode from campaign ``rollout:`` flags."""
-    rollout_cfg = cfg.get("rollout") or {}
-    if bool(rollout_cfg.get("use_fkc_opes", False)):
-        return "fkc_opes"
-    if bool(rollout_cfg.get("use_tps_opes", False)):
-        return "tps_opes"
-    return "am_sde"
-
-
-def _require_am_sde_rollout(
-    *,
-    mode: str,
-    use_am_sde: bool,
-    controller: Any | None,
-    schedule: Any | None,
-    x_dirac: Any | None,
-) -> None:
-    if not use_am_sde:
-        raise RuntimeError(
-            f"{mode} requires rollout.use_am_sde: true. "
-            "Boltz-2 EDM rollouts have been removed."
-        )
-    if controller is None or schedule is None or x_dirac is None:
-        raise RuntimeError(
-            f"{mode} requires controller, schedule, and x_dirac for AM-SDE rollouts."
-        )
+    """Reject deleted AM-SDE / FKC / TPS-OPES training-rollout flags."""
+    del cfg
+    raise ValueError(_REMOVED_ROLLOUT_FLAGS)
 
 
 def build_opes_rollout_fn_from_cfg(
@@ -84,34 +60,31 @@ def build_opes_rollout_fn_from_cfg(
     cv_fn: Any | None = None,
     collection_progress: dict[str, int] | None = None,
 ) -> RolloutFn:
-    """Return a rollout callable for TPS+OPES or FKC+OPES (mirrors adjoint SDE training)."""
-    rollout_cfg = cfg.get("rollout") or {}
-    use_am_sde = bool(rollout_cfg.get("use_am_sde", False))
-    release = bool(rollout_cfg.get("release_teacher_cuda_after_rollout", False))
-    n_sde_steps = int(rollout_cfg.get("n_sde_steps", sde_cfg.get("n_sde_steps", 500)))
-    time_grid_scheme = str(
-        rollout_cfg.get("time_grid_scheme", sde_cfg.get("time_grid_scheme", "uniform"))
+    """Removed. Paper TPS–OPES is the evaluation study loop, not this factory."""
+    del (
+        cfg,
+        sde_cfg,
+        sys_cfg,
+        bundle,
+        adapter,
+        device,
+        z_np,
+        cache,
+        n_structures,
+        sigma_max_ram,
+        tau,
+        offload_boltz,
+        mode,
+        controller,
+        schedule,
+        x_dirac,
+        atom_mask,
+        network_condition_kwargs,
+        opes_bias,
+        cv_fn,
+        collection_progress,
     )
-    integrator = _resolve_rollout_integrator_from_cfg(rollout_cfg, sde_cfg)
-
-    if mode == "fkc_opes":
-        _require_am_sde_rollout(
-            mode="FKC+OPES",
-            use_am_sde=use_am_sde,
-            controller=controller,
-            schedule=schedule,
-            x_dirac=x_dirac,
-        )
-        raise RuntimeError(_TRAINING_ROLLOUT_REMOVED)
-
-    _require_am_sde_rollout(
-        mode="TPS+OPES",
-        use_am_sde=use_am_sde,
-        controller=controller,
-        schedule=schedule,
-        x_dirac=x_dirac,
-    )
-    raise RuntimeError(_TRAINING_ROLLOUT_REMOVED)
+    raise RuntimeError(_REMOVED_ROLLOUT_FLAGS)
 
 
 def _mlip_backend_name(cfg: dict[str, Any]) -> str:

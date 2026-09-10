@@ -1,5 +1,5 @@
-# Derived from oneopes_cryptic_score_tempering_prod.yaml by scripts/generate_fdt_tempering_prod_yamls.py
-# FDT ladder: target_kl=1.0 nat, n_rungs=7
+# Converted from fdt_tempering: preset noise, noise_scale = sqrt(tau).
+# Same seed law (m = 0). Filenames kept for existing job roots.
 name: oneopes_cryptic_fdt_tempering_prod
 system:
   benchmark: pilot
@@ -57,7 +57,7 @@ study:
     n_bins: 100
     burnin_fraction: 0.4
     model_fes:
-      tempering_mode: fdt_tempering
+      tempering_mode: noise
       burnin_fraction: 0.4
       profiles_1d:
       - cv: rmsd_to_apo
@@ -107,20 +107,20 @@ bias:
     - 0.05
     - 0.05
 replicas:
-  mode: fdt_tempering
   exchange_interval: 1
   configs:
   - kbt: 2.4943398
-    temperature_scale: 1.0
+    noise_scale: 1.0
   - kbt: 2.4943398
-    temperature_scale: 1.003654
+    noise_scale: 1.0018253340777523
   - kbt: 2.4943398
-    temperature_scale: 1.007322
+    noise_scale: 1.0036543229618453
   - kbt: 2.4943398
-    temperature_scale: 1.011003
+    noise_scale: 1.0054864494362916
   - kbt: 2.4943398
-    temperature_scale: 1.014697
+    noise_scale: 1.0073216963810518
   - kbt: 2.4943398
-    temperature_scale: 1.018405
+    noise_scale: 1.0091605422329988
   - kbt: 2.4943398
-    temperature_scale: 1.022127
+    noise_scale: 1.0110029673546959
+  preset: noise

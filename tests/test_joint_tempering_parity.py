@@ -382,13 +382,13 @@ def test_swap_between_identical_rungs_is_exactly_zero() -> None:
 
 
 def test_zero_shift_ladder_swaps_without_score_statistics() -> None:
-    """An FDT ladder never needs ``(L, Q)``: every rung's drift shift is zero."""
+    """A noise ladder never needs ``(L, Q)``: every rung's drift shift is zero."""
     left = ReplicaState(
-        config=ReplicaConfig(kbt=2.5, temperature_scale=1.0, tempering_mode="fdt_tempering"),
+        config=ReplicaConfig(kbt=2.5, noise_scale=1.0, tempering_mode="noise"),
         path=_synthetic_path(with_score_stats=False),
     )
     right = ReplicaState(
-        config=ReplicaConfig(kbt=2.5, temperature_scale=1.02, tempering_mode="fdt_tempering"),
+        config=ReplicaConfig(kbt=2.5, noise_scale=math.sqrt(1.02), tempering_mode="noise"),
         path=_synthetic_path(with_score_stats=False),
     )
     assert not left.path.has_score_tempering_stats

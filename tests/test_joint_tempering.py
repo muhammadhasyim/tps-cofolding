@@ -212,74 +212,40 @@ def test_resolver_reproduces_each_mode_convention() -> None:
     # gamma = 1/c^2 is what makes the drift shift vanish for this mode.
     assert abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) < 1e-15
 
-    fdt = ReplicaConfig.from_dict({"kbt": kbt, "temperature_scale": 1.008})
-    gamma, c = resolve_tempering_params(fdt, mode="fdt_tempering")
-    assert c == pytest.approx(math.sqrt(1.008))
-    assert gamma == pytest.approx(1.0 / 1.008)
-    assert abs(drift_shift_scale(score_scale=gamma, noise_scale=c)) < 1e-15
+    with pytest.raises(ValueError, match="noise"):
+        resolve_tempering_params(
+            ReplicaConfig.from_dict({"kbt": kbt, "temperature_scale": 1.008}),
+            mode="fdt_tempering",
+        )
 
     joint = ReplicaConfig.from_dict({"kbt": kbt, "score_scale": 0.9, "noise_scale": 1.1})
     assert resolve_tempering_params(joint, mode="joint_tempering") == (0.9, 1.1)
 
 
-def test_ladder_stamps_mode_so_replicas_resolve_themselves() -> None:
+def test_ladder_stamps_preset_so_replicas_resolve_themselves() -> None:
     cfg = _ladder(
-        "fdt_tempering",
+        "noise",
         [
-            {"kbt": 2.4943398, "temperature_scale": 1.0},
-            {"kbt": 2.4943398, "temperature_scale": 1.008},
+            {"kbt": 2.4943398, "noise_scale": 1.0},
+            {"kbt": 2.4943398, "noise_scale": math.sqrt(1.008)},
         ],
     )
-    assert all(rep.tempering_mode == "fdt_tempering" for rep in cfg.replicas)
+    assert cfg.preset == "noise"
+    assert all(rep.tempering_mode == "noise" for rep in cfg.replicas)
     assert cfg.replicas[0].tempering_params == (1.0, 1.0)
     gamma, c = cfg.replicas[1].tempering_params
     assert c == pytest.approx(math.sqrt(1.008))
     assert gamma == pytest.approx(1.0 / 1.008)
 
 
-def test_validate_fdt_tempering_config() -> None:
-    kbt = 2.4943398
-    validate_fdt_tempering_config(
-        _ladder(
-            "fdt_tempering",
-            [
-                {"kbt": kbt, "temperature_scale": 1.0},
-                {"kbt": kbt, "temperature_scale": 1.004},
-                {"kbt": kbt, "temperature_scale": 1.008},
-            ],
-        ),
-    )
-    with pytest.raises(ValueError, match="requires temperature_scale"):
-        validate_fdt_tempering_config(
-            _ladder("fdt_tempering", [{"kbt": kbt}, {"kbt": kbt, "temperature_scale": 1.004}]),
-        )
-    with pytest.raises(ValueError, match="one replica at temperature_scale=1.0"):
+def test_validate_fdt_tempering_config_is_removed() -> None:
+    with pytest.raises(ValueError, match="noise"):
         validate_fdt_tempering_config(
             _ladder(
-                "fdt_tempering",
+                "noise",
                 [
-                    {"kbt": kbt, "temperature_scale": 1.004},
-                    {"kbt": kbt, "temperature_scale": 1.008},
-                ],
-            ),
-        )
-    with pytest.raises(ValueError, match="uniform kbt"):
-        validate_fdt_tempering_config(
-            _ladder(
-                "fdt_tempering",
-                [
-                    {"kbt": kbt, "temperature_scale": 1.0},
-                    {"kbt": kbt * 2, "temperature_scale": 1.004},
-                ],
-            ),
-        )
-    with pytest.raises(ValueError, match="set score_scale=1.0"):
-        validate_fdt_tempering_config(
-            _ladder(
-                "fdt_tempering",
-                [
-                    {"kbt": kbt, "temperature_scale": 1.0},
-                    {"kbt": kbt, "temperature_scale": 1.004, "score_scale": 0.9},
+                    {"kbt": 2.4943398, "noise_scale": 1.0},
+                    {"kbt": 2.4943398, "noise_scale": 1.004},
                 ],
             ),
         )

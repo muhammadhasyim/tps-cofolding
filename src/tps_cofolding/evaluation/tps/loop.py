@@ -16,8 +16,13 @@ import torch
 
 from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
+from tps_cofolding.evaluation.tps.fkc_steer import (
+    require_evaluate_with_grad,
+    resolve_steer_bias,
+)
 from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
 from tps_cofolding.evaluation.tps.opes_steer_rn import opes_steer_log_rn
+from tps_cofolding.evaluation.tps.particle_gibbs import csmc_suffix_update
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.introspection import (
     as_composite_kernel_expanded_bias,
@@ -597,6 +602,8 @@ def tps_step(
     score_scale: float = 1.0,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_resample: str = "systematic",
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
@@ -621,21 +628,28 @@ def tps_step(
     ``(E, L, Q, D)`` statistics (``current_path.stat_sums()`` /
     ``candidate.stat_sums()``) instead of ``cv_fn``, which -- if still given
     -- is only used to keep returning a CV for callers that log/dump it.
+
+    When ``particle_gibbs_n >= 2`` and the move is a forward shoot (not tube
+    or reshuffle), the suffix is updated by conditional SMC and the draw is
+    committed without a Metropolis factor. ``0`` keeps steer+MH.
     """
     L = current_path.n_steps
     rng = rng or random.Random()
 
     expanded = as_expanded_score_pt_bias(opes_bias) if opes_bias is not None else None
     composite = as_composite_kernel_expanded_bias(opes_bias) if opes_bias is not None else None
-    if expanded is not None and composite is None and float(opes_steer_lambda) > 0.0:
-        raise ValueError(
-            "opes_steer_lambda > 0 is not supported with an OPES-Expanded "
-            "score-PT bias",
-        )
-    if composite is not None and float(opes_steer_lambda) > 0.0:
-        raise ValueError(
-            "opes_steer_lambda > 0 is not supported with opes_composite_score_pt",
-        )
+    steer_bias, _steer_ndim, _full_bias = resolve_steer_bias(opes_bias)
+    if float(opes_steer_lambda) > 0.0:
+        if steer_bias is None:
+            if expanded is not None and composite is None:
+                logger.warning(
+                    "opes_steer_lambda > 0 ignored for OPES-Expanded score-PT "
+                    "(path-level FKC only; no coordinate steer)",
+                )
+            else:
+                require_evaluate_with_grad(steer_bias)
+        else:
+            require_evaluate_with_grad(steer_bias)
     use_bias = opes_bias is not None and (
         cv_fn is not None or (expanded is not None and composite is None) or composite is not None
     )
@@ -659,6 +673,22 @@ def tps_step(
         if int(flat.numel()) <= int(leading_ndim or 0):
             cv_old = cv_fn(current_path.terminal)
 
+    def _deposit_held(cv_value: CVValue | None) -> None:
+        """Deposit the *held* (unchanged) current_path on an early reject."""
+        if not (use_bias and deposit_bias):
+            return
+        if expanded is not None and composite is None:
+            expanded.update_from_path_sums(_path_stat_sums(current_path), mc_step)
+        elif composite is not None:
+            composite.update(
+                _leading_cv_for_bias(cv_value, leading_ndim),
+                mc_step,
+                sums_committed=_path_stat_sums(current_path),
+            )
+        else:
+            opes_bias.update(_leading_cv_for_bias(cv_value, leading_ndim), mc_step)
+
+    csmc_committed = False
     shoot_k = 0
     if reshuffle:
         if tube:
@@ -688,74 +718,107 @@ def tps_step(
             k = int(shoot_index)
         shoot_k = k
 
-        x_k = current_path.trajectory[k]
-        step_eps_override = None
-        if tube:
-            from tps_cofolding.evaluation.tps.brownian_tube import (
-                TubeConfig,
-                alpha_schedule_for_suffix,
-                perturb_suffix_step_eps,
-            )
-
-            if current_path.step_eps is None or current_path.step_noise_var is None:
-                logger.warning(
-                    "Brownian tube requested but path lacks step_eps; falling back to shoot",
+        if int(particle_gibbs_n) >= 2 and not tube:
+            if current_path.step_eps is None:
+                raise ValueError(
+                    "particle_gibbs_n >= 2 requires path.step_eps "
+                    "(stochastic_heun residual replay)",
                 )
-            else:
-                cfg = tube_config if tube_config is not None else TubeConfig()
-                alphas = alpha_schedule_for_suffix(
-                    cfg,
-                    shoot_index=k,
-                    sigmas=current_path.sigmas,
-                    n_steps=L,
-                )
-                step_eps_override = perturb_suffix_step_eps(
-                    current_path.step_eps,
-                    current_path.step_noise_var,
-                    alphas,
-                    shoot_index=k,
-                    noise_scale=float(noise_scale),
-                    rng=rng,
-                )
-        suffix_kwargs: dict[str, Any] = {
-            "noise_scale": float(noise_scale),
-            "score_scale": float(score_scale),
-        }
-        if float(opes_steer_lambda) > 0.0 and use_bias and cv_fn is not None:
-            guide_fn = make_opes_steer_guide_fn(
-                opes_bias,
-                steer_cv_fn if steer_cv_fn is not None else cv_fn,
-                lambda_t=float(opes_steer_lambda),
-                sigmas=current_path.sigmas,
+            used_cv = steer_cv_fn if steer_cv_fn is not None else cv_fn
+            drawn = csmc_suffix_update(
+                kernel,
+                current_path,
+                shoot_index=k,
+                n_particles=int(particle_gibbs_n),
+                resample=str(particle_gibbs_resample),
+                opes_bias=opes_bias,
+                cv_fn=cv_fn,
+                steer_cv_fn=used_cv,
+                opes_steer_lambda=float(opes_steer_lambda),
                 noise_scale=float(noise_scale),
+                score_scale=float(score_scale),
+                rng=rng,
+                basin_fn=basin_fn,
+                reactivity_fn=reactivity_fn,
+                auxiliary_biases=aux_stack,
             )
-            if guide_fn is not None:
-                suffix_kwargs["guide_fn"] = guide_fn
-        if step_eps_override is not None:
-            suffix_kwargs["step_eps_override"] = step_eps_override
-        suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
-        candidate = _splice_path(current_path, suffix, k)
-        if current_sigmas is not None:
-            candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
+            if drawn is None:
+                _deposit_held(cv_old)
+                _record_step_diag(step_diag, reject_reason="csmc_degenerate")
+                return current_path, False, float("-inf"), cv_old
+            candidate = drawn
+            if current_sigmas is not None:
+                candidate_sigmas = _sigmas_list(candidate)
+            else:
+                candidate_sigmas = _sigmas_list(candidate)
+            csmc_committed = True
         else:
-            candidate_sigmas = _sigmas_list(candidate)
+            x_k = current_path.trajectory[k]
+            step_eps_override = None
+            if tube:
+                from tps_cofolding.evaluation.tps.brownian_tube import (
+                    TubeConfig,
+                    alpha_schedule_for_suffix,
+                    perturb_suffix_step_eps,
+                )
 
-    def _deposit_held(cv_value: CVValue | None) -> None:
-        """Deposit the *held* (unchanged) current_path on an early reject."""
-        if not (use_bias and deposit_bias):
-            return
-        if expanded is not None and composite is None:
-            expanded.update_from_path_sums(_path_stat_sums(current_path), mc_step)
-        elif composite is not None:
-            composite.update(
-                _leading_cv_for_bias(cv_value, leading_ndim),
-                mc_step,
-                sums_committed=_path_stat_sums(current_path),
-            )
-        else:
-            opes_bias.update(_leading_cv_for_bias(cv_value, leading_ndim), mc_step)
+                if current_path.step_eps is None or current_path.step_noise_var is None:
+                    logger.warning(
+                        "Brownian tube requested but path lacks step_eps; falling back to shoot",
+                    )
+                else:
+                    cfg = tube_config if tube_config is not None else TubeConfig()
+                    alphas = alpha_schedule_for_suffix(
+                        cfg,
+                        shoot_index=k,
+                        sigmas=current_path.sigmas,
+                        n_steps=L,
+                    )
+                    step_eps_override = perturb_suffix_step_eps(
+                        current_path.step_eps,
+                        current_path.step_noise_var,
+                        alphas,
+                        shoot_index=k,
+                        noise_scale=float(noise_scale),
+                        rng=rng,
+                    )
+            suffix_kwargs: dict[str, Any] = {
+                "noise_scale": float(noise_scale),
+                "score_scale": float(score_scale),
+            }
+            if (
+                float(opes_steer_lambda) > 0.0
+                and use_bias
+                and cv_fn is not None
+                and steer_bias is not None
+            ):
+                guide_fn = make_opes_steer_guide_fn(
+                    steer_bias,
+                    steer_cv_fn if steer_cv_fn is not None else cv_fn,
+                    lambda_t=float(opes_steer_lambda),
+                    sigmas=current_path.sigmas,
+                    noise_scale=float(noise_scale),
+                )
+                if guide_fn is not None:
+                    suffix_kwargs["guide_fn"] = guide_fn
+            if step_eps_override is not None:
+                suffix_kwargs["step_eps_override"] = step_eps_override
+            suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
+            candidate = _splice_path(current_path, suffix, k)
+            if current_sigmas is not None:
+                candidate_sigmas = _splice_sigmas_list(current_sigmas, _sigmas_list(suffix), k)
+            else:
+                candidate_sigmas = _sigmas_list(candidate)
 
-    if not _is_reactive(
+    if csmc_committed:
+        accepted = True
+        log_ratio = 0.0
+        cv_new = cv_fn(candidate.terminal) if (use_bias and cv_fn is not None) else None
+        clash_new = (
+            _terminal_clash_count(candidate.terminal) if step_diag is not None else None
+        )
+        _record_step_diag(step_diag, reject_reason="accept", clash_count=clash_new)
+    elif not _is_reactive(
         candidate_sigmas,
         sigma_a_range=sigma_a_range,
         sigma_b_range=sigma_b_range,
@@ -765,7 +828,7 @@ def tps_step(
         _record_step_diag(step_diag, reject_reason="non_reactive")
         return current_path, False, float("-inf"), cv_old
 
-    if basin_fn is not None and not basin_fn(candidate.terminal):
+    if not csmc_committed and basin_fn is not None and not basin_fn(candidate.terminal):
         _deposit_held(cv_old)
         _record_step_diag(
             step_diag,
@@ -778,13 +841,14 @@ def tps_step(
         )
         return current_path, False, float("-inf"), cv_old
 
-    log_ratio = 0.0
-    cv_new: CVValue | None = None
-    # Clash count is diagnostic-only; skip the host sync on the hot path.
-    clash_new = (
-        _terminal_clash_count(candidate.terminal) if step_diag is not None else None
-    )
-    if use_bias:
+    if not csmc_committed:
+        log_ratio = 0.0
+        cv_new = None
+        # Clash count is diagnostic-only; skip the host sync on the hot path.
+        clash_new = (
+            _terminal_clash_count(candidate.terminal) if step_diag is not None else None
+        )
+    if not csmc_committed and use_bias:
         if cv_fn is not None:
             cv_new = cv_fn(candidate.terminal)
         if expanded is not None and composite is None:
@@ -828,11 +892,11 @@ def tps_step(
             )
             if step_diag is not None:
                 step_diag["path_mh_log_ratio"] = path_log
-        if float(opes_steer_lambda) > 0.0:
+        if float(opes_steer_lambda) > 0.0 and steer_bias is not None:
             steer_fn = steer_cv_fn if steer_cv_fn is not None else cv_fn
             lam_new = opes_steer_log_rn(
                 candidate,
-                opes_bias,
+                steer_bias,
                 steer_fn,
                 lambda_t=float(opes_steer_lambda),
                 shoot_index=shoot_k,
@@ -840,7 +904,7 @@ def tps_step(
             )
             lam_old = opes_steer_log_rn(
                 current_path,
-                opes_bias,
+                steer_bias,
                 steer_fn,
                 lambda_t=float(opes_steer_lambda),
                 shoot_index=shoot_k,
@@ -854,20 +918,21 @@ def tps_step(
             if step_diag is not None:
                 step_diag["opes_steer_log_rn"] = steer_log
         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
-    elif path_mh_log_ratio_fn is not None:
+    elif not csmc_committed and path_mh_log_ratio_fn is not None:
         path_log = float(path_mh_log_ratio_fn(current_path, candidate, shoot_k))
         if step_diag is not None:
             step_diag["path_mh_log_ratio"] = path_log
         accepted = _metropolis_accept_log_ratio(path_log, rng)
         log_ratio = path_log
-    else:
+    elif not csmc_committed:
         accepted = True
 
-    _record_step_diag(
-        step_diag,
-        reject_reason="accept" if accepted else "metropolis",
-        clash_count=clash_new,
-    )
+    if not csmc_committed:
+        _record_step_diag(
+            step_diag,
+            reject_reason="accept" if accepted else "metropolis",
+            clash_count=clash_new,
+        )
 
     result = candidate if accepted else current_path
     committed_cv = (cv_new if accepted else cv_old) if use_bias else None
@@ -920,6 +985,8 @@ def run_tps(
     tube_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
+    particle_gibbs_n: int = 0,
+    particle_gibbs_resample: str = "systematic",
     log_path: Path | None = None,
     step_callback: Callable[[int, dict[str, Any]], None] | None = None,
     terminal_callback: Callable[[int, torch.Tensor, bool], None] | None = None,
@@ -1045,6 +1112,8 @@ def run_tps(
                     step_diag=step_diag,
                     tube=do_tube,
                     tube_config=tube_config,
+                    particle_gibbs_n=particle_gibbs_n,
+                    particle_gibbs_resample=particle_gibbs_resample,
                 )
 
             elapsed_s = time.perf_counter() - step_t0

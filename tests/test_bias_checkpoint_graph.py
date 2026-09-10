@@ -13,7 +13,9 @@ from tps_cofolding.physics.bias.checkpoint import (
     group_of_replica_from_bias_graph,
     restore_bias_graph_checkpoint,
 )
+from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+from tps_cofolding.physics.tilt import PathStatSums
 
 
 def _make_path() -> TPSPath:
@@ -93,6 +95,38 @@ def test_group_of_replica_from_bias_graph_gives_singleton_group_with_no_bias() -
     groups = group_of_replica_from_bias_graph(ckpt)
     assert groups[0] != groups[1]
     assert groups[0] < 0 and groups[1] < 0
+
+
+def test_expanded_score_pt_bias_shared_across_ladder_roundtrips() -> None:
+    """The score-PT expanded bias is not wrapped in ScaledExploreBias (its
+    campaigns require bias_scale=1.0), so every rung's slot resolves the
+    identical leaf node directly."""
+    shared = TorchOPESExpandedScorePT(
+        kbt=2.5, score_scales=[1.0, 0.9], noise_scales=[1.0, 1.0], observation_steps=1,
+    )
+    shared.update_from_path_sums(
+        PathStatSums(eps_quadratic=0.0, linear=1.0, quadratic=2.0, noise_dof=0.0),
+        mc_step=1,
+    )
+    rep0 = ReplicaState(config=ReplicaConfig(kbt=2.5), path=_make_path(), explore_bias=shared)
+    rep1 = ReplicaState(config=ReplicaConfig(kbt=2.5), path=_make_path(), explore_bias=shared)
+
+    ckpt = build_bias_graph_checkpoint([rep0, rep1])
+    nodes = [n for n in ckpt.nodes.values() if n.node_type == "TorchOPESExpandedScorePT"]
+    assert len(nodes) == 1
+
+    built = restore_bias_graph_checkpoint(ckpt, device="cpu")
+    replicas = [
+        ReplicaState(config=rep0.config, path=rep0.path),
+        ReplicaState(config=rep1.config, path=rep1.path),
+    ]
+    attach_bias_graph_to_replicas(replicas, ckpt, built)
+
+    restored = replicas[0].explore_bias
+    assert restored is replicas[1].explore_bias
+    assert isinstance(restored, TorchOPESExpandedScorePT)
+    assert restored.initialized
+    assert torch.equal(restored.delta_f, shared.delta_f)
 
 
 def test_opes_is_first_step_roundtrip() -> None:

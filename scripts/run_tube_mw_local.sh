@@ -2,7 +2,7 @@
 # Launch MW r0×10 tube-only + replica exchange on one local GPU.
 #
 # Same recipe as MEK1 tube_mw_exchange_test: tube_prob=1, exchange_interval=1,
-# bias_sharing=global, no shoot/regrow. Batch pad saturates the L40S.
+# bias_sharing=per_group, no shoot/regrow. Batch pad saturates the L40S.
 #
 # Usage:
 #   SYSTEM=1a9u GPU=0 FRESH=1 N_ROUNDS=10000 bash scripts/run_tube_mw_local.sh

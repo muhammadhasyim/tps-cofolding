@@ -175,6 +175,7 @@ def make_cv_function(
     residue_index: "torch.Tensor | None" = None,
     confidence_module: Any | None = None,
     confidence_network_kwargs: dict[str, Any] | None = None,
+    confidence_chunk_size: int | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
     """Build a scalar GPU-native CV function.
 
@@ -500,6 +501,7 @@ def make_cv_function(
                 indexer,
                 confidence_module=confidence_module,
                 network_kwargs=confidence_network_kwargs,
+                confidence_chunk_size=confidence_chunk_size,
             )
         if cv_type == "ligand_hbonds":
             return make_protein_ligand_hbond_count_cv(cv_type, indexer, cutoff=hbond_cutoff)
@@ -608,6 +610,7 @@ def make_multi_cv_function(
     residue_index: "torch.Tensor | None" = None,
     confidence_module: Any | None = None,
     confidence_network_kwargs: dict[str, Any] | None = None,
+    confidence_chunk_size: int | None = None,
 ) -> tuple[Callable[[torch.Tensor], torch.Tensor], int]:
     """Build a vector GPU-native CV function for multi-dimensional OPES bias.
 
@@ -685,6 +688,7 @@ def make_multi_cv_function(
                 residue_index=residue_index,
                 confidence_module=confidence_module,
                 confidence_network_kwargs=confidence_network_kwargs,
+                confidence_chunk_size=confidence_chunk_size,
             )
             for name in cv_names
         ]

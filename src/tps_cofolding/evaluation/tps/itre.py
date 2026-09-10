@@ -59,7 +59,6 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     ReplicaCVSample,
     filter_replica_samples,
 )
-from tps_cofolding.evaluation.tps.replica_config import MW_MODE
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt_batch
 
 __all__ = [
@@ -235,8 +234,9 @@ def default_itre_groups(
     since pooling their histories together would average two different
     growing potentials into one nonsensical offset.
     """
-    if tempering_mode == MW_MODE and str(bias_sharing).strip().lower() == "per_group":
+    if str(bias_sharing).strip().lower() == "per_group":
         return {int(idx): int(idx) for idx in replica_indices}
+    _ = tempering_mode
     return {int(idx): 0 for idx in replica_indices}
 
 

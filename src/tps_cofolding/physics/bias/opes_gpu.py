@@ -26,6 +26,13 @@ Adaptive sigma uses PLUMED's exponentially-decaying Welford when
 (``counter=1``, ``sum_weights=epsilon**bias_prefactor``), and the first
 ``update()`` call is skipped.
 
+Multi-walker adaptive σ is **per walker** (PLUMED ``WALKERS_MPI``: one
+Welford per rank, shared kernels). ``update_batch`` must not fold all
+terminals into one ``av_M2`` — that treats the ensemble diameter as a
+time fluctuation and is what collapsed r0 to a single blob kernel.
+``notify_walker_discontinuity`` recenters a walker's mean after an
+accepted path swap so the jump does not enter ``M2``.
+
 ``adaptive_sigma_stride`` (default ``10*pace``, must be ``>= pace``) controls
 how often adaptive sigma is refreshed; exposed via factory ``ADAPTIVE_SIGMA_STRIDE``.
 
@@ -59,7 +66,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Union
 
@@ -68,7 +74,11 @@ import torch
 DepositWeightMode = Literal["vanilla", "path_weight", "mbar_live"]
 _DEPOSIT_WEIGHT_MODES: frozenset[str] = frozenset({"vanilla", "path_weight", "mbar_live"})
 
-__all__ = ["DepositWeightMode", "TorchOPESBias", "normalize_deposit_weight_mode"]
+__all__ = [
+    "DepositWeightMode",
+    "TorchOPESBias",
+    "normalize_deposit_weight_mode",
+]
 
 
 def normalize_deposit_weight_mode(value: str | None) -> DepositWeightMode:
@@ -85,15 +95,6 @@ _LOG_OVERFLOW_GUARD = 700.0
 
 # Initial kernel buffer capacity; doubles when full
 _INITIAL_CAPACITY = 512
-
-
-@dataclass
-class _DeltaKernel:
-    """Kernel added/removed during one deposit (PLUMED ``delta_kernels_``)."""
-
-    center: torch.Tensor
-    sigma: torch.Tensor
-    height: float
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +114,50 @@ def _ensure_1d(v: Union[float, torch.Tensor, Sequence[float]], ndim: int, device
     if t.shape != (ndim,):
         raise ValueError(f"Expected CV of shape ({ndim},), got {t.shape}")
     return t
+
+
+def _resize_int_list(values: Sequence[int], n: int, fill: int) -> list[int]:
+    """Copy ``values`` into a length-``n`` int list, padding or truncating."""
+    out = [int(v) for v in values[:n]]
+    if len(out) < n:
+        out.extend([int(fill)] * (n - len(out)))
+    return out
+
+
+def _resize_bool_list(values: Sequence[bool], n: int, fill: bool) -> list[bool]:
+    """Copy ``values`` into a length-``n`` bool list, padding or truncating."""
+    out = [bool(v) for v in values[:n]]
+    if len(out) < n:
+        out.extend([bool(fill)] * (n - len(out)))
+    return out
+
+
+def _coerce_walker_matrix(
+    val: Any,
+    *,
+    n_walkers: int,
+    ndim: int,
+    device: torch.device | str,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    """Load a 1-D (walker 0) or 2-D ``(W, D)`` Welford matrix from a checkpoint."""
+    out = torch.zeros(max(1, int(n_walkers)), int(ndim), device=device, dtype=dtype)
+    if val is None:
+        return out
+    tensor = torch.as_tensor(val, dtype=dtype)
+    if tensor.numel() == 0:
+        return out
+    if tensor.ndim == 0:
+        out[0] = tensor
+        return out
+    if tensor.ndim == 1:
+        width = min(int(ndim), int(tensor.numel()))
+        out[0, :width] = tensor[:width]
+        return out
+    n_copy = min(int(out.shape[0]), int(tensor.shape[0]))
+    width = min(int(ndim), int(tensor.shape[1]))
+    out[:n_copy, :width] = tensor[:n_copy, :width]
+    return out
 
 
 def _bring_back_in_pbc(center: torch.Tensor, period: torch.Tensor) -> torch.Tensor:
@@ -362,11 +407,9 @@ class TorchOPESBias:
                     f"adaptive_sigma_stride ({stride}) must be >= pace ({self.pace})",
                 )
             self.adaptive_sigma_stride = stride
-        self.adaptive_counter: int = 0
-        self.av_cv = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
-        self.av_M2 = torch.zeros(self.ndim, device=self.device, dtype=self.dtype)
-        # PLUMED OPESmetad.cpp:1047-1050 applies av_M2 *= biasfactor once.
-        self._av_m2_biasfactor_applied: bool = False
+        self._num_walkers = max(1, int(num_walkers))
+        self._sigma_0_from_adaptive = False
+        self._alloc_adaptive_walker_state(self._num_walkers)
 
         # Legacy cumulative Welford (unused when adaptive_sigma; kept for state I/O).
         self._welford_n: int = 0
@@ -403,15 +446,8 @@ class TorchOPESBias:
         self.extra_bias_fn = extra_bias_fn
         self.excluded_region_fn = excluded_region_fn
         self.calc_work = bool(calc_work)
-        self.num_walkers = max(1, int(num_walkers))
         self.deposit_weight_mode = normalize_deposit_weight_mode(deposit_weight_mode)
         self.work: float = 0.0
-
-        self._delta_kernels: list[_DeltaKernel] = []
-        self._track_delta_kernels: bool = False
-        self._old_zed = self.zed.detach().clone()
-        self._old_kde_norm = self.kde_norm.detach().clone()
-        self._old_nker: int = 0
 
         self._n_merges: int = 0
 
@@ -428,6 +464,135 @@ class TorchOPESBias:
     def n_merges(self) -> int:
         """Total number of kernel merge operations performed (public accessor)."""
         return self._n_merges
+
+    @property
+    def num_walkers(self) -> int:
+        """Walkers that share this kernel bank (PLUMED ``WALKERS_MPI`` count)."""
+        return int(self._num_walkers)
+
+    @num_walkers.setter
+    def num_walkers(self, value: int) -> None:
+        new = max(1, int(value))
+        old = int(getattr(self, "_num_walkers", new))
+        self._num_walkers = new
+        if old != new or getattr(self, "av_cv", None) is None:
+            self._sync_adaptive_walkers()
+
+    @property
+    def adaptive_counter(self) -> int | list[int]:
+        """Welford sample count. Scalar when ``num_walkers == 1`` (PLUMED)."""
+        if self._num_walkers == 1:
+            return int(self._adaptive_counter[0])
+        return list(self._adaptive_counter)
+
+    @adaptive_counter.setter
+    def adaptive_counter(self, value: int | Sequence[int]) -> None:
+        if isinstance(value, (int, float)):
+            fill = int(value)
+            if self._num_walkers == 1:
+                self._adaptive_counter[0] = fill
+            else:
+                self._adaptive_counter = [fill] * self._num_walkers
+            return
+        vals = [int(v) for v in value]
+        if len(vals) < self._num_walkers:
+            vals = vals + [0] * (self._num_walkers - len(vals))
+        self._adaptive_counter = vals[: self._num_walkers]
+
+    def _alloc_adaptive_walker_state(self, n_walkers: int) -> None:
+        """Allocate per-walker Welford buffers (PLUMED one rank = one walker)."""
+        w = max(1, int(n_walkers))
+        self.av_cv = torch.zeros(w, self.ndim, device=self.device, dtype=self.dtype)
+        self.av_M2 = torch.zeros(w, self.ndim, device=self.device, dtype=self.dtype)
+        self._adaptive_counter = [0] * w
+        self._av_m2_biasfactor_applied = [False] * w
+        self._skip_welford = [False] * w
+
+    def _sync_adaptive_walkers(self) -> None:
+        """Grow or shrink per-walker Welford state to ``num_walkers``."""
+        w = max(1, int(self._num_walkers))
+        d = self.ndim
+        old_cv = getattr(self, "av_cv", None)
+        if (
+            isinstance(old_cv, torch.Tensor)
+            and old_cv.ndim == 2
+            and int(old_cv.shape[0]) == w
+            and int(old_cv.shape[1]) == d
+        ):
+            self._adaptive_counter = _resize_int_list(
+                getattr(self, "_adaptive_counter", []), w, 0,
+            )
+            self._av_m2_biasfactor_applied = _resize_bool_list(
+                getattr(self, "_av_m2_biasfactor_applied", []), w, False,
+            )
+            self._skip_welford = _resize_bool_list(
+                getattr(self, "_skip_welford", []), w, False,
+            )
+            return
+        new_cv = torch.zeros(w, d, device=self.device, dtype=self.dtype)
+        new_m2 = torch.zeros(w, d, device=self.device, dtype=self.dtype)
+        if isinstance(old_cv, torch.Tensor) and old_cv.numel() > 0:
+            src = old_cv.reshape(-1, d) if old_cv.ndim == 1 else old_cv
+            n_copy = min(w, int(src.shape[0]))
+            new_cv[:n_copy] = src[:n_copy]
+            old_m2 = getattr(self, "av_M2", None)
+            if isinstance(old_m2, torch.Tensor) and old_m2.numel() > 0:
+                src_m2 = old_m2.reshape(-1, d) if old_m2.ndim == 1 else old_m2
+                new_m2[:n_copy] = src_m2[:n_copy]
+        self.av_cv = new_cv
+        self.av_M2 = new_m2
+        self._adaptive_counter = _resize_int_list(
+            getattr(self, "_adaptive_counter", []), w, 0,
+        )
+        self._av_m2_biasfactor_applied = _resize_bool_list(
+            getattr(self, "_av_m2_biasfactor_applied", []), w, False,
+        )
+        self._skip_welford = _resize_bool_list(
+            getattr(self, "_skip_welford", []), w, False,
+        )
+
+    def _ensure_walker(self, walker_idx: int) -> int:
+        """Return a valid walker slot, growing buffers if ``walker_idx`` is new."""
+        w = int(walker_idx)
+        if w < 0:
+            raise IndexError(f"walker_idx must be >= 0; got {walker_idx}")
+        if w >= self._num_walkers:
+            self.num_walkers = w + 1
+        return w
+
+    def _normalize_walker_ids(
+        self,
+        n_rows: int,
+        walker_ids: Sequence[int] | None,
+    ) -> list[int]:
+        """Map a CV batch onto walker slots (default: ``range(n_rows)``)."""
+        n_rows = int(n_rows)
+        if walker_ids is None:
+            if self._num_walkers <= 1:
+                return [0] * n_rows
+            return [min(i, self._num_walkers - 1) for i in range(n_rows)]
+        ids = [int(w) for w in walker_ids]
+        if len(ids) != n_rows:
+            raise ValueError(
+                f"walker_ids length {len(ids)} != batch rows {n_rows}",
+            )
+        if ids:
+            need = max(ids) + 1
+            if need > self._num_walkers:
+                self.num_walkers = need
+        return ids
+
+    def _export_av_cv(self) -> torch.Tensor:
+        """Walker-0 mean CV (PLUMED single-process STATE)."""
+        return self.av_cv[0]
+
+    def _export_av_M2(self) -> torch.Tensor:
+        """Walker-0 Welford M2 (PLUMED single-process STATE)."""
+        return self.av_M2[0]
+
+    def _export_adaptive_counter(self) -> int:
+        """Walker-0 adaptive sample count (PLUMED single-process STATE)."""
+        return int(self._adaptive_counter[0])
 
     @property
     def work_tensor(self) -> torch.Tensor:
@@ -815,29 +980,53 @@ class TorchOPESBias:
         delta2 = cv - self._welford_mean
         self._welford_m2.add_(delta * delta2)
 
-    def _adaptive_sigma_update(self, cv: torch.Tensor) -> None:
-        """Exponentially-decaying Welford (PLUMED OPESmetad.cpp:988-1000)."""
-        self.adaptive_counter += 1
-        tau = min(self.adaptive_counter, self.adaptive_sigma_stride)
+    def _adaptive_sigma_update(
+        self,
+        cv: torch.Tensor,
+        walker_idx: int = 0,
+    ) -> None:
+        """Exponentially-decaying Welford (PLUMED OPESmetad.cpp:988-1000).
+
+        Each walker (PLUMED MPI rank) has its own ``av_cv`` / ``av_M2``. After
+        an accepted path swap, ``_skip_welford[w]`` recenters the mean on the
+        incoming CV and does not add the jump to ``M2``.
+        """
+        w = self._ensure_walker(walker_idx)
+        if self._skip_welford[w]:
+            self.av_cv[w] = cv
+            self._skip_welford[w] = False
+            return
+        self._adaptive_counter[w] += 1
+        tau = min(self._adaptive_counter[w], self.adaptive_sigma_stride)
         tau_t = torch.tensor(float(tau), device=self.device, dtype=self.dtype)
         for i in range(self.ndim):
-            diff_i = cv[i] - self.av_cv[i]
+            diff_i = cv[i] - self.av_cv[w, i]
             if self.cv_period is not None:
                 period_i = self.cv_period[i]
                 diff_i = diff_i - period_i * torch.round(diff_i / period_i)
-            self.av_cv[i] = self.av_cv[i] + diff_i / tau_t
-            diff2_i = cv[i] - self.av_cv[i]
+            self.av_cv[w, i] = self.av_cv[w, i] + diff_i / tau_t
+            diff2_i = cv[i] - self.av_cv[w, i]
             if self.cv_period is not None:
                 period_i = self.cv_period[i]
                 diff2_i = diff2_i - period_i * torch.round(diff2_i / period_i)
-            self.av_M2[i] = self.av_M2[i] + diff_i * diff2_i
+            self.av_M2[w, i] = self.av_M2[w, i] + diff_i * diff2_i
+
+    def notify_walker_discontinuity(self, walker_idx: int = 0) -> None:
+        """Skip the next Welford increment for ``walker_idx`` (path swap).
+
+        The following :meth:`_adaptive_sigma_update` recenters ``av_cv`` on the
+        incoming CV and does not add the jump to ``av_M2``. Adaptive counter
+        and warmup status are unchanged, so deposits do not re-block.
+        """
+        w = self._ensure_walker(walker_idx)
+        self._skip_welford[w] = True
 
     def _adaptive_warmup_blocks_deposit(self) -> bool:
         """True when PLUMED skips deposition during adaptive sigma warmup."""
-        return (
-            self.adaptive_sigma
-            and self.adaptive_counter < self.adaptive_sigma_stride
-            and self.counter == 1
+        if not self.adaptive_sigma or self.counter != 1:
+            return False
+        return any(
+            count < self.adaptive_sigma_stride for count in self._adaptive_counter
         )
 
     def _apply_sigma_floor(self, sigma: torch.Tensor) -> torch.Tensor:
@@ -865,7 +1054,7 @@ class TorchOPESBias:
         s_rescale = (size.clamp(min=1e-300) * (d + 2.0) / 4.0).pow(-1.0 / (4.0 + d))
         return self._apply_sigma_floor(sigma * s_rescale)
 
-    def _deposition_sigma(self) -> torch.Tensor:
+    def _deposition_sigma(self, walker_idx: int = 0) -> torch.Tensor:
         """Kernel width at deposit time (PLUMED OPESmetad.cpp:1044-1092)."""
         if self.fixed_sigma is not None:
             sigma = self._apply_sigma_floor(self.sigma_0.clone())
@@ -874,27 +1063,25 @@ class TorchOPESBias:
             return self._silverman_rescale(sigma)
 
         if self.adaptive_sigma:
+            w = self._ensure_walker(walker_idx)
             factor = 1.0 if self.explore else float(self.biasfactor)
             factor_t = torch.tensor(factor, device=self.device, dtype=self.dtype)
             bf_t = torch.tensor(float(self.biasfactor), device=self.device, dtype=self.dtype)
             denom = torch.tensor(
-                float(max(self.adaptive_counter, 1)),
+                float(max(self._adaptive_counter[w], 1)),
                 device=self.device,
                 dtype=self.dtype,
             )
-            if (
-                self.counter == 1 + self.num_walkers
-                and not self._av_m2_biasfactor_applied
-            ):
+            if self.counter > 1 and not self._av_m2_biasfactor_applied[w]:
                 # PLUMED OPESmetad.cpp:1047-1056 — first deposit scales av_M2 by
                 # biasfactor even in explore mode (factor=1 for sigma divisor).
-                # Multi-walker update_batch calls this once per walker while
-                # counter stays at 1+N; apply the scale only once.
-                self.av_M2 = self.av_M2 * bf_t
-                self._av_m2_biasfactor_applied = True
-                variance0 = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
-                self.sigma_0 = self._apply_sigma_floor(torch.sqrt(variance0))
-            variance = (self.av_M2 / denom / factor_t).clamp(min=1e-12)
+                self.av_M2[w] = self.av_M2[w] * bf_t
+                self._av_m2_biasfactor_applied[w] = True
+                if not self._sigma_0_from_adaptive:
+                    variance0 = (self.av_M2[w] / denom / factor_t).clamp(min=1e-12)
+                    self.sigma_0 = self._apply_sigma_floor(torch.sqrt(variance0))
+                    self._sigma_0_from_adaptive = True
+            variance = (self.av_M2[w] / denom / factor_t).clamp(min=1e-12)
             sigma = self._apply_sigma_floor(torch.sqrt(variance))
             if self.fixed_sigma_no_shrink:
                 return sigma
@@ -918,52 +1105,6 @@ class TorchOPESBias:
     # ------------------------------------------------------------------
     # Kernel management
     # ------------------------------------------------------------------
-
-    def _record_delta_kernel(
-        self,
-        center: torch.Tensor,
-        sigma: torch.Tensor,
-        height: Union[float, torch.Tensor],
-    ) -> None:
-        if not self._track_delta_kernels:
-            return
-        h = float(height.item() if isinstance(height, torch.Tensor) else height)
-        self._delta_kernels.append(
-            _DeltaKernel(
-                center=center.detach().clone(),
-                sigma=sigma.detach().clone(),
-                height=h,
-            )
-        )
-
-    def _begin_deposit_zed_bookkeeping(self) -> None:
-        """Snapshot Zed state and clear per-deposit delta kernels (PLUMED update)."""
-        self._delta_kernels.clear()
-        self._track_delta_kernels = True
-        self._old_zed = self.zed.detach().clone()
-        self._old_kde_norm = self.kde_norm.detach().clone()
-        self._old_nker = self.n_kernels
-
-    def _end_deposit_zed_bookkeeping(self) -> None:
-        self._track_delta_kernels = False
-
-    def _single_kernel_value(
-        self,
-        center: torch.Tensor,
-        sigma: torch.Tensor,
-        height: float,
-        at_cv: torch.Tensor,
-    ) -> torch.Tensor:
-        """Truncated Gaussian kernel contribution at ``at_cv``."""
-        delta_raw = at_cv - center
-        if self.cv_period is not None:
-            delta_raw = _apply_min_image(delta_raw, self.cv_period)
-        delta = delta_raw / sigma
-        norm2 = (delta * delta).sum()
-        if float(norm2.item()) >= self.cutoff2:
-            return torch.zeros((), device=self.device, dtype=self.dtype)
-        gauss = torch.exp(-0.5 * norm2) - self.cutoff_value
-        return torch.as_tensor(height, device=self.device, dtype=self.dtype) * gauss
 
     def _find_mergeable(self, center: torch.Tensor, sigma: torch.Tensor) -> int:
         """Return index of closest mergeable kernel, or -1 if none.
@@ -1071,18 +1212,10 @@ class TorchOPESBias:
             self.heights[self.n_kernels] = h_val
             self.n_kernels += 1
             self._sync_has_kernels()
-            self._record_delta_kernel(center, sigma, h_val)
             return
 
-        # First merge (PLUMED delta_kernels_: remove old, add merged)
-        old_c = self.centers[merge_idx].clone()
-        old_s = self.sigmas[merge_idx].clone()
-        old_h = self.heights[merge_idx]
-        self._record_delta_kernel(old_c, old_s, -float(old_h.item()))
+        # First merge
         self._merge_kernel_at(merge_idx, center, sigma, h_val)
-        self._record_delta_kernel(
-            self.centers[merge_idx], self.sigmas[merge_idx], self.heights[merge_idx],
-        )
 
         # Recursive merges (PLUMED recursive_merge_ = true by default)
         if not self.recursive_merge:
@@ -1112,22 +1245,13 @@ class TorchOPESBias:
                 break
             next_idx = int(next_idx_raw)
 
-            # Merge into lower index, remove higher index (PLUMED delta bookkeeping)
+            # Merge into lower index, remove higher index
             taker = min(merge_idx, next_idx)
             giver = max(merge_idx, next_idx)
-            if self._delta_kernels:
-                self._delta_kernels.pop()
-            taker_c = self.centers[taker].clone()
-            taker_s = self.sigmas[taker].clone()
-            taker_h = self.heights[taker]
-            self._record_delta_kernel(taker_c, taker_s, -float(taker_h.item()))
             giver_c = self.centers[giver].clone()
             giver_s = self.sigmas[giver].clone()
             giver_h = self.heights[giver]
             self._merge_kernel_at(taker, giver_c, giver_s, giver_h)
-            self._record_delta_kernel(
-                self.centers[taker], self.sigmas[taker], self.heights[taker],
-            )
 
             # Remove giver by swapping with last and shrinking
             last = self.n_kernels - 1
@@ -1146,8 +1270,18 @@ class TorchOPESBias:
     def _update_zed(self) -> None:
         """Z = mean of P(c_i) over kernel centers (PLUMED lines 1175-1228).
 
-        Uses full O(N^2) recompute when few kernels; otherwise incremental delta
-        bookkeeping matching PLUMED's ``delta_kernels_`` path.
+        Always a full, batched O(N^2) recompute over the active kernels. An
+        earlier incremental ``delta_kernels_``-style update (PLUMED's own
+        scheme for cheaply patching Z after a single deposit) was replaced
+        outright: profiling and a same-step brute-force cross-check both
+        showed it (a) previously ran as a per-kernel Python ``.item()`` loop
+        -- the deposit-phase host-sync storm that stalled MW rounds at
+        6-10 minutes -- and (b) silently drifts from the true O(N^2) value
+        whenever a deposit merges into an existing kernel (the merged
+        kernel's *old* row is read from the just-mutated, already-merged
+        array instead of its pre-merge state). A full recompute is exact by
+        construction and, at the kernel counts this bias runs with, cheap
+        enough on GPU that the extra accuracy is free.
         """
         n = self.n_kernels
         if n == 0 or not self._has_kernels:
@@ -1156,49 +1290,23 @@ class TorchOPESBias:
         if self.no_zed:
             return
 
-        ds = len(self._delta_kernels)
-        few_kernels = n * n < (3 * n * ds + 2 * ds * ds + 100)
+        c = self._active_centers()   # (N, D)
+        s = self._active_sigmas()    # (N, D)
+        h = self._active_heights()   # (N,)
 
-        if few_kernels or ds == 0:
-            c = self._active_centers()   # (N, D)
-            s = self._active_sigmas()    # (N, D)
-            h = self._active_heights()   # (N,)
+        c_i = c.unsqueeze(1)    # (N, 1, D)
+        c_j = c.unsqueeze(0)    # (1, N, D)
+        s_j = s.unsqueeze(0)    # (1, N, D)
+        delta_raw = c_i - c_j
+        if self.cv_period is not None:
+            delta_raw = _apply_min_image(delta_raw, self.cv_period)
+        delta = delta_raw / s_j   # (N, N, D)
+        norm2 = (delta * delta).sum(dim=2)   # (N, N)
 
-            c_i = c.unsqueeze(1)    # (N, 1, D)
-            c_j = c.unsqueeze(0)    # (1, N, D)
-            s_j = s.unsqueeze(0)    # (1, N, D)
-            delta_raw = c_i - c_j
-            if self.cv_period is not None:
-                delta_raw = _apply_min_image(delta_raw, self.cv_period)
-            delta = delta_raw / s_j   # (N, N, D)
-            norm2 = (delta * delta).sum(dim=2)   # (N, N)
-
-            mask = (norm2 < self.cutoff2).to(self.dtype)
-            gauss = (torch.exp(-0.5 * norm2) - self.cutoff_value) * mask   # (N, N)
-            prob_at_centers = (gauss * h.unsqueeze(0)).sum(dim=1)   # (N,)
-            sum_uprob = prob_at_centers.sum()
-        else:
-            c = self._active_centers()
-            delta_sum = torch.zeros((), device=self.device, dtype=self.dtype)
-            for d_ker in self._delta_kernels:
-                sign = -1.0 if d_ker.height < 0 else 1.0
-                for k_idx in range(n):
-                    delta_sum = delta_sum + self._single_kernel_value(
-                        d_ker.center, d_ker.sigma, abs(d_ker.height), c[k_idx],
-                    )
-                    delta_sum = delta_sum + sign * self._single_kernel_value(
-                        c[k_idx], self.sigmas[k_idx], float(self.heights[k_idx].item()),
-                        d_ker.center,
-                    )
-            for i, d_ker in enumerate(self._delta_kernels):
-                sign_i = -1.0 if d_ker.height < 0 else 1.0
-                for dd_ker in self._delta_kernels:
-                    delta_sum = delta_sum - sign_i * self._single_kernel_value(
-                        dd_ker.center, dd_ker.sigma, abs(dd_ker.height), d_ker.center,
-                    )
-            sum_uprob = (
-                self._old_zed * self._old_kde_norm * float(self._old_nker) + delta_sum
-            )
+        mask = (norm2 < self.cutoff2).to(self.dtype)
+        gauss = (torch.exp(-0.5 * norm2) - self.cutoff_value) * mask   # (N, N)
+        prob_at_centers = (gauss * h.unsqueeze(0)).sum(dim=1)   # (N,)
+        sum_uprob = prob_at_centers.sum()
 
         self.zed = sum_uprob / self.kde_norm / n
 
@@ -1246,22 +1354,33 @@ class TorchOPESBias:
         self,
         cv: torch.Tensor,
         *,
-        height_scale: float = 1.0,
+        height_scale: Union[float, torch.Tensor] = 1.0,
         old_bias: torch.Tensor | None = None,
         update_zed: bool = True,
+        walker_idx: int = 0,
     ) -> None:
-        """Deposit one kernel at ``cv`` and refresh Zed / work."""
+        """Deposit one kernel at ``cv`` and refresh Zed / work.
+
+        ``height_scale`` may be a 0-dim device tensor (e.g. one row of a
+        batched ``height_scales`` vector): it is used directly in tensor
+        arithmetic and never forced through ``.item()``/``float()`` here, so
+        a caller looping over walkers can pass ``height_scales[i]`` without
+        a per-row host sync.
+        """
         weighted_explore = self._weighted_explore_deposit()
+        height_scale_t = (
+            height_scale
+            if isinstance(height_scale, torch.Tensor)
+            else torch.as_tensor(float(height_scale), device=self.device, dtype=self.dtype)
+        )
         # Path/MBAR explore heights are the importance scales themselves. Do
         # *not* fold PLUMED ``exp(V/kT)`` into ``sum_weights``/``kde_norm``:
         # mid-batch ``kde_norm = sum_weights`` with a stale Zed collapses the
         # norm after the first deposit and the next walker hits exp(700).
         if weighted_explore:
-            deposit_weight = torch.as_tensor(
-                float(height_scale), device=self.device, dtype=self.dtype,
-            )
+            deposit_weight = height_scale_t
         else:
-            deposit_weight = self._compute_deposit_weight(cv) * float(height_scale)
+            deposit_weight = self._compute_deposit_weight(cv) * height_scale_t
         self.sum_weights = self.sum_weights + deposit_weight
         self.sum_weights2 = self.sum_weights2 + deposit_weight * deposit_weight
         self.kde_norm = (
@@ -1270,9 +1389,9 @@ class TorchOPESBias:
             else torch.tensor(float(self.counter), device=self.device, dtype=self.dtype)
         )
 
-        sigma = self._deposition_sigma()
+        sigma = self._deposition_sigma(walker_idx=walker_idx)
         kernel_height = (
-            torch.as_tensor(float(height_scale), device=self.device, dtype=self.dtype)
+            height_scale_t
             if weighted_explore
             else (
                 torch.ones((), device=self.device, dtype=self.dtype)
@@ -1305,6 +1424,7 @@ class TorchOPESBias:
         *,
         height_scale: float = 1.0,
         accepted: bool | None = None,
+        walker_idx: int = 0,
     ) -> None:
         """Deposit a kernel every ``pace`` steps and update the bias.
 
@@ -1342,7 +1462,7 @@ class TorchOPESBias:
         self._last_committed_cv = cv.detach().clone()
 
         if self.adaptive_sigma:
-            self._adaptive_sigma_update(cv)
+            self._adaptive_sigma_update(cv, walker_idx=walker_idx)
         elif self.fixed_sigma is None:
             self._welford_update(cv)
 
@@ -1359,12 +1479,13 @@ class TorchOPESBias:
             return
 
         old_bias = self.evaluate(cv) if self.calc_work else None
-        self._begin_deposit_zed_bookkeeping()
         self._increment_counter_on_deposit()
-        try:
-            self._deposit_kernel_at(cv, height_scale=height_scale, old_bias=old_bias)
-        finally:
-            self._end_deposit_zed_bookkeeping()
+        self._deposit_kernel_at(
+            cv,
+            height_scale=height_scale,
+            old_bias=old_bias,
+            walker_idx=walker_idx,
+        )
 
     def update_batch(
         self,
@@ -1373,6 +1494,7 @@ class TorchOPESBias:
         *,
         height_scale: float = 1.0,
         height_scales: torch.Tensor | None = None,
+        walker_ids: Sequence[int] | None = None,
     ) -> None:
         """Deposit kernels for ``R`` walkers with a single ``_update_zed`` pass.
 
@@ -1383,12 +1505,19 @@ class TorchOPESBias:
 
         When ``height_scales`` is set (shape ``(R,)``), row ``i`` uses that scale
         instead of the scalar ``height_scale`` (path/MBAR weighted explore).
+        ``walker_ids`` selects the per-walker Welford row for each CV; default
+        is ``range(R)``.
         """
         if cv_committed.ndim == 1:
             scale = height_scale
             if height_scales is not None and int(height_scales.numel()) >= 1:
                 scale = float(height_scales.reshape(-1)[0].item())
-            self.update(cv_committed, mc_step, height_scale=scale)
+            wid = 0
+            if walker_ids is not None and len(list(walker_ids)) >= 1:
+                wid = int(list(walker_ids)[0])
+            self.update(
+                cv_committed, mc_step, height_scale=scale, walker_idx=wid,
+            )
             return
 
         if self._is_first_step:
@@ -1398,55 +1527,63 @@ class TorchOPESBias:
         if self.update_until is not None and int(mc_step) > int(self.update_until):
             return
 
-        deposit = mc_step % self.pace == 0
+        ids = self._normalize_walker_ids(int(cv_committed.shape[0]), walker_ids)
+        cv_all = cv_committed.to(device=self.device, dtype=self.dtype)
+        finite_list = torch.isfinite(cv_all).all(dim=1).tolist()   # 1 sync
+
+        for i, walker_idx in enumerate(ids):
+            if not finite_list[i]:
+                continue
+            cv = cv_all[i]
+            self._last_committed_cv = cv.detach().clone()
+            if self.adaptive_sigma:
+                self._adaptive_sigma_update(cv, walker_idx=walker_idx)
+            elif self.fixed_sigma is None:
+                self._welford_update(cv)
+
         if self._adaptive_warmup_blocks_deposit():
-            for i in range(int(cv_committed.shape[0])):
-                cv = self._cv_tensor(cv_committed[i])
-                if not torch.isfinite(cv).all():
-                    continue
-                self._last_committed_cv = cv.detach().clone()
-                if self.adaptive_sigma:
-                    self._adaptive_sigma_update(cv)
-                elif self.fixed_sigma is None:
-                    self._welford_update(cv)
             return
 
-        self._begin_deposit_zed_bookkeeping()
+        deposit = mc_step % self.pace == 0
+        if not deposit:
+            return
+
+        # Batch the per-row host-sync work that used to run inside the loop:
+        # one `evaluate_batch` for `calc_work` (instead of R scalar `evaluate`
+        # calls), and `height_scales` kept as a device tensor indexed per row
+        # (0-dim tensor slices flow into `_deposit_kernel_at` without a
+        # `.item()`). The sequential PLUMED merge loop below is unchanged.
+        old_bias_batch = self.evaluate_batch(cv_all) if self.calc_work else None
+        height_scales_t = (
+            height_scales.to(device=self.device, dtype=self.dtype).reshape(-1)
+            if height_scales is not None
+            else None
+        )
+
         n_deposited = 0
-        try:
-            if self.num_walkers > 1:
+        if self.num_walkers > 1:
+            self._increment_counter_on_deposit()
+        for i, walker_idx in enumerate(ids):
+            if not finite_list[i]:
+                continue
+            cv = cv_all[i]
+            if self.excluded_region_fn is not None and self.excluded_region_fn(cv):
+                continue
+            if self.num_walkers == 1:
                 self._increment_counter_on_deposit()
-            for i in range(int(cv_committed.shape[0])):
-                cv = self._cv_tensor(cv_committed[i])
-                if not torch.isfinite(cv).all():
-                    continue
-                self._last_committed_cv = cv.detach().clone()
-                if self.adaptive_sigma:
-                    self._adaptive_sigma_update(cv)
-                elif self.fixed_sigma is None:
-                    self._welford_update(cv)
-                if not deposit:
-                    continue
-                if self.excluded_region_fn is not None and self.excluded_region_fn(cv):
-                    continue
-                if self.num_walkers == 1:
-                    self._increment_counter_on_deposit()
-                old_bias = self.evaluate(cv) if self.calc_work else None
-                scale_i = float(height_scale)
-                if height_scales is not None:
-                    scale_i = float(height_scales[i].reshape(()).item())
-                self._deposit_kernel_at(
-                    cv,
-                    height_scale=scale_i,
-                    old_bias=old_bias,
-                    update_zed=False,
-                )
-                n_deposited += 1
-            if n_deposited > 0:
-                self._update_zed()
-                self._sync_has_kernels()
-        finally:
-            self._end_deposit_zed_bookkeeping()
+            old_bias = old_bias_batch[i] if old_bias_batch is not None else None
+            scale_i = height_scales_t[i] if height_scales_t is not None else height_scale
+            self._deposit_kernel_at(
+                cv,
+                height_scale=scale_i,
+                old_bias=old_bias,
+                update_zed=False,
+                walker_idx=walker_idx,
+            )
+            n_deposited += 1
+        if n_deposited > 0:
+            self._update_zed()
+            self._sync_has_kernels()
 
     def evaluate_with_grad(
         self,
@@ -1697,11 +1834,13 @@ class TorchOPESBias:
             "sigma_max": self.sigma_max.cpu().tolist(),
             "fixed_sigma": self.fixed_sigma.cpu().tolist() if self.fixed_sigma is not None else None,
             "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
-            "adaptive_counter": self.adaptive_counter,
+            "adaptive_counter": list(self._adaptive_counter),
             "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.cpu().tolist(),
             "av_M2": self.av_M2.cpu().tolist(),
-            "av_m2_biasfactor_applied": self._av_m2_biasfactor_applied,
+            "av_m2_biasfactor_applied": list(self._av_m2_biasfactor_applied),
+            "skip_welford": list(self._skip_welford),
+            "sigma_0_from_adaptive": bool(self._sigma_0_from_adaptive),
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,
@@ -1817,6 +1956,7 @@ class TorchOPESBias:
                 if state.get("update_until") is not None
                 else None
             ),
+            num_walkers=max(1, int(state.get("num_walkers", 1))),
             device=device,
             dtype=dtype,
             capacity=max(_INITIAL_CAPACITY, len(state.get("kernels", [])) * 2 + 16),
@@ -1859,19 +1999,49 @@ class TorchOPESBias:
         s0 = _load_list("sigma_0", [math.sqrt(2.0 * float(state["barrier"]) / float(state["kbt"]))] * ndim)
         bias.sigma_0 = torch.tensor(s0, device=bias.device, dtype=dtype)
 
-        bias.adaptive_counter = int(state.get("adaptive_counter", 0))
         if "adaptive_sigma_stride" in state:
             bias.adaptive_sigma_stride = int(state["adaptive_sigma_stride"])
-        av_cv = _load_list("av_cv", [0.0] * ndim)
-        av_m2 = _load_list("av_M2", [0.0] * ndim)
-        bias.av_cv = torch.tensor(av_cv, device=bias.device, dtype=dtype)
-        bias.av_M2 = torch.tensor(av_m2, device=bias.device, dtype=dtype)
-        if "av_m2_biasfactor_applied" in state:
-            bias._av_m2_biasfactor_applied = bool(state["av_m2_biasfactor_applied"])
+        n_walkers = int(bias.num_walkers)
+        bias.av_cv = _coerce_walker_matrix(
+            state.get("av_cv"),
+            n_walkers=n_walkers,
+            ndim=ndim,
+            device=bias.device,
+            dtype=dtype,
+        )
+        bias.av_M2 = _coerce_walker_matrix(
+            state.get("av_M2"),
+            n_walkers=n_walkers,
+            ndim=ndim,
+            device=bias.device,
+            dtype=dtype,
+        )
+        raw_counter = state.get("adaptive_counter", 0)
+        if isinstance(raw_counter, (int, float)):
+            counters = [0] * n_walkers
+            counters[0] = int(raw_counter)
         else:
-            bias._av_m2_biasfactor_applied = int(state.get("counter", 1)) > (
-                1 + int(state.get("num_walkers", 1))
-            )
+            counters = _resize_int_list(raw_counter, n_walkers, 0)
+        bias._adaptive_counter = counters
+        raw_applied = state.get("av_m2_biasfactor_applied")
+        if raw_applied is None:
+            inferred = int(state.get("counter", 1)) > (1 + n_walkers)
+            applied = [inferred] + [False] * (n_walkers - 1)
+        elif isinstance(raw_applied, bool):
+            applied = [raw_applied] + [False] * (n_walkers - 1)
+        else:
+            applied = _resize_bool_list(raw_applied, n_walkers, False)
+        bias._av_m2_biasfactor_applied = applied
+        raw_skip = state.get("skip_welford")
+        if raw_skip is None:
+            bias._skip_welford = [False] * n_walkers
+        elif isinstance(raw_skip, bool):
+            bias._skip_welford = [raw_skip] + [False] * (n_walkers - 1)
+        else:
+            bias._skip_welford = _resize_bool_list(raw_skip, n_walkers, False)
+        bias._sigma_0_from_adaptive = bool(
+            state.get("sigma_0_from_adaptive", any(applied)),
+        )
 
         # Restore kernels
         kernels = state.get("kernels", [])
@@ -1946,11 +2116,12 @@ class TorchOPESBias:
         self.adaptive_counter = 0
         self.av_cv.zero_()
         self.av_M2.zero_()
-        self._av_m2_biasfactor_applied = False
+        self._av_m2_biasfactor_applied = [False] * self._num_walkers
+        self._skip_welford = [False] * self._num_walkers
+        self._sigma_0_from_adaptive = False
         self._is_first_step = True
         self._n_merges = 0
         self.work = 0.0
-        self._delta_kernels.clear()
         self.last_accepted_cv = None
         self._last_committed_cv = None
 
@@ -1977,11 +2148,13 @@ class TorchOPESBias:
                 if self.fixed_sigma is not None else None
             ),
             "fixed_sigma_no_shrink": self.fixed_sigma_no_shrink,
-            "adaptive_counter": self.adaptive_counter,
+            "adaptive_counter": list(self._adaptive_counter),
             "adaptive_sigma_stride": self.adaptive_sigma_stride,
             "av_cv": self.av_cv.detach().cpu().tolist(),
             "av_M2": self.av_M2.detach().cpu().tolist(),
-            "av_m2_biasfactor_applied": self._av_m2_biasfactor_applied,
+            "av_m2_biasfactor_applied": list(self._av_m2_biasfactor_applied),
+            "skip_welford": list(self._skip_welford),
+            "sigma_0_from_adaptive": bool(self._sigma_0_from_adaptive),
             "explore": self.explore,
             "deposition_mode": self.deposition_mode,
             "max_bias_height_kbt": self.max_bias_height_kbt,
@@ -2044,15 +2217,17 @@ class TorchOPESBias:
         self._n_merges = restored._n_merges
         self.recursive_merge = restored.recursive_merge
         self.sigma_0 = restored.sigma_0
-        self.adaptive_counter = restored.adaptive_counter
         self.adaptive_sigma_stride = restored.adaptive_sigma_stride
+        self._num_walkers = restored.num_walkers
         self.av_cv = restored.av_cv
         self.av_M2 = restored.av_M2
-        self._av_m2_biasfactor_applied = restored._av_m2_biasfactor_applied
+        self._adaptive_counter = list(restored._adaptive_counter)
+        self._av_m2_biasfactor_applied = list(restored._av_m2_biasfactor_applied)
+        self._skip_welford = list(restored._skip_welford)
+        self._sigma_0_from_adaptive = bool(restored._sigma_0_from_adaptive)
         self.adaptive_sigma = restored.adaptive_sigma
         self.calc_work = restored.calc_work
         self.work = restored.work
-        self.num_walkers = restored.num_walkers
         self._is_first_step = restored._is_first_step
         self.last_accepted_cv = restored.last_accepted_cv
         self._last_committed_cv = restored._last_committed_cv
@@ -2121,6 +2296,8 @@ class TorchOPESBias:
             "sigma_max",
             "_welford_mean",
             "_welford_m2",
+            "av_cv",
+            "av_M2",
         ):
             val = getattr(self, attr, None)
             if isinstance(val, torch.Tensor):
@@ -2142,6 +2319,10 @@ class TorchOPESBias:
             if self.last_accepted_cv is not None
             else None
         )
+        new._adaptive_counter = list(self._adaptive_counter)
+        new._av_m2_biasfactor_applied = list(self._av_m2_biasfactor_applied)
+        new._skip_welford = list(self._skip_welford)
+        new._sigma_0_from_adaptive = bool(self._sigma_0_from_adaptive)
 
         return new
 

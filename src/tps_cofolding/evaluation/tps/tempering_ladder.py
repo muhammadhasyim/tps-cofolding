@@ -63,6 +63,7 @@ __all__ = [
     "n_rungs_for_score_span",
     "plan_score_ladder",
     "plan_tempering_ladder",
+    "quantize_ladder_taus",
     "score_rung_delta_gamma",
     "tempering_kl",
 ]
@@ -264,8 +265,9 @@ def plan_tempering_ladder(
     Returns
     -------
     tuple of float
-        ``tau`` values for a ``mode: fdt_tempering`` block, starting at exactly
-        ``1.0`` and increasing geometrically.
+        ``tau`` values for a ``preset: noise`` ladder with
+        ``noise_scale = sqrt(tau)``, starting at exactly ``1.0`` and
+        increasing geometrically.
 
     Examples
     --------
@@ -284,6 +286,33 @@ def plan_tempering_ladder(
     ratio = _ratio_at_kl(float(target_kl), int(n_churn) * float(dof))
     tau_ratio = ratio * ratio
     return tuple(tau_ratio**i for i in range(int(n_rungs)))
+
+
+def quantize_ladder_taus(
+    taus: tuple[float, ...],
+    *,
+    n_churn: int,
+    dof: float,
+    max_kl: float,
+    ndigits: int = 6,
+) -> tuple[float, ...]:
+    """Round ladder ``tau`` values without breaking the adjacent-rung KL budget."""
+    if not taus:
+        return ()
+    step = 10.0 ** (-ndigits)
+    out = [round(float(taus[0]), ndigits)]
+    for tau in taus[1:]:
+        hi = round(float(tau), ndigits)
+        lo = out[-1]
+        while hi > lo and adjacent_rung_kl(lo, hi, n_churn=n_churn, dof=dof) > max_kl:
+            hi = round(hi - step, ndigits)
+        if hi <= lo:
+            raise ValueError(
+                f"cannot quantize ladder rung {tau} under max_kl={max_kl} "
+                f"at n_churn={n_churn}, dof={dof}",
+            )
+        out.append(hi)
+    return tuple(out)
 
 
 def adjacent_score_rung_kl(
