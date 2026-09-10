@@ -128,6 +128,41 @@ def fes_state_grid(
     )
 
 
+def _leading_cv_batch(
+    bias: TorchOPESBias | dict[str, Any],
+    cv: torch.Tensor,
+) -> torch.Tensor:
+    """Shape ``(B, ndim)``, slicing dump extras past the leading kernel width."""
+    if isinstance(bias, dict):
+        raw_ndim = bias.get("ndim", cv.shape[-1] if cv.dim() > 0 else 1)
+        ndim = max(1, int(raw_ndim))
+    else:
+        ndim = max(1, int(bias.ndim))
+    if cv.dim() == 0:
+        return cv.reshape(1, 1)
+    if cv.dim() == 1:
+        if ndim == 1:
+            return cv.reshape(-1, 1)
+        return cv.reshape(1, -1)[:, :ndim]
+    return cv[:, :ndim]
+
+
+def fes_state_point(
+    bias: TorchOPESBias | dict[str, Any],
+    cv: torch.Tensor,
+    *,
+    mintozero: bool = False,
+    period: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Pointwise ``F/kBT`` on leading CVs. Default ``mintozero=False``.
+
+    A singleton with ``mintozero=True`` sets ``ref = p(s)`` so ``F ≡ 0``
+    and must not be used for autodiff of the CV force.
+    """
+    grid = _leading_cv_batch(bias, cv)
+    return fes_state_grid(bias, grid, mintozero=mintozero, period=period)
+
+
 def prob_grid_from_state(
     bias: TorchOPESBias | dict[str, Any],
     grid_cv: torch.Tensor,

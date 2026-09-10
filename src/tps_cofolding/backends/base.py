@@ -209,6 +209,9 @@ def path_from_segment(
     if meta_list and any("eps_quadratic" in m for m in meta_list):
         step_eps_quadratic = _stack_meta_stat(meta_list, "eps_quadratic", trajectory)
         step_noise_dof = _stack_meta_stat(meta_list, "noise_dof", trajectory)
+    step_tilt_logw = None
+    if meta_list and any("guide_log_rn" in m for m in meta_list):
+        step_tilt_logw = _stack_meta_stat(meta_list, "guide_log_rn", trajectory)
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -222,4 +225,5 @@ def path_from_segment(
         step_score_quadratic=step_score_quadratic,
         step_eps_quadratic=step_eps_quadratic,
         step_noise_dof=step_noise_dof,
+        step_tilt_logw=step_tilt_logw,
     )

@@ -21,6 +21,11 @@ from typing import Any
 
 import torch
 
+try:
+    from torch.compiler import cudagraph_mark_step_begin as _cudagraph_mark_step_begin
+except ImportError:  # pragma: no cover - torch<2.4
+    _cudagraph_mark_step_begin = None
+
 from boltz.model.loss.diffusionv2 import weighted_rigid_align
 from boltz.model.modules.utils import compute_random_augmentation
 
@@ -37,8 +42,19 @@ from tps_cofolding.backends.boltz.stochastic_heun import (
     reverse_sde_step_variance,
     reverse_sde_velocity,
 )
-from tps_cofolding.physics.tilt import Scale, drift_shift_scale
+from tps_cofolding.physics.tilt import Scale, drift_shift_scale, log_rn_increment
 from tps_cofolding.utils.einsum import einsum
+
+
+def coords_for_compiled_network(x: torch.Tensor) -> torch.Tensor:
+    """Cast float64 coords to float32 before the compiled / autocast denoiser.
+
+    ``torch.autocast(..., dtype=bfloat16)`` does not downcast float64. A
+    float64 state then hits bf16 Boltz weights and dies in einsum.
+    """
+    if x.dtype == torch.float64:
+        return x.to(dtype=torch.float32)
+    return x
 
 
 def _stat_payload(value: torch.Tensor | float) -> float | torch.Tensor:
@@ -499,6 +515,9 @@ class BoltzSamplerCore:
         x_work, sigma_work, padded_batch = self._maybe_pad_denoiser_batch(
             x_noisy, sigma, real_batch,
         )
+        x_work = coords_for_compiled_network(x_work)
+        if sigma_work.dtype == torch.float64:
+            sigma_work = sigma_work.to(dtype=torch.float32)
         sample_ids = torch.arange(padded_batch, device=x_work.device)
         if self.score_provider is not None:
             kw = dict(self.network_condition_kwargs)
@@ -733,6 +752,9 @@ class BoltzSamplerCore:
             "noise_dof": _stat_payload(noise_dof_t),
             "sampling_solver": solver_name,
         }
+        if extra_shift is not None:
+            a_shift = extra_shift * mask_3
+            meta["guide_log_rn"] = log_rn_increment(a_shift, r_k, max(q_k, 1e-12))
         return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x
 
     def _single_forward_step_core(
@@ -1131,6 +1153,13 @@ class BoltzSamplerCore:
         x = atom_coords
         for i, s in enumerate(range(start_step, end_step)):
             extra_shift = None if guide_fn is None else guide_fn(x, s)
+            if extra_shift is not None:
+                extra_shift = extra_shift.detach().to(dtype=x.dtype, device=x.device)
+                if (
+                    self._preconditioned_pfn_compiled is not None
+                    and _cudagraph_mark_step_begin is not None
+                ):
+                    _cudagraph_mark_step_begin()
             step_eps = None
             if eps_overrides is not None:
                 if len(eps_overrides) != n_steps:

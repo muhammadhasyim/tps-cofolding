@@ -3909,6 +3909,7 @@ def _draw_round_move(
     *,
     reshuffle_prob: float,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     has_regrow: bool = False,
@@ -3932,15 +3933,19 @@ def _draw_round_move(
     if move_schedule == "composed":
         rp = float(reshuffle_prob)
         tp = float(tube_prob)
-        if rp + tp > 1.0 + 1e-12:
+        bp = float(cv_be_prob)
+        if rp + tp + bp > 1.0 + 1e-12:
             raise ValueError(
-                f"reshuffle_prob + tube_prob must be <= 1; got {rp} + {tp}",
+                f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1; "
+                f"got {rp} + {tp} + {bp}",
             )
         u = rng.random()
         if rp > 0.0 and u < rp:
             return "reshuffle"
         if tp > 0.0 and u < rp + tp:
             return "tube"
+        if bp > 0.0 and u < rp + tp + bp:
+            return "cv_be"
         return "shoot"
 
     p_ex = float(exchange_prob)
@@ -3950,10 +3955,11 @@ def _draw_round_move(
         )
     rp = float(reshuffle_prob)
     tp = float(tube_prob)
-    if rp + tp > 1.0 + 1e-12:
+    bp = float(cv_be_prob)
+    if rp + tp + bp > 1.0 + 1e-12:
         raise ValueError(
-            f"reshuffle_prob + tube_prob must be <= 1 for move_schedule='mixture'; "
-            f"got {rp} + {tp}",
+            f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1 for "
+            f"move_schedule='mixture'; got {rp} + {tp} + {bp}",
         )
     if has_regrow:
         p_exchange = p_ex / 2.0
@@ -3963,11 +3969,13 @@ def _draw_round_move(
         p_regrow = 0.0
     p_reshuffle = (1.0 - p_ex) * rp
     p_tube = (1.0 - p_ex) * tp
-    p_shoot = (1.0 - p_ex) * (1.0 - rp - tp)
+    p_cv_be = (1.0 - p_ex) * bp
+    p_shoot = (1.0 - p_ex) * (1.0 - rp - tp - bp)
 
     categories: list[tuple[str, float]] = [
         ("reshuffle", p_reshuffle),
         ("tube", p_tube),
+        ("cv_be", p_cv_be),
         ("shoot", p_shoot),
         ("exchange", p_exchange),
     ]
@@ -3998,6 +4006,8 @@ def advance_oneopes_round(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
@@ -4055,16 +4065,19 @@ def advance_oneopes_round(
         rng,
         reshuffle_prob=reshuffle_prob,
         tube_prob=tube_prob,
+        cv_be_prob=cv_be_prob,
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
         has_regrow=regrow_exchange is not None,
     )
     do_reshuffle = move_kind == "reshuffle"
     do_tube = move_kind == "tube"
+    do_cv_be = move_kind == "cv_be"
     do_local_move = move_schedule != "mixture" or move_kind in (
         "reshuffle",
         "tube",
         "shoot",
+        "cv_be",
     )
     do_exchange_sweep = (
         move_kind == "exchange"
@@ -4095,6 +4108,7 @@ def advance_oneopes_round(
         and is_distributed()
         and not do_reshuffle
         and not do_tube
+        and not do_cv_be
         and path_mh_log_ratio_fn is None
         and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
     )
@@ -4120,6 +4134,8 @@ def advance_oneopes_round(
                 reshuffle_prob=reshuffle_prob,
                 do_reshuffle=do_reshuffle,
                 do_tube=do_tube,
+                do_cv_be=do_cv_be,
+                cv_be_dt=float(cv_be_dt),
                 tube_config=tube_config,
                 opes_steer_lambda=opes_steer_lambda,
                 steer_cv_fn=steer_cv_fn,
@@ -4271,6 +4287,8 @@ def _advance_shoot_stage(
     reshuffle_prob: float,
     do_reshuffle: bool,
     do_tube: bool = False,
+    do_cv_be: bool = False,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
@@ -4339,6 +4357,7 @@ def _advance_shoot_stage(
     if (
         not do_reshuffle
         and not do_tube
+        and not do_cv_be
         and path_mh_log_ratio_fn is None
         and can_batch_cross_replica_shoots(
             state,
@@ -4371,6 +4390,8 @@ def _advance_shoot_stage(
             move_name = "reshuffle"
         elif do_tube:
             move_name = "tube"
+        elif do_cv_be:
+            move_name = "cv_be"
         else:
             move_name = "shoot"
         for r_idx, replica in enumerate(state.replicas):
@@ -4394,6 +4415,8 @@ def _advance_shoot_stage(
                     aux_cv_names=aux_cv_names,
                     reshuffle=do_reshuffle,
                     tube=do_tube,
+                    cv_be=do_cv_be,
+                    cv_be_dt=float(cv_be_dt),
                     tube_config=tube_config,
                     opes_steer_lambda=opes_steer_lambda,
                     steer_cv_fn=steer_cv_fn,
@@ -4431,6 +4454,8 @@ def _advance_shoot_stage(
                     reactivity_fn=reactivity_fn,
                     reshuffle_prob=(1.0 if do_reshuffle else 0.0),
                     tube_prob=(1.0 if do_tube else 0.0),
+                    cv_be_prob=(1.0 if do_cv_be else 0.0),
+                    cv_be_dt=float(cv_be_dt),
                     tube_config=tube_config,
                     mc_step_start=mc_step - 1,
                     rng=rng,
@@ -4565,6 +4590,8 @@ def _run_oneopes_rounds(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
@@ -4615,6 +4642,8 @@ def _run_oneopes_rounds(
             reactivity_fn=reactivity_fn,
             reshuffle_prob=reshuffle_prob,
             tube_prob=tube_prob,
+            cv_be_prob=cv_be_prob,
+            cv_be_dt=cv_be_dt,
             tube_config=tube_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
@@ -4684,6 +4713,8 @@ def run_oneopes(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
@@ -4760,6 +4791,8 @@ def run_oneopes(
         reactivity_fn=reactivity_fn,
         reshuffle_prob=reshuffle_prob,
         tube_prob=tube_prob,
+        cv_be_prob=cv_be_prob,
+        cv_be_dt=cv_be_dt,
         tube_config=tube_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,
@@ -4810,6 +4843,8 @@ def run_oneopes_batched(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
@@ -4855,6 +4890,8 @@ def run_oneopes_batched(
             reactivity_fn=reactivity_fn,
             reshuffle_prob=reshuffle_prob,
             tube_prob=tube_prob,
+            cv_be_prob=cv_be_prob,
+            cv_be_dt=cv_be_dt,
             tube_config=tube_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
@@ -4928,6 +4965,8 @@ def run_oneopes_batched(
         reactivity_fn=reactivity_fn,
         reshuffle_prob=reshuffle_prob,
         tube_prob=tube_prob,
+        cv_be_prob=cv_be_prob,
+        cv_be_dt=cv_be_dt,
         tube_config=tube_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,

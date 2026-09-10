@@ -17,6 +17,7 @@ from tps_cofolding.physics.bias.opes_postprocess.funnel_binding import (
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
     fes_state_grid,
     fes_state_grid_cpu,
+    fes_state_point,
     prob_grid_from_state,
 )
 from tps_cofolding.physics.bias.opes_postprocess.state_io import (
@@ -35,6 +36,7 @@ __all__ = [
     "fes_reweight_grid_cpu",
     "fes_state_grid",
     "fes_state_grid_cpu",
+    "fes_state_point",
     "load_plumed_state",
     "prob_grid_from_state",
     "read_plumed_colvar",

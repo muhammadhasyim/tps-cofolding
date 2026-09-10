@@ -264,6 +264,41 @@ def _is_reactive(
     )
 
 
+def _align_step_stat_pair(
+    pref: torch.Tensor,
+    suff: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Match ``(L,)`` seed-split stats with ``(L, B)`` pair-suffix slices."""
+    if pref.ndim == suff.ndim:
+        return pref, suff
+    if pref.ndim == 1 and suff.ndim == 2:
+        return pref.unsqueeze(-1).expand(-1, int(suff.shape[-1])), suff
+    if pref.ndim == 2 and suff.ndim == 1:
+        return pref, suff.unsqueeze(-1).expand(-1, int(pref.shape[-1]))
+    raise ValueError(
+        f"step stat rank mismatch: {tuple(pref.shape)} vs {tuple(suff.shape)}"
+    )
+
+
+def _cat_step_stats(pref: torch.Tensor, suff: torch.Tensor) -> torch.Tensor:
+    pref, suff = _align_step_stat_pair(pref, suff)
+    stacked = torch.cat([pref, suff], dim=0)
+    if stacked.ndim == 2 and int(stacked.shape[1]) == 1:
+        return stacked.reshape(-1)
+    return stacked
+
+
+def _zeros_step_stat(
+    n: int,
+    like: torch.Tensor | None,
+    *,
+    device: torch.device,
+) -> torch.Tensor:
+    if like is not None and like.ndim == 2:
+        return torch.zeros(n, int(like.shape[1]), dtype=torch.float64, device=device)
+    return torch.zeros(n, dtype=torch.float64, device=device)
+
+
 def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     k = int(shoot_index)
     device = prefix.trajectory.device
@@ -317,14 +352,14 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         suff = suffix.step_logw
         n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
         if pref is None:
-            pref = torch.zeros(k, dtype=torch.float64, device=device)
+            pref = _zeros_step_stat(k, suff, device=device)
         else:
             pref = pref[:k].to(device=device, dtype=torch.float64)
         if suff is None:
-            suff = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff = _zeros_step_stat(n_suff_steps, pref, device=device)
         else:
             suff = suff.to(device=device, dtype=torch.float64)
-        step_logw = torch.cat([pref, suff], dim=0)
+        step_logw = _cat_step_stats(pref, suff)
     step_score_linear = None
     step_score_quadratic = None
     if prefix.has_score_tempering_stats or suffix.has_score_tempering_stats:
@@ -335,21 +370,21 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         suff_q = suffix.step_score_quadratic
         n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
         if pref_l is None:
-            pref_l = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
-            pref_q = torch.zeros(n_pref_stats, dtype=torch.float64, device=device)
+            pref_l = _zeros_step_stat(n_pref_stats, suff_l, device=device)
+            pref_q = _zeros_step_stat(n_pref_stats, suff_q, device=device)
         else:
             pref_l = pref_l[:n_pref_stats].to(device=device, dtype=torch.float64)
             pref_q = pref_q[:n_pref_stats].to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
         # Suffix steps with zero churn noise omit (L_k, Q_k) in Heun paths; zero-fill
         # so spliced paths stay rescorable (same pattern as step_logw above).
         if suff_l is None:
-            suff_l = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
-            suff_q = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff_l = _zeros_step_stat(n_suff_steps, pref_l, device=device)
+            suff_q = _zeros_step_stat(n_suff_steps, pref_q, device=device)
         else:
             suff_l = suff_l.to(device=device, dtype=torch.float64)
             suff_q = suff_q.to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
-        step_score_linear = torch.cat([pref_l, suff_l], dim=0)
-        step_score_quadratic = torch.cat([pref_q, suff_q], dim=0)
+        step_score_linear = _cat_step_stats(pref_l, suff_l)
+        step_score_quadratic = _cat_step_stats(pref_q, suff_q)
     step_eps_quadratic = None
     step_noise_dof = None
     if prefix.has_joint_tempering_stats or suffix.has_joint_tempering_stats:
@@ -361,41 +396,33 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         suff_e = suffix.step_eps_quadratic
         suff_d = suffix.step_noise_dof
         if pref_e is None:
-            pref_e = torch.zeros(k, dtype=torch.float64, device=device)
-            pref_d = torch.zeros(k, dtype=torch.float64, device=device)
+            pref_e = _zeros_step_stat(k, suff_e, device=device)
+            pref_d = _zeros_step_stat(k, suff_d, device=device)
         else:
             pref_e = pref_e[:k].to(device=device, dtype=torch.float64)
             pref_d = pref_d[:k].to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
         if suff_e is None:
-            suff_e = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
-            suff_d = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff_e = _zeros_step_stat(n_suff_steps, pref_e, device=device)
+            suff_d = _zeros_step_stat(n_suff_steps, pref_d, device=device)
         else:
             suff_e = suff_e.to(device=device, dtype=torch.float64)
             suff_d = suff_d.to(device=device, dtype=torch.float64)  # type: ignore[union-attr]
-        step_eps_quadratic = torch.cat([pref_e, suff_e], dim=0)
-        step_noise_dof = torch.cat([pref_d, suff_d], dim=0)
+        step_eps_quadratic = _cat_step_stats(pref_e, suff_e)
+        step_noise_dof = _cat_step_stats(pref_d, suff_d)
     step_tilt_logw = None
     if prefix.step_tilt_logw is not None or suffix.step_tilt_logw is not None:
         n_suff_steps = max(0, int(suffix.trajectory.shape[0]) - 1)
         pref_t = prefix.step_tilt_logw
         suff_t = suffix.step_tilt_logw
         if pref_t is None:
-            if suff_t is not None and suff_t.ndim == 2:
-                pref_t = torch.zeros(k, suff_t.shape[1], dtype=torch.float64, device=device)
-            else:
-                pref_t = torch.zeros(k, dtype=torch.float64, device=device)
+            pref_t = _zeros_step_stat(k, suff_t, device=device)
         else:
             pref_t = pref_t[:k].to(device=device, dtype=torch.float64)
         if suff_t is None:
-            if pref_t.ndim == 2:
-                suff_t = torch.zeros(
-                    n_suff_steps, pref_t.shape[1], dtype=torch.float64, device=device
-                )
-            else:
-                suff_t = torch.zeros(n_suff_steps, dtype=torch.float64, device=device)
+            suff_t = _zeros_step_stat(n_suff_steps, pref_t, device=device)
         else:
             suff_t = suff_t.to(device=device, dtype=torch.float64)
-        step_tilt_logw = torch.cat([pref_t, suff_t], dim=0)
+        step_tilt_logw = _cat_step_stats(pref_t, suff_t)
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -515,19 +542,24 @@ def _sample_local_move(
     *,
     reshuffle_prob: float,
     tube_prob: float,
+    cv_be_prob: float = 0.0,
 ) -> str:
-    """Sample among reshuffle, tube, and shoot local moves."""
+    """Sample among reshuffle, tube, terminal-BE, and shoot local moves."""
     rp = max(float(reshuffle_prob), 0.0)
     tp = max(float(tube_prob), 0.0)
-    if rp + tp > 1.0 + 1e-12:
+    bp = max(float(cv_be_prob), 0.0)
+    if rp + tp + bp > 1.0 + 1e-12:
         raise ValueError(
-            f"reshuffle_prob + tube_prob must be <= 1; got {rp} + {tp}",
+            f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1; "
+            f"got {rp} + {tp} + {bp}",
         )
     u = rng.random()
     if rp > 0.0 and u < rp:
         return "reshuffle"
     if tp > 0.0 and u < rp + tp:
         return "tube"
+    if bp > 0.0 and u < rp + tp + bp:
+        return "cv_be"
     return "shoot"
 
 
@@ -604,6 +636,8 @@ def tps_step(
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_resample: str = "systematic",
+    cv_be: bool = False,
+    cv_be_dt: float = 0.01,
 ) -> tuple[TPSPath, bool, float, CVValue | None]:
     """One forward-shooting (or reshuffle) TPS step with optional bias tilt.
 
@@ -690,6 +724,66 @@ def tps_step(
 
     csmc_committed = False
     shoot_k = 0
+    if cv_be:
+        if reshuffle or tube:
+            raise ValueError("cv_be=True is incompatible with reshuffle or tube")
+        if cv_fn is None:
+            raise ValueError("cv_be=True requires cv_fn")
+        # Circular: terminal_mala.terminal_be_doob_step splices via this module.
+        from tps_cofolding.evaluation.tps.terminal_mala import terminal_be_doob_step
+
+        committed, accepted_t, log_a_t, s_actual = terminal_be_doob_step(
+            kernel,
+            current_path,
+            cv_fn=cv_fn,
+            opes_bias=opes_bias,
+            dt=float(cv_be_dt),
+            rng=rng,
+            shoot_index=shoot_index,
+            shoot_min_frac=shoot_min_frac,
+            shoot_index_config=shoot_index_config,
+            noise_scale=float(noise_scale),
+            score_scale=float(score_scale),
+            path_mh_log_ratio_fn=path_mh_log_ratio_fn,
+            basin_fn=basin_fn,
+            reactivity_fn=reactivity_fn,
+        )
+        accepted = bool(accepted_t.reshape(-1)[0].item())
+        log_ratio = float(log_a_t.reshape(-1)[0].item())
+        cv_new = None
+        if use_bias:
+            cv_new = s_actual.reshape(-1) if int(s_actual.shape[0]) == 1 else s_actual
+        candidate = committed if accepted else current_path
+        candidate_sigmas = _sigmas_list(candidate)
+        clash_new = (
+            _terminal_clash_count(candidate.terminal) if step_diag is not None else None
+        )
+        _record_step_diag(
+            step_diag,
+            reject_reason="accept" if accepted else "metropolis",
+            clash_count=clash_new,
+        )
+        result = candidate
+        committed_cv = (cv_new if accepted else cv_old) if use_bias else None
+        if accepted and pre_opes_update_callback is not None:
+            pre_opes_update_callback(result)
+        if use_bias and deposit_bias:
+            if expanded is not None and composite is None:
+                expanded.update_from_path_sums(_path_stat_sums(result), mc_step)
+            elif composite is not None:
+                composite.update(
+                    _leading_cv_for_bias(committed_cv, leading_ndim),
+                    mc_step,
+                    sums_committed=_path_stat_sums(result),
+                )
+            else:
+                opes_bias.update(_leading_cv_for_bias(committed_cv, leading_ndim), mc_step)
+            for aux in aux_stack:
+                aux.update(committed_cv, mc_step)
+        if sigmas_cache is not None:
+            sigmas_cache[0] = candidate_sigmas if accepted else current_sigmas
+        return result, accepted, log_ratio, committed_cv
+
     if reshuffle:
         if tube:
             raise ValueError("tube=True is incompatible with reshuffle=True")
@@ -982,6 +1076,8 @@ def run_tps(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
@@ -1030,9 +1126,11 @@ def run_tps(
                 rng,
                 reshuffle_prob=reshuffle_prob,
                 tube_prob=tube_prob,
+                cv_be_prob=cv_be_prob,
             )
             do_reshuffle = move == "reshuffle"
             do_tube = move == "tube"
+            do_cv_be = move == "cv_be"
             accepted = False
             log_ratio = 0.0
 
@@ -1114,6 +1212,8 @@ def run_tps(
                     tube_config=tube_config,
                     particle_gibbs_n=particle_gibbs_n,
                     particle_gibbs_resample=particle_gibbs_resample,
+                    cv_be=do_cv_be,
+                    cv_be_dt=float(cv_be_dt),
                 )
 
             elapsed_s = time.perf_counter() - step_t0
@@ -1293,6 +1393,8 @@ def run_tps_walkers(
     reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
     tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    cv_be_dt: float = 0.01,
     tube_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
@@ -1364,9 +1466,80 @@ def run_tps_walkers(
                 rng,
                 reshuffle_prob=reshuffle_prob,
                 tube_prob=tube_prob,
+                cv_be_prob=cv_be_prob,
             )
             do_reshuffle = move == "reshuffle"
             do_tube = move == "tube"
+            do_cv_be = move == "cv_be"
+
+            if do_cv_be:
+                # Circular: terminal_mala.terminal_be_doob_step splices via this module.
+                from tps_cofolding.evaluation.tps.terminal_mala import terminal_be_doob_step
+
+                current_path = TPSPath(
+                    trajectory=current_traj,
+                    sigmas=current_sigmas,
+                    step_eps=current_step_eps,
+                    step_noise_var=current_step_noise_var,
+                )
+                if cv_fn is None:
+                    raise ValueError("cv_be_prob > 0 requires cv_fn")
+                committed, accepted_t, log_a_t, s_actual = terminal_be_doob_step(
+                    kernel,
+                    current_path,
+                    cv_fn=cv_fn,
+                    opes_bias=opes_bias,
+                    dt=float(cv_be_dt),
+                    rng=rng,
+                    shoot_min_frac=shoot_min_frac,
+                    shoot_index_config=shoot_index_config,
+                    basin_fn=basin_fn,
+                    reactivity_fn=reactivity_fn,
+                )
+                current_traj = committed.trajectory
+                current_sigmas = committed.sigmas
+                if committed.step_eps is not None:
+                    current_step_eps = committed.step_eps
+                if committed.step_noise_var is not None:
+                    current_step_noise_var = committed.step_noise_var
+                accepted_mask = accepted_t.detach().to(dtype=torch.bool).reshape(-1).tolist()
+                log_ratios = log_a_t.detach().tolist()
+                if use_bias:
+                    cv_committed = torch.where(
+                        accepted_t.reshape(-1, 1).to(device=s_actual.device),
+                        s_actual,
+                        cv_committed,
+                    )
+                    opes_bias.update_batch(cv_committed, mc_step)
+                n_accepted = int(sum(1 for flag in accepted_mask if flag))
+                if terminal_callback is not None and n_accepted > 0:
+                    terminals_now = current_traj[-1]
+                    for i in range(R):
+                        if accepted_mask[i]:
+                            terminal_callback(mc_step, terminals_now[i : i + 1], True)
+                finite_lr = [lr for lr in log_ratios if lr != float("-inf")]
+                mean_log_ratio = (
+                    float(sum(finite_lr) / len(finite_lr)) if finite_lr else float("-inf")
+                )
+                elapsed_s = time.perf_counter() - step_t0
+                entry = {
+                    "step": mc_step,
+                    "accepted": bool(n_accepted > 0),
+                    "move": move,
+                    "log_ratio": mean_log_ratio,
+                    "elapsed_s": round(elapsed_s, 3),
+                    "n_walkers": R,
+                    "n_accepted_walkers": n_accepted,
+                }
+                if opes_bias is not None:
+                    entry["n_kernels"] = int(getattr(opes_bias, "n_kernels", 0))
+                stats.append(entry)
+                if step_callback is not None:
+                    step_callback(mc_step, entry)
+                if log_fh is not None:
+                    log_fh.write(json.dumps(entry) + "\n")
+                    log_fh.flush()
+                continue
 
             if do_reshuffle:
                 candidate = kernel.generate_path(batch_size=R)

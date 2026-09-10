@@ -119,6 +119,37 @@ def test_splice_preserves_score_stats() -> None:
     )
 
 
+def test_splice_path_aligns_1d_prefix_with_width1_suffix_stats() -> None:
+    """Seeded replicas store ``(L,)``; cv_be pair-suffix slices keep ``(L, 1)``."""
+    prefix = TPSPath(
+        trajectory=torch.zeros(4, 1, 2, 3),
+        sigmas=torch.linspace(1.0, 0.1, 4),
+        step_score_linear=torch.tensor([0.1, 0.2, 0.25], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([1.0, 1.1, 1.15], dtype=torch.float64),
+        step_eps_quadratic=torch.tensor([0.01, 0.02, 0.03], dtype=torch.float64),
+        step_noise_dof=torch.tensor([3.0, 3.0, 3.0], dtype=torch.float64),
+    )
+    suffix = TPSPath(
+        trajectory=torch.ones(3, 1, 2, 3),
+        sigmas=torch.linspace(0.5, 0.0, 3),
+        step_score_linear=torch.tensor([[0.3], [0.4]], dtype=torch.float64),
+        step_score_quadratic=torch.tensor([[1.2], [1.3]], dtype=torch.float64),
+        step_eps_quadratic=torch.tensor([[0.04], [0.05]], dtype=torch.float64),
+        step_noise_dof=torch.tensor([[3.0], [3.0]], dtype=torch.float64),
+    )
+    merged = _splice_path(prefix, suffix, shoot_index=2)
+    assert merged.step_score_linear is not None
+    torch.testing.assert_close(
+        merged.step_score_linear.reshape(-1),
+        torch.tensor([0.1, 0.2, 0.3, 0.4], dtype=torch.float64),
+    )
+    assert merged.step_score_quadratic is not None
+    torch.testing.assert_close(
+        merged.step_score_quadratic.reshape(-1),
+        torch.tensor([1.0, 1.1, 1.2, 1.3], dtype=torch.float64),
+    )
+
+
 def test_splice_path_fills_missing_suffix_score_stats() -> None:
     """Heun score-tempering suffixes may omit (L_k, Q_k) on zero-churn steps."""
     prefix = TPSPath(

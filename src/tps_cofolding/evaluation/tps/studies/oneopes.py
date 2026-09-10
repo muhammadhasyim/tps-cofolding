@@ -1648,6 +1648,8 @@ def run_oneopes_study(
     shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
     shoot_index_config = parse_shoot_index_config(study_block_early)
     tube_prob = float(study_block_early.get("tube_prob", 0.0))
+    cv_be_prob = float(study_block_early.get("cv_be_prob", 0.0))
+    cv_be_dt = float(study_block_early.get("cv_be_dt", 0.01))
     opes_steer_lambda = float(study_block_early.get("opes_steer_lambda", 0.0))
     particle_gibbs_n = int(study_block_early.get("particle_gibbs_n", 0))
     _n_r0_raw = study_block_early.get("particle_gibbs_n_r0")
@@ -1673,10 +1675,10 @@ def run_oneopes_study(
     tube_config = tube_config_from_dict(study_block_early.get("tube"))
     if tube_prob > 0.0 and tube_config is None:
         tube_config = tube_config_from_dict({"schedule": "constant", "alpha": 0.8})
-    if float(reshuffle_prob) + tube_prob > 1.0 + 1e-12:
+    if float(reshuffle_prob) + tube_prob + cv_be_prob > 1.0 + 1e-12:
         raise ValueError(
-            "study.reshuffle_prob + study.tube_prob must be <= 1; "
-            f"got {reshuffle_prob} + {tube_prob}",
+            "study.reshuffle_prob + study.tube_prob + study.cv_be_prob must be <= 1; "
+            f"got {reshuffle_prob} + {tube_prob} + {cv_be_prob}",
         )
 
     explore_params = dict(bias_cfg.params)
@@ -2130,12 +2132,13 @@ def run_oneopes_study(
         )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
-        "reshuffle_prob=%s tube_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
+        "reshuffle_prob=%s tube_prob=%s cv_be_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange if not free_cadence else f"n/a ({replica_cfg.mode})",
         reshuffle_prob,
         tube_prob,
+        cv_be_prob,
         shoot_min_frac,
         shoot_index_config.mode,
     )
@@ -2356,6 +2359,8 @@ def run_oneopes_study(
         collect_replica0_interval=int(collect_replica0_interval),
         reshuffle_prob=float(reshuffle_prob),
         tube_prob=float(tube_prob),
+        cv_be_prob=float(cv_be_prob),
+        cv_be_dt=float(cv_be_dt),
         tube_config=tube_config,
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_config=shoot_index_config,
