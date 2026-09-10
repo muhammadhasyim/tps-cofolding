@@ -1,4 +1,11 @@
-"""Radon--Nikodym weights and steer-CV helpers for FKC-steered tube moves."""
+"""Exact latent RN weights and steer-CV helpers for guided TPS moves.
+
+Production stochastic-Heun guidance changes the law of the stored Brownian
+increment ``dW`` while leaving the Heun map unchanged.  Consequently the
+Radon--Nikodym factor is evaluated directly on latents,
+``log p(dW) / q_u(dW)``, rather than by pretending the nonlinear Heun output
+is an Euler Gaussian transition.
+"""
 
 from __future__ import annotations
 
@@ -36,14 +43,11 @@ def _steer_shift(
     sigma: float,
     step_idx: int,
 ) -> torch.Tensor:
-    if coords.ndim == 2:
-        frame = coords
-    elif coords.ndim == 3:
-        frame = coords
-    else:
+    """Return the OPES controller's Brownian-increment mean ``u_j``."""
+    if coords.ndim not in (2, 3):
         raise ValueError(f"coords expected (N,3) or (B,N,3); got {tuple(coords.shape)}")
     sync_steer_kernel_bank(opes_bias)
-    _v, grad_coords = opes_bias.evaluate_with_grad(frame, cv_fn)
+    _v, grad_coords = opes_bias.evaluate_with_grad(coords, cv_fn)
     grad_b = -grad_coords / float(getattr(opes_bias, "kbt", 1.0))
     if grad_b.ndim == 2:
         grad_b = grad_b.unsqueeze(0)
@@ -67,7 +71,7 @@ def _steer_shift(
 
 
 def default_steer_cv_names(bias_cv_names: Sequence[str]) -> tuple[str, ...]:
-    """Leading bias CVs that can provide ``∇_x V`` (drop FKC-blacklisted names)."""
+    """Leading bias CVs that can provide ``grad_x V``."""
     blocked = set(cv_names_require_differentiable_for_fkc(list(bias_cv_names)))
     return tuple(name for name in bias_cv_names if name not in blocked)
 
@@ -78,19 +82,11 @@ def dedicated_steer_cv_names(
     steer_cv_names: Sequence[str],
     bias_cv_names: Sequence[str],
 ) -> tuple[str, ...] | None:
-    """Names for a dedicated steer CV (never the dump-extended study CV).
-
-    Returns ``None`` iff steering is off. When ``λ>0``, always returns the
-    steer names even if they equal the bias CVs — the study ``cv_fn`` may
-    still include dump extras that do not live on the OPES KDE.
-    """
     if float(opes_steer_lambda) <= 0.0:
         return None
     names = tuple(steer_cv_names) if steer_cv_names else tuple(bias_cv_names)
     if not names:
-        raise ValueError(
-            "opes_steer_lambda > 0 requires at least one differentiable steer CV",
-        )
+        raise ValueError("opes_steer_lambda > 0 requires at least one differentiable steer CV")
     return names
 
 
@@ -100,13 +96,6 @@ def make_steer_cv_fn(
     *,
     target_ndim: int | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
-    """Pad geometric CVs with a detached tail (committed ``pocket_plddt``).
-
-    ``evaluate()`` still sees a point on the real KDE. Autograd only flows
-    through ``geom_cv_fn``. When ``target_ndim`` is set, pad only enough to
-    reach that dimension (no pad when the geom CV already matches the KDE).
-    """
-
     def _cv(coords: torch.Tensor) -> torch.Tensor:
         geom = geom_cv_fn(coords)
         if geom.ndim == 0:
@@ -143,13 +132,14 @@ def opes_steer_log_rn(
     shoot_index: int = 0,
     noise_scale: float = 1.0,
 ) -> torch.Tensor:
-    """Suffix RN ``Λ = Σ_j log(dK_j / dK̃_j)`` for an OPES-steered tube.
+    """Exact suffix ``Lambda = sum log p(dW)/q_u(dW)`` on stored latents.
 
-    ``step_eps`` is the unsteered residual. The drift ``a_j`` is evaluated at
-    ``path.trajectory[j]`` with committed ``V``.
+    ``step_eps`` is now the realised increment itself, including the guide mean
+    ``u_j``.  ``u_j`` is recomputed from the prefix state and live committed
+    bias, so no coordinate-space Heun transition density or Jacobian appears.
     """
     batch = int(path.trajectory.shape[1])
-    zero = path.trajectory.new_zeros((batch,))
+    zero = path.trajectory.new_zeros((batch,), dtype=torch.float64)
     if float(lambda_t) <= 0.0:
         return zero.reshape(()) if batch == 1 else zero
     if path.step_eps is None:
@@ -161,7 +151,7 @@ def opes_steer_log_rn(
         if h_j <= 1e-30:
             continue
         x_j = path.trajectory[j]
-        a_j = _steer_shift(
+        u_j = _steer_shift(
             coords=x_j,
             opes_bias=opes_bias,
             cv_fn=steer_cv_fn,
@@ -170,8 +160,8 @@ def opes_steer_log_rn(
             sigma=float(path.sigmas[j]),
             step_idx=j,
         )
-        if a_j.ndim == 2:
-            a_j = a_j.unsqueeze(0)
-        r_j = path.step_eps[j]
-        total = total + log_rn_increment(a_j, r_j, h_j)
+        if u_j.ndim == 2:
+            u_j = u_j.unsqueeze(0)
+        dW_j = path.step_eps[j]
+        total = total + log_rn_increment(u_j, dW_j, h_j).to(dtype=torch.float64)
     return total.reshape(()) if batch == 1 else total
