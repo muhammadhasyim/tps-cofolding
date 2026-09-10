@@ -780,7 +780,7 @@ def build_live_boltz_score_tempering_kernel(
         rollout.get("integrator")
         or sys_cfg.get("integrator")
         or study.get("integrator")
-        or "euler"
+        or "stochastic_heun"
     ).strip().lower()
     use_karras_heun = integrator_name in {"heun", "heun_churn"}
     use_stochastic_heun = integrator_name in {"stochastic_heun", "heun_sde"}
@@ -898,6 +898,72 @@ def _resolve_topo_npz(campaign_cfg: dict[str, Any]) -> Path:
     raise ValueError(
         "Cannot resolve topo_npz: set study.topo_npz or system.boltz_prep_dir + boltz_yaml",
     )
+
+
+def _ensure_mdd_native_ang(
+    session: Any,
+    native_ang: np.ndarray,
+    *,
+    target: str,
+    topo_npz: Path | None,
+    cache_dir: Path,
+    repo_root: Path | None = None,
+) -> np.ndarray:
+    """Refuse collapsed native X1* placeholders; rebuild from holo when possible."""
+    from tps_cofolding.evaluation.tps.cv_setup import (
+        native_geometry_sanity_check,
+        resolve_mdd_tps_cv_context,
+    )
+    from tps_cofolding.paths import repo_root as default_repo_root
+
+    native = np.asarray(native_ang, dtype=np.float64)
+    if native.ndim == 3:
+        native = native[0]
+    if session is None:
+        return native
+    bundle = getattr(session, "bundle", session)
+    aa_topo = getattr(bundle, "all_atom_topology", None)
+    reason = ""
+    ok = True
+    if aa_topo is not None:
+        ok, reason = native_geometry_sanity_check(native, aa_topo)
+    elif topo_npz is not None and Path(topo_npz).is_file():
+        from tps_cofolding.backends.boltz.cv_pose import build_pose_cv_indexer
+        from tps_cofolding.io.boltz_npz_export import load_topo
+
+        structure, _ = load_topo(Path(topo_npz))
+        indexer = build_pose_cv_indexer(native, structure=structure)
+        if int(indexer.protein_ca_idx.size) >= 3:
+            ca = native[indexer.protein_ca_idx]
+            ca_rg = float(np.sqrt(np.mean(np.sum((ca - ca.mean(axis=0)) ** 2, axis=1))))
+            if ca_rg < 8.0:
+                ok = False
+                reason = (
+                    f"protein Cα Rg {ca_rg:.2f} Å < 8.0 Å "
+                    "(collapsed native; rebuild from holo deposition)"
+                )
+    if ok:
+        return native
+    if topo_npz is None or aa_topo is None:
+        raise RuntimeError(
+            f"Native X1* for {target} failed geometry sanity ({reason}) "
+            "and cannot rebuild without all_atom_topology and topo_npz."
+        )
+    try:
+        ctx = resolve_mdd_tps_cv_context(
+            session,
+            target,
+            topo_npz=Path(topo_npz),
+            cache_dir=Path(cache_dir),
+            repo_root=repo_root or default_repo_root(),
+            force_rebuild_native=True,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Native X1* for {target} failed geometry sanity ({reason}) "
+            f"and rebuild failed: {exc}"
+        ) from exc
+    return np.asarray(ctx.native_ang, dtype=np.float64)
 
 
 def _resolve_native_cache_dir(campaign_cfg: dict[str, Any], benchmark: str) -> Path:
@@ -1050,10 +1116,19 @@ def build_study_cv_fn_with_context(
         n in {"rmsd", "native_contacts", "lddt"} for n in name_list
     )
     native_ang = None
+    cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)
     if needs_generic_ref:
-        cache_dir = _resolve_native_cache_dir(campaign_cfg, benchmark)
         native_ang = load_native_coords_angstrom(resolved_target, cache_dir=cache_dir)
     topo_npz = _resolve_topo_npz(campaign_cfg) if needs_topo else None
+    session = (kernel_context or {}).get("session")
+    if native_ang is not None:
+        native_ang = _ensure_mdd_native_ang(
+            session,
+            native_ang,
+            target=resolved_target,
+            topo_npz=topo_npz,
+            cache_dir=cache_dir,
+        )
     # Boltz live coords are window-padded; natives are unpadded structure width.
     n_live = _live_atom_count(kernel_context)
     if n_live is not None:
@@ -1068,7 +1143,6 @@ def build_study_cv_fn_with_context(
             native_ang = padded
     funnel_kwargs = _funnel_factory_kwargs(study)
     all_atom_topology = None
-    session = (kernel_context or {}).get("session")
     if session is not None:
         bundle = getattr(session, "bundle", session)
         all_atom_topology = getattr(bundle, "all_atom_topology", None)

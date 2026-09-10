@@ -261,6 +261,7 @@ def _build_mdd_style_ligand_indexer(
         "ligand_heavy_idx": ligand_heavy,
         "ref_ligand_heavy": ref_ligand_heavy,
         "pocket_heavy_idx": np.asarray(indexer.pocket_heavy_idx, dtype=np.int64),
+        "pocket_ca_idx": np.asarray(indexer.pocket_ca_idx, dtype=np.int64),
     }
 
 
@@ -268,11 +269,17 @@ def _ligand_pocket_dist_nm(
     coords_ang: np.ndarray,
     *,
     ligand_heavy_idx: np.ndarray,
-    pocket_heavy_idx: np.ndarray,
+    pocket_ca_idx: np.ndarray | None = None,
+    pocket_heavy_idx: np.ndarray | None = None,
 ) -> float:
-    """Ligand COM to binding-site heavy-atom COM distance (nm)."""
+    """Ligand COM to binding-pocket Cα COM distance (nm)."""
     lig_idx = np.asarray(ligand_heavy_idx, dtype=np.int64)
-    pocket_idx = np.asarray(pocket_heavy_idx, dtype=np.int64)
+    if pocket_ca_idx is not None:
+        pocket_idx = np.asarray(pocket_ca_idx, dtype=np.int64)
+    elif pocket_heavy_idx is not None:
+        pocket_idx = np.asarray(pocket_heavy_idx, dtype=np.int64)
+    else:
+        pocket_idx = np.array([], dtype=np.int64)
     if lig_idx.size == 0 or pocket_idx.size == 0:
         return float("nan")
     mobile = np.asarray(coords_ang, dtype=np.float64)
@@ -359,7 +366,7 @@ def compute_generated_cv_samples(
                     _ligand_pocket_dist_nm(
                         frame,
                         ligand_heavy_idx=ligand_ctx["ligand_heavy_idx"],
-                        pocket_heavy_idx=ligand_ctx["pocket_heavy_idx"],
+                        pocket_ca_idx=ligand_ctx["pocket_ca_idx"],
                     )
                 )
             else:

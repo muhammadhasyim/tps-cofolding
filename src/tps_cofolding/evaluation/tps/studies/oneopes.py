@@ -17,6 +17,7 @@ import yaml
 
 from tps_cofolding.evaluation.tps.oneopes_cadence import (
     expected_exchange_interval,
+    expected_multithermal_pace,
     validate_oneopes_cadence,
 )
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
@@ -30,7 +31,9 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     validate_resume_target,
 )
 from tps_cofolding.physics.bias.plumed_restart import attach_plumed_to_replicas
+from tps_cofolding.evaluation.tps.deposit_journal import write_composite_reweight_fes
 from tps_cofolding.evaluation.tps.oneopes_fes import (
+    per_replica_composite_bias_kbt_fn,
     pooled_fes_out_path,
     resolve_fes_estimators,
     should_normalize_per_replica,
@@ -72,8 +75,6 @@ from tps_cofolding.evaluation.tps.replica_config import (
     mw_slot_group_indices,
     replica_configs_from_campaign,
     resolved_replica_ladder,
-    validate_cv_umbrella_config,
-    validate_fdt_tempering_config,
     validate_joint_tempering_config,
     validate_mw_config,
     validate_noise_tempering_config,
@@ -99,6 +100,7 @@ from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_study_cv_fn_with_context,
 )
 from tps_cofolding.utils.atomic_json import atomic_write_json
+from tps_cofolding.physics.bias.introspection import as_composite_oneopes_bias
 from tps_cofolding.physics.bias.factory import (
     build_bias_from_config,
     composite_cv_names_for_bias,
@@ -106,7 +108,6 @@ from tps_cofolding.physics.bias.factory import (
 )
 from tps_cofolding.physics.bias.plumed_composite import multicv_aux_count_for_replica
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
-from tps_cofolding.physics.bias.umbrella import HarmonicUmbrellaBias
 from tps_cofolding.utils.random_seeds import seed_rank
 from tps_cofolding.utils.rng_state import configure_exact_runtime, restore_rng
 
@@ -121,7 +122,7 @@ __all__ = [
 ]
 
 #: CLI fallback used when a campaign does not declare ``rollout.integrator``.
-DEFAULT_INTEGRATOR = "heun"
+DEFAULT_INTEGRATOR = "stochastic_heun"
 
 #: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the
 #: Karras Heun aliases and reverse-SDE Heun aliases to
@@ -344,7 +345,7 @@ def _build_compatibility_spec(
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
 ) -> CompatibilitySpec:
-    is_mw = replica_cfg.mode == MW_MODE
+    is_mw = replica_cfg.is_mw
     return CompatibilitySpec(
         oneopes_mode=explore_mode,
         n_replicas=len(replica_cfg.replicas),
@@ -370,7 +371,7 @@ def _build_compatibility_spec(
         bias_engine=str(bias_engine),
         leading_pace=int(leading_pace),
         deterministic=bool(deterministic),
-        replica_tempering_mode=replica_cfg.mode,
+        replica_tempering_mode=replica_cfg.preset or replica_cfg.mode,
         kernel_integrator=kernel_integrator,
         schedule_power=schedule_power,
         sigma_min_stop=sigma_min_stop,
@@ -685,11 +686,11 @@ def _resolve_reweight_cv_index(
 
 
 def _is_noise_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    return replica_cfg.mode == "noise_tempering_edm"
+    return replica_cfg.preset == "noise"
 
 
 def _is_score_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    return replica_cfg.mode == "score_tempering"
+    return replica_cfg.preset == "score"
 
 
 def score_tempering_uses_local_explore(
@@ -709,29 +710,38 @@ def score_tempering_uses_local_explore(
     return bool(params.get("local_explore", False))
 
 
-def _is_fdt_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    """True for the fluctuation-dissipation temperature ladder ``T_i = tau_i T_0``."""
-    return replica_cfg.mode == "fdt_tempering"
-
-
 def _is_joint_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
     """True when both ``gamma`` and ``c`` move independently."""
-    return replica_cfg.mode == "joint_tempering"
+    return replica_cfg.preset == "joint"
 
 
-def _is_cv_umbrella_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    return replica_cfg.mode == "cv_umbrella"
+def _ladder_is_path_tempered(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True when any rung's seed law is not the untempered ``(1, 1)``."""
+    return any(
+        abs(float(gamma) - 1.0) > 1e-12 or abs(float(c) - 1.0) > 1e-12
+        for gamma, c in (rep.tempering_params for rep in replica_cfg.replicas)
+    )
+
+
+def _needs_mean_shift_kernel(replica_cfg: ReplicaExchangeConfig) -> bool:
+    """True when any rung has nonzero drift shift ``m = c^2 gamma - 1``."""
+    from tps_cofolding.physics.tilt import drift_shift_scale
+
+    return any(
+        abs(
+            drift_shift_scale(
+                score_scale=rep.tempering_params[0],
+                noise_scale=rep.tempering_params[1],
+            )
+        )
+        > 1e-15
+        for rep in replica_cfg.replicas
+    )
 
 
 def _is_cv_tempering_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    """True when replicas use a shared explore bias with per-replica scale."""
-    if replica_cfg.mode in {
-        "noise_tempering_edm",
-        "score_tempering",
-        "fdt_tempering",
-        "joint_tempering",
-        "cv_umbrella",
-    }:
+    """True when rungs differ only through ``bias_scale`` (paper ``a_i``)."""
+    if replica_cfg.preset is not None or replica_cfg.is_mw:
         return False
     if replica_cfg.mode == "cv_tempering":
         return True
@@ -783,8 +793,8 @@ def _build_shared_explore_bias(
 
 
 def _is_mw_mode(replica_cfg: ReplicaExchangeConfig) -> bool:
-    """True for the general multiple-walker group ladder."""
-    return replica_cfg.mode == MW_MODE
+    """True when walkers share a rung estimate (``n_i > 1`` or ``mode: mw``)."""
+    return replica_cfg.is_mw
 
 
 def validate_composite_score_pt_campaign(
@@ -792,23 +802,77 @@ def validate_composite_score_pt_campaign(
     *,
     mw_mode: bool,
     bias_cvs: Sequence[str],
+    multithermal_start_replica: int = 4,
 ) -> None:
-    """Fail fast on ``bias.method: opes_composite_score_pt`` config mistakes."""
-    if not mw_mode or replica_cfg.bias_sharing != "global":
-        raise ValueError(
-            "bias.method: opes_composite_score_pt requires "
-            f"replicas.mode: {MW_MODE} and replicas.bias_sharing: global",
-        )
+    """Fail fast on ``bias.method: opes_composite`` config mistakes."""
     if not bias_cvs:
         raise ValueError(
-            "bias.method: opes_composite_score_pt requires non-empty bias.cvs "
-            "for the shared CV kernel bank",
+            "bias.method: opes_composite requires non-empty bias.cvs "
+            "for the local CV kernel bank",
+        )
+    if mw_mode and replica_cfg.bias_sharing != "per_group":
+        raise ValueError(
+            "bias.method: opes_composite requires "
+            "replicas.bias_sharing: per_group "
+            f"(got {replica_cfg.bias_sharing!r}); dense single-walker ladders "
+            "use one local composite per replica instead",
+        )
+    start = int(multithermal_start_replica)
+    if start < 0:
+        raise ValueError(
+            f"multithermal_start_replica must be >= 0; got {start}",
+        )
+    missing = [
+        idx
+        for idx, rep in enumerate(replica_cfg.replicas)
+        if idx >= start and rep.multithermal_temp_max is None
+    ]
+    if missing:
+        raise ValueError(
+            "opes_composite requires multithermal_temp_max on rungs "
+            f">= multithermal_start_replica={start}; missing on {missing}",
         )
     if any(abs(float(rep.bias_scale) - 1.0) > 1e-12 for rep in replica_cfg.replicas):
         raise ValueError(
-            "opes_composite_score_pt does not yet support per-rung bias_scale "
+            "opes_composite does not yet support per-rung bias_scale "
             "!= 1.0",
         )
+
+
+def resolve_aux_cv_indices(
+    aux_cvs: Sequence[str],
+    stored_cv_names: Sequence[str],
+) -> tuple[int, ...]:
+    """Map MultiCV names onto columns of the stacked study CV vector."""
+    names = [str(n) for n in stored_cv_names]
+    out: list[int] = []
+    for cv in aux_cvs:
+        key = str(cv)
+        if key not in names:
+            raise ValueError(f"aux CV {key!r} not in stored CV names {names}")
+        out.append(names.index(key))
+    return tuple(out)
+
+
+def validate_composite_multicv_groups(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    aux_cvs: Sequence[str],
+) -> None:
+    """MultiCV is legal on composite MW only when multi-walker groups have zero aux."""
+    names = tuple(str(c) for c in aux_cvs)
+    if not names:
+        return
+    n_aux = len(names)
+    for group_idx, rep in enumerate(replica_cfg.replicas):
+        depth = multicv_aux_count_for_replica(group_idx, n_aux)
+        if int(rep.n_walkers) > 1 and depth > 0:
+            raise ValueError(
+                "composite MultiCV cannot attach to a multi-walker group "
+                f"(group {group_idx} n_walkers > 1 "
+                f"n_walkers={rep.n_walkers} n_aux={depth}); "
+                "keep aux off r0 / any n_walkers>1 rung",
+            )
 
 
 def validate_expanded_score_pt_campaign(
@@ -818,10 +882,11 @@ def validate_expanded_score_pt_campaign(
     deposit_weight_mode: str,
 ) -> None:
     """Fail fast on ``bias.method: opes_expanded_score_pt`` config mistakes."""
-    if not mw_mode or replica_cfg.bias_sharing != "global":
+    if replica_cfg.bias_sharing != "global":
         raise ValueError(
             "bias.method: opes_expanded_score_pt requires "
-            f"replicas.mode: {MW_MODE} and replicas.bias_sharing: global",
+            "replicas.bias_sharing: global (the (gamma, c) ladder is the "
+            "expansion family)",
         )
     if str(deposit_weight_mode) != "vanilla":
         raise ValueError(
@@ -839,6 +904,73 @@ def validate_expanded_score_pt_campaign(
         raise ValueError(
             "opes_expanded_score_pt requires n_walkers: 1 on every rung "
             "(run_tps_walkers does not yet propagate per-walker PathStatSums)",
+        )
+
+
+def _validate_one_particle_gibbs_n(n_p: int, name: str) -> None:
+    if n_p == 0:
+        return
+    if n_p == 1:
+        raise ValueError(
+            f"{name}=1 is the identity kernel; set 0 to disable "
+            "or >= 2 to run conditional SMC",
+        )
+    if n_p < 0:
+        raise ValueError(f"{name} must be >= 0; got {n_p}")
+
+
+def validate_particle_gibbs_campaign(
+    *,
+    particle_gibbs_n: int,
+    particle_gibbs_resample: str,
+    integrator: str,
+    particle_gibbs_n_r0: int | None = None,
+    particle_gibbs_n_hot: int | None = None,
+) -> None:
+    """cSMC suffix updates need ``N_p >= 2``, stochastic Heun, and a legal resample."""
+    counts = [("particle_gibbs_n", int(particle_gibbs_n))]
+    if particle_gibbs_n_r0 is not None:
+        counts.append(("particle_gibbs_n_r0", int(particle_gibbs_n_r0)))
+    if particle_gibbs_n_hot is not None:
+        counts.append(("particle_gibbs_n_hot", int(particle_gibbs_n_hot)))
+    for name, n_p in counts:
+        _validate_one_particle_gibbs_n(n_p, name)
+    if all(n_p == 0 for _name, n_p in counts):
+        return
+    name = str(integrator).strip().lower()
+    if name != "stochastic_heun":
+        raise ValueError(
+            "particle_gibbs_n >= 2 requires rollout.integrator: stochastic_heun "
+            f"(got {integrator!r})",
+        )
+    method = str(particle_gibbs_resample).strip().lower()
+    if method not in {"systematic", "multinomial"}:
+        raise ValueError(
+            "particle_gibbs_resample must be 'systematic' or 'multinomial'; "
+            f"got {particle_gibbs_resample!r}",
+        )
+
+
+def validate_opes_steer_campaign(
+    *,
+    bias_method: str,
+    opes_steer_lambda: float,
+    integrator: str,
+) -> None:
+    """Coordinate FKC steer requires stochastic Heun; expanded PT is path-level only."""
+    if float(opes_steer_lambda) <= 0.0:
+        return
+    name = str(integrator).strip().lower()
+    if name != "stochastic_heun":
+        raise ValueError(
+            "opes_steer_lambda > 0 requires rollout.integrator: stochastic_heun "
+            f"(got {integrator!r})",
+        )
+    method = str(bias_method).strip().lower()
+    if method == "opes_expanded_score_pt":
+        logger.warning(
+            "opes_steer_lambda > 0 with opes_expanded_score_pt is path-level "
+            "FKC only (no coordinate steer drift)",
         )
 
 
@@ -873,7 +1005,7 @@ def _build_mw_stacks(
     kbt0 = float(replica_cfg.replicas[0].kbt)
     sizes = mw_group_sizes(replica_cfg.replicas)
 
-    if explore_cfg.get("method") in {"opes_expanded_score_pt", "opes_composite_score_pt"}:
+    if explore_cfg.get("method") == "opes_expanded_score_pt":
         # Enforced by the caller (bias_sharing: global, deposit_weight_mode:
         # vanilla, bias_scale: 1.0 on every rung); the ladder itself IS the
         # expansion, so every rung's (gamma, c) is threaded into bias.params
@@ -924,6 +1056,109 @@ def _build_mw_stacks(
         bias = base if abs(scale - 1.0) <= 1e-12 else ScaledExploreBias(base, bias_scale=scale)
         explore_biases.extend([bias] * int(rep.n_walkers))
     return explore_biases, [()] * len(explore_biases)
+
+
+def _build_composite_oneopes_stacks(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    explore_cfg: dict[str, Any],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+    aux_cvs: tuple[str, ...] = (),
+    aux_barrier: float = 3.0,
+    aux_sigma: float | Sequence[float] = 0.1,
+    aux_pace: int | None = None,
+    aux_cv_indices: tuple[int, ...] = (),
+) -> tuple[list[Any], list[tuple[Any, ...]]]:
+    """One local composite per group (MW) or replica, with optional multithermal.
+
+    Walkers in the same MW group share one :class:`CompositeOpesBias` object.
+    Hot rungs (``group_idx >= multithermal_start_replica``) attach a local
+    :class:`TorchOPESExpanded` when ``multithermal_temp_max`` is set.
+    Progressive MultiCV aux uses ``aux_cv_indices`` (dump-order columns).
+    """
+    if replica_cfg.is_mw:
+        validate_mw_config(replica_cfg)
+        sizes = mw_group_sizes(replica_cfg.replicas)
+    else:
+        sizes = [1] * len(replica_cfg.replicas)
+    params = dict(explore_cfg.get("params") or {})
+    params.pop("aux_cvs", None)
+    params.pop("aux_barrier", None)
+    params.pop("aux_sigma", None)
+    params.pop("aux_pace", None)
+    start = int(params.get("multithermal_start_replica", 4))
+    leading_pace = int(explore_cfg.get("pace", 1))
+    mt_pace = int(params.get("multithermal_pace", expected_multithermal_pace(leading_pace)))
+    if leading_pace == 1:
+        mt_pace = 1
+    pace_aux = int(aux_pace) if aux_pace is not None else max(1, 2 * leading_pace)
+    if aux_cvs and len(aux_cv_indices) != len(aux_cvs):
+        raise ValueError(
+            "aux_cv_indices length must match aux_cvs; "
+            f"got {len(aux_cv_indices)} vs {len(aux_cvs)}",
+        )
+    explore_biases: list[Any] = []
+    auxiliary_lists: list[tuple[Any, ...]] = []
+    for group_idx, rep in enumerate(replica_cfg.replicas):
+        gamma, noise = rep.tempering_params
+        group_params = dict(params)
+        group_params.pop("multithermal_start_replica", None)
+        group_params["score_scale"] = float(gamma)
+        group_params["noise_scale"] = float(noise)
+        n_walkers = int(sizes[group_idx]) if replica_cfg.is_mw else 1
+        group_params["num_walkers"] = n_walkers
+        temp_max = rep.multithermal_temp_max
+        if group_idx >= start and temp_max is not None:
+            group_params["multithermal_temp_max"] = float(temp_max)
+            group_params["multithermal_pace"] = mt_pace
+        else:
+            group_params.pop("multithermal_temp_max", None)
+            group_params.pop("TEMP_MAX", None)
+            group_params.pop("temp_max", None)
+        rep_dir = work_dir / f"replica_{group_idx}" / "explore"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        bias = build_bias_from_config(
+            {
+                **explore_cfg,
+                "kbt": float(rep.kbt),
+                "params": group_params,
+            },
+            device=device,
+            work_dir=rep_dir,
+            mpi_comm=mpi_comm,
+        )
+        if hasattr(bias, "kernel") and hasattr(bias.kernel, "num_walkers"):
+            bias.kernel.num_walkers = n_walkers
+        n_aux = multicv_aux_count_for_replica(group_idx, len(aux_cvs))
+        aux_biases: list[Any] = []
+        for aux_idx in range(n_aux):
+            sigma_i = (
+                float(aux_sigma[aux_idx])
+                if isinstance(aux_sigma, (list, tuple))
+                else float(aux_sigma)
+            )
+            inner = build_bias_from_config(
+                {
+                    "engine": explore_cfg["engine"],
+                    "method": "opes_explore",
+                    "cvs": [aux_cvs[aux_idx]],
+                    "kbt": float(rep.kbt),
+                    "pace": pace_aux,
+                    "params": {"barrier": float(aux_barrier), "sigma": sigma_i},
+                },
+                device=device,
+                work_dir=work_dir / f"replica_{group_idx}" / f"aux_opesE{aux_idx + 1}",
+                mpi_comm=mpi_comm,
+            )
+            aux_biases.append(
+                SliceCVBias(inner=inner, cv_index=int(aux_cv_indices[aux_idx])),
+            )
+        aux_tuple = tuple(aux_biases)
+        explore_biases.extend([bias] * n_walkers)
+        auxiliary_lists.extend([aux_tuple] * n_walkers)
+    return explore_biases, auxiliary_lists
 
 
 def _build_cv_tempering_stacks(
@@ -991,46 +1226,13 @@ def _build_score_tempering_stacks(
     return explore_biases, [()] * n
 
 
-def _build_cv_umbrella_stacks(
-    replica_cfg: ReplicaExchangeConfig,
-    *,
-    explore_cfg: dict[str, Any],
-    device: str,
-    work_dir: Path,
-    mpi_comm: Any | None,
-    umbrella_cv_index: int = 0,
-) -> tuple[list[Any], list[tuple[Any, ...]]]:
-    """Shared OPES-Explore plus per-replica harmonic umbrella on one leading CV."""
-    validate_cv_umbrella_config(replica_cfg)
-    kbts = {float(rep.kbt) for rep in replica_cfg.replicas}
-    kbt0 = float(next(iter(kbts)))
-    n = len(replica_cfg.replicas)
-    shared = _build_shared_explore_bias(
-        replica_cfg,
-        explore_cfg=explore_cfg,
-        device=device,
-        work_dir=work_dir,
-        mpi_comm=mpi_comm,
-        kbt0=kbt0,
-    )
-    explore_biases = [shared for _ in range(n)]
-    aux_list: list[tuple[Any, ...]] = []
-    for rep in replica_cfg.replicas:
-        umb = HarmonicUmbrellaBias(
-            center=float(rep.umbrella_center),
-            kappa=float(rep.umbrella_kappa),
-            kbt=float(kbt0),
-        )
-        aux_list.append((SliceCVBias(umb, cv_index=int(umbrella_cv_index)),))
-    return explore_biases, aux_list
-
-
 def _mbar_fes_kwargs(
     samples: Sequence[Any],
     root: Path,
     *,
     estimator: str,
     replica_ladder: Sequence[dict[str, Any]],
+    per_replica_bias_kbt_fn: Any | None = None,
 ) -> dict[str, Any]:
     """Extra arguments the pooled FES writer needs under the MBAR estimator.
 
@@ -1041,6 +1243,8 @@ def _mbar_fes_kwargs(
     if estimator != "mbar":
         return {}
     kwargs: dict[str, Any] = {"replica_ladder": list(replica_ladder)}
+    if per_replica_bias_kbt_fn is not None:
+        kwargs["per_replica_bias_kbt_fn"] = per_replica_bias_kbt_fn
     try:
         kwargs.update(epoch_reweight_inputs(samples, root))
     except Exception as exc:  # noqa: BLE001 — optional diagnostic
@@ -1059,6 +1263,12 @@ def _write_pooled_fes_estimators(
     tempering_mode: str | None,
     replica_ladder: Sequence[dict[str, Any]],
     run_root: Path,
+    bias_sharing: str = "global",
+    deposit_journal: Sequence[Any] | None = None,
+    multithermal_journal: Sequence[Any] | None = None,
+    composite_kernels: Mapping[int, Any] | None = None,
+    composite_multithermals: Mapping[int, Any] | None = None,
+    per_replica_bias_kbt_fn: Any | None = None,
 ) -> dict[str, dict[str, Any] | None]:
     """Write one pooled reweight FES JSON per configured estimator."""
     written: dict[str, dict[str, Any] | None] = {}
@@ -1082,18 +1292,69 @@ def _write_pooled_fes_estimators(
                 tempering_mode=tempering_mode,
                 normalize_per_replica=should_normalize_per_replica(tempering_mode),
                 estimator=estimator,
+                bias_sharing=bias_sharing,
                 **_mbar_fes_kwargs(
                     samples,
                     run_root,
                     estimator=estimator,
                     replica_ladder=replica_ladder,
+                    per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — diagnostic only
             logger.warning("Pooled FES (%s) failed: %s", estimator, exc)
             summary = None
         written[estimator] = summary
+    if deposit_journal and composite_kernels:
+        try:
+            period = float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None
+            written["composite"] = write_composite_reweight_fes(
+                list(deposit_journal),
+                list(multithermal_journal or ()),
+                kernels=composite_kernels,
+                multithermals=composite_multithermals or {},
+                out_path=out_dir / "composite_journal_reweight_fes.json",
+                cv_index=cv_index,
+                kbt=float(kbt),
+                sigma=sigma,
+                grid_min=float(fes_cfg.get("grid_min", -3.14)),
+                grid_max=float(fes_cfg.get("grid_max", 3.14)),
+                n_bins=int(fes_cfg.get("n_bins", 100)),
+                burnin_fraction=float(fes_cfg.get("burnin_fraction", 0.1)),
+                period=period,
+            )
+        except Exception as exc:  # noqa: BLE001 — diagnostic only
+            logger.warning("Composite journal FES failed: %s", exc)
+            written["composite"] = None
     return written
+
+
+def _composite_fes_kwargs(state: Any) -> dict[str, Any]:
+    """Journal + per-rung composite leaves for checkpoint/end FES writers."""
+    kernels: dict[int, Any] = {}
+    multithermals: dict[int, Any] = {}
+    composites: dict[int, Any] = {}
+    for slot, rep in enumerate(getattr(state, "replicas", ())):
+        composite = as_composite_oneopes_bias(getattr(rep, "explore_bias", None))
+        if composite is None:
+            continue
+        rid = int(rep.group_idx) if getattr(rep, "group_idx", None) is not None else slot
+        composites[rid] = composite
+        kernels[rid] = composite.kernel
+        multithermals[rid] = composite.multithermal
+    kwargs: dict[str, Any] = {
+        "deposit_journal": getattr(state, "deposit_journal", None),
+        "multithermal_journal": getattr(state, "multithermal_journal", None),
+        "composite_kernels": kernels or None,
+        "composite_multithermals": multithermals,
+    }
+    samples = getattr(state, "all_replica_samples", None) or getattr(state, "replica0_samples", None)
+    if composites and samples:
+        kwargs["per_replica_bias_kbt_fn"] = per_replica_composite_bias_kbt_fn(
+            composites,
+            samples,
+        )
+    return kwargs
 
 
 def _maybe_write_bias_epoch(
@@ -1388,6 +1649,14 @@ def run_oneopes_study(
     shoot_index_config = parse_shoot_index_config(study_block_early)
     tube_prob = float(study_block_early.get("tube_prob", 0.0))
     opes_steer_lambda = float(study_block_early.get("opes_steer_lambda", 0.0))
+    particle_gibbs_n = int(study_block_early.get("particle_gibbs_n", 0))
+    _n_r0_raw = study_block_early.get("particle_gibbs_n_r0")
+    _n_hot_raw = study_block_early.get("particle_gibbs_n_hot")
+    particle_gibbs_n_r0 = None if _n_r0_raw is None else int(_n_r0_raw)
+    particle_gibbs_n_hot = None if _n_hot_raw is None else int(_n_hot_raw)
+    particle_gibbs_resample = str(
+        study_block_early.get("particle_gibbs_resample", "systematic"),
+    ).strip().lower()
     steer_cv_names_raw = study_block_early.get("steer_cv_names")
     if steer_cv_names_raw is None:
         steer_cv_names = default_steer_cv_names(tuple(bias_cfg.cvs))
@@ -1413,115 +1682,90 @@ def run_oneopes_study(
     explore_params = dict(bias_cfg.params)
     if walkers_mpi:
         explore_params["walkers_mpi"] = True
-    explore_mode = str(explore_params.pop("oneopes_mode", "oneopes"))
+    legacy_oneopes_mode = explore_params.pop("oneopes_mode", None)
+    if (
+        legacy_oneopes_mode is not None
+        and str(legacy_oneopes_mode).strip().lower() == "multiple_walkers"
+        and bias_cfg.engine == "torch"
+    ):
+        raise ValueError(
+            "bias.params.oneopes_mode is removed (including multiple_walkers); "
+            "walker sharing is replicas.n_walkers + replicas.bias_sharing. "
+            "engine=torch cannot use PLUMED WALKERS_MPI; use engine=plumed "
+            "if you need that.",
+        )
     local_explore = bool(explore_params.pop("local_explore", False))
     deposit_weight_mode = str(explore_params.get("deposit_weight_mode", "vanilla"))
     aux_cvs_raw = explore_params.pop("aux_cvs", None)
     aux_cvs = tuple(str(c) for c in (aux_cvs_raw or ()))
+    # Aux CVs select the PLUMED MultiCV graph; walker sharing is n_i.
+    explore_mode = "oneopes_multicv" if aux_cvs else "oneopes"
     study_block = campaign.get("study") or {}
     fes_cfg_early = study_block.get("fes") or {}
     dump_cvs = parse_dump_cvs(fes_cfg_early if isinstance(fes_cfg_early, dict) else {})
-    shared_explore = explore_mode == "multiple_walkers"
-    if shared_explore and bias_cfg.engine == "torch":
-        raise ValueError(
-            "oneopes_mode: multiple_walkers is not supported with engine=torch; "
-            "each replica must maintain its own explore bias. "
-            "Use engine=plumed for PLUMED WALKERS_MPI.",
-        )
-    if shared_explore:
-        explore_mode = "oneopes"
+    shared_explore = False
     cv_tempering = _is_cv_tempering_mode(replica_cfg)
-    cv_umbrella = _is_cv_umbrella_mode(replica_cfg)
     noise_tempering = _is_noise_tempering_mode(replica_cfg)
     score_tempering = _is_score_tempering_mode(replica_cfg)
-    fdt_tempering = _is_fdt_tempering_mode(replica_cfg)
     joint_tempering = _is_joint_tempering_mode(replica_cfg)
-    # Every joint-family ladder reweights with a rescorable path weight rather
-    # than with the bias alone.
-    path_tempering = (
-        score_tempering or noise_tempering or fdt_tempering or joint_tempering or mw_mode
-    )
-    # The modes that shift the drift (s = c^2*gamma - 1 != 0) need the Heun
-    # kernel that records the (L_k, Q_k) stats. A pure FDT ladder has s == 0 on
-    # every rung, so it stays on the plain kernel exactly as noise tempering does.
-    # An MW ladder is free to temper either knob, so ask its rungs directly.
-    needs_mean_shift_kernel = score_tempering or joint_tempering
-    if mw_mode:
-        from tps_cofolding.physics.tilt import drift_shift_scale
-
-        needs_mean_shift_kernel = any(
-            abs(
-                drift_shift_scale(
-                    score_scale=rep.tempering_params[0],
-                    noise_scale=rep.tempering_params[1],
-                )
-            )
-            > 1e-15
-            for rep in replica_cfg.replicas
-        )
+    path_tempering = _ladder_is_path_tempered(replica_cfg) or mw_mode
+    needs_mean_shift_kernel = _needs_mean_shift_kernel(replica_cfg)
     rollout_block = campaign.get("rollout") or {}
     integrator = resolve_integrator(
         cli_integrator=integrator,
         rollout_integrator=rollout_block.get("integrator"),
         score_tempering=needs_mean_shift_kernel,
     )
-    tempering_mode = replica_cfg.mode if path_tempering else None
+    tempering_mode = (
+        replica_cfg.preset or replica_cfg.mode if path_tempering else None
+    )
     # Stamped into the CV dumps so post-hoc reweighting reads the sampled
     # (gamma, c) rather than re-deriving it from the YAML knobs.
     replica_ladder = resolved_replica_ladder(
-        replica_cfg.replicas, mode=replica_cfg.mode,
+        replica_cfg.replicas, mode=replica_cfg.preset or replica_cfg.mode,
     )
     if noise_tempering:
         validate_noise_tempering_config(replica_cfg)
-    if score_tempering:
+    if score_tempering and not mw_mode:
         validate_score_tempering_config(replica_cfg, n_walkers_per_replica=int(n_walkers))
         if int(n_walkers) > 1:
-            raise ValueError("score_tempering requires n_walkers=1")
-    if fdt_tempering:
-        validate_fdt_tempering_config(replica_cfg)
+            raise ValueError("score preset requires n_walkers=1 (use replicas[].n_walkers)")
     if joint_tempering:
         validate_joint_tempering_config(replica_cfg)
+    expanded_score_pt = bias_cfg.method == "opes_expanded_score_pt"
+    composite_score_pt = bias_cfg.method in {"opes_composite", "opes_composite_score_pt"}
     if mw_mode:
         if int(n_walkers) > 1:
             raise ValueError(
-                f"mode={MW_MODE} expresses walker multiplicity through "
-                "replicas[].n_walkers, not --n-walkers; pass n_walkers=1 "
-                f"(got {n_walkers})",
+                "walker multiplicity is replicas[].n_walkers, not --n-walkers; "
+                f"pass n_walkers=1 (got {n_walkers})",
             )
-        if aux_cvs:
-            raise ValueError(f"mode={MW_MODE} does not support auxiliary MultiCV replicas yet")
+        if aux_cvs and not composite_score_pt:
+            raise ValueError(
+                "multi-walker rungs do not support auxiliary MultiCV replicas yet"
+            )
         if local_explore:
             raise ValueError(
-                f"mode={MW_MODE} owns bias sharing through replicas.bias_sharing; "
+                "multi-walker rungs own bias sharing through replicas.bias_sharing; "
                 "drop bias.params.local_explore",
             )
         if replica_cfg.regrow_exchange is not None:
             rex = replica_cfg.regrow_exchange
             if rex.pair_schedule == "fixed":
                 raise ValueError(
-                    f"mode={MW_MODE} does not support regrow_exchange with "
+                    "multi-walker rungs do not support regrow_exchange with "
                     "pair_schedule=fixed: pairs index flat slots, not walker "
                     "groups; use pair_schedule=staggered_neighbor or drop the "
                     "block",
                 )
     if cv_tempering and aux_cvs:
         raise ValueError(
-            "cv_tempering does not support auxiliary MultiCV replicas yet",
+            "bias_scale ladders do not support auxiliary MultiCV replicas yet",
         )
     if path_tempering and aux_cvs and not score_tempering:
         raise ValueError(
-            f"{replica_cfg.mode} does not support auxiliary MultiCV replicas yet",
+            "this (gamma, c) ladder does not support auxiliary MultiCV replicas yet",
         )
-    if path_tempering and (cv_tempering or cv_umbrella):
-        raise ValueError(
-            f"{replica_cfg.mode} cannot be combined with other replica modes",
-        )
-    if cv_umbrella and (cv_tempering or path_tempering):
-        raise ValueError("cv_umbrella cannot be combined with other replica modes")
-    if cv_umbrella and aux_cvs:
-        raise ValueError("cv_umbrella does not support auxiliary MultiCV replicas yet")
-    expanded_score_pt = bias_cfg.method == "opes_expanded_score_pt"
-    composite_score_pt = bias_cfg.method == "opes_composite_score_pt"
     if expanded_score_pt:
         validate_expanded_score_pt_campaign(
             replica_cfg,
@@ -1533,9 +1777,26 @@ def run_oneopes_study(
             replica_cfg,
             mw_mode=mw_mode,
             bias_cvs=bias_cfg.cvs,
+            multithermal_start_replica=int(
+                explore_params.get("multithermal_start_replica", 4),
+            ),
         )
+        if aux_cvs:
+            validate_composite_multicv_groups(replica_cfg, aux_cvs=aux_cvs)
+    validate_opes_steer_campaign(
+        bias_method=str(bias_cfg.method),
+        opes_steer_lambda=float(opes_steer_lambda),
+        integrator=str(integrator),
+    )
+    validate_particle_gibbs_campaign(
+        particle_gibbs_n=int(particle_gibbs_n),
+        particle_gibbs_n_r0=particle_gibbs_n_r0,
+        particle_gibbs_n_hot=particle_gibbs_n_hot,
+        particle_gibbs_resample=particle_gibbs_resample,
+        integrator=str(integrator),
+    )
     if composite_score_pt:
-        explore_method = "opes_composite_score_pt"
+        explore_method = "opes_composite"
     elif expanded_score_pt:
         explore_method = "opes_expanded_score_pt"
     else:
@@ -1674,6 +1935,19 @@ def run_oneopes_study(
             list(steer_names),
             [name for name in bias_cfg.cvs if name not in steer_names],
         )
+    if (
+        int(particle_gibbs_n) >= 2
+        or (particle_gibbs_n_r0 is not None and int(particle_gibbs_n_r0) >= 2)
+        or (particle_gibbs_n_hot is not None and int(particle_gibbs_n_hot) >= 2)
+    ):
+        logger.info(
+            "Particle Gibbs cSMC: n=%s n_r0=%s n_hot=%s resample=%s "
+            "(suffix committed, no MH)",
+            particle_gibbs_n,
+            particle_gibbs_n_r0,
+            particle_gibbs_n_hot,
+            particle_gibbs_resample,
+        )
 
     from tps_cofolding.evaluation.nfe_accounting import reset_nfe_counter
 
@@ -1699,6 +1973,40 @@ def run_oneopes_study(
         explore_bias = None
         explore_biases = None  # built after checkpoint manager when resume dir is known
         auxiliary_biases_list = None
+    elif composite_score_pt:
+        explore_bias = None
+        stored_names = stored_replica0_cv_names(
+            bias_cfg.cvs,
+            aux_names,
+            dump_cvs,
+        )
+        aux_cv_indices = (
+            resolve_aux_cv_indices(aux_cvs, stored_names) if aux_cvs else ()
+        )
+        aux_sigma_raw = explore_params.get("aux_sigma", (0.08, 0.25, 0.10))
+        explore_biases, auxiliary_biases_list = _build_composite_oneopes_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=out,
+            mpi_comm=mpi_comm,
+            aux_cvs=aux_cvs,
+            aux_barrier=float(explore_params.get("aux_barrier", 3.0)),
+            aux_sigma=aux_sigma_raw,
+            aux_cv_indices=aux_cv_indices,
+        )
+        shared_explore = False
+        logger.info(
+            "composite OPES stacks: local explore + progressive expanded; %s",
+            mw_layout_summary(replica_cfg) if mw_mode else f"{len(explore_biases)} replicas",
+        )
+        if aux_cvs:
+            logger.info(
+                "composite MultiCV: aux_cvs=%s indices=%s barrier=%s",
+                list(aux_cvs),
+                list(aux_cv_indices),
+                float(explore_params.get("aux_barrier", 3.0)),
+            )
     elif mw_mode:
         explore_bias = None
         explore_biases, auxiliary_biases_list = _build_mw_stacks(
@@ -1768,7 +2076,7 @@ def run_oneopes_study(
             "reweight with explore_bias_kbt + log_path_weight",
             [float(r.noise_scale) for r in replica_cfg.replicas],
         )
-    elif fdt_tempering or joint_tempering:
+    elif joint_tempering or path_tempering:
         explore_bias = None
         explore_biases, auxiliary_biases_list = _build_shared_explore_stacks(
             replica_cfg,
@@ -1781,7 +2089,7 @@ def run_oneopes_study(
         logger.info(
             "%s: per-replica (gamma, c) ladder=%s; reweight with "
             "explore_bias_kbt + rescorable joint path weight",
-            replica_cfg.mode,
+            replica_cfg.preset or replica_cfg.mode,
             [r.tempering_params for r in replica_cfg.replicas],
         )
     elif cv_tempering:
@@ -1794,24 +2102,6 @@ def run_oneopes_study(
             mpi_comm=mpi_comm,
         )
         shared_explore = False
-    elif cv_umbrella:
-        validate_cv_umbrella_config(replica_cfg)
-        explore_bias = None
-        explore_biases, auxiliary_biases_list = _build_cv_umbrella_stacks(
-            replica_cfg,
-            explore_cfg=explore_cfg,
-            device=device,
-            work_dir=out,
-            mpi_comm=mpi_comm,
-            umbrella_cv_index=0,
-        )
-        shared_explore = False
-        logger.info(
-            "CV umbrella ladder: centers=%s kappa=%s (leading CV index 0); "
-            "reweight with explore_bias_kbt including umbrella V/kBT",
-            [float(r.umbrella_center) for r in replica_cfg.replicas],
-            [float(r.umbrella_kappa) for r in replica_cfg.replicas],
-        )
     else:
         explore_bias = None
         explore_biases, auxiliary_biases_list = _build_torch_per_replica_stacks(
@@ -2071,6 +2361,10 @@ def run_oneopes_study(
         shoot_index_config=shoot_index_config,
         opes_steer_lambda=float(opes_steer_lambda),
         steer_cv_fn=steer_cv_fn,
+        particle_gibbs_n=int(particle_gibbs_n),
+        particle_gibbs_n_r0=particle_gibbs_n_r0,
+        particle_gibbs_n_hot=particle_gibbs_n_hot,
+        particle_gibbs_resample=particle_gibbs_resample,
     )
     if slot_groups is not None:
         runner_kwargs["slot_groups"] = slot_groups
@@ -2283,6 +2577,8 @@ def run_oneopes_study(
                         tempering_mode=tempering_mode,
                         replica_ladder=replica_ladder,
                         run_root=out,
+                        bias_sharing=replica_cfg.bias_sharing,
+                        **_composite_fes_kwargs(state),
                     )
                     for estimator, written in estimator_summaries.items():
                         if written is None:
@@ -2627,6 +2923,8 @@ def run_oneopes_study(
                 tempering_mode=tempering_mode,
                 replica_ladder=replica_ladder,
                 run_root=out,
+                bias_sharing=replica_cfg.bias_sharing,
+                **_composite_fes_kwargs(state),
             )
             fes_summary = estimator_summaries.get("per_replica") or next(
                 (v for v in estimator_summaries.values() if v is not None),
@@ -2877,6 +3175,7 @@ def main(argv: list[str] | None = None) -> int:
             for r in replica_cfg.replicas
         ],
         "mode": replica_cfg.mode,
+        "preset": replica_cfg.preset,
         "integrator": (campaign.get("rollout") or {}).get("integrator"),
     }
     if _is_mw_mode(replica_cfg):

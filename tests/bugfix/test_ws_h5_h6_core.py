@@ -249,15 +249,17 @@ def test_sinusoidal_time_embedding_zero_time_has_zero_sin_terms() -> None:
 
 
 @pytest.mark.parametrize(
-    ("cfg", "expected"),
+    "cfg",
     [
-        ({"rollout": {"use_fkc_opes": True, "use_tps_opes": True}}, "fkc_opes"),
-        ({"rollout": {"use_tps_opes": True}}, "tps_opes"),
-        ({}, "am_sde"),
+        {"rollout": {"use_fkc_opes": True, "use_tps_opes": True}},
+        {"rollout": {"use_tps_opes": True}},
+        {"rollout": {"use_am_sde": True}},
+        {},
     ],
 )
-def test_infer_default_sample_mode(cfg: dict, expected: str) -> None:
-    assert adjoint_rollout_factory.infer_default_sample_mode(cfg) == expected
+def test_infer_default_sample_mode_is_removed(cfg: dict) -> None:
+    with pytest.raises(ValueError, match="use_tps_opes"):
+        adjoint_rollout_factory.infer_default_sample_mode(cfg)
 
 
 @pytest.mark.parametrize(
@@ -290,9 +292,9 @@ def test_resolve_rollout_integrator_from_cfg_rejects_unknown() -> None:
         )
 
 
-def test_build_opes_rollout_fn_requires_am_sde() -> None:
+def test_build_opes_rollout_fn_is_removed() -> None:
     cfg = {"rollout": {"use_tps_opes": True, "use_am_sde": False}}
-    with pytest.raises(RuntimeError, match="requires rollout.use_am_sde: true"):
+    with pytest.raises(RuntimeError, match="use_tps_opes"):
         adjoint_rollout_factory.build_opes_rollout_fn_from_cfg(
             cfg=cfg,
             sde_cfg={},
@@ -316,7 +318,7 @@ def test_build_opes_rollout_fn_requires_am_sde() -> None:
 def test_build_opes_rollout_fn_passes_integrator_from_sde_cfg() -> None:
     cfg = {"rollout": {"use_am_sde": True}}
     sde_cfg = {"integrator": "euler"}
-    with pytest.raises(RuntimeError, match="training rollouts were removed"):
+    with pytest.raises(RuntimeError, match="use_tps_opes"):
         adjoint_rollout_factory.build_opes_rollout_fn_from_cfg(
             cfg=cfg,
             sde_cfg=sde_cfg,

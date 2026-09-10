@@ -122,6 +122,10 @@ case "${MODE}" in
         --target-id "${TEST_CASE}" \
         --label "diversity_${TEST_CASE}" \
         --output-dir "${OUT}/eval/diversity_fes"
+      "${DEFAULT_PY}" -u "${WT}/scripts/score_diversity_by_step.py" \
+        --eval-pkl "${OUT}/eval/diversity.pkl" \
+        --test-case "${TEST_CASE}" \
+        --output "${OUT}/eval/diversity_by_step.json"
     fi
     ;;
   *)

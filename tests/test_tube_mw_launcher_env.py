@@ -11,7 +11,18 @@ LAUNCHER = ROOT / "scripts/run_tube_mw_local.sh"
 TUBE_MW_YAMLS = {
     "mek1": "oneopes_mek1_fzc_tube_mw_exchange_test.yaml",
     "1a9u": "oneopes_mdd_1a9u_tube_mw_exchange_test.yaml",
+    "mek1_pocket_plddt": "oneopes_mek1_fzc_tube_mw_pocket_plddt.yaml",
+    "1a9u_pocket_plddt": "oneopes_mdd_1a9u_tube_mw_pocket_plddt.yaml",
+    "mek1_opes_steer": "oneopes_mek1_fzc_tube_mw_opes_steer.yaml",
 }
+
+
+def test_pergroup_launcher_starts_fresh_and_uses_per_group_yaml() -> None:
+    script = ROOT / "scripts/run_mek1_geom_pergroup.sh"
+    text = script.read_text(encoding="utf-8")
+    assert "mek1_a05_pace1_geom_pergroup.yaml" in text
+    assert "--resume never" in text
+    assert "bias_sharing=per_group" in text or "per_group" in text
 
 
 def test_tube_mw_launcher_sets_throughput_env() -> None:
@@ -39,7 +50,7 @@ def test_tube_mw_yamls_match_mek1_recipe() -> None:
         assert campaign["study"]["tube_prob"] == 1.0, system
         assert campaign["study"]["reshuffle_prob"] == 0.0, system
         assert campaign["replicas"]["mode"] == "mw", system
-        assert campaign["replicas"]["bias_sharing"] == "global", system
+        assert campaign["replicas"]["bias_sharing"] == "per_group", system
         assert campaign["replicas"]["exchange_interval"] == 1, system
         assert "regrow_exchange" not in campaign["replicas"], system
         assert int(campaign["replicas"]["configs"][0]["n_walkers"]) == 10, system

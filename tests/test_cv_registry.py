@@ -255,6 +255,28 @@ def test_cv_batch_uses_one_call_when_fn_is_batch_safe() -> None:
     torch.testing.assert_close(out[1, 0], rmsd_fn(b))
 
 
+def test_cv_batch_falls_back_to_minibatches_after_full_oom() -> None:
+    from tps_cofolding.evaluation.tps.loop import _cv_batch
+
+    terminals = torch.arange(20, dtype=torch.float32).reshape(20, 1, 1).expand(20, 4, 3).contiguous()
+    calls: list[int] = []
+
+    def cv_fn(coords: torch.Tensor) -> torch.Tensor:
+        batch = int(coords.shape[0])
+        calls.append(batch)
+        if batch > 8:
+            raise RuntimeError("CUDA out of memory")
+        return coords[:, 0, 0]
+
+    out = _cv_batch(cv_fn, terminals)
+    assert out.shape == (20, 1)
+    torch.testing.assert_close(out[:, 0], terminals[:, 0, 0])
+    assert calls[0] == 20
+    assert 1 not in calls[1:]
+    assert all(c <= 16 for c in calls[1:])
+    assert sum(c for c in calls if c <= 8) == 20
+
+
 def test_build_cv_rmsd_to_state_kabsch_nm_scale() -> None:
     ref = _square_coords()
     mobile = ref.clone()

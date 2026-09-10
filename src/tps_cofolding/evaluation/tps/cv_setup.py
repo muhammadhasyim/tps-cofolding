@@ -265,10 +265,12 @@ def _rebuild_all_atom_native_x1_cache(
 
         fallback = _hero_boltz_fallback_coords(repo_root, n_all=int(aa_topo.n_all))
         if fallback is None:
-            raise RuntimeError(
-                f"Cannot rebuild hero native for {name}: no Boltz terminal fallback coords "
-                "and holo deposition alone is incomplete for this construct."
+            logger.warning(
+                "No Boltz terminal fallback for %s; unmapped inventory slots "
+                "will be left at the origin after 7XLP holo overlay.",
+                name,
             )
+            fallback = np.zeros((int(aa_topo.n_all), 3), dtype=np.float64)
         pdb_text = resolve_bm_pdb_text(
             pdb_path,
             use_pdbfixer=False,
@@ -287,6 +289,15 @@ def _rebuild_all_atom_native_x1_cache(
             use_openmm_protein_h=True,
             use_rdkit_ligand_h=True,
         )
+        overlay = x1.detach().cpu().numpy()
+        if overlay.ndim == 3:
+            overlay = overlay[0]
+        ok_overlay, overlay_reason = native_geometry_sanity_check(overlay, aa_topo)
+        if not ok_overlay:
+            raise RuntimeError(
+                f"Holo overlay for {name} still invalid ({overlay_reason}). "
+                "Refusing to write a collapsed native cache."
+            )
         save_x1_cache(
             x1,
             mask,

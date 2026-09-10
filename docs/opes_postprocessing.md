@@ -77,10 +77,12 @@ For tempered MW / path-tempering cells the sample log-factor is
 
 | Label | Formula / rule | Valid when |
 |-------|----------------|------------|
-| **OPES SNIS** (`opes_global` / `opes_r0`) | Global self-normalization, or r0-only SNIS | Shared Explore → `opes_global`. Per-group MW → `opes_r0`. |
+| **OPES SNIS** (`opes_global` / `opes_r0`) | Global self-normalization, or r0-only SNIS | Shared Explore → `opes_global`. `bias_sharing: per_group` → `opes_r0` (independent of `preset`). |
 | **ITRE–Girsanov** | \(\exp(\beta[V(s,t)-c(t)])\times W_r\) | Explore still depositing. \(c(t)\) is one offset per Explore-sharing group (Giberti et al., *JCTC* 2020). Does not replace MBAR. |
 | **MBAR** | Multistate mixture on \((E,L,Q,D)\) | Path statistics present and `mbar_overlap_min` adequate. Rigorous cross-rung reference. |
-| **STATE kernels** | Bias object's own KDE, \(F/k_BT=-\mathrm{sf}\,\log(\hat P/\max\hat P)\) | Diagnostic of the current kernel bank. On per-group runs this is the **r0 / group-0** bank, not a pooled landscape. ITRE never edits kernels. |
+| **STATE kernels** | Live OPES bank (`FES_from_State`): deposited \(c_i\), \(\sigma_i\), live heights; \(F/k_BT=-s_f\log(\hat P/\max\hat P)\) | Primary kernel FES. Explore uses \(s_f=\gamma\); Metad / convergence uses \(s_f=1\). Journal height rules remain a diagnostic reconstruct, not the four-panel STATE tile. |
+| **OPES-Expanded score-PT** | \(v(\mathbf X)/k_BT+\log W_r(\mathbf X)\), analytic \(v\) replayed from checkpointed \(\Delta F\) | `bias.method: opes_expanded_score_pt`. No kernel bank — replays `expanded_journal.jsonl` via `deposit_journal.write_expanded_pt_reweight_fes` (log-weights from `expanded_pt_reference_log_weights`), not `FES_from_State`. |
+| **Paper composite (local + \(V_{\mathrm{mt}}\))** | \(a_r\beta V_{\mathrm{kernel}}+ \beta V_{\mathrm{mt}}(-\log W_r)+\log W_r\) | `bias.method: opes_composite` with `bias_sharing: per_group`. Paper headline: replica-0 explore-only. Full composite: `write_composite_reweight_fes` + `multithermal_journal.jsonl`. Sample SNIS/MBAR via `write_pooled_reweight_fes`. STATE replay: `journal_kernel_fes_2d`. Script: `scripts/replay_composite_fes_from_checkpoint.py`. |
 | **equal-rung legacy** | Per-rung `logsumexp` to unit mass | Diagnostic only. Not a statistically valid pooled estimator. |
 
 Burn-in for SNIS is by each rung's own MC time. ITRE is the method that lets
@@ -91,7 +93,8 @@ checkpoints and must be labeled a coarse-epoch estimate.
 
 Grand-panel regeneration: `scripts/plot_oneopes_grand_fes_panels.py`.
 Replica-0 ITRE vs direct OPES: `scripts/compare_itre_r0_fes.py`.
-See also [`score_tempering_reweighting.md`](score_tempering_reweighting.md) §9.
+See also [`score_tempering_reweighting.md`](score_tempering_reweighting.md) §9
+and, for the OPES-Expanded score-PT bias, §10.
 
 ### Shared explore deposit weighting
 

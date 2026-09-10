@@ -50,8 +50,9 @@ class LoopFakeKernel:
         score_scale: float = 1.0,
         noise_scale: float = 1.0,
         step_eps_override: list[torch.Tensor] | None = None,
+        guide_fn: object | None = None,
     ) -> TPSPath:
-        del score_scale, noise_scale
+        del score_scale, noise_scale, guide_fn
         del batch_size
         L = self.n_steps
         n_suffix = L - start_step

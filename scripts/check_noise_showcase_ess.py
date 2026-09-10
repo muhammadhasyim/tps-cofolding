@@ -138,8 +138,8 @@ def retune_command(cells: list[CellEss]) -> str | None:
     if not any(cell.verdict == "degenerate" for cell in cells):
         return None
     return (
-        "python scripts/generate_fdt_tempering_prod_yamls.py "
-        f"--target-kl {RETUNE_TARGET_KL}"
+        "replan noise_scale = sqrt(tau) with "
+        f"plan_tempering_ladder(..., target_kl={RETUNE_TARGET_KL})"
     )
 
 

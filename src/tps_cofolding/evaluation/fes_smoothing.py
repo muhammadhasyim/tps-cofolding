@@ -17,9 +17,11 @@ from scipy.stats import gaussian_kde
 from tps_cofolding.evaluation.fes_histogram import compute_fes_1d, compute_fes_2d
 
 FesMethod = Literal["histogram", "kde", "gpr"]
+GprStdMask = float | Literal["median"]
 
 __all__ = [
     "FesMethod",
+    "GprStdMask",
     "MultiMethodFesBundle",
     "compute_fes_1d_gpr",
     "compute_fes_1d_kde",
@@ -27,6 +29,7 @@ __all__ = [
     "compute_fes_2d_kde",
     "compute_multimethod_fes",
     "plot_fes_comparison",
+    "resolve_gpr_std_threshold",
     "save_multimethod_npz_fields",
 ]
 
@@ -235,6 +238,32 @@ def _apply_density_floor_mask(
     return masked
 
 
+def resolve_gpr_std_threshold(
+    std: np.ndarray,
+    std_mask_kbt: GprStdMask,
+    *,
+    kbt: float = 1.0,
+) -> float:
+    """Absolute posterior-std cutoff in the same units as ``std``.
+
+    ``"median"`` tracks this fit: keep cells at or below the median
+    predicted sigma_F. A non-positive numeric value disables the std cut
+    (return +inf).
+    """
+    if isinstance(std_mask_kbt, str):
+        if std_mask_kbt != "median":
+            raise ValueError(f"unsupported GPR std mask {std_mask_kbt!r}")
+        finite = np.asarray(std, dtype=np.float64)
+        finite = finite[np.isfinite(finite)]
+        if finite.size == 0:
+            return float("inf")
+        return float(np.median(finite))
+    threshold = float(std_mask_kbt)
+    if threshold <= 0.0:
+        return float("inf")
+    return threshold * float(kbt)
+
+
 def _apply_gpr_uncertainty_mask(
     fes: np.ndarray,
     std: np.ndarray,
@@ -305,17 +334,15 @@ def _build_gpr_isocontour_valid_mask(
     hist: np.ndarray,
     *,
     kbt: float,
-    std_mask_kbt: float,
+    std_mask_kbt: GprStdMask,
     dist_margin_scale: float,
     centres: np.ndarray | None = None,
     x_centres: np.ndarray | None = None,
     y_centres: np.ndarray | None = None,
 ) -> np.ndarray:
     """Smooth validity mask from std and distance isocontours around the FES minimum."""
-    if std_mask_kbt <= 0.0:
-        std_valid = np.ones_like(std, dtype=bool)
-    else:
-        std_valid = std <= std_mask_kbt * kbt
+    threshold = resolve_gpr_std_threshold(std, std_mask_kbt, kbt=kbt)
+    std_valid = std <= threshold
 
     if fes.ndim == 1:
         if centres is None:
@@ -345,7 +372,7 @@ def _apply_gpr_isocontour_mask(
     hist: np.ndarray,
     *,
     kbt: float,
-    std_mask_kbt: float,
+    std_mask_kbt: GprStdMask,
     dist_margin_scale: float,
     centres: np.ndarray | None = None,
     x_centres: np.ndarray | None = None,
@@ -526,7 +553,7 @@ def compute_fes_1d_gpr(
     *,
     n_bins: int = 60,
     kbt: float = 1.0,
-    std_mask_kbt: float = _DEFAULT_GPR_STD_MASK_KBT,
+    std_mask_kbt: GprStdMask = _DEFAULT_GPR_STD_MASK_KBT,
     gpr_support_close_iterations: int = _DEFAULT_GPR_SUPPORT_CLOSE_ITERATIONS,
     value_min: float | None = None,
     value_max: float | None = None,
@@ -556,7 +583,7 @@ def compute_fes_2d_gpr(
     n_bins_x: int = 60,
     n_bins_y: int = 60,
     kbt: float = 1.0,
-    std_mask_kbt: float = _DEFAULT_GPR_STD_MASK_KBT,
+    std_mask_kbt: GprStdMask = _DEFAULT_GPR_STD_MASK_KBT,
     gpr_support_close_iterations: int = _DEFAULT_GPR_SUPPORT_CLOSE_ITERATIONS,
     x_min: float | None = None,
     x_max: float | None = None,

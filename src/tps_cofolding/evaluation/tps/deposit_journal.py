@@ -1,8 +1,10 @@
 """Observational sidecar for accepted OPES deposits.
 
-Live kernel heights stay whatever the run deposited. The journal stores the
-CV, σ, path sums, and live height scale so a later pass can rebuild a *fresh*
-unmerged mixture under vanilla / path-weight / SNIS / MBAR / equal-rung rules.
+Raw per-walker rows are recorded only when the live bank cannot merge
+(``compression_threshold <= 0``). Otherwise the journal is a snapshot of the
+live kernel bank after each update (centers, σ, heights), so STATE replay
+matches what the walkers feel. Path-sum SNIS / MBAR reconstruction applies
+to raw journals only.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     mbar_analysis_log_weights,
     normalize_log_weights_per_replica,
 )
+from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.reweighting import evaluate_bias_kbt, evaluate_bias_kbt_batch
@@ -32,8 +35,10 @@ __all__ = [
     "HEIGHT_RULES",
     "DepositRecord",
     "ExpandedObservationRecord",
+    "MultithermalObservationRecord",
     "append_deposit_records",
     "append_expanded_observation_records",
+    "append_multithermal_observation_records",
     "composite_reference_log_weights",
     "empty_opes_like",
     "expanded_pt_reference_log_weights",
@@ -41,26 +46,32 @@ __all__ = [
     "expanded_records_to_payload",
     "journal_height_scales",
     "journal_kernel_fes_2d",
+    "journal_raw_deposits",
     "load_deposit_journal_jsonl",
     "load_expanded_journal_jsonl",
+    "load_multithermal_journal_jsonl",
+    "multithermal_records_from_payload",
+    "multithermal_records_to_payload",
     "records_from_payload",
     "records_from_samples",
     "records_to_payload",
+    "replace_journal_with_live_kernels",
     "replay_deposits",
     "save_deposit_journal_jsonl",
     "save_expanded_journal_jsonl",
+    "save_multithermal_journal_jsonl",
     "write_composite_reweight_fes",
     "write_expanded_pt_reweight_fes",
 ]
 
 HEIGHT_RULES = ("vanilla", "path_weight", "snis", "mbar", "equal_rung")
 UNBIASED_HEIGHT_RULES = frozenset({"snis", "mbar", "equal_rung"})
-_LOG_CLIP = 30.0
+_LOG_CLIP = 2000.0
 
 
 @dataclass(frozen=True)
 class DepositRecord:
-    """One accepted kernel deposit, before compression merges it into the bank."""
+    """One journaled kernel: a raw walker deposit, or a live-bank snapshot row."""
 
     cv: tuple[float, ...]
     sigma: tuple[float, ...]
@@ -77,6 +88,12 @@ class DepositRecord:
     noise_scale: float
     height_scale_live: float | None
     log_path_weight: float | None
+    deposit_weight_branch: str | None = None
+    kernel_bias_kbt: float | None = None
+    multithermal_bias_kbt: float | None = None
+    log_steer_rn: float | None = None
+    opes_steer_lambda: float | None = None
+    source: str = "raw"
 
     @property
     def stat_sums(self) -> PathStatSums | None:
@@ -111,6 +128,7 @@ def records_from_payload(payload: Sequence[Mapping[str, Any]]) -> list[DepositRe
         data["bias_scale"] = float(data.get("bias_scale", 1.0))
         data["score_scale"] = float(data.get("score_scale", 1.0))
         data["noise_scale"] = float(data.get("noise_scale", 1.0))
+        data["source"] = str(data.get("source", "raw") or "raw")
         for key in (
             "path_eps_quadratic",
             "path_score_linear",
@@ -118,6 +136,8 @@ def records_from_payload(payload: Sequence[Mapping[str, Any]]) -> list[DepositRe
             "path_noise_dof",
             "height_scale_live",
             "log_path_weight",
+            "log_steer_rn",
+            "opes_steer_lambda",
         ):
             val = data.get(key)
             data[key] = float(val) if val is not None else None
@@ -189,6 +209,142 @@ def expanded_records_from_payload(
             data[key] = float(data.get(key, 0.0))
         out.append(ExpandedObservationRecord(**data))
     return out
+
+
+@dataclass(frozen=True)
+class MultithermalObservationRecord:
+    """One local OPES-Expanded observation on the path-weight surrogate.
+
+    ``u_surrogate`` is ``-log W_r`` at the depositing rung's ``(gamma, c)``.
+    ``v_mt_kbt`` is ``V_mt(u)/kBT`` evaluated before this tick's DeltaF update.
+    """
+
+    cv: tuple[float, ...]
+    mc_step: int
+    replica_idx: int
+    walker_idx: int
+    path_eps_quadratic: float
+    path_score_linear: float
+    path_score_quadratic: float
+    path_noise_dof: float
+    score_scale: float
+    noise_scale: float
+    u_surrogate: float
+    v_mt_kbt: float
+
+    @property
+    def stat_sums(self) -> PathStatSums:
+        return PathStatSums(
+            eps_quadratic=self.path_eps_quadratic,
+            linear=self.path_score_linear,
+            quadratic=self.path_score_quadratic,
+            noise_dof=self.path_noise_dof,
+        )
+
+
+def multithermal_records_to_payload(
+    records: Sequence[MultithermalObservationRecord],
+) -> list[dict[str, Any]]:
+    """JSON-safe list for ``state.pt`` or a sidecar."""
+    return [asdict(rec) for rec in records]
+
+
+def multithermal_records_from_payload(
+    payload: Sequence[Mapping[str, Any]],
+) -> list[MultithermalObservationRecord]:
+    """Restore records from :func:`multithermal_records_to_payload`."""
+    names = {item.name for item in fields(MultithermalObservationRecord)}
+    out: list[MultithermalObservationRecord] = []
+    for raw in payload:
+        data = {key: raw[key] for key in names if key in raw}
+        data["cv"] = tuple(float(v) for v in data.get("cv", ()))
+        data["mc_step"] = int(data.get("mc_step", 0))
+        data["replica_idx"] = int(data.get("replica_idx", 0))
+        data["walker_idx"] = int(data.get("walker_idx", 0))
+        for key in (
+            "path_eps_quadratic",
+            "path_score_linear",
+            "path_score_quadratic",
+            "path_noise_dof",
+            "score_scale",
+            "noise_scale",
+            "u_surrogate",
+            "v_mt_kbt",
+        ):
+            data[key] = float(data.get(key, 0.0))
+        out.append(MultithermalObservationRecord(**data))
+    return out
+
+
+def save_multithermal_journal_jsonl(
+    path: Path | str,
+    records: Sequence[MultithermalObservationRecord],
+) -> None:
+    """Write one JSON object per multithermal observation."""
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(row, sort_keys=True) for row in multithermal_records_to_payload(records)]
+    dest.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def load_multithermal_journal_jsonl(path: Path | str) -> list[MultithermalObservationRecord]:
+    """Load a JSONL journal written by :func:`save_multithermal_journal_jsonl`."""
+    text = Path(path).read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    return multithermal_records_from_payload(rows)
+
+
+def append_multithermal_observation_records(
+    journal: list[MultithermalObservationRecord] | None,
+    *,
+    kept: Sequence[Any],
+    slots: Sequence[int] | None,
+    mc_step: int,
+    leading_ndim: int | None,
+    bias: Any,
+    score_scale: float,
+    noise_scale: float,
+) -> None:
+    """Append one :class:`MultithermalObservationRecord` per walker in ``kept``.
+
+    ``bias`` is the (already unwrapped) :class:`TorchOPESExpanded`. ``journal is
+    None`` or ``bias is None`` is a no-op.
+    """
+    if journal is None or bias is None:
+        return
+    for i, rep in enumerate(kept):
+        sums = _replica_stat_sums(rep)
+        if sums is None:
+            continue
+        slot = int(slots[i]) if slots is not None and i < len(slots) else i
+        group = getattr(rep, "group_idx", None)
+        replica_idx = int(group) if group is not None else slot
+        u_surr = -float(
+            joint_tempering_log_weight_from_sums(
+                sums,
+                score_scale=float(score_scale),
+                noise_scale=float(noise_scale),
+            ),
+        )
+        v_mt = 0.0
+        if bool(getattr(bias, "initialized", False)):
+            v_mt = float(bias.evaluate(u_surr)) / float(bias.kbt)
+        journal.append(
+            MultithermalObservationRecord(
+                cv=_cv_tuple(getattr(rep, "cv_committed", None), ndim=leading_ndim or 0),
+                mc_step=int(mc_step),
+                replica_idx=replica_idx,
+                walker_idx=int(getattr(rep, "walker_idx", 0) or 0),
+                path_eps_quadratic=float(sums.eps_quadratic),
+                path_score_linear=float(sums.linear),
+                path_score_quadratic=float(sums.quadratic),
+                path_noise_dof=float(sums.noise_dof),
+                score_scale=float(score_scale),
+                noise_scale=float(noise_scale),
+                u_surrogate=u_surr,
+                v_mt_kbt=v_mt,
+            ),
+        )
 
 
 def save_expanded_journal_jsonl(
@@ -317,13 +473,22 @@ def records_from_samples(
 
 
 def journal_height_scales(records: Sequence[DepositRecord], rule: str) -> np.ndarray:
-    """Recompute per-deposit heights under ``rule`` without touching the live bank."""
+    """Recompute per-deposit heights under ``rule`` without touching the live bank.
+
+    Live-bank snapshots already store OPES heights in ``height_scale_live``;
+    those are returned as-is for every rule.
+    """
     name = str(rule).strip().lower()
     if name not in HEIGHT_RULES:
         raise ValueError(f"unknown height rule {rule!r}; expected one of {HEIGHT_RULES}")
     n = len(records)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
+    if records and all(str(rec.source) == "live_bank" for rec in records):
+        return np.asarray(
+            [float(rec.height_scale_live or 0.0) for rec in records],
+            dtype=np.float64,
+        )
     if name == "vanilla":
         return np.ones(n, dtype=np.float64)
     if name == "path_weight":
@@ -482,6 +647,113 @@ def replay_deposits(
     return bias
 
 
+def _journal_kernel(inner: Any) -> Any:
+    """Prefer a composite ``.kernel`` when the caller passed the wrapper."""
+    kernel = getattr(inner, "kernel", None)
+    if kernel is not None and hasattr(kernel, "n_kernels"):
+        return kernel
+    return inner
+
+
+def journal_raw_deposits(inner: Any) -> bool:
+    """Return True only when the live bank cannot merge kernels.
+
+    ``recursive_merge_off`` still first-pass merges whenever
+    ``compression_threshold > 0`` (``norm2 < threshold^2``). Raw per-walker
+    rows then disagree with the bank the walkers feel. Compression at or
+    below zero makes ``threshold2 <= 0``, so no merge is possible.
+    """
+    kernel = _journal_kernel(inner)
+    if kernel is None:
+        return True
+    thresh = float(getattr(kernel, "compression_threshold", 1.0) or 0.0)
+    return thresh <= 0.0
+
+
+def replace_journal_with_live_kernels(
+    journal: list[DepositRecord] | None,
+    inner: Any,
+    *,
+    replica_indices: Sequence[int],
+    mc_step: int,
+    kept: Sequence[Any] | None = None,
+    leading_ndim: int | None = None,
+    deposit_weight_branch: str | None = None,
+) -> None:
+    """Replace this bank's journal rows with the live kernel snapshot.
+
+    One shared bank journaled by several rungs (``len(replica_indices) > 1``)
+    replaces the whole list. A per-group bank replaces only rows whose
+    ``replica_idx`` matches that group.
+    """
+    if journal is None:
+        return
+    kernel = _journal_kernel(inner)
+    if kernel is None:
+        return
+    ridx = sorted({int(i) for i in replica_indices})
+    if len(ridx) > 1:
+        journal.clear()
+        tag = ridx[0]
+    elif ridx:
+        tag = ridx[0]
+        journal[:] = [rec for rec in journal if int(rec.replica_idx) != tag]
+    else:
+        journal.clear()
+        tag = 0
+    n = int(getattr(kernel, "n_kernels", 0) or 0)
+    if n <= 0:
+        return
+    ndim = int(leading_ndim) if leading_ndim is not None else int(getattr(kernel, "ndim", 0) or 0)
+    centers = kernel.centers[:n].detach()
+    sigmas = kernel.sigmas[:n].detach()
+    heights = kernel.heights[:n].detach()
+    if ndim > 0:
+        centers = centers[:, :ndim]
+        sigmas = sigmas[:, :ndim]
+    bias_scale = 1.0
+    score_scale = 1.0
+    noise_scale = 1.0
+    if kept:
+        cfg = getattr(kept[0], "config", None)
+        bias_scale = float(getattr(cfg, "bias_scale", 1.0) or 1.0)
+        score_scale = float(getattr(cfg, "score_scale", 1.0) or 1.0)
+        noise_scale = float(getattr(cfg, "noise_scale", 1.0) or 1.0)
+    explore_vals = [0.0] * n
+    try:
+        cv_np = centers.detach().cpu().to(dtype=torch.float64).numpy()
+        explore_vals = [float(v) for v in evaluate_bias_kbt_batch(kernel, cv_np)]
+    except (TypeError, ValueError, RuntimeError):
+        pass
+    centers_cpu = centers.detach().cpu()
+    sigmas_cpu = sigmas.detach().cpu()
+    heights_cpu = heights.detach().cpu()
+    for i in range(n):
+        explore = float(explore_vals[i]) if i < len(explore_vals) else 0.0
+        journal.append(
+            DepositRecord(
+                cv=tuple(float(v) for v in centers_cpu[i].reshape(-1).tolist()),
+                sigma=tuple(float(v) for v in sigmas_cpu[i].reshape(-1).tolist()),
+                mc_step=int(mc_step),
+                replica_idx=tag,
+                walker_idx=i,
+                path_eps_quadratic=None,
+                path_score_linear=None,
+                path_score_quadratic=None,
+                path_noise_dof=None,
+                explore_bias_kbt=explore,
+                bias_scale=bias_scale,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+                height_scale_live=float(heights_cpu[i].reshape(-1)[0]),
+                log_path_weight=None,
+                deposit_weight_branch=deposit_weight_branch,
+                kernel_bias_kbt=explore,
+                source="live_bank",
+            ),
+        )
+
+
 def append_deposit_records(
     journal: list[DepositRecord] | None,
     *,
@@ -491,8 +763,14 @@ def append_deposit_records(
     height_scales: torch.Tensor | None,
     leading_ndim: int | None,
     inner: Any,
+    deposit_weight_branch: str | None = None,
+    log_steer_rn: Sequence[float | None] | None = None,
+    opes_steer_lambda: float | None = None,
 ) -> None:
-    """Append one record per kept walker. ``journal is None`` is a no-op."""
+    """Append one raw record per kept walker. ``journal is None`` is a no-op.
+
+    Callers must use this only when :func:`journal_raw_deposits` is true.
+    """
     if journal is None:
         return
     ndim = int(leading_ndim) if leading_ndim is not None else int(getattr(inner, "ndim", 0) or 0)
@@ -548,6 +826,21 @@ def append_deposit_records(
                 noise_scale=noise_scale,
                 height_scale_live=height,
                 log_path_weight=log_w,
+                deposit_weight_branch=deposit_weight_branch,
+                kernel_bias_kbt=float(explore_bias_kbt_values[i]),
+                log_steer_rn=(
+                    None
+                    if log_steer_rn is None or i >= len(log_steer_rn)
+                    else (
+                        None
+                        if log_steer_rn[i] is None
+                        else float(log_steer_rn[i])
+                    )
+                ),
+                opes_steer_lambda=(
+                    None if opes_steer_lambda is None else float(opes_steer_lambda)
+                ),
+                source="raw",
             ),
         )
 
@@ -710,6 +1003,7 @@ def _equal_rung_heights(records: Sequence[DepositRecord]) -> np.ndarray:
 
 
 def _snis_logits(records: Sequence[DepositRecord]) -> np.ndarray:
+    """Path-Girsanov + scaled explore bias. Steer RN is MH-only, not a FES factor."""
     return np.asarray(
         [
             _path_log_weight(rec) + float(rec.bias_scale) * float(rec.explore_bias_kbt)
@@ -786,41 +1080,64 @@ def expanded_pt_reference_log_weights(
 
 def composite_reference_log_weights(
     deposit_records: Sequence[DepositRecord],
-    expanded_records: Sequence[ExpandedObservationRecord],
+    multithermal_records: Sequence[MultithermalObservationRecord],
     *,
-    kernel: TorchOPESBias,
-    expanded: TorchOPESExpandedScorePT,
+    kernels: Mapping[int, TorchOPESBias],
+    multithermals: Mapping[int, TorchOPESExpanded | None],
 ) -> np.ndarray:
-    """Reference-FES SNIS log-weights for the OneOPES composite bias.
+    """Reference-FES SNIS log-weights for the paper-faithful composite.
 
-    ``log w_k = V_kernels(s_k)/kBT + v(S_k)/kBT + log W_{r_k}(S_k)`` with
-    both halves replayed against checkpointed (final) kernel and ``DeltaF``
-    state. ``deposit_records`` and ``expanded_records`` must align on
-    ``(mc_step, replica_idx, walker_idx)``; when a deposit row is missing,
-    the expanded record's journaled CV is used for the kernel term.
+    ``log w_k = a_r V_kernel(s_k)/kBT + V_mt(u_k)/kBT + log W_{r_k}`` with
+    both halves replayed against checkpointed (final) local biases. Cold
+    rungs have ``V_mt = 0``. Rows are aligned on deposit records; a
+    missing multithermal sidecar row is treated as cold.
     """
-    if not expanded_records:
+    if not deposit_records:
         return np.empty(0, dtype=np.float64)
-    deposit_by_key: dict[tuple[int, int, int], DepositRecord] = {}
-    for rec in deposit_records:
-        deposit_by_key[(int(rec.mc_step), int(rec.replica_idx), int(rec.walker_idx))] = rec
-    expanded_log_w = expanded_pt_reference_log_weights(expanded_records, expanded)
-    log_w = np.empty(len(expanded_records), dtype=np.float64)
-    for i, rec in enumerate(expanded_records):
-        key = (int(rec.mc_step), int(rec.replica_idx), int(rec.walker_idx))
-        dep = deposit_by_key.get(key)
-        cv = dep.cv if dep is not None else rec.cv
-        kernel_kbt = float(evaluate_bias_kbt(kernel, cv))
-        log_w[i] = kernel_kbt + float(expanded_log_w[i])
+    mt_by_key: dict[tuple[int, int, int], MultithermalObservationRecord] = {
+        (int(rec.mc_step), int(rec.replica_idx), int(rec.walker_idx)): rec
+        for rec in multithermal_records
+    }
+    log_w = np.empty(len(deposit_records), dtype=np.float64)
+    for i, dep in enumerate(deposit_records):
+        rid = int(dep.replica_idx)
+        kernel = kernels[rid]
+        kernel_kbt = float(
+            evaluate_bias_kbt(kernel, torch.as_tensor(dep.cv, dtype=torch.float64)),
+        )
+        mt_bias = multithermals.get(rid)
+        v_mt = 0.0
+        sums = dep.stat_sums
+        if mt_bias is not None and bool(getattr(mt_bias, "initialized", False)) and sums is not None:
+            u_surr = -float(
+                joint_tempering_log_weight_from_sums(
+                    sums,
+                    score_scale=float(dep.score_scale),
+                    noise_scale=float(dep.noise_scale),
+                ),
+            )
+            v_mt = float(mt_bias.evaluate(u_surr)) / float(mt_bias.kbt)
+        elif (int(dep.mc_step), rid, int(dep.walker_idx)) in mt_by_key and mt_bias is None:
+            v_mt = float(mt_by_key[(int(dep.mc_step), rid, int(dep.walker_idx))].v_mt_kbt)
+        path_w = dep.log_path_weight
+        if path_w is None and sums is not None:
+            path_w = float(
+                joint_tempering_log_weight_from_sums(
+                    sums,
+                    score_scale=float(dep.score_scale),
+                    noise_scale=float(dep.noise_scale),
+                ),
+            )
+        log_w[i] = float(dep.bias_scale) * kernel_kbt + v_mt + float(path_w or 0.0)
     return log_w
 
 
 def write_composite_reweight_fes(
     deposit_records: Sequence[DepositRecord],
-    expanded_records: Sequence[ExpandedObservationRecord],
+    multithermal_records: Sequence[MultithermalObservationRecord],
     *,
-    kernel: TorchOPESBias,
-    expanded: TorchOPESExpandedScorePT,
+    kernels: Mapping[int, TorchOPESBias],
+    multithermals: Mapping[int, TorchOPESExpanded | None],
     out_path: Path | str,
     cv_index: int,
     kbt: float,
@@ -831,8 +1148,8 @@ def write_composite_reweight_fes(
     burnin_fraction: float = 0.1,
     period: float | None = None,
 ) -> dict[str, Any] | None:
-    """Write the composite reference-FES for kernel + expanded score-PT."""
-    if not expanded_records:
+    """Write the composite reference-FES for local kernel + path-weight V_mt."""
+    if not deposit_records:
         return None
     rows = [
         ReplicaCVSample(
@@ -842,13 +1159,13 @@ def write_composite_reweight_fes(
             explore_bias_kbt=0.0,
             walker_idx=int(rec.walker_idx),
         )
-        for rec in expanded_records
+        for rec in deposit_records
     ]
     log_w = composite_reference_log_weights(
         deposit_records,
-        expanded_records,
-        kernel=kernel,
-        expanded=expanded,
+        multithermal_records,
+        kernels=kernels,
+        multithermals=multithermals,
     )
     fes_summary = compute_replica0_reweight_fes(
         rows,

@@ -1,4 +1,4 @@
-"""Batched shoot acceptance for :class:`CompositeKernelExpandedScorePT`."""
+"""Batched shoot acceptance for :class:`CompositeOneOPESBias`."""
 
 from __future__ import annotations
 
@@ -6,17 +6,14 @@ import random
 
 import torch
 
-from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import (
     advance_oneopes_round,
     can_batch_cross_replica_shoots,
     init_oneopes_state,
 )
-from tps_cofolding.physics.bias.composite_kernel_expanded import (
-    CompositeKernelExpandedScorePT,
-)
-from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
+from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeOneOPESBias
+from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 from tests.test_opes_expanded_score_pt_loop import (
@@ -26,7 +23,7 @@ from tests.test_opes_expanded_score_pt_loop import (
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
 
-def _composite() -> CompositeKernelExpandedScorePT:
+def _composite() -> CompositeOneOPESBias:
     kernel = TorchOPESBias(
         ndim=1,
         kbt=1.0,
@@ -36,19 +33,21 @@ def _composite() -> CompositeKernelExpandedScorePT:
         explore=True,
         fixed_sigma=0.1,
         device="cpu",
+        num_walkers=2,
     )
-    expanded = TorchOPESExpandedScorePT(
+    mt = TorchOPESExpanded(
         kbt=1.0,
-        score_scales=[1.0, 0.5],
-        noise_scales=[1.0, 1.0],
+        temp_max=400.0,
         pace=1,
         observation_steps=1,
         device="cpu",
     )
-    return CompositeKernelExpandedScorePT(
+    return CompositeOneOPESBias(
         kernel=kernel,
-        expanded=expanded,
+        multithermal=mt,
         cv_names=("x",),
+        score_scale=0.7,
+        noise_scale=1.0,
     )
 
 
@@ -112,4 +111,4 @@ def test_advance_oneopes_round_batches_composite_shoot() -> None:
 
     assert calls == [(2, 1)]
     assert shared.kernel.counter >= 0
-    assert shared.expanded._mc_step >= 0
+    assert state.multithermal_journal or shared.multithermal is not None

@@ -72,6 +72,10 @@ def test_prep_stages_all_without_deleting_existing_batch(tmp_path: Path, targets
     refs = (dest_mem / "references.csv").read_text(encoding="utf-8")
     assert "PF0708,6FHZ_A,3VVS_A" in refs
     assert "TM_0287v2,4Q4A_B,6QV1_B" in refs
+    if (src / ".." / "transfer_ladder.csv").resolve().is_file() or (
+        _REPO / "third_party" / "confornets" / "assets" / "membrane" / "transfer_ladder.csv"
+    ).is_file():
+        assert "OCC_13226,PF0708IF_A,PF0708OF_A" in refs
     assert (dest_mem / "test_cases" / "PF0708" / "query" / "PF0708.json").is_file()
     assert (dest / "config.yaml").is_file()
 
@@ -81,7 +85,7 @@ def test_submit_others_not_tm0287v2_array() -> None:
     assert "PF0708" in text or "other_membrane_test_cases" in text
     assert "--array=0-19" in text
     assert "NUM_RECYCLES:-0" in text
-    assert "coord_mse" in text
+    assert "dist_cdf_mse" in text
     assert "run_membrane_diversity.slurm" in text
     assert "of3p python missing" in text
     runner = (_REPO / "scripts" / "run_membrane_official_diversity.sh").read_text(
@@ -225,9 +229,53 @@ def test_fetch_keeps_shallow_slc39_when_not_strict() -> None:
         )
 
 
+def test_submit_defaults_dist_and_test_cases_filter() -> None:
+    text = (_REPO / "scripts" / "submit_membrane_official.sh").read_text(encoding="utf-8")
+    assert 'OBJECTIVE="${OBJECTIVE:-dist_cdf_mse}"' in text
+    assert "membrane_paper_colabfold_dist" in text
+    assert "TEST_CASES" in text
+    assert "coord_mse" not in text or 'OBJECTIVE="${OBJECTIVE:-coord_mse}"' not in text
+
+
 def test_one_seed_requires_test_case() -> None:
     text = (_REPO / "scripts" / "run_membrane_diversity_one_seed.py").read_text(
         encoding="utf-8"
     )
     assert "--test-case" in text
     assert "run_diversity_seed" in text
+
+
+def _one_seed_args(*extra: str):
+    mod = _load(
+        _REPO / "scripts" / "run_membrane_diversity_one_seed.py",
+        "run_membrane_diversity_one_seed",
+    )
+    return mod.parse_args(
+        [
+            "--checkpoint",
+            "ckpt.pt",
+            "--assets-dir",
+            "/tmp/assets",
+            "--output-dir",
+            "/tmp/out",
+            "--test-case",
+            "PF0708",
+            "--seed",
+            "0",
+            *extra,
+        ]
+    )
+
+
+def test_one_seed_parse_args_has_confidence_flags_default_off() -> None:
+    args = _one_seed_args()
+    assert hasattr(args, "compute_confidence")
+    assert hasattr(args, "save_full_confidence")
+    assert args.compute_confidence is False
+    assert args.save_full_confidence is False
+
+
+def test_one_seed_save_full_confidence_implies_compute() -> None:
+    args = _one_seed_args("--save-full-confidence")
+    assert args.save_full_confidence is True
+    assert args.compute_confidence is True

@@ -12,6 +12,7 @@ from tps_cofolding.evaluation.fes_smoothing import (
     compute_fes_2d_gpr,
     compute_fes_2d_kde,
     compute_multimethod_fes,
+    resolve_gpr_std_threshold,
 )
 
 
@@ -76,6 +77,35 @@ def test_compute_fes_2d_gpr_shape_finite_and_std() -> None:
     assert finite.any()
     assert np.all(std >= 0.0)
     assert float(np.nanmin(fes_gpr)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_resolve_gpr_std_threshold_median_is_nanmedian() -> None:
+    std = np.array([0.2, 1.0, 1.4, np.nan, 3.0], dtype=np.float64)
+    assert resolve_gpr_std_threshold(std, "median", kbt=1.0) == pytest.approx(1.2)
+
+
+def test_median_std_mask_keeps_only_below_median() -> None:
+    from tps_cofolding.evaluation.fes_smoothing import _build_gpr_isocontour_valid_mask
+
+    fes = np.zeros((2, 4), dtype=np.float64)
+    hist = np.ones((2, 4), dtype=np.float64)
+    std = np.array([[0.2, 0.4, 1.6, 1.8], [0.3, 0.5, 1.7, 1.9]], dtype=np.float64)
+    x = np.linspace(0.0, 1.0, 4)
+    y = np.linspace(0.0, 1.0, 2)
+    valid = _build_gpr_isocontour_valid_mask(
+        fes,
+        std,
+        hist,
+        kbt=1.0,
+        std_mask_kbt="median",
+        dist_margin_scale=0.0,
+        x_centres=x,
+        y_centres=y,
+    )
+    cutoff = float(np.median(std))
+    assert cutoff == pytest.approx(1.05)
+    assert np.all(valid[std <= cutoff])
+    assert np.all(~valid[std > cutoff])
 
 
 def test_gpr_uncertainty_mask_cuts_off_high_std() -> None:

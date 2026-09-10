@@ -8,6 +8,7 @@ from tps_cofolding.physics.bias import EnhancedSamplingBias
 
 __all__ = [
     "as_composite_kernel_expanded_bias",
+    "as_composite_oneopes_bias",
     "as_expanded_score_pt_bias",
     "as_plumed_opes_bias",
     "as_torch_opes_bias",
@@ -27,32 +28,32 @@ def unwrap_main_bias(bias: EnhancedSamplingBias) -> EnhancedSamplingBias:
     return bias
 
 
-def as_composite_kernel_expanded_bias(bias: EnhancedSamplingBias | None):
-    """Return :class:`CompositeKernelExpandedScorePT` when present."""
+def as_composite_oneopes_bias(bias: EnhancedSamplingBias | None):
+    """Return :class:`CompositeOpesBias` when present."""
     if bias is None:
         return None
     from tps_cofolding.evaluation.tps.replica_exchange import ScaledExploreBias
-    from tps_cofolding.physics.bias.composite_kernel_expanded import (
-        CompositeKernelExpandedScorePT,
-    )
+    from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeOpesBias
 
     inner = bias.inner if isinstance(bias, ScaledExploreBias) else bias
-    if isinstance(inner, CompositeKernelExpandedScorePT):
+    if isinstance(inner, CompositeOpesBias):
         return inner
     return None
+
+
+def as_composite_kernel_expanded_bias(bias: EnhancedSamplingBias | None):
+    """Alias for :func:`as_composite_oneopes_bias` (legacy name)."""
+    return as_composite_oneopes_bias(bias)
 
 
 def as_torch_opes_bias(bias: EnhancedSamplingBias | None):
     """Return inner :class:`TorchOPESBias` when present."""
     if bias is None:
         return None
-    from tps_cofolding.physics.bias.composite_kernel_expanded import (
-        CompositeKernelExpandedScorePT,
-    )
     from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
     from tps_cofolding.physics.bias.walls import CompositeBias
 
-    composite = as_composite_kernel_expanded_bias(bias)
+    composite = as_composite_oneopes_bias(bias)
     if composite is not None:
         return composite.kernel
     if isinstance(bias, TorchOPESBias):
@@ -67,14 +68,11 @@ def as_expanded_score_pt_bias(bias: EnhancedSamplingBias | None):
 
     Unwraps :class:`~tps_cofolding.evaluation.tps.replica_exchange.ScaledExploreBias`
     (bias_scale == 1.0 is the only supported value for this method, so the
-    wrapper is a pass-through) and :class:`CompositeKernelExpandedScorePT`
-    (returns the expanded leaf).
+    wrapper is a pass-through). :class:`CompositeOpesBias`
+    uses :class:`TorchOPESExpanded` instead and is not unwrapped here.
     """
     if bias is None:
         return None
-    composite = as_composite_kernel_expanded_bias(bias)
-    if composite is not None:
-        return composite.expanded
     # Lazy import: replica_exchange.py imports this module at top level, so a
     # top-level import here would cycle (mirrors the same pattern in loop.py's
     # tps_step for the same reason).

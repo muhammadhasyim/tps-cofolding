@@ -10,7 +10,9 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
 )
 from tps_cofolding.physics.bias import EnhancedSamplingBias
-from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeKernelExpandedScorePT
+from tps_cofolding.physics.bias.composite_kernel_expanded import (
+    CompositeOpesBias,
+)
 from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
@@ -85,18 +87,22 @@ def _register_node(
 ) -> str:
     if isinstance(bias, TorchOPESBias):
         return _register_torch_opes(bias, nodes=nodes, registry=registry)
-    if isinstance(bias, CompositeKernelExpandedScorePT):
+    if isinstance(bias, CompositeOpesBias):
         kernel_id = _register_torch_opes(bias.kernel, nodes=nodes, registry=registry)
-        expanded_id = _register_node(bias.expanded, nodes=nodes, registry=registry)
+        mt_id = None
+        if bias.multithermal is not None:
+            mt_id = _register_node(bias.multithermal, nodes=nodes, registry=registry)
         node_id = _serialize_bias(bias, registry)
         if node_id not in nodes:
             nodes[node_id] = BiasNodeRecord(
                 node_id=node_id,
-                node_type="CompositeKernelExpandedScorePT",
+                node_type="CompositeOpesBias",
                 inner_id=kernel_id,
                 state={
                     "cv_names": list(bias.cv_names),
-                    "expanded_id": expanded_id,
+                    "score_scale": float(bias.score_scale),
+                    "noise_scale": float(bias.noise_scale),
+                    "multithermal_id": mt_id,
                 },
             )
         return node_id
@@ -279,34 +285,38 @@ def restore_bias_graph_checkpoint(
                 built[record.inner_id],
                 cv_index=int(record.cv_index or 0),
             )
-        elif record.node_type == "CompositeKernelExpandedScorePT":
+        elif record.node_type in {"CompositeOpesBias", "CompositeOneOPESBias"}:
             if record.inner_id is None or record.inner_id not in built:
                 raise CheckpointError(
-                    f"CompositeKernelExpandedScorePT {node_id} missing kernel",
+                    f"CompositeOpesBias {node_id} missing kernel",
                 )
             if record.state is None:
                 raise CheckpointError(
-                    f"CompositeKernelExpandedScorePT {node_id} missing state payload",
-                )
-            expanded_id = record.state.get("expanded_id")
-            if expanded_id is None or expanded_id not in built:
-                raise CheckpointError(
-                    f"CompositeKernelExpandedScorePT {node_id} missing expanded",
+                    f"CompositeOpesBias {node_id} missing state payload",
                 )
             kernel = built[record.inner_id]
-            expanded = built[expanded_id]
             if not isinstance(kernel, TorchOPESBias):
                 raise CheckpointError(
-                    f"CompositeKernelExpandedScorePT {node_id} kernel type mismatch",
+                    f"CompositeOpesBias {node_id} kernel type mismatch",
                 )
-            if not isinstance(expanded, TorchOPESExpandedScorePT):
-                raise CheckpointError(
-                    f"CompositeKernelExpandedScorePT {node_id} expanded type mismatch",
-                )
-            built[node_id] = CompositeKernelExpandedScorePT(
+            mt_id = record.state.get("multithermal_id")
+            multithermal = None
+            if mt_id is not None:
+                if mt_id not in built:
+                    raise CheckpointError(
+                        f"CompositeOpesBias {node_id} missing multithermal",
+                    )
+                multithermal = built[mt_id]
+                if not isinstance(multithermal, TorchOPESExpanded):
+                    raise CheckpointError(
+                        f"CompositeOpesBias {node_id} multithermal type mismatch",
+                    )
+            built[node_id] = CompositeOpesBias(
                 kernel=kernel,
-                expanded=expanded,
+                multithermal=multithermal,
                 cv_names=tuple(record.state.get("cv_names") or ()),
+                score_scale=float(record.state.get("score_scale", 1.0)),
+                noise_scale=float(record.state.get("noise_scale", 1.0)),
             )
         elif record.node_type == "CompositeBias":
             from tps_cofolding.physics.bias.walls import CompositeBias, OneSidedWallBias

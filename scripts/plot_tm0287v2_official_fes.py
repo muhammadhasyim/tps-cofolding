@@ -18,6 +18,12 @@ from typing import Any
 
 import numpy as np
 
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from scripts.membrane_targets import state_refs
+
 TARGET_ID = "TM_0287v2"
 STATE_REFS = ("4Q4A_B", "6QV1_B")
 AXIS_LABELS = (
@@ -39,6 +45,18 @@ class RmsdPlaneFes:
     counts: np.ndarray
     kbt: float
     grid_max: float
+
+
+def _pdb_id(ref: str) -> str:
+    return str(ref).split("_", 1)[0]
+
+
+def axis_labels_for_target(test_case: str) -> tuple[str, str]:
+    inward, outward = state_refs(test_case)
+    return (
+        f"RMSD to {_pdb_id(inward)} (inward) (Å)",
+        f"RMSD to {_pdb_id(outward)} (outward) (Å)",
+    )
 
 
 def two_state_fractions(rmsd_by_state: np.ndarray, tau: float = TAU_A) -> tuple[float, float]:
@@ -137,13 +155,17 @@ def rmsd_from_eval_pickle(path: Path, test_case: str = TARGET_ID) -> np.ndarray:
         raise KeyError(f"{path} has no test case {test_case}")
     tc = cases[test_case]
     refs = [str(r) for r in tc.references]
-    i0 = _ref_column(refs, STATE_REFS[0])
-    i1 = _ref_column(refs, STATE_REFS[1])
+    try:
+        wanted = state_refs(test_case)
+    except KeyError:
+        wanted = STATE_REFS
+    i0 = _ref_column(refs, wanted[0])
+    i1 = _ref_column(refs, wanted[1])
     if i0 is None or i1 is None:
         if tc.rmsd.shape[1] == 2:
             i0, i1 = 0, 1
         else:
-            raise KeyError(f"{path} refs {refs} missing {STATE_REFS}")
+            raise KeyError(f"{path} refs {refs} missing {wanted}")
     return np.asarray(tc.rmsd[:, [i0, i1]], dtype=np.float64)
 
 
@@ -179,6 +201,7 @@ def plot_fes(
     tau: float = TAU_A,
     control: np.ndarray | None = None,
     max_energy: float = 10.0,
+    axis_labels: tuple[str, str] | None = None,
 ) -> None:
     import matplotlib
 
@@ -203,8 +226,9 @@ def plot_fes(
             label="6QV1_B transfer control",
         )
         ax.legend(loc="upper right", fontsize=7)
-    ax.set_xlabel(AXIS_LABELS[0])
-    ax.set_ylabel(AXIS_LABELS[1])
+    xlab, ylab = axis_labels if axis_labels is not None else AXIS_LABELS
+    ax.set_xlabel(xlab)
+    ax.set_ylabel(ylab)
     ax.set_xlim(0.0, fes.grid_max)
     ax.set_ylim(0.0, fes.grid_max)
     ax.set_aspect("equal", adjustable="box")
@@ -277,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         title=f"{args.target_id} {args.label} (n={rmsd.shape[0]})",
         tau=float(args.tau),
         control=control,
+        axis_labels=axis_labels_for_target(str(args.target_id)),
     )
     print(json.dumps(summary, indent=2))
     if not summary["both_boxes"]:

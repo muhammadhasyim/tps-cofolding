@@ -394,7 +394,10 @@ $a_j^{(1)}\!\cdot a_j^{(2)}/h_j$).
 
 \paragraph{Suffix Feynman--Kac model.}
 Target $\pi(\Xpath)\propto P_0^{c}(\Xpath)\,\mathrm{e}^{-\beta\bias(\cv(x_L))}
-\,\mathbf 1_R(\Xpath)$. Fix shoot index $k$ and prefix $\Xpath_{0:k}$. With
+\,\mathbf 1_R(\Xpath)$. For composite OneOPES write
+$\bias=V_k+V_{\mathrm{mt}}$; the FKC steer drift uses only
+$\nabla_x V_k$ (the multithermal term is a function of path statistics).
+Fix shoot index $k$ and prefix $\Xpath_{0:k}$. With
 tilted proposals $\tilde K_j$ and look-ahead potentials
 \[
 G_j=\frac{dK_j}{d\tilde K_j}\,
@@ -407,6 +410,21 @@ $P_0^{c}(\Xpath_{k:L}\mid x_k)\,\mathrm{e}^{-\beta\bias(\cv(x_L))}
 $\pi(\cdot\mid\Xpath_{0:k})$ exactly. The existing FKC per-step $\log w$ is
 the intermediate potential; TPS adds back the terminal
 $\mathrm{e}^{-\beta\bias}$ that RAM deliberately omits.
+
+\paragraph{Particle Gibbs (conditional SMC) versus paper FKC.}
+The look-ahead $\hat x_0$ potentials above are the exact FK model.
+The implemented v1 move is Andrieu--Doucet--Holenstein
+\emph{conditional} SMC on the suffix $\mathbf{X}_{k:L}\mid x_k$:
+particle~0 is the immortal reference (replayed $\varepsilon_j$),
+other particles are steered Heun steps, and
+$\log G_j=\Delta\log w_j^{\mathrm{Girsanov}}-\beta[V(s(x_{j+1}))-V(s(x_j))]$
+(myopic $V$, not $\hat x_0$). The genealogy draw is a legal MCMC kernel
+on $\pi_V$; there is no extra Metropolis step.
+Paper FKC (SI particle filter) is an \emph{estimator}: a finite-$N_p$
+cloud without an immortal reference is consistent, not exact.
+Steer+MH ($N_p=1$ proposal plus $e^{-\Delta V}e^{\Delta\Lambda}$)
+remains the default when $\mathtt{particle\_gibbs\_n}=0$.
+Tube and reshuffle keep their current MH paths.
 
 \paragraph{Generalised swap (perturbation ladder).}
 In addition to Alg.~\ref{alg:swap}'s score-tempering correction, when replicas

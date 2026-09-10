@@ -56,7 +56,11 @@ from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.utils.random_seeds import seed_rank
 from tps_cofolding.utils.rng_state import restore_rng
 
-from scripts.generate_stochastic_heun_dense_yamls import derive_mw_campaign
+from scripts.generate_stochastic_heun_dense_yamls import (
+    derive_mw_campaign,
+    derive_tube_mw_exchange_test_campaign,
+    load_dense_campaign,
+)
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
 
@@ -96,35 +100,39 @@ def test_mw_yaml_block_parses_group_sizes_and_sharing() -> None:
     validate_mw_config(cfg)
 
 
-def test_multi_walker_rungs_are_rejected_outside_mw_mode() -> None:
-    with pytest.raises(ValueError, match="requires mode='mw'"):
-        replica_configs_from_campaign(
-            {
-                "replicas": {
-                    "mode": "score_tempering",
-                    "configs": [
-                        {"kbt": KBT, "score_scale": 1.0, "n_walkers": 4},
-                        {"kbt": KBT, "score_scale": 0.9},
-                    ],
-                },
+def test_multi_walker_rungs_work_with_score_preset() -> None:
+    cfg = replica_configs_from_campaign(
+        {
+            "replicas": {
+                "mode": "score_tempering",
+                "configs": [
+                    {"kbt": KBT, "score_scale": 1.0, "n_walkers": 4},
+                    {"kbt": KBT, "score_scale": 0.9},
+                ],
             },
-        )
+        },
+    )
+    assert cfg.preset == "score"
+    assert cfg.has_multi_walkers
+    assert cfg.is_mw
+    assert cfg.n_slots == 5
 
 
-def test_bias_sharing_is_rejected_outside_mw_mode() -> None:
-    with pytest.raises(ValueError, match="only applies to mode='mw'"):
-        replica_configs_from_campaign(
-            {
-                "replicas": {
-                    "mode": "score_tempering",
-                    "bias_sharing": "global",
-                    "configs": [
-                        {"kbt": KBT, "score_scale": 1.0},
-                        {"kbt": KBT, "score_scale": 0.9},
-                    ],
-                },
+def test_bias_sharing_works_with_score_preset() -> None:
+    cfg = replica_configs_from_campaign(
+        {
+            "replicas": {
+                "mode": "score_tempering",
+                "bias_sharing": "global",
+                "configs": [
+                    {"kbt": KBT, "score_scale": 1.0},
+                    {"kbt": KBT, "score_scale": 0.9},
+                ],
             },
-        )
+        },
+    )
+    assert cfg.preset == "score"
+    assert cfg.bias_sharing == "global"
 
 
 def test_mw_requires_an_untempered_group_zero() -> None:
@@ -219,6 +227,17 @@ def test_generator_converts_a_score_ladder_into_walker_groups() -> None:
     assert out["name"] == "oneopes_cryptic_mw_r0x4"
     # The γ ladder itself must survive the conversion untouched.
     assert [c["score_scale"] for c in out["replicas"]["configs"]] == [1.0, 0.97]
+
+
+def test_tube_mw_generator_defaults_to_per_group_sharing() -> None:
+    dense = load_dense_campaign(root=repo_root(), system="mek1")
+    out = derive_tube_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
+    cfg = replica_configs_from_campaign(out)
+    validate_mw_config(cfg)
+    assert cfg.bias_sharing == "per_group"
+    sizes = mw_group_sizes(cfg.replicas)
+    assert sizes[0] == 10
+    assert all(n == 1 for n in sizes[1:])
 
 
 def test_generator_rejects_an_unknown_bias_sharing() -> None:

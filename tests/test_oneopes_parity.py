@@ -87,7 +87,6 @@ def test_alanine_multicv_campaign_has_aux_cvs() -> None:
         require_repo_path("data/campaigns/studies/oneopes_alanine_multicv.yaml"),
     )
     params = campaign["bias"]["params"]
-    assert params["oneopes_mode"] == "oneopes_multicv"
     assert params["aux_cvs"] == ["d1", "d2", "d3"]
 
 

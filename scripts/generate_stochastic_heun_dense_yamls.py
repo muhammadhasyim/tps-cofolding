@@ -172,8 +172,12 @@ POCKET_PLDDT_SIGMA_MIN = 1.5
 POCKET_PLDDT_GRID = (0.0, 100.0)
 POCKET_DIST_SIGMA = 0.15
 POCKET_DIST_SIGMA_MIN = 0.05
-# Slightly larger late-path tube than the 2D control (alpha 0.8).
-POCKET_PLDDT_TUBE_ALPHA = 0.7
+# Full late-path refresh (alpha 0). The 2D control uses 0.8; 0.7 was still
+# too local on r0 (occupancy stuck at 0.10/0.15 through ~60 tube-only rounds).
+POCKET_PLDDT_TUBE_ALPHA = 0.0
+POCKET_PLDDT_PACE = 10
+# ITRE / epoch-MBAR archive; matches the local launcher checkpoint interval.
+POCKET_PLDDT_BIAS_EPOCH_STRIDE = 50
 
 
 def _spec(system: str) -> SystemSpec:
@@ -284,6 +288,8 @@ def _derive_tube_local_test_common(
     study["reshuffle_prob"] = 0.0
     study["tube_prob"] = 1.0
     study["shoot_min_frac"] = 0.0
+    # Unsteered default. Opt-in FKC cells set study.opes_steer_lambda > 0
+    # in dedicated YAMLs (e.g. *_tube_mw_opes_steer, *_metad_steer).
     study["opes_steer_lambda"] = 0.0
     study["tube"] = dict(DEFAULT_TUBE_REGROW_TEST["tube"])
     checkpoint = dict(study.get("checkpoint") or {})
@@ -347,8 +353,13 @@ def derive_tube_mw_exchange_test_campaign(
     *,
     system: str,
     base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+    bias_sharing: str = DEFAULT_MW_BIAS_SHARING,
 ) -> dict[str, Any]:
     """MW r0×N + tube-only local moves + production MW exchange; no regrow or shoot."""
+    if bias_sharing not in ("per_group", "global"):
+        raise ValueError(
+            f"bias_sharing must be 'per_group' or 'global'; got {bias_sharing!r}",
+        )
     out = _derive_tube_local_test_common(
         dense,
         system=system,
@@ -356,7 +367,7 @@ def derive_tube_mw_exchange_test_campaign(
         base_walkers=base_walkers,
     )
     replicas = dict(out.get("replicas") or {})
-    replicas["bias_sharing"] = "global"
+    replicas["bias_sharing"] = str(bias_sharing)
     replicas["exchange_interval"] = 1
     replicas.pop("regrow_exchange", None)
     out["replicas"] = replicas
@@ -368,12 +379,14 @@ def derive_tube_mw_pocket_plddt_campaign(
     *,
     system: str,
     base_walkers: int = DEFAULT_MW_BASE_WALKERS,
+    bias_sharing: str = DEFAULT_MW_BIAS_SHARING,
 ) -> dict[str, Any]:
     """Tube MW + exchange with 3D bias: pocket dist, contacts, pocket pLDDT."""
     out = derive_tube_mw_exchange_test_campaign(
         dense,
         system=system,
         base_walkers=base_walkers,
+        bias_sharing=bias_sharing,
     )
     spec = _spec(system)
     out["name"] = spec.campaign_name.replace(
@@ -471,11 +484,15 @@ def derive_tube_mw_pocket_plddt_campaign(
         },
     ]
     fes["model_fes"] = model_fes
+    fes["bias_epoch_stride"] = int(POCKET_PLDDT_BIAS_EPOCH_STRIDE)
     study["fes"] = fes
     tube = dict(study.get("tube") or DEFAULT_TUBE_REGROW_TEST["tube"])
     tube["alpha"] = float(POCKET_PLDDT_TUBE_ALPHA)
     study["tube"] = tube
     out["study"] = study
+    bias = dict(out.get("bias") or {})
+    bias["pace"] = int(POCKET_PLDDT_PACE)
+    out["bias"] = bias
     if spec.key in LIGAND_ORIENTATION_SYSTEMS:
         out = _ensure_ligand_orientation_dump_cvs(out)
     return out
@@ -968,7 +985,6 @@ def derive_oneopes_like_campaign(
     bias = dict(campaign.get("bias") or {})
     params = dict(bias.get("params") or {})
     params["local_explore"] = True
-    params["oneopes_mode"] = "oneopes_multicv" if cvs else "oneopes"
     params["aux_cvs"] = list(cvs)
     params["update_until"] = None
     bias["params"] = params
@@ -1355,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "write a tube+MW-exchange local test YAML "
-            "(tube_prob=1, exchange_interval=1, bias_sharing=global, no regrow/shoot)"
+            "(tube_prob=1, exchange_interval=1, bias_sharing=per_group, no regrow/shoot)"
         ),
     )
     parser.add_argument(
@@ -1440,6 +1456,7 @@ def main(argv: list[str] | None = None) -> int:
                 dense,
                 system=system,
                 base_walkers=n_base,
+                bias_sharing=args.mw_bias_sharing,
             )
             q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
             _write(
@@ -1455,7 +1472,8 @@ def main(argv: list[str] | None = None) -> int:
                     "production MW exchange (same as shmw).\n"
                     "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
                     "no regrow, no shoot.\n"
-                    f"# Group 0 pools {n_base} γ=1 walkers; bias_sharing=global.\n"
+                    f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
+                    f"each (bias_sharing={args.mw_bias_sharing}).\n"
                 ),
             )
             continue
@@ -1469,6 +1487,7 @@ def main(argv: list[str] | None = None) -> int:
                 dense,
                 system=system,
                 base_walkers=n_base,
+                bias_sharing=args.mw_bias_sharing,
             )
             q = float(spec.default_quadratic if args.quadratic is None else args.quadratic)
             _write(
@@ -1484,8 +1503,9 @@ def main(argv: list[str] | None = None) -> int:
                     "# Bias CVs: ligand_pocket_dist, ligand_contacts, pocket_plddt.\n"
                     "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
                     "no regrow, no shoot.\n"
-                    "# Tube alpha_min=0.7 (sigma_aware; slightly larger than 0.8 control).\n"
-                    f"# Group 0 pools {n_base} γ=1 walkers; bias_sharing=global.\n"
+                    "# Tube alpha_min=0.0 (sigma_aware; full late-path refresh).\n"
+                    f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
+                    f"each (bias_sharing={args.mw_bias_sharing}).\n"
                 ),
             )
             continue

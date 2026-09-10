@@ -1,5 +1,5 @@
-# Derived from oneopes_mek1_fzc_score_tempering_prod.yaml by scripts/generate_fdt_tempering_prod_yamls.py
-# FDT ladder: target_kl=1.0 nat, n_rungs=7
+# Converted from fdt_tempering: preset noise, noise_scale = sqrt(tau).
+# Same seed law (m = 0). Filenames kept for existing job roots.
 name: oneopes_mek1_fzc_fdt_tempering_prod
 system:
   benchmark: mdd
@@ -60,7 +60,7 @@ study:
     n_bins: 100
     burnin_fraction: 0.4
     model_fes:
-      tempering_mode: fdt_tempering
+      tempering_mode: noise
       burnin_fraction: 0.4
       profiles_1d:
       - cv: ligand_pocket_dist
@@ -110,20 +110,20 @@ bias:
     - 0.05
     - 10.0
 replicas:
-  mode: fdt_tempering
   exchange_interval: 1
   configs:
   - kbt: 2.4943398
-    temperature_scale: 1.0
+    noise_scale: 1.0
   - kbt: 2.4943398
-    temperature_scale: 1.003891
+    noise_scale: 1.0019436111877755
   - kbt: 2.4943398
-    temperature_scale: 1.007797
+    noise_scale: 1.0038909303305814
   - kbt: 2.4943398
-    temperature_scale: 1.011718
+    noise_scale: 1.005841935892514
   - kbt: 2.4943398
-    temperature_scale: 1.015654
+    noise_scale: 1.0077966064638242
   - kbt: 2.4943398
-    temperature_scale: 1.019606
+    noise_scale: 1.0097554159300162
   - kbt: 2.4943398
-    temperature_scale: 1.023573
+    noise_scale: 1.0117178460420673
+  preset: noise

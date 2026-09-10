@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Submit official k=2 diversity for membrane proteins other than TM_0287v2.
 # Each protein is its own ColabFold MSA + 20-seed H200 array (800 samples).
-# paper: coord_mse, R=1. Does not submit the already-running TM_0287v2 jobs.
+# paper: dist_cdf_mse, R=1. Does not submit TM_0287v2 jobs.
+# TEST_CASES="PF0708 slc39" limits the loop (space-separated).
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,14 +14,15 @@ if [[ ! -x "${OF3P_PY}" ]]; then
   echo "ERROR: of3p python missing: ${OF3P_PY}" >&2
   exit 2
 fi
-OBJECTIVE="${OBJECTIVE:-coord_mse}"
+OBJECTIVE="${OBJECTIVE:-dist_cdf_mse}"
 NUM_RECYCLES="${NUM_RECYCLES:-0}"
 NUM_SAMPLES="${NUM_SAMPLES:-5}"
 NUM_STEPS="${NUM_STEPS:-200}"
 ASSETS="${ASSETS:-/scratch/mh7373/confornet_assets}"
-OUT_ROOT="${OUT_ROOT:-${WT}/outputs/membrane_paper_colabfold}"
+OUT_ROOT="${OUT_ROOT:-${WT}/outputs/membrane_paper_colabfold_dist}"
 SKIP_MSA="${SKIP_MSA:-0}"
 FORCE_MSA="${FORCE_MSA:-0}"
+TEST_CASES="${TEST_CASES:-}"
 mkdir -p "${WT}/logs/slurm"
 cd "${WT}"
 
@@ -40,6 +42,27 @@ from scripts.membrane_targets import other_membrane_test_cases
 print("\n".join(other_membrane_test_cases()))
 PY
 )
+
+if [[ -n "${TEST_CASES}" ]]; then
+  read -r -a _requested <<< "${TEST_CASES}"
+  _filtered=()
+  for _tc in "${_requested[@]}"; do
+    _found=0
+    for _known in "${CASES[@]}"; do
+      if [[ "${_tc}" == "${_known}" ]]; then
+        _found=1
+        break
+      fi
+    done
+    if [[ "${_found}" -ne 1 ]]; then
+      echo "ERROR: TEST_CASES entry ${_tc} is not an other-membrane target" >&2
+      exit 2
+    fi
+    _filtered+=("${_tc}")
+  done
+  CASES=("${_filtered[@]}")
+  unset _requested _filtered _tc _found _known
+fi
 
 if [[ "${#CASES[@]}" -eq 0 ]]; then
   echo "ERROR: no membrane test cases besides TM_0287v2" >&2

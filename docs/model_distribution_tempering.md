@@ -40,17 +40,15 @@ Implemented in `oneopes_fes.reweight_log_weights_for_samples` as
 
 ## Supported proposal-driving modes
 
-| Mode | Proposal | Exchange | Base model |
-|------|----------|----------|------------|
-| `score_tempering` | churn mean shift \((\gamma-1)d_k\) at fixed variance | cross-\(\gamma\) via \((L,Q)\) | production Heun+churn (\(\gamma=1\)) |
-| `noise_tempering_edm` | churn variance \(c^2h_k\) at fixed drift | cross-\(c\) via \((E,L,Q,D)\) | production Heun+churn |
-| `fdt_tempering` | the same ladder written as \(T\to\tau T\) | cross-\(\tau\) | production Heun+churn |
-| `joint_tempering` | \(\eta_k\sim\mathcal N(s d_k,c^2h_kI)\), \(s=c^2\gamma-1\) | cross-\((\gamma,c)\) | production Heun+churn |
-| `cv_umbrella` | production Heun (untempered) + umbrella acceptance | isothermal Eq. 3 | production Heun |
+| Preset | Proposal | Exchange | Base model |
+|--------|----------|----------|------------|
+| `score` | churn mean shift \((\gamma-1)d_k\) at fixed variance | cross-\(\gamma\) via \((L,Q)\) | production stochastic Heun (\(\gamma=1\)) |
+| `noise` | churn variance \(c^2h_k\) at fixed drift (\(m=0\)) | cross-\(c\) via \((E,L,Q,D)\) | production stochastic Heun |
+| `joint` | \(\eta_k\sim\mathcal N(m d_k,c^2h_kI)\), \(m=c^2\gamma-1\) | cross-\((\gamma,c)\) | production stochastic Heun |
 
-`cv_umbrella` alone cannot populate windows outside the prior support
-(trypsin IID max `funnel_proj` ≈ 1.2 nm). Use it after score tempering has
-opened the corridor, or combine with proposal tempering.
+Former `fdt_tempering` is `preset: noise` with `noise_scale = sqrt(tau)`.
+Former `cv_umbrella` is not a replica preset; use `bias.method: restraint`.
+Walker count and `bias_sharing` are layout on \(B_i\), not seed-law modes.
 
 ## `score_scale` is not a temperature
 
@@ -63,10 +61,10 @@ at fixed variance is not sampling \(P_{\mathrm{model}}^{1/\tau}\), nor
 Girsanov tilt of the proposal — legitimate, exactly reweightable, and *not* a
 thermodynamic state.
 
-`fdt_tempering` is the mode that does temper temperature: with
+`preset: noise` is the corner that does temper temperature: with
 \(c=\sqrt\tau\) and \(\gamma=1/\tau\) the drift multiplier \(c^2\gamma\) is
 exactly 1, so the drift is untouched and only the diffusion scales. The cost of
-that is the whole reason the two modes are not interchangeable: the drift tilt
+that is the whole reason the two presets are not interchangeable: the drift tilt
 is priced by \(\tfrac12(\gamma-1)^2\sum_kQ_k\), which the \(c(\sigma)\) gate
 keeps small, while the temperature ladder is priced by
 \(\approx n_{\mathrm{churn}}D(c-1)^2\), which is extensive in the atom count.

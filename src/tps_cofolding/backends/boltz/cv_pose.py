@@ -8,7 +8,9 @@ objects.
 
 from __future__ import annotations
 
+import logging
 import math
+import os
 from typing import Any, Callable, Mapping
 
 import numpy as np
@@ -20,6 +22,10 @@ from tps_cofolding.backends.boltz.cv_geometric import _coords_torch
 
 _PROTEIN_MOL_TYPE: int = PROTEIN_MOL_TYPE
 _NONPOLYMER_MOL_TYPE: int = NONPOLYMER_MOL_TYPE
+_POCKET_PLDDT_CHUNK_ENV = "TPS_POCKET_PLDDT_CONFIDENCE_CHUNK"
+_DEFAULT_POCKET_PLDDT_CHUNK = 8
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "PoseCVIndexer",
@@ -935,26 +941,28 @@ def _ligand_pocket_distance_from_coords(
     x: torch.Tensor,
     indexer: PoseCVIndexer,
 ) -> torch.Tensor:
-    """Distance between ligand heavy-atom COM and binding-site heavy-atom COM (Å)."""
+    """Distance between ligand heavy-atom COM and binding-pocket Cα COM (Å)."""
     lig_idx = getattr(indexer, "ligand_heavy_idx", np.array([], dtype=np.int64))
     if len(lig_idx) == 0:
         lig_idx = indexer.ligand_idx
-    if len(lig_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+    pocket_ca = getattr(indexer, "pocket_ca_idx", np.array([], dtype=np.int64))
+    if len(lig_idx) == 0 or len(pocket_ca) == 0:
         return _zero_cv(x)
     lig_t = torch.as_tensor(lig_idx, dtype=torch.long, device=x.device)
-    site_t = torch.as_tensor(indexer.pocket_heavy_idx, dtype=torch.long, device=x.device)
+    site_t = torch.as_tensor(pocket_ca, dtype=torch.long, device=x.device)
     lig_com = _index_atoms(x, lig_t).mean(dim=-2)
     site_com = _index_atoms(x, site_t).mean(dim=-2)
     return _squeeze_pose_cv(torch.linalg.norm(lig_com - site_com, dim=-1), x)
 
 
 def ligand_pocket_distance(snapshot, indexer: PoseCVIndexer) -> torch.Tensor:
-    """Euclidean distance between ligand COM and binding-site heavy-atom COM.
+    """Euclidean distance between ligand COM and binding-pocket Cα COM.
 
-    Follows the PLUMED pattern ``COM ATOMS=ligand`` + ``COM ATOMS=pocket``
-    + ``DISTANCE`` between the two virtual atoms.
+    Blog s2: ligand center-of-mass to pocket Cα distance. Pocket residues
+    are the native 6 Å ligand shell; the COM uses those residues' Cα atoms.
     """
-    if len(indexer.ligand_idx) == 0 or len(indexer.pocket_heavy_idx) == 0:
+    pocket_ca = getattr(indexer, "pocket_ca_idx", np.array([], dtype=np.int64))
+    if len(indexer.ligand_idx) == 0 or len(pocket_ca) == 0:
         x = _coords_torch(snapshot)[0]
         return _zero_cv(x)
     x = _coords_torch(snapshot)[0]
@@ -1084,12 +1092,28 @@ def _atom_plddt_from_confidence_output(
     return raw
 
 
+def _resolve_pocket_plddt_chunk_size(explicit: int | None) -> int:
+    """Env ``TPS_POCKET_PLDDT_CONFIDENCE_CHUNK`` wins over the factory arg."""
+    raw = os.environ.get(_POCKET_PLDDT_CHUNK_ENV)
+    if raw is not None and str(raw).strip():
+        return max(1, int(raw))
+    if explicit is not None:
+        return max(1, int(explicit))
+    return _DEFAULT_POCKET_PLDDT_CHUNK
+
+
+def _empty_cuda_cache() -> None:
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def make_pocket_plddt_cv(
     name: str,
     indexer: PoseCVIndexer,
     *,
     confidence_module: Any,
     network_kwargs: Mapping[str, Any],
+    confidence_chunk_size: int | None = None,
 ) -> Callable:
     """Mean Boltz pLDDT over ``indexer.pocket_heavy_idx``.
 
@@ -1109,12 +1133,16 @@ def make_pocket_plddt_cv(
     network_kwargs
         Trunk + distogram kwargs from
         :func:`tps_cofolding.evaluation.confidence_rescore.build_confidence_network_kwargs`.
+    confidence_chunk_size
+        Max structures per confidence forward. ``None`` uses 8, or
+        ``TPS_POCKET_PLDDT_CONFIDENCE_CHUNK`` when that env var is set.
+        A chunk that OOMs is retried at half width (floor 1).
 
     Returns
     -------
     Callable
-        ``(N, 3) -> scalar`` or ``(B, N, 3) -> (B,)``. A batched call
-        issues one confidence forward with ``multiplicity=B``.
+        ``(N, 3) -> scalar`` or ``(B, N, 3) -> (B,)``. Batches larger
+        than the chunk size issue one confidence forward per chunk.
     """
     pocket_idx = np.asarray(indexer.pocket_heavy_idx, dtype=np.int64)
     s_inputs = network_kwargs["s_inputs"]
@@ -1127,23 +1155,16 @@ def make_pocket_plddt_cv(
         raise KeyError(
             "make_pocket_plddt_cv: network_kwargs missing s/z/pred_distogram_logits",
         )
+    chunk_limit = _resolve_pocket_plddt_chunk_size(confidence_chunk_size)
 
-    def _cv(inp: torch.Tensor) -> torch.Tensor:
-        if not isinstance(inp, torch.Tensor):
-            x = _coords_torch(inp)[0]
-        else:
-            x = _as_coords_n3(inp)
-        batched = x.unsqueeze(0) if x.dim() == 2 else x
-        batch = int(batched.shape[0])
-        n_atoms = int(batched.shape[1])
-        if pocket_idx.size == 0:
-            return _zero_cv(x)
+    def _score_chunk(x_chunk: torch.Tensor, *, n_atoms: int, dtype: torch.dtype) -> torch.Tensor:
+        batch = int(x_chunk.shape[0])
         with torch.no_grad():
             out = confidence_module(
                 s_inputs=s_inputs.detach(),
                 s=s_repr.detach(),
                 z=z_repr.detach(),
-                x_pred=batched.detach(),
+                x_pred=x_chunk.detach(),
                 feats=feats,
                 pred_distogram_logits=pred_distogram_logits.detach(),
                 multiplicity=batch,
@@ -1155,11 +1176,54 @@ def make_pocket_plddt_cv(
             token_level_confidence=token_level,
         )
         pocket_t = torch.as_tensor(pocket_idx, dtype=torch.long, device=atom_plddt.device)
-        values = atom_plddt[:, pocket_t].mean(dim=-1).to(dtype=x.dtype, device=x.device)
-        return _squeeze_pose_cv(values, x)
+        return atom_plddt[:, pocket_t].mean(dim=-1).to(dtype=dtype, device=x_chunk.device)
+
+    def _score_chunked(batched: torch.Tensor) -> torch.Tensor:
+        n_batch = int(batched.shape[0])
+        n_atoms = int(batched.shape[1])
+        parts: list[torch.Tensor] = []
+        start = 0
+        current = min(chunk_limit, n_batch)
+        logged_halve = False
+        while start < n_batch:
+            size = min(current, n_batch - start)
+            try:
+                parts.append(
+                    _score_chunk(
+                        batched[start : start + size],
+                        n_atoms=n_atoms,
+                        dtype=batched.dtype,
+                    )
+                )
+                start += size
+            except RuntimeError:
+                if size <= 1:
+                    raise
+                current = max(1, size // 2)
+                if not logged_halve:
+                    logger.warning(
+                        "pocket_plddt: confidence chunk of %s OOM; retrying with chunk_size=%s",
+                        size,
+                        current,
+                    )
+                    logged_halve = True
+                _empty_cuda_cache()
+        return torch.cat(parts, dim=0)
+
+    def _cv(inp: torch.Tensor) -> torch.Tensor:
+        if not isinstance(inp, torch.Tensor):
+            x = _coords_torch(inp)[0]
+        else:
+            x = _as_coords_n3(inp)
+        batched = x.unsqueeze(0) if x.dim() == 2 else x
+        if pocket_idx.size == 0:
+            return _zero_cv(x)
+        values = _score_chunked(batched)
+        return _squeeze_pose_cv(values.to(dtype=x.dtype, device=x.device), x)
 
     _cv.__name__ = name
     _cv.pocket_heavy_idx = pocket_idx
+    _cv.confidence_chunk_size = chunk_limit
     return _cv
 
 

@@ -74,11 +74,13 @@ class _FakeConfidence:
         self.logits = logits
         self.n_calls = 0
         self.seen: dict[str, object] | None = None
+        self.seen_multiplicities: list[int] = []
         self.token_level_confidence = False
 
     def __call__(self, **kwargs):
         self.n_calls += 1
         self.seen = kwargs
+        self.seen_multiplicities.append(int(kwargs["multiplicity"]))
         x = kwargs["x_pred"]
         batch = int(x.shape[0])
         if self.logits.shape[0] == 1 and batch > 1:
@@ -86,6 +88,23 @@ class _FakeConfidence:
         else:
             logits = self.logits[:batch]
         return {"plddt_logits": logits}
+
+
+class _OomAboveFakeConfidence(_FakeConfidence):
+    """Raise CUDA OOM when the requested batch exceeds ``max_ok``."""
+
+    def __init__(self, logits: torch.Tensor, *, max_ok: int) -> None:
+        super().__init__(logits)
+        self.max_ok = int(max_ok)
+
+    def __call__(self, **kwargs):
+        batch = int(kwargs["x_pred"].shape[0])
+        if batch > self.max_ok:
+            self.n_calls += 1
+            self.seen = kwargs
+            self.seen_multiplicities.append(int(kwargs["multiplicity"]))
+            raise RuntimeError("CUDA out of memory")
+        return super().__call__(**kwargs)
 
 
 def _network_kwargs(n_atoms: int) -> dict[str, object]:
@@ -160,6 +179,90 @@ def test_pocket_plddt_batched_coords_one_confidence_forward() -> None:
     assert tuple(module.seen["x_pred"].shape) == (3, n, 3)
 
 
+def test_pocket_plddt_chunks_large_batch() -> None:
+    ref = _ref_pose()
+    indexer = build_pose_cv_indexer(ref, structure=_make_test_structure(ref))
+    n = ref.shape[0]
+    module = _FakeConfidence(_one_hot_logits(n, 5))
+    cv = make_pocket_plddt_cv(
+        "pocket_plddt",
+        indexer,
+        confidence_module=module,
+        network_kwargs=_network_kwargs(n),
+        confidence_chunk_size=8,
+    )
+    batch = (
+        torch.as_tensor(ref, dtype=torch.float32)
+        .unsqueeze(0)
+        .expand(37, -1, -1)
+        .contiguous()
+    )
+    out = cv(batch)
+    assert tuple(out.shape) == (37,)
+    assert module.n_calls == 5
+    assert module.seen_multiplicities == [8, 8, 8, 8, 5]
+
+
+def test_pocket_plddt_chunk_matches_serial() -> None:
+    ref = _ref_pose()
+    indexer = build_pose_cv_indexer(ref, structure=_make_test_structure(ref))
+    n = ref.shape[0]
+    logits = _one_hot_logits(n, 7)
+    chunked_module = _FakeConfidence(logits)
+    serial_module = _FakeConfidence(logits.clone())
+    kwargs = _network_kwargs(n)
+    chunked_cv = make_pocket_plddt_cv(
+        "pocket_plddt",
+        indexer,
+        confidence_module=chunked_module,
+        network_kwargs=kwargs,
+        confidence_chunk_size=4,
+    )
+    serial_cv = make_pocket_plddt_cv(
+        "pocket_plddt",
+        indexer,
+        confidence_module=serial_module,
+        network_kwargs=kwargs,
+        confidence_chunk_size=1,
+    )
+    batch = (
+        torch.as_tensor(ref, dtype=torch.float32)
+        .unsqueeze(0)
+        .expand(10, -1, -1)
+        .contiguous()
+    )
+    chunked = chunked_cv(batch)
+    serial = torch.stack([serial_cv(batch[i]) for i in range(10)], dim=0)
+    torch.testing.assert_close(chunked, serial)
+    assert chunked_module.n_calls == 3
+    assert serial_module.n_calls == 10
+
+
+def test_pocket_plddt_oom_halves_chunk_size() -> None:
+    ref = _ref_pose()
+    indexer = build_pose_cv_indexer(ref, structure=_make_test_structure(ref))
+    n = ref.shape[0]
+    module = _OomAboveFakeConfidence(_one_hot_logits(n, 3), max_ok=4)
+    cv = make_pocket_plddt_cv(
+        "pocket_plddt",
+        indexer,
+        confidence_module=module,
+        network_kwargs=_network_kwargs(n),
+        confidence_chunk_size=8,
+    )
+    batch = (
+        torch.as_tensor(ref, dtype=torch.float32)
+        .unsqueeze(0)
+        .expand(10, -1, -1)
+        .contiguous()
+    )
+    out = cv(batch)
+    assert tuple(out.shape) == (10,)
+    assert 8 in module.seen_multiplicities
+    assert all(m <= 4 for m in module.seen_multiplicities if m != 8)
+    assert module.n_calls >= 3
+
+
 def test_pocket_plddt_registered_as_factory_cv() -> None:
     assert "pocket_plddt" in SINGLE_CV_NAMES
     assert cv_names_require_topo_npz(["pocket_plddt"])
@@ -184,11 +287,13 @@ def test_derive_tube_mw_pocket_plddt_is_3d(system: str) -> None:
     assert sigma[2] == pytest.approx(4.0)
     assert sigma_min[2] == pytest.approx(1.5)
     assert derived["replicas"]["mode"] == "mw"
-    assert derived["replicas"]["bias_sharing"] == "global"
+    assert derived["replicas"]["bias_sharing"] == "per_group"
     assert derived["replicas"]["exchange_interval"] == 1
     assert int(derived["replicas"]["configs"][0]["n_walkers"]) == 10
     assert derived["study"]["tube_prob"] == pytest.approx(1.0)
-    assert derived["study"]["tube"]["alpha"] == pytest.approx(0.7)
+    assert derived["study"]["tube"]["alpha"] == pytest.approx(0.0)
+    assert derived["bias"]["pace"] == 10
+    assert derived["study"]["fes"]["bias_epoch_stride"] == 50
     dump = derived["study"]["fes"]["dump_cvs"]
     assert dump[:3] == [
         "ligand_pocket_dist",
@@ -200,3 +305,12 @@ def test_derive_tube_mw_pocket_plddt_is_3d(system: str) -> None:
     assert ("ligand_pocket_dist", "ligand_contacts") in planes
     assert ("ligand_pocket_dist", "pocket_plddt") in planes
     assert ("ligand_contacts", "pocket_plddt") in planes
+
+
+def test_derive_tube_mw_pocket_plddt_forwards_explicit_global_sharing() -> None:
+    root = repo_root()
+    dense = load_dense_campaign(root=root, system="mek1")
+    derived = derive_tube_mw_pocket_plddt_campaign(
+        dense, system="mek1", base_walkers=10, bias_sharing="global",
+    )
+    assert derived["replicas"]["bias_sharing"] == "global"
