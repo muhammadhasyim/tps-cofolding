@@ -409,6 +409,46 @@ def build_live_protenix_score_tempering_kernel(
     return kernel, context
 
 
+#: OF3p only ships the VE reverse-SDE Euler kernel. ``euler`` /
+#: ``reverse_sde`` are the aliases the Boltz builder accepts for the same
+#: integrator, kept here so one campaign YAML can name either backend.
+OF3P_SUPPORTED_INTEGRATORS = frozenset({"euler", "reverse_sde", "reverse_sde_euler"})
+
+
+def resolve_of3p_integrator(campaign_cfg: dict[str, Any]) -> str:
+    """Validate the campaign's requested integrator for the OF3p path.
+
+    Reads ``rollout.integrator``, then ``system.integrator``, then
+    ``study.integrator``, matching the precedence
+    :func:`build_live_boltz_score_tempering_kernel` uses. Returns the
+    canonical ``"reverse_sde_euler"`` for every supported alias and raises on
+    anything else.
+
+    The OF3p path has always forced reverse-SDE Euler; the point of the check
+    is that a YAML asking for stochastic Heun now fails instead of running a
+    whole campaign on a base measure nobody selected.
+    """
+    study = campaign_cfg.get("study") or {}
+    sys_cfg = campaign_cfg.get("system") or {}
+    rollout = campaign_cfg.get("rollout") or {}
+    requested = (
+        rollout.get("integrator")
+        or sys_cfg.get("integrator")
+        or study.get("integrator")
+    )
+    if requested is None:
+        return "reverse_sde_euler"
+    name = str(requested).strip().lower()
+    if name not in OF3P_SUPPORTED_INTEGRATORS:
+        raise ValueError(
+            f"integrator {name!r} is not available on the OF3p backend; "
+            f"supported: {sorted(OF3P_SUPPORTED_INTEGRATORS)}. OF3p samples "
+            "with VE reverse-SDE Euler; stochastic Heun exists only on the "
+            "Boltz core.",
+        )
+    return "reverse_sde_euler"
+
+
 def build_live_of3p_score_tempering_kernel(
     campaign_cfg: dict[str, Any],
     *,
@@ -424,10 +464,17 @@ def build_live_of3p_score_tempering_kernel(
     ``model_id`` selects an OF3p-chassis perturbation (``of3p``, or a
     ConforNet variant registered with a real ``W``/``b`` pair-channel affine,
     e.g. ``of3p_confornet_tm0287v2``).
+
+    Raises ``ValueError`` up front for an unsupported ``rollout.integrator``;
+    see :func:`resolve_of3p_integrator`.
     """
     from tps_cofolding.backends.cache_paths import default_of3p_checkpoint
     from tps_cofolding.backends.factory import build_tps_kernel_from_session
     from tps_cofolding.backends.of3p.session import build_of3p_session
+
+    # Before any query-JSON lookup or weight load: a rejected integrator
+    # should cost nothing.
+    integrator = resolve_of3p_integrator(campaign_cfg)
 
     study = campaign_cfg.get("study") or {}
     resolved_model = str(
@@ -469,12 +516,18 @@ def build_live_of3p_score_tempering_kernel(
     resolved_steps = _resolved_n_steps(
         campaign_cfg, n_sde_steps=n_sde_steps, default=32
     )
+    # ``system.boltz_compile`` and friends were previously ignored on the OF3p
+    # path -- the flags were in the ConforNet YAMLs but nothing read them.
+    from tps_cofolding.backends.of3p.denoiser_accel import OF3pAccelConfig
+
+    accel_config = OF3pAccelConfig.from_campaign(campaign_cfg)
     cfg = {
         "use_reverse_sde": True,
         "boltz_atom_keys": _boltz_keys_from_campaign(campaign_cfg),
         "num_recycles": int(study.get("num_recycles", 10)),
         "batch_cache_dir": study.get("of3p_batch_cache"),
         "confornet_ckpt": confornet_ckpt,
+        "accel_config": accel_config,
     }
     session = build_of3p_session(
         query_json,
@@ -497,11 +550,19 @@ def build_live_of3p_score_tempering_kernel(
         kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
     context = {
         "session": session,
-        "integrator": "reverse_sde_euler",
+        "integrator": integrator,
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
         "model_id": resolved_model,
         "backend": "of3p",
+        "compile_model": bool(accel_config.compile_model),
+        "compile_mode": str(accel_config.compile_mode),
+        "compile_batch_pad": accel_config.compile_batch_pad,
+        "inference_dtype": (
+            str(accel_config.inference_dtype)
+            if accel_config.inference_dtype is not None
+            else None
+        ),
     }
     return kernel, context
 
