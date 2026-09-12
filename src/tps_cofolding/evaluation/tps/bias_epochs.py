@@ -206,6 +206,29 @@ def assign_sample_epochs(
     return np.clip(np.searchsorted(boundaries, steps, side="right") - 1, 0, None)
 
 
+def _bias_cv_columns(points: torch.Tensor, bias: TorchOPESBias) -> torch.Tensor:
+    """Restrict a dump-CV matrix to the leading columns the bias acts on.
+
+    ``study.fes.dump_cvs`` routinely records more CVs than the bias biases --
+    six on the Boltz cells against a two-dimensional bias -- and
+    :func:`~tps_cofolding.evaluation.tps.oneopes_cv_dump.stored_replica0_cv_names`
+    builds the stored vector as bias CVs first, then dump extras, then aux. So
+    the bias CVs are always the leading ``bias.ndim`` columns, and handing the
+    full width to ``batch_evaluate`` raises a shape error that the caller only
+    logs, silently dropping epoch MBAR for the whole run.
+    """
+    ndim = int(bias.ndim)
+    width = int(points.shape[-1])
+    if width == ndim:
+        return points
+    if width < ndim:
+        raise ValueError(
+            f"epoch bias needs {ndim} CV column(s) but the sample vector has "
+            f"only {width}; check study.fes.dump_cvs against the bias CVs",
+        )
+    return points[:, :ndim]
+
+
 def epoch_bias_kbt_fn(
     epochs: Sequence[BiasEpoch],
     *,
@@ -233,6 +256,7 @@ def epoch_bias_kbt_fn(
         points = torch.as_tensor(np.asarray(cv, dtype=np.float64), dtype=torch.float64)
         if points.ndim == 1:
             points = points.reshape(-1, 1)
+        points = _bias_cv_columns(points, bias)
         values = bias.batch_evaluate(points.to(bias.device))
         return (values / float(bias.kbt)).detach().cpu().numpy().astype(np.float64)
 

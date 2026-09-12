@@ -138,6 +138,87 @@ def test_unknown_epoch_is_rejected(tmp_path: Path) -> None:
         epoch_bias_kbt_fn(discover_bias_epochs(tmp_path))(4, np.zeros((2, 1)))
 
 
+# --- multi-CV dumps against a lower-dimensional bias ----------------------
+
+
+def _bias_2d_with_kernels(centers: tuple[tuple[float, float], ...]) -> TorchOPESBias:
+    bias = TorchOPESBias(ndim=2, kbt=2.5, barrier=5.0, biasfactor=10.0, device="cpu")
+    for cx, cy in centers:
+        bias._add_kernel(  # noqa: SLF001
+            torch.tensor([cx, cy], dtype=torch.float64),
+            torch.tensor([0.3, 0.3], dtype=torch.float64),
+            1.0,
+        )
+    return bias
+
+
+def test_six_cv_dump_evaluates_against_a_two_dim_bias(tmp_path: Path) -> None:
+    """The production case: ``dump_cvs`` is wider than the bias.
+
+    The Boltz cells bias two CVs but dump six, and
+    ``stored_replica0_cv_names`` puts the bias CVs first, so the epoch bias fn
+    has to take the leading columns. Passing all six raised "The size of
+    tensor a (6) must match the size of tensor b (2)", which
+    ``_mbar_fes_kwargs`` swallowed into a warning -- dropping epoch MBAR for
+    the whole run while still writing a plausible FES.
+    """
+    bias = _bias_2d_with_kernels(((0.0, 0.0), (0.5, -0.3)))
+    write_bias_epoch_snapshot(bias, tmp_path, epoch_index=0, mc_step=0)
+    epochs = discover_bias_epochs(tmp_path)
+
+    # (ligand_rmsd, ligand_pocket_dist) then four dump-only extras.
+    cv_six = np.array(
+        [
+            [0.0, 0.0, 11.0, 0.4, 1.2, -2.0],
+            [0.5, -0.3, 7.0, 0.1, 0.3, 1.5],
+            [2.0, 1.0, 3.0, 0.9, 2.9, 0.0],
+        ],
+    )
+    values = epoch_bias_kbt_fn(epochs)(0, cv_six)
+
+    assert values.shape == (3,)
+    assert np.all(np.isfinite(values))
+    # Identical to evaluating only the two columns the bias actually acts on.
+    expected = epoch_bias_kbt_fn(epochs)(0, cv_six[:, :2])
+    np.testing.assert_allclose(values, expected, atol=1e-12)
+
+
+def test_a_dump_narrower_than_the_bias_is_an_error(tmp_path: Path) -> None:
+    """Too few CVs cannot be padded away -- that is a real config mismatch."""
+    write_bias_epoch_snapshot(
+        _bias_2d_with_kernels(((0.0, 0.0),)), tmp_path, epoch_index=0, mc_step=0,
+    )
+    epochs = discover_bias_epochs(tmp_path)
+    with pytest.raises(ValueError, match="needs 2 CV"):
+        epoch_bias_kbt_fn(epochs)(0, np.zeros((4, 1)))
+
+
+def test_adiabaticity_report_handles_six_cv_rows(tmp_path: Path) -> None:
+    """``adiabaticity_report`` feeds the same fn, so it must survive too."""
+    for index in range(2):
+        write_bias_epoch_snapshot(
+            _bias_2d_with_kernels(((0.1 * index, 0.0),)),
+            tmp_path,
+            epoch_index=index,
+            mc_step=100 * index,
+        )
+    epochs = discover_bias_epochs(tmp_path)
+    assert len(epochs) == 2
+
+    rows = [
+        ReplicaCVSample(
+            replica_idx=0,
+            mc_step=step,
+            cv=(0.1, 0.2, 9.0, 0.5, 1.0, 0.3),
+            explore_bias_kbt=0.0,
+        )
+        for step in (0, 50, 100, 150)
+    ]
+    report = adiabaticity_report(rows, epochs)
+    assert report["n_epochs"] == 2
+    assert math.isfinite(report["delta_max"])
+
+
 # --- assigning samples to epochs ------------------------------------------
 
 
