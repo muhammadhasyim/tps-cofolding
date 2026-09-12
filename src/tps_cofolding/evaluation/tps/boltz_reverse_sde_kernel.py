@@ -11,7 +11,7 @@ from tps_cofolding.backends.boltz.reverse_sde_sampler import (
     BoltzReverseSDECore,
     sigmas_from_meta,
 )
-from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.kernel import TPSPath, stack_step_stat
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
@@ -63,6 +63,8 @@ class BoltzReverseSDEKernel:
         start_step: int,
         linear_list: list[torch.Tensor],
         quadratic_list: list[torch.Tensor],
+        eps_quadratic_list: list[torch.Tensor],
+        noise_dof_list: list[torch.Tensor],
     ) -> TPSPath:
         trajectory = torch.stack(traj_frames, dim=0)
         eff = self._sde.effective_sigmas
@@ -74,20 +76,20 @@ class BoltzReverseSDEKernel:
         )
         step_score_linear = None
         step_score_quadratic = None
+        step_eps_quadratic = None
+        step_noise_dof = None
         if linear_list:
-            step_score_linear = torch.stack(
-                [t.reshape(-1)[0] for t in linear_list],
-                dim=0,
-            ).to(dtype=torch.float64, device=trajectory.device)
-            step_score_quadratic = torch.stack(
-                [t.reshape(-1)[0] for t in quadratic_list],
-                dim=0,
-            ).to(dtype=torch.float64, device=trajectory.device)
+            step_score_linear = stack_step_stat(linear_list, trajectory)
+            step_score_quadratic = stack_step_stat(quadratic_list, trajectory)
+            step_eps_quadratic = stack_step_stat(eps_quadratic_list, trajectory)
+            step_noise_dof = stack_step_stat(noise_dof_list, trajectory)
         return TPSPath(
             trajectory=trajectory,
             sigmas=sigmas,
             step_score_linear=step_score_linear,
             step_score_quadratic=step_score_quadratic,
+            step_eps_quadratic=step_eps_quadratic,
+            step_noise_dof=step_noise_dof,
         )
 
     def generate_path(
@@ -118,10 +120,20 @@ class BoltzReverseSDEKernel:
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")
-        traj, meta, linear, quadratic = self._sde.generate_segment(
-            x_k,
-            start_step,
-            L,
-            score_scale=float(score_scale),
+        traj, meta, linear, quadratic, eps_quadratic, noise_dof = (
+            self._sde.generate_segment(
+                x_k,
+                start_step,
+                L,
+                score_scale=float(score_scale),
+            )
         )
-        return self._path_from_segment(traj, meta, start_step, linear, quadratic)
+        return self._path_from_segment(
+            traj,
+            meta,
+            start_step,
+            linear,
+            quadratic,
+            eps_quadratic,
+            noise_dof,
+        )

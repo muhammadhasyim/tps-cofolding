@@ -22,11 +22,19 @@ __all__ = [
 
 @dataclass(frozen=True)
 class ScoreTemperingStepStats:
-    """Per-step sufficient statistics for rescorable score-tempering weights."""
+    """Per-step sufficient statistics for rescorable score-tempering weights.
+
+    ``linear`` / ``quadratic`` are the drift channel ``(L_k, Q_k)``;
+    ``eps_quadratic`` / ``noise_dof`` are the variance channel ``(E_k, D_k)``
+    that :func:`~tps_cofolding.physics.tilt.joint_tempering_log_weight_from_stats`
+    needs to rescore a path at ``noise_scale != 1``.
+    """
 
     linear: torch.Tensor
     quadratic: torch.Tensor
     h_k: float
+    eps_quadratic: torch.Tensor
+    noise_dof: torch.Tensor
 
 
 def _dedupe_strict_decrease(values: list[float]) -> list[float]:
@@ -201,17 +209,34 @@ class BoltzReverseSDECore:
         h = max(float(h_k), 1e-12)
         linear = (r_k * d_k).sum(dim=(-2, -1)) / h
         quadratic = (d_k * d_k).sum(dim=(-2, -1)) / h
+        eps_quadratic = (r_k * r_k).sum(dim=(-2, -1)) / h
+        # ``generate_segment`` draws an unmasked ``randn_like``, so every
+        # coordinate slot is stochastically driven and the per-walker dimension
+        # is the full coordinate count. This deliberately differs from the
+        # stochastic-Heun core, which masks ``dW`` and therefore uses
+        # ``3 * mask.sum()``; masking one without the other would desynchronize
+        # ``E_k`` from ``D_k``.
+        dof = float(int(r_k.shape[-2]) * int(r_k.shape[-1]))
         return ScoreTemperingStepStats(
             linear=linear.detach(),
             quadratic=quadratic.detach(),
             h_k=h,
+            eps_quadratic=eps_quadratic.detach(),
+            noise_dof=torch.full_like(eps_quadratic, dof).detach(),
         )
 
     def _zero_stats(self, x: torch.Tensor) -> ScoreTemperingStepStats:
+        """Stats for a step that injects no noise: every channel is exactly 0."""
         batch = int(x.shape[0])
         dev = x.device
         z = torch.zeros(batch, dtype=torch.float64, device=dev)
-        return ScoreTemperingStepStats(linear=z, quadratic=z, h_k=0.0)
+        return ScoreTemperingStepStats(
+            linear=z,
+            quadratic=z,
+            h_k=0.0,
+            eps_quadratic=z.clone(),
+            noise_dof=z.clone(),
+        )
 
     @torch.inference_mode()
     def generate_segment(
@@ -226,8 +251,14 @@ class BoltzReverseSDECore:
         list[dict[str, Any]],
         list[torch.Tensor],
         list[torch.Tensor],
+        list[torch.Tensor],
+        list[torch.Tensor],
     ]:
-        """Integrate effective-ladder transitions ``start_step .. end_step - 1``."""
+        """Integrate effective-ladder transitions ``start_step .. end_step - 1``.
+
+        Returns ``(frames, meta, linear, quadratic, eps_quadratic, noise_dof)``;
+        the last two are the variance channel needed for MBAR rescoring.
+        """
         self._ensure_schedule()
         eff = self.effective_sigmas
         sigma_tempering_max, sigma_min = self._schedule_sigmas()
@@ -242,6 +273,8 @@ class BoltzReverseSDECore:
         meta_list: list[dict[str, Any]] = []
         linear_list: list[torch.Tensor] = []
         quadratic_list: list[torch.Tensor] = []
+        eps_quadratic_list: list[torch.Tensor] = []
+        noise_dof_list: list[torch.Tensor] = []
         x = atom_coords
 
         for trans_idx in range(start_step, end_step):
@@ -277,6 +310,8 @@ class BoltzReverseSDECore:
                 stats = self._step_stats(r_k, d_k, h_k)
                 linear_list.append(stats.linear)
                 quadratic_list.append(stats.quadratic)
+                eps_quadratic_list.append(stats.eps_quadratic)
+                noise_dof_list.append(stats.noise_dof)
                 meta_list.append(
                     {
                         "sigma_tm": sigma_k,
@@ -294,6 +329,8 @@ class BoltzReverseSDECore:
                 zero = self._zero_stats(x)
                 linear_list.append(zero.linear)
                 quadratic_list.append(zero.quadratic)
+                eps_quadratic_list.append(zero.eps_quadratic)
+                noise_dof_list.append(zero.noise_dof)
                 traj.append(denoised)
                 meta_list.append(
                     {
@@ -306,4 +343,11 @@ class BoltzReverseSDECore:
             else:
                 break
 
-        return traj, meta_list, linear_list, quadratic_list
+        return (
+            traj,
+            meta_list,
+            linear_list,
+            quadratic_list,
+            eps_quadratic_list,
+            noise_dof_list,
+        )

@@ -8,6 +8,7 @@ implementation.
 
 from __future__ import annotations
 
+import inspect
 import math
 from typing import Any
 
@@ -18,7 +19,7 @@ from tps_cofolding.backends.boltz.reverse_sde_sampler import (
     tempering_schedule_c,
 )
 from tps_cofolding.backends.score_provider import score_from_denoiser
-from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.kernel import TPSPath, stack_step_stat
 
 __all__ = ["ScoreTemperingReverseSDEKernel"]
 
@@ -92,13 +93,30 @@ class ScoreTemperingReverseSDEKernel:
         noise_scale: float = 1.0,
     ) -> TPSPath:
         del noise_scale
-        multiplicity = int(getattr(self._core, "multiplicity", batch_size))
-        if batch_size != multiplicity:
-            raise ValueError(
-                f"batch_size={batch_size} != multiplicity={multiplicity}"
-            )
-        init = self._core.sample_initial_noise()
+        init = self._sample_initial_noise(int(batch_size))
         return self.generate_suffix(init, start_step=0, score_scale=float(score_scale))
+
+    def _sample_initial_noise(self, batch_size: int) -> torch.Tensor:
+        """Open ``batch_size`` walkers on cores that support it.
+
+        Boltz and OF3p cores take ``batch_size``; DeCAF and Protenix cores are
+        still fixed to their ``multiplicity``, so ask them for their default
+        and refuse a mismatch rather than silently sampling the wrong width.
+        """
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1; got {batch_size}")
+        sampler = self._core.sample_initial_noise
+        if "batch_size" in inspect.signature(sampler).parameters:
+            return sampler(batch_size=batch_size)
+        init = sampler()
+        rows = int(init.shape[0])
+        if rows != batch_size:
+            raise ValueError(
+                f"{type(self._core).__name__}.sample_initial_noise takes no "
+                f"batch_size and returned {rows} rows, but batch_size="
+                f"{batch_size} was requested",
+            )
+        return init
 
     def generate_suffix(
         self,
@@ -119,6 +137,7 @@ class ScoreTemperingReverseSDEKernel:
         traj = [x_k]
         linear_list: list[torch.Tensor] = []
         quadratic_list: list[torch.Tensor] = []
+        eps_quadratic_list: list[torch.Tensor] = []
         sigma_out = [sigmas[start_step]]
         x = x_k
         for j in range(start_step, n_trans):
@@ -144,22 +163,31 @@ class ScoreTemperingReverseSDEKernel:
             h_safe = max(h, 1e-12)
             linear_list.append(((r * d).sum(dim=(-2, -1)) / h_safe).detach())
             quadratic_list.append(((d * d).sum(dim=(-2, -1)) / h_safe).detach())
+            eps_quadratic_list.append(((r * r).sum(dim=(-2, -1)) / h_safe).detach())
             x = x_next
             traj.append(x)
             sigma_out.append(sigma_jp1)
 
         trajectory = torch.stack(traj, dim=0)
-        step_score_linear = torch.stack(
-            [t.reshape(-1)[0] for t in linear_list], dim=0
-        ).to(dtype=torch.float64, device=trajectory.device)
-        step_score_quadratic = torch.stack(
-            [t.reshape(-1)[0] for t in quadratic_list], dim=0
-        ).to(dtype=torch.float64, device=trajectory.device)
+        step_score_linear = stack_step_stat(linear_list, trajectory)
+        step_score_quadratic = stack_step_stat(quadratic_list, trajectory)
+        step_eps_quadratic = stack_step_stat(eps_quadratic_list, trajectory)
+        # Every coordinate slot gets its own increment here -- ``z`` above is a
+        # bare ``randn_like`` with no atom mask -- so the stochastically driven
+        # dimension per walker is the full coordinate count, not ``3 * n_real``.
+        # Masking this without also masking ``z`` would break the E-vs-D
+        # consistency the joint weight ``D log c + (c^-2 - 1) E / 2`` relies on.
+        step_noise_dof = torch.full_like(
+            step_eps_quadratic,
+            float(int(x_k.shape[-2]) * int(x_k.shape[-1])),
+        )
         return TPSPath(
             trajectory=trajectory,
             sigmas=torch.tensor(sigma_out, dtype=torch.float32, device=trajectory.device),
             step_score_linear=step_score_linear,
             step_score_quadratic=step_score_quadratic,
+            step_eps_quadratic=step_eps_quadratic,
+            step_noise_dof=step_noise_dof,
         )
 
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
