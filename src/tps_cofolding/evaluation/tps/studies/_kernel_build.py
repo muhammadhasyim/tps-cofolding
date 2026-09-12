@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from tps_cofolding.backends.boltz.cv_factory import cv_names_require_topo_npz
+from tps_cofolding.backends.boltz.reverse_sde_sampler import validate_tempering_bound
 from tps_cofolding.evaluation.confidence_rescore import build_confidence_network_kwargs
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
@@ -36,6 +37,7 @@ __all__ = [
     "resolve_backend_weight_checkpoint",
     "resolve_decaf_input_yaml",
     "resolve_schedule_power",
+    "resolve_tempering_bounds",
 ]
 
 
@@ -90,6 +92,32 @@ def resolve_schedule_power(
             f"adjoint_sde.schedule_power must be finite and >= 0; got {raw!r}",
         )
     return value
+
+
+def resolve_tempering_bounds(
+    campaign_cfg: dict[str, Any] | None,
+) -> tuple[float | None, float | None]:
+    """Return the ``(ceiling, floor)`` ramp overrides from ``adjoint_sde``.
+
+    Reads ``sigma_max`` (historical key for the ramp ceiling, where ``c`` hits 0)
+    and ``tempering_sigma_min`` (the floor, where ``c`` hits 1). The floor gets a
+    distinct name because ``adjoint_sde.schedule_sigma_min`` already means
+    something else entirely -- it truncates the *schedule* (``sigma_min_stop``)
+    rather than shaping the ramp -- and conflating the two would silently change
+    which sigmas the sampler visits.
+
+    Returns ``(None, None)`` when neither key is present, which keeps the ramp
+    pinned to the native schedule bounds.
+    """
+    if campaign_cfg is None:
+        return None, None
+    adjoint = campaign_cfg.get("adjoint_sde") or {}
+    ceiling = adjoint.get("sigma_max")
+    floor = adjoint.get("tempering_sigma_min")
+    return (
+        float(ceiling) if ceiling is not None else None,
+        float(floor) if floor is not None else None,
+    )
 
 
 def build_live_kernel_for_backend(
@@ -544,15 +572,37 @@ def build_live_of3p_score_tempering_kernel(
         boltz_atom_keys=cfg.get("boltz_atom_keys"),
         require_layout=_require_layout_from_study(study),
     )
-    if hasattr(kernel, "_schedule_power"):
-        kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
-    if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
-        kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    # The ramp profile is per-campaign, not a constant: OF3p spans ~12.7 log-sigma
+    # units against Boltz's 3.44, so the ``power=2`` default leaves ``c`` under 0.1
+    # for the first half of the trajectory and the score rungs go near-degenerate.
+    # ``adjoint_sde.sigma_max`` was already being set in the ConforNet YAMLs and
+    # silently dropped here; ``tempering_sigma_min`` is the lever that lifts ``c``
+    # over the bulk without flattening the high-sigma roll-off.
+    # Resolved here as well as in ``build_live_kernel_for_backend`` so the three
+    # ramp knobs are read from one place. Idempotent: the campaign value wins if
+    # present, otherwise the caller's already-resolved value flows through.
+    schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
+    sigma_tempering_max, sigma_tempering_min = resolve_tempering_bounds(campaign_cfg)
+    for target in (kernel, getattr(kernel, "inner", None)):
+        if target is None:
+            continue
+        if hasattr(target, "_schedule_power"):
+            target._schedule_power = float(schedule_power)
+        if hasattr(target, "_sigma_tempering_max"):
+            target._sigma_tempering_max = validate_tempering_bound(
+                "adjoint_sde.sigma_max", sigma_tempering_max,
+            )
+        if hasattr(target, "_sigma_tempering_min"):
+            target._sigma_tempering_min = validate_tempering_bound(
+                "adjoint_sde.tempering_sigma_min", sigma_tempering_min,
+            )
     context = {
         "session": session,
         "integrator": integrator,
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
+        "sigma_tempering_max": sigma_tempering_max,
+        "sigma_tempering_min": sigma_tempering_min,
         "model_id": resolved_model,
         "backend": "of3p",
         "compile_model": bool(accel_config.compile_model),
@@ -835,7 +885,7 @@ def build_live_boltz_score_tempering_kernel(
     adjoint = campaign_cfg.get("adjoint_sde") or {}
     schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
     sigma_min_stop = adjoint.get("schedule_sigma_min")
-    sigma_tempering_max = adjoint.get("sigma_max")
+    sigma_tempering_max, sigma_tempering_min = resolve_tempering_bounds(campaign_cfg)
     rollout = campaign_cfg.get("rollout") or {}
     integrator_name = str(
         rollout.get("integrator")
@@ -877,17 +927,15 @@ def build_live_boltz_score_tempering_kernel(
         n_steps=resolved_steps,
         schedule_power=float(schedule_power),
         sigma_min_stop=float(sigma_min_stop) if sigma_min_stop is not None else None,
-        sigma_tempering_max=(
-            float(sigma_tempering_max) if sigma_tempering_max is not None else None
-        ),
+        sigma_tempering_max=sigma_tempering_max,
+        sigma_tempering_min=sigma_tempering_min,
     )
     base_context["integrator"] = "reverse_sde_euler"
     base_context["sigma_min_stop"] = (
         float(sigma_min_stop) if sigma_min_stop is not None else None
     )
-    base_context["sigma_tempering_max"] = (
-        float(sigma_tempering_max) if sigma_tempering_max is not None else None
-    )
+    base_context["sigma_tempering_max"] = sigma_tempering_max
+    base_context["sigma_tempering_min"] = sigma_tempering_min
     return kernel, base_context
 
 

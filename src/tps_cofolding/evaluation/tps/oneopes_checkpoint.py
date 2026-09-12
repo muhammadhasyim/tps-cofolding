@@ -142,6 +142,9 @@ class CompatibilitySpec:
     schedule_power: float | None = None
     sigma_min_stop: float | None = None
     sigma_tempering_max: float | None = None
+    #: Ramp floor: sigma at and below which the tempering ramp is saturated
+    #: at ``c = 1``. Dynamics-affecting -- it changes every rung's drift.
+    sigma_tempering_min: float | None = None
     #: Walkers per rung under ``replicas.mode: mw``, in ladder order. ``None``
     #: for every mode that gives each rung one walker. Dynamics-affecting: the
     #: layout decides which slots share a bias and which pairs are proposed, so
@@ -184,6 +187,7 @@ class CompatibilitySpec:
             "shared_explore": bool(self.shared_explore),
             "sigma_min_stop": self.sigma_min_stop,
             "sigma_tempering_max": self.sigma_tempering_max,
+            "sigma_tempering_min": self.sigma_tempering_min,
             "world_size": int(self.world_size),
         }
 
@@ -213,6 +217,7 @@ class CompatibilitySpec:
             schedule_power=data.get("schedule_power"),
             sigma_min_stop=data.get("sigma_min_stop"),
             sigma_tempering_max=data.get("sigma_tempering_max"),
+            sigma_tempering_min=data.get("sigma_tempering_min"),
             mw_layout=tuple(int(n) for n in mw_layout) if mw_layout is not None else None,
             mw_bias_sharing=data.get("mw_bias_sharing"),
         )

@@ -14,8 +14,10 @@ __all__ = [
     "BoltzReverseSDECore",
     "ScoreTemperingStepStats",
     "build_effective_sigmas",
+    "resolve_tempering_window",
     "sigmas_from_meta",
     "tempering_schedule_c",
+    "validate_tempering_bound",
     "score_tempering_log_weight_from_stats",
 ]
 
@@ -97,6 +99,83 @@ def tempering_schedule_c(
     return float(max(0.0, min(1.0, log_ratio**power)))
 
 
+def validate_tempering_bound(name: str, value: float | None) -> float | None:
+    """Reject a ramp bound that is not a usable sigma. ``None`` means "native"."""
+    if value is None:
+        return None
+    if not math.isfinite(float(value)) or float(value) <= 0.0:
+        raise ValueError(
+            f"{name} must be finite and positive; got {value!r}. The ramp bound "
+            "is a sigma, and sigma is strictly positive on a VE schedule; use "
+            "None to keep the native bound.",
+        )
+    return float(value)
+
+
+def resolve_tempering_window(
+    native_sigma_max: float,
+    native_sigma_min: float,
+    *,
+    sigma_tempering_max: float | None = None,
+    sigma_tempering_min: float | None = None,
+) -> tuple[float, float]:
+    """Clamp a configured ramp window into the schedule the sampler will walk.
+
+    :func:`tempering_schedule_c` interpolates ``c`` from 0 at ``sigma_max`` to 1
+    at ``sigma_min``, so the pair fixes both where tempering switches on and
+    where it reaches full strength. The two overrides do different jobs and one
+    is not a substitute for the other:
+
+    ``sigma_tempering_max`` (ceiling)
+        Below the schedule top, every sigma above it gets ``c = 0`` exactly.
+        This is the high-noise safety lever. It *lowers* average ``c``.
+    ``sigma_tempering_min`` (floor)
+        Above the schedule bottom, every sigma below it gets ``c = 1`` exactly,
+        so full tempering starts earlier along the trajectory. This *raises*
+        average ``c`` without forcing a shallow ``power``, which is what lets a
+        long-sigma-range backend temper the bulk of its path while still rolling
+        off steeply where ``h`` is enormous.
+
+    Neither override may widen the window past the native schedule: extrapolating
+    the ramp outside the sigmas actually visited would put ``c`` off the ``[0, 1]``
+    interpolation entirely.
+
+    Parameters
+    ----------
+    native_sigma_max, native_sigma_min :
+        Top and bottom of the sampler's own effective sigma ladder.
+    sigma_tempering_max, sigma_tempering_min :
+        Optional overrides, in sigma units. ``None`` keeps the native bound.
+
+    Returns
+    -------
+    tuple of float
+        ``(sigma_max, sigma_min)`` to hand to :func:`tempering_schedule_c`.
+
+    Raises
+    ------
+    ValueError
+        If an override is non-finite or non-positive, or if the resolved window
+        collapses (``sigma_max <= sigma_min``).
+    """
+    top = float(native_sigma_max)
+    bottom = float(native_sigma_min)
+    ceiling = validate_tempering_bound("sigma_tempering_max", sigma_tempering_max)
+    floor = validate_tempering_bound("sigma_tempering_min", sigma_tempering_min)
+    if ceiling is not None:
+        top = min(top, ceiling)
+    if floor is not None:
+        bottom = max(bottom, floor)
+    if top <= bottom:
+        raise ValueError(
+            f"tempering window collapsed: sigma_max={top} <= sigma_min={bottom} "
+            f"(native [{native_sigma_min}, {native_sigma_max}], overrides "
+            f"max={sigma_tempering_max!r} min={sigma_tempering_min!r}). The ramp "
+            "needs a non-empty sigma range to interpolate c over.",
+        )
+    return top, bottom
+
+
 def score_tempering_log_weight_from_stats(
     linear: torch.Tensor | None,
     quadratic: torch.Tensor | None,
@@ -125,12 +204,14 @@ class BoltzReverseSDECore:
         schedule_power: float = 2.0,
         sigma_min_stop: float | None = None,
         sigma_tempering_max: float | None = None,
+        sigma_tempering_min: float | None = None,
     ) -> None:
         self._core = boltz_core
         self._n_steps_override = n_steps
         self._schedule_power = float(schedule_power)
         self._sigma_min_stop = sigma_min_stop
         self._sigma_tempering_max = sigma_tempering_max
+        self._sigma_tempering_min = sigma_tempering_min
         self._effective_sigmas: list[float] | None = None
 
     @property
@@ -164,18 +245,16 @@ class BoltzReverseSDECore:
         return n_stoch
 
     def _tempering_sigma_max(self) -> float:
-        eff = self.effective_sigmas
-        native_max = float(eff[0])
-        if self._sigma_tempering_max is None:
-            return native_max
-        configured = float(self._sigma_tempering_max)
-        if configured <= 0.0:
-            return native_max
-        return min(native_max, configured)
+        return self._schedule_sigmas()[0]
 
     def _schedule_sigmas(self) -> tuple[float, float]:
         eff = self.effective_sigmas
-        return self._tempering_sigma_max(), float(eff[-1])
+        return resolve_tempering_window(
+            float(eff[0]),
+            float(eff[-1]),
+            sigma_tempering_max=self._sigma_tempering_max,
+            sigma_tempering_min=self._sigma_tempering_min,
+        )
 
     def sample_initial_noise(self) -> torch.Tensor:
         self._ensure_schedule()

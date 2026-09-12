@@ -35,6 +35,7 @@ class BoltzReverseSDEKernel:
         schedule_power: float = 2.0,
         sigma_min_stop: float | None = None,
         sigma_tempering_max: float | None = None,
+        sigma_tempering_min: float | None = None,
     ) -> None:
         self._sde = BoltzReverseSDECore(
             core,
@@ -42,6 +43,7 @@ class BoltzReverseSDEKernel:
             schedule_power=schedule_power,
             sigma_min_stop=sigma_min_stop,
             sigma_tempering_max=sigma_tempering_max,
+            sigma_tempering_min=sigma_tempering_min,
         )
 
     @property

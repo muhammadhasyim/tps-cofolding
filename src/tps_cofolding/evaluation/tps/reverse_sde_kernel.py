@@ -15,8 +15,10 @@ from typing import Any
 import torch
 
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    resolve_tempering_window,
     score_tempering_log_weight_from_stats,
     tempering_schedule_c,
+    validate_tempering_bound,
 )
 from tps_cofolding.backends.score_provider import score_from_denoiser
 from tps_cofolding.evaluation.tps.kernel import TPSPath, stack_step_stat
@@ -33,10 +35,21 @@ class ScoreTemperingReverseSDEKernel:
         *,
         n_steps: int | None = None,
         schedule_power: float = 2.0,
+        sigma_tempering_max: float | None = None,
+        sigma_tempering_min: float | None = None,
     ) -> None:
         self.session = session
         self._core = session.core
         self._schedule_power = float(schedule_power)
+        # Validate now rather than at the first rollout: a bad ramp bound is a
+        # config error, and discovering it 200 denoiser calls into a
+        # 10,000-round cell is far too late.
+        self._sigma_tempering_max = validate_tempering_bound(
+            "sigma_tempering_max", sigma_tempering_max,
+        )
+        self._sigma_tempering_min = validate_tempering_bound(
+            "sigma_tempering_min", sigma_tempering_min,
+        )
         if not hasattr(self._core, "call_denoiser"):
             raise TypeError(
                 f"{type(self._core).__name__} lacks call_denoiser; "
@@ -85,6 +98,30 @@ class ScoreTemperingReverseSDEKernel:
             return [float(s) for s in schedule]
         raise TypeError(f"unsupported schedule type: {type(schedule)!r}")
 
+    def tempering_window(self) -> tuple[float, float]:
+        """Resolved ``(sigma_max, sigma_min)`` the ``c`` ramp interpolates over.
+
+        Defaults to the native schedule's own top and bottom, so an unconfigured
+        kernel reproduces the historical behaviour exactly.
+        """
+        sigmas = self._sigmas()
+        native_max = float(sigmas[0])
+        native_min = float(next((s for s in reversed(sigmas) if s > 0.0), 1e-4))
+        return resolve_tempering_window(
+            native_max,
+            native_min,
+            sigma_tempering_max=self._sigma_tempering_max,
+            sigma_tempering_min=self._sigma_tempering_min,
+        )
+
+    def tempering_sigma_max(self) -> float:
+        """Sigma at and above which ``c`` is exactly 0 (no tempering)."""
+        return self.tempering_window()[0]
+
+    def tempering_sigma_min(self) -> float:
+        """Sigma at and below which ``c`` is exactly 1 (full tempering)."""
+        return self.tempering_window()[1]
+
     def generate_path(
         self,
         *,
@@ -131,8 +168,7 @@ class ScoreTemperingReverseSDEKernel:
         sigmas = self._sigmas()
         n_trans = len(sigmas) - 1
         gamma = float(score_scale)
-        sigma_max = float(sigmas[0])
-        sigma_min = float(next((s for s in reversed(sigmas) if s > 0.0), 1e-4))
+        sigma_max, sigma_min = self.tempering_window()
 
         traj = [x_k]
         linear_list: list[torch.Tensor] = []

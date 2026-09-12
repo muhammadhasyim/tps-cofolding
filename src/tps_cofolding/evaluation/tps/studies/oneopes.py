@@ -345,6 +345,7 @@ def _build_compatibility_spec(
     schedule_power: float | None = None,
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
+    sigma_tempering_min: float | None = None,
 ) -> CompatibilitySpec:
     is_mw = replica_cfg.is_mw
     return CompatibilitySpec(
@@ -377,6 +378,7 @@ def _build_compatibility_spec(
         schedule_power=schedule_power,
         sigma_min_stop=sigma_min_stop,
         sigma_tempering_max=sigma_tempering_max,
+        sigma_tempering_min=sigma_tempering_min,
         mw_layout=mw_group_sizes(replica_cfg.replicas) if is_mw else None,
         mw_bias_sharing=replica_cfg.bias_sharing if is_mw else None,
     )
@@ -2355,6 +2357,11 @@ def run_oneopes_study(
         sigma_tempering_max=(
             float(kernel_context["sigma_tempering_max"])
             if kernel_context and kernel_context.get("sigma_tempering_max") is not None
+            else None
+        ),
+        sigma_tempering_min=(
+            float(kernel_context["sigma_tempering_min"])
+            if kernel_context and kernel_context.get("sigma_tempering_min") is not None
             else None
         ),
     )
