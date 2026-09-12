@@ -22,6 +22,7 @@ from tps_cofolding.backends.of3p.denoiser_accel import (
     OF3pDenoiserAccel,
 )
 from tps_cofolding.backends.of3p.sampler_core import OF3pConditioning
+from tps_cofolding.io.atom_key_topology import atom_key_topology_from_atom_array
 
 logger = logging.getLogger(__name__)
 
@@ -295,9 +296,12 @@ def load_of3p_trunk_and_conditioning(
 
         diff_batch = _prepare_diffusion_batch(query, dev)
         n_atoms = int(query.batch["atom_mask"].shape[-1])
-        atom_keys = atom_keys_from_of3p_atom_array(
-            query.atom_array, atom_mask=query.batch.get("atom_mask")
+        # One layout serves the CVs and the structure dumps, so a dumped mmCIF
+        # is labelled with the atoms the CVs scored.
+        dump_topology = atom_key_topology_from_atom_array(
+            query.atom_array, atom_mask=query.batch.get("atom_mask"),
         )
+        atom_keys = list(dump_topology.atom_keys)
 
         cond = OF3pConditioning(
             batch=diff_batch,
@@ -316,6 +320,7 @@ def load_of3p_trunk_and_conditioning(
         )
         # Attach layout metadata for factory remapping.
         cond.backend_atom_keys = atom_keys  # type: ignore[attr-defined]
+        cond.backend_all_atom_topology = dump_topology  # type: ignore[attr-defined]
 
         accel_cfg = cfg.get("accel_config")
         if accel_cfg is None:

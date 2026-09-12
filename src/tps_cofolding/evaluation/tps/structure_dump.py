@@ -9,6 +9,10 @@ from typing import Any, Sequence
 import numpy as np
 
 from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
+from tps_cofolding.io.atom_key_topology import (
+    AtomKeyTopology,
+    atom_key_coords_to_mmcif_string,
+)
 from tps_cofolding.physics.openmm.boltz_pdb import (
     _STANDARD_PROTEIN_RESIDUES,
     boltz_coords_to_mmcif_string,
@@ -217,6 +221,11 @@ def _coords_to_mmcif_string(topology: Any, coords_angstrom: np.ndarray, *, n_ato
     xyz = np.asarray(coords_angstrom, dtype=np.float64)[:n_atoms]
     if hasattr(topology, "atoms") and hasattr(topology, "residues") and hasattr(topology, "chains"):
         return boltz_coords_to_mmcif_string(topology, n_atoms, xyz)
+    # Ordered before the atom_keys branch, which reaches boltz.data.write: an
+    # AtomKeyTopology also has atom_keys, but the of3p environment where it is
+    # produced has no boltz to write it with.
+    if isinstance(topology, AtomKeyTopology):
+        return atom_key_coords_to_mmcif_string(topology, xyz, n_atoms=n_atoms)
     if hasattr(topology, "atom_keys"):
         from boltz.data.write.mmcif import to_mmcif  # noqa: PLC0415
 

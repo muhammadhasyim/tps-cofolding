@@ -23,6 +23,11 @@ class OF3pEvalSession:
     query_json: str | None = None
     backend_atom_keys: list[tuple[str, int, str]] | None = None
     boltz_atom_keys: list[tuple[str, int, str]] | None = None
+    #: Layout for viewable structure output. Deliberately not named
+    #: ``all_atom_topology``: that attribute is read off the session during CV
+    #: construction and carries Boltz semantics there, so reusing the name would
+    #: change which CV branch an OF3p cell takes.
+    backend_all_atom_topology: Any | None = None
     use_reverse_sde: bool = False
 
 
@@ -47,6 +52,7 @@ def build_of3p_session_from_modules(
     multiplicity: int = 1,
     backend_atom_keys: list[tuple[str, int, str]] | None = None,
     boltz_atom_keys: list[tuple[str, int, str]] | None = None,
+    backend_all_atom_topology: Any | None = None,
 ) -> OF3pEvalSession:
     """Build an OF3p session from an injected denoiser (tests / thin adapters)."""
     n = int(n_atoms if n_atoms is not None else conditioning.n_atoms)
@@ -62,10 +68,14 @@ def build_of3p_session_from_modules(
         has_explicit_hydrogens=False,
     )
     keys = backend_atom_keys or getattr(conditioning, "backend_atom_keys", None)
+    topology = backend_all_atom_topology or getattr(
+        conditioning, "backend_all_atom_topology", None,
+    )
     return OF3pEvalSession(
         core=core,
         capability=cap,
         n_atoms=n,
         backend_atom_keys=keys,
         boltz_atom_keys=boltz_atom_keys,
+        backend_all_atom_topology=topology,
     )

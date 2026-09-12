@@ -348,6 +348,11 @@ def _resolve_structure_dump_topology(
     if session is not None:
         bundle = getattr(session, "bundle", session)
         all_atom = getattr(bundle, "all_atom_topology", None)
+        if all_atom is None:
+            # Backends with no Boltz structure to walk carry their layout as an
+            # atom-key list instead; see OF3pEvalSession for why the attribute
+            # is separate.
+            all_atom = getattr(session, "backend_all_atom_topology", None)
         if all_atom is not None:
             return all_atom, int(all_atom.n_all), None
     try:

@@ -58,6 +58,9 @@ def build_of3p_session(
         multiplicity=multiplicity,
         backend_atom_keys=backend_keys,
         boltz_atom_keys=list(boltz_keys) if boltz_keys is not None else None,
+        backend_all_atom_topology=getattr(
+            conditioning, "backend_all_atom_topology", None,
+        ),
     )
     session.query_json = str(query_json)
     session.cfg = cfg or {}
