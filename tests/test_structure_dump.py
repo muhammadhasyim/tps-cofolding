@@ -93,6 +93,44 @@ def test_structure_dump_rejects_non_positive_interval(interval: int) -> None:
         )
 
 
+def test_structure_dump_interval_override_beats_the_campaign() -> None:
+    """A short run needs a short cadence without editing the campaign YAML.
+
+    Every ablation cell ships ``interval_rounds: 250``, so a 20-round smoke at
+    the campaign's own cadence writes no snapshot at all and the artifact check
+    reports a missing dump for a reason that has nothing to do with the writer.
+    """
+    campaign = {
+        "study": {
+            "structure_dump": {
+                "interval_rounds": 250,
+                "scope": "all_walkers",
+                "formats": ["npz", "mmcif"],
+            },
+        },
+    }
+    settings = _parse_structure_dump_settings(campaign, interval_override=2)
+    assert settings.interval_rounds == 2
+    # Only the cadence is overridden; scope and formats stay as configured.
+    assert settings.scope == "all_walkers"
+    assert settings.formats == ("npz", "mmcif")
+    # None means "leave the campaign alone", not "fall back to the default".
+    assert _parse_structure_dump_settings(campaign).interval_rounds == 250
+    assert (
+        _parse_structure_dump_settings(campaign, interval_override=None).interval_rounds
+        == 250
+    )
+
+
+@pytest.mark.parametrize("interval", [0, -1])
+def test_structure_dump_override_is_validated_and_names_its_source(
+    interval: int,
+) -> None:
+    """A bad override must not be reported as a bad campaign key."""
+    with pytest.raises(ValueError, match="--structure-dump-interval"):
+        _parse_structure_dump_settings({}, interval_override=interval)
+
+
 def test_structure_dump_rejects_unknown_scope() -> None:
     with pytest.raises(ValueError, match="scope"):
         _parse_structure_dump_settings(

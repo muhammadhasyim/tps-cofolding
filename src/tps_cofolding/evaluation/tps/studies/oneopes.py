@@ -249,7 +249,11 @@ def _parse_checkpoint_settings(campaign: dict[str, Any]) -> _CheckpointSettings:
     )
 
 
-def _parse_structure_dump_settings(campaign: dict[str, Any]) -> StructureDumpSettings:
+def _parse_structure_dump_settings(
+    campaign: dict[str, Any],
+    *,
+    interval_override: int | None = None,
+) -> StructureDumpSettings:
     """Parse ``study.structure_dump`` independently of checkpoint cadence.
 
     Parameters
@@ -258,6 +262,12 @@ def _parse_structure_dump_settings(campaign: dict[str, Any]) -> StructureDumpSet
         Loaded campaign mapping. Missing ``study.structure_dump`` uses
         ``interval_rounds=250``, ``scope=all_walkers``,
         ``formats=["npz", "mmcif"]``.
+    interval_override
+        Cadence from ``--structure-dump-interval``, which wins over the
+        campaign's ``interval_rounds``. ``None`` leaves the campaign's value
+        alone. Only the cadence is overridable: scope and formats change what
+        the snapshot *is*, and a short run should exercise the same writer the
+        production cell will.
 
     Returns
     -------
@@ -273,11 +283,14 @@ def _parse_structure_dump_settings(campaign: dict[str, Any]) -> StructureDumpSet
     raw = study.get("structure_dump") or {}
     if not isinstance(raw, dict):
         raw = {}
-    interval = int(raw.get("interval_rounds", 250))
+    if interval_override is None:
+        interval = int(raw.get("interval_rounds", 250))
+        interval_source = "study.structure_dump.interval_rounds"
+    else:
+        interval = int(interval_override)
+        interval_source = "--structure-dump-interval"
     if interval < 1:
-        raise ValueError(
-            f"study.structure_dump.interval_rounds must be >= 1; got {interval}",
-        )
+        raise ValueError(f"{interval_source} must be >= 1; got {interval}")
     scope = str(raw.get("scope", "all_walkers")).strip().lower()
     if scope not in KNOWN_STRUCTURE_DUMP_SCOPES:
         raise ValueError(
@@ -1843,6 +1856,7 @@ def run_oneopes_study(
     seed: int | None = None,
     checkpoint_interval: int | None = None,
     checkpoint_keep_last: int | None = None,
+    structure_dump_interval: int | None = None,
     resume: str | None = None,
     resume_from: str | Path | None = None,
     reshuffle_prob: float | None = None,
@@ -2087,7 +2101,9 @@ def run_oneopes_study(
     campaign_yaml_path = _resolve_yaml_path(campaign, Path(yaml_path) if yaml_path else None)
 
     ckpt_settings = _parse_checkpoint_settings(campaign)
-    dump_settings = _parse_structure_dump_settings(campaign)
+    dump_settings = _parse_structure_dump_settings(
+        campaign, interval_override=structure_dump_interval,
+    )
     if resume is not None:
         ckpt_settings = _CheckpointSettings(
             enabled=ckpt_settings.enabled,
@@ -3371,6 +3387,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Retain this many valid checkpoint generations (YAML default if omitted)",
     )
     parser.add_argument(
+        "--structure-dump-interval",
+        type=int,
+        default=None,
+        help=(
+            "Write an all-walker structure snapshot every N completed outer "
+            "rounds (study.structure_dump.interval_rounds if omitted). Lower it "
+            "for short runs, which would otherwise finish before the campaign's "
+            "cadence fires. Snapshots live outside the checkpoint generations "
+            "and are never pruned by keep_last, so a small interval on a long "
+            "run accumulates one directory per snapshot."
+        ),
+    )
+    parser.add_argument(
         "--resume",
         choices=("auto", "required", "never"),
         default=None,
@@ -3510,6 +3539,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         checkpoint_interval=args.checkpoint_interval,
         checkpoint_keep_last=args.checkpoint_keep_last,
+        structure_dump_interval=args.structure_dump_interval,
         resume=args.resume,
         resume_from=args.resume_from,
         reshuffle_prob=args.reshuffle_prob,
