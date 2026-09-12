@@ -260,8 +260,10 @@ def _parse_structure_dump_settings(
     ----------
     campaign
         Loaded campaign mapping. Missing ``study.structure_dump`` uses
-        ``interval_rounds=250``, ``scope=all_walkers``,
-        ``formats=["npz", "mmcif"]``.
+        ``interval_rounds=250``, ``scope=all_walkers``, ``formats=["npz"]``.
+        ``mmcif`` is opt-in: the writer needs the same topology the CVs use,
+        so a study that never asked for mmCIF must not be refused for lacking
+        one. Ablation cells name both formats in the YAML.
     interval_override
         Cadence from ``--structure-dump-interval``, which wins over the
         campaign's ``interval_rounds``. ``None`` leaves the campaign's value
@@ -297,7 +299,7 @@ def _parse_structure_dump_settings(
             f"unknown structure_dump.scope {scope!r}; expected one of "
             f"{sorted(KNOWN_STRUCTURE_DUMP_SCOPES)}",
         )
-    formats_raw = raw.get("formats", ["npz", "mmcif"])
+    formats_raw = raw.get("formats", ["npz"])
     if isinstance(formats_raw, str):
         formats_raw = [formats_raw]
     if not isinstance(formats_raw, (list, tuple)) or not formats_raw:
@@ -476,7 +478,7 @@ def _build_compatibility_spec(
     sigma_tempering_min: float | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
-    structure_dump_formats: tuple[str, ...] = ("npz", "mmcif"),
+    structure_dump_formats: tuple[str, ...] = ("npz",),
 ) -> CompatibilitySpec:
     is_mw = replica_cfg.is_mw
     return CompatibilitySpec(

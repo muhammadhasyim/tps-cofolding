@@ -55,6 +55,8 @@ def test_maybe_set_torch_cuda_current_device_cpu_noop():
 
 
 def test_maybe_set_torch_cuda_current_device_sets_ordinal(requires_cuda):
+    if torch.cuda.device_count() < 2:
+        pytest.skip("needs two CUDA devices to select ordinal 1")
     compute_device.maybe_set_torch_cuda_current_device(torch.device("cuda", 1))
     assert torch.cuda.current_device() == 1
 

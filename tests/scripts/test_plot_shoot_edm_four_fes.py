@@ -646,7 +646,9 @@ def test_panel_vmax_follows_that_surface(mod):
     bowl = np.array([[0.0, 4.0], [4.0, 12.0]], dtype=np.float64)
     assert mod.panel_vmax(bowl) == pytest.approx(12.0)
     needles = np.linspace(0.0, 80.0, 20)
-    assert mod.panel_vmax(needles) == pytest.approx(mod.FES_VMAX_KBT)
+    assert mod.panel_vmax(needles) == pytest.approx(80.0)
+    above_cap = np.linspace(0.0, float(mod.FES_VMAX_KBT) + 80.0, 20)
+    assert mod.panel_vmax(above_cap) == pytest.approx(mod.FES_VMAX_KBT)
 
 
 def test_state_kernel_overlay_matches_sample_markers(mod):

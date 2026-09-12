@@ -59,14 +59,16 @@ def test_structure_dump_settings_default_when_block_absent() -> None:
     settings = _parse_structure_dump_settings({})
     assert settings.interval_rounds == 250
     assert settings.scope == "all_walkers"
-    assert settings.formats == ("npz", "mmcif")
+    # mmCIF needs a CV topology; studies that never asked for it must still
+    # start. Campaign YAMLs that want both formats name them explicitly.
+    assert settings.formats == ("npz",)
 
 
 def test_structure_dump_settings_default_when_block_empty() -> None:
     settings = _parse_structure_dump_settings({"study": {"structure_dump": {}}})
     assert settings.interval_rounds == 250
     assert settings.scope == "all_walkers"
-    assert list(settings.formats) == ["npz", "mmcif"]
+    assert list(settings.formats) == ["npz"]
 
 
 def test_structure_dump_settings_honours_explicit_values() -> None:

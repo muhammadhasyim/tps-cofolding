@@ -134,6 +134,32 @@ def _fake_build_bias(cfg, **kwargs):
     return MockBias(scale=0.0)
 
 
+def test_explicit_mmcif_without_topology_fails_before_sampling(tmp_path: Path) -> None:
+    """mmCIF is opt-in; naming it without a CV topology must still abort."""
+    campaign = _terminal_reshoot_campaign()
+    campaign["study"]["allow_biased_terminal_reshoot"] = True
+    campaign["study"]["structure_dump"] = {
+        "interval_rounds": 250,
+        "formats": ["npz", "mmcif"],
+    }
+    kernel = LoopFakeKernel()
+    with patch(
+        "tps_cofolding.evaluation.tps.studies.oneopes.build_bias_from_config",
+        side_effect=_fake_build_bias,
+    ), patch(
+        "tps_cofolding.physics.bias.plumed_composite.build_oneopes_plumed_bias",
+        side_effect=lambda *a, **k: MockBias(scale=0.0),
+    ), pytest.raises(ValueError, match="includes mmcif"):
+        run_oneopes_study(
+            campaign,
+            kernel=kernel,
+            cv_fn=_terminal_x_cv,
+            n_rounds=2,
+            output_dir=tmp_path,
+            device="cpu",
+        )
+
+
 def test_run_oneopes_study_rejects_terminal_reshoot_without_opt_in(tmp_path: Path) -> None:
     campaign = _terminal_reshoot_campaign()
     kernel = LoopFakeKernel()

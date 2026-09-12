@@ -61,7 +61,11 @@ def _live_topology(query_json: Path):
 @pytest.mark.slow
 @pytest.mark.parametrize("target", CAMPAIGN_MEMBRANE_IDS)
 def test_live_ca_count_matches_the_state_references(target: str) -> None:
-    pytest.importorskip("confornet")
+    # Skip on the real of3p imports, not the top-level name: a polluted
+    # ``confornet`` namespace (another test putting third_party on sys.path)
+    # would pass importorskip("confornet") and then fail inside _live_topology.
+    pytest.importorskip("confornet.data")
+    pytest.importorskip("confornet.preprocess")
     root = repo_root()
     query_json = root / "data" / "of3p_queries" / "confornets" / f"{target}.json"
     if not query_json.is_file():
