@@ -43,16 +43,12 @@ def test_dump_plumed_state_header_order(tmp_path: Path) -> None:
     path = tmp_path / "state"
     dump_plumed_state(bias, path, cv_names=["phi"])
     text = path.read_text(encoding="utf-8").splitlines()
-    assert text[0] == "#! FIELDS time phi sigma_phi height logweight"
+    assert text[0] == "#! FIELDS time phi sigma_phi height"
     assert text[1] == "#! SET action OPES_METAD_EXPLORE_state"
     keys = [line.split()[2] for line in text if line.startswith("#! SET")]
-    assert keys[:13] == [
+    assert keys[:9] == [
         "action",
         "biasfactor",
-        "kbt",
-        "barrier",
-        "pace",
-        "explore",
         "epsilon",
         "kernel_cutoff",
         "compression_threshold",
@@ -61,6 +57,8 @@ def test_dump_plumed_state_header_order(tmp_path: Path) -> None:
         "sum_weights2",
         "counter",
     ]
+    assert "kbt" not in keys
+    assert any(line.startswith("# tps_cofolding kbt ") for line in text)
 
 
 def test_dump_plumed_state_adaptive_fields(tmp_path: Path) -> None:

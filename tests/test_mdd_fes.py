@@ -199,6 +199,7 @@ def test_estimate_target_fes_from_catalog_when_zenodo_present(tmp_path: Path) ->
         stride=50,
         max_frames_per_traj=100,
         n_bins=20,
+        cv_reference="mdtraj",
     )
     assert result.n_frames > 0
 

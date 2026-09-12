@@ -88,6 +88,7 @@ def test_live_composite_multithermal_replica4(tmp_path: Path) -> None:
         walls=walls,
         kbt=2.4943398,
         work_dir=tmp_path / "rep4",
+        multithermal_temp_max=310.0,
     )
     try:
         assert bias.spec.multithermal_temp_max == pytest.approx(310.0)

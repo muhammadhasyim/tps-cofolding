@@ -1531,28 +1531,35 @@ class TorchOPESBias:
         cv_all = cv_committed.to(device=self.device, dtype=self.dtype)
         finite_list = torch.isfinite(cv_all).all(dim=1).tolist()   # 1 sync
 
-        for i, walker_idx in enumerate(ids):
-            if not finite_list[i]:
-                continue
-            cv = cv_all[i]
-            self._last_committed_cv = cv.detach().clone()
-            if self.adaptive_sigma:
-                self._adaptive_sigma_update(cv, walker_idx=walker_idx)
-            elif self.fixed_sigma is None:
-                self._welford_update(cv)
-
-        if self._adaptive_warmup_blocks_deposit():
-            return
-
         deposit = mc_step % self.pace == 0
-        if not deposit:
+
+        # Per-walker adaptive σ: finish every walker's Welford for this step
+        # before the warmup check. ``_adaptive_warmup_blocks_deposit`` is
+        # ``any(count < stride)``; incrementing ``counter`` first would skip
+        # warmup (``counter != 1``) and the first deposit would miss walkers
+        # that have not yet reached stride.
+        if self.adaptive_sigma:
+            for i, walker_idx in enumerate(ids):
+                if not finite_list[i]:
+                    continue
+                cv = cv_all[i]
+                self._last_committed_cv = cv.detach().clone()
+                self._adaptive_sigma_update(cv, walker_idx=walker_idx)
+            if self._adaptive_warmup_blocks_deposit() or not deposit:
+                return
+        elif not deposit:
+            for i, _walker_idx in enumerate(ids):
+                if not finite_list[i]:
+                    continue
+                cv = cv_all[i]
+                self._last_committed_cv = cv.detach().clone()
+                if self.fixed_sigma is None:
+                    self._welford_update(cv)
             return
 
-        # Batch the per-row host-sync work that used to run inside the loop:
-        # one `evaluate_batch` for `calc_work` (instead of R scalar `evaluate`
-        # calls), and `height_scales` kept as a device tensor indexed per row
-        # (0-dim tensor slices flow into `_deposit_kernel_at` without a
-        # `.item()`). The sequential PLUMED merge loop below is unchanged.
+        # Shared Welford (not adaptive) is interleaved with each deposit
+        # below. Updating every walker's CV first inflates σ and merges
+        # kernels that sequential ``update()`` would keep separate.
         old_bias_batch = self.evaluate_batch(cv_all) if self.calc_work else None
         height_scales_t = (
             height_scales.to(device=self.device, dtype=self.dtype).reshape(-1)
@@ -1567,6 +1574,10 @@ class TorchOPESBias:
             if not finite_list[i]:
                 continue
             cv = cv_all[i]
+            if not self.adaptive_sigma:
+                self._last_committed_cv = cv.detach().clone()
+                if self.fixed_sigma is None:
+                    self._welford_update(cv)
             if self.excluded_region_fn is not None and self.excluded_region_fn(cv):
                 continue
             if self.num_walkers == 1:

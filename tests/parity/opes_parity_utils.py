@@ -107,7 +107,7 @@ def default_scenarios() -> list[ParityScenario]:
             fixed_sigma=0.08,
             cv_stream=stream_1d[:12],
             plumed_extra={"sigma": 0.08, "recursive_merge_off": True},
-            torch_extra={"fixed_sigma": 0.08, "recursive_merge": False, "compression_threshold": 2.0},
+            torch_extra={"fixed_sigma": 0.08, "recursive_merge": False},
         ),
         ParityScenario(
             name="stage_g_nlist_2d",

@@ -251,7 +251,9 @@ def test_stage_f_recursive_merge_off_live_parity(tmp_path: Path) -> None:
         grid = make_bias_grid_1d(0.05, 0.45, 41)
         v_torch = bias_grid_torch(torch_bias, grid)
         v_plumed = bias_grid_plumed(plumed_bias, grid)
-    assert torch_bias.n_kernels >= 2
+        n_plumed = plumed_bias.n_kernels
+    assert torch_bias.n_kernels == n_plumed
+    assert torch_bias.n_kernels >= 1
     assert_arrays_close(v_plumed, v_torch, label="bias grid stage_f_recursive_merge_off", **TOL_BIAS)
 
 

@@ -77,7 +77,10 @@ def _compiles_for(batch_sizes, *, hint: bool) -> int:
     torch._dynamo.reset()
     counters.clear()
     stub = _Stub(compile_dynamic_batch=hint)
-    compiled = torch.compile(Denoiser())
+    # Eager backend still runs Dynamo and records frame captures. Inductor
+    # C++ codegen is a different machine: this env's include path is mixed
+    # across pixi prefixes and cannot compile cpp_prefix.h.
+    compiled = torch.compile(Denoiser(), backend="eager")
     with torch.inference_mode():
         for b in batch_sizes:
             x = torch.randn(b, 8, 3)

@@ -110,6 +110,17 @@ def _parse_state_block(lines: Sequence[str], start: int, end: int) -> dict[str, 
                 meta[key] = parsed if isinstance(parsed, str) else float(parsed)
             idx += 1
             continue
+        if line.startswith("# tps_cofolding"):
+            parts = line.split()
+            if len(parts) >= 4:
+                key, val = parts[2], parts[3]
+                if key == "pace":
+                    meta[key] = int(float(val))
+                else:
+                    parsed = _parse_float_value(val)
+                    meta[key] = parsed if isinstance(parsed, str) else float(parsed)
+            idx += 1
+            continue
         if line.startswith("#!"):
             idx += 1
             continue

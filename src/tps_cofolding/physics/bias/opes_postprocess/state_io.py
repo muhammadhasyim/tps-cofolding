@@ -24,6 +24,14 @@ def _biasfactor_line(bias: TorchOPESBias) -> str:
     return f"#! SET biasfactor {bias.biasfactor:g}"
 
 
+def _parse_tps_cofolding_comment(line: str) -> tuple[str, str] | None:
+    """Parse ``# tps_cofolding <key> <value>`` metadata PLUMED IFile ignores."""
+    parts = line.split()
+    if len(parts) < 4 or parts[0] != "#" or parts[1] != "tps_cofolding":
+        return None
+    return parts[2], parts[3]
+
+
 def _state_constant_lines(
     bias: TorchOPESBias,
     *,
@@ -31,13 +39,11 @@ def _state_constant_lines(
 ) -> list[str]:
     if cv_names is None:
         cv_names = [f"cv{i}" for i in range(bias.ndim)]
+    # Only SET keys PLUMED STATE_RFILE consumes (OPESmetad.cpp:605-647).
+    # Extra ``#! SET`` fields abort IFile with "field X was not read".
     lines = [
         f"#! SET action {_action_tag(bias.explore)}",
         _biasfactor_line(bias),
-        f"#! SET kbt {bias.kbt:g}",
-        f"#! SET barrier {bias.barrier:g}",
-        f"#! SET pace {bias.pace}",
-        f"#! SET explore {1 if bias.explore else 0}",
         f"#! SET epsilon {bias.epsilon:g}",
         f"#! SET kernel_cutoff {bias.kernel_cutoff:g}",
         f"#! SET compression_threshold {bias.compression_threshold:g}",
@@ -47,7 +53,6 @@ def _state_constant_lines(
         f"#! SET counter {bias.counter}",
     ]
     if bias.adaptive_sigma:
-        lines.append(f"#! SET adaptive_sigma 1")
         lines.append(f"#! SET adaptive_counter {bias._export_adaptive_counter()}")
         av_cv = bias._export_av_cv()
         av_m2 = bias._export_av_M2()
@@ -55,11 +60,14 @@ def _state_constant_lines(
             lines.append(f"#! SET sigma0_{name} {float(bias.sigma_0[idx].item()):g}")
             lines.append(f"#! SET av_cv_{name} {float(av_cv[idx].item()):g}")
             lines.append(f"#! SET av_M2_{name} {float(av_m2[idx].item()):g}")
-    elif bias.fixed_sigma is not None:
-        lines.append(
-            "#! SET fixed_sigma "
-            + " ".join(f"{float(s):g}" for s in bias.fixed_sigma.detach().cpu().tolist())
-        )
+    # Torch / FES extras. Plain ``#`` comments, not ``#! SET``.
+    lines.extend(
+        [
+            f"# tps_cofolding kbt {bias.kbt:g}",
+            f"# tps_cofolding barrier {bias.barrier:g}",
+            f"# tps_cofolding pace {bias.pace}",
+        ]
+    )
     return lines
 
 
@@ -76,19 +84,20 @@ def dump_plumed_state(
     if cv_names is None:
         cv_names = [f"cv{i}" for i in range(ndim)]
     sigma_labels = [f"sigma_{name}" for name in cv_names]
+    # STATE_RFILE is a STATE block, not KERNELS: PLUMED's IFile reader has
+    # no logweight field and aborts if the header lists a field it does not
+    # consume. logweight belongs on KERNELS dumps only.
     lines: list[str] = [
-        "#! FIELDS time " + " ".join(cv_names + sigma_labels + ["height", "logweight"]),
+        "#! FIELDS time " + " ".join(cv_names + sigma_labels + ["height"]),
         *_state_constant_lines(bias, cv_names=cv_names),
     ]
     state = bias.state_dict()
     for kernel in state.get("kernels", []):
         height = float(kernel["height"])
-        logweight = math.log(max(height, 1e-300))
         row = ["0.0"]
         row += [f"{float(c):.8g}" for c in kernel["center"]]
         row += [f"{float(s):.8g}" for s in kernel["sigma"]]
         row.append(f"{height:.8g}")
-        row.append(f"{logweight:.8g}")
         lines.append(" ".join(row))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -137,6 +146,17 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
                     meta[key] = int(float(val))
                 elif key.startswith(("sigma0_", "av_cv_", "av_M2_")):
                     meta[key] = float(val)
+                else:
+                    try:
+                        meta[key] = float(val)
+                    except ValueError:
+                        meta[key] = val
+        elif line.startswith("# tps_cofolding"):
+            parsed = _parse_tps_cofolding_comment(line)
+            if parsed is not None:
+                key, val = parsed
+                if key == "pace":
+                    meta[key] = int(float(val))
                 else:
                     try:
                         meta[key] = float(val)
