@@ -48,7 +48,22 @@ def align_terminal_coords_for_scoring(
     terminal_coords_ang: np.ndarray,
     references: dict[str, np.ndarray],
 ) -> np.ndarray:
-    """Truncate window-padded terminal coords to match unpadded reference width."""
+    """Truncate window-padded terminal coords to match unpadded reference width.
+
+    Reconciling the two widths by slicing or zero-filling the leading rows is
+    only meaningful when the wider side is the narrower one plus trailing window
+    padding, which is what the all-atom batcher produces. Any other width pair
+    means the two sides index different atoms, and the ``rmsd_to_*`` CVs below
+    compare row ``i`` against row ``i``, so quietly reshaping would return a
+    finite but meaningless distance. Such a pair is rejected instead.
+
+    Raises
+    ------
+    ValueError
+        If the widths differ by anything other than window padding.
+    """
+    from tps_cofolding.backends.boltz.all_atom_batch import ATOMS_PER_WINDOW
+
     terminal = np.asarray(terminal_coords_ang, dtype=np.float64)
     if terminal.ndim == 2:
         terminal = terminal[None]
@@ -58,6 +73,21 @@ def align_terminal_coords_for_scoring(
     n_term = int(terminal.shape[1])
     if n_term == n_ref:
         return terminal
+
+    def _window_padded(n: int) -> int:
+        return ((n - 1) // ATOMS_PER_WINDOW + 1) * ATOMS_PER_WINDOW
+
+    wider, narrower = max(n_term, n_ref), min(n_term, n_ref)
+    if wider != _window_padded(narrower):
+        raise ValueError(
+            f"terminal coords are {n_term} atoms wide and the references are "
+            f"{n_ref}, which is not {narrower} plus window padding "
+            f"({_window_padded(narrower)}). The two sides therefore index "
+            "different atoms, and rmsd_to_* compares row i against row i, so "
+            "reshaping one to fit the other would give a finite but meaningless "
+            "distance. Rebuild the reference caches in the layout the sampler "
+            "emits.",
+        )
     if n_term > n_ref:
         return terminal[:, :n_ref, :]
     padded = np.zeros((terminal.shape[0], n_ref, 3), dtype=np.float64)
