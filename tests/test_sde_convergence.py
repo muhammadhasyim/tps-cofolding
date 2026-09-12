@@ -20,6 +20,7 @@ from pathlib import Path
 import check_sde_convergence as cli
 import numpy as np
 import pytest
+import yaml
 from scipy.special import erfinv
 
 from tps_cofolding.evaluation.fes_histogram import compute_fes_1d
@@ -738,6 +739,163 @@ def test_a_degenerate_grid_is_refused() -> None:
         FesGrid(grid_min=5.0, grid_max=5.0, n_bins=10)
     with pytest.raises(ValueError, match="n_bins must be at least 1"):
         FesGrid(grid_min=0.0, grid_max=1.0, n_bins=0)
+
+
+# --------------------------------------------------------------------------
+# Extraction from a run's CV dump, which needs neither a GPU nor a model
+# --------------------------------------------------------------------------
+
+
+def _write_cv_dump(
+    run_dir: Path,
+    *,
+    stored_cv_names: tuple[str, ...] = ("rmsd_to_state1", "rmsd_to_state2"),
+    n_replicas: int = 3,
+    n_steps: int = 40,
+) -> Path:
+    """A minimal ``all_replicas_cv_dump.json`` in the study's own schema."""
+    rng = np.random.default_rng(SEED)
+    samples = []
+    for replica_idx in range(n_replicas):
+        for mc_step in range(n_steps):
+            samples.append(
+                {
+                    "replica_idx": replica_idx,
+                    "mc_step": mc_step,
+                    "cv": [
+                        float(rng.uniform(0.0, 10.0))
+                        for _ in range(len(stored_cv_names))
+                    ],
+                    "explore_bias_kbt": float(rng.uniform(0.0, 1.0)),
+                    "log_path_weight": float(rng.normal(0.0, 0.5)),
+                    "replica_score_scale": 1.0 - 0.1 * replica_idx,
+                    "tempering_mode": "score",
+                },
+            )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    path = run_dir / cli.CV_DUMP_NAME
+    path.write_text(
+        json.dumps(
+            {
+                "tempering_mode": "score",
+                "stored_cv_names": list(stored_cv_names),
+                "dump_cvs": list(stored_cv_names),
+                "replica_ladder": [
+                    {"replica_idx": i, "bias_scale": 1.0} for i in range(n_replicas)
+                ],
+                "samples": samples,
+            },
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_extraction_uses_the_per_group_pooling_policy(tmp_path: Path) -> None:
+    """A ``per_group`` ladder must reweight as ``opes_r0``, not ``opes_global``.
+
+    The CV dump records ``tempering_mode`` and ``replica_ladder`` but *not*
+    ``bias_sharing``, so a reader that takes the policy from the dump alone lands
+    on ``opes_global`` and hands every rung equal mass -- a wrong FES rather than
+    a noisy one. This pins the policy to the campaign's own ``bias_sharing``.
+    """
+    run_dir = tmp_path / "run"
+    _write_cv_dump(run_dir)
+    values, weights, meta = cli.extract_cv_samples(
+        run_dir,
+        reweight_cv="rmsd_to_state1",
+        burnin_fraction=0.1,
+        bias_sharing="per_group",
+    )
+    assert meta["pooling_policy"] == "opes_r0"
+    assert meta["cv_column"] == 0
+    # opes_r0 keeps only the untempered rung, post burn-in: 40 steps, 10% cut.
+    assert values.size == 36
+    assert values.size == weights.size
+    assert np.all(weights >= 0.0)
+
+    # The same dump read as a global ladder keeps all three rungs, which is the
+    # difference the bias_sharing argument is there to make.
+    _, _, global_meta = cli.extract_cv_samples(
+        run_dir,
+        reweight_cv="rmsd_to_state1",
+        burnin_fraction=0.1,
+        bias_sharing="global",
+    )
+    assert global_meta["pooling_policy"] == "opes_global"
+    assert global_meta["n_samples_reweighted"] == 108
+
+
+def test_extraction_resolves_the_second_cv_column(tmp_path: Path) -> None:
+    """The reweight CV need not be column 0."""
+    run_dir = tmp_path / "run"
+    _write_cv_dump(run_dir)
+    _, _, meta = cli.extract_cv_samples(
+        run_dir,
+        reweight_cv="rmsd_to_state2",
+        burnin_fraction=0.0,
+        bias_sharing="per_group",
+    )
+    assert meta["cv_column"] == 1
+
+
+def test_extraction_refuses_a_cv_that_was_not_dumped(tmp_path: Path) -> None:
+    """No silent fall back to column 0, which would compare the wrong observable.
+
+    ``oneopes._resolve_reweight_cv_index`` does fall back with a warning, which is
+    defensible for a plot but would make this gate report a verdict about a CV
+    nobody asked about.
+    """
+    run_dir = tmp_path / "run"
+    _write_cv_dump(run_dir)
+    with pytest.raises(ValueError, match="is not among the dumped CVs"):
+        cli.extract_cv_samples(
+            run_dir,
+            reweight_cv="d_asp3n_gly7o",
+            burnin_fraction=0.0,
+            bias_sharing="per_group",
+        )
+
+
+def test_extraction_says_which_artifact_is_missing(tmp_path: Path) -> None:
+    """The study swallows CV-dump failures, so the gate must fail loudly here."""
+    with pytest.raises(FileNotFoundError, match=cli.CV_DUMP_NAME):
+        cli.extract_cv_samples(
+            tmp_path / "run",
+            reweight_cv="rmsd_to_state1",
+            burnin_fraction=0.0,
+            bias_sharing="per_group",
+        )
+
+
+def test_the_cell_campaign_pins_both_step_count_keys(tmp_path: Path) -> None:
+    """Patching only ``rollout.n_sde_steps`` would not change what Boltz integrates.
+
+    ``_resolved_n_steps`` reads ``system.diffusion_steps``, and the Boltz
+    stochastic-Heun kernel only rebuilds its schedule when the session has not
+    already built one -- which it always has. Both keys therefore have to move
+    together, and they have to agree, or the run records one count while
+    integrating another.
+    """
+    campaign = {
+        "system": {"diffusion_steps": 64, "boltz_yaml": "data/x.yaml"},
+        "rollout": {"n_sde_steps": 64, "integrator": "stochastic_heun"},
+        "bias": {"kbt": 2.49434},
+        "study": {"fes": {"reweight_cv": "cv", "grid_min": 0.0, "grid_max": 1.0,
+                          "n_bins": 10}},
+    }
+    destination = tmp_path / "campaign.yaml"
+    cli._write_cell_campaign(campaign, n_sde_steps=128, destination=destination)
+
+    patched = yaml.safe_load(destination.read_text(encoding="utf-8"))
+    assert patched["system"]["diffusion_steps"] == 128
+    assert patched["rollout"]["n_sde_steps"] == 128
+    # Everything else survives, including the integrator the cell must keep.
+    assert patched["rollout"]["integrator"] == "stochastic_heun"
+    assert patched["bias"] == campaign["bias"]
+    assert patched["study"] == campaign["study"]
+    # The original is untouched, so the campaign on disk is never rewritten.
+    assert campaign["system"]["diffusion_steps"] == 64
 
 
 # --------------------------------------------------------------------------

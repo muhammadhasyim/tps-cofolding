@@ -207,11 +207,32 @@ def _resolve_cv_column(reweight_cv: str, stored_cv_names: list[str]) -> int:
     return stored_cv_names.index(reweight_cv)
 
 
+def _campaign_bias_sharing(campaign: dict[str, Any]) -> str:
+    """``replicas.bias_sharing``, which decides the valid SNIS pooling policy.
+
+    Read from the campaign and not from the CV dump on purpose:
+    ``compute_all_replicas_cv_dump`` records ``tempering_mode`` and
+    ``replica_ladder`` but *not* ``bias_sharing``, so anything reconstructing
+    the policy from the dump alone silently lands on ``opes_global``. Both gate
+    cells are ``per_group``, whose valid estimator is ``opes_r0``, and pooling
+    them globally would hand every rung equal mass -- a wrong FES, not a noisy
+    one.
+    """
+    replicas = campaign.get("replicas") or {}
+    sharing = replicas.get("bias_sharing")
+    if sharing is None:
+        # Matches resolve_pooling_policy's own default, and is only reached for
+        # a campaign that never set the key.
+        return "global"
+    return str(sharing).strip().lower()
+
+
 def extract_cv_samples(
     run_dir: Path,
     *,
     reweight_cv: str,
     burnin_fraction: float,
+    bias_sharing: str,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Reweight-CV values and importance weights from a completed run.
 
@@ -230,6 +251,9 @@ def extract_cv_samples(
         CV name from ``study.fes.reweight_cv``.
     burnin_fraction :
         Leading fraction of each rung's own ``mc_step`` order to discard.
+    bias_sharing :
+        ``replicas.bias_sharing`` from the campaign; see
+        :func:`_campaign_bias_sharing` for why it cannot come from the dump.
 
     Returns
     -------
@@ -265,8 +289,7 @@ def extract_cv_samples(
     column = _resolve_cv_column(reweight_cv, stored_cv_names)
 
     tempering_mode = dump.get("tempering_mode")
-    bias_sharing = str(dump.get("bias_sharing") or "global")
-    policy = resolve_pooling_policy(tempering_mode, bias_sharing=bias_sharing)
+    policy = resolve_pooling_policy(tempering_mode, bias_sharing=str(bias_sharing))
     ladder = dump.get("replica_ladder") or []
     bias_scale = {
         int(rung["replica_idx"]): float(rung.get("bias_scale", 1.0))
@@ -303,7 +326,7 @@ def extract_cv_samples(
     meta = {
         "pooling_policy": policy,
         "tempering_mode": tempering_mode,
-        "bias_sharing": bias_sharing,
+        "bias_sharing": str(bias_sharing),
         "burnin_fraction": float(burnin_fraction),
         "cv_column": int(column),
         "stored_cv_names": stored_cv_names,
@@ -416,6 +439,7 @@ def run_cell(args: argparse.Namespace) -> int:
         run_dir,
         reweight_cv=str(fes_cfg["reweight_cv"]),
         burnin_fraction=float(fes_cfg.get("burnin_fraction") or 0.0),
+        bias_sharing=_campaign_bias_sharing(campaign),
     )
     meta["campaign_yaml"] = str(campaign_path)
     meta["run_dir"] = str(run_dir)
@@ -455,6 +479,7 @@ def run_extract(args: argparse.Namespace) -> int:
         run_dir,
         reweight_cv=str(fes_cfg["reweight_cv"]),
         burnin_fraction=float(fes_cfg.get("burnin_fraction") or 0.0),
+        bias_sharing=_campaign_bias_sharing(campaign),
     )
     meta["campaign_yaml"] = str(campaign_path)
     meta["run_dir"] = str(run_dir)
