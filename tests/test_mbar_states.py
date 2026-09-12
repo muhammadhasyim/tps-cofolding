@@ -134,6 +134,32 @@ def _log_w_at_rung(row: ReplicaCVSample, rung: dict[str, float]) -> float:
 # --- multi-rung recovery --------------------------------------------------
 
 
+def test_solve_pooled_mbar_torch_matches_numpy() -> None:
+    kappa, cs = 0.5, (1.0, 1.4)
+    rows = _draw_rung(0, cs[0], 800, kappa=kappa, seed=2)
+    rows += _draw_rung(1, cs[1], 800, kappa=kappa, seed=3)
+    ladder = [_rung(0, cs[0]), _rung(1, cs[1])]
+    numpy_result = solve_pooled_mbar(
+        rows,
+        ladder=ladder,
+        bias_kbt_fn=_quadratic_bias_fn(kappa),
+        backend="numpy",
+    )
+    torch_result = solve_pooled_mbar(
+        rows,
+        ladder=ladder,
+        bias_kbt_fn=_quadratic_bias_fn(kappa),
+        backend="torch",
+        device="cpu",
+    )
+    np.testing.assert_allclose(
+        torch_result.free_energies, numpy_result.free_energies, atol=1.0e-8,
+    )
+    np.testing.assert_allclose(
+        torch_result.log_weights, numpy_result.log_weights, atol=1.0e-8,
+    )
+
+
 def test_two_rung_ladder_recovers_the_analytic_free_energy() -> None:
     kappa, cs = 0.5, (1.0, 1.4)
     rows = _draw_rung(0, cs[0], 4000, kappa=kappa, seed=2)

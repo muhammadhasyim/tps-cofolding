@@ -259,3 +259,76 @@ def test_matches_pymbar_when_available() -> None:
     ours = solve_mbar_free_energies(u_kn, n_k).free_energies
     theirs = pymbar.MBAR(u_kn, n_k.astype(int)).f_k
     np.testing.assert_allclose(ours, theirs - theirs[0], atol=1e-6)
+
+
+# --- Torch backend parity -------------------------------------------------
+
+
+def _assert_torch_matches_numpy(
+    u_kn: np.ndarray,
+    n_k: np.ndarray,
+    *,
+    atol: float = 1.0e-8,
+) -> None:
+    """Compare Torch and NumPy solvers on free energies and log weights."""
+    numpy_sol = solve_mbar_free_energies(u_kn, n_k, backend="numpy")
+    torch_sol = solve_mbar_free_energies(u_kn, n_k, backend="torch", device="cpu")
+    np.testing.assert_allclose(
+        torch_sol.free_energies, numpy_sol.free_energies, atol=atol,
+    )
+    numpy_log_w = mbar_log_weights(u_kn, n_k, numpy_sol.free_energies)
+    torch_log_w = mbar_log_weights(
+        u_kn, n_k, torch_sol.free_energies, backend="torch", device="cpu",
+    )
+    np.testing.assert_allclose(torch_log_w, numpy_log_w, atol=atol)
+
+
+def test_torch_backend_matches_numpy_two_state() -> None:
+    u_kn, n_k, _ = _gaussian_states((0.0, 0.9), (1.0, 1.4), 400, seed=29)
+    _assert_torch_matches_numpy(u_kn, n_k)
+
+
+def test_torch_backend_matches_numpy_per_sample_offsets() -> None:
+    u_kn, n_k, _ = _gaussian_states((0.0, 0.9), (1.0, 1.4), 600, seed=17)
+    offsets = np.random.default_rng(2).normal(0.0, 5.0, size=u_kn.shape[1])
+    _assert_torch_matches_numpy(u_kn + offsets[None, :], n_k)
+
+
+def test_torch_backend_matches_numpy_state_permutation() -> None:
+    u_kn, n_k, _ = _gaussian_states((0.0, 0.9, -1.0), (1.0, 1.4, 0.8), 600, seed=23)
+    order = np.array([2, 0, 1])
+    _assert_torch_matches_numpy(u_kn[order], n_k[order])
+
+
+def test_torch_backend_matches_numpy_unsampled_state() -> None:
+    rng = np.random.default_rng(5)
+    x_n = rng.normal(0.0, 1.0, size=2000)
+    u_kn = np.stack([0.5 * x_n**2, 0.5 * ((x_n - 0.4) ** 2) / 1.3**2])
+    n_k = np.array([float(x_n.size), 0.0])
+    _assert_torch_matches_numpy(u_kn, n_k)
+
+
+def test_torch_medium_ladder_is_finite_and_close_to_numpy() -> None:
+    """(K=32, N=4000) smoke: both backends finish and agree, no wall-time bound."""
+    rng = np.random.default_rng(101)
+    n_states, n_samples = 32, 4000
+    n_per = n_samples // n_states
+    mus = rng.normal(0.0, 1.0, size=n_states)
+    sigmas = rng.uniform(0.7, 1.4, size=n_states)
+    x_n = np.concatenate(
+        [rng.normal(mu, sigma, size=n_per) for mu, sigma in zip(mus, sigmas)],
+    )
+    u_kn = np.stack([((x_n - mu) ** 2) / (2.0 * sigma**2) for mu, sigma in zip(mus, sigmas)])
+    n_k = np.full(n_states, n_per, dtype=np.float64)
+    numpy_sol = solve_mbar_free_energies(u_kn, n_k, backend="numpy")
+    torch_sol = solve_mbar_free_energies(u_kn, n_k, backend="torch", device="cpu")
+    assert np.all(np.isfinite(torch_sol.free_energies))
+    np.testing.assert_allclose(
+        torch_sol.free_energies, numpy_sol.free_energies, atol=1.0e-6,
+    )
+
+
+def test_rejects_unknown_mbar_backend() -> None:
+    u_kn, n_k, _ = _gaussian_states((0.0, 0.9), (1.0, 1.4), 40, seed=3)
+    with pytest.raises(ValueError, match="backend"):
+        solve_mbar_free_energies(u_kn, n_k, backend="jax")

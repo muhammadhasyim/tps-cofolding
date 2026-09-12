@@ -17,6 +17,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import (
     fes_reweight_grid,
     fes_reweight_grid_kbt,
 )
+from tps_cofolding.physics.mbar import resolve_mbar_device
 from tps_cofolding.evaluation.tps.replica_config import PATH_TEMPERING_MODES
 from tps_cofolding.physics.bias.opes_postprocess.fes_state import meshgrid_2d
 from tps_cofolding.physics.tilt import PathStatSums
@@ -691,6 +692,7 @@ def compute_replica0_reweight_fes(
     n_blocks: int | None = None,
     log_weights: np.ndarray | None = None,
     apply_burnin: bool = True,
+    device: str | torch.device | None = "auto",
 ) -> dict[str, Any]:
     """Build 1D reweighted FES over ``cv_index`` (paper replica-0 analysis).
 
@@ -725,18 +727,19 @@ def compute_replica0_reweight_fes(
     col = int(cv_index)
     sample_1d = cv[:, col : col + 1]
     grid = np.linspace(float(grid_min), float(grid_max), int(n_bins))
-    grid_t = torch.as_tensor(grid.reshape(-1, 1), dtype=torch.float64)
-    sample_t = torch.as_tensor(sample_1d, dtype=torch.float64)
-    bias_t = torch.as_tensor(bias_kbt, dtype=torch.float64)
+    torch_device = resolve_mbar_device(device)
+    grid_t = torch.as_tensor(grid.reshape(-1, 1), dtype=torch.float64, device=torch_device)
+    sample_t = torch.as_tensor(sample_1d, dtype=torch.float64, device=torch_device)
+    bias_t = torch.as_tensor(bias_kbt, dtype=torch.float64, device=torch_device)
     sig = np.asarray(sigma, dtype=np.float64).reshape(-1)
     if sig.size == 1:
         sig_arr = sig
     else:
         sig_arr = sig[col : col + 1] if col < sig.size else sig[:1]
-    sigma_t = torch.as_tensor(sig_arr, dtype=torch.float64)
+    sigma_t = torch.as_tensor(sig_arr, dtype=torch.float64, device=torch_device)
     period_t = None
     if period is not None:
-        period_t = torch.as_tensor([float(period)], dtype=torch.float64)
+        period_t = torch.as_tensor([float(period)], dtype=torch.float64, device=torch_device)
 
     fes = fes_reweight_grid(
         grid_t,
@@ -802,6 +805,8 @@ def _mbar_pooled_weights(
     sample_epochs: Sequence[int] | None,
     bias_kbt_fn: Any,
     per_replica_bias_kbt_fn: Any = None,
+    backend: str = "auto",
+    device: str | None = "auto",
 ) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
     """Solve MBAR over the retained rows, or explain why it could not be done.
 
@@ -840,6 +845,8 @@ def _mbar_pooled_weights(
             sample_epochs=epochs,
             bias_kbt_fn=bias_kbt_fn,
             per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
+            backend=backend,
+            device=device,
         )
     except (MissingPathStatistics, ValueError) as exc:
         return None, {}, str(exc)
@@ -866,6 +873,8 @@ def mbar_analysis_log_weights(
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: Any = None,
     per_replica_bias_kbt_fn: Any = None,
+    backend: str = "auto",
+    device: str | None = "auto",
 ) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
     """Base-measure log weights from the expanded-ensemble / MBAR kernel.
 
@@ -887,6 +896,8 @@ def mbar_analysis_log_weights(
         sample_epochs=sample_epochs,
         bias_kbt_fn=bias_kbt_fn,
         per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
+        backend=backend,
+        device=device,
     )
 
 
@@ -911,6 +922,8 @@ def write_pooled_reweight_fes(
     per_replica_bias_kbt_fn: Any = None,
     adiabaticity: Mapping[str, Any] | None = None,
     bias_sharing: str = "global",
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
 ) -> dict[str, Any] | None:
     """Write canonical pooled (or replica-0) 1-D reweight FES JSON.
 
@@ -974,6 +987,8 @@ def write_pooled_reweight_fes(
             sample_epochs=sample_epochs,
             bias_kbt_fn=bias_kbt_fn,
             per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
+            backend=backend,
+            device=None if device is None else str(device),
         )
     elif estimator == "opes":
         policy = resolve_pooling_policy(mode, bias_sharing=bias_sharing)
@@ -1036,6 +1051,7 @@ def write_pooled_reweight_fes(
         period=float(period) if period is not None else None,
         log_weights=path_log_w,
         apply_burnin=apply_burnin,
+        device=device,
     )
     try:
         fes_summary.update(

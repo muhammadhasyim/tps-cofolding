@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from tps_cofolding.evaluation.tps.oneopes_fes import Replica0Sample, compute_replica0_reweight_fes
@@ -50,3 +51,22 @@ def test_reweight_fes_nonflat_for_psi_only_samples() -> None:
     )
     fes = out["fes_kbt"]
     assert float(fes.max() - fes.min()) > 0.1
+
+
+def test_reweight_fes_device_cpu_matches_default() -> None:
+    samples = [
+        Replica0Sample(mc_step=i, cv=(float(x),), explore_bias_kbt=0.1 * float(i))
+        for i, x in enumerate([-2.0, -1.0, 0.0, 0.5, 1.2, 2.0])
+    ]
+    kwargs = dict(
+        cv_index=0,
+        kbt=2.4943398,
+        sigma=0.2,
+        grid_min=-3.0,
+        grid_max=3.0,
+        n_bins=21,
+        burnin_fraction=0.0,
+    )
+    default = compute_replica0_reweight_fes(samples, **kwargs)
+    on_cpu = compute_replica0_reweight_fes(samples, device="cpu", **kwargs)
+    np.testing.assert_allclose(on_cpu["fes_kbt"], default["fes_kbt"], rtol=1.0e-10)

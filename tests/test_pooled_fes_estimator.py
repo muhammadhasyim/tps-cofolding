@@ -99,6 +99,16 @@ def _write(tmp_path: Path, rows, **kwargs) -> dict:
 # --- the default must not move --------------------------------------------
 
 
+def test_write_pooled_reweight_fes_accepts_device(tmp_path: Path) -> None:
+    rows, _ = _ladder_rows()
+    other = tmp_path / "default"
+    other.mkdir()
+    cpu = _write(tmp_path, rows, device="cpu")
+    default = _write(other, rows)
+    finite = np.isfinite(cpu["fes_kbt"]) & np.isfinite(default["fes_kbt"])
+    np.testing.assert_allclose(cpu["fes_kbt"][finite], default["fes_kbt"][finite], rtol=1.0e-10)
+
+
 def test_default_estimator_is_per_replica(tmp_path: Path) -> None:
     rows, _ = _ladder_rows()
     summary = _write(tmp_path, rows)
@@ -171,6 +181,81 @@ def test_adiabaticity_rides_along(tmp_path: Path) -> None:
         tmp_path, rows, estimator="mbar", replica_ladder=ladder, adiabaticity=report,
     )
     assert summary["adiabaticity"] == report
+
+
+# --- multi-CV dumps against a lower-dimensional bias ----------------------
+
+
+def _rows_with_wide_cv(
+    replica_idx: int, c: float, n: int, *, seed: int,
+) -> list[ReplicaCVSample]:
+    """Rows whose ``cv`` is six wide, as ``study.fes.dump_cvs`` produces.
+
+    The first two columns are the bias CVs; the rest are dump-only extras.
+    """
+    rng = np.random.default_rng(seed)
+    base = _rows(replica_idx, c, n, seed=seed)
+    extras = rng.normal(0.0, 1.0, size=(n, 4))
+    return [
+        ReplicaCVSample(
+            **{
+                **row.__dict__,
+                "cv": (row.cv[0], 0.3 * row.cv[0], *(float(v) for v in extra)),
+            },
+        )
+        for row, extra in zip(base, extras, strict=True)
+    ]
+
+
+def test_mbar_survives_a_six_cv_dump_with_a_two_dim_bias(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The MEK1 long-run failure, end to end.
+
+    Six dumped CVs against a two-dimensional bias used to raise inside
+    ``batch_evaluate``; ``_mbar_fes_kwargs`` logged it and dropped the epoch
+    inputs, so MBAR either fell back or quietly ran single-epoch. The estimator
+    must now stay MBAR with no fallback reason and no warning.
+    """
+    rows = _rows_with_wide_cv(0, 1.0, 400, seed=11) + _rows_with_wide_cv(
+        1, 1.3, 400, seed=12,
+    )
+    ladder = [_rung(0, 1.0), _rung(1, 1.3)]
+
+    root = tmp_path / "run"
+    root.mkdir()
+    for index, shift in enumerate((0.0, 0.4)):
+        bias = TorchOPESBias(
+            ndim=2, kbt=1.0, barrier=5.0, biasfactor=10.0, device="cpu",
+        )
+        bias._add_kernel(  # noqa: SLF001
+            torch.tensor([shift, 0.0], dtype=torch.float64),
+            torch.tensor([0.5, 0.5], dtype=torch.float64),
+            1.0,
+        )
+        write_bias_epoch_snapshot(bias, root, epoch_index=index, mc_step=200 * index)
+
+    epoch_inputs = epoch_reweight_inputs(rows, root)
+    assert "bias_kbt_fn" in epoch_inputs, "test needs >= 2 discovered epochs"
+
+    with caplog.at_level("WARNING"):
+        summary = _write(
+            tmp_path,
+            rows,
+            estimator="mbar",
+            replica_ladder=ladder,
+            **epoch_inputs,
+        )
+
+    assert summary["estimator"] == "mbar"
+    assert summary.get("estimator_fallback_reason") is None
+    assert summary["mbar_n_states"] == 4  # 2 rungs x 2 epochs
+    assert np.all(np.isfinite(summary["mbar_free_energies_kbt"]))
+    assert not [
+        record.getMessage()
+        for record in caplog.records
+        if "must match" in record.getMessage()
+    ]
 
 
 # --- falling back ---------------------------------------------------------

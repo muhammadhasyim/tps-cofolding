@@ -394,11 +394,14 @@ def solve_pooled_mbar(
     per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
     tol: float = 1e-11,
     max_iter: int = 1000,
+    backend: str = "auto",
+    device: str | None = "auto",
 ) -> MBARPooledResult:
     """Solve MBAR over the ``(rung, epoch)`` states and weight to the base state.
 
     See :func:`build_reduced_potential_matrix` for the arguments and
-    :class:`MBARPooledResult` for what comes back.
+    :class:`MBARPooledResult` for what comes back. ``backend`` / ``device``
+    are forwarded to :func:`~tps_cofolding.physics.mbar.solve_mbar_free_energies`.
     """
     states = build_reduced_potential_matrix(
         rows,
@@ -408,9 +411,20 @@ def solve_pooled_mbar(
         per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
     )
     solution = solve_mbar_free_energies(
-        states.u_kn, states.n_k, tol=tol, max_iter=max_iter,
+        states.u_kn,
+        states.n_k,
+        tol=tol,
+        max_iter=max_iter,
+        backend=backend,
+        device=device,
     )
-    log_w = mbar_log_weights(states.u_kn, states.n_k, solution.free_energies)
+    log_w = mbar_log_weights(
+        states.u_kn,
+        states.n_k,
+        solution.free_energies,
+        backend=backend,
+        device=device,
+    )
     overlap = mbar_overlap_matrix(states.u_kn, states.n_k, solution.free_energies)
     return MBARPooledResult(
         log_weights=log_w,
@@ -429,6 +443,8 @@ def mbar_pooled_log_weights(
     sample_epochs: Sequence[int] | None = None,
     bias_kbt_fn: BiasKbtFn | None = None,
     per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
+    backend: str = "auto",
+    device: str | None = "auto",
 ) -> np.ndarray:
     """Base-state ``log w_n``, a drop-in for the per-replica pooled weights."""
     return solve_pooled_mbar(
@@ -437,6 +453,8 @@ def mbar_pooled_log_weights(
         sample_epochs=sample_epochs,
         bias_kbt_fn=bias_kbt_fn,
         per_replica_bias_kbt_fn=per_replica_bias_kbt_fn,
+        backend=backend,
+        device=device,
     ).log_weights
 
 

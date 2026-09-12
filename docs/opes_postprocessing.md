@@ -69,6 +69,32 @@ For **TPS eval**, set ``bias.pace: 1`` (deposit every MC step). Primary FES is w
 
 Explore-mode campaigns (`opes.mode: explore`) must **not** use `F ≈ −V/(γ−1)` (convergence-only identity).
 
+## FES-four plotter performance
+
+`scripts/plot_shoot_edm_four_fes.py` is the four-estimator figure used on MEK1
+long runs. Inside one run, STATE journal, sample SNIS/all-rung 1-D writes, and
+MBAR overlap on a 3-worker thread pool (`--intra-workers 3`).
+
+| Estimator | Data | Device | Cache |
+|-----------|------|--------|-------|
+| **Journal STATE** (SNIS / MBAR / vanilla heights) | Unmerged deposit mixture, not the live bank | Torch/CUDA `journal_kernel_fes_2d` + `journal_kernel_fes_1d` (`--device auto`) | None; scout grid `--kernel-scout-bins` may skip the refine pass |
+| **Live STATE** (`FES_from_State`) | Checkpoint OPES bank | Bank is copied to `--device auto` (CUDA when present); CPU `_kernel_sum_cpu` stays the golden test | None |
+| **Sample SNIS / all-rung** | Pooled dump weights + 1-D reweight KDE | `fes_reweight_grid_kbt` on the same plot device | None |
+| **MBAR** | Analytic `u_kn` from path sums; Tan/Shirts–Chodera Φ | Torch `logsumexp` on the `(K, N)` matrix (`backend=auto`); SciPy L-BFGS-B for the quasi-Newton step | `--reuse` reloads matching `mbar_log_weights.npz` |
+
+Journal STATE SNIS is not live-bank `FES_from_State`: merge / zed / cutoff
+differ, so the plotter must not route journal heights through `replay_deposits`.
+`--parallel N` process-maps multiple run directories.
+
+Stage timings: `scripts/bench_fes_four.py` (journal 2-D / 1-D, MBAR NumPy vs
+Torch, live STATE; `--full-plot` is optional). On the MEK1 replay journal
+(~5.1k deposits, 160×160, L40S) Torch/CUDA journal 2-D was **5.9×** vs NumPy
+(`outputs/analysis/fes_four_bench.json`). Target: GPU journal ≥5× vs NumPy;
+STATE ΔF ≤ 0.05 kBT vs the NumPy reference (parity tests pin rtol 1e-5).
+MBAR Torch should be ≥3× vs NumPy on a MEK1-scale `(K, N)` matrix; if the
+speedup is smaller, L-BFGS iteration count (not the GEMM) dominates and the
+bench records `mbar_speedup_note`.
+
 ## OneOPES pooled estimators (eval)
 
 For tempered MW / path-tempering cells the sample log-factor is

@@ -223,7 +223,9 @@ def fes_reweight_block_average(
     if blocks_num < 2:
         raise ValueError(f"too few samples ({n}) for {n_blocks} blocks")
 
-    block_logweight = torch.zeros(blocks_num, dtype=torch.float64)
+    block_logweight = torch.zeros(
+        blocks_num, dtype=torch.float64, device=sample_cv.device,
+    )
     block_fes: list[torch.Tensor] = []
     start = n % stride
     it = 0
