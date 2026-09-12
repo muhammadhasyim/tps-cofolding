@@ -10,15 +10,39 @@ or from ``rmsd_by_state.npy`` via ``score_confornet_transfer_ladder.py``.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
 import yaml
 
+from ablation_5x11_campaigns import (
+    CONFORNET_DUMP_CVS,
+    DEFAULT_KBT,
+    ablation_cell_name,
+    ablation_header,
+    ablation_yaml_path,
+    apply_ablation_overlays,
+    apply_iid_arm,
+    apply_single_rung_opes,
+    expand_mw_ladder_to_n_walkers,
+    stamp_composite_ladder,
+    write_campaign_yaml,
+)
+from ablation_matrix import OF3P_TARGETS
 from tps_cofolding.evaluation.confornet_transfer_ladder import load_ladder
 from tps_cofolding.paths import repo_root
 
 SCORE_LADDER = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6)
+# Measured on PF0708 by scripts/measure_of3p_tempering_ramp.py against the
+# production 139-rung ladder; see docs/score_tempering_reweighting.md. The
+# inherited exponent survives; the floor is what OF3p's 12.7 log-sigma span
+# needs. At the native floor c stays under 0.1 until step 104 of 200.
+ABLATION_SCHEDULE_POWER_DEFAULT = 2.0
+ABLATION_TEMPERING_SIGMA_MIN_DEFAULT = 160.0
+ABLATION_CONFORNET_GRID_MAX = 10.0
+ABLATION_CONFORNET_SIGMA = 0.12
+ABLATION_GENERATOR = "scripts/generate_transfer_ladder_campaigns.py"
 
 
 def _query_sequence(query_json: Path) -> str:
@@ -188,10 +212,254 @@ def _write_campaign(path: Path, *, tid: str, group: str, grid_max: float, sigma:
     path.write_text(header + yaml.safe_dump(campaign, sort_keys=False), encoding="utf-8")
 
 
+def _ablation_adjoint_sde(
+    *,
+    schedule_power: float,
+    tempering_sigma_min: float | None,
+) -> dict:
+    """Build the ConforNet ``adjoint_sde`` block carrying the measured ramp.
+
+    Both knobs stay generator parameters so a re-measurement never means editing
+    30 YAMLs by hand. ``sigma_max`` is intentionally absent: the existing
+    transfer-ladder campaigns set ``sigma_max: 1.0``, a Boltz-scale ceiling that
+    would zero the ramp over almost the whole 2560→0.0077 OF3p schedule and
+    leave tempering active only in the last fifth of the trajectory.
+
+    Parameters
+    ----------
+    schedule_power
+        Exponent of the log-sigma tempering ramp (dimensionless).
+    tempering_sigma_min
+        Floor (same units as the OF3p sigma schedule) where ``c`` hits 1.
+        ``None`` omits the key so the kernel builder uses the native floor.
+
+    Returns
+    -------
+    dict
+        ``adjoint_sde`` mapping.
+    """
+    block: dict = {
+        "schedule_type": "geometric",
+        "schedule_power": float(schedule_power),
+    }
+    if tempering_sigma_min is not None:
+        block["tempering_sigma_min"] = float(tempering_sigma_min)
+    return block
+
+
+def _confornet_ablation_base(
+    *,
+    tid: str,
+    grid_max: float,
+    sigma: float,
+    schedule_power: float,
+    tempering_sigma_min: float | None,
+) -> dict:
+    """Two-plane ConforNet campaign used as the parent of all five methods."""
+    cvs = list(CONFORNET_DUMP_CVS)
+    return {
+        "name": f"oneopes_confornets_{tid}_ablation",
+        "system": {
+            "benchmark": "confornets",
+            "boltz_yaml": f"data/boltz_yamls/confornets/{tid}.yaml",
+            "boltz_prep_dir": "cache/boltz_prep/confornets",
+            "diffusion_steps": 200,
+            "recycling_steps": 3,
+            "energy_backend": "none",
+            "boltz_compile": True,
+            "boltz_compile_mode": "reduce-overhead",
+        },
+        "rollout": {"n_sde_steps": 200, "integrator": "reverse_sde_euler", "recycling_steps": 3},
+        "adjoint_sde": _ablation_adjoint_sde(
+            schedule_power=schedule_power,
+            tempering_sigma_min=tempering_sigma_min,
+        ),
+        "study": {
+            "seed": 20260816,
+            "target_id": tid,
+            "target_group": "membrane",
+            "num_recycles": 3,
+            "model_id": "of3p_confornet_pf0708",
+            "of3p_query_json": f"data/of3p_queries/confornets/{tid}.json",
+            "of3p_batch_cache": f"cache/of3p_batches/confornets/{tid}",
+            "reshuffle_prob": 0.35,
+            "move_schedule": "composed",
+            "shoot_min_frac": 0.0,
+            "native_cache_dir": "cache/bm_targets/confornets",
+            "reference_states": {"state1": f"{tid}_state1", "state2": f"{tid}_state2"},
+            "fes": {
+                "reweight_cv": "rmsd_to_state1",
+                "cv_names": list(cvs),
+                "dump_cvs": list(cvs),
+                "dump_grid_min": [0.0, 0.0],
+                "dump_grid_max": [grid_max, grid_max],
+                "dump_n_bins": [80, 80],
+                "dump_sigma": [sigma, sigma],
+                "grid_min": 0.0,
+                "grid_max": grid_max,
+                "n_bins": 100,
+                "burnin_fraction": 0.1,
+                "model_fes": {
+                    "tempering_mode": "score",
+                    "burnin_fraction": 0.1,
+                    "profiles_1d": [
+                        {
+                            "cv": "rmsd_to_state1",
+                            "grid_min": 0.0,
+                            "grid_max": grid_max,
+                            "n_bins": 100,
+                            "sigma": sigma,
+                        },
+                        {
+                            "cv": "rmsd_to_state2",
+                            "grid_min": 0.0,
+                            "grid_max": grid_max,
+                            "n_bins": 100,
+                            "sigma": sigma,
+                        },
+                    ],
+                    "profiles_2d": [
+                        {
+                            "cvs": list(cvs),
+                            "grid_min": [0.0, 0.0],
+                            "grid_max": [grid_max, grid_max],
+                            "n_bins": [80, 80],
+                            "sigma": [sigma, sigma],
+                            "label": "state_plane",
+                        }
+                    ],
+                },
+            },
+        },
+        "bias": {
+            "engine": "torch",
+            "method": "opes_explore",
+            "kbt": DEFAULT_KBT,
+            "pace": 50,
+            "cvs": list(cvs),
+            "params": {
+                "barrier": 40.0,
+                "biasfactor": 8.0,
+                "sigma": [sigma, sigma],
+                "sigma_min": [0.05, 0.05],
+            },
+        },
+        "replicas": {
+            "mode": "mw",
+            "exchange_interval": 1,
+            "configs": [{"kbt": DEFAULT_KBT, "score_scale": s} for s in SCORE_LADDER],
+        },
+    }
+
+
+def write_confornet_ablation_cells(
+    root: Path,
+    *,
+    schedule_power: float,
+    tempering_sigma_min: float | None,
+    dry_run: bool = False,
+) -> None:
+    """Emit 30 ConforNet ablation YAMLs (6 targets × 5 methods).
+
+    Side effects
+    ------------
+    Writes under ``data/campaigns/studies/ablation_5x11/``. Does not rewrite
+    the TM_0287v2 transfer-ladder campaigns produced by :func:`_write_campaign`.
+    """
+    floor = "native" if tempering_sigma_min is None else f"{tempering_sigma_min}"
+    extra = (
+        f"tempering ramp: adjoint_sde.schedule_power={schedule_power}, "
+        f"tempering_sigma_min={floor} (measured on PF0708; see "
+        "docs/score_tempering_reweighting.md)"
+    )
+    for tid in OF3P_TARGETS:
+        base = _confornet_ablation_base(
+            tid=tid,
+            grid_max=ABLATION_CONFORNET_GRID_MAX,
+            sigma=ABLATION_CONFORNET_SIGMA,
+            schedule_power=schedule_power,
+            tempering_sigma_min=tempering_sigma_min,
+        )
+        cells: list[tuple[str, dict]] = []
+
+        for kernel, method in (
+            ("opes_explore", "composite_explore"),
+            ("opes_metad", "composite_metad"),
+        ):
+            doc = copy.deepcopy(base)
+            doc["replicas"]["configs"] = expand_mw_ladder_to_n_walkers(
+                doc["replicas"]["configs"],
+            )
+            doc["bias"]["method"] = kernel
+            stamp_composite_ladder(doc, kernel_method=kernel)
+            apply_ablation_overlays(doc, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+            doc["name"] = ablation_cell_name(tid, method)
+            cells.append((method, doc))
+
+        for method in ("opes_metad", "opes_explore"):
+            doc = apply_single_rung_opes(copy.deepcopy(base), method=method)
+            apply_ablation_overlays(doc, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+            doc["name"] = ablation_cell_name(tid, method)
+            cells.append((method, doc))
+
+        iid = apply_iid_arm(copy.deepcopy(base))
+        apply_ablation_overlays(iid, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+        iid["name"] = ablation_cell_name(tid, "iid")
+        cells.append(("iid", iid))
+
+        for method, doc in cells:
+            dest = ablation_yaml_path(tid, method, repo_root=root)
+            header = ablation_header(ABLATION_GENERATOR, tid, method, extra=extra)
+            if dry_run:
+                print(f"DRY_RUN would write {dest}")
+                continue
+            write_campaign_yaml(dest, header, doc)
+            print(f"wrote {dest.relative_to(root)}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument(
+        "--schedule-power",
+        type=float,
+        default=ABLATION_SCHEDULE_POWER_DEFAULT,
+        help=(
+            "Exponent of the log-sigma tempering ramp on ConforNet ablation "
+            "cells. Lowering it flattens the high-sigma roll-off the ramp "
+            "exists to provide; prefer raising --tempering-sigma-min instead."
+        ),
+    )
+    parser.add_argument(
+        "--tempering-sigma-min",
+        type=float,
+        default=ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
+        help=(
+            "Sigma at and below which the ramp saturates at c=1, so raising it "
+            "lifts c over the bulk of the trajectory. The key is omitted when "
+            "unset, which leaves the native schedule floor."
+        ),
+    )
+    parser.add_argument(
+        "--skip-ablation",
+        action="store_true",
+        help="Write only the TM_0287v2 transfer-ladder campaigns.",
+    )
+    parser.add_argument(
+        "--ablation-only",
+        action="store_true",
+        help="Write only the 5x11 ConforNet ablation cells; leave the TM_0287v2 files untouched.",
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
     root = repo_root()
+    if args.ablation_only:
+        write_confornet_ablation_cells(
+            root,
+            schedule_power=args.schedule_power,
+            tempering_sigma_min=args.tempering_sigma_min,
+            dry_run=args.dry_run,
+        )
+        return 0
     for rung in load_ladder():
         src = root / rung.query_json
         if not src.is_file():
@@ -222,6 +490,13 @@ def main() -> int:
         print(f"wrote {boltz.relative_to(root)}")
         print(f"wrote {manifest.relative_to(root)}")
         print(f"wrote {campaign.relative_to(root)}")
+    if not args.skip_ablation:
+        write_confornet_ablation_cells(
+            root,
+            schedule_power=args.schedule_power,
+            tempering_sigma_min=args.tempering_sigma_min,
+            dry_run=args.dry_run,
+        )
     return 0
 
 

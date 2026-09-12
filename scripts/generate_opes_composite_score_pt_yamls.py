@@ -12,9 +12,22 @@ score-PT composite checkpoints into these roots.
 from __future__ import annotations
 
 import argparse
+import copy
 from pathlib import Path
 
 import yaml
+
+from ablation_5x11_campaigns import (
+    ablation_cell_name,
+    ablation_header,
+    ablation_yaml_path,
+    apply_ablation_overlays,
+    apply_iid_arm,
+    apply_single_rung_opes,
+    dump_cvs_for_boltz_target,
+    expand_mw_ladder_to_n_walkers,
+    write_campaign_yaml,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDIES = ROOT / "data" / "campaigns" / "studies"
@@ -121,6 +134,86 @@ def convert(doc: dict, *, system: str, variant: str, kernel_method: str) -> dict
     return doc
 
 
+def _load_study(name: str) -> dict:
+    with (STUDIES / name).open() as fh:
+        doc = yaml.safe_load(fh)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{name} did not parse to a mapping")
+    return doc
+
+
+def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
+    """Emit the five ablation arms for one Boltz target under ``ablation_5x11/``.
+
+    The historical composite files under ``data/campaigns/studies/`` are
+    written by :func:`main` and are not touched here.
+
+    Parameters
+    ----------
+    system
+        Key in ``SOURCE_BY_SYSTEM`` (``chignolin``, ``mek1``, ...).
+    dry_run
+        Print destination paths without writing.
+
+    Side effects
+    ------------
+    Writes five YAML files under ``data/campaigns/studies/ablation_5x11/``.
+    """
+    explore_src, metad_src = SOURCE_BY_SYSTEM[system]
+    explore_doc = _load_study(explore_src)
+    metad_doc = _load_study(metad_src)
+    dump_cvs = dump_cvs_for_boltz_target(system, metad_doc)
+    generator = "scripts/generate_opes_composite_score_pt_yamls.py"
+
+    for variant, src_doc, kernel, method in (
+        ("explore", explore_doc, "opes_explore", "composite_explore"),
+        ("metad", metad_doc, "opes_metad", "composite_metad"),
+    ):
+        doc = copy.deepcopy(src_doc)
+        replicas = doc.setdefault("replicas", {})
+        replicas["configs"] = expand_mw_ladder_to_n_walkers(replicas.get("configs") or [])
+        converted = convert(doc, system=system, variant=variant, kernel_method=kernel)
+        apply_ablation_overlays(converted, family="boltz", dump_cvs=dump_cvs)
+        converted["name"] = ablation_cell_name(system, method)
+        dest = ablation_yaml_path(system, method, repo_root=ROOT)
+        header = ablation_header(
+            generator,
+            system,
+            method,
+            extra=f"composite {variant}; 148-walker parity",
+        )
+        if dry_run:
+            print(f"DRY_RUN would write {dest}")
+            continue
+        write_campaign_yaml(dest, header, converted)
+        print(f"wrote {dest}")
+
+    for src_doc, method in (
+        (metad_doc, "opes_metad"),
+        (explore_doc, "opes_explore"),
+    ):
+        doc = apply_single_rung_opes(copy.deepcopy(src_doc), method=method)
+        apply_ablation_overlays(doc, family="boltz", dump_cvs=dump_cvs)
+        doc["name"] = ablation_cell_name(system, method)
+        dest = ablation_yaml_path(system, method, repo_root=ROOT)
+        header = ablation_header(generator, system, method)
+        if dry_run:
+            print(f"DRY_RUN would write {dest}")
+            continue
+        write_campaign_yaml(dest, header, doc)
+        print(f"wrote {dest}")
+
+    iid = apply_iid_arm(copy.deepcopy(metad_doc))
+    apply_ablation_overlays(iid, family="boltz", dump_cvs=dump_cvs)
+    iid["name"] = ablation_cell_name(system, "iid")
+    dest = ablation_yaml_path(system, "iid", repo_root=ROOT)
+    if dry_run:
+        print(f"DRY_RUN would write {dest}")
+    else:
+        write_campaign_yaml(dest, ablation_header(generator, system, "iid"), iid)
+        print(f"wrote {dest}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -130,6 +223,11 @@ def main() -> None:
         choices=sorted(SOURCE_BY_SYSTEM),
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--skip-ablation",
+        action="store_true",
+        help="Write only the historical composite pair; skip ablation_5x11 cells.",
+    )
     args = parser.parse_args()
 
     for system in args.systems:
@@ -162,6 +260,8 @@ def main() -> None:
                 fh.write(header)
                 yaml.safe_dump(converted, fh, sort_keys=False, default_flow_style=False)
             print(f"wrote {dst} ({n_rungs} rungs, observation_steps={obs})")
+        if not args.skip_ablation:
+            write_boltz_ablation_cells(system, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

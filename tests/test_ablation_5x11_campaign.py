@@ -1,0 +1,436 @@
+"""Generated 5-method × 11-target ablation campaign YAMLs.
+
+The Slurm array reads paths from ``scripts/ablation_matrix.py``. The two
+existing generators must keep writing their historical files byte-identically
+and also emit the 55 ablation cells under ``data/campaigns/studies/ablation_5x11/``.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ablation_5x11_campaigns import PF0708_PATH_QUADRATIC
+from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, all_cells
+from generate_transfer_ladder_campaigns import (
+    ABLATION_SCHEDULE_POWER_DEFAULT,
+    ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
+    _ablation_adjoint_sde,
+)
+from tps_cofolding.evaluation.tps.oneopes_cv_dump import validate_dump_cvs_known
+from tps_cofolding.evaluation.tps.replica_config import (
+    replica_configs_from_campaign,
+    validate_mw_config,
+)
+from tps_cofolding.evaluation.tps.tempering_ladder import adjacent_score_rung_kl
+from tps_cofolding.evaluation.tps.tempering_ramp import (
+    USABLE_ACCEPTANCE_BAND,
+    swap_acceptance_from_kl,
+)
+from tps_cofolding.evaluation.tps.studies.oneopes import (
+    main as oneopes_main,
+    validate_no_bias_campaign,
+    validate_round_schedule,
+)
+from tps_cofolding.physics.bias.factory import NO_BIAS_METHOD, bias_config_from_campaign
+
+ROOT = Path(__file__).resolve().parents[1]
+STUDIES = ROOT / "data" / "campaigns" / "studies"
+ABLATION_DIR = STUDIES / "ablation_5x11"
+COMPOSITE_GENERATOR = ROOT / "scripts" / "generate_opes_composite_score_pt_yamls.py"
+TRANSFER_GENERATOR = ROOT / "scripts" / "generate_transfer_ladder_campaigns.py"
+
+ABLATION_N_WALKERS = 148
+BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
+BOLTZ_LIGAND_DUMP_CVS = (
+    "ligand_rmsd",
+    "ligand_pocket_dist",
+    "ligand_contacts",
+    "rmsd_to_bound",
+    "ligand_theta",
+    "ligand_phi",
+)
+CONFORNET_DUMP_CVS = ("rmsd_to_state1", "rmsd_to_state2")
+MEK1_OCCUPANCY_FREEZE = {
+    "enabled": True,
+    "n_bins": 80,
+    "r0_threshold": 0.75,
+    "all_rung_threshold": 0.15,
+    "check_interval": 1,
+}
+COMPOSITE_ONLY_PARAMS = (
+    "score_scales",
+    "noise_scales",
+    "kernel_method",
+    "multithermal_temp_max",
+    "multithermal_start_replica",
+)
+EXISTING_COMPOSITE_STEMS = (
+    "oneopes_chignolin_opes_composite_pt_explore.yaml",
+    "oneopes_chignolin_opes_composite_pt_metad.yaml",
+    "oneopes_cryptic_opes_composite_pt_explore.yaml",
+    "oneopes_cryptic_opes_composite_pt_metad.yaml",
+    "oneopes_kinase_dfg_opes_composite_pt_explore.yaml",
+    "oneopes_kinase_dfg_opes_composite_pt_metad.yaml",
+    "oneopes_mdd_1a9u_opes_composite_pt_explore.yaml",
+    "oneopes_mdd_1a9u_opes_composite_pt_metad.yaml",
+    "oneopes_mek1_fzc_opes_composite_pt_explore.yaml",
+    "oneopes_mek1_fzc_opes_composite_pt_metad.yaml",
+)
+EXISTING_TRANSFER_CAMPAIGNS = (
+    "oneopes_confornets_TM_0287v2_score_tempering.yaml",
+    "oneopes_confornets_TT_C0976_score_tempering.yaml",
+    "oneopes_confornets_CYME_CMD148C_out_score_tempering.yaml",
+    "oneopes_confornets_wlaB_out_score_tempering.yaml",
+    "oneopes_confornets_P60338_score_tempering.yaml",
+)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _snapshot(paths: list[Path]) -> dict[str, str]:
+    return {str(path): _sha256(path) for path in paths if path.is_file()}
+
+
+def _run_generator(script: Path, extra: list[str] | None = None) -> None:
+    cmd = [sys.executable, str(script), *(extra or [])]
+    subprocess.run(cmd, check=True, cwd=ROOT, capture_output=True, text=True)
+
+
+def _existing_composite_paths() -> list[Path]:
+    return [STUDIES / name for name in EXISTING_COMPOSITE_STEMS]
+
+
+def _existing_transfer_paths() -> list[Path]:
+    return [STUDIES / name for name in EXISTING_TRANSFER_CAMPAIGNS]
+
+
+def _load_cell(cell) -> dict:
+    path = ROOT / cell.yaml_path
+    assert path.is_file(), f"missing ablation YAML {path}"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(doc, dict), path
+    return doc
+
+
+def _native_boltz_dump_cvs(target: str) -> list[str]:
+    """Dump CVs the existing composite campaign actually evaluates."""
+    slug = TARGET_SLUGS[target]
+    suffix = METHOD_YAML_SUFFIX["composite_metad"]
+    src = STUDIES / f"oneopes_{slug}_{suffix}.yaml"
+    doc = yaml.safe_load(src.read_text(encoding="utf-8"))
+    return [str(name) for name in doc["study"]["fes"]["dump_cvs"]]
+
+
+def test_expand_score_ladder_reaches_148_walkers_and_keeps_endpoints() -> None:
+    """Shorter Boltz ladders are interpolated, not hand-edited, onto 148 slots."""
+    from ablation_5x11_campaigns import expand_mw_ladder_to_n_walkers
+
+    src = [
+        {"kbt": 2.49434, "score_scale": 1.0, "bias_scale": 1.0, "n_walkers": 10},
+        {"kbt": 2.49434, "score_scale": 0.925, "bias_scale": 1.0},
+        {"kbt": 2.49434, "score_scale": 0.85, "bias_scale": 1.0},
+    ]
+    out = expand_mw_ladder_to_n_walkers(src, n_walkers=148, r0_walkers=10)
+    assert len(out) == 139
+    assert int(out[0]["n_walkers"]) == 10
+    assert sum(int(row.get("n_walkers", 1)) for row in out) == 148
+    assert float(out[0]["score_scale"]) == pytest.approx(1.0)
+    assert float(out[-1]["score_scale"]) == pytest.approx(0.85)
+    assert expand_mw_ladder_to_n_walkers(out, n_walkers=148, r0_walkers=10) == out
+
+
+def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
+    from ablation_5x11_campaigns import (
+        COMPOSITE_ONLY_PARAM_KEYS,
+        apply_iid_arm,
+        apply_single_rung_opes,
+    )
+
+    src = {
+        "bias": {
+            "engine": "torch",
+            "method": "opes_composite",
+            "kbt": 2.4943398,
+            "pace": 1,
+            "cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+            "params": {
+                "barrier": 250.0,
+                "kernel_method": "opes_metad",
+                "multithermal_start_replica": 4,
+                "sigma": [0.05, 0.02],
+            },
+            "walls": [{"cv": "rg", "at": 2.0, "kappa": 500.0, "kind": "upper"}],
+        },
+        "study": {
+            "reshuffle_prob": 0.5,
+            "move_schedule": "mixture",
+            "tube_prob": 0.1,
+        },
+        "replicas": {
+            "mode": "mw",
+            "bias_sharing": "per_group",
+            "exchange_interval": 1,
+            "configs": [{"kbt": 2.4943398, "score_scale": 1.0, "n_walkers": 10}],
+        },
+    }
+    opes = apply_single_rung_opes(copy.deepcopy(src), method="opes_explore")
+    assert opes["bias"]["method"] == "opes_explore"
+    assert opes["bias"].get("walls") in (None, [])
+    assert "kernel_method" not in opes["bias"]["params"]
+    assert opes["replicas"]["bias_sharing"] == "global"
+    assert int(opes["replicas"]["exchange_interval"]) == 0
+    assert int(opes["replicas"]["configs"][0]["n_walkers"]) == 148
+    assert float(opes["replicas"]["configs"][0]["score_scale"]) == pytest.approx(1.0)
+    assert len(opes["replicas"]["configs"]) == 1
+
+    iid = apply_iid_arm(copy.deepcopy(src))
+    assert iid["bias"]["method"] == NO_BIAS_METHOD
+    assert iid["bias"].get("walls") in (None, [])
+    assert iid["bias"].get("params") in (None, {})
+    for key in COMPOSITE_ONLY_PARAM_KEYS:
+        assert key not in (iid["bias"].get("params") or {})
+    assert float(iid["study"]["reshuffle_prob"]) == pytest.approx(1.0)
+    assert iid["study"]["move_schedule"] == "composed"
+    assert float(iid["study"].get("tube_prob", 0.0)) == pytest.approx(0.0)
+    assert int(iid["replicas"]["configs"][0]["n_walkers"]) == 148
+
+
+def test_the_ramp_stays_a_generator_parameter() -> None:
+    """Re-measuring the ramp must not mean editing 30 YAMLs by hand."""
+    omitted = _ablation_adjoint_sde(schedule_power=2.0, tempering_sigma_min=None)
+    assert omitted["schedule_power"] == pytest.approx(2.0)
+    assert "tempering_sigma_min" not in omitted
+    assert "sigma_max" not in omitted
+    filled = _ablation_adjoint_sde(schedule_power=0.5, tempering_sigma_min=4.0)
+    assert filled["tempering_sigma_min"] == pytest.approx(4.0)
+
+
+def test_the_shipped_ramp_is_the_measured_one() -> None:
+    """Pins the P3 outcome so a regenerate cannot quietly revert the floor.
+
+    Measured on PF0708 against the 139-rung production ladder: at the native
+    floor the ramp leaves ``c`` under 0.1 until step 104 of 200, which is the
+    coverage failure the gate exists to catch. See
+    ``docs/score_tempering_reweighting.md``.
+    """
+    assert ABLATION_SCHEDULE_POWER_DEFAULT == pytest.approx(2.0)
+    assert ABLATION_TEMPERING_SIGMA_MIN_DEFAULT == pytest.approx(160.0)
+
+
+def test_generators_are_idempotent_on_existing_and_ablation_yamls() -> None:
+    """A re-run must not rewrite historical composites or already-emitted cells.
+
+    The transfer-ladder generator is invoked with ``--ablation-only`` so the
+    committed TM_0287v2 campaigns stay untouched; those files predate two
+    keys ``_write_campaign`` already emits (``move_schedule``,
+    ``deposit_timing``). Idempotency of that writer is checked in temp.
+    """
+    existing_composite = _existing_composite_paths()
+    before_composite = _snapshot(existing_composite)
+    _run_generator(COMPOSITE_GENERATOR)
+    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
+    assert _snapshot(existing_composite) == before_composite
+    ablation_paths = [ROOT / cell.yaml_path for cell in all_cells()]
+    assert all(path.is_file() for path in ablation_paths)
+    after_first_ablation = _snapshot(ablation_paths)
+    _run_generator(COMPOSITE_GENERATOR)
+    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
+    assert _snapshot(existing_composite) == before_composite
+    assert _snapshot(ablation_paths) == after_first_ablation
+
+
+def test_transfer_ladder_writer_is_byte_identical_across_two_writes(tmp_path: Path) -> None:
+    from generate_transfer_ladder_campaigns import _write_campaign
+
+    out = tmp_path / "campaign.yaml"
+    _write_campaign(out, tid="slc39", group="membrane", grid_max=2.5, sigma=0.12)
+    first = out.read_bytes()
+    _write_campaign(out, tid="slc39", group="membrane", grid_max=2.5, sigma=0.12)
+    assert out.read_bytes() == first
+
+
+@pytest.fixture(scope="module")
+def generated_ablation_cells():
+    """Ensure the 55 YAMLs exist before schema / dry-run checks."""
+    _run_generator(COMPOSITE_GENERATOR)
+    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
+    return all_cells()
+
+
+def test_all_55_launcher_paths_exist_with_148_walker_parity(generated_ablation_cells) -> None:
+    cells = generated_ablation_cells
+    assert len(cells) == 55
+    walkers_by_target: dict[str, set[int]] = {}
+    for cell in cells:
+        path = ROOT / cell.yaml_path
+        assert path.is_file(), f"launcher expects {path}"
+        assert path.name == f"oneopes_{TARGET_SLUGS[cell.target]}_{METHOD_YAML_SUFFIX[cell.method]}.yaml"
+        doc = _load_cell(cell)
+        replica_cfg = replica_configs_from_campaign(doc)
+        n_walkers = int(replica_cfg.n_slots)
+        assert n_walkers == ABLATION_N_WALKERS, f"{cell.label} has {n_walkers} walkers"
+        walkers_by_target.setdefault(cell.target, set()).add(n_walkers)
+        study = doc["study"]
+        fes = study["fes"]
+        assert fes["estimators"] == ["per_replica", "opes", "mbar"]
+        ckpt = study["checkpoint"]
+        assert int(ckpt["interval_rounds"]) == 250
+        assert int(ckpt["keep_last"]) == 12
+        assert ckpt["resume"] == "auto"
+        assert ckpt["exact"] is True
+        assert int(study["structure_dump"]["interval_rounds"]) == 250
+        assert study["structure_dump"]["scope"] == "all_walkers"
+        assert list(study["structure_dump"]["formats"]) == ["npz", "mmcif"]
+        freeze = study["occupancy_freeze"]
+        for key, value in MEK1_OCCUPANCY_FREEZE.items():
+            assert freeze[key] == value, f"{cell.label} occupancy_freeze.{key}"
+        if cell.family == "boltz":
+            assert doc["rollout"]["integrator"] == "stochastic_heun"
+            assert int(doc["rollout"]["n_sde_steps"]) == 64
+            if cell.target in BOLTZ_LIGAND_TARGETS:
+                assert list(fes["dump_cvs"]) == list(BOLTZ_LIGAND_DUMP_CVS)
+            else:
+                assert list(fes["dump_cvs"]) == _native_boltz_dump_cvs(cell.target)
+        else:
+            assert doc["rollout"]["integrator"] == "reverse_sde_euler"
+            assert int(doc["rollout"]["n_sde_steps"]) == 200
+            assert list(fes["dump_cvs"]) == list(CONFORNET_DUMP_CVS)
+            adjoint = doc["adjoint_sde"]
+            assert float(adjoint["schedule_power"]) == pytest.approx(
+                ABLATION_SCHEDULE_POWER_DEFAULT,
+            )
+            assert float(adjoint["tempering_sigma_min"]) == pytest.approx(
+                ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
+            )
+            # A Boltz-scale ceiling would zero the ramp over nearly the whole
+            # OF3p schedule, leaving tempering only in the last fifth.
+            assert "sigma_max" not in adjoint
+        bias_cfg = bias_config_from_campaign(doc)
+        validate_dump_cvs_known(
+            [str(name) for name in fes["dump_cvs"]],
+            bias_cvs=bias_cfg.cvs,
+            aux_names=(),
+            benchmark=str((doc.get("system") or {}).get("benchmark") or ""),
+        )
+        validate_round_schedule(study, replica_cfg, n_walkers=1)
+    assert walkers_by_target
+    assert all(values == {ABLATION_N_WALKERS} for values in walkers_by_target.values())
+
+
+@pytest.mark.parametrize("method", ["opes_metad", "opes_explore", "iid"])
+def test_single_rung_arms_are_legal_mw_ladders(method: str, generated_ablation_cells) -> None:
+    for cell in generated_ablation_cells:
+        if cell.method != method:
+            continue
+        doc = _load_cell(cell)
+        replica_cfg = replica_configs_from_campaign(doc)
+        validate_mw_config(replica_cfg)
+        assert len(replica_cfg.replicas) == 1
+        assert replica_cfg.bias_sharing == "global"
+        assert int(replica_cfg.exchange_interval) == 0
+        assert int(replica_cfg.replicas[0].n_walkers) == ABLATION_N_WALKERS
+        if method == "iid":
+            bias = doc["bias"]
+            assert bias["method"] == NO_BIAS_METHOD
+            assert not bias.get("walls")
+            params = dict(bias.get("params") or {})
+            for key in COMPOSITE_ONLY_PARAMS:
+                assert key not in params
+            validate_no_bias_campaign(
+                replica_cfg, bias_method=NO_BIAS_METHOD, bias_params=params,
+            )
+        else:
+            assert doc["bias"]["method"] == method
+            params = dict(doc["bias"].get("params") or {})
+            for key in COMPOSITE_ONLY_PARAMS:
+                assert key not in params
+
+
+def test_composite_ablation_cells_keep_a_generated_139_rung_ladder(
+    generated_ablation_cells,
+) -> None:
+    for cell in generated_ablation_cells:
+        if not cell.method.startswith("composite_"):
+            continue
+        doc = _load_cell(cell)
+        replica_cfg = replica_configs_from_campaign(doc)
+        validate_mw_config(replica_cfg)
+        assert replica_cfg.bias_sharing == "per_group"
+        assert doc["bias"]["method"] == "opes_composite"
+        kernel = "opes_metad" if cell.method.endswith("metad") else "opes_explore"
+        assert doc["bias"]["params"]["kernel_method"] == kernel
+        assert len(replica_cfg.replicas) == 139
+        assert int(replica_cfg.replicas[0].n_walkers) == 10
+        assert replica_cfg.n_slots == ABLATION_N_WALKERS
+
+
+def test_every_confornet_composite_rung_pair_clears_the_acceptance_gate(
+    generated_ablation_cells,
+) -> None:
+    """P3 gate criterion 2: a usable band across the WHOLE ladder, not on average.
+
+    A ladder resampled on source index inherits the spacing of its source knots,
+    and ``SCORE_LADDER``'s final gap (0.70 -> 0.60) is twice the rest. Densifying
+    through that gap leaves rung pairs four times as expensive as their
+    neighbours, and at the measured PF0708 quadratic those pairs exchange at
+    ~0.09 -- the ``~0`` end of the band the gate forbids.
+    """
+    lo, hi = USABLE_ACCEPTANCE_BAND
+    for cell in generated_ablation_cells:
+        if cell.family != "of3p" or not cell.method.startswith("composite_"):
+            continue
+        scales = [
+            float(row["score_scale"])
+            for row in _load_cell(cell)["replicas"]["configs"]
+        ]
+        for i in range(len(scales) - 1):
+            kl = adjacent_score_rung_kl(scales[i + 1], scales[i], PF0708_PATH_QUADRATIC)
+            acceptance = swap_acceptance_from_kl(kl)
+            assert lo <= acceptance <= hi, (
+                f"{cell.label} rungs {i}/{i + 1}: gamma {scales[i]} -> "
+                f"{scales[i + 1]}, KL {kl:.4f}, acceptance {acceptance:.4f}"
+            )
+
+
+def test_the_confornet_ladder_is_uniform_in_gamma(generated_ablation_cells) -> None:
+    """Uniform spacing is what makes the acceptance above uniform.
+
+    Asserted separately from the band check because a ladder can sit inside the
+    band while still wasting rungs on a lumpy profile.
+    """
+    for cell in generated_ablation_cells:
+        if cell.family != "of3p" or not cell.method.startswith("composite_"):
+            continue
+        scales = [
+            float(row["score_scale"])
+            for row in _load_cell(cell)["replicas"]["configs"]
+        ]
+        gaps = [scales[i] - scales[i + 1] for i in range(len(scales) - 1)]
+        expected = (scales[0] - scales[-1]) / (len(scales) - 1)
+        # 1e-6 is the rounding the generator writes score_scale at.
+        assert max(gaps) - min(gaps) <= 2.0e-6, f"{cell.label}: {sorted(set(gaps))[:5]}"
+        assert min(gaps) == pytest.approx(expected, abs=2.0e-6), cell.label
+
+
+def test_dry_run_prints_148_walkers_for_every_cell(
+    generated_ablation_cells,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``oneopes --dry-run`` is the Slurm entry point's validate-and-exit path."""
+    for cell in generated_ablation_cells:
+        rc = oneopes_main(["--yaml", str(ROOT / cell.yaml_path), "--dry-run"])
+        assert rc == 0, cell.label
+        captured = capsys.readouterr().out
+        layout = json.loads(captured[captured.find("{") :])
+        assert int(layout["n_slots"]) == ABLATION_N_WALKERS, cell.label
+        assert sum(int(row["n_walkers"]) for row in layout["replicas"]) == ABLATION_N_WALKERS
