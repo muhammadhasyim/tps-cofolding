@@ -39,11 +39,12 @@ def test_load_reference_states_from_stems(tmp_path: Path) -> None:
             },
         },
     }
-    refs = _kernel_build._load_reference_states(
+    refs, sources = _kernel_build._load_reference_states(
         campaign,
         ["rmsd_to_a", "rmsd_to_b"],
     )
     assert set(refs) == {"a", "b"}
+    assert sources == {"a": "test", "b": "test"}
     assert refs["a"][0].shape == (n_atoms, 3)
     assert refs["b"][0].shape == (n_atoms, 3)
     assert float(torch.norm(refs["b"][0] - refs["a"][0])) > 0.0
@@ -59,8 +60,9 @@ def test_load_reference_states_from_npz_paths(tmp_path: Path) -> None:
             },
         },
     }
-    refs = _kernel_build._load_reference_states(campaign, ["rmsd_to_dfg_in"])
+    refs, sources = _kernel_build._load_reference_states(campaign, ["rmsd_to_dfg_in"])
     assert "dfg_in" in refs
+    assert sources["dfg_in"] == "test"
     assert refs["dfg_in"][0].shape == (5, 3)
 
 
@@ -120,7 +122,9 @@ def test_load_reference_states_missing_raises() -> None:
 
 def test_pad_reference_state_matches_live_boltz_width() -> None:
     ref = torch.arange(12, dtype=torch.float64).reshape(4, 3)
-    padded, mask = _kernel_build._pad_reference_state(ref, None, n_live=8)
+    padded, mask = _kernel_build._pad_reference_state(
+        ref, None, n_live=8, state="dfg_in",
+    )
     assert padded.shape == (8, 3)
     assert mask.shape == (8,)
     assert bool(mask[:4].all())

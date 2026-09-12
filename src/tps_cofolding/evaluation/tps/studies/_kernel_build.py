@@ -631,7 +631,7 @@ def _rmsd_to_state_names(cv_names: Sequence[str]) -> list[str]:
 
 
 def _coords_from_native_npz(path: Path) -> np.ndarray:
-    coords, _mask = _coords_and_mask_from_native_npz(path)
+    coords, _mask, _source = _coords_and_mask_from_native_npz(path)
     return coords
 
 
@@ -655,10 +655,17 @@ def _reference_atom_mask_from_npz(
 
 def _coords_and_mask_from_native_npz(
     path: Path,
-) -> tuple[np.ndarray, torch.Tensor | None]:
+) -> tuple[np.ndarray, torch.Tensor | None, str]:
+    """Read a native cache as ``(coords, mask, x1_source)``.
+
+    ``x1_source`` records which atom layout the coordinates are in, which is the
+    only thing that distinguishes a reference occupying a prefix of the live
+    layout from one compacted to a subset of atoms. See
+    :data:`COMPACTED_REFERENCE_LAYOUTS`.
+    """
     from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
 
-    x1, atom_mask, _, _ = load_x1_cache(path)
+    x1, atom_mask, _, provenance = load_x1_cache(path)
     arr = x1.detach().cpu().numpy()
     mask_np = atom_mask.detach().cpu().numpy()
     if arr.ndim == 3:
@@ -667,23 +674,40 @@ def _coords_and_mask_from_native_npz(
         mask_np = mask_np.reshape(-1)
     coords = np.asarray(arr, dtype=np.float64)
     mask_t = _reference_atom_mask_from_npz(coords, mask_np)
-    return coords, mask_t
+    return coords, mask_t, str((provenance or {}).get("x1_source", ""))
+
+
+#: ``x1_source`` values whose coordinates were compacted to a subset of atoms
+#: rather than left in a backend's atom layout. ``query_aligned_ca`` keeps only
+#: the Cα atoms both reference structures resolve and then closes the gaps, so
+#: its row order encodes neither the query's residue numbering nor any sampler's
+#: atom order. Such a reference cannot be index-aligned against live
+#: coordinates; see :func:`_pad_reference_state`.
+COMPACTED_REFERENCE_LAYOUTS: frozenset[str] = frozenset({"query_aligned_ca"})
 
 
 def _load_reference_states(
     campaign_cfg: dict[str, Any],
     cv_names: Sequence[str],
-) -> dict[str, ReferenceStateTensors]:
+) -> tuple[dict[str, ReferenceStateTensors], dict[str, str]]:
     """Load ``study.reference_states`` for dual-state ``rmsd_to_*`` bias CVs.
 
     Each entry may be:
     - a stem resolved under ``study.native_cache_dir`` as ``{stem}_native_x1.npz``
     - a mapping with ``native_x1_npz`` (absolute or repo-relative path) and optional
       ``region_atom_indices``
+
+    Returns
+    -------
+    tuple
+        ``(states, sources)``, where ``sources`` maps each state to the
+        ``x1_source`` recorded in its cache (empty when it came from a path with
+        no provenance). The layout has to travel with the coordinates because
+        widening one is only valid for some layouts.
     """
     needed = _rmsd_to_state_names(cv_names)
     if not needed:
-        return {}
+        return {}, {}
 
     study = _study_block(campaign_cfg)
     ref_block = study.get("reference_states")
@@ -705,12 +729,14 @@ def _load_reference_states(
     root = repo_root()
     cache_dir = Path(str(study.get("native_cache_dir", "cache/bm_targets")))
     out: dict[str, ReferenceStateTensors] = {}
+    sources: dict[str, str] = {}
 
     for state in needed:
         spec = ref_block[state]
         region: tuple[int, ...] | None = None
         coords: np.ndarray | None = None
         mask: torch.Tensor | None = None
+        source = ""
 
         if isinstance(spec, str):
             raw = str(spec).strip()
@@ -719,13 +745,13 @@ def _load_reference_states(
                 cand = root / path
                 path = cand if cand.is_file() else path
             if path.suffix == ".npz" and path.is_file():
-                coords, mask = _coords_and_mask_from_native_npz(path)
+                coords, mask, source = _coords_and_mask_from_native_npz(path)
             else:
                 from tps_cofolding.data.native_targets.bm_target_pool import resolve_bm_target_cache_path
 
                 npz_path = resolve_bm_target_cache_path(root / cache_dir, raw)
                 if npz_path.is_file():
-                    coords, mask = _coords_and_mask_from_native_npz(npz_path)
+                    coords, mask, source = _coords_and_mask_from_native_npz(npz_path)
                 else:
                     coords = load_native_coords_angstrom(
                         raw,
@@ -744,7 +770,7 @@ def _load_reference_states(
                 path = root / path
             if not path.is_file():
                 raise FileNotFoundError(path)
-            coords, mask = _coords_and_mask_from_native_npz(path)
+            coords, mask, source = _coords_and_mask_from_native_npz(path)
             region_raw = spec.get("region_atom_indices")
             if region_raw is not None:
                 region = tuple(int(i) for i in region_raw)
@@ -754,13 +780,27 @@ def _load_reference_states(
             )
 
         assert coords is not None
+        if source in COMPACTED_REFERENCE_LAYOUTS:
+            raise ValueError(
+                f"study.reference_states[{state!r}] was built as {source!r}, which "
+                "keeps only the atoms both reference structures resolve and then "
+                f"closes the gaps. Its {int(coords.shape[0])} rows are therefore an "
+                "arbitrary subset in an order no sampler reproduces. rmsd_to_state "
+                "compares mobile row i against reference row i and never remaps "
+                "atom keys, so this would return a finite but meaningless distance "
+                "rather than fail. Rebuild the native pair in the sampler's own "
+                "atom layout -- every ConforNet target with a usable two-state FES "
+                "ships rcsb_heavy_aligned caches -- or extend the CV with an "
+                "explicit atom-index map.",
+            )
         ref_t = torch.as_tensor(coords, dtype=torch.float64)
         if region is not None:
             mask = torch.zeros(int(ref_t.shape[0]), dtype=torch.bool)
             mask[list(region)] = True
         out[state] = (ref_t, mask)
+        sources[state] = source
 
-    return out
+    return out, sources
 
 
 def build_live_boltz_kernel(
@@ -1219,7 +1259,9 @@ def build_study_cv_fn_with_context(
     from tps_cofolding.evaluation.mdd_fes import load_native_coords_angstrom
 
     name_list = [str(n) for n in cv_names]
-    reference_states = _load_reference_states(campaign_cfg, name_list)
+    reference_states, reference_sources = _load_reference_states(
+        campaign_cfg, name_list,
+    )
     needs_topo = cv_names_require_topo_npz(name_list)
     needs_generic_ref = needs_topo or any(
         n in {"rmsd", "native_contacts", "lddt"} for n in name_list
@@ -1243,7 +1285,7 @@ def build_study_cv_fn_with_context(
     if n_live is not None:
         if reference_states:
             reference_states = {
-                state: _pad_reference_state(ref, mask, n_live)
+                state: _pad_reference_state(ref, mask, n_live, state=state)
                 for state, (ref, mask) in reference_states.items()
             }
         if native_ang is not None and int(native_ang.shape[0]) < n_live:
@@ -1325,8 +1367,27 @@ def _pad_reference_state(
     ref: torch.Tensor,
     mask: torch.Tensor | None,
     n_live: int,
+    *,
+    state: str,
 ) -> ReferenceStateTensors:
-    """Pad an unpadded native to Boltz live width; mask keeps only real atoms."""
+    """Widen a native to the live atom width; mask keeps only real atoms.
+
+    Only valid for a reference that already occupies the leading rows of the
+    live layout, which is what a backend appending padding after its real atoms
+    gives. :func:`_load_reference_states` has already rejected layouts for which
+    that does not hold, since the widths alone cannot distinguish them.
+
+    Parameters
+    ----------
+    ref
+        Reference coordinates, ``(n_ref, 3)``, in Angstrom.
+    mask
+        Optional per-atom validity mask over ``ref``.
+    n_live
+        Atom width the sampler emits.
+    state
+        Reference-state name, for error messages.
+    """
     n_ref = int(ref.shape[0])
     if n_ref == n_live:
         if mask is None:
@@ -1334,7 +1395,8 @@ def _pad_reference_state(
         return ref, mask
     if n_ref > n_live:
         raise ValueError(
-            f"reference atom count {n_ref} exceeds live Boltz width {n_live}",
+            f"reference_states[{state!r}] atom count {n_ref} exceeds live width "
+            f"{n_live}",
         )
     padded = torch.zeros((n_live, 3), dtype=ref.dtype)
     padded[:n_ref] = ref
