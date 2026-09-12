@@ -120,7 +120,10 @@ class OF3pAccelConfig:
     compile_batch_buckets :
         How many halving shapes below ``compile_batch_pad`` to allow.
     inference_dtype :
-        Autocast dtype for the denoiser, or ``None`` for full float32.
+        Autocast dtype for the denoiser, or ``None`` for full float32. A
+        campaign asking for a reduced-precision dtype must also set
+        ``system.of3p_allow_reduced_precision``; the parity sweep rejected bf16
+        on this backend (see :meth:`from_campaign`).
     high_precision_attention :
         Value of the module's ``use_high_precision_attention`` flag. Forced off
         when ``inference_dtype`` is set, since the flag would otherwise
@@ -172,6 +175,16 @@ class OF3pAccelConfig:
             return default
 
         dtype = _resolve_dtype(_pick("of3p_inference_dtype"))
+        if dtype is not None and not bool(_pick("of3p_allow_reduced_precision", False)):
+            raise ValueError(
+                f"system.of3p_inference_dtype={_pick('of3p_inference_dtype')!r} runs "
+                "the OF3p denoiser in reduced precision, which the parity sweep "
+                "rejected: bf16 moved the reverse-SDE score by 8.6% at sigma 1.2 "
+                "against a 2% budget (outputs/profile/of3p_accel/"
+                "pf0708_b2_sigma_sweep.json, docs/oneopes_gpu_profile.md). Re-run "
+                "scripts/validate_of3p_accel_parity.py and set "
+                "system.of3p_allow_reduced_precision: true to override.",
+            )
         pad = _pick("compile_batch_pad")
         pad = int(pad) if pad is not None else _env_int("TPS_COMPILE_BATCH_PAD")
         buckets = _pick("compile_batch_buckets")

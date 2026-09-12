@@ -195,6 +195,7 @@ def test_campaign_flags_drive_the_config() -> None:
                 "boltz_compile": True,
                 "boltz_compile_mode": "max-autotune",
                 "of3p_inference_dtype": "bfloat16",
+                "of3p_allow_reduced_precision": True,
             },
         },
     )
@@ -203,6 +204,38 @@ def test_campaign_flags_drive_the_config() -> None:
     assert cfg.inference_dtype is torch.bfloat16
     # bf16 requires relaxing the high-precision attention flag.
     assert cfg.high_precision_attention is False
+
+
+@pytest.mark.parametrize("requested", ["bfloat16", "bf16", "float16", "half"])
+def test_reduced_precision_needs_an_explicit_acknowledgement(requested: str) -> None:
+    """bf16 moved the OF3p score by 8.6% at sigma 1.2, so it cannot be silent.
+
+    The measured sweep is in ``outputs/profile/of3p_accel/pf0708_b2_sigma_sweep.json``.
+    A campaign may still ask for it, but only by naming the override, so that
+    nobody enables it from a copied YAML without re-running the parity probe.
+    """
+    with pytest.raises(ValueError, match="of3p_allow_reduced_precision"):
+        OF3pAccelConfig.from_campaign(
+            {"system": {"of3p_inference_dtype": requested}},
+        )
+
+
+def test_explicit_float32_is_not_a_reduced_precision_request() -> None:
+    """``float32``/``off`` mean "no autocast" and must not trip the guard."""
+    for spelling in ("float32", "fp32", "none", "off"):
+        cfg = OF3pAccelConfig.from_campaign(
+            {"system": {"of3p_inference_dtype": spelling}},
+        )
+        assert cfg.inference_dtype is None
+        assert cfg.high_precision_attention is True
+
+
+def test_constructing_the_config_directly_is_not_guarded() -> None:
+    """The parity probe builds bf16 arms by hand; only campaigns are gated."""
+    cfg = OF3pAccelConfig(
+        inference_dtype=torch.bfloat16, high_precision_attention=False,
+    )
+    assert cfg.inference_dtype is torch.bfloat16
 
 
 def test_defaults_are_the_current_behaviour() -> None:
@@ -335,6 +368,7 @@ def test_kernel_builder_threads_compile_flags_to_the_session(
                 "boltz_compile": True,
                 "boltz_compile_mode": "reduce-overhead",
                 "of3p_inference_dtype": "bfloat16",
+                "of3p_allow_reduced_precision": True,
             },
             "study": {"query_json": str(query)},
         },

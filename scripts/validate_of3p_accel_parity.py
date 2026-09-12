@@ -9,7 +9,10 @@ move (``docs/oneopes_gpu_profile.md`` set the same bar for Boltz).
 
 Reports the score error rather than only the denoiser error, because the
 reverse-SDE step uses ``s = (D(x) - x) / sigma^2``: at small sigma a modest
-absolute error in ``D`` is amplified into the drift.
+absolute error in ``D`` is amplified into the drift. For the same reason the
+comparison sweeps sigmas across the whole schedule instead of probing only the
+first one -- OF3p spans 12.9 log units of sigma, and a dtype that is invisible
+at sigma 2560 can still move the drift near sigma 0.006.
 
 Run with::
 
@@ -25,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -63,6 +67,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=2.0e-2,
         help="max relative score error accepted for bf16 (default 2%%)",
+    )
+    p.add_argument(
+        "--n-sigma-probes",
+        type=int,
+        default=6,
+        help="sigmas sampled log-uniformly across the schedule (default 6)",
     )
     p.add_argument("--report", default=None, help="write the JSON report here")
     p.add_argument(
@@ -105,6 +115,88 @@ def _time_arm(
         torch.cuda.synchronize()
         elapsed = (time.perf_counter() - start) / max(repeats, 1)
     return out, elapsed * 1.0e3
+
+
+def _sigma_probes(schedule: torch.Tensor, n_probes: int) -> list[float]:
+    """Sigmas spread log-uniformly over the schedule, coarse and fine ends kept.
+
+    The final schedule entry is exactly 0 (the AF3 convention) and carries no
+    denoiser call, so it is excluded.
+    """
+    positive = [float(s) for s in schedule.tolist() if float(s) > 0.0]
+    if not positive:
+        raise ValueError("schedule has no positive sigma")
+    n = max(1, int(n_probes))
+    if n >= len(positive):
+        return positive
+    lo, hi = math.log(min(positive)), math.log(max(positive))
+    targets = [math.exp(hi + (lo - hi) * i / (n - 1)) for i in range(n)] if n > 1 else [hi]
+    picks: list[float] = []
+    for target in targets:
+        nearest = min(positive, key=lambda s: abs(math.log(s) - math.log(target)))
+        if nearest not in picks:
+            picks.append(nearest)
+    return picks
+
+
+def _probe_arm(
+    call: Any,
+    core: Any,
+    sigmas: list[float],
+    batch: int,
+    *,
+    warmup: int,
+    repeats: int,
+    reference: dict[float, torch.Tensor] | None,
+) -> tuple[dict[float, torch.Tensor], dict[str, Any]]:
+    """Run one accel configuration over every probe sigma.
+
+    Coordinates are drawn per sigma at that sigma's own scale, so the denoiser
+    sees a physically plausible state rather than schedule-head noise rescaled.
+    The draws are reproducible across arms because the generator is reseeded
+    from the sigma index, which is what makes the arm-to-arm error meaningful.
+
+    Returns the per-sigma outputs and a summary carrying the worst-case score
+    error over the sweep -- the worst sigma is the one that gates, not the mean.
+    """
+    outputs: dict[float, torch.Tensor] = {}
+    per_sigma: list[dict[str, Any]] = []
+    times: list[float] = []
+    for idx, sigma in enumerate(sigmas):
+        generator = torch.Generator(device="cpu").manual_seed(20260911 + idx)
+        x = (
+            torch.randn(
+                batch,
+                int(core.conditioning.n_atoms),
+                3,
+                generator=generator,
+                dtype=torch.float32,
+            ).to(core.device)
+            * sigma
+        )
+        out, ms = _time_arm(call, x, sigma, warmup=warmup, repeats=repeats)
+        outputs[sigma] = out.detach().clone()
+        times.append(ms)
+        row: dict[str, Any] = {"sigma": sigma, "ms_per_call": ms}
+        if reference is not None:
+            ref = reference[sigma]
+            row["denoised_rel_err"] = _relative_error(out, ref)
+            row["score_rel_err"] = _relative_error(
+                _score_from_denoised(out, x, sigma),
+                _score_from_denoised(ref, x, sigma),
+            )
+        per_sigma.append(row)
+    summary: dict[str, Any] = {
+        "ms_per_call": sum(times) / len(times),
+        "per_sigma": per_sigma,
+    }
+    if reference is not None:
+        summary["max_score_rel_err"] = max(r["score_rel_err"] for r in per_sigma)
+        summary["max_denoised_rel_err"] = max(r["denoised_rel_err"] for r in per_sigma)
+        summary["worst_sigma"] = max(
+            per_sigma, key=lambda r: r["score_rel_err"],
+        )["sigma"]
+    return outputs, summary
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -158,73 +250,72 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     core.build_schedule()
-    sigma = float(core._schedule[0].item())  # noqa: SLF001 - diagnostic probe
-    x = core.sample_initial_noise(batch_size=int(args.batch))
+    sigmas = _sigma_probes(core._schedule, int(args.n_sigma_probes))  # noqa: SLF001
+    logger.info(
+        "probing %d sigma(s) from %.4g down to %.4g",
+        len(sigmas),
+        sigmas[0],
+        sigmas[-1],
+    )
 
     def _call(x_in: torch.Tensor, sigma_in: float) -> torch.Tensor:
         return core.call_denoiser(x_in, sigma_in)
+
+    def _run(name: str, reference: dict[float, torch.Tensor] | None) -> tuple[
+        dict[float, torch.Tensor], dict[str, Any],
+    ]:
+        outputs, summary = _probe_arm(
+            _call,
+            core,
+            sigmas,
+            int(args.batch),
+            warmup=max(args.warmup, 3),
+            repeats=int(args.repeats),
+            reference=reference,
+        )
+        logger.info(
+            "%s: %.1f ms/call%s",
+            name,
+            summary["ms_per_call"],
+            (
+                ""
+                if reference is None
+                else " (max score rel err %.3g at sigma %.4g)"
+                % (summary["max_score_rel_err"], summary["worst_sigma"])
+            ),
+        )
+        return outputs, summary
 
     arms: dict[str, dict[str, Any]] = {}
 
     # --- eager fp32: the reference -----------------------------------------
     accel.set_compile(enabled=False)
     accel.set_inference_dtype(None)
-    reference, ms_eager = _time_arm(
-        _call, x, sigma, warmup=args.warmup, repeats=args.repeats,
-    )
-    score_ref = _score_from_denoised(reference, x, sigma)
-    arms["eager_fp32"] = {"ms_per_call": ms_eager, "denoised_rel_err": 0.0}
-    logger.info("eager fp32: %.1f ms/call", ms_eager)
+    reference, arms["eager_fp32"] = _run("eager fp32", None)
+    ms_eager = arms["eager_fp32"]["ms_per_call"]
 
     # --- compiled fp32 -----------------------------------------------------
     graphs_before = diag.cudagraphs_recorded()
     accel.set_compile(enabled=True, mode=args.compile_mode)
-    out, ms_compiled = _time_arm(
-        _call, x, sigma, warmup=max(args.warmup, 3), repeats=args.repeats,
-    )
-    arms["compiled_fp32"] = {
-        "ms_per_call": ms_compiled,
-        "speedup_vs_eager": ms_eager / ms_compiled if ms_compiled else float("nan"),
-        "denoised_rel_err": _relative_error(out, reference),
-        "score_rel_err": _relative_error(
-            _score_from_denoised(out, x, sigma), score_ref,
-        ),
-        "cudagraphs_recorded_delta": diag.cudagraphs_recorded() - graphs_before,
-    }
-    logger.info(
-        "compiled fp32: %.1f ms/call (%.2fx), score rel err %.3g, +%d graph(s)",
-        ms_compiled,
-        arms["compiled_fp32"]["speedup_vs_eager"],
-        arms["compiled_fp32"]["score_rel_err"],
-        arms["compiled_fp32"]["cudagraphs_recorded_delta"],
+    _, arms["compiled_fp32"] = _run("compiled fp32", reference)
+    arms["compiled_fp32"]["cudagraphs_recorded_delta"] = (
+        diag.cudagraphs_recorded() - graphs_before
     )
 
     # --- compiled bf16 -----------------------------------------------------
     accel.set_inference_dtype(torch.bfloat16)
     accel.set_compile(enabled=True, mode=args.compile_mode)
-    out_bf16, ms_bf16 = _time_arm(
-        _call, x, sigma, warmup=max(args.warmup, 3), repeats=args.repeats,
-    )
-    arms["compiled_bf16"] = {
-        "ms_per_call": ms_bf16,
-        "speedup_vs_eager": ms_eager / ms_bf16 if ms_bf16 else float("nan"),
-        "denoised_rel_err": _relative_error(out_bf16, reference),
-        "score_rel_err": _relative_error(
-            _score_from_denoised(out_bf16, x, sigma), score_ref,
-        ),
-    }
-    logger.info(
-        "compiled bf16: %.1f ms/call (%.2fx), score rel err %.3g",
-        ms_bf16,
-        arms["compiled_bf16"]["speedup_vs_eager"],
-        arms["compiled_bf16"]["score_rel_err"],
-    )
+    _, arms["compiled_bf16"] = _run("compiled bf16", reference)
+
+    for name in ("compiled_fp32", "compiled_bf16"):
+        ms = arms[name]["ms_per_call"]
+        arms[name]["speedup_vs_eager"] = ms_eager / ms if ms else float("nan")
 
     report = {
         "query": str(args.query),
         "batch": int(args.batch),
         "n_atoms": int(core.conditioning.n_atoms),
-        "sigma_probed": sigma,
+        "sigmas_probed": sigmas,
         "compile_mode": args.compile_mode,
         "batch_pad": args.batch_pad,
         "peak_vram_gib": torch.cuda.max_memory_allocated() / 2**30,
@@ -232,9 +323,11 @@ def main(argv: list[str] | None = None) -> int:
         "compile_status": diag.compile_status(accel),
     }
 
-    # Gates. Compile must be numerically invisible; bf16 gets a stated budget.
-    compiled_ok = arms["compiled_fp32"]["score_rel_err"] < 1.0e-4
-    bf16_ok = arms["compiled_bf16"]["score_rel_err"] < float(args.score_rtol)
+    # Gates on the WORST sigma, not the mean: the drift error at the fine end
+    # is what would move the sampled ensemble. Compile must be numerically
+    # invisible; bf16 gets a stated budget.
+    compiled_ok = arms["compiled_fp32"]["max_score_rel_err"] < 1.0e-4
+    bf16_ok = arms["compiled_bf16"]["max_score_rel_err"] < float(args.score_rtol)
     report["compiled_fp32_parity_ok"] = bool(compiled_ok)
     report["compiled_bf16_parity_ok"] = bool(bf16_ok)
 
@@ -246,12 +339,19 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(report, indent=2))
 
     if not compiled_ok:
-        logger.error("compiled fp32 changed the score beyond float32 rounding")
+        logger.error(
+            "compiled fp32 changed the score beyond float32 rounding "
+            "(max %.3g at sigma %.4g)",
+            arms["compiled_fp32"]["max_score_rel_err"],
+            arms["compiled_fp32"]["worst_sigma"],
+        )
         return 1
     if not bf16_ok:
         logger.warning(
-            "bf16 score error %.3g exceeds --score-rtol %.3g; do not enable bf16",
-            arms["compiled_bf16"]["score_rel_err"],
+            "bf16 score error %.3g at sigma %.4g exceeds --score-rtol %.3g; "
+            "do not enable bf16",
+            arms["compiled_bf16"]["max_score_rel_err"],
+            arms["compiled_bf16"]["worst_sigma"],
             args.score_rtol,
         )
         return 1

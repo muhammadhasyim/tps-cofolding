@@ -140,6 +140,50 @@ tagged with `record_host_read`, and
 runs a 4-replica and a 16-replica round and asserts the counts match. Any change
 that reintroduces a per-replica or per-pair sync fails that test.
 
+### OF3p: compile is numerically clean, bf16 is not, and neither is fast here
+
+The same two levers ported to the OF3p denoiser
+([`denoiser_accel.py`](../src/tps_cofolding/backends/of3p/denoiser_accel.py))
+behave nothing like they do on Boltz.
+`scripts/validate_of3p_accel_parity.py` A/Bs one real trunk across eager fp32,
+compiled fp32 and compiled bf16 on identical inputs. It reports the error in the
+*score* `s = (D(x) - x) / sigma^2` rather than in `D`, and sweeps sigmas across
+the whole schedule, because OF3p spans 12.9 log units and the `1/sigma^2`
+prefactor turns a fixed relative denoiser error into a growing drift error.
+
+PF0708 (461 residues, 3460 atoms), batch 2, 200 steps, 3 recycles, one L40S,
+`reduce-overhead`, 6 log-uniform sigmas
+(`outputs/profile/of3p_accel/pf0708_b2_sigma_sweep.json`):
+
+| sigma | compiled fp32 score err | compiled bf16 score err |
+|-------|------------------------|-------------------------|
+| 2560 | 2.9e-09 | 6.3e-05 |
+| 205 | 3.8e-08 | 7.7e-04 |
+| 15.6 | 2.4e-07 | 4.6e-03 |
+| 1.22 | 4.9e-06 | **8.6e-02** |
+| 0.099 | 3.6e-06 | 5.2e-02 |
+| 0.0077 | 2.7e-06 | 4.0e-02 |
+
+Compiled fp32 is numerically invisible (worst 4.9e-06, CUDA graphs engaged:
+`cudagraphs_recorded` 2, delta 1 across the arm). **bf16 is rejected**: 8.6% on
+the drift at sigma 1.2 is more than 4x the 2% budget, and no FES agreement test
+is needed to reject a lever that already fails the cheaper upstream gate. Note
+what a single-sigma probe would have concluded — at the schedule head bf16 reads
+6.3e-05 and passes. The error peaks in the mid-sigma band where the denoiser
+correction is still large *and* `1/sigma^2` has grown, then recedes once `D(x)`
+approaches `x`. Sweeping the schedule is the whole point of the probe.
+
+Speed on this node is **not measurable**: the local L40S runs a co-tenant
+keep-alive job that saturates the SMs, and the eager arm read 223 ms/call in one
+process and a dead-flat 107 ms/call (six sigmas, spread < 0.7 ms) in the next.
+Within a single process, compiled fp32 costs 173 ms/call against eager's 107 ms —
+a 1.6x *slowdown*, which is plausible on its face: at ~107 ms/call the denoiser
+is compute-bound, so there is no launch overhead for CUDA graphs to recover and
+the static-input copies are pure cost. Boltz's compile win came from a far
+cheaper per-call kernel where overhead dominated. Treat the ratio as
+directional only and re-measure through Slurm on an uncontended GPU before
+enabling compile for OF3p cells; the config defaults to off.
+
 ## Cost model
 
 Attribution to fill in from `kernels.csv` on the target machine; the categories
