@@ -32,6 +32,7 @@ CHECK_CV_DUMP = "all_replicas_cv_dump"
 CHECK_MBAR_FES = "mbar_fes"
 CHECK_STRUCTURES = "structures"
 CHECK_OCCUPANCY = "occupancy"
+CHECK_RUN_SUMMARY = "run_summary"
 
 ALL_CHECKS = (
     CHECK_JOURNAL,
@@ -39,6 +40,7 @@ ALL_CHECKS = (
     CHECK_MBAR_FES,
     CHECK_STRUCTURES,
     CHECK_OCCUPANCY,
+    CHECK_RUN_SUMMARY,
 )
 
 PATH_STAT_KEYS = (
@@ -217,6 +219,24 @@ def _occupancy_payload() -> dict[str, Any]:
     }
 
 
+def _summary_payload() -> dict[str, Any]:
+    """What ``run_oneopes_study`` writes to ``oneopes_summary.json`` on success.
+
+    Only the keys the run-summary check reads are populated; the real file
+    carries the seeds, fingerprint and compute cost as well.
+    """
+    return {
+        "n_replicas": 8,
+        "n_rounds": 20,
+        "completed_round": 20,
+        "replica0_fes": {
+            "n_samples": 320,
+            "effective_sample_size": 214.7,
+            "cv_index": 0,
+        },
+    }
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -267,6 +287,8 @@ def build_cell(
     write_structures: bool = True,
     write_occupancy: bool = True,
     occupancy_text: str | None = None,
+    summary: dict[str, Any] | None = None,
+    write_summary: bool = True,
     write_cell_meta: bool = True,
     snapshot_kwargs: dict[str, Any] | None = None,
 ) -> Path:
@@ -350,6 +372,12 @@ def build_cell(
             _write_json(cell_dir / "occupancy.json", _occupancy_payload())
         else:
             (cell_dir / "occupancy.json").write_text(occupancy_text, encoding="utf-8")
+
+    if write_summary:
+        _write_json(
+            cell_dir / "oneopes_summary.json",
+            summary if summary is not None else _summary_payload(),
+        )
 
     return cell_dir
 
@@ -836,6 +864,49 @@ def test_cv_dump_found_at_run_root_when_checkpoint_copy_is_absent(tmp_path: Path
     _write_json(cell_dir / "all_replicas_cv_dump.json", _cv_dump_payload())
     report = check_cell(cell_dir, options=CheckOptions())
     assert _check(report, CHECK_CV_DUMP).status == STATUS_PASS
+
+
+def test_missing_run_summary_is_missing(tmp_path: Path) -> None:
+    cell_dir = build_cell(tmp_path, write_summary=False)
+    result = _check(check_cell(cell_dir, options=CheckOptions()), CHECK_RUN_SUMMARY)
+    assert result.status == STATUS_MISSING
+    assert "oneopes_summary.json" in result.reason
+
+
+def test_recorded_fes_failure_fails_the_cell(tmp_path: Path) -> None:
+    """A run that swallowed its own FES write must not read as a clean cell.
+
+    Every other check looks at files the run did produce, so a cell whose FES
+    writer raised looks fine everywhere except here.
+    """
+    summary = _summary_payload()
+    summary.pop("replica0_fes")
+    summary["fes_failure"] = "NameError: name 'state' is not defined"
+    cell_dir = build_cell(tmp_path, summary=summary)
+    report = check_cell(cell_dir, options=CheckOptions())
+    result = _check(report, CHECK_RUN_SUMMARY)
+    assert result.status == STATUS_MALFORMED
+    assert "NameError" in result.reason
+    assert not report.ok
+
+
+def test_summary_reporting_neither_an_fes_nor_a_failure_is_malformed(
+    tmp_path: Path,
+) -> None:
+    """Silence is the failure mode this check exists to catch."""
+    summary = _summary_payload()
+    summary.pop("replica0_fes")
+    cell_dir = build_cell(tmp_path, summary=summary)
+    result = _check(check_cell(cell_dir, options=CheckOptions()), CHECK_RUN_SUMMARY)
+    assert result.status == STATUS_MALFORMED
+    assert "replica0_fes" in result.reason
+
+
+def test_run_summary_unparsable_json_is_malformed(tmp_path: Path) -> None:
+    cell_dir = build_cell(tmp_path)
+    (cell_dir / "oneopes_summary.json").write_text("{ not json", encoding="utf-8")
+    result = _check(check_cell(cell_dir, options=CheckOptions()), CHECK_RUN_SUMMARY)
+    assert result.status == STATUS_MALFORMED
 
 
 def test_unbiased_arm_marks_journal_not_applicable(tmp_path: Path) -> None:

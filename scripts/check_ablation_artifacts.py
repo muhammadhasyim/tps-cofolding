@@ -3,7 +3,7 @@
 
 The smoke test asks one question: did a cell write everything downstream
 analysis needs? Eyeballing the output tree does not answer that reliably, so
-this script asserts it. Five artifacts are checked per cell, each against the
+this script asserts it. Six artifacts are checked per cell, each against the
 schema of the module that writes it:
 
 ================================  ===================================================================
@@ -18,6 +18,9 @@ Artifact                          Writer
 ``structures/all_walkers.npz``    ``evaluation.tps.structure_dump.write_all_walker_snapshot``,
 plus ``r<NNN>_w<NNN>.cif``        under ``checkpoints/step_<mc_step:012d>/structures/``
 ``occupancy.json``                ``evaluation.tps.fes_box_occupancy.write_occupancy_json``
+``oneopes_summary.json``          ``evaluation.tps.studies.oneopes.run_oneopes_study``; read for the
+                                  ``fes_failure`` / ``replica0_fes`` pair, since the end-of-run FES
+                                  write is deliberately non-fatal
 ================================  ===================================================================
 
 Statuses
@@ -107,6 +110,7 @@ CHECK_CV_DUMP = "all_replicas_cv_dump"
 CHECK_MBAR_FES = "mbar_fes"
 CHECK_STRUCTURES = "structures"
 CHECK_OCCUPANCY = "occupancy"
+CHECK_RUN_SUMMARY = "run_summary"
 
 ALL_CHECK_NAMES: tuple[str, ...] = (
     CHECK_JOURNAL,
@@ -114,11 +118,13 @@ ALL_CHECK_NAMES: tuple[str, ...] = (
     CHECK_MBAR_FES,
     CHECK_STRUCTURES,
     CHECK_OCCUPANCY,
+    CHECK_RUN_SUMMARY,
 )
 
 JOURNAL_FILENAME = "deposit_journal.jsonl"
 CV_DUMP_FILENAME = "all_replicas_cv_dump.json"
 OCCUPANCY_FILENAME = "occupancy.json"
+SUMMARY_FILENAME = "oneopes_summary.json"
 SNAPSHOT_NPZ_FILENAME = "all_walkers.npz"
 STRUCTURES_DIRNAME = "structures"
 MBAR_FES_GLOB = "*reweight_fes_mbar.json"
@@ -1100,6 +1106,83 @@ def _check_occupancy(cell_dir: Path, generation: Path | None) -> CheckResult:
     )
 
 
+def _check_run_summary(cell_dir: Path) -> CheckResult:
+    """Assert the run reported an end-of-run FES rather than a swallowed failure.
+
+    ``run_oneopes_study`` writes its end-of-run pooled FES inside a broad
+    ``except`` that keeps the run alive, since the sampling is checkpointed by
+    then and every estimator can be rebuilt from the CV dump. That makes the
+    summary the only place a failure is recorded: ``fes_failure`` carries the
+    reason, and ``replica0_fes`` appears only when the write succeeded. A run
+    reporting neither wrote no FES and said nothing about why, which every other
+    check here would miss because they all look at files that were produced.
+    """
+    summary_path = cell_dir / SUMMARY_FILENAME
+    if not summary_path.is_file():
+        return CheckResult(
+            name=CHECK_RUN_SUMMARY,
+            status=STATUS_MISSING,
+            reason=f"{summary_path} not found, so the run never reached its summary write",
+            paths=(str(summary_path),),
+        )
+    payload, error = _read_json(summary_path)
+    if error is not None:
+        return CheckResult(
+            name=CHECK_RUN_SUMMARY,
+            status=STATUS_MALFORMED,
+            reason=error,
+            paths=(str(summary_path),),
+        )
+    if not isinstance(payload, dict):
+        return CheckResult(
+            name=CHECK_RUN_SUMMARY,
+            status=STATUS_MALFORMED,
+            reason=(
+                f"{summary_path}: top level is a {type(payload).__name__}, "
+                "expected an object"
+            ),
+            paths=(str(summary_path),),
+        )
+    failure = payload.get("fes_failure")
+    if failure is not None:
+        return CheckResult(
+            name=CHECK_RUN_SUMMARY,
+            status=STATUS_MALFORMED,
+            reason=(
+                f"{summary_path}: the run recorded fes_failure={failure!r}, so it "
+                "finished without its end-of-run pooled FES"
+            ),
+            paths=(str(summary_path),),
+        )
+    fes = payload.get("replica0_fes")
+    if not isinstance(fes, dict):
+        return CheckResult(
+            name=CHECK_RUN_SUMMARY,
+            status=STATUS_MALFORMED,
+            reason=(
+                f"{summary_path}: no replica0_fes block and no fes_failure, so the "
+                "end-of-run FES writer produced nothing and recorded no reason"
+            ),
+            paths=(str(summary_path),),
+        )
+    return CheckResult(
+        name=CHECK_RUN_SUMMARY,
+        status=STATUS_PASS,
+        reason=(
+            f"{summary_path}: completed_round={payload.get('completed_round')} with an "
+            f"end-of-run FES over {fes.get('n_samples')} samples "
+            f"(ess={fes.get('effective_sample_size')}) and no fes_failure"
+        ),
+        paths=(str(summary_path),),
+        detail={
+            "completed_round": payload.get("completed_round"),
+            "n_rounds": payload.get("n_rounds"),
+            "n_samples": fes.get("n_samples"),
+            "effective_sample_size": fes.get("effective_sample_size"),
+        },
+    )
+
+
 def check_cell(
     cell_dir: Path | str,
     *,
@@ -1107,7 +1190,7 @@ def check_cell(
     target: str | None = None,
     method: str | None = None,
 ) -> CellReport:
-    """Run all five artifact checks against one cell output directory.
+    """Run every artifact check in :data:`ALL_CHECK_NAMES` against one cell.
 
     Parameters
     ----------
@@ -1161,6 +1244,7 @@ def check_cell(
         _check_mbar_fes(path, generation),
         _check_structures(path, options=opts),
         _check_occupancy(path, generation),
+        _check_run_summary(path),
     )
     return CellReport(
         cell_dir=path,
