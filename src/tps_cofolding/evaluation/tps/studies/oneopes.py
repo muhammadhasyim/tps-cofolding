@@ -325,28 +325,43 @@ def _parse_structure_dump_settings(
 def _resolve_structure_dump_topology(
     campaign: dict[str, Any],
     kernel_context: dict[str, Any] | None,
-) -> tuple[Any | None, int | None]:
-    """Return the topology the CVs already use, if one can be resolved.
+) -> tuple[Any | None, int | None, str | None]:
+    """Return the topology the CVs already use, and why not when there is none.
 
     Absence is legitimate -- a campaign whose ``formats`` omit ``mmcif`` needs no
-    topology at all -- so a missing ``topo_npz`` returns ``None`` and the caller
-    warns. A topology that exists but fails to load is a different matter and
-    propagates, since silently degrading to npz-only would hide a broken cache.
+    topology at all -- so this reports rather than raises, and the caller decides
+    based on the formats it was asked for. A topology that exists but fails to
+    load still propagates, since silently degrading to npz-only would hide a
+    broken cache.
+
+    The third element is ``None`` when a topology was resolved and otherwise
+    distinguishes two situations a bare ``None`` cannot: the campaign never
+    named a topology, or it named one that has not been built. Only the first is
+    a legitimate npz-only campaign; the second is a cache to build.
+
+    Returns
+    -------
+    tuple
+        ``(topology, n_struct, unresolved_reason)``.
     """
     session = (kernel_context or {}).get("session")
     if session is not None:
         bundle = getattr(session, "bundle", session)
         all_atom = getattr(bundle, "all_atom_topology", None)
         if all_atom is not None:
-            return all_atom, int(all_atom.n_all)
+            return all_atom, int(all_atom.n_all), None
     try:
         topo_npz = _resolve_topo_npz(campaign)
-    except ValueError:
-        return None, None
+    except ValueError as exc:
+        return None, None, f"no topo_npz is configured for this campaign ({exc})"
     if not topo_npz.is_file():
-        return None, None
+        return (
+            None,
+            None,
+            f"the configured topology cache has not been built: {topo_npz}",
+        )
     structure, n_struct = load_topo(topo_npz)
-    return structure, int(n_struct)
+    return structure, int(n_struct), None
 
 
 def _resolve_master_seed(
@@ -2441,14 +2456,20 @@ def run_oneopes_study(
         collect_replica0_interval,
         int(target_rounds) // int(collect_replica0_interval),
     )
-    dump_topology, dump_n_struct = _resolve_structure_dump_topology(
-        campaign, kernel_context,
+    dump_topology, dump_n_struct, dump_topology_reason = (
+        _resolve_structure_dump_topology(campaign, kernel_context)
     )
     if "mmcif" in dump_settings.formats and dump_topology is None:
-        logger.warning(
+        # A cell that quietly writes npz only is discovered after it has spent
+        # its GPU-days; a single warning line does not survive a 10,000-round
+        # log. This check runs before any sampling, so refusing costs nothing.
+        raise ValueError(
             "study.structure_dump.formats includes mmcif but no CV topology "
-            "(all_atom_topology or topo_npz) was resolved; walker mmCIF files "
-            "will be skipped",
+            f"could be resolved: {dump_topology_reason}. Build the topology "
+            "cache for this target, or drop mmcif from "
+            "study.structure_dump.formats if npz alone is intended -- the "
+            "mmCIF writer must use the same topology the CVs use, so it cannot "
+            "fall back to anything else.",
         )
     logger.info(
         "All-walker structure dump: every %s MC steps, scope=%s formats=%s "

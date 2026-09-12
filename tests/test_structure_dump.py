@@ -27,6 +27,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tps_cofolding.evaluation.tps.studies.oneopes import (
     _build_compatibility_spec,
     _parse_structure_dump_settings,
+    _resolve_structure_dump_topology,
 )
 from tps_cofolding.evaluation.tps.structure_dump import (
     StructureDumpRuntime,
@@ -143,6 +144,53 @@ def test_structure_dump_rejects_unknown_format() -> None:
         _parse_structure_dump_settings(
             {"study": {"structure_dump": {"formats": ["npz", "pdb"]}}},
         )
+
+
+def test_topology_resolution_names_an_unconfigured_campaign() -> None:
+    """No topology configured at all is one reason, and it is reported as such."""
+    topology, n_struct, reason = _resolve_structure_dump_topology({}, None)
+    assert topology is None
+    assert n_struct is None
+    assert reason is not None
+    assert "topo_npz" in reason
+
+
+def test_topology_resolution_distinguishes_an_absent_cache(tmp_path: Path) -> None:
+    """A configured-but-uncached topology is a different failure from an absent one.
+
+    The campaign named where its topology lives and the file had simply not been
+    built. That is a cache to build, not a campaign that never wanted mmCIF, and
+    the caller has to be able to tell the two apart.
+    """
+    missing = tmp_path / "not_built_yet.npz"
+    campaign = {"study": {"topo_npz": str(missing)}}
+    topology, n_struct, reason = _resolve_structure_dump_topology(campaign, None)
+    assert topology is None
+    assert n_struct is None
+    assert reason is not None
+    assert str(missing) in reason
+    # Distinguishable from the unconfigured case, not just non-empty.
+    assert reason != _resolve_structure_dump_topology({}, None)[2]
+
+
+def test_topology_resolution_prefers_the_session_topology() -> None:
+    """An all-atom topology on the session wins and reports no reason."""
+
+    class _Topo:
+        n_all = 17
+
+    class _Bundle:
+        all_atom_topology = _Topo()
+
+    class _Session:
+        bundle = _Bundle()
+
+    topology, n_struct, reason = _resolve_structure_dump_topology(
+        {}, {"session": _Session()},
+    )
+    assert topology is not None
+    assert n_struct == 17
+    assert reason is None
 
 
 def test_structure_dump_cadence_mismatch_fails_resume() -> None:
