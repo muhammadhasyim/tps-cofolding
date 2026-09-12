@@ -152,6 +152,13 @@ def main(argv: list[str] | None = None) -> int:
     round_walls: list[float] = []
     state = {"last": time.perf_counter()}
 
+    # Reset after the profiler is configured but before any round runs, so the
+    # peak reflects steady-state rounds rather than model load. Sizing a ladder
+    # needs the headroom number, not just the time per round.
+    cuda_active = torch.cuda.is_available() and str(args.device).startswith("cuda")
+    if cuda_active:
+        torch.cuda.reset_peak_memory_stats(args.device)
+
     with phase_timing.phase_timing_enabled(path=jsonl) as timer, profile(
         activities=activities,
         schedule=prof_schedule,
@@ -210,6 +217,19 @@ def main(argv: list[str] | None = None) -> int:
         "gpu_busy_fraction": round(device_ms_per_round / wall_ms_per_round, 4) if wall_ms_per_round else None,
         "kernels_per_round": round(kernel_count / n, 1),
         "distinct_kernels": len(rows),
+        "shoot_batch": os.environ.get("TPS_CROSS_REPLICA_SHOOT_BATCH"),
+        # allocated is what the ladder has to fit in; reserved is what the
+        # caching allocator is holding and is the number that OOMs a neighbour.
+        "peak_alloc_gib": (
+            round(torch.cuda.max_memory_allocated(args.device) / 1024**3, 3)
+            if cuda_active
+            else None
+        ),
+        "peak_reserved_gib": (
+            round(torch.cuda.max_memory_reserved(args.device) / 1024**3, 3)
+            if cuda_active
+            else None
+        ),
         "top_kernels": rows[: args.top],
         "phase_summary": timer.summary(),
     }
@@ -219,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"device{summary['device_ms_per_round']:10.1f} ms/round  "
           f"({summary['gpu_busy_fraction']} busy)")
     print(f"gaps  {summary['launch_gap_ms_per_round']:10.1f} ms/round")
+    if summary["peak_alloc_gib"] is not None:
+        print(
+            f"vram  {summary['peak_alloc_gib']:10.2f} GiB allocated, "
+            f"{summary['peak_reserved_gib']:.2f} GiB reserved",
+        )
     print(f"kernels {summary['kernels_per_round']:.0f}/round over {len(rows)} distinct ops\n")
     print(f"{'self ms':>10}  {'count':>8}  kernel")
     for row in rows[: args.top]:
