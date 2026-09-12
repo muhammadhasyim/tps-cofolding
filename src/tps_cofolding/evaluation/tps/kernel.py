@@ -23,7 +23,37 @@ __all__ = [
     "TPSForwardKernel",
     "TPSPath",
     "cumulative_log_path_weight",
+    "stack_step_stat",
 ]
+
+
+def stack_step_stat(
+    values: list[torch.Tensor],
+    reference: torch.Tensor,
+) -> torch.Tensor:
+    """Stack per-step ``(B,)`` reductions into ``(L, B)``, or ``(L,)`` if ``B == 1``.
+
+    This is the layout every path-statistic field on :class:`TPSPath` uses, and
+    the one :func:`~tps_cofolding.evaluation.tps.loop.concat_paths_along_batch`
+    produces: a single walker stays 1-D so path reductions can sum it directly,
+    while a batch keeps its walker axis so
+    :func:`~tps_cofolding.evaluation.tps.loop.slice_suffix_to_walker` can pick
+    out one row.
+
+    Parameters
+    ----------
+    values :
+        One entry per step, each ``(B,)`` (batched) or 0-dim (unbatched).
+    reference :
+        Tensor whose device the result should live on, typically the stacked
+        trajectory.
+    """
+    stacked = torch.stack(values, dim=0).to(
+        dtype=torch.float64, device=reference.device,
+    )
+    if stacked.ndim == 2 and int(stacked.shape[1]) == 1:
+        return stacked.reshape(-1)
+    return stacked
 
 
 def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
@@ -186,8 +216,33 @@ class TPSPath:
             and self.step_noise_dof is not None
         )
 
+    def _require_single_walker_stats(self, caller: str) -> None:
+        """Refuse to collapse ``(L, B>1)`` stats to one path scalar.
+
+        Every reduction below sums over all elements, so an un-sliced batched
+        path would silently add up B walkers and return a plausible number.
+        Batched suffixes must go through
+        :func:`~tps_cofolding.evaluation.tps.loop.slice_suffix_to_walker` first.
+        """
+        for name in (
+            "step_score_linear",
+            "step_score_quadratic",
+            "step_eps_quadratic",
+            "step_noise_dof",
+        ):
+            tensor = getattr(self, name)
+            if tensor is None or tensor.ndim < 2:
+                continue
+            width = int(tensor.shape[1])
+            if width > 1:
+                raise ValueError(
+                    f"{caller} would sum {name} across {width} walkers; slice the "
+                    "batched suffix with slice_suffix_to_walker before reducing",
+                )
+
     def score_tempering_log_weight(self, score_scale: float) -> float:
         """``log W_gamma = log P^1 / P^gamma`` from stored ``(L_k, Q_k)``."""
+        self._require_single_walker_stats("score_tempering_log_weight")
         return score_tempering_log_weight_from_stats(
             self.step_score_linear,
             self.step_score_quadratic,
@@ -204,6 +259,7 @@ class TPSPath:
 
         Reduces to :meth:`score_tempering_log_weight` at ``noise_scale == 1``.
         """
+        self._require_single_walker_stats("joint_tempering_log_weight")
         return joint_tempering_log_weight_from_stats(
             self.step_eps_quadratic,
             self.step_score_linear,
@@ -225,6 +281,7 @@ class TPSPath:
         """
         if not (self.has_score_tempering_stats or self.has_joint_tempering_stats):
             return None
+        self._require_single_walker_stats("stat_sums")
 
         def _sum(tensor: torch.Tensor | None) -> float:
             return 0.0 if tensor is None else float(tensor.sum().detach().cpu().item())
@@ -242,6 +299,7 @@ class TPSPath:
         """Path-summed ``(E, L, Q, D)`` as 0-dim tensors on the path device."""
         if not (self.has_score_tempering_stats or self.has_joint_tempering_stats):
             return None
+        self._require_single_walker_stats("stat_sum_tensors")
         device = self.trajectory.device
 
         def _sum(tensor: torch.Tensor | None) -> torch.Tensor:
