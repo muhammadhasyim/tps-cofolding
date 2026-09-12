@@ -41,6 +41,7 @@ def test_ready_models_include_phase2_backends() -> None:
     }
     assert expected <= set(READY_MODEL_IDS)
     assert "of3p_confornet_tm0287v2" in READY_MODEL_IDS
+    assert "of3p_confornet_pf0708" in READY_MODEL_IDS
     assert len(all_model_ids()) == len(READY_MODEL_IDS)
     assert require_ready_model("decaf").pixi_env == "decaf"
     assert require_ready_model("of3p").pixi_env == "of3p"

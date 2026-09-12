@@ -154,6 +154,29 @@ def _build_registry() -> dict[str, ModelSpec]:
             ),
             pixi_env="of3p",
         ),
+        "of3p_confornet_pf0708": ModelSpec(
+            model_id="of3p_confornet_pf0708",
+            backend="of3p",
+            conditioning_id="of3p_confornet_pf0708",
+            ready=True,
+            description=(
+                "OF3p with the PF0708 ConforNet affine "
+                "(seed_0 step-20 balanced-diversity checkpoint), full W "
+                "(128x128) + b on the pair channel before the Pairformer"
+            ),
+            confornet_ckpt=(
+                repo_root()
+                / "outputs"
+                / "membrane_paper_colabfold_dist"
+                / "PF0708"
+                / "diversity"
+                / "membrane"
+                / "PF0708"
+                / "seed_0"
+                / "PF0708_step_20_confornet_0.pt"
+            ),
+            pixi_env="of3p",
+        ),
     }
 
 
