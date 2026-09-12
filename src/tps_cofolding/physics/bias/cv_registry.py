@@ -246,10 +246,22 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
                 f"rmsd_to_state CV {state_name!r} requires reference_states[{state_name!r}]",
             )
         ref_coords, atom_mask = reference_states[state_name]
+        select = factory_kwargs.get("reference_state_atom_indices")
+        if select is not None:
+            select = torch.as_tensor(select, dtype=torch.long).reshape(-1)
+            if int(select.shape[0]) != int(ref_coords.shape[0]):
+                raise ValueError(
+                    f"reference_state_atom_indices selects {int(select.shape[0])} "
+                    f"atoms but reference_states[{state_name!r}] has "
+                    f"{int(ref_coords.shape[0])} rows; the two must line up "
+                    "row-for-row because this CV does no atom-key remapping",
+                )
         from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
 
         def _rmsd_to_state(coords: torch.Tensor) -> torch.Tensor:
             mobile = _coords_batch_3d(coords)
+            if select is not None:
+                mobile = mobile[:, select.to(device=mobile.device), :]
             ref = ref_coords.to(device=mobile.device, dtype=mobile.dtype)
             ref_b = ref.unsqueeze(0).expand(mobile.shape[0], -1, -1)
             mask = atom_mask
@@ -265,7 +277,9 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
     from tps_cofolding.backends.boltz.cv_factory import make_cv_function  # noqa: PLC0415
 
     cv_kwargs = {
-        k: v for k, v in factory_kwargs.items() if k not in {"reference_states"}
+        k: v
+        for k, v in factory_kwargs.items()
+        if k not in {"reference_states", "reference_state_atom_indices"}
     }
     return make_cv_function(cv_type, **cv_kwargs)
 

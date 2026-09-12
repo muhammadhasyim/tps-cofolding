@@ -685,6 +685,11 @@ def _coords_and_mask_from_native_npz(
 #: coordinates; see :func:`_pad_reference_state`.
 COMPACTED_REFERENCE_LAYOUTS: frozenset[str] = frozenset({"query_aligned_ca"})
 
+#: ``x1_source`` values holding one row per query residue, that residue's Cα.
+#: These are compared against the live Cα atoms rather than the live rows, so
+#: they are portable across backends; see :func:`_reference_state_atom_indices`.
+CA_BY_RESIDUE_REFERENCE_LAYOUTS: frozenset[str] = frozenset({"query_ca_by_residue"})
+
 
 def _load_reference_states(
     campaign_cfg: dict[str, Any],
@@ -1282,8 +1287,14 @@ def build_study_cv_fn_with_context(
         )
     # Boltz live coords are window-padded; natives are unpadded structure width.
     n_live = _live_atom_count(kernel_context)
+    reference_atom_indices = _reference_state_atom_indices(
+        reference_states,
+        reference_sources,
+        session=session,
+        campaign_cfg=campaign_cfg,
+    )
     if n_live is not None:
-        if reference_states:
+        if reference_states and reference_atom_indices is None:
             reference_states = {
                 state: _pad_reference_state(ref, mask, n_live, state=state)
                 for state, (ref, mask) in reference_states.items()
@@ -1305,6 +1316,7 @@ def build_study_cv_fn_with_context(
         all_atom_topology=all_atom_topology,
         scale_distance_to_nm=True,
         reference_states=reference_states or None,
+        reference_state_atom_indices=reference_atom_indices,
         **funnel_kwargs,
         **pocket_plddt_kwargs,
     )
@@ -1361,6 +1373,68 @@ def _live_atom_count(kernel_context: dict[str, Any] | None) -> int | None:
         if n is not None:
             return int(n)
     return None
+
+
+def _reference_state_atom_indices(
+    reference_states: dict[str, ReferenceStateTensors],
+    reference_sources: dict[str, str],
+    *,
+    session: Any,
+    campaign_cfg: dict[str, Any],
+) -> torch.Tensor | None:
+    """Live atom indices lining up with Cα-per-residue references, else ``None``.
+
+    A :data:`CA_BY_RESIDUE_REFERENCE_LAYOUTS` reference holds one row per query
+    residue, so it is compared against the live Cα atoms rather than against the
+    live rows directly. Selecting the Cα atoms out of the backend's own atom list,
+    in that list's order, reproduces the reference's row order for a single-chain
+    protein, which is what makes the layout portable between Boltz and OF3p.
+
+    Raises
+    ------
+    ValueError
+        If only some reference states use the layout, if the backend exposes no
+        atom keys, or if the Cα count does not match the reference width.
+    """
+    if not reference_states:
+        return None
+    ca_states = sorted(
+        state
+        for state, source in reference_sources.items()
+        if source in CA_BY_RESIDUE_REFERENCE_LAYOUTS
+    )
+    if not ca_states:
+        return None
+    if len(ca_states) != len(reference_states):
+        others = sorted(set(reference_states) - set(ca_states))
+        raise ValueError(
+            f"reference states {ca_states} are Cα-per-residue but {others} are "
+            "not; every rmsd_to_state reference for one campaign has to share a "
+            "layout, or their distances are not on a common footing",
+        )
+    widths = {int(reference_states[state][0].shape[0]) for state in ca_states}
+    if len(widths) != 1:
+        raise ValueError(
+            f"Cα-per-residue reference states disagree on width: {sorted(widths)}",
+        )
+    n_ref = widths.pop()
+    if session is None:
+        raise ValueError(
+            "Cα-per-residue rmsd_to_state references need the live atom list to "
+            "locate the Cα atoms, but no session was supplied",
+        )
+    from tps_cofolding.evaluation.asbs_sampler_evaluator import ca_indices_from_atom_keys
+
+    atom_keys = _atom_keys_from_kernel_session(session, campaign_cfg)
+    ca_idx = ca_indices_from_atom_keys(atom_keys)
+    if int(ca_idx.size) != n_ref:
+        raise ValueError(
+            f"the live atom list has {int(ca_idx.size)} Cα atoms but the "
+            f"rmsd_to_state references have {n_ref} rows, one per query residue. "
+            "The reference caches were built against a different sequence than "
+            "the sampler is running, so rebuild them from this campaign's query.",
+        )
+    return torch.as_tensor(np.asarray(ca_idx, dtype=np.int64), dtype=torch.long)
 
 
 def _pad_reference_state(

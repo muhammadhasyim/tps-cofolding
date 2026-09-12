@@ -23,6 +23,7 @@ import pytest
 import torch
 
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
+    CA_BY_RESIDUE_REFERENCE_LAYOUTS,
     COMPACTED_REFERENCE_LAYOUTS,
     _coords_and_mask_from_native_npz,
     _load_reference_states,
@@ -113,13 +114,15 @@ def test_native_npz_reader_reports_the_recorded_layout(tmp_path: Path) -> None:
     assert source == "query_aligned_ca"
 
 
-def test_shipped_confornet_ablation_natives_are_still_compacted() -> None:
-    """Track the real caches, so this test fails once they are rebuilt.
+def test_shipped_confornet_ablation_natives_are_indexed_by_query_residue() -> None:
+    """Track the real caches: none of the six may carry a compacted layout.
 
-    Every ConforNet target that has produced a usable two-state FES ships
-    ``rcsb_heavy_aligned`` natives at full heavy-atom width. The six ablation
-    targets ship ``query_aligned_ca`` instead, which is the whole defect. When
-    they are rebuilt in the sampler's layout this assertion is what says so.
+    These six shipped ``query_aligned_ca`` -- the shared-Cα intersection, whose
+    row order encodes neither the query's numbering nor any sampler's atom order.
+    They now ship one row per query residue instead, which a sampler can
+    reproduce by selecting its own Cα atoms. Both states must agree on the mask,
+    and rows outside it must be zeroed in both, so a consumer cannot read a
+    coordinate that only one state resolves.
     """
     cache = Path("cache/bm_targets/confornets")
     if not cache.is_dir():
@@ -127,9 +130,18 @@ def test_shipped_confornet_ablation_natives_are_still_compacted() -> None:
     ablation = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
     observed = {}
     for target in ablation:
-        path = cache / f"{target}_state1_native_x1.npz"
-        if not path.is_file():
-            pytest.skip(f"native cache not built: {path}")
-        _coords, _mask, source = _coords_and_mask_from_native_npz(path)
-        observed[target] = source
-    assert set(observed.values()) <= COMPACTED_REFERENCE_LAYOUTS, observed
+        paths = [cache / f"{target}_state{i}_native_x1.npz" for i in (1, 2)]
+        if not all(path.is_file() for path in paths):
+            pytest.skip(f"native cache not built for {target}")
+        loaded = [_coords_and_mask_from_native_npz(path) for path in paths]
+        observed[target] = {source for _c, _m, source in loaded}
+        widths = {int(coords.shape[0]) for coords, _m, _s in loaded}
+        assert len(widths) == 1, (target, widths)
+        masks = [mask for _c, mask, _s in loaded]
+        assert all(mask is not None for mask in masks), target
+        assert torch.equal(masks[0], masks[1]), target
+        for coords, mask, _s in loaded:
+            assert not coords[~mask.numpy()].any(), target
+    flat = {source for sources in observed.values() for source in sources}
+    assert not flat & COMPACTED_REFERENCE_LAYOUTS, observed
+    assert flat <= CA_BY_RESIDUE_REFERENCE_LAYOUTS, observed

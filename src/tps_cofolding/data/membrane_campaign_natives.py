@@ -6,6 +6,14 @@ used by ``cache/bm_targets/confornets/TM_0287v2_state1_native_x1.npz``:
 Both conformational states share the same residue layout (intersection of
 Cα atoms present after aligning each reference PDB to the OF3p query
 sequence) so ``rmsd_to_state1`` / ``rmsd_to_state2`` are well-defined.
+
+Row ``i`` is query residue ``i``'s Cα, for every residue in the query, with
+``atom_mask`` marking the residues both reference structures resolve. Keeping
+the query's own numbering is what makes the layout reproducible from the live
+sampler: selecting the Cα atoms out of any backend's atom list, in that list's
+order, lands on the same rows. Compacting to the shared subset instead would
+leave an ordering nothing downstream can reconstruct, and ``rmsd_to_state``
+compares row ``i`` against row ``i`` with no atom-key remapping.
 """
 
 from __future__ import annotations
@@ -22,8 +30,16 @@ import yaml
 from tps_cofolding.data.native_targets.bm_target_pdb import save_x1_cache
 from tps_cofolding.paths import repo_root
 
+#: ``x1_source`` written by :func:`write_query_aligned_ca_native_pair`. One row
+#: per query residue, holding that residue's Cα, with ``atom_mask`` marking the
+#: residues both reference structures resolve. A consumer must select the live
+#: Cα atoms before comparing, which is why the layout name has to travel with
+#: the coordinates.
+QUERY_CA_BY_RESIDUE_LAYOUT = "query_ca_by_residue"
+
 __all__ = [
     "CAMPAIGN_MEMBRANE_IDS",
+    "QUERY_CA_BY_RESIDUE_LAYOUT",
     "chain_id_from_ref_name",
     "lookup_state_refs",
     "prepare_all_campaign_targets",
@@ -155,7 +171,12 @@ def write_query_aligned_ca_native_pair(
     state1_chain: str | None = None,
     state2_chain: str | None = None,
 ) -> dict[str, Path]:
-    """Write two native caches that share the observed-Cα intersection layout.
+    """Write two native caches indexed by query residue, sharing one mask.
+
+    Each cache holds one row per query residue, so row ``i`` is residue ``i``'s
+    Cα in both states, and ``atom_mask`` marks the residues both reference
+    structures resolve. Rows outside that intersection are zeroed in both states
+    so an unmasked consumer cannot pick up a coordinate present in only one.
 
     Parameters
     ----------
@@ -190,20 +211,23 @@ def write_query_aligned_ca_native_pair(
         )
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
+    shared = np.zeros((len(query_seq), 3), dtype=np.float64)
+    shared[both] = 1.0
     out: dict[str, Path] = {}
     for state, xyz, pdb_id in (
-        ("state1", xyz1[both], state1_pdb_id),
-        ("state2", xyz2[both], state2_pdb_id),
+        ("state1", xyz1, state1_pdb_id),
+        ("state2", xyz2, state2_pdb_id),
     ):
         stem = f"{stem_prefix}_{state}"
         path = cache_dir / f"{stem}_native_x1.npz"
-        x1 = torch.from_numpy(np.asarray(xyz, dtype=np.float64)).float().unsqueeze(0)
-        atom_mask = torch.ones(1, int(x1.shape[1]), dtype=torch.float32)
+        coords = np.asarray(xyz, dtype=np.float64) * shared
+        x1 = torch.from_numpy(coords).float().unsqueeze(0)
+        atom_mask = torch.from_numpy(both.astype(np.float32)).unsqueeze(0)
         save_x1_cache(
             x1,
             atom_mask,
             path,
-            x1_source="query_aligned_ca",
+            x1_source=QUERY_CA_BY_RESIDUE_LAYOUT,
             pdb_id=str(pdb_id),
             target_name=stem,
         )

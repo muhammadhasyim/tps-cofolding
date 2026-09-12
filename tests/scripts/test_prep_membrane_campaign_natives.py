@@ -8,13 +8,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
-from tps_cofolding.core.bridge import kabsch_rmsd_aligned_numpy
+from tps_cofolding.core.bridge import (
+    kabsch_rmsd_aligned_numpy,
+    kabsch_rmsd_aligned_torch,
+)
 from tps_cofolding.data.native_targets.bm_target_pdb import load_x1_cache
 from tps_cofolding.data.native_targets.bm_target_holo import X1_CACHE_VERSION
 from tps_cofolding.evaluation.suite.basins import compute_case_cv_values, load_case_references
 from tps_cofolding.evaluation.suite.config import load_benchmark_case
 from tps_cofolding.paths import repo_root
+from tps_cofolding.physics.bias.cv_registry import build_cv
 
 _REPO = repo_root()
 _TM0287V2 = _REPO / "cache" / "bm_targets" / "confornets" / "TM_0287v2_state1_native_x1.npz"
@@ -152,16 +157,40 @@ def test_campaign_manifest_and_natives_exist(tid: str) -> None:
 
 @pytest.mark.parametrize("tid", CAMPAIGN_IDS)
 def test_campaign_cvs_evaluate_on_state1_native(tid: str) -> None:
+    """The two-state separation the campaign's own CV sees, which is masked.
+
+    The references carry one row per query residue and a mask marking the
+    residues both reference PDBs resolve, with the rest zeroed. Those zeros sit
+    at the origin, tens to hundreds of Å from the protein, so a superposition
+    that ignores the mask is dominated by them: ptsG reads 93 Å unmasked against
+    7.3 Å masked. This goes through ``build_cv``, which is what the study path
+    builds, rather than through the deprecated suite scorer, which drops the mask
+    on load and so cannot compute this quantity at all.
+    """
     manifest = _REPO / "data" / "benchmarks" / "confornets" / "membrane" / f"{tid}.yaml"
     if not manifest.is_file():
         pytest.fail(f"missing manifest {manifest}")
     case = load_benchmark_case(manifest)
-    refs = load_case_references(case, repo_root=_REPO)
-    assert refs["state1"].shape == refs["state2"].shape
-    cvs = compute_case_cv_values(refs["state1"][None], case, refs)
-    rmsd1_a = float(cvs["rmsd_to_state1"][0]) * 10.0
-    rmsd2_a = float(cvs["rmsd_to_state2"][0]) * 10.0
-    sep_a = float(kabsch_rmsd_aligned_numpy(refs["state1"], refs["state2"]))
+    states = {}
+    for name, spec in case.references.items():
+        x1, mask, _version, _prov = load_x1_cache(_REPO / spec.native_x1_npz)
+        states[name] = (x1[0].double(), mask.reshape(1, -1).double())
+    assert states["state1"][0].shape == states["state2"][0].shape
+    assert torch.equal(states["state1"][1], states["state2"][1])
+
+    # build_cv returns the Kabsch RMSD in the coordinates' own units, so Å here;
+    # the nm scaling the study path applies lives in make_gpu_cv_fn_from_specs.
+    live = states["state1"][0]
+    kwargs = {"reference_states": states}
+    rmsd1_a = float(build_cv("rmsd_to_state1", **kwargs)(live))
+    rmsd2_a = float(build_cv("rmsd_to_state2", **kwargs)(live))
+    sep_a = float(
+        kabsch_rmsd_aligned_torch(
+            states["state1"][0].unsqueeze(0),
+            states["state2"][0].unsqueeze(0),
+            mask=states["state1"][1].float(),
+        ),
+    )
     assert rmsd1_a == pytest.approx(0.0, abs=0.05)
     assert 2.0 <= sep_a <= 15.0
     assert rmsd2_a == pytest.approx(sep_a, abs=0.05)
