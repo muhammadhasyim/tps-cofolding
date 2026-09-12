@@ -17,14 +17,121 @@ from typing import Any, Callable
 
 import torch
 
+from tps_cofolding.backends.of3p.denoiser_accel import (
+    OF3pAccelConfig,
+    OF3pDenoiserAccel,
+)
 from tps_cofolding.backends.of3p.sampler_core import OF3pConditioning
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "atom_keys_from_of3p_atom_array",
+    "diffusion_conditioning_kwargs",
+    "expand_batch_sample_axis",
     "load_of3p_trunk_and_conditioning",
 ]
+
+#: Batch entries that carry no OF3 sample axis and must not be widened.
+#: OpenFold3's own ``model.py`` special-cases the same feature when it creates
+#: the axis with ``unsqueeze(1)``.
+_NO_SAMPLE_AXIS_KEYS = frozenset({"ref_space_uid_to_perm"})
+
+
+def expand_batch_sample_axis(
+    batch: dict[str, Any],
+    multiplicity: int,
+) -> dict[str, Any]:
+    """Widen the OF3 sample axis (dim 1) of every batch feature to ``m``.
+
+    :func:`_prepare_diffusion_batch` gives each feature a size-1 sample axis,
+    matching OpenFold3 inference. The diffusion module concatenates the trunk
+    conditioning -- already expanded to ``m`` walkers -- with features it
+    recomputes from ``batch``; ``relpos_complex`` reads ``residue_index``,
+    ``asym_id`` and ``entity_id``. Leaving the batch at 1 therefore breaks
+    ``torch.cat([zij_trunk, relpos_zij], dim=-1)`` with a dim-1 mismatch, which
+    is why OF3p could only denoise a single walker per call.
+
+    Widening generically rather than by a key allowlist, because the atom
+    attention encoder also consumes a long tail of ``ref_*`` features; an
+    allowlist would silently miss one and fail deep inside the model.
+
+    Parameters
+    ----------
+    batch :
+        Diffusion batch with a size-1 sample axis at dim 1.
+    multiplicity :
+        Walkers per denoiser call.
+
+    Returns
+    -------
+    dict
+        A new mapping of ``expand``-ed views; the input is returned unchanged
+        when ``multiplicity == 1``. ``expand`` does not copy, so widening to
+        148 walkers costs no additional memory.
+
+    Raises
+    ------
+    ValueError
+        If ``multiplicity < 1``, or if a feature is already wider than the
+        requested width (shrinking would silently drop walkers).
+    """
+    m = int(multiplicity)
+    if m < 1:
+        raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
+    if m == 1:
+        return batch
+
+    out: dict[str, Any] = {}
+    for key, value in batch.items():
+        if key in _NO_SAMPLE_AXIS_KEYS or not isinstance(value, torch.Tensor):
+            out[key] = value
+            continue
+        if value.dim() < 2:
+            out[key] = value
+            continue
+        width = int(value.shape[1])
+        if width == m:
+            out[key] = value
+        elif width == 1:
+            out[key] = value.expand(value.shape[0], m, *value.shape[2:])
+        else:
+            raise ValueError(
+                f"batch[{key!r}] has sample axis {width}, which cannot be "
+                f"widened to {m}; shrinking would drop walkers",
+            )
+    return out
+
+
+def diffusion_conditioning_kwargs(
+    conditioning: OF3pConditioning,
+    multiplicity: int,
+) -> dict[str, Any]:
+    """Diffusion-module keyword arguments for ``m`` walkers.
+
+    Every tensor the module reads has to present the same sample width: the
+    cached trunk conditioning (``s_inputs``, ``s``, ``z``) *and* the batch
+    features the module recomputes from. Expanding one without the other is
+    the failure mode :func:`expand_batch_sample_axis` documents, so both are
+    widened here in one place rather than in the sampling closure.
+
+    Every returned tensor is an ``expand``-ed view of the cached conditioning,
+    so this costs no memory and must be treated as read-only.
+    """
+    m = int(multiplicity)
+    if m < 1:
+        raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
+    batch = expand_batch_sample_axis(conditioning.batch, m)
+    return {
+        "batch": batch,
+        "token_mask": batch["token_mask"],
+        "atom_mask": batch["atom_mask"],
+        "si_input": conditioning.s_inputs.expand(
+            -1, m, *conditioning.s_inputs.shape[2:],
+        ),
+        "si_trunk": conditioning.s.expand(-1, m, *conditioning.s.shape[2:]),
+        "zij_trunk": conditioning.z.expand(-1, m, *conditioning.z.shape[2:]),
+    }
 
 
 def atom_keys_from_of3p_atom_array(
@@ -210,52 +317,58 @@ def load_of3p_trunk_and_conditioning(
         # Attach layout metadata for factory remapping.
         cond.backend_atom_keys = atom_keys  # type: ignore[attr-defined]
 
+        accel_cfg = cfg.get("accel_config")
+        if accel_cfg is None:
+            accel_cfg = OF3pAccelConfig()
+        elif not isinstance(accel_cfg, OF3pAccelConfig):
+            raise TypeError(
+                f"cfg['accel_config'] must be an OF3pAccelConfig; got "
+                f"{type(accel_cfg).__name__}",
+            )
+        accel = OF3pDenoiserAccel(diffusion_module, accel_cfg)
+
         def denoise_net(
             *,
             x_noisy: torch.Tensor,
             t_hat_noise_level: torch.Tensor,
             conditioning: OF3pConditioning,
         ) -> torch.Tensor:
-            m = int(x_noisy.shape[0])
-            xl = x_noisy.unsqueeze(0)
-            t = t_hat_noise_level.reshape(1).to(dtype=x_noisy.dtype, device=x_noisy.device)
-            t = t.expand(m).unsqueeze(0)
+            # Padding has to precede the conditioning expansion: the expansion
+            # is sized by the batch the module will actually see.
+            original_dtype = x_noisy.dtype
+            x_work = accel.coords_for_module(x_noisy)
+            xl_padded, t_padded, real_batch = accel.pad_batch(
+                x_work, t_hat_noise_level,
+            )
+            m = int(xl_padded.shape[0])
+            xl = xl_padded.unsqueeze(0)
+            t = t_padded.unsqueeze(0)
 
-            si_in = conditioning.s_inputs.expand(-1, m, *conditioning.s_inputs.shape[2:])
-            si = conditioning.s.expand(-1, m, *conditioning.s.shape[2:])
-            zij = conditioning.z.expand(-1, m, *conditioning.z.shape[2:])
-
-            b = conditioning.batch
-            atom_mask = b["atom_mask"]
-            token_mask = b["token_mask"]
-            if atom_mask.shape[1] == 1 and m > 1:
-                atom_mask = atom_mask.expand(-1, m, -1)
-            if token_mask.shape[1] == 1 and m > 1:
-                token_mask = token_mask.expand(-1, m, -1)
-
-            with torch.no_grad():
-                out = diffusion_module(
-                    batch=b,
+            accel.mark_step()
+            with torch.no_grad(), accel.autocast(xl_padded.device.type):
+                out = accel.active_module()(
                     xl_noisy=xl,
-                    token_mask=token_mask,
-                    atom_mask=atom_mask,
                     t=t,
-                    si_input=si_in,
-                    si_trunk=si,
-                    zij_trunk=zij,
                     use_conditioning=True,
-                    use_high_precision_attention=True,
                     _mask_trans=True,
+                    **diffusion_conditioning_kwargs(conditioning, m),
+                    **accel.forward_flags(),
                 )
             if out.ndim == 4:
                 out = out.squeeze(0)
-            return out
+            return accel.unpad(out, real_batch).to(dtype=original_dtype)
+
+        # Diagnostics hook: lets compile_status() and the bf16/compile parity
+        # probes reach the wrapper on a live session without reloading the trunk.
+        denoise_net.accel = accel  # type: ignore[attr-defined]
 
         logger.info(
-            "Loaded OF3p trunk from %s (n_atoms=%d, recycles=%d)",
+            "Loaded OF3p trunk from %s (n_atoms=%d, recycles=%d, compile=%s, dtype=%s)",
             checkpoint,
             n_atoms,
             num_recycles,
+            accel_cfg.compile_model,
+            accel_cfg.inference_dtype,
         )
         return denoise_net, cond, n_atoms
     finally:

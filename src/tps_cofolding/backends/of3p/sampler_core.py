@@ -71,13 +71,23 @@ class OF3pSamplerCore:
         sigmas[-1] = 0.0
         self._schedule = sigmas
 
-    def sample_initial_noise(self) -> torch.Tensor:
+    def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
+        """Gaussian noise at the schedule's first sigma, ``(batch_size, N, 3)``.
+
+        ``batch_size`` defaults to :attr:`multiplicity` so existing callers are
+        unaffected; passing it explicitly lets a TPS round open a whole walker
+        batch from one core, matching
+        :meth:`~tps_cofolding.backends.boltz.gpu_core.BoltzSamplerCore.sample_initial_noise`.
+        """
         if self._schedule is None:
             self.build_schedule()
         assert self._schedule is not None
         sigma0 = float(self._schedule[0].item())
         n_atoms = int(self.conditioning.n_atoms)
-        return torch.randn(self.multiplicity, n_atoms, 3, device=self.device) * sigma0
+        b = self.multiplicity if batch_size is None else int(batch_size)
+        if b < 1:
+            raise ValueError(f"batch_size must be >= 1; got {b}")
+        return torch.randn(b, n_atoms, 3, device=self.device) * sigma0
 
     def generate_segment(
         self,
@@ -85,20 +95,40 @@ class OF3pSamplerCore:
         start_step: int,
         end_step: int,
     ) -> tuple[list[torch.Tensor], list[dict[str, Any]]]:
+        """Run steps ``[start_step, end_step)`` of the AF3 predictor-corrector.
+
+        Frames go into one preallocated ``(n_frames, ...)`` buffer instead of a
+        per-step ``.clone()``. Each frame has to be copied out regardless --
+        under ``torch.compile(mode="reduce-overhead")`` the denoiser reuses its
+        output buffer between replays -- so writing into a slab costs one
+        allocation rather than ``end_step - start_step``.
+
+        Returns
+        -------
+        tuple
+            ``(frames, per_step_metadata)``. The frames are views into a single
+            buffer and share storage, so treat them as read-only.
+        """
         if self._schedule is None:
             self.build_schedule()
         schedule = self._schedule
         assert schedule is not None
-        traj = [atom_coords.clone()]
+        n_steps = int(end_step) - int(start_step)
+        if n_steps < 0:
+            raise ValueError(
+                f"end_step ({end_step}) must be >= start_step ({start_step})",
+            )
+        buffer = atom_coords.new_empty((n_steps + 1, *atom_coords.shape))
+        buffer[0].copy_(atom_coords)
         meta_list: list[dict[str, Any]] = []
         x = atom_coords
         pairs = list(zip(schedule[:-1].tolist(), schedule[1:].tolist()))
-        for step_idx in range(start_step, end_step):
+        for offset, step_idx in enumerate(range(start_step, end_step), start=1):
             c_last, c_tau = pairs[step_idx]
             x, meta = _of3p_single_step(x, float(c_last), float(c_tau), self)
-            traj.append(x.clone())
+            buffer[offset].copy_(x)
             meta_list.append(meta)
-        return traj, meta_list
+        return list(buffer.unbind(0)), meta_list
 
     def call_denoiser(self, x_noisy: torch.Tensor, t_hat: float) -> torch.Tensor:
         """Public denoiser hook for :class:`DenoiserScoreProvider`."""

@@ -15,7 +15,6 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 import torch
-from boltz.model.layers.confidence_utils import compute_aggregated_metric
 
 from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
 from tps_cofolding.backends.boltz.cv_geometric import _coords_torch
@@ -1061,6 +1060,12 @@ def _atom_plddt_from_confidence_output(
     """
     logits = out.get("plddt_logits")
     if logits is not None:
+        # Imported here, not at module scope: this module is reached from the
+        # backend-agnostic ``evaluation.tps`` package, which also has to import
+        # in the ``of3p`` environment where ``boltz`` is deliberately absent
+        # (``bootstrap_pixi_stack.sh`` asserts it is not installed there).
+        from boltz.model.layers.confidence_utils import compute_aggregated_metric
+
         raw = compute_aggregated_metric(logits)
         if raw.dim() == 1:
             raw = raw.unsqueeze(0)

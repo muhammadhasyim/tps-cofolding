@@ -99,17 +99,36 @@ def recompile_count(snapshot: dict[str, dict[str, int]] | None = None) -> int:
 
 
 def compile_status(core: Any) -> dict[str, Any]:
-    """What a :class:`BoltzSamplerCore` will actually run for the denoiser."""
+    """What a sampler core will actually run for the denoiser.
+
+    Duck-typed so one diagnostic covers both backends:
+    :class:`~tps_cofolding.backends.boltz.gpu_core.BoltzSamplerCore` holds the
+    compiled callable on ``_preconditioned_pfn_compiled`` and its settings as
+    plain attributes, while
+    :class:`~tps_cofolding.backends.of3p.denoiser_accel.OF3pDenoiserAccel`
+    exposes ``compiled_module`` and keeps its settings on a ``config``
+    dataclass. Attributes on the object itself always win, so the Boltz
+    reading is unchanged.
+    """
     compiled = getattr(core, "_preconditioned_pfn_compiled", None)
+    if compiled is None:
+        compiled = getattr(core, "compiled_module", None)
+    config = getattr(core, "config", None)
+
+    def _setting(name: str) -> Any:
+        if hasattr(core, name):
+            return getattr(core, name)
+        return getattr(config, name, None)
+
     return {
         "compile_requested": compiled is not None,
-        "compile_mode": getattr(core, "compile_mode", None),
-        "compile_dynamic_batch": getattr(core, "compile_dynamic_batch", None),
-        "compile_batch_pad": getattr(core, "compile_batch_pad", None),
+        "compile_mode": _setting("compile_mode"),
+        "compile_dynamic_batch": _setting("compile_dynamic_batch"),
+        "compile_batch_pad": _setting("compile_batch_pad"),
         "cudagraphs_config_default": cudagraphs_config_default(),
         "cudagraphs_recorded": cudagraphs_recorded(),
-        "sampling_solver": getattr(core, "sampling_solver", None),
-        "inference_dtype": str(getattr(core, "inference_dtype", None)),
+        "sampling_solver": _setting("sampling_solver"),
+        "inference_dtype": str(_setting("inference_dtype")),
         "num_sampling_steps": getattr(core, "_num_sampling_steps", None),
     }
 
