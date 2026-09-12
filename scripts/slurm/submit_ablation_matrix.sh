@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Submit the 5-method × 11-target OneOPES ablation as a Slurm array.
+#
+# Usage (from repo root):
+#   bash scripts/slurm/submit_ablation_matrix.sh
+#   DRY_RUN=1 bash scripts/slurm/submit_ablation_matrix.sh
+#   ARRAY_THROTTLE=4 N_ROUNDS=10000 bash scripts/slurm/submit_ablation_matrix.sh
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${ROOT}"
+mkdir -p "${ROOT}/logs/slurm"
+
+ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
+PARTITION="${SLURM_PARTITION:-l40s_public}"
+GRES="${SLURM_TRAIN_GRES:-gpu:1}"
+QOS="${SLURM_QOS:-gpu48}"
+TIME_LIMIT="${TIME_LIMIT:-47:00:00}"
+DRY_RUN="${DRY_RUN:-0}"
+OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11}"
+N_ROUNDS="${N_ROUNDS:-10000}"
+RESUME="${RESUME:-auto}"
+SEED="${SEED:-20260724}"
+ARRAY_THROTTLE="${ARRAY_THROTTLE:-8}"
+JOB_NAME="${JOB_NAME:-ablation_5x11}"
+SBATCH_FILE="${ROOT}/scripts/slurm/run_oneopes_ablation_array.slurm"
+PIXI="pixi run --frozen -e default python"
+
+_submit() {
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    echo "DRY_RUN: sbatch $*" >&2
+    printf '%s\n' "DRY_RUN_JOBID"
+  else
+    sbatch --parsable "$@"
+  fi
+}
+
+_cell_done() {
+  local cell="$1"
+  local target_rounds="$2"
+  if [[ -f "${cell}/cell_meta.json" ]]; then
+    if grep -q '"status": "done"' "${cell}/cell_meta.json" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  local latest="${cell}/checkpoints/LATEST"
+  if [[ -f "${latest}" ]]; then
+    local step
+    step="$(tr -d '[:space:]' < "${latest}" || true)"
+    if [[ "${step}" =~ step_0*([0-9]+) ]]; then
+      local n="${BASH_REMATCH[1]}"
+      n=$((10#${n}))
+      if (( n >= target_rounds )); then
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+_queued_indices() {
+  local raw
+  raw="$(squeue -u "${USER}" -h -n "${JOB_NAME}" -o '%i' 2>/dev/null || true)"
+  if [[ -z "${raw}" ]]; then
+    return 0
+  fi
+  printf '%s\n' "${raw}" | ${PIXI} "${ROOT}/scripts/ablation_matrix.py" --parse-squeue
+}
+
+QUEUED_CACHE="$(_queued_indices || true)"
+
+_cell_queued() {
+  local index="$1"
+  [[ -z "${QUEUED_CACHE}" ]] && return 1
+  for qid in ${QUEUED_CACHE}; do
+    if [[ "${qid}" == "${index}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+echo "5-method x 11-target ablation matrix"
+echo "  n_rounds=${N_ROUNDS}  resume=${RESUME}  seed=${SEED}  throttle=${ARRAY_THROTTLE}"
+echo "  out_root=${OUT_ROOT}"
+echo "  partition=${PARTITION}  gres=${GRES}  qos=${QOS}  time=${TIME_LIMIT}"
+echo ""
+echo "Decoded cells:"
+${PIXI} "${ROOT}/scripts/ablation_matrix.py" --list
+echo ""
+
+pending=()
+skipped_done=0
+skipped_queued=0
+while IFS=$'\t' read -r idx target method; do
+  [[ -z "${idx}" ]] && continue
+  cell="${OUT_ROOT}/${target}/${method}"
+  if _cell_done "${cell}" "${N_ROUNDS}"; then
+    echo "  skip (done) ${idx} ${target}/${method}"
+    skipped_done=$((skipped_done + 1))
+    continue
+  fi
+  if _cell_queued "${idx}"; then
+    echo "  skip (queued) ${idx} ${target}/${method}"
+    skipped_queued=$((skipped_queued + 1))
+    continue
+  fi
+  pending+=("${idx}")
+done < <(${PIXI} "${ROOT}/scripts/ablation_matrix.py" --list-pairs)
+
+if [[ "${#pending[@]}" -eq 0 ]]; then
+  echo "Nothing to submit (${skipped_done} done, ${skipped_queued} queued)."
+  exit 0
+fi
+
+ARRAY_SPEC="$(${PIXI} "${ROOT}/scripts/ablation_matrix.py" --throttle "${ARRAY_THROTTLE}" --array-spec "${pending[@]}")"
+echo "Pending indices: ${pending[*]}"
+echo "Array spec: ${ARRAY_SPEC}"
+
+set +e
+jobid="$(_submit \
+  --job-name="${JOB_NAME}" \
+  --account="${ACCOUNT}" \
+  --partition="${PARTITION}" \
+  --gres="${GRES}" \
+  --qos="${QOS}" \
+  --time="${TIME_LIMIT}" \
+  --array="${ARRAY_SPEC}" \
+  --output="${ROOT}/logs/slurm/ablation_%A_%a.out" \
+  --error="${ROOT}/logs/slurm/ablation_%A_%a.err" \
+  --export=ALL,N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",SEED="${SEED}",OUT_ROOT="${OUT_ROOT}" \
+  "${SBATCH_FILE}" 2>/tmp/ablation_sbatch_err.$$)"
+rc=$?
+set -e
+if [[ "${rc}" -ne 0 || -z "${jobid}" || "${jobid}" == *"error"* ]]; then
+  echo "FAIL sbatch: $(tr '\n' ' ' </tmp/ablation_sbatch_err.$$)" >&2
+  rm -f /tmp/ablation_sbatch_err.$$
+  exit 2
+fi
+rm -f /tmp/ablation_sbatch_err.$$
+echo "Submitted ${jobid} array=${ARRAY_SPEC} (${#pending[@]} pending, ${skipped_done} done, ${skipped_queued} queued)."

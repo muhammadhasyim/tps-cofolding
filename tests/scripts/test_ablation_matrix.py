@@ -1,0 +1,172 @@
+"""Decode table and resume-flag construction for the 5x11 ablation launcher."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+_SCRIPT = _REPO / "scripts" / "ablation_matrix.py"
+_SLURM = _REPO / "scripts" / "slurm" / "run_oneopes_ablation_array.slurm"
+_SUBMIT = _REPO / "scripts" / "slurm" / "submit_ablation_matrix.sh"
+
+METHODS = (
+    "iid",
+    "opes_metad",
+    "opes_explore",
+    "composite_metad",
+    "composite_explore",
+)
+BOLTZ_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic")
+OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+TARGETS = BOLTZ_TARGETS + OF3P_TARGETS
+
+TARGET_SLUGS = {
+    "chignolin": "chignolin",
+    "mek1": "mek1_fzc",
+    "1a9u": "mdd_1a9u",
+    "kinase": "kinase_dfg",
+    "cryptic": "cryptic",
+    "PF0708": "confornets_PF0708",
+    "OCC_13226": "confornets_OCC_13226",
+    "TSIB_1728": "confornets_TSIB_1728",
+    "TM_1701": "confornets_TM_1701",
+    "mdfA": "confornets_mdfA",
+    "ptsG": "confornets_ptsG",
+}
+METHOD_YAML_SUFFIX = {
+    "iid": "iid",
+    "opes_metad": "opes_metad",
+    "opes_explore": "opes_explore",
+    "composite_metad": "opes_composite_pt_metad",
+    "composite_explore": "opes_composite_pt_explore",
+}
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("ablation_matrix", _SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def matrix():
+    return _load()
+
+
+def test_matrix_is_exact_5x11_product(matrix) -> None:
+    cells = matrix.all_cells()
+    assert len(cells) == 55
+    assert [c.index for c in cells] == list(range(55))
+    pairs = [(c.target, c.method) for c in cells]
+    assert pairs == [(t, m) for t in TARGETS for m in METHODS]
+    assert len(set(pairs)) == 55
+    assert cells[0].target == "chignolin" and cells[0].method == "iid"
+    assert cells[54].target == "ptsG" and cells[54].method == "composite_explore"
+
+
+def test_decode_index_matches_product_order(matrix) -> None:
+    assert matrix.decode_cell(0).label == "chignolin:iid"
+    assert matrix.decode_cell(4).label == "chignolin:composite_explore"
+    assert matrix.decode_cell(5).label == "mek1:iid"
+    assert matrix.decode_cell(25).label == "PF0708:iid"
+    assert matrix.decode_cell(54).label == "ptsG:composite_explore"
+    with pytest.raises(IndexError):
+        matrix.decode_cell(55)
+    with pytest.raises(IndexError):
+        matrix.decode_cell(-1)
+
+
+def test_yaml_pixi_output_mapping(matrix) -> None:
+    for cell in matrix.all_cells():
+        slug = TARGET_SLUGS[cell.target]
+        suffix = METHOD_YAML_SUFFIX[cell.method]
+        assert cell.yaml_path == Path(
+            f"data/campaigns/studies/ablation_5x11/oneopes_{slug}_{suffix}.yaml"
+        )
+        assert cell.output_dir == Path(f"outputs/ablation_5x11/{cell.target}/{cell.method}")
+        if cell.target in BOLTZ_TARGETS:
+            assert cell.pixi_env == "default"
+            assert cell.model_id == "boltz2"
+            assert cell.query_json is None
+            assert cell.family == "boltz"
+        else:
+            assert cell.pixi_env == "of3p"
+            assert cell.model_id == "of3p_confornet_pf0708"
+            assert cell.query_json == Path(
+                f"data/of3p_queries/confornets/{cell.target}.json"
+            )
+            assert cell.family == "of3p"
+
+
+def test_resume_auto_cli_continues_from_latest_without_resume_from(matrix) -> None:
+    cell = matrix.decode_cell(0)
+    argv = matrix.oneopes_cli_args(cell, resume="auto", n_rounds=10_000)
+    assert argv.count("--resume") == 1
+    assert argv[argv.index("--resume") + 1] == "auto"
+    assert "--resume-from" not in argv
+    assert argv[argv.index("--yaml") + 1] == str(cell.yaml_path)
+    assert argv[argv.index("--output") + 1] == str(cell.output_dir)
+    assert argv[argv.index("--n-rounds") + 1] == "10000"
+    assert argv[argv.index("--device") + 1] == "cuda:0"
+    assert argv[argv.index("--seed") + 1] == "20260724"
+    assert argv[argv.index("--model-id") + 1] == "boltz2"
+    of3p = matrix.decode_cell(25)
+    of3p_argv = matrix.oneopes_cli_args(of3p, resume="auto", n_rounds=10_000)
+    assert of3p_argv[of3p_argv.index("--resume") + 1] == "auto"
+    assert "--resume-from" not in of3p_argv
+    assert of3p_argv[of3p_argv.index("--query-json") + 1] == str(of3p.query_json)
+    assert of3p_argv[of3p_argv.index("--model-id") + 1] == "of3p_confornet_pf0708"
+
+
+def test_parse_squeue_array_task_ids(matrix) -> None:
+    ids = matrix.parse_squeue_array_task_ids(
+        [
+            "12345_3",
+            "12345_[0-2]",
+            "999_[10,12-14]",
+        ]
+    )
+    assert ids == {0, 1, 2, 3, 10, 12, 13, 14}
+    assert matrix.parse_squeue_array_task_ids([]) == set()
+
+
+def test_slurm_array_header_and_resume_wiring() -> None:
+    text = _SLURM.read_text(encoding="utf-8")
+    assert "#SBATCH --array=0-54%" in text
+    assert "#SBATCH --partition=l40s_public" in text
+    assert "#SBATCH --gres=gpu:1" in text
+    assert not any(
+        line.startswith("#SBATCH") and "gpu:l40s" in line
+        for line in text.splitlines()
+    )
+    assert "QOSMaxGRESPerUser" in text
+    assert "#SBATCH --qos=gpu48" in text
+    assert "#SBATCH --time=47:00:00" in text
+    assert 'RESUME="${RESUME:-auto}"' in text
+    assert '--resume "${RESUME}"' in text
+    assert "--resume-from" not in text
+    assert "scripts/ablation_matrix.py" in text
+    assert "missing campaign YAML" in text
+    assert "set -euo pipefail" in text
+
+
+def test_submitter_guards_and_dry_run() -> None:
+    text = _SUBMIT.read_text(encoding="utf-8")
+    assert "_cell_done" in text
+    assert "_cell_queued" in text
+    assert 'DRY_RUN="${DRY_RUN:-0}"' in text
+    assert "scripts/ablation_matrix.py" in text
+    assert "run_oneopes_ablation_array.slurm" in text
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert not stripped.startswith("scancel")
+        assert "sbatch" not in stripped or "DRY_RUN" in text
