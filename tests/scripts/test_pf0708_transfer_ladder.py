@@ -72,13 +72,47 @@ def test_ladder_identities_beat_rank3_and_mdfa(ladder, rank, pf0708_seq) -> None
         assert abs(ident - row.identity_vs_pf0708) < 1e-6
 
 
+_CANONICAL_AA3 = frozenset(
+    {
+        "ALA",
+        "CYS",
+        "ASP",
+        "GLU",
+        "PHE",
+        "GLY",
+        "HIS",
+        "ILE",
+        "LYS",
+        "LEU",
+        "MET",
+        "ASN",
+        "PRO",
+        "GLN",
+        "ARG",
+        "SER",
+        "THR",
+        "VAL",
+        "TRP",
+        "TYR",
+    }
+)
+
+
+def _ca_atom_lines(text: str) -> list[str]:
+    return [
+        line
+        for line in text.splitlines()
+        if line.startswith("ATOM") and line[12:16].strip() == "CA"
+    ]
+
+
 def test_homology_model_copies_aligned_ca(ladder, tmp_path: Path) -> None:
     pdb = tmp_path / "tmpl.pdb"
     pdb.write_text(
-        "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N\n"
-        "ATOM      2  CA  ALA A   1       1.000   0.000   0.000  1.00 20.00           C\n"
-        "ATOM      3  C   ALA A   1       2.000   0.000   0.000  1.00 20.00           C\n"
-        "ATOM      4  O   ALA A   1       3.000   0.000   0.000  1.00 20.00           O\n"
+        "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00103.86           N\n"
+        "ATOM      2  CA  ALA A   1       1.000   0.000   0.000  1.00103.86           C\n"
+        "ATOM      3  C   ALA A   1       2.000   0.000   0.000  1.00103.86           C\n"
+        "ATOM      4  O   ALA A   1       3.000   0.000   0.000  1.00103.86           O\n"
         "ATOM      5  N   ALA A   2       0.000   1.000   0.000  1.00 20.00           N\n"
         "ATOM      6  CA  ALA A   2       1.000   1.000   0.000  1.00 20.00           C\n"
         "ATOM      7  C   ALA A   2       2.000   1.000   0.000  1.00 20.00           C\n"
@@ -98,6 +132,50 @@ def test_homology_model_copies_aligned_ca(ladder, tmp_path: Path) -> None:
     assert "SER A   1" in text
     assert "ALA A   2" in text
     assert "  1.000   0.000   0.000" in text
+    ca_lines = _ca_atom_lines(text)
+    assert len(ca_lines) == 2
+    ser_ca, ala_ca = ca_lines
+    assert ser_ca[16] == " "
+    assert ser_ca[17:20] == "SER"
+    assert ala_ca[16] == " "
+    assert ala_ca[17:20] == "ALA"
+    occ = float(ser_ca[54:60])
+    bfac = float(ser_ca[60:66])
+    assert occ == pytest.approx(1.0)
+    assert bfac <= 99.99
+    assert ser_ca[54:66] == f"{occ:6.2f}{bfac:6.2f}"
+
+
+def test_write_ladder_assets_refs_have_canonical_resnames(ladder, tmp_path: Path) -> None:
+    src = _REPO / "third_party" / "confornets" / "assets" / "membrane"
+    if not (src / "test_cases" / "PF0708" / "reference" / "6FHZ_A.pdb").is_file():
+        pytest.skip("PF0708 template PDBs not checked out")
+    dest = tmp_path / "membrane"
+    written = ladder.write_ladder_assets(src, dest)
+    rows = list(csv.DictReader((dest / "transfer_ladder.csv").open(encoding="utf-8")))
+    for name, row in zip(written, rows, strict=True):
+        for key in ("pdbidchain_i", "pdbidchain_j"):
+            path = dest / "test_cases" / name / "reference" / f"{row[key]}.pdb"
+            names = {line[17:20] for line in _ca_atom_lines(path.read_text(encoding="utf-8"))}
+            assert names, f"{path} has no CA atoms"
+            assert names <= _CANONICAL_AA3, f"{path} non-canonical CA names {names - _CANONICAL_AA3}"
+
+
+def test_eval_wrapper_passes_n_jobs() -> None:
+    text = (_REPO / "scripts" / "run_pf0708_transfer_eval.sh").read_text(encoding="utf-8")
+    assert '--n-jobs "${N_JOBS:-8}"' in text
+
+
+def test_state_refs_resolves_ladder_without_changing_official_fifteen() -> None:
+    targets = _load(_REPO / "scripts" / "membrane_targets.py", "membrane_targets")
+    assert len(targets.membrane_test_cases(_REPO)) == 15
+    assert "OCC_13226" not in targets.membrane_test_cases(_REPO)
+    inward, outward = targets.state_refs("OCC_13226", _REPO)
+    assert inward == "PF0708IF_A"
+    assert outward == "PF0708OF_A"
+    inward, outward = targets.state_refs("TM_1701", _REPO)
+    assert inward == "PF0708IF_A"
+    assert outward == "PF0708OF_A"
 
 
 def test_write_ladder_assets_query_and_two_refs(ladder, tmp_path: Path) -> None:

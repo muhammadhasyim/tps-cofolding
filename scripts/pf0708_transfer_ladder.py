@@ -216,10 +216,13 @@ def _atom_line(
     resid: int,
     atom: dict[str, Any],
 ) -> str:
+    # PDB: 13-16 atom, 17 altLoc, 18-20 resName, 22 chain, 23-26 resSeq.
+    # ``name`` is the 4-char atom field copied from the template.
+    bfac = min(float(atom["bfac"]), 99.99)
     return (
-        f"ATOM  {serial:5d} {name}{resname:>3s} A{resid:4d}    "
+        f"ATOM  {serial:5d} {name} {resname:>3s} A{resid:4d}    "
         f"{atom['x']:8.3f}{atom['y']:8.3f}{atom['z']:8.3f}"
-        f"{float(atom['occ']):6.2f}{float(atom['bfac']):6.2f}          "
+        f"{float(atom['occ']):6.2f}{bfac:6.2f}          "
         f"{str(atom['element']):>2s}\n"
     )
 

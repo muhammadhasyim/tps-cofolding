@@ -40,6 +40,7 @@ _eval_arm() {
     --mode "${mode}" \
     --assets-dir "${ASSETS}" \
     --test-cases "${TEST_CASE}" \
+    --n-jobs "${N_JOBS:-8}" \
     --output "${OUT}/eval/${arm}.pkl"
   "${DEFAULT_PY}" -u "${WT}/scripts/plot_tm0287v2_official_fes.py" \
     --eval-pkl "${OUT}/eval/${arm}.pkl" \

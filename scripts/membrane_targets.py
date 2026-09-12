@@ -23,8 +23,11 @@ def official_references_csv(root: Path | None = None) -> Path:
     return base / "third_party" / "confornets" / "assets" / "membrane" / "references.csv"
 
 
-def load_membrane_rows(root: Path | None = None) -> list[tuple[str, str, str]]:
-    path = official_references_csv(root)
+def transfer_ladder_csv(root: Path | None = None) -> Path:
+    return official_references_csv(root).with_name("transfer_ladder.csv")
+
+
+def _rows_from_csv(path: Path) -> list[tuple[str, str, str]]:
     rows: list[tuple[str, str, str]] = []
     with path.open(encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
@@ -39,9 +42,22 @@ def load_membrane_rows(root: Path | None = None) -> list[tuple[str, str, str]]:
                     str(row["pdbidchain_j"]).strip(),
                 )
             )
+    return rows
+
+
+def load_membrane_rows(root: Path | None = None) -> list[tuple[str, str, str]]:
+    path = official_references_csv(root)
+    rows = _rows_from_csv(path)
     if not rows:
         raise RuntimeError(f"no membrane test cases in {path}")
     return rows
+
+
+def load_transfer_ladder_rows(root: Path | None = None) -> list[tuple[str, str, str]]:
+    path = transfer_ladder_csv(root)
+    if not path.is_file():
+        return []
+    return _rows_from_csv(path)
 
 
 def membrane_test_cases(root: Path | None = None) -> tuple[str, ...]:
@@ -50,6 +66,9 @@ def membrane_test_cases(root: Path | None = None) -> tuple[str, ...]:
 
 def state_refs(test_case: str, root: Path | None = None) -> tuple[str, str]:
     for tid, inward, outward in load_membrane_rows(root):
+        if tid == test_case:
+            return inward, outward
+    for tid, inward, outward in load_transfer_ladder_rows(root):
         if tid == test_case:
             return inward, outward
     raise KeyError(test_case)
