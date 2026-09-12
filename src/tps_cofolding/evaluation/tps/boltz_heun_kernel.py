@@ -75,6 +75,33 @@ class BoltzHeunKernel:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
 
+    def _ensure_schedule(self) -> None:
+        """Make the core's schedule agree with :attr:`n_steps`.
+
+        Rebuilding only when the schedule is absent is not enough. The live
+        builder constructs the Boltz session first, and that session already
+        calls ``core.build_schedule(system.diffusion_steps)``, so by the time an
+        explicit ``n_steps`` override arrives the schedule exists at the
+        campaign's length. ``n_steps`` would then report the override while the
+        walk indexed a longer schedule and stopped partway down it, ending the
+        path at a mid-schedule sigma -- a half-denoised structure, with nothing
+        in the output to show for it.
+
+        A coarser step count must mean a coarser discretization of the whole
+        sigma range, not a prefix of a finer one.
+        """
+        schedule = self._core._schedule
+        if schedule is None:
+            self._core.build_schedule(
+                self.n_steps if self._n_steps_override is not None else None,
+            )
+            return
+        if (
+            self._n_steps_override is not None
+            and len(schedule) != int(self._n_steps_override)
+        ):
+            self._core.build_schedule(int(self._n_steps_override))
+
     def generate_path(
         self,
         *,
@@ -84,8 +111,7 @@ class BoltzHeunKernel:
         guide_fn=None,
     ) -> TPSPath:
         """Full Boltz-2 denoising path from the Gaussian prior."""
-        if self._core._schedule is None:
-            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        self._ensure_schedule()
         init = self._core.sample_initial_noise(batch_size=int(batch_size))
         return self.generate_suffix(
             init,
@@ -318,8 +344,7 @@ class BoltzHeunKernel:
         eps_overrides: Sequence[torch.Tensor | None] | None = None,
     ):
         """Segment API used by cSMC; guided calls use controlled latent noise."""
-        if self._core._schedule is None:
-            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        self._ensure_schedule()
         if guide_fn is None:
             return self._core.generate_segment(
                 atom_coords,
@@ -362,8 +387,7 @@ class BoltzHeunKernel:
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh or replayed noise."""
         del batch_size
-        if self._core._schedule is None:
-            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        self._ensure_schedule()
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")

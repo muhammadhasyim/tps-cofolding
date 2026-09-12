@@ -219,8 +219,22 @@ class BoltzReverseSDECore:
         return self._core.diffusion.device
 
     def _ensure_schedule(self) -> None:
-        if self._core._schedule is None:
+        # An explicit override has to rebuild a schedule that already exists,
+        # not just fill in an absent one. Boltz sessions call
+        # ``core.build_schedule(system.diffusion_steps)`` at construction, so by
+        # the time the override arrives the schedule is already the campaign's
+        # length, and walking a shorter count down it would end the path at a
+        # mid-schedule sigma rather than re-discretizing the whole range.
+        schedule = self._core._schedule
+        if schedule is None:
             self._core.build_schedule(self._n_steps_override)
+            self._effective_sigmas = None
+        elif (
+            self._n_steps_override is not None
+            and len(schedule) != int(self._n_steps_override)
+        ):
+            self._core.build_schedule(int(self._n_steps_override))
+            self._effective_sigmas = None
         if self._effective_sigmas is None:
             self._effective_sigmas = build_effective_sigmas(
                 self._core.schedule,

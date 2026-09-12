@@ -64,6 +64,27 @@ class GenericSamplerKernel:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
 
+    def _ensure_schedule(self) -> None:
+        """Make the core's schedule agree with :attr:`n_steps`.
+
+        Filling in only an absent schedule is not enough: sessions build one
+        from the campaign's step count before an explicit override reaches the
+        kernel, so ``n_steps`` would report the override while the walk indexed
+        a schedule of a different length and stopped partway down it. A coarser
+        step count has to re-discretize the whole sigma range.
+        """
+        schedule = getattr(self._core, "_schedule", None)
+        if schedule is None:
+            self._core.build_schedule(
+                self.n_steps if self._n_steps_override is not None else None,
+            )
+            return
+        if (
+            self._n_steps_override is not None
+            and len(schedule) != int(self._n_steps_override)
+        ):
+            self._core.build_schedule(int(self._n_steps_override))
+
     def generate_path(
         self,
         *,
@@ -77,8 +98,7 @@ class GenericSamplerKernel:
             raise ValueError(
                 f"batch_size={batch_size} != sampler multiplicity={multiplicity}"
             )
-        if getattr(self._core, "_schedule", None) is None:
-            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        self._ensure_schedule()
         init = self._core.sample_initial_noise()
         return self.generate_suffix(init, start_step=0, score_scale=float(score_scale))
 
@@ -95,8 +115,7 @@ class GenericSamplerKernel:
         score_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         del batch_size
-        if getattr(self._core, "_schedule", None) is None:
-            self._core.build_schedule(self.n_steps if self._n_steps_override else None)
+        self._ensure_schedule()
         L = self.n_steps
         if start_step < 0 or start_step > L:
             raise ValueError(f"start_step={start_step} out of range [0, {L}]")

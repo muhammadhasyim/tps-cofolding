@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
 import torch
 
 from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel, path_from_boltz_segment
@@ -67,8 +69,12 @@ class FakeBoltzCore:
         noise_scale: float = 1.0,
         score_scale: float = 1.0,
         schedule_power: float = 2.0,
+        # BoltzHeunKernel.generate_segment always forwards this, so a fake
+        # without it fails every test in this file with a TypeError rather than
+        # anything to do with the behaviour under test.
+        eps_overrides: Sequence[torch.Tensor | None] | None = None,
     ) -> tuple[list[torch.Tensor], list, list, list, list[dict[str, Any]]]:
-        del noise_scale, score_scale, schedule_power
+        del noise_scale, score_scale, schedule_power, eps_overrides
         if self._schedule is None:
             self.build_schedule()
         traj = [atom_coords.clone()]
@@ -109,6 +115,63 @@ def test_boltz_heun_kernel_generate_path_monotone_sigmas() -> None:
     assert sigmas == sorted(sigmas, reverse=True)
     pair = kernel.generate_path(batch_size=2)
     assert pair.trajectory.shape[1] == 2
+
+
+def test_step_override_rebuilds_a_schedule_that_was_already_built() -> None:
+    """A coarser step count must integrate a coarser schedule, not a truncated one.
+
+    The live builder constructs the Boltz session -- which calls
+    ``core.build_schedule(system.diffusion_steps)`` -- *before* it resolves
+    ``--n-sde-steps``, so the kernel is handed a core whose schedule is already
+    the campaign's length. ``n_steps`` then reports the override while the
+    schedule still holds the campaign's sigmas, and the walk stops partway down
+    it. The path would end at a mid-schedule sigma instead of the terminal one,
+    i.e. on a half-denoised structure, with nothing in the output saying so.
+    """
+    fake = FakeBoltzCore(n_steps=8)
+    fake.build_schedule(8)
+    assert fake._schedule is not None
+    terminal_sigma = fake._schedule[-1].sigma_t
+
+    kernel = BoltzHeunKernel(fake, n_steps=4)  # type: ignore[arg-type]
+    path = kernel.generate_path(batch_size=1)
+
+    assert fake._schedule is not None
+    assert len(fake._schedule) == 4
+    assert path.n_steps == 4
+    # The coarser schedule spans the same sigma range: it is a re-discretization
+    # of the whole path, not the first half of a finer one.
+    assert path.sigmas[-1].item() == pytest.approx(terminal_sigma)
+    assert path.sigmas[0].item() == pytest.approx(8.0)
+
+
+def test_step_override_equal_to_the_built_length_rebuilds_nothing() -> None:
+    """No override, or one that already agrees, must not disturb the schedule."""
+    fake = FakeBoltzCore(n_steps=6)
+    fake.build_schedule(6)
+    built = fake._schedule
+    BoltzHeunKernel(fake, n_steps=6).generate_path(batch_size=1)  # type: ignore[arg-type]
+    assert fake._schedule is built
+    BoltzHeunKernel(fake).generate_path(batch_size=1)  # type: ignore[arg-type]
+    assert fake._schedule is built
+
+
+def test_step_override_rebuild_reaches_the_segment_entry_points() -> None:
+    """``generate_suffix`` and ``generate_segment`` share the same guard."""
+    fake = FakeBoltzCore(n_steps=10)
+    fake.build_schedule(10)
+    kernel = BoltzHeunKernel(fake, n_steps=5)  # type: ignore[arg-type]
+    suffix = kernel.generate_suffix(torch.full((1, 4, 3), 8.0), start_step=2)
+    assert fake._schedule is not None
+    assert len(fake._schedule) == 5
+    assert suffix.n_steps == 3
+
+    fake_two = FakeBoltzCore(n_steps=10)
+    fake_two.build_schedule(10)
+    kernel_two = BoltzHeunKernel(fake_two, n_steps=5)  # type: ignore[arg-type]
+    kernel_two.generate_segment(torch.full((1, 4, 3), 8.0), 0, 5)
+    assert fake_two._schedule is not None
+    assert len(fake_two._schedule) == 5
 
 
 def test_boltz_heun_kernel_suffix_reuses_shooting_frame() -> None:
