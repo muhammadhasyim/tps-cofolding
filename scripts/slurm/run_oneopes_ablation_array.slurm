@@ -27,6 +27,12 @@
 #
 # Override one cell (no array):
 #   sbatch --export=ALL,CELL_INDEX=0 --array=0 scripts/slurm/run_oneopes_ablation_array.slurm
+#
+# Artifact smoke, five methods on one Boltz target, then assert the tree:
+#   sbatch --export=ALL,MODE=smoke,OUT_ROOT=outputs/ablation_smoke,RESUME=never \
+#     --array=0-4 scripts/slurm/run_oneopes_ablation_array.slurm
+#   pixi run python scripts/check_ablation_artifacts.py \
+#     --root outputs/ablation_smoke --target chignolin --min-snapshots 2
 
 set -euo pipefail
 
@@ -54,9 +60,29 @@ elif [[ -n "${OUT_ROOT:-}" ]]; then
 fi
 YAML="${SAVED_YAML:-${YAML}}"
 RESUME="${RESUME:-auto}"
-N_ROUNDS="${N_ROUNDS:-10000}"
 SEED="${SEED:-20260724}"
+
+# MODE=smoke is the artifact check: a handful of rounds with every writer
+# forced to fire, so check_ablation_artifacts.py has something to assert
+# against. The campaign YAMLs set both cadences to 250 to match a 10,000-round
+# production cell, so without the interval overrides a short run finishes
+# before either writer ever triggers and the artifacts look missing for
+# reasons that have nothing to do with the writers.
 MODE="${MODE:-prod}"
+case "${MODE}" in
+  prod)
+    N_ROUNDS="${N_ROUNDS:-10000}"
+    ;;
+  smoke)
+    N_ROUNDS="${N_ROUNDS:-20}"
+    CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-2}"
+    STRUCTURE_DUMP_INTERVAL="${STRUCTURE_DUMP_INTERVAL:-2}"
+    ;;
+  *)
+    echo "ERROR: unknown MODE=${MODE}; expected prod or smoke" >&2
+    exit 1
+    ;;
+esac
 PIXI_ENV="${PIXI_ENV:-default}"
 export TPS_COFOLDING_PIXI_ENV="${PIXI_ENV}"
 PIXI="pixi run --frozen -e ${PIXI_ENV}"
@@ -66,7 +92,8 @@ echo "ablation_5x11  cell=${LABEL}  index=${INDEX}"
 echo "  host=$(hostname)  CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
 echo "  YAML=${YAML}"
 echo "  OUTPUT=${OUTPUT}"
-echo "  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}  SEED=${SEED}  PIXI_ENV=${PIXI_ENV}  MODEL_ID=${MODEL_ID}"
+echo "  MODE=${MODE}  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}  SEED=${SEED}  PIXI_ENV=${PIXI_ENV}  MODEL_ID=${MODEL_ID}"
+echo "  CHECKPOINT_INTERVAL=${CHECKPOINT_INTERVAL:-<yaml>}  STRUCTURE_DUMP_INTERVAL=${STRUCTURE_DUMP_INTERVAL:-<yaml>}"
 echo "  job=${SLURM_JOB_ID:-local}  array=${SLURM_ARRAY_TASK_ID:-}  qos=${SLURM_JOB_QOS:-}  partition=${SLURM_JOB_PARTITION:-}"
 nvidia-smi || true
 echo "============================================================"
@@ -116,6 +143,7 @@ cat > "${OUTPUT}/cell_meta.json" <<EOF
   "model_id": "${MODEL_ID}",
   "campaign_yaml": "${YAML}",
   "n_rounds": ${N_ROUNDS},
+  "mode": "${MODE}",
   "status": "running",
   "slurm_job_id": "${SLURM_JOB_ID:-}",
   "slurm_array_task_id": "${SLURM_ARRAY_TASK_ID:-}"
@@ -124,6 +152,11 @@ EOF
 
 EXTRA=()
 [[ -n "${QUERY_JSON}" ]] && EXTRA+=(--query-json "${QUERY_JSON}")
+# Left unset in prod so the campaign YAML's own cadence stands. Both land in
+# the checkpoint compatibility fingerprint, so a smoke cell cannot be resumed
+# as a production cell by accident.
+[[ -n "${CHECKPOINT_INTERVAL:-}" ]] && EXTRA+=(--checkpoint-interval "${CHECKPOINT_INTERVAL}")
+[[ -n "${STRUCTURE_DUMP_INTERVAL:-}" ]] && EXTRA+=(--structure-dump-interval "${STRUCTURE_DUMP_INTERVAL}")
 
 set -x
 ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \

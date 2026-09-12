@@ -5,6 +5,11 @@
 #   bash scripts/slurm/submit_ablation_matrix.sh
 #   DRY_RUN=1 bash scripts/slurm/submit_ablation_matrix.sh
 #   ARRAY_THROTTLE=4 N_ROUNDS=10000 bash scripts/slurm/submit_ablation_matrix.sh
+#
+# MODE=smoke runs every cell for a handful of rounds with both writer cadences
+# forced down, so scripts/check_ablation_artifacts.py has a tree to assert
+# against before the production matrix spends ~120 GPU-days:
+#   MODE=smoke bash scripts/slurm/submit_ablation_matrix.sh
 
 set -euo pipefail
 
@@ -18,9 +23,30 @@ GRES="${SLURM_TRAIN_GRES:-gpu:1}"
 QOS="${SLURM_QOS:-gpu48}"
 TIME_LIMIT="${TIME_LIMIT:-47:00:00}"
 DRY_RUN="${DRY_RUN:-0}"
-OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11}"
-N_ROUNDS="${N_ROUNDS:-10000}"
-RESUME="${RESUME:-auto}"
+MODE="${MODE:-prod}"
+case "${MODE}" in
+  # Defaults must match run_oneopes_ablation_array.slurm's own MODE table, or
+  # the wrapper's N_ROUNDS would silently override the smoke preset and the
+  # short run would become a 10,000-round one.
+  prod)
+    OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11}"
+    N_ROUNDS="${N_ROUNDS:-10000}"
+    RESUME="${RESUME:-auto}"
+    ;;
+  smoke)
+    OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_smoke}"
+    N_ROUNDS="${N_ROUNDS:-20}"
+    # A smoke cell is meant to be a clean short rollout, and its cadence
+    # overrides put it on a different compatibility fingerprint anyway.
+    RESUME="${RESUME:-never}"
+    export CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-2}"
+    export STRUCTURE_DUMP_INTERVAL="${STRUCTURE_DUMP_INTERVAL:-2}"
+    ;;
+  *)
+    echo "ERROR: unknown MODE=${MODE}; expected prod or smoke" >&2
+    exit 1
+    ;;
+esac
 SEED="${SEED:-20260724}"
 ARRAY_THROTTLE="${ARRAY_THROTTLE:-8}"
 JOB_NAME="${JOB_NAME:-ablation_5x11}"
@@ -82,7 +108,7 @@ _cell_queued() {
 }
 
 echo "5-method x 11-target ablation matrix"
-echo "  n_rounds=${N_ROUNDS}  resume=${RESUME}  seed=${SEED}  throttle=${ARRAY_THROTTLE}"
+echo "  mode=${MODE}  n_rounds=${N_ROUNDS}  resume=${RESUME}  seed=${SEED}  throttle=${ARRAY_THROTTLE}"
 echo "  out_root=${OUT_ROOT}"
 echo "  partition=${PARTITION}  gres=${GRES}  qos=${QOS}  time=${TIME_LIMIT}"
 echo ""
@@ -129,7 +155,7 @@ jobid="$(_submit \
   --array="${ARRAY_SPEC}" \
   --output="${ROOT}/logs/slurm/ablation_%A_%a.out" \
   --error="${ROOT}/logs/slurm/ablation_%A_%a.err" \
-  --export=ALL,N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",SEED="${SEED}",OUT_ROOT="${OUT_ROOT}" \
+  --export=ALL,MODE="${MODE}",N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",SEED="${SEED}",OUT_ROOT="${OUT_ROOT}" \
   "${SBATCH_FILE}" 2>/tmp/ablation_sbatch_err.$$)"
 rc=$?
 set -e
