@@ -224,13 +224,49 @@ def test_compute_all_replicas_cv_dump_pooled_and_per_replica(tmp_path: Path) -> 
         dump_cvs=["phi", "psi"],
         stored_cv_names=["phi", "psi"],
         fes_cfg={"burnin_fraction": 0.1},
-        n_replicas=3,
     )
     assert payload is not None
     assert (tmp_path / "all_replicas_cv_dump.json").is_file()
 
 
-def test_try_write_all_replicas_cv_dump_skips_single_replica() -> None:
+def test_all_replicas_cv_dump_is_written_for_a_single_rung(tmp_path: Path) -> None:
+    """A one-rung run still gets the dump, because the rows are the point.
+
+    The unbiased and single-rung TPS-OPES arms of the ablation matrix carry one
+    rung and many walkers. Their per-sample rows are what post-hoc reweighting
+    and the convergence gate read -- ``replica0_cv_dump.json`` stores only
+    densities, and with no bias there is no deposit journal either -- so
+    skipping the dump would leave those arms with no raw samples on disk at all.
+    Pooling one rung is the identity, so nothing is misreported.
+    """
+    rows = [
+        ReplicaCVSample(
+            replica_idx=0,
+            walker_idx=w,
+            mc_step=i,
+            cv=(float(i) * 0.1, float(w)),
+            explore_bias_kbt=0.0,
+        )
+        for w in range(4)
+        for i in range(20)
+    ]
+    out_json = tmp_path / "all_replicas_cv_dump.json"
+    payload = try_write_all_replicas_cv_dump(
+        rows,
+        out_json=out_json,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        fes_cfg={"burnin_fraction": 0.1},
+    )
+    assert payload is not None
+    assert out_json.is_file()
+    # The payload counts rungs from the rows, so a single-rung dump says so.
+    assert payload["n_replicas"] == 1
+    assert len(payload["samples"]) == len(rows)
+
+
+def test_try_write_all_replicas_cv_dump_skips_when_there_is_nothing_to_write() -> None:
+    """No samples, or fewer than the two CVs the 2-D density needs."""
     assert (
         try_write_all_replicas_cv_dump(
             [],
@@ -238,7 +274,20 @@ def test_try_write_all_replicas_cv_dump_skips_single_replica() -> None:
             dump_cvs=["phi", "psi"],
             stored_cv_names=["phi", "psi"],
             fes_cfg={},
-            n_replicas=1,
+        )
+        is None
+    )
+    rows = [
+        ReplicaCVSample(replica_idx=0, mc_step=i, cv=(float(i),), explore_bias_kbt=0.0)
+        for i in range(5)
+    ]
+    assert (
+        try_write_all_replicas_cv_dump(
+            rows,
+            out_json=Path("unused.json"),
+            dump_cvs=["phi"],
+            stored_cv_names=["phi"],
+            fes_cfg={},
         )
         is None
     )

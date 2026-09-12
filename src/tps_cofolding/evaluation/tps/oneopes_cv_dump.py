@@ -863,14 +863,28 @@ def try_write_all_replicas_cv_dump(
     stored_cv_names: Sequence[str],
     fes_cfg: dict[str, Any],
     bias_sigma: Any = 0.2,
-    n_replicas: int,
     tempering_mode: str | None = None,
     kbt0: float = 1.0,
     replica_ladder: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Write pooled all-replica CV dump when ``n_replicas > 1``."""
-    if int(n_replicas) <= 1:
-        return None
+    """Write the pooled all-replica CV dump, given samples and two dump CVs.
+
+    Writes whenever there is anything to write. This used to be gated on a
+    caller-supplied ``n_replicas > 1``, which the two callers in
+    ``studies.oneopes`` answered differently -- the checkpoint hook passed the
+    flat walker count while the end-of-run call passed the rung-group count, so
+    a single-rung run got the dump in every generation directory but never at
+    the run root. The count could not settle the question either way, because
+    :func:`compute_all_replicas_cv_dump` derives its own rung count from the
+    rows and the parameter never reached the payload.
+
+    Rung count is the wrong test regardless. What this file uniquely carries is
+    the raw per-sample rows, including the path statistics that post-hoc
+    reweighting needs; ``replica0_cv_dump.json`` holds densities only, and an
+    unbiased run has no deposit journal to fall back on. Pooling a single rung
+    is the identity, so a one-rung dump is well defined and reports
+    ``n_replicas == 1``.
+    """
     if len(dump_cvs) < 2:
         return None
     if not samples:
