@@ -10,19 +10,30 @@ Methods (see ``docs/opes_postprocessing.md``):
   ``--replica-idx-max``.
 * ``mbar`` — multi-state mixture on the recorded ladder
 
+Journal STATE SNIS uses a Torch-batched unmerged mixture (CUDA when
+available). Balanced mode scouts on a coarse grid and skips the refine
+pass when the cropped box is unchanged. Independent run dirs can be
+processed with ``--parallel N``.
+
 Example::
 
     pixi run python scripts/plot_shoot_edm_four_fes.py \\
+        --state-height-rule snis --fit-axes balanced --device auto --parallel 4 \\
         outputs/tube_mw_mek1_alpha_scan/a05_pace1_geom_pergroup_shoot_edm
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import math
+import os
 import re
+import multiprocessing
+from collections.abc import Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +42,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
 import numpy as np
 import torch
 
@@ -41,10 +53,15 @@ from tps_cofolding.evaluation.fes_histogram import compute_fes_1d, compute_fes_2
 from tps_cofolding.evaluation.fes_smoothing import compute_fes_1d_kde, compute_fes_2d_kde
 from tps_cofolding.evaluation.tps.deposit_journal import (
     journal_height_scales,
+    journal_is_live_bank,
+    journal_kernel_fes_1d,
     journal_kernel_fes_2d,
     load_deposit_journal_jsonl,
+    load_multithermal_journal_jsonl,
+    multithermal_records_from_payload,
     records_from_payload,
     records_from_samples,
+    resolve_journal_device,
 )
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     load_bias_graph_from_checkpoint_payload,
@@ -80,7 +97,7 @@ KBT = 2.4943398
 SNIS_POLICY = "opes_global"
 SNIS_LABEL = "SNIS (opes_global)"
 STATE_SNIS_LABEL = "STATE (SNIS)"
-STATE_LIVE_LABEL = "STATE (live kernels)"
+STATE_LIVE_LABEL = "STATE (live bank)"
 STATE_HEIGHT_RULES = (
     "live",
     "snis",
@@ -99,16 +116,32 @@ STATE_KERNEL_LABELS = {
     "vanilla": "STATE (vanilla kernels)",
     "snis_samples": STATE_SNIS_LABEL,
 }
+STATE_SAMPLE_LABELS = {
+    "snis": "STATE (SNIS samples)",
+    "mbar": "STATE (MBAR samples)",
+    "equal_rung": "STATE (equal-rung samples)",
+}
 JOURNAL_HEIGHT_RULES = frozenset({"snis", "mbar", "equal_rung", "path_weight", "vanilla"})
 N_BINS_1D = 100
 N_BINS_2D = 80
 N_BINS_KERNEL_2D = 160
+N_BINS_KERNEL_SCOUT = 64
+PANEL_NAMES = ("all_rung", "snis", "state", "mbar")
+MBAR_CACHE_NAME = "mbar_log_weights.npz"
 FES_VMAX_KBT = 1000.0
 FES_CONTOUR_STEP = 5.0
+FES_CMAP = "viridis"
 MAX_SCATTER = 2500
 OVERLAY_STATE_KERNELS = True
 KERNEL_OVERLAY_SIZE = 6.0
 KERNEL_OVERLAY_ALPHA = 0.1
+REPLICA_OVERLAY_CMAP = LinearSegmentedColormap.from_list(
+    "replica_on_viridis",
+    ("#1f77b4", "#d627a8", "#d62728"),
+)
+REPLICA_HALO_SCALE = 2.4
+REPLICA_HALO_ALPHA = 0.90
+REPLICA_OVERLAY_ALPHA = 0.65
 _STEP_RE = re.compile(r"step_0*(\d+)")
 
 
@@ -137,6 +170,16 @@ class FourFesSpec:
     def ylabel(self) -> str:
         return self.cv_y.replace("_", " ")
 
+
+LENGTH_CVS = frozenset({"ligand_rmsd", "ligand_pocket_dist", "rmsd_to_bound"})
+CV_SIGMA_DEFAULTS = {
+    "ligand_rmsd": 0.02,
+    "ligand_pocket_dist": 0.02,
+    "rmsd_to_bound": 0.02,
+    "ligand_contacts": 8.0,
+    "ligand_theta": 0.15,
+    "ligand_phi": 0.15,
+}
 
 # Blog basins are quoted in Å. OneOPES dumps store ligand_rmsd in nm.
 BLOG_B0_RMSD_A = 0.2
@@ -467,14 +510,19 @@ def balanced_plot_limits(
     *,
     vmax: float = BALANCED_FES_VMAX_KBT,
     window: tuple[float, float] = BALANCED_WINDOW,
+    window_x: tuple[float, float] | None = None,
+    window_y: tuple[float, float] | None = None,
     pad_frac: float = 0.08,
 ) -> tuple[tuple[float, float], tuple[float, float]]:
     """Shared axis limits for balanced mode: max extent with ``F <= vmax``.
 
     The span is the padded union of every panel's ``F <= vmax`` primary basin,
-    then clipped to ``window`` (typically ``[0, 2]`` nm). Panels with no cells
-    at or below ``vmax`` are skipped.
+    then clipped to ``window`` (typically ``[0, 2]`` nm). Length CVs keep that
+    box; contacts and angles pass an infinite window so the well stays in
+    frame. Panels with no cells at or below ``vmax`` are skipped.
     """
+    win_x = window if window_x is None else window_x
+    win_y = window if window_y is None else window_y
     lo, hi = float(window[0]), float(window[1])
     spans_x: list[tuple[float, float]] = []
     spans_y: list[tuple[float, float]] = []
@@ -488,12 +536,14 @@ def balanced_plot_limits(
         spans_x.append(grid_x)
         spans_y.append(grid_y)
     if not spans_x:
-        return (lo, hi), (lo, hi)
+        fallback_x = (lo, hi) if math.isfinite(win_x[0]) and math.isfinite(win_x[1]) else (0.0, 1.0)
+        fallback_y = (lo, hi) if math.isfinite(win_y[0]) and math.isfinite(win_y[1]) else (0.0, 1.0)
+        return fallback_x, fallback_y
     grid_x = shared_axis_from_spans(spans_x, pad_frac=float(pad_frac))
     grid_y = shared_axis_from_spans(spans_y, pad_frac=float(pad_frac))
     return (
-        (max(lo, float(grid_x[0])), min(hi, float(grid_x[1]))),
-        (max(lo, float(grid_y[0])), min(hi, float(grid_y[1]))),
+        _clip_span_to_window(grid_x, win_x),
+        _clip_span_to_window(grid_y, win_y),
     )
 
 
@@ -503,9 +553,11 @@ def state_bank_groups(*, replica_idx_max: int | None = None) -> list[int]:
     return [0]
 
 
-def state_kernel_label(rule: str) -> str:
+def state_kernel_label(rule: str, *, from_samples: bool = False) -> str:
     """Panel title for a STATE height rule."""
     name = str(rule).strip().lower()
+    if from_samples and name in STATE_SAMPLE_LABELS:
+        return STATE_SAMPLE_LABELS[name]
     if name not in STATE_KERNEL_LABELS:
         raise ValueError(f"unknown STATE height rule {rule!r}")
     return STATE_KERNEL_LABELS[name]
@@ -515,8 +567,17 @@ def resolve_state_height_rule(
     requested: str | None,
     *,
     has_journal: bool,
+    journal_is_live_bank: bool = False,
+    has_sample_path_weights: bool = False,
 ) -> tuple[str, bool]:
-    """Pick a STATE rule. The default is the live OPES bank."""
+    """Pick a STATE rule. The default is the live OPES bank.
+
+    SNIS / MBAR / equal-rung reconstruct heights from raw deposits. A
+    ``live_bank`` journal has no path weights. When the CV dump carries
+    usable path weights, those rules stay requested and the plotter
+    synthesizes a sample journal. Otherwise they fall back to live
+    ``FES_from_State``.
+    """
     name = None if requested is None else str(requested).strip().lower()
     if name in (None, "", "auto", "live"):
         return "live", False
@@ -524,11 +585,42 @@ def resolve_state_height_rule(
         raise ValueError(
             f"state_height_rule must be one of {STATE_HEIGHT_RULES}, got {requested!r}",
         )
-    if name in JOURNAL_HEIGHT_RULES and not has_journal:
+    if name in JOURNAL_HEIGHT_RULES and not has_journal and not has_sample_path_weights:
         raise ValueError(
             f"STATE height rule {name!r} needs a deposit journal",
         )
+    if name in {"snis", "mbar", "equal_rung"} and journal_is_live_bank:
+        if has_sample_path_weights:
+            return name, False
+        return "live", True
     return name, False
+
+
+def samples_have_path_weights(rows: list[Any]) -> bool:
+    """True when at least one dump row can produce a finite path weight."""
+    for row in rows:
+        if row.log_path_weight is not None and np.isfinite(float(row.log_path_weight)):
+            return True
+        sums = getattr(row, "stat_sums", None)
+        if sums is not None:
+            return True
+    return False
+
+
+def synthesize_journal_from_samples(rows: list[Any], dump: dict[str, Any]) -> list[Any]:
+    """Build a raw-looking journal from CV-dump samples for STATE SNIS."""
+    return records_from_samples(
+        rows,
+        sigma=dump_sigma_tuple(dump),
+        bias_scale_by_replica=ladder_scale_by_replica(dump, "bias_scale"),
+        score_scale_by_replica=ladder_scale_by_replica(dump, "score_scale"),
+        noise_scale_by_replica=ladder_scale_by_replica(dump, "noise_scale"),
+    )
+
+
+def use_composite_journal_snis(*, from_samples: bool, has_mt_journal: bool) -> bool:
+    """Replay checkpoint kernels only for raw deposit journals, not CV-dump rows."""
+    return (not from_samples) and bool(has_mt_journal)
 
 
 def load_run_deposit_journal(
@@ -541,6 +633,41 @@ def load_run_deposit_journal(
     if sidecar.is_file():
         return load_deposit_journal_jsonl(sidecar)
     return records_from_payload(payload.get("deposit_journal") or [])
+
+
+def load_run_multithermal_journal(
+    *,
+    state_pt: Path,
+    payload: dict[str, Any],
+) -> list[Any]:
+    """Load ``multithermal_journal.jsonl`` beside ``state.pt``, else the payload."""
+    sidecar = Path(state_pt).parent / "multithermal_journal.jsonl"
+    if sidecar.is_file():
+        return load_multithermal_journal_jsonl(sidecar)
+    return multithermal_records_from_payload(payload.get("multithermal_journal") or [])
+
+
+def _replica_kernel_map(
+    graph: Any,
+    *,
+    replica_idx_max: int | None = None,
+) -> dict[int, TorchOPESBias]:
+    """Map replica index to the shared Explore OPES leaf for that group."""
+    sharing = group_of_replica_from_bias_graph(graph)
+    by_group: dict[int, TorchOPESBias] = {}
+    out: dict[int, TorchOPESBias] = {}
+    for slot, gid in sharing.items():
+        rid = int(slot)
+        if replica_idx_max is not None and rid > int(replica_idx_max):
+            continue
+        gid_i = int(gid)
+        if gid_i not in by_group:
+            try:
+                by_group[gid_i] = _opes_for_group(graph, gid_i)
+            except (StopIteration, RuntimeError):
+                continue
+        out[rid] = by_group[gid_i]
+    return out
 
 
 def burnin_deposit_records(
@@ -577,18 +704,102 @@ def _journal_mixture_fes_1d(
     records: list[Any],
     heights: np.ndarray,
     axis: np.ndarray,
+    *,
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
 ) -> np.ndarray:
     """1-D unmerged mixture along the first journaled CV."""
-    centers = np.asarray([float(rec.cv[0]) for rec in records], dtype=np.float64)
-    sigmas = np.asarray(
-        [float(rec.sigma[0]) if rec.sigma else 1.0 for rec in records],
-        dtype=np.float64,
+    return journal_kernel_fes_1d(
+        records,
+        heights,
+        axis,
+        backend=backend,
+        device=device,
     )
-    sigmas = np.clip(sigmas, 1.0e-300, None)
-    delta = (axis.reshape(-1, 1) - centers.reshape(1, -1)) / sigmas.reshape(1, -1)
-    raw = np.exp(-0.5 * delta * delta) @ np.asarray(heights, dtype=np.float64)
-    raw = np.maximum(raw, np.finfo(np.float64).tiny)
-    return -np.log(raw / float(np.max(raw)))
+
+
+def resolve_plot_device(device: str | torch.device | None = "auto") -> torch.device:
+    """CLI device string → Torch device (``auto`` prefers CUDA)."""
+    return resolve_journal_device(device)
+
+
+def parse_panels(raw: str | None) -> frozenset[str]:
+    """Parse ``--panels`` (comma-separated or ``all``)."""
+    if raw is None or not str(raw).strip() or str(raw).strip().lower() == "all":
+        return frozenset(PANEL_NAMES)
+    names = {part.strip().lower() for part in str(raw).split(",") if part.strip()}
+    unknown = names - set(PANEL_NAMES)
+    if unknown:
+        raise ValueError(f"unknown FES panel(s) {sorted(unknown)}; expected {PANEL_NAMES}")
+    return frozenset(names)
+
+
+def spec_axes_unchanged(
+    left: FourFesSpec,
+    right: FourFesSpec,
+    *,
+    atol: float = 1.0e-12,
+) -> bool:
+    """True when plot boxes and kernel bin counts match."""
+    return (
+        abs(float(left.grid_x[0]) - float(right.grid_x[0])) <= atol
+        and abs(float(left.grid_x[1]) - float(right.grid_x[1])) <= atol
+        and abs(float(left.grid_y[0]) - float(right.grid_y[0])) <= atol
+        and abs(float(left.grid_y[1]) - float(right.grid_y[1])) <= atol
+        and int(left.n_bins_kernel_2d) == int(right.n_bins_kernel_2d)
+    )
+
+
+def mbar_cache_fingerprint(
+    *,
+    dump_path: Path,
+    burnin_fraction: float,
+    replica_ladder: list[Any] | None,
+) -> dict[str, Any]:
+    """Identity for a cached MBAR weight vector."""
+    path = Path(dump_path)
+    stat = path.stat()
+    ladder_blob = json.dumps(replica_ladder or [], sort_keys=True, default=str)
+    ladder_hash = hashlib.sha256(ladder_blob.encode("utf-8")).hexdigest()[:16]
+    return {
+        "dump_path": str(path.resolve()),
+        "dump_mtime_ns": int(stat.st_mtime_ns),
+        "dump_size": int(stat.st_size),
+        "burnin_fraction": float(burnin_fraction),
+        "ladder_hash": ladder_hash,
+    }
+
+
+def save_mbar_cache(
+    path: Path,
+    log_weights: np.ndarray,
+    fingerprint: dict[str, Any],
+) -> None:
+    """Write MBAR log-weights plus a JSON fingerprint sidecar in one NPZ."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = json.dumps(fingerprint, sort_keys=True).encode("utf-8")
+    np.savez_compressed(
+        path,
+        log_weights=np.asarray(log_weights, dtype=np.float64),
+        fingerprint_json=np.frombuffer(blob, dtype=np.uint8),
+    )
+
+
+def load_mbar_cache(
+    path: Path,
+    fingerprint: dict[str, Any],
+) -> np.ndarray | None:
+    """Return cached MBAR log-weights when the fingerprint matches."""
+    dest = Path(path)
+    if not dest.is_file():
+        return None
+    payload = np.load(dest, allow_pickle=False)
+    raw = bytes(np.asarray(payload["fingerprint_json"], dtype=np.uint8).tobytes())
+    stored = json.loads(raw.decode("utf-8"))
+    if stored != fingerprint:
+        return None
+    return np.asarray(payload["log_weights"], dtype=np.float64)
 
 
 def journal_state_payload(
@@ -598,30 +809,69 @@ def journal_state_payload(
     rule: str,
     vmax_kbt: float | None = None,
     heights: np.ndarray | None = None,
+    scout_n_bins: int | None = None,
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
 ) -> tuple[dict[str, Any], np.ndarray]:
     """2-D + 1-D journal-mixture FES in the STATE payload shape.
 
     When ``vmax_kbt`` is set, a scout surface on ``spec`` is cropped to
     ``F <= vmax`` and the mixture is re-evaluated on that fine mesh.
+    A second pass is skipped when the refined box and bin count match the
+    scout evaluation.
     """
-    n_grid = int(spec.n_bins_kernel_2d)
-    axis_x = np.linspace(spec.grid_x[0], spec.grid_x[1], n_grid)
-    axis_y = np.linspace(spec.grid_y[0], spec.grid_y[1], n_grid)
+    n_fine = int(spec.n_bins_kernel_2d)
+    if vmax_kbt is not None and scout_n_bins is not None:
+        n_scout = max(2, int(scout_n_bins))
+    else:
+        n_scout = n_fine
+    axis_x = np.linspace(spec.grid_x[0], spec.grid_x[1], n_scout)
+    axis_y = np.linspace(spec.grid_y[0], spec.grid_y[1], n_scout)
     fes_2d, centers, heights = journal_kernel_fes_2d(
-        records, rule, axis_x, axis_y, kbt=KBT, heights=heights,
+        records,
+        rule,
+        axis_x,
+        axis_y,
+        kbt=KBT,
+        heights=heights,
+        backend=backend,
+        device=device,
     )
+    n_refine_passes = 0
     if vmax_kbt is not None:
-        spec = refine_spec_to_cutoff_mesh(
+        refined = refine_spec_to_cutoff_mesh(
             spec, axis_x, axis_y, fes_2d, vmax=float(vmax_kbt),
         )
-        n_grid = int(spec.n_bins_kernel_2d)
-        axis_x = np.linspace(spec.grid_x[0], spec.grid_x[1], n_grid)
-        axis_y = np.linspace(spec.grid_y[0], spec.grid_y[1], n_grid)
-        fes_2d, centers, heights = journal_kernel_fes_2d(
-            records, rule, axis_x, axis_y, kbt=KBT, heights=heights,
+        try:
+            span_x, span_y = fes_surface_span(
+                axis_x, axis_y, fes_2d, vmax=float(vmax_kbt), keep="primary",
+            )
+        except ValueError:
+            span_x, span_y = spec.grid_x, spec.grid_y
+        cropped = not spec_axes_unchanged(
+            replace(spec, n_bins_kernel_2d=n_scout),
+            replace(spec, grid_x=span_x, grid_y=span_y, n_bins_kernel_2d=n_scout),
         )
+        if n_scout != n_fine or cropped:
+            spec = refined
+            n_grid = int(spec.n_bins_kernel_2d)
+            axis_x = np.linspace(spec.grid_x[0], spec.grid_x[1], n_grid)
+            axis_y = np.linspace(spec.grid_y[0], spec.grid_y[1], n_grid)
+            fes_2d, centers, heights = journal_kernel_fes_2d(
+                records,
+                rule,
+                axis_x,
+                axis_y,
+                kbt=KBT,
+                heights=heights,
+                backend=backend,
+                device=device,
+            )
+            n_refine_passes = 1
     axis_1d = np.linspace(spec.grid_x[0], spec.grid_x[1], int(spec.n_bins_1d))
-    fes_1d = _journal_mixture_fes_1d(records, heights, axis_1d)
+    fes_1d = _journal_mixture_fes_1d(
+        records, heights, axis_1d, backend=backend, device=device,
+    )
     return {
         "grid_cv": axis_1d.tolist(),
         "fes_kbt": fes_1d.tolist(),
@@ -632,6 +882,7 @@ def journal_state_payload(
         "kbt": KBT,
         "method": "journal_state",
         "height_rule": str(rule),
+        "n_refine_passes": n_refine_passes,
         "fes_2d_kbt": fes_2d,
         "x_centres": axis_x,
         "y_centres": axis_y,
@@ -739,30 +990,162 @@ def grid_bounds_from_centers(centers: Any) -> tuple[float, float]:
     return float(values[0] - 0.5 * width), float(values[-1] + 0.5 * width)
 
 
-def resolve_four_fes_spec(dump: dict[str, Any]) -> FourFesSpec:
-    """Read 2-D plot axes from a pooled CV dump (first two ``dump_cvs``)."""
-    names = [str(name) for name in (dump.get("dump_cvs") or [])]
+def dump_cv_names(dump: dict[str, Any]) -> list[str]:
+    """CV names stored on each dump sample."""
+    names = [str(name) for name in (dump.get("dump_cvs") or dump.get("stored_cv_names") or [])]
+    return names
+
+
+def peek_dump_cv_names(dump_path: Path) -> list[str]:
+    """Read ``dump_cvs`` from the start of a dump without loading samples."""
+    with Path(dump_path).open(encoding="utf-8") as handle:
+        chunk = handle.read(8192)
+    match = re.search(r'"dump_cvs"\s*:\s*\[(.*?)\]', chunk, flags=re.S)
+    if match is None:
+        raise ValueError(f"cannot read dump_cvs from {dump_path}")
+    return [
+        token.strip().strip('"').strip("'")
+        for token in match.group(1).split(",")
+        if token.strip()
+    ]
+
+
+def iter_cv_pairs(names: Sequence[str]) -> list[tuple[str, str]]:
+    """Every unordered pair ``(cv_i, cv_j)`` with ``i < j``."""
+    labels = [str(name) for name in names]
+    return [
+        (labels[i], labels[j])
+        for i in range(len(labels))
+        for j in range(i + 1, len(labels))
+    ]
+
+
+def spec_uses_balanced_window(spec: FourFesSpec) -> bool:
+    """True when both axes are nm length CVs that share the ``[0, 2]`` box."""
+    return spec.cv_x in LENGTH_CVS and spec.cv_y in LENGTH_CVS
+
+
+def cv_axis_window(name: str) -> tuple[float, float]:
+    """``[0, 2]`` nm for length CVs; no clip for contacts or angles."""
+    if str(name) in LENGTH_CVS:
+        return (float(BALANCED_WINDOW[0]), float(BALANCED_WINDOW[1]))
+    return (float("-inf"), float("inf"))
+
+
+def _clip_span_to_window(
+    span: tuple[float, float],
+    window: tuple[float, float],
+) -> tuple[float, float]:
+    """Intersect ``span`` with ``window``; keep ``span`` if the clip is empty."""
+    lo, hi = float(window[0]), float(window[1])
+    left, right = float(span[0]), float(span[1])
+    clipped = (max(lo, left), min(hi, right))
+    if clipped[0] < clipped[1]:
+        return clipped
+    return (left, right)
+
+
+def cv_sigma(dump: dict[str, Any], name: str, index: int) -> float:
+    """Kernel width for one dumped CV."""
+    raw = [float(v) for v in (dump.get("sigma") or ())]
+    names = dump_cv_names(dump)
+    if 0 <= index < len(raw) and index < 2 and names and names[index] == name:
+        return float(raw[index])
+    if name in CV_SIGMA_DEFAULTS:
+        return float(CV_SIGMA_DEFAULTS[name])
+    if raw:
+        return float(raw[min(index, len(raw) - 1)])
+    return 0.05
+
+
+def _cv_grid_bounds(
+    dump: dict[str, Any],
+    name: str,
+    index: int,
+    sample_cv: np.ndarray | None,
+) -> tuple[float, float]:
+    names = dump_cv_names(dump)
+    if names and index == 0 and name == names[0] and dump.get("grid0") is not None:
+        return grid_bounds_from_centers(dump["grid0"])
+    if names and index == 1 and name == names[1] and dump.get("grid1") is not None:
+        return grid_bounds_from_centers(dump["grid1"])
+    if sample_cv is not None:
+        pts = np.asarray(sample_cv, dtype=np.float64)
+        if pts.ndim == 2 and pts.shape[1] > index:
+            col = pts[:, index]
+            col = col[np.isfinite(col)]
+            if col.size:
+                lo, hi = float(np.min(col)), float(np.max(col))
+                pad = 0.05 * (hi - lo) if hi > lo else 0.1
+                return lo - pad, hi + pad
+    if dump.get("grid0") is not None and index == 0:
+        return grid_bounds_from_centers(dump["grid0"])
+    if dump.get("grid1") is not None and index == 1:
+        return grid_bounds_from_centers(dump["grid1"])
+    raise ValueError(f"cannot infer grid for CV {name!r} (index {index})")
+
+
+def resolve_four_fes_spec(
+    dump: dict[str, Any],
+    *,
+    cv_x: str | None = None,
+    cv_y: str | None = None,
+    sample_cv: np.ndarray | None = None,
+) -> FourFesSpec:
+    """Read 2-D plot axes from a pooled CV dump.
+
+    The default pair is the first two ``dump_cvs``. ``cv_x`` / ``cv_y`` select
+    any stored pair; grids for extra CVs come from ``sample_cv`` columns.
+    """
+    names = dump_cv_names(dump)
     if len(names) < 2:
         raise ValueError("dump_cvs must list at least two collective variables")
-    grid0 = dump.get("grid0")
-    grid1 = dump.get("grid1")
-    if grid0 is None or grid1 is None:
-        raise ValueError("dump is missing grid0/grid1")
-    sigma = [float(v) for v in (dump.get("sigma") or (0.15, 0.15))]
-    if len(sigma) < 2:
-        sigma = [sigma[0], sigma[0]]
+    x_name = names[0] if cv_x is None else str(cv_x)
+    y_name = names[1] if cv_y is None else str(cv_y)
+    if x_name not in names or y_name not in names:
+        raise ValueError(f"unknown CV pair {x_name!r}, {y_name!r}; have {names}")
+    ix = names.index(x_name)
+    iy = names.index(y_name)
+    if dump.get("grid0") is None or dump.get("grid1") is None:
+        if sample_cv is None and {ix, iy} != {0, 1}:
+            raise ValueError("dump is missing grid0/grid1")
+        if sample_cv is None:
+            raise ValueError("dump is missing grid0/grid1")
+    grid_x = _cv_grid_bounds(dump, x_name, ix, sample_cv)
+    grid_y = _cv_grid_bounds(dump, y_name, iy, sample_cv)
+    sigma_x = cv_sigma(dump, x_name, ix)
+    sigma_y = cv_sigma(dump, y_name, iy)
     burnin = float(dump.get("burnin_fraction", 0.4))
     return FourFesSpec(
-        cv_x=names[0],
-        cv_y=names[1],
-        ix=0,
-        iy=1,
-        grid_x=grid_bounds_from_centers(grid0),
-        grid_y=grid_bounds_from_centers(grid1),
-        sigma_1d=float(sigma[0]),
-        sigma_2d=(float(sigma[0]), float(sigma[1])),
+        cv_x=x_name,
+        cv_y=y_name,
+        ix=ix,
+        iy=iy,
+        grid_x=grid_x,
+        grid_y=grid_y,
+        sigma_1d=sigma_x,
+        sigma_2d=(sigma_x, sigma_y),
         burnin=burnin,
     )
+
+
+def project_deposit_records_to_spec(
+    records: list[Any],
+    spec: FourFesSpec,
+) -> list[Any]:
+    """Rewrite journal CVs so ``cv[:2]`` is the plotted pair."""
+    sx, sy = (float(spec.sigma_2d[0]), float(spec.sigma_2d[1]))
+    projected: list[Any] = []
+    for rec in records:
+        cv = tuple(float(v) for v in rec.cv)
+        if spec.ix >= len(cv) or spec.iy >= len(cv):
+            raise ValueError(
+                f"deposit CV dim {len(cv)} cannot plot indices {spec.ix}, {spec.iy}",
+            )
+        projected.append(
+            replace(rec, cv=(cv[spec.ix], cv[spec.iy]), sigma=(sx, sy)),
+        )
+    return projected
 
 
 def cell_title(run_dir: Path) -> str:
@@ -859,14 +1242,24 @@ def weighted_fes_plumed_kde_1d(
     grid_max: float,
     n_bins: int,
     sigma: float,
+    device: str | torch.device | None = "auto",
 ) -> tuple[np.ndarray, np.ndarray]:
     """PLUMED ``FES_from_Reweighting`` kernel with a fixed bandwidth."""
     grid = np.linspace(float(grid_min), float(grid_max), int(n_bins))
+    torch_device = resolve_plot_device(device)
     fes = fes_reweight_grid_kbt(
-        torch.as_tensor(grid.reshape(-1, 1), dtype=torch.float64),
-        torch.as_tensor(np.asarray(cv, dtype=np.float64).reshape(-1, 1), dtype=torch.float64),
-        torch.as_tensor(np.asarray(log_w, dtype=np.float64).ravel(), dtype=torch.float64),
-        torch.as_tensor([float(sigma)], dtype=torch.float64),
+        torch.as_tensor(grid.reshape(-1, 1), dtype=torch.float64, device=torch_device),
+        torch.as_tensor(
+            np.asarray(cv, dtype=np.float64).reshape(-1, 1),
+            dtype=torch.float64,
+            device=torch_device,
+        ),
+        torch.as_tensor(
+            np.asarray(log_w, dtype=np.float64).ravel(),
+            dtype=torch.float64,
+            device=torch_device,
+        ),
+        torch.as_tensor([float(sigma)], dtype=torch.float64, device=torch_device),
         mintozero=True,
     )
     return grid, fes.detach().cpu().numpy()
@@ -1076,15 +1469,23 @@ def fes_subdir(
     *,
     replica_idx_max: int | None = None,
     fit_axes_from: str = "significant",
+    cv_x: str | None = None,
+    cv_y: str | None = None,
+    default_cv_pair: tuple[str, str] | None = None,
 ) -> str:
     """Output folder: full ladder or ``fes_four_r0r{max}``; ``_full`` / ``_balanced`` suffixes."""
     base = "fes_four" if replica_idx_max is None else f"fes_four_r0r{int(replica_idx_max)}"
     name = str(fit_axes_from).strip().lower()
     if name == "all":
-        return f"{base}_full"
-    if name == "balanced":
-        return f"{base}_balanced"
-    return base
+        base = f"{base}_full"
+    elif name == "balanced":
+        base = f"{base}_balanced"
+    if cv_x is None or cv_y is None:
+        return base
+    pair = (str(cv_x), str(cv_y))
+    if default_cv_pair is not None and pair == tuple(default_cv_pair):
+        return base
+    return f"{base}/cvpairs/{pair[0]}__{pair[1]}"
 
 
 def newest_cv_dump(run_dir: Path) -> tuple[int, Path]:
@@ -1156,6 +1557,7 @@ def _write_sample_fes(
     out_dir: Path,
     estimator: str,
     spec: FourFesSpec,
+    device: str | torch.device | None = "auto",
 ) -> dict[str, Any]:
     """Write one 1-D pooled FES JSON and return the payload."""
     name = {
@@ -1177,14 +1579,36 @@ def _write_sample_fes(
         estimator=estimator,
         replica_ladder=dump.get("replica_ladder"),
         bias_sharing="global" if estimator == "opes" else "per_group",
+        device=device,
     )
     if summary is None:
         raise ValueError(f"{estimator} produced no FES")
     return summary
 
 
-def _state_fes_1d(kernel: Any, spec: FourFesSpec, *, target_name: str) -> dict[str, Any]:
+def _copy_opes_to_device(kernel: TorchOPESBias, device: str | torch.device | None) -> TorchOPESBias:
+    """Return ``kernel`` on ``device``, copying the bank when the device differs."""
+    target = resolve_plot_device(device)
+    current = torch.device(kernel.device)
+    if current == target:
+        return kernel
+    return TorchOPESBias.from_state_dict(
+        kernel.state_dict(),
+        device=target,
+        dtype=kernel.dtype,
+    )
+
+
+def _state_fes_1d(
+    kernel: Any,
+    spec: FourFesSpec,
+    *,
+    target_name: str,
+    device: str | torch.device | None = "auto",
+) -> dict[str, Any]:
     """Marginal STATE FES along the first dumped CV."""
+    plot_device = resolve_plot_device(device)
+    kernel = _copy_opes_to_device(kernel, plot_device)
     result = estimate_opes_kernel_fes(
         kernel,
         target_name=target_name,
@@ -1193,7 +1617,7 @@ def _state_fes_1d(kernel: Any, spec: FourFesSpec, *, target_name: str) -> dict[s
         n_grid_points=spec.n_bins_kernel_2d,
         axis_x_bounds=spec.grid_x,
         axis_y_bounds=spec.grid_y,
-        device="cpu",
+        device=str(plot_device),
     )
     return {
         "grid_cv": result.x_centres.tolist(),
@@ -1215,6 +1639,7 @@ def live_state_payload(
     *,
     target_name: str,
     vmax_kbt: float | None = None,
+    device: str | torch.device | None = "auto",
 ) -> tuple[dict[str, Any], np.ndarray]:
     """2-D + 1-D FES from the live OPES bank (``FES_from_State``)."""
     if not banks:
@@ -1225,7 +1650,9 @@ def live_state_payload(
             centers, heights, sigmas, vmax=float(vmax_kbt),
         )
         spec = replace(spec, grid_x=grid_x, grid_y=grid_y)
-    payload, centers = _state_fes_from_banks(banks, spec, target_name=target_name)
+    payload, centers = _state_fes_from_banks(
+        banks, spec, target_name=target_name, device=device,
+    )
     payload["height_rule"] = "live"
     return payload, centers
 
@@ -1235,9 +1662,13 @@ def _state_fes_from_banks(
     spec: FourFesSpec,
     *,
     target_name: str,
+    device: str | torch.device | None = "auto",
 ) -> tuple[dict[str, Any], np.ndarray]:
     """STATE FES from one or more group banks; overlay is the union of centers."""
-    parts = [_state_fes_1d(kernel, spec, target_name=target_name) for kernel in kernels]
+    parts = [
+        _state_fes_1d(kernel, spec, target_name=target_name, device=device)
+        for kernel in kernels
+    ]
     centers = np.vstack([_kernel_centers(kernel) for kernel in kernels])
     if len(parts) == 1:
         return parts[0], centers
@@ -1289,6 +1720,7 @@ def snis_reweight_fes_2d(
     spec: FourFesSpec,
     *,
     dump: dict[str, Any],
+    device: str | torch.device | None = "auto",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """All-replica SNIS (``opes_global``) → PLUMED kernel FES on ``spec``.
 
@@ -1309,11 +1741,12 @@ def snis_reweight_fes_2d(
     axis_x = np.linspace(spec.grid_x[0], spec.grid_x[1], n_grid)
     axis_y = np.linspace(spec.grid_y[0], spec.grid_y[1], n_grid)
     flat, shape = meshgrid_2d(axis_x, axis_y)
+    torch_device = resolve_plot_device(device)
     fes = fes_reweight_grid_kbt(
-        torch.as_tensor(flat, dtype=torch.float64),
-        torch.as_tensor(cv, dtype=torch.float64),
-        torch.as_tensor(log_kept, dtype=torch.float64),
-        torch.as_tensor(spec.sigma_2d, dtype=torch.float64),
+        torch.as_tensor(flat, dtype=torch.float64, device=torch_device),
+        torch.as_tensor(cv, dtype=torch.float64, device=torch_device),
+        torch.as_tensor(log_kept, dtype=torch.float64, device=torch_device),
+        torch.as_tensor(spec.sigma_2d, dtype=torch.float64, device=torch_device),
         mintozero=True,
     )
     return axis_x, axis_y, fes.detach().cpu().numpy().reshape(shape), cv, log_kept
@@ -1325,12 +1758,17 @@ def snis_kernel_state_payload(
     *,
     dump: dict[str, Any],
     vmax_kbt: float | None = None,
+    device: str | torch.device | None = "auto",
 ) -> tuple[dict[str, Any], np.ndarray]:
     """1-D + 2-D SNIS kernel FES in the STATE payload shape."""
-    x, y, fes_2d, cv, log_kept = snis_reweight_fes_2d(rows, spec, dump=dump)
+    x, y, fes_2d, cv, log_kept = snis_reweight_fes_2d(
+        rows, spec, dump=dump, device=device,
+    )
     if vmax_kbt is not None:
         spec = refine_spec_to_cutoff_mesh(spec, x, y, fes_2d, vmax=float(vmax_kbt))
-        x, y, fes_2d, cv, log_kept = snis_reweight_fes_2d(rows, spec, dump=dump)
+        x, y, fes_2d, cv, log_kept = snis_reweight_fes_2d(
+            rows, spec, dump=dump, device=device,
+        )
     x1, fes_1d = weighted_fes_plumed_kde_1d(
         cv[:, 0],
         log_kept,
@@ -1338,6 +1776,7 @@ def snis_kernel_state_payload(
         grid_max=spec.grid_x[1],
         n_bins=spec.n_bins_1d,
         sigma=spec.sigma_1d,
+        device=device,
     )
     n_used = int(cv.shape[0])
     return {
@@ -1361,6 +1800,11 @@ def _journal_centers_xy(
     """Deposit centers as ``(n, 2)`` on the plotted CV pair."""
     if not records:
         return np.zeros((0, 2), dtype=np.float64)
+    if len(records[0].cv) == 2:
+        return np.asarray(
+            [[float(rec.cv[0]), float(rec.cv[1])] for rec in records],
+            dtype=np.float64,
+        )
     return np.asarray(
         [[float(rec.cv[spec.ix]), float(rec.cv[spec.iy])] for rec in records],
         dtype=np.float64,
@@ -1377,19 +1821,32 @@ def build_state_panel(
     spec_state: FourFesSpec,
     title: str,
     fes_vmax_kbt: float | None,
+    scout_n_bins: int | None = None,
+    device: str | torch.device | None = "auto",
+    backend: str = "auto",
 ) -> tuple[dict[str, Any], np.ndarray]:
     """Return STATE payload and overlay centers for one height rule."""
     if state_rule == "live":
         return live_state_payload(
-            banks, spec_state, target_name=title, vmax_kbt=fes_vmax_kbt,
+            banks,
+            spec_state,
+            target_name=title,
+            vmax_kbt=fes_vmax_kbt,
+            device=device,
         )
     if state_rule == "snis_samples":
         return snis_kernel_state_payload(
-            rows, spec_state, dump=dump, vmax_kbt=fes_vmax_kbt,
+            rows, spec_state, dump=dump, vmax_kbt=fes_vmax_kbt, device=device,
         )
     if state_rule in JOURNAL_HEIGHT_RULES:
         return journal_state_payload(
-            deposit_records, spec_state, rule=state_rule, vmax_kbt=fes_vmax_kbt,
+            deposit_records,
+            spec_state,
+            rule=state_rule,
+            vmax_kbt=fes_vmax_kbt,
+            scout_n_bins=scout_n_bins,
+            backend=backend,
+            device=device,
         )
     raise ValueError(f"unsupported STATE height rule {state_rule!r}")
 
@@ -1452,6 +1909,23 @@ def _stack_live_kernels(
     return np.vstack(xys), np.concatenate(heights), np.vstack(sigmas)
 
 
+def _subsample_indices(
+    n_points: int,
+    *,
+    max_points: int = MAX_SCATTER,
+    seed: int = 0,
+) -> np.ndarray:
+    """Deterministic indices so overlays stay readable and colors stay aligned."""
+    n = int(n_points)
+    cap = int(max_points)
+    if n <= cap:
+        return np.arange(n, dtype=np.int64)
+    rng = np.random.default_rng(int(seed))
+    idx = rng.choice(n, size=cap, replace=False)
+    idx.sort()
+    return np.asarray(idx, dtype=np.int64)
+
+
 def _subsample_xy(
     xy: np.ndarray,
     *,
@@ -1460,12 +1934,54 @@ def _subsample_xy(
 ) -> np.ndarray:
     """Deterministic subsample so overlays stay readable."""
     pts = np.asarray(xy, dtype=np.float64)
-    if pts.ndim != 2 or pts.shape[0] <= int(max_points):
+    if pts.ndim != 2:
         return pts
-    rng = np.random.default_rng(int(seed))
-    idx = rng.choice(pts.shape[0], size=int(max_points), replace=False)
-    idx.sort()
-    return pts[idx]
+    return pts[_subsample_indices(pts.shape[0], max_points=max_points, seed=seed)]
+
+
+def overlay_n_rungs(dump: dict[str, Any], rows: list[Any] | None = None) -> int:
+    """Number of ladder rungs for the replica overlay (r0 … rN)."""
+    ids: list[int] = []
+    for rung in dump.get("replica_ladder") or []:
+        if "replica_idx" in rung:
+            ids.append(int(rung["replica_idx"]))
+    if rows:
+        ids.extend(int(row.replica_idx) for row in rows)
+    if not ids:
+        return 1
+    return int(max(ids)) + 1
+
+
+def sample_overlay_xy(
+    rows: list[Any],
+    spec: FourFesSpec,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Dump CV points and matching ``replica_idx`` for 2-D overlays."""
+    if not rows:
+        return np.zeros((0, 2), dtype=np.float64), np.zeros(0, dtype=np.int64)
+    xy = np.asarray(
+        [[row.cv[spec.ix], row.cv[spec.iy]] for row in rows],
+        dtype=np.float64,
+    )
+    ridx = np.asarray([int(row.replica_idx) for row in rows], dtype=np.int64)
+    return xy, ridx
+
+
+def replica_overlay_colors(
+    replica_idx: np.ndarray,
+    n_rungs: int,
+    *,
+    cmap: Any = REPLICA_OVERLAY_CMAP,
+) -> np.ndarray:
+    """Saturated r0-blue → rN-red, no white midpoint (readable on viridis)."""
+    ridx = np.asarray(replica_idx, dtype=np.float64).ravel()
+    n = max(int(n_rungs), 1)
+    if n <= 1:
+        t = np.zeros_like(ridx)
+    else:
+        t = np.clip(ridx, 0.0, float(n - 1)) / float(n - 1)
+    color_map = plt.get_cmap(cmap) if isinstance(cmap, str) else cmap
+    return np.asarray(color_map(t), dtype=np.float64)
 
 
 def _overlay_points_2d(
@@ -1473,39 +1989,70 @@ def _overlay_points_2d(
     xy: np.ndarray,
     *,
     kind: str,
+    replica_idx: np.ndarray | None = None,
+    n_rungs: int | None = None,
 ) -> None:
     """Draw samples or kernel centers on a 2-D FES panel."""
     pts = np.asarray(xy, dtype=np.float64)
     if pts.size == 0:
         return
-    if kind == "kernels":
-        if not OVERLAY_STATE_KERNELS:
-            return
+    if kind == "kernels" and not OVERLAY_STATE_KERNELS:
+        return
+    ridx = None if replica_idx is None else np.asarray(replica_idx).ravel()
+    if ridx is not None and ridx.size != pts.shape[0]:
+        raise ValueError(
+            f"replica_idx length {ridx.size} != overlay points {pts.shape[0]}",
+        )
+    subsample = kind != "kernels" or ridx is not None
+    if subsample:
+        keep = _subsample_indices(pts.shape[0])
+        pts = pts[keep]
+        if ridx is not None:
+            ridx = ridx[keep]
+    is_kernel = kind == "kernels"
+    size = KERNEL_OVERLAY_SIZE if is_kernel else 6.0
+    zorder = 4 if is_kernel else 3
+    label = "kernels" if is_kernel else "samples"
+    if ridx is None:
         ax.scatter(
             pts[:, 0],
             pts[:, 1],
-            s=KERNEL_OVERLAY_SIZE,
+            s=size,
             c="white",
             edgecolors="0.15",
             linewidths=0.2,
-            alpha=KERNEL_OVERLAY_ALPHA,
-            zorder=4,
+            alpha=KERNEL_OVERLAY_ALPHA if is_kernel else 0.1,
+            zorder=zorder,
             rasterized=True,
-            label="kernels",
+            label=label,
         )
         return
-    shown = _subsample_xy(pts)
+    n_color = int(n_rungs) if n_rungs is not None else (
+        int(np.max(ridx)) + 1 if ridx.size else 1
+    )
+    facecolors = replica_overlay_colors(ridx, n_color)
     ax.scatter(
-        shown[:, 0],
-        shown[:, 1],
-        s=6,
+        pts[:, 0],
+        pts[:, 1],
+        s=size * REPLICA_HALO_SCALE,
         c="white",
-        edgecolors="0.15",
-        linewidths=0.2,
-        alpha=0.1,
-        zorder=3,
+        edgecolors="none",
+        linewidths=0.0,
+        alpha=REPLICA_HALO_ALPHA,
+        zorder=zorder,
         rasterized=True,
-        label="samples",
+    )
+    ax.scatter(
+        pts[:, 0],
+        pts[:, 1],
+        s=size,
+        c=facecolors,
+        edgecolors="0.15",
+        linewidths=0.25,
+        alpha=REPLICA_OVERLAY_ALPHA,
+        zorder=zorder + 1,
+        rasterized=True,
+        label=label,
     )
 
 
@@ -1614,8 +2161,22 @@ def _plot_1d_overlay(
     return fig
 
 
+def _unpack_fes_panel(
+    panel: tuple[Any, ...],
+) -> tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray, str, np.ndarray | None]:
+    """Accept the 6-field panel tuple or the 7-field replica-colored form."""
+    if len(panel) == 7:
+        label, x, y, fes, xy, kind, ridx = panel
+        replica = None if ridx is None else np.asarray(ridx)
+        return str(label), x, y, fes, xy, str(kind), replica
+    if len(panel) != 6:
+        raise ValueError(f"FES panel tuple must have 6 or 7 fields, got {len(panel)}")
+    label, x, y, fes, xy, kind = panel
+    return str(label), x, y, fes, xy, str(kind), None
+
+
 def _plot_2d_panel(
-    panels: list[tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]],
+    panels: list[tuple[Any, ...]],
     out_png: Path,
     title: str,
     spec: FourFesSpec,
@@ -1624,13 +2185,15 @@ def _plot_2d_panel(
     limits_by_label: dict[str, tuple[tuple[float, float], tuple[float, float]]] | None = None,
     share_axes: bool = True,
     vmax_kbt: float | None = None,
+    n_rungs: int | None = None,
 ) -> Any:
     edges_by_label = cell_edges or {}
     limits = limits_by_label or {}
     fig, axes = plt.subplots(
         2, 2, figsize=(8.8, 7.4), sharex=share_axes, sharey=share_axes,
     )
-    for ax, (label, x, y, fes, xy, kind) in zip(axes.ravel(), panels):
+    for ax, panel in zip(axes.ravel(), panels):
+        label, x, y, fes, xy, kind, ridx = _unpack_fes_panel(tuple(panel))
         masked = np.asarray(fes, dtype=np.float64)
         if vmax_kbt is None:
             masked = np.where(np.isfinite(masked), masked, np.nan)
@@ -1642,7 +2205,7 @@ def _plot_2d_panel(
         if edges is not None:
             x_e, y_e = edges
             filled = ax.pcolormesh(
-                x_e, y_e, masked, cmap="viridis", vmin=0.0, vmax=vmax, shading="flat",
+                x_e, y_e, masked, cmap=FES_CMAP, vmin=0.0, vmax=vmax, shading="flat",
             )
             _overlay_histogram_grid(ax, x_e, y_e)
         else:
@@ -1653,7 +2216,7 @@ def _plot_2d_panel(
                 yy,
                 masked,
                 levels=levels,
-                cmap="viridis",
+                cmap=FES_CMAP,
                 vmin=0.0,
                 vmax=vmax,
                 extend="max",
@@ -1669,7 +2232,7 @@ def _plot_2d_panel(
             label_levels = levels if levels.size < 5 else levels[::5]
             if lines.levels.size > 0:
                 ax.clabel(lines, label_levels, fontsize=6, fmt="%g", inline=True)
-        _overlay_points_2d(ax, xy, kind=kind)
+        _overlay_points_2d(ax, xy, kind=kind, replica_idx=ridx, n_rungs=n_rungs)
         n_pts = 0 if xy.size == 0 else int(xy.shape[0])
         extra = "kernels" if kind == "kernels" else "samples"
         if edges is not None:
@@ -1685,6 +2248,8 @@ def _plot_2d_panel(
         ax.set_xlabel(spec.xlabel)
     for ax in axes[:, 0]:
         ax.set_ylabel(spec.ylabel)
+    if n_rungs is not None and int(n_rungs) > 1:
+        title = f"{title}   dots: r0 blue → r{int(n_rungs) - 1} red"
     fig.suptitle(title)
     fig.tight_layout()
     fig.savefig(out_png, dpi=160)
@@ -1727,7 +2292,7 @@ def plot_state_side_by_side(
             yy,
             masked,
             levels=levels,
-            cmap="viridis",
+            cmap=FES_CMAP,
             vmin=0.0,
             vmax=vmax,
             extend="neither",
@@ -1996,6 +2561,271 @@ def _npz_has_bins(path: Path, n_bins: int) -> bool:
     return fes.ndim == 2 and fes.shape[0] == int(n_bins) and fes.shape[1] == int(n_bins)
 
 
+def load_2d_fes_npz(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Load a saved 2-D FES surface ``(x, y, fes_kbt)``."""
+    dest = Path(path)
+    if not dest.is_file():
+        raise FileNotFoundError(dest)
+    data = np.load(dest)
+    return (
+        np.asarray(data["x"], dtype=np.float64),
+        np.asarray(data["y"], dtype=np.float64),
+        np.asarray(data["fes_kbt"], dtype=np.float64),
+    )
+
+
+def load_saved_state_panel(out_dir: Path) -> dict[str, Any]:
+    """Rebuild the STATE payload from ``fes_state.json`` + ``fes_state_2d.npz``."""
+    dest = Path(out_dir)
+    x, y, fes = load_2d_fes_npz(dest / "fes_state_2d.npz")
+    json_path = dest / "fes_state.json"
+    payload: dict[str, Any] = dict(_load_json(json_path)) if json_path.is_file() else {}
+    payload["x_centres"] = x
+    payload["y_centres"] = y
+    payload["fes_2d_kbt"] = fes
+    return payload
+
+
+def _state_label_from_saved(
+    prev: dict[str, Any],
+    *,
+    state_height_rule: str | None,
+    state_from_samples: bool,
+) -> str:
+    rule = str(state_height_rule or prev.get("state_height_rule") or "live")
+    n_ker = int(prev.get("state_n_kernels") or 0)
+    n_snis = int(prev.get("snis_n_used") or -1)
+    from_samples = bool(state_from_samples) or (n_ker > 0 and n_ker == n_snis)
+    return state_kernel_label(rule, from_samples=from_samples)
+
+
+def _optional_2d_npz(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    if not Path(path).is_file():
+        return None
+    return load_2d_fes_npz(path)
+
+
+def redraw_from_saved_fes(
+    out_dir: Path,
+    *,
+    rows: list[Any],
+    dump: dict[str, Any],
+    spec: FourFesSpec,
+    title: str,
+    fit_axes_from: str,
+    balanced_fes_vmax_kbt: float,
+    fes_vmax_kbt: float | None,
+    sample_density: str,
+    state_height_rule: str | None = None,
+    state_from_samples: bool = False,
+) -> dict[str, Any]:
+    """Redraw PNGs from saved JSON/NPZ surfaces. Does not recompute FES."""
+    dest = Path(out_dir)
+    summary_path = dest / "fes_four_summary.json"
+    if not summary_path.is_file():
+        raise FileNotFoundError(summary_path)
+    prev = _load_json(summary_path)
+    completed = int(prev.get("completed_round", prev.get("mc_step", 0)))
+    state_label = _state_label_from_saved(
+        prev,
+        state_height_rule=state_height_rule,
+        state_from_samples=state_from_samples,
+    )
+    state = load_saved_state_panel(dest)
+    all_rung = _load_json(dest / "fes_all_rung_normalized.json")
+    snis = _load_json(dest / "fes_snis.json")
+    mbar = _load_json(dest / "fes_mbar.json")
+    x_all_k, y_all_k, fes_all_k = load_2d_fes_npz(dest / "fes_all_rung_kernel_2d.npz")
+    x_snis_k, y_snis_k, fes_snis_k = load_2d_fes_npz(dest / "fes_snis_kernel_2d.npz")
+    density = str(sample_density).strip().lower()
+    if density == "scott":
+        x_mbar_plot, y_mbar_plot, fes_mbar_plot = load_2d_fes_npz(
+            dest / "fes_mbar_scott_kde_2d.npz",
+        )
+        mbar_label = "MBAR Scott KDE"
+    else:
+        x_mbar_plot, y_mbar_plot, fes_mbar_plot = load_2d_fes_npz(dest / "fes_mbar_2d.npz")
+        mbar_label = "MBAR"
+    overlay_xy, overlay_ridx = sample_overlay_xy(rows, spec)
+    n_rungs = overlay_n_rungs(dump, rows)
+    surfaces_1d = {
+        "all-rung normalized": all_rung,
+        SNIS_LABEL: snis,
+        state_label: state,
+        "MBAR": mbar,
+    }
+    rugs = {
+        "all-rung normalized": overlay_xy[:, 0],
+        SNIS_LABEL: overlay_xy[:, 0],
+        state_label: overlay_xy[:, 0],
+        "MBAR": overlay_xy[:, 0],
+    }
+    _plot_1d(
+        surfaces_1d,
+        dest / "fes_1d_four.png",
+        f"{title}  round={completed}  {spec.xlabel}",
+        spec,
+        rugs=rugs,
+    )
+    four_panels = [
+        ("all-rung normalized", x_all_k, y_all_k, fes_all_k, overlay_xy, "samples", overlay_ridx),
+        (SNIS_LABEL, x_snis_k, y_snis_k, fes_snis_k, overlay_xy, "samples", overlay_ridx),
+        (
+            state_label,
+            state["x_centres"],
+            state["y_centres"],
+            state["fes_2d_kbt"],
+            overlay_xy,
+            "kernels",
+            overlay_ridx,
+        ),
+        (mbar_label, x_mbar_plot, y_mbar_plot, fes_mbar_plot, overlay_xy, "samples", overlay_ridx),
+    ]
+    spec_state = spec
+    if prev.get("state_grid_x") and prev.get("state_grid_y"):
+        spec_state = replace(
+            spec,
+            grid_x=(float(prev["state_grid_x"][0]), float(prev["state_grid_x"][1])),
+            grid_y=(float(prev["state_grid_y"][0]), float(prev["state_grid_y"][1])),
+        )
+    if str(fit_axes_from) == "balanced":
+        plot_vmax = float(balanced_fes_vmax_kbt)
+        balanced_x, balanced_y = balanced_plot_limits(
+            [
+                (label, x, y, fes, xy)
+                for label, x, y, fes, xy, _kind, _ridx in four_panels
+                if label != "all-rung normalized"
+            ],
+            vmax=plot_vmax,
+            window_x=cv_axis_window(spec.cv_x),
+            window_y=cv_axis_window(spec.cv_y),
+        )
+        plot_limits = {
+            label: (balanced_x, balanced_y)
+            for label, _x, _y, _fes, _xy, _kind, _ridx in four_panels
+        }
+    else:
+        plot_vmax = fes_vmax_kbt
+        plot_limits = {state_label: (spec_state.grid_x, spec_state.grid_y)}
+    _plot_2d_panel(
+        four_panels,
+        dest / "fes_2d_four.png",
+        f"{title}  round={completed}",
+        spec,
+        limits_by_label=plot_limits,
+        share_axes=True,
+        vmax_kbt=plot_vmax,
+        n_rungs=n_rungs,
+    )
+    estimator_json = dest / "fes_mbar_estimators_1d.json"
+    if estimator_json.is_file():
+        estimator_1d = _load_json(estimator_json)
+        _plot_1d_overlay(
+            estimator_1d,
+            dest / "fes_mbar_estimators_1d.png",
+            f"{title}  round={completed}  MBAR density models  {spec.xlabel}",
+            spec,
+        )
+    hist = _optional_2d_npz(dest / "fes_mbar_histogram_2d.npz")
+    kde = _optional_2d_npz(dest / "fes_mbar_scott_kde_2d.npz")
+    plumed = _optional_2d_npz(dest / "fes_mbar_2d.npz")
+    if hist is not None and kde is not None and plumed is not None:
+        hx, hy, fes_hist_2d = hist
+        kx, ky, fes_kde_2d = kde
+        x_mbar, y_mbar, fes_mbar = plumed
+        hist_npz = np.load(dest / "fes_mbar_histogram_2d.npz")
+        cell_edges = None
+        if "x_edges" in hist_npz.files and "y_edges" in hist_npz.files:
+            cell_edges = {
+                "MBAR histogram": (
+                    np.asarray(hist_npz["x_edges"]),
+                    np.asarray(hist_npz["y_edges"]),
+                ),
+            }
+        _plot_2d_panel(
+            [
+                ("MBAR histogram", hx, hy, fes_hist_2d, overlay_xy, "samples", overlay_ridx),
+                ("MBAR Scott KDE", kx, ky, fes_kde_2d, overlay_xy, "samples", overlay_ridx),
+                (
+                    state_label,
+                    state["x_centres"],
+                    state["y_centres"],
+                    state["fes_2d_kbt"],
+                    overlay_xy,
+                    "kernels",
+                    overlay_ridx,
+                ),
+                ("MBAR PLUMED KDE", x_mbar, y_mbar, fes_mbar, overlay_xy, "samples", overlay_ridx),
+            ],
+            dest / "fes_mbar_estimators_2d.png",
+            f"{title}  round={completed}  MBAR density models",
+            spec,
+            cell_edges=cell_edges,
+            limits_by_label={state_label: (spec_state.grid_x, spec_state.grid_y)},
+            share_axes=False,
+            n_rungs=n_rungs,
+        )
+    logger.info("redrawn PNGs from saved FES in %s", dest)
+    return prev
+
+
+def run_intra_fes_tasks(
+    run_state: Any,
+    run_sample: Any,
+    run_mbar: Any,
+    *,
+    intra_workers: int,
+) -> tuple[Any, Any, Any]:
+    """Run STATE, sample FES, and MBAR, overlapping them when ``intra_workers>1``."""
+    if int(intra_workers) > 1:
+        with ThreadPoolExecutor(max_workers=max(3, int(intra_workers))) as pool:
+            fut_state = pool.submit(run_state)
+            fut_sample = pool.submit(run_sample)
+            fut_mbar = pool.submit(run_mbar)
+            return fut_state.result(), fut_sample.result(), fut_mbar.result()
+    return run_state(), run_sample(), run_mbar()
+
+
+def resolve_mbar_log_weights(
+    rows: list[Any],
+    *,
+    dump: dict[str, Any],
+    dump_path: Path,
+    spec: FourFesSpec,
+    out_dir: Path,
+    reuse: bool,
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
+    cache_dir: Path | None = None,
+) -> tuple[np.ndarray | None, dict[str, Any], str | None]:
+    """MBAR pooled weights, loaded from cache when the dump fingerprint matches."""
+    fingerprint = mbar_cache_fingerprint(
+        dump_path=dump_path,
+        burnin_fraction=spec.burnin,
+        replica_ladder=list(dump.get("replica_ladder") or []),
+    )
+    cache_path = Path(cache_dir or out_dir) / MBAR_CACHE_NAME
+    cached = load_mbar_cache(cache_path, fingerprint)
+    if cached is not None:
+        logger.info("reused MBAR log weights from %s", cache_path)
+        return cached, {}, None
+    if reuse:
+        local = load_mbar_cache(out_dir / MBAR_CACHE_NAME, fingerprint)
+        if local is not None:
+            logger.info("reused MBAR log weights from %s", out_dir / MBAR_CACHE_NAME)
+            return local, {}, None
+    log_mbar, extra, fallback = mbar_analysis_log_weights(
+        rows,
+        burnin_fraction=spec.burnin,
+        replica_ladder=dump.get("replica_ladder"),
+        backend=backend,
+        device=None if device is None else str(device),
+    )
+    if log_mbar is not None and fallback is None:
+        save_mbar_cache(cache_path, log_mbar, fingerprint)
+    return log_mbar, extra, fallback
+
+
 def generate_run(
     run_dir: Path,
     out_dir: Path,
@@ -2010,11 +2840,20 @@ def generate_run(
     state_from_samples: bool = False,
     fes_vmax_kbt: float | None = FES_VMAX_KBT,
     fit_axes_from: str = "significant",
+    balanced_fes_vmax_kbt: float = BALANCED_FES_VMAX_KBT,
+    device: str = "auto",
+    panels: frozenset[str] | None = None,
+    scout_n_bins: int | None = N_BINS_KERNEL_SCOUT,
+    intra_workers: int = 3,
+    cv_x: str | None = None,
+    cv_y: str | None = None,
+    mbar_cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build all four estimators for one run root."""
     density = str(sample_density).strip().lower()
     if density not in SAMPLE_DENSITIES:
         raise ValueError(f"sample_density must be one of {SAMPLE_DENSITIES}, got {sample_density!r}")
+    wanted = frozenset(panels) if panels is not None else parse_panels(None)
     out_dir.mkdir(parents=True, exist_ok=True)
     if pin_source_dump is not None:
         dump_path = Path(pin_source_dump)
@@ -2029,9 +2868,6 @@ def generate_run(
     else:
         mc_step, dump_path = newest_cv_dump(run_dir)
     dump = json.loads(dump_path.read_text(encoding="utf-8"))
-    spec = resolve_four_fes_spec(dump)
-    for msg in sample_density_warnings(spec, spec.n_bins_2d):
-        logger.warning("%s", msg)
     rows_all = filter_replica_samples(dump.get("samples", []))
     if replica_idx_max is not None:
         rows = keep_replicas_upto(rows_all, max_idx=int(replica_idx_max))
@@ -2042,9 +2878,22 @@ def generate_run(
         )
     else:
         rows = rows_all
+    sample_cv = (
+        np.asarray([list(row.cv) for row in rows], dtype=np.float64)
+        if rows
+        else None
+    )
+    spec = resolve_four_fes_spec(
+        dump, cv_x=cv_x, cv_y=cv_y, sample_cv=sample_cv,
+    )
+    for msg in sample_density_warnings(spec, spec.n_bins_2d):
+        logger.warning("%s", msg)
     title = cell_title(run_dir)
     if replica_idx_max is not None:
         title = f"{title}  r0-r{int(replica_idx_max)}"
+    names = dump_cv_names(dump)
+    if names and (spec.cv_x, spec.cv_y) != (names[0], names[1]):
+        title = f"{title}  {spec.cv_x} vs {spec.cv_y}"
     logger.info(
         "run=%s mc_step=%s n_samples=%s reuse=%s plot_only=%s cvs=%s/%s",
         title,
@@ -2055,6 +2904,30 @@ def generate_run(
         spec.cv_x,
         spec.cv_y,
     )
+    fit_axes = str(fit_axes_from).strip().lower()
+    if fit_axes not in FIT_AXES_CHOICES:
+        raise ValueError(
+            f"fit_axes_from must be one of {FIT_AXES_CHOICES}, got {fit_axes_from!r}",
+        )
+    if plot_only:
+        spec_plot = (
+            clip_spec_to_balanced_window(spec)
+            if fit_axes == "balanced" and spec_uses_balanced_window(spec)
+            else spec
+        )
+        return redraw_from_saved_fes(
+            out_dir,
+            rows=rows,
+            dump=dump,
+            spec=spec_plot,
+            title=title,
+            fit_axes_from=fit_axes,
+            balanced_fes_vmax_kbt=float(balanced_fes_vmax_kbt),
+            fes_vmax_kbt=fes_vmax_kbt,
+            sample_density=density,
+            state_height_rule=state_height_rule,
+            state_from_samples=bool(state_from_samples),
+        )
 
     state_pt = dump_path.parent / "rank_000" / "state.pt"
     if not state_pt.is_file():
@@ -2069,7 +2942,6 @@ def generate_run(
         if rows
         else np.zeros((0, 2), dtype=np.float64)
     )
-    del state_from_samples
     deposit_records = load_run_deposit_journal(state_pt=state_pt, payload=payload)
     if replica_idx_max is not None:
         deposit_records = [
@@ -2080,11 +2952,37 @@ def generate_run(
     deposit_records = burnin_deposit_records(
         deposit_records, burnin_fraction=spec.burnin,
     )
-    state_rule, _state_fallback = resolve_state_height_rule(
+    live_bank = journal_is_live_bank(deposit_records)
+    has_sample_weights = samples_have_path_weights(rows)
+    state_rule, state_fallback = resolve_state_height_rule(
         state_height_rule,
         has_journal=bool(deposit_records),
+        journal_is_live_bank=live_bank,
+        has_sample_path_weights=has_sample_weights,
     )
-    state_label = state_kernel_label(state_rule)
+    from_samples = False
+    if state_rule in {"snis", "mbar", "equal_rung"} and (
+        live_bank or not deposit_records
+    ) and has_sample_weights:
+        deposit_records = synthesize_journal_from_samples(rows, dump)
+        deposit_records = burnin_deposit_records(
+            deposit_records, burnin_fraction=spec.burnin,
+        )
+        from_samples = True
+        logger.info(
+            "STATE %s synthesized %s CV-dump centers (live_bank journal has no path weights)",
+            state_rule,
+            len(deposit_records),
+        )
+    elif state_fallback:
+        logger.warning(
+            "STATE height rule %r needs a raw deposit journal or CV-dump path weights; "
+            "live_bank snapshot used with FES_from_State (live heights)",
+            state_height_rule,
+        )
+    if deposit_records:
+        deposit_records = project_deposit_records_to_spec(deposit_records, spec)
+    state_label = state_kernel_label(state_rule, from_samples=from_samples)
     fit_axes = str(fit_axes_from).strip().lower()
     if fit_axes not in FIT_AXES_CHOICES:
         raise ValueError(
@@ -2118,7 +3016,20 @@ def generate_run(
             )
     elif state_rule in JOURNAL_HEIGHT_RULES:
         journal_centers = _journal_centers_xy(deposit_records, spec)
-        journal_heights = journal_height_scales(deposit_records, state_rule)
+        mt_records = load_run_multithermal_journal(state_pt=state_pt, payload=payload)
+        kernels = None
+        if state_rule == "snis" and use_composite_journal_snis(
+            from_samples=from_samples, has_mt_journal=bool(mt_records),
+        ):
+            kernels = _replica_kernel_map(graph, replica_idx_max=replica_idx_max)
+            if not kernels:
+                kernels = None
+        journal_heights = journal_height_scales(
+            deposit_records,
+            state_rule,
+            multithermal_records=mt_records if kernels is not None else None,
+            kernels=kernels,
+        )
         journal_xy = journal_centers
         axis_fit = "all" if fit_axes == "balanced" else fit_axes
         state_xy = state_axis_xy(journal_centers, journal_heights, fit_from=axis_fit)
@@ -2134,7 +3045,7 @@ def generate_run(
             logger.info(
                 "STATE journal %s fit-axes=balanced F<=%g kBT within [0, 2]^2: %s deposit centers",
                 state_rule,
-                BALANCED_FES_VMAX_KBT,
+                float(balanced_fes_vmax_kbt),
                 journal_centers.shape[0],
             )
         else:
@@ -2145,9 +3056,15 @@ def generate_run(
             )
     else:
         state_xy = sample_xy
-    if fit_axes == "balanced":
+    if fit_axes == "balanced" and spec_uses_balanced_window(spec):
         spec = clip_spec_to_balanced_window(spec)
         spec_state = spec
+    elif fit_axes == "balanced":
+        parts = [arr for arr in (sample_xy, journal_xy) if arr.size]
+        all_xy = np.vstack(parts) if parts else sample_xy
+        spec_wide = fit_spec_to_points(spec, all_xy) if all_xy.size else spec
+        spec = spec_wide
+        spec_state = spec_wide
     elif fit_axes == "all":
         parts = [arr for arr in (sample_xy, journal_xy) if arr.size]
         all_xy = np.vstack(parts) if parts else sample_xy
@@ -2164,20 +3081,179 @@ def generate_run(
         *spec_state.grid_y,
     )
     state_mesh_vmax = (
-        BALANCED_FES_VMAX_KBT
+        float(balanced_fes_vmax_kbt)
         if fit_axes == "balanced"
         else (None if fit_axes == "all" else fes_vmax_kbt)
     )
-    state_live, centers = build_state_panel(
-        state_rule=state_rule,
-        banks=banks,
-        deposit_records=deposit_records,
-        rows=rows,
-        dump=dump,
-        spec_state=spec_state,
-        title=title,
-        fes_vmax_kbt=state_mesh_vmax,
-    )
+    logger.info("panels=%s device=%s intra_workers=%s", sorted(wanted), device, intra_workers)
+
+    def _run_state_panel() -> tuple[dict[str, Any], np.ndarray]:
+        return build_state_panel(
+            state_rule=state_rule,
+            banks=banks,
+            deposit_records=deposit_records,
+            rows=rows,
+            dump=dump,
+            spec_state=spec_state,
+            title=title,
+            fes_vmax_kbt=state_mesh_vmax,
+            scout_n_bins=(
+                scout_n_bins
+                if fit_axes == "balanced" or state_mesh_vmax is not None
+                else None
+            ),
+            device=device,
+            backend="auto",
+        )
+
+    def _run_sample_bundle() -> tuple[dict[str, Any], dict[str, Any], np.ndarray, np.ndarray]:
+        all_w = reweight_log_weights_pooled(
+            rows,
+            kbt0=KBT,
+            policy="equal_rung_legacy",
+            tempering_mode=dump.get("tempering_mode"),
+            burnin_fraction=spec.burnin,
+        )
+        snis_w = reweight_log_weights_pooled(
+            rows,
+            kbt0=KBT,
+            policy=SNIS_POLICY,
+            tempering_mode=dump.get("tempering_mode"),
+            bias_scale_by_replica=bias_scale_by_replica(dump) or None,
+            burnin_fraction=spec.burnin,
+        )
+        all_rung_local = _write_sample_fes(
+            rows,
+            dump=dump,
+            out_dir=out_dir,
+            estimator="per_replica",
+            spec=spec,
+            device=device,
+        )
+        snis_local = _write_sample_fes(
+            rows,
+            dump=dump,
+            out_dir=out_dir,
+            estimator="opes",
+            spec=spec,
+            device=device,
+        )
+        return all_rung_local, snis_local, all_w, snis_w
+
+    def _run_mbar_bundle() -> tuple[np.ndarray | None, dict[str, Any], str | None, dict[str, Any] | None]:
+        log_w, extra, reason = resolve_mbar_log_weights(
+            rows,
+            dump=dump,
+            dump_path=dump_path,
+            spec=spec,
+            out_dir=out_dir,
+            reuse=bool(reuse),
+            device=device,
+            cache_dir=mbar_cache_dir,
+        )
+        if reason is not None or log_w is None:
+            return None, extra, reason, None
+        try:
+            payload = compute_replica0_reweight_fes(
+                rows,
+                cv_index=spec.ix,
+                kbt=KBT,
+                sigma=spec.sigma_1d,
+                grid_min=spec.grid_x[0],
+                grid_max=spec.grid_x[1],
+                n_bins=spec.n_bins_1d,
+                burnin_fraction=spec.burnin,
+                log_weights=log_w,
+                apply_burnin=True,
+                n_blocks=int(n_blocks),
+                device=device,
+            )
+        except ValueError as exc:
+            logger.warning("block average skipped: %s", exc)
+            payload = compute_replica0_reweight_fes(
+                rows,
+                cv_index=spec.ix,
+                kbt=KBT,
+                sigma=spec.sigma_1d,
+                grid_min=spec.grid_x[0],
+                grid_max=spec.grid_x[1],
+                n_bins=spec.n_bins_1d,
+                burnin_fraction=spec.burnin,
+                log_weights=log_w,
+                apply_burnin=True,
+                device=device,
+            )
+        return log_w, extra, None, payload
+
+    if reuse or plot_only:
+        state_live, centers = _run_state_panel()
+        all_rung = _load_json(out_dir / "fes_all_rung_normalized.json")
+        if plot_only:
+            snis = _load_json(out_dir / "fes_snis.json")
+        else:
+            snis = _write_sample_fes(
+                rows,
+                dump=dump,
+                out_dir=out_dir,
+                estimator="opes",
+                spec=spec,
+                device=device,
+            )
+        mbar = _load_json(out_dir / "fes_mbar.json")
+        log_all = reweight_log_weights_pooled(
+            rows,
+            kbt0=KBT,
+            policy="equal_rung_legacy",
+            tempering_mode=dump.get("tempering_mode"),
+            burnin_fraction=spec.burnin,
+        )
+        log_snis = reweight_log_weights_pooled(
+            rows,
+            kbt0=KBT,
+            policy=SNIS_POLICY,
+            tempering_mode=dump.get("tempering_mode"),
+            bias_scale_by_replica=bias_scale_by_replica(dump) or None,
+            burnin_fraction=spec.burnin,
+        )
+        log_mbar = None
+        fallback = mbar.get("estimator_fallback_reason")
+    else:
+        (state_live, centers), sample_bundle, mbar_bundle = run_intra_fes_tasks(
+            _run_state_panel,
+            _run_sample_bundle,
+            _run_mbar_bundle,
+            intra_workers=int(intra_workers),
+        )
+        all_rung, snis, log_all, log_snis = sample_bundle
+        log_mbar, mbar_extra, fallback, mbar = mbar_bundle
+        if fallback is not None or log_mbar is None:
+            logger.warning("MBAR weights fell back: %s", fallback)
+            log_mbar = log_all
+            mbar = compute_replica0_reweight_fes(
+                rows,
+                cv_index=spec.ix,
+                kbt=KBT,
+                sigma=spec.sigma_1d,
+                grid_min=spec.grid_x[0],
+                grid_max=spec.grid_x[1],
+                n_bins=spec.n_bins_1d,
+                burnin_fraction=spec.burnin,
+                log_weights=log_mbar,
+                apply_burnin=True,
+                device=device,
+            )
+        mbar.update(mbar_extra)
+        if fallback is not None:
+            mbar["estimator_fallback_reason"] = fallback
+        (out_dir / "fes_mbar.json").write_text(
+            json.dumps(
+                {k: v.tolist() if hasattr(v, "tolist") else v for k, v in mbar.items()},
+                indent=2,
+                default=str,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     if fit_axes not in ("all", "balanced"):
         spec_state = replace(
             spec_state,
@@ -2199,91 +3275,6 @@ def generate_run(
             n_bins_kernel_2d=spec_state.n_bins_kernel_2d,
             n_bins_2d=spec_state.n_bins_2d,
         )
-
-    log_all = reweight_log_weights_pooled(
-        rows,
-        kbt0=KBT,
-        policy="equal_rung_legacy",
-        tempering_mode=dump.get("tempering_mode"),
-        burnin_fraction=spec.burnin,
-    )
-    log_snis = reweight_log_weights_pooled(
-        rows,
-        kbt0=KBT,
-        policy=SNIS_POLICY,
-        tempering_mode=dump.get("tempering_mode"),
-        bias_scale_by_replica=bias_scale_by_replica(dump) or None,
-        burnin_fraction=spec.burnin,
-    )
-
-    if reuse or plot_only:
-        all_rung = _load_json(out_dir / "fes_all_rung_normalized.json")
-        if plot_only:
-            snis = _load_json(out_dir / "fes_snis.json")
-        else:
-            snis = _write_sample_fes(
-                rows, dump=dump, out_dir=out_dir, estimator="opes", spec=spec,
-            )
-        mbar = _load_json(out_dir / "fes_mbar.json")
-        state = state_live
-        log_mbar = None
-        fallback = mbar.get("estimator_fallback_reason")
-    else:
-        all_rung = _write_sample_fes(
-            rows, dump=dump, out_dir=out_dir, estimator="per_replica", spec=spec,
-        )
-        snis = _write_sample_fes(
-            rows, dump=dump, out_dir=out_dir, estimator="opes", spec=spec,
-        )
-        log_mbar, mbar_extra, fallback = mbar_analysis_log_weights(
-            rows,
-            burnin_fraction=spec.burnin,
-            replica_ladder=dump.get("replica_ladder"),
-        )
-        if fallback is not None or log_mbar is None:
-            logger.warning("MBAR weights fell back: %s", fallback)
-            log_mbar = log_all
-        try:
-            mbar = compute_replica0_reweight_fes(
-                rows,
-                cv_index=spec.ix,
-                kbt=KBT,
-                sigma=spec.sigma_1d,
-                grid_min=spec.grid_x[0],
-                grid_max=spec.grid_x[1],
-                n_bins=spec.n_bins_1d,
-                burnin_fraction=spec.burnin,
-                log_weights=log_mbar,
-                apply_burnin=True,
-                n_blocks=int(n_blocks),
-            )
-        except ValueError as exc:
-            logger.warning("block average skipped: %s", exc)
-            mbar = compute_replica0_reweight_fes(
-                rows,
-                cv_index=spec.ix,
-                kbt=KBT,
-                sigma=spec.sigma_1d,
-                grid_min=spec.grid_x[0],
-                grid_max=spec.grid_x[1],
-                n_bins=spec.n_bins_1d,
-                burnin_fraction=spec.burnin,
-                log_weights=log_mbar,
-                apply_burnin=True,
-            )
-        mbar.update(mbar_extra)
-        if fallback is not None:
-            mbar["estimator_fallback_reason"] = fallback
-        (out_dir / "fes_mbar.json").write_text(
-            json.dumps(
-                {k: v.tolist() if hasattr(v, "tolist") else v for k, v in mbar.items()},
-                indent=2,
-                default=str,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        state = state_live
 
     state = state_live
     state_json = {
@@ -2327,10 +3318,15 @@ def generate_run(
     }
 
     if log_mbar is None:
-        log_mbar, _extra, fallback = mbar_analysis_log_weights(
+        log_mbar, _extra, fallback = resolve_mbar_log_weights(
             rows,
-            burnin_fraction=spec.burnin,
-            replica_ladder=dump.get("replica_ladder"),
+            dump=dump,
+            dump_path=dump_path,
+            spec=spec,
+            out_dir=out_dir,
+            reuse=True,
+            device=device,
+            cache_dir=mbar_cache_dir,
         )
         if fallback is not None or log_mbar is None:
             logger.warning("MBAR weights fell back: %s", fallback)
@@ -2427,24 +3423,37 @@ def generate_run(
     else:
         x_mbar_plot, y_mbar_plot, fes_mbar_plot = x_mbar, y_mbar, fes_mbar
         mbar_label = "MBAR"
+    overlay_xy, overlay_ridx = sample_overlay_xy(rows, spec)
+    n_rungs = overlay_n_rungs(dump, rows)
     four_panels = [
-        ("all-rung normalized", x_all_k, y_all_k, fes_all_k, xy_all, "samples"),
-        (SNIS_LABEL, x_snis_k, y_snis_k, fes_snis_k, xy_snis, "samples"),
-        (state_label, state["x_centres"], state["y_centres"], state["fes_2d_kbt"], centers, "kernels"),
-        (mbar_label, x_mbar_plot, y_mbar_plot, fes_mbar_plot, xy_est, "samples"),
+        ("all-rung normalized", x_all_k, y_all_k, fes_all_k, overlay_xy, "samples", overlay_ridx),
+        (SNIS_LABEL, x_snis_k, y_snis_k, fes_snis_k, overlay_xy, "samples", overlay_ridx),
+        (
+            state_label,
+            state["x_centres"],
+            state["y_centres"],
+            state["fes_2d_kbt"],
+            overlay_xy,
+            "kernels",
+            overlay_ridx,
+        ),
+        (mbar_label, x_mbar_plot, y_mbar_plot, fes_mbar_plot, overlay_xy, "samples", overlay_ridx),
     ]
     if fit_axes == "balanced":
-        plot_vmax = BALANCED_FES_VMAX_KBT
+        plot_vmax = float(balanced_fes_vmax_kbt)
         balanced_x, balanced_y = balanced_plot_limits(
             [
                 (label, x, y, fes, xy)
-                for label, x, y, fes, xy, _kind in four_panels
+                for label, x, y, fes, xy, _kind, _ridx in four_panels
                 if label != "all-rung normalized"
             ],
+            vmax=plot_vmax,
+            window_x=cv_axis_window(spec.cv_x),
+            window_y=cv_axis_window(spec.cv_y),
         )
         plot_limits = {
             label: (balanced_x, balanced_y)
-            for label, _x, _y, _fes, _xy, _kind in four_panels
+            for label, _x, _y, _fes, _xy, _kind, _ridx in four_panels
         }
         logger.info(
             "balanced plot limits x=[%.4g, %.4g] y=[%.4g, %.4g]  vmax=%g kBT",
@@ -2463,6 +3472,7 @@ def generate_run(
         limits_by_label=plot_limits,
         share_axes=True,
         vmax_kbt=plot_vmax,
+        n_rungs=n_rungs,
     )
     estimator_1d = {
         "MBAR histogram": {
@@ -2503,17 +3513,18 @@ def generate_run(
     )
     _plot_2d_panel(
         [
-            ("MBAR histogram", hx, hy, fes_hist_2d, xy_est, "samples"),
-            ("MBAR Scott KDE", kx, ky, fes_kde_2d, xy_est, "samples"),
+            ("MBAR histogram", hx, hy, fes_hist_2d, overlay_xy, "samples", overlay_ridx),
+            ("MBAR Scott KDE", kx, ky, fes_kde_2d, overlay_xy, "samples", overlay_ridx),
             (
                 state_label,
                 state["x_centres"],
                 state["y_centres"],
                 state["fes_2d_kbt"],
-                centers,
+                overlay_xy,
                 "kernels",
+                overlay_ridx,
             ),
-            ("MBAR PLUMED KDE", x_mbar, y_mbar, fes_mbar, xy_est, "samples"),
+            ("MBAR PLUMED KDE", x_mbar, y_mbar, fes_mbar, overlay_xy, "samples", overlay_ridx),
         ],
         out_dir / "fes_mbar_estimators_2d.png",
         f"{title}  round={completed}  MBAR density models",
@@ -2521,6 +3532,7 @@ def generate_run(
         cell_edges={"MBAR histogram": (hist_x_edges, hist_y_edges)},
         limits_by_label={state_label: (spec_state.grid_x, spec_state.grid_y)},
         share_axes=False,
+        n_rungs=n_rungs,
     )
 
     meta = {
@@ -2586,13 +3598,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--plot-only",
         action="store_true",
-        help="redraw PNGs from existing JSON/NPZ without recomputing surfaces",
+        help="load saved JSON/NPZ FES and redraw PNGs (skip STATE/MBAR/KDE)",
     )
     parser.add_argument(
         "--replica-idx-max",
         type=int,
         default=None,
         help="keep only rungs replica_idx<=N (e.g. 1 = r0 and r1)",
+    )
+    parser.add_argument(
+        "--cv-x",
+        default=None,
+        help="X-axis dump CV (default: first dump_cvs entry)",
+    )
+    parser.add_argument(
+        "--cv-y",
+        default=None,
+        help="Y-axis dump CV (default: second dump_cvs entry)",
+    )
+    parser.add_argument(
+        "--all-cv-pairs",
+        action="store_true",
+        help="write fes_2d_four for every unordered dump_cvs pair",
     )
     parser.add_argument(
         "--sample-density",
@@ -2635,7 +3662,14 @@ def build_parser() -> argparse.ArgumentParser:
         choices=FIT_AXES_CHOICES,
         default="significant",
         help="per-run FES axes: significant kernels (default), all samples+deposits, "
-        "or balanced (crop to shared F<=100 kBT within [0, 2] nm)",
+        "or balanced (crop to shared F<= --balanced-fes-vmax-kbt within [0, 2] nm)",
+    )
+    parser.add_argument(
+        "--balanced-fes-vmax-kbt",
+        type=float,
+        default=BALANCED_FES_VMAX_KBT,
+        help="F/kBT cutoff for balanced mode: STATE mesh, axis crop, and color scale "
+        f"(default {BALANCED_FES_VMAX_KBT:g}).",
     )
     parser.add_argument(
         "--fes-vmax",
@@ -2644,42 +3678,162 @@ def build_parser() -> argparse.ArgumentParser:
         help="F/kBT cutoff for the display mesh (default 1000). "
         "The mixture is re-evaluated on a fine grid over F<=this span.",
     )
+    parser.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="journal/SNIS mixture device (default auto: CUDA if available)",
+    )
+    parser.add_argument(
+        "--panels",
+        default="all",
+        help="comma-separated estimators to refresh: all_rung,snis,state,mbar "
+        "or all (default)",
+    )
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=1,
+        help="process-parallel over run dirs (default 1)",
+    )
+    parser.add_argument(
+        "--kernel-scout-bins",
+        type=int,
+        default=N_BINS_KERNEL_SCOUT,
+        help=f"coarse STATE scout grid before vmax refine (default {N_BINS_KERNEL_SCOUT})",
+    )
+    parser.add_argument(
+        "--intra-workers",
+        type=int,
+        default=3,
+        help="threads for STATE + sample logs inside one run (default 3)",
+    )
     return parser
+
+
+def _cli_run_job(payload: dict[str, Any]) -> dict[str, Any]:
+    """One ``generate_run`` invocation for process-pool workers."""
+    gpu_index = payload.get("gpu_index")
+    if gpu_index is not None and torch.cuda.is_available():
+        os.environ["CUDA_VISIBLE_DEVICES"] = str(int(gpu_index))
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    cache = payload.get("mbar_cache_dir")
+    meta = generate_run(
+        Path(payload["run_dir"]),
+        Path(payload["out_dir"]),
+        reuse=bool(payload["reuse"]),
+        plot_only=bool(payload["plot_only"]),
+        replica_idx_max=payload["replica_idx_max"],
+        pin_source_dump=(
+            Path(payload["pin_source_dump"]) if payload["pin_source_dump"] else None
+        ),
+        sample_density=str(payload["sample_density"]),
+        state_height_rule=payload["state_height_rule"],
+        state_from_samples=bool(payload["state_from_samples"]),
+        fes_vmax_kbt=float(payload["fes_vmax_kbt"]),
+        fit_axes_from=str(payload["fit_axes_from"]),
+        balanced_fes_vmax_kbt=float(payload["balanced_fes_vmax_kbt"]),
+        device=str(payload["device"]),
+        panels=parse_panels(payload["panels"]),
+        scout_n_bins=int(payload["scout_n_bins"]),
+        intra_workers=int(payload["intra_workers"]),
+        cv_x=payload.get("cv_x"),
+        cv_y=payload.get("cv_y"),
+        mbar_cache_dir=Path(cache) if cache else None,
+    )
+    logger.info("wrote %s", payload["out_dir"])
+    logger.info("%s", json.dumps(meta, indent=2))
+    return meta
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    parse_panels(args.panels)
+    if (args.cv_x is None) ^ (args.cv_y is None):
+        parser.error("--cv-x and --cv-y must be passed together")
+    jobs: list[dict[str, Any]] = []
+    n_gpu = int(torch.cuda.device_count()) if torch.cuda.is_available() else 0
+    job_i = 0
     for run_dir in args.run_dirs:
-        subdir = fes_subdir(
-            replica_idx_max=args.replica_idx_max,
-            fit_axes_from=str(args.fit_axes),
-        )
-        out = (
-            Path(args.out_root) / cell_title(run_dir) / subdir
-            if args.out_root is not None
-            else run_dir / subdir
-        )
         pin = None
         sibling = run_dir / "fes_four" / "fes_four_summary.json"
         if args.replica_idx_max is not None and sibling.is_file():
             pin = Path(_load_json(sibling)["source_dump"])
-        meta = generate_run(
-            run_dir,
-            out,
-            reuse=bool(args.reuse),
-            plot_only=bool(args.plot_only),
+        default_subdir = fes_subdir(
             replica_idx_max=args.replica_idx_max,
-            pin_source_dump=pin,
-            sample_density=str(args.sample_density),
-            state_height_rule=args.state_height_rule,
-            state_from_samples=bool(args.state_from_samples),
-            fes_vmax_kbt=float(args.fes_vmax),
             fit_axes_from=str(args.fit_axes),
         )
-        logger.info("wrote %s", out)
-        logger.info("%s", json.dumps(meta, indent=2))
+        default_out = (
+            Path(args.out_root) / cell_title(run_dir) / default_subdir
+            if args.out_root is not None
+            else run_dir / default_subdir
+        )
+        cache_dir = default_out if (default_out / MBAR_CACHE_NAME).is_file() else None
+        pairs: list[tuple[str | None, str | None]]
+        if args.all_cv_pairs:
+            dump_path = pin
+            if dump_path is None and (default_out / "fes_four_summary.json").is_file():
+                dump_path = Path(_load_json(default_out / "fes_four_summary.json")["source_dump"])
+            if dump_path is None:
+                dump_path = newest_cv_dump(run_dir)[1]
+            names = peek_dump_cv_names(Path(dump_path))
+            pairs = list(iter_cv_pairs(names))
+            logger.info("run=%s cv pairs=%s", run_dir, len(pairs))
+        elif args.cv_x is not None:
+            pairs = [(str(args.cv_x), str(args.cv_y))]
+        else:
+            pairs = [(None, None)]
+        for cv_x, cv_y in pairs:
+            subdir = fes_subdir(
+                replica_idx_max=args.replica_idx_max,
+                fit_axes_from=str(args.fit_axes),
+                cv_x=cv_x,
+                cv_y=cv_y,
+            )
+            out = (
+                Path(args.out_root) / cell_title(run_dir) / subdir
+                if args.out_root is not None
+                else run_dir / subdir
+            )
+            jobs.append(
+                {
+                    "run_dir": str(run_dir),
+                    "out_dir": str(out),
+                    "reuse": bool(args.reuse),
+                    "plot_only": bool(args.plot_only),
+                    "replica_idx_max": args.replica_idx_max,
+                    "pin_source_dump": str(pin) if pin is not None else None,
+                    "sample_density": str(args.sample_density),
+                    "state_height_rule": args.state_height_rule,
+                    "state_from_samples": bool(args.state_from_samples),
+                    "fes_vmax_kbt": float(args.fes_vmax),
+                    "fit_axes_from": str(args.fit_axes),
+                    "balanced_fes_vmax_kbt": float(args.balanced_fes_vmax_kbt),
+                    "device": str(args.device),
+                    "panels": str(args.panels),
+                    "scout_n_bins": int(args.kernel_scout_bins),
+                    "intra_workers": int(args.intra_workers),
+                    "cv_x": cv_x,
+                    "cv_y": cv_y,
+                    "mbar_cache_dir": str(cache_dir) if cache_dir is not None else None,
+                    "gpu_index": (job_i % n_gpu) if n_gpu > 0 else None,
+                },
+            )
+            job_i += 1
+    workers = max(1, int(args.parallel))
+    if workers == 1 or len(jobs) == 1:
+        for job in jobs:
+            _cli_run_job(job)
+    else:
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(
+            max_workers=min(workers, len(jobs)),
+            mp_context=ctx,
+        ) as pool:
+            for meta in pool.map(_cli_run_job, jobs):
+                logger.info("worker finished mc_step=%s", meta.get("mc_step"))
     if args.compare_state:
         if len(args.run_dirs) != 2:
             parser.error("--compare-state requires exactly two run directories")

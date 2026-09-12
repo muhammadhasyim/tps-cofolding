@@ -71,7 +71,7 @@ class OccupancySeries:
         return self.rounds[-1] if self.rounds else 0
 
 
-def parse_occupancy_log(path: Path) -> OccupancySeries | None:
+def parse_occupancy_log(path: Path, *, label: str | None = None) -> OccupancySeries | None:
     if not path.is_file():
         return None
     rounds: list[int] = []
@@ -89,9 +89,11 @@ def parse_occupancy_log(path: Path) -> OccupancySeries | None:
         n_bins = int(nb)
     if not rounds or n_bins is None:
         return None
-    label = path.relative_to(path.parents[2]).as_posix() if len(path.parents) >= 3 else path.name
+    auto_label = (
+        path.relative_to(path.parents[2]).as_posix() if len(path.parents) >= 3 else path.name
+    )
     return OccupancySeries(
-        label=label,
+        label=label or auto_label,
         log_path=str(path),
         rounds=rounds,
         r0=r0,
@@ -274,13 +276,36 @@ def main() -> None:
         default=0.75,
         help="Horizontal reference line (occupancy freeze threshold)",
     )
+    parser.add_argument(
+        "--series",
+        action="append",
+        default=[],
+        metavar="LABEL:PATH",
+        help="Explicit series (repeatable). PATH may be study.log or Slurm .err",
+    )
     args = parser.parse_args()
 
-    by_bins = load_series(
-        args.log_root,
-        curated_only=args.curated_only,
-        discover_all=not args.no_discover and not args.curated_only,
-    )
+    by_bins: dict[int, list[OccupancySeries]] = {}
+    if args.series:
+        for item in args.series:
+            if ":" not in item:
+                raise SystemExit(f"--series must be LABEL:PATH, got {item!r}")
+            name, rel = item.split(":", 1)
+            path = Path(rel)
+            if not path.is_file():
+                path = args.log_root / rel
+            series = parse_occupancy_log(path, label=name.strip())
+            if series is None:
+                raise SystemExit(f"No occupancy lines in {path}")
+            by_bins.setdefault(series.n_bins, []).append(series)
+        for nb in by_bins:
+            by_bins[nb].sort(key=lambda s: (-s.max_round, s.label))
+    else:
+        by_bins = load_series(
+            args.log_root,
+            curated_only=args.curated_only,
+            discover_all=not args.no_discover and not args.curated_only,
+        )
     if not by_bins:
         raise SystemExit("No occupancy series found.")
 

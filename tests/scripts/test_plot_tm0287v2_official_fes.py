@@ -33,3 +33,12 @@ def test_axis_labels_keep_tm0287v2_crystals() -> None:
     xlab, ylab = mod.axis_labels_for_target("TM_0287v2")
     assert "4Q4A" in xlab
     assert "6QV1" in ylab
+
+
+def test_axis_labels_for_ladder_homologs() -> None:
+    mod = _load()
+    xlab, ylab = mod.axis_labels_for_target("OCC_13226")
+    assert "PF0708IF" in xlab
+    assert "PF0708OF" in ylab
+    assert "inward" in xlab
+    assert "outward" in ylab

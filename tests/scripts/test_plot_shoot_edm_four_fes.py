@@ -59,6 +59,118 @@ def test_resolve_spec_rejects_short_dump_cvs(mod):
         mod.resolve_four_fes_spec({"dump_cvs": ["only_one"], "grid0": [0.0, 1.0], "grid1": [0.0, 1.0]})
 
 
+def test_iter_cv_pairs_lists_every_unordered_pair(mod):
+    names = ["ligand_rmsd", "ligand_pocket_dist", "ligand_contacts", "rmsd_to_bound"]
+    pairs = mod.iter_cv_pairs(names)
+    assert len(pairs) == 6
+    assert ("ligand_rmsd", "ligand_contacts") in pairs
+    assert ("ligand_contacts", "ligand_rmsd") not in pairs
+
+
+def test_resolve_spec_can_select_nondefault_cv_pair(mod):
+    dump = {
+        "dump_cvs": [
+            "ligand_rmsd",
+            "ligand_pocket_dist",
+            "ligand_contacts",
+            "ligand_theta",
+        ],
+        "grid0": [0.0, 1.0, 2.0],
+        "grid1": [0.0, 1.0, 2.0],
+        "sigma": [0.02, 0.02],
+        "burnin_fraction": 0.4,
+    }
+    sample_cv = np.array(
+        [[0.4, 0.1, 20.0, 1.2], [0.5, 0.2, 80.0, 2.4]],
+        dtype=np.float64,
+    )
+    spec = mod.resolve_four_fes_spec(
+        dump, cv_x="ligand_contacts", cv_y="ligand_theta", sample_cv=sample_cv,
+    )
+    assert spec.cv_x == "ligand_contacts"
+    assert spec.cv_y == "ligand_theta"
+    assert spec.ix == 2
+    assert spec.iy == 3
+    assert spec.grid_x[0] < 20.0
+    assert spec.grid_x[1] > 80.0
+    assert spec.sigma_2d[0] == pytest.approx(mod.CV_SIGMA_DEFAULTS["ligand_contacts"])
+    assert spec.sigma_2d[1] == pytest.approx(mod.CV_SIGMA_DEFAULTS["ligand_theta"])
+
+
+def test_balanced_window_only_for_length_cv_pair(mod):
+    length = replace(
+        mod.resolve_four_fes_spec(
+            {
+                "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+                "grid0": [0.0, 1.0, 2.0],
+                "grid1": [0.0, 1.0, 2.0],
+                "sigma": [0.02, 0.02],
+            },
+        ),
+    )
+    mixed = replace(length, cv_x="ligand_rmsd", cv_y="ligand_contacts")
+    assert mod.spec_uses_balanced_window(length) is True
+    assert mod.spec_uses_balanced_window(mixed) is False
+
+
+def test_fes_subdir_nests_nondefault_cv_pair(mod):
+    assert (
+        mod.fes_subdir(
+            fit_axes_from="balanced",
+            cv_x="ligand_rmsd",
+            cv_y="ligand_contacts",
+        )
+        == "fes_four_balanced/cvpairs/ligand_rmsd__ligand_contacts"
+    )
+    assert (
+        mod.fes_subdir(
+            fit_axes_from="balanced",
+            cv_x="ligand_rmsd",
+            cv_y="ligand_pocket_dist",
+            default_cv_pair=("ligand_rmsd", "ligand_pocket_dist"),
+        )
+        == "fes_four_balanced"
+    )
+
+
+def test_project_deposit_records_keeps_selected_cv_pair(mod):
+    rec = DepositRecord(
+        cv=(0.5, 0.1, 40.0, 1.2),
+        sigma=(0.02, 0.02),
+        mc_step=1,
+        replica_idx=0,
+        walker_idx=0,
+        path_eps_quadratic=None,
+        path_score_linear=None,
+        path_score_quadratic=None,
+        path_noise_dof=None,
+        explore_bias_kbt=0.0,
+        bias_scale=1.0,
+        score_scale=1.0,
+        noise_scale=1.0,
+        height_scale_live=None,
+        log_path_weight=0.0,
+    )
+    spec = replace(
+        mod.resolve_four_fes_spec(
+            {
+                "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist", "ligand_contacts", "ligand_theta"],
+                "grid0": [0.0, 1.0, 2.0],
+                "grid1": [0.0, 1.0, 2.0],
+                "sigma": [0.02, 0.02],
+            },
+        ),
+        cv_x="ligand_contacts",
+        cv_y="ligand_theta",
+        ix=2,
+        iy=3,
+        sigma_2d=(8.0, 0.15),
+    )
+    projected = mod.project_deposit_records_to_spec([rec], spec)
+    assert projected[0].cv == pytest.approx((40.0, 1.2))
+    assert projected[0].sigma == pytest.approx((8.0, 0.15))
+
+
 def test_cell_title_uses_system_and_config(mod):
     run_dir = Path("/tmp/shoot_edm_class_ladder/kinase/steer")
     assert mod.cell_title(run_dir) == "kinase/steer"
@@ -245,6 +357,12 @@ def test_plot_2d_panel_state_keeps_kernel_limits(mod, tmp_path):
     assert hist_ax.get_xlim()[1] < 1.5
 
 
+def test_fes_surface_uses_viridis(mod):
+    assert mod.FES_CMAP == "viridis"
+    src = Path(mod.__file__).read_text(encoding="utf-8")
+    assert src.count("cmap=FES_CMAP") >= 3
+
+
 def test_combine_state_fes_keeps_both_wells(mod):
     well_a = np.array([[0.0, 12.0], [12.0, 12.0]], dtype=np.float64)
     well_b = np.array([[12.0, 12.0], [12.0, 0.0]], dtype=np.float64)
@@ -294,6 +412,25 @@ def test_balanced_plot_limits_crop_to_vmax_primary_basin(mod):
     assert grid_y[1] < 1.5
     assert grid_x[0] >= 0.0
     assert grid_y[0] >= 0.0
+
+
+def test_balanced_plot_limits_keep_contact_span_outside_nm_box(mod):
+    x = np.linspace(0.0, 1.2, 5)
+    y = np.linspace(40.0, 220.0, 7)
+    xx, yy = np.meshgrid(x, y, indexing="xy")
+    fes = ((xx - 0.5) ** 2) * 20.0 + ((yy - 160.0) / 20.0) ** 2 * 20.0
+    panels = [("snis", x, y, fes, np.zeros((0, 2)))]
+    grid_x, grid_y = mod.balanced_plot_limits(
+        panels,
+        vmax=50.0,
+        pad_frac=0.0,
+        window_x=mod.cv_axis_window("ligand_rmsd"),
+        window_y=mod.cv_axis_window("ligand_contacts"),
+    )
+    assert grid_x[0] >= 0.0
+    assert grid_x[1] <= 2.0
+    assert grid_y[0] > 2.0
+    assert grid_y[1] > 100.0
 
 
 def test_fit_axes_cli_accepts_balanced(mod):
@@ -529,6 +666,31 @@ def test_state_kernel_overlay_matches_sample_markers(mod):
     assert float(np.max(np.asarray(sample_scat.get_sizes()))) == pytest.approx(6.0)
 
 
+def test_replica_overlay_colors_are_saturated_blue_to_red(mod):
+    colors = mod.replica_overlay_colors(np.array([0, 1, 3]), n_rungs=4)
+    assert colors[0, 2] > colors[0, 0]
+    assert colors[2, 0] > colors[2, 2]
+    mid = colors[1, :3]
+    assert float(np.max(mid) - np.min(mid)) > 0.25
+    assert float(np.min(mid)) < 0.85
+
+
+def test_overlay_points_use_white_halo_on_replica_colors(mod):
+    xy = np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float64)
+    fig, ax = plt.subplots()
+    mod._overlay_points_2d(
+        ax, xy, kind="samples", replica_idx=np.array([0, 2]), n_rungs=3,
+    )
+    scats = list(ax.collections)
+    plt.close(fig)
+    assert len(scats) == 2
+    halo = np.asarray(scats[0].get_facecolors())
+    face = np.asarray(scats[1].get_facecolors())
+    np.testing.assert_allclose(halo[0, :3], [1.0, 1.0, 1.0], atol=1e-5)
+    assert face[0, 2] > face[0, 0]
+    assert face[1, 0] > face[1, 2]
+
+
 def test_warns_when_dump_sigma_is_narrower_than_a_bin(mod):
     dump = {
         "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
@@ -599,11 +761,14 @@ def test_state_kernel_labels(mod):
         "vanilla",
         "snis_samples",
     )
-    assert mod.state_kernel_label("live") == "STATE (live kernels)"
+    assert mod.state_kernel_label("live") == "STATE (live bank)"
     assert mod.state_kernel_label("snis") == "STATE (SNIS kernels)"
     assert mod.state_kernel_label("mbar") == "STATE (MBAR kernels)"
     assert mod.state_kernel_label("equal_rung") == "STATE (equal-rung kernels)"
     assert mod.state_kernel_label("snis_samples") == "STATE (SNIS)"
+    assert mod.state_kernel_label("snis", from_samples=True) == "STATE (SNIS samples)"
+    assert mod.state_kernel_label("mbar", from_samples=True) == "STATE (MBAR samples)"
+    assert mod.state_kernel_label("equal_rung", from_samples=True) == "STATE (equal-rung samples)"
 
 
 def test_resolve_state_height_rule_defaults_to_live_bank(mod):
@@ -618,6 +783,165 @@ def test_resolve_state_height_rule_defaults_to_live_bank(mod):
 def test_resolve_state_height_rule_rejects_journal_rule_without_journal(mod):
     with pytest.raises(ValueError, match="journal"):
         mod.resolve_state_height_rule("mbar", has_journal=False)
+
+
+@pytest.mark.parametrize("requested", ["snis", "mbar", "equal_rung"])
+def test_resolve_state_height_rule_live_bank_falls_back_without_path_weights(mod, requested):
+    rule, fallback = mod.resolve_state_height_rule(
+        requested,
+        has_journal=True,
+        journal_is_live_bank=True,
+        has_sample_path_weights=False,
+    )
+    assert rule == "live"
+    assert fallback is True
+    assert mod.state_kernel_label(rule) == "STATE (live bank)"
+
+
+@pytest.mark.parametrize("requested", ["snis", "mbar", "equal_rung"])
+def test_resolve_state_height_rule_live_bank_keeps_snis_when_samples_have_weights(mod, requested):
+    rule, fallback = mod.resolve_state_height_rule(
+        requested,
+        has_journal=True,
+        journal_is_live_bank=True,
+        has_sample_path_weights=True,
+    )
+    assert rule == requested
+    assert fallback is False
+    assert "samples" in mod.state_kernel_label(rule, from_samples=True)
+
+
+def test_resolve_state_height_rule_raw_journal_keeps_snis(mod):
+    rule, fallback = mod.resolve_state_height_rule(
+        "snis", has_journal=True, journal_is_live_bank=False,
+    )
+    assert rule == "snis"
+    assert fallback is False
+
+
+def test_synthesize_journal_from_samples_uses_dump_sigma_and_path_weights(mod):
+    rows = [
+        ReplicaCVSample(
+            replica_idx=0,
+            mc_step=10,
+            cv=(0.2, 0.1),
+            explore_bias_kbt=0.4,
+            log_path_weight=-1.5,
+            replica_score_scale=1.0,
+            walker_idx=0,
+        ),
+        ReplicaCVSample(
+            replica_idx=1,
+            mc_step=10,
+            cv=(0.9, 0.3),
+            explore_bias_kbt=1.2,
+            log_path_weight=0.0,
+            replica_score_scale=0.7,
+            walker_idx=1,
+            multithermal_bias_kbt=2.0,
+        ),
+    ]
+    dump = {
+        "sigma": [0.02, 0.03],
+        "replica_ladder": [
+            {"replica_idx": 0, "bias_scale": 1.0, "score_scale": 1.0, "noise_scale": 1.0},
+            {"replica_idx": 1, "bias_scale": 0.8, "score_scale": 0.7, "noise_scale": 1.1},
+        ],
+    }
+    records = mod.synthesize_journal_from_samples(rows, dump)
+    assert len(records) == 2
+    assert records[0].sigma == (0.02, 0.03)
+    assert records[0].log_path_weight == pytest.approx(-1.5)
+    assert records[1].bias_scale == pytest.approx(0.8)
+    assert records[1].multithermal_bias_kbt == pytest.approx(2.0)
+    assert records[0].source == "raw"
+    assert mod.use_composite_journal_snis(from_samples=True, has_mt_journal=True) is False
+    assert mod.use_composite_journal_snis(from_samples=False, has_mt_journal=True) is True
+    assert mod.samples_have_path_weights(rows) is True
+    assert mod.samples_have_path_weights(
+        [ReplicaCVSample(replica_idx=0, mc_step=1, cv=(0.0,), explore_bias_kbt=0.0)],
+    ) is False
+
+
+def test_copy_opes_to_device_keeps_cpu_bank_on_cpu(mod):
+    bias = TorchOPESBias(
+        ndim=2,
+        kbt=2.4943398,
+        barrier=50.0,
+        biasfactor=10.0,
+        explore=False,
+        recursive_merge=False,
+        pace=1,
+        device="cpu",
+    )
+    bias._add_kernel(
+        torch.tensor([0.55, 0.10], dtype=torch.float64),
+        torch.tensor([0.03, 0.02], dtype=torch.float64),
+        1.0,
+    )
+    copied = mod._copy_opes_to_device(bias, "cpu")
+    assert str(copied.device) == "cpu"
+    assert int(copied.n_kernels) == 1
+    np.testing.assert_allclose(
+        copied.centers[:1].detach().cpu().numpy(),
+        bias.centers[:1].detach().cpu().numpy(),
+    )
+
+
+def test_state_fes_1d_evaluates_on_requested_device(mod, monkeypatch):
+    captured: dict[str, object] = {}
+
+    def _fake_estimate(kernel, **kwargs):
+        captured["device"] = kwargs.get("device")
+        captured["kernel_device"] = str(kernel.device)
+        axis = np.linspace(0.0, 1.0, 4)
+        fes = np.zeros((4, 4), dtype=np.float64)
+        return type(
+            "Result",
+            (),
+            {
+                "x_centres": axis,
+                "y_centres": axis,
+                "fes_x_kbt": np.zeros(4, dtype=np.float64),
+                "fes_2d_kbt": fes,
+                "n_kernels": 1,
+                "kbt": 2.4943398,
+                "method": "opes_state",
+            },
+        )()
+
+    monkeypatch.setattr(mod, "estimate_opes_kernel_fes", _fake_estimate)
+    bias = TorchOPESBias(
+        ndim=2,
+        kbt=2.4943398,
+        barrier=50.0,
+        biasfactor=10.0,
+        explore=False,
+        recursive_merge=False,
+        pace=1,
+        device="cpu",
+    )
+    bias._add_kernel(
+        torch.tensor([0.55, 0.10], dtype=torch.float64),
+        torch.tensor([0.03, 0.02], dtype=torch.float64),
+        1.0,
+    )
+    spec = replace(
+        mod.resolve_four_fes_spec(
+            {
+                "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+                "grid0": [0.0, 1.0, 2.0],
+                "grid1": [0.0, 1.0, 2.0],
+                "sigma": [0.03, 0.02],
+                "burnin_fraction": 0.0,
+            },
+        ),
+        n_bins_kernel_2d=8,
+    )
+    payload = mod._state_fes_1d(bias, spec, target_name="unit", device="cpu")
+    assert captured["device"] == "cpu"
+    assert captured["kernel_device"] == "cpu"
+    assert payload["method"] == "opes_state"
 
 
 def test_live_state_payload_uses_bank_centers_and_cutoff_mesh(mod):
@@ -690,6 +1014,50 @@ def test_load_run_deposit_journal_prefers_sidecar(mod, tmp_path):
     save_deposit_journal_jsonl(state_pt.parent / "deposit_journal.jsonl", [rec])
     loaded = mod.load_run_deposit_journal(state_pt=state_pt, payload={"deposit_journal": []})
     assert loaded == [rec]
+
+
+def test_weighted_fes_plumed_kde_1d_accepts_device(mod):
+    cv = np.linspace(-1.0, 1.0, 20)
+    log_w = np.zeros(20, dtype=np.float64)
+    grid_cpu, fes_cpu = mod.weighted_fes_plumed_kde_1d(
+        cv, log_w, grid_min=-1.0, grid_max=1.0, n_bins=11, sigma=0.2, device="cpu",
+    )
+    grid_def, fes_def = mod.weighted_fes_plumed_kde_1d(
+        cv, log_w, grid_min=-1.0, grid_max=1.0, n_bins=11, sigma=0.2,
+    )
+    np.testing.assert_allclose(grid_cpu, grid_def)
+    np.testing.assert_allclose(fes_cpu, fes_def, rtol=1.0e-10)
+
+
+def test_journal_mixture_fes_1d_forwards_backend_device(mod):
+    recs = [
+        DepositRecord(
+            cv=(0.0, 0.0),
+            sigma=(0.05, 0.05),
+            mc_step=1,
+            replica_idx=0,
+            walker_idx=0,
+            path_eps_quadratic=1.0,
+            path_score_linear=0.0,
+            path_score_quadratic=1.0,
+            path_noise_dof=4.0,
+            explore_bias_kbt=0.0,
+            bias_scale=1.0,
+            score_scale=1.0,
+            noise_scale=1.0,
+            height_scale_live=1.0,
+            log_path_weight=0.0,
+        ),
+    ]
+    heights = np.array([1.0], dtype=np.float64)
+    axis = np.linspace(-0.2, 0.2, 9)
+    numpy_fes = mod._journal_mixture_fes_1d(
+        recs, heights, axis, backend="numpy",
+    )
+    torch_fes = mod._journal_mixture_fes_1d(
+        recs, heights, axis, backend="torch", device="cpu",
+    )
+    np.testing.assert_allclose(torch_fes, numpy_fes, rtol=1.0e-5, atol=1.0e-6)
 
 
 def test_journal_state_payload_method_and_rule(mod):
@@ -784,6 +1152,198 @@ def test_parser_accepts_state_height_rule(mod):
     )
     assert args.state_height_rule == "equal_rung"
     assert args.state_from_samples is True
+
+
+def test_parser_balanced_fes_vmax_kbt(mod):
+    parser = mod.build_parser()
+    args = parser.parse_args(
+        ["somedir", "--fit-axes", "balanced", "--balanced-fes-vmax-kbt", "50"],
+    )
+    assert args.fit_axes == "balanced"
+    assert args.balanced_fes_vmax_kbt == pytest.approx(50.0)
+
+
+def test_parser_device_panels_parallel_scout(mod):
+    parser = mod.build_parser()
+    args = parser.parse_args(
+        [
+            "somedir",
+            "--device",
+            "auto",
+            "--panels",
+            "snis,state",
+            "--parallel",
+            "4",
+            "--kernel-scout-bins",
+            "64",
+        ],
+    )
+    assert args.device == "auto"
+    assert args.panels == "snis,state"
+    assert args.parallel == 4
+    assert args.kernel_scout_bins == 64
+
+
+def test_parse_panels_default_all(mod):
+    assert mod.parse_panels(None) == frozenset(mod.PANEL_NAMES)
+    assert mod.parse_panels("all") == frozenset(mod.PANEL_NAMES)
+    assert mod.parse_panels("snis,state") == frozenset({"snis", "state"})
+
+
+def test_parse_panels_rejects_unknown(mod):
+    with pytest.raises(ValueError, match="unknown"):
+        mod.parse_panels("snis,foo")
+
+
+def test_resolve_plot_device_cpu(mod):
+    device = mod.resolve_plot_device("cpu")
+    assert str(device) == "cpu"
+
+
+def test_spec_axes_unchanged_true_when_identical(mod):
+    dump = {
+        "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+        "grid0": [0.0, 1.0, 2.0],
+        "grid1": [0.0, 1.0, 2.0],
+        "sigma": [0.05, 0.05],
+        "burnin_fraction": 0.0,
+    }
+    spec = replace(mod.resolve_four_fes_spec(dump), n_bins_kernel_2d=32)
+    assert mod.spec_axes_unchanged(spec, spec) is True
+    other = replace(spec, grid_x=(0.0, 1.5))
+    assert mod.spec_axes_unchanged(spec, other) is False
+
+
+def test_journal_state_payload_skips_refine_when_grid_unchanged(mod):
+    recs = [_deposit(1), _deposit(2)]
+    dump = {
+        "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+        "grid0": [0.0, 1.0, 2.0],
+        "grid1": [0.0, 1.0, 2.0],
+        "sigma": [0.05, 0.05],
+        "burnin_fraction": 0.0,
+    }
+    spec = replace(mod.resolve_four_fes_spec(dump), n_bins_kernel_2d=24, n_bins_1d=20)
+    payload, _centers = mod.journal_state_payload(
+        recs, spec, rule="snis", vmax_kbt=1.0e6,
+    )
+    assert payload["n_refine_passes"] == 0
+    assert np.asarray(payload["x_centres"]).size == 24
+
+
+def test_journal_state_payload_coarse_scout_still_refines_bins(mod):
+    recs = [_deposit(1), _deposit(2)]
+    dump = {
+        "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+        "grid0": [0.0, 1.0, 2.0],
+        "grid1": [0.0, 1.0, 2.0],
+        "sigma": [0.05, 0.05],
+        "burnin_fraction": 0.0,
+    }
+    spec = replace(mod.resolve_four_fes_spec(dump), n_bins_kernel_2d=24, n_bins_1d=20)
+    payload, _centers = mod.journal_state_payload(
+        recs, spec, rule="snis", vmax_kbt=1.0e6, scout_n_bins=8,
+    )
+    assert payload["n_refine_passes"] == 1
+    assert np.asarray(payload["x_centres"]).size == 24
+
+
+def test_run_intra_fes_tasks_returns_three_results_in_order(mod):
+    seen: list[str] = []
+
+    def _state() -> str:
+        seen.append("state")
+        return "state"
+
+    def _sample() -> str:
+        seen.append("sample")
+        return "sample"
+
+    def _mbar() -> str:
+        seen.append("mbar")
+        return "mbar"
+
+    state, sample, mbar = mod.run_intra_fes_tasks(
+        _state, _sample, _mbar, intra_workers=3,
+    )
+    assert (state, sample, mbar) == ("state", "sample", "mbar")
+    assert set(seen) == {"state", "sample", "mbar"}
+
+
+def test_run_intra_fes_tasks_serial_when_one_worker(mod):
+    order: list[str] = []
+
+    def _state() -> str:
+        order.append("state")
+        return "state"
+
+    def _sample() -> str:
+        order.append("sample")
+        return "sample"
+
+    def _mbar() -> str:
+        order.append("mbar")
+        return "mbar"
+
+    mod.run_intra_fes_tasks(_state, _sample, _mbar, intra_workers=1)
+    assert order == ["state", "sample", "mbar"]
+
+
+def test_resolve_mbar_log_weights_forwards_device(mod, monkeypatch, tmp_path):
+    captured: dict[str, object] = {}
+
+    def _fake_mbar(*_args, **kwargs):
+        captured.update(kwargs)
+        return np.array([0.0, -1.0], dtype=np.float64), {}, None
+
+    monkeypatch.setattr(mod, "mbar_analysis_log_weights", _fake_mbar)
+    dump_path = tmp_path / "dump.json"
+    dump_path.write_text("{}", encoding="utf-8")
+    spec = replace(
+        mod.resolve_four_fes_spec(
+            {
+                "dump_cvs": ["x", "y"],
+                "grid0": [0.0, 1.0, 2.0],
+                "grid1": [0.0, 1.0, 2.0],
+                "sigma": [0.05, 0.05],
+                "burnin_fraction": 0.0,
+            },
+        ),
+    )
+    log_w, extra, fallback = mod.resolve_mbar_log_weights(
+        [],
+        dump={"replica_ladder": [{"replica_idx": 0}]},
+        dump_path=dump_path,
+        spec=spec,
+        out_dir=tmp_path,
+        reuse=False,
+        device="cpu",
+        backend="torch",
+    )
+    assert fallback is None
+    assert extra == {}
+    np.testing.assert_allclose(log_w, [0.0, -1.0])
+    assert captured["device"] == "cpu"
+    assert captured["backend"] == "torch"
+
+
+def test_mbar_cache_roundtrip(mod, tmp_path):
+    log_w = np.array([0.0, -1.0, -2.0], dtype=np.float64)
+    dump = tmp_path / "dump.json"
+    dump.write_text("{}", encoding="utf-8")
+    fingerprint = mod.mbar_cache_fingerprint(
+        dump_path=dump,
+        burnin_fraction=0.4,
+        replica_ladder=[{"replica_idx": 0, "gamma": 1.0}],
+    )
+    path = tmp_path / "mbar_log_weights.npz"
+    mod.save_mbar_cache(path, log_w, fingerprint)
+    loaded = mod.load_mbar_cache(path, fingerprint)
+    assert loaded is not None
+    np.testing.assert_allclose(loaded, log_w)
+    stale = dict(fingerprint)
+    stale["dump_mtime_ns"] = 0
+    assert mod.load_mbar_cache(path, stale) is None
 
 
 def test_shared_axis_from_spans_pads_union_by_20_percent(mod):
@@ -1103,3 +1663,90 @@ def test_state_axis_xy_all_keeps_low_weight_rungs(mod):
     all_xy = mod.state_axis_xy(centers, heights, fit_from="all")
     assert all_xy.shape[0] == 2
     assert float(np.max(all_xy[:, 0])) == pytest.approx(2.0)
+
+
+def test_load_2d_fes_npz_reads_saved_surface(mod, tmp_path):
+    x = np.linspace(0.0, 1.0, 4)
+    y = np.linspace(0.0, 0.5, 3)
+    fes = np.arange(12, dtype=np.float64).reshape(3, 4)
+    path = tmp_path / "fes_state_2d.npz"
+    mod._save_2d_npz(path, x, y, fes)
+    loaded = mod.load_2d_fes_npz(path)
+    np.testing.assert_allclose(loaded[0], x)
+    np.testing.assert_allclose(loaded[1], y)
+    np.testing.assert_allclose(loaded[2], fes)
+
+
+def test_load_saved_state_panel_skips_missing_npz(mod, tmp_path):
+    with pytest.raises(FileNotFoundError):
+        mod.load_saved_state_panel(tmp_path)
+
+
+def test_redraw_from_saved_fes_loads_npz_and_skips_state_pt(mod, tmp_path, monkeypatch):
+    spec = mod.resolve_four_fes_spec(
+        {
+            "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist"],
+            "grid0": [0.0, 1.0, 2.0],
+            "grid1": [0.0, 1.0, 2.0],
+            "sigma": [0.05, 0.05],
+            "burnin_fraction": 0.0,
+        },
+    )
+    x = np.linspace(0.0, 2.0, 4)
+    y = np.linspace(0.0, 2.0, 3)
+    fes = np.linspace(0.0, 8.0, 12).reshape(3, 4)
+    for name in (
+        "fes_all_rung_kernel_2d.npz",
+        "fes_snis_kernel_2d.npz",
+        "fes_state_2d.npz",
+        "fes_mbar_2d.npz",
+    ):
+        mod._save_2d_npz(tmp_path / name, x, y, fes)
+    curve = {"grid_cv": x.tolist(), "fes_kbt": np.linspace(0.0, 4.0, 4).tolist()}
+    for name in (
+        "fes_all_rung_normalized.json",
+        "fes_snis.json",
+        "fes_state.json",
+        "fes_mbar.json",
+    ):
+        (tmp_path / name).write_text(__import__("json").dumps(curve), encoding="utf-8")
+    (tmp_path / "fes_four_summary.json").write_text(
+        __import__("json").dumps(
+            {
+                "completed_round": 3,
+                "mc_step": 3,
+                "state_height_rule": "snis",
+                "state_n_kernels": 2,
+                "snis_n_used": 2,
+                "state_grid_x": [0.0, 2.0],
+                "state_grid_y": [0.0, 2.0],
+            },
+        ),
+        encoding="utf-8",
+    )
+    rows = [
+        ReplicaCVSample(replica_idx=0, mc_step=1, cv=(0.2, 0.3), explore_bias_kbt=0.0),
+        ReplicaCVSample(replica_idx=2, mc_step=1, cv=(1.1, 0.8), explore_bias_kbt=0.0),
+    ]
+    dump = {"replica_ladder": [{"replica_idx": i} for i in range(3)]}
+
+    def _no_state(*_args, **_kwargs):
+        raise AssertionError("plot-only must not rebuild STATE")
+
+    monkeypatch.setattr(mod, "build_state_panel", _no_state)
+    monkeypatch.setattr(mod, "_sample_fes_2d", _no_state)
+    meta = mod.redraw_from_saved_fes(
+        tmp_path,
+        rows=rows,
+        dump=dump,
+        spec=spec,
+        title="plot-only",
+        fit_axes_from="balanced",
+        balanced_fes_vmax_kbt=20.0,
+        fes_vmax_kbt=20.0,
+        sample_density="histogram",
+        state_height_rule="snis",
+    )
+    assert meta["completed_round"] == 3
+    assert (tmp_path / "fes_2d_four.png").is_file()
+    assert (tmp_path / "fes_1d_four.png").is_file()
