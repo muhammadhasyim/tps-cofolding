@@ -976,6 +976,85 @@ def validate_no_bias_campaign(
         )
 
 
+def resolve_unbiased_round_moves(
+    *,
+    bias_method: str,
+    requested_reshuffle_prob: float | None,
+    tube_prob: float = 0.0,
+    cv_be_prob: float = 0.0,
+    opes_steer_lambda: float = 0.0,
+    particle_gibbs_n: int = 0,
+    move_schedule: str = "composed",
+) -> float:
+    """Resolve ``study.reshuffle_prob``, forcing full regeneration when unbiased.
+
+    Under ``bias.method: none`` the arm has to draw independent paths, which in
+    this loop means every round takes the reshuffle branch of
+    :func:`~tps_cofolding.evaluation.tps.replica_exchange._advance_shoot_stage`:
+    that branch fixes the shoot index at 0 and regenerates the whole path, and
+    with no bias the acceptance is 1 with no Metropolis test. At any rate below
+    1 the round is a shooting move instead, which splices a fresh suffix onto
+    the *old* prefix -- still a correct sampler, but a correlated chain rather
+    than independent draws, which is not what the reference arm is for.
+
+    Parameters
+    ----------
+    bias_method
+        Resolved ``bias.method``. Anything but ``none`` passes through.
+    requested_reshuffle_prob
+        Rate from ``study.reshuffle_prob`` or ``--reshuffle-prob``; ``None``
+        when neither was given.
+    tube_prob, cv_be_prob, opes_steer_lambda, particle_gibbs_n
+        The other local-move knobs. Each either reuses the old path or steers
+        the draw, so each is refused for the unbiased arm.
+    move_schedule
+        ``composed`` or ``mixture``. Under ``mixture`` the reshuffle weight is
+        scaled by ``1 - exchange_prob``, so even a rate of 1 would leave rounds
+        that do something else.
+
+    Returns
+    -------
+    float
+        The rate to run with: ``1.0`` for ``none``, otherwise the request (or
+        the historical default of 0).
+    """
+    requested = requested_reshuffle_prob
+    if str(bias_method).strip().lower() != NO_BIAS_METHOD:
+        return 0.0 if requested is None else float(requested)
+    if requested is not None and abs(float(requested) - 1.0) > 1e-12:
+        raise ValueError(
+            f"bias.method: none requires study.reshuffle_prob 1.0 (got "
+            f"{float(requested)}): below 1 the round splices a new suffix onto "
+            "the previous path, so consecutive samples are correlated and the "
+            "arm is a shooting chain rather than an independent sampler. Drop "
+            "the key to have it set for you.",
+        )
+    for name, value in (
+        ("tube_prob", float(tube_prob)),
+        ("cv_be_prob", float(cv_be_prob)),
+        ("opes_steer_lambda", float(opes_steer_lambda)),
+    ):
+        if value > 0.0:
+            raise ValueError(
+                f"bias.method: none cannot combine with study.{name}={value}: "
+                "that move keeps part of the previous path or steers the draw, "
+                "so the arm would no longer sample independently.",
+            )
+    if int(particle_gibbs_n) > 0:
+        raise ValueError(
+            f"bias.method: none cannot combine with study.particle_gibbs_n="
+            f"{int(particle_gibbs_n)}: conditional SMC resamples against a "
+            "retained reference path, which is a correlated move.",
+        )
+    if str(move_schedule).strip().lower() != "composed":
+        raise ValueError(
+            f"bias.method: none requires study.move_schedule: composed (got "
+            f"{move_schedule!r}): under 'mixture' the reshuffle weight is "
+            "scaled by 1 - exchange_prob, so some rounds would not regenerate.",
+        )
+    return 1.0
+
+
 def _validate_one_particle_gibbs_n(n_p: int, name: str) -> None:
     if n_p == 0:
         return
@@ -1710,10 +1789,12 @@ def run_oneopes_study(
     _warn_cpu_oversubscription(n_slots, int(n_walkers))
     bias_cfg = resolve_bias_config_from_campaign(campaign)
     study_block_early = campaign.get("study") or {}
-    if reshuffle_prob is None:
-        reshuffle_prob = float(study_block_early.get("reshuffle_prob", 0.0))
+    if reshuffle_prob is not None:
+        requested_reshuffle_prob: float | None = float(reshuffle_prob)
+    elif "reshuffle_prob" in study_block_early:
+        requested_reshuffle_prob = float(study_block_early["reshuffle_prob"])
     else:
-        reshuffle_prob = float(reshuffle_prob)
+        requested_reshuffle_prob = None
     shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
     shoot_index_config = parse_shoot_index_config(study_block_early)
     tube_prob = float(study_block_early.get("tube_prob", 0.0))
@@ -1728,6 +1809,15 @@ def run_oneopes_study(
     particle_gibbs_resample = str(
         study_block_early.get("particle_gibbs_resample", "systematic"),
     ).strip().lower()
+    reshuffle_prob = resolve_unbiased_round_moves(
+        bias_method=str(bias_cfg.method),
+        requested_reshuffle_prob=requested_reshuffle_prob,
+        tube_prob=tube_prob,
+        cv_be_prob=cv_be_prob,
+        opes_steer_lambda=opes_steer_lambda,
+        particle_gibbs_n=particle_gibbs_n,
+        move_schedule=str(study_block_early.get("move_schedule", "composed")),
+    )
     steer_cv_names_raw = study_block_early.get("steer_cv_names")
     if steer_cv_names_raw is None:
         steer_cv_names = default_steer_cv_names(tuple(bias_cfg.cvs))
