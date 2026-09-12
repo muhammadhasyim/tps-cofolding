@@ -150,6 +150,24 @@ def test_fes_reweight_cpu_matches_torch_grid() -> None:
     np.testing.assert_allclose(cpu, gpu, rtol=1e-6, atol=1e-6)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_fes_reweight_block_average_stays_on_cuda() -> None:
+    device = torch.device("cuda")
+    rng = np.random.default_rng(2)
+    n = 80
+    samples = torch.as_tensor(rng.normal(size=(n, 1)), dtype=torch.float64, device=device)
+    bias = torch.as_tensor(rng.normal(size=n), dtype=torch.float64, device=device)
+    grid = torch.linspace(-2.0, 2.0, 16, dtype=torch.float64, device=device).reshape(-1, 1)
+    sigma = torch.tensor([0.2], dtype=torch.float64, device=device)
+    fes, err, size, ess = fes_reweight_block_average(
+        grid, samples, bias, sigma, 2.5, n_blocks=4,
+    )
+    assert fes.device.type == "cuda"
+    assert err.device.type == "cuda"
+    assert size > 0
+    assert ess > 0
+
+
 def test_fes_reweight_block_and_stride() -> None:
     rng = np.random.default_rng(1)
     n = 200

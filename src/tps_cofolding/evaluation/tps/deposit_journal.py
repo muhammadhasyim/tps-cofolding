@@ -1,10 +1,10 @@
 """Observational sidecar for accepted OPES deposits.
 
-Raw per-walker rows are recorded only when the live bank cannot merge
-(``compression_threshold <= 0``). Otherwise the journal is a snapshot of the
-live kernel bank after each update (centers, σ, heights), so STATE replay
-matches what the walkers feel. Path-sum SNIS / MBAR reconstruction applies
-to raw journals only.
+Every accepted deposit appends a raw per-walker row (CV, σ, path sums,
+``log W``, optional ``V_mt``) so SNIS / MBAR / equal-rung can reconstruct
+unbiased kernel heights. The live OPES bank in ``state.pt`` remains the
+source for ``FES_from_State``. ``replace_journal_with_live_kernels`` is
+an explicit snapshot helper, not the merge-on write path.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     mbar_analysis_log_weights,
     normalize_log_weights_per_replica,
 )
+from tps_cofolding.physics.bias.introspection import as_composite_oneopes_bias
 from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
@@ -45,7 +46,11 @@ __all__ = [
     "expanded_records_from_payload",
     "expanded_records_to_payload",
     "journal_height_scales",
+    "journal_is_live_bank",
+    "journal_kernel_fes_1d",
     "journal_kernel_fes_2d",
+    "JOURNAL_BACKENDS",
+    "resolve_journal_device",
     "journal_raw_deposits",
     "load_deposit_journal_jsonl",
     "load_expanded_journal_jsonl",
@@ -66,6 +71,7 @@ __all__ = [
 
 HEIGHT_RULES = ("vanilla", "path_weight", "snis", "mbar", "equal_rung")
 UNBIASED_HEIGHT_RULES = frozenset({"snis", "mbar", "equal_rung"})
+JOURNAL_BACKENDS = ("auto", "numpy", "torch")
 _LOG_CLIP = 2000.0
 
 
@@ -467,16 +473,35 @@ def records_from_samples(
                 noise_scale=float(scales_c.get(idx, 1.0)),
                 height_scale_live=None,
                 log_path_weight=float(log_w) if log_w is not None else None,
+                kernel_bias_kbt=row.kernel_bias_kbt,
+                multithermal_bias_kbt=row.multithermal_bias_kbt,
             ),
         )
     return records
 
 
-def journal_height_scales(records: Sequence[DepositRecord], rule: str) -> np.ndarray:
+def journal_is_live_bank(records: Sequence[DepositRecord]) -> bool:
+    """True when every row is a merged live-bank snapshot (no raw deposits)."""
+    return bool(records) and all(str(rec.source) == "live_bank" for rec in records)
+
+
+def journal_height_scales(
+    records: Sequence[DepositRecord],
+    rule: str,
+    *,
+    multithermal_records: Sequence[MultithermalObservationRecord] | None = None,
+    kernels: Mapping[int, TorchOPESBias] | None = None,
+    multithermals: Mapping[int, TorchOPESExpanded | None] | None = None,
+) -> np.ndarray:
     """Recompute per-deposit heights under ``rule`` without touching the live bank.
 
-    Live-bank snapshots already store OPES heights in ``height_scale_live``;
-    those are returned as-is for every rule.
+    Live-bank snapshots store OPES heights in ``height_scale_live``. Those are
+    the vanilla / path-weight values. Unbiased rules (SNIS / MBAR / equal-rung)
+    need raw per-deposit path weights and raise on a live-bank journal.
+
+    When ``rule='snis'`` and both ``kernels`` and a multithermal journal are
+    given, heights use :func:`composite_reference_log_weights`
+    (``a_r βV_kernel + βV_mt + log W``).
     """
     name = str(rule).strip().lower()
     if name not in HEIGHT_RULES:
@@ -484,7 +509,12 @@ def journal_height_scales(records: Sequence[DepositRecord], rule: str) -> np.nda
     n = len(records)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
-    if records and all(str(rec.source) == "live_bank" for rec in records):
+    if journal_is_live_bank(records):
+        if name in UNBIASED_HEIGHT_RULES:
+            raise ValueError(
+                f"height rule {name!r} cannot reconstruct SNIS/MBAR/equal-rung "
+                "weights from a live_bank journal; persist a raw deposit journal"
+            )
         return np.asarray(
             [float(rec.height_scale_live or 0.0) for rec in records],
             dtype=np.float64,
@@ -494,10 +524,103 @@ def journal_height_scales(records: Sequence[DepositRecord], rule: str) -> np.nda
     if name == "path_weight":
         return _path_weight_heights(records)
     if name == "snis":
+        if kernels is not None and multithermal_records:
+            rids = {int(rec.replica_idx) for rec in records}
+            if rids <= {int(key) for key in kernels}:
+                return _softmax(
+                    composite_reference_log_weights(
+                        records,
+                        multithermal_records,
+                        kernels=kernels,
+                        multithermals=multithermals or {},
+                    ),
+                )
         return _softmax(_snis_logits(records))
     if name == "equal_rung":
         return _equal_rung_heights(records)
     return _mbar_heights(records)
+
+
+def resolve_journal_device(device: str | torch.device | None = "auto") -> torch.device:
+    """Map ``auto`` / ``cpu`` / ``cuda`` to a Torch device."""
+    if device is None or str(device).strip().lower() == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
+def _journal_chunk_size(
+    n_grid: int,
+    n_centers: int,
+    deposit_chunk: int | None,
+) -> int:
+    """Deposit-chunk that keeps the ``(P, N_chunk, 2)`` workspace bounded."""
+    del n_centers
+    if deposit_chunk is not None:
+        chunk_size = int(deposit_chunk)
+    else:
+        chunk_size = max(256, min(8192, 32_768_000 // max(int(n_grid), 1)))
+    if chunk_size <= 0:
+        raise ValueError(f"deposit_chunk must be positive, got {deposit_chunk}")
+    return chunk_size
+
+
+def _journal_mixture_raw_numpy(
+    grid: np.ndarray,
+    centers: np.ndarray,
+    inv_sigma: np.ndarray,
+    heights: np.ndarray,
+    periods: np.ndarray | None,
+    deposit_chunk: int | None,
+) -> np.ndarray:
+    """Unnormalized mixture ``sum_i h_i exp(-0.5 ||(s-c_i)/σ_i||^2)`` on CPU."""
+    chunk_size = _journal_chunk_size(int(grid.shape[0]), int(centers.shape[0]), deposit_chunk)
+    raw = np.zeros(int(grid.shape[0]), dtype=np.float64)
+    for start in range(0, int(centers.shape[0]), chunk_size):
+        end = min(start + chunk_size, int(centers.shape[0]))
+        delta = grid[:, None, :] - centers[start:end][None, :, :]
+        if periods is not None:
+            for dim, width in enumerate(periods):
+                if width > 0.0:
+                    delta[:, :, dim] -= width * np.round(delta[:, :, dim] / width)
+        log_g = -0.5 * np.sum((delta * inv_sigma[None, start:end, :]) ** 2, axis=-1)
+        raw += np.exp(log_g, dtype=np.float64) @ heights[start:end]
+    return raw
+
+
+def _journal_mixture_raw_torch(
+    grid: np.ndarray,
+    centers: np.ndarray,
+    inv_sigma: np.ndarray,
+    heights: np.ndarray,
+    periods: np.ndarray | None,
+    deposit_chunk: int | None,
+    device: torch.device,
+) -> np.ndarray:
+    """Same unmerged mixture as NumPy, batched on ``device``."""
+    chunk_size = _journal_chunk_size(int(grid.shape[0]), int(centers.shape[0]), deposit_chunk)
+    grid_t = torch.as_tensor(grid, dtype=torch.float64, device=device)
+    centers_t = torch.as_tensor(centers, dtype=torch.float64, device=device)
+    inv_t = torch.as_tensor(inv_sigma, dtype=torch.float64, device=device)
+    heights_t = torch.as_tensor(heights, dtype=torch.float64, device=device)
+    period_t = (
+        torch.as_tensor(periods, dtype=torch.float64, device=device)
+        if periods is not None
+        else None
+    )
+    raw = torch.zeros(int(grid_t.shape[0]), dtype=torch.float64, device=device)
+    n_centers = int(centers_t.shape[0])
+    for start in range(0, n_centers, chunk_size):
+        end = min(start + chunk_size, n_centers)
+        delta = grid_t[:, None, :] - centers_t[start:end][None, :, :]
+        if period_t is not None:
+            for dim, width in enumerate(period_t):
+                if float(width) > 0.0:
+                    delta[:, :, dim] = delta[:, :, dim] - width * torch.round(
+                        delta[:, :, dim] / width,
+                    )
+        log_g = -0.5 * ((delta * inv_t[None, start:end, :]) ** 2).sum(dim=-1)
+        raw = raw + torch.exp(log_g) @ heights_t[start:end]
+    return raw.detach().cpu().numpy()
 
 
 def journal_kernel_fes_2d(
@@ -511,6 +634,8 @@ def journal_kernel_fes_2d(
     biasfactor: float | None = None,
     heights: np.ndarray | None = None,
     deposit_chunk: int | None = None,
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Unmerged Gaussian-mixture STATE FES from journaled deposits.
 
@@ -528,6 +653,10 @@ def journal_kernel_fes_2d(
         Optional per-CV periods. Periodic wrap is applied to ``s - c``.
     biasfactor
         Explore ``gamma`` for vanilla / path-weight diagnostic surfaces.
+    backend
+        ``auto`` (Torch, CUDA if available), ``torch``, or ``numpy``.
+    device
+        Torch device when ``backend`` is ``auto`` or ``torch``.
 
     Returns
     -------
@@ -536,6 +665,11 @@ def journal_kernel_fes_2d(
         ``(len(axis_y), len(axis_x))``.
     """
     del kbt
+    backend_name = str(backend).strip().lower()
+    if backend_name not in JOURNAL_BACKENDS:
+        raise ValueError(
+            f"unknown journal backend {backend!r}; expected one of {JOURNAL_BACKENDS}",
+        )
     if not records:
         raise ValueError("journal_kernel_fes_2d requires at least one deposit")
     if heights is None:
@@ -560,23 +694,20 @@ def journal_kernel_fes_2d(
     if period is not None:
         periods = np.asarray(period, dtype=np.float64).reshape(-1)[:2]
     inv_sigma = 1.0 / sigmas
-    chunk_size = (
-        int(deposit_chunk)
-        if deposit_chunk is not None
-        else max(256, min(8192, 32_768_000 // max(int(grid.shape[0]), 1)))
-    )
-    if chunk_size <= 0:
-        raise ValueError(f"deposit_chunk must be positive, got {deposit_chunk}")
-    raw = np.zeros(int(grid.shape[0]), dtype=np.float64)
-    for start in range(0, int(centers.shape[0]), chunk_size):
-        end = min(start + chunk_size, int(centers.shape[0]))
-        delta = grid[:, None, :] - centers[start:end][None, :, :]
-        if periods is not None:
-            for dim, width in enumerate(periods):
-                if width > 0.0:
-                    delta[:, :, dim] -= width * np.round(delta[:, :, dim] / width)
-        log_g = -0.5 * np.sum((delta * inv_sigma[None, start:end, :]) ** 2, axis=-1)
-        raw += np.exp(log_g, dtype=np.float64) @ heights[start:end]
+    if backend_name in {"auto", "torch"}:
+        raw = _journal_mixture_raw_torch(
+            grid,
+            centers,
+            inv_sigma,
+            heights,
+            periods,
+            deposit_chunk,
+            resolve_journal_device(device),
+        )
+    else:
+        raw = _journal_mixture_raw_numpy(
+            grid, centers, inv_sigma, heights, periods, deposit_chunk,
+        )
     raw = np.maximum(raw, np.finfo(np.float64).tiny)
     name = str(rule).strip().lower()
     scale = 1.0
@@ -584,6 +715,96 @@ def journal_kernel_fes_2d(
         scale = float(biasfactor)
     fes = -scale * np.log(raw / float(np.max(raw)))
     return fes.reshape(axis_y.size, axis_x.size), centers, heights
+
+
+def _journal_mixture_raw(
+    grid: np.ndarray,
+    centers: np.ndarray,
+    inv_sigma: np.ndarray,
+    heights: np.ndarray,
+    periods: np.ndarray | None,
+    deposit_chunk: int | None,
+    backend: str,
+    device: str | torch.device | None,
+) -> np.ndarray:
+    """Dispatch unmerged mixture to NumPy or Torch."""
+    backend_name = str(backend).strip().lower()
+    if backend_name not in JOURNAL_BACKENDS:
+        raise ValueError(
+            f"unknown journal backend {backend!r}; expected one of {JOURNAL_BACKENDS}",
+        )
+    if backend_name in {"auto", "torch"}:
+        return _journal_mixture_raw_torch(
+            grid,
+            centers,
+            inv_sigma,
+            heights,
+            periods,
+            deposit_chunk,
+            resolve_journal_device(device),
+        )
+    return _journal_mixture_raw_numpy(
+        grid, centers, inv_sigma, heights, periods, deposit_chunk,
+    )
+
+
+def journal_kernel_fes_1d(
+    records: Sequence[DepositRecord],
+    heights: np.ndarray,
+    axis: np.ndarray,
+    *,
+    period: float | None = None,
+    deposit_chunk: int | None = None,
+    backend: str = "auto",
+    device: str | torch.device | None = "auto",
+) -> np.ndarray:
+    """Unmerged 1-D Gaussian-mixture FES along the first journaled CV.
+
+    Same mixture as :func:`journal_kernel_fes_2d` with ``zed=1``, ``eps=0``,
+    and ``sf=1`` (already-reweighted heights). Returns ``F/kBT`` mintozero.
+
+    Parameters
+    ----------
+    records, heights
+        Journal deposits and the height vector already used for the 2-D
+        surface (typically SNIS / MBAR / vanilla scales).
+    axis
+        Evaluation grid along ``cv[0]``.
+    period
+        Optional wrap width for the first CV. ``None`` or ``<= 0`` is open.
+    backend, device
+        Same dispatch as :func:`journal_kernel_fes_2d`.
+    """
+    if not records:
+        raise ValueError("journal_kernel_fes_1d requires at least one deposit")
+    heights = np.asarray(heights, dtype=np.float64).ravel()
+    if heights.size != len(records):
+        raise ValueError(
+            f"heights length {heights.size} != n_records {len(records)}",
+        )
+    centers = np.asarray([float(rec.cv[0]) for rec in records], dtype=np.float64).reshape(-1, 1)
+    sigmas = np.asarray(
+        [float(rec.sigma[0]) if rec.sigma else 1.0 for rec in records],
+        dtype=np.float64,
+    )
+    sigmas = np.clip(sigmas, 1.0e-300, None).reshape(-1, 1)
+    axis = np.asarray(axis, dtype=np.float64).reshape(-1)
+    grid = axis.reshape(-1, 1)
+    periods = None
+    if period is not None and float(period) > 0.0:
+        periods = np.asarray([float(period)], dtype=np.float64)
+    raw = _journal_mixture_raw(
+        grid,
+        centers,
+        1.0 / sigmas,
+        heights,
+        periods,
+        deposit_chunk,
+        backend,
+        device,
+    )
+    raw = np.maximum(raw, np.finfo(np.float64).tiny)
+    return -np.log(raw / float(np.max(raw)))
 
 
 def empty_opes_like(
@@ -767,10 +988,7 @@ def append_deposit_records(
     log_steer_rn: Sequence[float | None] | None = None,
     opes_steer_lambda: float | None = None,
 ) -> None:
-    """Append one raw record per kept walker. ``journal is None`` is a no-op.
-
-    Callers must use this only when :func:`journal_raw_deposits` is true.
-    """
+    """Append one raw record per kept walker. ``journal is None`` is a no-op."""
     if journal is None:
         return
     ndim = int(leading_ndim) if leading_ndim is not None else int(getattr(inner, "ndim", 0) or 0)
@@ -809,6 +1027,14 @@ def append_deposit_records(
         height = 1.0
         if scales_list is not None and i < len(scales_list):
             height = float(scales_list[i])
+        composite = as_composite_oneopes_bias(getattr(rep, "explore_bias", None))
+        if composite is None:
+            composite = as_composite_oneopes_bias(inner)
+        mt_kbt = (
+            float(composite.evaluate_multithermal_kbt(sums))
+            if composite is not None
+            else None
+        )
         journal.append(
             DepositRecord(
                 cv=cv_tuples[i],
@@ -828,6 +1054,7 @@ def append_deposit_records(
                 log_path_weight=log_w,
                 deposit_weight_branch=deposit_weight_branch,
                 kernel_bias_kbt=float(explore_bias_kbt_values[i]),
+                multithermal_bias_kbt=mt_kbt,
                 log_steer_rn=(
                     None
                     if log_steer_rn is None or i >= len(log_steer_rn)
@@ -1003,10 +1230,12 @@ def _equal_rung_heights(records: Sequence[DepositRecord]) -> np.ndarray:
 
 
 def _snis_logits(records: Sequence[DepositRecord]) -> np.ndarray:
-    """Path-Girsanov + scaled explore bias. Steer RN is MH-only, not a FES factor."""
+    """Path-Girsanov + scaled explore bias + V_mt. Steer RN is MH-only."""
     return np.asarray(
         [
-            _path_log_weight(rec) + float(rec.bias_scale) * float(rec.explore_bias_kbt)
+            _path_log_weight(rec)
+            + float(rec.bias_scale) * float(rec.explore_bias_kbt)
+            + float(rec.multithermal_bias_kbt or 0.0)
             for rec in records
         ],
         dtype=np.float64,
@@ -1026,6 +1255,8 @@ def _record_to_sample(rec: DepositRecord) -> ReplicaCVSample:
         path_score_quadratic=rec.path_score_quadratic,
         path_noise_dof=rec.path_noise_dof,
         walker_idx=int(rec.walker_idx),
+        multithermal_bias_kbt=rec.multithermal_bias_kbt,
+        kernel_bias_kbt=rec.kernel_bias_kbt,
     )
 
 

@@ -13,13 +13,17 @@ from tps_cofolding.evaluation.tps.deposit_journal import (
     HEIGHT_RULES,
     DepositRecord,
     ExpandedObservationRecord,
+    MultithermalObservationRecord,
+    composite_reference_log_weights,
     empty_opes_like,
     expanded_pt_reference_log_weights,
     expanded_records_from_payload,
     expanded_records_to_payload,
     journal_height_scales,
+    journal_kernel_fes_1d,
     journal_kernel_fes_2d,
     journal_raw_deposits,
+    append_deposit_records,
     load_deposit_journal_jsonl,
     records_from_payload,
     records_to_payload,
@@ -45,6 +49,8 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     _deposit_one_bucket,
     _journal_and_update_single,
 )
+from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeOpesBias
+from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.bias.opes_postprocess.fes_reweight import effective_sample_size_np
@@ -275,6 +281,40 @@ def test_records_from_samples_copy_path_sums() -> None:
     assert rec.noise_scale == pytest.approx(1.1)
     assert rec.explore_bias_kbt == pytest.approx(0.3)
     assert rec.log_path_weight == pytest.approx(-1.2)
+    assert rec.multithermal_bias_kbt is None
+    assert rec.kernel_bias_kbt is None
+
+
+def test_records_from_samples_copy_multithermal_and_kernel_bias() -> None:
+    well = ReplicaCVSample(
+        replica_idx=0,
+        mc_step=1,
+        cv=(0.1, 0.0),
+        explore_bias_kbt=0.0,
+        log_path_weight=0.0,
+        walker_idx=0,
+    )
+    hot = ReplicaCVSample(
+        replica_idx=1,
+        mc_step=1,
+        cv=(0.8, 0.0),
+        explore_bias_kbt=1.0,
+        log_path_weight=-0.5,
+        walker_idx=0,
+        multithermal_bias_kbt=4.0,
+        kernel_bias_kbt=1.25,
+    )
+    records = records_from_samples([well, hot], sigma=(0.05, 0.02))
+    assert records[1].multithermal_bias_kbt == pytest.approx(4.0)
+    assert records[1].kernel_bias_kbt == pytest.approx(1.25)
+    plain = records_from_samples(
+        [well, ReplicaCVSample(**{**hot.__dict__, "multithermal_bias_kbt": None})],
+        sigma=(0.05, 0.02),
+    )
+    with_mt = journal_height_scales(records, "snis")
+    without_mt = journal_height_scales(plain, "snis")
+    assert not np.allclose(with_mt, without_mt)
+    assert with_mt[1] > without_mt[1]
 
 
 def test_mbar_heights_are_positive_and_finite() -> None:
@@ -295,6 +335,111 @@ def _fes_at(fes: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray, xy: tuple[f
     ix = int(np.argmin(np.abs(axis_x - xy[0])))
     iy = int(np.argmin(np.abs(axis_y - xy[1])))
     return float(fes[iy, ix])
+
+
+def test_journal_kernel_fes_torch_matches_numpy() -> None:
+    rng = np.random.default_rng(1)
+    records = [
+        _record(
+            cv=(float(rng.normal()), float(rng.normal())),
+            sigma=(0.04 + 0.01 * (i % 3), 0.05),
+            replica_idx=i % 3,
+            explore_bias_kbt=float(i),
+        )
+        for i in range(24)
+    ]
+    axis_x = np.linspace(-1.2, 1.2, 21)
+    axis_y = np.linspace(-1.0, 1.0, 17)
+    numpy_fes, numpy_c, numpy_h = journal_kernel_fes_2d(
+        records, "snis", axis_x, axis_y, kbt=2.4943398, backend="numpy",
+    )
+    torch_fes, torch_c, torch_h = journal_kernel_fes_2d(
+        records, "snis", axis_x, axis_y, kbt=2.4943398, backend="torch", device="cpu",
+    )
+    np.testing.assert_allclose(torch_c, numpy_c)
+    np.testing.assert_allclose(torch_h, numpy_h)
+    np.testing.assert_allclose(torch_fes, numpy_fes, rtol=1.0e-5, atol=1.0e-6)
+
+
+def test_journal_kernel_fes_torch_period_matches_numpy() -> None:
+    records = [
+        _record(cv=(0.1, 5.8), sigma=(0.05, 0.05), replica_idx=0),
+        _record(cv=(0.9, 0.2), sigma=(0.05, 0.05), replica_idx=1),
+    ]
+    axis_x = np.linspace(0.0, 1.0, 13)
+    axis_y = np.linspace(0.0, 6.28, 15)
+    numpy_fes, _, _ = journal_kernel_fes_2d(
+        records,
+        "vanilla",
+        axis_x,
+        axis_y,
+        kbt=2.4943398,
+        period=(0.0, 6.283185307179586),
+        backend="numpy",
+    )
+    torch_fes, _, _ = journal_kernel_fes_2d(
+        records,
+        "vanilla",
+        axis_x,
+        axis_y,
+        kbt=2.4943398,
+        period=(0.0, 6.283185307179586),
+        backend="torch",
+        device="cpu",
+    )
+    np.testing.assert_allclose(torch_fes, numpy_fes, rtol=1.0e-5, atol=1.0e-6)
+
+
+def test_journal_kernel_fes_1d_torch_matches_numpy() -> None:
+    rng = np.random.default_rng(4)
+    records = [
+        _record(
+            cv=(float(rng.normal()), float(rng.normal())),
+            sigma=(0.04 + 0.01 * (i % 3), 0.05),
+            replica_idx=i % 3,
+            explore_bias_kbt=float(i),
+        )
+        for i in range(24)
+    ]
+    heights = journal_height_scales(records, "snis")
+    axis = np.linspace(-1.2, 1.2, 41)
+    numpy_fes = journal_kernel_fes_1d(
+        records, heights, axis, backend="numpy",
+    )
+    torch_fes = journal_kernel_fes_1d(
+        records, heights, axis, backend="torch", device="cpu",
+    )
+    np.testing.assert_allclose(torch_fes, numpy_fes, rtol=1.0e-5, atol=1.0e-6)
+    assert float(np.nanmin(numpy_fes)) == pytest.approx(0.0, abs=1.0e-12)
+
+
+def test_journal_kernel_fes_1d_period_matches_numpy() -> None:
+    records = [
+        _record(cv=(0.1, 0.0), sigma=(0.05, 0.05), replica_idx=0),
+        _record(cv=(0.95, 0.0), sigma=(0.05, 0.05), replica_idx=1),
+    ]
+    heights = np.array([0.6, 0.4], dtype=np.float64)
+    axis = np.linspace(0.0, 1.0, 21)
+    numpy_fes = journal_kernel_fes_1d(
+        records, heights, axis, period=1.0, backend="numpy",
+    )
+    torch_fes = journal_kernel_fes_1d(
+        records, heights, axis, period=1.0, backend="torch", device="cpu",
+    )
+    np.testing.assert_allclose(torch_fes, numpy_fes, rtol=1.0e-5, atol=1.0e-6)
+
+
+def test_journal_kernel_fes_rejects_unknown_backend() -> None:
+    records = [_record()]
+    with pytest.raises(ValueError, match="backend"):
+        journal_kernel_fes_2d(
+            records,
+            "vanilla",
+            np.linspace(0.0, 1.0, 5),
+            np.linspace(0.0, 1.0, 5),
+            kbt=2.4943398,
+            backend="jax",
+        )
 
 
 def test_journal_kernel_fes_chunked_matches_full() -> None:
@@ -505,19 +650,136 @@ def test_journal_height_scales_live_bank_uses_kernel_heights() -> None:
     ]
     heights = journal_height_scales(live, "vanilla")
     assert heights == pytest.approx(np.array([2.5, 0.5]))
-    assert journal_height_scales(live, "snis") == pytest.approx(np.array([2.5, 0.5]))
 
 
-def test_deposit_one_bucket_snapshots_live_when_merge_on() -> None:
-    """Compression on: journal the merged bank, not one raw row per walker tick."""
+def test_journal_height_scales_live_bank_rejects_snis_mbar_equal_rung() -> None:
+    records = [
+        _record(cv=(0.1, 0.0), height_scale_live=2.5),
+        _record(cv=(0.2, 0.0), height_scale_live=0.5),
+    ]
+    live = [
+        DepositRecord(**{**rec.__dict__, "source": "live_bank", "log_path_weight": None})
+        for rec in records
+    ]
+    for rule in ("snis", "mbar", "equal_rung"):
+        with pytest.raises(ValueError, match="live_bank"):
+            journal_height_scales(live, rule)
+
+
+def test_snis_heights_include_multithermal_bias_kbt() -> None:
+    well = _record(cv=(0.1, 0.0), explore_bias_kbt=0.0, replica_idx=0)
+    hot = _record(
+        cv=(0.8, 0.0),
+        explore_bias_kbt=1.0,
+        replica_idx=1,
+        sums=_sums(quad=2.0),
+    )
+    hot_mt = DepositRecord(**{**hot.__dict__, "multithermal_bias_kbt": 4.0})
+    plain = journal_height_scales([well, hot], "snis")
+    with_mt = journal_height_scales([well, hot_mt], "snis")
+    assert not np.allclose(plain, with_mt)
+    assert with_mt[1] > plain[1]
+
+
+def test_journal_snis_heights_use_composite_when_mt_present() -> None:
+    kernel0 = TorchOPESBias(
+        ndim=1, kbt=2.5, barrier=20.0, biasfactor=10.0, pace=1,
+        explore=True, fixed_sigma=0.1, device="cpu",
+    )
+    kernel0.update(torch.tensor([0.1]), 1)
+    kernel4 = TorchOPESBias(
+        ndim=1, kbt=2.5, barrier=20.0, biasfactor=10.0, pace=1,
+        explore=True, fixed_sigma=0.1, device="cpu",
+    )
+    kernel4.update(torch.tensor([0.3]), 1)
+    mt = TorchOPESExpanded(kbt=2.5, temp_max=400.0, pace=1, observation_steps=1, device="cpu")
+    mt.update(1.5, 1)
+    mt.update(2.0, 2)
+    sums0 = _sums(quad=0.2, linear=0.1)
+    sums4 = _sums(quad=0.4, linear=0.2)
+    log_w0 = float(joint_tempering_log_weight_from_sums(sums0, score_scale=1.0, noise_scale=1.0))
+    log_w4 = float(joint_tempering_log_weight_from_sums(sums4, score_scale=0.7, noise_scale=1.0))
+    dep0 = DepositRecord(
+        cv=(0.1,),
+        sigma=(0.1,),
+        mc_step=2,
+        replica_idx=0,
+        walker_idx=0,
+        path_eps_quadratic=sums0.eps_quadratic,
+        path_score_linear=sums0.linear,
+        path_score_quadratic=sums0.quadratic,
+        path_noise_dof=sums0.noise_dof,
+        explore_bias_kbt=0.5,
+        bias_scale=1.0,
+        score_scale=1.0,
+        noise_scale=1.0,
+        height_scale_live=1.0,
+        log_path_weight=log_w0,
+    )
+    dep4 = DepositRecord(
+        cv=(0.3,),
+        sigma=(0.1,),
+        mc_step=2,
+        replica_idx=4,
+        walker_idx=0,
+        path_eps_quadratic=sums4.eps_quadratic,
+        path_score_linear=sums4.linear,
+        path_score_quadratic=sums4.quadratic,
+        path_noise_dof=sums4.noise_dof,
+        explore_bias_kbt=0.5,
+        bias_scale=1.0,
+        score_scale=0.7,
+        noise_scale=1.0,
+        height_scale_live=1.0,
+        log_path_weight=log_w4,
+    )
+    mt_rec = MultithermalObservationRecord(
+        cv=(0.3,),
+        mc_step=2,
+        replica_idx=4,
+        walker_idx=0,
+        path_eps_quadratic=sums4.eps_quadratic,
+        path_score_linear=sums4.linear,
+        path_score_quadratic=sums4.quadratic,
+        path_noise_dof=sums4.noise_dof,
+        score_scale=0.7,
+        noise_scale=1.0,
+        u_surrogate=-log_w4,
+        v_mt_kbt=0.0,
+    )
+    kernels = {0: kernel0, 4: kernel4}
+    multithermals = {0: None, 4: mt}
+    explore_only = journal_height_scales([dep0, dep4], "snis")
+    composite = journal_height_scales(
+        [dep0, dep4],
+        "snis",
+        multithermal_records=[mt_rec],
+        kernels=kernels,
+        multithermals=multithermals,
+    )
+    logits = composite_reference_log_weights(
+        [dep0, dep4],
+        [mt_rec],
+        kernels=kernels,
+        multithermals=multithermals,
+    )
+    shifted = logits - float(np.max(logits))
+    expected = np.exp(shifted) / float(np.exp(shifted).sum())
+    assert not np.allclose(explore_only, composite)
+    np.testing.assert_allclose(composite, expected)
+
+
+def test_deposit_one_bucket_appends_raw_when_merge_on() -> None:
+    """Compression on: still keep one raw row per deposit so SNIS can run."""
     live = _fresh_bias(compression_threshold=1.0, recursive_merge=True)
     journal: list[DepositRecord] = []
     cv0 = torch.tensor([0.10, 0.04], dtype=torch.float64)
     for step in range(8):
+        sums = _sums(quad=1.0 + 0.2 * float(step))
         reps = [
             ReplicaState(
                 config=ReplicaConfig(kbt=2.5, score_scale=1.0, noise_scale=1.0),
-                path=SimpleNamespace(stat_sums=lambda: None),
+                path=SimpleNamespace(stat_sums=lambda s=sums: s),
                 cv_committed=cv0 + 0.001 * float(step),
                 explore_bias=live,
                 group_idx=0,
@@ -533,21 +795,23 @@ def test_deposit_one_bucket_snapshots_live_when_merge_on() -> None:
         )
     assert live.n_kernels >= 1
     assert live.n_kernels < 7
-    assert len(journal) == live.n_kernels
-    assert all(rec.source == "live_bank" for rec in journal)
-    for i, rec in enumerate(journal):
-        assert rec.cv == tuple(float(v) for v in live.centers[i].detach().cpu().tolist())
-        assert rec.height_scale_live == pytest.approx(float(live.heights[i].detach().cpu()))
+    assert len(journal) == 8
+    assert all(rec.source == "raw" for rec in journal)
+    assert all(rec.log_path_weight is not None for rec in journal)
+    heights = journal_height_scales(journal, "snis")
+    assert heights.shape == (8,)
+    assert heights.sum() == pytest.approx(1.0)
 
 
-def test_single_slot_snapshots_live_when_merge_on() -> None:
+def test_single_slot_appends_raw_when_merge_on() -> None:
     live = _fresh_bias(compression_threshold=1.0, recursive_merge=True)
     journal: list[DepositRecord] = []
     cv = torch.tensor([0.10, 0.04], dtype=torch.float64)
     for step in range(6):
+        sums = _sums(quad=0.8 + 0.1 * float(step))
         rep = ReplicaState(
             config=ReplicaConfig(kbt=2.5, score_scale=1.0, noise_scale=1.0),
-            path=SimpleNamespace(stat_sums=lambda: None),
+            path=SimpleNamespace(stat_sums=lambda s=sums: s),
             cv_committed=cv + 0.001 * float(step),
             explore_bias=live,
             group_idx=0,
@@ -564,8 +828,49 @@ def test_single_slot_snapshots_live_when_merge_on() -> None:
         )
     assert live.n_kernels >= 1
     assert live.n_kernels < 5
-    assert len(journal) == live.n_kernels
-    assert all(rec.source == "live_bank" for rec in journal)
+    assert len(journal) == 6
+    assert all(rec.source == "raw" for rec in journal)
+    heights = journal_height_scales(journal, "snis")
+    assert heights.shape == (6,)
+    assert heights.sum() == pytest.approx(1.0)
+
+
+def test_append_deposit_records_stores_multithermal_bias_kbt() -> None:
+    kernel = _fresh_bias(compression_threshold=1.0, recursive_merge=True)
+    mt = TorchOPESExpanded(kbt=2.5, temp_max=400.0, pace=1, observation_steps=1, device="cpu")
+    mt.update(1.5, 1)
+    mt.update(2.0, 2)
+    composite = CompositeOpesBias(
+        kernel=kernel,
+        multithermal=mt,
+        cv_names=("x", "y"),
+        score_scale=0.7,
+        noise_scale=1.0,
+    )
+    sums = _sums(quad=0.4, linear=0.2)
+    journal: list[DepositRecord] = []
+    append_deposit_records(
+        journal,
+        kept=[
+            ReplicaState(
+                config=ReplicaConfig(kbt=2.5, score_scale=0.7, noise_scale=1.0),
+                path=SimpleNamespace(stat_sums=lambda: sums),
+                cv_committed=torch.tensor([0.10, 0.04], dtype=torch.float64),
+                explore_bias=composite,
+                group_idx=4,
+                walker_idx=0,
+            ),
+        ],
+        slots=(4,),
+        mc_step=2,
+        height_scales=None,
+        leading_ndim=2,
+        inner=kernel,
+    )
+    expected = float(composite.evaluate_multithermal_kbt(sums))
+    assert expected != 0.0
+    assert journal[0].multithermal_bias_kbt == pytest.approx(expected)
+    assert journal[0].source == "raw"
 
 
 def test_live_snapshot_replaces_only_this_groups_rows() -> None:
@@ -596,8 +901,9 @@ def test_live_snapshot_replaces_only_this_groups_rows() -> None:
             )
     own0 = [rec for rec in journal if rec.replica_idx == 0]
     own1 = [rec for rec in journal if rec.replica_idx == 1]
-    assert len(own0) == group0.n_kernels
-    assert len(own1) == group1.n_kernels
+    assert len(own0) == 3
+    assert len(own1) == 3
+    assert all(rec.source == "raw" for rec in journal)
     assert group0.n_kernels >= 1
     assert group1.n_kernels >= 1
 

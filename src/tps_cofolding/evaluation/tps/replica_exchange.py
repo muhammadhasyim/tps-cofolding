@@ -59,8 +59,6 @@ from tps_cofolding.evaluation.tps.deposit_journal import (
     append_deposit_records,
     append_expanded_observation_records,
     append_multithermal_observation_records,
-    journal_raw_deposits,
-    replace_journal_with_live_kernels,
 )
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     PATH_STAT_FIELDS,
@@ -2058,32 +2056,19 @@ def _record_kernel_journal(
     deposit_weight_branch: str | None = None,
     after_update: bool,
 ) -> None:
-    """Raw walker rows only when merge is off; otherwise snapshot the live bank."""
-    if journal is None:
+    """Append one raw walker row before the bank update. Merge does not replace."""
+    if journal is None or after_update:
         return
-    raw = journal_raw_deposits(inner)
-    if raw and not after_update:
-        append_deposit_records(
-            journal,
-            kept=kept,
-            slots=slots,
-            mc_step=mc_step,
-            height_scales=height_scales,
-            leading_ndim=leading_ndim,
-            inner=inner,
-            deposit_weight_branch=deposit_weight_branch,
-        )
-        return
-    if (not raw) and after_update:
-        replace_journal_with_live_kernels(
-            journal,
-            inner,
-            replica_indices=_journal_replica_indices(kept, slots),
-            mc_step=mc_step,
-            kept=kept,
-            leading_ndim=leading_ndim,
-            deposit_weight_branch=deposit_weight_branch,
-        )
+    append_deposit_records(
+        journal,
+        kept=kept,
+        slots=slots,
+        mc_step=mc_step,
+        height_scales=height_scales,
+        leading_ndim=leading_ndim,
+        inner=inner,
+        deposit_weight_branch=deposit_weight_branch,
+    )
 
 
 def _journal_and_update_single(
