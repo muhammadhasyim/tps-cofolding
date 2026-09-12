@@ -2871,6 +2871,7 @@ def run_oneopes_study(
                     tempering_mode=tempering_mode,
                     kbt0=float(bias_cfg.kbt),
                     replica_ladder=replica_ladder,
+                    bias_sharing=replica_cfg.bias_sharing,
                 )
             # Canonical pooled reweight FES at every checkpoint (score/noise PT).
             try:
@@ -3294,6 +3295,7 @@ def run_oneopes_study(
                 tempering_mode=tempering_mode,
                 kbt0=float(bias_cfg.kbt),
                 replica_ladder=replica_ladder,
+                bias_sharing=replica_cfg.bias_sharing,
             )
             if all_dump_payload is not None:
                 all_cv_dump_summary = {

@@ -695,6 +695,7 @@ def compute_all_replicas_cv_dump(
     tempering_mode: str | None = None,
     kbt0: float = 1.0,
     replica_ladder: Sequence[dict[str, Any]] | None = None,
+    bias_sharing: str | None = None,
 ) -> dict[str, Any]:
     """Pooled + per-replica 2D sample density for multi-replica OneOPES runs.
 
@@ -702,6 +703,15 @@ def compute_all_replicas_cv_dump(
     (see :func:`~tps_cofolding.evaluation.tps.replica_config.resolved_replica_ladder`)
     so a later multi-state estimator can rescore samples across rungs without
     re-reading the campaign YAML.
+
+    ``bias_sharing`` is recorded for the same reason.
+    :func:`~tps_cofolding.evaluation.tps.oneopes_fes.resolve_pooling_policy`
+    needs it alongside ``tempering_mode`` to name the valid SNIS estimator, and
+    it used to be absent from the payload -- so a consumer reading only this
+    file fell through to the ``global`` default and pooled a ``per_group``
+    ladder as if every rung carried equal mass. ``None`` is written when the
+    caller does not know, which is deliberately distinguishable from a run that
+    really was global.
     """
     rows = filter_replica_samples(samples)
     if not rows:
@@ -843,6 +853,7 @@ def compute_all_replicas_cv_dump(
             for row in rows
         ],
         "replica_ladder": list(replica_ladder) if replica_ladder else None,
+        "bias_sharing": None if bias_sharing is None else str(bias_sharing),
     }
 
 
@@ -866,6 +877,7 @@ def try_write_all_replicas_cv_dump(
     tempering_mode: str | None = None,
     kbt0: float = 1.0,
     replica_ladder: Sequence[dict[str, Any]] | None = None,
+    bias_sharing: str | None = None,
 ) -> dict[str, Any] | None:
     """Write the pooled all-replica CV dump, given samples and two dump CVs.
 
@@ -905,6 +917,7 @@ def try_write_all_replicas_cv_dump(
             tempering_mode=tempering_mode,
             kbt0=float(kbt0),
             replica_ladder=replica_ladder,
+            bias_sharing=bias_sharing,
         )
         write_all_replicas_cv_dump_json(out_json, payload)
         logger.info(

@@ -210,13 +210,13 @@ def _resolve_cv_column(reweight_cv: str, stored_cv_names: list[str]) -> int:
 def _campaign_bias_sharing(campaign: dict[str, Any]) -> str:
     """``replicas.bias_sharing``, which decides the valid SNIS pooling policy.
 
-    Read from the campaign and not from the CV dump on purpose:
-    ``compute_all_replicas_cv_dump`` records ``tempering_mode`` and
-    ``replica_ladder`` but *not* ``bias_sharing``, so anything reconstructing
-    the policy from the dump alone silently lands on ``opes_global``. Both gate
-    cells are ``per_group``, whose valid estimator is ``opes_r0``, and pooling
-    them globally would hand every rung equal mass -- a wrong FES, not a noisy
-    one.
+    Read from the campaign rather than from the CV dump. The dump does now
+    record ``bias_sharing``, but it did not always, and a dump written before
+    that omits the key entirely -- indistinguishable, to a reader that trusts
+    the artifact, from a run that really was ``global``. Getting this wrong is
+    not a noisy FES but a wrong one: a ``per_group`` ladder pooled globally
+    hands every rung equal mass, where its valid estimator is ``opes_r0``. The
+    campaign always states it, so it is the safer source for a gate.
     """
     replicas = campaign.get("replicas") or {}
     sharing = replicas.get("bias_sharing")

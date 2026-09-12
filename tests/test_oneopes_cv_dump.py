@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -227,6 +228,79 @@ def test_compute_all_replicas_cv_dump_pooled_and_per_replica(tmp_path: Path) -> 
     )
     assert payload is not None
     assert (tmp_path / "all_replicas_cv_dump.json").is_file()
+
+
+def test_all_replicas_cv_dump_records_its_own_pooling_inputs(tmp_path: Path) -> None:
+    """The dump must say which pooling policy applies to it.
+
+    ``resolve_pooling_policy`` needs ``tempering_mode`` *and* ``bias_sharing``.
+    The dump recorded only the first, so anything reconstructing the policy
+    from the artifact alone fell through to the ``global`` default. For a
+    ``per_group`` ladder the valid estimator is ``opes_r0``, and pooling
+    globally instead hands every rung equal mass -- a wrong FES rather than a
+    noisy one, and nothing in the output would look wrong. Post-hoc
+    reweighting is the whole point of this file, so it has to carry the key.
+    """
+    rows = [
+        ReplicaCVSample(
+            replica_idx=r,
+            mc_step=i,
+            cv=(float(i) * 0.1, float(r)),
+            explore_bias_kbt=0.1,
+        )
+        for r in range(3)
+        for i in range(20)
+    ]
+    payload = compute_all_replicas_cv_dump(
+        rows,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        sigma=[0.2, 0.2],
+        burnin_fraction=0.1,
+        tempering_mode="score",
+        bias_sharing="per_group",
+    )
+    assert payload["bias_sharing"] == "per_group"
+    assert payload["tempering_mode"] == "score"
+
+    out_json = tmp_path / "all_replicas_cv_dump.json"
+    written = try_write_all_replicas_cv_dump(
+        rows,
+        out_json=out_json,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        fes_cfg={"burnin_fraction": 0.1},
+        tempering_mode="score",
+        bias_sharing="per_group",
+    )
+    assert written is not None
+    # It has to survive the round trip to disk, since that is where every
+    # post-hoc consumer reads it from.
+    assert json.loads(out_json.read_text())["bias_sharing"] == "per_group"
+
+
+def test_all_replicas_cv_dump_omits_bias_sharing_rather_than_guessing() -> None:
+    """An unknown sharing mode must read as unknown, not as ``global``.
+
+    A default here would be indistinguishable from a run that really was
+    global, which is the failure this key exists to prevent.
+    """
+    rows = [
+        ReplicaCVSample(
+            replica_idx=r, mc_step=i, cv=(float(i) * 0.1, float(r)), explore_bias_kbt=0.1,
+        )
+        for r in range(2)
+        for i in range(10)
+    ]
+    payload = compute_all_replicas_cv_dump(
+        rows,
+        dump_cvs=["phi", "psi"],
+        stored_cv_names=["phi", "psi"],
+        sigma=[0.2, 0.2],
+        burnin_fraction=0.1,
+    )
+    assert "bias_sharing" in payload
+    assert payload["bias_sharing"] is None
 
 
 def test_all_replicas_cv_dump_is_written_for_a_single_rung(tmp_path: Path) -> None:
