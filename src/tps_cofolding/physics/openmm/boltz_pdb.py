@@ -209,6 +209,65 @@ def boltz_coords_to_pdb_string(
     )
 
 
+def boltz_coords_to_mmcif_string(
+    topo: Any,
+    n_struct: int,
+    coords_angstrom: np.ndarray,
+) -> str:
+    """Build an mmCIF string from a Boltz structure and Cartesian coordinates.
+
+    Reuses :func:`boltz.data.write.mmcif.to_mmcif`, the same writer Boltz
+    prediction jobs use. Atom names, chain IDs and residue numbers stay on
+    ``topo``; only coordinates are replaced.
+
+    Parameters
+    ----------
+    topo
+        Boltz :class:`~boltz.data.types.Structure` or ``StructureV2`` (the
+        object :func:`tps_cofolding.io.boltz_npz_export.load_topo` returns).
+    n_struct
+        Number of real atoms in ``topo``.
+    coords_angstrom
+        Shape ``(M, 3)`` coordinates in Ångströms, ``M >= n_struct``. Extra
+        padded rows are ignored.
+
+    Returns
+    -------
+    str
+        mmCIF text suitable for gemmi / MDAnalysis.
+    """
+    from dataclasses import replace  # noqa: PLC0415
+
+    from boltz.data.types import Coords, Interface  # noqa: PLC0415
+    from boltz.data.write.mmcif import to_mmcif  # noqa: PLC0415
+
+    n_atoms = int(n_struct)
+    fc = np.asarray(coords_angstrom[:n_atoms], dtype=np.float32)
+    if fc.shape != (n_atoms, 3):
+        raise ValueError(
+            f"expected coords ({n_atoms}, 3) for mmCIF export; got {fc.shape}",
+        )
+    if not np.isfinite(fc).all():
+        raise ValueError("non-finite coordinates before mmCIF export")
+    atoms = topo.atoms.copy()
+    atoms["coords"] = fc
+    atoms["is_present"] = True
+    residues = topo.residues.copy()
+    residues["is_present"] = True
+    coord_arr = np.array([(row,) for row in fc], dtype=Coords)
+    interfaces = np.array([], dtype=Interface)
+    replace_kwargs: dict[str, Any] = {
+        "atoms": atoms,
+        "residues": residues,
+        "interfaces": interfaces,
+    }
+    if hasattr(topo, "coords"):
+        replace_kwargs["coords"] = coord_arr
+    new_s = replace(topo, **replace_kwargs)
+    boltz2 = np.dtype(topo.atoms.dtype["name"]).kind == "U"
+    return to_mmcif(new_s, plddts=None, boltz2=boltz2)
+
+
 def residue_contiguous_atom_indices(all_atom_topology: Any) -> np.ndarray:
     """Permutation so PDB ATOM records group each residue's heavy+H atoms together.
 
