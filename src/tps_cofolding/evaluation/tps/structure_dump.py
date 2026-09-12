@@ -166,6 +166,24 @@ def write_all_walker_snapshot(
             raise ValueError(
                 f"{name} length {arr.shape[0]} != number of coordinate rows {n_walkers}",
             )
+    # (replica, walker) identifies a slot in both formats: it names the mmCIF
+    # file and it is the join key into the npz metadata. A repeat would overwrite
+    # one structure with another and leave the npz claiming both are present.
+    pairs = list(
+        zip(
+            arrays["replica_idx"].tolist(),
+            arrays["walker_idx"].tolist(),
+            strict=True,
+        ),
+    )
+    if len(set(pairs)) != len(pairs):
+        seen: set[tuple[int, int]] = set()
+        repeated = sorted({pair for pair in pairs if pair in seen or seen.add(pair)})
+        raise ValueError(
+            f"replica/walker pairs repeat in this snapshot: {repeated[:8]}. Each "
+            "flat slot must appear once, because the pair names the mmCIF file "
+            "and keys the npz metadata",
+        )
     wanted = tuple(str(item).strip().lower() for item in formats)
     if not wanted:
         raise ValueError("structure dump formats must be non-empty")

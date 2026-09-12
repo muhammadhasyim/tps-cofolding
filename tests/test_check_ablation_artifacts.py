@@ -823,6 +823,28 @@ def test_structures_check_accepts_the_real_writer_output(tmp_path: Path) -> None
     assert result.detail["n_walkers"] == n_walkers
 
 
+def test_writer_refuses_a_repeated_replica_walker_pair(tmp_path: Path) -> None:
+    """The checker already flags this; the writer must not create it.
+
+    The pair names the mmCIF file, so a repeat overwrites one walker's structure
+    with another's while the npz still reports both rows.
+    """
+    from tps_cofolding.evaluation.tps.structure_dump import write_all_walker_snapshot
+
+    n_walkers = 3
+    with pytest.raises(ValueError, match=r"repeat"):
+        write_all_walker_snapshot(
+            tmp_path / "structures",
+            coords=np.zeros((n_walkers, 3, 3), dtype=np.float64),
+            replica_idx=np.zeros(n_walkers, dtype=np.int32),
+            walker_idx=np.array([0, 1, 1], dtype=np.int32),
+            mc_step=np.full(n_walkers, SNAPSHOT_STEP, dtype=np.int32),
+            score_scale=np.ones(n_walkers, dtype=np.float64),
+            log_path_weight=np.zeros(n_walkers, dtype=np.float64),
+            formats=("npz",),
+        )
+
+
 def test_missing_occupancy_is_missing(tmp_path: Path) -> None:
     cell_dir = build_cell(tmp_path, write_occupancy=False)
     report = check_cell(cell_dir, options=CheckOptions())

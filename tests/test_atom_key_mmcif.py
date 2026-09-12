@@ -70,13 +70,13 @@ def test_topology_rows_match_the_cv_atom_key_order() -> None:
     assert topology.elements[1] == "C"
 
 
-def test_masked_atoms_are_dropped_from_every_parallel_field() -> None:
-    """A partially masked array must not leave the fields misaligned."""
+def test_trailing_padding_is_dropped_from_every_parallel_field() -> None:
+    """Padding sits past the real atoms, so dropping it keeps rows aligned."""
     import torch
 
     array = _AtomArray(4)
     mask = torch.ones(len(array))
-    mask[4:8] = 0.0
+    mask[12:] = 0.0
     topology = atom_key_topology_from_atom_array(array, atom_mask=mask)
     assert topology.n_all == 12
     assert len(topology.residue_names) == 12
@@ -84,7 +84,22 @@ def test_masked_atoms_are_dropped_from_every_parallel_field() -> None:
     assert list(topology.atom_keys) == atom_keys_from_of3p_atom_array(
         array, atom_mask=mask,
     )
-    assert {key[1] for key in topology.atom_keys} == {1, 3, 4}
+    assert {key[1] for key in topology.atom_keys} == {1, 2, 3}
+
+
+def test_a_mask_with_an_interior_gap_is_refused() -> None:
+    """Dropping interior atoms shifts later rows off the live coordinates.
+
+    The live tensor keeps its own width and is indexed by position, so a topology
+    whose rows have been closed up would label every following coordinate wrong.
+    """
+    import torch
+
+    array = _AtomArray(4)
+    mask = torch.ones(len(array))
+    mask[4:8] = 0.0
+    with pytest.raises(ValueError, match="leading prefix"):
+        atom_key_topology_from_atom_array(array, atom_mask=mask)
 
 
 def test_field_lengths_that_disagree_are_rejected() -> None:

@@ -101,7 +101,7 @@ def atom_key_topology_from_atom_array(
                 "output needs; it is a standard biotite AtomArray category",
             )
     n = int(len(atom_array))
-    keep = range(n)
+    keep: Any = range(n)
     if atom_mask is not None:
         flat = np.asarray(
             atom_mask.detach().cpu().reshape(-1)
@@ -109,6 +109,19 @@ def atom_key_topology_from_atom_array(
             else np.reshape(atom_mask, -1),
         )
         keep = [i for i in range(n) if i < flat.size and bool(flat[i])]
+        # Dropping atoms renumbers the rows while the live coordinate tensor keeps
+        # its own width, so consumers index row i of one against row i of the
+        # other. That only holds when the dropped atoms are trailing padding.
+        if list(keep) != list(range(len(keep))):
+            first_gap = next(
+                i for i, kept in enumerate(keep) if i != kept
+            )
+            raise ValueError(
+                f"atom_mask drops atom {first_gap} but keeps a later one, so the "
+                "kept atoms are not a leading prefix. Removing them would shift "
+                "every following row out of step with the live coordinates, which "
+                "are indexed by position and not by atom key.",
+            )
     keys: list[tuple[str, int, str]] = []
     residue_names: list[str] = []
     elements: list[str] = []
