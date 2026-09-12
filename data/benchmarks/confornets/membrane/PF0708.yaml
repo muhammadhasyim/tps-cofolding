@@ -1,0 +1,36 @@
+id: confornets_membrane_PF0708
+tier: multistate
+description: 'Imported ConforNets membrane / PF0708: state1 = 6FHZ_A (inward-facing),
+  state2 = 3VVS_A (outward-facing).'
+source: third_party/confornets/assets
+references:
+  state1:
+    native_x1_npz: cache/bm_targets/confornets/PF0708_state1_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/PF0708/reference/6FHZ_A.pdb
+  state2:
+    native_x1_npz: cache/bm_targets/confornets/PF0708_state2_native_x1.npz
+    source_pdb: third_party/confornets/assets/membrane/test_cases/PF0708/reference/3VVS_A.pdb
+cv:
+- rmsd_to_state1
+- rmsd_to_state2
+cv_reference_state: state1
+thresholds:
+  rmsd_success_a: 2.0
+budget:
+  b: 100
+  n_boot: 100
+basins:
+  state1:
+    rmsd_to_state1:
+    - 0.0
+    - 0.2
+    rmsd_to_state2:
+    - 0.2
+    - 10.0
+  state2:
+    rmsd_to_state1:
+    - 0.2
+    - 10.0
+    rmsd_to_state2:
+    - 0.0
+    - 0.2
