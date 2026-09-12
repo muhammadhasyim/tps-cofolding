@@ -23,6 +23,7 @@ from tps_cofolding.evaluation.tps.tempering_ladder import adjacent_score_rung_kl
 from tps_cofolding.evaluation.tps.tempering_ramp import (
     USABLE_ACCEPTANCE_BAND,
     RampProfile,
+    effective_step_count,
     is_usable_acceptance,
     ladder_diagnostics,
     quadratic_for_ramp,
@@ -127,6 +128,46 @@ def test_raising_the_floor_raises_the_quadratic() -> None:
     native = quadratic_for_ramp(geometry, sigmas, RampProfile())
     floored = quadratic_for_ramp(geometry, sigmas, RampProfile(sigma_min=4.0))
     assert floored > native
+
+
+# --- is the Gaussian argument behind the acceptance model safe here? ----------
+
+
+def test_equal_contributions_give_the_full_step_count() -> None:
+    assert effective_step_count([2.0] * 50) == pytest.approx(50.0)
+
+
+def test_one_dominant_step_collapses_the_effective_count() -> None:
+    assert effective_step_count([1.0e6] + [1.0e-6] * 199) == pytest.approx(1.0, abs=1e-3)
+
+
+def test_an_empty_or_all_zero_contribution_list_is_zero() -> None:
+    assert effective_step_count([]) == 0.0
+    assert effective_step_count([0.0, 0.0]) == 0.0
+
+
+def test_a_negative_contribution_is_rejected() -> None:
+    with pytest.raises(ValueError, match="non-negative"):
+        effective_step_count([1.0, -1.0])
+
+
+def test_the_default_of3p_ramp_concentrates_the_statistic() -> None:
+    """The suppressed ramp is also where the acceptance model is weakest.
+
+    With ``c`` near zero over the first half and 1 at the end, ``Q = sum c^2 G``
+    is carried by the tail alone. Raising the floor spreads it back out, so the
+    concentration check reinforces the coverage criterion rather than opposing
+    it -- there is no floor-versus-validity trade-off to balance here.
+    """
+    sigmas = _of3p_schedule(200)
+    geometry = [1.0] * 200
+
+    def _n_eff(floor: float | None) -> float:
+        ramp = RampProfile(power=2.0, sigma_min=floor).values(sigmas)
+        return effective_step_count([c * c * g for c, g in zip(ramp, geometry)])
+
+    assert _n_eff(None) < 0.25 * len(geometry)
+    assert _n_eff(None) < _n_eff(16.0) < _n_eff(160.0)
 
 
 # --- acceptance ---------------------------------------------------------------

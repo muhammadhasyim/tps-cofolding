@@ -49,6 +49,7 @@ import torch
 from tps_cofolding.evaluation.tps.tempering_ramp import (
     USABLE_ACCEPTANCE_BAND,
     RampProfile,
+    effective_step_count,
     is_usable_acceptance,
     ladder_diagnostics,
     quadratic_for_ramp,
@@ -59,15 +60,11 @@ logger = logging.getLogger("of3p_ramp")
 
 DEFAULT_GEOMETRY = Path("outputs/profile/of3p_ramp/pf0708_geometry.json")
 
-#: Hot end a ConforNet ladder is expected to reach. Below this the score is
-#: weakened so far that the reverse-SDE drift barely resists the noise; above it
-#: the hot rung is not meaningfully hotter than the base model.
-DEFAULT_GAMMA_HOT = 0.5
-
-#: Rung count of the existing 139-rung per_group composite ladder. The ConforNet
-#: rung count is ultimately set by the throughput benchmark, so the report prints
-#: a span of counts rather than assuming this one.
-DEFAULT_RUNG_COUNTS = (37, 69, 139, 279)
+#: Hot end of the production 139-rung composite ladder, read off the existing
+#: per_group composite YAMLs (mek1 and 1a9u: 139 rungs, 148 walkers, score_scale
+#: 1.0 down to 0.70, so Delta_gamma = 0.002174). The gate has to be evaluated
+#: against the ladder the campaign will actually run, not a round number.
+DEFAULT_GAMMA_HOT = 0.7
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -232,7 +229,11 @@ def run_measure(args: argparse.Namespace) -> int:
 
 def _candidate_profiles() -> list[RampProfile]:
     powers = (0.25, 0.5, 1.0, 2.0)
-    floors = (None, 0.1, 1.0, 4.0, 16.0)
+    # 16.0 is OF3p's ``sigma_data``, i.e. full tempering once the noise drops
+    # below the natural coordinate scale; 160.0 is the AF3 ``s_max``, which
+    # leaves the ramp spanning 2.77 log-sigma units, close to the 3.44 the
+    # exponent was originally tuned against on Boltz.
+    floors = (None, 0.1, 1.0, 4.0, 16.0, 64.0, 160.0)
     ceilings = (None, 160.0)
     return [
         RampProfile(power=power, sigma_max=ceiling, sigma_min=floor)
@@ -252,6 +253,10 @@ def _evaluate(
 ) -> dict[str, Any]:
     coverage = ramp_coverage(sigmas, profile)
     quadratic = quadratic_for_ramp(geometry, sigmas, profile)
+    ramp = profile.values(sigmas)
+    n_eff = effective_step_count(
+        [c * c * g for c, g in zip(ramp, geometry)],
+    )
     diag = ladder_diagnostics(
         quadratic=quadratic, n_rungs=n_rungs, gamma_hot=gamma_hot,
     )
@@ -270,11 +275,13 @@ def _evaluate(
         "fraction_above_half": coverage.fraction_above_half,
         "first_step_above_tenth": coverage.first_step_above_tenth,
         "quadratic": quadratic,
+        "n_eff_steps": n_eff,
         "per_rung_kl": diag.per_rung_kl,
         "swap_acceptance": diag.swap_acceptance,
         "span_at_one_nat": span_at_one_nat,
         "coverage_ok": coverage.fraction_above_tenth >= 0.5,
         "acceptance_ok": is_usable_acceptance(diag.swap_acceptance),
+        "concentration_ok": n_eff >= MIN_EFFECTIVE_STEPS,
         "span_reachable": span_at_one_nat <= 1.0,
     }
 
@@ -282,6 +289,18 @@ def _evaluate(
 #: Quarter-nat tolerance around the one-nat-per-rung budget that
 #: :mod:`~tps_cofolding.evaluation.tps.tempering_ladder` documents as the target.
 KL_TOLERANCE = 0.25
+
+#: Fewest steps that may carry the drift statistic. Below this the ramp has
+#: become a step function, Q is concentrated in a handful of transitions, and
+#: the central-limit argument behind the acceptance model no longer holds.
+MIN_EFFECTIVE_STEPS = 40.0
+
+
+def _clears_gate(row: dict[str, Any]) -> bool:
+    """All three P3 criteria, plus the validity check on the acceptance model."""
+    return bool(
+        row["coverage_ok"] and row["acceptance_ok"] and row["concentration_ok"],
+    )
 
 
 def _recommend(passing: list[dict[str, Any]]) -> dict[str, Any]:
@@ -293,18 +312,24 @@ def _recommend(passing: list[dict[str, Any]]) -> dict[str, Any]:
     backend. What broke is that the ramp *floor* was pinned to the schedule's own
     bottom, which on OF3p is 0.0077, stretching the ramp over 12.7 log units.
 
-    So: prefer the steepest surviving exponent (least redesign, best high-sigma
-    behaviour), and within it the floor landing closest to one nat per rung.
+    So the exponent is preserved where possible and the floor does the work.
+    Within the steepest surviving exponent the tie-break depends on whether the
+    one-nat-per-rung budget is even reachable: ``Q`` is bounded above by
+    ``sum_k G_k``, so at a dense ladder the whole family can sit below one nat.
+    When that happens acceptance is not the binding criterion and the most
+    distinct rungs -- the largest per-rung KL -- is the right choice; otherwise
+    the floor landing nearest one nat is.
     """
     near_target = [
         row for row in passing if abs(row["per_rung_kl"] - 1.0) <= KL_TOLERANCE
     ]
+    reachable = bool(near_target)
     pool = near_target or passing
     steepest = max(row["power"] for row in pool)
-    return min(
-        (row for row in pool if row["power"] == steepest),
-        key=lambda row: abs(row["per_rung_kl"] - 1.0),
-    )
+    candidates = [row for row in pool if row["power"] == steepest]
+    if reachable:
+        return min(candidates, key=lambda row: abs(row["per_rung_kl"] - 1.0))
+    return max(candidates, key=lambda row: row["per_rung_kl"])
 
 
 def run_report(args: argparse.Namespace) -> int:
@@ -317,16 +342,22 @@ def run_report(args: argparse.Namespace) -> int:
     sigmas = [float(s) for s in payload["sigmas"]]
     geometry = [float(g) for g in payload["step_geometry"]]
 
-    rows = [
-        _evaluate(
-            profile,
-            sigmas,
-            geometry,
-            gamma_hot=float(args.gamma_hot),
-            n_rungs=int(args.n_rungs),
-        )
-        for profile in _candidate_profiles()
-    ]
+    rows = []
+    for profile in _candidate_profiles():
+        try:
+            rows.append(
+                _evaluate(
+                    profile,
+                    sigmas,
+                    geometry,
+                    gamma_hot=float(args.gamma_hot),
+                    n_rungs=int(args.n_rungs),
+                ),
+            )
+        except ValueError as exc:
+            # The grid crosses the ceiling and floor axes independently, so some
+            # combinations leave no sigma range for the ramp to cover.
+            logger.debug("skipping %r: %s", profile, exc)
 
     print(
         f"\nPF0708 tempering ramp, {len(geometry)} transitions, "
@@ -338,23 +369,23 @@ def run_report(args: argparse.Namespace) -> int:
     )
     header = (
         f"{'power':>6} {'ceil':>7} {'floor':>7} {'mean c':>7} {'f(c>.1)':>8} "
-        f"{'1st>.1':>7} {'Q':>11} {'KL/rung':>9} {'accept':>7} {'span@1nat':>10} {'gate':>6}"
+        f"{'1st>.1':>7} {'Q':>11} {'n_eff':>7} {'KL/rung':>9} {'accept':>7} {'gate':>6}"
     )
     print(header)
     print("-" * len(header))
     for row in rows:
-        verdict = "PASS" if row["coverage_ok"] and row["acceptance_ok"] else ""
+        verdict = "PASS" if _clears_gate(row) else ""
         print(
             f"{row['power']:6.2f} "
             f"{'-' if row['sigma_max'] is None else format(row['sigma_max'], '.4g'):>7} "
             f"{'-' if row['sigma_min'] is None else format(row['sigma_min'], '.4g'):>7} "
             f"{row['mean_c']:7.4f} {row['fraction_above_tenth']:8.3f} "
             f"{row['first_step_above_tenth']:7d} {row['quadratic']:11.4g} "
-            f"{row['per_rung_kl']:9.4g} {row['swap_acceptance']:7.4f} "
-            f"{row['span_at_one_nat']:10.4g} {verdict:>6}",
+            f"{row['n_eff_steps']:7.1f} {row['per_rung_kl']:9.4g} "
+            f"{row['swap_acceptance']:7.4f} {verdict:>6}",
         )
 
-    passing = [r for r in rows if r["coverage_ok"] and r["acceptance_ok"]]
+    passing = [r for r in rows if _clears_gate(r)]
     print()
     if not passing:
         logger.error(
@@ -449,6 +480,9 @@ def run_verify(args: argparse.Namespace) -> int:
     }
 
     coverage = ramp_coverage(sigmas, profile)
+    # Measured on the live cold rung's own per-step statistic, so this is the
+    # concentration the acceptance model actually rests on, not a prediction.
+    n_eff = effective_step_count(cold_steps)
     both_usable = is_usable_acceptance(
         diag_cold.swap_acceptance,
     ) and is_usable_acceptance(diag_hot.swap_acceptance)
@@ -469,11 +503,13 @@ def run_verify(args: argparse.Namespace) -> int:
             "first_step_above_tenth": coverage.first_step_above_tenth,
         },
         "ends": ends,
+        "n_eff_steps": n_eff,
         "quadratic_ratio_hot_over_cold": (
             quadratic_hot / quadratic_cold if quadratic_cold else float("nan")
         ),
         "coverage_ok": coverage.fraction_above_tenth >= 0.5,
         "acceptance_ok_both_ends": bool(both_usable),
+        "concentration_ok": n_eff >= MIN_EFFECTIVE_STEPS,
     }
     print(json.dumps(report, indent=2))
     if args.report_json:

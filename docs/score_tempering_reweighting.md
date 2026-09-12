@@ -364,6 +364,77 @@ order of magnitude too wide. Use
 `estimate_tempering_kl` / `estimate_log_weight_variance` to price a rung against
 a path you already have.
 
+### The ramp is a per-campaign profile, not a constant
+
+The drift a rung applies is gated by
+\(c(\sigma)=\left(\frac{\log\sigma_{\max}-\log\sigma}{\log\sigma_{\max}-\log\sigma_{\min}}\right)^{p}\),
+and it enters the rung cost only through
+
+\[
+Q=\sum_k c_k^2\,G_k , \qquad G_k = h_k\lVert s_k\rVert^2 ,
+\]
+
+since \(Q_k=(d_k\cdot d_k)/h_k\) with \(d_k=c_kh_ks_k\). The geometry \(G_k\)
+carries no ramp dependence, and at \(\gamma=1\) the drift shift
+\((\gamma-1)c\,h\,s\) vanishes identically, so **one \(\gamma=1\) rollout under
+\(p=0\) records every \(G_k\) and prices every candidate profile** with no
+further sampling. That is what `evaluation.tps.tempering_ramp` does;
+`scripts/measure_of3p_tempering_ramp.py` drives it.
+
+Neighbour-swap acceptance then follows in closed form. For two fixed-variance
+rungs sharing a \(Q\), the swap term of `_tempering_swap_log_path` collapses to
+\(\delta=\Delta\gamma\,(L_j-L_i)\), and under rung \(g\) the linear statistic is
+exactly \(L\sim\mathcal N((g-1)Q,\,Q)\). Hence
+\(\delta\sim\mathcal N(-2\mathrm{KL},\,4\mathrm{KL})\) and
+
+\[
+\langle\min(1,e^{\delta})\rangle=\operatorname{erfc}\!\sqrt{\mathrm{KL}/2},
+\]
+
+which is 0.317 at one nat. `swap_acceptance_from_kl` implements this and the test
+derives it by Monte Carlo on the real swap expression rather than asserting it.
+
+**\(p=2\) does not transfer from Boltz to OF3p.** The exponent was tuned where
+the schedule spans 3.44 log-\(\sigma\) units. OF3p spans 12.72 (2560 down to
+0.00769), and stretching the same ramp over that range leaves \(c<0.1\) until
+step 104 of 200. Measured on PF0708 with the step-20 ConforNet adapter
+(3460 atoms, 200 steps, \(\sum_k G_k=2.65\times10^5\)):
+
+| \(p\) | floor | mean \(c\) | steps with \(c\ge0.1\) | first such step | \(Q\) | \(n_{\mathrm{eff}}\) | KL/rung | acceptance |
+|---|---|---|---|---|---|---|---|---|
+| 2 | native (0.0077) | 0.200 | 48% | 104 | \(4.8\times10^4\) | 31 | 0.113 | 0.737 |
+| 2 | 16 | 0.553 | 76% | 49 | \(1.8\times10^5\) | 90 | 0.422 | 0.516 |
+| 2 | 160 | 0.726 | 86% | 28 | \(2.2\times10^5\) | 119 | 0.517 | 0.472 |
+
+against the production ladder (139 rungs, \(\gamma\in[0.70,1]\),
+\(\Delta\gamma=0.002174\), 148 walkers).
+
+Two levers shape the ramp and they move \(c\) in **opposite** directions, which
+is easy to get backwards. The ceiling `adjoint_sde.sigma_max` sets \(c=0\)
+*above* itself, so lowering it deletes tempering from the head and *lowers*
+average \(c\). The floor `adjoint_sde.tempering_sigma_min` sets \(c=1\) *below*
+itself, so raising it lifts \(c\) over the bulk — and unlike a shallower \(p\) it
+does so without flattening the high-\(\sigma\) roll-off the ramp exists to
+provide. The floor takes its own key because `adjoint_sde.schedule_sigma_min`
+already means the schedule truncation (`sigma_min_stop`) and changes which
+sigmas are visited at all.
+
+\(n_{\mathrm{eff}}=(\sum q_k)^2/\sum q_k^2\) over \(q_k=c_k^2G_k\) is reported
+because the acceptance result above needs \(L\) to be a sum of many comparable
+terms. It is *the suppressed ramp* that concentrates the statistic (31 of 200
+steps), so this check reinforces the coverage requirement instead of trading
+against it.
+
+Note that one nat per rung is unreachable on this ladder from either direction:
+\(Q\le\sum_kG_k\) caps KL at 0.626 when \(\Delta\gamma=0.002174\). Acceptance is
+therefore never the binding criterion at 139 rungs — coverage is — and the
+choice is the steepest exponent whose floor maximizes rung distinctness. The
+adopted ConforNet profile is \(p=2\) (unchanged) with
+`tempering_sigma_min: 160.0`, verified on live PF0708 rollouts at both ends of
+the ladder: acceptance 0.472 cold and 0.462 hot, with
+\(Q_{\mathrm{hot}}/Q_{\mathrm{cold}}=1.046\), so the ladder is uniform and no
+rung is degenerate.
+
 ### Example ladder
 
 ```yaml

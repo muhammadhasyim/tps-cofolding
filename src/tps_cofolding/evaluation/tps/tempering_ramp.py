@@ -46,6 +46,7 @@ __all__ = [
     "LadderDiagnostics",
     "RampCoverage",
     "RampProfile",
+    "effective_step_count",
     "is_usable_acceptance",
     "ladder_diagnostics",
     "quadratic_for_ramp",
@@ -206,6 +207,42 @@ def quadratic_for_ramp(
             raise ValueError(f"step_geometry must be non-negative; got {geometry}")
         total += value * value * float(geometry)
     return total
+
+
+def effective_step_count(step_contributions: Sequence[float]) -> float:
+    """Participation ratio ``(sum q)^2 / sum q^2`` over per-step contributions.
+
+    The closed-form acceptance below rests on ``L ~ N((g-1)Q, Q)``, which holds
+    because ``L`` is a sum of many comparable per-step terms. A ramp compressed
+    into a near-step function concentrates ``Q`` into a handful of steps, and
+    that central-limit argument -- along with the log-normal ESS estimate --
+    weakens accordingly. This counts how many steps are effectively carrying the
+    statistic, so an over-compressed profile is visible rather than assumed away.
+
+    Parameters
+    ----------
+    step_contributions :
+        Per-step ``q_k = c_k^2 G_k``, non-negative and dimensionless.
+
+    Returns
+    -------
+    float
+        Effective step count between 0 and ``len(step_contributions)``. Equals
+        the full length when every step contributes equally.
+    """
+    total = 0.0
+    total_square = 0.0
+    for value in step_contributions:
+        contribution = float(value)
+        if contribution < 0.0:
+            raise ValueError(
+                f"step contributions must be non-negative; got {contribution}",
+            )
+        total += contribution
+        total_square += contribution * contribution
+    if total_square == 0.0:
+        return 0.0
+    return total * total / total_square
 
 
 def swap_acceptance_from_kl(kl: float) -> float:
