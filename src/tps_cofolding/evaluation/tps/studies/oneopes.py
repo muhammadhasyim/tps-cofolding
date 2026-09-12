@@ -102,6 +102,7 @@ from tps_cofolding.evaluation.tps.studies._kernel_build import (
 from tps_cofolding.utils.atomic_json import atomic_write_json
 from tps_cofolding.physics.bias.introspection import as_composite_oneopes_bias
 from tps_cofolding.physics.bias.factory import (
+    NO_BIAS_METHOD,
     build_bias_from_config,
     composite_cv_names_for_bias,
     resolve_bias_config_from_campaign,
@@ -904,6 +905,74 @@ def validate_expanded_score_pt_campaign(
         raise ValueError(
             "opes_expanded_score_pt requires n_walkers: 1 on every rung "
             "(run_tps_walkers does not yet propagate per-walker PathStatSums)",
+        )
+
+
+#: ``bias.params`` keys that only mean something to a composite or expanded
+#: bias. Their presence under ``method: none`` says the YAML was derived from a
+#: biased arm and the method switch was left half-done.
+_BIASED_ONLY_PARAMS: tuple[str, ...] = (
+    "score_scales",
+    "noise_scales",
+    "kernel_method",
+    "multithermal_temp_max",
+    "multithermal_start_replica",
+)
+
+
+def validate_no_bias_campaign(
+    replica_cfg: ReplicaExchangeConfig,
+    *,
+    bias_method: str,
+    bias_params: Mapping[str, Any],
+) -> None:
+    """Fail fast on ``bias.method: none`` config mistakes.
+
+    The unbiased arm exists to be the reference the biased arms are measured
+    against, which makes a silently-misconfigured one worse than a crash: it
+    would still produce a plausible free-energy surface.
+
+    Parameters
+    ----------
+    replica_cfg
+        Parsed ``replicas:`` block.
+    bias_method
+        Resolved ``bias.method``. Anything other than ``none`` returns
+        immediately.
+    bias_params
+        Resolved ``bias.params``, checked for composite/expanded leftovers.
+
+    Raises
+    ------
+    ValueError
+        When ``bias.params`` carries a knob that only a composite or expanded
+        bias consumes, since nothing would read it.
+    """
+    if str(bias_method).strip().lower() != NO_BIAS_METHOD:
+        return
+    stale = [key for key in _BIASED_ONLY_PARAMS if key in bias_params]
+    if stale:
+        raise ValueError(
+            f"bias.method: none does not consume bias.params {stale!r}; those "
+            "belong to the composite (opes_composite) and expanded "
+            "(opes_expanded_score_pt) methods. This campaign looks like a "
+            "biased YAML with the method switched but the params left behind, "
+            "which would run unbiased under a biased label. Drop them, or "
+            "restore the method they came from.",
+        )
+    gammas = {float(rep.score_scale) for rep in replica_cfg.replicas}
+    noises = {float(rep.noise_scale) for rep in replica_cfg.replicas}
+    if len(gammas) > 1 or len(noises) > 1:
+        # Correct but pointless: with no bias to share, every rung regenerates
+        # from its own target and the exchange sweep swaps independent draws.
+        logger.warning(
+            "bias.method: none with a %d-rung tempering ladder "
+            "(gamma in %s, c in %s): every rung samples independently, so the "
+            "ladder and its exchange sweep add cost without adding mixing. "
+            "The unbiased reference arm is a single rung at gamma=c=1.",
+            len(replica_cfg.replicas),
+            sorted(gammas),
+            sorted(noises),
         )
 
 
@@ -1785,6 +1854,11 @@ def run_oneopes_study(
         )
         if aux_cvs:
             validate_composite_multicv_groups(replica_cfg, aux_cvs=aux_cvs)
+    validate_no_bias_campaign(
+        replica_cfg,
+        bias_method=str(bias_cfg.method),
+        bias_params=explore_params,
+    )
     validate_opes_steer_campaign(
         bias_method=str(bias_cfg.method),
         opes_steer_lambda=float(opes_steer_lambda),

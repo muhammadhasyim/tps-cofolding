@@ -6,6 +6,7 @@ import pytest
 
 from tps_cofolding.physics.bias.factory import (
     BiasConfig,
+    WallSpec,
     bias_config_from_campaign,
     build_bias,
     build_bias_from_config,
@@ -155,3 +156,81 @@ def test_load_bias_from_campaign_yaml() -> None:
     )
     assert isinstance(bias, TorchOPESBias)
     assert bias.barrier == pytest.approx(60.0)
+
+
+# --- the unbiased arm: bias.method none -----------------------------------
+#
+# The five-method ablation needs a genuinely unbiased reference arm. A
+# zero-height OPES would not do: it still enters the Metropolis acceptance
+# through the bias difference term, so the chain would not be IID. The arm is
+# therefore the *absence* of a bias object, and every consumer has to handle
+# ``None`` rather than a disabled bias.
+
+
+def test_method_none_builds_no_bias() -> None:
+    assert (
+        build_bias(["rg"], engine="torch", method="none", kbt=2.5, device="cpu")
+        is None
+    )
+
+
+@pytest.mark.parametrize("engine", ["torch", "plumed"])
+def test_method_none_is_engine_independent(engine: str) -> None:
+    """``none`` short-circuits before engine dispatch, so PLUMED is never loaded."""
+    assert build_bias(["rg"], engine=engine, method="none", kbt=2.5) is None
+
+
+def test_method_none_accepts_no_cvs() -> None:
+    """The other methods raise on an empty CV list; ``none`` has nothing to act on."""
+    assert build_bias([], engine="torch", method="none", kbt=2.5) is None
+
+
+def test_method_none_keeps_the_cvs_for_the_dumps() -> None:
+    """CVs stay meaningful under ``none``: the arm still dumps and reweights on them.
+
+    So a non-empty ``cvs`` list must not be treated as a configuration error --
+    it is how the study learns which CVs to evaluate.
+    """
+    cfg = BiasConfig.from_dict({"method": "none", "cvs": ["rg", "rmsd"]})
+    assert cfg.method == "none"
+    assert cfg.cvs == ("rg", "rmsd")
+    assert build_bias_from_config(cfg, device="cpu") is None
+
+
+def test_method_none_rejects_walls() -> None:
+    """A wall is a bias. Keeping one would silently un-IID the reference arm."""
+    with pytest.raises(ValueError, match="method=none"):
+        build_bias(
+            ["rg"],
+            engine="torch",
+            method="none",
+            kbt=2.5,
+            walls=[WallSpec(cv="rg", at=2.0, kappa=500.0, kind="upper")],
+        )
+
+
+def test_method_none_through_the_campaign_loader() -> None:
+    assert (
+        load_bias_from_campaign_yaml(
+            {"bias": {"engine": "torch", "method": "none", "cvs": ["rg"]}},
+            device="cpu",
+        )
+        is None
+    )
+
+
+def test_method_none_survives_a_cli_override() -> None:
+    """``--bias-method none`` on a biased YAML must reach the factory intact."""
+    resolved = resolve_bias_config_from_campaign(
+        {
+            "bias": {
+                "engine": "torch",
+                "method": "opes_metad",
+                "cvs": ["rg"],
+                "params": {"sigma": "ADAPTIVE"},
+            },
+        },
+        {"method": "none"},
+    )
+    assert resolved.method == "none"
+    assert build_bias_from_config(resolved, device="cpu") is None

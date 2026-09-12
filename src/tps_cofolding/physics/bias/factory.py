@@ -6,7 +6,7 @@ change rather than new code::
 
     bias:
       engine: plumed            # plumed | torch
-      method: opes_metad        # opes_metad | opes_explore | opes_multithermal | metad | restraint
+      method: opes_metad        # opes_metad | opes_explore | opes_multithermal | metad | restraint | none
       kbt: 2.4943398
       pace: 1
       params: {barrier: 50.0, biasfactor: 10.0}   # or {at: 0.0, kappa: 500.0}
@@ -20,6 +20,14 @@ numerical-parity oracle. ``engine: plumed`` uses
 bias math to a live PLUMED kernel so any PLUMED sampling method is
 available for free (only the input-line template needs updating, see
 :func:`tps_cofolding.physics.bias.plumed_bias.build_plumed_input_line`).
+
+``method: none`` builds no bias at all and :func:`build_bias` returns ``None``.
+It is the unbiased reference arm of an ablation, and it is deliberately not a
+zero-height OPES: a disabled bias object would still contribute its (zero, but
+present) energy difference to the Metropolis acceptance and would still
+accumulate a kernel bank, so the run would not be the unbiased path ensemble.
+``cvs`` stay meaningful under ``none`` -- the arm still evaluates them for the
+CV dumps and the free-energy estimate.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ from tps_cofolding.physics.bias.walls import (
 )
 
 __all__ = [
+    "NO_BIAS_METHOD",
     "BiasConfig",
     "WallSpec",
     "bias_config_from_campaign",
@@ -52,6 +61,14 @@ __all__ = [
 
 _TORCH_OPES_METHODS = {"opes_metad", "opes_explore"}
 COMPOSITE_BIAS_METHODS = frozenset({"opes_composite", "opes_composite_score_pt"})
+
+#: ``method`` value that means "sample the unbiased path ensemble".
+#:
+#: Spelled as a method rather than an omitted ``bias:`` block because omitting
+#: the block falls back to :class:`BiasConfig`'s ``opes_metad`` default. The
+#: unbiased arm of an ablation has to be requested explicitly and has to be
+#: visible in the campaign YAML next to the arms it is compared against.
+NO_BIAS_METHOD = "none"
 
 
 @dataclass(frozen=True)
@@ -88,6 +105,23 @@ class BiasConfig:
         )
 
 
+def _reject_walls_without_a_bias(wall_specs: Sequence[WallSpec]) -> None:
+    """Raise: a wall under ``method=none`` would leave the ensemble biased.
+
+    ``CompositeBias`` adds wall energies to the same total the Metropolis
+    acceptance differences, so a wall is not a boundary condition here -- it is
+    a bias term, and keeping one would make the "unbiased" arm a restrained
+    ensemble whose samples need reweighting like any other.
+    """
+    named = ", ".join(sorted({str(spec.cv) for spec in wall_specs}))
+    raise ValueError(
+        f"bias method=none cannot carry walls (on {named}): a wall enters the "
+        "Metropolis acceptance like any other bias, so the arm would not "
+        "sample the unbiased ensemble. Drop bias.walls, or use a biased "
+        "method and reweight.",
+    )
+
+
 def build_bias(
     cvs: Sequence[str],
     *,
@@ -99,7 +133,7 @@ def build_bias(
     walls: Sequence[WallSpec] | None = None,
     device: str = "cpu",
     **engine_kwargs: Any,
-) -> EnhancedSamplingBias:
+) -> EnhancedSamplingBias | None:
     """Build an :class:`EnhancedSamplingBias` for ``method`` on ``cvs``.
 
     Parameters
@@ -113,7 +147,8 @@ def build_bias(
         the default/fallback) or ``"plumed"`` (delegate to a live PLUMED kernel).
     method
         ``"opes_metad"``, ``"opes_explore"``, ``"opes_multithermal"``,
-        ``"opes_expanded_score_pt"``, ``"metad"``, or ``"restraint"``.
+        ``"opes_expanded_score_pt"``, ``"metad"``, ``"restraint"``, or
+        ``"none"`` for the unbiased ensemble.
         ``engine=torch`` only implements
         ``opes_metad``/``opes_explore``/``opes_multithermal``/``opes_expanded_score_pt``/``restraint``
         (no torch-native standard metadynamics; use ``engine=plumed``).
@@ -127,6 +162,11 @@ def build_bias(
     **engine_kwargs
         Passed through to the underlying engine constructor (e.g.
         ``opes_module_path=...`` / ``log_file=...`` for ``engine=plumed``).
+
+    Returns
+    -------
+    EnhancedSamplingBias or None
+        ``None`` for ``method="none"``; callers must handle the unbiased case.
     """
     engine = engine.strip().lower()
     method = method.strip().lower()
@@ -136,6 +176,12 @@ def build_bias(
     wall_specs = tuple(walls or ())
     cv_names = tuple(cvs)
     ndim = len(cv_names)
+    if method == NO_BIAS_METHOD:
+        # Before the engine dispatch, so `engine: plumed` does not drag in a
+        # PLUMED kernel for a run that has no bias to evaluate.
+        if wall_specs:
+            return _reject_walls_without_a_bias(wall_specs)
+        return None
     if ndim == 0 and method not in {
         "opes_multithermal",
         "opes_expanded_score_pt",
@@ -452,8 +498,11 @@ def build_bias_from_config(
     *,
     device: str = "cpu",
     **engine_kwargs: Any,
-) -> EnhancedSamplingBias:
-    """Build a bias from a parsed ``bias:`` YAML block (dict or :class:`BiasConfig`)."""
+) -> EnhancedSamplingBias | None:
+    """Build a bias from a parsed ``bias:`` YAML block (dict or :class:`BiasConfig`).
+
+    ``None`` when the block asks for ``method: none``.
+    """
     cfg = config if isinstance(config, BiasConfig) else BiasConfig.from_dict(config)
     return build_bias(
         cfg.cvs,
@@ -539,8 +588,11 @@ def load_bias_from_campaign_yaml(
     device: str = "cpu",
     cli_overrides: dict[str, Any] | None = None,
     **engine_kwargs: Any,
-) -> EnhancedSamplingBias:
-    """Build a bias from campaign YAML (``bias:`` or legacy ``opes:``) plus CLI overrides."""
+) -> EnhancedSamplingBias | None:
+    """Build a bias from campaign YAML (``bias:`` or legacy ``opes:``) plus CLI overrides.
+
+    ``None`` when the resolved config asks for ``method: none``.
+    """
     resolved = resolve_bias_config_from_campaign(cfg, cli_overrides)
     return build_bias_from_config(resolved, device=device, **engine_kwargs)
 
