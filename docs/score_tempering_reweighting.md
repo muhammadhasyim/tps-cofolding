@@ -402,12 +402,14 @@ step 104 of 200. Measured on PF0708 with the step-20 ConforNet adapter
 
 | \(p\) | floor | mean \(c\) | steps with \(c\ge0.1\) | first such step | \(Q\) | \(n_{\mathrm{eff}}\) | KL/rung | acceptance |
 |---|---|---|---|---|---|---|---|---|
-| 2 | native (0.0077) | 0.200 | 48% | 104 | \(4.8\times10^4\) | 31 | 0.113 | 0.737 |
-| 2 | 16 | 0.553 | 76% | 49 | \(1.8\times10^5\) | 90 | 0.422 | 0.516 |
-| 2 | 160 | 0.726 | 86% | 28 | \(2.2\times10^5\) | 119 | 0.517 | 0.472 |
+| 2 | native (0.0077) | 0.200 | 48% | 104 | \(4.8\times10^4\) | 31 | 0.201 | 0.654 |
+| 2 | 16 | 0.553 | 76% | 49 | \(1.8\times10^5\) | 90 | 0.750 | 0.387 |
+| 2 | 160 | 0.726 | 86% | 28 | \(2.2\times10^5\) | 119 | 0.919 | 0.338 |
 
-against the production ladder (139 rungs, \(\gamma\in[0.70,1]\),
-\(\Delta\gamma=0.002174\), 148 walkers).
+against the ConforNet ablation ladder (139 rungs, \(\gamma\in[0.60,1]\),
+\(\Delta\gamma=0.002899\), 148 walkers). Note this is *not* the Boltz composite
+ladder, which stops at \(\gamma=0.70\); rung cost goes as \(\Delta\gamma^2\), so
+pricing an OF3p ramp against the Boltz ladder understates every KL by \(1.8\times\).
 
 Two levers shape the ramp and they move \(c\) in **opposite** directions, which
 is easy to get backwards. The ceiling `adjoint_sde.sigma_max` sets \(c=0\)
@@ -425,15 +427,27 @@ terms. It is *the suppressed ramp* that concentrates the statistic (31 of 200
 steps), so this check reinforces the coverage requirement instead of trading
 against it.
 
-Note that one nat per rung is unreachable on this ladder from either direction:
-\(Q\le\sum_kG_k\) caps KL at 0.626 when \(\Delta\gamma=0.002174\). Acceptance is
-therefore never the binding criterion at 139 rungs — coverage is — and the
-choice is the steepest exponent whose floor maximizes rung distinctness. The
-adopted ConforNet profile is \(p=2\) (unchanged) with
-`tempering_sigma_min: 160.0`, verified on live PF0708 rollouts at both ends of
-the ladder: acceptance 0.472 cold and 0.462 hot, with
-\(Q_{\mathrm{hot}}/Q_{\mathrm{cold}}=1.046\), so the ladder is uniform and no
-rung is degenerate.
+The adopted ConforNet profile is \(p=2\) (unchanged) with
+`tempering_sigma_min: 160.0`, which lands at 0.919 nats per rung — the one-nat
+target, and close to the ceiling \(Q\le\sum_kG_k\) puts at 1.115 nats for this
+\(\Delta\gamma\). Live PF0708 rollouts at both ends of the ladder give
+acceptance 0.338 at \(\gamma=1\) and 0.261 at \(\gamma=0.60\), both inside the
+band, with \(n_{\mathrm{eff}}=119\) of 200 steps.
+
+Those two ends differ because \(Q_{\mathrm{hot}}/Q_{\mathrm{cold}}=1.38\): the
+score grows as the rung weakens it, so **uniform \(\Delta\gamma\) does not give
+uniform KL**. Uniform spacing is still the right default — the alternative is
+tuning 139 gaps against a geometry that has to be re-measured per target — but
+it means the hot end is always the expensive end, and it is the end to check
+when a ladder stops exchanging.
+
+Uniformity in \(\gamma\) is the part worth being deliberate about. A ladder
+densified by resampling a coarse survey on *row index* inherits that survey's
+spacing, and the ConforNet source ladder ends on a \(0.70\to0.60\) step twice
+the width of the rest. Densifying through it leaves rung pairs at
+\(\Delta\gamma=0.005072\), which is \(4\times\) the cost of their neighbours:
+2.81 nats, acceptance 0.094. One such pair is enough to cut the ladder in two.
+`interpolate_score_ladder` therefore resamples against `score_scale` itself.
 
 ### Example ladder
 

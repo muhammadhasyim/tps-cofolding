@@ -60,11 +60,12 @@ logger = logging.getLogger("of3p_ramp")
 
 DEFAULT_GEOMETRY = Path("outputs/profile/of3p_ramp/pf0708_geometry.json")
 
-#: Hot end of the production 139-rung composite ladder, read off the existing
-#: per_group composite YAMLs (mek1 and 1a9u: 139 rungs, 148 walkers, score_scale
-#: 1.0 down to 0.70, so Delta_gamma = 0.002174). The gate has to be evaluated
-#: against the ladder the campaign will actually run, not a round number.
-DEFAULT_GAMMA_HOT = 0.7
+#: Hot end of the ConforNet ablation ladder, which is the ladder this gate
+#: governs: 139 rungs and 148 walkers over score_scale 1.0 down to 0.60, so
+#: Delta_gamma = 0.002899. The Boltz per_group composites (mek1, 1a9u) stop at
+#: 0.70 and are a different backend with a different sigma span, so they are the
+#: wrong reference here even though they share the rung count.
+DEFAULT_GAMMA_HOT = 0.6
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
