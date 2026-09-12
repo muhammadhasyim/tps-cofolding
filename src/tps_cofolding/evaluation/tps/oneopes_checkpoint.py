@@ -145,6 +145,11 @@ class CompatibilitySpec:
     #: Ramp floor: sigma at and below which the tempering ramp is saturated
     #: at ``c = 1``. Dynamics-affecting -- it changes every rung's drift.
     sigma_tempering_min: float | None = None
+    #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
+    #: silently change which terminals are written or how often.
+    structure_dump_interval_rounds: int = 250
+    structure_dump_scope: str = "all_walkers"
+    structure_dump_formats: tuple[str, ...] = ("npz", "mmcif")
     #: Walkers per rung under ``replicas.mode: mw``, in ladder order. ``None``
     #: for every mode that gives each rung one walker. Dynamics-affecting: the
     #: layout decides which slots share a bias and which pairs are proposed, so
@@ -188,6 +193,9 @@ class CompatibilitySpec:
             "sigma_min_stop": self.sigma_min_stop,
             "sigma_tempering_max": self.sigma_tempering_max,
             "sigma_tempering_min": self.sigma_tempering_min,
+            "structure_dump_formats": list(self.structure_dump_formats),
+            "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
+            "structure_dump_scope": str(self.structure_dump_scope),
             "world_size": int(self.world_size),
         }
 
@@ -218,6 +226,13 @@ class CompatibilitySpec:
             sigma_min_stop=data.get("sigma_min_stop"),
             sigma_tempering_max=data.get("sigma_tempering_max"),
             sigma_tempering_min=data.get("sigma_tempering_min"),
+            structure_dump_formats=tuple(
+                data.get("structure_dump_formats", ("npz", "mmcif")),
+            ),
+            structure_dump_interval_rounds=int(
+                data.get("structure_dump_interval_rounds", 250),
+            ),
+            structure_dump_scope=str(data.get("structure_dump_scope", "all_walkers")),
             mw_layout=tuple(int(n) for n in mw_layout) if mw_layout is not None else None,
             mw_bias_sharing=data.get("mw_bias_sharing"),
         )
@@ -231,7 +246,8 @@ class CompatibilitySpec:
 
         ``collect_replica0_interval`` and ``dump_cv_names`` are observational
         (logging / diagnostic dumps only) and may change across resume without
-        invalidating the run state.
+        invalidating the run state. ``structure_dump_*`` is also observational
+        but is fingerprinted so a resume cannot silently change the dump cadence.
         """
         ignore = frozenset({"collect_replica0_interval", "dump_cv_names"})
         left = self.canonical_dict()

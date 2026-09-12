@@ -1,0 +1,429 @@
+"""Periodic all-walker structure dumps: config, cadence, and mmCIF round-trip."""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+
+from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
+    CheckpointError,
+    CompatibilitySpec,
+)
+from tps_cofolding.evaluation.tps.kernel import TPSPath
+from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+from tps_cofolding.evaluation.tps.replica_exchange import (
+    OneOPESProgress,
+    OneOPESRunState,
+    ReplicaState,
+    _maybe_dump_all_walker_structures,
+    advance_oneopes_round,
+    init_oneopes_state,
+)
+from tps_cofolding.evaluation.tps.studies.oneopes import (
+    _build_compatibility_spec,
+    _parse_structure_dump_settings,
+)
+from tps_cofolding.evaluation.tps.structure_dump import (
+    StructureDumpRuntime,
+    StructureDumpSettings,
+    structure_v2_from_all_atom_topology,
+)
+from tps_cofolding.io.all_atom_topology import AllAtomTopology
+from tps_cofolding.io.boltz_npz_export import load_topo
+from tps_cofolding.physics.openmm.boltz_pdb import boltz_coords_to_mmcif_string
+
+from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+
+
+def _compat(**overrides: object) -> CompatibilitySpec:
+    kwargs: dict[str, object] = dict(
+        oneopes_mode="oneopes",
+        n_replicas=2,
+        replica_configs=({"kbt": 2.5}, {"kbt": 2.5}),
+        exchange_interval=1,
+        n_walkers_per_replica=1,
+        master_seed=1,
+        world_size=1,
+    )
+    kwargs.update(overrides)
+    return CompatibilitySpec(**kwargs)  # type: ignore[arg-type]
+
+
+def test_structure_dump_settings_default_when_block_absent() -> None:
+    settings = _parse_structure_dump_settings({})
+    assert settings.interval_rounds == 250
+    assert settings.scope == "all_walkers"
+    assert settings.formats == ("npz", "mmcif")
+
+
+def test_structure_dump_settings_default_when_block_empty() -> None:
+    settings = _parse_structure_dump_settings({"study": {"structure_dump": {}}})
+    assert settings.interval_rounds == 250
+    assert settings.scope == "all_walkers"
+    assert list(settings.formats) == ["npz", "mmcif"]
+
+
+def test_structure_dump_settings_honours_explicit_values() -> None:
+    settings = _parse_structure_dump_settings(
+        {
+            "study": {
+                "structure_dump": {
+                    "interval_rounds": 2,
+                    "scope": "all_walkers",
+                    "formats": ["npz"],
+                },
+            },
+        },
+    )
+    assert settings.interval_rounds == 2
+    assert settings.scope == "all_walkers"
+    assert settings.formats == ("npz",)
+
+
+@pytest.mark.parametrize("interval", [0, -1, -250])
+def test_structure_dump_rejects_non_positive_interval(interval: int) -> None:
+    with pytest.raises(ValueError, match="interval_rounds"):
+        _parse_structure_dump_settings(
+            {"study": {"structure_dump": {"interval_rounds": interval}}},
+        )
+
+
+def test_structure_dump_rejects_unknown_scope() -> None:
+    with pytest.raises(ValueError, match="scope"):
+        _parse_structure_dump_settings(
+            {"study": {"structure_dump": {"scope": "replica0_only"}}},
+        )
+
+
+def test_structure_dump_rejects_unknown_format() -> None:
+    with pytest.raises(ValueError, match="format"):
+        _parse_structure_dump_settings(
+            {"study": {"structure_dump": {"formats": ["npz", "pdb"]}}},
+        )
+
+
+def test_structure_dump_cadence_mismatch_fails_resume() -> None:
+    checkpoint = _compat(structure_dump_interval_rounds=250)
+    runtime = _compat(structure_dump_interval_rounds=100)
+    with pytest.raises(CheckpointError, match="structure_dump_interval_rounds"):
+        checkpoint.validate_against(runtime)
+
+
+def test_structure_dump_fields_round_trip_canonical_dict() -> None:
+    spec = _compat(
+        structure_dump_interval_rounds=2,
+        structure_dump_scope="all_walkers",
+        structure_dump_formats=("npz",),
+    )
+    restored = CompatibilitySpec.from_canonical_dict(spec.canonical_dict())
+    assert restored.structure_dump_interval_rounds == 2
+    assert restored.structure_dump_scope == "all_walkers"
+    assert restored.structure_dump_formats == ("npz",)
+    restored.validate_against(spec)
+    keys = list(spec.canonical_dict())
+    assert keys == sorted(keys)
+
+
+def test_build_compatibility_spec_threads_structure_dump() -> None:
+    from tps_cofolding.evaluation.tps.replica_config import ReplicaExchangeConfig
+
+    replica_cfg = ReplicaExchangeConfig(
+        replicas=(
+            ReplicaConfig(kbt=2.5, score_scale=1.0),
+            ReplicaConfig(kbt=2.5, score_scale=0.9),
+        ),
+        exchange_interval=2,
+    )
+    spec = _build_compatibility_spec(
+        explore_mode="oneopes",
+        replica_cfg=replica_cfg,
+        bias_engine="torch",
+        leading_pace=1,
+        exchange_interval=2,
+        n_walkers=1,
+        master_seed=7,
+        world_size=1,
+        collect_replica0_interval=50,
+        shared_explore=False,
+        leading_ndim=2,
+        aux_names=(),
+        deterministic=True,
+        structure_dump_interval_rounds=2,
+        structure_dump_scope="all_walkers",
+        structure_dump_formats=("npz", "mmcif"),
+    )
+    assert spec.structure_dump_interval_rounds == 2
+    assert spec.structure_dump_scope == "all_walkers"
+    assert spec.structure_dump_formats == ("npz", "mmcif")
+    assert spec.collect_replica0_interval == 50
+
+
+def _empty_progress() -> OneOPESProgress:
+    return OneOPESProgress(
+        n_shoot=0,
+        n_shoot_accepted=0,
+        n_exchange=0,
+        n_exchange_accepted=0,
+        per_replica=[],
+    )
+
+
+def _dump_runtime(
+    tmp_path: Path,
+    *,
+    interval_rounds: int,
+    formats: tuple[str, ...] = ("npz",),
+    topology: object | None = None,
+    n_struct: int | None = None,
+) -> StructureDumpRuntime:
+    return StructureDumpRuntime(
+        settings=StructureDumpSettings(
+            interval_rounds=interval_rounds,
+            scope="all_walkers",
+            formats=formats,
+        ),
+        checkpoint_root=tmp_path / "checkpoints",
+        topology=topology,
+        n_struct=n_struct,
+    )
+
+
+N_PROD_WALKERS = 148
+
+
+def test_six_rounds_at_interval_two_dump_three_all_walker_snapshots(
+    tmp_path: Path,
+) -> None:
+    kernel = LoopFakeKernel()
+    configs = tuple(ReplicaConfig(kbt=1.0, score_scale=1.0 + 0.01 * i) for i in range(N_PROD_WALKERS))
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_biases=tuple(None for _ in range(N_PROD_WALKERS)),
+        slot_groups=tuple(0 for _ in range(N_PROD_WALKERS)),
+    )
+    dump = _dump_runtime(tmp_path, interval_rounds=2, formats=("npz",))
+    rng = random.Random(0)
+    for mc_step in range(1, 7):
+        advance_oneopes_round(
+            state,
+            mc_step,
+            kernel,
+            _terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            rng=rng,
+            collect_replica0_interval=1000,
+            record_terminal_clash_count=False,
+            reshuffle_prob=1.0,
+            structure_dump=dump,
+        )
+
+    snap_dirs = sorted((tmp_path / "checkpoints").glob("step_*/structures"))
+    assert [p.parent.name for p in snap_dirs] == [
+        "step_000000000002",
+        "step_000000000004",
+        "step_000000000006",
+    ]
+    for snap in snap_dirs:
+        npz_path = snap / "all_walkers.npz"
+        assert npz_path.is_file()
+        payload = np.load(npz_path)
+        assert payload["coords"].shape[0] == N_PROD_WALKERS
+        for key in (
+            "replica_idx",
+            "walker_idx",
+            "mc_step",
+            "score_scale",
+            "log_path_weight",
+        ):
+            assert payload[key].shape[0] == N_PROD_WALKERS, key
+
+
+def test_structure_dump_cadence_is_independent_of_replica0_collect(
+    tmp_path: Path,
+) -> None:
+    kernel = LoopFakeKernel()
+    configs = (ReplicaConfig(kbt=1.0), ReplicaConfig(kbt=1.0, score_scale=0.5))
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_biases=(None, None),
+    )
+    dump = _dump_runtime(tmp_path, interval_rounds=2, formats=("npz",))
+    rng = random.Random(1)
+    for mc_step in range(1, 5):
+        advance_oneopes_round(
+            state,
+            mc_step,
+            kernel,
+            _terminal_x_cv,
+            exchange_interval=0,
+            reactivity_fn=_always_reactive,
+            rng=rng,
+            collect_replica0_interval=1000,
+            record_terminal_clash_count=False,
+            reshuffle_prob=1.0,
+            structure_dump=dump,
+        )
+    assert len(state.replica0_terminals) == 0
+    assert len(list((tmp_path / "checkpoints").glob("step_*/structures/all_walkers.npz"))) == 2
+
+
+def _tiny_all_atom_topology() -> AllAtomTopology:
+    keys = (("A", 1, "N"), ("A", 1, "CA"), ("A", 1, "C"))
+    return AllAtomTopology(
+        atom_keys=keys,
+        atomic_numbers=np.array([7, 6, 6], dtype=np.int64),
+        heavy_atom_mask=np.ones(3, dtype=bool),
+        parent_heavy_index=np.arange(3, dtype=np.int64),
+        heavy_to_all_index=np.arange(3, dtype=np.int64),
+        residue_names={("A", 1): "ALA"},
+    )
+
+
+# --- the Boltz-Structure branch, which the five Boltz targets take -------------
+
+#: Prepped topology for a real campaign target. Absent on a fresh checkout, so
+#: the test that uses it skips rather than failing; the synthetic test below
+#: covers the same writer unconditionally.
+_CHIGNOLIN_TOPO = Path(
+    "cache/boltz_prep/gb99dms/boltz_prep_chignolin/processed/structures/chignolin.npz",
+)
+
+
+def _cif_atoms(gemmi_mod: Any, cif: str) -> tuple[np.ndarray, list[str]]:
+    model = gemmi_mod.read_structure_string(cif)[0]
+    atoms = [atom for chain in model for residue in chain for atom in residue]
+    coords = np.array([[a.pos.x, a.pos.y, a.pos.z] for a in atoms], dtype=np.float64)
+    return coords, [a.name.strip() for a in atoms]
+
+
+def test_boltz_structure_mmcif_round_trips_a_real_prepped_target() -> None:
+    """Atom naming and coordinates survive the writer on a real Boltz topology."""
+    gemmi = pytest.importorskip("gemmi")
+    if not _CHIGNOLIN_TOPO.is_file():
+        pytest.skip(f"prepped topology not cached at {_CHIGNOLIN_TOPO}")
+    topology, n_struct = load_topo(_CHIGNOLIN_TOPO)
+    coords = np.random.default_rng(0).normal(scale=5.0, size=(n_struct, 3))
+
+    cif_coords, names = _cif_atoms(
+        gemmi, boltz_coords_to_mmcif_string(topology, n_struct, coords),
+    )
+
+    assert cif_coords.shape == (n_struct, 3)
+    # float32 is the storage dtype inside the Boltz Structure, so the round-trip
+    # is exact only to single precision.
+    np.testing.assert_allclose(cif_coords, coords, atol=1.0e-4, rtol=0.0)
+    assert names == [str(name) for name in topology.atoms["name"][:n_struct]]
+
+
+def test_padding_rows_past_n_struct_are_ignored() -> None:
+    """Live terminals carry window padding; the writer must drop it, not emit it."""
+    pytest.importorskip("gemmi")
+    if not _CHIGNOLIN_TOPO.is_file():
+        pytest.skip(f"prepped topology not cached at {_CHIGNOLIN_TOPO}")
+    topology, n_struct = load_topo(_CHIGNOLIN_TOPO)
+    coords = np.random.default_rng(1).normal(scale=5.0, size=(n_struct, 3))
+    padded = np.vstack([coords, np.zeros((7, 3))])
+
+    assert boltz_coords_to_mmcif_string(
+        topology, n_struct, padded,
+    ) == boltz_coords_to_mmcif_string(topology, n_struct, coords)
+
+
+def test_too_few_coordinate_rows_is_rejected() -> None:
+    pytest.importorskip("gemmi")
+    if not _CHIGNOLIN_TOPO.is_file():
+        pytest.skip(f"prepped topology not cached at {_CHIGNOLIN_TOPO}")
+    topology, n_struct = load_topo(_CHIGNOLIN_TOPO)
+    with pytest.raises(ValueError, match=r"expected coords \(76, 3\)"):
+        boltz_coords_to_mmcif_string(topology, n_struct, np.zeros((3, 3)))
+
+
+def test_a_non_finite_terminal_is_rejected_before_it_reaches_disk() -> None:
+    """A blown-up walker must fail loudly, not write a NaN structure."""
+    topology = structure_v2_from_all_atom_topology(
+        _tiny_all_atom_topology(),
+        np.zeros((3, 3)),
+    )
+    coords = np.zeros((3, 3))
+    coords[0, 0] = np.nan
+    with pytest.raises(ValueError, match="non-finite coordinates"):
+        boltz_coords_to_mmcif_string(topology, 3, coords)
+
+
+def test_a_synthetic_boltz_structure_round_trips_without_a_prep_cache() -> None:
+    gemmi = pytest.importorskip("gemmi")
+    topology = structure_v2_from_all_atom_topology(
+        _tiny_all_atom_topology(),
+        np.zeros((3, 3)),
+    )
+    coords = np.array([[1.5, 2.5, 3.5], [4.5, 5.5, 6.5], [7.5, 8.5, 9.5]])
+
+    cif_coords, names = _cif_atoms(
+        gemmi, boltz_coords_to_mmcif_string(topology, 3, coords),
+    )
+
+    np.testing.assert_allclose(cif_coords, coords, atol=1.0e-4, rtol=0.0)
+    assert names == ["N", "CA", "C"]
+
+
+def test_dumped_mmcif_round_trips_coords_against_npz(tmp_path: Path) -> None:
+    gemmi = pytest.importorskip("gemmi")
+    topology = _tiny_all_atom_topology()
+    coords = np.array(
+        [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+        dtype=np.float64,
+    )
+    traj = torch.zeros(5, 1, 3, 3, dtype=torch.float64)
+    traj[-1, 0] = torch.as_tensor(coords)
+    path = TPSPath(trajectory=traj, sigmas=torch.linspace(10.0, 0.1, 5))
+    state = OneOPESRunState(
+        replicas=[
+            ReplicaState(
+                config=ReplicaConfig(kbt=1.0, score_scale=1.25),
+                path=path,
+                group_idx=0,
+                walker_idx=0,
+            ),
+        ],
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=_empty_progress(),
+    )
+    dump = _dump_runtime(
+        tmp_path,
+        interval_rounds=1,
+        formats=("npz", "mmcif"),
+        topology=topology,
+        n_struct=3,
+    )
+    _maybe_dump_all_walker_structures(state, mc_step=1, structure_dump=dump)
+    snap = tmp_path / "checkpoints" / "step_000000000001" / "structures"
+    payload = np.load(snap / "all_walkers.npz")
+    cif_files = sorted(snap.glob("*.cif"))
+    assert len(cif_files) == 1
+    st = gemmi.read_structure(str(cif_files[0]))
+    model = st[0]
+    cif_coords = np.array(
+        [[atom.pos.x, atom.pos.y, atom.pos.z] for chain in model for residue in chain for atom in residue],
+        dtype=np.float64,
+    )
+    assert cif_coords.shape[0] == 3
+    np.testing.assert_allclose(cif_coords, payload["coords"][0], atol=1.0e-4, rtol=0.0)
+    names = [atom.name.strip() for chain in model for residue in chain for atom in residue]
+    assert names == ["N", "CA", "C"]
+    residue = next(iter(next(iter(model))))
+    assert residue.name == "ALA"
+    assert residue.seqid.num == 1

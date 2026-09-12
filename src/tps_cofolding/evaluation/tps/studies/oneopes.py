@@ -94,11 +94,19 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     run_oneopes_batched,
     run_oneopes_distributed_worker,
 )
+from tps_cofolding.evaluation.tps.structure_dump import (
+    KNOWN_STRUCTURE_DUMP_FORMATS,
+    KNOWN_STRUCTURE_DUMP_SCOPES,
+    StructureDumpRuntime,
+    StructureDumpSettings,
+)
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     build_live_kernel_for_backend,
     build_oneopes_study_cv_fn,
+    _resolve_topo_npz,
     build_study_cv_fn_with_context,
 )
+from tps_cofolding.io.boltz_npz_export import load_topo
 from tps_cofolding.utils.atomic_json import atomic_write_json
 from tps_cofolding.physics.bias.introspection import as_composite_oneopes_bias
 from tps_cofolding.physics.bias.factory import (
@@ -241,6 +249,93 @@ def _parse_checkpoint_settings(campaign: dict[str, Any]) -> _CheckpointSettings:
     )
 
 
+def _parse_structure_dump_settings(campaign: dict[str, Any]) -> StructureDumpSettings:
+    """Parse ``study.structure_dump`` independently of checkpoint cadence.
+
+    Parameters
+    ----------
+    campaign
+        Loaded campaign mapping. Missing ``study.structure_dump`` uses
+        ``interval_rounds=250``, ``scope=all_walkers``,
+        ``formats=["npz", "mmcif"]``.
+
+    Returns
+    -------
+    StructureDumpSettings
+        Validated dump cadence and formats.
+
+    Raises
+    ------
+    ValueError
+        Non-positive interval, unknown scope, or unknown format.
+    """
+    study = campaign.get("study") or {}
+    raw = study.get("structure_dump") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    interval = int(raw.get("interval_rounds", 250))
+    if interval < 1:
+        raise ValueError(
+            f"study.structure_dump.interval_rounds must be >= 1; got {interval}",
+        )
+    scope = str(raw.get("scope", "all_walkers")).strip().lower()
+    if scope not in KNOWN_STRUCTURE_DUMP_SCOPES:
+        raise ValueError(
+            f"unknown structure_dump.scope {scope!r}; expected one of "
+            f"{sorted(KNOWN_STRUCTURE_DUMP_SCOPES)}",
+        )
+    formats_raw = raw.get("formats", ["npz", "mmcif"])
+    if isinstance(formats_raw, str):
+        formats_raw = [formats_raw]
+    if not isinstance(formats_raw, (list, tuple)) or not formats_raw:
+        raise ValueError(
+            "study.structure_dump.formats must be a non-empty list; "
+            f"expected one of {sorted(KNOWN_STRUCTURE_DUMP_FORMATS)}",
+        )
+    formats: list[str] = []
+    for item in formats_raw:
+        name = str(item).strip().lower()
+        if name not in KNOWN_STRUCTURE_DUMP_FORMATS:
+            raise ValueError(
+                f"unknown structure_dump format {name!r}; expected one of "
+                f"{sorted(KNOWN_STRUCTURE_DUMP_FORMATS)}",
+            )
+        if name not in formats:
+            formats.append(name)
+    return StructureDumpSettings(
+        interval_rounds=interval,
+        scope=scope,
+        formats=tuple(formats),
+    )
+
+
+def _resolve_structure_dump_topology(
+    campaign: dict[str, Any],
+    kernel_context: dict[str, Any] | None,
+) -> tuple[Any | None, int | None]:
+    """Return the topology the CVs already use, if one can be resolved.
+
+    Absence is legitimate -- a campaign whose ``formats`` omit ``mmcif`` needs no
+    topology at all -- so a missing ``topo_npz`` returns ``None`` and the caller
+    warns. A topology that exists but fails to load is a different matter and
+    propagates, since silently degrading to npz-only would hide a broken cache.
+    """
+    session = (kernel_context or {}).get("session")
+    if session is not None:
+        bundle = getattr(session, "bundle", session)
+        all_atom = getattr(bundle, "all_atom_topology", None)
+        if all_atom is not None:
+            return all_atom, int(all_atom.n_all)
+    try:
+        topo_npz = _resolve_topo_npz(campaign)
+    except ValueError:
+        return None, None
+    if not topo_npz.is_file():
+        return None, None
+    structure, n_struct = load_topo(topo_npz)
+    return structure, int(n_struct)
+
+
 def _resolve_master_seed(
     campaign: dict[str, Any],
     *,
@@ -346,6 +441,9 @@ def _build_compatibility_spec(
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
     sigma_tempering_min: float | None = None,
+    structure_dump_interval_rounds: int = 250,
+    structure_dump_scope: str = "all_walkers",
+    structure_dump_formats: tuple[str, ...] = ("npz", "mmcif"),
 ) -> CompatibilitySpec:
     is_mw = replica_cfg.is_mw
     return CompatibilitySpec(
@@ -379,6 +477,9 @@ def _build_compatibility_spec(
         sigma_min_stop=sigma_min_stop,
         sigma_tempering_max=sigma_tempering_max,
         sigma_tempering_min=sigma_tempering_min,
+        structure_dump_interval_rounds=int(structure_dump_interval_rounds),
+        structure_dump_scope=str(structure_dump_scope),
+        structure_dump_formats=tuple(structure_dump_formats),
         mw_layout=mw_group_sizes(replica_cfg.replicas) if is_mw else None,
         mw_bias_sharing=replica_cfg.bias_sharing if is_mw else None,
     )
@@ -1986,6 +2087,7 @@ def run_oneopes_study(
     campaign_yaml_path = _resolve_yaml_path(campaign, Path(yaml_path) if yaml_path else None)
 
     ckpt_settings = _parse_checkpoint_settings(campaign)
+    dump_settings = _parse_structure_dump_settings(campaign)
     if resume is not None:
         ckpt_settings = _CheckpointSettings(
             enabled=ckpt_settings.enabled,
@@ -2323,6 +2425,23 @@ def run_oneopes_study(
         collect_replica0_interval,
         int(target_rounds) // int(collect_replica0_interval),
     )
+    dump_topology, dump_n_struct = _resolve_structure_dump_topology(
+        campaign, kernel_context,
+    )
+    if "mmcif" in dump_settings.formats and dump_topology is None:
+        logger.warning(
+            "study.structure_dump.formats includes mmcif but no CV topology "
+            "(all_atom_topology or topo_npz) was resolved; walker mmCIF files "
+            "will be skipped",
+        )
+    logger.info(
+        "All-walker structure dump: every %s MC steps, scope=%s formats=%s "
+        "(independent of checkpoint.interval_rounds=%s and collect_replica0_interval)",
+        dump_settings.interval_rounds,
+        dump_settings.scope,
+        list(dump_settings.formats),
+        ckpt_settings.interval_rounds,
+    )
 
     compatibility = _build_compatibility_spec(
         explore_mode=explore_mode,
@@ -2364,6 +2483,9 @@ def run_oneopes_study(
             if kernel_context and kernel_context.get("sigma_tempering_min") is not None
             else None
         ),
+        structure_dump_interval_rounds=int(dump_settings.interval_rounds),
+        structure_dump_scope=str(dump_settings.scope),
+        structure_dump_formats=tuple(dump_settings.formats),
     )
 
     if do_resume and not ckpt_settings.enabled:
@@ -2528,6 +2650,19 @@ def run_oneopes_study(
         aux_cv_names=tuple(aux_names),
         rng=driver_rng,
         collect_replica0_interval=int(collect_replica0_interval),
+        structure_dump=StructureDumpRuntime(
+            settings=replace(
+                dump_settings,
+                formats=(
+                    dump_settings.formats
+                    if dump_topology is not None
+                    else tuple(fmt for fmt in dump_settings.formats if fmt != "mmcif")
+                ),
+            ),
+            checkpoint_root=out / "checkpoints",
+            topology=dump_topology,
+            n_struct=dump_n_struct,
+        ),
         reshuffle_prob=float(reshuffle_prob),
         tube_prob=float(tube_prob),
         cv_be_prob=float(cv_be_prob),

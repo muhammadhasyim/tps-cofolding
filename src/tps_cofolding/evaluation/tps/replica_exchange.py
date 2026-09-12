@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+import numpy as np
 import torch
 
 from tps_cofolding.evaluation.tps.fkc_steer import (
@@ -71,6 +72,11 @@ from tps_cofolding.evaluation.tps.phase_timing import (
     record_host_read,
 )
 from tps_cofolding.evaluation.tps.replica_config import RegrowExchangeConfig, ReplicaConfig
+from tps_cofolding.evaluation.tps.structure_dump import (
+    StructureDumpRuntime,
+    snapshot_structures_dir,
+    write_all_walker_snapshot,
+)
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.introspection import (
     as_composite_kernel_expanded_bias,
@@ -3743,6 +3749,66 @@ def _maybe_collect_replica0(
             )
 
 
+def _maybe_dump_all_walker_structures(
+    state: OneOPESRunState,
+    *,
+    mc_step: int,
+    structure_dump: StructureDumpRuntime | None,
+    score_tempering: bool = False,
+) -> None:
+    """Write every flat-slot terminal when ``mc_step`` hits the dump cadence.
+
+    This is independent of ``collect_replica0_interval`` (base-rung samples
+    only) and of checkpoint generation cadence. Coordinates of hot-rung
+    walkers are kept; ``_maybe_collect_replica0`` still discards them.
+    """
+    if structure_dump is None:
+        return
+    settings = structure_dump.settings
+    interval = int(settings.interval_rounds)
+    if interval < 1 or int(mc_step) % interval != 0:
+        return
+    if str(settings.scope) != "all_walkers":
+        raise ValueError(
+            f"unsupported structure_dump.scope {settings.scope!r}; "
+            "expected 'all_walkers'",
+        )
+    groups = slot_group_indices(state.replicas)
+    terminals = [
+        _exchange_terminal_n3(rep.path).detach().cpu() for rep in state.replicas
+    ]
+    if not terminals:
+        return
+    coords = torch.stack(terminals, dim=0).numpy()
+    n_walkers = coords.shape[0]
+    replica_idx = np.asarray(groups, dtype=np.int32)
+    walker_idx = np.asarray(
+        [int(rep.walker_idx) for rep in state.replicas], dtype=np.int32,
+    )
+    step = np.full(n_walkers, int(mc_step), dtype=np.int32)
+    score_scale = np.asarray(
+        [float(rep.config.score_scale) for rep in state.replicas], dtype=np.float64,
+    )
+    log_w: list[float] = []
+    for replica in state.replicas:
+        weight = _path_log_weight_for_sample(
+            replica, score_tempering=score_tempering,
+        )
+        log_w.append(float("nan") if weight is None else float(weight))
+    write_all_walker_snapshot(
+        snapshot_structures_dir(structure_dump.checkpoint_root, mc_step),
+        coords=coords,
+        replica_idx=replica_idx,
+        walker_idx=walker_idx,
+        mc_step=step,
+        score_scale=score_scale,
+        log_path_weight=np.asarray(log_w, dtype=np.float64),
+        formats=settings.formats,
+        topology=structure_dump.topology,
+        n_struct=structure_dump.n_struct,
+    )
+
+
 def _oneopes_result_from_state(
     state: OneOPESRunState,
     *,
@@ -4018,6 +4084,7 @@ def advance_oneopes_round(
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     deposit_timing: str = "inline",
+    structure_dump: StructureDumpRuntime | None = None,
 ) -> None:
     """Advance OneOPES by exactly one MC round at absolute ``mc_step``."""
     if exchange_interval < 0:
@@ -4251,6 +4318,12 @@ def advance_oneopes_round(
             tempering_mode=tempering_mode,
             record_terminal_clash_count=record_terminal_clash_count,
             sparse_confidence_collector=sparse_confidence_collector,
+        )
+        _maybe_dump_all_walker_structures(
+            state,
+            mc_step=mc_step,
+            structure_dump=structure_dump,
+            score_tempering=score_tempering,
         )
     state.completed_round = mc_step
 
@@ -4603,6 +4676,7 @@ def _run_oneopes_rounds(
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     deposit_timing: str = "inline",
+    structure_dump: StructureDumpRuntime | None = None,
 ) -> OneOPESRunState:
     if n_rounds < 0:
         raise ValueError("n_rounds must be >= 0")
@@ -4654,6 +4728,7 @@ def _run_oneopes_rounds(
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
             deposit_timing=deposit_timing,
+            structure_dump=structure_dump,
         )
         if hooks is not None:
             with get_round_timer().phase("checkpoint"):
@@ -4729,6 +4804,7 @@ def run_oneopes(
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     deposit_timing: str = "inline",
+    structure_dump: StructureDumpRuntime | None = None,
 ) -> OneOPESResult:
     """Run N parallel TPS paths with per-replica local bias stacks and periodic swaps."""
     if exchange_interval < 0:
@@ -4803,6 +4879,7 @@ def run_oneopes(
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
         deposit_timing=deposit_timing,
+        structure_dump=structure_dump,
     )
     return _oneopes_result_from_state(
         state,
@@ -4854,6 +4931,7 @@ def run_oneopes_batched(
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     deposit_timing: str = "inline",
+    structure_dump: StructureDumpRuntime | None = None,
 ) -> OneOPESResult:
     """OneOPES with ``W`` batched walkers per replica and neighbor exchanges."""
     W = int(n_walkers_per_replica)
@@ -4901,6 +4979,7 @@ def run_oneopes_batched(
             move_schedule=move_schedule,
             exchange_prob=exchange_prob,
             deposit_timing=deposit_timing,
+            structure_dump=structure_dump,
         )
 
     configs = tuple(replica_configs)
@@ -4975,6 +5054,7 @@ def run_oneopes_batched(
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
         deposit_timing=deposit_timing,
+        structure_dump=structure_dump,
     )
     return _oneopes_result_from_state(
         state,
