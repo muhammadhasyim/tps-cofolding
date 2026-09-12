@@ -370,6 +370,13 @@ class OneOPESResult:
     replica0_samples: tuple[Replica0Sample, ...] = ()
     all_replica_samples: tuple[ReplicaCVSample, ...] = ()
     progress: OneOPESProgress | None = None
+    #: Copied off the run state so end-of-run FES writers, which only ever see
+    #: the result, can build the same composite and multithermal leaves the
+    #: per-checkpoint writers build from the live state.
+    deposit_journal: list[DepositRecord] = field(default_factory=list)
+    multithermal_journal: list[MultithermalObservationRecord] = field(
+        default_factory=list,
+    )
 
 
 def _side_effect_free_evaluate(
@@ -3824,6 +3831,8 @@ def _oneopes_result_from_state(
         replica0_samples=tuple(state.replica0_samples),
         all_replica_samples=tuple(state.all_replica_samples),
         progress=state.progress,
+        deposit_journal=list(state.deposit_journal),
+        multithermal_journal=list(state.multithermal_journal),
     )
 
 

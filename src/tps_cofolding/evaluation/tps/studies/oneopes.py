@@ -3231,6 +3231,7 @@ def run_oneopes_study(
         logger.warning("terminal ensemble export failed: %s", exc)
 
     fes_summary: dict[str, Any] | None = None
+    fes_failure: str | None = None
     cv_dump_summary: dict[str, Any] | None = None
     all_cv_dump_summary: dict[str, Any] | None = None
     fes_samples = (
@@ -3272,7 +3273,7 @@ def run_oneopes_study(
                 replica_ladder=replica_ladder,
                 run_root=out,
                 bias_sharing=replica_cfg.bias_sharing,
-                **_composite_fes_kwargs(state),
+                **_composite_fes_kwargs(result),
             )
             fes_summary = estimator_summaries.get("per_replica") or next(
                 (v for v in estimator_summaries.values() if v is not None),
@@ -3288,6 +3289,11 @@ def run_oneopes_study(
                     cv_index,
                 )
         except Exception as exc:
+            # Deliberately non-fatal: the sampling is already checkpointed and
+            # every estimator here can be rebuilt post hoc from the CV dump.
+            # But a lone warning is invisible in a 10,000-round log, so the
+            # reason goes into the summary where the artifact checker sees it.
+            fes_failure = f"{type(exc).__name__}: {exc}"
             logger.warning("FES reweighting failed: %s", exc)
 
         if dump_cvs:
@@ -3360,6 +3366,8 @@ def run_oneopes_study(
             "effective_sample_size": fes_summary.get("effective_sample_size"),
             "cv_index": fes_summary.get("cv_index"),
         }
+    if fes_failure is not None:
+        summary["fes_failure"] = fes_failure
     if cv_dump_summary is not None:
         summary["replica0_cv_dump"] = cv_dump_summary
     if all_cv_dump_summary is not None:
