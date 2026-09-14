@@ -37,8 +37,11 @@ source "${ROOT}/scripts/slurm/lib/bootstrap_repo.sh"
 YAML="${YAML:-data/campaigns/studies/ablation_5x11/oneopes_confornets_PF0708_opes_composite_pt_metad.yaml}"
 REPORT_DIR="${REPORT_DIR:-outputs/profile/of3p_pf0708}"
 BATCHES="${BATCHES:-8 16 32 74 148}"
-ROUNDS="${ROUNDS:-5}"
-WARMUP="${WARMUP:-3}"
+# Short sizing budget; the sweep confirms the winning batch at 3+5.
+ROUNDS="${ROUNDS:-2}"
+WARMUP="${WARMUP:-1}"
+IN_PROCESS="${IN_PROCESS:-1}"
+COMPILE_MODE="${COMPILE_MODE:-eager}"
 
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
@@ -51,6 +54,7 @@ echo "of3p shoot-batch sweep"
 echo "  host=$(hostname)  job=${SLURM_JOB_ID:-local}"
 echo "  YAML=${YAML}"
 echo "  BATCHES=${BATCHES}  ROUNDS=${ROUNDS}  WARMUP=${WARMUP}"
+echo "  IN_PROCESS=${IN_PROCESS}  COMPILE_MODE=${COMPILE_MODE}"
 echo "  REPORT_DIR=${REPORT_DIR}"
 nvidia-smi || true
 echo "============================================================"
@@ -60,12 +64,19 @@ if [[ ! -f "${YAML}" ]]; then
   exit 1
 fi
 
+IN_PROCESS_FLAG=()
+if [[ "${IN_PROCESS}" == "1" ]]; then
+  IN_PROCESS_FLAG=(--in-process)
+fi
+
 # shellcheck disable=SC2086 — BATCHES is an intentional word-split list.
 pixi run --frozen -e of3p python scripts/sweep_of3p_shoot_batch.py sweep \
   --yaml "${YAML}" \
   --batches ${BATCHES} \
   --rounds "${ROUNDS}" \
   --warmup "${WARMUP}" \
-  --report-dir "${REPORT_DIR}"
+  --compile-mode "${COMPILE_MODE}" \
+  --report-dir "${REPORT_DIR}" \
+  "${IN_PROCESS_FLAG[@]}"
 
 echo "Finished of3p bench sweep: $(date)"

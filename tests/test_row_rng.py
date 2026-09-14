@@ -5,8 +5,10 @@ from __future__ import annotations
 import torch
 
 from tps_cofolding.evaluation.tps.row_rng import (
+    current_row_rng_offset,
     deterministic_row_rng_enabled,
     fill_standard_normal,
+    row_rng_chunk_context,
     row_rng_context,
 )
 from tps_cofolding.utils.random_seeds import derive_row_seed
@@ -53,3 +55,22 @@ def test_row_offset_shifts_stream(monkeypatch) -> None:
     with row_rng_context(1, 1, global_row_offset=1):
         fill_standard_normal(b)
     assert not torch.allclose(a, b)
+
+
+def test_chunk_context_adds_to_existing_ddp_offset() -> None:
+    """A shard starting at row 74 must keep 74, 76, … across local chunks."""
+    assert current_row_rng_offset() is None
+    with row_rng_context(99, 3, global_row_offset=74):
+        assert current_row_rng_offset() == 74
+        with row_rng_chunk_context(99, 3, 0):
+            assert current_row_rng_offset() == 74
+        with row_rng_chunk_context(99, 3, 2):
+            assert current_row_rng_offset() == 76
+    assert current_row_rng_offset() is None
+
+
+def test_chunk_context_without_outer_uses_local_start() -> None:
+    with row_rng_chunk_context(7, 1, 8):
+        assert current_row_rng_offset() == 8
+    with row_rng_chunk_context(None, 1, 8):
+        assert current_row_rng_offset() is None

@@ -1,0 +1,9 @@
+# Review decisions for scripts/inventory_outputs.py.
+# Only the gate / 55-cell matrix surface stays at the outputs/ root.
+# Everything else is finished and may move (symlink left at the old name).
+#
+# Hard blocklist in the script: gates, ablation_smoke, ablation_5x11,
+# profile, analysis.
+
+finished: []
+protected: []

@@ -217,6 +217,61 @@ when submitted via `submit_class_ladder_mw.sh`.
 | 4 | static pad + cached kwargs + prealloc traj | | | | `TPS_COMPILE_BATCH_PAD`; expected 1.2-1.4x |
 | 5 | 4-GPU `TPS_DDP_SHOOT` (decision) | | | | remaining gap to ~3 s/round; see below |
 
+## Gate-sweep knobs (PF0708 / gl054)
+
+The OF3p sizing sweep is launch-bound at small `TPS_CROSS_REPLICA_SHOOT_BATCH`.
+Use these defaults unless a measurement says otherwise:
+
+| Knob | Sizing sweep | Production / confirm |
+|------|----------------|----------------------|
+| `--no-profiler` | on | on (phase timers only) |
+| `--rounds` / `--warmup` | 2 / 1 | 5 / 3 on the winning batch |
+| `--collect-replica0-interval` | 10 | science cadence |
+| `--structure-dump-interval` | past last round | campaign YAML |
+| `TPS_ASYNC_CHECKPOINT` | 1 | 1 |
+| `TPS_CROSS_REPLICA_SHOOT_BATCH` | 8→148 ladder | `R` (148) once VRAM fits |
+| `TPS_COMPILE_BATCH_PAD` / `BUCKETS` | unset in eager | 148 / 4 only if compiled |
+| `TPS_OF3P_COMPILE` | `0` (eager) | enable only if `launch_gap_ms/round > 30%` of wall |
+| `TPS_STREAM_PREFETCH` | 1 | 1 (chunk prep + collect CV overlap) |
+| `TPS_DDP_SHOOT` | off | 2-GPU wrap via `scripts/run_of3p_ddp_bench.sh` |
+
+A/B compile policy for OF3p: compiled fp32 is numerically clean but was
+**slower** than eager on an L40S when the denoiser is already compute-bound
+(173 ms vs 107 ms/call). Default gate cells stay eager. Re-measure on an
+uncontended GPU before flipping `boltz_compile` on for production.
+
+`--in-process` reuses one loaded trunk across batch sizes. A CUDA OOM candidate
+falls back to an isolated subprocess so the next size still has a clean
+allocator. Wrap jobs need **128G** (`scripts/slurm/run_local_gate_wrap.slurm`);
+the 64G cgroup killed batch-8 teardown after the rounds themselves finished.
+
+Compare two `phase_timing.jsonl` files with
+`scripts/compare_phase_timing.py` (exit 1 on a >10% shoot-wall regression).
+
+### gl054 2-GPU DDP
+
+DDP shutdown: rank 0 must call `finalize_distributed()` after FES/summary so
+the worker `barrier()` is not a hang. Tube/reshuffle rounds broadcast
+`suffix_ddp_active(False)` so workers skip NCCL collectives.
+
+On the wrap node, stop gpu-burn on GPU 1 (the watchdog already yields to a
+science PID) and run:
+
+```bash
+bash scripts/run_of3p_ddp_bench.sh
+```
+
+Expect ~1.5–1.8× shoot speedup, not 2×: rank 0 still serialises exchange,
+deposit, and collect. Compare `outputs/profile/of3p_pf0708_ddp2/phase_timing.jsonl`
+against the 1-GPU cell of the same batch.
+
+| Phase | Change | wall ms/round | device ms/round | gap ms/round | Notes |
+|-------|--------|---------------|-----------------|--------------|-------|
+| local-p0 | profiler-free bench + 2+1 sizing | | | | `outputs/profile/of3p_pf0708/`; gl054 wrap 128G |
+| local-p1 | in-process sweep + eager default | | | | one trunk load; compile off unless gap >30% |
+| local-p3 | `TPS_STREAM_PREFETCH` chunk prep | | | | side-stream slice while previous chunk runs |
+| local-p4 | 2-GPU `TPS_DDP_SHOOT` | | | | `scripts/run_of3p_ddp_bench.sh`; target ≥35% shoot drop |
+
 ## Phase 5: DDP row-sharding
 
 Phases 1-4 are expected to land around 9-14 s/round on one L40S. The 0.1 s/step

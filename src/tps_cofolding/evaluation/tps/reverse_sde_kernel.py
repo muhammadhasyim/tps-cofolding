@@ -26,6 +26,29 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath, stack_step_stat
 __all__ = ["ScoreTemperingReverseSDEKernel"]
 
 
+def _broadcast_tempering_scale(
+    scale: float | torch.Tensor,
+    *,
+    batch: int,
+    ref: torch.Tensor,
+) -> torch.Tensor:
+    """Per-walker tempering knob aligned with ``ref``'s batch axis."""
+    if isinstance(scale, torch.Tensor):
+        out = scale.to(device=ref.device, dtype=ref.dtype)
+        if out.ndim == 0 or out.numel() == 1:
+            return out.reshape(()).expand(batch)
+        if int(out.shape[0]) != batch:
+            raise ValueError(
+                f"tempering scale batch {int(out.shape[0])} != walker batch {batch}",
+            )
+        return out
+    return torch.full((batch,), float(scale), device=ref.device, dtype=ref.dtype)
+
+
+def _scale_for_coords(scale_b: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    return scale_b.view(-1, *([1] * (x.ndim - 1)))
+
+
 class ScoreTemperingReverseSDEKernel:
     """VE reverse-SDE Euler on any core with ``call_denoiser`` + a sigma schedule."""
 
@@ -126,12 +149,12 @@ class ScoreTemperingReverseSDEKernel:
         self,
         *,
         batch_size: int = 1,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         del noise_scale
         init = self._sample_initial_noise(int(batch_size))
-        return self.generate_suffix(init, start_step=0, score_scale=float(score_scale))
+        return self.generate_suffix(init, start_step=0, score_scale=score_scale)
 
     def _sample_initial_noise(self, batch_size: int) -> torch.Tensor:
         """Open ``batch_size`` walkers on cores that support it.
@@ -161,13 +184,15 @@ class ScoreTemperingReverseSDEKernel:
         start_step: int,
         *,
         batch_size: int | None = None,
-        score_scale: float = 1.0,
-        noise_scale: float = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        noise_scale: float | torch.Tensor = 1.0,
     ) -> TPSPath:
         del batch_size, noise_scale
         sigmas = self._sigmas()
         n_trans = len(sigmas) - 1
-        gamma = float(score_scale)
+        gamma_b = _broadcast_tempering_scale(
+            score_scale, batch=int(x_k.shape[0]), ref=x_k,
+        )
         sigma_max, sigma_min = self.tempering_window()
 
         traj = [x_k]
@@ -192,6 +217,7 @@ class ScoreTemperingReverseSDEKernel:
             )
             d = c * h * s
             mu_base = x + h * s
+            gamma = _scale_for_coords(gamma_b, x)
             mu_gamma = mu_base + (gamma - 1.0) * d
             z = torch.randn_like(x)
             x_next = mu_gamma + math.sqrt(max(h, 0.0)) * z

@@ -38,6 +38,7 @@
 #
 # Array layout (see TABLE below):
 #   0-2  chignolin  iid  Boltz  stochastic_heun    32 /  64 / 128 steps
+#   6    chignolin  iid  Boltz  stochastic_heun   256 steps (64 vs 128 failed)
 #   3-5  PF0708     iid  OF3p   reverse_sde_euler 100 / 200 / 400 steps
 #
 # The OF3p half is deliberately NOT in the default --array range: its round
@@ -75,6 +76,7 @@ TABLE=(
   "pf0708_s100|data/campaigns/studies/ablation_5x11/oneopes_confornets_PF0708_iid.yaml|100|of3p|60|pf0708"
   "pf0708_s200|data/campaigns/studies/ablation_5x11/oneopes_confornets_PF0708_iid.yaml|200|of3p|60|pf0708"
   "pf0708_s400|data/campaigns/studies/ablation_5x11/oneopes_confornets_PF0708_iid.yaml|400|of3p|60|pf0708"
+  "chignolin_s256|data/campaigns/studies/ablation_5x11/oneopes_chignolin_iid.yaml|256|default|150|chignolin"
 )
 
 CELL_INDEX="${CELL_INDEX:-${SLURM_ARRAY_TASK_ID:?set SLURM_ARRAY_TASK_ID or CELL_INDEX}}"
@@ -84,6 +86,8 @@ if (( CELL_INDEX < 0 || CELL_INDEX >= ${#TABLE[@]} )); then
 fi
 IFS='|' read -r LABEL CELL_YAML N_STEPS PIXI_ENV N_ROUNDS REPORT_SUBDIR <<< "${TABLE[${CELL_INDEX}]}"
 
+N_STEPS="${N_STEPS_OVERRIDE:-${N_STEPS}}"
+LABEL="${LABEL_OVERRIDE:-${LABEL}}"
 N_ROUNDS="${N_ROUNDS_OVERRIDE:-${N_ROUNDS}}"
 REPORT_DIR="${REPORT_ROOT:-outputs/gates/sde_convergence}/${REPORT_SUBDIR}"
 # One seed for the whole ladder. Different draws per step count would confound

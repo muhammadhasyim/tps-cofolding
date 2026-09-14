@@ -68,6 +68,7 @@ def build_of3p_session_from_modules(
         has_explicit_hydrogens=False,
     )
     keys = backend_atom_keys or getattr(conditioning, "backend_atom_keys", None)
+    boltz = boltz_atom_keys if boltz_atom_keys is not None else keys
     topology = backend_all_atom_topology or getattr(
         conditioning, "backend_all_atom_topology", None,
     )
@@ -76,6 +77,6 @@ def build_of3p_session_from_modules(
         capability=cap,
         n_atoms=n,
         backend_atom_keys=keys,
-        boltz_atom_keys=boltz_atom_keys,
+        boltz_atom_keys=boltz,
         backend_all_atom_topology=topology,
     )

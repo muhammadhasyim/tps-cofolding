@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 
 import pytest
+import torch
 
 from tps_cofolding.evaluation.tps import replica_exchange as rex
 from tps_cofolding.evaluation.tps.phase_timing import phase_timing_enabled
@@ -97,3 +98,35 @@ def test_chunk_warning_fires_only_once(monkeypatch, caplog) -> None:
         _count_suffix_calls(12)
         _count_suffix_calls(12)
     assert caplog.text.count("generate_suffix chunks") == 1
+
+
+def test_chunked_suffix_uses_per_chunk_row_offset(monkeypatch) -> None:
+    """Chunk i must draw from global_row_offset = i * cap, not reuse 0."""
+    from tps_cofolding.evaluation.tps.kernel import TPSPath
+    from tps_cofolding.evaluation.tps.replica_exchange import _generate_suffix_chunked
+    from tps_cofolding.evaluation.tps.row_rng import current_row_rng_offset
+
+    monkeypatch.setenv("TPS_CROSS_REPLICA_SHOOT_BATCH", "2")
+    offsets: list[int | None] = []
+
+    class _OffsetKernel:
+        device = torch.device("cpu")
+
+        def generate_suffix(self, x_k, start_step, **kwargs):
+            del start_step, kwargs
+            offsets.append(current_row_rng_offset())
+            batch = int(x_k.shape[0])
+            traj = torch.stack([x_k, x_k], dim=0)
+            return TPSPath(trajectory=traj, sigmas=torch.tensor([1.0, 0.5]))
+
+    x = torch.zeros(4, 1, 3)
+    _generate_suffix_chunked(
+        _OffsetKernel(),
+        x,
+        start_step=0,
+        score_scale=torch.ones(4),
+        noise_scale=torch.ones(4),
+        mc_step=3,
+        master_seed=99,
+    )
+    assert offsets == [0, 2]

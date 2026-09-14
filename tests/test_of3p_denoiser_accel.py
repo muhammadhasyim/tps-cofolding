@@ -86,6 +86,22 @@ def test_bucket_ladder_matches_the_boltz_halving_ladder() -> None:
     assert accel.compile_batch_buckets == (19, 37, 74, 148)
 
 
+def test_fixed_pad_collapses_a_round_onto_one_module_shape() -> None:
+    """Plan 1c: a fixed pad presents one static batch to the denoiser."""
+    padded, module = _accel(compile_batch_pad=16, compile_batch_buckets=1)
+    with torch.inference_mode():
+        for batch in (5, 9, 13, 2, 16):
+            out = padded(x_noisy=torch.randn(batch, 8, 3), t_hat=0.5)
+            assert out.shape[0] == batch
+    assert {size for size, _dtype in module.calls} == {16}
+
+    unpadded, raw = _accel()
+    with torch.inference_mode():
+        for batch in (5, 9, 13, 2, 16):
+            unpadded(x_noisy=torch.randn(batch, 8, 3), t_hat=0.5)
+    assert {size for size, _dtype in raw.calls} == {5, 9, 13, 2, 16}
+
+
 def test_a_single_bucket_is_just_the_pad() -> None:
     accel, _ = _accel(compile_batch_pad=148, compile_batch_buckets=1)
     assert accel.compile_batch_buckets == (148,)
@@ -255,6 +271,16 @@ def test_env_vars_supply_the_batch_pad(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.compile_batch_buckets == 3
 
 
+def test_env_var_can_override_campaign_compile_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    campaign = {"system": {"boltz_compile": True}}
+    monkeypatch.setenv("TPS_OF3P_COMPILE", "0")
+    assert OF3pAccelConfig.from_campaign(campaign).compile_model is False
+    monkeypatch.setenv("TPS_OF3P_COMPILE", "1")
+    assert OF3pAccelConfig.from_campaign({}).compile_model is True
+
+
 def test_explicit_dtype_string_is_validated() -> None:
     with pytest.raises(ValueError, match="of3p_inference_dtype"):
         OF3pAccelConfig.from_campaign(
@@ -324,6 +350,33 @@ def test_trunk_rejects_a_non_config_accel_entry() -> None:
 
     assert hasattr(trunk, "OF3pAccelConfig")
     assert hasattr(trunk, "OF3pDenoiserAccel")
+
+
+def test_trunk_reuse_cache_returns_loaded_modules_without_reimport(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """In-process shoot-batch sweeps must load the expensive trunk once."""
+    from tps_cofolding.backends.of3p import trunk
+
+    query = tmp_path / "query.json"
+    query.write_text("{}", encoding="utf-8")
+    checkpoint = tmp_path / "weights.pt"
+    checkpoint.write_bytes(b"x")
+    cfg = {"num_recycles": 3}
+    key = trunk._trunk_cache_key(query, checkpoint, "cpu", cfg)
+    cached = (object(), object(), 17)
+    trunk._TRUNK_CACHE[key] = cached
+    monkeypatch.setenv("TPS_OF3P_REUSE_TRUNK", "1")
+    try:
+        assert trunk.load_of3p_trunk_and_conditioning(
+            query_json=query,
+            checkpoint=checkpoint,
+            device="cpu",
+            cfg=cfg,
+        ) is cached
+    finally:
+        trunk._TRUNK_CACHE.clear()
 
 
 def test_kernel_builder_threads_compile_flags_to_the_session(

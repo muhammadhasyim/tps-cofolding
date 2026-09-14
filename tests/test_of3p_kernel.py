@@ -59,6 +59,26 @@ def test_factory_of3p_registration() -> None:
     assert path.sigmas.shape[0] == path.trajectory.shape[0]
 
 
+def test_factory_of3p_accepts_backend_keys_only() -> None:
+    """ConforNet sessions may lack boltz_prep topo; backend keys suffice."""
+    keys = [("A", i + 1, "CA") for i in range(4)]
+    cond = OF3pConditioning(
+        batch={},
+        s_inputs=torch.zeros(1, 4),
+        s=torch.zeros(1, 4),
+        z=torch.zeros(1, 4, 4),
+        n_atoms=4,
+    )
+    session = build_of3p_session_from_modules(
+        lambda **kwargs: kwargs["x_noisy"] * 0.97,
+        cond,
+        backend_atom_keys=keys,
+    )
+    assert session.boltz_atom_keys == keys
+    kernel = build_tps_kernel_from_session(session, "of3p", n_sde_steps=2)
+    assert kernel.generate_path(batch_size=1).trajectory.shape[-2] == 4
+
+
 def test_resolve_cli_backend_of3p() -> None:
     assert resolve_cli_backend(backend="of3p") == "of3p"
     assert resolve_cli_backend(backend="openfold3") == "of3p"

@@ -7,7 +7,13 @@ import pytest
 from sweep_of3p_shoot_batch import (
     CAMPAIGN_ROUNDS,
     QOS_WALL_HOURS,
+    _benchmark_environment,
+    _benchmark_command,
+    _summary_row,
+    _temporary_environment,
     campaign_hours,
+    main,
+    parse_args,
     recommend,
 )
 
@@ -63,3 +69,116 @@ def test_no_recommendation_when_nothing_ran() -> None:
     rows = [{"shoot_batch": 148, "error": "out of memory", "returncode": 1, "tail": []}]
     assert recommend(rows) is None
     assert recommend([]) is None
+
+
+def test_sizing_defaults_are_short_and_profiler_free() -> None:
+    args = parse_args([])
+    assert args.rounds == 2
+    assert args.warmup == 1
+    command = _benchmark_command(args, batch=8, out_dir=args.report_dir / "b8")
+    assert "--no-profiler" in command
+    assert "--collect-replica0-interval" in command
+    collect_idx = command.index("--collect-replica0-interval")
+    assert command[collect_idx + 1] == "10"
+    dump_idx = command.index("--structure-dump-interval")
+    assert command[dump_idx + 1] == "4"
+
+
+def test_full_confirmation_budget_is_explicit() -> None:
+    args = parse_args([])
+    assert args.confirm_rounds == 5
+    assert args.confirm_warmup == 3
+
+
+def test_in_process_sweep_is_opt_in() -> None:
+    assert parse_args([]).in_process is False
+    assert parse_args(["--in-process"]).in_process is True
+
+
+def test_temporary_environment_restores_previous_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TPS_CROSS_REPLICA_SHOOT_BATCH", "old")
+    with _temporary_environment(
+        {"TPS_CROSS_REPLICA_SHOOT_BATCH": "148", "TPS_OF3P_REUSE_TRUNK": "1"},
+    ):
+        import os
+
+        assert os.environ["TPS_CROSS_REPLICA_SHOOT_BATCH"] == "148"
+        assert os.environ["TPS_OF3P_REUSE_TRUNK"] == "1"
+    assert os.environ["TPS_CROSS_REPLICA_SHOOT_BATCH"] == "old"
+    assert "TPS_OF3P_REUSE_TRUNK" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("mode", "compile_flag", "compile_pad"),
+    [("eager", "0", ""), ("compiled", "1", "148")],
+)
+def test_candidate_uses_one_static_batch_shape(
+    mode: str,
+    compile_flag: str,
+    compile_pad: str,
+) -> None:
+    args = parse_args(["--compile-mode", mode])
+    env = _benchmark_environment(args, batch=148)
+    assert env["TPS_CROSS_REPLICA_SHOOT_BATCH"] == "148"
+    assert env["TPS_COMPILE_BATCH_PAD"] == compile_pad
+    assert env["TPS_COMPILE_BATCH_BUCKETS"] == "4"
+    assert env["TPS_OF3P_COMPILE"] == compile_flag
+
+
+def test_summary_row_reports_launch_gap(tmp_path) -> None:
+    summary = tmp_path / "summary.json"
+    summary.write_text(
+        """{
+          "wall_ms_per_round": 100.0,
+          "device_ms_per_round": 80.0,
+          "gpu_busy_fraction": 0.8,
+          "launch_gap_ms_per_round": 20.0,
+          "peak_alloc_gib": 4.0,
+          "peak_reserved_gib": 5.0,
+          "kernels_per_round": 10.0
+        }
+        """,
+        encoding="utf-8",
+    )
+    row = _summary_row(148, summary)
+    assert row["launch_gap_ms_per_round"] == 20.0
+    assert row["gpu_busy_fraction"] == 0.8
+
+
+def test_in_process_oom_retries_in_subprocess(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """A CUDA OOM in the shared process must not end the sweep."""
+    import sweep_of3p_shoot_batch as sweep
+
+    calls: list[str] = []
+
+    def fake_in_process(args, batch, **kwargs):
+        del args, kwargs
+        calls.append(f"in:{batch}")
+        return {
+            "shoot_batch": batch,
+            "error": "out of memory",
+            "returncode": 1,
+            "tail": [],
+        }
+
+    def fake_subprocess(args, batch, **kwargs):
+        del args, kwargs
+        calls.append(f"sub:{batch}")
+        return _row(batch, 400.0)
+
+    monkeypatch.setattr(sweep, "run_one_in_process", fake_in_process)
+    monkeypatch.setattr(sweep, "run_one", fake_subprocess)
+    yaml_path = tmp_path / "cell.yaml"
+    yaml_path.write_text("system: {}\n", encoding="utf-8")
+    rc = main([
+        "sweep",
+        "--in-process",
+        "--no-confirm-best",
+        "--batches", "8",
+        "--report-dir", str(tmp_path / "report"),
+        "--yaml", str(yaml_path),
+    ])
+    assert rc == 0
+    assert calls == ["in:8", "sub:8"]

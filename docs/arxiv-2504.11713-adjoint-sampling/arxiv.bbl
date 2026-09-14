@@ -1,0 +1,460 @@
+\begin{thebibliography}{90}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Akhound-Sadegh et~al.(2024)Akhound-Sadegh, Rector-Brooks, Bose, Mittal, Lemos, Liu, Sendera, Ravanbakhsh, Gidel, Bengio, et~al.]{akhounditerated}
+Tara Akhound-Sadegh, Jarrid Rector-Brooks, Joey Bose, Sarthak Mittal, Pablo Lemos, Cheng-Hao Liu, Marcin Sendera, Siamak Ravanbakhsh, Gauthier Gidel, Yoshua Bengio, et~al.
+\newblock Iterated denoising energy matching for sampling from boltzmann densities.
+\newblock In \emph{Forty-first International Conference on Machine Learning}, 2024.
+
+\bibitem[Albergo and Vanden-Eijnden(2024)]{albergo2024nets}
+Michael~S Albergo and Eric Vanden-Eijnden.
+\newblock Nets: A non-equilibrium transport sampler.
+\newblock \emph{arXiv preprint arXiv:2410.02711}, 2024.
+
+\bibitem[Albergo et~al.(2019)Albergo, Kanwar, and Shanahan]{albergo2019flow}
+Michael~S Albergo, Gurtej Kanwar, and Phiala~E Shanahan.
+\newblock Flow-based generative models for markov chain monte carlo in lattice field theory.
+\newblock \emph{Physical Review D}, 100\penalty0 (3):\penalty0 034515, 2019.
+
+\bibitem[Albergo et~al.(2023)Albergo, Boffi, and Vanden-Eijnden]{albergo2023stochastic}
+Michael~S Albergo, Nicholas~M Boffi, and Eric Vanden-Eijnden.
+\newblock Stochastic interpolants: A unifying framework for flows and diffusions.
+\newblock \emph{arXiv preprint arXiv:2303.08797}, 2023.
+
+\bibitem[Arbel et~al.(2021)Arbel, Matthews, and Doucet]{arbel2021annealed}
+Michael Arbel, Alex Matthews, and Arnaud Doucet.
+\newblock Annealed flow transport monte carlo.
+\newblock In \emph{International Conference on Machine Learning}, pages 318--330. PMLR, 2021.
+
+\bibitem[Axelrod and Gomez-Bombarelli(2022)]{axelrod2022geom}
+Simon Axelrod and Rafael Gomez-Bombarelli.
+\newblock Geom, energy-annotated molecular conformations for property prediction and molecular generation.
+\newblock \emph{Scientific Data}, 9\penalty0 (1):\penalty0 185, 2022.
+
+\bibitem[Batatia et~al.(2022)Batatia, Kovacs, Simm, Ortner, and Cs{\'a}nyi]{batatia2022mace}
+Ilyes Batatia, David~P Kovacs, Gregor Simm, Christoph Ortner, and G{\'a}bor Cs{\'a}nyi.
+\newblock Mace: Higher order equivariant message passing neural networks for fast and accurate force fields.
+\newblock \emph{Advances in neural information processing systems}, 35:\penalty0 11423--11436, 2022.
+
+\bibitem[Bellman(1957)]{bellman1957}
+Richard Bellman.
+\newblock \emph{Dynamic programming}.
+\newblock Princeton Landmarks in Mathematics. Princeton University Press, Princeton, NJ, 2010., 1957.
+
+\bibitem[Bengio et~al.(2023)Bengio, Lahlou, Deleu, Hu, Tiwari, and Bengio]{bengio2023gflownet}
+Yoshua Bengio, Salem Lahlou, Tristan Deleu, Edward~J Hu, Mo~Tiwari, and Emmanuel Bengio.
+\newblock Gflownet foundations.
+\newblock \emph{Journal of Machine Learning Research}, 24\penalty0 (210):\penalty0 1--55, 2023.
+
+\bibitem[Berner et~al.(2023)Berner, Richter, and Ullrich]{berner2023optimal}
+Julius Berner, Lorenz Richter, and Karen Ullrich.
+\newblock An optimal control perspective on diffusion-based generative modeling.
+\newblock \emph{arXiv preprint arXiv:2211.01364}, 2023.
+
+\bibitem[Bryson and Ho(1969)]{BrysonHo69}
+A.~E. Bryson and Y.~C. Ho.
+\newblock \emph{Applied Optimal Control}.
+\newblock Blaisdell, 1969.
+
+\bibitem[Chen et~al.(2024{\natexlab{a}})Chen, Richter, Berner, Blessing, Neumann, and Anandkumar]{chen2024sequential}
+Junhua Chen, Lorenz Richter, Julius Berner, Denis Blessing, Gerhard Neumann, and Anima Anandkumar.
+\newblock Sequential controlled langevin diffusions.
+\newblock \emph{arXiv preprint arXiv:2412.07081}, 2024{\natexlab{a}}.
+
+\bibitem[Chen et~al.(2018)Chen, Rubanova, Bettencourt, and Duvenaud]{chen2018neural}
+Ricky T.~Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David~K Duvenaud.
+\newblock Neural ordinary differential equations.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~31. Curran Associates, Inc., 2018.
+
+\bibitem[Chen et~al.(2024{\natexlab{b}})Chen, Goldstein, Hua, Albergo, Boffi, and Vanden-Eijnden]{chen2024probabilistic}
+Yifan Chen, Mark Goldstein, Mengjian Hua, Michael~S Albergo, Nicholas~M Boffi, and Eric Vanden-Eijnden.
+\newblock Probabilistic forecasting with stochastic interpolants and follmer processes.
+\newblock \emph{arXiv preprint arXiv:2403.13724}, 2024{\natexlab{b}}.
+
+\bibitem[Chen et~al.(2016)Chen, Georgiou, and Pavon]{chen2016relation}
+Yongxin Chen, Tryphon~T Georgiou, and Michele Pavon.
+\newblock On the relation between optimal transport and schr{\"o}dinger bridges: A stochastic control viewpoint.
+\newblock \emph{Journal of Optimization Theory and Applications}, 169:\penalty0 671--691, 2016.
+
+\bibitem[Dai~Pra(1991)]{daipra91}
+Paolo Dai~Pra.
+\newblock A stochastic control approach to reciprocal diffusion processes.
+\newblock \emph{Applied mathematics and Optimization}, 23\penalty0 (1):\penalty0 313--329, 1991.
+
+\bibitem[De~Bortoli et~al.(2022)De~Bortoli, Mathieu, Hutchinson, Thornton, Teh, and Doucet]{de2022riemannian}
+Valentin De~Bortoli, Emile Mathieu, Michael Hutchinson, James Thornton, Yee~Whye Teh, and Arnaud Doucet.
+\newblock Riemannian score-based generative modelling.
+\newblock \emph{Advances in Neural Information Processing Systems}, 35:\penalty0 2406--2422, 2022.
+
+\bibitem[De~Bortoli et~al.(2024)De~Bortoli, Hutchinson, Wirnsberger, and Doucet]{de2024target}
+Valentin De~Bortoli, Michael Hutchinson, Peter Wirnsberger, and Arnaud Doucet.
+\newblock Target score matching.
+\newblock \emph{arXiv preprint arXiv:2402.08667}, 2024.
+
+\bibitem[Del~Moral et~al.(2006)Del~Moral, Doucet, and Jasra]{del2006sequential}
+Pierre Del~Moral, Arnaud Doucet, and Ajay Jasra.
+\newblock Sequential monte carlo samplers.
+\newblock \emph{Journal of the Royal Statistical Society Series B: Statistical Methodology}, 68\penalty0 (3):\penalty0 411--436, 2006.
+
+\bibitem[Diez et~al.(2024)Diez, Atance, Engkvist, and Olsson]{diez2024generation}
+Juan~Viguera Diez, Sara~Romeo Atance, Ola Engkvist, and Simon Olsson.
+\newblock Generation of conformational ensembles of small molecules via surrogate model-assisted molecular dynamics.
+\newblock \emph{Machine Learning: Science and Technology}, 5\penalty0 (2):\penalty0 025010, 2024.
+
+\bibitem[Domingo-Enrich et~al.(2024)Domingo-Enrich, Drozdzal, Karrer, and Chen]{domingoenrich2024adjoint}
+Carles Domingo-Enrich, Michal Drozdzal, Brian Karrer, and Ricky T.~Q. Chen.
+\newblock Adjoint matching: Fine-tuning flow and diffusion generative models with memoryless stochastic optimal control, 2024.
+\newblock \url{https://arxiv.org/abs/2409.08861}.
+
+\bibitem[Eastman et~al.(2023)Eastman, Behara, Dotson, Galvelis, Herr, Horton, Mao, Chodera, Pritchard, Wang, et~al.]{eastman2023spice}
+Peter Eastman, Pavan~Kumar Behara, David~L Dotson, Raimondas Galvelis, John~E Herr, Josh~T Horton, Yuezhi Mao, John~D Chodera, Benjamin~P Pritchard, Yuanqing Wang, et~al.
+\newblock Spice, a dataset of drug-like molecules and peptides for training machine learning potentials.
+\newblock \emph{Scientific Data}, 10\penalty0 (1):\penalty0 11, 2023.
+
+\bibitem[Fleming and Rishel(2012)]{fleming2012deterministic}
+W.H. Fleming and R.W. Rishel.
+\newblock \emph{Deterministic and Stochastic Optimal Control}.
+\newblock Stochastic Modelling and Applied Probability. Springer New York, 2012.
+
+\bibitem[F{\"o}llmer(2005)]{follmer2005entropy}
+Hans F{\"o}llmer.
+\newblock An entropy approach to the time reversal of diffusion processes.
+\newblock In \emph{Stochastic Differential Systems Filtering and Control: Proceedings of the IFIP-WG 7/1 Working Conference Marseille-Luminy, France, March 12--17, 1984}, pages 156--163. Springer, 2005.
+
+\bibitem[Friede et~al.(2024)Friede, H{\"o}lzer, Ehlert, and Grimme]{friede2024dxtb}
+Marvin Friede, Christian H{\"o}lzer, Sebastian Ehlert, and Stefan Grimme.
+\newblock dxtb—an efficient and fully differentiable framework for extended tight-binding.
+\newblock \emph{The Journal of Chemical Physics}, 161\penalty0 (6), 2024.
+
+\bibitem[Fu et~al.(2025)Fu, Wood, Barroso-Luque, Levine, Gao, Dzamba, and Zitnick]{fu2025learning}
+Xiang Fu, Brandon~M Wood, Luis Barroso-Luque, Daniel~S Levine, Meng Gao, Misko Dzamba, and C~Lawrence Zitnick.
+\newblock Learning smooth and expressive interatomic potentials for physical property prediction.
+\newblock \emph{arXiv preprint arXiv:2502.12147}, 2025.
+
+\bibitem[Gabri{\'{e} } et~al.(2022)Gabri{\'{e} }, Rotskoff, and Vanden-Eijnden]{gabrie2022adaptive}
+Marylou Gabri{\'{e} }, Grant~M. Rotskoff, and Eric Vanden-Eijnden.
+\newblock Adaptive monte carlo augmented with normalizing flows.
+\newblock \emph{Proceedings of the National Academy of Sciences}, 119\penalty0 (10), mar 2022.
+
+\bibitem[Ganea et~al.(2021)Ganea, Pattanaik, Coley, Barzilay, Jensen, Green, and Jaakkola]{ganea2021geomol}
+Octavian Ganea, Lagnajit Pattanaik, Connor Coley, Regina Barzilay, Klavs Jensen, William Green, and Tommi Jaakkola.
+\newblock Geomol: Torsional geometric generation of molecular 3d conformer ensembles.
+\newblock \emph{Advances in Neural Information Processing Systems}, 34:\penalty0 13757--13769, 2021.
+
+\bibitem[Geiger and Smidt(2022)]{geiger2022e3nn}
+Mario Geiger and Tess Smidt.
+\newblock e3nn: Euclidean neural networks, 2022.
+\newblock \url{https://arxiv.org/abs/2207.09453}.
+
+\bibitem[Geiger et~al.(2022)Geiger, Smidt, M., Miller, Boomsma, Dice, Lapchevskyi, Weiler, Tyszkiewicz, Batzner, Madisetti, Uhrin, Frellsen, Jung, Sanborn, Wen, Rackers, Rød, and Bailey]{e3nn_software}
+Mario Geiger, Tess Smidt, Alby M., Benjamin~Kurt Miller, Wouter Boomsma, Bradley Dice, Kostiantyn Lapchevskyi, Maurice Weiler, Michał Tyszkiewicz, Simon Batzner, Dylan Madisetti, Martin Uhrin, Jes Frellsen, Nuri Jung, Sophia Sanborn, Mingjian Wen, Josh Rackers, Marcel Rød, and Michael Bailey.
+\newblock Euclidean neural networks: e3nn, April 2022.
+\newblock \url{https://doi.org/10.5281/zenodo.6459381}.
+
+\bibitem[Grimme et~al.(2017)Grimme, Bannwarth, and Shushkov]{grimme2017robust}
+Stefan Grimme, Christoph Bannwarth, and Philip Shushkov.
+\newblock A robust and accurate tight-binding quantum chemical method for structures, vibrational frequencies, and noncovalent interactions of large molecular systems parametrized for all spd-block elements (z= 1--86).
+\newblock \emph{Journal of chemical theory and computation}, 13\penalty0 (5):\penalty0 1989--2009, 2017.
+
+\bibitem[Hassan et~al.(2024)Hassan, Shenoy, Lee, Stark, Thaler, and Beaini]{hassanflow}
+Majdi Hassan, Nikhil Shenoy, Jungyoon Lee, Hannes Stark, Stephan Thaler, and Dominique Beaini.
+\newblock Et-flow: Equivariant flow-matching for molecular conformer generation.
+\newblock In \emph{The Thirty-eighth Annual Conference on Neural Information Processing Systems}, 2024.
+
+\bibitem[He et~al.(2025)He, Du, Vargas, Zhang, Padhy, OuYang, Gomes, and Hern{\'a}ndez-Lobato]{he2025no}
+Jiajun He, Yuanqi Du, Francisco Vargas, Dinghuai Zhang, Shreyas Padhy, RuiKang OuYang, Carla Gomes, and Jos{\'e}~Miguel Hern{\'a}ndez-Lobato.
+\newblock No trick, no treat: Pursuits and challenges towards simulation-free training of neural samplers.
+\newblock \emph{arXiv preprint arXiv:2502.06685}, 2025.
+
+\bibitem[Ho et~al.(2020)Ho, Jain, and Abbeel]{ho2020denoising}
+Jonathan Ho, Ajay Jain, and Pieter Abbeel.
+\newblock Denoising diffusion probabilistic models.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~33. Curran Associates, Inc., 2020.
+
+\bibitem[Holderrieth et~al.(2025)Holderrieth, Albergo, and Jaakkola]{holderrieth2025leaps}
+Peter Holderrieth, Michael~S Albergo, and Tommi Jaakkola.
+\newblock {LEAPS}: A discrete neural sampler via locally equivariant networks.
+\newblock \emph{arXiv preprint arXiv:2502.10843}, 2025.
+
+\bibitem[Hua et~al.(2024)Hua, Lauri{\`e}re, and Vanden-Eijnden]{hua2024simulation}
+Mengjian Hua, Matthieu Lauri{\`e}re, and Eric Vanden-Eijnden.
+\newblock A simulation-free deep learning approach to stochastic optimal control.
+\newblock \emph{arXiv preprint arXiv:2410.05163}, 2024.
+
+\bibitem[Huang et~al.(2022)Huang, Aghajohari, Bose, Panangaden, and Courville]{huang2022riemannian}
+Chin-Wei Huang, Milad Aghajohari, Joey Bose, Prakash Panangaden, and Aaron~C Courville.
+\newblock Riemannian diffusion models.
+\newblock \emph{Advances in Neural Information Processing Systems}, 35:\penalty0 2750--2761, 2022.
+
+\bibitem[Jing et~al.(2022)Jing, Corso, Chang, Barzilay, and Jaakkola]{jing2022torsional}
+Bowen Jing, Gabriele Corso, Jeffrey Chang, Regina Barzilay, and Tommi Jaakkola.
+\newblock Torsional diffusion for molecular conformer generation.
+\newblock \emph{Advances in Neural Information Processing Systems}, 35:\penalty0 24240--24253, 2022.
+
+\bibitem[Kappen(2005)]{kappen2005path}
+H~J Kappen.
+\newblock Path integrals and symmetry breaking for optimal control theory.
+\newblock \emph{Journal of Statistical Mechanics: Theory and Experiment}, 2005\penalty0 (11), nov 2005.
+
+\bibitem[Karras et~al.(2022)Karras, Aittala, Aila, and Laine]{karras2022elucidating}
+Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine.
+\newblock Elucidating the design space of diffusion-based generative models.
+\newblock \emph{Advances in neural information processing systems}, 35:\penalty0 26565--26577, 2022.
+
+\bibitem[Klein et~al.(2024{\natexlab{a}})Klein, Foong, Fjelde, Mlodozeniec, Brockschmidt, Nowozin, No{\'e}, and Tomioka]{klein2024timewarp}
+Leon Klein, Andrew Foong, Tor Fjelde, Bruno Mlodozeniec, Marc Brockschmidt, Sebastian Nowozin, Frank No{\'e}, and Ryota Tomioka.
+\newblock Timewarp: Transferable acceleration of molecular dynamics by learning time-coarsened dynamics.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36, 2024{\natexlab{a}}.
+
+\bibitem[Klein et~al.(2024{\natexlab{b}})Klein, Kr{\"a}mer, and No{\'e}]{klein2024equivariant}
+Leon Klein, Andreas Kr{\"a}mer, and Frank No{\'e}.
+\newblock Equivariant flow matching.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36, 2024{\natexlab{b}}.
+
+\bibitem[K{\"o}hler et~al.(2020)K{\"o}hler, Klein, and No{\'e}]{kohler2020equivariant}
+Jonas K{\"o}hler, Leon Klein, and Frank No{\'e}.
+\newblock Equivariant flows: exact likelihood generative learning for symmetric densities.
+\newblock In \emph{International conference on machine learning}, pages 5361--5370. PMLR, 2020.
+
+\bibitem[K{\"o}hler et~al.(2023)K{\"o}hler, Invernizzi, De~Haan, and No{\'e}]{kohler2023rigid}
+Jonas K{\"o}hler, Michele Invernizzi, Pim De~Haan, and Frank No{\'e}.
+\newblock Rigid body flows for sampling molecular crystal structures.
+\newblock In \emph{International Conference on Machine Learning}, pages 17301--17326. PMLR, 2023.
+
+\bibitem[Kondor et~al.(2018)Kondor, Lin, and Trivedi]{kondor2018clebschgordannets}
+Risi Kondor, Zhen Lin, and Shubhendu Trivedi.
+\newblock Clebsch-gordan nets: a fully fourier space spherical convolutional neural network, 2018.
+\newblock \url{https://arxiv.org/abs/1806.09231}.
+
+\bibitem[Kov{\'a}cs et~al.(2023)Kov{\'a}cs, Moore, Browning, Batatia, Horton, Kapil, Witt, Magd{\u{a}}u, Cole, and Cs{\'a}nyi]{kovacs2023mace}
+D{\'a}vid~P{\'e}ter Kov{\'a}cs, J~Harry Moore, Nicholas~J Browning, Ilyes Batatia, Joshua~T Horton, Venkat Kapil, William~C Witt, Ioan-Bogdan Magd{\u{a}}u, Daniel~J Cole, and G{\'a}bor Cs{\'a}nyi.
+\newblock Mace-off23: Transferable machine learning force fields for organic molecules.
+\newblock \emph{arXiv preprint arXiv:2312.15211}, 2023.
+
+\bibitem[Lahlou et~al.(2023)Lahlou, Deleu, Lemos, Zhang, Volokhova, Hern{\'a}ndez-Garc{\i}a, Ezzine, Bengio, and Malkin]{lahlou2023theory}
+Salem Lahlou, Tristan Deleu, Pablo Lemos, Dinghuai Zhang, Alexandra Volokhova, Alex Hern{\'a}ndez-Garc{\i}a, L{\'e}na~N{\'e}hale Ezzine, Yoshua Bengio, and Nikolay Malkin.
+\newblock A theory of continuous generative flow networks.
+\newblock In \emph{International Conference on Machine Learning}, pages 18269--18300. PMLR, 2023.
+
+\bibitem[Landrum(2013)]{landrum2013rdkit}
+Greg Landrum.
+\newblock Rdkit documentation.
+\newblock \emph{Release}, 1\penalty0 (1-79):\penalty0 4, 2013.
+
+\bibitem[Lipman et~al.(2023)Lipman, Chen, Ben-Hamu, Nickel, and Le]{lipman2023flow}
+Yaron Lipman, Ricky T.~Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matthew Le.
+\newblock Flow matching for generative modeling.
+\newblock In \emph{The Eleventh International Conference on Learning Representations}, 2023.
+
+\bibitem[Liu et~al.(2023)Liu, Vahdat, Huang, Theodorou, Nie, and Anandkumar]{liu20232}
+Guan-Horng Liu, Arash Vahdat, De-An Huang, Evangelos~A Theodorou, Weili Nie, and Anima Anandkumar.
+\newblock I$^{2}$sb: Image-to-image schr$\backslash$" odinger bridge.
+\newblock \emph{arXiv preprint arXiv:2302.05872}, 2023.
+
+\bibitem[Liu et~al.(2024)Liu, Lipman, Nickel, Karrer, Theodorou, and Chen]{liu2023generalized}
+Guan-Horng Liu, Yaron Lipman, Maximilian Nickel, Brian Karrer, Evangelos Theodorou, and Ricky T.~Q. Chen.
+\newblock Generalized schr\"odinger bridge matching.
+\newblock In \emph{The Twelfth International Conference on Learning Representations}, 2024.
+
+\bibitem[Ma et~al.(2024)Ma, Goldstein, Albergo, Boffi, Vanden-Eijnden, and Xie]{ma2024sit}
+Nanye Ma, Mark Goldstein, Michael~S Albergo, Nicholas~M Boffi, Eric Vanden-Eijnden, and Saining Xie.
+\newblock Sit: Exploring flow and diffusion-based generative models with scalable interpolant transformers.
+\newblock In \emph{European Conference on Computer Vision}, pages 23--40. Springer, 2024.
+
+\bibitem[Malkin et~al.(2023)Malkin, Jain, Bengio, Sun, and Bengio]{malkin2023trajectory}
+Nikolay Malkin, Moksh Jain, Emmanuel Bengio, Chen Sun, and Yoshua Bengio.
+\newblock Trajectory balance: Improved credit assignment in gflownets.
+\newblock \emph{arXiv preprint arXiv:2201.13259}, 2023.
+
+\bibitem[Matthews et~al.(2022)Matthews, Arbel, Rezende, and Doucet]{matthews2022continual}
+Alex Matthews, Michael Arbel, Danilo~Jimenez Rezende, and Arnaud Doucet.
+\newblock Continual repeated annealed flow transport monte carlo.
+\newblock In \emph{International Conference on Machine Learning}, pages 15196--15219. PMLR, 2022.
+
+\bibitem[Midgley et~al.(2024)Midgley, Stimper, Antor{\'a}n, Mathieu, Sch{\"o}lkopf, and Hern{\'a}ndez-Lobato]{midgley2024se}
+Laurence Midgley, Vincent Stimper, Javier Antor{\'a}n, Emile Mathieu, Bernhard Sch{\"o}lkopf, and Jos{\'e}~Miguel Hern{\'a}ndez-Lobato.
+\newblock {SE}(3) equivariant augmented coupling flows.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36, 2024.
+
+\bibitem[Midgley et~al.(2023)Midgley, Stimper, Simm, Sch{\"o}lkopf, and Hern{\'a}ndez-Lobato]{midgley2022flow}
+Laurence~Illing Midgley, Vincent Stimper, Gregor~NC Simm, Bernhard Sch{\"o}lkopf, and Jos{\'e}~Miguel Hern{\'a}ndez-Lobato.
+\newblock Flow annealed importance sampling bootstrap.
+\newblock In \emph{The Twelfth International Conference on Learning Representations: ICLR 2024}, 2023.
+
+\bibitem[Miller et~al.(2020)Miller, Geiger, Smidt, and No{\'e}]{miller2020relevance}
+Benjamin~Kurt Miller, Mario Geiger, Tess~E Smidt, and Frank No{\'e}.
+\newblock Relevance of rotationally equivariant convolutions for predicting molecular properties.
+\newblock \emph{arXiv preprint arXiv:2008.08461}, 2020.
+
+\bibitem[Neal(2001)]{neal2001annealed}
+Radford~M Neal.
+\newblock Annealed importance sampling.
+\newblock \emph{Statistics and computing}, 11:\penalty0 125--139, 2001.
+
+\bibitem[Neal et~al.(2011)]{neal2011mcmc}
+Radford~M Neal et~al.
+\newblock {{MCMC}} using {{Hamiltonian}} dynamics.
+\newblock \emph{Handbook of {{Markov}} {{Chain}} {{Monte}} {{Carlo}}}, 2\penalty0 (11):\penalty0 2, 2011.
+
+\bibitem[Neese(2012)]{orca}
+F.~Neese.
+\newblock The orca program system.
+\newblock \emph{WIRES Comput. Molec. Sci.}, 2\penalty0 (1):\penalty0 73--78, 2012.
+\newblock \doi{10.1002/wcms.81}.
+
+\bibitem[No{\'e} et~al.(2019)No{\'e}, Olsson, K{\"o}hler, and Wu]{noe2019boltzmann}
+Frank No{\'e}, Simon Olsson, Jonas K{\"o}hler, and Hao Wu.
+\newblock Boltzmann generators: Sampling equilibrium states of many-body systems with deep learning.
+\newblock \emph{Science}, 365\penalty0 (6457):\penalty0 eaaw1147, 2019.
+
+\bibitem[Pavon(1989)]{pavon1989stochastic}
+Michele Pavon.
+\newblock Stochastic control and nonequilibrium thermodynamical systems.
+\newblock \emph{Applied Mathematics and Optimization}, 19:\penalty0 187--202, 1989.
+
+\bibitem[Peluchetti(2023{\natexlab{a}})]{peluchetti2023diffusion}
+Stefano Peluchetti.
+\newblock Diffusion bridge mixture transports, schr{\"o}dinger bridge problems and generative modeling.
+\newblock \emph{Journal of Machine Learning Research}, 24\penalty0 (374):\penalty0 1--51, 2023{\natexlab{a}}.
+
+\bibitem[Peluchetti(2023{\natexlab{b}})]{peluchetti2023non}
+Stefano Peluchetti.
+\newblock Non-denoising forward-time diffusions.
+\newblock \emph{arXiv preprint arXiv:2312.14589}, 2023{\natexlab{b}}.
+
+\bibitem[Phillips et~al.(2024)Phillips, Dau, Hutchinson, De~Bortoli, Deligiannidis, and Doucet]{phillips2024particle}
+Angus Phillips, Hai-Dang Dau, Michael~John Hutchinson, Valentin De~Bortoli, George Deligiannidis, and Arnaud Doucet.
+\newblock Particle denoising diffusion sampler.
+\newblock \emph{arXiv preprint arXiv:2402.06320}, 2024.
+
+\bibitem[Pracht et~al.(2020)Pracht, Bohle, and Grimme]{pracht2020automated}
+Philipp Pracht, Fabian Bohle, and Stefan Grimme.
+\newblock Automated exploration of the low-energy chemical space with fast quantum chemical methods.
+\newblock \emph{Physical Chemistry Chemical Physics}, 22\penalty0 (14):\penalty0 7169--7192, 2020.
+
+\bibitem[Pracht et~al.(2024)Pracht, Grimme, Bannwarth, Bohle, Ehlert, Feldmann, Gorges, M{\"u}ller, Neudecker, Plett, et~al.]{pracht2024crest}
+Philipp Pracht, Stefan Grimme, Christoph Bannwarth, Fabian Bohle, Sebastian Ehlert, Gereon Feldmann, Johannes Gorges, Marcel M{\"u}ller, Tim Neudecker, Christoph Plett, et~al.
+\newblock Crest—a program for the exploration of low-energy molecular chemical space.
+\newblock \emph{The Journal of Chemical Physics}, 160\penalty0 (11), 2024.
+
+\bibitem[Protter and Protter(2005)]{protter2005stochastic}
+Philip~E Protter and Philip~E Protter.
+\newblock \emph{Stochastic differential equations}.
+\newblock Springer, 2005.
+
+\bibitem[Rezende and Mohamed(2015)]{rezende2015variational}
+Danilo Rezende and Shakir Mohamed.
+\newblock Variational inference with normalizing flows.
+\newblock In \emph{Proceedings of the 32nd International Conference on Machine Learning}, 2015.
+
+\bibitem[Richter and Berner(2023)]{richter2023improved}
+Lorenz Richter and Julius Berner.
+\newblock Improved sampling via learned diffusions.
+\newblock \emph{arXiv preprint arXiv:2307.01198}, 2023.
+
+\bibitem[Richter and Berner(2024)]{richter2024improved}
+Lorenz Richter and Julius Berner.
+\newblock Improved sampling via learned diffusions.
+\newblock In \emph{The Twelfth International Conference on Learning Representations}, 2024.
+
+\bibitem[Riniker and Landrum(2015)]{riniker2015better}
+Sereina Riniker and Gregory~A Landrum.
+\newblock Better informed distance geometry: using what we know to improve conformation generation.
+\newblock \emph{Journal of chemical information and modeling}, 55\penalty0 (12):\penalty0 2562--2574, 2015.
+
+\bibitem[Satorras et~al.(2021)Satorras, Hoogeboom, and Welling]{satorras2021n}
+V{\i}ctor~Garcia Satorras, Emiel Hoogeboom, and Max Welling.
+\newblock E (n) equivariant graph neural networks.
+\newblock In \emph{International conference on machine learning}, pages 9323--9332. PMLR, 2021.
+
+\bibitem[Sethi(2018)]{sethi2018optimal}
+S.P. Sethi.
+\newblock \emph{Optimal Control Theory: Applications to Management Science and Economics}.
+\newblock Springer International Publishing, 2018.
+
+\bibitem[Shi et~al.(2023)Shi, De~Bortoli, Campbell, and Doucet]{shi2024diffusion}
+Yuyang Shi, Valentin De~Bortoli, Andrew Campbell, and Arnaud Doucet.
+\newblock Diffusion schr{\"o}dinger bridge matching.
+\newblock \emph{Advances in Neural Information Processing Systems}, 36, 2023.
+
+\bibitem[Somnath et~al.(2023)Somnath, Pariset, Hsieh, Martinez, Krause, and Bunne]{somnath2023aligned}
+Vignesh~Ram Somnath, Matteo Pariset, Ya-Ping Hsieh, Maria~Rodriguez Martinez, Andreas Krause, and Charlotte Bunne.
+\newblock Aligned diffusion schr{\"o}dinger bridges.
+\newblock In \emph{Uncertainty in Artificial Intelligence}, pages 1985--1995. PMLR, 2023.
+
+\bibitem[Song and Ermon(2019)]{song2019generative}
+Yang Song and Stefano Ermon.
+\newblock Generative modeling by estimating gradients of the data distribution.
+\newblock \emph{arXiv preprint arXiv:1907.05600}, 2019.
+
+\bibitem[Song et~al.(2021)Song, Sohl-Dickstein, Kingma, Kumar, Ermon, and Poole]{song2021scorebased}
+Yang Song, Jascha Sohl-Dickstein, Diederik~P. Kingma, Abhishek Kumar, Stefano Ermon, and Ben Poole.
+\newblock Score-based generative modeling through stochastic differential equations.
+\newblock In \emph{International Conference on Learning Representations (ICLR 2021)}, 2021.
+
+\bibitem[Thomas et~al.(2018)Thomas, Smidt, Kearnes, Yang, Li, Kohlhoff, and Riley]{thomas2018tensorfieldnetworks}
+Nathaniel Thomas, Tess Smidt, Steven Kearnes, Lusann Yang, Li~Li, Kai Kohlhoff, and Patrick Riley.
+\newblock Tensor field networks: Rotation- and translation-equivariant neural networks for 3d point clouds, 2018.
+\newblock \url{https://arxiv.org/abs/1802.08219}.
+
+\bibitem[Thornton et~al.(2022)Thornton, Hutchinson, Mathieu, De~Bortoli, Teh, and Doucet]{thornton2022riemannian}
+James Thornton, Michael Hutchinson, Emile Mathieu, Valentin De~Bortoli, Yee~Whye Teh, and Arnaud Doucet.
+\newblock Riemannian diffusion schr$\backslash$" odinger bridge.
+\newblock \emph{arXiv preprint arXiv:2207.03024}, 2022.
+
+\bibitem[Tzen and Raginsky(2019{\natexlab{a}})]{tzen2019neural}
+Belinda Tzen and Maxim Raginsky.
+\newblock Neural stochastic differential equations: Deep latent {G}aussian models in the diffusion limit.
+\newblock \emph{arXiv:1905.09883}, 2019{\natexlab{a}}.
+
+\bibitem[Tzen and Raginsky(2019{\natexlab{b}})]{tzen2019theoretical}
+Belinda Tzen and Maxim Raginsky.
+\newblock Theoretical guarantees for sampling and inference in generative models with latent diffusions.
+\newblock \emph{arXiv:1903.01608}, 2019{\natexlab{b}}.
+
+\bibitem[Vargas et~al.(2023)Vargas, Grathwohl, and Doucet]{vargas2023denoising}
+Francisco Vargas, Will~Sussman Grathwohl, and Arnaud Doucet.
+\newblock Denoising diffusion samplers.
+\newblock In \emph{The Eleventh International Conference on Learning Representations}, 2023.
+
+\bibitem[Vargas et~al.(2024)Vargas, Padhy, Blessing, and Nusken]{vargas2024transport}
+Francisco Vargas, Shreyas Padhy, Denis Blessing, and Nikolas Nusken.
+\newblock Transport meets variational inference: Controlled monte carlo diffusions.
+\newblock In \emph{The Twelfth International Conference on Learning Representations: ICLR 2024}, 2024.
+
+\bibitem[Veber et~al.(2002)Veber, Johnson, Cheng, Smith, Ward, and Kopple]{veber2002molecular}
+Daniel~F Veber, Stephen~R Johnson, Hung-Yuan Cheng, Brian~R Smith, Keith~W Ward, and Kenneth~D Kopple.
+\newblock Molecular properties that influence the oral bioavailability of drug candidates.
+\newblock \emph{Journal of medicinal chemistry}, 45\penalty0 (12):\penalty0 2615--2623, 2002.
+
+\bibitem[Weiler et~al.(2018)Weiler, Geiger, Welling, Boomsma, and Cohen]{weiler20183dsteerablecnns}
+Maurice Weiler, Mario Geiger, Max Welling, Wouter Boomsma, and Taco Cohen.
+\newblock 3d steerable cnns: Learning rotationally equivariant features in volumetric data, 2018.
+\newblock \url{https://arxiv.org/abs/1807.02547}.
+
+\bibitem[Wu et~al.(2020)Wu, K{\"o}hler, and No{\'e}]{wu2020stochastic}
+Hao Wu, Jonas K{\"o}hler, and Frank No{\'e}.
+\newblock Stochastic normalizing flows.
+\newblock \emph{Advances in Neural Information Processing Systems}, 33:\penalty0 5933--5944, 2020.
+
+\bibitem[Xu et~al.(2022)Xu, Yu, Song, Shi, Ermon, and Tang]{xu2022geodiff}
+Minkai Xu, Lantao Yu, Yang Song, Chence Shi, Stefano Ermon, and Jian Tang.
+\newblock Geodiff: A geometric diffusion model for molecular conformation generation.
+\newblock \emph{arXiv preprint arXiv:2203.02923}, 2022.
+
+\bibitem[Zhang et~al.(2024)Zhang, Chen, Liu, Courville, and Bengio]{zhang2024diffusion}
+Dinghuai Zhang, Ricky T.~Q. Chen, Cheng-Hao Liu, Aaron Courville, and Yoshua Bengio.
+\newblock Diffusion generative flow samplers: Improving learning signals through partial trajectory optimization.
+\newblock In \emph{The Twelfth International Conference on Learning Representations}, 2024.
+\newblock \url{https://openreview.net/forum?id=OIsahq1UYC}.
+
+\bibitem[Zhang and Chen(2022)]{zhang2022path}
+Qinsheng Zhang and Yongxin Chen.
+\newblock Path integral sampler: A stochastic control approach for sampling.
+\newblock In \emph{International Conference on Learning Representations}, 2022.
+
+\end{thebibliography}

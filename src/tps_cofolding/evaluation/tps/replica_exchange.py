@@ -8,7 +8,6 @@ import math
 import os
 import random
 import time
-from contextlib import nullcontext
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -2322,11 +2321,12 @@ def _deposit_one_bucket(
             pass
         update_batch(cv_batch, mc_step, **batch_kwargs)
     else:
+        scales = [1.0] * int(cv_batch.shape[0])
+        if height_scales is not None:
+            record_host_read("deposit.height_scales", 1)
+            scales = [float(v) for v in height_scales.detach().reshape(-1).cpu().tolist()]
         for i, row in enumerate(cv_batch):
-            scale = 1.0
-            if height_scales is not None:
-                scale = float(height_scales[i].reshape(()).item())
-            inner.update(row, mc_step, height_scale=scale)
+            inner.update(row, mc_step, height_scale=scales[i])
     _record_kernel_journal(
         deposit_journal,
         inner=inner,
@@ -2449,28 +2449,65 @@ def _generate_path_local(
     batch_size: int,
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
 ) -> TPSPath:
-    """Chunked ``generate_path`` without distributed or row-RNG wrappers."""
+    """Chunked ``generate_path`` without distributed wrappers."""
+    from tps_cofolding.evaluation.tps.row_rng import row_rng_chunk_context
+    from tps_cofolding.evaluation.tps.stream_pool import (
+        StreamPool,
+        chunk_bounds,
+        prepare_scale_chunk,
+        stream_prefetch_enabled,
+    )
+
     r = int(batch_size)
     cap = cross_replica_shoot_batch_cap()
     timer = get_round_timer()
-    if r <= cap:
+    bounds = chunk_bounds(r, cap)
+    if len(bounds) == 1:
         timer.count("path_chunks", 1)
-        return kernel.generate_path(
-            batch_size=r,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-        )
+        with row_rng_chunk_context(master_seed, mc_step, 0):
+            return kernel.generate_path(
+                batch_size=r,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+            )
+    pool = StreamPool() if stream_prefetch_enabled() else None
     chunks: list[TPSPath] = []
-    for start in range(0, r, cap):
-        end = min(start + cap, r)
-        chunks.append(
-            kernel.generate_path(
-                batch_size=end - start,
-                score_scale=score_scale[start:end],
-                noise_scale=noise_scale[start:end],
+    pending = None
+    if pool is not None and len(bounds) > 1:
+        start0, end0 = bounds[0]
+        pending = pool.prefetch(
+            lambda s=start0, e=end0: prepare_scale_chunk(
+                pool, score_scale, noise_scale, s, e,
             ),
         )
+    for i, (start, end) in enumerate(bounds):
+        if pool is not None and pending is not None:
+            scales = pool.wait(pending)
+            assert isinstance(scales, tuple)
+            chunk_score, chunk_noise = scales
+            if i + 1 < len(bounds):
+                ns, ne = bounds[i + 1]
+                pending = pool.prefetch(
+                    lambda s=ns, e=ne: prepare_scale_chunk(
+                        pool, score_scale, noise_scale, s, e,
+                    ),
+                )
+            else:
+                pending = None
+        else:
+            chunk_score = score_scale[start:end]
+            chunk_noise = noise_scale[start:end]
+        with row_rng_chunk_context(master_seed, mc_step, start):
+            chunks.append(
+                kernel.generate_path(
+                    batch_size=end - start,
+                    score_scale=chunk_score,
+                    noise_scale=chunk_noise,
+                ),
+            )
     timer.count("path_chunks", len(chunks))
     _warn_once_if_chunked(r, len(chunks))
     return concat_paths_along_batch(chunks)
@@ -2486,18 +2523,14 @@ def _generate_path_chunked(
     master_seed: int | None = None,
 ) -> TPSPath:
     """``generate_path`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
-    from tps_cofolding.evaluation.tps.row_rng import row_rng_context
-
-    ctx = nullcontext()
-    if master_seed is not None and mc_step is not None:
-        ctx = row_rng_context(master_seed, int(mc_step), 0)
-    with ctx:
-        return _generate_path_local(
-            kernel,
-            batch_size=batch_size,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-        )
+    return _generate_path_local(
+        kernel,
+        batch_size=batch_size,
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+        mc_step=mc_step,
+        master_seed=master_seed,
+    )
 
 
 def _generate_suffix_local(
@@ -2507,30 +2540,69 @@ def _generate_suffix_local(
     start_step: int,
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
     step_eps_override: Sequence[torch.Tensor] | None = None,
     guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
 ) -> TPSPath:
-    """Chunked ``generate_suffix`` without distributed or row-RNG wrappers."""
+    """Chunked ``generate_suffix`` without distributed wrappers."""
+    from tps_cofolding.evaluation.tps.row_rng import row_rng_chunk_context
+    from tps_cofolding.evaluation.tps.stream_pool import (
+        StreamPool,
+        chunk_bounds,
+        prepare_scale_chunk,
+        stream_prefetch_enabled,
+    )
+
     r = int(x_k.shape[0])
     cap = cross_replica_shoot_batch_cap()
     timer = get_round_timer()
-    if r <= cap:
+    bounds = chunk_bounds(r, cap)
+    if len(bounds) == 1:
         timer.count("suffix_chunks", 1)
         suffix_kwargs: dict[str, Any] = {}
         if step_eps_override is not None:
             suffix_kwargs["step_eps_override"] = list(step_eps_override)
         if guide_fn is not None:
             suffix_kwargs["guide_fn"] = guide_fn
-        return kernel.generate_suffix(
-            x_k,
-            start_step=start_step,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-            **suffix_kwargs,
-        )
+        with row_rng_chunk_context(master_seed, mc_step, 0):
+            return kernel.generate_suffix(
+                x_k,
+                start_step=start_step,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+                **suffix_kwargs,
+            )
+    pool = StreamPool() if stream_prefetch_enabled() else None
     chunks: list[TPSPath] = []
-    for start in range(0, r, cap):
-        end = min(start + cap, r)
+    pending = None
+    if pool is not None and len(bounds) > 1:
+        start0, end0 = bounds[0]
+        pending = pool.prefetch(
+            lambda s=start0, e=end0: (
+                prepare_scale_chunk(pool, score_scale, noise_scale, s, e),
+                pool.slice_contiguous(x_k, s, e),
+            ),
+        )
+    for i, (start, end) in enumerate(bounds):
+        if pool is not None and pending is not None:
+            prepared = pool.wait(pending)
+            assert isinstance(prepared, tuple)
+            (chunk_score, chunk_noise), chunk_x = prepared
+            if i + 1 < len(bounds):
+                ns, ne = bounds[i + 1]
+                pending = pool.prefetch(
+                    lambda s=ns, e=ne: (
+                        prepare_scale_chunk(pool, score_scale, noise_scale, s, e),
+                        pool.slice_contiguous(x_k, s, e),
+                    ),
+                )
+            else:
+                pending = None
+        else:
+            chunk_score = score_scale[start:end]
+            chunk_noise = noise_scale[start:end]
+            chunk_x = x_k[start:end]
         chunk_kwargs: dict[str, Any] = {}
         if step_eps_override is not None:
             chunk_kwargs["step_eps_override"] = [
@@ -2538,15 +2610,16 @@ def _generate_suffix_local(
             ]
         if guide_fn is not None:
             chunk_kwargs["guide_fn"] = guide_fn
-        chunks.append(
-            kernel.generate_suffix(
-                x_k[start:end],
-                start_step=start_step,
-                score_scale=score_scale[start:end],
-                noise_scale=noise_scale[start:end],
-                **chunk_kwargs,
-            ),
-        )
+        with row_rng_chunk_context(master_seed, mc_step, start):
+            chunks.append(
+                kernel.generate_suffix(
+                    chunk_x,
+                    start_step=start_step,
+                    score_scale=chunk_score,
+                    noise_scale=chunk_noise,
+                    **chunk_kwargs,
+                ),
+            )
     timer.count("suffix_chunks", len(chunks))
     _warn_once_if_chunked(r, len(chunks))
     return concat_paths_along_batch(chunks)
@@ -2566,15 +2639,13 @@ def _generate_suffix_chunked(
 ) -> TPSPath:
     """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
     from tps_cofolding.evaluation.tps.distributed_shoot import (
-        ddp_shoot_enabled,
         generate_suffix_distributed,
-        is_distributed,
+        suffix_ddp_requested,
     )
-    from tps_cofolding.evaluation.tps.row_rng import row_rng_context
 
     seed = int(master_seed) if master_seed is not None else 0
     step = int(mc_step) if mc_step is not None else 0
-    if ddp_shoot_enabled() and is_distributed():
+    if suffix_ddp_requested():
         return generate_suffix_distributed(
             _generate_suffix_local,
             kernel,
@@ -2588,19 +2659,17 @@ def _generate_suffix_chunked(
             guide_fn=guide_fn,
         )
 
-    ctx = nullcontext()
-    if master_seed is not None and mc_step is not None:
-        ctx = row_rng_context(master_seed, mc_step, 0)
-    with ctx:
-        return _generate_suffix_local(
-            kernel,
-            x_k,
-            start_step=start_step,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-            step_eps_override=step_eps_override,
-            guide_fn=guide_fn,
-        )
+    return _generate_suffix_local(
+        kernel,
+        x_k,
+        start_step=start_step,
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+        mc_step=mc_step,
+        master_seed=master_seed,
+        step_eps_override=step_eps_override,
+        guide_fn=guide_fn,
+    )
 
 
 def _batched_tube_step_eps_overrides(
@@ -2628,19 +2697,27 @@ def _batched_tube_step_eps_overrides(
     overrides: list[torch.Tensor] = []
     for j, alpha_m in enumerate(alphas):
         m = shoot_index + j
+        missing = any(
+            rep.path.step_eps is None or rep.path.step_noise_var is None
+            for rep in replicas
+        )
+        if missing:
+            raise ValueError("batched tube requires step_eps on every replica path")
+        q_stack = torch.stack(
+            [rep.path.step_noise_var[m] for rep in replicas],  # type: ignore[index]
+        )
+        record_host_read("tube.q", 1)
+        q_list = [float(v) for v in q_stack.detach().reshape(-1).cpu().tolist()]
         rows: list[torch.Tensor] = []
-        for rep in replicas:
+        for idx, rep in enumerate(replicas):
             step_eps = rep.path.step_eps
-            step_noise_var = rep.path.step_noise_var
-            if step_eps is None or step_noise_var is None:
-                raise ValueError("batched tube requires step_eps on every replica path")
-            q_m = float(step_noise_var[m].item())
+            assert step_eps is not None
             _, c = rep.config.tempering_params
             rows.append(
                 perturb_step_eps(
                     step_eps[m],
                     alpha_m,
-                    q_m,
+                    q_list[idx],
                     float(c),
                     rng=rng,
                 ),
@@ -3682,6 +3759,45 @@ def _record_exchange_event(
         state.event_stats.append(event)
 
 
+def _stack_replica_terminals(replicas: Sequence[ReplicaState]) -> torch.Tensor:
+    """Stack every replica terminal as ``(R, N, 3)`` without a host sync."""
+    if not replicas:
+        raise ValueError("replicas must be non-empty")
+    return torch.stack(
+        [_exchange_terminal_n3(rep.path) for rep in replicas],
+        dim=0,
+    )
+
+
+def _prefetch_collect_payload(
+    state: OneOPESRunState,
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    *,
+    mc_step: int,
+    collect_replica0_interval: int,
+):
+    """Start CV + host-terminal copies on a side stream when collect is due.
+
+    Deposit (CPU OPES) can run while this handle is in flight. Callers that
+    skip collect this round get ``(None, None)``.
+    """
+    from tps_cofolding.evaluation.tps.stream_pool import StreamPool, stream_prefetch_enabled
+
+    if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
+        return None, None
+    if not state.replicas or not stream_prefetch_enabled():
+        return None, None
+    terminals = _stack_replica_terminals(state.replicas)
+    pool = StreamPool()
+
+    def _payload() -> tuple[torch.Tensor, torch.Tensor]:
+        cvs = _cv_batch(cv_fn, terminals)
+        host = terminals.detach().cpu()
+        return cvs, host
+
+    return pool, pool.prefetch(_payload)
+
+
 def _maybe_collect_replica0(
     state: OneOPESRunState,
     cv_fn: Callable[[torch.Tensor], CVValue],
@@ -3693,6 +3809,8 @@ def _maybe_collect_replica0(
     tempering_mode: str | None = None,
     record_terminal_clash_count: bool = True,
     sparse_confidence_collector: Any | None = None,
+    cvs_batch: torch.Tensor | None = None,
+    terminals_host: torch.Tensor | None = None,
 ) -> None:
     if collect_replica0_interval <= 0 or mc_step % collect_replica0_interval != 0:
         return
@@ -3703,16 +3821,21 @@ def _maybe_collect_replica0(
     # multiply the model evaluations per round.
     base_slots = [slot for slot, g in enumerate(groups) if g == 0]
     n_slots = len(state.replicas)
-    cvs_batch: torch.Tensor | None = None
-    if n_slots > 0:
-        terminals = torch.stack(
-            [_exchange_terminal_n3(rep.path) for rep in state.replicas],
-            dim=0,
-        )
-        cvs_batch = _cv_batch(cv_fn, terminals)
+    if n_slots > 0 and (cvs_batch is None or terminals_host is None):
+        terminals = _stack_replica_terminals(state.replicas)
+        if cvs_batch is None:
+            cvs_batch = _cv_batch(cv_fn, terminals)
+        if terminals_host is None:
+            record_host_read("collect.terminals", 1)
+            terminals_host = terminals.detach().cpu()
+    elif terminals_host is not None:
+        record_host_read("collect.terminals", 1)
     for slot in base_slots:
         replica = state.replicas[slot]
-        terminal = replica.path.terminal.detach().cpu()
+        if terminals_host is not None:
+            terminal = terminals_host[slot]
+        else:
+            terminal = replica.path.terminal.detach().cpu()
         state.replica0_terminals.append(terminal)
         clash_val: float | None = None
         mean_plddt: float | None = None
@@ -3781,12 +3904,10 @@ def _maybe_dump_all_walker_structures(
             "expected 'all_walkers'",
         )
     groups = slot_group_indices(state.replicas)
-    terminals = [
-        _exchange_terminal_n3(rep.path).detach().cpu() for rep in state.replicas
-    ]
-    if not terminals:
+    if not state.replicas:
         return
-    coords = torch.stack(terminals, dim=0).numpy()
+    record_host_read("structure_dump.terminals", 1)
+    coords = _stack_replica_terminals(state.replicas).detach().cpu().numpy()
     n_walkers = coords.shape[0]
     replica_idx = np.asarray(groups, dtype=np.int32)
     walker_idx = np.asarray(
@@ -4162,6 +4283,7 @@ def advance_oneopes_round(
         broadcast_shoot_active,
         ddp_shoot_enabled,
         is_distributed,
+        suffix_ddp_active,
     )
 
     dist_shoot = (
@@ -4174,11 +4296,10 @@ def advance_oneopes_round(
         and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
     )
     dist_shoot = broadcast_shoot_active(dist_shoot, device=device)
-    _ = dist_shoot
 
     if do_local_move:
         state.progress.n_local_rounds += 1
-        with timer.phase("shoot"):
+        with timer.phase("shoot"), suffix_ddp_active(dist_shoot):
             move = _advance_shoot_stage(
                 state,
                 mc_step=mc_step,
@@ -4278,6 +4399,13 @@ def advance_oneopes_round(
     if do_exchange_sweep or (regrow_exchange is not None and do_regrow_sweep):
         state.exchange_round += 1
 
+    collect_pool, collect_handle = _prefetch_collect_payload(
+        state,
+        cv_fn,
+        mc_step=mc_step,
+        collect_replica0_interval=collect_replica0_interval,
+    )
+
     if deposit_timing == "end_of_round" and do_local_move:
         with timer.phase("deposit"):
             for r_idx, rep in enumerate(state.replicas):
@@ -4317,6 +4445,12 @@ def advance_oneopes_round(
             )
 
     with timer.phase("collect"):
+        prefetched_cvs = None
+        prefetched_host = None
+        if collect_pool is not None and collect_handle is not None:
+            payload = collect_pool.wait(collect_handle)
+            if isinstance(payload, tuple) and len(payload) == 2:
+                prefetched_cvs, prefetched_host = payload
         _maybe_collect_replica0(
             state,
             cv_fn,
@@ -4327,6 +4461,8 @@ def advance_oneopes_round(
             tempering_mode=tempering_mode,
             record_terminal_clash_count=record_terminal_clash_count,
             sparse_confidence_collector=sparse_confidence_collector,
+            cvs_batch=prefetched_cvs,
+            terminals_host=prefetched_host,
         )
         _maybe_dump_all_walker_structures(
             state,

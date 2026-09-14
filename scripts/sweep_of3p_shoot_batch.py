@@ -24,6 +24,9 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import contextlib
+import gc
+import io
 import json
 import logging
 import os
@@ -70,8 +73,44 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="TPS_CROSS_REPLICA_SHOOT_BATCH values to try, ascending",
     )
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORT_DIR)
-    parser.add_argument("--rounds", type=int, default=5, help="measured rounds")
-    parser.add_argument("--warmup", type=int, default=3)
+    parser.add_argument(
+        "--rounds", type=int, default=2, help="measured sizing rounds (default 2)",
+    )
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument(
+        "--confirm-rounds",
+        type=int,
+        default=5,
+        help="measured rounds for the final selected batch (default 5)",
+    )
+    parser.add_argument(
+        "--confirm-warmup",
+        type=int,
+        default=3,
+        help="warmup rounds for the final selected batch (default 3)",
+    )
+    parser.add_argument(
+        "--no-confirm-best",
+        action="store_true",
+        help="skip the longer confirmation run of the selected batch",
+    )
+    parser.add_argument(
+        "--in-process",
+        action="store_true",
+        help=(
+            "reuse one loaded OF3p trunk across batch sizes; CUDA OOM candidates "
+            "are retried in an isolated subprocess"
+        ),
+    )
+    parser.add_argument(
+        "--compile-mode",
+        choices=("eager", "compiled", "campaign"),
+        default="eager",
+        help=(
+            "OF3p denoiser mode for the sweep; eager is the measured-safe "
+            "default, compiled enables fp32 torch.compile (default eager)"
+        ),
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--pixi-env", default="of3p")
     return parser.parse_args(argv)
@@ -81,7 +120,97 @@ def _cell_dir(report_dir: Path, batch: int) -> Path:
     return report_dir / f"shoot_batch_{batch:04d}"
 
 
-def run_one(args: argparse.Namespace, batch: int) -> dict[str, Any]:
+def _benchmark_command(
+    args: argparse.Namespace,
+    *,
+    batch: int,
+    out_dir: Path,
+    rounds: int | None = None,
+    warmup: int | None = None,
+) -> list[str]:
+    """Build the profiler-free benchmark command for one candidate batch."""
+    del batch
+    return [
+        "pixi", "run", "--frozen", "-e", args.pixi_env, "python",
+        "scripts/bench_oneopes_round.py",
+        "--yaml", str(args.yaml),
+        "--rounds", str(args.rounds if rounds is None else rounds),
+        "--warmup", str(args.warmup if warmup is None else warmup),
+        "--device", args.device,
+        "--report-dir", str(out_dir),
+        "--collect-replica0-interval", "10",
+        "--structure-dump-interval", str(
+            (args.rounds if rounds is None else rounds)
+            + (args.warmup if warmup is None else warmup)
+            + 1
+        ),
+        "--no-profiler",
+        "--no-trace",
+    ]
+
+
+def _benchmark_environment(
+    args: argparse.Namespace,
+    *,
+    batch: int,
+) -> dict[str, str]:
+    """Environment contract for a stable candidate batch shape."""
+    compile_flag = {
+        "eager": "0",
+        "compiled": "1",
+        "campaign": "",
+    }[args.compile_mode]
+    return {
+        "TPS_CROSS_REPLICA_SHOOT_BATCH": str(batch),
+        # Padding only helps a compiled graph. Eager padding wastes FLOPs.
+        "TPS_COMPILE_BATCH_PAD": str(batch) if args.compile_mode == "compiled" else "",
+        "TPS_COMPILE_BATCH_BUCKETS": "4",
+        "TPS_OF3P_COMPILE": compile_flag,
+        "TPS_PHASE_TIMING": "1",
+        "TPS_ASYNC_CHECKPOINT": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": os.environ.get(
+            "PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True",
+        ),
+    }
+
+
+@contextlib.contextmanager
+def _temporary_environment(updates: dict[str, str]):
+    """Temporarily set environment values and restore them exactly."""
+    previous = {key: os.environ.get(key) for key in updates}
+    os.environ.update(updates)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _summary_row(batch: int, summary_path: Path) -> dict[str, Any]:
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    return {
+        "shoot_batch": batch,
+        "wall_ms_per_round": summary["wall_ms_per_round"],
+        "device_ms_per_round": summary["device_ms_per_round"],
+        "gpu_busy_fraction": summary["gpu_busy_fraction"],
+        "launch_gap_ms_per_round": summary["launch_gap_ms_per_round"],
+        "peak_alloc_gib": summary["peak_alloc_gib"],
+        "peak_reserved_gib": summary["peak_reserved_gib"],
+        "kernels_per_round": summary["kernels_per_round"],
+    }
+
+
+def run_one(
+    args: argparse.Namespace,
+    batch: int,
+    *,
+    rounds: int | None = None,
+    warmup: int | None = None,
+    out_dir: Path | None = None,
+) -> dict[str, Any]:
     """Benchmark one batch size in a fresh process.
 
     Parameters
@@ -97,25 +226,20 @@ def run_one(args: argparse.Namespace, batch: int) -> dict[str, Any]:
         Row with ``shoot_batch`` plus either the benchmark summary fields or an
         ``error`` describing why the size is unusable.
     """
-    out_dir = _cell_dir(args.report_dir, batch)
+    out_dir = out_dir or _cell_dir(args.report_dir, batch)
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
-    env["TPS_CROSS_REPLICA_SHOOT_BATCH"] = str(batch)
-    env.setdefault("TPS_PHASE_TIMING", "1")
-    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    cmd = [
-        "pixi", "run", "--frozen", "-e", args.pixi_env, "python",
-        "scripts/bench_oneopes_round.py",
-        "--yaml", str(args.yaml),
-        "--rounds", str(args.rounds),
-        "--warmup", str(args.warmup),
-        "--device", args.device,
-        "--report-dir", str(out_dir),
-        "--no-trace",
-    ]
+    env.update(_benchmark_environment(args, batch=batch))
+    cmd = _benchmark_command(
+        args,
+        batch=batch,
+        out_dir=out_dir,
+        rounds=rounds,
+        warmup=warmup,
+    )
     logger.info("shoot_batch=%d: %s", batch, " ".join(cmd))
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     (out_dir / "stdout.txt").write_text(proc.stdout, encoding="utf-8")
@@ -132,16 +256,70 @@ def run_one(args: argparse.Namespace, batch: int) -> dict[str, Any]:
             "returncode": proc.returncode,
             "tail": tail[-3:],
         }
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    return {
-        "shoot_batch": batch,
-        "wall_ms_per_round": summary["wall_ms_per_round"],
-        "device_ms_per_round": summary["device_ms_per_round"],
-        "gpu_busy_fraction": summary["gpu_busy_fraction"],
-        "peak_alloc_gib": summary["peak_alloc_gib"],
-        "peak_reserved_gib": summary["peak_reserved_gib"],
-        "kernels_per_round": summary["kernels_per_round"],
-    }
+    return _summary_row(batch, summary_path)
+
+
+def run_one_in_process(
+    args: argparse.Namespace,
+    batch: int,
+    *,
+    rounds: int | None = None,
+    warmup: int | None = None,
+) -> dict[str, Any]:
+    """Run one candidate while retaining the immutable OF3p trunk cache."""
+    from bench_oneopes_round import main as benchmark_main
+
+    out_dir = _cell_dir(args.report_dir, batch)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    command = _benchmark_command(
+        args,
+        batch=batch,
+        out_dir=out_dir,
+        rounds=rounds,
+        warmup=warmup,
+    )
+    # Drop the launcher prefix and pass only benchmark arguments.
+    benchmark_argv = command[7:]
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    updates = _benchmark_environment(args, batch=batch)
+    updates["TPS_OF3P_REUSE_TRUNK"] = "1"
+    returncode = 0
+    try:
+        with (
+            _temporary_environment(updates),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            returncode = int(benchmark_main(benchmark_argv))
+    except (RuntimeError, MemoryError) as exc:
+        stderr.write(f"\n{type(exc).__name__}: {exc}\n")
+        returncode = 1
+    finally:
+        (out_dir / "stdout.txt").write_text(stdout.getvalue(), encoding="utf-8")
+        (out_dir / "stderr.txt").write_text(stderr.getvalue(), encoding="utf-8")
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except ImportError:  # pragma: no cover - benchmark requires torch
+            pass
+
+    summary_path = out_dir / "summary.json"
+    if returncode != 0 or not summary_path.is_file():
+        blob = f"{stdout.getvalue()}\n{stderr.getvalue()}"
+        reason = "out of memory" if "out of memory" in blob.lower() else "failed"
+        return {
+            "shoot_batch": batch,
+            "error": reason,
+            "returncode": returncode,
+            "tail": blob.strip().splitlines()[-3:],
+        }
+    return _summary_row(batch, summary_path)
 
 
 def _looks_like_oom(proc: subprocess.CompletedProcess[str]) -> bool:
@@ -157,7 +335,8 @@ def campaign_hours(wall_ms_per_round: float, rounds: int = CAMPAIGN_ROUNDS) -> f
 def print_table(rows: list[dict[str, Any]]) -> None:
     header = (
         f"{'batch':>6} {'wall ms':>9} {'device ms':>10} {'busy':>6} "
-        f"{'peak GiB':>9} {'resv GiB':>9} {'10k rounds (h)':>15} {'wall fits':>10}"
+        f"{'gap ms':>8} {'peak GiB':>9} {'resv GiB':>9} "
+        f"{'10k rounds (h)':>15} {'wall fits':>10}"
     )
     print(f"\nOF3p shoot-batch sweep, {CAMPAIGN_ROUNDS} rounds at 200 SDE steps")
     print(header)
@@ -171,6 +350,7 @@ def print_table(rows: list[dict[str, Any]]) -> None:
         print(
             f"{row['shoot_batch']:6d} {row['wall_ms_per_round']:9.1f} "
             f"{row['device_ms_per_round']:10.1f} {row['gpu_busy_fraction']:6.3f} "
+            f"{float(row.get('launch_gap_ms_per_round', 0.0)):8.1f} "
             f"{row['peak_alloc_gib']:9.2f} {row['peak_reserved_gib']:9.2f} "
             f"{hours:15.1f} {fits:>10}",
         )
@@ -201,7 +381,36 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"missing campaign YAML: {args.yaml}")
         rows: list[dict[str, Any]] = []
         for batch in sorted(args.batches):
-            rows.append(run_one(args, batch))
+            row = (
+                run_one_in_process(args, batch)
+                if args.in_process
+                else run_one(args, batch)
+            )
+            if args.in_process and row.get("error") == "out of memory":
+                logger.warning(
+                    "in-process batch %d OOM; retrying in isolated subprocess",
+                    batch,
+                )
+                row = run_one(args, batch)
+            rows.append(row)
+            rows_path.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+        best_sizing = recommend(rows)
+        if best_sizing is not None and not args.no_confirm_best:
+            batch = int(best_sizing["shoot_batch"])
+            logger.info(
+                "confirming shoot_batch=%d with %d warmup + %d measured rounds",
+                batch,
+                args.confirm_warmup,
+                args.confirm_rounds,
+            )
+            runner = run_one_in_process if args.in_process else run_one
+            confirmed = runner(
+                args, batch, rounds=args.confirm_rounds, warmup=args.confirm_warmup,
+            )
+            rows = [
+                confirmed if int(row["shoot_batch"]) == batch else row
+                for row in rows
+            ]
             rows_path.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     else:
         if not rows_path.is_file():

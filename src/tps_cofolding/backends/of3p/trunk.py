@@ -11,6 +11,7 @@ Production path:
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
@@ -37,6 +38,38 @@ __all__ = [
 #: OpenFold3's own ``model.py`` special-cases the same feature when it creates
 #: the axis with ``unsqueeze(1)``.
 _NO_SAMPLE_AXIS_KEYS = frozenset({"ref_space_uid_to_perm"})
+
+_TRUNK_CACHE: dict[
+    tuple[str, str | None, str, str],
+    tuple[Callable[..., torch.Tensor], OF3pConditioning, int],
+] = {}
+
+
+def _stable_cache_repr(value: Any) -> str:
+    """Deterministic representation of nested loader configuration."""
+    if isinstance(value, dict):
+        items = sorted((str(key), _stable_cache_repr(val)) for key, val in value.items())
+        return repr(items)
+    if isinstance(value, (list, tuple)):
+        return repr(tuple(_stable_cache_repr(val) for val in value))
+    if isinstance(value, Path):
+        return str(value.resolve())
+    return repr(value)
+
+
+def _trunk_cache_key(
+    query_json: Path,
+    checkpoint: Path | None,
+    device: str,
+    cfg: dict[str, Any] | None,
+) -> tuple[str, str | None, str, str]:
+    """Identity of an immutable loaded OF3p trunk and conditioning bundle."""
+    return (
+        str(query_json.resolve()),
+        str(checkpoint.resolve()) if checkpoint is not None else None,
+        str(device),
+        _stable_cache_repr(cfg or {}),
+    )
 
 
 def expand_batch_sample_axis(
@@ -208,6 +241,13 @@ def load_of3p_trunk_and_conditioning(
     cfg: dict[str, Any] | None = None,
 ) -> tuple[Callable[..., torch.Tensor], OF3pConditioning, int]:
     """Return ``(denoise_fn, conditioning, n_atoms)`` for OF3p sampling."""
+    cache_key = _trunk_cache_key(query_json, checkpoint, device, cfg)
+    reuse_trunk = os.environ.get("TPS_OF3P_REUSE_TRUNK", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+    if reuse_trunk and cache_key in _TRUNK_CACHE:
+        logger.info("Reusing cached OF3p trunk for %s", query_json)
+        return _TRUNK_CACHE[cache_key]
     try:
         import openfold3  # noqa: F401
     except ImportError as exc:
@@ -375,7 +415,10 @@ def load_of3p_trunk_and_conditioning(
             accel_cfg.compile_model,
             accel_cfg.inference_dtype,
         )
-        return denoise_net, cond, n_atoms
+        loaded = (denoise_net, cond, n_atoms)
+        if reuse_trunk:
+            _TRUNK_CACHE[cache_key] = loaded
+        return loaded
     finally:
         if tmp_ctx is not None:
             tmp_ctx.__exit__(None, None, None)

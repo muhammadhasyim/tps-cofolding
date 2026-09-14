@@ -50,6 +50,11 @@ def build_of3p_session(
     )
     backend_keys = getattr(conditioning, "backend_atom_keys", None)
     boltz_keys = (cfg or {}).get("boltz_atom_keys")
+    # ConforNet cells often have no boltz_prep topo on disk; the trunk already
+    # attaches query-order keys on conditioning. Using them for both sides is the
+    # identity layout the CV reference states expect (see test_confornet_live_layout).
+    if boltz_keys is None and backend_keys is not None:
+        boltz_keys = list(backend_keys)
     session = build_of3p_session_from_modules(
         denoise_net,
         conditioning,

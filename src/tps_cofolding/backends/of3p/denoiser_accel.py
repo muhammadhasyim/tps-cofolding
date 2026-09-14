@@ -102,6 +102,17 @@ def _env_int(name: str) -> int | None:
     return int(raw) if raw else None
 
 
+def _env_bool(name: str) -> bool | None:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return None
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean; got {raw!r}")
+
+
 @dataclass(frozen=True)
 class OF3pAccelConfig:
     """Which OF3p denoiser accelerations to enable.
@@ -190,8 +201,13 @@ class OF3pAccelConfig:
         buckets = _pick("compile_batch_buckets")
         if buckets is None:
             buckets = _env_int("TPS_COMPILE_BATCH_BUCKETS")
+        env_compile = _env_bool("TPS_OF3P_COMPILE")
         return cls(
-            compile_model=bool(_pick("boltz_compile", False)),
+            compile_model=(
+                env_compile
+                if env_compile is not None
+                else bool(_pick("boltz_compile", False))
+            ),
             compile_mode=str(_pick("boltz_compile_mode", "reduce-overhead")),
             compile_batch_pad=pad,
             compile_batch_buckets=int(buckets) if buckets is not None else 4,

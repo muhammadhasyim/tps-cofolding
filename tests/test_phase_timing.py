@@ -16,6 +16,7 @@ from tps_cofolding.evaluation.tps.phase_timing import (
     get_round_timer,
     phase_timing_enabled,
     record_host_read,
+    set_round_timer,
     total_host_reads,
 )
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
@@ -24,6 +25,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     advance_oneopes_round,
     init_oneopes_state,
 )
+from tests.test_score_tempering_sde import ScoreTemperingFakeKernel
 
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
@@ -113,7 +115,9 @@ def test_summary_averages_over_rounds() -> None:
     assert summary["shoot"]["calls_per_round"] == 1.0
 
 
-def test_phase_timing_enabled_restores_previous_timer() -> None:
+def test_phase_timing_enabled_restores_previous_timer(monkeypatch) -> None:
+    monkeypatch.delenv("TPS_PHASE_TIMING", raising=False)
+    set_round_timer(None)
     before = get_round_timer()
     assert before.enabled is False
     with phase_timing_enabled() as timer:
@@ -184,6 +188,43 @@ def test_per_round_host_reads_do_not_scale_with_replica_count() -> None:
     small = _host_reads_for_round(4)
     large = _host_reads_for_round(16)
     assert small > 0, "expected the instrumented sync sites to fire"
+    assert large == small
+
+
+def _score_tempering_host_reads(n_replicas: int) -> int:
+    kernel = ScoreTemperingFakeKernel()
+    configs = tuple(
+        ReplicaConfig(kbt=2.5, score_scale=1.0 - 0.01 * i)
+        for i in range(n_replicas)
+    )
+    state = init_oneopes_state(
+        kernel,
+        lambda x: torch.zeros(x.shape[0] if x.ndim > 2 else 1),
+        configs,
+        explore_bias=MockBias(scale=0.0),
+        score_tempering=True,
+    )
+    with counting_host_reads() as counts:
+        advance_oneopes_round(
+            state,
+            mc_step=1,
+            kernel=kernel,
+            cv_fn=lambda x: torch.zeros(x.shape[0] if x.ndim > 2 else 1),
+            exchange_interval=1,
+            reactivity_fn=_always_reactive,
+            rng=random.Random(0),
+            collect_replica0_interval=1,
+            score_tempering=True,
+            tempering_mode="score_tempering",
+        )
+    return total_host_reads(counts)
+
+
+def test_of3p_score_tempering_host_reads_do_not_scale_with_replica_count() -> None:
+    """OF3p / score-tempering shoot uses the same O(1) host-read budget."""
+    small = _score_tempering_host_reads(4)
+    large = _score_tempering_host_reads(16)
+    assert small > 0, "expected the instrumented OF3p-path sync sites to fire"
     assert large == small
 
 

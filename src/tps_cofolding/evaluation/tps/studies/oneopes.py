@@ -3209,10 +3209,9 @@ def run_oneopes_study(
                 hooks=runner_kwargs.get("hooks"),
                 device=torch.device(device),
             )
-            from tps_cofolding.evaluation.tps.distributed_torch import barrier, destroy
+            from tps_cofolding.evaluation.tps.distributed_torch import finalize_distributed
 
-            barrier()
-            destroy()
+            finalize_distributed()
             return {
                 "status": "worker",
                 "rank": int(rank),
@@ -3395,6 +3394,10 @@ def run_oneopes_study(
     summary_path = out / "oneopes_summary.json"
     atomic_write_json(summary_path, summary)
     logger.info("OneOPES study complete: %s", summary)
+    from tps_cofolding.evaluation.tps.distributed_torch import finalize_distributed
+
+    # Rank 0 must join the worker barrier after FES/summary or torchrun hangs.
+    finalize_distributed()
     return summary
 
 
@@ -3564,31 +3567,37 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    run_oneopes_study(
-        campaign,
-        n_rounds=args.n_rounds,
-        output_dir=args.output,
-        device=args.device,
-        yaml_path=args.yaml,
-        n_sde_steps=args.n_sde_steps,
-        integrator=args.integrator,
-        n_walkers=args.n_walkers,
-        collect_replica0_interval=args.collect_replica0_interval,
-        seed=args.seed,
-        checkpoint_interval=args.checkpoint_interval,
-        checkpoint_keep_last=args.checkpoint_keep_last,
-        structure_dump_interval=args.structure_dump_interval,
-        resume=args.resume,
-        resume_from=args.resume_from,
-        reshuffle_prob=args.reshuffle_prob,
-        rank=dist_rank,
-        world_size=dist_world_size,
-        model_id=args.model_id,
-        query_json=args.query_json,
-        protenix_json=args.protenix_json,
-        checkpoint=args.checkpoint,
-        strict_layout=args.strict_layout,
-    )
+    from tps_cofolding.evaluation.tps.distributed_torch import finalize_distributed
+
+    try:
+        run_oneopes_study(
+            campaign,
+            n_rounds=args.n_rounds,
+            output_dir=args.output,
+            device=args.device,
+            yaml_path=args.yaml,
+            n_sde_steps=args.n_sde_steps,
+            integrator=args.integrator,
+            n_walkers=args.n_walkers,
+            collect_replica0_interval=args.collect_replica0_interval,
+            seed=args.seed,
+            checkpoint_interval=args.checkpoint_interval,
+            checkpoint_keep_last=args.checkpoint_keep_last,
+            structure_dump_interval=args.structure_dump_interval,
+            resume=args.resume,
+            resume_from=args.resume_from,
+            reshuffle_prob=args.reshuffle_prob,
+            rank=dist_rank,
+            world_size=dist_world_size,
+            model_id=args.model_id,
+            query_json=args.query_json,
+            protenix_json=args.protenix_json,
+            checkpoint=args.checkpoint,
+            strict_layout=args.strict_layout,
+        )
+    finally:
+        # Safety net if FES/summary throws before the in-study finalize.
+        finalize_distributed()
     return 0
 
 

@@ -1,0 +1,2189 @@
+
+\documentclass[]{fairmeta}
+
+
+
+
+
+    
+
+
+
+
+
+
+\usepackage[utf8]{inputenc} %
+\usepackage[T1]{fontenc}    %
+\usepackage{hyperref}       %
+\usepackage{url}            %
+\usepackage{booktabs}       %
+\usepackage{amsfonts}       %
+\usepackage{nicefrac}       %
+\usepackage{microtype}      %
+\usepackage{xcolor}         %
+
+
+\input{subtex/package}
+\input{subtex/math}
+\input{subtex/macro}
+
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks,
+    linkcolor={metablue},
+    citecolor={metablue},
+    urlcolor={metablue}
+}
+\usepackage{cleveref}
+\usepackage{multirow}
+\usepackage{colortbl}      %
+\definecolor{RoyalBlue}{rgb}{0.25, 0.41, 0.88}
+\newcommand{\cellhi}{\cellcolor{metablue!15}}
+\newcommand{\cellhj}{\cellcolor{myyellow!20}}
+\newcommand{\cellhii}{\cellcolor{metablue!30}}
+
+\usepackage{pifont}
+\usepackage{ifsym}
+\colorlet{myred}{red!85!black}
+\newcommand{\cmark}{{\color{mygreen}\ding{51}}}%
+\newcommand{\xmark}{{\color{myred}\ding{55}}}%
+\newcommand{\specialcell}[2][c]{%
+  \begin{tabular}[#1]{@{}c@{}}#2\end{tabular}}
+\newcommand{\specialcellr}[2][r]{%
+  \begin{tabular}[#1]{@{}r@{}}#2\end{tabular}}
+\newcommand{\specialcelll}[2][l]{%
+  \begin{tabular}[#1]{@{}l@{}}#2\end{tabular}}
+\usepackage{enumitem} %
+\usepackage{caption} %
+\usepackage{mdframed}
+\usepackage{scalerel}[2016/12/29]
+\newcommand\inttt{\scaleobj{0.8}{\int}}
+\usepackage{graphicx}
+\makeatletter
+\DeclareRobustCommand{\cev}[1]{%
+  {\mathpalette\do@cev{#1}}%
+}
+\newcommand{\do@cev}[2]{%
+  \vbox{\offinterlineskip
+    \sbox\z@{$\m@th#1 x$}%
+    \ialign{##\cr
+      \hidewidth\reflectbox{$\m@th#1\vec{}\mkern4mu$}\hidewidth\cr
+      \noalign{\kern-\ht\z@}
+      $\m@th#1#2$\cr
+    }%
+  }%
+}
+\makeatother
+\usepackage{wrapfig}        %
+\makeatletter
+\newcommand{\FORR}[1]{\ALC@it\algorithmicfor\ #1%
+  \begin{ALC@loop}}
+\newcommand{\ENDFORR}{\end{ALC@loop}\ALC@it\algorithmicendfor}
+\makeatother
+
+\newcommand{\ricky}[1]{{\color{orange}{\normalfont{\hypersetup{hidelinks}\bf[Ricky:}~#1{\bf]}}}}
+\newcommand{\guan}[1]{{\color{lightgray}{\normalfont{\hypersetup{hidelinks}\bf[Guan:}~#1{\bf]}}}}
+\newcommand{\jaemoo}[1]{{\color{magenta}{\normalfont{\hypersetup{hidelinks}\bf[JM:}~#1{\bf]}}}}
+\newcommand{\yongxin}[1]{{\color{cyan}{\normalfont{\bf[Yongxin:}~#1{\bf]}}}}
+
+\newcommand{\citesth}{{\color{lightgray}{\normalfont{\hypersetup{hidelinks}[CITE HOLDER]}}}}
+
+\titleformat*{\paragraph}{\sffamily\bfseries}
+
+\title{Adjoint Schrödinger Bridge Sampler}
+
+
+\author[1,*]{Guan-Horng Liu}
+\author[2,*]{Jaemoo Choi}
+\author[2]{Yongxin Chen}
+\author[1]{Benjamin Kurt Miller}
+\author[1,*]{Ricky T. Q. Chen}
+
+\affiliation[1]{FAIR at Meta}
+\affiliation[2]{Georgia Institute of Technology}
+\contribution[*]{Core contributors}
+
+
+\abstract{
+Computational methods for learning to sample from the Boltzmann distribution---where the target distribution is known only up to an unnormalized energy function---have advanced significantly recently.
+Due to the lack of explicit target samples, however, prior diffusion-based methods, known as \emph{diffusion samplers}, often require importance-weighted estimation or complicated learning processes.
+Both trade off scalability with extensive evaluations of the energy and model, thereby limiting their practical usage.
+In this work, we propose \textbf{Adjoint Schrödinger Bridge Sampler (ASBS)}, a new diffusion sampler that employs simple and scalable matching-based objectives yet without the need to estimate target samples during training.
+ASBS is grounded on a mathematical model---the Schrödinger Bridge---which enhances sampling efficiency via kinetic-optimal transportation.
+Through a new lens of stochastic optimal control theory, we demonstrate how SB-based diffusion samplers can be learned at scale via Adjoint Matching and prove convergence to the global solution. 
+Notably, ASBS generalizes the recent Adjoint Sampling \citep{AS} to arbitrary source distributions by relaxing the so-called memoryless condition that largely restricts the design space.
+Through extensive experiments, we demonstrate the effectiveness of ASBS on sampling from classical energy functions, amortized conformer generation, and molecular Boltzmann distributions.
+}
+
+\date{\today}
+\correspondence{\email{ghliu@meta.com}}
+
+\metadata[Code]{\url{https://github.com/facebookresearch/adjoint_samplers}}
+
+\begin{document}
+
+
+\maketitle
+
+
+\addtocontents{toc}{\protect\setcounter{tocdepth}{0}}
+
+\section{Introduction}
+
+Sampling from Boltzmann distributions is a fundamental problem in computational science, with widespread applications in Bayesian inference, statistical physics, and chemistry \citep{box2011bayesian,binder1992monte,tuckerman2023statistical}.
+Mathematically, we aim to sample from a target distribution $\nu(x)$ known up to a unnormalized, often differentiable, energy function $E(x): \calX \subseteq \R^d \rightarrow \R$,
+\begin{align}\label{eq:nu}
+    \nu(x) := \frac{e^{-E(x)}}{Z}, \qquad \text{where }~ Z := \int_\calX e^{-E(x)} \rd x 
+\end{align}
+is an intractable normalization constant.
+For instance, the energy function $E(x)$ of a molecular system quantifies the stability of a chemical structure based on the 3D positions of particles. A lower energy indicates a more stable structure and hence a higher likelihood of its occurrence, \ie $\nu(x) \propto e^{-E(x)}$.
+
+
+Classical methods that generate samples from $\nu(x)$ rely on Markov Chain Monte Carlo algorithms, which run a Markov chain 
+whose stationary distribution is $\nu(x)$ 
+\citep{metropolis1953equation,neal2001annealed,del2006sequential}. These methods, however, tend to suffer from slow mixing time and require extensive evaluations of energy function, limiting their practical usages due to prohibitive complexity.
+
+
+To improve sampling efficiency, modern samplers focus on learning better proposal distributions \citep{noe2019boltzmann,midgley2023flow}. %
+Among those, recent advances in diffusion-based generative models \citep{song2021score,ho2020denoising} have given rise to a family of \textit{Diffusion Samplers}, which consider stochastic differential equations (SDEs) of the following form:
+\begin{align}\label{eq:diffusion_sampler}
+    \rd X_t = \br{f_t (X_t) + \sigma_t u_t^\theta (X_t)} \dt + \sigma_t \rd W_t, \qquad X_0 \sim \mu(X_0), 
+\end{align}
+where $f_t(x): [0,1]\times \calX \rightarrow \calX$ the base drift, $\sigma_t : [0,1] \rightarrow \R_{>0}$ the noise schedule, and $\mu(x)$ the initial source distribution.
+Given $(f_t, \sigma_t, \mu)$, the diffusion sampler learns a parametrized drift $u_t^\theta(x)$ 
+transporting samples to the target distribution $\nu(x)$ at the terminal time $t=1$.
+
+
+
+Computational methods for learning diffusion samplers have grown significantly recently \citep{zhang2022path,vargas2023denoising,berner2023optimal,chen2025sequential}.
+Due to the distinct problem setup in \eqref{eq:nu},
+the target distribution is defined exclusively by its energy $E(x)$, rather than by explicit target samples.
+This characteristic renders modern generative modeling techniques for scalability---particularly the score matching objectives\footnote{\label{ft:1}%
+    The matching objective is a simple regression loss, $\E\norm{u^\theta_t(X_t) - v_t(X_t, X_1)}^2$, w.r.t. some tractable $v_t$.
+}---less applicable. 
+As such, prior matching-based diffusion samplers 
+ \citep{phillips2024particle,akhound2024iterated,de2024target}
+often require computationally intensive estimation of target samples via importance weights (IWs).
+
+
+Recently, \citet{AS} introduced Adjoint Sampling (AS), a new class of diffusion samplers whose matching objectives rely only on on-policy samples, thereby greatly enhancing scalability.
+By incorporating stochastic optimal control (SOC) theory \citep{kappen2005path,todorov2007linearly}, AS facilitates the use of Adjoint Matching \citep{domingo2024adjoint}, a novel matching objective that imposes self-consistency in generated samples, effectively eliminating the needs for target samples.
+
+
+
+The efficiency of AS, however, is achieved through a specific instantiation of the SDE \eqref{eq:diffusion_sampler} to satisfy the so-called \textit{memoryless} condition.
+This condition---formally discussed in \Cref{sec:2}---%
+restricts its source distribution to be Dirac delta $\mu(x) := \delta$, precluding the use of common priors such as Gaussian or domain-specific priors such as the harmonic oscillators in molecular systems \citep{jing2023eigenfold}.
+Notably, the memoryless condition underlies \textit{all} previous matching-based diffusion samplers, restricting the design space of \eqref{eq:diffusion_sampler} from other choices known to enhance transportation efficiency \citep{shaul2023kinetic}. While the condition has been relaxed in non-matching-based methods at extensive computational complexity \citep{richterimproved,bernton2019schr}, no existing diffusion sampler---to our best understanding---has successfully combined matching objectives with non-memoryless condition. 
+\Cref{tab:compare} summarizes the comparison between prior diffusion samplers.
+
+
+\begin{table}[t]
+\caption{Compared to prior diffusion samplers, \textbf{Adjoint Schrödinger Bridge Sampler} (\textbf{ASBS}) offers the most flexible design for diffusion samplers \eqref{eq:diffusion_sampler}, while learning the drift $u^\theta_t$ via scalable matching objectives that do not rely on computation of importance weights (IWs). 
+}
+\vspace{-5pt} %
+\centering
+\resizebox{\textwidth}{!}{%
+\renewcommand{\arraystretch}{1.2}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+     \toprule
+     & \multicolumn{2}{c}{Design condition for \eqref{eq:diffusion_sampler}}
+     & \multicolumn{2}{c}{Learning method for $u^\theta_t$}
+     \\ \cmidrule(lr){2-3}  \cmidrule(lr){4-5}
+     Method & Non-memoryless &
+     Arbitrary prior &
+     Matching objective$^\text{\ref{ft:1}}$ &
+     No reliance on IWs \\
+     \midrule
+     PIS {\tiny\citep{zhang2022path}} 
+     DDS {\tiny\citep{vargas2023denoising}} 
+        & \xmark & \xmark & \xmark & \cmark \\
+    LV-PIS \& LV-DDS {\tiny\citep{richterimproved}} 
+        & \xmark & \xmark & \xmark & \xmark \\
+     PDDS {\tiny\citep{phillips2024particle}} iDEM {\tiny\citep{akhound2024iterated}} 
+        & \xmark & \xmark & \cmark & \xmark \\
+     AS {\footnotesize\citep{AS}} 
+        & \xmark & \xmark & \cmark & \cmark \\
+     Sequential SB {\tiny\citep{bernton2019schr}}
+        & \cmark & \cmark & \xmark & \xmark \\
+     \midrule
+     \textbf{Adjoint Schrödinger Bridge Sampler (Ours)}
+     & \cmark & \cmark & \cmark & \cmark \\
+     \bottomrule
+\end{tabular}
+}
+\label{tab:compare}
+\end{table}
+
+
+In this work, we propose \textbf{Adjoint Schrödinger Bridge Sampler (ASBS)}, a new adjoint-matching-based diffusion sampler that eliminates the requirement for memoryless condition entirely. 
+Formally, ASBS recasts learning diffusion sampler as a distributionally constrained optimization, known as the Schrödinger Bridge (SB) problem \citep{schr1931uber,schrodinger1932theorie,leonard2013survey,chen2016relation}:
+
+\graybox{%
+\begin{subequations}\label{eq:sb}
+    \begin{align}
+    &\qquad\min_{u} \KL(p^u || \pbase) = 
+    \E_{X \sim p^u} \br{\int_0^1 \tfrac{1}{2}\norm{u_t^\theta (X_t)}^2 \dt}, \label{eq:sb-obj}
+    \\
+    \text{s.t. }
+    \rd X_t = &\br{f_t (X_t) + \sigma_t u_t^\theta (X_t)} \dt + \sigma_t \rd W_t, \qquad X_0 \sim \mu(X_0), \qquad X_1 \sim \nu(X_1). \label{eq:sb-sde}
+\end{align}
+\end{subequations}
+}
+
+Here, $p^u$ denotes the {path} distribution induced by the SDE in \eqref{eq:sb-sde}, whereas $\pbase := p^{u:=0}$ denotes the path distribution induced by the ``base'' SDE when $u_t := 0$.
+By minimizing their KL divergence,
+the SB problem \eqref{eq:sb} seeks the kinetic-optimal drift $u_t^\star$---an optimality structure well correlated with sampling efficiency in generative modeling \citep{finlay2020train,liu2023i2sb}. 
+Since the SOC problem in AS corresponds to a specific case of the SB problem with $(f_t, \mu) := (0, \delta)$,
+ASBS extends AS to handle non-memoryless conditions by solving more general SB problems (see \Cref{thm:sb-soc}). 
+Computationally, ASBS retains all scalability advantages from AS by utilizing
+an \emph{adjoint}-matching objective that removes the need for estimating target samples.
+It also introduces a \emph{corrector}-matching objective to correct nontrivial biases arising from non-memoryless conditions. 
+We prove that 
+alternating optimization between the two matching objectives is equivalent to executing the Iterative Proportional Fitting algorithm \citep{kullback1968probability}, ensuring global convergence of ASBS to $u_t^\star$ (see \Cref{thm:global-convergence}).
+Though extensive experiments, we show superior performance of ASBS over prior diffusion samplers across various benchmarks on sampling multi-particle energy functions.
+
+In summary, we present the following contributions:\looseness=-1
+\begin{itemize}[leftmargin=15pt]
+    \item We introduce \textbf{ASBS}, an SB-based diffusion sampler capable of sampling target distributions using only unnormalized energy functions, by solving general SB problems with arbitrary priors.
+    \item We base ASBS on a new SOC framework that removes the restrictive memoryless condition, develop a scalable matching-based algorithm, and prove theoretical convergence to global solution.
+    \item We show ASBS's superior performance over prior methods on sampling Boltzmann distributions of classical energy functions, alanine dipeptide molecule and amortized conformer generation.
+\end{itemize}
+
+
+
+\section{Preliminary} \label{sec:2}
+
+We revisit the memoryless condition introduced by \citet{domingo2024adjoint} and examine its impact on the constructions of SOC-based diffusion samplers \citep{zhang2022path,AS},
+which are closely related to our ASBS.
+Additional review can be found in \Cref{sec:additional-prelim}.
+
+\vspace{3pt}
+\textbf{Stochastic Optimal Control (SOC)}$\quad$
+The SOC problem \eqref{eq:soc} studies an optimization problem:
+\begin{equation}\label{eq:soc}
+    \min_{u} \E_{X \sim p^u} \br{
+        \int_0^1 \tfrac{1}{2}\norm{u_t (X_t)}^2 \dt
+        + g(X_1)
+    }
+    \quad \text{s.t. \eqref{eq:diffusion_sampler}},
+\end{equation}
+which, unlike the SB problem \eqref{eq:sb}, includes an additional \textit{terminal cost} $g(x): \calX \rightarrow \R$ at the terminal time $t=1$ and considers the SDE without the terminal constraint $X_1 \sim \nu$.
+The primary reason for studying this specific optimization problem is that the optimal distribution is known analytically by\footnote{
+    \Cref{eq:soc-p*} can be obtained by rewriting \eqref{eq:soc} as $\KL(p^u || \pbase) + \E_{p^u_1}[g(X_1)]$ and then computing the analytic solution $p^\star(X_1 | X_0) \propto \pbase(X_1|X_0)e^{-g(X_1)}$ and normalization 
+    $\int\pbase(X_1|X_0)e^{-g(X_1)} \rd X_1 = e^{-V_0(X_0)}$. See \Cref{appendix:soc} for details.
+}
+\begin{equation}\label{eq:soc-p*}
+    p^{\star}(X_0, X_1) = \pbase(X_0, X_1) e^{-g(X_1) + V_0(X_0)},
+    ~~
+    \text{ where } ~~
+    V_0(x) = - \log \inttt \pbase_{1|0}(y|x) e^{-g(y)} \rd y
+\end{equation}
+is the initial value function.
+That is, the optimal distribution $p^{\star}$ is an exponentially tilted version of the base distribution, $\pbase := p^{u:=0}$. %
+Specifically, $\pbase$ is tilted by the terminal cost ``$-g(X_1)$'' and the initial value function $V_0(X_0)$, which is intractable. 
+Consequently, to ensure its marginal $p^{\star}(X_1)$ follows the target distribution $ \nu(X_1)$, we must eliminate the \emph{initial value function bias} from $V_0(X_0)$.%
+
+\vspace{3pt}
+\textbf{Memoryless condition \& SOC-based diffusion sampler}$\quad$
+A common approach to eliminate the aforementioned initial value function bias,
+adopted by most diffusion samplers, is to restrict the class of base processes to be \emph{memoryless}. Formally, the memoryless condition assumes statistical independency between $X_0$ and $X_1$ in the base distribution:
+\begin{equation}\label{eq:ml}
+    \pbase(X_0, X_1) 
+    \stackrel{\text{memoryless}}{:=}
+    \pbase(X_0) \pbase(X_1).
+\end{equation}
+This memoryless condition \eqref{eq:ml} simplifies the optimal distribution at the terminal time $t=1$ and, upon choosing a proper terminal cost $g(x)$, recovers the target distribution $\nu$,
+\begin{equation*}
+    p^{\star}(X_1)
+    \stackrel{\text{memoryless}}{=}
+    \inttt  \pbase(X_0) \pbase(X_1) e^{-g(X_1) + V_0(X_0)} \rd X_0 
+    \propto \pbase(X_1) e^{-g(X_1)} 
+    =
+    \nu(X_1),
+\end{equation*}
+where the last equality is due to setting the terminal cost to $g(x) := \log${\scriptsize$\tfrac{\pbase_1(x)}{\nu(x)}$}.
+Typically, the memoryless condition \eqref{eq:ml} is enforced by a careful design of the base distribution $\pbase$ or, equivalently, the parameters $(f_t, \sigma_t, \mu)$ in \eqref{eq:diffusion_sampler}.
+For instance, the variance-preserving process \citep[VP;][]{song2021score} considers a linear base drift $f_t$, a noise schedule $\sigma_t$ that grows significantly with time, and a Gaussian prior $\mu$; see \Cref{fig:compare}. 
+Alternatively, one could implement \eqref{eq:ml} with Dirac delta prior $\mu(x) := \delta_0(x)$ and $f_t := 0$, 
+leading to the following SOC problem \citep{zhang2022path}:%
+\begin{equation}\label{eq:as-soc}
+    \min_{u} \E_{X \sim p^u}\!\br{
+        \int_0^1 \tfrac{1}{2}\norm{u_t (X_t)}^2 \dt
+        + \log \frac{\pbase_1(X_1)}{\nu(X_1)}
+    }
+    ~~\text{s.t. }
+    \rd X_t = \sigma_t u_t (X_t) \dt + \sigma_t \rd W_t, ~~ X_0 {=} 0.
+\end{equation}%
+Based on the aforementioned reasoning, solving \eqref{eq:as-soc} results in a  diffusion sampler that transports samples to the target distribution at $t{=}1$, with Adjoint Sampling \citep{AS} as the only scalable method of this class.
+Despite encouraging, the SOC problem in \eqref{eq:as-soc} is nevertheless limited by its trivial source, 
+precluding potentially more effective options for sampling Boltzmann distributions.
+
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=.85\textwidth]{assets/demo_small2.pdf}
+    \vspace{-2pt}
+    \caption{
+        Effect of the memoryless condition on learning SOC-based diffusion samplers.
+        We consider Gaussian prior $\mu(x) := \calN(x; 0,1)$ with $(f_t, \sigma_t)$ set to VP-SDE for the first plot and $(0,0.2)$ for the rest; see  \Cref{appendix:soc} for details.
+        The memoryless condition injects significant noise (\textbf{left}) to correct the otherwise biased optimization (\textbf{middle}), whereas ASBS can successfully debias any non-memoryless processes (\textbf{right}).
+    }
+    \label{fig:compare}
+\end{figure}
+
+
+\section{Adjoint Schrödinger Bridge Sampler} \label{sec:asbs}
+
+We introduce a new diffusion sampler by solving the SB problem \eqref{eq:sb}, where the target distribution $\nu(x)$ is given by its energy function $E(x)$ rather than explicit samples. All proofs are left in \Cref{sec:proof}.
+
+
+\subsection{SOC Characteristics of the SB Problem}
+The SB problem \eqref{eq:sb}---as an optimization problem with distribution constraints---is widely explored in optimal transport, stochastic control, and recently machine learning \citep{leonard2012schrodinger,chen2021stochastic,de2021diffusion}.
+Its kinetic-optimal drift 
+$u^\star$ satisfies the following optimality equations:%
+\begin{subequations}
+    \label{eq:u*}
+    \begin{empheq}[left={\text{\normalfont
+        $u^\star_t(x) = \sigma_t \nabla \log \varphi_t(x)$, \quad where 
+    }\empheqlbrace}]{align}
+        \varphi_t(x) = \inttt \pbase_{1|t}(y|x) \varphi_1(y) \rd y,
+        & \quad \varphi_0(x)\harphi_0(x) = \mu(x) \label{eq:psi-pde} \\
+        \harphi_t(x) = \inttt \pbase_{t|0}(x|y) \harphi_0(y) \rd y,
+        & \quad \varphi_1(x)\harphi_1(x) = \nu(x) \label{eq:hpsi-pde}
+    \end{empheq}
+\end{subequations}
+and $\pbase_{t|s}(y|x) := \pbase(X_t {=} y | X_s {=} x)$ is the transition kernel of the base process for observing $y$ at time $t$ given $x$ at time $s$.
+The \emph{SB potentials} $\varphi_t(x), \harphi_t(x)$ $\in C^{1,2}([0,1], \R^d)$ are then defined (up to some multiplicative constant) as solutions to forward and backward time integrations w.r.t. $\pbase_{t|s}$.
+
+
+\Cref{eq:u*} are computationally challenging to solve---even when $\pbase_{t|s}$ has an analytical solution---due to the intractable integration and coupled boundaries at $t=0$ and $1$.
+Our key observation is that the first equation \eqref{eq:psi-pde} resembles the optimality condition of the SOC problem \eqref{eq:soc} (see \Cref{appendix:soc}).
+This implies that the optimality conditions of SB hints an SOC reinterpretation, which, as we will demonstrate, is more tractable than solving \eqref{eq:u*} directly.
+We formalize our finding below.
+
+{\setlength{\fboxsep}{0pt}\colorbox{mygray}{\begin{minipage}{0.999\textwidth}\vspace{4pt}   
+\begin{theorem}[SOC characteristics of SB] \label{thm:sb-soc}
+    The kinetic-optimal drift $u^\star_t$ in \eqref{eq:u*} solves an SOC problem%
+    \begin{equation}\label{eq:sb-soc}
+        \min_{u} \E_{X \sim p^u} \br{
+            \int_0^1 \tfrac{1}{2}\norm{u_t (X_t)}^2 \dt + {\log \frac{\harphi_1(X_1)}{\nu(X_1)}}
+        }
+        \quad \text{s.t. \eqref{eq:diffusion_sampler}}.
+    \end{equation}
+\end{theorem}
+\vspace{1pt}\end{minipage}}}\hfill%
+
+\Cref{thm:sb-soc} suggests 
+that \emph{every} SB problem \eqref{eq:sb} can be solved like an SOC problem \eqref{eq:soc} with the terminal cost $g(x) :=\log${\scriptsize$\frac{\harphi_1(x)}{\nu(x)}$}.
+Comparing to the formulation in Adjoint Sampling \citep{AS}, 
+the two SOC problems, namely \eqref{eq:as-soc} and \eqref{eq:sb-soc}, differ in their terminal costs---where $\pbase_1$ is replaced by $\harphi_1$---and the relaxation of the source distribution from Dirac delta $X_0 = 0$ to general source $\mu(X_0)$. 
+
+\vspace{2pt}
+\textbf{How $\harphi_1(\cdot)$ debiases non-memoryless SOC problems}$\quad$
+Taking a closer look at the effect of $\harphi_1$, notice that the optimal distribution of the SB problem---according to \Cref{thm:sb-soc} and \eqref{eq:soc-p*}---follows%
+\begin{equation}
+    p^\star(X_0, X_1) =
+    \pbase(X_0, X_1) \exp\pr{-\log\tfrac{\harphi_1(X_1)}{\nu(X_1)} - \log \varphi_0(X_0)}, \label{eq:sb-p*}
+\end{equation}
+where ``$-\log \varphi_0$'' is the equivalent initial value function.
+One can verify that the marginal at the terminal time $t=1$
+indeed satisfies the target distribution,
+\begin{equation}\begin{split}\label{eq:p*-sb}%
+p^\star(X_1) =
+    \inttt p^\star(X_0, X_1) \rd X_0
+    \stackrel{\eqref{eq:sb-p*}}{=}&
+    \tfrac{\nu(X_1)}{\harphi_1(X_1)} \inttt \pbase(X_0, X_1) \tfrac{1}{\varphi_0(X_0)}  \rd X_0 \\
+    \stackrel{\eqref{eq:psi-pde}}{=}&
+    \tfrac{\nu(X_1)}{\harphi_1(X_1)} \inttt \pbase(X_1 | X_0) \harphi_0(X_0)  \rd X_0
+    \stackrel{\eqref{eq:hpsi-pde}}{=}  
+    \nu(X_1).
+\end{split}\end{equation}
+That is, the optimality equations in \eqref{eq:u*}, in their essence, construct a specific function $\harphi_1(\cdot)$ that eliminates the initial value function bias associated with any non-memoryless processes, thereby ensuring that the optimal distribution satisfies the target $\nu$ at $t=1$.
+
+
+\subsection{Adjoint Sampling with General Source Distribution} \label{sec:generalize-as}
+
+We now specialize \Cref{thm:sb-soc} to sampling Boltzmann distributions \eqref{eq:nu}, where $\nu(x) \propto e^{-E(x)}$, and hence the terminal cost of the new SOC problem in \eqref{eq:sb-soc} becomes $\log ${\footnotesize$\frac{\harphi_1(x)}{\nu(x)}$}$= E(x) + \log \harphi_1(x)$.
+To encourage minimal transportation cost \citep{chen2015stochastic,peyre2019computational}, we consider 
+the Brownian-motion base process with a degenerate base drift $f_t := 0$.
+Applying Adjoint Matching \citep[AM;][]{domingo2024adjoint} to the resulting SOC problem leads to 
+\begin{equation}\label{eq:am}
+    u^\star
+    = \argmin_u \E_{\pbase_{t|0,1} p_{0,1}^{\bar u}} \br{\norm{
+        u_t(X_t) + \sigma_t \pr{\nabla E + \nabla \log \harphi_1}(X_1)
+    }^2},
+    \quad \bar u = {\normalfont \texttt{stopgrad}}(u).
+\end{equation}
+Note that the AM objective in \eqref{eq:am} functions as a self-consistency loss---in that both the regression and its expectation depend on the optimization variable $u$.
+This makes \eqref{eq:am} particularly suitable for learning SB-based diffusion samplers, unlike previous matching-based SB methods \citep{shi2023diffusion,liu2023generalized},
+which all require ground-truth target samples from $X_1 \sim \nu$.
+
+
+Computing the AM objective in \eqref{eq:am} requires knowing $\nabla \log \harphi_1(x)$, which, as we discussed in \eqref{eq:p*-sb}, serves as a \emph{corrector} that debiases the optimization toward the desired target.
+Notably, this corrector function $\nabla \log \harphi_1(x)$ also admits a variational form \citep{peluchetti2022nondenoising,peluchetti2023diffusion,shi2023diffusion}:\footnote{
+    Formally, $\nabla \log \harphi_t(x)$ is the kinetic-optimal drift along the reversed time coordinate $s:= 1-t$, and \eqref{eq:bm} is its variational formulation, \ie the Markovian projection at $s=0$;
+    see \Cref{sec:sb} for details.
+}%
+\begin{equation}\label{eq:bm}
+    \nabla \log \harphi_1
+    = \argmin_h \E_{p_{0,1}^{u^\star}} \br{ \norm{
+        h(X_1) - \nabla_{x_1} \log \pbase(X_1 | X_0)
+    }^2}.
+\end{equation}
+To summarize, \Cref{eq:am,eq:bm}
+characterize two distinct matching objectives that any kinetic-optimal drift $u_t^\star$ of SBs must satisfy.
+When the source distribution degenerates to Dirac delta $X_0 := 0$, \eqref{eq:bm} is minimized at $\nabla \log \pbase_1$, and \eqref{eq:am} simply recovers the objective used in Adjoint Sampling \citep{AS}.
+In other words, \eqref{eq:am} and \eqref{eq:bm} should be understood as a generalization of Adjoint Sampling to handle {arbitrary}---including \emph{non-memoryless}---source distributions.
+
+
+
+\subsection{Alternating Optimization with Adjoint and Corrector Matching} 
+
+Building upon the theoretical characterization in \Cref{sec:generalize-as}, we aim to design a learning algorithm that finds a diffusion sampler satisfying \eqref{eq:am} and \eqref{eq:bm}, which correspond to two simple matching-based objectives. 
+However, these matching objectives cannot be naively implemented due to their interdependency: Solving \eqref{eq:am}  for the kinetic-optimal drift $u^\star$ requires knowing $\nabla\log\harphi_1$. Likewise, solving \eqref{eq:bm} for the corrector function $\nabla \log \harphi_1$ requires samples from $u^\star$.
+We relax the interdependency %
+with an alternating optimization scheme.
+Specifically, given an approximation of $\nabla\log\harphi_1 \approx h^{(k-1)}$ from the previous stage $k-1$, 
+we first update the drift $u^{(k)}$ with the \textit{AM} objective:%
+
+\graybox{\vspace{6pt}
+\begin{equation}\label{eq:am-obj}
+    u^{(k)}
+    := \argmin_u \E_{\pbase_{t|0,1} p_{0,1}^{\bar u}} \br{\norm{
+        u_t (X_t) + \sigma_t ({\nabla E + h^{(k-1)}})(X_1)
+    }^2},
+    \quad \bar u = \texttt{stopgrad}(u).
+\end{equation}}
+
+Then, we use the resulting drift $u^{(k)}$ to update $h^{(k)}$ by minimizing the following matching objective, which---in light of the corrector role of $\nabla \log \harphi_1$---we refer to as the \emph{Corrector Matching} objective:%
+
+\graybox{\vspace{5pt}
+\begin{equation}\label{eq:cm-obj}
+    h^{(k)}
+    := \argmin_h \E_{p_{0,1}^{u^{(k)}}} \br{ \norm{
+        h(X_1) - \nabla_{x_1} \log \pbase(X_1 | X_0)
+    }^2}.
+\end{equation}}
+
+\Cref{eq:cm-obj} should be distinguish from the bridge-matching objectives in data-driven SB methods \citep{shi2023diffusion,somnath2023aligned}, where $X_1$ must be drawn from the target distribution $\nu$.
+In contrast, the matching objectives in \eqref{eq:am-obj} and \eqref{eq:cm-obj} depend only on model samples at the current stage $X_1 \sim p^{u_\theta^{(k)}}(X_1|X_0)$, hence can be used to learn SB-based diffusion samplers at scale.
+
+
+        \begin{algorithm}[t]
+        \caption{Adjoint Schrödinger Bridge Sampler (ASBS)}
+        \label{alg:asbs}
+            \begin{algorithmic}[1]
+                \REQUIRE Sample-able source $X_0 \sim \mu$, differentiable energy $E(x)$, parametrized $u_\theta(t,x)$ and $h_\phi(x)$%
+                \STATE 
+                Initialize $h_\phi^{(0)} := 0$
+                \FOR{stage $k$ \textbf{in} $1, 2 , \dots$}
+                    \STATE Update drift $u_\theta^{(k)}$ by solving \eqref{eq:am-obj} \COMMENT{adjoint matching}
+                    \STATE Update corrector $h_\phi^{(k)}$ by solving \eqref{eq:cm-obj} \COMMENT{corrector matching$~$}
+                \ENDFOR
+            \end{algorithmic}
+        \end{algorithm}
+
+
+\begin{figure}[t]
+  \vspace{-5pt}
+  \centering
+    \includegraphics[width=0.9\textwidth]{assets/toy.pdf}
+  \caption{
+    Illustration of ASBS on a 2D example. 
+    By alternatively minimizing the Adjoint Matching (AM) objective \eqref{eq:am-obj} and the Corrector Matching (CM) objective \eqref{eq:cm-obj}, ASBS progressively learns a better corrector {\scriptsize$h_\phi^{(k)}$} that debiases the SOC problem for the control {\scriptsize$u_\theta^{(k)}$}.
+    Note that since the corrector is initialized with {\scriptsize$h_\phi^{(0)}$}$:= 0$, the first AM stage simply regresses {\scriptsize$u_\theta^{(1)}$} to the energy gradient $\nabla E$.
+  }
+  \label{fig:demo}
+\end{figure}
+
+
+The alternating optimization between \eqref{eq:am-obj} and \eqref{eq:cm-obj} creates a sequence of updates, $(u^{(0)}, h^{(0)}) \to \cdots (u^{(k)}, h^{(k)}) \to \cdots$, that may be thought of as running coordinate descent between the control $u$ and the corrector $h$. Intuitively, at each stage  $k$, we first find the control $u^{(k)}$ that best aligns with the corrector from previous stage, $h^{(k-1)}$, then update the corrector $h^{(k)}$ accordingly to reflect the ``memorylessness'' of the current control $u^{(k)}$. We summarize our method, \textbf{Adjoint Schrödinger Bridge Sampler (ASBS)}, in \Cref{alg:asbs}, while leaving the full details with additional components, such as replay buffers, in \Cref{sec:impl-detail}. Finally, we prove that this alternating optimization indeed converges to the kinetic-optimal drift $u^\star$ in \eqref{eq:u*}.%
+\begin{theorem}[Global convergence of ASBS]\label{thm:global-convergence}
+    \Cref{alg:asbs} converges to the Schrödinger bridge solution of \eqref{eq:sb}, provided all matching stages achieve their critical points, \ie
+    \begin{equation*}
+        \lim_{k \rightarrow \infty} u^{(k)} = u^\star.
+    \end{equation*}
+\end{theorem}
+
+
+
+
+
+
+
+\section{Theoretical Analysis} \label{sec:theory}
+
+We provide the proof of \Cref{thm:global-convergence} 
+and highlight theoretical insights throughout.
+While ASBS is specialized to a degenerate base drift $f_t := 0$, all theoretical results here apply to general $f_t$.
+To simplify notation, we omit the parameters $\theta$, $\phi$ and 
+reparametrize the corrector by $h^{(k)} =\nabla\log\bar h^{(k)}$.
+All proofs are left in \Cref{sec:proof}.
+
+Our first result presents a variational characteristic to the solution of the AM objective in \eqref{eq:am-obj}.
+\begin{theorem}[Adjoint Matching solves a forward half bridge] \label{thm:am-ipf}
+    Let $p^{u^{(k)}}$ be the path distribution induced by the drift $u^{(k)}$ in \eqref{eq:am-obj} at stage $k$. Then, $p^{u^{(k)}}$ solves the following variational problem:
+    \begin{equation}\label{eq:fwd-half-brdige}
+        p^{u^{(k)}} = \argmin_{ p} \big\{ \KL(p || q^{\bar h^{(k-1)}}): p_0 = \mu \big\},
+    \end{equation}
+    where $q^{\bar h^{(k-1)}}$ is the path distribution induced by a ``backward'' SDE on the reversed time coordinate $s := 1-t$, defined by the corrector from the previous stage $\bar h^{(k-1)}$:
+    \begin{equation}\begin{split}\label{eq:bwd-sde}%
+        \rd Y_s = \br{-f_s(Y_s) + \sigma_s^2 \nabla \log \phi_s(Y_s)} \rd s + \sigma_s \rd W_s, 
+        \quad \phi_s(y) = \inttt \pbase_{1-s|0}(y|z) \phi_1(z) \rd z,
+    \end{split}\end{equation}
+    with the boundary conditions $Y_0 \sim \nu$ and 
+    $\phi_0(y) = \bar h^{(k-1)}(y)$.
+\end{theorem}
+\Cref{thm:am-ipf} suggests that any SOC problems with the terminal cost $g(x) := \log\frac{\bar h^{(k)}(x)}{\nu(x)}$ can be reinterpreted as KL minimization w.r.t. a specific \emph{backward} SDE \eqref{eq:bwd-sde} that is fully characterized by $\nu$---which serves as its source distribution---and $\bar h^{(k)}$---which defines its drift through the function $\phi_s(y)$.
+The objective in \eqref{eq:fwd-half-brdige} differs from the one in the original SB problem \eqref{eq:sb} by disregarding the target boundary constraint, $X_1 \sim \nu$. Consequently, \eqref{eq:fwd-half-brdige} only solves a forward half bridge.
+
+
+
+
+Next, we show that the CM objective \eqref{eq:cm-obj} admits a similar variational form, except backward in time.%
+\begin{theorem}[Corrector Matching solves a backward half bridge]\label{thm:cm-ipf}
+    Let $\bar h^{(k)}$ be the corrector in \eqref{eq:cm-obj} at stage $k$. Then, the path distribution $q^{\bar h^{(k)}}$ solves the following variational problem:
+    \begin{equation}\label{eq:bwd-half-brdige}
+        q^{\bar h^{(k)}} = \argmin_{q} \big\{ \KL(p^{u^{(k)}} || q): q_1 = \nu \big\}
+    \end{equation}
+\end{theorem}
+\vspace{-5pt}
+Unlike \eqref{eq:fwd-half-brdige}, the objective in \eqref{eq:bwd-half-brdige} disregards the source boundary constraint $\mu$ instead, thereby solving a backward half bridge.
+\Cref{thm:am-ipf,thm:cm-ipf} imply that our ASBS in \Cref{alg:asbs} \emph{implicitly} employs an optimization scheme that alternates between solving forward and backward half bridges, thereby instantiating the celebrated Iterative Proportional Fitting algorithm \citep[IPF;][]{fortet1940resolution,kullback1968probability}.
+Combining with the analysis by \citep{de2021diffusion} leads to our final result in \Cref{thm:global-convergence}.
+
+
+
+
+
+
+\section{Related Works} \label{sec:related_work}
+
+
+
+\textbf{Data-driven Schrödinger Bridges}$\quad$
+The SB problem 
+has attracted notable interests 
+in machine learning due to its connection to diffusion-based generative models \citep{wang2021deep}. 
+Earlier methods implemented classical IPF algorithms \citep{de2021diffusion,vargas2021solving,chen2022likelihood}, with scalability later enhanced by bridge matching-based methods
+\citep{shi2023diffusion,liu2023generalized}.
+Unlike ASBS, all of them focus on generative modeling and assume access to extensive target samples during training, making them unsuitable for sampling from Boltzmann distributions.%
+
+\textbf{SB-inspired Diffusion Samplers}$\quad$
+Notably, in the context of diffusion samplers, the SB formulation has been constantly emphasized as a mathematically appealing framework for both theoretical analysis and method motivation
+\citep{zhang2022path,vargas2023transport,richterimproved,AS}.
+None of the prior methods, however, offers general solutions to learning SB-based diffusion samplers, instead specializing to either the memoryless condition or non-matching-based objectives, which largely complicate the learning process (see \Cref{tab:compare}).
+Conceptually, our ASBS stands closest to SSB \citep{bernton2019schr} by learning general SB samplers.
+However, the two methods differ fundamentally in scalability: 
+SSB is a Sequential Monte Carlo-based method \citep{chopin2002sequential} augmented with learned transition kernels using Gaussian-approximated SB potentials.
+As with many MCMC-augmented samplers \citep{gabrie2022adaptive,matthews2022continual}, 
+SSB requires extensive evaluations on the energy $E(x)$, in contrast to ASBS, which is much more energy-efficient.
+
+
+\textbf{Learning-augmented MCMC}$\quad$
+This class of methods can be thought of as extension of classical sampling methods---such as MCMC \citep{metropolis1953equation,hastings1970monte}, Sequential Monte Carlo \citep[SMC;][]{del2006sequential} and Annealed Importance Sampling \citep[AIS;][]{neal2001annealed}---where traditional proposal distributions are replaced with modern machine learning models.
+For instance, \citet{arbel2021annealed} and \citet{gabrie2022adaptive} use normalizing flows~\citep{chen2018neural} as learned proposal distributions, whereas \citet{matthews2022continual} employ stochastic normalizing flow~\citep{wu2020stochastic}. 
+More recently, \citet{chen2025sequential} have explored the use of diffusion models \citep{song2021score,ho2020denoising}.
+However, training these models typically requires computing importance weights, which necessitates a large number of energy evaluations.
+
+\textbf{MCMC-augmented Diffusion Samplers}$\quad$
+Alternatively, methods of this class adopt modern generative models to sampling Boltzmann distributions and incorporate MCMC techniques to mitigate the lack of explicit target samples.
+For example, \citet{phillips2024particle}, \citep{de2024target} and \citep{akhound2024iterated} employ score matching objective from score-based diffusion models \citep{song2021score,ho2020denoising}.  In contrast,  
+\citet{albergo2024nets} base their method on action matching objectives \citep{neklyudov2023action}.
+However, estimating target samples requires computing importance weights, which makes these methods computationally expensive in terms of energy function evaluations.
+
+
+
+
+
+\section{Experiments} \label{sec:exp}
+
+
+\textbf{Benchmarks}$\quad$
+We evaluate our ASBS on three classes of multi-particle energy functions $E(x)$.
+\begin{itemize}[leftmargin=15pt]
+    \item \textit{Synthetic energy functions}~~~    
+    These are classical potentials based on pair-wise distances of an $n$-particle system, where $E(x)$ is known analytically.
+    Following \citep{akhound2024iterated,chen2025sequential}, we consider
+    a 2D 4-particle Double-Well potential (DW-4), a 1D 5-particle Many-Well potential (MW-5), a 3D 13-particle Lennard-Jones potential (LJ-13) and a 3D 55-particle Lennard-Jones potential (LJ-55).
+    For the ground-truth samples, we sample analytically from MW-5 and use the MCMC samples from \citep{klein2023timewarp} for the rest of three potentials.
+    
+    
+    \item \textit{Alanine dipeptide}~~~
+    This is a molecule consisting of 22 atoms in 3D.
+    Specifically, 
+    we consider the alanine dipeptide in an implicit solvent and aim to sample from its Boltzmann distribution at a temperature $300K$. 
+    Following prior methods \citep{zhang2022path,wu2020stochastic}, we use the energy function $E(x)$ from the OpenMM library \citep{eastman2017openmm} and consider a more structural internal coordinate with the dimension $d=60$.
+    The ground-truth samples contain $10^7$ configurations, simulated from Molecular Dynamics \citep{midgley2023flow}.
+    
+    
+    \item \textit{Amortized conformer generation}~~~
+    Finally, we consider a new benchmark proposed in \citep{AS} for large-scale conformer generation. 
+    Conformers are locally stable configurations located at the local minima of the molecule’s potential energy surface \citep{hawkins2017conformation}. 
+    Sampling conformers is essentially a conditional generation task, targeting a Boltzmann distribution $\nu(x|g) \propto e^{-\frac{1}{\tau}E(x|g)}$ at a low temperature $\tau \ll 1$,
+    conditioned on the molecular topology $g \in \calG$.
+    The training set $\calG_\text{train}$ contains 24,477 molecular topologies from SPICE~\citep{eastman2023spice}, represented by the SMILES strings \citep{weininger1988smiles}, whereas the test set $\calG_\text{test}$ contains 80 topologies from SPICE and another 80 from GEOM-DRUGS~\citep{axelrod2022geom}.
+    As with \citep{AS}, we consider $E(x|g)$ a foundation model \textit{eSEN} from \citep{fu2025learning}, which predicts energy with density-functional-theory accuracy at a much lower computational cost. We use
+    CREST conformers \citep{pracht2024crest} as the ground-truth samples.%
+\end{itemize}
+
+
+
+
+\textbf{Baselines and evaluation}$\quad$
+We compare ASBS with a wide range of diffusion samplers, including 
+PIS~\citep{zhang2022path},
+DDS~\citep{vargas2023denoising},
+PDDS~\citep{phillips2024particle},
+SCLD~\citep{chen2025sequential},
+LV~\citep{richterimproved},
+iDEM~\citep{akhound2024iterated} and finally
+Adjoint Sampling~\citep[AS;][]{AS}.
+For the conformer generation task, we include additionally a domain-specific baseline, RDKit ETKDG \citep{riniker2015better}, which relies on chemistry-based heuristics.
+The evaluation pipelines are consistent with prior methods, where we adopt the SCLD setup for MW-5, the PIS setup for alanine dipeptide, and the AS setup for all the rest; see \Cref{sec:exp-detail} for details.%
+
+
+
+\begin{figure}[t]
+  \captionsetup{type=table}
+  \caption{%
+    Results on the synthetic energy functions for $n$-particle bodies with their corresponding dimensions $d$.
+    Following \citep{chen2025sequential,AS}, we report Sinkhorn for MW-5 and the Wasserstein-2 distances w.r.t samples, $\calW_2$, and energies, $E(\cdot)\calW_2$, for the rest.
+    All values are averaged over three random trials. 
+    {\sethlcolor{metablue!15}\hl{Best results are highlighted.}}
+   }
+    \vskip -0.07in %
+    \centering
+    \resizebox{\textwidth}{!}
+    {%
+    \renewcommand{\arraystretch}{1.2}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{} l c cc cc cc @{}}
+    \toprule
+     & \multicolumn{1}{c}{MW-5 $(d{=}5)$}
+     & \multicolumn{2}{c}{DW-4 $(d=8)$}      & \multicolumn{2}{c}{LJ-13 $(d=39)$}    & \multicolumn{2}{c}{LJ-55 $(d=165)$} 
+    \\ \cmidrule(lr){2-2} \cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8} 
+    Method & Sinkhorn $\downarrow$ & $\mathcal{W}_2$ $\downarrow$ & $E(\cdot)$ $\mathcal{W}_2$ $\downarrow$ 
+    & $\mathcal{W}_2$ $\downarrow$ & $E(\cdot)$ $\mathcal{W}_2$ $\downarrow$  
+    & $\mathcal{W}_2$ $\downarrow$ & $E(\cdot)$ $\mathcal{W}_2$ $\downarrow$ 
+    \\ \midrule
+    PDDS {\scriptsize\citep{phillips2024particle}} & 
+    {\color{gray}---} &
+    0.92{\color{gray}\tiny$\pm$0.08} & 0.58{\color{gray}\tiny$\pm$0.25} & 
+    4.66{\color{gray}\tiny$\pm$0.87} & 
+    56.01{\color{gray}\tiny$\pm$10.80} & 
+    {\color{gray}---} & {\color{gray}---} 
+    \\
+    SCLD {\scriptsize\citep{chen2025sequential}} & 
+    0.44{\color{gray}\tiny$\pm$0.06} & 
+    1.30{\color{gray}\tiny$\pm$0.64} & 
+    0.40{\color{gray}\tiny$\pm$0.19} & 
+    2.93{\color{gray}\tiny$\pm$0.19} & 27.98{\color{gray}\tiny$\pm$\phantom{0}1.26} & 
+    {\color{gray}---} & {\color{gray}---} 
+    \\ %
+    PIS {\scriptsize\citep{zhang2022path}} &
+    0.65{\color{gray}\tiny$\pm$0.25} &
+    0.68{\color{gray}\tiny$\pm$0.28} & 0.65{\color{gray}\tiny$\pm$0.25} &
+    1.93{\color{gray}\tiny$\pm$0.07} & 18.02{\color{gray}\tiny$\pm$\phantom{0}1.12} &
+    4.79{\color{gray}\tiny$\pm$0.45}  & 228.70{\color{gray}\tiny$\pm$131.27} 
+    \\
+    DDS {\scriptsize\citep{vargas2023denoising}} &
+    0.63{\color{gray}\tiny$\pm$0.24} &
+    0.92{\color{gray}\tiny$\pm$0.11} & 0.90{\color{gray}\tiny$\pm$0.37} &
+    1.99{\color{gray}\tiny$\pm$0.13} & 24.61{\color{gray}\tiny$\pm$\phantom{0}8.99} &
+    4.60{\color{gray}\tiny$\pm$0.09}  & 173.09{\color{gray}\tiny$\pm$\phantom{0}18.01} 
+    \\
+    LV-PIS {\tiny\citep{richterimproved}} &
+    {\color{gray}---} &
+    1.04{\color{gray}\tiny$\pm$0.29} & 1.89{\color{gray}\tiny$\pm$0.89} &
+    {\color{gray}---} & {\color{gray}---} &
+     {\color{gray}---}  & {\color{gray}---} 
+    \\
+    iDEM {\tiny\citep{akhound2024iterated}} &
+    {\color{gray}---} &
+    0.70{\color{gray}\tiny$\pm$0.06} &  0.55{\color{gray}\tiny$\pm$0.14} &
+    1.61{\color{gray}\tiny$\pm$0.01} & 30.78{\color{gray}\tiny$\pm$24.46} &
+    4.69{\color{gray}\tiny$\pm$1.52} & \phantom{0}93.53{\color{gray}\tiny$\pm$\phantom{0}16.31}
+    \\
+    AS {\scriptsize\citep{AS}} &
+    0.32{\color{gray}\tiny$\pm$0.06}&
+    0.62{\color{gray}\tiny$\pm$0.06} &  0.55{\color{gray}\tiny$\pm$0.12} &
+    1.67{\color{gray}\tiny$\pm$0.01} &  \phantom{0}2.40{\color{gray}\tiny$\pm$\phantom{0}1.25} &
+    4.04{\color{gray}\tiny$\pm$0.05} &  \phantom{0}30.83{\color{gray}\tiny$\pm$\phantom{00}8.19}
+    \\ \hline
+    ASBS {(\textbf{Ours})} & 
+    \cellhi 0.15{\color{gray}\tiny$\pm$0.02} & 
+    \cellhi 0.43{\color{gray}\tiny$\pm$0.05} & \cellhi 0.20{\color{gray}\tiny$\pm$0.11} & 
+    \cellhi 1.59{\color{gray}\tiny$\pm$0.03} & \cellhi \phantom{0}1.99{\color{gray}\tiny$\pm$\phantom{0}1.01} & 
+    \cellhi 4.00{\color{gray}\tiny$\pm$0.03} & 
+    \cellhi%
+    \phantom{0}28.10{\color{gray}\tiny$\pm$\phantom{0}\phantom{0}8.15} \\
+    \bottomrule
+    \end{tabular}
+    }
+    \label{tab:synthetic}
+    \vskip 0.05in
+    \begin{minipage}{0.66\textwidth}
+        \centering
+        \captionsetup{type=figure}
+        \includegraphics[width=.8\textwidth]{assets/lj13_dw4.pdf}
+        \vspace{-5pt}
+        \caption{
+            The energy histograms of DW-4 and LJ-13 from \Cref{tab:synthetic}.
+            ASBS generates samples whose energy profiles closely match those of the ground-truth samples.
+        }
+        \label{fig:energy-histogram}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.31\textwidth}
+        \centering
+        \captionsetup{type=figure}
+        \includegraphics[width=0.8\linewidth]{assets/nfe.pdf}
+        \vskip -0.1in
+        \caption{
+            Complexity w.r.t. the number of function evaluation (NFE) on LJ-13 potential.
+        }
+        \label{fig:nfe}
+    \end{minipage}
+\end{figure}
+
+
+
+
+
+
+\textbf{ASBS models}$\quad$
+For all tasks, we consider a degenerate base drift $f_t := 0$, as discussed in \Cref{sec:generalize-as}, and set $\sigma_t$ a geometric noise schedule.
+For energy functions that directly take particle systems as inputs---such as DW, LJ, and eSEN---we parametrize the models $u_\theta$, $h_\phi$ with two Equivariant Graph Neural Networks~\citep{satorras2021n} and consider a domain-specific source distribution---the harmonic prior \citep{jing2023eigenfold}.
+Formally, for an $n$-particle system $x = \{x_i\}_{i=0}^n$, the harmonic prior $\mu_\text{harmonic}(x)$ is a quadratic potential that can be sampled analytically from an anisotropic Gaussian:
+\begin{equation}\label{eq:harmonic}
+    \mu_\text{harmonic}(x) \propto \exp({-\tfrac{\alpha}{2} \textstyle \sum_{i,j}\norm{x_i - x_j}^2}).
+\end{equation}
+For other energy functions, we use standard fully-connected neural networks and consider Gaussian priors.
+All models are trained with Adam \citep{kingma2015adam} and, following standard practices \citep{AS,akhound2024iterated}, utilize replay buffers; see \Cref{sec:impl-detail} for details.%
+
+
+
+
+
+\textbf{Results}$\quad$ 
+\Cref{tab:synthetic} presents the results on synthetic energy functions. Notably, ASBS consistently outperforms prior diffusion samplers across \textit{all} energy functions. 
+In \Cref{fig:energy-histogram}, we compare the energy histograms of DW-4 and LJ-13 potentials between the ground-truth MCMC samples and those from ASBS. It is evident that ASBS generates samples that closely resemble the target Boltzmann distribution $\nu(x) \propto e^{-E(x)}$, resulting in energy profiles $E(x)$ that are almost indistinguishable from 
+the ground truth.
+Computationally, \Cref{fig:nfe} shows the average number of evaluation required on the 
+energy $E(x)$ and the model $u_\theta(t,x)$ for each gradient update.
+ASBS is much more efficient than most diffusion samplers, with a slight overhead compared to AS due to the additional network $h_\phi(x)$.%
+
+\begin{figure}[t]
+    \captionsetup{type=table}
+    \caption{
+        Comparison between diffusion samplers on sampling the molecular Boltzmann distribution of the alanine dipeptide. We report the KL divergence $\KL$ for the 1D marginal across five torsion angles and the Wasserstein-2 $\calW_2$ on jointly $(\phi,\psi)$, known as Ramachandran plots (see \Cref{fig:R-plot}).
+        {\sethlcolor{metablue!15}\hl{Best results are highlighted.}}
+    }
+    \vskip -0.05in %
+    \centering
+    \resizebox{\textwidth}{!}
+    {%
+    \setlength{\tabcolsep}{13pt} %
+    \begin{tabular}{@{} l ccccc c @{}}
+    \toprule
+    & \multicolumn{5}{c}{$\KL$ on each torsion's marginal $\downarrow$}
+    & 
+    {\small $\mathcal{W}_2$ on joint $\downarrow$ }
+    \\ \cmidrule(lr){2-6} \cmidrule(lr){7-7}
+    Method & $\phi$ & $\psi$ & $\gamma_1$ & $\gamma_2$ & $\gamma_3$ & 
+    $(\phi, \psi)$
+    \\ \midrule
+    PIS {\small \citep{zhang2022path}}
+    & 0.05{\color{gray}\scriptsize$\pm$0.03} %
+    & 0.38{\color{gray}\scriptsize$\pm$0.49} %
+    & 5.61{\color{gray}\scriptsize$\pm$1.24} %
+    & 4.49{\color{gray}\scriptsize$\pm$0.03} %
+    & 4.60{\color{gray}\scriptsize$\pm$0.03} %
+    & 1.27{\color{gray}\scriptsize$\pm$1.19} %
+    \\
+    DDS {\small\citep{vargas2023denoising}}
+    & 0.03{\color{gray}\scriptsize$\pm$0.01} %
+    & 0.16{\color{gray}\scriptsize$\pm$0.07} %
+    & 2.44{\color{gray}\scriptsize$\pm$0.96} %
+    & 0.03{\color{gray}\scriptsize$\pm$0.00} %
+    & 0.03{\color{gray}\scriptsize$\pm$0.00} %
+    & 0.68{\color{gray}\scriptsize$\pm$0.09} %
+    \\
+    AS {\small\citep{AS}}
+    & 0.09{\color{gray}\scriptsize$\pm$0.09} %
+    & 0.04{\color{gray}\scriptsize$\pm$0.04} %
+    & 0.17{\color{gray}\scriptsize$\pm$0.17} %
+    & 0.56{\color{gray}\scriptsize$\pm$0.09} %
+    & 0.51{\color{gray}\scriptsize$\pm$0.06} %
+    & 0.65{\color{gray}\scriptsize$\pm$0.52} %
+    \\ \midrule
+    ASBS {(\textbf{Ours})}
+    &\cellhi 0.02{\color{gray}\scriptsize$\pm$0.00} %
+    &\cellhi 0.01{\color{gray}\scriptsize$\pm$0.00} %
+    &\cellhi 0.03{\color{gray}\scriptsize$\pm$0.01} %
+    &\cellhi 0.02{\color{gray}\scriptsize$\pm$0.00} %
+    &\cellhi 0.02{\color{gray}\scriptsize$\pm$0.00} %
+    &\cellhi 0.25{\color{gray}\scriptsize$\pm$0.01} %
+    \\ \bottomrule
+    \end{tabular}
+    \label{tab:ad}
+    }
+    \vskip 0.1in
+    \captionsetup{type=table}
+    \caption{
+        Results on large-scale amortized conformer generation, evaluated on two test sets, SPICE and GEOM-DRUGS, both with and without post-processing relaxation. We report the coverage (\%) and Absolute Mean RMSD (AMR) of the recall at the threshold \textbf{1.0\AA}. Note that ``\textit{+RDKit warmup}'' refers to warm-starting the model $u_\theta$ using RDKit conformers; see \Cref{sec:exp-detail} for details.
+        Best results {\sethlcolor{metablue!15}\hl{without}} and {\sethlcolor{myyellow!30}\hl{with}} RDKit warm-up are highlighted separately.%
+    }
+    \vskip 0.07in %
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{@{} l cccc cccc}
+    \toprule
+    & \multicolumn{4}{c}{{without relaxation}} & \multicolumn{4}{c}{{with relaxation}} \\
+    \cmidrule(lr){2-5} \cmidrule(lr){6-9}
+    & \multicolumn{2}{c}{{SPICE} } & \multicolumn{2}{c}{{GEOM-DRUGS}} 
+    & \multicolumn{2}{c}{{SPICE} } & \multicolumn{2}{c}{{GEOM-DRUGS}} 
+    \\ \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7} \cmidrule(lr){8-9}
+        Method & Coverage $\uparrow$ & AMR $\downarrow$ & Coverage $\uparrow$ & AMR $\downarrow$ & Coverage $\uparrow$ & AMR $\downarrow$ &
+        Coverage $\uparrow$ & AMR $\downarrow$ \\
+    \midrule
+    RDKit ETKDG {\tiny \citep{riniker2015better}}
+    & 56.94{\color{gray}\tiny$\pm$35.82}
+    & 1.04{\color{gray}\tiny$\pm$0.52}
+    & 50.81{\color{gray}\tiny$\pm$34.69}
+    & 1.15{\color{gray}\tiny$\pm$0.61}
+    & 70.21{\color{gray}\tiny$\pm$31.70}
+    & 0.79{\color{gray}\tiny$\pm$0.44}
+    & 62.55{\color{gray}\tiny$\pm$31.67}
+    & 0.93{\color{gray}\tiny$\pm$0.53}
+    \\
+    AS {\small \citep{AS}}
+    & 56.75{\color{gray}\tiny$\pm$38.15}
+    & 0.96{\color{gray}\tiny$\pm$0.26}
+    & 36.23{\color{gray}\tiny$\pm$33.42}
+    & 1.20{\color{gray}\tiny$\pm$0.43}
+    & 82.41{\color{gray}\tiny$\pm$25.85}
+    & 0.68{\color{gray}\tiny$\pm$0.28}
+    & 64.26{\color{gray}\tiny$\pm$34.57}
+    & 0.89{\color{gray}\tiny$\pm$0.45}
+    \\
+    ASBS w/ Gaussian prior (\textbf{Ours}) 
+    & 73.04{\color{gray}\tiny$\pm$31.95}
+    & 0.83{\color{gray}\tiny$\pm$0.24}
+    & 50.23{\color{gray}\tiny$\pm$35.98}
+    & 1.05{\color{gray}\tiny$\pm$0.43}
+    & 88.26{\color{gray}\tiny$\pm$20.57}
+    & 0.60{\color{gray}\tiny$\pm$0.24}
+    & \cellhi 72.32{\color{gray}\tiny$\pm$29.68}
+    & \cellhi 0.77{\color{gray}\tiny$\pm$0.35}
+    \\
+    ASBS w/ harmonic prior (\textbf{Ours}) 
+    & \cellhi 74.05{\color{gray}\tiny$\pm$31.61}
+    & \cellhi 0.82{\color{gray}\tiny$\pm$0.23}
+    & \cellhi 53.14{\color{gray}\tiny$\pm$35.69}
+    & \cellhi 1.03{\color{gray}\tiny$\pm$0.42}
+    & \cellhi 88.71{\color{gray}\tiny$\pm$18.63}
+    & \cellhi 0.59{\color{gray}\tiny$\pm$0.24}
+    & 72.77{\color{gray}\tiny$\pm$29.94}
+    & 0.78{\color{gray}\tiny$\pm$0.35}
+    \\ \midrule
+    AS +RDKit warmup {\tiny \citep{AS}}
+    & 72.21{\color{gray}\tiny$\pm$30.22}
+    & 0.84{\color{gray}\tiny$\pm$0.24}
+    & 52.19{\color{gray}\tiny$\pm$35.20}
+    & 1.02{\color{gray}\tiny$\pm$0.34}
+    & 87.84{\color{gray}\tiny$\pm$19.20}
+    & 0.60{\color{gray}\tiny$\pm$0.23}
+    & \cellhj 73.88{\color{gray}\tiny$\pm$28.63}
+    & \cellhj 0.76{\color{gray}\tiny$\pm$0.34}
+    \\ 
+    ASBS +RDKit warmup (\textbf{Ours}) 
+    & \cellhj 77.84{\color{gray}\tiny$\pm$28.37}
+    & \cellhj 0.79{\color{gray}\tiny$\pm$0.23}
+    & \cellhj 57.19{\color{gray}\tiny$\pm$35.14}
+    & \cellhj 0.98{\color{gray}\tiny$\pm$0.40}
+    & \cellhj 88.08{\color{gray}\tiny$\pm$18.84}
+    & \cellhj 0.58{\color{gray}\tiny$\pm$0.24}
+    & 73.18{\color{gray}\tiny$\pm$30.09}
+    & \cellhj 0.76{\color{gray}\tiny$\pm$0.37}
+    \\
+    \bottomrule
+    \end{tabular}
+    }
+    \label{tab:conformer_generation}
+    \vskip 0.15in
+    \begin{minipage}{0.35\textwidth}
+        \centering
+        \captionsetup{type=figure}
+        \includegraphics[width=\linewidth]{assets/ad_R_plot.png}
+        \vspace{-20pt}
+        \caption{Ramachandran plots for the alanine dipeptide between ground-truth and ASBS samples.}
+        \label{fig:R-plot}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.63\textwidth}
+        \centering
+        \captionsetup{type=figure}
+        \includegraphics[width=\textwidth]{assets/asbs-generation2.pdf}
+        \caption{
+            Example of ASBS generative process on amortized conformer generation. Given an unseen molecular topology $g \in \calG_\text{test}$ from the test set---\texttt{COCSc1sc2ccccc2[n+]1[O-]} in this case---ASBS transports samples from the harmonic prior $X_0 \sim \mu_{\text{harmonic}}$ to generate conformers $X_1$.
+        }
+        \label{fig:asbs-gen}
+    \end{minipage}
+\end{figure}
+
+\Cref{tab:ad} summarizes the results for alanine dipeptide. Following standard pipeline \citep{zhang2022path}, we generate model samples $X_1 \in \R^{60}$ and extract five torsion angles---including the backbone angles $\phi$, $\psi$ and methyl rotation angles $\gamma_1$, $\gamma_2$, $\gamma_3$---all of them exhibit multi-modal distributions.  
+Notably, ASBS achieves lowest KL divergence to the ground-truth marginals across all five torsions.
+\Cref{fig:R-plot} further compares the joint distributions of $(\phi,\psi)$, known as the Ramachandran plots \citep{spencer2019stereochemistry}, between ground-truth and ASBS.
+While ASBS identifies all high-density modes in the region $\phi \in [-\pi, 0]$, it misses few low-density modes. This mode-seeking behavior, inherit in all SOC-based diffusion samplers, could be improved with important weighting. We provide further discussions in \Cref{sec:add-exp}.
+
+
+\begin{figure}[t]
+    \centering
+    \captionsetup{type=figure}
+    \includegraphics[width=.92\textwidth]{assets/wo_pretrain_recall_curve.pdf}
+    \vspace{-5pt}
+    \caption{
+        Recall coverage curves on amortized conformer generation on the SPICE and GEOM-DRUGS test sets without RDKit warm-start. Note that \Cref{tab:conformer_generation} reports the recall coverages at the threshold \textbf{1.0\AA}.
+    }
+    \label{fig:wo-pretrain-recall}
+\end{figure}
+
+
+
+
+\Cref{tab:conformer_generation} presents the recall for amortized conformer generation compared to ground-truth samples. 
+For prior diffusion samplers, we primarily compare to AS \citep{AS} due to the benchmark's scale. Following AS, we ablate a warm-start stage using RDKit conformers,
+which are close but not identical to ground-truth samples, %
+and include results with relaxation for post-generation optimization.
+Since AS is a specific instance of ASBS with a Dirac delta prior---as discussed in \Cref{sec:generalize-as}---any performance improvements from AS to ASBS highlight the added capability to handle arbitrary priors and, consequently, non-memoryless processes.
+Remarkably, without any warm-start, ASBS with the harmonic prior \eqref{eq:harmonic} already matches and, in many cases, surpasses the RDKit-warm-up AS. 
+With warm-start, ASBS achieves best performance across most metrics. 
+This highlights the significance of domain-specific priors, 
+aiding exploration as effectively as warm-start with additional data, which may not always be available.
+Finally, we visualize the generation process of ASBS with harmonic prior \eqref{eq:harmonic} in \Cref{fig:asbs-gen} and report the recall curves in \Cref{fig:wo-pretrain-recall}. 
+In practice, we observe that ASBS achieves slightly better results with a harmonic prior compared to a Gaussian prior, with both significantly outperforming AS \citep{AS}. 
+See \Cref{sec:add-exp} for further ablation studies.
+
+
+
+
+\section{Conclusion and Limitation}
+
+We introduced \textbf{Adjoint Schr\"odinger Bridge Sampler (ASBS)}, a new diffusion sampler for Boltzmann distributions that solves general SB problems given only target energy functions. ASBS is based on a scalable matching framework, converges theoretically to the global solution, and performs superiorly across various benchmarks.
+Despite these encouraging results, further enhancement with importance sampling techniques is worth investigating to mitigate the mode collapse inherent in SOC-inspired diffusion samplers. 
+Exploring its effectiveness in sampling amortized Boltzmann distributions would also be valuable.
+
+
+
+
+
+
+\section*{Acknowledgements}
+
+The authors would like to thank Aaron Havens, Juno Nam, Xiang Fu, Bing Yan, Brandon Amos, and Brian Karrer for the helpful discussions and comments.
+
+
+
+\bibliographystyle{assets/plainnat} %
+\bibliography{reference.bib}
+
+
+
+\newpage 
+
+\appendix
+\addtocontents{toc}{\protect\setcounter{tocdepth}{2}}
+\tableofcontents
+
+\section{Additional Preliminary} \label{sec:additional-prelim}
+
+\subsection{Stochastic Optimal Control (SOC)} \label{appendix:soc}
+
+In this subsection, we expand \Cref{sec:2} with details.
+Recall the SOC problem in \eqref{eq:soc}:
+\begin{subequations} \label{eq:soc-appendix}
+    \begin{align}
+    &\min_{u} \E_{X \sim p^u} \br{
+        \int \tfrac{1}{2}\norm{u_t (X_t)}^2 \dt
+        + g(X_1)
+    } 
+     \\
+     \text{s.t. }
+    \rd X_t &= \br{f_t (X_t) + \sigma_t u_t (X_t)} \dt + \sigma_t \rd W_t, ~~ X_0 \sim \mu.
+    \label{eq:diffusion_sampler-appendix}
+\end{align} 
+\end{subequations} 
+Similar to \eqref{eq:u*}, the optimal control to \eqref{eq:soc-appendix} can be characterized through an optimality equation:
+\begin{equation} \label{eq:hjb}
+    u_t^\star(x) = - \sigma_t \nabla V_t(x),
+    \quad \text{ where } \quad
+    V_t(x) = - \log \int \pbase_{1|t}(y|x) e^{-V_1(y)} \rd y,\
+    \quad V_1(x) = {g(x)}
+\end{equation}
+is the value function known to satisfy the Hamilton–Jacobi–Bellman (HJB) equation \citep{bellman1954theory}. We provide further characterization below.
+
+\vspace{3pt}
+\textbf{Optimal distribution}$\quad$
+The optimization problem in \eqref{eq:soc-appendix} is known analytically. Specifically, notice that the entropy-regularized objective in \eqref{eq:soc-appendix} can be reformulated as:
+\begin{align*}
+    &\mathrel{\hphantom{=}} 
+    \KL(p(X) || \pbase(X)) + \E_{p(X)}\br{g(X_1)}  \\
+    &= \KL\pr{p(X_0) || \pbase(X_0)} + \E_{p(X_0)}\Bigl[ \KL\bigl(p(X|X_0) || \pbase(X|X_0)\bigr) + \E_{p(X|X_0)}\br{
+        g(X_1)}
+    \Bigr] \\
+    &= \KL\pr{p(X_0) || \pbase(X_0)} + \E_{p(X_0)}\Bigl[
+        \KL\bigl(p(X|X_0) || \pbase(X|X_0)e^{-g(X_1)}\bigr)
+    \Bigr] \numberthis \label{eq:a}
+\end{align*}
+where we shorthand $X \equiv X_{[0,1]}$ and denote $\pbase$ the base distribution induced by \eqref{eq:diffusion_sampler-appendix} with $u := 0$, \ie the uncontrolled distribution.
+Minimizing \eqref{eq:a} w.r.t. $p$ yields%
+\begin{equation}\label{eq:p*|0}
+    p^\star(X|X_0) = \frac{1}{Z(X_0)} \pbase(X|X_0)e^{-g(X_1)}, \qquad 
+    p^\star(X_0) = \pbase(X_0)
+\end{equation}
+where $Z(X_0)$ is the normalization term defined by
+\begin{equation}\label{eq:Z}
+    Z(X_0) := \int \pbase(X|X_0)e^{-g(X_1)} \rd X 
+    = \int \pbase(X_1|X_0)e^{-g(X_1)} \rd X_1 %
+\end{equation}
+which is exactly $e^{-V(X_0)}$ due to \eqref{eq:hjb}. Combing \eqref{eq:p*|0} and \eqref{eq:Z} leads to the the optimal distribution in~\eqref{eq:soc-p*}, which we restate below for completeness:
+\begin{equation}\label{eq:soc-p*-app}
+    p^{\star}(X) = \pbase(X) e^{-g(X_1) + V_0(X_0)}
+    \implies
+    p^{\star}(X_0, X_1) = \pbase(X_0, X_1) e^{-g(X_1) + V_0(X_0)}
+\end{equation}
+
+
+
+
+
+
+
+
+\vspace{3pt}
+\textbf{Adjoint Matching (AM)}$\quad$
+Scalable computational methods for solving \eqref{eq:soc-appendix} have been challenging, as
+naively back-propagating through \eqref{eq:soc-appendix} induces prohibitively high computational cost. Instead, Adjoint Matching \citep{domingo2024adjoint} employs a matching-based objective, named Adjoint Matching (AM):
+\begin{subequations} \label{eq:am-app}
+    \begin{align}
+        u^\star = &\argmin_u \E_{X\sim p^{\bar u}} \br{ \norm{ u_t(X_t) + \sigma_t {a}_t }^2}, 
+        \qquad \bar{u} = \texttt{stopgrad}(u), \label{eq:am-app-2} \\
+        &\text{where} \quad - \rd a_t = {a_t \cdot \nabla f_t (X_t)} \dt , \quad a_1 = \nabla g(X_1) 
+        \label{eq:lean-adjoint}
+    \end{align}\end{subequations}
+is the backward dynamics of the (lean) adjoint state $a_t \equiv a(t; X_{[t,1]})$.
+It has been proven that the unique critical point of \eqref{eq:am-app} is the optimal control $u^\star$, implying a new characteristics of the optimal control $u^\star$ using the adjoint state:
+\begin{equation}\label{eq:u*-a}
+    u_t^\star(x) = 
+    - \sigma_t \E_{p^{\star}} [a_t | X_t = x].
+\end{equation}
+
+\vspace{3pt}
+\textbf{Adjoint Sampling (AS)}$\quad$Recently, \citet{AS} introduced an adaptation of AM tailored to sampling Boltzmann distribution $\nu(x) \propto e^{-E(x)}$ by considering
+\begin{equation}\label{eq:as-cond}
+    f_t := 0, \qquad \mu(x) := \delta_0(x), \qquad g(x) := \log \frac{\pbase_1(x)}{\nu(x)}.
+\end{equation}
+That is, AS considers the following SOC problem with a degenerate base drift, a Dirac delta prior, and a specific instantiation of the terminal cost $g(x) := \log \frac{\pbase_1(x)}{\nu(x)}$:
+\begin{equation}\label{eq:as-soc-appendix}
+    \min_{u} \E_{X \sim p^u}\!\br{
+        \int_0^1 \tfrac{1}{2}\norm{u_t (X_t)}^2 \dt
+        + \log \frac{\pbase_1(X_1)}{\nu(X_1)}
+    }
+    ~~\text{s.t. }
+    \rd X_t = \sigma_t u_t (X_t) \dt + \sigma_t \rd W_t, ~~ X_0 {=} 0.
+\end{equation}%
+Notably, this SOC problem \eqref{eq:as-soc-appendix} admits a simplified adjoint state $a_t$ and a degenerate initial value function $V_0(x)$:
+\begin{align}
+    a_t \stackrel{\eqref{eq:lean-adjoint}}{=}& \nabla g(X_1) \stackrel{\eqref{eq:as-cond}}{=} \nabla \log \pbase_1(X_1) + \nabla E(X_1) \qquad \forall t \in [0,1] \label{eq:as-a}
+    \\
+    V_0(x) \stackrel{\eqref{eq:as-cond}}{=}& - \log \int \pbase_1(y) \frac{\nu(y)}{\pbase_1(y)} \rd y = -\log 1 = 0, \label{eq:as-v}
+\end{align}
+which further implies that the optimal distribution $p^\star$ is a reciprocal process \citep{leonard2014reciprocal}:
+\begin{equation}\label{eq:as-p*}
+    p^\star(X) \stackrel{\eqref{eq:as-v}}{=} \pbase(X) e^{-V_1(X_1)} \stackrel{\eqref{eq:as-cond}}{=} \pbase(X) \frac{\nu(X_1)}{\pbase_1(X_1)} 
+    = \pbase(X | X_1) p^\star(X_1).
+\end{equation}
+Combining the adjoint characteristics of the optimal control \eqref{eq:u*-a} with the simplified adjoint state $a_t$ in~\eqref{eq:as-a} and optimal distribution $p^\star$ \eqref{eq:as-p*} motivates the following \textit{Reciprocal Adjoint Matching (RAM)} objective used in AS, where the unique critical point remains to be the optimal control $u^\star$ in \eqref{eq:hjb}.
+\begin{equation}\label{eq:ram}
+    u^\star
+    = \argmin_u \E_{\pbase_{t|1} p_{1}^{\bar u}} \br{\norm{
+        u_t(X_t) + \sigma_t \pr{\nabla E + \nabla \log \pbase_1}(X_1)
+    }^2},
+    \quad \bar u = {\normalfont \texttt{stopgrad}}(u).
+\end{equation}
+
+
+
+
+
+\vspace{3pt}
+\textbf{Remark on reciprocal representation}$\quad$
+The reciprocal representation of the optimal-controlled distribution $p^\star$ in \eqref{eq:as-p*} extends to general SOC problems \eqref{eq:soc-appendix} with non-trivial base drifts and source distributions. Specifically, any  optimal-controlled distribution that solves \eqref{eq:soc-appendix} can be factorized by
+\begin{equation}
+    p^\star(X) = \pbase(X | X_0, X_1) p^\star(X_0, X_1).
+\end{equation}
+We leave a formal statement in \Cref{thm:soc-sb} and \Cref{coro:soc-reciprocal}.
+
+
+
+
+
+\vspace{3pt}
+\textbf{AS with linear base drift and Gaussian prior (\Cref{fig:compare})}$\quad$
+Here, we discuss an alternative instantiation of AM for sampling with linear base drift and Gaussian prior, which reproduces the leftmost plot in \Cref{fig:compare}.
+Consider
+\begin{equation}\label{eq:as-cond-vpsde}
+    f_t(x) := - \frac{1}{2} \beta_t x, \qquad \mu(x) := \calN(x; 0, I), \qquad \sigma_t := \sqrt{\beta_t}, \qquad g(x) := \log \frac{\pbase_1(x)}{\nu(x)}.
+\end{equation}
+where $\beta_t$ is chosen such that $(f_t, \mu, \sigma_t)$ fulfill the memoryless condition. For instance, \Cref{fig:compare} adopts the VPSDE \citep{song2021score} setup:
+\begin{equation}\label{eq:beta-vpsde}
+    \beta_t = (1-t) \beta_{\max} + t \beta_{\min},
+     \qquad \beta_{\max} = 20, \qquad \beta_{\min} = 0.1.
+\end{equation}
+Similar to \eqref{eq:as-a}, the resulting SOC problem admits a simplified adjoint state $a_t$:
+\begin{equation}\label{eq:as-a-vpsde}
+    a_t \stackrel{\eqref{eq:lean-adjoint}}{=} \kappa_t \cdot \nabla g(X_1) \stackrel{\eqref{eq:as-cond-vpsde}}{=} \kappa_t \cdot (\nabla \log \pbase_1(X_1) + \nabla E(X_1)), \qquad \kappa_t := e^{-\frac{1}{2} \int_t^1 \beta_\tau \rd \tau} \stackrel{\eqref{eq:beta-vpsde}}{=} e^{-\frac{1}{4}(1-t)(\beta_t + \beta_1)}
+\end{equation}
+and the RAM objective becomes
+\begin{equation}\label{eq:ram-vpsde}
+    u^\star
+    = \argmin_u \E_{\pbase_{t|0,1} p_{0,1}^{\bar u}} \br{\norm{
+        u_t(X_t) + \sigma_t \kappa_t \pr{\nabla E + \nabla \log \pbase_1}(X_1)
+    }^2},
+    \quad \bar u = {\normalfont \texttt{stopgrad}}(u).
+\end{equation}
+Note that $\pbase_{t|0,1}$ can be sampled analytically:
+\begin{equation}
+    \pbase_{t|0,1}(X_t| X_0, X_1) \stackrel{\eqref{eq:as-cond-vpsde}}{=} 
+        \calN(X_t; 
+            \frac{\bar\kappa_t(1- \kappa_t^2)}{1- \bar\kappa_1^2} X_0 + 
+            \frac{\kappa_t(1- \bar\kappa_t^2)}{1- \bar\kappa_1^2} X_1,
+            \frac{(1- \kappa_t^2) (1- \bar\kappa_t^2)}{1- \bar\kappa_1^2} I
+        ),
+\end{equation}
+where $\kappa_t$ is defined in \eqref{eq:as-a-vpsde} and $\bar\kappa_t := e^{-\frac{1}{2} \int_0^t \beta_\tau \rd \tau} \stackrel{\eqref{eq:beta-vpsde}}{=} e^{-\frac{1}{4} t(\beta_t + \beta_0)}$.
+
+\subsection{Schrödinger Bridge (SB)} \label{sec:sb}
+
+In this subsection, we provide additional clarification on SB and specifically the derivation of \eqref{eq:bm}.
+Recall the optimality equations of SB in \eqref{eq:u*}:
+\begin{subequations}
+    \label{eq:u*-appendix}
+    \begin{empheq}[left={\text{\normalfont
+        $u^\star_t(x) = \sigma_t \nabla \log \varphi_t(x)$, \quad where 
+    }\empheqlbrace}]{align}
+        \varphi_t(x) = \inttt \pbase_{1|t}(y|x) \varphi_1(y) \rd y,
+        & \quad \varphi_0(x)\harphi_0(x) = \mu(x) 
+        \label{eq:psi-pde-appendix} \\
+        \harphi_t(x) = \inttt \pbase_{t|0}(x|y) \harphi_0(y) \rd y,
+        & \quad \varphi_1(x)\harphi_1(x) = \nu(x) 
+        \label{eq:hpsi-pde-appendix}
+    \end{empheq}
+\end{subequations}
+Just like how the value function of an SOC problem fully characterizes the optimal control and its corresponding optimal distribution, so does the SB potential $\varphi_t(x)$:
+\begin{equation}\label{eq:sb-p*-appendix}
+    p^\star(X) = \pbase(X) \frac{\varphi_1(X_1)}{\varphi_0(X_0)} = \pbase(X|X_0) \varphi_1(X_1) \harphi_0(X_0),
+\end{equation}
+where the last equality is due to $\pbase(X) = \pbase(X|X_0) \mu(X_0)$ and then invoking \eqref{eq:psi-pde-appendix}.
+Note that~\eqref{eq:sb-p*-appendix} recovers~\eqref{eq:sb-p*} by marginalizing over $t \in (0,1)$.
+Due to the construction of $\varphi_t(x)$ and $\harphi_t(x)$ in \eqref{eq:u*-appendix}, the marginal optimal distribution admits a strikingly simple factorization:
+\begin{align*}
+    p_t^\star(x) 
+    =& \int \pbase(X, X_t = x|X_0) \varphi_1(X_1) \harphi_0(X_0) \rd X \\
+    =& \int\int \pbase(X_1|X_t = x) \pbase(X_t = x |X_0) \varphi_1(X_1) \harphi_0(X_0) \rd X_0 \rd X_1 \\
+    =& \pr{\int \pbase(X_t = x |X_0) \harphi_0(X_0) \rd X_0} \pr{\int \pbase(X_1|X_t = x) \varphi_1(X_1) \rd X_1} \\
+    =& \harphi_t(x)\varphi_t(x) , \numberthis \label{eq:sb-factorization}
+\end{align*}
+or, more generally,
+\begin{equation}\label{eq:sb-factorization2}
+    p_{s,t}^\star(y, x) = \pbase_{t|s}(x|y) \harphi_s(y)\varphi_t(x) , \qquad s \le t.
+\end{equation}
+
+\vspace{3pt}
+\textbf{Derivation of \eqref{eq:bm}}$\quad$
+We now provide a simpler derivation of \eqref{eq:bm} compared to its original derivation based on path measure theory \citep{shi2023diffusion}:
+\begin{align*}
+    \nabla \log \harphi_t(x) 
+    \stackrel{\eqref{eq:hpsi-pde-appendix}}{=}& \frac{1}{\harphi_t(x)} \nabla_x \int \pbase_{t|0}(x|y) \harphi_0(y) \rd y \\
+    =& {\frac{1}{\harphi_t(x)}} \int \nabla_{x} \log \pbase_{t|0}(x|y) {\pbase_{t|0}(x|y) \harphi_0(y)} \rd y \\
+    =& \int \nabla_{x} \log \pbase_{t|0}(x|y) {p^\star_{0|t}(y|x)} \rd y, \numberthis \label{eq:bm-appendix}
+\end{align*}
+where the last equality follows by 
+\begin{equation*}
+    p^\star_{0|t}(y|x) \stackrel{\eqref{eq:sb-factorization}}{=} \frac{p^\star_{0,t}(y,x)}{\harphi_t(x)\varphi_t(x)}
+    \stackrel{\eqref{eq:sb-factorization2}}{=} \frac{\pbase_{t|0}(x|y) \harphi_0(y)\varphi_t(x)}{\harphi_t(x)\varphi_t(x)}
+    = \frac{\pbase_{t|0}(x|y) \harphi_0(y)}{\harphi_t(x)}.
+\end{equation*}
+\Cref{eq:bm-appendix} implies a matching-based variational formulation of $\nabla \log \harphi_t(\cdot)$---also known as the \textit{bridge matching} objective in data-driven SB \citep{shi2023diffusion,liu2023i2sb}.
+\begin{equation}\label{eq:bm2}
+    \nabla \log \harphi_t
+    = \argmin_h \E_{p_{0,t}^{\star}} \br{ \norm{
+        h_t (X_t) - \nabla_{x_t} \log \pbase(X_t | X_0)
+    }^2}.
+\end{equation}
+\Cref{eq:bm2} recovers \eqref{eq:bm} at $t=1$.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+\section{Proofs} \label{sec:proof}
+
+\subsection{Preliminary and Additional Theoretical Results}
+
+\begin{lemma}[It{\^o} lemma \citep{ito1951stochastic}] \label{lemma:ito}
+    Let $X_t$ be the solution to the It\^o SDE:
+    \begin{equation*}
+    \rd X_t = f_t (X_t) \dt + \sigma_t \rd W_t.
+    \end{equation*}
+    Then, the stochastic process $v_t(X_t)$, where $v \in C^{1,2}([0,1], \R^d)$, is also an It{\^o} process:
+    \begin{equation} \label{eq:ito}
+    \rd v_t (X_t) =
+        \br{ \partial_t{v_t (X_t)} + \nabla v_t (X_t) \cdot f + \frac{1}{2} \sigma_t^2 \Delta v_t (X_t) } \dt
+        + \sigma_t \nabla v_t (X_t) \cdot  \rd W_t.
+    \end{equation}
+\end{lemma}
+
+\begin{lemma}[Laplacian trick] \label{lemma:sbp}
+    For any twice-differentiable function $\pi$ such that $\pi(x)\neq 0$, it holds that 
+    \begin{equation}\label{eq:lap-trick}
+        \tfrac{1}{\pi(x)} \Delta \pi(x) = \norm{\nabla \log \pi(x)}^2 + \Delta \log \pi(x)
+    \end{equation}
+\end{lemma}
+\begin{proof}
+    \begin{align*}
+     \Delta \pi(x)
+    &= \nabla \cdot \nabla \pi(x) \\
+    &= \nabla \cdot \pr{ \pi(x) \nabla \log \pi(x) } \\
+    &= { \nabla \pi(x) \cdot \nabla \log \pi(x) + \pi(x) \Delta \log \pi(x)} \\
+    &= \pi(x) \pr{\norm{\nabla \log \pi(x)}^2 + \Delta \log \pi(x)}
+    \end{align*}
+\end{proof}
+
+\begin{theorem}[SB characteristics of SOC] \label{thm:soc-sb}
+    The optimal distribution $p^\star$ of the SOC problem in \eqref{eq:soc-appendix} is also the solution to the following SB problem:
+    \begin{equation}\label{eq:sb-app}
+        \argmin_{ p} \big\{ \KL(p || \pbase): p_0 = \mu, \quad p_1 = p^\star_1 \big\}.
+    \end{equation}
+\end{theorem}
+\begin{proof}
+We aim to show that there exist a transform such that the SOC's optimality equation \eqref{eq:hjb} can be reinterpreted as the ones for SB \eqref{eq:u*-appendix}.
+To this end, consider 
+\begin{equation}\label{eq:hc}
+    \varphi_t(x) := e^{-V_t(x)},
+    \qquad 
+    \harphi_t(x) := e^{V_t(x)} p_t^\star(x).
+\end{equation}
+One can verify that the value function $V_t(x)$ defined in \eqref{eq:hjb} can be rewritten as
+\begin{equation*}
+    \varphi_t(x) = \int \pbase_{1|t}(y|x) \varphi_1(y) \rd y.
+\end{equation*}
+On the other hand, we can expand $\harphi_t(x)$ by
+\begin{align*}
+    \harphi_t(x) 
+    &= e^{V_t(x)} \int \myellow{p^\star(X|X_t = x)} \rd X \\
+    &= e^{V_t(x)} \int \myellow{\pbase(X_1|X_t = x) \pbase(X_t=x, X_0) e^{-V_1(X_1) + V_0(X_0)}} \rd X_1 \rd X_0
+        \shortnote{by \eqref{eq:soc-p*-app}} \\
+    &= e^{V_t(x)} \int {\pbase(X_t=x, X_0)} e^{-V_t(x) + V_0(X_0)} \rd X_0 
+        \shortnote{by \eqref{eq:hjb}} \\
+    &= \int {\pbase(X_t = x|X_0) \mu(X_0) e^{V_0(X_0)}} \rd X_0 \\
+    &= \int {\pbase_{t|0}(x|y) \harphi_0(y) } \rd y. 
+    \shortnote{by \eqref{eq:hc}}
+\end{align*}
+Combined, the optimality equation \eqref{eq:hjb} for the SOC problem can be rewritten equivalently as
+\begin{subequations}
+    \begin{empheq}[left={\text{\normalfont
+        $u_t^\star(x) = \sigma_t \nabla \log \varphi_t(x)$, \quad where 
+    }\empheqlbrace}]{align*}
+        \varphi_t(x) = \int \pbase_{1|t}(y|x) \varphi_1(y) \rd y,
+        & \quad \varphi_0(x)\harphi_0(x) = \mu(x),\\
+        \harphi_t(x) = \int \pbase_{t|0}(x|y) \harphi_0(y) \rd y,
+        & \quad \varphi_1(x)\harphi_1(x) = p^\star_1(x) .
+    \end{empheq}
+\end{subequations}
+We conclude that $p^\star$ indeed solves \eqref{eq:sb-app}.
+\end{proof}
+\begin{corollary}[Reciprocal process of the SOC problem]\label{coro:soc-reciprocal}
+    The optimal distribution $p^\star$ of the SOC problem in \eqref{eq:soc-appendix} is a reciprocal process, \ie
+    \begin{equation}
+        p^\star(X) = \pbase(X | X_0, X_1) p^\star(X_0, X_1).
+    \end{equation}
+\end{corollary}
+
+\subsection{Missing Proofs in Main Paper}
+
+\vspace{5pt}
+\textbf{Proof of \Cref{thm:sb-soc}}$\quad$
+Comparing \eqref{eq:psi-pde} to \eqref{eq:hjb}, we can reinterpret $\varphi_t(x)$ as an value function $V_t(x)$ by reinterpreting
+\begin{equation*}
+    V_t(x) := - \log \varphi_t(x), 
+    \quad 
+    g(x) := - \log \varphi_1(x) \stackrel{\eqref{eq:hpsi-pde}}{=} \log \frac{\harphi_1(x)}{\nu(x)}.
+\end{equation*}
+That is, the kinetic-optimal drift of SB solves an SOC problem \eqref{eq:soc} with a terminal cost $g(x) := \frac{\harphi_1(x)}{\nu(x)}$.
+\hfill $\square$
+
+
+\vspace{5pt}
+\textbf{Proof of \Cref{thm:am-ipf}}$\quad$
+For notational simplicity, we will denote $q \equiv q^{\bar h^{(k-1)}}$ throughout the proof.
+We first rewrite the backward SDE \eqref{eq:bwd-sde} in the forward direction \citep{nelson2020dynamical}:
+\begin{equation*}
+    \rd X_t = \br{f_t -\sigma_t^2 \nabla \log \phi_t + \sigma_t^2 \nabla \log q_t} \dt + \sigma_t \rd W_t, 
+    \quad X_1 \sim \nu,
+\end{equation*}
+where we rewrite $\phi_t(x)$ w.r.t. the forward time coordiante:
+\begin{equation}\label{eq:f-bwd-sde2}
+    \phi_t(x) = \int \pbase_{t|0}(x|y) \phi_0(y) \rd y, \qquad \phi_1(x) = \bar h^{(k-1)}(x).
+\end{equation}
+Note that \eqref{eq:f-bwd-sde2} admits an equivalent PDE form by invoking Feynman-Kac formula \citep{le2016brownian}:
+\begin{equation}\label{eq:f-bwd-sde}
+    \partial_t \phi_t(x) = - \nabla \cdot \pr{f_t \phi_t} + \frac{\sigma_t^2}{2}\Delta\phi_t(x),
+    \quad \phi_1(x) = \bar h^{(k-1)}(x).
+\end{equation}
+
+On the other hand, the dynamics of $\partial_t q$ follows the Fokker Plank equation \citep{oksendal2003stochastic}:
+\begin{align*}
+    \partial_t q_t &= - \nabla \cdot \pr{ \pr{f_t -\sigma_t^2 \nabla \log \phi_t + \sigma_t^2 \nabla \log q_t  } q_t } + \frac{1}{2}\sigma_t^2 \Delta q_t \\
+    &= \nabla \cdot \pr{ \pr{\sigma_t^2 \nabla \log \phi_t - f_t} q_t } - \frac{1}{2}\sigma_t^2 \Delta q_t,
+\end{align*}
+and straightforward calculation yields
+\begin{equation}\label{eq:fpe-q}
+    \begin{split}
+    \partial_t \log q_t &= 
+    \sigma_t^2 \Delta \log \phi_t - \nabla \cdot f_t + \pr{\sigma_t^2 \nabla \log \phi_t - f_t} \cdot \nabla \log q_t 
+    - \frac{1}{2}\sigma_t^2 \norm{ \nabla \log q_t }^2 - \frac{1}{2}\sigma_t^2 \Delta \log q_t,        
+    \end{split}
+\end{equation}
+where we apply the Laplacian trick \eqref{eq:lap-trick} to $\frac{1}{q}\Delta q = \norm{ \nabla \log q_t }^2 + \Delta \log q_t$.
+
+Now, recall that $p$ is the path distribution induced by the following SDE:
+\begin{equation}\label{eq:uk-sde}
+    \rd X_t = \br{f_t(X_t) + \sigma_t u_t(X_t)} \dt + \sigma_t \rd W_t, \qquad X_0 \sim \mu.
+\end{equation}
+Invoke Ito Lemma \eqref{eq:ito} to $\log q_t(X_t)$, where $X_t$ follows \eqref{eq:uk-sde}:
+\begin{align*}
+        \rd \log q_t 
+        =& \br{\myellow{\partial_t {\log q_t}} + \nabla \log q_t \cdot \pr{\myellow{f_t} + \sigma_t u_t} + \myellow{\frac{1}{2} \sigma_t^2 \Delta \log q_t} } \dt
+        + \sigma_t \nabla \log q_t \cdot \rd W_t \\
+        \stackrel{\eqref{eq:fpe-q}}{=}&
+         \br{ \myellow{\sigma_t^2 \Delta \log \phi_t - \nabla \cdot f_t + \sigma_t^2 \nabla \log \phi_t \cdot \nabla \log q_t - \frac{1}{2}\sigma_t^2 \norm{ \nabla \log q_t }^2}   + \nabla \log q_t \cdot (\sigma_t u_t)} \dt \\
+        &\qquad\qquad + \sigma_t \nabla \log q_t \cdot \rd W_t
+        \numberthis \label{eq:d_log_q} 
+\end{align*}
+Likewise, invoke Ito Lemma \eqref{eq:ito} to $\log \phi_t(X_t)$, where $X_t$ follows \eqref{eq:uk-sde}:
+\begin{align*}
+        &\rd \log \phi_t \\
+        =& \br{\mgreen{\partial_t {\log \phi_t}} + \nabla \log \phi_t \cdot (\mgreen{f_t} + \sigma_t u_t) + \frac{1}{2} \sigma_t^2 \Delta \log \phi_t } \dt
+        + \sigma_t \nabla \log \phi_t \cdot \rd W_t \\
+        \stackrel{\eqref{eq:f-bwd-sde}}{=}&
+        \br{ \mgreen{-\nabla \cdot f_t + \frac{\sigma_t^2}{2}\frac{\Delta\phi_t}{\phi_t}}   + \nabla \log \phi_t \cdot (\sigma_t u_t) + \frac{1}{2} \sigma_t^2 \Delta \log \phi_t } \dt
+        + \sigma_t \nabla \log \phi_t \cdot \rd W_t
+        \\
+        \stackrel{\eqref{eq:lap-trick}}{=}& \br{ \mgreen{-\nabla {\cdot} f_t + \frac{\sigma_t^2}{2} \pr{ \norm{\nabla \log \phi_t}^2 + \Delta \log \phi_t }}   + \nabla \log \phi_t {\cdot} ({\sigma_t u_t}) + \frac{1}{2} \sigma_t^2 \Delta \log \phi_t } \dt
+        + \sigma_t \nabla \log \phi_t {\cdot} \rd W_t
+         \\
+        =& \br{-\nabla \cdot f_t +  {\frac{\sigma_t^2}{2}{ \norm{\nabla \log \phi_t}^2 }}   + \nabla \log \phi_t \cdot ({\sigma_t u_t}) + \sigma_t^2 \Delta \log \phi_t } \dt
+        + \sigma_t \nabla \log \phi_t \cdot \rd W_t      \numberthis \label{eq:d_log_phi}
+\end{align*}
+Subtracting \eqref{eq:d_log_phi} from \eqref{eq:d_log_q} leads to
+\begin{equation}\label{eq:magic}
+    \rd \log \phi_t - \rd \log q_t
+    = \br{
+        \tfrac{1}{2} \norm{u_t + \sigma_t \nabla \log \phi_t - \sigma_t \nabla \log q_t }^2 - \tfrac{1}{2} \norm{ u_t}^2
+    } \dt + \sigma_t \nabla \log \frac{\phi_t}{q_t}  \cdot \rd W_t.
+\end{equation}
+Finally, we are ready to compute the variational objective in \eqref{eq:fwd-half-brdige}:
+\begin{align*}
+    \KL(p || q^{\bar h^{(k-1)}}) 
+    =&~  \E_{X \sim p^u}  \br{ \int_0^1 \tfrac{1}{2} \norm{u_t(X_t) + \sigma_t \nabla \log \phi_t(X_t) - \sigma_t \nabla \log q_t(X_t) }^2 \dt  } 
+    \\
+    \stackrel{\eqref{eq:magic}}{=}&
+    \E_{X \sim p^u}  \br{ \int_0^1 \pr{\tfrac{1}{2} \norm{ u_t(X_t)}^2 + \rd \log \phi_t(X_t) - \rd \log q_t(X_t)} \dt} 
+    \\
+    =& \E_{X \sim p^u} \br{
+            \int_0^1 \tfrac{1}{2}\norm{u_t(X_t)}^2 \dt + \log \frac{ \phi_1(X_1)}{ q_1(X_1)} - \log \frac{ \phi_0(X_0)}{ q_0(X_0)}
+        }
+    \numberthis \label{eq:bbb}
+    \\
+    \propto&~ \E_{X \sim p^u} \br{
+            \int_0^1 \tfrac{1}{2}\norm{u_t(X_t)}^2 \dt + {\log \frac{\bar h^{(k-1)}(X_1)}{\nu(X_1)}}
+        }. \numberthis \label{eq:fwd-half-bridge-soc}
+\end{align*}
+That is, we have shown that the variational objective $\KL(p || q^{\bar h^{(k-1)}})$ is equivalent (up to an additive constant) to an SOC problem \eqref{eq:fwd-half-bridge-soc}. Applying Reciprocal Adjoint Matching \citep{AS} with the reciprocal process from \Cref{coro:soc-reciprocal} conclude that $\KL(p || q^{\bar h^{(k-1)}})$ is minimized by $p^{u^{(k)}}$. \hfill $\square$
+
+
+
+\vspace{5pt}
+\textbf{Proof of \Cref{thm:cm-ipf}}$\quad$
+For notational simplicity, we will denote $p^{(k)} \equiv p^{u^{(k)}}$ throughout the proof.
+Let $q$ be the path distribution induced by a backward SDE, propagating along the time coordinate $s := 1-t$:
+\begin{equation*}
+    \rd Y_s = \br{-f_s(Y_s) + \sigma_s v_s(Y_s)} \rd s + \sigma_s \rd W_s, \qquad Y_0 \sim \nu.
+\end{equation*}
+Next, rewrite the forward SDE $p^{{(k)}}$ in the backward direction:
+\begin{equation*}%
+    \rd Y_s = \br{-f_s - \sigma_s u_s^{(k)} + \sigma_s^2 \nabla \log p^{{(k)}}_s} \rd s + \sigma_s \rd W_s, 
+    \quad Y_0 \sim p^{{(k)}}_{t}|_{t=1}.
+\end{equation*}
+By \Cref{thm:soc-sb}, we know that $p^{{(k)}}$ is the SB solution, thereby satisfying
+\begin{subequations}
+    \begin{empheq}[left={\text{\normalfont
+        $u_t^{(k)}(x) = \sigma_t \nabla \log \varphi_t(x)$, where 
+    }\empheqlbrace}]{align}
+        \varphi_t(x) = \int \pbase_{1|t}(y|x) \varphi_1(y) \rd y,
+        & ~~ \varphi_0(x) \harphi_0(x) = \mu(x)
+        \label{eq:psi-pde-appendix2} \\
+        \harphi_t(x) = \int \pbase_{t|0}(x|y) \harphi_0(y) \rd y,
+        & ~~ \varphi_1(x)\harphi_1(x) = p^{(k)}_1(x) 
+        \label{eq:hpsi-pde-appendix2}
+    \end{empheq}
+\end{subequations}
+
+Since we are working with the backward time coordinate $s$, it is convenience to define $\phi_s := \harphi_{1-t}$ and rewrite \eqref{eq:hpsi-pde-appendix2} by
+\begin{equation}\label{eq:phis}
+    \phi_s(y) = \int \pbase_{1-s|0}(y|z) \phi_1(z) \rd z,
+    \quad \phi_0(y) = \tfrac{p^{(k)}_1(y)}{\varphi_1(y)}.
+\end{equation}
+
+Now, expanding the variational objective with Girsanov Theorem yields \citep{sarkka2019applied}
+\begin{equation}\label{eq:kl-bwd-half-bridge}
+    \KL(p^{{(k)}} || q) 
+    = \E_{Y \sim p^{{(k)}}}  \br{ \int_0^1 \tfrac{1}{2} \norm{-\sigma_s \nabla \log \varphi_s(Y_s) + \sigma_s \nabla \log p^{{(k)}}_s(Y_s) - v_s(Y_s) }^2 \rd s  },
+\end{equation}
+which is minimized point-wise at
+\begin{equation*}
+    v_s^\star(y) = \sigma_s \nabla \log \frac{p^{{(k)}}_s(y)}{\varphi_s(y)} 
+    \stackrel{\eqref{eq:sb-factorization}}{=}
+    \sigma_s \nabla \log  \harphi_s(y).
+\end{equation*}
+In other words, the backward SDE that minimizes \eqref{eq:kl-bwd-half-bridge} must obey
+\begin{equation*}%
+        \rd Y_s = \br{-f_s(Y_s) + \sigma_s^2 \nabla \log \phi_s(Y_s)} \rd s + \sigma_s \rd W_s, 
+        \quad Y_0 \sim \nu, 
+\end{equation*}
+with $\phi_s$ defined in \eqref{eq:phis}.
+That is, we have concluded so far that 
+\begin{equation}\label{eq:bwd-half-brdige2}
+        q^{\nicefrac{p^{(k)}_1}{\varphi_1}} = \argmin_{q} \big\{ \KL(p^{{(k)}} || q): q_1 = \nu \big\}.
+    \end{equation}
+Hence, it remains to be shown that the minimizer $\bar h_1^{(k)}$ of the CM objective at stage $k$ equals $\frac{p^{(k)}_1}{\varphi_1}$.
+This is indeed the case since $p^{{(k)}}$ is the SB solution:
+\begin{equation*}
+    \nabla \log \bar h^{(k)} \stackrel{\eqref{eq:cm-obj}}{:=}
+    \argmin_h \E_{p_{0,1}^{{(k)}}} \br{ \norm{
+        h(X_1) - \nabla_{x_1} \log \pbase(X_1 | X_0)
+    }^2} \stackrel{\eqref{eq:bm2}}{=} \nabla \log \harphi_1
+    \stackrel{\eqref{eq:sb-factorization}}{=} \nabla \log \frac{p^{(k)}_1}{\varphi_1}.
+\end{equation*}
+\hfill $\square$
+
+
+\section{Practical Implementation of ASBS} \label{sec:impl-detail}
+
+\Cref{alg:asbs-full} summarizes the practical implementation of ASBS, where we expand the adjoint and corrector matching steps (\ie lines 3 and 4 in \Cref{alg:asbs}) to full details.
+\Cref{tab:hyps} provides the hyper-parameters for each task. 
+We break down each component as follows:
+
+\bgroup
+\begin{algorithm}[t]
+    \caption{Adjoint Schrödinger Bridge Sampler (ASBS)}
+    \label{alg:asbs-full}
+    \begin{algorithmic}[1]
+        \REQUIRE Sample-able source $X_0 \sim \mu$, differentiable energy $E(x)$, parametrized drift $u_\theta(t,x)$ and corrector $h_\phi(x)$, 
+        replay buffers $\calB_\text{adj}$ and $\calB_\text{crt}$,
+        number of stages $K$,
+        numbers of AM and CM epochs $M_\text{adj}$ and $M_\text{crt}$, 
+        number of resamples $N$,
+        number of gradient steps $L$, 
+        time scaling $\lambda_t$,
+        maximum energy gradient norm $\alpha_\text{max}$.
+        \STATE 
+        Initialize $h_\phi^{(0)} := 0$ \COMMENT{IPF initialization}
+        \FOR{stage $k$ \textbf{in} $1, 2 , \dots, K$}
+            \hspace*{-\fboxsep}\colorbox{mygray}{\parbox{\linewidth}{%
+            \FORR{epoch \textbf{in} $1, 2, \dots, M_\text{adj}$  \textbf{do} \hfill {\color{gray!70} $\triangleright$ adjoint matching}}
+                \STATE Sample from model $\{(X_0^{(i)}, X_1^{(i)})\}_{i=1}^N \sim p^{\bar u^{(k)}}$, where $\bar u^{(k)} = \texttt{stopgrad}(u^{(k)}_\theta) $
+                \STATE Compute adjoint target $a_t^{(i)} := \mgreen{\texttt{stopgrad}\Big(}\myellow{\texttt{clip}\big(}\nabla E(X_1^{(i)})\myellow{, \alpha_\text{max}\big)} + h_\phi^{(k)}(X_1^{(i)})\mgreen{\Big)}$
+                \STATE Update replay buffer $\calB_\text{adj} \leftarrow \calB_\text{adj} \cup \{(X_0^{(i)}, X_1^{(i)}, a_t^{(i)})\}_{i=1}^N$
+                \vspace{5pt}
+                \STATE Take $L$ gradient steps $\nabla_\theta\calL_\text{AM}$ w.r.t. the AM objective: \begin{equation*}
+                    \calL_\text{AM}(\theta) := 
+                    \E_{t \sim \calU[0,1], (X_0, X_1, a_t) \sim \calB_\text{adj}, X_t \sim \pbase(\cdot|X_0, X_1) }\br{ \lambda_t \norm{u_\theta^{(k)}(t, X_t) + \sigma_t a_t}^2}
+                \end{equation*}
+            \ENDFORR
+            }}\vspace{0.5em}
+            \hspace*{-\fboxsep}\colorbox{mygray}{\parbox{\linewidth}{%
+            \FORR{epoch \textbf{in} $1, 2, \dots, M_\text{crt}$  \textbf{do} \hfill {\color{gray!70} $\triangleright$ corrector matching}}
+                \STATE Sample from model $\{(X_0^{(i)}, X_1^{(i)})\}_{i=1}^N \sim p^{\bar u^{(k)}}$, where $\bar u^{(k)} = \texttt{stopgrad}(u^{(k)}_\theta) $
+                \STATE Update replay buffer $\calB_\text{crt} \leftarrow \calB_\text{crt} \cup \{(X_0^{(i)}, X_1^{(i)})\}_{i=1}^N$
+                \vspace{5pt}
+                \STATE Take $L$ gradient steps $\nabla_\phi\calL_\text{CM}$ w.r.t. the CM objective: \begin{equation*}
+                    \calL_\text{CM}(\phi) := 
+                    \E_{(X_0, X_1) \sim \calB_\text{crt}}\br{ \norm{h_\phi^{(k)}(X_1) - \nabla_{x_1} \log \pbase(X_1|X_0)}^2}
+                \end{equation*}
+            \ENDFORR
+            }}
+        \ENDFOR
+        \RETURN Kinetic-optimal drift $u^\star \approx u_\theta(t,x)$
+    \end{algorithmic}
+\end{algorithm}
+\egroup
+
+
+\vspace{3pt}
+\textbf{Harmonic prior {\normalfont$\mu_\text{harmonic}$}}$\quad$
+Recall the harmonic prior in \eqref{eq:harmonic}:
+\begin{equation}\label{eq:harmonic2}
+    \mu_\text{harmonic}(x) \propto \exp({-\tfrac{1}{2} \textstyle \sum_{i,j}\norm{x_i - x_j}^2}).
+\end{equation}
+In practice, we set $\alpha=1$ and implement \eqref{eq:harmonic2} as an anisotropic Gaussian. For instance, for a 2-particle system in 3D, \ie $x = [x_1; x_2] \in \R^6$, we can rewrite \eqref{eq:harmonic2} as a quadratic potential,
+\begin{equation}
+    \exp({-\tfrac{1}{2} \norm{x_1 - x_2}^2}) = 
+    \exp(x^\T R x), \quad \text{where }
+    R = \begin{bmatrix}
+        1 & 0 & 0 & -\tfrac{1}{2} & 0 & 0 \\
+        0 & 1 & 0 & 0 & -\tfrac{1}{2} & 0 \\
+        0 & 0 & 1 & 0 & 0 & -\tfrac{1}{2} \\
+        -\tfrac{1}{2} & 0 & 0 & 1 & 0 & 0 \\
+        0 & -\tfrac{1}{2} & 0 & 0 & 1 & 0 \\
+        0 & 0 & -\tfrac{1}{2} & 0 & 0 & 1 
+    \end{bmatrix},
+\end{equation}
+and then sample $x$ from the Gaussian $\calN(x; 0, (R + \epsilon I)^{-1} )$, where we set $\epsilon = 10^{-4}$.
+
+\vspace{3pt}
+\textbf{Noise schedule $\sigma_t$}$\quad$
+We consider two types of noise schedule. 
+\begin{itemize}[leftmargin=15pt]
+    \item The \textit{geometric noise schedule} \citep{song2021score,karras2022elucidating} monotonically decays from $t=0$ to $1$ according to some prescribed $\beta_{\text{min}}$ and $\beta_{\text{max}}$:
+    \begin{equation}
+        \sigma_t \stackrel{\text{geometric}}{:=} \beta_{\text{min}} \left(\tfrac{\beta_\text{max}}{\beta_{\text{min}}}\right)^{1-t} \sqrt{2 \log \tfrac{\beta_\text{max}}{\beta_\text{min}}}.
+    \end{equation}
+    It is convenience to further define
+    \begin{equation}\label{eq:app-geo-noise-coeff}
+        \kappa_{t|s} := \int_s^t \sigma_\tau^2 \rd \tau \stackrel{\text{geometric}}{=} \beta_\text{max}^2 \cdot \left(\left( \tfrac{\beta_\text{min}}{\beta_\text{max}} \right)^{2s} - \left( \tfrac{\beta_\text{min}}{\beta_\text{max}} \right)^{2t} \right),
+        \quad \bar \beta^2 := \beta_\text{max}^2 - \beta_\text{min}^2, 
+        \quad \gamma_t := \frac{\kappa_{t|0}}{\bar\beta^2}.
+    \end{equation}
+    With them, the conditional base distribution when $f:=0$ can be represented compactly by
+    \begin{subequations}
+    \begin{align}
+         \pbase(X_t|X_0) &= \calN(X_t; X_0, \kappa_{t|0} I) \label{eq:aaa} \\
+         \pbase(X_t|X_0, X_1) &= \calN(X_t; (1-\gamma_t) X_0 + \gamma_t X_1, \bar \beta^2 \gamma_t (1-\gamma_t) I)
+    \end{align}    
+    \end{subequations}
+
+    \item The \textit{constant noise schedule} simply sets
+    \begin{equation}
+        \sigma_t \stackrel{\text{constant}}{:=} \sigma.
+    \end{equation}
+    When $f:=0$, the base SDE is effectively a standard Brownian motion whose conditional distributions obey
+    \begin{subequations}
+    \begin{align}
+         \pbase(X_t|X_0) &= \calN(X_t; X_0, \sigma^2 t I) \\
+         \pbase(X_t|X_0, X_1) &= \calN(X_t; (1-t) X_0 + t X_1, \sigma^2 t (1-t) I)
+    \end{align}    
+    \end{subequations}
+\end{itemize}
+
+
+
+\vspace{3pt}
+\textbf{Replay buffers {\normalfont$\calB_\text{adj}$} and {\normalfont$\calB_\text{crt}$}}
+$\quad$
+Similar to many previous diffusion samplers \citep{AS,akhound2024iterated,chen2025sequential}, we employ replay buffers $\calB$ in computation of both adjoint \eqref{eq:am-obj} and corrector \eqref{eq:cm-obj} matching objectives.
+Specifically, we rebase the expectation over model samples $p^{u^{(k)}}$ onto a replay buffer $\calB$, which stores the most latest $|\calB|$ samples. We update the buffer with $N$ new samples every $L$ gradient steps.
+Note that the use of replay buffers effectively render ASBS a hybrid method between on-policy and off-policy.
+
+
+\vspace{3pt}
+\textbf{Parametrization of $u_\theta$ and $h_\phi$}
+$\quad$
+For each energy function, we parametrize the drift $u_\theta(t,x)$ and the corrector $h_\phi(x)$ with two neural networks, $v_\theta(t,x)$ and $v_\phi(t,x)$, of the same architecture.
+
+Specifically, we parametrize the drift as $u_\theta(t,x) := \sigma_t v_\theta(t,x)$, which effectively eliminates the noise schedule ``$\sigma_t$'' in matching target (see \eqref{eq:am-obj}), making it time-invariant for each sampled trajectory. 
+The only exception is the conformer generation task, where we keep the original parametrization $u_\theta(t,x) := v_\theta(t,x)$, which empirically yields better results.
+On the other hand, since $h_\phi(x)$ is independent of time, we simply set a fixed time input $t=1$, \ie $h_\phi(x) := v_\phi(1,x)$.
+
+The specific parametrization $v(t,x)$ employed for each task are detailed below.
+
+
+\begin{itemize}[leftmargin=15pt]
+    \item \textit{MW-5}: We consider $v(t,x)$ a standard fully-connected network with 4 layers with 64 hidden features of the following form:
+    \begin{equation*}
+        \texttt{output} = \texttt{layer\_n} \circ \cdots \circ \texttt{layer\_1} \circ \texttt{(x\_embed($x$) + t\_embed($t$))}
+    \end{equation*}
+    
+    \item \textit{DW-4, LJ-13, LJ-55}: We consider $v(t,x)$ a Equivariant Graph Neural Network~\citep[EGNN;][]{satorras2021n} with 5 layers and 128 hidden features.
+    The architecture of EGNN is aligned with prior methods \citep{akhound2024iterated,AS}.
+
+    \item \textit{Alanine dipeptide}: We use the same architecture as in MW-5, except with 8 layers with 256 hidden features.
+
+    \item \textit{Conformer generation}: We consider $v(t,x)$ a similar EGNN used in Adjoint Sampling \citep{AS}, except with 20 layers. Ablation study on the same EGNN architecture can be found in \Cref{sec:add-exp}.
+\end{itemize}
+
+\vspace{3pt}
+\textbf{Clipping {\normalfont$\alpha_\text{max}$}} 
+$\quad$
+We clip the energy gradient to prevent its maximum norm from exceeding $\alpha_\text{max}$.
+
+\vspace{3pt}
+\textbf{Time scaling $\lambda_t$} 
+$\quad$
+Following standard practices for AM objective, we employ a time scaling $\lambda_t$ to improve numerical stability. Note that this does not affect the minimizer of the AM objective.
+We set $\lambda_t := \frac{1}{\sigma_t^2}$ for all tasks.
+
+
+
+\vspace{3pt}
+\textbf{Translation invariance}
+$\quad$
+For DW-4, LJ-13, LJ-55, and conformer generation tasks, we follow prior methods \citep{akhound2024iterated,AS} by restricting the state space to a zero center-of-mass (ZCOM) subspace and thereby enforcing translation invariance.
+
+
+For a $n$-particle $k$-dimensional system, \ie 
+$x = [x_1;\cdots;x_n]$ where $x_i \in \R^k $, the ZCOM subspace is defined as
+$\calX^\text{ZCOM} = \{ x \in \R^{nk}: \sum_{i=1}^n x_i = 0 \}$.
+Practically, this is achieved by projecting the initial sample $X_0 \sim \mu$, the SDE's noise $\rd W_t$, and the energy gradient $\nabla E(\cdot)$ onto $\calX^\text{ZCOM}$. Note that the output of EGNN is by construction ZCOM.
+
+Formally, the adaption is equivalent to augmenting the SDE with a projection matrix $A \in \R^{nk\times nk}$:
+\begin{equation}
+\rd X_t = \sigma_t A u_t(X_t) \dt + \sigma_t A \rd W_t, \quad X_0 = A Y_0, \quad Y_0 \sim \mu, \quad A = \left( I_n - \frac{1}{n} \mathbf{1}_n \mathbf{1}_n^\T \right)\otimes I_k,
+\end{equation}
+where $\otimes$ is the Kronecker product, $I_n \in \R^{n\times n}$ is an identity matrix, and $\mathbf{1}_n \in \R^n$ is a vector of ones.
+
+\vspace{3pt}
+\textbf{Initialization and alternate procedure} 
+$\quad$
+As ASBS is an instantiation of the IPF algorithm (see \Cref{thm:global-convergence}), it must adhere to the IPF initialization protocol to ensure theoretical convergence to the global solution.
+Specifically, the IPF initialization can be implemented in two ways 
+\begin{itemize}[leftmargin=15pt]
+    \item Initialize with $h_\phi^{(0)} := 0$ and run AM, CM, ... until convergence. We adopt this setup for all tasks.
+
+    \item Initialize with $u_\theta^{(0)} := 0$ and run CM, AM, ... until convergence. 
+    Since $p^{u^{(0)}} = \pbase$ in this setup, the optimal corrector at the first CM stage is known analytically:
+    \begin{align*}
+        h^{(1)}(x) 
+        \stackrel{\eqref{eq:cm-obj}}{=}&
+        \int \pbase_{0|1}(y|x) \nabla_x \log \pbase_{1|0}(x|y) \rd y \\
+        =& \int \tfrac{\pbase_{0|1}(y|x)}{\pbase_{1|0}(x|y)} \nabla_x  \pbase_{1|0}(x|y) \rd y \\
+        =& \tfrac{1}{\pbase_{1}(x)} \nabla_x \int \pbase_{0}(y) \pbase_{1|0}(x|y) \rd y \\
+        =& \nabla \log \pbase_1(x) \numberthis
+    \end{align*}
+\end{itemize}
+In practice, we find that the two setups yield similar performance.
+
+
+
+
+
+
+\vspace{3pt}
+\textbf{RDKit warm-start}
+$\quad$
+This warm-starts the drift $u_\theta$ using RDKit samples.
+The procedure is inspired by the fact that \citep{shi2023diffusion,liu2023i2sb}:
+\begin{align*}
+    u^\star_t 
+    &= \sigma_t \nabla \log \varphi_t \\
+    &= \argmin_{u_t} \E_{p_{t,1}^{\star}} \br{ \norm{
+        u_t(X_t) - \sigma_t \nabla_{x_t} \log \pbase(X_1 | X_t)
+    }^2}  \\
+    &= \argmin_{u_t} \E_{(X_0, X_1) \sim p_{0,1}^{\star}, X_t \sim \pbase(\cdot|X_0, X_1)} \br{ \norm{
+        u_t(X_t) - \sigma_t \nabla_{x_t} \log \pbase(X_1 | X_t)
+    }^2}. \numberthis \label{eq:bm3}
+\end{align*}
+where the last equality is due to
+\begin{align*}
+    p^\star_{0,t,1}(x,y,z) \stackrel{\eqref{eq:sb-p*-appendix}}{=}& 
+        \pbase_{t,1|0}(y,z|x) \harphi_0(x)\varphi_1(z) \\
+        =& \pbase_{t|0,1}(y|x,z) \pbase_{1|t}(z|y) \harphi_0(x)\varphi_1(z)
+            \shortnote{by Markov property} \\
+        \stackrel{\eqref{eq:sb-factorization2}}{=}&
+            \pbase_{t|0,1}(y|x,z) p^\star_{0,1}(x,z).
+        \numberthis 
+\end{align*}
+
+\Cref{eq:bm3} can be understood as an analogy of \eqref{eq:bm2} for another SB potential $\varphi_t$.
+In practice, given RDKit samples $X_1 \sim q^\text{RDKit}$, we warm-start ASBS by minimizing w.r.t. the following objective:
+\begin{align}\label{eq:pretrain}
+    \calL_\text{warmup}(\theta) 
+    =& \E_{t \sim \calU[0,1], X_0 \sim \mu, X_1 \sim q^\text{RDKit}, X_t \sim \pbase(\cdot|X_0, X_1)} \br{ \tilde\lambda_t \norm{
+        u_t(X_t) - \sigma_t \nabla_{x_t} \log \pbase(X_1 | X_t)
+    }^2} \nonumber \\
+    \stackrel{\eqref{eq:aaa}}{=}& \E_{t \sim \calU[0,1], X_0 \sim \mu, X_1 \sim q^\text{RDKit}, X_t \sim \pbase(\cdot|X_0, X_1)} \br{ \tilde\lambda_t \norm{
+        u_t(X_t) - \frac{\sigma_t}{\kappa_{1|t}}(X_1 - X_t)
+    }^2},
+\end{align}
+where $\kappa_{1|t}$ is defined in \eqref{eq:app-geo-noise-coeff} for the geometric noise schedule. We set the time scaling 
+$\tilde\lambda_t := \sqrt{\frac{\sigma_t}{\kappa_{1|t}}}$. Note that, unlike AS, the minimizer of \eqref{eq:pretrain} does not equal $u^\star$, since $(X_0, X_1) \sim \mu \otimes q^\text{RDKit} \neq p^\star_{0,1}$ are sampled independently.
+
+
+\begin{table}[t]
+\captionsetup{justification=centering}
+\caption{Hyperparameters of ASBS for the each task.
+}
+\vspace{-5pt} %
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{l cccc c c}
+     \toprule
+     & \multicolumn{4}{c}{Synthetic energy functions} & \multirow{2}{*}{\shortstack{ Alanine \\ dipeptide}} & \multirow{2}{*}{\shortstack{ Conformer \\ generation}}
+     \\ \cmidrule(lr){2-5} 
+     & MW-5 & DW-4 & LJ-13 & LJ-55 \\
+     \midrule
+     $\mu$ 
+        & $\calN(0,1)$ & \multicolumn{3}{c}{$\mu_\text{harmonic}$ in \eqref{eq:harmonic} with $\alpha{=}2,2,1$} & $\calN(0,0.25)$ & $\mu_\text{harmonic}$ \\
+    $\beta_\text{min}$  
+        & --- & 0.001 & 0.001 & 0.001 & 0.001 & 0.001 \\
+    $\beta_\text{max}$ 
+        & --- & 1 & 1 & 2 & 0.5 & 1 \\
+    $\sigma$ 
+        & 0.2 & --- & --- & --- & --- & --- \\
+    $K$ 
+        & 5 & 20 & 15 & 15 & 15 & 3 \\
+    $M_{\text{adj}}$
+        & 100 & 200 & 300 & 300 & 4000 & 2500 \\
+    $M_{\text{crt}}$
+        &  20 &  20 & 20 &  20 & 2000 & 2000 \\
+    $N$ 
+        & 1000 & 1000 & 1000 & 1000 & 1000 & 128 \\
+    $L$ 
+        & 200 & 100 & 100 & 100 & 100 & 100 \\
+    $|\calB|$
+        & $10^{4}$ & $10^{4}$ & $10^{4}$ & $10^{4}$ & $10^{4}$ & $6.4 \times 10^{4}$ \\
+    $\alpha_\text{max}$
+        & --- & 100 & 100 & 100 & 100 & 150 \\
+    $\lambda_t$
+        & $\tfrac{1}{\sigma_t^2}$ & $\tfrac{1}{\sigma_t^2}$ & $\tfrac{1}{\sigma_t^2}$ & $\tfrac{1}{\sigma_t^2}$ & $\tfrac{1}{\sigma_t^2}$ & $\tfrac{1}{\sigma_t^2}$  \\
+    \bottomrule
+\end{tabular}
+\label{tab:hyps}
+\end{table}
+
+
+
+\section{Experiment Details} \label{sec:exp-detail}
+
+\subsection{Synthetic Energy Functions}
+\subsubsection{Energy functions}
+In this section, we provide the exact setup for our synthetic energy experiments in Table \ref{tab:synthetic}. We consider four synthetic energy functions that have been widely used in recent literature to benchmark sampling and generative algorithms: MW-5, DW-4, LJ-13, and LJ-55.
+
+\vspace{3pt}
+\textbf{MW-5}$\quad$
+The MW-5 (Many-Well in 5D) energy is a 5-particle 1D system adopted from \citet{chen2025sequential}, where $x = [x_1;\cdots;x_5] \in \R^5$ with $x_i \in \R$, . The energy function is defined as follows:
+\begin{equation}
+	E(x) = \sum^5_{i=1} (x^2_{i} - \delta)^2 %
+\end{equation}
+where we set $\delta=4$. 
+This creates distinct modes centered at combinations of $\pm\sqrt{\delta}$ in each of the $d$ dimensions.
+
+\vspace{3pt}
+\textbf{DW-4}$\quad$
+The DW-4 (Double-Well for 4 particles in 2D) energy is a physically motivated pairwise potential originally proposed in \citet{kohler2020equivariant} and subsequently used in \citet{akhound2024iterated, AS}. It defines a system of four particles, each living in $\mathbb{R}^2$, leading to an 8D state vector $x = [x_1; x_2; x_3; x_4] \in \R^8$ with $x_i \in \mathbb{R}^2$. The energy function reads
+\begin{equation}
+    E(x) = \exp\left[ \frac{1}{2\tau} \sum_{i < j} \left( a(d_{ij} - d_0) + b(d_{ij} - d_0)^2 + c(d_{ij} - d_0)^4 \right) \right],
+\end{equation}
+where $d_{ij} = \Vert x_i - x_j \Vert_2$ is the Euclidean distance between particles $i$ and $j$. We follow the standard configuration with $a = 0$, $b = -4$, $c = 0.9$, $d_0 = 1$, and temperature $\tau = 1$.
+
+\vspace{3pt}
+\textbf{LJ-13 and LJ-55}$\quad$
+The Lennard-Jones (LJ) potentials are classical intermolecular potentials commonly used in physics to model atomic interactions. These are defined for a system of $n$ particles in 3D space, with $x = [x_1; \dots; x_n] \in \R^{3n}$ and $x_i \in \mathbb{R}^3$. The index following "LJ-" indicates the number of particles (e.g., 13 or 55). The unnormalized energy function takes the form:
+\begin{equation}
+    E(x) = \frac{\epsilon}{2\tau} \sum_{i < j} \left[ \left( \frac{r_m}{d_{ij}} \right)^6 - \left( \frac{r_m}{d_{ij}} \right)^{12} \right] + \frac{c}{2} \sum_i \|x_i - C(x)\|^2,
+\end{equation}
+where $d_{ij} = \|x_i - x_j\|_2$ is the pairwise distance and $C(x)$ denotes the center of mass of the particles. We use the parameter values $r_m = 1$, $\epsilon = 1$, $c = 0.5$, and $\tau = 1$, following prior work. The LJ-13 and LJ-55 systems correspond to 39D and 165D, respectively.
+
+
+
+
+
+\subsubsection{Baselines} \label{sec:baseline}
+
+
+
+
+Here, we outline the procedure used to obtain the values reported in Table~\ref{tab:synthetic} for the baseline methods.
+
+For PIS \citep{zhang2022path}, DDS \citep{vargas2023denoising}, and LV-PIS \citep{richterimproved}, iDEM \citep{akhound2024iterated}, and AS \citep{AS}, we reuse the values reported in AS \citep[Table 1]{AS} for DW-4, LJ-13, and LJ-55 energy functions. As for MW-5, which is not included in AS, we run iDEM using their official implementation and the rest of baseline methods using our own implementation in PyTorch \citep{paszke2019pytorch}. We were unable to obtain reportable results for LV-PIS and iDEM on this energy function.
+
+
+For PDDS \citep{phillips2024particle} and SCLD \citep{chen2025sequential}, we run their official implementations in JAX \citep{jax2018github} using the default hyperparameter settings specified for the Log-Gaussian Cox Process experiment in their respective papers. To enhance stability and convergence on synthetic energy functions, we tune the gradient clipping parameters.
+For PDDS, we apply clipping to the gradient of the energy function. For SCLD, we clip both the energy gradient and the Langevin norm. In both cases, the clipping magnitude is selected from the set $\{1, 10, 100, 1000\}$ based on the best validation performance.
+Training is performed for 100{,}000 iterations across all runs. For SCLD, we use subtrajectory splitting with the default value of 4, so that it does not degenerate to CMCD \citep{vargas2023transport}. In practice, we find that using subtrajectories yields better results. 
+
+\subsubsection{Evaluation Metrics} \label{sec:eval-toy}
+
+In this subsection, we outline the evaluation criteria used to quantitatively assess the quality of samples generated from synthetic energy functions. We employ three primary metrics: Sinkhorn distance, geometric $\mathcal{W}_2$, and energy $\mathcal{W}_2$, each designed to capture different aspects of distributional similarity between generated and ground truth samples.
+
+\vspace{3pt}
+\textbf{Sinkhorn distance}$\quad$
+To evaluate the similarity between the empirical distributions of generated and reference samples, we compute the Sinkhorn distance using the entropy-regularized optimal transport formulation \citep{peyre2019computational}, following the implementation of \citet{blessing2024beyond} and \citet{chen2025sequential}. The Sinkhorn regularization coefficient is set to $10^{-3}$ throughout.
+We use 2,000 samples from both the generated and ground truth distributions to compute the metric.
+
+\vspace{3pt}
+\textbf{Geometric $\mathcal{W}_2$}$\quad$
+For DW and LJ tasks, the potential energy functions---and consequently, the sample distributions---exhibit invariance to both particle permutations and rigid transformations such as rotations and reflections. To appropriately account for these symmetries, we employ the geometric $\mathcal{W}_2$ distance as defined by \citet{akhound2024iterated} and \citet{AS}. Formally, the 2-Wasserstein distance is computed as:
+\begin{equation}\label{eq:w2}
+    \mathcal{W}_2^2(\hat{\nu}, \nu) = \inf_{\pi \in \Pi(\hat{\nu}, \nu)} \int D(x, y)^2 \, \pi(x, y) \, dxdy,
+\end{equation}
+where $\Pi(\hat{\nu}, \nu)$ denotes the set of joint couplings with prescribed marginals $\hat{\nu}$ (generated) and $\nu$ (ground truth), and $D(x, y)$ is a symmetry-aware distance between samples defined as:
+\begin{equation}
+    D(x, y) = \min_{R \in O(s), \, P \in S(n)} \left\| x - (R \otimes P) y \right\|_2.
+\end{equation}
+Here, $O(s)$ denotes the group of orthogonal transformations in $s$ spatial dimensions (rotations and reflections), and $S(n)$ represents the symmetric group over $n$ particles. As exact minimization over these symmetry groups is computationally infeasible, we adopt the approximation scheme of \citet{kohler2020equivariant}. We use 2000 samples from each generated and ground truth distribution to compute the metric.
+
+\vspace{3pt}
+\textbf{Energy $\mathcal{W}_2$}$\quad$
+To evaluate fidelity with respect to the target energy landscape, we also compute the 2-Wasserstein distance between the energy values of generated samples and those of ground truth samples. For each target distribution, we generate 2{,}000 samples from both the model and the reference, and compare their respective energy histograms. This scalar-based Wasserstein metric serves as a proxy for how well the generative model captures the energy histogram of the target distribution.
+
+
+
+
+
+
+
+
+\subsection{Alanine dipeptide}
+
+\vspace{3pt}
+\textbf{Benchmark description}$\quad$
+We adopt the experiment setup primarily from \citep{midgley2023flow}.
+Given a configuration of alanine dipeptide, which consists of 22 particles in 3D, \ie $x = [x_1;\cdots;x_{22}] \in \R^{66}$ where $x_i \in \R^3$, we apply the same coordinate transform $\calT$ proposed by \citet{midgley2023flow}. This coordinate transform maps the Cartesian coordinates to internal coordinates, $\calT(x) =: z \in \R^{60}$, which include bond lengths, bond angles, and dihedral angles \citep{stimper2022resampling}. 
+This process effectively removes six degrees of freedom---three for translation and three for rotation---thereby enforcing structural invariance. 
+Non-angular coordinates are further normalized using samples with minimal energies.
+We refer readers to \citep[Appendix F.1]{midgley2023flow} for further details.
+Note that the internal coordinate transformation is bijective. Hence, we can compute the energy via 
+\begin{equation}
+    E(x) = E(\calT^{-1}(z))
+\end{equation}
+
+\vspace{3pt}
+\textbf{Evaluation and baselines}
+$\quad$
+For each sample $x = \calT^{-1}(z) \in \R^{66}$, we extract five torsion angles, including the backbone angles $\phi$, $\psi$ and methyl rotation angles $\gamma_1$, $\gamma_2$, $\gamma_3$. We report two divergence metrics with respect to the ground-truth distribution, which contains $10^7$ samples simulated by Molecular Dynamics.
+We implement the baseline methods, including PIS \citep{zhang2022path}, DDS \citep{vargas2023denoising}, AS \citep{AS}, using PyTorch \citep{paszke2019pytorch}.
+
+
+For the KL divergences, we adopt setup from \citep{wu2020stochastic} and compute the divergence of the ground-truth marginal to model marginal for each torsion angle:
+\begin{equation}
+    \KL(p^\star(\cdot) || p^{u_\theta}(\cdot)) \approx \sum P^\star(\cdot) \log \frac{P^\star(\cdot) + \epsilon}{P^{u_\theta}(\cdot) + \epsilon}, \qquad \epsilon = 10^{-5},
+\end{equation}
+where $P^\star$ and $P^{u_\theta}$ are histograms of $10^7$ samples, discretized between $[-\pi, \pi]$ with 200 intervals. %
+
+For the Wasserstein-2 distance, we use the Geometric $\calW_2$ in \eqref{eq:w2},
+where each sample is now in 2D, $x = [\phi,\psi] \in \R^2$.
+Due to the high computational cost, we compute the value using a subset of $10^4$ samples from the test set ground-truth samples, which is fixed for all methods.
+
+Finally, both Ramachandran plots in \Cref{fig:R-plot} are generated using $10^7$ samples.
+
+
+
+\subsection{Amortized conformer generation}
+
+In this subsection, we provide some context for the experimental results found in Table~\ref{tab:conformer_generation} regarding the generation of conformers.
+
+\vspace{3pt}
+\textbf{Benchmark description}$\quad$
+Conformers are atomic representations of molecules in cartesian space with their constituent atoms arranged into local minima on the potential energy surface. Molecules are defined to be a graph of atoms (nodes) connected by bonds (edges); conformers are geometric realizations of that molecule. Torsion angles, or rotatable bonds, are particularly important degrees of freedom for defining conformations since bond lengths and bond angles are typically much more stable due to a high sensitivity to perturbations. It is common to consider bond lengths and bond angles fixed, while the torsional degrees of freedom define the conformer.
+
+The task in this benchmark is to take a representation of the molecular graph, usually a SMILES string \citep{weininger1988smiles}, and comprehensively sample the conformational configuration space. In flexible molecules, there can be a large number of conformers with many separated modes in a $3n - 6$ dimensional space. (Where $n$ represents the number of atoms and 6 comes from the irrelevance of rotation and translation of the conformer.) We quantify the notion of comprehensively sampling the space by comparing generated structures to a set of conformers sampled using expensive, standard search techniques \citep{pracht2024crest} that were further relaxed using extremely precise density function theory-based, quantum chemistry methods \citep{orca, levine2025open}. A detailed description of this benchmark can be found in its source \citep[Appendix~F.]{AS}.
+
+
+
+\vspace{3pt}
+\textbf{Evaluation and baselines}$\quad$
+The method of comparison between proposed structure and reference conformer is to use RDKit's \citep{landrum2006rdkit} implementation of \emph{Root Mean Squared Displacement} (RMSD), a measure of distance between atomic structures that is invariant to translation and rotation.
+We set a threshold RMSD for two structures to match and computed the Recall Coverage and Recall Average Minimum RMSD (AMR). The experiment was performed with both generated structures and with generated structures after a so-called relaxation, i.e. geometry optimization of energy, using eSEN \citep{fu2025learning}. The equations for computing these metrics are:
+\begin{align}
+    \text{COV-R}(\delta) &:= \frac{1}{L} \left| \left\{ l \in \{1,\ldots,L\} : \exists k \in \{1,\ldots, K\}, \quad \text{RMSD}(C_k, C^*_l) < \delta \right\} \right| \\
+    \text{AMR-R} &:= \frac{1}{L} \sum_{l \in \{1,\ldots, L\}} \min_{k \in \{1,\ldots, K\}} \text{RMSD}(C_k, C^*_l)
+\end{align}
+where $\delta=0.75$ \AA\ is the coverage threshold, $L = \text{max}(L', 128)$, where $L'$ is the number of reference conformers, $K = 2L$, and let $\{C^*_l\}_{l \in [1,L]}$ and $\{C_k\}_{k \in [1,K]}$ be the sets of ground truth and generated conformers respectively. We capped the reference conformers per molecule at 512 in COV-R.
+
+The values for the baselines are adopted from AS \citep{AS}.
+
+\begin{table}[t]
+\vspace{-5pt}
+\caption{
+    Ablation study on amortized conformer generation using the same EGNN architecture as in AS \citep{AS}. We report the recall at the thresholds \textbf{1.0\AA} and \textbf{1.25\AA}, where the latter was reported in AS.
+}
+\vskip -0.05in %
+\centering
+\renewcommand{\arraystretch}{1.35}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{} l l cccc cccc}
+\toprule
+& & \multicolumn{4}{c}{{without relaxation}} & \multicolumn{4}{c}{{with relaxation}} \\
+\cmidrule(lr){3-6} \cmidrule(lr){7-10}
+& & \multicolumn{2}{c}{{SPICE} } & \multicolumn{2}{c}{{GEOM-DRUGS}} 
+  & \multicolumn{2}{c}{{SPICE} } & \multicolumn{2}{c}{{GEOM-DRUGS}} 
+\\ 
+\cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8} \cmidrule(lr){9-10}
+  &   Method & Coverage $\uparrow$ & AMR $\downarrow$ & Coverage $\uparrow$ & AMR $\downarrow$ & Coverage $\uparrow$ & AMR $\downarrow$ &
+    Coverage $\uparrow$ & AMR $\downarrow$ \\
+\midrule
+\parbox[t]{2mm}{\multirow{5}{*}{\rotatebox[origin=c]{90}{{Threshold 1.0\AA~}}}} 
+& RDKit ETKDG {\tiny \citep{riniker2015better}}
+& 56.94{\color{gray}\tiny$\pm$35.82}
+& 1.04{\color{gray}\tiny$\pm$0.52}
+& 50.81{\color{gray}\tiny$\pm$34.69}
+& 1.15{\color{gray}\tiny$\pm$0.61}
+& 70.21{\color{gray}\tiny$\pm$31.70}
+& 0.79{\color{gray}\tiny$\pm$0.44}
+& 62.55{\color{gray}\tiny$\pm$31.67}
+& 0.93{\color{gray}\tiny$\pm$0.53}
+\\
+& AS {\small \citep{AS}}
+& 56.75{\color{gray}\tiny$\pm$38.15}
+& 0.96{\color{gray}\tiny$\pm$0.26}
+& 36.23{\color{gray}\tiny$\pm$33.42}
+& 1.20{\color{gray}\tiny$\pm$0.43}
+& 82.41{\color{gray}\tiny$\pm$25.85}
+& 0.68{\color{gray}\tiny$\pm$0.28}
+& 64.26{\color{gray}\tiny$\pm$34.57}
+& 0.89{\color{gray}\tiny$\pm$0.45}
+\\
+& ASBS w/ Gaussian prior (\textbf{Ours}) 
+& 68.61{\color{gray}\tiny$\pm$33.48}
+& 0.88{\color{gray}\tiny$\pm$0.25}
+& 46.03{\color{gray}\tiny$\pm$35.99}
+& 1.08{\color{gray}\tiny$\pm$0.36}
+& 84.77{\color{gray}\tiny$\pm$22.65}
+& 0.64{\color{gray}\tiny$\pm$0.25}
+& 68.83{\color{gray}\tiny$\pm$31.53}
+& \cellhi 0.80{\color{gray}\tiny$\pm$0.37}
+\\
+& ASBS w/ Harmonic prior (\textbf{Ours}) 
+& \cellhi 70.70{\color{gray}\tiny$\pm$33.21}
+& \cellhi 0.86{\color{gray}\tiny$\pm$0.24}
+& \cellhi 52.19{\color{gray}\tiny$\pm$35.93}
+& \cellhi 1.05{\color{gray}\tiny$\pm$0.41}
+& \cellhi 86.79{\color{gray}\tiny$\pm$22.86}
+& \cellhi 0.61{\color{gray}\tiny$\pm$0.24}
+& \cellhi 70.08{\color{gray}\tiny$\pm$31.60}
+& \cellhi 0.80{\color{gray}\tiny$\pm$0.37}
+\\ \cmidrule(lr){2-10}
+& AS +RDKit warmup {\tiny \citep{AS}}
+& 72.21{\color{gray}\tiny$\pm$30.22}
+& 0.84{\color{gray}\tiny$\pm$0.24}
+& 52.19{\color{gray}\tiny$\pm$35.20}
+& 1.02{\color{gray}\tiny$\pm$0.34}
+& \cellhj 87.84{\color{gray}\tiny$\pm$19.20}
+& \cellhj 0.60{\color{gray}\tiny$\pm$0.23}
+& 73.88{\color{gray}\tiny$\pm$28.63}
+& 0.76{\color{gray}\tiny$\pm$0.34}
+\\
+& ASBS +RDKit warmup (\textbf{Ours})
+& \cellhj 74.29{\color{gray}\tiny$\pm$31.25}
+& \cellhj 0.82{\color{gray}\tiny$\pm$0.24}
+& \cellhj 55.88{\color{gray}\tiny$\pm$36.51}
+& \cellhj 0.98{\color{gray}\tiny$\pm$0.34}
+& 87.25{\color{gray}\tiny$\pm$20.77}
+& \cellhj 0.60{\color{gray}\tiny$\pm$0.24}
+& \cellhj 74.11{\color{gray}\tiny$\pm$30.16}
+& \cellhj 0.75{\color{gray}\tiny$\pm$0.34}
+\\ \hline\hline
+\parbox[t]{2mm}{\multirow{5}{*}{\rotatebox[origin=c]{90}{{Threshold 1.25\AA~}}}} 
+& RDKit ETKDG {\tiny \citep{riniker2015better}}
+& 72.74{\color{gray}\tiny$\pm$33.18}
+& 1.04{\color{gray}\tiny$\pm$0.52}
+& 63.51{\color{gray}\tiny$\pm$34.74}
+& 1.15{\color{gray}\tiny$\pm$0.61}
+& 81.61{\color{gray}\tiny$\pm$27.58}
+& 0.79{\color{gray}\tiny$\pm$0.44}
+& 71.72{\color{gray}\tiny$\pm$29.73}
+& 0.93{\color{gray}\tiny$\pm$0.53}
+\\
+& AS {\small \citep{AS}}
+& 82.22{\color{gray}\tiny$\pm$25.72}
+& 0.96{\color{gray}\tiny$\pm$0.26}
+& 60.93{\color{gray}\tiny$\pm$35.15}
+& 1.20{\color{gray}\tiny$\pm$0.43}
+& 94.10{\color{gray}\tiny$\pm$15.67}
+& 0.68{\color{gray}\tiny$\pm$0.28}
+& 79.08{\color{gray}\tiny$\pm$29.44}
+& 0.89{\color{gray}\tiny$\pm$0.45}
+\\
+& ASBS w/ Gaussian prior (\textbf{Ours}) 
+& 87.20{\color{gray}\tiny$\pm$21.88}
+& 0.88{\color{gray}\tiny$\pm$0.25}
+& 70.86{\color{gray}\tiny$\pm$31.98}
+& 1.08{\color{gray}\tiny$\pm$0.36}
+& 95.19{\color{gray}\tiny$\pm$10.29}
+& 0.64{\color{gray}\tiny$\pm$0.25}
+& \cellhi 84.66{\color{gray}\tiny$\pm$25.03}
+& \cellhi 0.80{\color{gray}\tiny$\pm$0.37}
+\\
+& ASBS w/ Harmonic prior (\textbf{Ours}) 
+& \cellhi 89.66{\color{gray}\tiny$\pm$19.42}
+& \cellhi 0.86{\color{gray}\tiny$\pm$0.24}
+& \cellhi 74.50{\color{gray}\tiny$\pm$32.32}
+& \cellhi 1.05{\color{gray}\tiny$\pm$0.41}
+& \cellhi 96.64{\color{gray}\tiny$\pm$10.15}
+& \cellhi 0.61{\color{gray}\tiny$\pm$0.24}
+& 83.76{\color{gray}\tiny$\pm$24.77}
+& \cellhi 0.80{\color{gray}\tiny$\pm$0.37}
+\\ \cmidrule(lr){2-10}
+& AS +RDKit warmup {\tiny \citep{AS}}
+& 89.42{\color{gray}\tiny$\pm$17.48}
+& 0.84{\color{gray}\tiny$\pm$0.24}
+& 72.98{\color{gray}\tiny$\pm$30.82}
+& 1.02{\color{gray}\tiny$\pm$0.34}
+& 96.65{\color{gray}\tiny$\pm$7.51}
+& \cellhj 0.60{\color{gray}\tiny$\pm$0.23}
+& 87.01{\color{gray}\tiny$\pm$22.79}
+& 0.76{\color{gray}\tiny$\pm$0.34}
+\\
+& ASBS +RDKit warmup (\textbf{Ours})
+& \cellhj 90.85{\color{gray}\tiny$\pm$17.74}
+& \cellhj 0.82{\color{gray}\tiny$\pm$0.24}
+& \cellhj 77.86{\color{gray}\tiny$\pm$30.37}
+& \cellhj 0.98{\color{gray}\tiny$\pm$0.34}
+& \cellhj 97.28{\color{gray}\tiny$\pm$6.55}
+& \cellhj 0.60{\color{gray}\tiny$\pm$0.24}
+& \cellhj 87.81{\color{gray}\tiny$\pm$22.75}
+& \cellhj 0.75{\color{gray}\tiny$\pm$0.34}
+\\
+\bottomrule
+\end{tabular}
+}
+\label{tab:ablation}
+\end{table}
+
+
+\begin{figure}[t]
+        \centering
+        \includegraphics[width=.95\textwidth]{assets/wo_pretrain_recall_curve_12layers.pdf}
+        \vspace{-5pt}
+        \caption{
+            Ablation study on full recall coverage curves (without RDKit warm-start) using the same EGNN architecture as in AS \citep{AS}.
+            Note that \Cref{tab:ablation} reports the values at the thresholds \textbf{1.0\AA} and \textbf{1.25\AA}.
+        }
+        \label{fig:wo-pretrain-recall-12layers}
+\end{figure}
+
+
+
+\subsection{Additional Experiments and Discussions} \label{sec:add-exp}
+
+
+
+
+
+
+
+
+
+
+\vspace{3pt}
+\textbf{Ablation study between AS and ASBS using the same EGNN}
+$\quad$
+For the amortized conformer generation task in \Cref{tab:conformer_generation}, we use an EGNN architecture with 20 layers, whereas AS employs the same architecture with 12 layers. In \Cref{tab:ablation}, we report the results of ASBS using the same 12-layer EGNN as AS. Notably, our ASBS consistently outperforms AS on all metrics across all setups, except the coverage for GEOM-DRUGS with relaxation and RDKit warm-start, where ASBS falls slightly behind AS by only 1.0\%.
+Finally, \Cref{fig:wo-pretrain-recall-12layers} reports the full recall coverage curves that reproduce \Cref{tab:conformer_generation}.
+
+
+
+
+
+
+
+\vspace{3pt}
+\textbf{Ability of ASBS in finding modes}
+$\quad$
+We conduct additional experiments on the 40-mode GMM in 2D. Specifically, we instantiate ASBS with a uni-variance Gaussian source distribution centered at zero, effectively assuming no prior knowledge of the target modes, as the initial distribution does not coincide with any target modes. We also run a vanilla Langevin baseline for 1 million steps, starting from the same source distribution.
+
+\Cref{fig:mode} represents the quantitative results. Notably, ASBS is able to identify almost all modes. In contrast, the vanilla Langevin baseline appears to suffer from a slow mixing rate, recovering less than half of the total modes even after 1 million steps. We highlight this distinction as an advantage of constructing diffusion samplers from the stochastic control and Schrödinger Bridge frameworks, which allows theoretical convergence to target distribution within a finite horizon. Finally, we believe that with proper tuning of the ASBS noise schedule, its performance can be further enhanced.
+
+\begin{figure}[t]
+        \centering
+        \includegraphics[width=.7\textwidth]{assets/mode.pdf}
+        \caption{
+            Compared to vanilla Langevin baseline, our ASBS---instantiated with a standard uni-variance Gaussian---is able to identify almost all modes without any prior knowledge of where the target modes were located.
+        }
+        \label{fig:mode}
+\end{figure}
+
+
+\vspace{3pt}
+\textbf{Discussion on important weights}
+$\quad$
+Finally, we discuss the potential integration of ASBS with importance weights, emphasizing that our theoretical and algorithmic frameworks do not preclude the use of importance weights to further enhance performance or robustness.
+
+
+
+Formally, the importance weights over model path $X \sim p^u$ admit the following representation:
+\begin{equation}\label{eq:is}
+    w(X) := \frac{\rd p^\star(X)}{\rd p^u(X)}
+    = \exp \pr{ \int_0^1 -\tfrac{1}{2}\norm{u_t(X_t)}^2 \dt - \int^1_0 u_t(X_t) \cdot \rd W_t - \log \frac{\harphi_1(X_1)}{\nu(X_1)} + \log \frac{\harphi_0(X_0)}{\mu(X_0)} },
+\end{equation}
+which can be obtained from \eqref{eq:bbb} by setting $\bar h := \harphi_1$ so that $q^{\bar h} = p^\star$ is the optimal distribution of SB.
+
+Note that when the source distribution degenerates to the Dirac delta $\mu(X_0) = \delta_0(X_0)$, the last term $\log \frac{\harphi_0(X_0)}{\mu(X_0)}$ becomes a constant and---as discussed in \Cref{sec:generalize-as}---$\harphi_1 = \pbase_1$, thereby recovering the weights used in prior SOC-based methods \citep{zhang2022path,AS}.
+
+\Cref{eq:is} is also a more concise representation than the one derived in \citep{richterimproved}, by recognizing the following relation through the application of Ito Lemma \eqref{eq:ito} to $\log \harphi_t(X_t)$:
+\begin{equation}\label{eq:Bridge-in-improved}
+    \frac{\log \harphi_1(X_1)}{\log \harphi_0(X_0)} = \int_0^1 \br{\tfrac{1}{2}\norm{v_t(X_t)}^2 + (u_t \cdot v_t)(X_t) + \nabla \cdot (\sigma_t v_t(X_t) - f_t(X_t)) } \dt + \int_0^1 v_t(X_t) \cdot \rd W_t, 
+\end{equation}
+where we shorthand $v_t(x) := \sigma_t \nabla \log \harphi_t(x)$.
+
+Estimating the weight in \eqref{eq:is} requires knowing the ratios $\frac{\harphi_1(x)}{\nu(x)}$ and $\frac{\harphi_0(x)}{\mu(x)}$, which are not immediately available with the current parametrization, $u_\theta(t,x) \approx \sigma_t \nabla \log \varphi_t(x)$ and $h_\phi(x) \approx \nabla \log \harphi_1(x)$.
+One accommodation is to reparametrize the functions with potential network $v(t,x): [0,1]\times \calX \rightarrow \R$,
+\begin{equation}
+    u_\theta(t,x) := \sigma_t \nabla v_\theta(t,x),
+    \qquad 
+    h_\phi(x) := \nabla v_\phi(1,x)
+\end{equation}
+and then regress their gradients onto the adjoint and corrector targets.
+With that, the logarithmic ratios can be easily estimated:
+\begin{equation}
+    \log \frac{\harphi_1(x)}{\nu(x)} = v_\phi(1,x) + E(x),
+    \qquad 
+    \log \frac{\harphi_0(x)}{\mu(x)} \stackrel{\eqref{eq:sb-factorization}}{=} - \log \varphi_0(x) = v_\theta(0,x).
+\end{equation}
+A more detailed investigation of this importance sampling scheme is left for future work.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+\end{document}

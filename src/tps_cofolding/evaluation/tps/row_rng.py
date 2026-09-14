@@ -40,6 +40,32 @@ def row_rng_context(
         _CTX.reset(token)
 
 
+def current_row_rng_offset() -> int | None:
+    """Global row offset for the active context, or ``None`` if unset."""
+    ctx = _CTX.get()
+    return None if ctx is None else int(ctx[2])
+
+
+@contextlib.contextmanager
+def row_rng_chunk_context(
+    master_seed: int | None,
+    mc_step: int | None,
+    local_start: int,
+) -> Iterator[None]:
+    """Per-chunk context: ``existing_offset + local_start``.
+
+    DDP wraps a shard in ``row_rng_context(..., shard.indices[0])``. Local
+    chunks must add ``local_start`` to that base instead of resetting to 0.
+    """
+    if master_seed is None or mc_step is None:
+        yield
+        return
+    base = current_row_rng_offset()
+    offset = (0 if base is None else base) + int(local_start)
+    with row_rng_context(int(master_seed), int(mc_step), offset):
+        yield
+
+
 def fill_standard_normal(z: torch.Tensor) -> torch.Tensor:
     """Fill *z* in place with N(0,1), using per-row seeds when context is set."""
     ctx = _CTX.get()

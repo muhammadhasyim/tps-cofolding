@@ -131,6 +131,24 @@ def test_single_walker_stats_match_pre_change_golden() -> None:
     )
 
 
+def test_of3p_sigmas_are_host_floats() -> None:
+    """Diffusers rule: the reverse-SDE schedule must not live on the GPU."""
+    kernel = _of3p_kernel()
+    sigmas = kernel._sigmas()
+    assert sigmas
+    assert all(isinstance(s, float) for s in sigmas)
+    assert all(not isinstance(s, torch.Tensor) for s in sigmas)
+
+
+def test_batched_generate_path_accepts_per_walker_score_scale() -> None:
+    """Cross-replica seeding passes a (B,) ``score_scale`` tensor."""
+    batch = 4
+    kernel = _of3p_kernel(multiplicity=batch)
+    scales = torch.tensor([1.0, 0.9, 0.8, 0.7], dtype=torch.float64)
+    path = kernel.generate_path(batch_size=batch, score_scale=scales)
+    assert tuple(path.trajectory.shape[1:2]) == (batch,)
+
+
 @pytest.mark.parametrize("name", sorted(KERNEL_BUILDERS))
 def test_batched_suffix_keeps_the_walker_axis(name: str) -> None:
     """``(L, B)`` for B > 1 and ``(L,)`` for B == 1, matching _cat_stat."""

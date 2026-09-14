@@ -8,11 +8,18 @@ Metropolis on rank 0. When ``WORLD_SIZE == 1`` every helper is a no-op.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
+
+_DDP_SUFFIX_ACTIVE: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
+    "ddp_suffix_active", default=None,
+)
 
 if TYPE_CHECKING:
     from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -63,6 +70,24 @@ def ddp_shoot_enabled() -> bool:
         return False
     flag = os.environ.get("TPS_DDP_SHOOT", "1").strip().lower()
     return flag not in {"0", "false", "no", "off"}
+
+
+@contextlib.contextmanager
+def suffix_ddp_active(active: bool) -> Iterator[None]:
+    """Pin whether this round's ``generate_suffix`` may enter NCCL collectives."""
+    token = _DDP_SUFFIX_ACTIVE.set(bool(active))
+    try:
+        yield
+    finally:
+        _DDP_SUFFIX_ACTIVE.reset(token)
+
+
+def suffix_ddp_requested() -> bool:
+    """True only when DDP shoot is enabled *and* this round broadcast it on."""
+    flagged = _DDP_SUFFIX_ACTIVE.get()
+    if flagged is False:
+        return False
+    return ddp_shoot_enabled() and is_distributed()
 
 
 def replica_shard_indices(n_replicas: int) -> list[int]:

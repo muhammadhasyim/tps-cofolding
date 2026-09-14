@@ -1,0 +1,61 @@
+
+
+\usepackage{amsmath,amsthm,amssymb,bm}
+\usepackage{amsfonts}
+\usepackage{thmtools} 
+\usepackage{bbm}
+\usepackage{lipsum}
+\usepackage{nicefrac}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\renewcommand{\algorithmiccomment}[1]{\hfill{\color{lightgray} $\triangleright$~#1}}
+
+
+\theoremstyle{plain}  %
+\newtheorem{theorem}{Theorem}[section]  %
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+
+\newtheoremstyle{remarkstyle}
+  {} %
+  {} %
+  {} %
+  {} %
+  {\bfseries} %
+  {.} %
+  {.5em} %
+  {} %
+  
+\theoremstyle{remarkstyle} \newtheorem*{remark}{Remark}
+
+
+\definecolor{mygray}{gray}{0.95}
+\newcommand{\graybox}[1]{%
+\begingroup
+\setlength{\fboxsep}{0pt}%
+\colorbox{mygray} {%
+\begin{minipage}{\linewidth}%
+\vspace{-0.5em}%
+{#1}%
+\end{minipage}%
+}%
+\endgroup
+}
+
+
+\usepackage{color,soul}
+\colorlet{mygreen}{green!55!black}
+\definecolor{myyellow1}{HTML}{D89A3C}
+\colorlet{myyellow}{myyellow1!90!black}
+\colorlet{metablue}{blue!60!green}
+\definecolor{nicerblue}{HTML}{417481} %
+\newcommand{\mblue}[1]{{\color{myblue} #1}}
+\newcommand{\mgreen}[1]{ {\color{mygreen} #1}}
+\newcommand{\myellow}[1]{{\color{myyellow} #1}}
+\newcommand{\mgray}[1]{{\text{ \hypersetup{hidelinks} \color{lightgray} #1}}}
+
+\newcommand{\shortnote}[1]{{\tag*{\mgray{#1}}}}
+
+\usepackage{empheq}
+

@@ -25,6 +25,7 @@ Example (cryptic on GPU 1, 3 warmup + 5 measured rounds)::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
 import logging
@@ -78,6 +79,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="skip the chrome trace (it is large for a 58-replica round)",
     )
+    p.add_argument(
+        "--no-profiler",
+        action="store_true",
+        help=(
+            "skip torch.profiler and derive device/launch-gap timing from "
+            "TPS phase timers; avoids profiler RAM growth in sizing sweeps"
+        ),
+    )
+    p.add_argument(
+        "--collect-replica0-interval",
+        type=int,
+        default=1,
+        help="collect replica-0 samples every N rounds (default 1)",
+    )
+    p.add_argument(
+        "--structure-dump-interval",
+        type=int,
+        default=None,
+        help=(
+            "all-walker structure dump cadence passed to the study; "
+            "default is one past the last bench round so dumps never fire"
+        ),
+    )
     return p.parse_args(argv)
 
 
@@ -114,13 +138,34 @@ def _write_kernel_csv(rows: list[dict[str, Any]], path: Path) -> None:
         writer.writerows(rows)
 
 
+def _device_metrics_without_profiler(
+    *,
+    wall_ms_per_round: float,
+    phase_summary: dict[str, dict[str, float]],
+) -> tuple[float, float | None, float]:
+    """Derive device occupancy from phase CUDA events without torch.profiler.
+
+    ``deposit`` is nested inside ``shoot`` and is therefore omitted from the
+    sum, matching :class:`RoundPhaseTimer`'s round-total convention.
+    """
+    device_ms = sum(
+        float(payload.get("device_ms_per_round", 0.0))
+        for name, payload in phase_summary.items()
+        if name != "deposit"
+    )
+    busy_fraction = (
+        min(max(device_ms / wall_ms_per_round, 0.0), 1.0)
+        if wall_ms_per_round > 0.0
+        else None
+    )
+    return device_ms, busy_fraction, max(wall_ms_per_round - device_ms, 0.0)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     import torch
-    from torch.profiler import ProfilerActivity, profile, schedule
-
     from tps_cofolding.evaluation.tps import phase_timing
     from tps_cofolding.evaluation.tps.studies import oneopes
 
@@ -128,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--rounds must be >= 1")
     if args.warmup < 0:
         raise SystemExit("--warmup must be >= 0")
+    if args.collect_replica0_interval < 1:
+        raise SystemExit("--collect-replica0-interval must be >= 1")
 
     report_dir = Path(args.report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -143,11 +190,29 @@ def main(argv: list[str] | None = None) -> int:
         study_output = Path(tmp_output)
 
     total_rounds = args.warmup + args.rounds
-    # ``wait`` covers the warmup rounds; the profiler records only the tail.
-    prof_schedule = schedule(wait=max(args.warmup - 1, 0), warmup=min(args.warmup, 1), active=args.rounds, repeat=1)
-    activities = [ProfilerActivity.CPU]
-    if torch.cuda.is_available():
-        activities.append(ProfilerActivity.CUDA)
+    profiler_context: Any
+    if args.no_profiler:
+        profiler_context = contextlib.nullcontext(None)
+    else:
+        from torch.profiler import ProfilerActivity, profile, schedule
+
+        # ``wait`` covers warmup; the active window measures only the tail.
+        prof_schedule = schedule(
+            wait=max(args.warmup - 1, 0),
+            warmup=min(args.warmup, 1),
+            active=args.rounds,
+            repeat=1,
+        )
+        activities = [ProfilerActivity.CPU]
+        if torch.cuda.is_available():
+            activities.append(ProfilerActivity.CUDA)
+        profiler_context = profile(
+            activities=activities,
+            schedule=prof_schedule,
+            record_shapes=False,
+            profile_memory=False,
+            with_stack=False,
+        )
 
     round_walls: list[float] = []
     state = {"last": time.perf_counter()}
@@ -156,22 +221,21 @@ def main(argv: list[str] | None = None) -> int:
     # peak reflects steady-state rounds rather than model load. Sizing a ladder
     # needs the headroom number, not just the time per round.
     cuda_active = torch.cuda.is_available() and str(args.device).startswith("cuda")
+    cuda_idx: int | None = None
     if cuda_active:
-        torch.cuda.reset_peak_memory_stats(args.device)
+        dev = torch.device(args.device)
+        torch.cuda.set_device(dev)
+        cuda_idx = int(torch.cuda.current_device())
+        torch.cuda.reset_peak_memory_stats()
 
-    with phase_timing.phase_timing_enabled(path=jsonl) as timer, profile(
-        activities=activities,
-        schedule=prof_schedule,
-        record_shapes=False,
-        profile_memory=False,
-        with_stack=False,
-    ) as prof:
+    with phase_timing.phase_timing_enabled(path=jsonl) as timer, profiler_context as prof:
 
         def on_round(mc_step: int) -> None:
             now = time.perf_counter()
             round_walls.append(now - state["last"])
             state["last"] = now
-            prof.step()
+            if prof is not None:
+                prof.step()
 
         phase_timing.add_round_observer(on_round)
         try:
@@ -185,7 +249,12 @@ def main(argv: list[str] | None = None) -> int:
                 "--resume", "never",
                 "--reshuffle-prob", str(args.reshuffle_prob),
                 "--checkpoint-interval", str(total_rounds + 1),
-                "--collect-replica0-interval", "1",
+                "--collect-replica0-interval", str(args.collect_replica0_interval),
+                "--structure-dump-interval", str(
+                    args.structure_dump_interval
+                    if args.structure_dump_interval is not None
+                    else total_rounds + 1
+                ),
             ]
             logger.info("running %d rounds (%d warmup + %d measured)", total_rounds, args.warmup, args.rounds)
             rc = oneopes.main(study_argv)
@@ -195,17 +264,33 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             phase_timing.remove_round_observer(on_round)
 
-    rows = _kernel_rows(prof)
+    rows = _kernel_rows(prof) if prof is not None else []
     _write_kernel_csv(rows, report_dir / "kernels.csv")
-    if not args.no_trace:
+    if prof is not None and not args.no_trace:
         prof.export_chrome_trace(str(report_dir / "trace.json"))
 
     measured_walls = round_walls[args.warmup:] or round_walls
     wall_ms_per_round = 1e3 * sum(measured_walls) / max(len(measured_walls), 1)
-    device_ms_total = sum(r["self_device_ms"] for r in rows)
-    kernel_count = sum(r["count"] for r in rows)
     n = max(len(measured_walls), 1)
-    device_ms_per_round = device_ms_total / n
+    phase_summary = timer.summary()
+    if prof is None:
+        (
+            device_ms_per_round,
+            gpu_busy_fraction,
+            launch_gap_ms_per_round,
+        ) = _device_metrics_without_profiler(
+            wall_ms_per_round=wall_ms_per_round,
+            phase_summary=phase_summary,
+        )
+        kernel_count = 0
+    else:
+        device_ms_total = sum(r["self_device_ms"] for r in rows)
+        kernel_count = sum(r["count"] for r in rows)
+        device_ms_per_round = device_ms_total / n
+        gpu_busy_fraction = (
+            device_ms_per_round / wall_ms_per_round if wall_ms_per_round else None
+        )
+        launch_gap_ms_per_round = wall_ms_per_round - device_ms_per_round
     summary = {
         "yaml": str(args.yaml),
         "rounds_measured": len(measured_walls),
@@ -213,25 +298,28 @@ def main(argv: list[str] | None = None) -> int:
         "wall_ms_per_round": round(wall_ms_per_round, 2),
         "device_ms_per_round": round(device_ms_per_round, 2),
         # Everything the GPU was not busy for: launch gaps, host syncs, Python.
-        "launch_gap_ms_per_round": round(wall_ms_per_round - device_ms_per_round, 2),
-        "gpu_busy_fraction": round(device_ms_per_round / wall_ms_per_round, 4) if wall_ms_per_round else None,
+        "launch_gap_ms_per_round": round(launch_gap_ms_per_round, 2),
+        "gpu_busy_fraction": (
+            round(gpu_busy_fraction, 4) if gpu_busy_fraction is not None else None
+        ),
         "kernels_per_round": round(kernel_count / n, 1),
         "distinct_kernels": len(rows),
         "shoot_batch": os.environ.get("TPS_CROSS_REPLICA_SHOOT_BATCH"),
         # allocated is what the ladder has to fit in; reserved is what the
         # caching allocator is holding and is the number that OOMs a neighbour.
         "peak_alloc_gib": (
-            round(torch.cuda.max_memory_allocated(args.device) / 1024**3, 3)
+            round(torch.cuda.max_memory_allocated(cuda_idx) / 1024**3, 3)
             if cuda_active
             else None
         ),
         "peak_reserved_gib": (
-            round(torch.cuda.max_memory_reserved(args.device) / 1024**3, 3)
+            round(torch.cuda.max_memory_reserved(cuda_idx) / 1024**3, 3)
             if cuda_active
             else None
         ),
         "top_kernels": rows[: args.top],
-        "phase_summary": timer.summary(),
+        "phase_summary": phase_summary,
+        "profiler_enabled": prof is not None,
     }
     (report_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 

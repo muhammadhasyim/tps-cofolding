@@ -3,6 +3,7 @@
 Standalone library and CLI for **TPS + OPES** sampling of a **pretrained co-folding model distribution** along collective variables, producing an empirical **model FES**. MD reference FES is expected as **external precomputed data** (not generated in-repo).
 
 Primary model FES metric: **OPES kernel STATE** (PLUMED `FES_from_State` parity). See [`docs/opes_postprocessing.md`](docs/opes_postprocessing.md).
+The manuscript is the [`third_party/boltz-tps-paper`](third_party/boltz-tps-paper) submodule ([`docs/manuscript.md`](docs/manuscript.md)). Derived natives, Boltz prep, and MSA live in gitignored `cache/`; campaign trees are grouped as in [`docs/outputs_layout.md`](docs/outputs_layout.md).
 
 ## Mission (main branch)
 

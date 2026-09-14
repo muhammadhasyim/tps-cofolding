@@ -60,3 +60,14 @@ def destroy() -> None:
 
     if dist.is_available() and dist.is_initialized():
         dist.destroy_process_group()
+
+
+def finalize_distributed() -> None:
+    """Join every rank, then tear down the process group.
+
+    Rank-0 must call this after FES/summary. Workers already wait here, so
+    skipping it on the primary hangs ``torchrun`` at the worker ``barrier``.
+    Safe when distributed is not initialized.
+    """
+    barrier()
+    destroy()
