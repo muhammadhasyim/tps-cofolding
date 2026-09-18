@@ -131,4 +131,4 @@ replicas:
   configs:
   - kbt: 2.4943398
     score_scale: 1.0
-    n_walkers: 148
+    n_walkers: 32

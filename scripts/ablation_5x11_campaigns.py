@@ -13,12 +13,40 @@ from typing import Any, Mapping, Sequence
 
 import yaml
 
-from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, decode_pair
+from ablation_matrix import METHOD_YAML_SUFFIX, OF3P_TARGETS, TARGET_SLUGS, decode_pair
 from tps_cofolding.physics.bias.factory import NO_BIAS_METHOD
 
 ABLATION_N_WALKERS = 148
 ABLATION_R0_WALKERS = 10
-ABLATION_COMPOSITE_RUNGS = ABLATION_N_WALKERS - ABLATION_R0_WALKERS + 1
+# 139 rungs is a physics choice (PF0708 adjacent-rung acceptance), not a
+# function of the slot budget. Extra GPU slots go on r0.
+ABLATION_COMPOSITE_RUNGS = 139
+ABLATION_COMPOSITE_HOT_RUNGS = ABLATION_COMPOSITE_RUNGS - 1
+# Session coordinate width (atoms). Boltz: live dumps for chignolin (96) and
+# MEK1 (2784); remaining Boltz targets are pad32(topo atoms) from
+# cache/boltz_prep processed structures. OF3p: ``save_batches`` atom_mask
+# width, 2026-09-18, no trunk load. Ligands are inside MEK1 / 1a9u.
+ABLATION_N_ATOMS: dict[str, int] = {
+    "chignolin": 96,
+    "mek1": 2784,
+    "1a9u": 2880,
+    "kinase": 3648,
+    "cryptic": 3136,
+    "PF0708": 3460,
+    "OCC_13226": 3453,
+    "TSIB_1728": 3451,
+    "TM_1701": 3520,
+    "mdfA": 2947,
+    "ptsG": 3402,
+}
+MEK1_N_ATOMS = ABLATION_N_ATOMS["mek1"]
+# Largest confirmed L40S shoot-all batch. OF3p: PF0708 ran at 32 and OOM'd at
+# 74 (outputs/profile/of3p_pf0708). Boltz: unclamped chignolin inverse-atom
+# count until the live chignolin sweep reports a tighter OOM.
+ABLATION_VRAM_MAX_WALKERS: dict[str, int] = {
+    "boltz": 4292,
+    "of3p": 32,
+}
 BOLTZ_SDE_STEPS = 64
 OF3P_SDE_STEPS = 200
 CHECKPOINT_INTERVAL_ROUNDS = 250
@@ -95,6 +123,62 @@ def ablation_cell_name(target: str, method: str) -> str:
 def total_walkers(configs: Sequence[Mapping[str, Any]]) -> int:
     """Sum ``n_walkers`` across a replica ladder (default 1 per omitted key)."""
     return sum(int(row.get("n_walkers", 1)) for row in configs)
+
+
+def ablation_family(target: str) -> str:
+    """Return ``of3p`` or ``boltz`` for a matrix target id."""
+    return "of3p" if target in OF3P_TARGETS else "boltz"
+
+
+def ablation_slot_count(
+    target: str,
+    n_atoms: int | None = None,
+    family: str | None = None,
+    *,
+    composite: bool = False,
+) -> int:
+    """Return the per-target walker budget for one ablation cell.
+
+    ``W = clip(round(148 * N_mek1 / N_target), W_min, W_max)``. Smaller
+    proteins than MEK1 get more walkers; larger ones get fewer. Composite
+    cells cannot drop below 148 slots (the 139-rung score ladder). The
+    family VRAM ceiling clips the high side so chignolin does not request
+    an unmeasured thousands-walker fill.
+
+    Parameters
+    ----------
+    target
+        Matrix target id (``chignolin``, ``PF0708``, ...).
+    n_atoms
+        Session coordinate width. Defaults to :data:`ABLATION_N_ATOMS`.
+    family
+        ``boltz`` or ``of3p``. Defaults to the matrix family for ``target``.
+    composite
+        If true, apply the 148-slot composite floor after the VRAM clip.
+
+    Returns
+    -------
+    int
+        Walker / slot count (dimensionless).
+    """
+    atoms = int(n_atoms if n_atoms is not None else ABLATION_N_ATOMS[target])
+    if atoms <= 0:
+        raise ValueError(f"{target}: n_atoms must be positive, got {atoms}")
+    fam = str(family or ablation_family(target))
+    raw = int(round(ABLATION_N_WALKERS * MEK1_N_ATOMS / atoms))
+    slots = min(raw, int(ABLATION_VRAM_MAX_WALKERS[fam]))
+    if composite:
+        slots = max(slots, ABLATION_N_WALKERS)
+    if slots < 1:
+        raise ValueError(f"{target}: slot count {slots} is not positive")
+    return int(slots)
+
+
+def ablation_shoot_batch(target: str, n_walkers: int | None = None) -> int:
+    """Largest shoot-all batch that fits the family L40S VRAM ceiling."""
+    family = ablation_family(target)
+    walkers = int(n_walkers if n_walkers is not None else ablation_slot_count(target))
+    return max(1, min(walkers, int(ABLATION_VRAM_MAX_WALKERS[family])))
 
 
 def interpolate_score_ladder(
@@ -211,6 +295,45 @@ def expand_mw_ladder_to_n_walkers(
     return out
 
 
+def expand_mw_ladder_to_slot_budget(
+    configs: Sequence[Mapping[str, Any]],
+    n_walkers: int,
+) -> list[dict[str, Any]]:
+    """Keep a 139-rung gamma grid and put leftover slots on r0.
+
+    A source that is not already 139 rungs is interpolated onto that grid
+    once. The slot budget then changes only ``replicas[0].n_walkers``.
+    Densifying the gamma ladder to add walkers would change adjacent-rung
+    acceptance (``PF0708_PATH_QUADRATIC``).
+
+    Parameters
+    ----------
+    configs
+        Source ``replicas.configs``.
+    n_walkers
+        Total MW slots (dimensionless). Must be at least the 139-rung
+        composite floor (1 walker on every hot rung plus at least one on r0).
+
+    Returns
+    -------
+    list of dict
+        139-rung ladder whose slot sum is ``n_walkers``.
+    """
+    copied = [dict(row) for row in configs]
+    budget = int(n_walkers)
+    if budget < ABLATION_COMPOSITE_RUNGS:
+        raise ValueError(
+            f"composite slot budget {budget} cannot be below the "
+            f"{ABLATION_COMPOSITE_RUNGS}-rung ladder",
+        )
+    if len(copied) != ABLATION_COMPOSITE_RUNGS:
+        copied = interpolate_score_ladder(copied, ABLATION_COMPOSITE_RUNGS)
+    copied[0]["n_walkers"] = budget - ABLATION_COMPOSITE_HOT_RUNGS
+    for row in copied[1:]:
+        row.pop("n_walkers", None)
+    return copied
+
+
 def observation_steps_for_ladder(n_rungs: int) -> int:
     """Scale the composite observation window ~linearly with ladder length."""
     return max(OBS_STEPS_BASE, int(round(OBS_STEPS_BASE * n_rungs / OBS_STEPS_BASE_RUNGS)))
@@ -300,19 +423,24 @@ def apply_ablation_overlays(
     return doc
 
 
-def _single_rung_replicas(kbt: float) -> dict[str, Any]:
+def _single_rung_replicas(kbt: float, n_walkers: int = ABLATION_N_WALKERS) -> dict[str, Any]:
     return {
         "mode": "mw",
         "bias_sharing": "global",
         "exchange_interval": 0,
         "configs": [
-            {"kbt": float(kbt), "score_scale": 1.0, "n_walkers": ABLATION_N_WALKERS},
+            {"kbt": float(kbt), "score_scale": 1.0, "n_walkers": int(n_walkers)},
         ],
     }
 
 
-def apply_single_rung_opes(doc: dict[str, Any], *, method: str) -> dict[str, Any]:
-    """Rewrite ``doc`` as one untempered MW group of 148 walkers.
+def apply_single_rung_opes(
+    doc: dict[str, Any],
+    *,
+    method: str,
+    n_walkers: int = ABLATION_N_WALKERS,
+) -> dict[str, Any]:
+    """Rewrite ``doc`` as one untempered MW group of ``n_walkers`` walkers.
 
     Parameters
     ----------
@@ -341,14 +469,14 @@ def apply_single_rung_opes(doc: dict[str, Any], *, method: str) -> dict[str, Any
     configs = (doc.get("replicas") or {}).get("configs") or []
     if configs:
         kbt = float(configs[0].get("kbt", kbt))
-    doc["replicas"] = _single_rung_replicas(kbt)
+    doc["replicas"] = _single_rung_replicas(kbt, n_walkers)
     study = doc.setdefault("study", {})
     study["move_schedule"] = "composed"
     return doc
 
 
-def apply_iid_arm(doc: dict[str, Any]) -> dict[str, Any]:
-    """Rewrite ``doc`` as the unbiased 148-walker reference arm.
+def apply_iid_arm(doc: dict[str, Any], *, n_walkers: int = ABLATION_N_WALKERS) -> dict[str, Any]:
+    """Rewrite ``doc`` as the unbiased ``n_walkers``-walker reference arm.
 
     ``bias.method: none`` cannot carry walls or composite-only params; the
     factory and ``validate_no_bias_campaign`` both reject those leftovers.
@@ -370,7 +498,7 @@ def apply_iid_arm(doc: dict[str, Any]) -> dict[str, Any]:
     Replaces the bias block, replica ladder, and the move knobs that would
     keep the arm from being independent.
     """
-    apply_single_rung_opes(doc, method=NO_BIAS_METHOD)
+    apply_single_rung_opes(doc, method=NO_BIAS_METHOD, n_walkers=n_walkers)
     bias = dict(doc["bias"])
     bias["method"] = NO_BIAS_METHOD
     bias["params"] = {}

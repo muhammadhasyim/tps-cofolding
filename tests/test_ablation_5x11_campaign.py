@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ablation_5x11_campaigns import PF0708_PATH_QUADRATIC
-from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, all_cells
+from ablation_5x11_campaigns import PF0708_PATH_QUADRATIC, ablation_slot_count
+from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, all_cells, OF3P_TARGETS, BOLTZ_TARGETS
 from generate_transfer_ladder_campaigns import (
     ABLATION_SCHEDULE_POWER_DEFAULT,
     ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
@@ -48,6 +48,30 @@ COMPOSITE_GENERATOR = ROOT / "scripts" / "generate_opes_composite_score_pt_yamls
 TRANSFER_GENERATOR = ROOT / "scripts" / "generate_transfer_ladder_campaigns.py"
 
 ABLATION_N_WALKERS = 148
+ABLATION_COMPOSITE_RUNGS = 139
+ABLATION_COMPOSITE_HOT_RUNGS = ABLATION_COMPOSITE_RUNGS - 1
+# Inverse-atom W = round(148 * N_mek1 / N_i). Composite floor is 148 slots;
+# single-rung arms may go below. Family VRAM ceilings clip the high side
+# (chignolin) without densifying the 139-rung gamma grid.
+EXPECTED_N_ATOMS = {
+    "chignolin": 96,
+    "mek1": 2784,
+    "1a9u": 2880,
+    "kinase": 3648,
+    "cryptic": 3136,
+    "PF0708": 3460,
+    "OCC_13226": 3453,
+    "TSIB_1728": 3451,
+    "TM_1701": 3520,
+    "mdfA": 2947,
+    "ptsG": 3402,
+}
+# Largest confirmed L40S shoot-all batch: OF3p PF0708 ran at 32 and OOM'd at 74
+# (outputs/profile/of3p_pf0708/shoot_batch_sweep.json). Boltz ceiling is the
+# unclamped chignolin inverse-atom count until the live sweep reports a tighter
+# OOM; clip still has to exist so a later measured max can lower W without a
+# formula change.
+EXPECTED_VRAM_MAX = {"boltz": 4292, "of3p": 32}
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
 BOLTZ_LIGAND_DUMP_CVS = (
     "ligand_rmsd",
@@ -131,6 +155,15 @@ def _native_boltz_dump_cvs(target: str) -> list[str]:
     return [str(name) for name in doc["study"]["fes"]["dump_cvs"]]
 
 
+def _expected_slots(target: str, *, composite: bool) -> int:
+    family = "of3p" if target in OF3P_TARGETS else "boltz"
+    raw = round(ABLATION_N_WALKERS * EXPECTED_N_ATOMS["mek1"] / EXPECTED_N_ATOMS[target])
+    slots = min(raw, EXPECTED_VRAM_MAX[family])
+    if composite:
+        slots = max(slots, ABLATION_N_WALKERS)
+    return int(slots)
+
+
 def test_expand_score_ladder_reaches_148_walkers_and_keeps_endpoints() -> None:
     """Shorter Boltz ladders are interpolated, not hand-edited, onto 148 slots."""
     from ablation_5x11_campaigns import expand_mw_ladder_to_n_walkers
@@ -147,6 +180,60 @@ def test_expand_score_ladder_reaches_148_walkers_and_keeps_endpoints() -> None:
     assert float(out[0]["score_scale"]) == pytest.approx(1.0)
     assert float(out[-1]["score_scale"]) == pytest.approx(0.85)
     assert expand_mw_ladder_to_n_walkers(out, n_walkers=148, r0_walkers=10) == out
+
+
+def test_ablation_slot_count_scales_inversely_with_atoms() -> None:
+    from ablation_5x11_campaigns import (
+        ABLATION_N_ATOMS,
+        ABLATION_VRAM_MAX_WALKERS,
+        ablation_slot_count,
+    )
+
+    assert ABLATION_N_ATOMS == EXPECTED_N_ATOMS
+    assert ABLATION_VRAM_MAX_WALKERS == EXPECTED_VRAM_MAX
+    assert ablation_slot_count("mek1") == ABLATION_N_WALKERS
+    assert ablation_slot_count("chignolin") == 4292
+    assert ablation_slot_count("1a9u") == 143
+    assert ablation_slot_count("kinase") == 113
+    assert ablation_slot_count("cryptic") == 131
+    assert ablation_slot_count("PF0708") == 32
+    assert ablation_slot_count("mdfA") == 32
+    assert ablation_slot_count("TM_1701") == 32
+    assert ablation_slot_count("chignolin", composite=True) == 4292
+    assert ablation_slot_count("1a9u", composite=True) == ABLATION_N_WALKERS
+    assert ablation_slot_count("PF0708", composite=True) == ABLATION_N_WALKERS
+    for target in (*BOLTZ_TARGETS, *OF3P_TARGETS):
+        assert ablation_slot_count(target) == _expected_slots(target, composite=False)
+        assert ablation_slot_count(target, composite=True) == _expected_slots(
+            target, composite=True,
+        )
+
+
+def test_expand_mw_ladder_to_slot_budget_keeps_139_rungs() -> None:
+    """Extra GPU slots land on r0. The 139-rung gamma grid does not densify."""
+    from ablation_5x11_campaigns import (
+        expand_mw_ladder_to_n_walkers,
+        expand_mw_ladder_to_slot_budget,
+    )
+
+    src = [
+        {"kbt": 2.49434, "score_scale": 1.0, "bias_scale": 1.0, "n_walkers": 10},
+        {"kbt": 2.49434, "score_scale": 0.6, "bias_scale": 1.0},
+    ]
+    base = expand_mw_ladder_to_n_walkers(src, n_walkers=148, r0_walkers=10)
+    assert len(base) == ABLATION_COMPOSITE_RUNGS
+    scales = [float(row["score_scale"]) for row in base]
+
+    fat = expand_mw_ladder_to_slot_budget(base, n_walkers=400)
+    assert len(fat) == ABLATION_COMPOSITE_RUNGS
+    assert int(fat[0]["n_walkers"]) == 400 - ABLATION_COMPOSITE_HOT_RUNGS
+    assert sum(int(row.get("n_walkers", 1)) for row in fat) == 400
+    assert [float(row["score_scale"]) for row in fat] == scales
+
+    same = expand_mw_ladder_to_slot_budget(base, n_walkers=148)
+    assert int(same[0]["n_walkers"]) == 10
+    assert sum(int(row.get("n_walkers", 1)) for row in same) == 148
+    assert [float(row["score_scale"]) for row in same] == scales
 
 
 def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
@@ -192,6 +279,9 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
     assert int(opes["replicas"]["configs"][0]["n_walkers"]) == 148
     assert float(opes["replicas"]["configs"][0]["score_scale"]) == pytest.approx(1.0)
     assert len(opes["replicas"]["configs"]) == 1
+    fat = apply_single_rung_opes(copy.deepcopy(src), method="opes_metad", n_walkers=400)
+    assert int(fat["replicas"]["configs"][0]["n_walkers"]) == 400
+    assert len(fat["replicas"]["configs"]) == 1
 
     iid = apply_iid_arm(copy.deepcopy(src))
     assert iid["bias"]["method"] == NO_BIAS_METHOD
@@ -203,6 +293,8 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
     assert iid["study"]["move_schedule"] == "composed"
     assert float(iid["study"].get("tube_prob", 0.0)) == pytest.approx(0.0)
     assert int(iid["replicas"]["configs"][0]["n_walkers"]) == 148
+    fat_iid = apply_iid_arm(copy.deepcopy(src), n_walkers=400)
+    assert int(fat_iid["replicas"]["configs"][0]["n_walkers"]) == 400
 
 
 def test_the_ramp_stays_a_generator_parameter() -> None:
@@ -267,7 +359,9 @@ def generated_ablation_cells():
     return all_cells()
 
 
-def test_all_55_launcher_paths_exist_with_148_walker_parity(generated_ablation_cells) -> None:
+def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
+    generated_ablation_cells,
+) -> None:
     cells = generated_ablation_cells
     assert len(cells) == 55
     walkers_by_target: dict[str, set[int]] = {}
@@ -278,7 +372,10 @@ def test_all_55_launcher_paths_exist_with_148_walker_parity(generated_ablation_c
         doc = _load_cell(cell)
         replica_cfg = replica_configs_from_campaign(doc)
         n_walkers = int(replica_cfg.n_slots)
-        assert n_walkers == ABLATION_N_WALKERS, f"{cell.label} has {n_walkers} walkers"
+        expected = ablation_slot_count(
+            cell.target, composite=cell.method.startswith("composite_"),
+        )
+        assert n_walkers == expected, f"{cell.label} has {n_walkers} walkers, want {expected}"
         walkers_by_target.setdefault(cell.target, set()).add(n_walkers)
         study = doc["study"]
         fes = study["fes"]
@@ -324,7 +421,12 @@ def test_all_55_launcher_paths_exist_with_148_walker_parity(generated_ablation_c
         )
         validate_round_schedule(study, replica_cfg, n_walkers=1)
     assert walkers_by_target
-    assert all(values == {ABLATION_N_WALKERS} for values in walkers_by_target.values())
+    for target, values in walkers_by_target.items():
+        allowed = {
+            ablation_slot_count(target, composite=False),
+            ablation_slot_count(target, composite=True),
+        }
+        assert values <= allowed, f"{target}: {values} not in {allowed}"
 
 
 @pytest.mark.parametrize("method", ["opes_metad", "opes_explore", "iid"])
@@ -338,7 +440,7 @@ def test_single_rung_arms_are_legal_mw_ladders(method: str, generated_ablation_c
         assert len(replica_cfg.replicas) == 1
         assert replica_cfg.bias_sharing == "global"
         assert int(replica_cfg.exchange_interval) == 0
-        assert int(replica_cfg.replicas[0].n_walkers) == ABLATION_N_WALKERS
+        assert int(replica_cfg.replicas[0].n_walkers) == ablation_slot_count(cell.target)
         if method == "iid":
             bias = doc["bias"]
             assert bias["method"] == NO_BIAS_METHOD
@@ -369,9 +471,12 @@ def test_composite_ablation_cells_keep_a_generated_139_rung_ladder(
         assert doc["bias"]["method"] == "opes_composite"
         kernel = "opes_metad" if cell.method.endswith("metad") else "opes_explore"
         assert doc["bias"]["params"]["kernel_method"] == kernel
-        assert len(replica_cfg.replicas) == 139
-        assert int(replica_cfg.replicas[0].n_walkers) == 10
-        assert replica_cfg.n_slots == ABLATION_N_WALKERS
+        slots = ablation_slot_count(cell.target, composite=True)
+        assert len(replica_cfg.replicas) == ABLATION_COMPOSITE_RUNGS
+        assert int(replica_cfg.replicas[0].n_walkers) == slots - ABLATION_COMPOSITE_HOT_RUNGS
+        assert replica_cfg.n_slots == slots
+        if slots > ABLATION_N_WALKERS:
+            assert int(replica_cfg.replicas[0].n_walkers) == slots - ABLATION_COMPOSITE_HOT_RUNGS
 
 
 def test_every_confornet_composite_rung_pair_clears_the_acceptance_gate(
@@ -422,7 +527,7 @@ def test_the_confornet_ladder_is_uniform_in_gamma(generated_ablation_cells) -> N
         assert min(gaps) == pytest.approx(expected, abs=2.0e-6), cell.label
 
 
-def test_dry_run_prints_148_walkers_for_every_cell(
+def test_dry_run_prints_per_target_walker_counts(
     generated_ablation_cells,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -432,5 +537,8 @@ def test_dry_run_prints_148_walkers_for_every_cell(
         assert rc == 0, cell.label
         captured = capsys.readouterr().out
         layout = json.loads(captured[captured.find("{") :])
-        assert int(layout["n_slots"]) == ABLATION_N_WALKERS, cell.label
-        assert sum(int(row["n_walkers"]) for row in layout["replicas"]) == ABLATION_N_WALKERS
+        expected = ablation_slot_count(
+            cell.target, composite=cell.method.startswith("composite_"),
+        )
+        assert int(layout["n_slots"]) == expected, cell.label
+        assert sum(int(row["n_walkers"]) for row in layout["replicas"]) == expected

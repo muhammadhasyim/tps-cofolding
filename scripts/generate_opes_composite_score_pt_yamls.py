@@ -20,12 +20,14 @@ import yaml
 from ablation_5x11_campaigns import (
     ablation_cell_name,
     ablation_header,
+    ablation_slot_count,
     ablation_yaml_path,
     apply_ablation_overlays,
     apply_iid_arm,
     apply_single_rung_opes,
     dump_cvs_for_boltz_target,
     expand_mw_ladder_to_n_walkers,
+    expand_mw_ladder_to_slot_budget,
     write_campaign_yaml,
 )
 
@@ -171,7 +173,11 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
     ):
         doc = copy.deepcopy(src_doc)
         replicas = doc.setdefault("replicas", {})
-        replicas["configs"] = expand_mw_ladder_to_n_walkers(replicas.get("configs") or [])
+        slots = ablation_slot_count(system, composite=True)
+        replicas["configs"] = expand_mw_ladder_to_slot_budget(
+            expand_mw_ladder_to_n_walkers(replicas.get("configs") or []),
+            slots,
+        )
         converted = convert(doc, system=system, variant=variant, kernel_method=kernel)
         apply_ablation_overlays(converted, family="boltz", dump_cvs=dump_cvs)
         converted["name"] = ablation_cell_name(system, method)
@@ -180,7 +186,7 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
             generator,
             system,
             method,
-            extra=f"composite {variant}; 148-walker parity",
+            extra=f"composite {variant}; {slots}-walker inverse-atom budget",
         )
         if dry_run:
             print(f"DRY_RUN would write {dest}")
@@ -192,25 +198,34 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
         (metad_doc, "opes_metad"),
         (explore_doc, "opes_explore"),
     ):
-        doc = apply_single_rung_opes(copy.deepcopy(src_doc), method=method)
+        slots = ablation_slot_count(system)
+        doc = apply_single_rung_opes(
+            copy.deepcopy(src_doc), method=method, n_walkers=slots,
+        )
         apply_ablation_overlays(doc, family="boltz", dump_cvs=dump_cvs)
         doc["name"] = ablation_cell_name(system, method)
         dest = ablation_yaml_path(system, method, repo_root=ROOT)
-        header = ablation_header(generator, system, method)
+        header = ablation_header(
+            generator, system, method, extra=f"{slots}-walker inverse-atom budget",
+        )
         if dry_run:
             print(f"DRY_RUN would write {dest}")
             continue
         write_campaign_yaml(dest, header, doc)
         print(f"wrote {dest}")
 
-    iid = apply_iid_arm(copy.deepcopy(metad_doc))
+    slots = ablation_slot_count(system)
+    iid = apply_iid_arm(copy.deepcopy(metad_doc), n_walkers=slots)
     apply_ablation_overlays(iid, family="boltz", dump_cvs=dump_cvs)
     iid["name"] = ablation_cell_name(system, "iid")
     dest = ablation_yaml_path(system, "iid", repo_root=ROOT)
+    header = ablation_header(
+        generator, system, "iid", extra=f"{slots}-walker inverse-atom budget",
+    )
     if dry_run:
         print(f"DRY_RUN would write {dest}")
     else:
-        write_campaign_yaml(dest, ablation_header(generator, system, "iid"), iid)
+        write_campaign_yaml(dest, header, iid)
         print(f"wrote {dest}")
 
 

@@ -21,11 +21,13 @@ from ablation_5x11_campaigns import (
     DEFAULT_KBT,
     ablation_cell_name,
     ablation_header,
+    ablation_slot_count,
     ablation_yaml_path,
     apply_ablation_overlays,
     apply_iid_arm,
     apply_single_rung_opes,
     expand_mw_ladder_to_n_walkers,
+    expand_mw_ladder_to_slot_budget,
     stamp_composite_ladder,
     write_campaign_yaml,
 )
@@ -387,8 +389,10 @@ def write_confornet_ablation_cells(
             ("opes_metad", "composite_metad"),
         ):
             doc = copy.deepcopy(base)
-            doc["replicas"]["configs"] = expand_mw_ladder_to_n_walkers(
-                doc["replicas"]["configs"],
+            slots = ablation_slot_count(tid, composite=True)
+            doc["replicas"]["configs"] = expand_mw_ladder_to_slot_budget(
+                expand_mw_ladder_to_n_walkers(doc["replicas"]["configs"]),
+                slots,
             )
             doc["bias"]["method"] = kernel
             stamp_composite_ladder(doc, kernel_method=kernel)
@@ -397,12 +401,16 @@ def write_confornet_ablation_cells(
             cells.append((method, doc))
 
         for method in ("opes_metad", "opes_explore"):
-            doc = apply_single_rung_opes(copy.deepcopy(base), method=method)
+            slots = ablation_slot_count(tid)
+            doc = apply_single_rung_opes(
+                copy.deepcopy(base), method=method, n_walkers=slots,
+            )
             apply_ablation_overlays(doc, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
             doc["name"] = ablation_cell_name(tid, method)
             cells.append((method, doc))
 
-        iid = apply_iid_arm(copy.deepcopy(base))
+        slots = ablation_slot_count(tid)
+        iid = apply_iid_arm(copy.deepcopy(base), n_walkers=slots)
         apply_ablation_overlays(iid, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
         iid["name"] = ablation_cell_name(tid, "iid")
         cells.append(("iid", iid))
