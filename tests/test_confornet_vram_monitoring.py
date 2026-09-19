@@ -48,4 +48,16 @@ def test_tracker_polls_autonomous_and_gate_processes() -> None:
     text = TRACKER.read_text(encoding="utf-8")
     assert "monitor_gpu_saturation_gate" in text
     assert "bench_oneopes_round.py" in text
+    assert "autonomous_confornet_shoot_batch.sh" in text
     assert "STATUS.json" in text
+
+
+def test_restart_script_one_shot_launcher() -> None:
+    path = ROOT / "scripts/restart_confornet_vram_campaign.sh"
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert "GATE_ONLY=1" in text
+    assert "FORCE_PROBE=0" in text
+    assert "certified-batch" in text or "certified probe skip" in text
+    assert "STRIP_BOGUS_GATE_FAILS" in text
+    assert "autonomous_confornet_shoot_batch.sh" in text
