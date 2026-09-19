@@ -15,13 +15,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 HOST="${HOST:-gl047}"
-GIT_REF="${GIT_REF:-cursor/fix-gpu-gate-shoot-batch-6b8f}"
+GIT_REF="${GIT_REF:-main}"
+RESET_FROM_SCRATCH="${RESET_FROM_SCRATCH:-0}"
 STRIP_BOGUS_GATE_FAILS="${STRIP_BOGUS_GATE_FAILS:-1}"
+FORCE_PROBE="${FORCE_PROBE:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 MISSION_HOURS="${MISSION_HOURS:-12}"
 LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/local/confornet_vram_sweep}"
 REPORT_ROOT="${REPORT_ROOT:-${ROOT}/outputs/profile/confornet_vram}"
 SUMMARY_CSV="${SUMMARY_CSV:-${REPORT_ROOT}/summary.csv}"
+STATE_JSON="${STATE_JSON:-${LOG_ROOT}/campaign_state.json}"
 BURN_ROOT="${BURN_ROOT:-/scratch/mh7373/cofolding-boltzmann}"
 BURN_PAUSE="${BURN_ROOT}/logs/gpu_burn/PAUSE"
 
@@ -59,11 +62,34 @@ _body() {
   fi
 
   echo "==> stop prior campaign helpers"
+  _run pkill -f 'bench_oneopes_round.py' 2>/dev/null || true
+  _run pkill -f 'monitor_gpu_saturation_gate' 2>/dev/null || true
+  _run pkill -f 'run_confornet_vram_sweep_local.sh' 2>/dev/null || true
   _run pkill -f 'scripts/autonomous_confornet_shoot_batch.sh' 2>/dev/null || true
   _run pkill -f 'scripts/confornet_vram_agent_loop.sh' 2>/dev/null || true
   _run pkill -f 'scripts/track_confornet_vram_sweep.sh' 2>/dev/null || true
+  _run pkill -f 'keep_gpu_alive_during_vram_sweep.sh' 2>/dev/null || true
+  _run pkill -f 'confornet_vram_sweep/watchdog.sh' 2>/dev/null || true
+  _run pkill -f 'logs/local/confornet_vram_sweep/watchdog.sh' 2>/dev/null || true
   _run rm -f "${LOG_ROOT}/campaign.lock"
-  sleep 3
+  sleep 5
+
+  if [[ "${RESET_FROM_SCRATCH}" == "1" ]]; then
+    echo "==> reset campaign artifacts (fresh probe + gate matrix)"
+    ts="$(date +%s)"
+    _run mkdir -p "${LOG_ROOT}/archive"
+    for f in "${SUMMARY_CSV}" "${STATE_JSON}"; do
+      if [[ -f "${f}" ]]; then
+        _run cp -a "${f}" "${LOG_ROOT}/archive/$(basename "${f}").${ts}.bak"
+      fi
+    done
+    _run bash -c "echo 'target,method,shoot_batch,peak_alloc_gib,gpu_busy_fraction,wall_ms_per_round,util_gate_pass,notes' > '${SUMMARY_CSV}'"
+    _run rm -f "${STATE_JSON}"
+    for target in PF0708 OCC_13226 TSIB_1728 TM_1701 mdfA ptsG; do
+      _run rm -f "${REPORT_ROOT}/${target}/shoot_batch_sweep.json"
+      _run rm -f "${REPORT_ROOT}/${target}/gpu_util_gate.json"
+    done
+  fi
 
   if [[ "${STRIP_BOGUS_GATE_FAILS}" == "1" && -f "${SUMMARY_CSV}" ]]; then
     echo "==> strip summary rows with util_gate_pass=false and gate fail notes"
@@ -95,11 +121,24 @@ print(f"kept {len(kept)} of {len(rows)} summary rows")
 PY
   fi
 
-  echo "==> pause gpu-burn sidecar during science"
+  echo "==> pause gpu-burn fleet file (orchestrator manages per-GPU burn)"
   _run touch "${BURN_PAUSE}"
 
-  echo "==> start autonomous orchestrator (GATE_ONLY=1, certified probe skip)"
-  _run nohup env GATE_ONLY=1 FORCE_PROBE=0 \
+  echo "==> start keepalive (target ~100% util when no science bench)"
+  _run nohup env MIN_UTIL=99 POLL_SEC=15 \
+    bash "${ROOT}/scripts/keep_gpu_alive_during_vram_sweep.sh" \
+    >> "${LOG_ROOT}/keepalive.log" 2>&1 &
+
+  echo "==> seed gpu_burn on GPU 0 and 1 until orchestrator takes a card"
+  for gpu in 0 1; do
+    _run bash -c "cd '${BURN_ROOT}' && source scripts/pixi/env.sh && \
+      env -u CUDA_VISIBLE_DEVICES nohup pixi run --frozen -e gpu-light python \
+      scripts/gpu_burn.py --device ${gpu} --max-vram-mb 512 --target-util 100 \
+      >> '${BURN_ROOT}/logs/gpu_burn/gpu_burn_device${gpu}.log' 2>&1 &" || true
+  done
+  sleep 2
+  echo "==> start autonomous orchestrator (GATE_ONLY=1 FORCE_PROBE=${FORCE_PROBE})"
+  _run nohup env GATE_ONLY=1 FORCE_PROBE="${FORCE_PROBE}" \
     bash "${ROOT}/scripts/autonomous_confornet_shoot_batch.sh" \
     >> "${LOG_ROOT}/nohup_autonomous.log" 2>&1 &
 
@@ -128,7 +167,8 @@ if _on_host; then
   _body
 else
   exec ssh -o BatchMode=yes -o ConnectTimeout=15 "${HOST}" \
-    "cd '${ROOT}' && GIT_REF='${GIT_REF}' STRIP_BOGUS_GATE_FAILS='${STRIP_BOGUS_GATE_FAILS}' \
+    "cd '${ROOT}' && GIT_REF='${GIT_REF}' RESET_FROM_SCRATCH='${RESET_FROM_SCRATCH}' \
+     STRIP_BOGUS_GATE_FAILS='${STRIP_BOGUS_GATE_FAILS}' FORCE_PROBE='${FORCE_PROBE}' \
      DRY_RUN='${DRY_RUN}' MISSION_HOURS='${MISSION_HOURS}' \
      bash scripts/restart_confornet_vram_campaign.sh"
 fi
