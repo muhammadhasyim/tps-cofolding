@@ -14,6 +14,7 @@ def test_orchestrator_calls_certified_batch_before_probe_ladder() -> None:
     assert "certified-batch" in text
     assert "skip probe" in text
     assert 'FORCE_PROBE="${FORCE_PROBE:-0}"' in text
+    assert "--skip-sec" in text
 
 
 def test_state_module_exposes_certified_batch_command() -> None:
