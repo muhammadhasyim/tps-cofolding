@@ -11,6 +11,7 @@ studies that those generators must keep byte-identical.
 from __future__ import annotations
 
 import argparse
+import json
 import shlex
 import sys
 from dataclasses import dataclass
@@ -68,8 +69,15 @@ N_CELLS = len(TARGETS) * len(METHODS)
 DEFAULT_N_ROUNDS = 10_000
 DEFAULT_RESUME = "auto"
 DEFAULT_SEED = 20260724
+# Concurrent array-task cap. 0 means no %N. gpu48 allows 16 GPUs/user, but an
+# unthrottled 0-54 array dies on this cluster: QOSMaxGRESPerUser, JobArrayTaskLimit,
+# and QOSGrpGRES preemption on the contended l40s_public pool.
+DEFAULT_ARRAY_THROTTLE = 2
 BOLTZ_MODEL_ID = "boltz2"
 OF3P_MODEL_ID = "of3p_confornet_pf0708"
+DEFAULT_BOLTZ_SHOOT_BATCH = 148
+DEFAULT_OF3P_SHOOT_BATCH = 32
+CONF_ORNET_VRAM_PROFILE_ROOT = Path("outputs/profile/confornet_vram")
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,43 @@ def decode_pair(target: str, method: str) -> AblationCell:
     except ValueError as exc:
         raise KeyError(f"unknown target/method pair {target!r}/{method!r}") from exc
     return _cell_from_pair(t_idx * len(METHODS) + m_idx, target, method)
+
+
+def _shoot_batch_from_profile(
+    target: str,
+    profile_root: Path = CONF_ORNET_VRAM_PROFILE_ROOT,
+) -> int | None:
+    sweep_path = profile_root / target / "shoot_batch_sweep.json"
+    if not sweep_path.is_file():
+        return None
+    rows = json.loads(sweep_path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or not rows:
+        return None
+    shoot_batch = rows[0].get("shoot_batch")
+    if shoot_batch is None:
+        return None
+    return int(shoot_batch)
+
+
+def recommended_shoot_batch(
+    target: str,
+    *,
+    profile_root: Path = CONF_ORNET_VRAM_PROFILE_ROOT,
+) -> int:
+    """Return ``TPS_CROSS_REPLICA_SHOOT_BATCH`` for a matrix target.
+
+    Boltz cells keep the historical 148 default. OF3p ConforNet cells use the
+    local VRAM sweep when present, otherwise 32 from the gl047 L40S saturation
+    campaign (148 OOMs on 139-replica composites).
+    """
+    if target in BOLTZ_TARGETS:
+        return DEFAULT_BOLTZ_SHOOT_BATCH
+    if target in OF3P_TARGETS:
+        from_profile = _shoot_batch_from_profile(target, profile_root=profile_root)
+        if from_profile is not None:
+            return from_profile
+        return DEFAULT_OF3P_SHOOT_BATCH
+    raise KeyError(f"unknown target={target!r}")
 
 
 def oneopes_cli_args(
@@ -205,7 +250,8 @@ def parse_squeue_array_task_ids(lines: Iterable[str]) -> set[int]:
     return ids
 
 
-def slurm_array_spec(indices: Sequence[int], throttle: int) -> str:
+def slurm_array_spec(indices: Sequence[int], throttle: int = DEFAULT_ARRAY_THROTTLE) -> str:
+    """Build a Slurm ``--array`` spec. ``throttle <= 0`` means no ``%N`` cap."""
     ids = sorted({int(i) for i in indices})
     if not ids:
         raise ValueError("no array indices to submit")
@@ -213,10 +259,13 @@ def slurm_array_spec(indices: Sequence[int], throttle: int) -> str:
         body = f"{ids[0]}-{ids[-1]}" if len(ids) > 1 else str(ids[0])
     else:
         body = ",".join(str(i) for i in ids)
-    return f"{body}%{int(throttle)}"
+    if int(throttle) > 0:
+        return f"{body}%{int(throttle)}"
+    return body
 
 
 def export_shell(cell: AblationCell) -> str:
+    shoot_batch = recommended_shoot_batch(cell.target)
     pairs = {
         "INDEX": str(cell.index),
         "TARGET": cell.target,
@@ -227,6 +276,7 @@ def export_shell(cell: AblationCell) -> str:
         "PIXI_ENV": cell.pixi_env,
         "MODEL_ID": cell.model_id,
         "FAMILY": cell.family,
+        "SHOOT_BATCH": str(shoot_batch),
         "QUERY_JSON": "" if cell.query_json is None else str(cell.query_json),
     }
     return "".join(f"{key}={shlex.quote(val)}\n" for key, val in pairs.items())
@@ -250,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parse-squeue", action="store_true")
     parser.add_argument("--list-pairs", action="store_true")
     parser.add_argument("--array-spec", nargs="+", type=int, default=None)
-    parser.add_argument("--throttle", type=int, default=8)
+    parser.add_argument("--throttle", type=int, default=DEFAULT_ARRAY_THROTTLE)
     parser.add_argument("--n-rounds", type=int, default=DEFAULT_N_ROUNDS)
     parser.add_argument("--resume", default=DEFAULT_RESUME)
     args = parser.parse_args(argv)

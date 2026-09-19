@@ -137,9 +137,20 @@ def test_parse_squeue_array_task_ids(matrix) -> None:
     assert matrix.parse_squeue_array_task_ids([]) == set()
 
 
+def test_slurm_array_spec_omits_percent_when_unlimited(matrix) -> None:
+    assert matrix.slurm_array_spec(range(55), throttle=0) == "0-54"
+    assert matrix.slurm_array_spec([0, 2, 5], throttle=0) == "0,2,5"
+    assert matrix.slurm_array_spec(range(55), throttle=8) == "0-54%8"
+    # Production default must stay capped. An unthrottled 0-54 array dies on
+    # this cluster (QOSMaxGRESPerUser / JobArrayTaskLimit / QOSGrpGRES).
+    assert matrix.slurm_array_spec(range(55)) == "0-54%2"
+    assert matrix.DEFAULT_ARRAY_THROTTLE == 2
+
+
 def test_slurm_array_header_and_resume_wiring() -> None:
     text = _SLURM.read_text(encoding="utf-8")
-    assert "#SBATCH --array=0-54%" in text
+    assert "#SBATCH --array=0-54%2\n" in text
+    assert "#SBATCH --requeue\n" in text
     assert "#SBATCH --partition=l40s_public" in text
     assert "#SBATCH --gres=gpu:1" in text
     assert not any(
@@ -147,6 +158,8 @@ def test_slurm_array_header_and_resume_wiring() -> None:
         for line in text.splitlines()
     )
     assert "QOSMaxGRESPerUser" in text
+    assert "JobArrayTaskLimit" in text
+    assert "QOSGrpGRES" in text
     assert "#SBATCH --qos=gpu48" in text
     assert "#SBATCH --time=47:00:00" in text
     assert 'RESUME="${RESUME:-auto}"' in text
@@ -155,6 +168,23 @@ def test_slurm_array_header_and_resume_wiring() -> None:
     assert "scripts/ablation_matrix.py" in text
     assert "missing campaign YAML" in text
     assert "set -euo pipefail" in text
+    assert 'TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"' in text
+    assert "TPS_COMPILE_BATCH_PAD" in text
+
+
+def test_recommended_shoot_batch_uses_confornet_profile_or_l40s_default(matrix) -> None:
+    assert matrix.recommended_shoot_batch("mek1") == matrix.DEFAULT_BOLTZ_SHOOT_BATCH
+    assert matrix.recommended_shoot_batch("PF0708") == 32
+    assert matrix.recommended_shoot_batch("OCC_13226") == 32
+
+
+def test_export_shell_includes_shoot_batch(matrix) -> None:
+    boltz = matrix.decode_cell(0)
+    of3p = matrix.decode_cell(25)
+    boltz_env = matrix.export_shell(boltz)
+    of3p_env = matrix.export_shell(of3p)
+    assert f"SHOOT_BATCH={matrix.DEFAULT_BOLTZ_SHOOT_BATCH}\n" in boltz_env
+    assert "SHOOT_BATCH=32\n" in of3p_env
 
 
 def test_submitter_guards_and_dry_run() -> None:
@@ -164,6 +194,7 @@ def test_submitter_guards_and_dry_run() -> None:
     assert 'DRY_RUN="${DRY_RUN:-0}"' in text
     assert "scripts/ablation_matrix.py" in text
     assert "run_oneopes_ablation_array.slurm" in text
+    assert 'ARRAY_THROTTLE="${ARRAY_THROTTLE:-2}"' in text
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):

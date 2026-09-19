@@ -11,7 +11,12 @@
 # on this cluster and the job never starts.
 #SBATCH --gres=gpu:1
 #SBATCH --time=47:00:00
-#SBATCH --array=0-54%8
+#SBATCH --array=0-54%2
+# PreemptMode=REQUEUE on this cluster still cancels jobs that omit --requeue.
+# QOSGrpGRES / partition-priority preemption then kills a healthy cell instead
+# of putting it back in the queue (JobArrayTaskLimit / QOSMaxGRESPerUser still
+# need the %N cap above; --requeue does not revive those hard failures).
+#SBATCH --requeue
 #SBATCH --mail-type=BEGIN,FAIL,END
 #SBATCH --mail-user=mh7373@nyu.edu
 #SBATCH --output=logs/slurm/ablation_%A_%a.out
@@ -24,6 +29,8 @@
 #   bash scripts/slurm/submit_ablation_matrix.sh
 #   sbatch scripts/slurm/run_oneopes_ablation_array.slurm
 #   ARRAY_THROTTLE=4 sbatch --array=0-54%4 scripts/slurm/run_oneopes_ablation_array.slurm
+#   (%N is required. Unthrottled 0-54 dies: QOSMaxGRESPerUser,
+#   JobArrayTaskLimit, and QOSGrpGRES preemption on l40s_public.)
 #
 # Override one cell (no array):
 #   sbatch --export=ALL,CELL_INDEX=0 --array=0 scripts/slurm/run_oneopes_ablation_array.slurm
@@ -131,7 +138,9 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
-export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH:-148}"
+export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
+export TPS_COMPILE_BATCH_PAD="${TPS_COMPILE_BATCH_PAD:-${SHOOT_BATCH}}"
+export TPS_COMPILE_BATCH_BUCKETS="${TPS_COMPILE_BATCH_BUCKETS:-4}"
 export TPS_ASYNC_CHECKPOINT="${TPS_ASYNC_CHECKPOINT:-1}"
 
 cat > "${OUTPUT}/cell_meta.json" <<EOF
@@ -142,6 +151,7 @@ cat > "${OUTPUT}/cell_meta.json" <<EOF
   "index": ${INDEX},
   "model_id": "${MODEL_ID}",
   "campaign_yaml": "${YAML}",
+  "shoot_batch": ${SHOOT_BATCH},
   "n_rounds": ${N_ROUNDS},
   "mode": "${MODE}",
   "status": "running",
