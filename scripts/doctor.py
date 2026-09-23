@@ -19,6 +19,17 @@ import os
 import sys
 from pathlib import Path
 
+_BACKEND_CHOICES = (
+    "default",
+    "gpu",
+    "mpi",
+    "plumed-build",
+    "of3p",
+    "decaf",
+    "protenix",
+    "conformix",
+)
+
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
@@ -99,8 +110,59 @@ def _check_cuda() -> tuple[bool, str]:
     return False, "torch/cuda: unavailable (CPU-only torch or no GPU visible)"
 
 
+def _backend_requirements(
+    backend: str,
+) -> tuple[
+    tuple[tuple[str, str], ...],
+    tuple[tuple[str, str | None], ...],
+    bool,
+]:
+    """Return required submodules, imports, and PLUMED-check policy."""
+    if backend in {"default", "gpu", "mpi", "plumed-build"}:
+        return (
+            (
+                ("boltz", "third_party/boltz/pyproject.toml"),
+                ("plumed2", "third_party/plumed2/VERSION.txt"),
+            ),
+            (("boltz", "boltz (editable submodule package)"),),
+            True,
+        )
+    if backend == "of3p":
+        return (
+            (
+                ("openfold-3", "third_party/openfold-3/pyproject.toml"),
+                ("confornets", "third_party/confornets/pyproject.toml"),
+            ),
+            (("openfold3", None), ("confornet", None)),
+            False,
+        )
+    if backend == "decaf":
+        return (
+            (("decaf", "third_party/decaf/pyproject.toml"),),
+            (("boltz", "DeCAF boltz package"),),
+            False,
+        )
+    if backend == "protenix":
+        return (
+            (("protenix", "third_party/Protenix/setup.py"),),
+            (("protenix", None),),
+            False,
+        )
+    return (
+        (("conformix", "third_party/conformix/pyproject.toml"),),
+        (("boltz", "ConforMix boltz package"),),
+        False,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--backend",
+        choices=_BACKEND_CHOICES,
+        default="default",
+        help="Runtime stack to validate (defaults to the Boltz/PLUMED environment).",
+    )
     parser.add_argument(
         "--strict",
         action="store_true",
@@ -116,23 +178,18 @@ def main(argv: list[str] | None = None) -> int:
     required_ok &= ok
     lines.append(("REQUIRED", ok, msg))
 
-    for name, marker in [
-        ("boltz", "third_party/boltz/pyproject.toml"),
-        ("plumed2", "third_party/plumed2/VERSION.txt"),
-    ]:
+    required_submodules, required_imports, check_plumed = _backend_requirements(
+        args.backend
+    )
+    for name, marker in required_submodules:
         ok, msg = _check_submodule(name, marker)
         required_ok &= ok
         lines.append(("REQUIRED", ok, msg))
 
-    ok, msg = _check_import("boltz", label="boltz (editable submodule package)")
-    required_ok &= ok
-    lines.append(("REQUIRED", ok, msg))
-
-    ok, msg = _check_submodule("decaf", "third_party/decaf/pyproject.toml")
-    lines.append(("DECAF", ok, msg))
-
-    ok, msg = _check_submodule("protenix", "third_party/Protenix/setup.py")
-    lines.append(("PROTENIX", ok, msg))
+    for module, label in required_imports:
+        ok, msg = _check_import(module, label=label)
+        required_ok &= ok
+        lines.append(("REQUIRED", ok, msg))
 
     # Physical-energy Boltzmann (AMARO / AmberGB artifacts) lives on the
     # boltzmann-reweighting branch; doctor no longer gates on those deps.
@@ -142,13 +199,14 @@ def main(argv: list[str] | None = None) -> int:
         "physical-energy Boltzmann CLI/artifacts not checked (OPES-only tree)",
     ))
 
-    ok, msg = _check_plumed_kernel()
-    optional_ok &= ok
-    lines.append(("PLUMED", ok, msg))
+    if check_plumed:
+        ok, msg = _check_plumed_kernel()
+        optional_ok &= ok
+        lines.append(("PLUMED", ok, msg))
 
-    ok, msg = _check_opes_plugin()
-    optional_ok &= ok
-    lines.append(("OPES", ok, msg))
+        ok, msg = _check_opes_plugin()
+        optional_ok &= ok
+        lines.append(("OPES", ok, msg))
 
     ok, msg = _check_cuda()
     optional_ok &= ok
