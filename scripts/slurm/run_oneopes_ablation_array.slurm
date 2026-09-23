@@ -100,6 +100,7 @@ echo "  host=$(hostname)  CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
 echo "  YAML=${YAML}"
 echo "  OUTPUT=${OUTPUT}"
 echo "  MODE=${MODE}  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}  SEED=${SEED}  PIXI_ENV=${PIXI_ENV}  MODEL_ID=${MODEL_ID}"
+echo "  N_WALKERS=${N_WALKERS:-<yaml>}  SHOOT_BATCH=${SHOOT_BATCH:-<family-vram>}"
 echo "  CHECKPOINT_INTERVAL=${CHECKPOINT_INTERVAL:-<yaml>}  STRUCTURE_DUMP_INTERVAL=${STRUCTURE_DUMP_INTERVAL:-<yaml>}"
 echo "  job=${SLURM_JOB_ID:-local}  array=${SLURM_ARRAY_TASK_ID:-}  qos=${SLURM_JOB_QOS:-}  partition=${SLURM_JOB_PARTITION:-}"
 nvidia-smi || true
@@ -138,6 +139,8 @@ export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export NUMEXPR_MAX_THREADS="${NUMEXPR_MAX_THREADS:-1}"
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+# Family VRAM ceiling (OF3p PF0708 OOM'd at 74; confirmed 32). Inverse-atom
+# walker counts can exceed that; SHOOT_BATCH is the chunk, not the slot budget.
 export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
 export TPS_COMPILE_BATCH_PAD="${TPS_COMPILE_BATCH_PAD:-${SHOOT_BATCH}}"
 export TPS_COMPILE_BATCH_BUCKETS="${TPS_COMPILE_BATCH_BUCKETS:-4}"

@@ -265,6 +265,12 @@ def slurm_array_spec(indices: Sequence[int], throttle: int = DEFAULT_ARRAY_THROT
 
 
 def export_shell(cell: AblationCell) -> str:
+    # Local import: ablation_5x11_campaigns imports this module at load time.
+    from ablation_5x11_campaigns import ablation_slot_count
+
+    slots = ablation_slot_count(
+        cell.target, composite=cell.method.startswith("composite_"),
+    )
     shoot_batch = recommended_shoot_batch(cell.target)
     pairs = {
         "INDEX": str(cell.index),
@@ -278,6 +284,7 @@ def export_shell(cell: AblationCell) -> str:
         "FAMILY": cell.family,
         "SHOOT_BATCH": str(shoot_batch),
         "QUERY_JSON": "" if cell.query_json is None else str(cell.query_json),
+        "N_WALKERS": str(slots),
     }
     return "".join(f"{key}={shlex.quote(val)}\n" for key, val in pairs.items())
 

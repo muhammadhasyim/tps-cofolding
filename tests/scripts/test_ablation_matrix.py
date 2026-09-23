@@ -170,6 +170,8 @@ def test_slurm_array_header_and_resume_wiring() -> None:
     assert "set -euo pipefail" in text
     assert 'TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"' in text
     assert "TPS_COMPILE_BATCH_PAD" in text
+    assert "N_WALKERS" in text
+    assert "SHOOT_BATCH" in text
 
 
 def test_recommended_shoot_batch_uses_confornet_profile_or_l40s_default(matrix) -> None:
@@ -185,6 +187,35 @@ def test_export_shell_includes_shoot_batch(matrix) -> None:
     of3p_env = matrix.export_shell(of3p)
     assert f"SHOOT_BATCH={matrix.DEFAULT_BOLTZ_SHOOT_BATCH}\n" in boltz_env
     assert "SHOOT_BATCH=32\n" in of3p_env
+    assert "N_WALKERS=4292\n" in boltz_env
+    assert "N_WALKERS=32\n" in of3p_env
+
+
+def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) -> None:
+    chig = matrix.decode_pair("chignolin", "iid")
+    env = dict(
+        line.split("=", 1)
+        for line in matrix.export_shell(chig).splitlines()
+        if "=" in line
+    )
+    assert env["N_WALKERS"] == "4292"
+    assert env["SHOOT_BATCH"] == str(matrix.recommended_shoot_batch("chignolin"))
+    pf = matrix.decode_pair("PF0708", "iid")
+    pf_env = dict(
+        line.split("=", 1)
+        for line in matrix.export_shell(pf).splitlines()
+        if "=" in line
+    )
+    assert pf_env["N_WALKERS"] == "32"
+    assert pf_env["SHOOT_BATCH"] == "32"
+    pf_comp = matrix.decode_pair("PF0708", "composite_metad")
+    pf_comp_env = dict(
+        line.split("=", 1)
+        for line in matrix.export_shell(pf_comp).splitlines()
+        if "=" in line
+    )
+    assert pf_comp_env["N_WALKERS"] == "148"
+    assert pf_comp_env["SHOOT_BATCH"] == "32"
 
 
 def test_submitter_guards_and_dry_run() -> None:
