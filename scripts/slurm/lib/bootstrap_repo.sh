@@ -45,8 +45,20 @@ if [[ ! -d "${BOLTZ_RESOLVED}/mols" ]]; then
     exit 1
 fi
 
-echo "Running doctor ..."
-pixi run --frozen -e "${TPS_COFOLDING_PIXI_ENV}" doctor
+_cell_py="${ROOT}/.pixi/envs/${TPS_COFOLDING_PIXI_ENV}/bin/python"
+if [[ ! -x "${_cell_py}" ]]; then
+    echo "Installing pixi env ${TPS_COFOLDING_PIXI_ENV} (interpreter missing on compute node) ..."
+    pixi install -e "${TPS_COFOLDING_PIXI_ENV}"
+fi
+
+echo "Running doctor (env=${TPS_COFOLDING_PIXI_ENV}) ..."
+# Workspace ``doctor`` task is not visible to no-default-feature envs (of3p, decaf, …).
+pixi run --frozen -e "${TPS_COFOLDING_PIXI_ENV}" python \
+    "${ROOT}/scripts/doctor.py" --backend "${TPS_COFOLDING_PIXI_ENV}"
+
+echo "Verifying tps_cofolding + numpy.linalg in ${TPS_COFOLDING_PIXI_ENV} ..."
+pixi run --frozen -e "${TPS_COFOLDING_PIXI_ENV}" python -c \
+    "import tps_cofolding; import numpy.linalg  # noqa: F401"
 
 OPES_LIB="${TPS_COFOLDING_PLUMED_OPES_LIB:-${ROOT}/.cache/plumed_modules/Opes.so}"
 if [[ ! -f "${OPES_LIB}" ]]; then
