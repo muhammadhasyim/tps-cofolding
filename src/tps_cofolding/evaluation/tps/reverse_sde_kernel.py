@@ -16,9 +16,10 @@ from typing import Any
 import torch
 
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    TemperingGate,
     resolve_tempering_window,
     score_tempering_log_weight_from_stats,
-    tempering_schedule_c,
+    tempering_gate_value,
     validate_tempering_bound,
 )
 from tps_cofolding.backends.score_provider import score_from_denoiser
@@ -69,6 +70,8 @@ class ScoreTemperingReverseSDEKernel:
         # A replica ladder needs each step's tilt direction to re-standardize
         # stored noise after a swap; it costs one trajectory-sized tensor.
         self._record_tilt_direction = bool(record_tilt_direction)
+        # ``None`` keeps the legacy ramp driven by ``schedule_power``.
+        self._tempering_gate: TemperingGate | None = None
         # Validate now rather than at the first rollout: a bad ramp bound is a
         # config error, and discovering it 200 denoiser calls into a
         # 10,000-round cell is far too late.
@@ -238,8 +241,9 @@ class ScoreTemperingReverseSDEKernel:
             else:
                 h = sigma_j * sigma_j - sigma_jp1 * sigma_jp1
             s = score_from_denoiser(self._core, x, sigma_j)
-            c = tempering_schedule_c(
+            c = tempering_gate_value(
                 sigma_j,
+                gate=self._tempering_gate,
                 sigma_max=sigma_max,
                 sigma_min=sigma_min,
                 power=self._schedule_power,

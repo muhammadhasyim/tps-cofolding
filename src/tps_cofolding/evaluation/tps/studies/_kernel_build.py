@@ -107,6 +107,75 @@ def resolve_tilt_placement(campaign_cfg: dict[str, Any] | None) -> str:
     return normalize_tilt_placement(adjoint.get("tilt_placement"))
 
 
+_TEMPERING_GATE_KEYS = frozenset(
+    {"kind", "sigma_off_below", "sigma_off_above", "taper_log_width"},
+)
+#: Legacy ramp knobs a band gate replaces. ``tempering_sigma_min`` in
+#: particular means the opposite of a band floor (full tilt *below* it).
+_LEGACY_RAMP_KEYS = ("schedule_power", "tempering_sigma_min")
+
+
+def resolve_tempering_gate(campaign_cfg: dict[str, Any] | None) -> Any | None:
+    """Return ``adjoint_sde.tempering_gate`` as a gate, or ``None`` for the legacy ramp.
+
+    ``kind: band`` switches the tilt off below ``sigma_off_below`` and above
+    ``sigma_off_above``. It cannot be combined with the legacy ramp knobs:
+    mixing them would leave it unclear which of two opposite floors applies.
+    """
+    from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+        GATE_BAND,
+        TemperingGate,
+    )
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    raw = adjoint.get("tempering_gate")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"adjoint_sde.tempering_gate must be a mapping; got {type(raw).__name__}",
+        )
+    unknown = sorted(set(raw) - _TEMPERING_GATE_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unknown adjoint_sde.tempering_gate keys {unknown}; "
+            f"allowed {sorted(_TEMPERING_GATE_KEYS)}",
+        )
+    lo = raw.get("sigma_off_below")
+    hi = raw.get("sigma_off_above")
+    gate = TemperingGate(
+        kind=str(raw.get("kind", GATE_BAND)).strip().lower(),
+        sigma_off_below=float(lo) if lo is not None else None,
+        sigma_off_above=float(hi) if hi is not None else None,
+        taper_log_width=float(raw.get("taper_log_width", 0.0)),
+    )
+    if gate.kind == GATE_BAND:
+        clash = [key for key in _LEGACY_RAMP_KEYS if adjoint.get(key) is not None]
+        if clash:
+            raise ValueError(
+                f"adjoint_sde.tempering_gate kind=band replaces the legacy ramp; "
+                f"remove adjoint_sde.{clash[0]}"
+                + ("" if len(clash) == 1 else f" and adjoint_sde.{clash[1]}"),
+            )
+    return gate
+
+
+def apply_tempering_gate(gate: Any | None, *targets: Any) -> None:
+    """Hand ``gate`` to sampler cores, kernels, and kernels behind a layout wrapper."""
+    for target in targets:
+        for obj in (target, getattr(target, "inner", None)):
+            if obj is None:
+                continue
+            if hasattr(obj, "tempering_gate"):
+                obj.tempering_gate = gate
+            if hasattr(obj, "_tempering_gate"):
+                obj._tempering_gate = gate
+
+
+def _gate_record(gate: Any | None) -> dict[str, Any] | None:
+    return None if gate is None else gate.canonical_dict()
+
+
 def campaign_has_tempered_rungs(campaign_cfg: dict[str, Any] | None) -> bool:
     """Whether any rung of ``replicas.configs`` moves the sampler off the base law."""
     block = (campaign_cfg or {}).get("replicas") or {}
@@ -475,11 +544,14 @@ def build_live_protenix_score_tempering_kernel(
     if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
         kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
     enable_tilt_recording(campaign_cfg, kernel)
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, kernel)
     context = {
         "session": session,
         "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
+        "tempering_gate": _gate_record(tempering_gate),
         "model_id": "protenix",
         "backend": "protenix",
     }
@@ -646,6 +718,8 @@ def build_live_of3p_score_tempering_kernel(
                 "adjoint_sde.tempering_sigma_min", sigma_tempering_min,
             )
     enable_tilt_recording(campaign_cfg, kernel)
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, kernel)
     # Read the live wrapper rather than the config: the cache can be requested
     # and still not built (e.g. a loader path that bypasses it).
     session_core = getattr(getattr(session, "bundle", None), "core", None) or getattr(
@@ -659,6 +733,7 @@ def build_live_of3p_score_tempering_kernel(
         "schedule_power": float(schedule_power),
         "sigma_tempering_max": sigma_tempering_max,
         "sigma_tempering_min": sigma_tempering_min,
+        "tempering_gate": _gate_record(tempering_gate),
         "model_id": resolved_model,
         "backend": "of3p",
         "compile_model": bool(accel_config.compile_model),
@@ -1003,10 +1078,13 @@ def build_live_boltz_score_tempering_kernel(
     use_karras_heun = integrator_name in {"heun", "heun_churn"}
     use_stochastic_heun = integrator_name in {"stochastic_heun", "heun_sde"}
 
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, session.bundle.core)
     base_context = {
         "session": session,
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
+        "tempering_gate": _gate_record(tempering_gate),
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
@@ -1040,6 +1118,7 @@ def build_live_boltz_score_tempering_kernel(
         sigma_tempering_max=sigma_tempering_max,
         sigma_tempering_min=sigma_tempering_min,
     )
+    apply_tempering_gate(tempering_gate, kernel)
     base_context["integrator"] = "reverse_sde_euler"
     base_context["sigma_min_stop"] = (
         float(sigma_min_stop) if sigma_min_stop is not None else None

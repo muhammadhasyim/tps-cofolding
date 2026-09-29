@@ -299,6 +299,8 @@ class BoltzSamplerCore:
             )
         self.tilt_placement = normalize_tilt_placement(tilt_placement)
         self.record_tilt_direction = bool(record_tilt_direction)
+        # ``None`` keeps the legacy ramp driven by ``schedule_power``.
+        self.tempering_gate: Any | None = None
         # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
         # When compile_model=True, use the compiled wrapper only while grad is disabled
         # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
@@ -640,7 +642,7 @@ class BoltzSamplerCore:
         extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """σ-time reverse SDE: ``v = 2 v_PF`` at λ=1, same ΔW in the Heun predictor."""
-        from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+        from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_gate_value
 
         sch = self.schedule[step_idx]
         b = int(x.shape[0])
@@ -674,8 +676,9 @@ class BoltzSamplerCore:
         denoised_i = self._call_denoiser(x, sigma_k, batch_size=b)
         sigma_max = float(self.schedule[0].sigma_tm)
         sigma_min = float(self.schedule[-1].sigma_t)
-        c_gate = tempering_schedule_c(
+        c_gate = tempering_gate_value(
             sigma_k,
+            gate=self.tempering_gate,
             sigma_max=sigma_max,
             sigma_min=sigma_min,
             power=float(schedule_power),
@@ -1010,7 +1013,7 @@ class BoltzSamplerCore:
         )
         if noise_var > 0.0 or always_score_stats:
             if noise_var > 0.0:
-                from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+                from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_gate_value
 
                 sigma_tm = float(sch.sigma_tm)
                 sigma_max = float(self.schedule[0].sigma_tm)
@@ -1018,8 +1021,9 @@ class BoltzSamplerCore:
                 denoised_pre = self._call_denoiser(x, sch.sigma_tm, batch_size=b)
                 sig_sq = max(sigma_tm * sigma_tm, 1e-12)
                 score = ((denoised_pre - x) / sig_sq) * mask_3
-                c_gate = tempering_schedule_c(
+                c_gate = tempering_gate_value(
                     sigma_tm,
+                    gate=self.tempering_gate,
                     sigma_max=sigma_max,
                     sigma_min=sigma_min,
                     power=float(schedule_power),

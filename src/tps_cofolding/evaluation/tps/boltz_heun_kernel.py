@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 
 from tps_cofolding.backends.base import path_from_segment as path_from_boltz_segment
-from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_gate_value
 from tps_cofolding.backends.boltz.stochastic_heun import (
     STOCHASTIC_HEUN_SOLVERS,
     TILT_PLACEMENT_INNOVATION,
@@ -260,8 +260,9 @@ class BoltzHeunKernel:
 
             sigma_max = float(core.schedule[0].sigma_tm)
             sigma_min = float(core.schedule[-1].sigma_t)
-            c_gate = tempering_schedule_c(
+            c_gate = tempering_gate_value(
                 sigma_k,
+                gate=core.tempering_gate,
                 sigma_max=sigma_max,
                 sigma_min=sigma_min,
                 power=float(self._schedule_power),

@@ -158,6 +158,9 @@ class CompatibilitySpec:
     #: resume: a stochastic-Heun checkpoint written before the key existed is
     #: read as ``legacy_corrector``, which is how it was sampled.
     tilt_placement: str | None = None
+    #: Band gate on the rung tilt, as ``TemperingGate.canonical_dict()``;
+    #: ``None`` for the legacy ramp. Dynamics-affecting on every tempered rung.
+    tempering_gate: dict[str, Any] | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -249,6 +252,9 @@ class CompatibilitySpec:
             "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
             "structure_dump_scope": str(self.structure_dump_scope),
             "sucos_bundle_sha256": self.sucos_bundle_sha256,
+            "tempering_gate": (
+                None if self.tempering_gate is None else dict(self.tempering_gate)
+            ),
             "tilt_placement": self.tilt_placement,
             "world_size": int(self.world_size),
             "xtal_reference_sha256": self.xtal_reference_sha256,
@@ -288,6 +294,7 @@ class CompatibilitySpec:
             sigma_tempering_max=data.get("sigma_tempering_max"),
             sigma_tempering_min=data.get("sigma_tempering_min"),
             tilt_placement=tilt_placement,
+            tempering_gate=data.get("tempering_gate"),
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),
