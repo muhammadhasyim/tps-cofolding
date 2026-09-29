@@ -28,6 +28,10 @@ the runner rolls back to the newest valid generation.
     rank_000/state.pt
     rank_000/hooks.json   # optional
     plumed/<session-id>/<action>.state   # when PLUMED STATE is published
+  step_{completed_round:012d}/structures/   # structure dump, not pruned by keep_last
+    all_walkers.npz      # coords, replica_idx, walker_idx, mc_step, score_scale,
+                         # noise_scale, beta_scale, log_path_weight
+    r{group:03d}_w{walker:03d}.cif   # formats: [mmcif]; mmcif_walkers caps the count
 ```
 
 - `manifest.json` — schema version 1, compatibility fingerprint, file hashes
@@ -35,6 +39,15 @@ the runner rolls back to the newest valid generation.
   - Torch bias graph (`bias_graph`), RNG snapshot (`rng`), optional `plumed` session
     descriptors, optional `evaluator_caches` for OpenMM energy backends
 - `LATEST` — atomic pointer to the newest valid generation directory
+- Each stored path carries, per step, the statistics its weight at any rung
+  needs (`step_eps_quadratic`, `step_score_linear`, `step_score_quadratic`,
+  `step_noise_dof`), the base draw `step_eps`, the tilt direction and the rung
+  it was drawn on (`step_tilt_dir`, `step_tilt_shift`, `step_noise_scale`), and
+  the two free thermometers (`step_shell_quadratic`, `step_virial`).
+- The compatibility fingerprint includes `tilt_placement`, `tempering_gate`
+  and `tempering_direction`. A stochastic-Heun manifest without
+  `tilt_placement` is read as `legacy_corrector`, so a run made before the
+  placement was configurable cannot resume under the new one.
 
 ## Campaign configuration
 

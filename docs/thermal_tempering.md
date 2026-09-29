@@ -1,0 +1,428 @@
+# Thermal tempering: rungs written as temperatures
+
+A tempered rung is written by its temperature factor `beta_scale` \(=\beta\):
+
+\[
+\boxed{T = T_0/\beta}
+\]
+
+where \(T_0\) is the model's own temperature (the law the untempered sampler
+draws from) and \(T\) is the *fluctuation temperature* of the rung: the
+variance of every harmonic mode that is heated is \(1/\beta\) times its
+untempered variance. \(\beta<1\) heats, \(\beta>1\) cools. Every rung stays
+exactly reweightable to \(\beta=1\).
+
+| `beta_scale` | \(T/T_0\) | drift multiplier (drift direction) | amplitude \(\theta\) (band-pass direction) |
+|---|---|---|---|
+| 1.25 | 0.80 | 1.125 | \(-0.232\) |
+| 1.00 | 1.00 | 1.000 | 0 |
+| 0.90 | 1.11 | 0.950 | 0.104 |
+| 0.80 | 1.25 | 0.900 | 0.215 |
+| 0.70 | 1.43 | 0.850 | 0.338 |
+| 0.60 | 1.67 | 0.800 | 0.474 |
+| 0.50 | 2.00 | 0.750 | 0.628 |
+
+What follows is why that law holds, which modes are heated, what it costs,
+how to measure it on a run, and how to pick a ladder. Formulas are in
+`evaluation/tps/tempering_theory.py`; every number in a table below is that
+module evaluated on the 200-step Boltz-2 schedule unless it says *measured*.
+
+## 1. Where the law comes from
+
+In the variance clock \(\tau=\sigma^2\) the reverse SDE the samplers integrate
+is \(dx = s\,d\tau^- + dW\), with \(s=\nabla\log p_\tau\). Half of that drift is
+**transport**: the probability-flow ODE, \(\tfrac12 s\), which carries the
+noised law from one noise level to the next. The other half, \(\tfrac12 s\)
+paired with unit noise, is a **Langevin thermostat** that holds the law at
+each level. Only the thermostat knows about temperature.
+
+Take a harmonic mode of data variance \(a\), so \(s=-x/(a+\tau)\), and run the
+sampler with drift multiplier \(\kappa\) and noise scale \(c\). Its variance
+obeys
+
+\[
+\frac{dV}{d\tau}=\frac{2\kappa V}{a+\tau}-c^2
+\quad\Longrightarrow\quad
+V=T\,(a+\tau),\qquad T=\frac{c^2}{2\kappa-1},
+\]
+
+for every \(a\). So:
+
+| parametrization | drift shift \(s=\kappa-1\) | \(T/T_0\) |
+|---|---|---|
+| legacy `score` (`score_scale` \(=\gamma\)) | \(c^2\gamma-1\) | \(c^2/(2c^2\gamma-1)\); at \(c=1\): \(1/(2\gamma-1)\) |
+| `noise` (\(c^2=1/\gamma\)) | 0 | \(c^2\) |
+| **`thermal`** (`beta_scale` \(=\beta\)) | \((c^2\beta-1)/2\) | \(1/\beta\) for any \(c\) |
+
+The legacy knob multiplies the whole drift, transport included, which is why
+its temperature is \(1/(2\gamma-1)\) and diverges at \(\gamma=\tfrac12\). The
+thermal knob multiplies the thermostat half only.
+
+- **Migration is a relabel.** A legacy rung \(\gamma\) is the thermal rung
+  \(\beta=2\gamma-1\): 0.85 is \(\beta=0.70\) (\(T=1.43\,T_0\)); the 139-rung
+  Boltz ladder that ends at \(\gamma=0.70\) ends at \(\beta=0.40\)
+  (\(T=2.5\,T_0\)).
+- The `noise` preset is the other end of the same line: it heats by the noise
+  alone and pays for it on every degree of freedom (§6).
+- \(T_0\) is whatever temperature the model learned. AMARO's configurational
+  temperature puts the Boltz base rungs at roughly 350–450 K, which gives an
+  approximate Kelvin scale \(T\approx T_{\mathrm{conf}}(\beta=1)/\beta\). That is
+  a reading from outside, by a physical potential; §5 has the model's own.
+
+### What "temperature" does and does not mean
+
+It is exact for harmonic modes. It is not the statement that the terminal law
+is the escort \(p^\beta\): for an anharmonic model law, scaling a score does
+not give a family of marginals consistent with the forward diffusion, and no
+choice of knob changes that. What holds in general is the Stein identity that
+the thermometers of §5 are built on, and the path weight of §4, which maps
+any rung back to \(\beta=1\) whatever its law is.
+
+## 2. Which modes are heated
+
+A mode's temperature is decided while \(\sigma^2\) is comparable to its
+variance \(a\): above that it is noise, below it is frozen in. Switching the
+tilt off below a noise floor \(\sigma_{\mathrm{lo}}\) is therefore a high-pass
+filter in softness. With \(w=a/(a+\sigma_{\mathrm{lo}}^2)\),
+
+\[
+T(a)/T_0 = 1+\Bigl(\frac1\beta-1\Bigr)\,w \qquad\text{(drift direction)} .
+\]
+
+*Derivation.* Above the floor the mode sits on the hot profile
+\(V=(a+\tau)/\beta\). Below it the untempered equation has solutions
+\(V=(a+\tau)+C\,(a+\tau)^2\); continuity at \(\tau_f=\sigma_{\mathrm{lo}}^2\)
+fixes \(C\) and gives \(V(0)=a\,[1+(1/\beta-1)\,a/(a+\tau_f)]\).
+
+**Option A, all modes (\(\sigma_{\mathrm{lo}}=0\)).** At every noise level the
+state is \(\mathcal N(0,(a+\tau)/\beta)\): the data and the noise shell are
+both hot. Bond lengths and angles end at \(1/\beta\) like everything else, and
+the network is asked to denoise inputs whose noise norm is inflated by
+\(1/\sqrt\beta\) at every level, including the lowest.
+
+**Option B, soft modes only (\(\sigma_{\mathrm{lo}}>0\)).** Modes softer than
+the floor get \(1/\beta\); stiffer ones stay at \(T_0\). Covalent geometry
+stays cold, as in solute tempering.
+
+\(T/T_0\) at \(\beta=0.7\) (target 1.429):
+
+| mode rms (Å) | 0.01 | 0.03 | 0.1 | 0.3 | 1 | 3 | 10 |
+|---|---|---|---|---|---|---|---|
+| A: all modes, drift | 1.44 | 1.43 | 1.43 | 1.43 | 1.43 | 1.43 | 1.43 |
+| A: all modes, band-pass | 1.40 | 1.42 | 1.43 | 1.43 | 1.43 | 1.43 | 1.43 |
+| B: floor 0.3 Å, drift | 1.00 | 1.00 | 1.04 | 1.21 | 1.39 | 1.43 | 1.43 |
+| B: floor 0.3 Å, band-pass | 1.00 | 1.00 | 1.00 | 1.10 | 1.35 | 1.42 | 1.43 |
+| B: floor 1.0 Å, drift | 1.00 | 1.00 | 1.01 | 1.04 | 1.23 | 1.39 | 1.43 |
+
+The gate is `adjoint_sde.tempering_gate` (§8). It is a function of \(\sigma\)
+alone, so it never touches exactness; it only changes which modes the
+temperature means something for, and what the ladder costs.
+
+Which option to run is decided by the pilot (§7), not here. What is already
+*measured*, on existing all-modes cells: on mek1, cryptic and kinase the shell
+ratio of hot rungs, which should read the rung's temperature, follows the
+theory down to \(\sigma\approx0.3\) Å, falls below 1 under that and reaches
+0.2–0.5 at the lowest noise levels; 47% of the ladder cost \(Q\) of the mek1
+base rung sits below \(\sigma=1\) Å. Those cells are OPES-biased, so size and
+bias are not yet told apart.
+
+## 3. Tilt direction
+
+The rung's innovation is shifted along a direction \(d_k\) that depends on the
+path so far. Two are implemented (`adjoint_sde.tempering_direction`).
+
+**`drift`**: \(d_k = g_k\,h_k\,v_0\), the sampler's own drift step, with gate
+\(g_k\). It heats every mode it acts on, the noise-dominated ones included,
+so while the tilt is on the noise shell itself is at \(1/\beta\).
+
+**`bandpass`**: \(d_k = g_k\,[D(x_k,\sigma_k)-D(x_k,\sigma_{k+1})]\), the change
+of the denoised structure across the step's two noise levels at fixed input.
+For a Gaussian it equals \([a/(a+\tau)]\,q_k\,s\): the score filtered by the
+signal fraction, so it vanishes on modes that are still noise. The shift is
+\(-\theta\) with
+
+\[
+\frac{e^{2\theta}-1}{2\theta}=\frac1\beta ,
+\]
+
+which makes resolved modes read \(1/\beta\) and leaves the noise shell at
+\(T_0\) at every level. With a floor,
+\(T(a)/T_0=1+w\,(F(w)-1)\), \(F(w)=(e^{2\theta w}-1)/(2\theta w)\).
+
+*Derivation.* The tilt adds \(+\theta a x/(a+\tau)^2\) to the drift, so
+\(dV/d\tau=2V[1/(a+\tau)-\theta a/(a+\tau)^2]-1\), solved by
+\(V=(a+\tau)\,F(a/(a+\tau))\). At high noise \(V\approx\tau+a(1+\theta)\):
+nominal noise carrying hot data.
+
+| | drift | band-pass |
+|---|---|---|
+| denoiser calls per step | 2 | 3 (one more, on every rung, where the gate is on) |
+| noise shell while the tilt is on | \(1/\beta\) | \(T_0\) |
+| base-rung cost \(Q\) per mode | \(\approx\ln(\tau_{\max}/a)\): 11–25 | \(\approx\tfrac12\) per resolved mode, 0 per stiff one |
+| cost with a floor of 0.3 Å | 11–18, *every* mode (stiff ones are heated, then cooled) | 0 for modes stiffer than the floor |
+| noise scale | any \(c\) | \(c=1\) only |
+| kernels | stochastic Heun, generic Euler | stochastic Heun, generic Euler |
+
+The last step, to \(\sigma=0\), is never tilted along the band-pass direction
+(no network evaluates \(D(x,0)\)); in the harmonic recursion that costs 2% of
+temperature at mode rms 0.01 Å with no floor and nothing above.
+
+One thing the theory cannot price: the band-pass direction is a small
+difference of two network outputs, and Boltz runs in bfloat16. Rounding in
+that difference is a legitimate part of \(d_k\) (it is a function of the
+prefix, and the weights use the \(d_k\) that was applied), so exactness is
+unaffected, but it adds to \(Q\). The pilot measures the \(Q\) that results.
+
+## 4. Exactness
+
+All rung dependence enters through the Gaussian law of the innovation, and the
+**same** innovation passes through the predictor and the corrector:
+
+\[
+\varepsilon_k\sim\mathcal N\!\bigl(s_i\,d_k+u_k,\;c_i^2q_kI\bigr),\qquad
+x_{\mathrm{pred}}=x_k+h_kv_0+\varepsilon_k,\qquad
+x_{k+1}=x_k+\tfrac{h_k}{2}\bigl(v_0+v_1(x_{\mathrm{pred}})\bigr)+\varepsilon_k ,
+\]
+
+with \(d_k\) and the guide mean \(u_k\) functions of the prefix only. The map
+\(\varepsilon\mapsto x_{k+1}\) is then the same on every rung, so
+\(dP_i/dP_j\) is a product of Gaussian ratios in \(\varepsilon\) and the Heun
+Jacobian cancels identically, in shooting acceptance and in swaps alike. With
+\(E=\lVert\varepsilon-u\rVert^2/q\), \(L=(\varepsilon-u)\cdot d/q\),
+\(Q=d\cdot d/q\), \(D=3n_{\mathrm{real}}\),
+
+\[
+\log W=D\log c+\tfrac12\bigl(c^{-2}-1\bigr)E-\frac{s}{c^2}L+\frac{s^2}{2c^2}Q .
+\]
+
+This is `adjoint_sde.tilt_placement: innovation`, the default. Runs made
+before it existed applied the tilt after the predictor
+(`legacy_corrector`); their recorded weights describe the innovation law while
+the sampler drew from a slightly different one. In a 200-step harmonic mode at
+\(\beta=0.7\) that sampler reads 1.45–1.48 where the weights assume 1.43. A
+checkpoint whose manifest has no `tilt_placement` is taken to be
+`legacy_corrector`, so it refuses to resume under the new dynamics instead of
+silently changing them.
+
+**Stored noise belongs to the rung that drew it.** Swaps exchange whole
+paths. A step drawn on rung \(g\) realised \(s_g d+c_g\,\varepsilon^0\); seen
+from the rung \(j\) that now holds the path, the same innovation has base draw
+
+\[
+\varepsilon^0_j=\frac{c_g\,\varepsilon^0+(s_g-s_j)\,d}{c_j} .
+\]
+
+pCN refreshes that, not the stored draw (`pcn.rung_base_draws`). A path
+therefore carries, per step, the direction `step_tilt_dir` and the
+`(shift, noise_scale)` it was drawn with. Steps from checkpoints written
+before these fields are tagged unknown and used as stored until a move
+regenerates them.
+
+## 5. Thermometers
+
+For \(\pi\propto p^\beta\) and any vector field \(B\) that decays at infinity,
+\(\mathbb E_\pi[B\cdot s]=-\tfrac1\beta\,\mathbb E_\pi[\nabla\!\cdot B]\). Each
+model-side thermometer is a choice of \(B\), measured against the model's own
+score; that is what makes it the model's temperature.
+
+| thermometer | reads | cost |
+|---|---|---|
+| virial \(-\langle(x-\bar x)\cdot s\rangle/(3n-3)\) | mean temperature of all modes at each noise level, absolute | free: recorded at every step |
+| shell ratio \(\langle G_k\rangle_\beta/\langle G_k\rangle_1\), \(G_k=\lVert h v_0\rVert^2/q_k\) | noise-shell temperature at each level | free: recorded at every step |
+| Stein ratio \(-\langle D\cdot s\rangle/\langle\nabla\!\cdot D\rangle\) on probe-noised terminals | \(1+\sum w^2(T-1)/\sum w\): modes softer than the probe | denoiser calls, offline, float32 |
+| mode variance, hot over base, along the base rung's principal modes | each mode against its softness | none |
+| bond and 1–3 distance variance, hot over base | the stiffest modes | none |
+| lDDT to the base rung's medoid | whether the fold is kept; picks the ladder top | none |
+| AMARO \(T_{\mathrm{conf}}\), \(T_{\mathrm{vir}}\) ratios | strain against a physical potential | post-hoc GPU |
+
+```bash
+# no model: virial and shell maps, shift audit, ladder cost
+pixi run python scripts/tempering_thermometer.py shell <cell>
+# no model: mode variances, lDDT to the base medoid, bond and angle variances
+pixi run python scripts/tempering_thermometer.py structure <cell>
+# loads the model: Stein ratio at probe noise levels
+pixi run python scripts/tempering_thermometer.py model <cell> --yaml <campaign.yaml>
+```
+
+Reports go to `<cell>/thermometry/`. The `shell` report compares every rung
+with the harmonic theory evaluated on the cell's own schedule, gate, direction
+and placement, because a finite schedule warms up from the nominal start more
+slowly than the continuum does.
+
+*Measured* on a mek1 cell sampled before this work (all modes, legacy
+placement), virial thermometer, \(\sigma\) between 3 and 300 Å:
+
+| legacy \(\gamma\) | \(\beta=2\gamma-1\) | target \(1/\beta\) | virial \(T/T_0\) |
+|---|---|---|---|
+| 1.000 | 1.000 | 1.00 | 0.99 |
+| 0.852 | 0.704 | 1.42 | 1.35 |
+| 0.779 | 0.557 | 1.80 | 1.73 |
+| 0.700 | 0.400 | 2.50 | 2.41 |
+
+AMARO's \(T_{\mathrm{conf}}\) on the same cell rises far faster than
+\(1/\beta\) (1.6 times the base rung at \(\beta=0.88\), over 1000 times at
+\(\beta=0.43\)): it is weighted by stiffness, and all-modes heating strains the
+stiffest geometry. LDDT-PLI is an order parameter. Neither is a thermometer
+of the model; both are useful for what they are.
+
+## 6. What a ladder costs
+
+Neighbours whose shifts differ by \(\Delta s\) differ in KL by
+\(\tfrac12(\Delta s)^2Q\), and swap with mean acceptance
+\(\operatorname{erfc}\sqrt{\mathrm{KL}/2}\) (0.317 at one nat). \(Q\) grows as
+rungs heat, so rungs of equal cost are equally spaced in
+
+\[
+L(\beta)=\int_\beta^1\sqrt{Q(\beta')/2}\;\Bigl|\frac{ds}{d\beta'}\Bigr|\,d\beta' ,
+\qquad \mathrm{KL}_{\text{adjacent}}=(\Delta L)^2 .
+\]
+
+- Drift direction: \(ds=c^2d\beta/2\), so with a flat \(Q\) the adjacent KL is
+  \((\Delta\beta)^2Q/8\). The direction is the noised state itself, hotter by
+  \(1/\beta\), so \(Q(\beta)=Q_1/\beta\) and the ladder is uniform in
+  \(\sqrt\beta\).
+- Band-pass direction: \(ds=-d\theta\), and
+  \(Q(\beta)=Q_1\,(1/\beta-1)/\theta(\beta)\).
+
+`tempering_ladder.plan_temperature_ladder` integrates \(L\) from the base-rung
+\(Q_1\) and these laws, or from a table of \(Q(\beta)\) measured on a pilot
+ladder. A drift ladder to \(T=1.43\,T_0\) at one nat per rung takes 12 rungs at
+\(Q_1=8\times10^3\) and 60 at \(Q_1=2.6\times10^5\).
+
+Heating by the noise instead (`preset: noise`, or \(c\ne1\) on a thermal rung)
+costs \(\tfrac12D(c^2-1-2\log c)\) per step on top, which is extensive in the
+atom count; usable spacings are parts in a thousand. That is why the thermal
+preset is run at \(c=1\).
+
+## 7. Pilot: choosing the floor and the direction
+
+Pilot cells are unbiased ladders with no exchange, so every rung draws
+independent paths from its own law and the thermometers read it directly.
+One cell per (target, direction, floor), floors 0, 0.1, 0.3 and 1 Å, plus a
+chignolin control written the legacy way (`preset: score`) that has to read
+the same temperatures as its thermal twin. Each cell has its own
+\(\beta=1\) group, since a campaign whose rungs are all untempered is routed to
+the churn kernel and would not be a base rung for these ladders.
+
+```bash
+# stage 1: chignolin, drift direction, four floors and the control
+bash scripts/slurm/submit_tempering_pilot.sh
+# stage 2: mek1; add the band-pass direction at the floors worth it
+STAGE=2 DIRECTIONS="drift bandpass" FLOORS="0 0p3 1" bash scripts/slurm/submit_tempering_pilot.sh
+# DRY_RUN=1 prints the sbatch lines and submits nothing
+```
+
+Each call submits one GPU job per cell and an analysis job that waits for
+them, runs the three thermometers and AMARO on every cell, and writes the gate
+table `outputs/tempering_pilot/pilot_report.json`
+(`scripts/tempering_pilot_report.py`).
+
+| gate | quantity | passes when |
+|---|---|---|
+| G0 | applied shift \(\sum L/\sum Q\) against the configured one | within 3 standard errors |
+| G1 | base-rung virial and Stein ratio | within 5% of 1 |
+| P1 | shell and virial temperature per noise band, against the theory on the cell's schedule | within 10%, inside the band and well below the floor |
+| P2 | temperature of modes softer than the floor (mode variance, Stein ratio) | within 10% of the floor law |
+| P3 | stiff geometry of the hottest rung over the base rung (AMARO \(T_{\mathrm{conf}}\); bond and 1–3 variance if no AMARO report) | below 1.2 |
+| P4 | lDDT to the base medoid, drop from the base rung | at most 0.05 |
+| P5 | measured \(Q\) and the rungs it implies | reported |
+
+The gates judge rungs with \(\beta\) in \([0.6,1.25]\) (`--beta-min`). A gate
+whose report is missing is *not measured*, which leaves the cell incomplete
+and blocks the decision. **Decision:** the smallest floor that passes every
+gate on both targets; the band-pass direction replaces the drift direction if
+it passes too and needs at most half the rungs on both targets, since it costs
+a third denoiser call per step.
+
+A cell whose hottest judged rung melts fails P4 at any floor. The table shows
+`T keep`, the hottest temperature that still holds the fold; rerun the report
+with `--beta-min` set to it to judge the ladder that is of use.
+
+## 8. From the pilot to a ladder
+
+```bash
+# one validation cell per target, planned from the pilot's Q(beta) and melting curve
+pixi run python scripts/generate_thermal_ladder_campaigns.py --pilot-root outputs/tempering_pilot
+# after running it: swap acceptance against erfc(sqrt(KL/2)), base rung against a cell with no ladder
+pixi run python scripts/thermal_ladder_validation_report.py <validation cell> --reference <pilot cell>
+```
+
+The validation cell is unbiased, redraws every walker each round and spreads
+its walkers evenly over the rungs. It passes when every pair of neighbours
+swaps at a rate inside \([0.15,0.85]\) and within 0.1 of its prediction, and
+the base rung's collective variables are distributed as those of a cell with
+no ladder (Kolmogorov–Smirnov for shape, Brown–Forsythe for spread).
+Round trips are not counted there: nothing persists between rounds to follow.
+
+## 9. YAML
+
+```yaml
+adjoint_sde:
+  tilt_placement: innovation        # default; legacy_corrector only to resume old runs
+  tempering_direction: drift        # or bandpass (needs preset: thermal, c = 1)
+  tempering_gate:
+    kind: band
+    sigma_off_below: 0.3            # noise floor, coordinate units; 0 heats every mode
+    # sigma_off_above: 300.0        # optional ceiling
+    # taper_log_width: 0.5          # smoothstep over this many units of ln sigma
+replicas:
+  preset: thermal
+  mode: mw
+  exchange_interval: 1
+  configs:
+    - {kbt: 2.4943398, beta_scale: 1.0, n_walkers: 10}
+    - {kbt: 2.4943398, beta_scale: 0.97}
+    - {kbt: 2.4943398, beta_scale: 0.94}
+```
+
+- `beta_scale` is read only under `preset: thermal`, and `score_scale` is
+  refused there. The parser converts each rung to the internal drift
+  multiplier, \((1+c^2\beta)/(2c^2)\) for the drift direction and
+  \(1-\theta(\beta)\) for the band-pass, so samplers, weights, swaps, MBAR and
+  OPES-expanded see the quantities they always did. Journals keep
+  `replica_score_scale` as that internal multiplier; checkpoints, the resolved
+  ladder and structure snapshots carry `beta_scale` as well.
+- A band gate replaces the legacy ramp: `schedule_power` and
+  `tempering_sigma_min` are refused beside it (the latter means the opposite
+  of a floor: full tilt *below* it).
+- `tilt_placement`, `tempering_gate` and `tempering_direction` are part of the
+  checkpoint fingerprint.
+- `study.structure_dump.mmcif_walkers: 1` writes one mmCIF per snapshot in
+  place of one per walker; the npz holds every walker either way.
+
+## 10. What has been checked, and what has not
+
+Checked without a GPU (`tests/`):
+
+- \(T=1/\beta\) within 0.6% on the 200-step schedule for mode variances from
+  \(10^{-3}\) to \(10^{2}\) Å\(^2\) and for \(c=1,\,1.1,\,1.195\) (within 1% for
+  the band-pass direction); the floor laws of both directions.
+- The reweighting identity \(\mathbb E_\beta[fW]=\mathbb E_1[f]\) through the
+  real stochastic-Heun kernel on a Gaussian mock, and that it fails for the
+  legacy placement.
+- A two-rung chain with swaps and pCN is stationary at the exact second
+  moments once stored noise is re-standardized, and is not without.
+- A pilot cell and a ladder with exchange run through the study's own kernel
+  builder and round loop on the mock; the thermometers read the planned
+  temperatures and swaps are accepted as predicted in both directions (drift:
+  0.60–0.65 measured against 0.61–0.62; band-pass: 0.73–0.74 against 0.74).
+
+Not yet measured: anything on the real network under the new placement, gate
+or direction. That is the pilot. In particular the size of the placement bias
+and of the stale-noise effect in production, whether the low-noise collapse of
+large systems is a matter of size or of bias, and the cost of the band-pass
+direction in bfloat16.
+
+## 11. Code map
+
+| what | where |
+|---|---|
+| harmonic theory, growth laws | `src/tps_cofolding/evaluation/tps/tempering_theory.py` |
+| innovation-space Heun step, tilt direction | `src/tps_cofolding/backends/boltz/stochastic_heun.py`, `gpu_core.py` |
+| gate | `src/tps_cofolding/backends/boltz/reverse_sde_sampler.py` (`TemperingGate`) |
+| thermal preset | `src/tps_cofolding/evaluation/tps/replica_config.py` |
+| holder-rung noise | `src/tps_cofolding/evaluation/tps/pcn.py` (`rung_base_draws`) |
+| thermometers | `src/tps_cofolding/evaluation/tps/thermometry.py`, `scripts/tempering_thermometer.py` |
+| pilot campaigns, launcher, gates | `scripts/generate_tempering_pilot_campaigns.py`, `scripts/slurm/submit_tempering_pilot.sh`, `src/tps_cofolding/evaluation/tps/tempering_pilot.py`, `scripts/tempering_pilot_report.py` |
+| ladder planner and emitter | `src/tps_cofolding/evaluation/tps/tempering_ladder.py`, `stochastic_heun_ladder.py` |
+| validation | `scripts/generate_thermal_ladder_campaigns.py`, `scripts/thermal_ladder_validation_report.py`, `src/tps_cofolding/evaluation/tps/thermal_ladder_validation.py` |

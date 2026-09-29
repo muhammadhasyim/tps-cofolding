@@ -6,8 +6,10 @@ churn-noise proposal — its variance, its mean, or both. Path-space importance
 weights map tempered samples back to the base generative law for FES estimation.
 
 Sections 3 and 7 cover the two single-knob modes as they were built; §8 states
-the joint \((\gamma,c)\) family that contains them, which is where the
-fluctuation–dissipation derivation and the current formula live.
+the joint \((\gamma,c)\) family that contains them, the temperature each of its
+rungs has, and the current formula. Rungs written as temperatures
+(`preset: thermal`), the noise floor, the band-pass direction and the
+thermometers are in `docs/thermal_tempering.md`.
 
 > LaTeX parity: `notes/score_tempering_reweighting.tex` (PDF via `notes/Makefile`).
 
@@ -240,6 +242,26 @@ integration stops at \(\sigma_{\min}\); a shared deterministic terminal denoise
 follows with \(L=Q=0\). Paths store rescorable \((L_k,Q_k)\) statistics for
 cross-\(\gamma\) replica exchange.
 
+The production kernel is the stochastic-Heun predictor–corrector
+(`rollout.integrator: stochastic_heun`). There the rung's tilt is part of the
+innovation, and the same innovation passes through the predictor and the
+corrector:
+
+\[
+\varepsilon_k\sim\mathcal N(s\,d_k,\,c^2q_kI),\qquad
+x_{\mathrm{pred}}=x_k+h_kv_0+\varepsilon_k,\qquad
+x_{k+1}=x_k+\tfrac{h_k}{2}\bigl(v_0+v_1(x_{\mathrm{pred}})\bigr)+\varepsilon_k ,
+\]
+
+with \(h_k=\sigma_{k+1}-\sigma_k\), \(q_k=\sigma_k^2-\sigma_{k+1}^2\),
+\(v_0=2(x_k-D_\theta(x_k,\sigma_k))/\sigma_k\) and \(d_k\) a function of the
+prefix. The map \(\varepsilon\mapsto x_{k+1}\) is then the same on every rung,
+so the ratio of two rungs' path laws is a product of Gaussian ratios in
+\(\varepsilon\) and no Jacobian of the Heun map enters any acceptance. This is
+`adjoint_sde.tilt_placement: innovation`. Before it was configurable the tilt
+was added after the predictor (`legacy_corrector`), which the \((L,Q)\) weights
+do not describe exactly; that placement is kept only to resume old runs.
+
 ## 8. Joint \((\gamma,c)\) tempering and the fluctuation–dissipation ladder
 
 Sections 3 and 7 describe two knobs that were implemented independently: a mean
@@ -264,42 +286,60 @@ diffusion by \(c^2\) scales the drift a rung applies by the same factor, so
 \(\gamma\) is the target exponent and \(s\) is what the sampler actually adds.
 Both existing presets are corners of this square:
 
-| Preset | \((\gamma,c)\) | \(m=c^2\gamma-1\) | What moves |
-|--------|----------------|-------------------|------------|
-| `score` (`score_tempering`) | \((\gamma,1)\) | \(\gamma-1\) | drift only |
-| `noise` (`noise_tempering_edm`) | \((1/c^2,c)\) | \(0\) | variance only |
-| `joint` (`joint_tempering`) | \((\gamma,c)\) | \(c^2\gamma-1\) | both, independently |
+| Preset | \((\gamma,c)\) | \(s=c^2\gamma-1\) | What moves | \(T/T_0\) |
+|--------|----------------|-------------------|------------|-----------|
+| `score` (`score_tempering`) | \((\gamma,1)\) | \(\gamma-1\) | drift only | \(1/(2\gamma-1)\) |
+| `noise` (`noise_tempering_edm`) | \((1/c^2,c)\) | \(0\) | variance only | \(c^2\) |
+| `joint` (`joint_tempering`) | \((\gamma,c)\) | \(c^2\gamma-1\) | both, independently | \(c^2/(2c^2\gamma-1)\) |
+| `thermal` | \(\bigl((1+c^2\beta)/(2c^2),\,c\bigr)\) | \((c^2\beta-1)/2\) | the thermostat half of the drift | \(1/\beta\) |
+
+`thermal` is not a fourth law: its rungs are `score` or `joint` rungs written
+by their temperature factor `beta_scale` and converted when the campaign is
+parsed. (Along the band-pass direction the same preset sets
+\(s=-\theta(\beta)\); see `docs/thermal_tempering.md` §3.)
 
 There is no third tempering theory. Former `fdt_tempering` is `preset: noise`
 with `noise_scale = sqrt(tau)`. Walker count `n_i` and `bias_sharing` are
 layout on \(B_i\), not seed-law modes. Flatten family is `bias.method`
 (`opes_explore` / `opes_metad` / `opes_expanded_score_pt` / `opes_composite`).
 
-### Why \(s=0\) is the thermodynamic ladder
+### The temperature of a rung
 
-For overdamped Langevin dynamics on a fixed potential, the Einstein relation
-ties the diffusion constant to the temperature, \(D=k_BT/(m\zeta)\). Raising the
-temperature to \(\tau T\) at fixed friction gives \(D\to\tau D\), so the noise
-variance per step becomes \(\tau h\) while the drift
-\((D/k_BT)(-\nabla U)=-\nabla U/(m\zeta)\) is *unchanged*. The stationary law is
-\(p^{1/\tau}\).
+In the variance clock \(\tau=\sigma^2\) the reverse SDE is
+\(dx=s_\theta\,d\tau^-+dW\). Half of that drift is transport, the
+probability-flow ODE \(\tfrac12s_\theta\), which moves the noised law from one
+noise level to the next; the other half, paired with the unit noise, is a
+Langevin thermostat that holds the law at each level. For a harmonic mode of
+data variance \(a\), \(s_\theta=-x/(a+\tau)\), and a sampler with drift
+multiplier \(\kappa=1+s\) and noise scale \(c\) obeys
 
-Expressed against the base kernel, "variance \(\tau h\), drift unchanged" means
-the drift multiplier is \(1\), i.e. \(c^2\gamma=1\) with \(c=\sqrt\tau\) and
-\(\gamma=1/\tau\) — exactly \(m=0\). So the old `fdt_tempering` name and
-`preset: noise` are the same ladder, parameterized by \(\tau\) and by
-\(c=\sqrt\tau\) respectively.
+\[
+\frac{dV}{d\tau}=\frac{2\kappa V}{a+\tau}-c^2
+\quad\Longrightarrow\quad
+V=T\,(a+\tau),\qquad \boxed{T=\frac{c^2}{2\kappa-1}}
+\]
 
-The converse is the point worth stating plainly: `score_tempering` moves the
-drift while leaving the variance alone, which is not any temperature. It is a
-Girsanov tilt whose weight we compute exactly; it is not \(p^\gamma\) and it is
-not \(p^{1/\tau}\).
+for every \(a\): each rung of the family has a fluctuation temperature, the
+last column of the table.
 
-On the Heun+churn kernel the churn step is not a Langevin step of a fixed
-potential, so "temperature" here names the drift/variance relation, not a
-thermodynamic state of the model. The Radon–Nikodym weight below is exact
-regardless, because it only compares two Gaussians with a shared, unchanged
-\(F_\theta\).
+- `noise` is the Einstein-relation ladder: variance \(\times\,\tau\), drift
+  unchanged, \(T=\tau T_0\). It was the only corner this note used to call a
+  temperature.
+- `score` moves the drift at fixed variance and is at \(T=T_0/(2\gamma-1)\),
+  not \(T_0/\gamma\): the multiplier acts on the transport half too, which has
+  nothing to do with temperature. The scale diverges at \(\gamma=\tfrac12\).
+  Measured on existing cells with the virial thermometer it holds for
+  \(\sigma\) between 3 and 300 Å (mek1: 1.35, 1.73, 2.41 against 1.42, 1.80,
+  2.50 at \(\gamma=0.852,\,0.779,\,0.700\)).
+- `thermal` scales the thermostat half only: \(\kappa=(1+c^2\beta)/2\), so
+  \(2\kappa-1=c^2\beta\) and \(T=T_0/\beta\) for every \(c\). A legacy rung
+  \(\gamma\) is the thermal rung \(\beta=2\gamma-1\).
+
+"Temperature" names that harmonic law. It is not the claim that a rung samples
+\(p^{\beta}\): for an anharmonic model law no scaling of the score gives
+marginals consistent with the forward diffusion (§2). The Radon–Nikodym weight
+below is exact regardless, because it only compares two Gaussians in the
+innovation.
 
 ### The unified weight
 
@@ -363,9 +403,36 @@ order of magnitude too wide. Use
 `estimate_tempering_kl` / `estimate_log_weight_variance` to price a rung against
 a path you already have.
 
+### The gate: a ramp or a band
+
+Where along the noise schedule a rung applies its tilt is a function
+\(g(\sigma)\in[0,1]\) inside the direction, \(d_k=g(\sigma_k)\,h_kv_0\). It
+depends on \(\sigma\) alone, so it never affects exactness; it sets the cost
+\(Q=\sum_kg_k^2G_k\) and which modes the rung's temperature applies to.
+
+`adjoint_sde.tempering_gate: {kind: band, sigma_off_below, sigma_off_above,
+taper_log_width}` is 1 inside \([\sigma_{\mathrm{lo}},\sigma_{\mathrm{hi}}]\)
+and exactly 0 outside, with an optional smoothstep of that width in
+\(\ln\sigma\) at each edge. A mode's temperature is decided while \(\sigma^2\)
+is comparable to its variance \(a\), so a floor heats the modes softer than it
+and leaves the stiffer ones at \(T_0\):
+
+\[
+T(a)/T_0=1+\Bigl(\frac1\beta-1\Bigr)\frac{a}{a+\sigma_{\mathrm{lo}}^2} .
+\]
+
+At \(\beta=0.7\) and a floor of 0.3 Å that is 1.00 for a mode of rms 0.03 Å,
+1.21 at 0.3 Å and 1.43 at 3 Å. `tempering_ramp.BandGateProfile` prices a band
+from the same single \(\gamma=1\) rollout as below.
+
+The legacy ramp (no `tempering_gate` key) is the opposite shape, strongest at
+the lowest noise. A band gate refuses `schedule_power` and
+`tempering_sigma_min` beside it, the latter because it means full tilt *below*
+itself.
+
 ### The ramp is a per-campaign profile, not a constant
 
-The drift a rung applies is gated by
+The drift a legacy rung applies is gated by
 \(c(\sigma)=\left(\frac{\log\sigma_{\max}-\log\sigma}{\log\sigma_{\max}-\log\sigma_{\min}}\right)^{p}\),
 and it enters the rung cost only through
 

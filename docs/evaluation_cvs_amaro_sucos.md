@@ -64,6 +64,19 @@ tempered rungs (γ < 1) whose structures are strained (mek1 composite
 snapshot: ≈ 5600 K pooled), so the report groups rungs into bands and γ = 1
 is the number to read.
 
+**Temperature bands.** A rung with temperature factor β samples at
+`T = T0 / β` (`docs/thermal_tempering.md`), so the report also reads each
+band of rungs against the base rung (`by_beta`): the ratio of `T_conf`, and
+of the virial temperature `k_B T_vir = ⟨(x − x̄)·∇U⟩ / (3n − 3)` when
+`amaro_virial` was evaluated, to their β = 1 values, beside the target `1/β`.
+`T_conf` is weighted by stiffness and answers whether covalent geometry stays
+sane; `T_vir` weights every mode equally. Rungs are labelled by the
+`beta_scale` recorded in the snapshot, and by `β = 2γ − 1` where none was.
+Neither is the model's own temperature: on the mek1 composite cell `T_conf`
+is 1.6 times the base rung's at β = 0.88 and over 1000 times at β = 0.43,
+against targets `1/β` of 1.14 and 2.3, which the model's own virial
+thermometer follows within 5% on that cell.
+
 ## SuCOS-pocket (memorization CV)
 
 Runs N' Poses (Škrinjar et al., `docs/s41594-026-01797-5-skrinjar`) scores
@@ -144,6 +157,10 @@ On existing runs (read-only on the cell, writes `<cell>/posthoc_cvs/`):
 pixi run python scripts/eval_cvs_on_checkpoints.py outputs/ablation_5x11_adaptive_sigma/chignolin/iid \
     --cvs amaro_energy amaro_force_sq amaro_laplacian --max-samples 200000
 pixi run python scripts/amaro_boltzmann_report.py outputs/ablation_5x11_adaptive_sigma/chignolin/iid
+# a tempered ladder: add the virial, one band per rung
+pixi run python scripts/eval_cvs_on_checkpoints.py <cell> \
+    --cvs amaro_energy amaro_force_sq amaro_laplacian amaro_virial
+pixi run python scripts/amaro_boltzmann_report.py <cell> --beta-bands 16
 ```
 
 Tests: `tests/test_amaro_energy.py`, `tests/test_sucos_pocket.py`,
