@@ -144,10 +144,12 @@ def _beta_bands(beta: np.ndarray, n_bands: int) -> list[tuple[str, np.ndarray]]:
 
 def _by_beta(z, n_atoms: int | None, n_bands: int) -> list[dict]:
     """Temperatures of each band of rungs, and their ratio to the base rung."""
+    # A rung written without beta_scale stores NaN there; its drift multiplier
+    # gamma is read the legacy way, beta = 2 gamma - 1.
+    beta = 2.0 * np.asarray(z["score_scale"], dtype=float) - 1.0
     if "beta_scale" in z.files:
-        beta = np.asarray(z["beta_scale"], dtype=float)
-    else:
-        beta = 2.0 * np.asarray(z["score_scale"], dtype=float) - 1.0
+        recorded = np.asarray(z["beta_scale"], dtype=float)
+        beta = np.where(np.isfinite(recorded), recorded, beta)
     fsq, lap = z["amaro_force_sq"], z["amaro_laplacian"]
     virial = z["amaro_virial"] if "amaro_virial" in z.files else None
     rows: list[dict] = []

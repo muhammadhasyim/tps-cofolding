@@ -46,6 +46,9 @@ WALKERS: dict[str, tuple[int, int]] = {
     "chignolin": (256, 256),
     "mek1_fzc": (36, 28),
 }
+#: Rounds a cell is run for. Every round redraws every walker, so the
+#: structural thermometers pool ``ROUNDS`` times the walkers of a rung.
+ROUNDS = 8
 DIRECTIONS = ("drift", "bandpass")
 #: Noise floors in coordinate units; 0 heats every mode.
 FLOORS = (0.0, 0.1, 0.3, 1.0)
@@ -68,13 +71,22 @@ def control_name(target: str) -> str:
 
 
 def _base_cell(target: str) -> dict:
-    """The ablation iid arm with round-by-round output and no occupancy logic."""
+    """The ablation iid arm, dumped every round, with no occupancy logic."""
     cfg = yaml.safe_load((ABLATION / f"oneopes_{target}_iid.yaml").read_text())
     study = cfg["study"]
     study["reshuffle_prob"] = 1.0
     study["pcn_prob"] = 0.0
-    study["checkpoint"] = {**study.get("checkpoint", {}), "interval_rounds": 1, "keep_last": 2}
-    study["structure_dump"] = {**study.get("structure_dump", {}), "interval_rounds": 1}
+    # The per-step statistics are read from the last round's paths alone.
+    study["checkpoint"] = {
+        **study.get("checkpoint", {}), "interval_rounds": ROUNDS, "keep_last": 1,
+    }
+    # One mmCIF per round names the atoms; the npz holds every walker.
+    study["structure_dump"] = {
+        **study.get("structure_dump", {}),
+        "interval_rounds": 1,
+        "formats": ["npz", "mmcif"],
+        "mmcif_walkers": 1,
+    }
     study["occupancy_freeze"] = {**study.get("occupancy_freeze", {}), "enabled": False}
     cfg["bias"]["method"] = "none"
     cfg["bias"]["params"] = {}

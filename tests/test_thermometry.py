@@ -21,9 +21,13 @@ from tps_cofolding.evaluation.tps.tempering_theory import (
 )
 from tps_cofolding.evaluation.tps.thermometry import (
     applied_shift_audit,
+    bonded_pairs,
     cumulative_quadratic_by_sigma,
     implied_rung_count,
+    lddt_to_reference,
+    medoid_index,
     mode_variance_ratio,
+    pair_distance_variance_ratio,
     realized_drift_virial,
     rungs_for_shift,
     shell_temperature_map,
@@ -243,3 +247,94 @@ def test_mode_variance_ratio_reads_each_mode_against_its_softness() -> None:
     )
     assert softness.tolist() == pytest.approx(base_var[:6].tolist(), rel=0.08)
     assert ratio.tolist() == pytest.approx(heat[:6].tolist(), rel=0.08)
+
+
+def _chain(n_atoms: int, generator: torch.Generator) -> torch.Tensor:
+    """A self-avoiding chain with 1.5-unit bonds, (n_atoms, 3).
+
+    Every atom is 1.5 from its predecessor and at least 2.2 from every other
+    earlier atom, so bonds are the only pairs closer than 1.95.
+    """
+    atoms = [torch.zeros(3, dtype=torch.float64)]
+    while len(atoms) < n_atoms:
+        step = torch.randn(3, generator=generator, dtype=torch.float64)
+        candidate = atoms[-1] + 1.5 * step / step.norm()
+        earlier = torch.stack(atoms[:-1]) if len(atoms) > 1 else candidate.new_zeros(0, 3)
+        if earlier.numel() == 0 or float((earlier - candidate).norm(dim=-1).min()) > 2.2:
+            atoms.append(candidate)
+    return torch.stack(atoms)
+
+
+def _rotation(generator: torch.Generator) -> torch.Tensor:
+    q, _r = torch.linalg.qr(torch.randn(3, 3, generator=generator, dtype=torch.float64))
+    if torch.linalg.det(q) < 0:
+        q[:, 0] = -q[:, 0]
+    return q
+
+
+def test_lddt_ignores_rigid_motion_and_falls_with_distortion() -> None:
+    gen = torch.Generator().manual_seed(8)
+    reference = _chain(60, gen)
+    moved = reference @ _rotation(gen) + torch.tensor([5.0, -3.0, 2.0], dtype=torch.float64)
+    jitter = reference + 0.2 * torch.randn(60, 3, generator=gen, dtype=torch.float64)
+    wreck = reference + 6.0 * torch.randn(60, 3, generator=gen, dtype=torch.float64)
+    scores = lddt_to_reference(torch.stack([reference, moved, jitter, wreck]), reference)
+    assert scores.shape == (4,)
+    assert scores[0].item() == pytest.approx(1.0)
+    assert scores[1].item() == pytest.approx(1.0)
+    assert 0.8 < scores[2].item() < 1.0
+    assert scores[3].item() < 0.4
+
+
+def test_lddt_counts_only_pairs_inside_the_inclusion_radius() -> None:
+    # Two rigid triangles 100 apart: moving one as a block changes no pair
+    # inside the radius, so the score stays 1.
+    triangle = torch.tensor(
+        [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]], dtype=torch.float64,
+    )
+    far = torch.tensor([100.0, 0.0, 0.0], dtype=torch.float64)
+    reference = torch.cat([triangle, triangle + far])
+    shifted = torch.cat([triangle, triangle + far + torch.tensor([0.0, 30.0, 0.0])])
+    assert lddt_to_reference(shifted[None], reference).item() == pytest.approx(1.0)
+    assert lddt_to_reference(shifted[None], reference, inclusion_radius=200.0).item() < 0.5
+
+
+def test_medoid_is_the_structure_closest_to_all_others() -> None:
+    gen = torch.Generator().manual_seed(9)
+    centre = _chain(30, gen)
+    members = [
+        (centre + 0.8 * torch.randn(30, 3, generator=gen, dtype=torch.float64))
+        @ _rotation(gen)
+        for _ in range(12)
+    ]
+    members.insert(5, centre @ _rotation(gen))
+    assert medoid_index(torch.stack(members)) == 5
+
+
+def test_bonded_pairs_are_read_off_the_reference_geometry() -> None:
+    # A bent four-atom chain: three bonds, two 1-3 pairs, one 1-4 pair.
+    reference = torch.tensor(
+        [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.2, 1.3, 0.0], [3.7, 1.4, 0.0]],
+        dtype=torch.float64,
+    )
+    bonds, angles = bonded_pairs(reference)
+    assert bonds.tolist() == [[0, 1], [1, 2], [2, 3]]
+    assert angles.tolist() == [[0, 2], [1, 3]]
+
+
+def test_pair_distance_variance_ratio_reads_the_heating_of_stiff_pairs() -> None:
+    gen = torch.Generator().manual_seed(10)
+    reference = _chain(40, gen)
+    bonds, _angles = bonded_pairs(reference)
+    assert bonds.shape[0] == 39
+
+    def ensemble(amplitude: float) -> torch.Tensor:
+        return reference + amplitude * torch.randn(
+            4000, 40, 3, generator=gen, dtype=torch.float64,
+        )
+
+    ratio = pair_distance_variance_ratio(ensemble(0.02), ensemble(0.02 * math.sqrt(1.5)), bonds)
+    assert ratio == pytest.approx(1.5, rel=0.05)
+    assert pair_distance_variance_ratio(ensemble(0.02), ensemble(0.02), bonds) == pytest.approx(
+        1.0, rel=0.05,
+    )

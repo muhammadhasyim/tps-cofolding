@@ -88,6 +88,8 @@ def _sources(cell: Path, max_samples: int | None, seed: int):
     for npz in sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz")):
         z = np.load(npz)
         meta = {k: z[k] for k in ("replica_idx", "walker_idx", "mc_step", "score_scale", "log_path_weight")}
+        # Snapshots written before the thermal preset carry neither.
+        meta.update({k: z[k] for k in ("noise_scale", "beta_scale") if k in z.files})
         yield npz.parent.parent.name, z["coords"], meta
     ens = cell / "tps_terminal_ensemble.npz"
     if ens.is_file():

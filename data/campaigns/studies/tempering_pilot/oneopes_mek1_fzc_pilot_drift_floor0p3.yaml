@@ -32,8 +32,8 @@ study:
   shoot_index_mode: edm
   checkpoint:
     enabled: true
-    interval_rounds: 1
-    keep_last: 2
+    interval_rounds: 8
+    keep_last: 1
     resume: auto
     exact: true
   native_cache_dir: cache/bm_targets/hero
@@ -155,6 +155,7 @@ study:
     formats:
     - npz
     - mmcif
+    mmcif_walkers: 1
 bias:
   engine: torch
   method: none

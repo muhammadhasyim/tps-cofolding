@@ -26,9 +26,14 @@
 # Env: YAML, OUTPUT (required); N_ROUNDS (10000), RESUME (auto), SEED (YAML),
 # SHOOT_BATCH (148), MODEL_ID (boltz2), PIXI_ENV (default), CHECKPOINT_INTERVAL
 # and STRUCTURE_DUMP_INTERVAL (YAML cadence unless set; smoke runs set both).
+#
+# RUN_ROOT is the checkout whose pixi environment, weights and prep caches
+# the job uses, and its working directory (default: where sbatch was called).
+# CODE_ROOT, when set, is another checkout of the repository (a git worktree)
+# whose src/ is imported in place of RUN_ROOT's.
 
 set -euo pipefail
-ROOT="${SLURM_SUBMIT_DIR:-$(pwd)}"
+ROOT="${RUN_ROOT:-${SLURM_SUBMIT_DIR:-$(pwd)}}"
 cd "${ROOT}"
 mkdir -p "${ROOT}/logs/slurm"
 # shellcheck source=scripts/slurm/lib/pixi_env.sh
@@ -67,6 +72,7 @@ echo "============================================================"
 echo "oneopes campaign  job=${SLURM_JOB_ID:-local}  host=$(hostname)  $(date)"
 echo "  YAML=${YAML}  OUTPUT=${OUTPUT}  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}"
 echo "  MODEL_ID=${MODEL_ID}  SHOOT_BATCH=${SHOOT_BATCH}  qos=${SLURM_JOB_QOS:-}  partition=${SLURM_JOB_PARTITION:-}"
+echo "  ROOT=${ROOT}  CODE_ROOT=${CODE_ROOT:-${ROOT}}"
 nvidia-smi || true
 echo "============================================================"
 [[ -f "${YAML}" ]] || { echo "ERROR: missing ${YAML}" >&2; exit 1; }
@@ -78,8 +84,9 @@ EXTRA=()
 [[ -n "${STRUCTURE_DUMP_INTERVAL:-}" ]] && EXTRA+=(--structure-dump-interval "${STRUCTURE_DUMP_INTERVAL}")
 
 # pixi's [activation.env] resets TRITON_CACHE_DIR; re-apply the node-local one.
-ENVV=()
-[[ -n "${TRITON_CACHE_DIR:-}" ]] && ENVV=(env TRITON_CACHE_DIR="${TRITON_CACHE_DIR}")
+ENVV=(env)
+[[ -n "${TRITON_CACHE_DIR:-}" ]] && ENVV+=(TRITON_CACHE_DIR="${TRITON_CACHE_DIR}")
+[[ -n "${CODE_ROOT:-}" ]] && ENVV+=(PYTHONPATH="${CODE_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}")
 ${PIXI} "${ENVV[@]}" python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --yaml "${YAML}" --output "${OUTPUT}" --n-rounds "${N_ROUNDS}" --device cuda:0 --n-walkers 1 \
   --resume "${RESUME}" --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" --model-id "${MODEL_ID}" \

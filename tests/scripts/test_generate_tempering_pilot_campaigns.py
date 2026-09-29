@@ -145,8 +145,15 @@ def test_legacy_control_is_the_same_law_written_the_old_way(generator, cells) ->
     assert all(r.beta_scale is None for r in legacy)
 
 
-def test_checkpoints_and_structures_are_written_every_round(cells) -> None:
+def test_every_round_is_dumped_and_the_last_one_checkpointed(generator, cells) -> None:
+    """Structures of every round are pooled by the structural thermometers;
+    the per-step statistics are read from the last round's checkpoint."""
     for cfg in cells.values():
-        assert cfg["study"]["checkpoint"]["interval_rounds"] == 1
-        assert cfg["study"]["structure_dump"]["interval_rounds"] == 1
+        assert cfg["study"]["checkpoint"]["interval_rounds"] == generator.ROUNDS
+        assert cfg["study"]["checkpoint"]["keep_last"] == 1
+        dump = cfg["study"]["structure_dump"]
+        assert dump["interval_rounds"] == 1
+        assert dump["formats"] == ["npz", "mmcif"]
+        # One mmCIF names the atoms; a file per walker per round is only inodes.
+        assert dump["mmcif_walkers"] == 1
         assert cfg["study"]["occupancy_freeze"]["enabled"] is False

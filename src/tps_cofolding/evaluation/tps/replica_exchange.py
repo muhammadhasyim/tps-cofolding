@@ -3906,6 +3906,16 @@ def _maybe_dump_all_walker_structures(
     score_scale = np.asarray(
         [float(rep.config.score_scale) for rep in state.replicas], dtype=np.float64,
     )
+    noise_scale = np.asarray(
+        [float(rep.config.noise_scale) for rep in state.replicas], dtype=np.float64,
+    )
+    beta_scale = np.asarray(
+        [
+            float("nan") if rep.config.beta_scale is None else float(rep.config.beta_scale)
+            for rep in state.replicas
+        ],
+        dtype=np.float64,
+    )
     log_w: list[float] = []
     for replica in state.replicas:
         weight = _path_log_weight_for_sample(
@@ -3923,6 +3933,9 @@ def _maybe_dump_all_walker_structures(
         formats=settings.formats,
         topology=structure_dump.topology,
         n_struct=structure_dump.n_struct,
+        noise_scale=noise_scale,
+        beta_scale=beta_scale,
+        mmcif_walkers=settings.mmcif_walkers,
     )
 
 

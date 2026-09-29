@@ -41,9 +41,13 @@ __all__ = [
     "ShiftAudit",
     "SteinRatio",
     "applied_shift_audit",
+    "bonded_pairs",
     "cumulative_quadratic_by_sigma",
     "implied_rung_count",
+    "lddt_to_reference",
+    "medoid_index",
     "mode_variance_ratio",
+    "pair_distance_variance_ratio",
     "realized_drift_virial",
     "rungs_for_shift",
     "shell_temperature_map",
@@ -420,3 +424,127 @@ def mode_variance_ratio(
     softness = _variance_along_modes(held_out)
     hot_variance = _variance_along_modes(hot64.reshape(int(hot64.shape[0]), -1))
     return softness, hot_variance / softness.clamp(min=1e-300)
+
+
+def _pair_distances(structures: torch.Tensor) -> torch.Tensor:
+    x = structures.to(dtype=torch.float64)
+    return torch.cdist(x, x)
+
+
+def lddt_to_reference(
+    structures: torch.Tensor,
+    reference: torch.Tensor,
+    *,
+    inclusion_radius: float = 15.0,
+    thresholds: Sequence[float] = (0.5, 1.0, 2.0, 4.0),
+    chunk: int = 64,
+) -> torch.Tensor:
+    """Superposition-free lDDT of each structure against ``reference``.
+
+    Parameters
+    ----------
+    structures :
+        ``(n, N, 3)`` coordinates.
+    reference :
+        ``(N, 3)`` coordinates of the same atoms.
+    inclusion_radius :
+        Reference pairs closer than this are scored, in coordinate units.
+    thresholds :
+        Distance-difference tolerances averaged over, in coordinate units.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n,)`` scores in ``[0, 1]``; NaN when no pair is inside the radius.
+    """
+    ref = reference.to(dtype=torch.float64)
+    d_ref = torch.cdist(ref[None], ref[None])[0]
+    n_atoms = int(ref.shape[0])
+    pairs = (d_ref < float(inclusion_radius)) & ~torch.eye(n_atoms, dtype=torch.bool)
+    n_pairs = int(pairs.sum())
+    out = torch.full((int(structures.shape[0]),), float("nan"), dtype=torch.float64)
+    if n_pairs == 0:
+        return out
+    for start in range(0, int(structures.shape[0]), int(chunk)):
+        block = _pair_distances(structures[start : start + int(chunk)])
+        diff = (block - d_ref).abs()[:, pairs]
+        kept = torch.stack([(diff < float(t)).double().mean(dim=1) for t in thresholds])
+        out[start : start + int(chunk)] = kept.mean(dim=0)
+    return out
+
+
+def medoid_index(structures: torch.Tensor, *, chunk: int = 16) -> int:
+    """Index of the structure with the smallest mean distance-matrix RMSD to the rest."""
+    n = int(structures.shape[0])
+    if n < 1:
+        raise ValueError("medoid_index needs at least one structure")
+    distances = torch.cat(
+        [
+            _pair_distances(structures[start : start + int(chunk)]).flatten(1)
+            for start in range(0, n, int(chunk))
+        ],
+    )
+    squared = (distances * distances).sum(dim=1)
+    gram = distances @ distances.T
+    drmsd_sq = (squared[:, None] + squared[None, :] - 2.0 * gram).clamp(min=0.0)
+    return int(torch.argmin(drmsd_sq.sqrt().mean(dim=1)))
+
+
+def bonded_pairs(
+    reference: torch.Tensor,
+    *,
+    bond_cutoff: float = 1.95,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Bonded and 1-3 atom pairs of ``reference``, from distances alone.
+
+    Heavy atoms closer than ``bond_cutoff`` are taken as bonded; that catches
+    every covalent bond between C, N, O, P and C-S, and no non-bonded contact.
+    A 1-3 pair shares a bonded neighbour and is not itself bonded.
+
+    Returns
+    -------
+    bonds, angles :
+        ``(P, 2)`` and ``(Q, 2)`` index pairs, ``i < j``, sorted.
+    """
+    from scipy.spatial import cKDTree
+
+    ref = reference.detach().to(dtype=torch.float64, device="cpu").numpy()
+    found = cKDTree(ref).query_pairs(float(bond_cutoff), output_type="ndarray")
+    bond_set = {(int(i), int(j)) for i, j in found.tolist()}
+    neighbours: dict[int, list[int]] = {}
+    for i, j in bond_set:
+        neighbours.setdefault(i, []).append(j)
+        neighbours.setdefault(j, []).append(i)
+    angle_set: set[tuple[int, int]] = set()
+    for bonded_to in neighbours.values():
+        ordered = sorted(bonded_to)
+        for k, a in enumerate(ordered):
+            for b in ordered[k + 1 :]:
+                if (a, b) not in bond_set:
+                    angle_set.add((a, b))
+
+    def _as_pairs(pairs: set[tuple[int, int]]) -> torch.Tensor:
+        return torch.tensor(sorted(pairs), dtype=torch.int64).reshape(-1, 2)
+
+    return _as_pairs(bond_set), _as_pairs(angle_set)
+
+
+def pair_distance_variance_ratio(
+    base: torch.Tensor,
+    hot: torch.Tensor,
+    pairs: torch.Tensor,
+) -> float:
+    """Hot-over-base variance of the listed pair distances, summed over pairs.
+
+    For bonds and 1-3 pairs this is the temperature of the stiffest modes a
+    structure has, read without a force field.
+    """
+    if int(pairs.shape[0]) == 0:
+        return float("nan")
+
+    def _variance(structures: torch.Tensor) -> torch.Tensor:
+        x = structures.to(dtype=torch.float64)
+        length = (x[:, pairs[:, 0]] - x[:, pairs[:, 1]]).norm(dim=-1)
+        return length.var(dim=0, unbiased=True).sum()
+
+    return float(_variance(hot) / _variance(base).clamp(min=1e-300))

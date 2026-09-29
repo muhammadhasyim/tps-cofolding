@@ -263,7 +263,9 @@ def _parse_structure_dump_settings(
         ``interval_rounds=250``, ``scope=all_walkers``, ``formats=["npz"]``.
         ``mmcif`` is opt-in: the writer needs the same topology the CVs use,
         so a study that never asked for mmCIF must not be refused for lacking
-        one. Ablation cells name both formats in the YAML.
+        one. Ablation cells name both formats in the YAML. ``mmcif_walkers``
+        caps the mmCIF files per snapshot; the npz holds every walker
+        regardless.
     interval_override
         Cadence from ``--structure-dump-interval``, which wins over the
         campaign's ``interval_rounds``. ``None`` leaves the campaign's value
@@ -279,7 +281,8 @@ def _parse_structure_dump_settings(
     Raises
     ------
     ValueError
-        Non-positive interval, unknown scope, or unknown format.
+        Non-positive interval, unknown scope, unknown format, or an
+        ``mmcif_walkers`` that is not a positive integer.
     """
     study = campaign.get("study") or {}
     raw = study.get("structure_dump") or {}
@@ -317,10 +320,21 @@ def _parse_structure_dump_settings(
             )
         if name not in formats:
             formats.append(name)
+    mmcif_walkers = raw.get("mmcif_walkers")
+    if mmcif_walkers is not None and (
+        isinstance(mmcif_walkers, bool)
+        or not isinstance(mmcif_walkers, int)
+        or mmcif_walkers < 1
+    ):
+        raise ValueError(
+            "study.structure_dump.mmcif_walkers must be a positive integer or "
+            f"omitted; got {mmcif_walkers!r}",
+        )
     return StructureDumpSettings(
         interval_rounds=interval,
         scope=scope,
         formats=tuple(formats),
+        mmcif_walkers=mmcif_walkers,
     )
 
 

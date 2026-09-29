@@ -14,7 +14,13 @@ Three subcommands, all read-only on the cell except for ``<cell>/thermometry``:
 
 ``structure``
     No model calls. Variance of each hot rung along the base rung's principal
-    modes, against the softness of each mode.
+    modes, against the softness of each mode; lDDT of every rung against the
+    base rung's medoid (C-alpha atoms when the cell dumped an mmCIF at that
+    step, every atom otherwise); and the variance of bond and 1-3 distances
+    over the base rung's, which is the temperature of the stiffest modes.
+    Structures are pooled over every round the cell dumped, which is right
+    for cells that redraw every walker each round; ``--latest-only`` reads
+    the checkpoint alone.
 
 ``model``
     Loads the model. Stein-ratio thermometer at a few probe noise levels on a
@@ -67,6 +73,12 @@ from tps_cofolding.physics.tilt import drift_shift_scale  # noqa: E402
 logger = logging.getLogger("tempering_thermometer")
 OUT_SUBDIR = "thermometry"
 HEUN_INTEGRATORS = frozenset({"stochastic_heun", "heun_sde"})
+#: Atoms scored by lDDT when no C-alpha selection is available.
+MAX_LDDT_ATOMS = 512
+#: Base structures the medoid is chosen among.
+MAX_MEDOID_STRUCTURES = 256
+#: mmCIF coordinates carry three decimals.
+CIF_MATCH_TOLERANCE = 5e-3
 #: Sigma bands (upper, lower] in coordinate units, for the per-band tables.
 SIGMA_BANDS: tuple[tuple[float, float], ...] = (
     (math.inf, 300.0),
@@ -115,6 +127,10 @@ class Rung:
         if 1.0 + 2.0 * self.shift <= 0.0:
             return None
         return theory.continuum_temperature(self.shift, self.noise_scale)
+
+    @property
+    def key(self) -> tuple[float, float]:
+        return (round(self.score_scale, 9), round(self.noise_scale, 9))
 
     @property
     def is_base(self) -> bool:
@@ -373,6 +389,8 @@ def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
             ),
             "virial_by_band": _band_means(virial_t, sigmas),
             "shell_by_band": _band_means(shell_ratio[idx], sigmas),
+            "theory_virial_by_band": _band_means(theory_hot, sigmas),
+            "theory_shell_by_band": _band_means(theory_hot / theory_base, sigmas),
             "path_quadratic": float(quadratic.mean()),
         }
         if float(quadratic.sum()) > 0.0:
@@ -460,12 +478,144 @@ def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     return report
 
 
-def _terminals(rung: Rung, max_samples: int | None = None) -> torch.Tensor:
+def _terminal_rows(rung: Rung, max_samples: int | None = None) -> torch.Tensor:
+    """Terminal of every path, every coordinate row, padding included."""
     frames = [torch.as_tensor(rep["trajectory"])[-1] for rep in rung.paths]
     stacked = torch.cat([f.reshape(-1, *f.shape[-2:]) for f in frames], dim=0)
-    real = _atom_mask(rung.paths[0]).to(dtype=torch.bool)
-    stacked = stacked[:, real]
     return stacked if max_samples is None else stacked[: int(max_samples)]
+
+
+def snapshot_dir(checkpoint: Path) -> Path:
+    """Structure dump of a checkpoint's step; it sits beside the generation."""
+    return checkpoint.parent / checkpoint.name.split("-")[0] / "structures"
+
+
+@dataclass(frozen=True)
+class DumpedAtoms:
+    """Atoms of one dumped mmCIF, located in the stored coordinate rows."""
+
+    rows: torch.Tensor
+    calpha: torch.Tensor
+    source: str
+
+
+def dumped_atoms(checkpoint: Path, rungs: list[Rung]) -> DumpedAtoms | None:
+    """Coordinate rows that are atoms, and which of them are protein C-alpha.
+
+    Atom names come from one mmCIF the cell dumped at this step. Its atoms
+    are matched to the stored terminal of the same walker by position, so no
+    assumption is made about the order the file lists them in, and rows the
+    file does not name (window padding) are left out.
+    """
+    snapshot = snapshot_dir(checkpoint)
+    if not snapshot.is_dir():
+        return None
+    try:
+        import gemmi
+        from scipy.spatial import cKDTree
+    except ImportError:
+        return None
+    for rung in rungs:
+        for rep in rung.paths:
+            if "group_idx" not in rep or "walker_idx" not in rep:
+                continue
+            cif = snapshot / f"r{int(rep['group_idx']):03d}_w{int(rep['walker_idx']):03d}.cif"
+            if not cif.is_file():
+                continue
+            terminal = torch.as_tensor(rep["trajectory"])[-1].reshape(-1, 3).double().numpy()
+            is_calpha, positions = [], []
+            for chain in gemmi.read_structure(str(cif))[0]:
+                for residue in chain:
+                    amino = gemmi.find_tabulated_residue(residue.name).is_amino_acid()
+                    for atom in residue:
+                        is_calpha.append(amino and atom.name == "CA")
+                        positions.append([atom.pos.x, atom.pos.y, atom.pos.z])
+            if not positions:
+                continue
+            distance, index = cKDTree(terminal).query(np.asarray(positions))
+            if float(distance.max()) > CIF_MATCH_TOLERANCE or len(set(index.tolist())) != len(index):
+                logger.warning("%s does not match the stored terminal; it is ignored", cif)
+                return None
+            order = np.argsort(index)
+            rows = torch.as_tensor(index[order], dtype=torch.int64)
+            calpha = torch.nonzero(torch.as_tensor(np.asarray(is_calpha)[order])).reshape(-1)
+            return DumpedAtoms(rows=rows, calpha=calpha, source=str(cif))
+    return None
+
+
+def _step_of(name: str) -> int:
+    return int(name.split("-")[0].removeprefix("step_"))
+
+
+def rung_structures(
+    cell: Path,
+    checkpoint: Path,
+    rungs: list[Rung],
+    *,
+    latest_only: bool,
+) -> tuple[dict[tuple[float, float], tuple[torch.Tensor, list[dict[str, Any]]]], dict[str, Any]]:
+    """Terminals of every rung, every coordinate row, and who each belongs to.
+
+    Every round dumped up to the checkpoint is pooled. Without dumps, or with
+    ``latest_only``, the checkpoint's own paths are used.
+    """
+    n_rows = int(torch.as_tensor(rungs[0].paths[0]["trajectory"]).shape[-2])
+    dumps = [] if latest_only else [
+        npz for npz in sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz"))
+        if _step_of(npz.parent.parent.name) <= _step_of(checkpoint.name)
+    ]
+    if not dumps:
+        out = {
+            rung.key: (
+                _terminal_rows(rung),
+                [
+                    {
+                        "group_idx": rep.get("group_idx"),
+                        "walker_idx": rep.get("walker_idx"),
+                        "mc_step": None,
+                    }
+                    for rep in rung.paths
+                ],
+            )
+            for rung in rungs
+        }
+        return out, {"from": "checkpoint", "n_rounds": 1}
+    coords: dict[tuple[float, float], list[torch.Tensor]] = {r.key: [] for r in rungs}
+    owners: dict[tuple[float, float], list[dict[str, Any]]] = {r.key: [] for r in rungs}
+    for npz in dumps:
+        z = np.load(npz)
+        if int(z["coords"].shape[1]) != n_rows:
+            raise ValueError(
+                f"{npz} has {z['coords'].shape[1]} coordinate rows; the checkpoint has {n_rows}",
+            )
+        noise = z["noise_scale"] if "noise_scale" in z.files else np.ones(len(z["score_scale"]))
+        for row, (gamma, c) in enumerate(zip(z["score_scale"], noise, strict=True)):
+            key = (round(float(gamma), 9), round(float(c), 9))
+            if key not in coords:
+                raise ValueError(
+                    f"{npz} holds a walker at score_scale {float(gamma):g}, noise_scale "
+                    f"{float(c):g}, which is not a rung of the checkpoint",
+                )
+            coords[key].append(torch.as_tensor(z["coords"][row]))
+            owners[key].append(
+                {
+                    "group_idx": int(z["replica_idx"][row]),
+                    "walker_idx": int(z["walker_idx"][row]),
+                    "mc_step": int(z["mc_step"][row]),
+                },
+            )
+    out = {
+        key: (torch.stack(rows), owners[key]) for key, rows in coords.items() if rows
+    }
+    return out, {"from": "snapshots", "n_rounds": len(dumps)}
+
+
+def _mean_and_stderr(values: torch.Tensor) -> tuple[float, float]:
+    finite = values[torch.isfinite(values)]
+    if int(finite.numel()) == 0:
+        return float("nan"), float("nan")
+    spread = float(finite.std(unbiased=True)) if int(finite.numel()) > 1 else float("nan")
+    return float(finite.mean()), spread / math.sqrt(int(finite.numel()))
 
 
 def structure_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -474,18 +624,50 @@ def structure_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     base_rungs = [r for r in rungs if r.is_base]
     if not base_rungs:
         raise ValueError(f"{cell} has no untempered rung to take the modes from")
-    base = torch.cat([_terminals(r) for r in base_rungs], dim=0)
+    dumped = dumped_atoms(checkpoint, base_rungs)
+    n_rows = int(torch.as_tensor(base_rungs[0].paths[0]["trajectory"]).shape[-2])
+    if dumped is not None:
+        atom_rows, atoms_from = dumped.rows, "mmcif"
+    else:
+        atom_rows = torch.nonzero(_atom_mask(base_rungs[0].paths[0])).reshape(-1)
+        atoms_from = "nonzero_rows"
+    structures, structures_from = rung_structures(
+        cell, checkpoint, rungs, latest_only=bool(args.latest_only),
+    )
+    base = torch.cat([structures[r.key][0][:, atom_rows] for r in base_rungs], dim=0)
+
+    if dumped is not None and int(dumped.calpha.numel()) > 0:
+        kind, selection, source = "CA", dumped.calpha, dumped.source
+    else:
+        kind, source = "all", None
+        stride = max(1, math.ceil(int(base.shape[1]) / MAX_LDDT_ATOMS))
+        selection = torch.arange(0, int(base.shape[1]), stride)
+    medoid = thermometry.medoid_index(base[:MAX_MEDOID_STRUCTURES, selection])
+    reference = base[medoid, selection]
+    base_scores = thermometry.lddt_to_reference(base[:, selection], reference)
+    others = torch.ones(int(base.shape[0]), dtype=torch.bool)
+    others[medoid] = False
+    base_lddt, base_lddt_stderr = _mean_and_stderr(base_scores[others])
+    bonds, angles = thermometry.bonded_pairs(base[medoid])
+    owner = [who for r in base_rungs for who in structures[r.key][1]][medoid]
+
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for rung in rungs:
         if rung.is_base:
             continue
-        hot = _terminals(rung)
+        if rung.key not in structures:
+            skipped.append({"beta_scale": rung.beta_scale, "n_structures": 0})
+            continue
+        hot = structures[rung.key][0][:, atom_rows]
         if int(hot.shape[0]) < int(args.min_walkers):
             skipped.append({"beta_scale": rung.beta_scale, "n_structures": int(hot.shape[0])})
             continue
         softness, ratio = thermometry.mode_variance_ratio(
             base, hot, n_modes=int(args.n_modes), align=not args.no_align,
+        )
+        lddt, lddt_stderr = _mean_and_stderr(
+            thermometry.lddt_to_reference(hot[:, selection], reference),
         )
         rows.append(
             {
@@ -494,12 +676,31 @@ def structure_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
                 "n_structures": int(hot.shape[0]),
                 "softness": [float(v) for v in softness.tolist()],
                 "variance_ratio": [float(v) for v in ratio.tolist()],
+                "lddt_to_base_medoid": lddt,
+                "lddt_stderr": lddt_stderr,
+                "lddt_drop": base_lddt - lddt,
+                "bond_variance_ratio": thermometry.pair_distance_variance_ratio(
+                    base, hot, bonds,
+                ),
+                "angle_variance_ratio": thermometry.pair_distance_variance_ratio(
+                    base, hot, angles,
+                ),
             },
         )
     report = {
         "cell": str(cell),
         "checkpoint": checkpoint.name,
-        "base": {"n_structures": int(base.shape[0])},
+        "base": {
+            "n_structures": int(base.shape[0]),
+            "medoid": owner,
+            "lddt_to_medoid": base_lddt,
+            "lddt_stderr": base_lddt_stderr,
+            "n_bonds": int(bonds.shape[0]),
+            "n_angles": int(angles.shape[0]),
+        },
+        "structures": structures_from,
+        "atoms": {"n_rows": n_rows, "n_atoms": int(atom_rows.numel()), "from": atoms_from},
+        "lddt": {"selection": kind, "n_atoms": int(selection.numel()), "source": source},
         "aligned": not args.no_align,
         "rungs": rows,
         "skipped_for_too_few_structures": skipped,
@@ -510,12 +711,26 @@ def structure_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     return report
 
 
-def denoiser_from_kernel(kernel: Any):
-    """``(x, sigma) -> D`` on the kernel's own sampler core."""
+def _sampler_core(kernel: Any) -> Any:
     inner = getattr(kernel, "inner", kernel)
     core = getattr(inner, "core", None) or getattr(inner, "_core", None)
     if core is None:
         raise TypeError(f"{type(kernel).__name__} exposes no sampler core")
+    return core
+
+
+def sampler_atom_mask(kernel: Any, fallback: dict[str, Any]) -> torch.Tensor:
+    """``(N,)`` mask of real atoms: the sampler's own, else the stored path's."""
+    mask = getattr(_sampler_core(kernel), "atom_mask", None)
+    if mask is None:
+        return _atom_mask(fallback)
+    mask = torch.as_tensor(mask).detach().to(device="cpu", dtype=torch.float64)
+    return mask.reshape(-1, mask.shape[-1])[0]
+
+
+def denoiser_from_kernel(kernel: Any):
+    """``(x, sigma) -> D`` on the kernel's own sampler core."""
+    core = _sampler_core(kernel)
     if hasattr(core, "call_denoiser"):
         return lambda x, sigma: core.call_denoiser(x, float(sigma))
     if hasattr(core, "_call_denoiser"):
@@ -549,10 +764,11 @@ def model_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
         multiplicity=int(args.batch),
     )
     denoise = denoiser_from_kernel(kernel)
+    atom_mask = sampler_atom_mask(kernel, rungs[0].paths[0])
     generator = torch.Generator(device=args.device).manual_seed(int(args.seed))
     rows: list[dict[str, Any]] = []
     for rung in rungs:
-        terminals = _terminals(rung, args.max_samples).to(device=args.device)
+        terminals = _terminal_rows(rung, args.max_samples).to(device=args.device)
         probes: list[dict[str, Any]] = []
         for sigma in args.sigma_probe:
             chunks = [
@@ -562,6 +778,7 @@ def model_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
                     float(sigma),
                     n_probes=int(args.n_probes),
                     fd_rel=float(args.fd_rel),
+                    atom_mask=atom_mask,
                     generator=generator,
                 )
                 for i in range(0, int(terminals.shape[0]), int(args.batch))
@@ -588,7 +805,12 @@ def model_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
                 "probes": probes,
             },
         )
-    report = {"cell": str(cell), "checkpoint": checkpoint.name, "rungs": rows}
+    report = {
+        "cell": str(cell),
+        "checkpoint": checkpoint.name,
+        "n_atoms": int(atom_mask.sum()),
+        "rungs": rows,
+    }
     out = cell / OUT_SUBDIR
     out.mkdir(parents=True, exist_ok=True)
     (out / "model.json").write_text(json.dumps(report, indent=1) + "\n")
@@ -624,6 +846,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     structure.add_argument("--n-modes", type=int, default=64)
     structure.add_argument("--min-walkers", type=int, default=8)
     structure.add_argument("--no-align", action="store_true")
+    structure.add_argument(
+        "--latest-only", action="store_true",
+        help="read the checkpoint's walkers only, not every dumped round",
+    )
 
     model = sub.add_parser("model", help="Stein-ratio thermometer; loads the model")
     common(model)

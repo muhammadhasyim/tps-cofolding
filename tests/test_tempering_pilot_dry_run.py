@@ -24,6 +24,7 @@ from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion
 REPO = Path(__file__).resolve().parents[1]
 N_ATOMS = 4
 N_STEPS = 16
+N_ROUNDS = 2
 WALKERS = 160
 MODE_VARIANCE = 100.0
 OVERLAY = ["--overlay-mode-variance", f"{MODE_VARIANCE:g}"]
@@ -108,10 +109,12 @@ def _run(cfg: dict, out: Path) -> dict:
         "tps_cofolding.core.inference.boltz_eval_session.build_boltz_eval_session",
         side_effect=_mock_session,
     ):
+        # The launcher checkpoints the last round of however many it runs.
         return run_oneopes_study(
             cfg,
             cv_fn=_terminal_cvs(n_columns),
-            n_rounds=2,
+            n_rounds=N_ROUNDS,
+            checkpoint_interval=N_ROUNDS,
             output_dir=out,
             device="cpu",
             seed=7,
@@ -177,3 +180,36 @@ def test_legacy_control_reads_the_same_temperatures_as_its_thermal_twin(
     assert readings["control"].keys() == readings["twin"].keys()
     for shift, temperature in readings["twin"].items():
         assert readings["control"][shift] == pytest.approx(temperature, rel=0.08)
+
+
+def test_a_cell_the_study_wrote_feeds_the_gate_report(generator, thermometer, tmp_path) -> None:
+    """Study loop -> thermometer -> gate table, with no file written by hand.
+
+    The mock is nine degrees of freedom of one soft mode, so the structural
+    gates have nothing to read and the readings are noisy; what is pinned is
+    that every report reaches the gates in the layout they expect.
+    """
+    report_script = _load("tempering_pilot_report")
+    name = generator.cell_name("chignolin", "drift", 0.0)
+    root = tmp_path / "pilot"
+    _run(_small_cell(generator, "drift", 0.0), root / name)
+    assert thermometer.main(["shell", str(root / name), *OVERLAY]) == 0
+    assert thermometer.main(["structure", str(root / name), "--n-modes", "6", "--no-align"]) == 0
+    structure = json.loads((root / name / "thermometry" / "structure.json").read_text())
+    assert structure["structures"] == {"from": "snapshots", "n_rounds": N_ROUNDS}
+    assert structure["base"]["n_structures"] == N_ROUNDS * WALKERS
+
+    assert report_script.main([str(root)]) == 0
+    report = json.loads((root / "pilot_report.json").read_text())
+    cell = next(c for c in report["cells"] if c["name"] == name)
+    assert cell["status"] == "evaluated"
+    assert (cell["direction"], cell["floor"]) == ("drift", 0.0)
+    gates = cell["gates"]
+    assert gates["G0"]["passed"] is True
+    for measured in ("G1", "P1", "P2"):
+        assert gates[measured]["passed"] is not None, gates[measured]["detail"]
+        assert gates[measured]["value"] < 0.25, gates[measured]["detail"]
+    # Four unbonded atoms: no covalent geometry to read.
+    assert gates["P3"]["passed"] is None
+    assert cell["implied_rungs"] >= 2
+    assert report["decision"]["targets_not_run"] == ["mek1_fzc"]

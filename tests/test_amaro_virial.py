@@ -158,3 +158,23 @@ def test_report_without_a_virial_column_still_reports_t_conf(report, tmp_path) -
     band = rep["sources"]["step_000000000010"]["by_beta"][-1]
     assert band["t_virial_K"] is None
     assert band["t_conf_ratio"] == pytest.approx(band["target_ratio"], rel=0.06)
+
+
+def test_report_labels_rungs_by_their_recorded_temperature_factor(report, tmp_path) -> None:
+    """A band-pass rung's drift multiplier does not follow the drift relabel,
+    and rungs written without ``beta_scale`` carry NaN in that column."""
+    cell = tmp_path / "target" / "cell"
+    _write_posthoc(cell, np.random.default_rng(4))
+    path = cell / "posthoc_cvs" / "step_000000000010.npz"
+    data = dict(np.load(path))
+    betas = np.repeat([1.0, 0.8, 0.6], 600)
+    # Band-pass multipliers 1 - theta(beta) for beta = 1, 0.8, 0.6.
+    data["score_scale"] = np.repeat([1.0, 0.7904, 0.5361], 600)
+    data["beta_scale"] = np.where(betas == 1.0, np.nan, betas)
+    np.savez(path, **data)
+    rep = report.report_cell(cell, t_ref=300.0, n_bins=4, min_bin=200, beta_bands=2)
+    bands = rep["sources"]["step_000000000010"]["by_beta"]
+    assert [b["label"] for b in bands] == ["beta=1", "beta=0.800-0.800", "beta=0.600-0.600"]
+    assert [b["beta_mean"] for b in bands] == pytest.approx([1.0, 0.8, 0.6])
+    for band in bands[1:]:
+        assert band["t_conf_ratio"] == pytest.approx(1.0 / band["beta_mean"], rel=0.06)
