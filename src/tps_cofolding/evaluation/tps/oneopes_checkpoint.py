@@ -611,6 +611,7 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
         "bias_scale": float(config.bias_scale),
         "score_scale": float(config.score_scale),
         "noise_scale": float(config.noise_scale),
+        "beta_scale": config.beta_scale,
         "temperature_scale": config.temperature_scale,
         "tempering_mode": config.tempering_mode,
         "multithermal_temp_max": config.multithermal_temp_max,
@@ -621,12 +622,14 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
 def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
     temp_max = data.get("multithermal_temp_max")
     tau = data.get("temperature_scale")
+    beta = data.get("beta_scale")
     return ReplicaConfig(
         kbt=float(data["kbt"]),
         multithermal_temp_max=float(temp_max) if temp_max is not None else None,
         bias_scale=float(data.get("bias_scale", 1.0)),
         score_scale=float(data.get("score_scale", 1.0)),
         noise_scale=float(data.get("noise_scale", 1.0)),
+        beta_scale=float(beta) if beta is not None else None,
         temperature_scale=float(tau) if tau is not None else None,
         tempering_mode=data.get("tempering_mode"),
         n_walkers=int(data.get("n_walkers", 1)),
