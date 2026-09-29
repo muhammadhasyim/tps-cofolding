@@ -36,12 +36,16 @@ if TYPE_CHECKING:
     from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 __all__ = [
+    "NOISE_FRAMES",
+    "NOISE_FRAME_HOLDER",
+    "NOISE_FRAME_STORED",
     "PCN_MOVE_KIND",
     "PCN_MOVE_KINDS",
     "PCNConfig",
     "PCNRhoController",
     "forbid_guided_pcn",
     "is_pcn_move",
+    "normalize_noise_frame",
     "pcn_config_from_dict",
     "pcn_refresh_initial",
     "pcn_refresh_step",
@@ -50,6 +54,14 @@ __all__ = [
     "resolve_kernel_initial_sigma",
     "rung_base_draws",
 ]
+
+#: Frame the stored noise of a path is refreshed in. ``holder``: as the rung
+#: that holds the path sees it, which keeps every rung at its own law after a
+#: swap. ``stored``: as it was stored by the rung that drew it, which is what
+#: runs made before the setting existed did.
+NOISE_FRAME_HOLDER = "holder"
+NOISE_FRAME_STORED = "stored"
+NOISE_FRAMES = frozenset({NOISE_FRAME_HOLDER, NOISE_FRAME_STORED})
 
 PCN_MOVE_KIND = "pcn"
 LEGACY_PCN_MOVE_KIND = "tube"
@@ -67,6 +79,16 @@ _LEGACY_PCN_BLOCK_KEYS = {
     "sigma_min": None,
     "schedule_power": None,
 }
+
+
+def normalize_noise_frame(value: Any) -> str:
+    """Validate ``study.pcn.noise_frame``."""
+    name = value.strip().lower() if isinstance(value, str) else None
+    if name not in NOISE_FRAMES:
+        raise ValueError(
+            f"study.pcn.noise_frame must be one of {sorted(NOISE_FRAMES)}; got {value!r}",
+        )
+    return name
 
 
 def is_pcn_move(move_kind: str | None) -> bool:
@@ -113,14 +135,20 @@ class PCNConfig:
         If true, refresh ``x_0`` and all ``L`` increments, then regenerate
         from ``start_step=0``. If false, refresh only the suffix from the
         shoot index (the historical local pCN move).
+    noise_frame
+        ``holder`` or ``stored``; see :data:`NOISE_FRAMES`. The kernel builder
+        acts on it by recording, or not, the direction each step was drawn
+        against: :func:`rung_base_draws` converts only steps that carry one.
     """
 
     rho: float = 0.8
     full_seed: bool = False
+    noise_frame: str = NOISE_FRAME_HOLDER
 
     def __post_init__(self) -> None:
         if not (0.0 <= float(self.rho) <= 1.0):
             raise ValueError(f"pcn.rho must be in [0, 1]; got {self.rho}")
+        normalize_noise_frame(self.noise_frame)
 
 
 def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
@@ -143,13 +171,18 @@ def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
             + ". To restore a profile later, set delta_j = w_j * delta "
             "with one adapted scalar.",
         )
-    allowed = {"rho", "full_seed"}
+    allowed = {"rho", "full_seed", "noise_frame"}
     extra = sorted(set(raw) - allowed)
     if extra:
         raise ValueError(f"unknown study.pcn keys: {extra}; allowed {sorted(allowed)}")
     return PCNConfig(
         rho=float(raw.get("rho", 0.8)),
         full_seed=bool(raw.get("full_seed", False)),
+        noise_frame=(
+            normalize_noise_frame(raw["noise_frame"])
+            if "noise_frame" in raw
+            else NOISE_FRAME_HOLDER
+        ),
     )
 
 

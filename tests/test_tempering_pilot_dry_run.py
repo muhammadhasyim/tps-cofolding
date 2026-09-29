@@ -135,13 +135,24 @@ def test_pilot_cell_runs_and_reads_the_planned_temperatures(
 ) -> None:
     cfg = _small_cell(generator, direction, floor)
     out = tmp_path / "cell"
-    _run(cfg, out)
+    summary = _run(cfg, out)
+    # What the run sampled with is in its summary, not only in the manifest.
+    assert summary["tempering"] == {
+        "tilt_placement": "innovation",
+        "tempering_gate": {
+            "kind": "band", "sigma_off_below": floor, "sigma_off_above": None,
+            "taper_log_width": 0.0,
+        },
+        "tempering_direction": direction,
+        "pcn_noise_frame": "holder",
+    }
 
     compat = _manifest(out, thermometer)
     assert compat["kernel_integrator"] == "stochastic_heun"
     assert compat["tilt_placement"] == "innovation"
     assert compat["tempering_gate"]["sigma_off_below"] == floor
     assert (compat.get("tempering_direction") or "drift") == direction
+    assert compat["pcn_noise_frame"] == "holder"
 
     assert thermometer.main(["shell", str(out), *OVERLAY]) == 0
     report = json.loads((out / "thermometry" / "shell.json").read_text())

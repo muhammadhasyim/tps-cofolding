@@ -520,6 +520,7 @@ def _build_compatibility_spec(
     tilt_placement: str | None = None,
     tempering_gate: dict[str, Any] | None = None,
     tempering_direction: str | None = None,
+    pcn_noise_frame: str | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
@@ -570,6 +571,7 @@ def _build_compatibility_spec(
         tilt_placement=tilt_placement,
         tempering_gate=tempering_gate,
         tempering_direction=tempering_direction,
+        pcn_noise_frame=pcn_noise_frame,
         structure_dump_interval_rounds=int(structure_dump_interval_rounds),
         structure_dump_scope=str(structure_dump_scope),
         structure_dump_formats=tuple(structure_dump_formats),
@@ -2592,6 +2594,21 @@ def run_oneopes_study(
         ckpt_settings.interval_rounds,
     )
 
+    tempering_settings = {
+        key: (kernel_context or {}).get(key)
+        for key in (
+            "tilt_placement", "tempering_gate", "tempering_direction", "pcn_noise_frame",
+        )
+    }
+    logger.info(
+        "tempering: tilt_placement=%s tempering_gate=%s tempering_direction=%s "
+        "pcn_noise_frame=%s",
+        tempering_settings["tilt_placement"],
+        tempering_settings["tempering_gate"],
+        tempering_settings["tempering_direction"],
+        tempering_settings["pcn_noise_frame"],
+    )
+
     compatibility = _build_compatibility_spec(
         explore_mode=explore_mode,
         replica_cfg=replica_cfg,
@@ -2645,6 +2662,11 @@ def run_oneopes_study(
         tempering_direction=(
             str(kernel_context["tempering_direction"])
             if kernel_context and kernel_context.get("tempering_direction") is not None
+            else None
+        ),
+        pcn_noise_frame=(
+            str(kernel_context["pcn_noise_frame"])
+            if kernel_context and kernel_context.get("pcn_noise_frame") is not None
             else None
         ),
         structure_dump_interval_rounds=int(dump_settings.interval_rounds),
@@ -3491,6 +3513,7 @@ def run_oneopes_study(
         "n_replica0_samples": len(result.replica0_samples),
         "n_all_replica_samples": len(result.all_replica_samples),
         "seed": master_seed,
+        "tempering": tempering_settings,
         "rank_seed": rank_seed,
         "resumed_from": resumed_from,
         "compatibility_fingerprint": compatibility.fingerprint(),

@@ -208,18 +208,70 @@ def campaign_has_tempered_rungs(campaign_cfg: dict[str, Any] | None) -> bool:
     return False
 
 
+def resolve_pcn_noise_frame(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``study.pcn.noise_frame``, else ``holder``."""
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER, normalize_noise_frame
+
+    block = ((campaign_cfg or {}).get("study") or {}).get("pcn") or {}
+    if "noise_frame" not in block:
+        return NOISE_FRAME_HOLDER
+    return normalize_noise_frame(block["noise_frame"])
+
+
+def effective_pcn_noise_frame(
+    campaign_cfg: dict[str, Any] | None,
+    *,
+    tilt_placement: str | None = None,
+) -> str:
+    """Frame stored noise is refreshed in, as the run will actually do it.
+
+    ``holder`` only for a tempered ladder that asks for it; a ladder whose
+    rungs all sample the base law has nothing to convert. This is the value
+    that enters the checkpoint fingerprint.
+
+    Raises
+    ------
+    ValueError
+        For a tempered ladder under ``tilt_placement: legacy_corrector`` with
+        the holder frame: there the Heun map depends on the rung, so noise
+        converted to another rung does not reproduce the path.
+    """
+    from tps_cofolding.backends.boltz.stochastic_heun import TILT_PLACEMENT_LEGACY
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER, NOISE_FRAME_STORED
+
+    frame = resolve_pcn_noise_frame(campaign_cfg)
+    if not campaign_has_tempered_rungs(campaign_cfg) or frame == NOISE_FRAME_STORED:
+        return NOISE_FRAME_STORED
+    if tilt_placement == TILT_PLACEMENT_LEGACY:
+        raise ValueError(
+            "adjoint_sde.tilt_placement: legacy_corrector cannot refresh stored noise "
+            "in the holder rung's frame, because its Heun step depends on the rung. "
+            "Set study.pcn.noise_frame: stored to run the ladder as it ran before "
+            "the setting existed.",
+        )
+    return NOISE_FRAME_HOLDER
+
+
 def enable_tilt_recording(campaign_cfg: dict[str, Any] | None, *targets: Any) -> bool:
-    """Record per-step tilt directions on ``targets`` for a tempered ladder.
+    """Record per-step tilt directions on ``targets`` when pCN will need them.
 
     A path that a swap moves to another rung has to be re-standardized before
     pCN refreshes its noise, and that needs the direction each step was drawn
     against. The directions cost one more trajectory-sized tensor per path, so
-    untempered campaigns leave them off.
+    they are recorded only for a tempered ladder whose
+    ``study.pcn.noise_frame`` is ``holder``. Without them
+    :func:`~tps_cofolding.evaluation.tps.pcn.rung_base_draws` returns the
+    noise as stored.
 
     ``targets`` may be sampler cores, kernels, or layout wrappers holding the
     kernel as ``inner``; ``None`` entries are skipped.
     """
-    record = campaign_has_tempered_rungs(campaign_cfg)
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER
+
+    record = (
+        campaign_has_tempered_rungs(campaign_cfg)
+        and resolve_pcn_noise_frame(campaign_cfg) == NOISE_FRAME_HOLDER
+    )
     for target in targets:
         for obj in (target, getattr(target, "inner", None)):
             if obj is None:
@@ -575,6 +627,7 @@ def build_live_protenix_score_tempering_kernel(
         "schedule_power": float(schedule_power),
         "tempering_gate": _gate_record(tempering_gate),
         "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": "protenix",
         "backend": "protenix",
     }
@@ -760,6 +813,7 @@ def build_live_of3p_score_tempering_kernel(
         "sigma_tempering_min": sigma_tempering_min,
         "tempering_gate": _gate_record(tempering_gate),
         "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": resolved_model,
         "backend": "of3p",
         "compile_model": bool(accel_config.compile_model),
@@ -1114,6 +1168,7 @@ def build_live_boltz_score_tempering_kernel(
         "schedule_power": float(schedule_power),
         "tempering_gate": _gate_record(tempering_gate),
         "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
@@ -1126,6 +1181,9 @@ def build_live_boltz_score_tempering_kernel(
             session.bundle.core.sampling_solver = "stochastic_heun"
             session.bundle.core.tilt_placement = resolve_tilt_placement(campaign_cfg)
             base_context["tilt_placement"] = session.bundle.core.tilt_placement
+            base_context["pcn_noise_frame"] = effective_pcn_noise_frame(
+                campaign_cfg, tilt_placement=session.bundle.core.tilt_placement,
+            )
             enable_tilt_recording(campaign_cfg, session.bundle.core)
         kernel = BoltzHeunKernel(
             session.bundle.core,

@@ -164,6 +164,11 @@ class CompatibilitySpec:
     #: Tilt direction, ``bandpass`` or ``drift``. ``None`` and ``drift`` are
     #: the same thing: checkpoints written before the key existed used drift.
     tempering_direction: str | None = None
+    #: Frame pCN refreshes stored noise in, ``holder`` or ``stored``. ``None``
+    #: and ``stored`` are the same thing: checkpoints written before the key
+    #: existed refreshed the noise as stored. Dynamics-affecting on every
+    #: tempered ladder that exchanges paths.
+    pcn_noise_frame: str | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -229,6 +234,11 @@ class CompatibilitySpec:
             "oneopes_mode": str(self.oneopes_mode),
             "path_shape": list(self.path_shape) if self.path_shape is not None else None,
             "pcn_full_seed": None if self.pcn_full_seed is None else bool(self.pcn_full_seed),
+            "pcn_noise_frame": (
+                None
+                if self.pcn_noise_frame in (None, "stored")
+                else str(self.pcn_noise_frame)
+            ),
             "pcn_prob": None if self.pcn_prob is None else float(self.pcn_prob),
             "pcn_rho": None if self.pcn_rho is None else float(self.pcn_rho),
             "replica_configs": [
@@ -304,6 +314,7 @@ class CompatibilitySpec:
             tilt_placement=tilt_placement,
             tempering_gate=data.get("tempering_gate"),
             tempering_direction=data.get("tempering_direction"),
+            pcn_noise_frame=data.get("pcn_noise_frame"),
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),
@@ -373,11 +384,26 @@ class CompatibilitySpec:
                 continue
             if left.get(key) != right.get(key):
                 diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
+                if key in _RESUME_KEYS:
+                    yaml_key, absent = _RESUME_KEYS[key]
+                    value = left.get(key) if left.get(key) is not None else absent
+                    diffs.append(
+                        f"  to resume the run as it was sampled, set {yaml_key}: {value}",
+                    )
         if diffs:
             raise CheckpointError(
                 "compatibility mismatch between checkpoint and runtime:\n  "
                 + "\n  ".join(diffs),
             )
+
+
+#: Fingerprint keys a campaign YAML can set back to what a checkpoint was
+#: sampled with: ``key -> (YAML key, value a manifest without the key means)``.
+_RESUME_KEYS: dict[str, tuple[str, str]] = {
+    "tilt_placement": ("adjoint_sde.tilt_placement", "legacy_corrector"),
+    "pcn_noise_frame": ("study.pcn.noise_frame", "stored"),
+    "tempering_direction": ("adjoint_sde.tempering_direction", "drift"),
+}
 
 
 def validate_resume_target(*, completed_round: int, target_rounds: int) -> None:
