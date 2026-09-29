@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "AMARO_BEAD_TYPE_MAP",
     "AMARO_CV_NAMES",
+    "AMARO_POSTHOC_NAMES",
     "AmaroEvaluator",
     "amaro_bead_types",
     "default_amaro_checkpoint",
@@ -58,6 +59,12 @@ __all__ = [
 ]
 
 AMARO_CV_NAMES = ("amaro_energy", "amaro_force_sq", "amaro_laplacian")
+#: Names :meth:`AmaroEvaluator.evaluate` can return. ``amaro_virial`` is
+#: ``sum (x - xbar) . grad U`` (kJ/mol); its ensemble mean over
+#: ``(3 n - 3) k_B`` is a temperature that weights every mode equally. It is
+#: an ensemble diagnostic, not a collective variable, so it is kept out of
+#: ``AMARO_CV_NAMES``.
+AMARO_POSTHOC_NAMES = (*AMARO_CV_NAMES, "amaro_virial")
 KCAL_TO_KJ = 4.184
 
 # AMARO v1 embedding map (third_party/amaro/data/mdcath_noh/utils.py::nohcgmap).
@@ -515,18 +522,27 @@ class AmaroEvaluator:
         """
         x = coords if coords.dim() == 3 else coords.unsqueeze(0)
         x = x.to(self.device)
-        want_grad = any(n in need for n in ("amaro_force_sq", "amaro_laplacian"))
+        want_grad = any(
+            n in need for n in ("amaro_force_sq", "amaro_laplacian", "amaro_virial")
+        )
         want_lap = "amaro_laplacian" in need
+        want_virial = "amaro_virial" in need
         if not want_grad:
             energy = self._energy_only(x)
             return {"amaro_energy": energy - self.u_offset}
         sel, finite = self._select(x)
-        energies, fsq, lap = [], [], []
+        energies, fsq, lap, virial = [], [], [], []
         h = self.fd_step
         for s, e in self._chunks(int(sel.shape[0]), derivatives=True):
             pos = sel[s:e].reshape(-1, 3)
             u, g = self._grad(pos, e - s)
             fsq.append((g.to(torch.float64) ** 2).reshape(e - s, -1).sum(-1))
+            if want_virial:
+                x64 = sel[s:e].to(torch.float64)
+                centred = x64 - x64.mean(dim=1, keepdim=True)
+                virial.append(
+                    (centred * g.to(torch.float64).reshape(e - s, -1, 3)).sum((-2, -1)),
+                )
             if want_lap:
                 # Hutchinson: laplacian = E_v[v . H v]; H v by a central
                 # difference of forces (error O(h^2)), so memory stays that of
@@ -549,6 +565,8 @@ class AmaroEvaluator:
         out["amaro_force_sq"] = torch.where(finite, torch.cat(fsq), nan)
         if want_lap:
             out["amaro_laplacian"] = torch.where(finite, torch.cat(lap), nan)
+        if want_virial:
+            out["amaro_virial"] = torch.where(finite, torch.cat(virial), nan)
         return out
 
     def cached(self, coords: torch.Tensor, names: Sequence[str]) -> dict[str, torch.Tensor]:

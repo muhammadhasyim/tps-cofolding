@@ -17,6 +17,18 @@ Boltzmann (``T_conf < T``: structures sit closer to minima than thermal ones,
 so the "right" temperature is itself soft; uniformity across basins is the
 more robust signal.
 
+For a tempered ladder the report also reads each temperature band against
+the base rung. A rung with temperature factor ``beta`` samples at
+``T = T0 / beta``, so both the configurational temperature and the virial
+temperature
+
+    k_B T_vir = sum_i w_i (x_i - xbar_i) . grad U(x_i) / ((3 n - 3) sum_i w_i)
+
+should rise by ``1 / beta`` if the physical potential sees the same heating
+the model does. ``T_conf`` is weighted by stiffness and answers whether
+covalent geometry stays sane; ``T_vir`` weights every mode equally. A rung
+written as a legacy ``score_scale`` has ``beta = 2 score_scale - 1``.
+
 Writes ``<cell>/posthoc_cvs/amaro_boltzmann_report.{json,png}``.
 
 Example::
@@ -42,6 +54,17 @@ def t_conf(fsq: np.ndarray, lap: np.ndarray, w: np.ndarray | None = None) -> flo
     w = np.ones_like(fsq) if w is None else w
     den = float(np.sum(w * lap))
     return float(np.sum(w * fsq)) / den / KB_KJ_PER_MOL_K if den > 0 else float("nan")
+
+
+def t_virial(virial: np.ndarray, n_atoms: int, w: np.ndarray | None = None) -> float:
+    """Virial temperature (K) of weighted samples of ``n_atoms`` scored atoms."""
+    ok = np.isfinite(virial)
+    virial = virial[ok]
+    w = np.ones_like(virial) if w is None else np.asarray(w, dtype=float)[ok]
+    moving = 3 * int(n_atoms) - 3
+    if virial.size == 0 or moving <= 0:
+        return float("nan")
+    return float(np.sum(w * virial) / w.sum()) / moving / KB_KJ_PER_MOL_K
 
 
 def t_conf_ci(
@@ -96,6 +119,67 @@ def _rung_bands(gamma: np.ndarray, n_bands: int = 4) -> list[tuple[str, np.ndarr
     return out
 
 
+#: Order parameters summarised per temperature band when a snapshot has them.
+_MELTING_COLUMNS = (
+    "lddt_pli_xtal",
+    "ligand_rmsd_xtal",
+    "sucos_pocket_protein",
+    "sucos_pocket_shape",
+)
+
+
+def _beta_bands(beta: np.ndarray, n_bands: int) -> list[tuple[str, np.ndarray]]:
+    """``beta == 1`` alone, then equal-count bands from warm to hot."""
+    base = np.isclose(beta, 1.0)
+    out = [("beta=1", base)]
+    rest = np.flatnonzero(~base)
+    if rest.size:
+        order = rest[np.argsort(-beta[rest])]
+        for chunk in np.array_split(order, min(int(n_bands), rest.size)):
+            mask = np.zeros_like(base)
+            mask[chunk] = True
+            out.append((f"beta={beta[chunk].max():.3f}-{beta[chunk].min():.3f}", mask))
+    return out
+
+
+def _by_beta(z, n_atoms: int | None, n_bands: int) -> list[dict]:
+    """Temperatures of each band of rungs, and their ratio to the base rung."""
+    if "beta_scale" in z.files:
+        beta = np.asarray(z["beta_scale"], dtype=float)
+    else:
+        beta = 2.0 * np.asarray(z["score_scale"], dtype=float) - 1.0
+    fsq, lap = z["amaro_force_sq"], z["amaro_laplacian"]
+    virial = z["amaro_virial"] if "amaro_virial" in z.files else None
+    rows: list[dict] = []
+    for label, mask in _beta_bands(beta, n_bands):
+        if not mask.any():
+            continue
+        row: dict = {
+            "label": label,
+            "n": int(mask.sum()),
+            "beta_mean": float(beta[mask].mean()),
+            "target_ratio": float(np.mean(1.0 / beta[mask])) if (beta[mask] > 0).all() else None,
+            "t_conf_K": t_conf_ci(fsq[mask], lap[mask], None)["t_conf_K"],
+            "t_virial_K": (
+                t_virial(virial[mask], n_atoms)
+                if virial is not None and n_atoms is not None
+                else None
+            ),
+        }
+        for name in _MELTING_COLUMNS:
+            if name in z.files:
+                row[name] = float(np.nanmean(np.asarray(z[name], dtype=float)[mask]))
+        rows.append(row)
+    base = rows[0] if rows and rows[0]["label"] == "beta=1" else None
+    for row in rows:
+        for key in ("t_conf", "t_virial"):
+            value = row[f"{key}_K"]
+            ref = None if base is None else base[f"{key}_K"]
+            ok = value is not None and ref is not None and np.isfinite(value) and ref > 0
+            row[f"{key}_ratio"] = float(value / ref) if ok else None
+    return rows
+
+
 def _basins(cvs: np.ndarray, n_bins: int) -> np.ndarray:
     """Quantile-grid bin id over the first two CVs (``-1`` if non-finite)."""
     ids = np.full(cvs.shape[0], -1, dtype=int)
@@ -107,11 +191,17 @@ def _basins(cvs: np.ndarray, n_bins: int) -> np.ndarray:
     return ids
 
 
-def report_cell(cell: Path, *, t_ref: float, n_bins: int, min_bin: int) -> dict | None:
+def report_cell(
+    cell: Path, *, t_ref: float, n_bins: int, min_bin: int, beta_bands: int = 4,
+) -> dict | None:
     src = cell / "posthoc_cvs"
     files = sorted(src.glob("*.npz"))
     if not files:
         return None
+    manifest = src / "manifest.json"
+    n_atoms = (
+        json.loads(manifest.read_text()).get("n_amaro_atoms") if manifest.is_file() else None
+    )
     out: dict = {"cell": str(cell), "t_ref_K": t_ref, "sources": {}}
     for f in files:
         z = np.load(f, allow_pickle=True)
@@ -131,6 +221,7 @@ def report_cell(cell: Path, *, t_ref: float, n_bins: int, min_bin: int) -> dict 
                 rec["by_rung_band"][label] = t_conf_ci(fsq[m], lap[m], None)
                 if u is not None:
                     rec["by_rung_band"][label]["energy_kj_mol"] = _energy_summary(u[m], None)
+            rec["by_beta"] = _by_beta(z, n_atoms, beta_bands)
         if "sample_cvs" in z.files:
             names = [str(n) for n in z["cv_names"]] if "cv_names" in z.files else ["cv0", "cv1"]
             ids = _basins(np.asarray(z["sample_cvs"], dtype=float), n_bins)
@@ -202,10 +293,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--t-ref", type=float, default=300.0, help="sampling temperature to compare against (K)")
     ap.add_argument("--bins", type=int, default=4, help="quantile bins per CV axis for basins")
     ap.add_argument("--min-bin", type=int, default=200, help="minimum samples per reported basin")
+    ap.add_argument(
+        "--beta-bands", type=int, default=4,
+        help="equal-count bands of tempered rungs in the by-temperature table",
+    )
     args = ap.parse_args(argv)
     rows = []
     for cell in args.cells:
-        rep = report_cell(cell, t_ref=args.t_ref, n_bins=args.bins, min_bin=args.min_bin)
+        rep = report_cell(
+            cell, t_ref=args.t_ref, n_bins=args.bins, min_bin=args.min_bin,
+            beta_bands=args.beta_bands,
+        )
         if rep is None:
             continue
         for name, rec in rep["sources"].items():
@@ -217,6 +315,21 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{'cell':60s} {'source':20s} {'T_conf K':>9s} {'95% CI':>17s} {'n':>8s}")
     for cell, name, t, lo, hi, n in rows:
         print(f"{cell[-60:]:60s} {name:20s} {t:9.1f} [{lo:7.1f},{hi:7.1f}] {n:8d}")
+    for cell in args.cells:
+        path = cell / "posthoc_cvs" / "amaro_boltzmann_report.json"
+        if not path.is_file():
+            continue
+        for name, rec in json.loads(path.read_text())["sources"].items():
+            if not rec.get("by_beta"):
+                continue
+            print(f"\n{cell} {name}: temperature ratio to the base rung")
+            print(f"  {'band':24s} {'n':>5s} {'1/beta':>7s} {'T_conf':>7s} {'T_vir':>7s}")
+            for band in rec["by_beta"]:
+                cells = [
+                    "    n/a" if band[k] is None else f"{band[k]:7.3f}"
+                    for k in ("target_ratio", "t_conf_ratio", "t_virial_ratio")
+                ]
+                print(f"  {band['label']:24s} {band['n']:5d} {' '.join(cells)}")
     return 0
 
 

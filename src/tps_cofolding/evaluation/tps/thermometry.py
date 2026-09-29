@@ -366,6 +366,14 @@ def mode_variance_ratio(
     softness, ratio :
         ``(n_modes,)`` base variances, in squared coordinate units, and the
         hot-over-base variance ratio along each mode.
+
+    Notes
+    -----
+    The modes are found on one half of the base ensemble and their variances
+    measured on the other. Measuring both on the same structures would pick
+    the directions along which that sample happens to be widest and overstate
+    the softness, which biases the ratio low; the bias is of order
+    ``sqrt(dim / n)`` wherever the spectrum is nearly degenerate.
     """
     base64 = base.to(dtype=torch.float64)
     hot64 = hot.to(dtype=torch.float64)
@@ -379,16 +387,19 @@ def mode_variance_ratio(
             reference = reference - reference.mean(dim=0, keepdim=True)
         hot64 = _kabsch_align(hot64, reference)
     n_base = int(base64.shape[0])
-    dev = base64.reshape(n_base, -1)
-    dev = dev - dev.mean(dim=0, keepdim=True)
-    k = min(int(n_modes), n_base - 1, int(dev.shape[1]))
-    if k < 1:
-        raise ValueError("mode_variance_ratio needs at least two base structures")
-    _u, s, vh = torch.linalg.svd(dev / math.sqrt(n_base - 1), full_matrices=False)
-    softness = (s[:k] ** 2)
+    if n_base < 4:
+        raise ValueError("mode_variance_ratio needs at least four base structures")
+    flat = base64.reshape(n_base, -1)
+    fit, held_out = flat[0::2], flat[1::2]
+    fit = fit - fit.mean(dim=0, keepdim=True)
+    k = min(int(n_modes), int(fit.shape[0]) - 1, int(fit.shape[1]))
+    _u, _s, vh = torch.linalg.svd(fit, full_matrices=False)
     modes = vh[:k]
-    hot_dev = hot64.reshape(int(hot64.shape[0]), -1)
-    hot_dev = hot_dev - hot_dev.mean(dim=0, keepdim=True)
-    projected = hot_dev @ modes.T
-    hot_variance = projected.var(dim=0, unbiased=True)
+
+    def _variance_along_modes(structures: torch.Tensor) -> torch.Tensor:
+        dev = structures - structures.mean(dim=0, keepdim=True)
+        return (dev @ modes.T).var(dim=0, unbiased=True)
+
+    softness = _variance_along_modes(held_out)
+    hot_variance = _variance_along_modes(hot64.reshape(int(hot64.shape[0]), -1))
     return softness, hot_variance / softness.clamp(min=1e-300)
