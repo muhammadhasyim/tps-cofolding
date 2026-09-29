@@ -143,3 +143,50 @@ def test_layout_remap_permutes_the_tilt_direction_with_the_atoms() -> None:
     assert torch.equal(remapped.step_tilt_dir, native.step_tilt_dir[:, :, perm])
     assert torch.equal(remapped.step_eps, native.step_eps[:, :, perm])
     assert torch.equal(remapped.step_tilt_shift, native.step_tilt_shift)
+
+
+def test_moving_a_path_moves_every_tensor_it_carries() -> None:
+    """The checkpoint writer snapshots paths to the CPU and hands them to a
+    thread; a field left behind stays on the device the sampler is using."""
+    import dataclasses
+
+    class Moved(torch.Tensor):
+        pass
+
+    class Tracked(torch.Tensor):
+        """A tensor that marks what ``.to`` returns; there is no second device here."""
+
+        def to(self, *args, **kwargs):
+            return self.as_subclass(torch.Tensor).to(*args, **kwargs).as_subclass(Moved)
+
+    def tracked(*shape: int, dtype=torch.float32) -> torch.Tensor:
+        return torch.zeros(*shape, dtype=dtype).as_subclass(Tracked)
+
+    n_steps, batch = 4, 2
+    per_step = {
+        name: tracked(n_steps, batch, dtype=torch.float64)
+        for name in (
+            "step_logw", "step_score_linear", "step_score_quadratic",
+            "step_eps_quadratic", "step_noise_dof", "step_tilt_logw",
+            "step_tilt_shift", "step_noise_scale", "step_shell_quadratic", "step_virial",
+        )
+    }
+    path = TPSPath(
+        trajectory=tracked(n_steps + 1, batch, N_ATOMS, 3),
+        sigmas=torch.linspace(2.0, 0.1, n_steps + 1).as_subclass(Tracked),
+        step_eps=tracked(n_steps, batch, N_ATOMS, 3),
+        step_noise_var=tracked(n_steps, dtype=torch.float64),
+        step_rot=tracked(n_steps, batch, 3, 3),
+        step_trans=tracked(n_steps, batch, 1, 3),
+        step_tilt_dir=tracked(n_steps, batch, N_ATOMS, 3),
+        **per_step,
+    )
+    moved = path.to("cpu")
+    tensors = {
+        f.name: getattr(moved, f.name)
+        for f in dataclasses.fields(moved)
+        if torch.is_tensor(getattr(path, f.name))
+    }
+    assert len(tensors) == 17
+    left_behind = sorted(name for name, t in tensors.items() if not isinstance(t, Moved))
+    assert left_behind == []

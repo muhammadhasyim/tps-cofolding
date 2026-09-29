@@ -410,6 +410,11 @@ class TPSPath:
             step_eps_quadratic=_mv(self.step_eps_quadratic),
             step_noise_dof=_mv(self.step_noise_dof),
             step_tilt_logw=_mv(self.step_tilt_logw),
+            step_tilt_dir=_mv(self.step_tilt_dir),
+            step_tilt_shift=_mv(self.step_tilt_shift),
+            step_noise_scale=_mv(self.step_noise_scale),
+            step_shell_quadratic=_mv(self.step_shell_quadratic),
+            step_virial=_mv(self.step_virial),
         )
 
     @property

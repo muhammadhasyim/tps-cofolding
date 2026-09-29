@@ -32,6 +32,7 @@ from tps_cofolding.evaluation.tps.reverse_sde_kernel import (
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import (
     apply_tempering_gate,
+    refuse_unsupported_tempering,
     resolve_tempering_gate,
 )
 from tps_cofolding.evaluation.tps.tempering_ramp import (
@@ -356,3 +357,52 @@ def test_band_profile_prices_only_the_steps_inside_the_band() -> None:
     assert quadratic_for_ramp(geometry, sigmas, band) < quadratic_for_ramp(
         geometry, sigmas, ungated,
     )
+
+
+def test_band_gate_reaches_the_deprecated_boltz_euler_sampler() -> None:
+    """The kernel is a wrapper; the sampler that applies the gate sits inside it."""
+    import warnings
+
+    from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
+    from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        from tps_cofolding.evaluation.tps.boltz_reverse_sde_kernel import (
+            BoltzReverseSDEKernel,
+        )
+
+    core = BoltzSamplerCore(
+        GaussianPosteriorMockDiffusion(mode_variance=100.0),
+        torch.ones(1, 3, dtype=torch.float32),
+        {},
+        multiplicity=2,
+    )
+    core.build_schedule(8)
+    kernel = BoltzReverseSDEKernel(core, n_steps=8, schedule_power=0.0)
+    gate = TemperingGate(kind="band", sigma_off_below=5.0, sigma_off_above=60.0)
+    apply_tempering_gate(gate, core, kernel)
+    torch.manual_seed(0)
+    path = kernel.generate_path(batch_size=2, score_scale=0.8)
+    sigmas = [float(s) for s in path.sigmas.tolist()]
+    inside = [5.0 <= sigmas[k] <= 60.0 for k in range(path.n_steps)]
+    assert any(inside) and not all(inside)
+    for k, on in enumerate(inside):
+        tilted = float(path.step_score_quadratic[k].abs().max()) > 0.0
+        assert tilted == on, (k, sigmas[k])
+
+
+@pytest.mark.parametrize(
+    "adjoint",
+    [
+        {"tempering_gate": {"kind": "band", "sigma_off_below": 0.3}},
+        {"tempering_direction": "bandpass"},
+    ],
+)
+def test_backends_that_cannot_apply_a_setting_refuse_it(adjoint) -> None:
+    """DeCAF's sampler reads neither key. Accepting them would record a gate
+    that was never applied, or run a band-pass amplitude along the drift."""
+    with pytest.raises(ValueError, match="decaf"):
+        refuse_unsupported_tempering({"adjoint_sde": adjoint}, backend="decaf")
+    refuse_unsupported_tempering({"adjoint_sde": {"schedule_power": 2.0}}, backend="decaf")
+    refuse_unsupported_tempering(None, backend="decaf")

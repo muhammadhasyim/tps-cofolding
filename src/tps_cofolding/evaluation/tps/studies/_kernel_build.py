@@ -160,16 +160,54 @@ def resolve_tempering_gate(campaign_cfg: dict[str, Any] | None) -> Any | None:
     return gate
 
 
+def _sampler_objects(target: Any) -> list[Any]:
+    """``target``, the kernel a layout wrapper holds, and the samplers inside them."""
+    found: list[Any] = []
+    for obj in (target, getattr(target, "inner", None)):
+        if obj is None:
+            continue
+        found.append(obj)
+        sampler = getattr(obj, "_sde", None)
+        if sampler is not None:
+            found.append(sampler)
+    return found
+
+
 def apply_tempering_gate(gate: Any | None, *targets: Any) -> None:
-    """Hand ``gate`` to sampler cores, kernels, and kernels behind a layout wrapper."""
+    """Hand ``gate`` to sampler cores, kernels, wrapped kernels and their samplers."""
     for target in targets:
-        for obj in (target, getattr(target, "inner", None)):
-            if obj is None:
-                continue
+        for obj in _sampler_objects(target):
             if hasattr(obj, "tempering_gate"):
                 obj.tempering_gate = gate
             if hasattr(obj, "_tempering_gate"):
                 obj._tempering_gate = gate
+
+
+def refuse_unsupported_tempering(
+    campaign_cfg: dict[str, Any] | None,
+    *,
+    backend: str,
+) -> None:
+    """Refuse tempering settings the sampler of ``backend`` does not read.
+
+    Raises
+    ------
+    ValueError
+        If the campaign sets ``adjoint_sde.tempering_gate`` or asks for the
+        band-pass direction. Accepting them would record a gate that was never
+        applied, or apply a band-pass amplitude along the drift direction.
+    """
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    if adjoint.get("tempering_gate") is not None:
+        raise ValueError(
+            f"adjoint_sde.tempering_gate is not applied by the {backend} sampler; "
+            "remove it, or run the ladder on a backend that reads it",
+        )
+    if resolve_tempering_direction(campaign_cfg) != "drift":
+        raise ValueError(
+            f"adjoint_sde.tempering_direction: bandpass is not available on the "
+            f"{backend} sampler",
+        )
 
 
 def resolve_tempering_direction(campaign_cfg: dict[str, Any] | None) -> str:
@@ -495,6 +533,7 @@ def build_live_decaf_score_tempering_kernel(
     boltz_keys = _boltz_keys_from_campaign(campaign_cfg) or session.boltz_atom_keys
     if boltz_keys is not None:
         session.boltz_atom_keys = list(boltz_keys)
+    refuse_unsupported_tempering(campaign_cfg, backend="decaf")
     decaf_session = session.session
     decaf_session.use_reverse_sde = False
     session.use_reverse_sde = False
@@ -1213,6 +1252,8 @@ def build_live_boltz_score_tempering_kernel(
             "stochastic_heun",
         )
     base_context["integrator"] = "reverse_sde_euler"
+    # This kernel records no tilt directions, so it refreshes noise as stored.
+    base_context["pcn_noise_frame"] = "stored"
     base_context["sigma_min_stop"] = (
         float(sigma_min_stop) if sigma_min_stop is not None else None
     )
