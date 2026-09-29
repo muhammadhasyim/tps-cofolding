@@ -152,6 +152,12 @@ class CompatibilitySpec:
     #: Ramp floor: sigma at and below which the tempering ramp is saturated
     #: at ``c = 1``. Dynamics-affecting -- it changes every rung's drift.
     sigma_tempering_min: float | None = None
+    #: Where the rung tilt enters a stochastic-Heun step (``innovation`` or
+    #: ``legacy_corrector``); ``None`` for kernels without a Heun predictor.
+    #: Dynamics-affecting on every tempered rung, so it is never skipped on
+    #: resume: a stochastic-Heun checkpoint written before the key existed is
+    #: read as ``legacy_corrector``, which is how it was sampled.
+    tilt_placement: str | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -243,6 +249,7 @@ class CompatibilitySpec:
             "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
             "structure_dump_scope": str(self.structure_dump_scope),
             "sucos_bundle_sha256": self.sucos_bundle_sha256,
+            "tilt_placement": self.tilt_placement,
             "world_size": int(self.world_size),
             "xtal_reference_sha256": self.xtal_reference_sha256,
         }
@@ -251,6 +258,12 @@ class CompatibilitySpec:
     def from_canonical_dict(cls, data: dict[str, Any]) -> CompatibilitySpec:
         path_shape = data.get("path_shape")
         mw_layout = data.get("mw_layout")
+        tilt_placement = data.get("tilt_placement")
+        if "tilt_placement" not in data and data.get("kernel_integrator") in (
+            "stochastic_heun",
+            "heun_sde",
+        ):
+            tilt_placement = "legacy_corrector"
         return cls(
             oneopes_mode=str(data["oneopes_mode"]),
             n_replicas=int(data["n_replicas"]),
@@ -274,6 +287,7 @@ class CompatibilitySpec:
             sigma_min_stop=data.get("sigma_min_stop"),
             sigma_tempering_max=data.get("sigma_tempering_max"),
             sigma_tempering_min=data.get("sigma_tempering_min"),
+            tilt_placement=tilt_placement,
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),

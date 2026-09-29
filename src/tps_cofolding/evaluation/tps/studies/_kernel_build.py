@@ -94,6 +94,19 @@ def resolve_schedule_power(
     return value
 
 
+def resolve_tilt_placement(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``adjoint_sde.tilt_placement``, else the exact ``innovation``.
+
+    ``innovation`` passes the rung tilt through the stochastic-Heun predictor,
+    which keeps path weights exact. ``legacy_corrector`` reproduces runs made
+    before the placement was configurable; it is the only way to resume them.
+    """
+    from tps_cofolding.backends.boltz.stochastic_heun import normalize_tilt_placement
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    return normalize_tilt_placement(adjoint.get("tilt_placement"))
+
+
 def resolve_tempering_bounds(
     campaign_cfg: dict[str, Any] | None,
 ) -> tuple[float | None, float | None]:
@@ -967,6 +980,8 @@ def build_live_boltz_score_tempering_kernel(
         session.bundle.core._always_record_score_tempering_stats = True
         if use_stochastic_heun:
             session.bundle.core.sampling_solver = "stochastic_heun"
+            session.bundle.core.tilt_placement = resolve_tilt_placement(campaign_cfg)
+            base_context["tilt_placement"] = session.bundle.core.tilt_placement
         kernel = BoltzHeunKernel(
             session.bundle.core,
             n_steps=resolved_steps,

@@ -19,12 +19,13 @@ from tps_cofolding.backends.base import path_from_segment as path_from_boltz_seg
 from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
 from tps_cofolding.backends.boltz.stochastic_heun import (
     STOCHASTIC_HEUN_SOLVERS,
+    TILT_PLACEMENT_INNOVATION,
+    reverse_sde_heun_innovation_step,
     reverse_sde_sigma_increment,
     reverse_sde_step_variance,
-    reverse_sde_velocity,
 )
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.physics.tilt import as_scale_tensor, drift_shift_scale, log_rn_increment
+from tps_cofolding.physics.tilt import as_scale_tensor, log_rn_increment
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
@@ -221,7 +222,6 @@ class BoltzHeunKernel:
                 continue
 
             denoised_0 = core._call_denoiser(x, sigma_k, batch_size=batch)
-            v0 = _masked(reverse_sde_velocity(x, denoised_0, sigma_k), mask_3)
 
             u = guide_fn(x, step_idx)
             u = _masked(u.detach().to(dtype=x.dtype, device=x.device), mask_3)
@@ -237,13 +237,8 @@ class BoltzHeunKernel:
             q_eff = (c * c) * float(q_base)
 
             override = None if eps_overrides is None else eps_overrides[local_idx]
-            if override is None:
-                from tps_cofolding.evaluation.tps.row_rng import fill_standard_normal
-
-                z = torch.empty_like(x)
-                fill_standard_normal(z)
-                base_draw = math.sqrt(float(q_base)) * z
-            else:
+            z = None
+            if override is not None:
                 base_draw = _masked(
                     override.detach().to(dtype=x.dtype, device=x.device), mask_3,
                 )
@@ -252,25 +247,16 @@ class BoltzHeunKernel:
                         f"base-draw eps override shape {tuple(base_draw.shape)} "
                         f"!= state shape {tuple(x.shape)}",
                     )
-            from tps_cofolding.evaluation.tps.kernel import assert_standardized_base_draw
-
-            assert_standardized_base_draw(base_draw)
-            centered = c3 * base_draw
-            dW = centered + u
-            x_pred = x + float(h_sigma) * v0 + dW
+                z = base_draw / math.sqrt(float(q_base))
             use_euler = (
                 sigma_kp1 <= 0.0
                 or step_idx >= core.num_sampling_steps - 1
             )
-            if use_euler:
-                denoised_1 = denoised_0
-                v_eff = v0
-            else:
-                denoised_1 = core._call_denoiser(x_pred, sigma_kp1, batch_size=batch)
-                v1 = _masked(
-                    reverse_sde_velocity(x_pred, denoised_1, sigma_kp1), mask_3,
+            denoise = None
+            if not use_euler:
+                denoise = lambda state, sigma, _b=batch: core._call_denoiser(  # noqa: E731
+                    state, sigma, batch_size=_b,
                 )
-                v_eff = 0.5 * (v0 + v1)
 
             sigma_max = float(core.schedule[0].sigma_tm)
             sigma_min = float(core.schedule[-1].sigma_t)
@@ -280,26 +266,31 @@ class BoltzHeunKernel:
                 sigma_min=sigma_min,
                 power=float(self._schedule_power),
             )
-            d_k = float(c_gate) * float(h_sigma) * v0
-            shift = drift_shift_scale(score_scale=score_scale, noise_scale=noise_scale)
-            if isinstance(shift, torch.Tensor):
-                shift_b = shift.to(device=x.device, dtype=x.dtype).reshape(-1)
-                if int(shift_b.numel()) == 1:
-                    shift_b = shift_b.expand(batch)
-                shift3 = shift_b.view(batch, 1, 1)
-            else:
-                shift3 = x.new_full((batch, 1, 1), float(shift))
+            # One step function for guided and unguided propagation: the guide
+            # and the rung tilt are both means of the same innovation.
+            step = reverse_sde_heun_innovation_step(
+                x,
+                denoised_0,
+                sigma_k,
+                sigma_kp1,
+                denoise=denoise,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+                c_gate=float(c_gate),
+                z=z,
+                mask=mask,
+                guide_mean=u,
+                tilt_in_predictor=core.tilt_placement == TILT_PLACEMENT_INNOVATION,
+            )
+            from tps_cofolding.evaluation.tps.kernel import assert_standardized_base_draw
 
-            mu_base = x + float(h_sigma) * v_eff
-            x_next = mu_base + shift3 * d_k + dW
-
-            # Guidance changes only q(dW); remove u from the residual used by
-            # the existing score/noise-tempering sufficient statistics.
-            residual_centered = _masked(x_next - mu_base - u, mask_3)
-            q_safe = max(float(q_base), 1e-12)
-            linear = (residual_centered * d_k).sum(dim=(-2, -1)) / q_safe
-            quadratic = (d_k * d_k).sum(dim=(-2, -1)) / q_safe
-            eps_quadratic = (residual_centered * residual_centered).sum(dim=(-2, -1)) / q_safe
+            base_draw = step.base_eps
+            assert_standardized_base_draw(base_draw)
+            x_next = step.x_next
+            dW = c3 * base_draw + u
+            linear = step.linear
+            quadratic = step.quadratic
+            eps_quadratic = step.eps_quadratic
             noise_dof = 3.0 * mask.sum(dim=-1).to(dtype=x.dtype)
 
             log_w_k: float | torch.Tensor = 0.0
@@ -331,6 +322,7 @@ class BoltzHeunKernel:
                     "guide_log_rn": guide_log_rn,
                     "guide_noise_mean": u.detach(),
                     "sampling_solver": str(core.sampling_solver),
+                    "tilt_placement": core.tilt_placement,
                 }
             )
             x_in = x_next

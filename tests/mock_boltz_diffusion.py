@@ -60,3 +60,32 @@ class ShrinkingMockDiffusion(MockDiffusion):
     ):
         del sigma, network_condition_kwargs
         return 0.5 * noised_atom_coords
+
+
+class GaussianPosteriorMockDiffusion(MockDiffusion):
+    """Exact posterior-mean denoiser for data ``N(0, a I)``.
+
+    ``D(x, sigma) = x a / (a + sigma^2)`` makes every coordinate an
+    independent harmonic mode, so second moments and path weights of a
+    tempered sampler are known in closed form. Unlike
+    :class:`ShrinkingMockDiffusion` the velocity here depends on ``sigma``
+    the way a trained denoiser's does, which is what exposes a rung-dependent
+    Heun map.
+    """
+
+    def __init__(
+        self, mode_variance: float = 1.0, device: torch.device | None = None,
+    ) -> None:
+        super().__init__(device=device)
+        self.mode_variance = float(mode_variance)
+        self.gamma_0 = 0.0
+
+    def preconditioned_network_forward(
+        self, noised_atom_coords, sigma, network_condition_kwargs=None,
+    ):
+        del network_condition_kwargs
+        sig = torch.as_tensor(
+            sigma, dtype=noised_atom_coords.dtype, device=noised_atom_coords.device,
+        ).reshape(-1, 1, 1)
+        a = self.mode_variance
+        return noised_atom_coords * (a / (a + sig * sig))

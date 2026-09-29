@@ -503,6 +503,7 @@ def _build_compatibility_spec(
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
     sigma_tempering_min: float | None = None,
+    tilt_placement: str | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
@@ -550,6 +551,7 @@ def _build_compatibility_spec(
         sigma_min_stop=sigma_min_stop,
         sigma_tempering_max=sigma_tempering_max,
         sigma_tempering_min=sigma_tempering_min,
+        tilt_placement=tilt_placement,
         structure_dump_interval_rounds=int(structure_dump_interval_rounds),
         structure_dump_scope=str(structure_dump_scope),
         structure_dump_formats=tuple(structure_dump_formats),
@@ -2610,6 +2612,11 @@ def run_oneopes_study(
         sigma_tempering_min=(
             float(kernel_context["sigma_tempering_min"])
             if kernel_context and kernel_context.get("sigma_tempering_min") is not None
+            else None
+        ),
+        tilt_placement=(
+            str(kernel_context["tilt_placement"])
+            if kernel_context and kernel_context.get("tilt_placement") is not None
             else None
         ),
         structure_dump_interval_rounds=int(dump_settings.interval_rounds),

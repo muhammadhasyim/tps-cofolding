@@ -35,14 +35,22 @@ from tps_cofolding.backends.boltz.network_kwargs import (
 from tps_cofolding.backends.boltz.stochastic_heun import (
     REVERSE_SDE_EULER_SOLVERS,
     STOCHASTIC_HEUN_SOLVERS,
+    TILT_PLACEMENT_INNOVATION,
+    normalize_tilt_placement,
     reverse_sde_euler_maruyama_step,
     reverse_sde_heun_corrector,
+    reverse_sde_heun_innovation_step,
     reverse_sde_heun_predictor,
     reverse_sde_sigma_increment,
     reverse_sde_step_variance,
     reverse_sde_velocity,
 )
-from tps_cofolding.physics.tilt import Scale, drift_shift_scale, log_rn_increment
+from tps_cofolding.physics.tilt import (
+    Scale,
+    as_scale_tensor,
+    drift_shift_scale,
+    log_rn_increment,
+)
 from tps_cofolding.utils.einsum import einsum
 
 
@@ -212,10 +220,16 @@ class BoltzSamplerCore:
         quotient_space_sampling: bool = False,
         score_provider: Any | None = None,
         sampling_solver: str = "euler",
+        tilt_placement: str = TILT_PLACEMENT_INNOVATION,
     ) -> None:
         """
         Parameters
         ----------
+        tilt_placement : str
+            Where the rung tilt enters a stochastic-Heun step. ``innovation``
+            passes it through the predictor, which keeps the stored path
+            weights exact. ``legacy_corrector`` adds it after the predictor and
+            is only for reproducing runs made that way.
         score_provider : optional object with
             ``compute_denoiser(x_noisy, sigma, ...)`` → x̂_0.
             When set, replaces the frozen Boltz-2 ``preconditioned_network_forward``
@@ -277,6 +291,7 @@ class BoltzSamplerCore:
                 f"unknown sampling_solver {self.sampling_solver!r}; "
                 f"expected one of {sorted(_KNOWN_SAMPLING_SOLVERS)}",
             )
+        self.tilt_placement = normalize_tilt_placement(tilt_placement)
         # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
         # When compile_model=True, use the compiled wrapper only while grad is disabled
         # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
@@ -671,6 +686,24 @@ class BoltzSamplerCore:
             or sigma_kp1 <= 0.0
             or step_idx >= self.num_sampling_steps - 1
         )
+        if self.tilt_placement == TILT_PLACEMENT_INNOVATION:
+            return self._heun_innovation_forward_step(
+                x,
+                denoised_i,
+                sigma_k,
+                sigma_kp1,
+                q_k,
+                z=z,
+                use_euler=use_euler,
+                noise_scale=c,
+                score_scale=gamma,
+                c_gate=float(c_gate),
+                mask=mask,
+                random_r=random_r,
+                random_tr=random_tr,
+                center_mean=center_mean,
+                guide_mean=extra_shift,
+            )
         if use_euler:
             x_next, base_eps, _d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
                 x,
@@ -756,6 +789,86 @@ class BoltzSamplerCore:
             a_shift = extra_shift * mask_3
             meta["guide_log_rn"] = log_rn_increment(a_shift, r_k, max(q_k, 1e-12))
         return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x
+
+    def _heun_innovation_forward_step(
+        self,
+        x: torch.Tensor,
+        denoised_i: torch.Tensor,
+        sigma_k: float,
+        sigma_kp1: float,
+        q_k: float,
+        *,
+        z: torch.Tensor | None,
+        use_euler: bool,
+        noise_scale: Scale,
+        score_scale: Scale,
+        c_gate: float,
+        mask: torch.Tensor,
+        random_r: torch.Tensor,
+        random_tr: torch.Tensor,
+        center_mean: torch.Tensor,
+        guide_mean: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """Stochastic Heun with the rung tilt and guide inside the innovation."""
+        b = int(x.shape[0])
+        denoise = None
+        if not use_euler:
+            denoise = lambda state, sigma: self._call_denoiser(  # noqa: E731
+                state, sigma, batch_size=b,
+            )
+        step = reverse_sde_heun_innovation_step(
+            x,
+            denoised_i,
+            sigma_k,
+            sigma_kp1,
+            denoise=denoise,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            c_gate=float(c_gate),
+            z=z,
+            mask=mask,
+            guide_mean=guide_mean,
+        )
+        noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=x.dtype)
+        c_b = as_scale_tensor(noise_scale, batch=b, like=step.eps_quadratic)
+        log_w_k: float | torch.Tensor = 0.0
+        if bool((c_b != 1.0).any()):
+            log_w_k = _stat_payload(
+                noise_dof_t * torch.log(c_b)
+                + 0.5 * (1.0 / (c_b * c_b) - 1.0) * step.eps_quadratic,
+            )
+        meta = {
+            "sigma_tm": sigma_k,
+            "sigma_t": sigma_kp1,
+            "t_hat": sigma_k,
+            "noise_var": q_k,
+            "step_scale": 1.0,
+            "center_mean": center_mean,
+            "log_w_k": log_w_k,
+            "noise_scale": (
+                noise_scale if not isinstance(noise_scale, torch.Tensor)
+                else noise_scale.detach()
+            ),
+            "score_scale": (
+                score_scale if not isinstance(score_scale, torch.Tensor)
+                else score_scale.detach()
+            ),
+            "score_linear": _stat_payload(step.linear),
+            "score_quadratic": _stat_payload(step.quadratic),
+            "eps_quadratic": _stat_payload(step.eps_quadratic),
+            "noise_dof": _stat_payload(noise_dof_t),
+            "sampling_solver": str(self.sampling_solver),
+            "tilt_placement": self.tilt_placement,
+        }
+        if guide_mean is not None:
+            mask_3 = mask.unsqueeze(-1)
+            u = guide_mean * mask_3
+            c3 = as_scale_tensor(noise_scale, batch=b, like=x).view(b, 1, 1)
+            meta["guide_log_rn"] = log_rn_increment(
+                u, u + c3 * step.base_eps, (c_b * c_b).to(dtype=x.dtype) * max(q_k, 1e-12),
+            )
+            meta["guide_noise_mean"] = u.detach()
+        return step.x_next, step.base_eps, random_r, random_tr, meta, step.denoised, x
 
     def _single_forward_step_core(
         self,
