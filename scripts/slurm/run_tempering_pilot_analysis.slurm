@@ -82,9 +82,8 @@ for cell in ${CELLS}; do
   if [[ "${AMARO:-1}" == "1" ]]; then
     _step ${PIXI} "${ENVV[@]}" python "${CODE}/scripts/eval_cvs_on_checkpoints.py" "${dir}" \
       --cvs amaro_energy amaro_force_sq amaro_laplacian amaro_virial --device cuda
-    # One band per rung: a pilot rung holds as many walkers as its neighbours.
     _step ${PIXI} "${ENVV[@]}" python "${CODE}/scripts/amaro_boltzmann_report.py" "${dir}" \
-      --beta-bands 16
+      --beta-bands rung
   fi
 done
 

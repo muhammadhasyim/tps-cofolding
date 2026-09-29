@@ -10,7 +10,7 @@ G0    applied drift shift against the configured one   within 3 standard errors
 G1    base rung virial and Stein ratio                 within 5% of 1
 P1    noise-shell and virial temperature per band      within 10% of theory
 P2    temperature of modes softer than the floor       within 10% of theory
-P3    stiff geometry, hottest rung over the base rung  below 1.2
+P3    stiff geometry, hottest rung over the base rung  below 1.2, with a floor on
 P4    lDDT to the base medoid, drop from the base      at most 0.05
 ====  ===============================================  ======================
 
@@ -28,7 +28,18 @@ The functions read the JSON written by ``scripts/tempering_thermometer.py``
 (``shell.json``, ``structure.json``, ``model.json``) and by
 ``scripts/amaro_boltzmann_report.py``. A gate whose report is missing is
 *not measured* (``passed is None``), which leaves the cell incomplete rather
-than passed.
+than passed. G1 and P2 ask for the model's own thermometer: without
+``model.json`` they can fail on what was measured, and cannot pass.
+
+P3 is judged only with a floor on. Without one every mode is heated, bonds
+and angles included, so their ratio is ``1 / beta`` by design; it is reported
+and does not count.
+
+What the gates can and cannot show. G0 checks that a rung was drawn with its
+shift, which is bookkeeping: a sampler whose weights do not describe it still
+passes. Evidence that the weights are exact comes from the reweighting
+identity and from the base rung of a ladder with exchange
+(:mod:`tps_cofolding.evaluation.tps.thermal_ladder_validation`).
 """
 
 from __future__ import annotations
@@ -87,6 +98,9 @@ class Gate:
         Worst reading and the bound it is held against, in the gate's units.
     detail :
         Where the worst reading was taken, and on what evidence.
+    judged :
+        ``False`` for a gate that is reported and does not count toward the
+        cell's verdict.
     """
 
     name: str
@@ -94,6 +108,7 @@ class Gate:
     value: float | None
     bound: float | None
     detail: str
+    judged: bool = True
 
 
 def _not_measured(name: str, bound: float, why: str) -> Gate:
@@ -123,6 +138,29 @@ def _direction(shell: Mapping[str, Any]) -> str:
 
 def _worst(readings: Sequence[tuple[float, str]]) -> tuple[float, str]:
     return max(readings, key=lambda item: item[0])
+
+
+def _needs_model(
+    name: str,
+    value: float,
+    tolerance: float,
+    detail: str,
+    *,
+    has_model: bool,
+) -> Gate:
+    """Verdict of a gate that asks for the model's own thermometer.
+
+    What was measured can fail the gate on its own. It cannot pass it: without
+    a Stein ratio the gate stays not measured.
+    """
+    if value > tolerance:
+        return Gate(name, False, value, tolerance, detail)
+    if not has_model:
+        return Gate(
+            name, None, value, tolerance,
+            f"{detail}; no Stein ratio, model.json is missing",
+        )
+    return Gate(name, True, value, tolerance, detail)
 
 
 def gate_applied_shift(shell: Mapping[str, Any]) -> Gate:
@@ -155,14 +193,14 @@ def gate_base_reads_one(
             readings.append((abs(float(row["virial_temperature"]) - 1.0), "virial"))
     if not readings:
         return _not_measured("G1", tolerance, "no base rung virial")
-    evidence = "virial only"
+    stein = False
     for row in (model or {}).get("rungs", []):
         if not _is_base(row):
             continue
         for probe in row["probes"]:
             if probe.get("stein_ratio") is None:
                 continue
-            evidence = "virial and Stein ratio"
+            stein = True
             readings.append(
                 (
                     abs(float(probe["stein_ratio"]) - 1.0),
@@ -170,7 +208,7 @@ def gate_base_reads_one(
                 ),
             )
     value, where = _worst(readings)
-    return Gate("G1", value <= tolerance, value, tolerance, f"worst: {where} ({evidence})")
+    return _needs_model("G1", value, tolerance, f"worst: {where}", has_model=stein)
 
 
 def _band_label(band: Sequence[float | None]) -> str:
@@ -191,8 +229,13 @@ def gate_noise_temperature(
     the continuum that is ``1 / beta`` inside the band and 1 well below the
     floor for the drift direction, and 1 everywhere for the band-pass
     direction; on a finite schedule it also carries the warm-up. The shell
-    ratio is held against it in every band, the virial too for the drift
-    direction (a band-pass virial averages in the heated resolved modes).
+    ratio is held against it in every band.
+
+    The virial averages every mode, so it is held against that theory only
+    where every mode is at the same temperature: inside the band, along the
+    drift direction. Below the floor the modes softer than the floor keep
+    their heat by design, and along the band-pass direction the resolved
+    modes are heated while the shell is not.
 
     Bands between a third of the floor and the floor are not judged: modes
     about as soft as the floor keep part of their heat there, by an amount
@@ -214,6 +257,8 @@ def gate_noise_temperature(
             if low < floor and float(high) > BELOW_FLOOR * floor:
                 continue
             for kind in kinds:
+                if kind == "virial" and low < floor:
+                    continue
                 measured = row[f"{kind}_by_band"][idx]
                 target = row[f"theory_{kind}_by_band"][idx]
                 if measured is None or target is None:
@@ -264,7 +309,7 @@ def gate_soft_mode_temperature(
             )
     if not readings:
         return _not_measured("P2", tolerance, "no structure report with modes softer than the floor")
-    evidence = "structure only"
+    stein = False
     for row in _judged((model or {}).get("rungs", []), beta_min):
         beta = float(row["beta_scale"])
         if beta > 1.0:
@@ -274,7 +319,7 @@ def gate_soft_mode_temperature(
                 continue
             if float(probe["sigma_probe"]) < STEIN_PROBE * floor:
                 continue
-            evidence = "structure and Stein ratio"
+            stein = True
             expected = 1.0 + (1.0 / beta - 1.0) * float(probe["purity"])
             readings.append(
                 (
@@ -283,7 +328,7 @@ def gate_soft_mode_temperature(
                 ),
             )
     value, where = _worst(readings)
-    return Gate("P2", value <= tolerance, value, tolerance, f"worst: {where} ({evidence})")
+    return _needs_model("P2", value, tolerance, f"worst: {where}", has_model=stein)
 
 
 def _latest_by_beta(amaro: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -311,7 +356,17 @@ def gate_stiff_geometry(
     distances over the base rung's, which is the same question asked of the
     structures alone.
     """
-    del shell
+    judged = _floor(shell) > 0.0
+
+    def _verdict(value: float, detail: str) -> Gate:
+        if not judged:
+            return Gate(
+                "P3", None, value, bound,
+                f"{detail}; reported only, every mode is heated without a floor",
+                judged=False,
+            )
+        return Gate("P3", value < bound, value, bound, detail)
+
     bands = [
         band for band in _latest_by_beta(amaro or {})
         if band.get("t_conf_ratio") is not None
@@ -319,9 +374,8 @@ def gate_stiff_geometry(
     ]
     if bands:
         hottest = min(bands, key=lambda band: float(band["beta_mean"]))
-        value = float(hottest["t_conf_ratio"])
-        return Gate(
-            "P3", value < bound, value, bound,
+        return _verdict(
+            float(hottest["t_conf_ratio"]),
             f"AMARO T_conf ratio, beta {float(hottest['beta_mean']):g}",
         )
     rows = [
@@ -329,7 +383,9 @@ def gate_stiff_geometry(
         if float(row["beta_scale"]) < 1.0 and row.get("bond_variance_ratio") is not None
     ]
     if not rows:
-        return _not_measured("P3", bound, "no AMARO report and no structure report")
+        return Gate(
+            "P3", None, None, bound, "no AMARO report and no structure report", judged=judged,
+        )
     hottest = min(rows, key=lambda row: float(row["beta_scale"]))
     readings = [
         (float(hottest[key]), f"{label} variance ratio")
@@ -337,10 +393,13 @@ def gate_stiff_geometry(
         if hottest.get(key) is not None and math.isfinite(float(hottest[key]))
     ]
     if not readings:
-        return _not_measured("P3", bound, "no AMARO report and no bonded pair in the structures")
+        return Gate(
+            "P3", None, None, bound,
+            "no AMARO report and no bonded pair in the structures", judged=judged,
+        )
     value, where = _worst(readings)
-    return Gate(
-        "P3", value < bound, value, bound,
+    return _verdict(
+        value,
         f"{where}, beta {float(hottest['beta_scale']):g} (no AMARO report; bond and 1-3 "
         "distances instead)",
     )
@@ -407,9 +466,10 @@ def evaluate_cell(
         "direction": _direction(shell),
         "floor": _floor(shell),
         "gates": {gate.name: asdict(gate) for gate in gates},
-        "failed": [gate.name for gate in gates if gate.passed is False],
-        "incomplete": [gate.name for gate in gates if gate.passed is None],
-        "passed": all(gate.passed is True for gate in gates),
+        "failed": [gate.name for gate in gates if gate.judged and gate.passed is False],
+        "incomplete": [gate.name for gate in gates if gate.judged and gate.passed is None],
+        "not_judged": [gate.name for gate in gates if not gate.judged],
+        "passed": all(gate.passed is True for gate in gates if gate.judged),
         "t_keep": fold_kept_up_to(structure),
         "implied_rungs": implied.get("cell_tilt"),
         "path_quadratic": implied.get("cell_tilt_quadratic"),

@@ -76,9 +76,10 @@ def test_stage_one_is_every_chignolin_drift_floor_and_the_control(tmp_path) -> N
         assert exports["RUN_ROOT"] == str(tmp_path / "run_root")
         assert exports["N_ROUNDS"] == exports["CHECKPOINT_INTERVAL"] == "8"
         assert exports["STRUCTURE_DUMP_INTERVAL"] == "1"
-        assert exports["RESUME"] == "never"
-        # One batch holds every walker of the cell: 7 rungs of 256.
-        assert exports["SHOOT_BATCH"] == "1792"
+        # A cell with no checkpoint starts afresh under auto, killed or new.
+        assert exports["RESUME"] == "auto"
+        # One batch holds every walker of the cell, the chignolin budget.
+        assert exports["SHOOT_BATCH"] == "4292"
         assert f"--job-name=tp_{name.removeprefix('oneopes_')}" in call
         assert any(arg.startswith("--output=" + str(tmp_path / "run_root" / "logs")) for arg in call)
 
@@ -112,12 +113,33 @@ def test_no_analysis_job_when_it_is_switched_off(tmp_path) -> None:
     assert not [call for call in calls if call[-1] == str(ANALYSIS)]
 
 
-def test_a_cell_that_already_has_checkpoints_is_not_run_again(tmp_path) -> None:
+def test_a_cell_that_finished_is_not_run_again(tmp_path) -> None:
     done = tmp_path / "run_root" / "outputs" / "tempering_pilot"
-    (done / "oneopes_chignolin_pilot_drift_floor0p1" / "checkpoints").mkdir(parents=True)
+    generation = (
+        done / "oneopes_chignolin_pilot_drift_floor0p1" / "checkpoints"
+        / "step_000000000008-0123456789ab" / "rank_000"
+    )
+    generation.mkdir(parents=True)
+    (generation / "state.pt").write_bytes(b"")
     names = [Path(_exports(call)["YAML"]).stem for call in _cells(_dry_run(tmp_path))]
     assert "oneopes_chignolin_pilot_drift_floor0p1" not in names
     assert len(names) == 4
+
+
+def test_a_cell_whose_job_was_killed_is_run_again(tmp_path) -> None:
+    """Structures are dumped every round under checkpoints/, the checkpoint
+    itself only after the last one. A killed job leaves the first without the
+    second."""
+    killed = tmp_path / "run_root" / "outputs" / "tempering_pilot"
+    dumps = (
+        killed / "oneopes_chignolin_pilot_drift_floor0p1" / "checkpoints"
+        / "step_000000000003" / "structures"
+    )
+    dumps.mkdir(parents=True)
+    (dumps / "all_walkers.npz").write_bytes(b"")
+    names = [Path(_exports(call)["YAML"]).stem for call in _cells(_dry_run(tmp_path))]
+    assert "oneopes_chignolin_pilot_drift_floor0p1" in names
+    assert len(names) == 5
 
 
 def test_an_unknown_cell_is_refused(tmp_path) -> None:

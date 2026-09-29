@@ -860,7 +860,8 @@ class BoltzSamplerCore:
             both = self._call_denoiser(torch.cat([x, x], dim=0), sigmas, batch_size=2 * b)
             denoised, lower = both[:b], both[b:]
         else:
-            denoised = self._call_denoiser(x, sigma_k, batch_size=b)
+            # A compiled graph reuses its output buffer on the next call.
+            denoised = self._call_denoiser(x, sigma_k, batch_size=b).clone()
             lower = self._call_denoiser(x, sigma_kp1, batch_size=b)
         return denoised, float(c_gate) * (denoised - lower) * mask_3
 

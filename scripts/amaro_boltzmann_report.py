@@ -128,12 +128,19 @@ _MELTING_COLUMNS = (
 )
 
 
-def _beta_bands(beta: np.ndarray, n_bands: int) -> list[tuple[str, np.ndarray]]:
-    """``beta == 1`` alone, then equal-count bands from warm to hot."""
+def _beta_bands(beta: np.ndarray, n_bands: int | str) -> list[tuple[str, np.ndarray]]:
+    """``beta == 1`` alone, then bands from warm to hot.
+
+    ``n_bands`` is a count of equal-count bands, which suits ladders of one
+    walker per rung, or ``"rung"`` for one band per distinct ``beta``.
+    """
     base = np.isclose(beta, 1.0)
     out = [("beta=1", base)]
     rest = np.flatnonzero(~base)
-    if rest.size:
+    if rest.size and n_bands == "rung":
+        for value in sorted({round(float(b), 6) for b in beta[rest]}, reverse=True):
+            out.append((f"beta={value:.3f}", ~base & np.isclose(beta, value, atol=1e-6)))
+    elif rest.size:
         order = rest[np.argsort(-beta[rest])]
         for chunk in np.array_split(order, min(int(n_bands), rest.size)):
             mask = np.zeros_like(base)
@@ -194,7 +201,7 @@ def _basins(cvs: np.ndarray, n_bins: int) -> np.ndarray:
 
 
 def report_cell(
-    cell: Path, *, t_ref: float, n_bins: int, min_bin: int, beta_bands: int = 4,
+    cell: Path, *, t_ref: float, n_bins: int, min_bin: int, beta_bands: int | str = 4,
 ) -> dict | None:
     src = cell / "posthoc_cvs"
     files = sorted(src.glob("*.npz"))
@@ -289,6 +296,18 @@ def _plot(rep: dict, path: Path, t_ref: float) -> None:
     plt.close(fig)
 
 
+def _band_count(text: str) -> int | str:
+    if text == "rung":
+        return text
+    try:
+        count = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a count or 'rung'; got {text!r}") from None
+    if count < 1:
+        raise argparse.ArgumentTypeError(f"expected a positive count; got {count}")
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cells", nargs="+", type=Path)
@@ -296,8 +315,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bins", type=int, default=4, help="quantile bins per CV axis for basins")
     ap.add_argument("--min-bin", type=int, default=200, help="minimum samples per reported basin")
     ap.add_argument(
-        "--beta-bands", type=int, default=4,
-        help="equal-count bands of tempered rungs in the by-temperature table",
+        "--beta-bands", type=_band_count, default=4,
+        help="equal-count bands of tempered rungs in the by-temperature table, "
+        "or 'rung' for one band per rung",
     )
     args = ap.parse_args(argv)
     rows = []

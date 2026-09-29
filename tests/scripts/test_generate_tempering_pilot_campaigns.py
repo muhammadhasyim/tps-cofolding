@@ -123,11 +123,17 @@ def test_rungs_are_the_planned_temperature_factors(generator, cells) -> None:
                 assert rung.score_scale == pytest.approx(expected)
 
 
-def test_walker_budget_fits_the_ablation_batch(generator, cells) -> None:
-    chignolin = cells[generator.cell_name("chignolin", "drift", 0.0)]
-    mek1 = cells[generator.cell_name("mek1_fzc", "drift", 0.0)]
-    assert sum(r["n_walkers"] for r in mek1["replicas"]["configs"]) == 148
-    assert sum(r["n_walkers"] for r in chignolin["replicas"]["configs"]) <= 4292
+def test_every_cell_fills_the_walker_budget_of_its_target(generator, cells) -> None:
+    """The ablation budgets are what saturates a GPU; a pilot cell that ran
+    fewer walkers would leave it idle."""
+    budget = {"chignolin": 4292, "mek1_fzc": 148}
+    for name, cfg in cells.items():
+        target = next(t for t in budget if f"_{t}_" in name)
+        walkers = [r["n_walkers"] for r in cfg["replicas"]["configs"]]
+        assert sum(walkers) == budget[target], name
+        # Rungs hold equal shares; the base rung takes the remainder.
+        assert len(set(walkers[1:])) == 1, name
+        assert 0 <= walkers[0] - walkers[1] < len(walkers), name
 
 
 def test_legacy_control_is_the_same_law_written_the_old_way(generator, cells) -> None:

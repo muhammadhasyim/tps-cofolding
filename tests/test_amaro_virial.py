@@ -178,3 +178,24 @@ def test_report_labels_rungs_by_their_recorded_temperature_factor(report, tmp_pa
     assert [b["beta_mean"] for b in bands] == pytest.approx([1.0, 0.8, 0.6])
     for band in bands[1:]:
         assert band["t_conf_ratio"] == pytest.approx(1.0 / band["beta_mean"], rel=0.06)
+
+
+def test_report_can_give_every_rung_its_own_band(report, tmp_path) -> None:
+    """Equal-count bands split a rung or merge two whenever the rungs do not
+    hold one band's worth of walkers each; a gate then reads part of a rung."""
+    cell = tmp_path / "target" / "cell"
+    _write_posthoc(cell, np.random.default_rng(5))
+    path = cell / "posthoc_cvs" / "step_000000000010.npz"
+    data = dict(np.load(path))
+    # Unequal rungs: 600 base walkers, then 900 and 300.
+    data["score_scale"] = np.concatenate(
+        [np.full(600, 1.0), np.full(900, 0.9), np.full(300, 0.8)],
+    )
+    np.savez(path, **data)
+    rep = report.report_cell(cell, t_ref=300.0, n_bins=4, min_bin=200, beta_bands="rung")
+    bands = rep["sources"]["step_000000000010"]["by_beta"]
+    assert [b["label"] for b in bands] == ["beta=1", "beta=0.800", "beta=0.600"]
+    assert [b["n"] for b in bands] == [600, 900, 300]
+    assert report.main([str(cell), "--beta-bands", "rung"]) == 0
+    with pytest.raises(SystemExit):
+        report.main([str(cell), "--beta-bands", "some"])

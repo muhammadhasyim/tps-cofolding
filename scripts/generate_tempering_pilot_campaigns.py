@@ -13,8 +13,10 @@ one cell per (tilt direction, noise floor):
 
 ``oneopes_chignolin_pilot_legacy_control.yaml``
     The all-modes drift cell written the legacy way (``preset: score``, legacy
-    ramp with ``schedule_power: 0``). It samples the same law as its thermal
-    twin and has to read the same temperatures.
+    ramp with ``schedule_power: 0``). It has to read the same temperatures
+    as its thermal twin, from which it differs in the first step only, where
+    the legacy ramp is off. It controls the parametrization, not the old
+    sampler: both run the innovation placement.
 
 Each cell has its own base group because a campaign whose rungs are all
 untempered is routed to the churn kernel, not to stochastic Heun, and would
@@ -41,10 +43,11 @@ TARGETS: dict[str, tuple[float, ...]] = {
     "chignolin": (1.0, 1.25, 0.9, 0.8, 0.7, 0.6, 0.5),
     "mek1_fzc": (1.0, 0.9, 0.8, 0.7, 0.6),
 }
-#: Walkers on (base group, each other group).
-WALKERS: dict[str, tuple[int, int]] = {
-    "chignolin": (256, 256),
-    "mek1_fzc": (36, 28),
+#: Walkers of a cell: the ablation budget of the target, which is what
+#: saturates a GPU. Rungs hold equal shares and the base rung the remainder.
+TOTAL_WALKERS: dict[str, int] = {
+    "chignolin": 4292,
+    "mek1_fzc": 148,
 }
 #: Rounds a cell is run for. Every round redraws every walker, so the
 #: structural thermometers pool ``ROUNDS`` times the walkers of a rung.
@@ -94,10 +97,11 @@ def _base_cell(target: str) -> dict:
 
 
 def _rungs(target: str, kbt: float, key: str, values: tuple[float, ...]) -> list[dict]:
-    base_walkers, hot_walkers = WALKERS[target]
-    rungs: list[dict] = [{"kbt": kbt, "n_walkers": base_walkers}]
+    share = TOTAL_WALKERS[target] // len(values)
+    spare = TOTAL_WALKERS[target] - share * (len(values) - 1)
+    rungs: list[dict] = [{"kbt": kbt, "n_walkers": spare}]
     for value in values[1:]:
-        rungs.append({"kbt": kbt, key: value, "n_walkers": hot_walkers})
+        rungs.append({"kbt": kbt, key: value, "n_walkers": share})
     return rungs
 
 

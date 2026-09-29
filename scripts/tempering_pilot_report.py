@@ -118,9 +118,13 @@ def control_against_twin(root: Path, target: str = "chignolin") -> dict[str, Any
 
 
 def _mark(gate: dict[str, Any]) -> str:
-    if gate["passed"] is None:
+    if gate["value"] is None:
         return "  n/a  "
-    flag = "ok" if gate["passed"] else "FAIL"
+    if gate["passed"] is None:
+        # Read, and either not judged or waiting for a report.
+        flag = "--" if not gate.get("judged", True) else "?"
+    else:
+        flag = "ok" if gate["passed"] else "FAIL"
     return f"{gate['value']:.2f} {flag}".rjust(9)
 
 
@@ -150,6 +154,7 @@ def print_table(cells: list[dict[str, Any]], control: dict[str, Any] | None, ver
     )
     print(f"smallest passing floor on {', '.join(verdict['targets'])} -> {floors}")
     print(f"decision: {verdict['direction']} ({verdict['reason']})")
+    print("ok / FAIL: judged; ?: read, a report is missing; --: read, not judged; n/a: not read")
     print(
         "rungs: ladder rungs the cell's own tilt needs to its hot end; "
         "T keep: hottest T / T0 that holds lDDT within 0.05 of the base rung",

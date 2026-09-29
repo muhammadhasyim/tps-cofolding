@@ -217,9 +217,17 @@ def test_a_cell_the_study_wrote_feeds_the_gate_report(generator, thermometer, tm
     assert (cell["direction"], cell["floor"]) == ("drift", 0.0)
     gates = cell["gates"]
     assert gates["G0"]["passed"] is True
-    for measured in ("G1", "P1", "P2"):
-        assert gates[measured]["passed"] is not None, gates[measured]["detail"]
-        assert gates[measured]["value"] < 0.25, gates[measured]["detail"]
+    assert gates["P1"]["passed"] is not None, gates["P1"]["detail"]
+    for read in ("G1", "P1", "P2"):
+        assert gates[read]["value"] < 0.25, gates[read]["detail"]
+    # The model's own thermometer was not run, so these two cannot pass. On
+    # nine noisy degrees of freedom they may fail on what was measured.
+    for needs_model in ("G1", "P2"):
+        gate = gates[needs_model]
+        assert gate["passed"] is not True
+        if gate["value"] <= gate["bound"]:
+            assert gate["passed"] is None
+            assert "model.json" in gate["detail"]
     # Four unbonded atoms: no covalent geometry to read.
     assert gates["P3"]["passed"] is None
     assert cell["implied_rungs"] >= 2

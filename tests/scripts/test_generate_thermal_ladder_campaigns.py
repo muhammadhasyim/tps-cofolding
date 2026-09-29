@@ -122,6 +122,8 @@ def test_the_ladder_stops_where_the_pilot_melted_and_costs_the_target(
     # One rung fewer would cost more than the target.
     gaps = len(betas) - 1
     assert costs[0] * (gaps / (gaps - 1)) ** 2 > 0.8
+    chignolin = _cells(out)["oneopes_chignolin_thermal_validation"]
+    assert sum(r["n_walkers"] for r in chignolin["replicas"]["configs"]) == 4292
     # Walkers are spread evenly, so every sweep attempts many swaps per pair.
     walkers = [rung["n_walkers"] for rung in cfg["replicas"]["configs"]]
     assert sum(walkers) == 148

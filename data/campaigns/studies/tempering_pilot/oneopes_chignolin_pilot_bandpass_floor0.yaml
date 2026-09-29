@@ -146,22 +146,22 @@ replicas:
   exchange_interval: 0
   configs:
   - kbt: 2.49434
-    n_walkers: 256
+    n_walkers: 614
   - kbt: 2.49434
     beta_scale: 1.25
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     beta_scale: 0.9
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     beta_scale: 0.8
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     beta_scale: 0.7
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     beta_scale: 0.6
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     beta_scale: 0.5
-    n_walkers: 256
+    n_walkers: 613

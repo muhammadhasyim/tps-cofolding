@@ -143,22 +143,22 @@ replicas:
   exchange_interval: 0
   configs:
   - kbt: 2.49434
-    n_walkers: 256
+    n_walkers: 614
   - kbt: 2.49434
     score_scale: 1.125
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     score_scale: 0.95
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     score_scale: 0.9
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     score_scale: 0.85
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     score_scale: 0.8
-    n_walkers: 256
+    n_walkers: 613
   - kbt: 2.49434
     score_scale: 0.75
-    n_walkers: 256
+    n_walkers: 613

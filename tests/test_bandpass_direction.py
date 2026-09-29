@@ -181,6 +181,50 @@ def test_drift_direction_makes_no_extra_call() -> None:
     assert sum(n for n, _sig in mock.calls) == 4
 
 
+class _ReusedOutput(GaussianPosteriorMockDiffusion):
+    """A network that writes every answer into the same buffer.
+
+    A compiled graph does this: the tensor a call returned is overwritten by
+    the next call.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(mode_variance=MODE_VARIANCE)
+        self._buffer: torch.Tensor | None = None
+
+    def preconditioned_network_forward(
+        self, noised_atom_coords, sigma, network_condition_kwargs=None,
+    ):
+        out = super().preconditioned_network_forward(
+            noised_atom_coords, sigma, network_condition_kwargs,
+        )
+        if self._buffer is None or self._buffer.shape != out.shape:
+            self._buffer = torch.empty_like(out)
+        self._buffer.copy_(out)
+        return self._buffer
+
+
+def test_direction_survives_a_network_that_reuses_its_output() -> None:
+    """With a padded batch the two noise levels are two calls."""
+    batch = 2
+    exact = _kernel(mock=GaussianPosteriorMockDiffusion(MODE_VARIANCE))
+    reused = _kernel(mock=_ReusedOutput())
+    for kernel in (exact, reused):
+        kernel.core.compile_batch_pad = batch
+    sigmas = _sigmas(exact)
+    x = exact.core.sample_initial_noise(batch_size=batch)
+    mask_3 = torch.ones(batch, N_ATOMS, 1)
+    want_d, want_dir = exact.core._denoise_with_tilt_direction(
+        x, sigmas[2], sigmas[3], c_gate=1.0, mask_3=mask_3,
+    )
+    got_d, got_dir = reused.core._denoise_with_tilt_direction(
+        x, sigmas[2], sigmas[3], c_gate=1.0, mask_3=mask_3,
+    )
+    assert float(want_dir.abs().max()) > 0.0
+    assert torch.allclose(got_d, want_d)
+    assert torch.allclose(got_dir, want_dir)
+
+
 def _moment(path) -> torch.Tensor:
     terminal = path.trajectory[-1].double()
     centred = terminal - terminal.mean(dim=1, keepdim=True)

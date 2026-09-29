@@ -54,7 +54,7 @@ from tps_cofolding.evaluation.tps.tempering_ramp import swap_acceptance_from_kl 
 OUT = REPO / "data" / "campaigns" / "studies" / "thermal_ladder"
 #: Walkers of a validation cell, spread evenly over its rungs: a sweep
 #: attempts as many swaps per pair of rungs as the smaller of the two holds.
-TOTAL_WALKERS = {"chignolin": 512, "mek1_fzc": 148}
+TOTAL_WALKERS = pilot.TOTAL_WALKERS
 #: Rounds between checkpoints and between structure dumps.
 CADENCE = 25
 HEADER = (

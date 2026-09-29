@@ -299,8 +299,12 @@ preset is run at \(c=1\).
 Pilot cells are unbiased ladders with no exchange, so every rung draws
 independent paths from its own law and the thermometers read it directly.
 One cell per (target, direction, floor), floors 0, 0.1, 0.3 and 1 Å, plus a
-chignolin control written the legacy way (`preset: score`) that has to read
-the same temperatures as its thermal twin. Each cell has its own
+chignolin control written the legacy way (`preset: score`, legacy ramp) that
+has to read the same temperatures as its thermal twin. The control checks the
+parametrization, not the old sampler: it runs the innovation placement, and
+it differs from its twin in the first step, where the legacy ramp is off.
+Cells hold the walker budget of their target (chignolin 4292, mek1 148) in
+equal shares per rung. Each cell has its own
 \(\beta=1\) group, since a campaign whose rungs are all untempered is routed to
 the churn kernel and would not be a base rung for these ladders.
 
@@ -321,18 +325,34 @@ table `outputs/tempering_pilot/pilot_report.json`
 |---|---|---|
 | G0 | applied shift \(\sum L/\sum Q\) against the configured one | within 3 standard errors |
 | G1 | base-rung virial and Stein ratio | within 5% of 1 |
-| P1 | shell and virial temperature per noise band, against the theory on the cell's schedule | within 10%, inside the band and well below the floor |
+| P1 | shell ratio per noise band against the theory on the cell's schedule; the virial too inside the band, drift direction | within 10%, inside the band and well below the floor |
 | P2 | temperature of modes softer than the floor (mode variance, Stein ratio) | within 10% of the floor law |
-| P3 | stiff geometry of the hottest rung over the base rung (AMARO \(T_{\mathrm{conf}}\); bond and 1–3 variance if no AMARO report) | below 1.2 |
+| P3 | stiff geometry of the hottest rung over the base rung (AMARO \(T_{\mathrm{conf}}\); bond and 1–3 variance if no AMARO report) | below 1.2; judged only with a floor on |
 | P4 | lDDT to the base medoid, drop from the base rung | at most 0.05 |
 | P5 | measured \(Q\) and the rungs it implies | reported |
 
 The gates judge rungs with \(\beta\) in \([0.6,1.25]\) (`--beta-min`). A gate
-whose report is missing is *not measured*, which leaves the cell incomplete
-and blocks the decision. **Decision:** the smallest floor that passes every
-gate on both targets; the band-pass direction replaces the drift direction if
-it passes too and needs at most half the rungs on both targets, since it costs
-a third denoiser call per step.
+whose report is missing is *not measured*, which leaves the cell incomplete;
+a cell counts as passed only when every judged gate is measured and passes.
+G1 and P2 ask for the model's own thermometer: without `model.json` they can
+fail on what was measured and cannot pass. P3 is the one gate with a
+fallback, and says which evidence it used.
+
+Three things the gates do on purpose:
+
+- Below the floor P1 reads the shell ratio only. Modes softer than the floor
+  keep their heat there, and the virial averages every mode.
+- P3 does not count at floor 0. With every mode heated, bonds and angles are
+  at \(1/\beta\) by design; the value is reported.
+- G0 checks that a rung was drawn with its shift. That is bookkeeping: a
+  sampler whose weights do not describe it passes G0 too. Evidence that the
+  weights are exact comes from the reweighting identity and from the base
+  rung of a ladder with exchange (§8).
+
+**Decision:** the smallest floor that passes every judged gate on both
+targets; the band-pass direction replaces the drift direction if it passes
+too and needs at most half the rungs on both targets, since it costs a third
+denoiser call per step.
 
 A cell whose hottest judged rung melts fails P4 at any floor. The table shows
 `T keep`, the hottest temperature that still holds the fold; rerun the report
@@ -352,6 +372,11 @@ its walkers evenly over the rungs. It passes when every pair of neighbours
 swaps at a rate inside \([0.15,0.85]\) and within 0.1 of its prediction, and
 the base rung's collective variables are distributed as those of a cell with
 no ladder (Kolmogorov–Smirnov for shape, Brown–Forsythe for spread).
+Of the two, the base rung carries the evidence of exactness. Swap acceptance
+is computed from the same recorded statistics as its prediction, so it agrees
+even for a sampler whose weights are biased; it shows that the ladder is
+spaced as planned. Use a pilot cell as the reference, not the ablation iid
+arm, which ran the churn kernel.
 Round trips are not counted there: nothing persists between rounds to follow.
 
 ## 9. YAML
@@ -385,8 +410,16 @@ replicas:
 - A band gate replaces the legacy ramp: `schedule_power` and
   `tempering_sigma_min` are refused beside it (the latter means the opposite
   of a floor: full tilt *below* it).
-- `tilt_placement`, `tempering_gate` and `tempering_direction` are part of the
-  checkpoint fingerprint.
+- `study.pcn.noise_frame: holder | stored` sets the frame pCN refreshes
+  stored noise in (§4). `holder`, the default, records the direction of every
+  step. `stored` does what ladders did before the setting existed, and is the
+  only frame the legacy placement accepts.
+- `tilt_placement`, `tempering_gate`, `tempering_direction` and the noise
+  frame are part of the checkpoint fingerprint. A manifest without them reads
+  as `legacy_corrector` (stochastic Heun) and `stored`, and a refused resume
+  names the keys that resume the run as it was sampled.
+- The deprecated Boltz reverse-SDE Euler kernel applies the gate and the drift
+  direction only. DeCAF applies neither key and refuses both.
 - `study.structure_dump.mmcif_walkers: 1` writes one mmCIF per snapshot in
   place of one per walker; the npz holds every walker either way.
 
@@ -395,8 +428,9 @@ replicas:
 Checked without a GPU (`tests/`):
 
 - \(T=1/\beta\) within 0.6% on the 200-step schedule for mode variances from
-  \(10^{-3}\) to \(10^{2}\) Å\(^2\) and for \(c=1,\,1.1,\,1.195\) (within 1% for
-  the band-pass direction); the floor laws of both directions.
+  \(10^{-3}\) to \(10^{2}\) Å\(^2\) at \(c=1\) (within 1% for the band-pass
+  direction), and at \(c=1.1\) and \(1.195\) for one mode and one \(\beta\);
+  the floor laws of both directions.
 - The reweighting identity \(\mathbb E_\beta[fW]=\mathbb E_1[f]\) through the
   real stochastic-Heun kernel on a Gaussian mock, and that it fails for the
   legacy placement.

@@ -181,10 +181,18 @@ def test_base_rung_fails_when_the_stein_ratio_is_off() -> None:
     assert "stein" in gate.detail.lower()
 
 
-def test_base_rung_is_judged_on_the_virial_alone_without_a_model_report() -> None:
+def test_base_rung_is_not_measured_without_the_model_report() -> None:
+    """The virial is one of the two thermometers the gate asks for."""
     gate = gate_base_reads_one(_shell(), None)
-    assert gate.passed is True
-    assert "virial only" in gate.detail
+    assert gate.passed is None
+    assert gate.value == pytest.approx(0.0, abs=1e-12)
+    assert "model.json" in gate.detail
+
+
+def test_base_rung_fails_on_the_virial_even_without_the_model_report() -> None:
+    shell = _shell()
+    shell["rungs"][0]["virial_temperature"] = 1.08
+    assert gate_base_reads_one(shell, None).passed is False
 
 
 # --- P1 ----------------------------------------------------------------------
@@ -208,12 +216,25 @@ def test_noise_temperature_fails_when_the_shell_collapses_inside_the_band() -> N
     assert "0.1" in gate.detail and "0.03" in gate.detail
 
 
-def test_noise_temperature_fails_when_heat_survives_well_below_the_floor() -> None:
+def test_noise_temperature_fails_when_the_shell_stays_hot_well_below_the_floor() -> None:
     shell = _shell(0.3)
-    _hot(shell)["virial_by_band"][-1] = 1.3
+    _hot(shell)["shell_by_band"][-1] = 1.3
     gate = gate_noise_temperature(shell)
     assert gate.passed is False
     assert gate.value == pytest.approx(0.3)
+
+
+def test_the_virial_below_the_floor_may_carry_the_heat_of_soft_modes() -> None:
+    """Modes softer than the floor keep their heat by design, and the virial
+    averages every mode: at beta 0.6 with a fifth of the modes soft it reads
+    13% above a stiff mode's theory."""
+    shell = _shell(0.3)
+    _hot(shell)["virial_by_band"][-1] = 1.135
+    _hot(shell)["virial_by_band"][-2] = 1.135
+    assert gate_noise_temperature(shell).passed is True
+    # Inside the band the virial is still judged.
+    _hot(shell)["virial_by_band"][3] = 1.135
+    assert gate_noise_temperature(shell).passed is False
 
 
 def test_noise_temperature_does_not_judge_the_bands_next_to_the_floor() -> None:
@@ -312,7 +333,7 @@ def test_soft_modes_are_the_ones_softer_than_the_floor() -> None:
     structure = _structure(1.0)
     ratios = _hot(structure)["variance_ratio"]
     _hot(structure)["variance_ratio"] = ratios[:1] + [5.0] * (len(SOFTNESS) - 1)
-    assert gate_soft_mode_temperature(_shell(1.0), structure, None).passed is True
+    assert gate_soft_mode_temperature(_shell(1.0), structure, _model(1.0)).passed is True
 
 
 def test_soft_modes_are_not_measured_when_no_mode_is_soft_enough() -> None:
@@ -336,10 +357,18 @@ def test_stein_probes_below_three_floors_are_left_out() -> None:
     assert gate_soft_mode_temperature(_shell(0.3), _structure(0.3), model).passed is True
 
 
-def test_soft_modes_say_when_they_are_judged_without_the_model() -> None:
+def test_soft_modes_are_not_measured_without_the_model_report() -> None:
+    """Mode variances are read from structures; the gate also asks for the
+    model's own thermometer."""
     gate = gate_soft_mode_temperature(_shell(0.3), _structure(0.3), None)
-    assert gate.passed is True
-    assert "structure only" in gate.detail
+    assert gate.passed is None
+    assert "model.json" in gate.detail
+
+
+def test_soft_modes_fail_on_the_structures_even_without_the_model_report() -> None:
+    structure = _structure(0.3)
+    _hot(structure)["variance_ratio"] = [1.0] * len(SOFTNESS)
+    assert gate_soft_mode_temperature(_shell(0.3), structure, None).passed is False
 
 
 # --- P3 ----------------------------------------------------------------------
@@ -381,7 +410,21 @@ def test_stiff_geometry_falls_back_to_bond_and_angle_variance() -> None:
 
 
 def test_stiff_geometry_is_not_measured_without_either_report() -> None:
-    assert gate_stiff_geometry(_shell(), None, None).passed is None
+    gate = gate_stiff_geometry(_shell(), None, None)
+    assert gate.passed is None and gate.judged is True
+
+
+def test_stiff_geometry_is_reported_but_not_judged_without_a_floor() -> None:
+    """All-modes heating heats bonds to 1 / beta by design; holding it to 1.2
+    would rule the option out before the pilot ran."""
+    gate = gate_stiff_geometry(_shell(0.0), _structure(0.0), _amaro((1.0, 1.3, 1.7)))
+    assert gate.judged is False
+    assert gate.passed is None
+    assert gate.value == pytest.approx(1.7)
+    cell = evaluate_cell(_shell(0.0), _structure(0.0), _model(0.0), _amaro((1.0, 1.3, 1.7)))
+    assert cell["passed"] is True
+    assert cell["incomplete"] == [] and cell["failed"] == []
+    assert cell["not_judged"] == ["P3"]
 
 
 # --- P4 ----------------------------------------------------------------------
@@ -422,8 +465,9 @@ def test_a_cell_passes_when_every_gate_does() -> None:
 def test_a_cell_with_an_unmeasured_gate_is_incomplete_not_passed() -> None:
     cell = evaluate_cell(_shell(), None, None, None)
     assert cell["passed"] is False
-    assert cell["incomplete"] == ["P2", "P3", "P4"]
+    assert cell["incomplete"] == ["G1", "P2", "P3", "P4"]
     assert cell["failed"] == []
+    assert cell["not_judged"] == []
 
 
 def _cell(target: str, direction: str, floor: float, passed: bool, rungs: int) -> dict:

@@ -119,8 +119,10 @@ for cell in "${cells[@]}"; do
   out="${OUT_ROOT}/${cell}"
   job="${JOB_PREFIX}_${cell#oneopes_}"
   analysed+=("${cell}")
-  if [[ -d "${out}/checkpoints" ]]; then
-    echo "  skip (has checkpoints) ${cell}"
+  # Structures are dumped under checkpoints/ every round, the checkpoint only
+  # after the last; a killed job leaves the directory without a checkpoint.
+  if compgen -G "${out}/checkpoints/step_*/rank_*/state.pt" >/dev/null; then
+    echo "  skip (finished) ${cell}"
     continue
   fi
   if _queued "${job}"; then
@@ -136,7 +138,7 @@ for cell in "${cells[@]}"; do
     --qos="${QOS}" \
     --time="${TIME_LIMIT}" \
     --output="${RUN_ROOT}/logs/slurm/%x_%j.out" \
-    --export=ALL,RUN_ROOT="${RUN_ROOT}",CODE_ROOT="${CODE_ROOT}",YAML="${yaml}",OUTPUT="${out}",N_ROUNDS="${N_ROUNDS}",CHECKPOINT_INTERVAL="${N_ROUNDS}",STRUCTURE_DUMP_INTERVAL=1,CHECKPOINT_KEEP_LAST=1,RESUME=never,SHOOT_BATCH="${shoot_batch}" \
+    --export=ALL,RUN_ROOT="${RUN_ROOT}",CODE_ROOT="${CODE_ROOT}",YAML="${yaml}",OUTPUT="${out}",N_ROUNDS="${N_ROUNDS}",CHECKPOINT_INTERVAL="${N_ROUNDS}",STRUCTURE_DUMP_INTERVAL=1,CHECKPOINT_KEEP_LAST=1,RESUME=auto,SHOOT_BATCH="${shoot_batch}" \
     "${RUN_SCRIPT}")"
   echo "  ${cell} -> ${jobid}  shoot_batch=${shoot_batch}"
   jobids+=("${jobid}")

@@ -160,7 +160,7 @@ pixi run python scripts/amaro_boltzmann_report.py outputs/ablation_5x11_adaptive
 # a tempered ladder: add the virial, one band per rung
 pixi run python scripts/eval_cvs_on_checkpoints.py <cell> \
     --cvs amaro_energy amaro_force_sq amaro_laplacian amaro_virial
-pixi run python scripts/amaro_boltzmann_report.py <cell> --beta-bands 16
+pixi run python scripts/amaro_boltzmann_report.py <cell> --beta-bands rung
 ```
 
 Tests: `tests/test_amaro_energy.py`, `tests/test_sucos_pocket.py`,
