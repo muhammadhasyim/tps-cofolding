@@ -1,18 +1,19 @@
-"""Widening the OF3 sample axis so OF3p can denoise more than one walker.
+"""Sample-axis layout of the OF3p diffusion-module call.
 
 ``_prepare_diffusion_batch`` builds the batch with a size-1 sample axis, which
-is OpenFold3's own inference layout. The diffusion module then concatenates the
-trunk conditioning -- which *is* expanded to the walker count -- with features
-it recomputes from that batch (``relpos_complex`` reads ``residue_index``,
-``asym_id`` and ``entity_id``). With the batch still at 1, that concatenation
-dies:
+is OpenFold3's own inference layout. The diffusion module concatenates the
+trunk conditioning with features it recomputes from that batch
+(``relpos_complex`` reads ``residue_index``, ``asym_id`` and ``entity_id``), and
+``torch.cat`` does not broadcast -- so the two must share a sample width:
 
     RuntimeError: Sizes of tensors must match except in dimension 4.
     Expected size 2 but got size 1 for tensor number 1 in the list.
 
-so OF3p could only ever denoise one walker per call. The ablation campaign
-requires the same walker count on every method within a target, so this is
-load-bearing rather than an optimisation.
+The sampling path keeps both at width 1 and lets only ``xl_noisy`` carry the
+walkers (:func:`diffusion_conditioning_kwargs`). Widening both to ``m`` also
+works but made ``DiffusionConditioning`` rebuild the ``N_token^2`` pair
+representation ``m`` times per call; that layout survives as
+:func:`widened_diffusion_conditioning_kwargs`, the parity probe's reference.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from tps_cofolding.backends.of3p.sampler_core import OF3pConditioning
 from tps_cofolding.backends.of3p.trunk import (
     diffusion_conditioning_kwargs,
     expand_batch_sample_axis,
+    widened_diffusion_conditioning_kwargs,
 )
 
 N_TOKENS = 5
@@ -136,25 +138,48 @@ def _conditioning() -> OF3pConditioning:
     )
 
 
-@pytest.mark.parametrize("multiplicity", [1, 2, 148])
-def test_conditioning_and_batch_are_widened_together(multiplicity: int) -> None:
-    """The whole failure mode is one being widened without the other."""
-    kwargs = diffusion_conditioning_kwargs(_conditioning(), multiplicity)
+def _widths(kwargs: dict) -> dict[str, int]:
     widths = {
         key: int(kwargs[key].shape[1])
         for key in ("si_input", "si_trunk", "zij_trunk", "token_mask", "atom_mask")
     }
     widths["batch.residue_index"] = int(kwargs["batch"]["residue_index"].shape[1])
-    assert set(widths.values()) == {multiplicity}, widths
+    return widths
 
 
-def test_masks_are_the_widened_batch_entries() -> None:
-    """A mask taken from the un-widened batch would reintroduce the mismatch."""
-    kwargs = diffusion_conditioning_kwargs(_conditioning(), 6)
+def test_sampling_kwargs_keep_every_trunk_tensor_at_width_one() -> None:
+    """Only xl_noisy carries walkers; the pair rep is never replicated."""
+    cond = _conditioning()
+    kwargs = diffusion_conditioning_kwargs(cond)
+    assert set(_widths(kwargs).values()) == {1}, _widths(kwargs)
+    # Handed through, not copied or re-viewed.
+    assert kwargs["zij_trunk"] is cond.z
+    assert kwargs["batch"] is cond.batch
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2, 148])
+def test_widened_reference_widens_conditioning_and_batch_together(
+    multiplicity: int,
+) -> None:
+    """The whole failure mode is one being widened without the other."""
+    kwargs = widened_diffusion_conditioning_kwargs(_conditioning(), multiplicity)
+    assert set(_widths(kwargs).values()) == {multiplicity}, _widths(kwargs)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        diffusion_conditioning_kwargs,
+        lambda cond: widened_diffusion_conditioning_kwargs(cond, 6),
+    ],
+)
+def test_masks_are_the_batch_entries(build) -> None:
+    """A mask taken from a differently sized batch would reintroduce the mismatch."""
+    kwargs = build(_conditioning())
     assert kwargs["token_mask"] is kwargs["batch"]["token_mask"]
     assert kwargs["atom_mask"] is kwargs["batch"]["atom_mask"]
 
 
-def test_conditioning_kwargs_rejects_a_nonpositive_multiplicity() -> None:
+def test_widened_kwargs_reject_a_nonpositive_multiplicity() -> None:
     with pytest.raises(ValueError, match="multiplicity"):
-        diffusion_conditioning_kwargs(_conditioning(), 0)
+        widened_diffusion_conditioning_kwargs(_conditioning(), 0)

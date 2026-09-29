@@ -57,8 +57,6 @@ class FesFakeKernel:
         return TPSPath(trajectory=traj, sigmas=sigmas)
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 def _scalar_cv(x: torch.Tensor) -> torch.Tensor:
@@ -101,7 +99,6 @@ def test_colvar_bias_snapshot_before_opes_update(tmp_path: Path) -> None:
         cv_fn=_scalar_cv,
         init_path=None,
         reshuffle_prob=0.0,
-        reactivity_fn=_always_reactive,
         checkpoint_root=None,
         log_path=None,
         checkpoint_interval=0,
@@ -159,7 +156,6 @@ def test_live_plot_cvs_getter_does_not_pad_1d_to_2d(tmp_path: Path) -> None:
             cv_fn=_scalar_cv,
             init_path=None,
             reshuffle_prob=0.0,
-            reactivity_fn=_always_reactive,
             checkpoint_root=None,
             log_path=None,
             checkpoint_interval=0,
@@ -250,7 +246,6 @@ def test_run_tps_fes_fills_target_cv_samples_from_sample_cvs() -> None:
         n_mc_steps=6,
         opes_bias=opes,
         cv_fn=_2d_cv,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         min_kernels=1,
         cv_x="rg",
@@ -277,7 +272,6 @@ def test_run_mdd_tps_fes_fills_target_cv_samples() -> None:
         n_mc_steps=6,
         opes_bias=opes,
         cv_fn=_2d_cv,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         min_kernels=1,
     )

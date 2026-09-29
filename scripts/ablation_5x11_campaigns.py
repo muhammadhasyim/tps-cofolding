@@ -40,17 +40,33 @@ ABLATION_N_ATOMS: dict[str, int] = {
     "ptsG": 3402,
 }
 MEK1_N_ATOMS = ABLATION_N_ATOMS["mek1"]
-# Largest confirmed L40S shoot-all batch. OF3p: PF0708 ran at 32 and OOM'd at
-# 74 (outputs/profile/of3p_pf0708). Boltz: unclamped chignolin inverse-atom
-# count until the live chignolin sweep reports a tighter OOM.
+# Largest confirmed L40S shoot-all batch. OF3p: 32 before the per-trunk
+# diffusion cache (PF0708 OOM'd at 74, outputs/profile/of3p_pf0708); with the
+# cache a 148-walker PF0708 pCN round peaks at 24.2 GiB allocated / 30.9 GiB
+# reserved on a 46 GiB L40S (outputs/profile/of3p_pf0708_cached_tf32_pcn), so
+# every OF3p cell (<= 148 slots) shoots in one call. Boltz: unclamped chignolin
+# inverse-atom count until the live chignolin sweep reports a tighter OOM.
 ABLATION_VRAM_MAX_WALKERS: dict[str, int] = {
     "boltz": 4292,
-    "of3p": 32,
+    "of3p": 148,
 }
-BOLTZ_SDE_STEPS = 64
+ABLATION_PCN_RHO = 0.8
+OPES_BIAS_METHODS = frozenset({"opes_metad", "opes_explore", "opes_composite"})
+BOLTZ_SDE_STEPS = 200
+# One γ for Metad and Explore; Explore at γ=50 over-repelled r0 from its basin.
+BOLTZ_OPES_BIASFACTOR = 10.0
 OF3P_SDE_STEPS = 200
+BOLTZ_RECYCLING_STEPS = 3
+OF3P_RECYCLING_STEPS = 3
+# TF32 float32 matmuls inside the OF3p denoiser only (Boltz already runs TF32).
+# Set in the shared system block so the iid and TPS arms run the same numerics;
+# parity in outputs/profile/of3p_accel/*_cache_tf32.json.
+OF3P_MATMUL_PRECISION = "high"
+# Shooting-point law for the pCN suffix moves: the EDM training-noise law on
+# the path's own sigma ladder, the same for both model families.
+ABLATION_SHOOT_INDEX_MODE = "edm"
 CHECKPOINT_INTERVAL_ROUNDS = 250
-CHECKPOINT_KEEP_LAST = 12
+CHECKPOINT_KEEP_LAST = 1
 STRUCTURE_DUMP_INTERVAL_ROUNDS = 250
 FES_ESTIMATORS = ["per_replica", "opes", "mbar"]
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
@@ -363,11 +379,147 @@ def dump_cvs_for_boltz_target(target: str, source_doc: Mapping[str, Any]) -> lis
     return [str(name) for name in fes["dump_cvs"]]
 
 
+SIGMA_MIN_FRAC_OF_SIGMA0 = 0.2
+ADAPTIVE_SIGMA_STRIDE_PACE_MULT = 10
+DEFAULT_MEASURED_SIGMA_JSON = Path("data/campaigns/studies/ablation_5x11/derived_sigma0.json")
+
+
+def load_measured_sigma_table(path: Path | None = None) -> dict[str, Any]:
+    """Load per-target ``sigma0`` records written by the derive script."""
+    candidates = [
+        path,
+        DEFAULT_MEASURED_SIGMA_JSON,
+        Path("outputs/ablation_5x11/derived_sigma0.json"),
+    ]
+    for cand in candidates:
+        if cand is None:
+            continue
+        resolved = cand if cand.is_absolute() else Path.cwd() / cand
+        if not resolved.is_file():
+            resolved = Path(__file__).resolve().parents[1] / cand
+        if resolved.is_file():
+            payload = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
+            targets = payload.get("targets") if isinstance(payload, dict) else None
+            return dict(targets or payload)
+    return {}
+
+
+def measured_for_target(
+    table: Mapping[str, Any],
+    target: str,
+) -> dict[str, Any] | None:
+    rec = table.get(target)
+    return dict(rec) if isinstance(rec, Mapping) else None
+
+
+def _as_float_list(value: Any, *, n: int) -> list[float]:
+    if isinstance(value, (list, tuple)):
+        out = [float(v) for v in value]
+    else:
+        out = [float(value)]
+    if not out:
+        out = [0.12]
+    while len(out) < n:
+        out.append(out[-1])
+    return out[:n]
+
+
+def apply_opes_bandwidth_overlay(
+    doc: dict[str, Any],
+    *,
+    measured: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Unpin OPES bandwidth and decouple dump_sigma from the kernel.
+
+    OPES/PLUMED treat ``sigma_min`` as a safety floor below ``sigma^(0)``.
+    Pinning ``sigma_min == sigma == sigma_max`` cancels Silverman shrinkage.
+    When ``measured`` is provided (from the i.i.d. arm) the dump grid is
+    cropped to the sampled box and ``dump_n_bins`` resolves ``sigma0/3``.
+
+    Parameters
+    ----------
+    doc
+        Campaign mapping, mutated in place.
+    measured
+        Optional record with ``sigma0``, ``grid_min``, ``grid_max``, ``n_bins``.
+
+    Returns
+    -------
+    dict
+        The same ``doc`` mapping.
+    """
+    study = doc.setdefault("study", {})
+    fes = study.setdefault("fes", {})
+    dump_sigma = fes.get("dump_sigma")
+    n_dump = max(len(list(fes.get("dump_cvs") or [])), 2)
+    sigma0: list[float] | None = None
+    if measured is not None and measured.get("sigma0"):
+        sigma0 = _as_float_list(measured["sigma0"], n=n_dump)
+        fes["dump_sigma"] = list(sigma0)
+        if measured.get("grid_min") is not None:
+            fes["dump_grid_min"] = _as_float_list(measured["grid_min"], n=n_dump)
+        if measured.get("grid_max") is not None:
+            fes["dump_grid_max"] = _as_float_list(measured["grid_max"], n=n_dump)
+        if measured.get("n_bins") is not None:
+            fes["dump_n_bins"] = [int(v) for v in _as_float_list(measured["n_bins"], n=n_dump)]
+        _retune_model_fes_profiles(fes, measured)
+    elif dump_sigma is not None:
+        sigma0 = _as_float_list(dump_sigma, n=n_dump)
+
+    bias = dict(doc.get("bias") or {})
+    method = str(bias.get("method") or "")
+    if method in OPES_BIAS_METHODS:
+        params = dict(bias.get("params") or {})
+        numeric = sigma0
+        raw = params.get("sigma")
+        if numeric is None and raw not in (None, "ADAPTIVE"):
+            numeric = _as_float_list(raw, n=2)
+        params["sigma"] = "ADAPTIVE"
+        pace = int(bias.get("pace") or params.get("pace") or 1)
+        params["adaptive_sigma_stride"] = max(
+            1, int(ADAPTIVE_SIGMA_STRIDE_PACE_MULT * pace),
+        )
+        if numeric is not None:
+            params["sigma_min"] = [SIGMA_MIN_FRAC_OF_SIGMA0 * s for s in numeric[:2]]
+        params.pop("sigma_max", None)
+        bias["params"] = params
+        doc["bias"] = bias
+    return doc
+
+
+def _retune_model_fes_profiles(fes: dict[str, Any], measured: Mapping[str, Any]) -> None:
+    g_min = measured.get("grid_min")
+    g_max = measured.get("grid_max")
+    n_bins = measured.get("n_bins")
+    sigma0 = measured.get("sigma0")
+    if g_min is None or g_max is None or n_bins is None or sigma0 is None:
+        return
+    gmin = _as_float_list(g_min, n=2)
+    gmax = _as_float_list(g_max, n=2)
+    nb = [int(v) for v in _as_float_list(n_bins, n=2)]
+    sig = _as_float_list(sigma0, n=2)
+    dump_cvs = [str(v) for v in fes.get("dump_cvs") or []]
+    for prof in fes.get("model_fes", {}).get("profiles_1d") or []:
+        cv = str(prof.get("cv") or "")
+        idx = dump_cvs.index(cv) if cv in dump_cvs else 0
+        idx = min(idx, 1)
+        prof["grid_min"] = gmin[idx]
+        prof["grid_max"] = gmax[idx]
+        prof["n_bins"] = nb[idx]
+        prof["sigma"] = sig[idx]
+    for prof in fes.get("model_fes", {}).get("profiles_2d") or []:
+        prof["grid_min"] = list(gmin)
+        prof["grid_max"] = list(gmax)
+        prof["n_bins"] = list(nb)
+        prof["sigma"] = list(sig)
+
+
 def apply_ablation_overlays(
     doc: dict[str, Any],
     *,
     family: str,
     dump_cvs: Sequence[str] | None = None,
+    measured: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stamp the campaign-wide ablation knobs onto an in-memory YAML mapping.
 
@@ -376,8 +528,8 @@ def apply_ablation_overlays(
     doc
         Campaign mapping, mutated in place and returned.
     family
-        ``"boltz"`` (stochastic Heun, 64 steps) or ``"of3p"`` (reverse-SDE
-        Euler, 200 steps).
+        ``"boltz"`` (stochastic Heun, 200 steps, 3 recycles) or ``"of3p"``
+        (reverse-SDE Euler, 200 steps, 3 recycles).
     dump_cvs
         Optional replacement for ``study.fes.dump_cvs``.
 
@@ -395,11 +547,16 @@ def apply_ablation_overlays(
     if family == "boltz":
         rollout["integrator"] = "stochastic_heun"
         rollout["n_sde_steps"] = BOLTZ_SDE_STEPS
+        rollout["recycling_steps"] = BOLTZ_RECYCLING_STEPS
         system["diffusion_steps"] = BOLTZ_SDE_STEPS
+        system["recycling_steps"] = BOLTZ_RECYCLING_STEPS
     elif family == "of3p":
         rollout["integrator"] = "reverse_sde_euler"
         rollout["n_sde_steps"] = OF3P_SDE_STEPS
+        rollout["recycling_steps"] = OF3P_RECYCLING_STEPS
         system["diffusion_steps"] = OF3P_SDE_STEPS
+        system["recycling_steps"] = OF3P_RECYCLING_STEPS
+        system["of3p_matmul_precision"] = OF3P_MATMUL_PRECISION
     else:
         raise ValueError(f"unknown ablation family {family!r}")
     study = doc.setdefault("study", {})
@@ -420,6 +577,31 @@ def apply_ablation_overlays(
     fes["estimators"] = list(FES_ESTIMATORS)
     if dump_cvs is not None:
         fes["dump_cvs"] = list(dump_cvs)
+    bias_method = str((doc.get("bias") or {}).get("method") or "")
+    if bias_method in OPES_BIAS_METHODS:
+        apply_pure_pcn_moves(doc)
+        if family == "boltz":
+            doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
+    apply_opes_bandwidth_overlay(doc, measured=measured)
+    return doc
+
+
+def apply_pure_pcn_moves(doc: dict[str, Any]) -> dict[str, Any]:
+    """Force local moves to suffix pCN only (no reshuffle, no guided pCN).
+
+    Matches the local MEK1 composite pCN pair: ``pcn_prob=1``,
+    ``reshuffle_prob=0``, ``rho=0.8``, ``full_seed=false``, with EDM shooting
+    points. Boltz cells used to get ``shoot_index_mode`` only by inheriting it
+    from the fes_survey parents, which left the OF3p cells on the uniform
+    default; it is stamped here so both families shoot from the same law.
+    """
+    study = doc.setdefault("study", {})
+    study["reshuffle_prob"] = 0.0
+    study["pcn_prob"] = 1.0
+    study["opes_steer_lambda"] = 0.0
+    study["move_schedule"] = "composed"
+    study["shoot_index_mode"] = ABLATION_SHOOT_INDEX_MODE
+    study["pcn"] = {"rho": ABLATION_PCN_RHO, "full_seed": False}
     return doc
 
 
@@ -470,8 +652,7 @@ def apply_single_rung_opes(
     if configs:
         kbt = float(configs[0].get("kbt", kbt))
     doc["replicas"] = _single_rung_replicas(kbt, n_walkers)
-    study = doc.setdefault("study", {})
-    study["move_schedule"] = "composed"
+    apply_pure_pcn_moves(doc)
     return doc
 
 
@@ -507,7 +688,7 @@ def apply_iid_arm(doc: dict[str, Any], *, n_walkers: int = ABLATION_N_WALKERS) -
     study = doc.setdefault("study", {})
     study["reshuffle_prob"] = 1.0
     study["move_schedule"] = "composed"
-    study["tube_prob"] = 0.0
+    study["pcn_prob"] = 0.0
     study["opes_steer_lambda"] = 0.0
     study["cv_be_prob"] = 0.0
     study["particle_gibbs_n"] = 0
@@ -578,6 +759,7 @@ def stamp_composite_ladder(doc: dict[str, Any], *, kernel_method: str) -> dict[s
     fes = study.setdefault("fes", {})
     model_fes = fes.setdefault("model_fes", {})
     model_fes["tempering_mode"] = "score"
+    apply_pure_pcn_moves(doc)
     return doc
 
 

@@ -15,6 +15,7 @@ need explicit atom indices rather than a fixed signature.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ from tps_cofolding.backends.boltz.cv_geometric import (
 )
 
 CVSpec = "str | Mapping[str, Any]"
+
+logger = logging.getLogger(__name__)
 
 # CV names handled directly by this module's parameterized primitives, on
 # top of everything already in cv_factory.SINGLE_CV_NAMES (rg, rmsd,
@@ -159,6 +162,14 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
         ``reference_coords=...`` for ``"rmsd"``).
     """
     cv_type = _spec_type(spec)
+
+    # CVs that need session chemistry (AMARO energy, SuCOS-pocket) are built by
+    # the caller from the live atom table and handed in ready to call.
+    prebuilt: Mapping[str, Callable[[torch.Tensor], torch.Tensor]] | None = (
+        factory_kwargs.pop("prebuilt_cv_fns", None)
+    )
+    if prebuilt is not None and cv_type in prebuilt:
+        return prebuilt[cv_type]
 
     if cv_type == "distance":
         assert isinstance(spec, Mapping)
@@ -294,6 +305,7 @@ def build_multi_cv(
     :func:`tps_cofolding.backends.boltz.cv_factory.make_multi_cv_function`.
     """
     fns = [build_cv(spec, **factory_kwargs) for spec in specs]
+    fallback_warned: list[bool] = []
     if len(fns) == 1:
         fn0 = fns[0]
 
@@ -315,6 +327,18 @@ def build_multi_cv(
         widths = {int(p.shape[0]) for p in flats}
         if len(widths) != 1:
             if coords.dim() == 3 and int(coords.shape[0]) > 1:
+                if not fallback_warned:
+                    fallback_warned.append(True)
+                    scalar = [
+                        spec_name(spec) for spec, p in zip(specs, flats, strict=True)
+                        if int(p.shape[0]) != int(coords.shape[0])
+                    ]
+                    logger.warning(
+                        "CVs %s returned one value for a batch of %d walkers; "
+                        "evaluating the whole CV vector one walker at a time. "
+                        "Make them batch-aware to keep this on one GPU call.",
+                        scalar, int(coords.shape[0]),
+                    )
                 return torch.stack(
                     [_vector(coords[i]) for i in range(int(coords.shape[0]))],
                     dim=0,

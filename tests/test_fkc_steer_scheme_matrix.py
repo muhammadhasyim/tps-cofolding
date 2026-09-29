@@ -33,8 +33,7 @@ from tests.test_composite_oneopes_exchange import (
     _hot_composite,
     _path as _ex_path,
 )
-from tests.test_opes_steer_tube import _opes_with_kernels, _xyz_mean_cv
-from tests.test_tps_loop import _always_reactive
+from tests.test_opes_steer_pcn import _opes_with_kernels, _xyz_mean_cv
 
 
 def _plain_kernel() -> TorchOPESBias:
@@ -73,7 +72,6 @@ def test_lambda_zero_does_not_attach_guide(wrapper: str) -> None:
         bias,
         _cv_fn,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=random.Random(0),
         opes_steer_lambda=0.0,
@@ -95,7 +93,6 @@ def test_cv_tempering_steer_uses_inner_kernel() -> None:
         scaled,
         _cv_fn,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=random.Random(1),
         opes_steer_lambda=0.5,

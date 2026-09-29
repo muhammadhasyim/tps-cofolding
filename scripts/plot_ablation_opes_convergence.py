@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OPES convergence diagnostics for the ablation 5×11 matrix.
 
-Figures per target (under ``outputs/ablation_5x11/convergence_figures/``):
+Figures per target (default under ``outputs/ablation_5x11_adaptive_sigma/convergence_figures/``):
 
 1. **ESS/N vs ensemble extent** — pooled SNIS ``ESS/N`` when including prefixes
    ``r0..k`` (composite / multi-rung) or walkers ``0..w`` (i.i.d. / single-rung).
@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from scripts.ablation_matrix import (
+    ACTIVE_ABLATION_RUN_ROOT,
     BOLTZ_TARGETS,
     METHODS,
     OUTPUT_ROOT,
@@ -45,17 +46,20 @@ from scripts.ablation_matrix import (
     decode_pair,
 )
 from scripts.plot_ablation_5x11_system_fes import (
+    _dump_rows_and_logw,
     _newest_cv_dump_json,
     _shoot_fes,
+    apply_run_root,
     campaign_yaml_for,
     fes_spec_from_campaign,
+    refine_analysis_spec,
 )
 from tps_cofolding.evaluation.tps.oneopes_fes import (
     filter_replica_samples,
     pooled_ess_curve_over_replica_prefix,
     pooled_ess_curve_over_walker_prefix,
 )
-DEFAULT_OUT = OUTPUT_ROOT / "convergence_figures"
+DEFAULT_OUT = ACTIVE_ABLATION_RUN_ROOT / "convergence_figures"
 # Readable board-style typography (classic palette via ``plt.style.use("classic")``).
 FONT_SUPTITLE = 19
 FONT_AXIS_LABEL = 17
@@ -370,13 +374,116 @@ def plot_cv_timeseries(
     return meta
 
 
+def bandwidth_row_for_method(target: str, method: str, spec: Any) -> dict[str, Any] | None:
+    """OPES/Silverman vs campaign sigma for one cell."""
+    cell = decode_pair(target, method)
+    if not cell.output_dir.is_dir():
+        return None
+    try:
+        dump_path, rows, log_w, _dump = _dump_rows_and_logw(cell.output_dir, spec)
+    except (FileNotFoundError, ValueError):
+        return None
+    spec_use, diag = refine_analysis_spec(
+        spec, rows, log_w, bandwidth_rule="opes_silverman",
+    )
+    if diag is None:
+        return None
+    camp = np.asarray(spec.sigma_2d, dtype=np.float64)
+    used = np.asarray(diag.sigma_used, dtype=np.float64)
+    data = np.asarray(diag.sigma0_data, dtype=np.float64)
+    n = max(int(spec_use.n_bins_2d), 1)
+    bin_w = [
+        float(spec_use.grid_x[1] - spec_use.grid_x[0]) / n,
+        float(spec_use.grid_y[1] - spec_use.grid_y[0]) / n,
+    ]
+    return {
+        "method": method,
+        "label": METHOD_LABELS.get(method, method),
+        "step": dump_path.parent.name,
+        "n_eff": float(diag.n_eff),
+        "n_samples": int(diag.n_samples),
+        "sigma_campaign": [float(v) for v in camp],
+        "sigma_data": [float(v) for v in data],
+        "sigma_used": [float(v) for v in used],
+        "sigma_over_data": [
+            float(used[i] / data[i]) if data[i] > 0 else float("nan")
+            for i in range(min(2, used.size, data.size))
+        ],
+        "campaign_over_data": [
+            float(camp[i] / data[i]) if data[i] > 0 else float("nan")
+            for i in range(min(2, camp.size, data.size))
+        ],
+        "bin_width": bin_w,
+        "shrink_factor": float(diag.shrink_factor),
+    }
+
+
+def plot_bandwidth_sanity(target: str, out_path: Path) -> dict[str, Any]:
+    """Table: campaign σ vs data σ vs Silverman σ and analysis bin width."""
+    apply_convergence_plot_style()
+    spec = fes_spec_from_campaign(campaign_yaml_for(target, "iid"))
+    rows: list[dict[str, Any]] = []
+    for method in METHODS:
+        rec = bandwidth_row_for_method(target, method, spec)
+        if rec is not None:
+            rows.append(rec)
+    fig, ax = plt.subplots(figsize=(11.0, 2.4 + 0.38 * max(len(rows), 1)))
+    ax.axis("off")
+    ax.set_title(f"{target}: analysis bandwidth (OPES/Silverman vs campaign)")
+    if not rows:
+        ax.text(0.5, 0.5, "no CV dumps", ha="center", va="center", transform=ax.transAxes)
+    else:
+        col_labels = [
+            "method",
+            "N_eff",
+            "σ_data",
+            "σ_used",
+            "σ_camp / σ_data",
+            "σ_used / σ_data",
+            "bin width",
+        ]
+        table_rows = []
+        for rec in rows:
+            table_rows.append(
+                [
+                    rec["label"],
+                    f"{rec['n_eff']:.0f}",
+                    f"({rec['sigma_data'][0]:.4g},{rec['sigma_data'][1]:.4g})",
+                    f"({rec['sigma_used'][0]:.4g},{rec['sigma_used'][1]:.4g})",
+                    f"({rec['campaign_over_data'][0]:.2f},{rec['campaign_over_data'][1]:.2f})",
+                    f"({rec['sigma_over_data'][0]:.2f},{rec['sigma_over_data'][1]:.2f})",
+                    f"({rec['bin_width'][0]:.4g},{rec['bin_width'][1]:.4g})",
+                ],
+            )
+        table = ax.table(
+            cellText=table_rows,
+            colLabels=col_labels,
+            loc="center",
+            cellLoc="center",
+        )
+        table.auto_set_font_size(False)
+        table.set_fontsize(9)
+        table.scale(1.0, 1.35)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+    meta = {"target": target, "output": str(out_path), "rows": rows}
+    out_path.with_suffix(".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
 def plot_target(target: str, out_dir: Path, **kwargs: Any) -> None:
     ess_path = out_dir / f"{target}_ess_over_n.png"
     ts_path = out_dir / f"{target}_cv_timeseries_r0_r3.png"
+    bw_path = out_dir / f"{target}_bandwidth_sanity.png"
     ess_meta = plot_ess_convergence(target, ess_path, **kwargs)
-    ts_meta = plot_cv_timeseries(target, ts_path)
+    plot_cv_timeseries(target, ts_path)
+    plot_bandwidth_sanity(target, bw_path)
     n_curves = len(ess_meta.get("curves") or [])
-    print(f"{target}: ESS curves={n_curves}  wrote {ess_path.name}  {ts_path.name}")
+    print(
+        f"{target}: ESS curves={n_curves}  "
+        f"wrote {ess_path.name}  {ts_path.name}  {bw_path.name}",
+    )
 
 
 def main() -> None:
@@ -399,7 +506,21 @@ def main() -> None:
         action="store_true",
         help="Only replot targets whose newest CV dump is newer than existing PNGs",
     )
-    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
+    parser.add_argument(
+        "--run-root",
+        type=Path,
+        default=ACTIVE_ABLATION_RUN_ROOT,
+        help=(
+            f"Ablation checkpoint tree (default {ACTIVE_ABLATION_RUN_ROOT}). "
+            f"Legacy: --run-root {OUTPUT_ROOT}"
+        ),
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Figure output directory (default: RUN_ROOT/convergence_figures)",
+    )
     parser.add_argument(
         "--replica-stride",
         type=int,
@@ -413,7 +534,8 @@ def main() -> None:
         help="Subsample walker axis for single-rung methods on ESS plot",
     )
     args = parser.parse_args()
-    out_dir = args.out_dir
+    apply_run_root(args.run_root)
+    out_dir = args.out_dir if args.out_dir is not None else args.run_root / "convergence_figures"
     targets = list(args.targets or [])
     if args.all_boltz:
         targets = list(BOLTZ_TARGETS)

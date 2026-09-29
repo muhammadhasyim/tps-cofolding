@@ -55,7 +55,7 @@ def test_replay_is_explore_with_hero_reshuffle_and_blog_cvs() -> None:
     assert tuple(campaign["bias"]["cvs"]) == BLOG_CVS
     assert "ligand_contacts" not in campaign["bias"]["cvs"]
     assert float(campaign["study"]["reshuffle_prob"]) == 0.5
-    assert float(campaign["study"]["tube_prob"]) == 0.0
+    assert float(campaign["study"]["pcn_prob"]) == 0.0
     assert float(campaign["bias"]["params"]["barrier"]) == 120.0
     assert float(campaign["bias"]["params"]["biasfactor"]) == 50.0
 
@@ -68,7 +68,7 @@ def test_metad_recovery_uses_metad_reshuffle_and_blog_cvs() -> None:
     assert tuple(campaign["bias"]["cvs"]) == BLOG_CVS
     assert "ligand_contacts" not in campaign["bias"]["cvs"]
     assert float(campaign["study"]["reshuffle_prob"]) == 0.5
-    assert float(campaign["study"]["tube_prob"]) == 0.0
+    assert float(campaign["study"]["pcn_prob"]) == 0.0
     assert 10.0 <= float(campaign["bias"]["params"]["biasfactor"]) <= 15.0
     assert 40.0 <= float(campaign["bias"]["params"]["barrier"]) <= 80.0
 

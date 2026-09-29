@@ -19,7 +19,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +67,6 @@ def _count_suffix_calls(n_replicas: int) -> tuple[int, dict]:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
         )

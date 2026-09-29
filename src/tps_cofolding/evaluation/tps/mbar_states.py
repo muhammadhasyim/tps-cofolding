@@ -48,6 +48,7 @@ comes with its own validity condition; see
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
@@ -87,7 +88,33 @@ BiasKbtFn = Callable[[int, np.ndarray], np.ndarray]
 #: ``b``: ``(replica_idx, epoch, cv[N, D]) -> [N]``. This is the correct
 #: cross-evaluator for an ``mw`` ladder with ``bias_sharing="per_group"``,
 #: where each rung's OPES kernels are independent of every other rung's.
+#: A callback whose bias also depends on each sample's path statistics (the
+#: composite multithermal term) may declare a ``rows`` keyword; it then
+#: receives the exact rows behind ``cv``, row for row, after filtering and
+#: burn-in -- see :func:`_evaluate_per_replica_bias`.
 PerReplicaBiasKbtFn = Callable[[int, int, np.ndarray], np.ndarray]
+
+
+def _evaluate_per_replica_bias(
+    fn: PerReplicaBiasKbtFn,
+    replica_idx: int,
+    epoch: int,
+    cv: np.ndarray,
+    samples: Sequence[ReplicaCVSample],
+) -> np.ndarray:
+    """Call ``fn``, handing it ``rows=samples`` when it declares that keyword.
+
+    ``cv`` is built from ``samples`` here, so a callback that pairs each CV row
+    with per-sample data must use these rows; any list it captured earlier may
+    be longer (burn-in) or differently filtered.
+    """
+    try:
+        takes_rows = "rows" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        takes_rows = False
+    if takes_rows:
+        return fn(replica_idx, epoch, cv, rows=samples)
+    return fn(replica_idx, epoch, cv)
 
 
 class MissingPathStatistics(RuntimeError):
@@ -282,7 +309,10 @@ def build_reduced_potential_matrix(
         for idx in rungs:
             for epoch in unique_epochs:
                 values = np.asarray(
-                    per_replica_bias_kbt_fn(idx, epoch, cv), dtype=np.float64,
+                    _evaluate_per_replica_bias(
+                        per_replica_bias_kbt_fn, idx, epoch, cv, samples,
+                    ),
+                    dtype=np.float64,
                 ).reshape(-1)
                 if values.shape[0] != len(samples):
                     raise ValueError(

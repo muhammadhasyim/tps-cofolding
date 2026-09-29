@@ -75,10 +75,25 @@ SINGLE_CV_NAMES: list[str] = [
     "ligand_rho",
     "ligand_theta",
     "ligand_phi",
-    "training_sucos_pocket_qcov",
     "posebusters_pass_fraction",
     POSEBUSTERS_GPU_PASS_FRACTION,
+    # Session-built (tps_cofolding.physics.cv); diagnostic dump CVs.
+    "amaro_energy",
+    "amaro_force_sq",
+    "amaro_laplacian",
+    "sucos_pocket_protein",
+    "sucos_pocket_shape",
+    "sucos_pocket_qcov",
+    "sucos_pocket_ref",
+    "ligand_rmsd_xtal",
+    "lddt_pli_xtal",
 ]
+
+# Replaced by the GPU SuCOS-pocket CVs (tps_cofolding.physics.cv.sucos_pocket);
+# the scorer module this name needed was never part of the repository.
+RETIRED_CV_NAMES: dict[str, str] = {
+    "training_sucos_pocket_qcov": "sucos_pocket_protein (or sucos_pocket_shape)",
+}
 
 
 def bias_cv_string_needs_topo_early(bias_cv_raw: str, list_posebusters_cvs: bool) -> bool:
@@ -86,7 +101,7 @@ def bias_cv_string_needs_topo_early(bias_cv_raw: str, list_posebusters_cvs: bool
     if list_posebusters_cvs:
         return True
     low = bias_cv_raw.lower()
-    for key in ("openmm", "ligand_", "pocket_plddt", "funnel_", "training_sucos", "posebusters"):
+    for key in ("openmm", "ligand_", "pocket_plddt", "funnel_", "posebusters"):
         if key in low:
             return True
     return False
@@ -109,6 +124,14 @@ _FKC_NON_DIFFERENTIABLE_CVS: frozenset[str] = frozenset(
         "openmm_energy",
         "ligand_hbonds",
         "pocket_plddt",
+        # AMARO NNP diagnostics: dump-only, never a bias direction.
+        "amaro_energy",
+        "amaro_force_sq",
+        "amaro_laplacian",
+        # Index of the dominant memorised pose: piecewise constant.
+        "sucos_pocket_ref",
+        # Thresholded distance agreement: zero gradient almost everywhere.
+        "lddt_pli_xtal",
     }
 )
 """CV types that are NOT autograd-differentiable and must not be used as FKC
@@ -140,7 +163,6 @@ def cv_names_require_topo_npz(cv_names: list[str]) -> bool:
         "ligand_rho",
         "ligand_theta",
         "ligand_phi",
-        "training_sucos_pocket_qcov",
         "posebusters_pass_fraction",
     }
     if static & set(cv_names):
@@ -162,7 +184,6 @@ def make_cv_function(
     pocket_radius: float = 6.0,
     contact_r0: float = 3.5,
     hbond_cutoff: float = 3.5,
-    skrinjar_context: tuple | None = None,
     posebusters_context: dict | None = None,
     backbone_indices: "torch.Tensor | None" = None,
     funnel_anchor: np.ndarray | torch.Tensor | None = None,
@@ -232,7 +253,24 @@ def make_cv_function(
     def _cv_rg(coords: torch.Tensor) -> torch.Tensor:
         return radius_of_gyration_from_coords(coords, atom_mask)
 
+    e2e_ends: list[tuple[int, int] | None] = []
+
     def _cv_end_to_end(coords: torch.Tensor) -> torch.Tensor:
+        if coords.dim() == 3 and int(coords.shape[0]) > 1:
+            # Batched walkers: a scalar here would push the whole dump vector
+            # onto build_multi_cv's per-walker loop. The masked end points are
+            # fixed, so resolve them once and index every walker with them.
+            if not e2e_ends:
+                if atom_mask is not None:
+                    m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+                    kept = torch.nonzero(m.bool()).reshape(-1).tolist()
+                else:
+                    kept = list(range(int(coords.shape[1])))
+                e2e_ends.append((kept[0], kept[-1]) if len(kept) >= 2 else None)
+            ends = e2e_ends[0]
+            if ends is None:
+                return torch.zeros(coords.shape[0], device=coords.device, dtype=coords.dtype)
+            return torch.linalg.norm(coords[:, ends[0]] - coords[:, ends[1]], dim=-1)
         x = coords[0] if coords.dim() == 3 else coords
         if atom_mask is not None:
             m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
@@ -523,18 +561,17 @@ def make_cv_function(
         if cv_type == "ligand_theta":
             return make_ligand_theta_cv(cv_type, indexer)
         return make_ligand_phi_cv(cv_type, indexer)
-    if cv_type == "training_sucos_pocket_qcov":
-        if skrinjar_context is None:
-            raise ValueError(
-                "--bias-cv training_sucos_pocket_qcov requires Skrinjar scorer "
-                "context (internal error: skrinjar_context is None)."
-            )
-        from tps_cofolding.backends.boltz.collective_variables import (  # noqa: PLC0415
-            make_training_sucos_pocket_qcov_traj_fn,
+    if cv_type in RETIRED_CV_NAMES:
+        raise ValueError(
+            f"CV {cv_type!r} was retired; use {RETIRED_CV_NAMES[cv_type]} with "
+            "study.sucos.bundle (scripts/build_sucos_reference_bundle.py)",
         )
-
-        scorer, structure, n_struct = skrinjar_context
-        return make_training_sucos_pocket_qcov_traj_fn(scorer, structure, int(n_struct))
+    if cv_type.startswith(("amaro_", "sucos_pocket_")) or cv_type.endswith("_xtal"):
+        raise ValueError(
+            f"CV {cv_type!r} needs the sampler session's atom chemistry; it is "
+            "built by tps_cofolding.physics.cv.session_cvs through the study CV "
+            "builder, not by make_cv_function",
+        )
     if cv_type == "posebusters_pass_fraction":
         if posebusters_context is None or posebusters_context.get("evaluator") is None:
             raise ValueError(
@@ -597,7 +634,6 @@ def make_multi_cv_function(
     pocket_radius: float = 6.0,
     contact_r0: float = 3.5,
     hbond_cutoff: float = 3.5,
-    skrinjar_context: tuple | None = None,
     posebusters_context: dict | None = None,
     backbone_indices: "torch.Tensor | None" = None,
     funnel_anchor: np.ndarray | torch.Tensor | None = None,
@@ -672,7 +708,6 @@ def make_multi_cv_function(
                 pocket_radius=pocket_radius,
                 contact_r0=contact_r0,
                 hbond_cutoff=hbond_cutoff,
-                skrinjar_context=skrinjar_context if name == "training_sucos_pocket_qcov" else None,
                 posebusters_context=(
                     posebusters_context
                     if name in ("posebusters_pass_fraction", POSEBUSTERS_GPU_PASS_FRACTION)

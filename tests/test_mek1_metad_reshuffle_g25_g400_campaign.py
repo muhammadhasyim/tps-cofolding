@@ -58,7 +58,7 @@ def test_reshuffle_metad_is_unguided_shoot_plus_reshuffle(name: str) -> None:
         float(old["study"]["reshuffle_prob"])
     )
     assert float(study.get("cv_be_prob", 0.0)) == 0.0
-    assert float(study["tube_prob"]) == 0.0
+    assert float(study["pcn_prob"]) == 0.0
     assert float(study.get("opes_steer_lambda", 0.0)) == 0.0
     assert "particle_gibbs_n" not in study
     assert campaign["rollout"]["integrator"] == "stochastic_heun"

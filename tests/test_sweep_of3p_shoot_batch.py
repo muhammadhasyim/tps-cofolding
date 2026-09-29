@@ -56,6 +56,34 @@ def test_the_fastest_surviving_batch_is_recommended() -> None:
     assert recommend(rows)["shoot_batch"] == 32
 
 
+def test_largest_saturated_batch_wins_when_wall_does_not_regress() -> None:
+    """Saturation prefers the biggest batch that stays within 5% of the fastest."""
+    rows = [_row(32, 400.0), _row(74, 410.0), _row(148, 418.0)]
+    assert recommend(rows)["shoot_batch"] == 148
+
+
+def test_wall_regression_caps_the_recommended_batch() -> None:
+    rows = [_row(32, 400.0), _row(74, 410.0), _row(148, 500.0)]
+    assert recommend(rows)["shoot_batch"] == 74
+
+
+def test_unsaturated_fast_batch_loses_to_saturated_larger_batch() -> None:
+    rows = [
+        _row(8, 200.0, gpu_busy_fraction=0.40),
+        _row(148, 500.0, gpu_busy_fraction=0.95),
+    ]
+    assert recommend(rows)["shoot_batch"] == 148
+
+
+def test_when_nothing_is_saturated_highest_busy_then_largest_non_regressing() -> None:
+    rows = [
+        _row(32, 300.0, gpu_busy_fraction=0.70),
+        _row(74, 308.0, gpu_busy_fraction=0.70),
+        _row(148, 600.0, gpu_busy_fraction=0.60),
+    ]
+    assert recommend(rows)["shoot_batch"] == 74
+
+
 def test_an_oom_brackets_the_range_instead_of_ending_the_sweep() -> None:
     """A size that does not fit is a measurement, not a crash."""
     rows = [
@@ -112,7 +140,7 @@ def test_temporary_environment_restores_previous_values(
 
 @pytest.mark.parametrize(
     ("mode", "compile_flag", "compile_pad"),
-    [("eager", "0", ""), ("compiled", "1", "148")],
+    [("eager", "0", ""), ("compiled", "1", "148"), ("campaign", "", "148")],
 )
 def test_candidate_uses_one_static_batch_shape(
     mode: str,

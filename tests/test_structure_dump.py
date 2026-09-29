@@ -38,7 +38,7 @@ from tps_cofolding.io.all_atom_topology import AllAtomTopology
 from tps_cofolding.io.boltz_npz_export import load_topo
 from tps_cofolding.physics.openmm.boltz_pdb import boltz_coords_to_mmcif_string
 
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _compat(**overrides: object) -> CompatibilitySpec:
@@ -305,7 +305,6 @@ def test_six_rounds_at_interval_two_dump_three_all_walker_snapshots(
             kernel,
             _terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=rng,
             collect_replica0_interval=1000,
             record_terminal_clash_count=False,
@@ -354,7 +353,6 @@ def test_structure_dump_cadence_is_independent_of_replica0_collect(
             kernel,
             _terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=rng,
             collect_replica0_interval=1000,
             record_terminal_clash_count=False,

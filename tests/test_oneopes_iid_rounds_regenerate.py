@@ -95,8 +95,6 @@ def _cv(terminal: torch.Tensor) -> torch.Tensor:
     return terminal.reshape(terminal.shape[0], -1)[:, :1].to(torch.float64)
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 def _unbiased_state(kernel: _StampingKernel):
@@ -117,7 +115,6 @@ def _round(state, kernel: _StampingKernel, mc_step: int, *, reshuffle_prob: floa
         kernel=kernel,
         cv_fn=_cv,
         exchange_interval=0,
-        reactivity_fn=_always_reactive,
         rng=random.Random(1234 + mc_step),
         reshuffle_prob=reshuffle_prob,
     )
@@ -231,7 +228,6 @@ def test_the_cv_streams_still_fill_without_a_bias() -> None:
             kernel=kernel,
             cv_fn=_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(99 + mc_step),
             reshuffle_prob=1.0,
             collect_replica0_interval=1,

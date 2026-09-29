@@ -80,7 +80,6 @@
 \State $k \sim \op{Unif}\{\lceil\phi(L{-}1)\rceil,\dots,L{-}1\}$ \Comment{shoot point}
 \State $\Xp_{\mathrm{s}} \gets \op{ForwardShoot}(x_k,k)$ \Comment{fresh-noise Heun $\sigma_k{\to}\sigma_L$}
 \State $\Xp' \gets (x_0,\dots,x_{k-1})\oplus\Xp_{\mathrm{s}}$ \Comment{splice}
-\State \textbf{if} $\lnot\op{Reactive}(\Xp')\lor\lnot\op{InBasin}(x_L')$: \Return $\Xp,\textsc{f}$ \Comment{$\sigma$ $A{\to}B$; basin opt.}
 \State $\log a \gets -\beta\,[\bias(\cv(x_L')) - \bias(\cv(x_L))]$ \Comment{OPES only (no $U$)}
 \Statex {\footnotesize\itshape\color{gray}$\triangleright$\,pathwise\_mh: add $\Delta\log q+\Delta\log K$}
 \State $a \gets [\,\log\op{rand}() < \log a\,]$ \Comment{$\accept$}

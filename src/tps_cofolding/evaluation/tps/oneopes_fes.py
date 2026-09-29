@@ -39,6 +39,12 @@ __all__ = [
     "pooled_fes_out_path",
     "resolve_fes_estimators",
     "resolve_pooling_policy",
+    "CompositeReplicaEssCut",
+    "choose_replica_max_from_ess_curve",
+    "max_replica_idx_for_pooled_ess",
+    "pooled_ess_curve_over_replica_prefix",
+    "pooled_ess_curve_over_walker_prefix",
+    "pooled_ess_over_n_from_log_weights",
     "reweight_ess_summary",
     "reweight_log_weights_for_samples",
     "reweight_log_weights_pooled",
@@ -293,11 +299,14 @@ def _reweight_mode_label(rows: Sequence[ReplicaCVSample]) -> str:
 def should_normalize_per_replica(tempering_mode: str | None) -> bool:
     """Whether pooling across rungs needs each replica's mass equalized.
 
-    True for every mode in :data:`PATH_TEMPERING_MODES`. Those rungs sample
-    different path laws, so their weights carry rung-specific normalization
-    offsets that would otherwise let one rung own the pooled estimate. Modes
-    that differ only through the bias share a single law and must not be
-    renormalized, which would discard their real relative weights.
+    Per-walker (per-replica) SNIS is the primary FES estimator: it is
+    consistent on the frozen-head timescale. The pooled number is kept as a
+    head-mixing diagnostic. True for every mode in
+    :data:`PATH_TEMPERING_MODES`. Those rungs sample different path laws, so
+    their weights carry rung-specific normalization offsets that would
+    otherwise let one rung own the pooled estimate. Modes that differ only
+    through the bias share a single law and must not be renormalized, which
+    would discard their real relative weights.
     """
     return tempering_mode in PATH_TEMPERING_MODES
 
@@ -620,6 +629,188 @@ def reweight_ess_summary(
     }
 
 
+def pooled_ess_over_n_from_log_weights(log_weights: np.ndarray) -> float:
+    """ESS/N on finite pooled SNIS log-weights (``-inf`` rows excluded)."""
+    logw = np.asarray(log_weights, dtype=np.float64).reshape(-1)
+    finite = np.isfinite(logw) & (logw > -1e300)
+    kept = logw[finite]
+    if kept.size == 0:
+        return float("nan")
+    shifted = kept - float(np.max(kept))
+    weights = np.exp(np.clip(shifted, -700.0, 0.0))
+    ess = effective_sample_size_np(weights)
+    return float(ess / float(kept.size))
+
+
+def choose_replica_max_from_ess_curve(
+    curve: Sequence[tuple[int, float]],
+    *,
+    ess_min: float,
+) -> int:
+    """Largest replica index ``k`` with ``ess_over_n >= ess_min`` on prefix r0..k."""
+    floor = float(ess_min)
+    best = 0
+    for replica_max, ess_over_n in curve:
+        if np.isfinite(ess_over_n) and float(ess_over_n) >= floor:
+            best = int(replica_max)
+    return best
+
+
+@dataclass(frozen=True)
+class CompositeReplicaEssCut:
+    """Inclusive replica cap chosen by pooled ESS/N on ladder prefixes."""
+
+    replica_idx_max: int
+    ess_over_n: float
+    ess_min: float
+    hard_max_replica_idx: int | None
+    curve: tuple[tuple[int, float, int], ...]  # k, ess/n, n_finite_weights
+
+
+def pooled_ess_curve_over_replica_prefix(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    policy: str,
+    tempering_mode: str | None = None,
+    bias_scale_by_replica: Mapping[int, float] | None = None,
+    burnin_fraction: float = 0.0,
+    hard_max_replica_idx: int | None = None,
+    stride: int = 1,
+) -> tuple[tuple[int, float, int], ...]:
+    """Pooled SNIS ``ESS/N`` after including rungs ``r0`` through ``r_k`` (inclusive).
+
+    Each point is ``(max_replica_idx, ess_over_n, n_finite_weights)``. ``stride``
+    subsamples the ladder for cheaper sweeps (always includes the final rung).
+    """
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return ()
+    ladder_max = max(int(row.replica_idx) for row in rows)
+    search_max = ladder_max
+    if hard_max_replica_idx is not None:
+        search_max = min(search_max, int(hard_max_replica_idx))
+    step = max(1, int(stride))
+    ks = list(range(0, search_max + 1, step))
+    if ks[-1] != search_max:
+        ks.append(search_max)
+
+    curve_points: list[tuple[int, float, int]] = []
+    for k in ks:
+        prefix = [row for row in rows if int(row.replica_idx) <= k]
+        if not prefix:
+            continue
+        log_w = reweight_log_weights_pooled(
+            prefix,
+            kbt0=float(kbt0),
+            policy=str(policy),
+            tempering_mode=tempering_mode,
+            bias_scale_by_replica=bias_scale_by_replica,
+            burnin_fraction=float(burnin_fraction),
+        )
+        finite = np.isfinite(log_w) & (log_w > -1e300)
+        n_fin = int(np.count_nonzero(finite))
+        ess_n = pooled_ess_over_n_from_log_weights(log_w)
+        curve_points.append((k, ess_n, n_fin))
+    return tuple(curve_points)
+
+
+def pooled_ess_curve_over_walker_prefix(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    policy: str,
+    tempering_mode: str | None = None,
+    bias_scale_by_replica: Mapping[int, float] | None = None,
+    burnin_fraction: float = 0.0,
+    stride: int = 1,
+) -> tuple[tuple[int, float, int], ...]:
+    """Pooled ``ESS/N`` vs inclusive max ``walker_idx`` (i.i.d. / single-rung parity).
+
+    Points are ``(max_walker_idx, ess_over_n, n_finite_weights)``.
+    """
+    rows = filter_replica_samples(samples)
+    if not rows:
+        return ()
+    walker_max = max(int(row.walker_idx) for row in rows)
+    step = max(1, int(stride))
+    ws = list(range(0, walker_max + 1, step))
+    if ws[-1] != walker_max:
+        ws.append(walker_max)
+
+    curve_points: list[tuple[int, float, int]] = []
+    for w_max in ws:
+        prefix = [row for row in rows if int(row.walker_idx) <= w_max]
+        if not prefix:
+            continue
+        log_w = reweight_log_weights_pooled(
+            prefix,
+            kbt0=float(kbt0),
+            policy=str(policy),
+            tempering_mode=tempering_mode,
+            bias_scale_by_replica=bias_scale_by_replica,
+            burnin_fraction=float(burnin_fraction),
+        )
+        finite = np.isfinite(log_w) & (log_w > -1e300)
+        n_fin = int(np.count_nonzero(finite))
+        ess_n = pooled_ess_over_n_from_log_weights(log_w)
+        curve_points.append((w_max, ess_n, n_fin))
+    return tuple(curve_points)
+
+
+def max_replica_idx_for_pooled_ess(
+    samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
+    *,
+    kbt0: float,
+    policy: str,
+    tempering_mode: str | None = None,
+    bias_scale_by_replica: Mapping[int, float] | None = None,
+    burnin_fraction: float = 0.0,
+    ess_min: float = 0.1,
+    hard_max_replica_idx: int | None = None,
+) -> CompositeReplicaEssCut:
+    """Grow r0..k until adding the next rung would drop pooled ESS/N below ``ess_min``.
+
+    Returns the **largest** prefix index with ``ESS/N >= ess_min`` (always at least
+    r0). ``hard_max_replica_idx`` caps the search (plot boards default r9).
+    """
+    curve_points = list(
+        pooled_ess_curve_over_replica_prefix(
+            samples,
+            kbt0=float(kbt0),
+            policy=str(policy),
+            tempering_mode=tempering_mode,
+            bias_scale_by_replica=bias_scale_by_replica,
+            burnin_fraction=float(burnin_fraction),
+            hard_max_replica_idx=hard_max_replica_idx,
+            stride=1,
+        ),
+    )
+    if not curve_points:
+        return CompositeReplicaEssCut(
+            replica_idx_max=0,
+            ess_over_n=float("nan"),
+            ess_min=float(ess_min),
+            hard_max_replica_idx=hard_max_replica_idx,
+            curve=(),
+        )
+
+    ess_curve = [(k, e) for k, e, _n in curve_points]
+    chosen = choose_replica_max_from_ess_curve(ess_curve, ess_min=float(ess_min))
+    chosen_ess = float("nan")
+    for k, ess_n, _n in curve_points:
+        if k == chosen:
+            chosen_ess = ess_n
+            break
+    return CompositeReplicaEssCut(
+        replica_idx_max=int(chosen),
+        ess_over_n=chosen_ess,
+        ess_min=float(ess_min),
+        hard_max_replica_idx=hard_max_replica_idx,
+        curve=tuple(curve_points),
+    )
+
+
 def compute_samples_reweight_fes_2d(
     samples: Sequence[ReplicaCVSample | Replica0Sample | dict[str, Any]],
     *,
@@ -933,13 +1124,13 @@ def write_pooled_reweight_fes(
     Parameters
     ----------
     estimator :
-        ``"per_replica"`` (default) gives every rung equal total weight; this
-        is the legacy "equal-rung prior" estimator, kept unchanged so runs
-        already in flight keep their exact outputs.
+        ``"per_replica"`` (default; primary) is per-walker SNIS: each walker
+        is self-normalized, then the walker estimates are averaged. The
+        walker-pooled sum is reported alongside as a head-mixing check.
         ``"opes"`` picks the *statistically valid* direct SNIS policy for
         ``bias_sharing`` via :func:`resolve_pooling_policy` (``opes_global``
         for a shared kernel set, ``opes_r0`` for independent per-group
-        kernels) -- use this instead of ``"per_replica"`` for new analysis.
+        kernels).
         ``"mbar"`` solves the multi-state estimator over ``(rung, epoch)``
         states instead; see
         :mod:`tps_cofolding.evaluation.tps.mbar_states`.
@@ -1094,17 +1285,36 @@ def per_replica_composite_bias_kbt_fn(
 ):
     """Cross-evaluate each rung's local kernel + multithermal at every sample.
 
-    ``composites`` is ``replica_idx -> CompositeOpesBias``. Closed over
-    ``samples`` so each row's path sums can be rescored under that rung's
-    ``(gamma, c)``. Signature matches :data:`PerReplicaBiasKbtFn`.
+    ``composites`` is ``replica_idx -> CompositeOpesBias``. The multithermal
+    term rescored each row's path sums under that rung's ``(gamma, c)``, so
+    every CV row must be paired with *its own* sample. MBAR passes the rows it
+    actually used (after filtering and burn-in) as ``rows``; ``samples`` is
+    only the fallback for a direct call. Signature matches
+    :data:`PerReplicaBiasKbtFn`.
     """
 
-    def _fn(replica_idx: int, epoch: int, cv: np.ndarray) -> np.ndarray:
+    def _fn(
+        replica_idx: int,
+        epoch: int,
+        cv: np.ndarray,
+        rows: Sequence[ReplicaCVSample] | None = None,
+    ) -> np.ndarray:
         del epoch
         bias = composites[int(replica_idx)]
-        out = np.empty(len(samples), dtype=np.float64)
-        for i, row in enumerate(samples):
-            kernel = float(bias.evaluate_kernel_kbt(cv[i]))
+        used = samples if rows is None else rows
+        # ``cv`` is the (n_samples, n_cv) matrix build_reduced_potential_matrix
+        # assembles; the composite's CVValue contract is float | Tensor, so a
+        # bare numpy row would otherwise read as a scalar and fail on any
+        # multi-CV kernel.
+        cv_rows = torch.as_tensor(np.asarray(cv, dtype=np.float64))
+        if int(cv_rows.shape[0]) != len(used):
+            raise ValueError(
+                f"composite bias callback got {int(cv_rows.shape[0])} CV rows but "
+                f"{len(used)} samples; the rows behind the CV matrix must be passed",
+            )
+        out = np.empty(len(used), dtype=np.float64)
+        for i, row in enumerate(used):
+            kernel = float(bias.evaluate_kernel_kbt(cv_rows[i]))
             out[i] = kernel + float(bias.evaluate_multithermal_kbt(row.stat_sums))
         return out
 

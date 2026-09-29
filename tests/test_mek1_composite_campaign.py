@@ -66,7 +66,7 @@ def test_mek1_composite_metad_steer_yaml() -> None:
     assert doc["bias"]["method"] == "opes_composite"
     study = doc["study"]
     assert float(study["opes_steer_lambda"]) == 0.1
-    assert study["tube_prob"] == 0.0
+    assert study["pcn_prob"] == 0.0
     assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
     assert doc["rollout"]["integrator"] == "stochastic_heun"
 
@@ -80,7 +80,7 @@ def test_mek1_composite_explore_steer_yaml() -> None:
     assert doc["bias"]["params"]["kernel_method"] == "opes_explore"
     study = doc["study"]
     assert float(study["opes_steer_lambda"]) == 0.1
-    assert study["tube_prob"] == 0.0
+    assert study["pcn_prob"] == 0.0
     assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
     assert doc["rollout"]["integrator"] == "stochastic_heun"
 
@@ -98,7 +98,7 @@ def test_mek1_composite_metad_steer_pg_yaml() -> None:
     assert int(study["particle_gibbs_n_hot"]) == 2
     assert float(study["reshuffle_prob"]) == 0.0
     assert study.get("particle_gibbs_resample", "systematic") == "systematic"
-    assert study["tube_prob"] == 0.0
+    assert study["pcn_prob"] == 0.0
     assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
     assert doc["rollout"]["integrator"] == "stochastic_heun"
 
@@ -117,7 +117,7 @@ def test_mek1_composite_explore_steer_pg_yaml() -> None:
     assert int(study["particle_gibbs_n_hot"]) == 2
     assert float(study["reshuffle_prob"]) == 0.0
     assert study.get("particle_gibbs_resample", "systematic") == "systematic"
-    assert study["tube_prob"] == 0.0
+    assert study["pcn_prob"] == 0.0
     assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
     assert doc["rollout"]["integrator"] == "stochastic_heun"
 

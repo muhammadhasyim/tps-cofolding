@@ -18,7 +18,7 @@ from tps_cofolding.backends.boltz.cv_factory import (
 from tps_cofolding.backends.boltz.cv_pose import build_pose_cv_indexer, make_pocket_plddt_cv
 from tps_cofolding.paths import repo_root
 from scripts.generate_stochastic_heun_dense_yamls import (
-    derive_tube_mw_pocket_plddt_campaign,
+    derive_pcn_mw_pocket_plddt_campaign,
     load_dense_campaign,
 )
 
@@ -270,11 +270,11 @@ def test_pocket_plddt_registered_as_factory_cv() -> None:
 
 
 @pytest.mark.parametrize("system", ["mek1", "1a9u"])
-def test_derive_tube_mw_pocket_plddt_is_3d(system: str) -> None:
+def test_derive_pcn_mw_pocket_plddt_is_3d(system: str) -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system=system)
-    derived = derive_tube_mw_pocket_plddt_campaign(dense, system=system, base_walkers=10)
-    assert derived["name"].endswith("_tube_mw_pocket_plddt")
+    derived = derive_pcn_mw_pocket_plddt_campaign(dense, system=system, base_walkers=10)
+    assert derived["name"].endswith("_pcn_mw_pocket_plddt")
     assert derived["bias"]["cvs"] == [
         "ligand_pocket_dist",
         "ligand_contacts",
@@ -290,8 +290,8 @@ def test_derive_tube_mw_pocket_plddt_is_3d(system: str) -> None:
     assert derived["replicas"]["bias_sharing"] == "per_group"
     assert derived["replicas"]["exchange_interval"] == 1
     assert int(derived["replicas"]["configs"][0]["n_walkers"]) == 10
-    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
-    assert derived["study"]["tube"]["alpha"] == pytest.approx(0.0)
+    assert derived["study"]["pcn_prob"] == pytest.approx(1.0)
+    assert derived["study"]["pcn"]["rho"] == pytest.approx(0.0)
     assert derived["bias"]["pace"] == 10
     assert derived["study"]["fes"]["bias_epoch_stride"] == 50
     dump = derived["study"]["fes"]["dump_cvs"]
@@ -307,10 +307,10 @@ def test_derive_tube_mw_pocket_plddt_is_3d(system: str) -> None:
     assert ("ligand_contacts", "pocket_plddt") in planes
 
 
-def test_derive_tube_mw_pocket_plddt_forwards_explicit_global_sharing() -> None:
+def test_derive_pcn_mw_pocket_plddt_forwards_explicit_global_sharing() -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system="mek1")
-    derived = derive_tube_mw_pocket_plddt_campaign(
+    derived = derive_pcn_mw_pocket_plddt_campaign(
         dense, system="mek1", base_walkers=10, bias_sharing="global",
     )
     assert derived["replicas"]["bias_sharing"] == "global"

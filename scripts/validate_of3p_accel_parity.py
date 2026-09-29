@@ -1,11 +1,25 @@
 #!/usr/bin/env python3
 """Numerical parity and speed for the OF3p denoiser acceleration levers.
 
-Loads one real OF3p trunk and A/Bs the denoiser across eager fp32, compiled
-fp32, and compiled bf16 on identical inputs. Parity is the gate: compile must
-be bit-comparable within float32 rounding, and bf16 is only acceptable if the
-*score* it induces stays close enough that the reweighting statistics do not
-move (``docs/oneopes_gpu_profile.md`` set the same bar for Boltz).
+Loads one real OF3p trunk and A/Bs the denoiser on identical inputs. The
+reference arm is the pre-fix call layout (``legacy_wide_fp32``: trunk
+conditioning and batch expanded to every walker, eager float32). The other
+arms, selectable with ``--arms``:
+
+* ``width1_fp32`` -- trunk tensors at sample width 1, uncached;
+* ``cached_fp32`` -- per-trunk conditioning cache
+  (:mod:`tps_cofolding.backends.of3p.diffusion_cache`);
+* ``cached_tf32`` -- the cache plus TF32 float32 matmuls;
+* ``compiled_cached_fp32`` / ``compiled_cached_tf32`` -- the same, compiled;
+* ``compiled_cached_bf16`` -- bf16 autocast (rejected before; off by default).
+
+Parity is the gate: the exact levers (width 1, cache, compile) must match
+within float32 rounding, TF32 gets ``--tf32-score-rtol``, and bf16 is only
+acceptable if the *score* it induces stays close enough that the reweighting
+statistics do not move (``docs/oneopes_gpu_profile.md`` set the same bar for
+Boltz). A batch-invariance probe checks that a walker's output does not
+depend on how many other walkers share its call -- the iid and TPS arms see
+different batch compositions, so this is what keeps them on the same numerics.
 
 Reports the score error rather than only the denoiser error, because the
 reverse-SDE step uses ``s = (D(x) - x) / sigma^2``: at small sigma a modest
@@ -37,6 +51,23 @@ import torch
 
 logger = logging.getLogger("validate_of3p_accel")
 
+#: arm -> (cache_conditioning, compile, matmul_precision, inference dtype name)
+ARM_SETTINGS: dict[str, tuple[bool, bool, str, str | None]] = {
+    "width1_fp32": (False, False, "highest", None),
+    "cached_fp32": (True, False, "highest", None),
+    "cached_tf32": (True, False, "high", None),
+    "compiled_cached_fp32": (True, True, "highest", None),
+    "compiled_cached_tf32": (True, True, "high", None),
+    "compiled_cached_bf16": (True, True, "highest", "bfloat16"),
+}
+ALL_ARMS = tuple(ARM_SETTINGS)
+DEFAULT_ARMS = tuple(a for a in ALL_ARMS if not a.endswith("bf16"))
+
+#: Score-error gates. Eager exact levers only reorder float32 arithmetic;
+#: compile may fuse kernels, so it keeps the budget it was held to before.
+EXACT_EAGER_SCORE_RTOL = 1.0e-5
+EXACT_COMPILED_SCORE_RTOL = 1.0e-4
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
@@ -67,6 +98,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=2.0e-2,
         help="max relative score error accepted for bf16 (default 2%%)",
+    )
+    p.add_argument(
+        "--tf32-score-rtol",
+        type=float,
+        default=2.0e-2,
+        help=(
+            "max relative score error accepted for TF32 arms (default 2%%, the "
+            "reduced-precision drift budget in docs/oneopes_gpu_profile.md)"
+        ),
+    )
+    p.add_argument(
+        "--arms",
+        default=",".join(DEFAULT_ARMS),
+        help=f"comma-separated arms to run after the reference (choices: "
+        f"{', '.join(ALL_ARMS)})",
     )
     p.add_argument(
         "--n-sigma-probes",
@@ -258,14 +304,34 @@ def main(argv: list[str] | None = None) -> int:
         sigmas[-1],
     )
 
+    from tps_cofolding.backends.of3p.trunk import widened_diffusion_conditioning_kwargs
+
     def _call(x_in: torch.Tensor, sigma_in: float) -> torch.Tensor:
         return core.call_denoiser(x_in, sigma_in)
 
-    def _run(name: str, reference: dict[float, torch.Tensor] | None) -> tuple[
-        dict[float, torch.Tensor], dict[str, Any],
-    ]:
+    def _legacy_call(x_in: torch.Tensor, sigma_in: float) -> torch.Tensor:
+        """The pre-fix layout: every trunk tensor expanded to the walker count."""
+        m = int(x_in.shape[0])
+        xl = accel.coords_for_module(x_in).unsqueeze(0)
+        t = torch.full((1, m), float(sigma_in), device=xl.device, dtype=xl.dtype)
+        out = accel.raw_module(
+            xl_noisy=xl,
+            t=t,
+            use_conditioning=True,
+            _mask_trans=True,
+            use_high_precision_attention=True,
+            **widened_diffusion_conditioning_kwargs(core.conditioning, m),
+        )
+        return out.squeeze(0)
+
+    def _run(
+        name: str,
+        call: Any,
+        reference: dict[float, torch.Tensor] | None,
+    ) -> tuple[dict[float, torch.Tensor], dict[str, Any]]:
+        torch.cuda.reset_peak_memory_stats()
         outputs, summary = _probe_arm(
-            _call,
+            call,
             core,
             sigmas,
             int(args.batch),
@@ -273,10 +339,12 @@ def main(argv: list[str] | None = None) -> int:
             repeats=int(args.repeats),
             reference=reference,
         )
+        summary["peak_vram_gib"] = torch.cuda.max_memory_allocated() / 2**30
         logger.info(
-            "%s: %.1f ms/call%s",
+            "%s: %.1f ms/call, peak %.2f GiB%s",
             name,
             summary["ms_per_call"],
+            summary["peak_vram_gib"],
             (
                 ""
                 if reference is None
@@ -286,30 +354,73 @@ def main(argv: list[str] | None = None) -> int:
         )
         return outputs, summary
 
+    def _configure(name: str) -> None:
+        cache, compiled, precision, dtype_name = ARM_SETTINGS[name]
+        accel.set_cache_conditioning(cache)
+        accel.set_matmul_precision(precision)
+        accel.set_inference_dtype(getattr(torch, dtype_name) if dtype_name else None)
+        accel.set_compile(enabled=compiled, mode=args.compile_mode)
+
+    def _batch_invariance(call: Any) -> float:
+        """Worst relative error of walker 0 alone vs inside the full batch."""
+        worst = 0.0
+        for idx, sigma in enumerate((sigmas[0], sigmas[len(sigmas) // 2], sigmas[-1])):
+            generator = torch.Generator(device="cpu").manual_seed(20260927 + idx)
+            x = (
+                torch.randn(
+                    int(args.batch), int(core.conditioning.n_atoms), 3,
+                    generator=generator, dtype=torch.float32,
+                ).to(core.device)
+                * sigma
+            )
+            with torch.no_grad():
+                # Clone before the next call: under reduce-overhead the output
+                # lives in a CUDA-graph pool the next replay may reuse.
+                full = call(x, sigma).clone()
+                alone = call(x[:1].clone(), sigma).clone()
+            worst = max(worst, _relative_error(alone[0], full[0]))
+        return worst
+
+    requested = [a.strip() for a in str(args.arms).split(",") if a.strip()]
+    unknown = sorted(set(requested) - set(ARM_SETTINGS))
+    if unknown:
+        logger.error("unknown arm(s) %s; choices: %s", unknown, ", ".join(ALL_ARMS))
+        return 2
+    if accel.cached_module is None and any(ARM_SETTINGS[a][0] for a in requested):
+        logger.error("no cached module was built; load with cache_conditioning=True")
+        return 2
+
     arms: dict[str, dict[str, Any]] = {}
 
-    # --- eager fp32: the reference -----------------------------------------
+    # --- reference: the pre-fix m-wide layout, eager fp32 --------------------
     accel.set_compile(enabled=False)
     accel.set_inference_dtype(None)
-    reference, arms["eager_fp32"] = _run("eager fp32", None)
-    ms_eager = arms["eager_fp32"]["ms_per_call"]
+    accel.set_matmul_precision("highest")
+    reference, arms["legacy_wide_fp32"] = _run("legacy wide fp32", _legacy_call, None)
+    ms_ref = arms["legacy_wide_fp32"]["ms_per_call"]
 
-    # --- compiled fp32 -----------------------------------------------------
-    graphs_before = diag.cudagraphs_recorded()
-    accel.set_compile(enabled=True, mode=args.compile_mode)
-    _, arms["compiled_fp32"] = _run("compiled fp32", reference)
-    arms["compiled_fp32"]["cudagraphs_recorded_delta"] = (
-        diag.cudagraphs_recorded() - graphs_before
-    )
-
-    # --- compiled bf16 -----------------------------------------------------
-    accel.set_inference_dtype(torch.bfloat16)
-    accel.set_compile(enabled=True, mode=args.compile_mode)
-    _, arms["compiled_bf16"] = _run("compiled bf16", reference)
-
-    for name in ("compiled_fp32", "compiled_bf16"):
+    gates: dict[str, float] = {}
+    for name in requested:
+        _configure(name)
+        graphs_before = diag.cudagraphs_recorded()
+        _, arms[name] = _run(name, _call, reference)
+        arms[name]["cudagraphs_recorded_delta"] = (
+            diag.cudagraphs_recorded() - graphs_before
+        )
         ms = arms[name]["ms_per_call"]
-        arms[name]["speedup_vs_eager"] = ms_eager / ms if ms else float("nan")
+        arms[name]["speedup_vs_legacy"] = ms_ref / ms if ms else float("nan")
+        arms[name]["batch_invariance_rel_err"] = _batch_invariance(_call)
+        cache, compiled, precision, dtype_name = ARM_SETTINGS[name]
+        if dtype_name is not None:
+            gates[name] = float(args.score_rtol)
+        elif precision == "high":
+            gates[name] = float(args.tf32_score_rtol)
+        else:
+            gates[name] = (
+                EXACT_COMPILED_SCORE_RTOL if compiled else EXACT_EAGER_SCORE_RTOL
+            )
+        arms[name]["score_rtol_gate"] = gates[name]
+        arms[name]["parity_ok"] = bool(arms[name]["max_score_rel_err"] < gates[name])
 
     report = {
         "query": str(args.query),
@@ -323,14 +434,6 @@ def main(argv: list[str] | None = None) -> int:
         "compile_status": diag.compile_status(accel),
     }
 
-    # Gates on the WORST sigma, not the mean: the drift error at the fine end
-    # is what would move the sampled ensemble. Compile must be numerically
-    # invisible; bf16 gets a stated budget.
-    compiled_ok = arms["compiled_fp32"]["max_score_rel_err"] < 1.0e-4
-    bf16_ok = arms["compiled_bf16"]["max_score_rel_err"] < float(args.score_rtol)
-    report["compiled_fp32_parity_ok"] = bool(compiled_ok)
-    report["compiled_bf16_parity_ok"] = bool(bf16_ok)
-
     if args.report:
         out_path = Path(args.report)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -338,24 +441,18 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("wrote %s", out_path)
     print(json.dumps(report, indent=2))
 
-    if not compiled_ok:
+    # Gates on the WORST sigma, not the mean: the drift error at the fine end
+    # is what would move the sampled ensemble.
+    failed = [name for name in requested if not arms[name]["parity_ok"]]
+    for name in failed:
         logger.error(
-            "compiled fp32 changed the score beyond float32 rounding "
-            "(max %.3g at sigma %.4g)",
-            arms["compiled_fp32"]["max_score_rel_err"],
-            arms["compiled_fp32"]["worst_sigma"],
+            "%s: score error %.3g at sigma %.4g exceeds its %.3g budget",
+            name,
+            arms[name]["max_score_rel_err"],
+            arms[name]["worst_sigma"],
+            gates[name],
         )
-        return 1
-    if not bf16_ok:
-        logger.warning(
-            "bf16 score error %.3g at sigma %.4g exceeds --score-rtol %.3g; "
-            "do not enable bf16",
-            arms["compiled_bf16"]["max_score_rel_err"],
-            arms["compiled_bf16"]["worst_sigma"],
-            args.score_rtol,
-        )
-        return 1
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -198,6 +198,8 @@ test-cuda = "pytest tests/ -m cuda -q"
 test-parity = "pytest tests/parity/ -m parity -q"
 doctor = "python scripts/doctor.py"
 doctor-multimodel = "python scripts/doctor_multimodel.py"
+gpu-burn = "python scripts/gpu_burn.py"
+gpu-burn-full = "python scripts/gpu_burn.py --target-util 100 --max-vram-mb 0"
 
 [activation.env]
 TPS_COFOLDING_REPO_ROOT = "$PIXI_PROJECT_ROOT"

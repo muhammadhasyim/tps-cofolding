@@ -28,7 +28,7 @@ def test_log_accept_matches_joint_latent_formula() -> None:
     torch.testing.assert_close(got, expected)
 
 
-def test_newton_or_reactivity_failure_is_log_a_neg_inf() -> None:
+def test_newton_or_valid_mask_failure_is_log_a_neg_inf() -> None:
     zeros = torch.zeros(3, dtype=torch.float64)
     ones = torch.ones(3, dtype=torch.float64)
     valid = torch.tensor([True, False, True])

@@ -200,6 +200,77 @@ def test_mismatched_sigma_batch_is_rejected() -> None:
         accel(x_noisy=x, t_hat=torch.tensor([0.1, 0.2]))
 
 
+def test_padded_rows_carry_a_real_sigma() -> None:
+    """The module takes log(t / sigma_data); a zero-sigma pad row is NaN."""
+    accel, _ = _accel(compile_batch_pad=8, compile_batch_buckets=1)
+    sigma = torch.tensor([0.3, 0.7, 1.1])
+    _, padded, real = accel.pad_batch(torch.randn(3, 4, 3), sigma)
+    assert real == 3
+    assert padded.shape == (8,)
+    assert torch.all(padded > 0)
+    torch.testing.assert_close(padded[:3], sigma)
+
+
+def test_shared_sigma_reaches_the_module_at_width_one() -> None:
+    """One sigma per call lets the single conditioning run once, not m times."""
+    accel, _ = _accel(compile_batch_pad=8, compile_batch_buckets=1)
+    sigma = torch.full((8,), 0.4)
+    assert accel.sigma_for_module(sigma, uniform=True).shape == (1, 1)
+    assert accel.sigma_for_module(sigma, uniform=False).shape == (1, 8)
+
+
+def test_matmul_precision_is_scoped_to_the_call() -> None:
+    """TF32 must not leak into the trunk, CVs or bias outside the denoiser."""
+    seen: list[str] = []
+
+    class _Probe(torch.nn.Module):
+        def forward(self, *, xl_noisy, t, **kwargs):
+            del t, kwargs
+            seen.append(torch.get_float32_matmul_precision())
+            return xl_noisy
+
+    before = torch.get_float32_matmul_precision()
+    accel = OF3pDenoiserAccel(_Probe(), OF3pAccelConfig(matmul_precision="high"))
+    accel(x_noisy=torch.randn(2, 4, 3), t_hat=0.5)
+    assert seen == ["high"]
+    assert torch.get_float32_matmul_precision() == before
+
+    accel.set_matmul_precision("highest")
+    accel(x_noisy=torch.randn(2, 4, 3), t_hat=0.5)
+    assert seen[-1] == "highest"
+
+
+def test_unknown_matmul_precision_is_rejected() -> None:
+    with pytest.raises(ValueError, match="matmul_precision"):
+        OF3pAccelConfig(matmul_precision="medium")
+    with pytest.raises(ValueError, match="matmul_precision"):
+        OF3pAccelConfig.from_campaign({"system": {"of3p_matmul_precision": "tf32"}})
+
+
+def test_cached_module_is_used_when_present_and_enabled() -> None:
+    raw, cached = _PureDiffusionModule(), _PureDiffusionModule()
+    accel = OF3pDenoiserAccel(raw, OF3pAccelConfig(), cached_module=cached)
+    assert accel.uses_cached_conditioning
+    assert accel.active_module() is cached
+    assert accel.raw_module is raw
+
+    accel.set_cache_conditioning(False)
+    assert not accel.uses_cached_conditioning
+    assert accel.active_module() is raw
+
+    off = OF3pDenoiserAccel(
+        raw, OF3pAccelConfig(cache_conditioning=False), cached_module=cached,
+    )
+    assert off.active_module() is raw
+
+
+def test_enabling_the_cache_without_a_cached_module_fails() -> None:
+    accel = OF3pDenoiserAccel(_PureDiffusionModule(), OF3pAccelConfig())
+    assert not accel.uses_cached_conditioning
+    with pytest.raises(ValueError, match="no cached module"):
+        accel.set_cache_conditioning(True)
+
+
 # --- config resolution ----------------------------------------------------
 
 
@@ -255,12 +326,26 @@ def test_constructing_the_config_directly_is_not_guarded() -> None:
 
 
 def test_defaults_are_the_current_behaviour() -> None:
-    """An untouched campaign must keep fp32, no compile, high-precision attn."""
+    """An untouched campaign must keep fp32, no compile, high-precision attn.
+
+    The conditioning cache is on by default: it reproduces the uncached call to
+    float32 rounding (tests/test_of3p_diffusion_cache.py). TF32 is opt-in.
+    """
     cfg = OF3pAccelConfig.from_campaign({})
     assert cfg.compile_model is False
     assert cfg.inference_dtype is None
     assert cfg.high_precision_attention is True
     assert cfg.compile_batch_pad is None
+    assert cfg.cache_conditioning is True
+    assert cfg.matmul_precision == "highest"
+
+
+def test_campaign_keys_drive_cache_and_matmul_precision() -> None:
+    cfg = OF3pAccelConfig.from_campaign(
+        {"system": {"of3p_matmul_precision": "high", "of3p_cache_conditioning": False}},
+    )
+    assert cfg.matmul_precision == "high"
+    assert cfg.cache_conditioning is False
 
 
 def test_env_vars_supply_the_batch_pad(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -489,33 +574,51 @@ def test_batch_pad_collapses_a_round_onto_one_compile() -> None:
     """The batch-pad acceptance criterion, as a test rather than a script.
 
     A TPS round presents several batch sizes (walkers left in a shooting
-    group, a trailing partial batch). Without padding each distinct size is a
-    separate Dynamo capture, and enough of them exhaust ``cache_size_limit``
-    and silently drop the denoiser to eager for the rest of the run.
+    group, a trailing partial batch). Without padding, each distinct size
+    once meant a separate static Dynamo capture, and enough of them exhausted
+    ``cache_size_limit`` and silently dropped the denoiser to eager for the
+    rest of the run. Under torch's automatic dynamic shapes (default since
+    ~2.x), Dynamo instead promotes the batch dim to dynamic after the first
+    couple of distinct sizes and reuses one dynamic graph for the rest — so
+    ``recompile_count()`` alone no longer distinguishes padded from unpadded;
+    both converge to a small count. The property that actually matters for
+    ``reduce-overhead`` (CUDA graphs need a fixed shape) is that padding
+    keeps every capture *static*; unpadded relies on Dynamo's dynamic-shape
+    fallback instead. Force that fallback off for the unpadded arm so the
+    comparison exercises real static-shape churn, matching what happens if
+    dynamic shapes are ever disabled or a shape is seen only once.
     """
     from tps_cofolding.backends.boltz import compile_diagnostics as diag
 
     round_batches = (5, 9, 13, 2, 16)
     t = torch.tensor([0.5], device="cuda")
 
-    def _compiles_over_round(**accel_kwargs) -> int:
+    def _compiles_over_round(*, force_static: bool = False, **accel_kwargs) -> int:
         torch._dynamo.reset()
         diag.reset_dynamo_counters()
-        accel = _pure_accel(
-            compile_model=True, compile_mode="reduce-overhead", **accel_kwargs,
-        )
-        accel.to("cuda")
-        with torch.no_grad():
-            for batch in round_batches:
-                out = accel(x_noisy=torch.randn(batch, 8, 3, device="cuda"), t_hat=t)
-                assert out.shape[0] == batch
-        return diag.recompile_count()
+        prior_auto_dynamic = torch._dynamo.config.automatic_dynamic_shapes
+        if force_static:
+            torch._dynamo.config.automatic_dynamic_shapes = False
+        try:
+            accel = _pure_accel(
+                compile_model=True, compile_mode="reduce-overhead", **accel_kwargs,
+            )
+            accel.to("cuda")
+            with torch.no_grad():
+                for batch in round_batches:
+                    out = accel(x_noisy=torch.randn(batch, 8, 3, device="cuda"), t_hat=t)
+                    assert out.shape[0] == batch
+            return diag.recompile_count()
+        finally:
+            torch._dynamo.config.automatic_dynamic_shapes = prior_auto_dynamic
 
     padded = _compiles_over_round(compile_batch_pad=16, compile_batch_buckets=1)
-    unpadded = _compiles_over_round()
+    unpadded = _compiles_over_round(force_static=True)
 
-    # One capture serves the whole round; without padding each distinct batch
-    # size costs its own. The initial compile is itself counted, hence == 1.
+    # One capture serves the whole round; without padding, and without
+    # Dynamo's dynamic-shape fallback papering over it, each distinct batch
+    # size costs its own static capture. The initial compile is itself
+    # counted, hence == 1.
     assert padded == 1, f"expected a single capture, got {padded}"
     assert unpadded > padded, (
         f"padding bought nothing: {unpadded} captures unpadded vs {padded} padded"

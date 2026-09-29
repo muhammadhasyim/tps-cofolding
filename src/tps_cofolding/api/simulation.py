@@ -71,17 +71,12 @@ class Simulation:
         topology: Any,
         system: System,
         integrator: TPSIntegrator,
-        *,
-        reactivity_fn: Any | None = None,
-        basin_fn: Any | None = None,
     ) -> None:
         self.topology = topology
         self.system = system
         self.integrator = integrator
         self.context = Context(system, integrator)
         self.reporters: list[Any] = []
-        self._reactivity_fn = reactivity_fn
-        self._basin_fn = basin_fn
         self._kbt = kbt_from_temperature(integrator.temperature)
         self._bias, self._cv_fn = system._compose(kbt=self._kbt)
         self._rng = random.Random(integrator.seed)
@@ -100,8 +95,6 @@ class Simulation:
             cv_fn=self._cv_fn,
             reshuffle_prob=self.integrator.reshuffle_prob,
             shoot_min_frac=self.integrator.shoot_min_frac,
-            reactivity_fn=self._reactivity_fn,
-            basin_fn=self._basin_fn,
             mc_step_start=self.context._step,
             rng=self._rng,
             step_callback=_cb,

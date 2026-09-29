@@ -20,6 +20,11 @@ def test_structure_dump_interval_defaults_to_disabled() -> None:
     assert parse_args(["--structure-dump-interval", "99"]).structure_dump_interval == 99
 
 
+def test_reshuffle_prob_defaults_to_yaml() -> None:
+    assert parse_args([]).reshuffle_prob is None
+    assert parse_args(["--reshuffle-prob", "0"]).reshuffle_prob == 0.0
+
+
 def test_phase_timing_supplies_device_metrics_without_profiler() -> None:
     phase_summary = {
         "shoot": {"device_ms_per_round": 80.0},

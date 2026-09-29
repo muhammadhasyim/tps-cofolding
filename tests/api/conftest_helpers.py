@@ -43,7 +43,3 @@ class FakeKernel:
         traj = torch.cat(frames, dim=0)
         sigmas = torch.linspace(5.0, 0.1, n_suffix + 1)
         return TPSPath(trajectory=traj, sigmas=sigmas)
-
-
-def always_reactive(_sigmas: list[float]) -> bool:
-    return True

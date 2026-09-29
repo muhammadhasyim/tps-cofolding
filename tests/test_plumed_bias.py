@@ -19,7 +19,7 @@ from tests.plumed_helpers import (
     requires_opes,
     requires_plumed,
 )
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 pytestmark = [pytestmark_plumed, requires_plumed]
 
@@ -155,7 +155,6 @@ def test_tps_step_sync_budget_cpu(monkeypatch) -> None:
         opes,
         _terminal_x_cv,
         shoot_index=2,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=rng,
         current_sigmas=_sigmas_list(init),
@@ -191,7 +190,6 @@ def test_tps_step_sync_budget_cuda(monkeypatch, requires_cuda) -> None:
         opes,
         cv_fn,
         shoot_index=2,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=rng,
         current_sigmas=_sigmas_list(init),

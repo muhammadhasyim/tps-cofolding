@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Submit shoot-only EDM-k cells for the class-ladder systems.
 #
-# 5 systems × {unsteered, steer} = 10 jobs. YAML is tube_prob=0, reshuffle_prob=0,
+# 5 systems × {unsteered, steer} = 10 jobs. YAML is pcn_prob=0, reshuffle_prob=0,
 # shoot_index_mode=edm, bias_sharing=per_group. OPES_FLAVOR=explore|metad selects
 # OPES EXPLORE vs OPES METAD YAMLs and a separate output root. The SLURM wrapper
 # defaults RESHUFFLE_PROB=0.35, so this script forces 0.

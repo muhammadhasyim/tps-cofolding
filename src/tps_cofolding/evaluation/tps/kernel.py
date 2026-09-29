@@ -22,9 +22,24 @@ from tps_cofolding.physics.tilt import (
 __all__ = [
     "TPSForwardKernel",
     "TPSPath",
+    "assert_standardized_base_draw",
     "cumulative_log_path_weight",
     "stack_step_stat",
 ]
+
+
+def assert_standardized_base_draw(step_eps: torch.Tensor) -> None:
+    """Assert stored increments are finite base draws (no NaN/Inf).
+
+    The law ``N(0, q_k)`` is a convention the kernels must honour at every
+    store and every read. This check cannot recover a leaked ``c`` or guide
+    mean from the tensor alone; it only rejects values that cannot be draws.
+    """
+    if not torch.isfinite(step_eps).all():
+        raise ValueError(
+            "stored step_eps must be a finite standardized base draw "
+            "(law N(0, q_k); rung c and guide mean are applied downstream)",
+        )
 
 
 def stack_step_stat(
@@ -76,6 +91,12 @@ class TPSPath:
       ``(gamma, c)``; see :func:`tps_cofolding.physics.tilt.joint_tempering_log_weight_from_stats`.
     * ``step_tilt_logw`` — per-step composite RN increments (shape ``(L,)`` or
       ``(L, B)``).
+
+    Stored ``step_eps`` is always the standardized, rung-independent,
+    guide-free base draw, with conditional law ``N(0, q_k)`` given the prefix,
+    under every rung's seed measure. Rung scaling ``c_i``, rung drift, and
+    guide mean ``u`` are applied downstream by the kernel, never baked into
+    the stored increment.
     """
 
     trajectory: torch.Tensor
@@ -114,6 +135,7 @@ class TPSPath:
                     f"step_eps must be (L, B, N, 3) with L={n_steps}, "
                     f"got {tuple(self.step_eps.shape)}"
                 )
+            assert_standardized_base_draw(self.step_eps)
         if self.step_noise_var is not None:
             if self.step_noise_var.ndim != 1 or int(self.step_noise_var.shape[0]) != n_steps:
                 raise ValueError(
@@ -409,4 +431,9 @@ class TPSForwardKernel(Protocol):
         noise_scale: float | torch.Tensor = 1.0,
         guide_fn: object | None = None,
     ) -> TPSPath:
+        ...
+
+    @property
+    def initial_sigma(self) -> float:
+        """Prior width of ``x_0``, from ``schedule[0].sigma_tm``."""
         ...

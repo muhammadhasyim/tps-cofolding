@@ -11,6 +11,7 @@ studies that those generators must keep byte-identical.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import shlex
 import sys
@@ -65,18 +66,21 @@ METHOD_YAML_SUFFIX: dict[str, str] = {
 
 STUDIES_ROOT = Path("data/campaigns/studies/ablation_5x11")
 OUTPUT_ROOT = Path("outputs/ablation_5x11")
+# Current Slurm ``OUT_ROOT`` for the adaptive-sigma ablation array; FES / convergence
+# plotting defaults here. ``submit_ablation_matrix.sh`` still defaults to OUTPUT_ROOT
+# unless overridden at submit time.
+ACTIVE_ABLATION_RUN_ROOT = Path("outputs/ablation_5x11_adaptive_sigma")
 N_CELLS = len(TARGETS) * len(METHODS)
 DEFAULT_N_ROUNDS = 10_000
 DEFAULT_RESUME = "auto"
 DEFAULT_SEED = 20260724
-# Concurrent array-task cap. 0 means no %N. gpu48 allows 16 GPUs/user, but an
-# unthrottled 0-54 array dies on this cluster: QOSMaxGRESPerUser, JobArrayTaskLimit,
-# and QOSGrpGRES preemption on the contended l40s_public pool.
-DEFAULT_ARRAY_THROTTLE = 2
+# Concurrent array-task cap. 0 = no ``%N``; use ``55`` (``N_CELLS``) for full fan-out.
+DEFAULT_ARRAY_THROTTLE = 55
 BOLTZ_MODEL_ID = "boltz2"
 OF3P_MODEL_ID = "of3p_confornet_pf0708"
 DEFAULT_BOLTZ_SHOOT_BATCH = 148
-DEFAULT_OF3P_SHOOT_BATCH = 32
+#: Pre-cache ConforNet VRAM sweep. No longer consulted by
+#: :func:`recommended_shoot_batch` (see its docstring); kept for the sweep tooling.
 CONF_ORNET_VRAM_PROFILE_ROOT = Path("outputs/profile/confornet_vram")
 
 
@@ -145,40 +149,78 @@ def decode_pair(target: str, method: str) -> AblationCell:
     return _cell_from_pair(t_idx * len(METHODS) + m_idx, target, method)
 
 
+def _shoot_batch_from_summary_csv(
+    target: str,
+    profile_root: Path = CONF_ORNET_VRAM_PROFILE_ROOT,
+) -> int | None:
+    """Max passing shoot_batch for ``target`` from gate-only VRAM sweep summary."""
+    csv_path = profile_root / "summary.csv"
+    if not csv_path.is_file():
+        return None
+    best: int | None = None
+    with csv_path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("target") != target:
+                continue
+            if row.get("util_gate_pass", "").lower() != "true":
+                continue
+            raw = (row.get("shoot_batch") or "").strip()
+            if not raw:
+                continue
+            val = int(raw)
+            best = val if best is None else max(best, val)
+    return best
+
+
 def _shoot_batch_from_profile(
     target: str,
     profile_root: Path = CONF_ORNET_VRAM_PROFILE_ROOT,
 ) -> int | None:
-    sweep_path = profile_root / target / "shoot_batch_sweep.json"
-    if not sweep_path.is_file():
+    from_summary = _shoot_batch_from_summary_csv(target, profile_root=profile_root)
+    if from_summary is not None:
+        return from_summary
+
+    batches: list[int] = []
+    legacy = profile_root / target / "shoot_batch_sweep.json"
+    if legacy.is_file():
+        rows = json.loads(legacy.read_text(encoding="utf-8"))
+        if isinstance(rows, list) and rows:
+            sb = rows[0].get("shoot_batch")
+            if sb is not None:
+                batches.append(int(sb))
+
+    target_dir = profile_root / target
+    if target_dir.is_dir():
+        for sweep_path in sorted(target_dir.glob("*/shoot_batch_sweep.json")):
+            rows = json.loads(sweep_path.read_text(encoding="utf-8"))
+            if isinstance(rows, list) and rows:
+                sb = rows[0].get("shoot_batch")
+                if sb is not None:
+                    batches.append(int(sb))
+
+    if not batches:
         return None
-    rows = json.loads(sweep_path.read_text(encoding="utf-8"))
-    if not isinstance(rows, list) or not rows:
-        return None
-    shoot_batch = rows[0].get("shoot_batch")
-    if shoot_batch is None:
-        return None
-    return int(shoot_batch)
+    return max(batches)
 
 
-def recommended_shoot_batch(
-    target: str,
-    *,
-    profile_root: Path = CONF_ORNET_VRAM_PROFILE_ROOT,
-) -> int:
+def recommended_shoot_batch(target: str, n_walkers: int | None = None) -> int:
     """Return ``TPS_CROSS_REPLICA_SHOOT_BATCH`` for a matrix target.
 
-    Boltz cells keep the historical 148 default. OF3p ConforNet cells use the
-    local VRAM sweep when present, otherwise 32 from the gl047 L40S saturation
-    campaign (148 OOMs on 139-replica composites).
+    Boltz cells keep the historical 148 default. OF3p ConforNet cells shoot a
+    cell's walkers in one denoiser call, up to the family VRAM ceiling
+    (``ablation_5x11_campaigns.ABLATION_VRAM_MAX_WALKERS``): ``n_walkers``
+    clips it so a 119-walker cell is not padded up to a 148 compile bucket.
+
+    The ``outputs/profile/confornet_vram`` sweep (32, "148 OOMs on 139-replica
+    composites") predates the per-trunk diffusion cache, which removed the
+    m-fold pair tensor that set that ceiling, so it is no longer consulted.
     """
     if target in BOLTZ_TARGETS:
         return DEFAULT_BOLTZ_SHOOT_BATCH
     if target in OF3P_TARGETS:
-        from_profile = _shoot_batch_from_profile(target, profile_root=profile_root)
-        if from_profile is not None:
-            return from_profile
-        return DEFAULT_OF3P_SHOOT_BATCH
+        from ablation_5x11_campaigns import ablation_shoot_batch
+
+        return ablation_shoot_batch(target, n_walkers)
     raise KeyError(f"unknown target={target!r}")
 
 
@@ -271,7 +313,7 @@ def export_shell(cell: AblationCell) -> str:
     slots = ablation_slot_count(
         cell.target, composite=cell.method.startswith("composite_"),
     )
-    shoot_batch = recommended_shoot_batch(cell.target)
+    shoot_batch = recommended_shoot_batch(cell.target, slots)
     pairs = {
         "INDEX": str(cell.index),
         "TARGET": cell.target,

@@ -11,6 +11,7 @@ system:
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
+  of3p_matmul_precision: high
 rollout:
   n_sde_steps: 200
   integrator: reverse_sde_euler
@@ -27,7 +28,7 @@ study:
   model_id: of3p_confornet_pf0708
   of3p_query_json: data/of3p_queries/confornets/mdfA.json
   of3p_batch_cache: cache/of3p_batches/confornets/mdfA
-  reshuffle_prob: 0.35
+  reshuffle_prob: 0.0
   move_schedule: composed
   shoot_min_frac: 0.0
   native_cache_dir: cache/bm_targets/confornets
@@ -43,17 +44,17 @@ study:
     - rmsd_to_state1
     - rmsd_to_state2
     dump_grid_min:
-    - 0.0
-    - 0.0
+    - 0.06085965327024466
+    - 0.05285509921461347
     dump_grid_max:
-    - 10.0
-    - 10.0
+    - 0.5595051533818236
+    - 0.5471987468391651
     dump_n_bins:
-    - 80
-    - 80
+    - 32
+    - 32
     dump_sigma:
-    - 0.12
-    - 0.12
+    - 0.14192438663458737
+    - 0.14934979339723264
     grid_min: 0.0
     grid_max: 10.0
     n_bins: 100
@@ -63,40 +64,46 @@ study:
       burnin_fraction: 0.1
       profiles_1d:
       - cv: rmsd_to_state1
-        grid_min: 0.0
-        grid_max: 10.0
-        n_bins: 100
-        sigma: 0.12
+        grid_min: 0.06085965327024466
+        grid_max: 0.5595051533818236
+        n_bins: 32
+        sigma: 0.14192438663458737
       - cv: rmsd_to_state2
-        grid_min: 0.0
-        grid_max: 10.0
-        n_bins: 100
-        sigma: 0.12
+        grid_min: 0.05285509921461347
+        grid_max: 0.5471987468391651
+        n_bins: 32
+        sigma: 0.14934979339723264
       profiles_2d:
       - cvs:
         - rmsd_to_state1
         - rmsd_to_state2
         grid_min:
-        - 0.0
-        - 0.0
+        - 0.06085965327024466
+        - 0.05285509921461347
         grid_max:
-        - 10.0
-        - 10.0
+        - 0.5595051533818236
+        - 0.5471987468391651
         n_bins:
-        - 80
-        - 80
+        - 32
+        - 32
         sigma:
-        - 0.12
-        - 0.12
+        - 0.14192438663458737
+        - 0.14934979339723264
         label: state_plane
     estimators:
     - per_replica
     - opes
     - mbar
+  pcn_prob: 1.0
+  opes_steer_lambda: 0.0
+  shoot_index_mode: edm
+  pcn:
+    rho: 0.8
+    full_seed: false
   checkpoint:
     enabled: true
     interval_rounds: 250
-    keep_last: 12
+    keep_last: 1
     resume: auto
     exact: true
   structure_dump:
@@ -122,15 +129,14 @@ bias:
   params:
     barrier: 40.0
     biasfactor: 8.0
-    sigma:
-    - 0.12
-    - 0.12
+    sigma: ADAPTIVE
     sigma_min:
-    - 0.05
-    - 0.05
+    - 0.028384877326917475
+    - 0.02986995867944653
     kernel_method: opes_metad
     observation_steps: 1264
     multithermal_start_replica: 4
+    adaptive_sigma_stride: 500
 replicas:
   preset: score
   mode: mw

@@ -21,10 +21,6 @@ from tps_cofolding.backends.base import CofoldBackendCapability
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
-
-
 class _DryRunKernel:
     n_steps: int = 8
 
@@ -95,7 +91,6 @@ def main() -> None:
     if args.dry_run:
         topology = Topology(boltz_yaml=args.yaml, name="dry_run")
         system = _dry_run_system()
-        reactivity_fn = _always_reactive
     else:
         topology = Topology.from_yaml(args.yaml, name=topology_stem(args.yaml))
         model = Model("boltz-2")
@@ -113,10 +108,9 @@ def main() -> None:
         system.addPotential(
             TorchOPESPotential(cvs=("rg", "rmsd"), barrier=50.0, biasfactor=10.0, pace=1),
         )
-        reactivity_fn = None
 
     integrator = TPSIntegrator(temperature=300.0, reshuffle_prob=0.1, seed=42)
-    sim = Simulation(topology, system, integrator, reactivity_fn=reactivity_fn)
+    sim = Simulation(topology, system, integrator)
     sim.reporters.append(StateDataReporter(str(log_path), 1))
     sim.step(args.n_steps)
 

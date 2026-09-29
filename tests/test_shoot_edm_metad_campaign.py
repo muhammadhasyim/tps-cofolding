@@ -55,7 +55,7 @@ def test_metad_yamls_use_opes_metad_and_keep_shoot_edm_knobs() -> None:
         assert campaign["bias"]["method"] == "opes_metad", f"{sys}/{cfg}"
         assert campaign["bias"]["engine"] == "torch", f"{sys}/{cfg}"
         study = campaign["study"]
-        assert float(study["tube_prob"]) == 0.0, f"{sys}/{cfg}"
+        assert float(study["pcn_prob"]) == 0.0, f"{sys}/{cfg}"
         assert float(study["reshuffle_prob"]) == 0.0, f"{sys}/{cfg}"
         assert study["shoot_index_mode"] == "edm", f"{sys}/{cfg}"
         assert campaign["replicas"]["bias_sharing"] == "per_group", f"{sys}/{cfg}"

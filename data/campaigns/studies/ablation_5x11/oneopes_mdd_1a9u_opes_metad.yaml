@@ -6,16 +6,17 @@ system:
   benchmark: mdd
   boltz_yaml: data/boltz_yamls/mdd/tps_panel/1a9u.yaml
   boltz_prep_dir: cache/boltz_prep/mdd
-  diffusion_steps: 64
+  diffusion_steps: 200
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
   boltz_inference_dtype: bfloat16
   use_msa_server: true
+  recycling_steps: 3
 rollout:
-  n_sde_steps: 64
+  n_sde_steps: 200
   integrator: stochastic_heun
-  recycling_steps: 1
+  recycling_steps: 3
 adjoint_sde:
   sigma_max: 1.0
   schedule_type: geometric
@@ -23,12 +24,12 @@ adjoint_sde:
   schedule_power: 0.0
 study:
   seed: 20260724
-  reshuffle_prob: 0.5
+  reshuffle_prob: 0.0
   shoot_min_frac: 0.0
   checkpoint:
     enabled: true
     interval_rounds: 250
-    keep_last: 12
+    keep_last: 1
     resume: auto
     exact: true
   native_cache_dir: cache/bm_targets/mdd
@@ -49,17 +50,33 @@ study:
     - ligand_theta
     - ligand_phi
     dump_grid_min:
-    - 0.0
-    - 0.0
+    - 0.5896333953022957
+    - 84.00728985595703
+    - 84.00728985595703
+    - 84.00728985595703
+    - 84.00728985595703
+    - 84.00728985595703
     dump_grid_max:
-    - 2.5
-    - 160.0
+    - 0.6743419159173965
+    - 111.77563548278808
+    - 111.77563548278808
+    - 111.77563548278808
+    - 111.77563548278808
+    - 111.77563548278808
     dump_n_bins:
-    - 80
-    - 80
+    - 32
+    - 32
+    - 32
+    - 32
+    - 32
+    - 32
     dump_sigma:
-    - 0.15
-    - 5.0
+    - 0.01695675040660434
+    - 3.8391692523964855
+    - 3.8391692523964855
+    - 3.8391692523964855
+    - 3.8391692523964855
+    - 3.8391692523964855
     grid_min: 0.0
     grid_max: 2.5
     n_bins: 100
@@ -69,29 +86,29 @@ study:
       burnin_fraction: 0.4
       profiles_1d:
       - cv: ligand_rmsd
-        grid_min: 0.0
-        grid_max: 2.5
-        n_bins: 100
-        sigma: 0.15
+        grid_min: 0.5896333953022957
+        grid_max: 0.6743419159173965
+        n_bins: 32
+        sigma: 0.01695675040660434
       - cv: ligand_contacts
-        grid_min: 0.0
-        grid_max: 160.0
-        n_bins: 80
-        sigma: 5.0
+        grid_min: 84.00728985595703
+        grid_max: 111.77563548278808
+        n_bins: 32
+        sigma: 3.8391692523964855
       profiles_2d:
       - cvs: *id001
         grid_min:
-        - 0.0
-        - 0.0
+        - 0.5896333953022957
+        - 84.00728985595703
         grid_max:
-        - 2.5
-        - 160.0
+        - 0.6743419159173965
+        - 111.77563548278808
         n_bins:
-        - 80
-        - 80
+        - 32
+        - 32
         sigma:
-        - 0.15
-        - 5.0
+        - 0.01695675040660434
+        - 3.8391692523964855
         label: ligand_plane
     estimators:
     - per_replica
@@ -106,10 +123,13 @@ study:
     check_interval: 1
   opes_convergence_freeze:
     enabled: false
-  tube_prob: 0.0
+  pcn_prob: 1.0
   shoot_index_mode: edm
   opes_steer_lambda: 0.0
   move_schedule: composed
+  pcn:
+    rho: 0.8
+    full_seed: false
   structure_dump:
     interval_rounds: 250
     scope: all_walkers
@@ -127,18 +147,14 @@ bias:
     biasfactor: 10.0
     update_until: null
     max_bias_height_kbt: 1.0
-    sigma:
-    - 0.15
-    - 5.0
+    sigma: ADAPTIVE
     sigma_min:
-    - 0.15
-    - 5.0
+    - 0.003391350081320868
+    - 0.7678338504792972
     compression_threshold: 1.0
     recursive_merge_off: true
     deposit_weight_mode: path_weight
-    sigma_max:
-    - 0.15
-    - 5.0
+    adaptive_sigma_stride: 10
 replicas:
   mode: mw
   bias_sharing: global

@@ -36,3 +36,30 @@ fi
 
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD="${TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD:-1}"
+
+# Triton compiles its C launcher stubs with gcc and #include <cuda.h>, but the
+# pixi envs ship no CUDA headers: any stub not already in a Triton cache fails
+# with "cuda.h: No such file or directory". Point gcc at the node's toolkit.
+CUDA_HEADER_DIR="${CUDA_HEADER_DIR:-/usr/local/cuda/include}"
+if [[ -f "${CUDA_HEADER_DIR}/cuda.h" ]]; then
+    case ":${C_INCLUDE_PATH:-}:" in
+        *":${CUDA_HEADER_DIR}:"*) ;;
+        *) export C_INCLUDE_PATH="${CUDA_HEADER_DIR}${C_INCLUDE_PATH:+:${C_INCLUDE_PATH}}" ;;
+    esac
+fi
+
+# Compute nodes often lack system libblas; pixi env libs must be on LD_LIBRARY_PATH
+# before any ``pixi run`` / numpy import (see ablation_17909238_* libblas failures).
+_pixi_prepend_lib() {
+    local libdir="${ROOT}/.pixi/envs/$1/lib"
+    if [[ -d "${libdir}" ]]; then
+        case ":${LD_LIBRARY_PATH:-}:" in
+            *":${libdir}:"*) ;;
+            *) export LD_LIBRARY_PATH="${libdir}:${LD_LIBRARY_PATH:-}" ;;
+        esac
+    fi
+}
+for _pixi_env_name in default of3p plumed-build gpu-light; do
+    _pixi_prepend_lib "${_pixi_env_name}"
+done
+unset -f _pixi_prepend_lib

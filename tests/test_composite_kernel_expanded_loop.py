@@ -14,7 +14,6 @@ from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 from tps_cofolding.physics.tilt import PathStatSums
 
-from tests.test_tps_loop import _always_reactive
 
 
 def _score_tempered_path(linear: float, quadratic: float, *, n_steps: int = 2) -> TPSPath:
@@ -129,7 +128,6 @@ def test_tps_step_uses_cv_and_path_sums_for_composite() -> None:
         bias,
         _cv_fn,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=2,
         rng=random.Random(0),
     )
@@ -153,7 +151,6 @@ def test_tps_step_steers_composite_via_kernel_grad() -> None:
         bias,
         _cv_fn,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=random.Random(0),
         opes_steer_lambda=0.5,

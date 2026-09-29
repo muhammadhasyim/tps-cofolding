@@ -16,7 +16,6 @@ from tps_cofolding.evaluation.suite.basins import (
     load_case_references,
     load_reference_coords,
     rmsd_by_state_matrix,
-    sigma_reactivity_fn_from_thresholds,
 )
 from tps_cofolding.evaluation.suite.config import (
     BenchmarkCase,
@@ -108,7 +107,6 @@ __all__ = [
     "ranking_auroc",
     "ranking_decomposition",
     "rmsd_by_state_matrix",
-    "sigma_reactivity_fn_from_thresholds",
     "stratify_metrics_by_bin",
     "success_at_b",
     "summarize_by_tier",

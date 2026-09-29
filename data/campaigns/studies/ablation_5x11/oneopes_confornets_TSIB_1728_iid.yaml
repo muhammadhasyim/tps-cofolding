@@ -11,6 +11,7 @@ system:
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
+  of3p_matmul_precision: high
 rollout:
   n_sde_steps: 200
   integrator: reverse_sde_euler
@@ -43,17 +44,17 @@ study:
     - rmsd_to_state1
     - rmsd_to_state2
     dump_grid_min:
-    - 0.0
-    - 0.0
+    - 0.42746446188092235
+    - 0.08191873556673526
     dump_grid_max:
-    - 10.0
-    - 10.0
+    - 0.5894215240001676
+    - 0.34132353545427313
     dump_n_bins:
-    - 80
-    - 80
+    - 32
+    - 32
     dump_sigma:
-    - 0.12
-    - 0.12
+    - 0.029219889413139903
+    - 0.05133985361833266
     grid_min: 0.0
     grid_max: 10.0
     n_bins: 100
@@ -63,44 +64,48 @@ study:
       burnin_fraction: 0.1
       profiles_1d:
       - cv: rmsd_to_state1
-        grid_min: 0.0
-        grid_max: 10.0
-        n_bins: 100
-        sigma: 0.12
+        grid_min: 0.42746446188092235
+        grid_max: 0.5894215240001676
+        n_bins: 32
+        sigma: 0.029219889413139903
       - cv: rmsd_to_state2
-        grid_min: 0.0
-        grid_max: 10.0
-        n_bins: 100
-        sigma: 0.12
+        grid_min: 0.08191873556673526
+        grid_max: 0.34132353545427313
+        n_bins: 32
+        sigma: 0.05133985361833266
       profiles_2d:
       - cvs:
         - rmsd_to_state1
         - rmsd_to_state2
         grid_min:
-        - 0.0
-        - 0.0
+        - 0.42746446188092235
+        - 0.08191873556673526
         grid_max:
-        - 10.0
-        - 10.0
+        - 0.5894215240001676
+        - 0.34132353545427313
         n_bins:
-        - 80
-        - 80
+        - 32
+        - 32
         sigma:
-        - 0.12
-        - 0.12
+        - 0.029219889413139903
+        - 0.05133985361833266
         label: state_plane
     estimators:
     - per_replica
     - opes
     - mbar
-  tube_prob: 0.0
+  pcn_prob: 0.0
   opes_steer_lambda: 0.0
+  shoot_index_mode: edm
+  pcn:
+    rho: 0.8
+    full_seed: false
   cv_be_prob: 0.0
   particle_gibbs_n: 0
   checkpoint:
     enabled: true
     interval_rounds: 250
-    keep_last: 12
+    keep_last: 1
     resume: auto
     exact: true
   structure_dump:
@@ -131,4 +136,4 @@ replicas:
   configs:
   - kbt: 2.4943398
     score_scale: 1.0
-    n_walkers: 32
+    n_walkers: 119

@@ -58,6 +58,11 @@ class BoltzReverseSDEKernel:
     def n_steps(self) -> int:
         return self._sde.n_steps
 
+    @property
+    def initial_sigma(self) -> float:
+        """Prior width of ``x_0`` from the reverse-SDE sigma ladder."""
+        return float(self._sde.effective_sigmas[0])
+
     def _path_from_segment(
         self,
         traj_frames: list[torch.Tensor],

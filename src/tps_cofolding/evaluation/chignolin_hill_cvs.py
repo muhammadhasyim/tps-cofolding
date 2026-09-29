@@ -122,12 +122,14 @@ def make_chignolin_hill_cv_fn(
     cv_names: Sequence[str] | None = None,
     reference_coords: np.ndarray | torch.Tensor | None = None,
     ca_indices: np.ndarray | torch.Tensor | None = None,
+    **factory_kwargs: Any,
 ) -> tuple[Callable[[torch.Tensor], torch.Tensor], tuple[str, ...], ChignolinHillIndices]:
     """Build GPU CV function for Hill distances plus optional dump extras (Å).
 
     Default ``cv_names`` is the Hill pair. Extra names (e.g. ``rmsd``, ``rg``,
     ``end_to_end``, ``native_contacts``) are appended for diagnostic dumps and
-    remain in Å (``scale_distance_to_nm=False``).
+    remain in Å (``scale_distance_to_nm=False``). ``factory_kwargs`` reach
+    the CV registry (e.g. ``prebuilt_cv_fns`` for session-built CVs).
     """
     indices = resolve_chignolin_hill_indices(atom_keys)
     hill_specs = _hill_distance_specs(indices)
@@ -145,6 +147,7 @@ def make_chignolin_hill_cv_fn(
         reference_coords=reference_coords,
         ca_indices=ca_indices,
         scale_distance_to_nm=False,
+        **factory_kwargs,
     )
     if ndim != len(requested):
         raise RuntimeError(f"expected {len(requested)} chignolin CVs, got ndim={ndim}")

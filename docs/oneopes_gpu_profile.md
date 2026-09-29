@@ -184,6 +184,107 @@ cheaper per-call kernel where overhead dominated. Treat the ratio as
 directional only and re-measure through Slurm on an uncontended GPU before
 enabling compile for OF3p cells; the config defaults to off.
 
+### OF3p: the per-walker pair recompute was the cost, not the step count
+
+In production the OF3p cells ran at ~35 ms per walker per denoiser call against
+~3 ms for Boltz-2 (both 200 steps, both GPUs at 100%). The cause was the call
+layout, not the network. `trunk.py` expanded the trunk tensors and the batch
+features to every walker, so OpenFold3's `DiffusionConditioning` materialised a
+`[1, m, N, N, 267]` concatenation and ran LayerNorm, a linear and two SwiGLU
+transitions over it, and each of the 24 token blocks and 3 + 3 atom blocks
+re-projected its pair bias, `m` times per call on every step. All of it depends
+only on the trunk. OpenFold3's own sampler keeps these at sample width 1, and
+Boltz-2 computes the equivalent once per trunk (`model.diffusion_conditioning`).
+
+Three levers fix it (`backends/of3p/trunk.py`, `denoiser_accel.py`,
+`diffusion_cache.py`):
+
+* **width 1**: batch features and trunk conditioning stay at sample width 1;
+  only `xl_noisy` carries the walkers, and a shared sigma is passed as `(1, 1)`;
+* **per-trunk cache** (`system.of3p_cache_conditioning`, default on): the
+  conditioned pair representation, every block's pair and mask bias, the atom
+  conditioning `cl` and the blocked AdaLN inputs are built once per trunk in
+  full float32 with OpenFold3's own layer methods and reused; only the
+  `t`/`x`-dependent half of `DiffusionModule.forward` runs per call;
+* **TF32** (`system.of3p_matmul_precision: high`), scoped to the denoiser call
+  so the trunk, CVs and bias stay on full float32.
+
+`scripts/validate_of3p_accel_parity.py` A/Bs every arm against the pre-fix
+layout (`legacy_wide_fp32`, eager) on one trunk. PF0708, 32 walkers per call,
+6 log-uniform sigmas, one H200
+(`outputs/profile/of3p_accel/pf0708_b32_cache_tf32.json`):
+
+| arm | ms/call | vs legacy | peak alloc | max score err | walker-alone err |
+|-----|--------:|----------:|-----------:|--------------:|-----------------:|
+| legacy_wide_fp32 (reference) | 802.7 | 1.0x | 30.9 GiB | -- | -- |
+| width1_fp32 | 226.5 | 3.5x | 3.5 GiB | 7.0e-06 | 2.2e-06 |
+| cached_fp32 | 207.1 | 3.9x | 3.2 GiB | 6.9e-06 | 2.3e-06 |
+| cached_tf32 | 101.3 | 7.9x | 3.2 GiB | 4.9e-03 | 1.1e-03 |
+| compiled_cached_fp32 | 163.9 | 4.9x | 2.7 GiB | 7.1e-06 | see below |
+| compiled_cached_tf32 | 60.1 | 13.4x | 2.8 GiB | 5.0e-03 | see below |
+
+The exact levers (width 1, cache, compile) stay at float32 rounding. TF32's
+worst score error is 4.9e-03 at sigma 1.2, the same mid-sigma band where bf16
+reached 8.6e-02; that is inside the 2% drift budget bf16 failed.
+"Walker-alone err" is walker 0 denoised alone versus inside the 32-walker call:
+float32 is batch-invariant to ~2e-06, TF32 to ~1e-03 (GEMM shape changes TF32
+rounding). iid and TPS cells share one system block and one `denoise_net`, so
+they run identical numerics; they differ only in how walkers are batched, which
+under TF32 moves a walker's denoised output at the 1e-03 level.
+
+The first run's compiled "walker-alone" figures were a probe artefact (the
+probe held a CUDA-graph output across the next replay); the probe now clones.
+
+The same probe on an A100 (`a100_chemistry`, 32 walkers per call):
+
+| target | legacy ms/call | compiled_cached_tf32 ms/call | speedup | max score err (fp32 / tf32) |
+|--------|---------------:|-----------------------------:|--------:|----------------------------:|
+| PF0708 (3460 atoms) | 1527.0 | 130.8 | 11.7x | 6.8e-06 / 4.9e-03 |
+| mdfA (2947 atoms) | 1166.7 | 113.3 | 10.3x | 8.4e-06 / 5.0e-03 |
+
+### OF3p pCN fell back to per-replica shooting
+
+With `pcn_prob: 1.0` every OF3p round logged "pCN requested but path lacks
+step_eps; falling back to shoot": the generic score-tempering kernel
+(`evaluation/tps/reverse_sde_kernel.py`) drew its Brownian increments inline
+and stored none, so `_advance_shoot_stage` could not take the batched pCN path
+(it needs `step_eps` on every replica) and dropped to `tps_step`, one replica
+at a time, each shooting fresh noise rather than refreshing the old. A
+148-slot PF0708 composite round took ~280 s on an A100 that way.
+
+The kernel now stores each increment `eta_j ~ N(0, h_j I)` as `step_eps` (with
+`step_noise_var = h_j`), which is rung-independent since `score_scale` only
+moves the mean, and replays `step_eps_override` through the same integrator.
+`LayoutRemappingKernel` permutes the stored increments with the trajectory and
+un-permutes overrides. `tests/test_reverse_sde_kernel_pcn.py` pins exact
+replay, rung independence, and that a pCN round issues one batched
+`generate_suffix` with overrides and no fallback.
+
+Real rounds after both fixes (`scripts/sweep_of3p_shoot_batch.py`, PF0708
+composite_metad, 148 slots, pure pCN with EDM shooting points, compiled +
+cached + TF32, one L40S; `outputs/profile/of3p_pf0708_cached_tf32_pcn`):
+
+| walkers per call | s/round | peak alloc | peak reserved |
+|-----------------:|--------:|-----------:|--------------:|
+| 32 | 89.1 | 8.6 GiB | 13.7 GiB |
+| 74 | 83.9 | 13.0 GiB | 19.9 GiB |
+| 148 | 83.3 | 24.2 GiB | 30.9 GiB |
+
+Every round was a batched pCN move. The denoiser is compute-bound already at
+32 walkers, so the call width barely matters; 148 fits a 46 GiB L40S, which is
+why `ABLATION_VRAM_MAX_WALKERS["of3p"]` is now 148 and each OF3p cell shoots in
+one call. An unbiased (iid) PF0708 round regenerates all 119 walkers over 200
+steps in ~230 s on the same GPU.
+
+The 30.9 GiB peak was the m-fold pair tensor, which is what capped OF3p at 32
+walkers per call; with the cache a 32-walker call allocates under 3 GiB.
+
+Note: an empty Triton cache must rebuild Triton's C launcher stubs, which
+include `cuda.h`, and the pixi envs ship no CUDA headers. OpenFold3 calls
+Triton kernels directly (Boltz only runs Inductor kernels), so OF3p jobs need
+`C_INCLUDE_PATH=/usr/local/cuda/include`; `scripts/slurm/lib/pixi_env.sh`
+exports it when the node has the toolkit.
+
 ## Cost model
 
 Attribution to fill in from `kernels.csv` on the target machine; the categories

@@ -17,8 +17,8 @@ from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 # The batch sizes one round actually presents: the ladder, then regrow pairs.
 ROUND_BATCH_SIZES = (58, 58, 2, 58, 4, 58, 6, 58, 8, 58, 10, 58, 12, 58)
 
-# Tube suffix at B=R, then staggered regrow chunks (MEK1: R=139, pair_batch=24).
-TUBE_REGROW_ROUND_BATCH_SIZES = (139, 48, 48, 42)
+# pCN suffix at B=R, then staggered regrow chunks (MEK1: R=139, pair_batch=24).
+PCN_REGROW_ROUND_BATCH_SIZES = (139, 48, 48, 42)
 
 
 class _Stub:
@@ -91,19 +91,19 @@ def _compiles_for(batch_sizes, *, hint: bool) -> int:
 
 
 @pytest.mark.slow
-def test_dynamic_hint_collapses_tube_regrow_round_onto_one_compile() -> None:
-    static = _compiles_for(TUBE_REGROW_ROUND_BATCH_SIZES, hint=False)
-    dynamic = _compiles_for(TUBE_REGROW_ROUND_BATCH_SIZES, hint=True)
+def test_dynamic_hint_collapses_pcn_regrow_round_onto_one_compile() -> None:
+    static = _compiles_for(PCN_REGROW_ROUND_BATCH_SIZES, hint=False)
+    dynamic = _compiles_for(PCN_REGROW_ROUND_BATCH_SIZES, hint=True)
     assert static > 1, "expected a static compile to recapture on each new batch size"
     assert dynamic == 1
 
 
-def test_tube_regrow_pad_uses_bounded_buckets_not_always_max() -> None:
+def test_pcn_regrow_pad_uses_bounded_buckets_not_always_max() -> None:
     core = BoltzSamplerCore.__new__(BoltzSamplerCore)
     core.compile_batch_pad = 139
     core._compile_batch_buckets = BoltzSamplerCore._build_compile_batch_buckets(139, 4)
     padded_sizes: set[int] = set()
-    for batch_size in TUBE_REGROW_ROUND_BATCH_SIZES:
+    for batch_size in PCN_REGROW_ROUND_BATCH_SIZES:
         x = torch.randn(batch_size, 4, 3)
         _, _, padded = BoltzSamplerCore._maybe_pad_denoiser_batch(
             core, x, 0.5, batch_size,

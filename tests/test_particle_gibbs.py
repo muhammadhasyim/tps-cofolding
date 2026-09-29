@@ -29,8 +29,6 @@ from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.studies.oneopes import validate_particle_gibbs_campaign
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 @dataclass
@@ -246,7 +244,6 @@ def test_csmc_n1_is_identity() -> None:
         shoot_index=2,
         n_particles=1,
         rng=random.Random(0),
-        reactivity_fn=_always_reactive,
     )
     assert out is not None
     torch.testing.assert_close(out.trajectory, path.trajectory)
@@ -264,7 +261,6 @@ def test_csmc_drawn_path_keeps_stat_sums() -> None:
         shoot_index=2,
         n_particles=4,
         rng=random.Random(0),
-        reactivity_fn=_always_reactive,
     )
     assert out is not None
     assert out.stat_sums() is not None
@@ -287,7 +283,6 @@ def test_particle_zero_stays_on_reference_after_resample() -> None:
         shoot_index=1,
         n_particles=4,
         rng=random.Random(1),
-        reactivity_fn=_always_reactive,
         on_after_resample=_on_after_resample,
     )
     assert out is not None
@@ -314,7 +309,6 @@ def test_quadratic_v_pulls_terminal_toward_one() -> None:
             rng=random.Random(100 + i),
             opes_bias=bias,
             cv_fn=_coord_cv,
-            reactivity_fn=_always_reactive,
         )
         p8 = csmc_suffix_update(
             kernel,
@@ -324,7 +318,6 @@ def test_quadratic_v_pulls_terminal_toward_one() -> None:
             rng=random.Random(200 + i),
             opes_bias=bias,
             cv_fn=_coord_cv,
-            reactivity_fn=_always_reactive,
         )
         assert p1 is not None and p8 is not None
         terminals_n1.append(float(p1.trajectory[-1, 0, 0, 0]))
@@ -350,7 +343,6 @@ def test_free_path_measure_has_no_systematic_drift() -> None:
             shoot_index=0,
             n_particles=8,
             rng=random.Random(400 + i),
-            reactivity_fn=_always_reactive,
         )
         assert drawn is not None
         x_in.append(float(start.trajectory[-1, 0, 0, 0]))
@@ -371,7 +363,6 @@ def test_tps_step_csmc_skips_mh_and_deposits_once() -> None:
         bias,
         _coord_cv,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         particle_gibbs_n=4,
         rng=random.Random(7),
         mc_step=1,
@@ -415,7 +406,6 @@ def test_batched_layout_and_reference_rows_survive() -> None:
         shoot_index=1,
         n_particles=3,
         rng=random.Random(3),
-        reactivity_fn=_always_reactive,
     )
     assert kernel.last_batch_size == 6
     assert len(suffixes) == 2

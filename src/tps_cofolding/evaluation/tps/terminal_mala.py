@@ -15,7 +15,6 @@ from typing import Any
 
 import torch
 
-from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.evaluation.tps.doob_bridge import (
     local_feedback_log_rn,
     local_feedback_noise_mean,
@@ -189,8 +188,6 @@ def terminal_be_doob_step(
     tau_min: float = 1e-8,
     period: torch.Tensor | None = None,
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     eta: torch.Tensor | None = None,
     valid_override: torch.Tensor | None = None,
     uniforms: torch.Tensor | None = None,
@@ -203,7 +200,6 @@ def terminal_be_doob_step(
     del path_mh_log_ratio_fn
     from tps_cofolding.evaluation.tps.loop import (  # noqa: PLC0415
         _sample_shoot_index,
-        _sigmas_list,
         _splice_path,
     )
 
@@ -286,14 +282,6 @@ def terminal_be_doob_step(
     )
 
     bias_factor = _bias_accept_factor(opes_bias, s, s_actual)
-    if reactivity_fn is not None:
-        reactive = bool(reactivity_fn(_sigmas_list(candidate)))
-    else:
-        reactive = check_reactive_sigma(_sigmas_list(candidate), 2.0, 1e6, 0.0, 0.5)
-    if not reactive:
-        valid = torch.zeros_like(valid)
-    if basin_fn is not None and not bool(basin_fn(candidate.terminal)):
-        valid = torch.zeros_like(valid)
 
     log_a = terminal_be_log_accept(
         log_q_rev=log_q_rev.to(dtype=torch.float64, device=device),

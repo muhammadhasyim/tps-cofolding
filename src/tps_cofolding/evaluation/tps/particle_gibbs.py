@@ -173,7 +173,7 @@ def expand_guide_fn_across_particles(
     """Remap a per-replica ``guide_fn`` so row ``i`` uses replica ``i // N_p``.
 
     The incoming ``guide_fn`` is the existing cross-replica steer closure
-    (``_tube_steer_guide_fn``), which indexes ``row_guides[row]``. After the
+    (``_pcn_steer_guide_fn``), which indexes ``row_guides[row]``. After the
     particle expand, replica ``r`` occupies rows ``[r N_p, (r+1) N_p)``.
     """
     if guide_fn is None:
@@ -210,24 +210,11 @@ def incremental_log_g(
     log_rn: torch.Tensor,
     v_next_kbt: torch.Tensor,
     v_curr_kbt: torch.Tensor,
-    terminal: bool = False,
-    alive: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """``log G_j = Δlog w^{Girsanov} - (V_{j+1} - V_j)/kBT``.
-
-    ``alive`` is a boolean mask; False entries become ``-inf`` when
-    ``terminal`` (non-reactive / basin-fail at the last step).
-    """
-    log_g = log_rn.to(dtype=torch.float64) - (
+    """``log G_j = Δlog w^{Girsanov} - (V_{j+1} - V_j)/kBT``."""
+    return log_rn.to(dtype=torch.float64) - (
         v_next_kbt.to(dtype=torch.float64) - v_curr_kbt.to(dtype=torch.float64)
     )
-    if terminal and alive is not None:
-        log_g = torch.where(
-            alive.to(device=log_g.device, dtype=torch.bool),
-            log_g,
-            torch.full_like(log_g, float("-inf")),
-        )
-    return log_g
 
 
 def resample_ancestors(
@@ -290,8 +277,6 @@ def csmc_suffix_update(
     noise_scale: float = 1.0,
     score_scale: float = 1.0,
     rng: random.Random | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     on_after_resample: Callable[[int, torch.Tensor], None] | None = None,
     guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
     auxiliary_biases: Sequence[Any] | None = None,
@@ -310,8 +295,6 @@ def csmc_suffix_update(
         noise_scales=torch.tensor([float(noise_scale)], dtype=torch.float64),
         score_scales=torch.tensor([float(score_scale)], dtype=torch.float64),
         rng=rng,
-        basin_fn=basin_fn,
-        reactivity_fn=reactivity_fn,
         on_after_resample=on_after_resample,
         guide_fn=guide_fn,
         auxiliary_biases=[tuple(auxiliary_biases or ())],
@@ -333,8 +316,6 @@ def csmc_suffix_update_batch(
     noise_scales: torch.Tensor | float = 1.0,
     score_scales: torch.Tensor | float = 1.0,
     rng: random.Random | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     on_after_resample: Callable[[int, torch.Tensor], None] | None = None,
     guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
     auxiliary_biases: Sequence[Sequence[Any]] | None = None,
@@ -467,21 +448,10 @@ def csmc_suffix_update_batch(
             steer_cv_fn=steer_cv_fn if steer_cv_fn is not None else cv_fn,
         )
         terminal = j == n_suffix - 1
-        alive = None
-        if terminal:
-            alive = _terminal_alive(
-                paths,
-                x_new,
-                n_particles=n_p,
-                basin_fn=basin_fn,
-                reactivity_fn=reactivity_fn,
-            )
         log_g = incremental_log_g(
             log_rn=log_rn,
             v_next_kbt=v_next,
             v_curr_kbt=v_curr,
-            terminal=terminal,
-            alive=alive,
         ).reshape(n_r, n_p)
 
         if terminal:
@@ -765,31 +735,6 @@ def _batch_steer_guide(
         return torch.stack(rows, dim=0)
 
     return _guide
-
-
-def _terminal_alive(
-    paths: Sequence[TPSPath],
-    x_term: torch.Tensor,
-    *,
-    n_particles: int,
-    basin_fn: Callable[[torch.Tensor], bool] | None,
-    reactivity_fn: Callable[[list[float]], bool] | None,
-) -> torch.Tensor:
-    n_p = int(n_particles)
-    n_r = len(paths)
-    alive = torch.ones(n_r * n_p, dtype=torch.bool, device=x_term.device)
-    for r, path in enumerate(paths):
-        sigmas = [float(s) for s in path.sigmas.detach().cpu().tolist()]
-        reactive = True
-        if reactivity_fn is not None:
-            reactive = bool(reactivity_fn(sigmas))
-        for p in range(n_p):
-            row = r * n_p + p
-            ok = reactive
-            if ok and basin_fn is not None:
-                ok = bool(basin_fn(x_term[row : row + 1]))
-            alive[row] = ok
-    return alive
 
 
 def _draw_replica_suffix(

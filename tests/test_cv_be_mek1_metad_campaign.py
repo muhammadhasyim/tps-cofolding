@@ -67,7 +67,7 @@ def test_cv_be_metad_is_local_r0_shared_bank_without_composite(name: str) -> Non
     assert int(replicas["configs"][0]["n_walkers"]) == 10
     assert replicas["configs"] == geom["replicas"]["configs"]
     assert float(study["cv_be_prob"]) > 0.0
-    assert float(study["reshuffle_prob"]) + float(study["tube_prob"]) + float(
+    assert float(study["reshuffle_prob"]) + float(study["pcn_prob"]) + float(
         study["cv_be_prob"]
     ) <= 1.0 + 1e-12
     assert float(study.get("opes_steer_lambda", 0.0)) == 0.0

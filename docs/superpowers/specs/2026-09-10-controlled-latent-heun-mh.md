@@ -41,7 +41,7 @@ The common target for unguided and guided kernels is
 
 \[
 \Pi(\xi)\propto p(x_0)\prod_m p_m(\Delta W_m)
-\exp[-\beta V(\zeta(x_L(F_0(\xi))))]\,\chi_{\rm reactive}(\xi).
+\exp[-\beta V(\zeta(x_L(F_0(\xi))))].
 \]
 
 Unguided shooting has `u=0` and `Lambda=0`.  Guided shooting, FKC/OPES steer,

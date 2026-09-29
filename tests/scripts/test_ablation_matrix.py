@@ -141,17 +141,17 @@ def test_slurm_array_spec_omits_percent_when_unlimited(matrix) -> None:
     assert matrix.slurm_array_spec(range(55), throttle=0) == "0-54"
     assert matrix.slurm_array_spec([0, 2, 5], throttle=0) == "0,2,5"
     assert matrix.slurm_array_spec(range(55), throttle=8) == "0-54%8"
-    # Production default must stay capped. An unthrottled 0-54 array dies on
-    # this cluster (QOSMaxGRESPerUser / JobArrayTaskLimit / QOSGrpGRES).
-    assert matrix.slurm_array_spec(range(55)) == "0-54%2"
-    assert matrix.DEFAULT_ARRAY_THROTTLE == 2
+    # Full matrix. Cluster QOS still limits how many GPUs actually start.
+    assert matrix.slurm_array_spec(range(55)) == "0-54%55"
+    assert matrix.DEFAULT_ARRAY_THROTTLE == 55
 
 
 def test_slurm_array_header_and_resume_wiring() -> None:
     text = _SLURM.read_text(encoding="utf-8")
-    assert "#SBATCH --array=0-54%2\n" in text
+    assert "#SBATCH --array=0-54%55\n" in text
     assert "#SBATCH --requeue\n" in text
-    assert "#SBATCH --partition=l40s_public" in text
+    assert "l40s_public" in text and "h200_public" in text and "#SBATCH --partition=" in text
+    assert "#SBATCH --open-mode=append" in text
     assert "#SBATCH --gres=gpu:1" in text
     assert not any(
         line.startswith("#SBATCH") and "gpu:l40s" in line
@@ -174,10 +174,31 @@ def test_slurm_array_header_and_resume_wiring() -> None:
     assert "SHOOT_BATCH" in text
 
 
-def test_recommended_shoot_batch_uses_confornet_profile_or_l40s_default(matrix) -> None:
+def test_recommended_shoot_batch_is_one_call_per_of3p_cell(matrix) -> None:
+    """OF3p shoots a cell's walkers in one call, up to the family ceiling."""
+    from ablation_5x11_campaigns import ABLATION_VRAM_MAX_WALKERS, ablation_slot_count
+
+    ceiling = ABLATION_VRAM_MAX_WALKERS["of3p"]
     assert matrix.recommended_shoot_batch("mek1") == matrix.DEFAULT_BOLTZ_SHOOT_BATCH
-    assert matrix.recommended_shoot_batch("PF0708") == 32
-    assert matrix.recommended_shoot_batch("OCC_13226") == 32
+    # Without a walker count it sizes to the target's single-rung cell.
+    assert matrix.recommended_shoot_batch("PF0708") == ablation_slot_count("PF0708")
+    assert matrix.recommended_shoot_batch("PF0708", 148) == 148
+    assert matrix.recommended_shoot_batch("OCC_13226", 7) == min(7, ceiling)
+    assert matrix.recommended_shoot_batch("mdfA", 10_000) == ceiling
+
+
+def test_shoot_batch_from_summary_csv(matrix, tmp_path: Path) -> None:
+    root = tmp_path / "profile"
+    root.mkdir()
+    (root / "summary.csv").write_text(
+        "target,method,shoot_batch,peak_alloc_gib,gpu_busy_fraction,wall_ms_per_round,util_gate_pass,notes\n"
+        "TM_1701,composite_metad,32,,,,true,ok\n"
+        "TM_1701,iid,16,,,,true,ok\n"
+        "mdfA,iid,,,,,false,fail\n",
+        encoding="utf-8",
+    )
+    assert matrix._shoot_batch_from_summary_csv("TM_1701", profile_root=root) == 32
+    assert matrix._shoot_batch_from_summary_csv("mdfA", profile_root=root) is None
 
 
 def test_export_shell_includes_shoot_batch(matrix) -> None:
@@ -186,9 +207,9 @@ def test_export_shell_includes_shoot_batch(matrix) -> None:
     boltz_env = matrix.export_shell(boltz)
     of3p_env = matrix.export_shell(of3p)
     assert f"SHOOT_BATCH={matrix.DEFAULT_BOLTZ_SHOOT_BATCH}\n" in boltz_env
-    assert "SHOOT_BATCH=32\n" in of3p_env
+    assert "SHOOT_BATCH=119\n" in of3p_env
     assert "N_WALKERS=4292\n" in boltz_env
-    assert "N_WALKERS=32\n" in of3p_env
+    assert "N_WALKERS=119\n" in of3p_env
 
 
 def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) -> None:
@@ -206,8 +227,8 @@ def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) ->
         for line in matrix.export_shell(pf).splitlines()
         if "=" in line
     )
-    assert pf_env["N_WALKERS"] == "32"
-    assert pf_env["SHOOT_BATCH"] == "32"
+    assert pf_env["N_WALKERS"] == "119"
+    assert pf_env["SHOOT_BATCH"] == "119"
     pf_comp = matrix.decode_pair("PF0708", "composite_metad")
     pf_comp_env = dict(
         line.split("=", 1)
@@ -215,7 +236,16 @@ def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) ->
         if "=" in line
     )
     assert pf_comp_env["N_WALKERS"] == "148"
-    assert pf_comp_env["SHOOT_BATCH"] == "32"
+    assert pf_comp_env["SHOOT_BATCH"] == "148"
+
+
+def test_ablation_jobs_keep_one_checkpoint() -> None:
+    slurm = _SLURM.read_text(encoding="utf-8")
+    submit = _SUBMIT.read_text(encoding="utf-8")
+    assert 'CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST:-1}"' in slurm
+    assert '--checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}"' in slurm
+    assert 'CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST:-1}"' in submit
+    assert 'CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST}"' in submit
 
 
 def test_submitter_guards_and_dry_run() -> None:
@@ -225,7 +255,7 @@ def test_submitter_guards_and_dry_run() -> None:
     assert 'DRY_RUN="${DRY_RUN:-0}"' in text
     assert "scripts/ablation_matrix.py" in text
     assert "run_oneopes_ablation_array.slurm" in text
-    assert 'ARRAY_THROTTLE="${ARRAY_THROTTLE:-2}"' in text
+    assert 'ARRAY_THROTTLE="${ARRAY_THROTTLE:-55}"' in text
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):

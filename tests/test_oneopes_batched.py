@@ -12,7 +12,7 @@ from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 from tests.test_replica_exchange import MockBias
 from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
-from tests.test_tps_walkers import MultiWalkerFakeKernel, _always_reactive
+from tests.test_tps_walkers import MultiWalkerFakeKernel
 
 
 def test_run_oneopes_batched_delegates_to_run_oneopes_when_w1() -> None:
@@ -48,7 +48,6 @@ def test_run_oneopes_batched_smoke_two_walkers() -> None:
         exchange_interval=10,
         n_walkers_per_replica=2,
         explore_bias=opes,
-        reactivity_fn=_always_reactive,
         seed=0,
     )
     assert len(result.replicas) == 1

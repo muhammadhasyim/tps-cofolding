@@ -35,7 +35,7 @@ from tps_cofolding.physics.bias.opes_postprocess.fes_state import (
 
 from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def test_cadence_paper_mapping() -> None:
@@ -101,7 +101,6 @@ def test_replica0_sample_collection_and_fes() -> None:
         n_rounds=6,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         seed=1,
         collect_replica0_interval=1,
     )
@@ -291,7 +290,6 @@ def test_run_oneopes_exchange_acceptance_rate_sanity() -> None:
         n_rounds=20,
         exchange_interval=2,
         explore_biases=explores,
-        reactivity_fn=_always_reactive,
         seed=42,
         collect_replica0_interval=1,
     )

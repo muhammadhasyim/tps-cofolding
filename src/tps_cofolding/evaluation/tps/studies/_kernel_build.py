@@ -596,6 +596,12 @@ def build_live_of3p_score_tempering_kernel(
             target._sigma_tempering_min = validate_tempering_bound(
                 "adjoint_sde.tempering_sigma_min", sigma_tempering_min,
             )
+    # Read the live wrapper rather than the config: the cache can be requested
+    # and still not built (e.g. a loader path that bypasses it).
+    session_core = getattr(getattr(session, "bundle", None), "core", None) or getattr(
+        session, "core", None,
+    )
+    live_accel = getattr(getattr(session_core, "denoise_net", None), "accel", None)
     context = {
         "session": session,
         "integrator": integrator,
@@ -612,6 +618,12 @@ def build_live_of3p_score_tempering_kernel(
             str(accel_config.inference_dtype)
             if accel_config.inference_dtype is not None
             else None
+        ),
+        "denoiser_matmul_precision": str(accel_config.matmul_precision),
+        "denoiser_cached_conditioning": (
+            bool(live_accel.uses_cached_conditioning)
+            if live_accel is not None
+            else bool(accel_config.cache_conditioning)
         ),
     }
     return kernel, context
@@ -1066,6 +1078,7 @@ def _ensure_mdd_native_ang(
     """Refuse collapsed native X1* placeholders; rebuild from holo when possible."""
     from tps_cofolding.evaluation.tps.cv_setup import (
         native_geometry_sanity_check,
+        resolve_all_atom_topology_for_mdd_native,
         resolve_mdd_tps_cv_context,
     )
     from tps_cofolding.paths import repo_root as default_repo_root
@@ -1075,8 +1088,7 @@ def _ensure_mdd_native_ang(
         native = native[0]
     if session is None:
         return native
-    bundle = getattr(session, "bundle", session)
-    aa_topo = getattr(bundle, "all_atom_topology", None)
+    aa_topo = resolve_all_atom_topology_for_mdd_native(session, topo_npz)
     reason = ""
     ok = True
     if aa_topo is not None:
@@ -1226,11 +1238,23 @@ def build_study_cv_fn_with_context(
                     "chignolin reference_coords atom count mismatch: "
                     f"ref={reference_coords.shape[0]} atom_keys={len(atom_keys)}",
                 )
+        prebuilt = _session_cv_factory_kwargs(
+            session,
+            [str(n) for n in cv_names],
+            campaign_cfg=campaign_cfg,
+            kernel_context=kernel_context,
+            reference_coords=(
+                reference_coords
+                if reference_coords is not None
+                else getattr(bundle, "reference_coords_angstrom", None)
+            ),
+        )
         cv_fn, _, _ = make_chignolin_hill_cv_fn(
             atom_keys,
             cv_names=cv_names,
             reference_coords=reference_coords,
             ca_indices=ca_indices,
+            **prebuilt,
         )
         return cv_fn
 
@@ -1295,6 +1319,18 @@ def build_study_cv_fn_with_context(
     )
     if n_live is not None:
         if reference_states and reference_atom_indices is None:
+            from tps_cofolding.evaluation.tps.cv_setup import (
+                ensure_mdd_reference_states_match_kernel,
+            )
+
+            reference_states = ensure_mdd_reference_states_match_kernel(
+                reference_states,
+                reference_sources,
+                session=session,
+                campaign_cfg=campaign_cfg,
+                n_live=n_live,
+                topo_npz=topo_npz,
+            )
             reference_states = {
                 state: _pad_reference_state(ref, mask, n_live, state=state)
                 for state, (ref, mask) in reference_states.items()
@@ -1309,6 +1345,13 @@ def build_study_cv_fn_with_context(
         bundle = getattr(session, "bundle", session)
         all_atom_topology = getattr(bundle, "all_atom_topology", None)
     pocket_plddt_kwargs = _pocket_plddt_factory_kwargs(session, name_list)
+    session_cv_kwargs = _session_cv_factory_kwargs(
+        session,
+        name_list,
+        campaign_cfg=campaign_cfg,
+        kernel_context=kernel_context,
+        reference_coords=native_ang,
+    )
     cv_fn, _, _ = make_gpu_cv_fn_from_specs(
         name_list,
         reference_coords=native_ang,
@@ -1319,8 +1362,44 @@ def build_study_cv_fn_with_context(
         reference_state_atom_indices=reference_atom_indices,
         **funnel_kwargs,
         **pocket_plddt_kwargs,
+        **session_cv_kwargs,
     )
     return cv_fn
+
+
+def _session_cv_factory_kwargs(
+    session: Any,
+    name_list: list[str],
+    *,
+    campaign_cfg: dict[str, Any],
+    kernel_context: dict[str, Any] | None,
+    reference_coords: Any | None,
+) -> dict[str, Any]:
+    """``prebuilt_cv_fns`` for CVs that need the session's atom chemistry.
+
+    AMARO energy CVs (``physics.cv``) label the live slots from the session
+    topology; they reach the registry already built. Empty when the study
+    names none of them, so other campaigns are untouched.
+    """
+    from tps_cofolding.physics.cv.session_cvs import (  # noqa: PLC0415
+        prebuilt_cv_fns_for_session,
+        session_cv_names,
+    )
+
+    if not session_cv_names(name_list):
+        return {}
+    ref = reference_coords
+    if ref is None and session is not None:
+        bundle = getattr(session, "bundle", session)
+        ref = getattr(bundle, "reference_coords_angstrom", None)
+    fns = prebuilt_cv_fns_for_session(
+        name_list,
+        session,
+        campaign_cfg=campaign_cfg,
+        n_live=_live_atom_count(kernel_context),
+        reference_coords=None if ref is None else np.asarray(ref, dtype=np.float64),
+    )
+    return {"prebuilt_cv_fns": fns}
 
 
 def _pocket_plddt_factory_kwargs(

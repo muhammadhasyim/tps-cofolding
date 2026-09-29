@@ -20,7 +20,7 @@ from tests.test_opes_expanded_score_pt_loop import (
     _BatchedScoreTemperedSuffixKernel,
     _score_tempered_path,
 )
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _composite() -> CompositeOneOPESBias:
@@ -103,7 +103,6 @@ def test_advance_oneopes_round_batches_composite_shoot() -> None:
         kernel=kernel,
         cv_fn=_terminal_x_cv,
         exchange_interval=10,
-        reactivity_fn=_always_reactive,
         rng=random.Random(0),
         collect_replica0_interval=1,
         leading_ndim=1,

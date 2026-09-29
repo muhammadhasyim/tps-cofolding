@@ -152,12 +152,9 @@ PY
     bash "${ROOT}/scripts/confornet_vram_agent_loop.sh" \
     >> "${LOG_ROOT}/agent_loop.nohup.log" 2>&1 &
 
-  if [[ -x "${LOG_ROOT}/watchdog.sh" ]]; then
-    echo "==> start local watchdog"
-    _run nohup bash "${LOG_ROOT}/watchdog.sh" >> "${LOG_ROOT}/watchdog.log" 2>&1 &
-  fi
-
   sleep 2
+  echo "==> GPU util snapshot"
+  nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader 2>/dev/null || true
   echo "==> running processes"
   pgrep -af 'autonomous_confornet_shoot_batch|track_confornet_vram_sweep|confornet_vram_agent_loop' || true
   echo "tail orchestrator: tail -f ${LOG_ROOT}/orchestrator.log"

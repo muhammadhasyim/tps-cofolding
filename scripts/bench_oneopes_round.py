@@ -61,8 +61,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--device", default="cuda:0", help="torch device (default cuda:0)")
     p.add_argument("--integrator", default="stochastic_heun")
     p.add_argument("--seed", type=int, default=20260724)
-    p.add_argument("--reshuffle-prob", type=float, default=0.0,
-                   help="0 keeps every round on the batched cross-replica path (default 0)")
+    p.add_argument(
+        "--reshuffle-prob",
+        type=float,
+        default=None,
+        help="override study.reshuffle_prob; default: read from campaign YAML",
+    )
     p.add_argument(
         "--report-dir",
         default="outputs/profile/oneopes_round",
@@ -247,7 +251,11 @@ def main(argv: list[str] | None = None) -> int:
                 "--integrator", str(args.integrator),
                 "--seed", str(args.seed),
                 "--resume", "never",
-                "--reshuffle-prob", str(args.reshuffle_prob),
+                *(
+                    ["--reshuffle-prob", str(args.reshuffle_prob)]
+                    if args.reshuffle_prob is not None
+                    else []
+                ),
                 "--checkpoint-interval", str(total_rounds + 1),
                 "--collect-replica0-interval", str(args.collect_replica0_interval),
                 "--structure-dump-interval", str(

@@ -231,13 +231,8 @@ DEFAULT_REGROW = {
 DEFAULT_TUBE_REGROW_TEST = {
     # One chunk for MEK1 staggered regrow (~69 pairs → 138 rows under pad=148).
     "regrow_pair_batch": 70,
-    "tube": {
-        "schedule": "sigma_aware",
-        "alpha": 0.8,
-        "K": 0.5,
-        "sigma_max": 1.0,
-        "sigma_min": 0.032,
-        "schedule_power": 2.0,
+    "pcn": {
+        "rho": 0.8,
     },
 }
 
@@ -253,7 +248,7 @@ def tube_regrow_test_yaml_path(*, root: Path | None = None, system: str = "mek1"
 def tube_mw_exchange_test_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
     base = root if root is not None else repo_root()
     name = _spec(system).campaign_name.replace(
-        "_stochastic_heun_dense", "_tube_mw_exchange_test",
+        "_stochastic_heun_dense", "_pcn_mw_exchange_test",
     )
     return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
 
@@ -261,12 +256,12 @@ def tube_mw_exchange_test_yaml_path(*, root: Path | None = None, system: str = "
 def tube_mw_pocket_plddt_yaml_path(*, root: Path | None = None, system: str = "mek1") -> Path:
     base = root if root is not None else repo_root()
     name = _spec(system).campaign_name.replace(
-        "_stochastic_heun_dense", "_tube_mw_pocket_plddt",
+        "_stochastic_heun_dense", "_pcn_mw_pocket_plddt",
     )
     return base / "data" / "campaigns" / "studies" / f"{name}.yaml"
 
 
-def _derive_tube_local_test_common(
+def _derive_pcn_local_test_common(
     dense: dict[str, Any],
     *,
     system: str,
@@ -286,12 +281,12 @@ def _derive_tube_local_test_common(
 
     study = dict(out.get("study") or {})
     study["reshuffle_prob"] = 0.0
-    study["tube_prob"] = 1.0
+    study["pcn_prob"] = 1.0
     study["shoot_min_frac"] = 0.0
     # Unsteered default. Opt-in FKC cells set study.opes_steer_lambda > 0
-    # in dedicated YAMLs (e.g. *_tube_mw_opes_steer, *_metad_steer).
+    # in dedicated YAMLs (e.g. *_pcn_mw_opes_steer, *_metad_steer).
     study["opes_steer_lambda"] = 0.0
-    study["tube"] = dict(DEFAULT_TUBE_REGROW_TEST["tube"])
+    study["pcn"] = dict(DEFAULT_TUBE_REGROW_TEST["pcn"])
     checkpoint = dict(study.get("checkpoint") or {})
     checkpoint.setdefault("interval_rounds", 100)
     checkpoint.setdefault("keep_last", 8)
@@ -330,8 +325,8 @@ def derive_tube_regrow_test_campaign(
     regrow_pair_batch: int = DEFAULT_TUBE_REGROW_TEST["regrow_pair_batch"],
     base_walkers: int = DEFAULT_MW_BASE_WALKERS,
 ) -> dict[str, Any]:
-    """MW r0×N + tube-only local moves + staggered guided regrow; no PT or shoot."""
-    out = _derive_tube_local_test_common(
+    """MW r0×N + pCN-only local moves + staggered guided regrow; no PT or shoot."""
+    out = _derive_pcn_local_test_common(
         dense,
         system=system,
         campaign_suffix="_tube_regrow_test",
@@ -348,22 +343,22 @@ def derive_tube_regrow_test_campaign(
     return out
 
 
-def derive_tube_mw_exchange_test_campaign(
+def derive_pcn_mw_exchange_test_campaign(
     dense: dict[str, Any],
     *,
     system: str,
     base_walkers: int = DEFAULT_MW_BASE_WALKERS,
     bias_sharing: str = DEFAULT_MW_BIAS_SHARING,
 ) -> dict[str, Any]:
-    """MW r0×N + tube-only local moves + production MW exchange; no regrow or shoot."""
+    """MW r0×N + pCN-only local moves + production MW exchange; no regrow or shoot."""
     if bias_sharing not in ("per_group", "global"):
         raise ValueError(
             f"bias_sharing must be 'per_group' or 'global'; got {bias_sharing!r}",
         )
-    out = _derive_tube_local_test_common(
+    out = _derive_pcn_local_test_common(
         dense,
         system=system,
-        campaign_suffix="_tube_mw_exchange_test",
+        campaign_suffix="_pcn_mw_exchange_test",
         base_walkers=base_walkers,
     )
     replicas = dict(out.get("replicas") or {})
@@ -374,15 +369,15 @@ def derive_tube_mw_exchange_test_campaign(
     return out
 
 
-def derive_tube_mw_pocket_plddt_campaign(
+def derive_pcn_mw_pocket_plddt_campaign(
     dense: dict[str, Any],
     *,
     system: str,
     base_walkers: int = DEFAULT_MW_BASE_WALKERS,
     bias_sharing: str = DEFAULT_MW_BIAS_SHARING,
 ) -> dict[str, Any]:
-    """Tube MW + exchange with 3D bias: pocket dist, contacts, pocket pLDDT."""
-    out = derive_tube_mw_exchange_test_campaign(
+    """pCN MW + exchange with 3D bias: pocket dist, contacts, pocket pLDDT."""
+    out = derive_pcn_mw_exchange_test_campaign(
         dense,
         system=system,
         base_walkers=base_walkers,
@@ -391,7 +386,7 @@ def derive_tube_mw_pocket_plddt_campaign(
     spec = _spec(system)
     out["name"] = spec.campaign_name.replace(
         "_stochastic_heun_dense",
-        "_tube_mw_pocket_plddt",
+        "_pcn_mw_pocket_plddt",
     )
     contact_sigma = MEK1_CONTACT_SIGMA if spec.key == "mek1" else A9U_CONTACT_SIGMA
     contact_sigma_min = (
@@ -486,9 +481,9 @@ def derive_tube_mw_pocket_plddt_campaign(
     fes["model_fes"] = model_fes
     fes["bias_epoch_stride"] = int(POCKET_PLDDT_BIAS_EPOCH_STRIDE)
     study["fes"] = fes
-    tube = dict(study.get("tube") or DEFAULT_TUBE_REGROW_TEST["tube"])
-    tube["alpha"] = float(POCKET_PLDDT_TUBE_ALPHA)
-    study["tube"] = tube
+    pcn = dict(study.get("pcn") or DEFAULT_TUBE_REGROW_TEST["pcn"])
+    pcn["rho"] = float(POCKET_PLDDT_TUBE_ALPHA)
+    study["pcn"] = pcn
     out["study"] = study
     bias = dict(out.get("bias") or {})
     bias["pace"] = int(POCKET_PLDDT_PACE)
@@ -1363,7 +1358,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "write a tube+staggered-regrow local test YAML "
-            "(tube_prob=1, exchange_interval=0, bf16, no PT/shoot)"
+            "(pcn_prob=1, exchange_interval=0, bf16, no PT/shoot)"
         ),
     )
     parser.add_argument(
@@ -1371,7 +1366,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "write a tube+MW-exchange local test YAML "
-            "(tube_prob=1, exchange_interval=1, bias_sharing=per_group, no regrow/shoot)"
+            "(pcn_prob=1, exchange_interval=1, bias_sharing=per_group, no regrow/shoot)"
         ),
     )
     parser.add_argument(
@@ -1437,9 +1432,9 @@ def main(argv: list[str] | None = None) -> int:
                 probe=False,
                 mw=True,
                 extra_note=(
-                    f"# Local test: MW r0×{n_base} + Brownian tube local moves + "
+                    f"# Local test: MW r0×{n_base} + pCN local moves + "
                     "staggered guided regrow (no PT, no shoot).\n"
-                    "# Tube-only local proposals (tube_prob=1); staggered-neighbor "
+                    "# pCN-only local proposals (pcn_prob=1); staggered-neighbor "
                     "regrow each round.\n"
                     f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
                     "each (bias_sharing=per_group).\n"
@@ -1452,7 +1447,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"missing dense template: {src}")
             dense = yaml.safe_load(src.read_text(encoding="utf-8"))
             n_base = int(args.tube_regrow_base_walkers)
-            campaign = derive_tube_mw_exchange_test_campaign(
+            campaign = derive_pcn_mw_exchange_test_campaign(
                 dense,
                 system=system,
                 base_walkers=n_base,
@@ -1468,9 +1463,9 @@ def main(argv: list[str] | None = None) -> int:
                 probe=False,
                 mw=True,
                 extra_note=(
-                    f"# Local test: MW r0×{n_base} + Brownian tube local moves + "
+                    f"# Local test: MW r0×{n_base} + pCN local moves + "
                     "production MW exchange (same as shmw).\n"
-                    "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
+                    "# pCN-only local proposals (pcn_prob=1); exchange_interval=1; "
                     "no regrow, no shoot.\n"
                     f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
                     f"each (bias_sharing={args.mw_bias_sharing}).\n"
@@ -1483,7 +1478,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"missing dense template: {src}")
             dense = yaml.safe_load(src.read_text(encoding="utf-8"))
             n_base = int(args.tube_regrow_base_walkers)
-            campaign = derive_tube_mw_pocket_plddt_campaign(
+            campaign = derive_pcn_mw_pocket_plddt_campaign(
                 dense,
                 system=system,
                 base_walkers=n_base,
@@ -1499,11 +1494,11 @@ def main(argv: list[str] | None = None) -> int:
                 probe=False,
                 mw=True,
                 extra_note=(
-                    f"# Local test: MW r0×{n_base} + tube + MW exchange.\n"
+                    f"# Local test: MW r0×{n_base} + pCN + MW exchange.\n"
                     "# Bias CVs: ligand_pocket_dist, ligand_contacts, pocket_plddt.\n"
-                    "# Tube-only local proposals (tube_prob=1); exchange_interval=1; "
+                    "# pCN-only local proposals (pcn_prob=1); exchange_interval=1; "
                     "no regrow, no shoot.\n"
-                    "# Tube alpha_min=0.0 (sigma_aware; full late-path refresh).\n"
+                    "# pCN uses a single global rho (no per-step schedule).\n"
                     f"# Group 0 pools {n_base} γ=1 walkers; hot groups stay 1 walker "
                     f"each (bias_sharing={args.mw_bias_sharing}).\n"
                 ),

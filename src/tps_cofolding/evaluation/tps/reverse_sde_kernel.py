@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import torch
@@ -103,6 +104,11 @@ class ScoreTemperingReverseSDEKernel:
             return max(int(len(schedule)) - 1, 0)
         return int(self._core.num_sampling_steps)
 
+    @property
+    def initial_sigma(self) -> float:
+        """Prior width of ``x_0`` from the first schedule sigma."""
+        return float(self._sigmas()[0])
+
     def _sigmas(self) -> list[float]:
         schedule = getattr(self._core, "_schedule", None)
         if schedule is None:
@@ -186,10 +192,26 @@ class ScoreTemperingReverseSDEKernel:
         batch_size: int | None = None,
         score_scale: float | torch.Tensor = 1.0,
         noise_scale: float | torch.Tensor = 1.0,
+        step_eps_override: Sequence[torch.Tensor] | None = None,
     ) -> TPSPath:
+        """Integrate from ``x_k`` at ``start_step`` to the end of the ladder.
+
+        Each step adds a Brownian increment ``eta_j ~ N(0, h_j I)`` to the
+        tempered mean. The increment is stored on the path as ``step_eps`` (with
+        ``step_noise_var = h_j``): it is rung-independent -- ``score_scale``
+        only moves the mean -- which is the base draw pCN refreshes.
+        ``step_eps_override`` (one ``(B, N, 3)`` tensor per suffix step)
+        replaces the fresh draws, so a pCN proposal replays refreshed noise
+        through the same integrator.
+        """
         del batch_size, noise_scale
         sigmas = self._sigmas()
         n_trans = len(sigmas) - 1
+        if step_eps_override is not None and len(step_eps_override) != n_trans - start_step:
+            raise ValueError(
+                f"step_eps_override has {len(step_eps_override)} steps; the suffix "
+                f"from step {start_step} has {n_trans - start_step}",
+            )
         gamma_b = _broadcast_tempering_scale(
             score_scale, batch=int(x_k.shape[0]), ref=x_k,
         )
@@ -199,9 +221,11 @@ class ScoreTemperingReverseSDEKernel:
         linear_list: list[torch.Tensor] = []
         quadratic_list: list[torch.Tensor] = []
         eps_quadratic_list: list[torch.Tensor] = []
+        eps_list: list[torch.Tensor] = []
+        noise_var_list: list[float] = []
         sigma_out = [sigmas[start_step]]
         x = x_k
-        for j in range(start_step, n_trans):
+        for offset, j in enumerate(range(start_step, n_trans)):
             sigma_j = float(sigmas[j])
             sigma_jp1 = float(sigmas[j + 1])
             if sigma_j <= sigma_jp1 + 1e-12:
@@ -219,18 +243,35 @@ class ScoreTemperingReverseSDEKernel:
             mu_base = x + h * s
             gamma = _scale_for_coords(gamma_b, x)
             mu_gamma = mu_base + (gamma - 1.0) * d
-            z = torch.randn_like(x)
-            x_next = mu_gamma + math.sqrt(max(h, 0.0)) * z
+            if step_eps_override is None:
+                eta = math.sqrt(max(h, 0.0)) * torch.randn_like(x)
+            else:
+                eta = step_eps_override[offset].to(device=x.device, dtype=x.dtype)
+                if eta.shape != x.shape:
+                    raise ValueError(
+                        f"step_eps_override[{offset}] has shape {tuple(eta.shape)}; "
+                        f"expected {tuple(x.shape)}",
+                    )
+            x_next = mu_gamma + eta
             r = x_next - mu_base
             h_safe = max(h, 1e-12)
             linear_list.append(((r * d).sum(dim=(-2, -1)) / h_safe).detach())
             quadratic_list.append(((d * d).sum(dim=(-2, -1)) / h_safe).detach())
             eps_quadratic_list.append(((r * r).sum(dim=(-2, -1)) / h_safe).detach())
+            eps_list.append(eta.detach())
+            noise_var_list.append(max(h, 0.0))
             x = x_next
             traj.append(x)
             sigma_out.append(sigma_jp1)
 
         trajectory = torch.stack(traj, dim=0)
+        if eps_list:
+            step_eps = torch.stack(eps_list, dim=0)
+        else:
+            step_eps = x_k.new_zeros((0, *x_k.shape))
+        step_noise_var = torch.tensor(
+            noise_var_list, dtype=torch.float64, device=trajectory.device,
+        )
         step_score_linear = stack_step_stat(linear_list, trajectory)
         step_score_quadratic = stack_step_stat(quadratic_list, trajectory)
         step_eps_quadratic = stack_step_stat(eps_quadratic_list, trajectory)
@@ -246,6 +287,10 @@ class ScoreTemperingReverseSDEKernel:
         return TPSPath(
             trajectory=trajectory,
             sigmas=torch.tensor(sigma_out, dtype=torch.float32, device=trajectory.device),
+            step_eps=step_eps,
+            step_noise_var=step_noise_var,
+            # No SE(3) augmentation is applied between steps.
+            step_aug_identity=True,
             step_score_linear=step_score_linear,
             step_score_quadratic=step_score_quadratic,
             step_eps_quadratic=step_eps_quadratic,

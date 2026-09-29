@@ -18,7 +18,7 @@ from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeOpesBi
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
-from tests.test_opes_steer_tube import _geom_cv, _opes_with_kernels, _xyz_mean_cv
+from tests.test_opes_steer_pcn import _geom_cv, _opes_with_kernels, _xyz_mean_cv
 
 
 def _plain_kernel(*, ndim: int = 2) -> TorchOPESBias:

@@ -3,7 +3,7 @@
 # The 10-job matrix is 5 systems × {unsteered, steer}, not 5 MEK1 seeds.
 # Use scripts/slurm/submit_shoot_edm_class_ladder.sh instead.
 #
-# This script remains as a MEK1 seed sweep only. YAML is tube_prob=0,
+# This script remains as a MEK1 seed sweep only. YAML is pcn_prob=0,
 # reshuffle_prob=0, shoot_index_mode=edm, bias_sharing=per_group. The SLURM
 # wrapper defaults RESHUFFLE_PROB=0.35, so this script forces 0.
 #

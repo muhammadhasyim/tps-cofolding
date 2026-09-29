@@ -28,6 +28,8 @@ from ablation_5x11_campaigns import (
     apply_single_rung_opes,
     expand_mw_ladder_to_n_walkers,
     expand_mw_ladder_to_slot_budget,
+    load_measured_sigma_table,
+    measured_for_target,
     stamp_composite_ladder,
     write_campaign_yaml,
 )
@@ -374,6 +376,7 @@ def write_confornet_ablation_cells(
         f"tempering_sigma_min={floor} (measured on PF0708; see "
         "docs/score_tempering_reweighting.md)"
     )
+    table = load_measured_sigma_table()
     for tid in OF3P_TARGETS:
         base = _confornet_ablation_base(
             tid=tid,
@@ -396,7 +399,12 @@ def write_confornet_ablation_cells(
             )
             doc["bias"]["method"] = kernel
             stamp_composite_ladder(doc, kernel_method=kernel)
-            apply_ablation_overlays(doc, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+            apply_ablation_overlays(
+                doc,
+                family="of3p",
+                dump_cvs=CONFORNET_DUMP_CVS,
+                measured=measured_for_target(table, tid),
+            )
             doc["name"] = ablation_cell_name(tid, method)
             cells.append((method, doc))
 
@@ -405,13 +413,23 @@ def write_confornet_ablation_cells(
             doc = apply_single_rung_opes(
                 copy.deepcopy(base), method=method, n_walkers=slots,
             )
-            apply_ablation_overlays(doc, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+            apply_ablation_overlays(
+                doc,
+                family="of3p",
+                dump_cvs=CONFORNET_DUMP_CVS,
+                measured=measured_for_target(table, tid),
+            )
             doc["name"] = ablation_cell_name(tid, method)
             cells.append((method, doc))
 
         slots = ablation_slot_count(tid)
         iid = apply_iid_arm(copy.deepcopy(base), n_walkers=slots)
-        apply_ablation_overlays(iid, family="of3p", dump_cvs=CONFORNET_DUMP_CVS)
+        apply_ablation_overlays(
+            iid,
+            family="of3p",
+            dump_cvs=CONFORNET_DUMP_CVS,
+            measured=measured_for_target(table, tid),
+        )
         iid["name"] = ablation_cell_name(tid, "iid")
         cells.append(("iid", iid))
 

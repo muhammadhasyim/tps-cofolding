@@ -56,7 +56,6 @@ def test_run_tps_collect_without_cv_fn_uses_uniform_reweight_label() -> None:
         cv_fn=None,
         init_path=None,
         reshuffle_prob=0.0,
-        reactivity_fn=lambda _sigmas: True,
         checkpoint_root=None,
         log_path=None,
         checkpoint_interval=0,

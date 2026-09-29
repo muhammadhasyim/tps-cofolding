@@ -71,7 +71,7 @@ EXPECTED_N_ATOMS = {
 # unclamped chignolin inverse-atom count until the live sweep reports a tighter
 # OOM; clip still has to exist so a later measured max can lower W without a
 # formula change.
-EXPECTED_VRAM_MAX = {"boltz": 4292, "of3p": 32}
+EXPECTED_VRAM_MAX = {"boltz": 4292, "of3p": 148}
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
 BOLTZ_LIGAND_DUMP_CVS = (
     "ligand_rmsd",
@@ -196,9 +196,9 @@ def test_ablation_slot_count_scales_inversely_with_atoms() -> None:
     assert ablation_slot_count("1a9u") == 143
     assert ablation_slot_count("kinase") == 113
     assert ablation_slot_count("cryptic") == 131
-    assert ablation_slot_count("PF0708") == 32
-    assert ablation_slot_count("mdfA") == 32
-    assert ablation_slot_count("TM_1701") == 32
+    assert ablation_slot_count("PF0708") == 119
+    assert ablation_slot_count("mdfA") == 140
+    assert ablation_slot_count("TM_1701") == 117
     assert ablation_slot_count("chignolin", composite=True) == 4292
     assert ablation_slot_count("1a9u", composite=True) == ABLATION_N_WALKERS
     assert ablation_slot_count("PF0708", composite=True) == ABLATION_N_WALKERS
@@ -261,7 +261,7 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
         "study": {
             "reshuffle_prob": 0.5,
             "move_schedule": "mixture",
-            "tube_prob": 0.1,
+            "pcn_prob": 0.1,
         },
         "replicas": {
             "mode": "mw",
@@ -282,6 +282,11 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
     fat = apply_single_rung_opes(copy.deepcopy(src), method="opes_metad", n_walkers=400)
     assert int(fat["replicas"]["configs"][0]["n_walkers"]) == 400
     assert len(fat["replicas"]["configs"]) == 1
+    assert float(opes["study"]["pcn_prob"]) == pytest.approx(1.0)
+    assert float(opes["study"]["reshuffle_prob"]) == pytest.approx(0.0)
+    assert float(opes["study"]["opes_steer_lambda"]) == pytest.approx(0.0)
+    assert float(opes["study"]["pcn"]["rho"]) == pytest.approx(0.8)
+    assert opes["study"]["pcn"]["full_seed"] is False
 
     iid = apply_iid_arm(copy.deepcopy(src))
     assert iid["bias"]["method"] == NO_BIAS_METHOD
@@ -291,7 +296,7 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
         assert key not in (iid["bias"].get("params") or {})
     assert float(iid["study"]["reshuffle_prob"]) == pytest.approx(1.0)
     assert iid["study"]["move_schedule"] == "composed"
-    assert float(iid["study"].get("tube_prob", 0.0)) == pytest.approx(0.0)
+    assert float(iid["study"].get("pcn_prob", 0.0)) == pytest.approx(0.0)
     assert int(iid["replicas"]["configs"][0]["n_walkers"]) == 148
     fat_iid = apply_iid_arm(copy.deepcopy(src), n_walkers=400)
     assert int(fat_iid["replicas"]["configs"][0]["n_walkers"]) == 400
@@ -382,7 +387,7 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
         assert fes["estimators"] == ["per_replica", "opes", "mbar"]
         ckpt = study["checkpoint"]
         assert int(ckpt["interval_rounds"]) == 250
-        assert int(ckpt["keep_last"]) == 12
+        assert int(ckpt["keep_last"]) == 1
         assert ckpt["resume"] == "auto"
         assert ckpt["exact"] is True
         assert int(study["structure_dump"]["interval_rounds"]) == 250
@@ -393,7 +398,10 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
             assert freeze[key] == value, f"{cell.label} occupancy_freeze.{key}"
         if cell.family == "boltz":
             assert doc["rollout"]["integrator"] == "stochastic_heun"
-            assert int(doc["rollout"]["n_sde_steps"]) == 64
+            assert int(doc["rollout"]["n_sde_steps"]) == 200
+            assert int(doc["rollout"]["recycling_steps"]) == 3
+            assert int(doc["system"]["diffusion_steps"]) == 200
+            assert int(doc["system"]["recycling_steps"]) == 3
             if cell.target in BOLTZ_LIGAND_TARGETS:
                 assert list(fes["dump_cvs"]) == list(BOLTZ_LIGAND_DUMP_CVS)
             else:
@@ -401,6 +409,9 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
         else:
             assert doc["rollout"]["integrator"] == "reverse_sde_euler"
             assert int(doc["rollout"]["n_sde_steps"]) == 200
+            assert int(doc["rollout"]["recycling_steps"]) == 3
+            assert int(doc["system"]["diffusion_steps"]) == 200
+            assert int(doc["system"]["recycling_steps"]) == 3
             assert list(fes["dump_cvs"]) == list(CONFORNET_DUMP_CVS)
             adjoint = doc["adjoint_sde"]
             assert float(adjoint["schedule_power"]) == pytest.approx(
@@ -420,6 +431,15 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
             benchmark=str((doc.get("system") or {}).get("benchmark") or ""),
         )
         validate_round_schedule(study, replica_cfg, n_walkers=1)
+        if cell.method == "iid":
+            assert float(study["reshuffle_prob"]) == pytest.approx(1.0)
+            assert float(study.get("pcn_prob", 0.0)) == pytest.approx(0.0)
+        else:
+            assert float(study["pcn_prob"]) == pytest.approx(1.0)
+            assert float(study["reshuffle_prob"]) == pytest.approx(0.0)
+            assert float(study.get("opes_steer_lambda", 0.0)) == pytest.approx(0.0)
+            assert float(study["pcn"]["rho"]) == pytest.approx(0.8)
+            assert study["pcn"]["full_seed"] is False
     assert walkers_by_target
     for target, values in walkers_by_target.items():
         allowed = {
@@ -456,6 +476,11 @@ def test_single_rung_arms_are_legal_mw_ladders(method: str, generated_ablation_c
             params = dict(doc["bias"].get("params") or {})
             for key in COMPOSITE_ONLY_PARAMS:
                 assert key not in params
+            assert params["sigma"] == "ADAPTIVE"
+            assert "sigma_max" not in params
+            sigma_min = [float(v) for v in params["sigma_min"]]
+            dump_sigma = [float(v) for v in doc["study"]["fes"]["dump_sigma"][:2]]
+            assert all(mn < ds + 1e-12 for mn, ds in zip(sigma_min, dump_sigma))
 
 
 def test_composite_ablation_cells_keep_a_generated_139_rung_ladder(
@@ -542,3 +567,89 @@ def test_dry_run_prints_per_target_walker_counts(
         )
         assert int(layout["n_slots"]) == expected, cell.label
         assert sum(int(row["n_walkers"]) for row in layout["replicas"]) == expected
+
+
+def test_apply_opes_bandwidth_overlay_unpins_and_decouples() -> None:
+    from ablation_5x11_campaigns import apply_opes_bandwidth_overlay
+
+    doc = {
+        "study": {
+            "fes": {
+                "dump_cvs": ["rmsd_to_dfg_in", "rmsd_to_dfg_out"],
+                "dump_grid_min": [0.0, 0.0],
+                "dump_grid_max": [4.0, 4.0],
+                "dump_n_bins": [80, 80],
+                "dump_sigma": [0.12, 0.12],
+            },
+        },
+        "bias": {
+            "method": "opes_metad",
+            "pace": 1,
+            "params": {
+                "sigma": [0.12, 0.12],
+                "sigma_min": [0.12, 0.12],
+                "sigma_max": [0.12, 0.12],
+            },
+        },
+    }
+    measured = {
+        "sigma0": [0.008, 0.013],
+        "grid_min": [0.4, 0.7],
+        "grid_max": [0.5, 0.85],
+        "n_bins": [64, 64],
+    }
+    apply_opes_bandwidth_overlay(doc, measured=measured)
+    params = doc["bias"]["params"]
+    assert params["sigma"] == "ADAPTIVE"
+    assert "sigma_max" not in params
+    assert params["sigma_min"] == pytest.approx([0.0016, 0.0026])
+    assert params["adaptive_sigma_stride"] == 10
+    fes = doc["study"]["fes"]
+    assert fes["dump_sigma"] == pytest.approx([0.008, 0.013])
+    assert fes["dump_grid_min"] == pytest.approx([0.4, 0.7])
+    assert fes["dump_n_bins"] == [64, 64]
+
+
+def test_every_method_of_a_target_shares_one_system_block(
+    generated_ablation_cells,
+) -> None:
+    """iid and TPS arms must run the same model numerics (dtype, TF32, cache)."""
+    by_target: dict[str, dict] = {}
+    for cell in generated_ablation_cells:
+        system = _load_cell(cell)["system"]
+        first = by_target.setdefault(cell.target, system)
+        assert system == first, f"{cell.label}: system block differs within target"
+    for target in OF3P_TARGETS:
+        assert by_target[target]["of3p_matmul_precision"] == "high", target
+
+
+def test_confornet_tps_cells_use_pcn_with_edm_shooting(generated_ablation_cells) -> None:
+    """OF3p used to fall back to uniform shooting points while Boltz had EDM."""
+    seen = 0
+    for cell in generated_ablation_cells:
+        study = _load_cell(cell)["study"]
+        if cell.method == "iid":
+            assert float(study["reshuffle_prob"]) == 1.0, cell.label
+            assert float(study["pcn_prob"]) == 0.0, cell.label
+            continue
+        assert float(study["pcn_prob"]) == 1.0, cell.label
+        assert float(study["reshuffle_prob"]) == 0.0, cell.label
+        assert study["shoot_index_mode"] == "edm", cell.label
+        assert study["pcn"] == {"rho": 0.8, "full_seed": False}, cell.label
+        seen += int(cell.target in OF3P_TARGETS)
+    assert seen == 4 * len(OF3P_TARGETS)
+
+
+def test_boltz_opes_cells_share_one_biasfactor() -> None:
+    from ablation_5x11_campaigns import BOLTZ_OPES_BIASFACTOR
+
+    root = Path("data/campaigns/studies/ablation_5x11")
+    boltz = ("chignolin", "cryptic", "kinase_dfg", "mdd_1a9u", "mek1_fzc")
+    seen = 0
+    for path in sorted(root.glob("oneopes_*_opes_*.yaml")):
+        if not any(f"oneopes_{t}_" in path.name for t in boltz):
+            continue
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert float(doc["bias"]["params"]["biasfactor"]) == BOLTZ_OPES_BIASFACTOR, path.name
+        seen += 1
+    assert seen == 20

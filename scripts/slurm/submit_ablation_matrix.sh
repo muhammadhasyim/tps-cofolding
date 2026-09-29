@@ -5,6 +5,7 @@
 #   bash scripts/slurm/submit_ablation_matrix.sh
 #   DRY_RUN=1 bash scripts/slurm/submit_ablation_matrix.sh
 #   ARRAY_THROTTLE=4 N_ROUNDS=10000 bash scripts/slurm/submit_ablation_matrix.sh
+# Default throttle is 55 (full 0-54 matrix). Set ARRAY_THROTTLE=0 for no %N cap.
 #
 # MODE=smoke runs every cell for a handful of rounds with both writer cadences
 # forced down, so scripts/check_ablation_artifacts.py has a tree to assert
@@ -18,9 +19,11 @@ cd "${ROOT}"
 mkdir -p "${ROOT}/logs/slurm"
 
 ACCOUNT="${SLURM_ACCOUNT:-torch_pr_283_chemistry}"
-PARTITION="${SLURM_PARTITION:-l40s_public}"
+# Any pool the account can use (override with SLURM_PARTITION=single_part if needed).
+PARTITION="${SLURM_PARTITION:-l40s_public,h200_public,a100_chemistry}"
 GRES="${SLURM_TRAIN_GRES:-gpu:1}"
-QOS="${SLURM_QOS:-gpu48}"
+# Empty SLURM_QOS omits --qos so Slurm picks the partition default (multi-pool submit).
+QOS="${SLURM_QOS-}"
 TIME_LIMIT="${TIME_LIMIT:-47:00:00}"
 DRY_RUN="${DRY_RUN:-0}"
 MODE="${MODE:-prod}"
@@ -48,7 +51,8 @@ case "${MODE}" in
     ;;
 esac
 SEED="${SEED:-20260724}"
-ARRAY_THROTTLE="${ARRAY_THROTTLE:-8}"
+CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST:-1}"
+ARRAY_THROTTLE="${ARRAY_THROTTLE:-55}"
 JOB_NAME="${JOB_NAME:-ablation_5x11}"
 SBATCH_FILE="${ROOT}/scripts/slurm/run_oneopes_ablation_array.slurm"
 PIXI="pixi run --frozen -e default python"
@@ -108,7 +112,7 @@ _cell_queued() {
 }
 
 echo "5-method x 11-target ablation matrix"
-echo "  mode=${MODE}  n_rounds=${N_ROUNDS}  resume=${RESUME}  seed=${SEED}  throttle=${ARRAY_THROTTLE}"
+echo "  mode=${MODE}  n_rounds=${N_ROUNDS}  resume=${RESUME}  seed=${SEED}  throttle=${ARRAY_THROTTLE}  checkpoint_keep_last=${CHECKPOINT_KEEP_LAST}"
 echo "  out_root=${OUT_ROOT}"
 echo "  partition=${PARTITION}  gres=${GRES}  qos=${QOS}  time=${TIME_LIMIT}"
 echo ""
@@ -145,17 +149,20 @@ echo "Pending indices: ${pending[*]}"
 echo "Array spec: ${ARRAY_SPEC}"
 
 set +e
+_sbatch_extra=()
+[[ -n "${PARTITION}" ]] && _sbatch_extra+=(--partition="${PARTITION}")
+[[ -n "${QOS}" ]] && _sbatch_extra+=(--qos="${QOS}")
 jobid="$(_submit \
   --job-name="${JOB_NAME}" \
   --account="${ACCOUNT}" \
-  --partition="${PARTITION}" \
+  "${_sbatch_extra[@]}" \
   --gres="${GRES}" \
-  --qos="${QOS}" \
   --time="${TIME_LIMIT}" \
   --array="${ARRAY_SPEC}" \
+  --open-mode=append \
   --output="${ROOT}/logs/slurm/ablation_%A_%a.out" \
   --error="${ROOT}/logs/slurm/ablation_%A_%a.err" \
-  --export=ALL,MODE="${MODE}",N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",SEED="${SEED}",OUT_ROOT="${OUT_ROOT}" \
+  --export=ALL,MODE="${MODE}",N_ROUNDS="${N_ROUNDS}",RESUME="${RESUME}",SEED="${SEED}",OUT_ROOT="${OUT_ROOT}",CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST}" \
   "${SBATCH_FILE}" 2>/tmp/ablation_sbatch_err.$$)"
 rc=$?
 set -e

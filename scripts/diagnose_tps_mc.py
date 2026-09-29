@@ -33,7 +33,7 @@ def _classify_legacy(row: dict[str, Any]) -> str:
         return str(row["reject_reason"])
     lr = row.get("log_ratio")
     if lr == float("-inf"):
-        return "non_reactive"
+        return "reject"
     if row.get("accepted"):
         return "accept"
     if isinstance(lr, float) and math.isfinite(lr):
@@ -203,7 +203,7 @@ def _print_report(name: str, run_dir: Path) -> None:
     if du["rejected_metropolis"]["n"]:
         r = du["rejected_metropolis"]
         print(
-            f"  ΔU on rejected (reactive) proposals: n={r['n']} mean={r['mean']:.1f} kJ/mol "
+            f"  ΔU on rejected proposals: n={r['n']} mean={r['mean']:.1f} kJ/mol "
             f"p50={r['p50']:.1f}  fraction with ΔU>0: {100*(r['frac_delta_u_positive'] or 0):.1f}%"
         )
     if du["accepted"]["n"]:
@@ -213,12 +213,12 @@ def _print_report(name: str, run_dir: Path) -> None:
     if cc["rejected_metropolis"]["n"]:
         r = cc["rejected_metropolis"]
         print(
-            f"  clash_count (reactive rejects): mean={r['mean']:.1f} p50={r['p50']:.0f} "
+            f"  clash_count (rejects): mean={r['mean']:.1f} p50={r['p50']:.0f} "
             f"frac>4: {100*(r['frac_clash_gt_4'] or 0):.1f}%"
         )
     if cc["accepted"]["n"]:
         a = cc["accepted"]
-        print(f"  clash_count (reactive accepts): mean={a['mean']:.1f} p50={a['p50']:.0f}")
+        print(f"  clash_count (accepts): mean={a['mean']:.1f} p50={a['p50']:.0f}")
     terminals = _summarize_terminals(run_dir)
     if terminals:
         print("  accepted terminal ensemble:")
@@ -237,7 +237,7 @@ def _print_report(name: str, run_dir: Path) -> None:
                 )
     has_diag = any("reject_reason" in r for r in rows)
     if not has_diag:
-        print("  note: log predates reject_reason/delta_u fields; -inf => non_reactive (legacy)")
+        print("  note: log predates reject_reason/delta_u fields; -inf => reject (legacy)")
 
 
 def main() -> int:

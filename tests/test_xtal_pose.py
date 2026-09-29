@@ -1,0 +1,164 @@
+"""Ligand RMSD / LDDT-PLI against the crystal pose (``physics.cv.xtal_pose``)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from tps_cofolding.physics.cv.xtal_pose import (
+    XtalPoseEvaluator,
+    XtalReference,
+    make_xtal_cv_functions,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _toy(n_site: int = 8, seed: int = 0) -> tuple[XtalReference, np.ndarray]:
+    """Receptor ring around a 5-atom ligand; atoms 1 and 2 are symmetry mates."""
+    rng = np.random.default_rng(seed)
+    lig = np.array([[0.0, 0, 0], [1.4, 0.8, 0], [1.4, -0.8, 0], [-1.3, 0, 0.3], [-2.4, 0.6, 0.2]])
+    ang = np.linspace(0, 2 * np.pi, n_site, endpoint=False)
+    site = np.stack([4.5 * np.cos(ang), 4.5 * np.sin(ang), rng.normal(0, 0.8, n_site)], 1)
+    far = site * 2.5
+    prot = np.concatenate([site, far])
+    x = np.concatenate([prot, lig])
+    n_p = prot.shape[0]
+    lig_idx = np.arange(n_p, n_p + 5)
+    perms = np.array([[0, 1, 2, 3, 4], [0, 2, 1, 3, 4]])
+    ref = XtalReference(
+        lig_idx=lig_idx, lig_ref=lig, perms=perms,
+        site_idx=np.arange(n_site), site_ref=site,
+        prot_idx=np.arange(n_p), prot_ref=prot, n_live=x.shape[0],
+    )
+    return ref, x
+
+
+def test_crystal_scores_itself_perfectly_and_symmetry_is_respected() -> None:
+    ref, x = _toy()
+    ev = XtalPoseEvaluator(ref, device="cpu")
+    swapped = x.copy()
+    swapped[ref.lig_idx[[1, 2]]] = x[ref.lig_idx[[2, 1]]]
+    out = ev.evaluate(torch.as_tensor(np.stack([x, swapped])))
+    # Softmin over symmetry mates (tau 0.1 Å) leaves a ~e^-10-weighted share of
+    # the other ordering: ~4e-5 Å here.
+    torch.testing.assert_close(out["ligand_rmsd_xtal"], torch.zeros(2, dtype=torch.float64), atol=1e-4, rtol=0)
+    torch.testing.assert_close(out["lddt_pli_xtal"], torch.ones(2, dtype=torch.float64), atol=1e-12, rtol=0)
+
+
+def test_rigid_motion_of_the_whole_complex_changes_nothing() -> None:
+    ref, x = _toy()
+    ev = XtalPoseEvaluator(ref, device="cpu")
+    q, _ = np.linalg.qr(np.random.default_rng(3).normal(size=(3, 3)))
+    q *= np.sign(np.linalg.det(q))
+    moved = x @ q.T + np.array([5.0, -2.0, 7.0])
+    out = ev.evaluate(torch.as_tensor(moved).unsqueeze(0))
+    assert float(out["ligand_rmsd_xtal"][0]) == pytest.approx(0.0, abs=1e-4)
+    assert float(out["lddt_pli_xtal"][0]) == pytest.approx(1.0, abs=1e-12)
+
+
+def test_displacing_the_ligand_raises_rmsd_and_lowers_lddt_pli() -> None:
+    ref, x = _toy()
+    ev = XtalPoseEvaluator(ref, device="cpu")
+    shifts = [0.0, 0.7, 1.5, 3.0, 8.0]
+    batch = []
+    for s in shifts:
+        y = x.copy()
+        y[ref.lig_idx] += np.array([s, 0.0, 0.0])
+        batch.append(y)
+    out = ev.evaluate(torch.as_tensor(np.stack(batch)))
+    rmsd = out["ligand_rmsd_xtal"].numpy()
+    lddt = out["lddt_pli_xtal"].numpy()
+    # A pure translation gives RMSD = shift for the identity ordering; the
+    # symmetry softmin can only sit above that, and by little.
+    assert np.all(rmsd >= np.asarray(shifts) - 1e-6)
+    np.testing.assert_allclose(rmsd, shifts, atol=0.05)
+    assert np.all(np.diff(lddt) < 0) and lddt[-1] < 0.3
+
+
+def test_batch_invariance_and_gradient() -> None:
+    ref, x = _toy()
+    ev = XtalPoseEvaluator(ref, device="cpu")
+    g = torch.Generator().manual_seed(0)
+    xs = torch.as_tensor(x).unsqueeze(0) + 0.5 * torch.randn(5, *x.shape, generator=g, dtype=torch.float64)
+    full = ev.evaluate(xs)
+    one = ev.evaluate(xs[3:4].clone())
+    for k in full:
+        assert float(full[k][3]) == pytest.approx(float(one[k][0]), abs=1e-12)
+    fn = make_xtal_cv_functions(ev, ["ligand_rmsd_xtal"])["ligand_rmsd_xtal"]
+    xr = xs.clone().requires_grad_(True)
+    fn(xr).sum().backward()
+    assert torch.isfinite(xr.grad).all() and float(xr.grad.abs().sum()) > 0
+
+
+_RNP = REPO / "third_party" / "runs-n-poses"
+_SUCOS_CCD = REPO / "cache" / "sucos" / "ccd" / "KYR.cif"
+_REF = REPO / "cache" / "xtal_refs" / "rnp_8a3a_kyr" / "reference.npz"
+
+
+@pytest.mark.skipif(
+    not (_RNP / "prediction_files").is_dir() or not _SUCOS_CCD.is_file() or not _REF.is_file(),
+    reason="Runs N' Poses predictions / KYR CCD / 8a3a reference not available locally",
+)
+def test_reproduces_runs_n_poses_scores_on_boltz2_predictions() -> None:
+    """OpenStructure's RMSD and LDDT-PLI for Boltz-2 models of 8a3a."""
+    gemmi = pytest.importorskip("gemmi")
+    nx = pytest.importorskip("networkx")
+    pd = pytest.importorskip("pandas")
+    from networkx.algorithms import isomorphism  # noqa: PLC0415
+    from rdkit import Chem  # noqa: PLC0415
+    from rdkit.Chem import rdDetermineBonds  # noqa: PLC0415
+
+    from tps_cofolding.io.boltz_npz_export import load_topo  # noqa: PLC0415
+    from tps_cofolding.physics.cv.live_atoms import LiveAtomTable  # noqa: PLC0415
+    from tps_cofolding.physics.cv.sucos_reference import ccd_mol  # noqa: PLC0415
+    from tps_cofolding.physics.cv.xtal_pose import load_xtal_reference  # noqa: PLC0415
+
+    topo = REPO / "cache/boltz_prep/rnp/boltz_prep_rnp_8a3a_kyr/processed/structures/rnp_8a3a_kyr.npz"
+    if not topo.is_file():
+        pytest.skip("8a3a Boltz prep not available")
+    st, _ = load_topo(topo)
+    table = LiveAtomTable.from_boltz_structure(st)
+    ev = XtalPoseEvaluator(load_xtal_reference(_REF), device="cpu")
+    slot = {(int(table.resseq[i]), str(table.atom_name[i])): i for i in np.flatnonzero(table.is_protein)}
+    lig_slot = {str(table.atom_name[i]): i for i in np.flatnonzero(table.is_ligand)}
+    mol = ccd_mol("KYR")
+    g_ccd = nx.Graph()
+    for a in mol.GetAtoms():
+        g_ccd.add_node(a.GetProp("_Name"), el=a.GetSymbol().upper())
+    for b in mol.GetBonds():
+        g_ccd.add_edge(b.GetBeginAtom().GetProp("_Name"), b.GetEndAtom().GetProp("_Name"))
+    csv = pd.read_csv(_RNP / "predictions/boltz2.csv", usecols=["target", "seed", "sample", "rmsd", "lddt_pli"])
+    sid = "8a3a__1__1.A__1.B"
+    files = sorted((_RNP / "prediction_files/boltz2" / sid).glob("seed-*_sample-*.cif"))[:3]
+    for f in files:
+        seed, sample = f.stem[5:].split("_sample-")
+        s = gemmi.read_structure(str(f))
+        s.remove_hydrogens()
+        x = np.zeros((table.n_live, 3))
+        lig = []
+        for ch in s[0]:
+            for r in ch:
+                for a in r:
+                    if r.het_flag == "H":
+                        lig.append((a.name, a.element.name, a.pos.tolist()))
+                    elif (r.seqid.num, a.name) in slot:
+                        x[slot[(r.seqid.num, a.name)]] = a.pos.tolist()
+        blk = f"{len(lig)}\n\n" + "\n".join(f"{e.capitalize()} {p[0]} {p[1]} {p[2]}" for _, e, p in lig)
+        m = Chem.MolFromXYZBlock(blk)
+        rdDetermineBonds.DetermineConnectivity(m)
+        gp = nx.Graph()
+        for (n, e, _), a in zip(lig, m.GetAtoms(), strict=True):
+            gp.add_node(n, el=e.upper())
+        for b in m.GetBonds():
+            gp.add_edge(lig[b.GetBeginAtomIdx()][0], lig[b.GetEndAtomIdx()][0])
+        mapping = next(isomorphism.GraphMatcher(gp, g_ccd, node_match=lambda u, v: u["el"] == v["el"]).isomorphisms_iter())
+        for n, _, p in lig:
+            x[lig_slot[mapping[n]]] = p
+        out = ev.evaluate(torch.as_tensor(x).unsqueeze(0))
+        row = csv[(csv.target == sid) & (csv.seed == int(seed)) & (csv["sample"] == int(sample))].iloc[0]
+        assert float(out["ligand_rmsd_xtal"][0]) == pytest.approx(row.rmsd, abs=0.05)
+        assert float(out["lddt_pli_xtal"][0]) == pytest.approx(row.lddt_pli, abs=0.01)

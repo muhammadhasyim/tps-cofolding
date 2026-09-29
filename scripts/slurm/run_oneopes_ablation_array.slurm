@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=ablation_5x11
 #SBATCH --account=torch_pr_283_chemistry
-#SBATCH --partition=l40s_public
+# Fallback when sbatch'd without submit_ablation_matrix.sh overrides. Prefer any
+# eligible GPU pool (submit script passes a comma-separated --partition list).
+#SBATCH --partition=l40s_public,h200_public,a100_chemistry
 #SBATCH --qos=gpu48
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -11,12 +13,20 @@
 # on this cluster and the job never starts.
 #SBATCH --gres=gpu:1
 #SBATCH --time=47:00:00
-#SBATCH --array=0-54%2
-# PreemptMode=REQUEUE on this cluster still cancels jobs that omit --requeue.
-# QOSGrpGRES / partition-priority preemption then kills a healthy cell instead
-# of putting it back in the queue (JobArrayTaskLimit / QOSMaxGRESPerUser still
-# need the %N cap above; --requeue does not revive those hard failures).
+#SBATCH --array=0-54%55
+# PreemptMode=REQUEUE on this cluster still cancels jobs that omit --requeue, so
+# QOSGrpGRES / partition-priority preemption would kill a healthy cell outright.
+# Optional self-throttle: submit_ablation_matrix.sh or ``--array=0-54%N``.
+# Cluster QOS (QOSMaxGRESPerUser, JobArrayTaskLimit) still caps concurrency.
 #SBATCH --requeue
+#SBATCH --open-mode=append
+# Early warning 1800s (30 min) before the hard --time limit, sent to the batch
+# script only (B:). A round is 60-230s; --signal at the hard limit itself
+# already reaches python directly (Slurm signals the whole job cgroup), but
+# KillWait=30s there is shorter than one round, so the round-boundary
+# checkpoint check in oneopes_checkpoint.py never gets to run. 1800s of slack
+# is enough for the in-flight round to finish and checkpoint on SIGUSR1.
+#SBATCH --signal=B:USR1@1800
 #SBATCH --mail-type=BEGIN,FAIL,END
 #SBATCH --mail-user=mh7373@nyu.edu
 #SBATCH --output=logs/slurm/ablation_%A_%a.out
@@ -28,9 +38,7 @@
 # Submit from repo root:
 #   bash scripts/slurm/submit_ablation_matrix.sh
 #   sbatch scripts/slurm/run_oneopes_ablation_array.slurm
-#   ARRAY_THROTTLE=4 sbatch --array=0-54%4 scripts/slurm/run_oneopes_ablation_array.slurm
-#   (%N is required. Unthrottled 0-54 dies: QOSMaxGRESPerUser,
-#   JobArrayTaskLimit, and QOSGrpGRES preemption on l40s_public.)
+#   ARRAY_THROTTLE=4 bash scripts/slurm/submit_ablation_matrix.sh  # optional %N cap
 #
 # Override one cell (no array):
 #   sbatch --export=ALL,CELL_INDEX=0 --array=0 scripts/slurm/run_oneopes_ablation_array.slurm
@@ -47,8 +55,8 @@ ROOT="${SLURM_SUBMIT_DIR:-$(pwd)}"
 cd "${ROOT}"
 mkdir -p "${ROOT}/logs/slurm"
 
-# shellcheck source=scripts/slurm/lib/bootstrap_repo.sh
-source "${ROOT}/scripts/slurm/lib/bootstrap_repo.sh"
+# shellcheck source=scripts/slurm/lib/pixi_env.sh
+source "${ROOT}/scripts/slurm/lib/pixi_env.sh"
 
 if [[ -n "${TARGET:-}" && -n "${METHOD:-}" ]]; then
   DECODE=(--target "${TARGET}" --method "${METHOD}")
@@ -60,6 +68,9 @@ fi
 SAVED_OUTPUT="${OUTPUT:-}"
 SAVED_YAML="${YAML_OVERRIDE:-${YAML:-}}"
 eval "$(pixi run --frozen -e default python "${ROOT}/scripts/ablation_matrix.py" "${DECODE[@]}" --export-shell)"
+export TPS_COFOLDING_PIXI_ENV="${PIXI_ENV}"
+# shellcheck source=scripts/slurm/lib/bootstrap_repo.sh
+source "${ROOT}/scripts/slurm/lib/bootstrap_repo.sh"
 if [[ -n "${SAVED_OUTPUT}" ]]; then
   OUTPUT="${SAVED_OUTPUT}"
 elif [[ -n "${OUT_ROOT:-}" ]]; then
@@ -67,6 +78,9 @@ elif [[ -n "${OUT_ROOT:-}" ]]; then
 fi
 YAML="${SAVED_YAML:-${YAML}}"
 RESUME="${RESUME:-auto}"
+# One generation on disk. The previous copy is removed before the new one is
+# staged, so a long array cannot fill the quota with keep_last history.
+CHECKPOINT_KEEP_LAST="${CHECKPOINT_KEEP_LAST:-1}"
 SEED="${SEED:-20260724}"
 
 # MODE=smoke is the artifact check: a handful of rounds with every writer
@@ -94,15 +108,25 @@ PIXI_ENV="${PIXI_ENV:-default}"
 export TPS_COFOLDING_PIXI_ENV="${PIXI_ENV}"
 PIXI="pixi run --frozen -e ${PIXI_ENV}"
 
+# shellcheck source=scripts/slurm/lib/gpu_burn_companion.sh
+source "${ROOT}/scripts/slurm/lib/gpu_burn_companion.sh"
+GPU_BURN_COMPANION_ENABLED=0
+GPU_BURN_COMPANION_JSON=false
+if gpu_burn_companion_needed; then
+  GPU_BURN_COMPANION_ENABLED=1
+  GPU_BURN_COMPANION_JSON=true
+fi
+
 echo "============================================================"
 echo "ablation_5x11  cell=${LABEL}  index=${INDEX}"
 echo "  host=$(hostname)  CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
 echo "  YAML=${YAML}"
 echo "  OUTPUT=${OUTPUT}"
-echo "  MODE=${MODE}  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}  SEED=${SEED}  PIXI_ENV=${PIXI_ENV}  MODEL_ID=${MODEL_ID}"
+echo "  MODE=${MODE}  N_ROUNDS=${N_ROUNDS}  RESUME=${RESUME}  SEED=${SEED}  PIXI_ENV=${PIXI_ENV}  MODEL_ID=${MODEL_ID}  CHECKPOINT_KEEP_LAST=${CHECKPOINT_KEEP_LAST}"
 echo "  N_WALKERS=${N_WALKERS:-<yaml>}  SHOOT_BATCH=${SHOOT_BATCH:-<family-vram>}"
 echo "  CHECKPOINT_INTERVAL=${CHECKPOINT_INTERVAL:-<yaml>}  STRUCTURE_DUMP_INTERVAL=${STRUCTURE_DUMP_INTERVAL:-<yaml>}"
 echo "  job=${SLURM_JOB_ID:-local}  array=${SLURM_ARRAY_TASK_ID:-}  qos=${SLURM_JOB_QOS:-}  partition=${SLURM_JOB_PARTITION:-}"
+echo "  gpu_burn_companion=${GPU_BURN_COMPANION_JSON} target_util=${GPU_BURN_TARGET_UTIL:-75}"
 nvidia-smi || true
 echo "============================================================"
 
@@ -145,6 +169,33 @@ export TPS_CROSS_REPLICA_SHOOT_BATCH="${SHOOT_BATCH}"
 export TPS_COMPILE_BATCH_PAD="${TPS_COMPILE_BATCH_PAD:-${SHOOT_BATCH}}"
 export TPS_COMPILE_BATCH_BUCKETS="${TPS_COMPILE_BATCH_BUCKETS:-4}"
 export TPS_ASYNC_CHECKPOINT="${TPS_ASYNC_CHECKPOINT:-1}"
+export TPS_PHASE_TIMING="${TPS_PHASE_TIMING:-1}"
+echo "  SHOOT_BATCH=${SHOOT_BATCH} (TPS_CROSS_REPLICA_SHOOT_BATCH / TPS_COMPILE_BATCH_PAD)"
+
+# Node-local Triton cache per job. Array tasks compiling the same kernels into
+# the shared NFS cache under .cache/triton died with ESTALE / errno 521 while
+# reading each other's half-replaced .ptx files (OCC_13226 cells 32, 33).
+# Inductor's FX cache stays shared, so only the PTX/cubin step is repeated.
+# pixi's [activation.env] resets TRITON_CACHE_DIR, so the value is re-applied
+# with env(1) inside `pixi run` below. LOCAL_TRITON_CACHE=0 keeps the shared one.
+#
+# An empty cache also rebuilds Triton's C launcher stubs, which #include
+# cuda.h. The pixi envs ship no CUDA headers (the shared cache only works
+# because its stubs were built long ago); pixi_env.sh points gcc at the node's
+# CUDA toolkit, and nodes without one keep the shared cache.
+if [[ "${LOCAL_TRITON_CACHE:-1}" == "1" && ! -f "${CUDA_HEADER_DIR:-/usr/local/cuda/include}/cuda.h" ]]; then
+  echo "WARN: no CUDA headers on $(hostname); using the shared Triton cache" >&2
+  LOCAL_TRITON_CACHE=0
+fi
+if [[ "${LOCAL_TRITON_CACHE:-1}" == "1" ]]; then
+  export TRITON_CACHE_DIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/tps_triton_${SLURM_JOB_ID:-$$}"
+  mkdir -p "${TRITON_CACHE_DIR}"
+  _cleanup_local_triton() { rm -rf "${TRITON_CACHE_DIR}"; }
+else
+  _cleanup_local_triton() { :; }
+fi
+trap '_cleanup_local_triton' EXIT
+echo "  TRITON_CACHE_DIR=${TRITON_CACHE_DIR}"
 
 cat > "${OUTPUT}/cell_meta.json" <<EOF
 {
@@ -158,6 +209,7 @@ cat > "${OUTPUT}/cell_meta.json" <<EOF
   "n_rounds": ${N_ROUNDS},
   "mode": "${MODE}",
   "status": "running",
+  "gpu_burn_companion": ${GPU_BURN_COMPANION_JSON},
   "slurm_job_id": "${SLURM_JOB_ID:-}",
   "slurm_array_task_id": "${SLURM_ARRAY_TASK_ID:-}"
 }
@@ -171,8 +223,13 @@ EXTRA=()
 [[ -n "${CHECKPOINT_INTERVAL:-}" ]] && EXTRA+=(--checkpoint-interval "${CHECKPOINT_INTERVAL}")
 [[ -n "${STRUCTURE_DUMP_INTERVAL:-}" ]] && EXTRA+=(--structure-dump-interval "${STRUCTURE_DUMP_INTERVAL}")
 
+if (( GPU_BURN_COMPANION_ENABLED )); then
+  gpu_burn_companion_start || echo "WARN: gpu_burn companion failed to start" >&2
+  trap 'gpu_burn_companion_stop; _cleanup_local_triton' EXIT ERR INT
+fi
+
 set -x
-${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
+${PIXI} env TRITON_CACHE_DIR="${TRITON_CACHE_DIR}" python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --yaml "${YAML}" \
   --output "${OUTPUT}" \
   --n-rounds "${N_ROUNDS}" \
@@ -180,9 +237,41 @@ ${PIXI} python -m tps_cofolding.evaluation.tps.studies.oneopes \
   --n-walkers 1 \
   --seed "${SEED}" \
   --resume "${RESUME}" \
+  --checkpoint-keep-last "${CHECKPOINT_KEEP_LAST}" \
   --model-id "${MODEL_ID}" \
-  "${EXTRA[@]}"
+  "${EXTRA[@]}" &
+run_pid=$!
 set +x
+
+# Forward Slurm's early SIGUSR1 (see --signal above) to the python process.
+# Bash's own default disposition for SIGUSR1 is to terminate the script
+# without forwarding anything to children, so this trap is required even
+# though the run_oneopes_ablation_array.slurm process itself is what Slurm
+# signals. Both the direct PID (pixi run typically execs into python,
+# replacing itself) and a cmdline-pattern match are signalled, belt and
+# suspenders, in case an extra wrapper layer is ever interposed.
+_forward_usr1() {
+  echo "SIGUSR1 received at $(date); forwarding to run_pid=${run_pid}" >&2
+  kill -USR1 "${run_pid}" 2>/dev/null || true
+  pkill -USR1 -f 'tps_cofolding.evaluation.tps.studies.oneopes' 2>/dev/null || true
+}
+trap '_forward_usr1' USR1
+
+# `wait` can return early (with the signal-forwarding trap having fired)
+# without the backgrounded run actually exiting; loop until it is gone. See
+# https://www.gnu.org/software/bash/manual/bash.html#Job-Control-Builtins.
+run_rc=""
+while [[ -z "${run_rc}" ]]; do
+  wait "${run_pid}"
+  rc=$?
+  if kill -0 "${run_pid}" 2>/dev/null; then
+    continue
+  fi
+  run_rc="${rc}"
+done
+if [[ "${run_rc}" -ne 0 ]]; then
+  exit "${run_rc}"
+fi
 
 export OUTPUT
 ${PIXI} python - <<'PY'

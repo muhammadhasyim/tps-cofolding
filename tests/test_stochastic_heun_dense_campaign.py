@@ -21,7 +21,7 @@ from scripts.generate_stochastic_heun_dense_yamls import (
     derive_oneopes_like_campaign,
     derive_probe_campaign,
     derive_tube_regrow_test_campaign,
-    derive_tube_mw_exchange_test_campaign,
+    derive_pcn_mw_exchange_test_campaign,
     derive_window_campaign,
     dense_yaml_path,
     load_dense_campaign,
@@ -360,7 +360,7 @@ def test_derive_tube_regrow_test_uses_mw_r0x10_with_tube_and_regrow() -> None:
     dense = load_dense_campaign(root=root, system="1a9u")
     derived = derive_tube_regrow_test_campaign(dense, system="1a9u", base_walkers=10)
     assert derived["name"] == "oneopes_mdd_1a9u_tube_regrow_test"
-    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    assert derived["study"]["pcn_prob"] == pytest.approx(1.0)
     assert derived["study"]["fes"]["model_fes"]["tempering_mode"] == "mw"
     replicas = derived["replicas"]
     assert replicas["mode"] == "mw"
@@ -375,12 +375,12 @@ def test_derive_tube_regrow_test_uses_mw_r0x10_with_tube_and_regrow() -> None:
     assert cfg.replicas[0].n_walkers == 10
 
 
-def test_derive_tube_mw_exchange_test_uses_mw_exchange_not_regrow() -> None:
+def test_derive_pcn_mw_exchange_test_uses_mw_exchange_not_regrow() -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system="mek1")
-    derived = derive_tube_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
-    assert derived["name"] == "oneopes_mek1_fzc_tube_mw_exchange_test"
-    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    derived = derive_pcn_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
+    assert derived["name"] == "oneopes_mek1_fzc_pcn_mw_exchange_test"
+    assert derived["study"]["pcn_prob"] == pytest.approx(1.0)
     replicas = derived["replicas"]
     assert replicas["mode"] == "mw"
     assert replicas["bias_sharing"] == "per_group"
@@ -391,30 +391,30 @@ def test_derive_tube_mw_exchange_test_uses_mw_exchange_not_regrow() -> None:
     assert derived["bias"]["params"]["deposit_weight_mode"] == "vanilla"
 
 
-def test_derive_tube_mw_exchange_test_keeps_explicit_global_sharing() -> None:
+def test_derive_pcn_mw_exchange_test_keeps_explicit_global_sharing() -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system="mek1")
-    derived = derive_tube_mw_exchange_test_campaign(
+    derived = derive_pcn_mw_exchange_test_campaign(
         dense, system="mek1", base_walkers=10, bias_sharing="global",
     )
     assert derived["replicas"]["bias_sharing"] == "global"
 
 
-def test_derive_tube_mw_exchange_test_rejects_unknown_sharing() -> None:
+def test_derive_pcn_mw_exchange_test_rejects_unknown_sharing() -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system="mek1")
     with pytest.raises(ValueError, match="bias_sharing"):
-        derive_tube_mw_exchange_test_campaign(
+        derive_pcn_mw_exchange_test_campaign(
             dense, system="mek1", bias_sharing="per_walker",
         )
 
 
-def test_derive_tube_mw_exchange_test_for_1a9u() -> None:
+def test_derive_pcn_mw_exchange_test_for_1a9u() -> None:
     root = repo_root()
     dense = load_dense_campaign(root=root, system="1a9u")
-    derived = derive_tube_mw_exchange_test_campaign(dense, system="1a9u", base_walkers=10)
-    assert derived["name"] == "oneopes_mdd_1a9u_tube_mw_exchange_test"
-    assert derived["study"]["tube_prob"] == pytest.approx(1.0)
+    derived = derive_pcn_mw_exchange_test_campaign(dense, system="1a9u", base_walkers=10)
+    assert derived["name"] == "oneopes_mdd_1a9u_pcn_mw_exchange_test"
+    assert derived["study"]["pcn_prob"] == pytest.approx(1.0)
     assert derived["study"]["reshuffle_prob"] == pytest.approx(0.0)
     replicas = derived["replicas"]
     assert replicas["mode"] == "mw"

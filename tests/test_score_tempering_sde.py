@@ -46,7 +46,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 from tests.mock_boltz_diffusion import MockDiffusion
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _gaussian_log_weight(delta: float, linear: float, quadratic: float) -> float:
@@ -603,7 +603,6 @@ def test_advance_oneopes_round_score_tempering_batched_shoots() -> None:
         kernel=kernel,
         cv_fn=lambda x: torch.zeros(1),
         exchange_interval=1,
-        reactivity_fn=_always_reactive,
         rng=random.Random(0),
         score_tempering=True,
         tempering_mode="score_tempering",
@@ -641,7 +640,6 @@ def test_advance_oneopes_round_score_tempering_chunks_suffix() -> None:
             kernel=kernel,
             cv_fn=lambda x: torch.zeros(1),
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             score_tempering=True,
             tempering_mode="score_tempering",

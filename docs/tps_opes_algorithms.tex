@@ -91,10 +91,6 @@
         \Comment{re-integrate Heun $\sigma_k\!\to\!\sigma_L$ with \emph{fresh} noise}
 \State $\Xpath' \gets (x_0,\dots,x_{k-1}) \,\oplus\, \Xpath_{\text{suf}}$
         \Comment{splice retained prefix $+$ new suffix}
-\If{$\lnot\,\op{Reactive}(\sigma\text{-ladder}(\Xpath'))$ \textbf{ or } $\lnot\,\op{InBasin}(x_L')$}
-    \State \Return $\Xpath,\ \textsc{false},\ \cv(x_L)$
-            \Comment{reject: $\sigma$-endpoints not in $A\!\to\!B$; \texttt{InBasin} optional}
-\EndIf
 \State $\cv_{\text{old}} \gets \cv(x_L)$;\quad $\cv_{\text{new}} \gets \cv(x_L')$
 \State $\log a \gets -\dfrac{\bias(\cv_{\text{new}})-\bias(\cv_{\text{old}})}{k_BT}$
         \Comment{OPES bias tilt only (no physical energy $U$)}
@@ -309,7 +305,7 @@ Two distinct $\gamma$ symbols appear:
 The per-replica target (frozen bias) is
 \[
 \pi_i(\Xpath)\propto P^{(\gscore_i)}(\Xpath)\,
-\mathrm{e}^{-\bias(\cv)/k_BT}\,\mathbf 1_{\mathrm{reactive}}.
+\mathrm{e}^{-\bias(\cv)/k_BT}.
 \]
 Recovering the base model law $P_0\equiv P^{(\gscore=1)}$ (reverse-SDE Euler)
 uses

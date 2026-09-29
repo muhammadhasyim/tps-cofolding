@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import torch
@@ -32,44 +31,6 @@ globals().update({k: getattr(_cv_geometric, k) for k in _cv_geometric.__all__})
 globals().update({k: getattr(_cv_pose, k) for k in _cv_pose.__all__})
 
 __all__ = list(_cv_geometric.__all__) + list(_cv_pose.__all__)
-
-
-def make_training_sucos_pocket_qcov_traj_fn(
-    scorer: Any,
-    structure: Any,
-    n_struct: int,
-):
-    """Build ``f(traj) -> float`` for Škrinjar-style training similarity on trajectories.
-
-    Wraps :class:`tps_cofolding.evaluation.skrinjar_similarity.IncrementalSkrinjarScorer`
-    with Boltz last-frame PDB export.  The CLI entry point is
-    ``genai-tps train`` / ``genai-tps inference`` with ``--bias-cv training_sucos_pocket_qcov`` (coordinate
-    hash caching lives on *scorer*).
-
-    Parameters
-    ----------
-    scorer:
-        Configured :class:`~tps_cofolding.evaluation.skrinjar_similarity.IncrementalSkrinjarScorer`.
-    structure:
-        Boltz :class:`~boltz.data.types.StructureV2` from ``load_topo``.
-    n_struct:
-        Number of heavy atoms in *structure* (first *n_struct* rows are scored).
-
-    Returns
-    -------
-    Callable
-        ``Callable[[Trajectory], float]`` suitable for OPES bias hooks.
-    """
-    from tps_cofolding.backends.boltz.snapshot import snapshot_frame_numpy_copy  # noqa: PLC0415
-
-    n = int(n_struct)
-
-    def _fn(traj) -> float:
-        snap = traj[-1]
-        coords = snapshot_frame_numpy_copy(snap)[:n]
-        return float(scorer.score_coords(coords, structure, n))
-
-    return _fn
 
 
 def _normalize_atom_mask_for_compute_cvs(
@@ -229,7 +190,6 @@ def compute_simple_cvs(structures: np.ndarray, ref_coords: np.ndarray) -> dict[s
 
 __all__.extend(
     [
-        "make_training_sucos_pocket_qcov_traj_fn",
         "_normalize_atom_mask_for_compute_cvs",
         "compute_cvs",
         "compute_simple_cvs",

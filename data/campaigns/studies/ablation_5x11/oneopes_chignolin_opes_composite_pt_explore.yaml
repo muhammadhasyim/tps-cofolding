@@ -6,16 +6,17 @@ system:
   benchmark: chignolin
   boltz_yaml: data/boltz_yamls/torchmd/chignolin.yaml
   boltz_prep_dir: cache/boltz_prep/torchmd
-  diffusion_steps: 64
+  diffusion_steps: 200
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
   boltz_inference_dtype: bfloat16
   use_msa_server: true
+  recycling_steps: 3
 rollout:
-  n_sde_steps: 64
+  n_sde_steps: 200
   integrator: stochastic_heun
-  recycling_steps: 1
+  recycling_steps: 3
 adjoint_sde:
   sigma_max: 1.0
   schedule_type: geometric
@@ -23,12 +24,12 @@ adjoint_sde:
   schedule_power: 0.0
 study:
   seed: 20260722
-  reshuffle_prob: 0.5
+  reshuffle_prob: 0.0
   shoot_min_frac: 0.0
   checkpoint:
     enabled: true
     interval_rounds: 250
-    keep_last: 12
+    keep_last: 1
     resume: auto
     exact: true
   native_cache_dir: cache/bm_targets/torchmd_all_atom
@@ -43,17 +44,25 @@ study:
     - rg
     - end_to_end
     dump_grid_min:
-    - 2.5
-    - 2.5
+    - 6.220718921279907
+    - 2.6852689077377323
+    - 2.6852689077377323
+    - 2.6852689077377323
     dump_grid_max:
-    - 9.0
-    - 9.0
+    - 6.490908550167084
+    - 2.8577482161998744
+    - 2.8577482161998744
+    - 2.8577482161998744
     dump_n_bins:
-    - 160
-    - 160
+    - 32
+    - 32
+    - 32
+    - 32
     dump_sigma:
-    - 0.12
-    - 0.12
+    - 0.04560700914102641
+    - 0.045201052112736305
+    - 0.045201052112736305
+    - 0.045201052112736305
     grid_min: 2.5
     grid_max: 9.0
     n_bins: 100
@@ -63,31 +72,31 @@ study:
       burnin_fraction: 0.4
       profiles_1d:
       - cv: d_asp3n_gly7o
-        grid_min: 2.5
-        grid_max: 9.0
-        n_bins: 160
-        sigma: 0.12
+        grid_min: 6.220718921279907
+        grid_max: 6.490908550167084
+        n_bins: 32
+        sigma: 0.04560700914102641
       - cv: d_asp3n_thr8o
-        grid_min: 2.5
-        grid_max: 9.0
-        n_bins: 160
-        sigma: 0.12
+        grid_min: 2.6852689077377323
+        grid_max: 2.8577482161998744
+        n_bins: 32
+        sigma: 0.045201052112736305
       profiles_2d:
       - cvs:
         - d_asp3n_gly7o
         - d_asp3n_thr8o
         grid_min:
-        - 2.5
-        - 2.5
+        - 6.220718921279907
+        - 2.6852689077377323
         grid_max:
-        - 9.0
-        - 9.0
+        - 6.490908550167084
+        - 2.8577482161998744
         n_bins:
-        - 160
-        - 160
+        - 32
+        - 32
         sigma:
-        - 0.12
-        - 0.12
+        - 0.04560700914102641
+        - 0.045201052112736305
         label: calibrated_plane
     estimators:
     - per_replica
@@ -102,7 +111,7 @@ study:
     check_interval: 1
   opes_convergence_freeze:
     enabled: false
-  tube_prob: 0.0
+  pcn_prob: 1.0
   shoot_index_mode: edm
   opes_steer_lambda: 0.0
   structure_dump:
@@ -111,6 +120,10 @@ study:
     formats:
     - npz
     - mmcif
+  move_schedule: composed
+  pcn:
+    rho: 0.8
+    full_seed: false
 bias:
   engine: torch
   method: opes_composite
@@ -121,15 +134,13 @@ bias:
   - d_asp3n_thr8o
   params:
     barrier: 250.0
-    biasfactor: 50.0
+    biasfactor: 10.0
     update_until: null
     max_bias_height_kbt: 1.0
-    sigma:
-    - 0.00707107
-    - 0.00707107
+    sigma: ADAPTIVE
     sigma_min:
-    - 0.05
-    - 0.05
+    - 0.009121401828205282
+    - 0.009040210422547261
     nlist: true
     nlist_parameters:
     - 3.0
@@ -137,12 +148,10 @@ bias:
     compression_threshold: 1.0
     recursive_merge_off: true
     deposit_weight_mode: path_weight
-    sigma_max:
-    - 0.05
-    - 0.05
     kernel_method: opes_explore
     observation_steps: 1264
     multithermal_start_replica: 4
+    adaptive_sigma_stride: 10
 replicas:
   preset: score
   mode: mw

@@ -13,16 +13,16 @@ from tps_cofolding.evaluation.tps.replica_exchange import _draw_round_move
 def test_sample_local_move_default_is_shoot() -> None:
     rng = random.Random(0)
     for _ in range(50):
-        assert _sample_local_move(rng, reshuffle_prob=0.0, tube_prob=0.0) == "shoot"
+        assert _sample_local_move(rng, reshuffle_prob=0.0, pcn_prob=0.0) == "shoot"
 
 
 def test_sample_local_move_zero_cv_be_never_draws_cv_be() -> None:
     rng = random.Random(7)
     for _ in range(200):
         move = _sample_local_move(
-            rng, reshuffle_prob=0.3, tube_prob=0.2, cv_be_prob=0.0,
+            rng, reshuffle_prob=0.3, pcn_prob=0.2, cv_be_prob=0.0,
         )
-        assert move in ("reshuffle", "tube", "shoot")
+        assert move in ("reshuffle", "pcn", "shoot")
 
 
 def test_sample_local_move_cv_be_interval() -> None:
@@ -33,7 +33,7 @@ def test_sample_local_move_cv_be_interval() -> None:
     )
     rng2 = random.Random(1)
     assert _sample_local_move(
-        rng2, reshuffle_prob=0.2, tube_prob=0.0, cv_be_prob=0.3,
+        rng2, reshuffle_prob=0.2, pcn_prob=0.0, cv_be_prob=0.3,
     ) == expected
 
 
@@ -42,7 +42,7 @@ def test_sample_local_move_probs_must_sum_to_at_most_one() -> None:
         _sample_local_move(
             random.Random(0),
             reshuffle_prob=0.5,
-            tube_prob=0.4,
+            pcn_prob=0.4,
             cv_be_prob=0.2,
         )
 
@@ -60,7 +60,7 @@ def test_draw_round_move_composed_can_draw_cv_be() -> None:
         _draw_round_move(
             rng,
             reshuffle_prob=0.0,
-            tube_prob=0.0,
+            pcn_prob=0.0,
             cv_be_prob=1.0,
             move_schedule="composed",
         )
@@ -74,12 +74,12 @@ def test_draw_round_move_mixture_cv_be_frequency() -> None:
     rng = random.Random(2026)
     p_ex = 0.4
     p_be = 0.25
-    counts = {"reshuffle": 0, "tube": 0, "shoot": 0, "exchange": 0, "cv_be": 0}
+    counts = {"reshuffle": 0, "pcn": 0, "shoot": 0, "exchange": 0, "cv_be": 0}
     for _ in range(n_draws):
         move = _draw_round_move(
             rng,
             reshuffle_prob=0.0,
-            tube_prob=0.0,
+            pcn_prob=0.0,
             cv_be_prob=p_be,
             move_schedule="mixture",
             exchange_prob=p_ex,
@@ -90,7 +90,7 @@ def test_draw_round_move_mixture_cv_be_frequency() -> None:
         "shoot": (1.0 - p_ex) * (1.0 - p_be),
         "exchange": p_ex,
         "reshuffle": 0.0,
-        "tube": 0.0,
+        "pcn": 0.0,
     }
     for name, p in expected.items():
         empirical = counts[name] / n_draws

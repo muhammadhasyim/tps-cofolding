@@ -58,11 +58,11 @@ from tps_cofolding.utils.rng_state import restore_rng
 
 from scripts.generate_stochastic_heun_dense_yamls import (
     derive_mw_campaign,
-    derive_tube_mw_exchange_test_campaign,
+    derive_pcn_mw_exchange_test_campaign,
     load_dense_campaign,
 )
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 KBT = 2.5
 
@@ -229,9 +229,9 @@ def test_generator_converts_a_score_ladder_into_walker_groups() -> None:
     assert [c["score_scale"] for c in out["replicas"]["configs"]] == [1.0, 0.97]
 
 
-def test_tube_mw_generator_defaults_to_per_group_sharing() -> None:
+def test_pcn_mw_generator_defaults_to_per_group_sharing() -> None:
     dense = load_dense_campaign(root=repo_root(), system="mek1")
-    out = derive_tube_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
+    out = derive_pcn_mw_exchange_test_campaign(dense, system="mek1", base_walkers=10)
     cfg = replica_configs_from_campaign(out)
     validate_mw_config(cfg)
     assert cfg.bias_sharing == "per_group"
@@ -446,7 +446,6 @@ def test_round_deposits_each_bias_exactly_once() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(mc_step),
             collect_replica0_interval=1,
             evaluate_fn=lambda b, cv: b.evaluate(cv),
@@ -482,7 +481,6 @@ def test_base_group_walkers_all_reach_the_replica0_stream() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(mc_step),
             collect_replica0_interval=1,
             evaluate_fn=lambda b, cv: b.evaluate(cv),

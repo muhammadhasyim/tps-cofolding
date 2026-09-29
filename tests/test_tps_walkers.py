@@ -55,10 +55,6 @@ class MultiWalkerFakeKernel:
         return TPSPath(trajectory=traj, sigmas=sigmas)
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
-
-
 def _first_atom_x_cv(x: torch.Tensor) -> torch.Tensor:
     """CV on a frame: first-atom x coordinate; accepts (N,3) or (1,N,3)."""
     t = x[0] if x.dim() == 3 else x
@@ -97,6 +93,30 @@ def test_batched_acceptance_factor_no_kernels_is_ones() -> None:
     assert torch.allclose(factors, torch.ones(4, dtype=factors.dtype))
 
 
+def test_run_tps_walkers_seeded_accept_sequence_is_stable() -> None:
+    """Pin a seeded walker chain. Removing the dead filters is a no-op here."""
+    torch.manual_seed(7)
+    kernel = MultiWalkerFakeKernel()
+    opes = _make_opes()
+    path, _bias, stats = run_tps_walkers(
+        kernel,
+        3,
+        n_rounds=8,
+        opes_bias=opes,
+        cv_fn=_first_atom_x_cv,
+        reshuffle_prob=0.25,
+        seed=7,
+    )
+    accepted = [int(row["n_accepted_walkers"]) for row in stats]
+    assert accepted == [3, 3, 3, 3, 3, 3, 3, 3]
+    assert torch.allclose(
+        path.terminal[:, 0, 0],
+        torch.tensor([7.2829241753, 7.2991242409, 8.0179948807]),
+        atol=1e-6,
+        rtol=0.0,
+    )
+
+
 def test_run_tps_walkers_shapes_and_stats() -> None:
     torch.manual_seed(0)
     R = 3
@@ -116,7 +136,6 @@ def test_run_tps_walkers_shapes_and_stats() -> None:
         n_rounds=6,
         opes_bias=opes,
         cv_fn=_first_atom_x_cv,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.5,
         terminal_callback=_terminal_cb,
         seed=0,
@@ -152,7 +171,6 @@ def test_run_tps_walkers_requires_batched_bias() -> None:
             n_rounds=2,
             opes_bias=_NoBatchBias(),
             cv_fn=_first_atom_x_cv,
-            reactivity_fn=_always_reactive,
         )
 
 
@@ -183,7 +201,6 @@ def test_run_tps_collect_walkers_writes_ensemble(tmp_path) -> None:
         cv_fn=_first_atom_x_cv,
         init_path=None,
         reshuffle_prob=0.5,
-        reactivity_fn=_always_reactive,
         checkpoint_root=tmp_path,
         log_path=tmp_path / "tps_mc.jsonl",
         checkpoint_interval=2,
@@ -217,7 +234,6 @@ def test_single_walker_run_tps_unchanged_smoke() -> None:
         n_rounds=4,
         opes_bias=_make_opes(),
         cv_fn=_first_atom_x_cv,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
     )
     assert len(stats) == 4

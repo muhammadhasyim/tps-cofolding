@@ -51,7 +51,7 @@ def test_two_gpu_shards_split_a_148_rung_ladder(monkeypatch) -> None:
     assert sorted(even + odd) == list(range(148))
 
 
-def test_tube_round_can_disable_ddp_suffix(monkeypatch) -> None:
+def test_pcn_round_can_disable_ddp_suffix(monkeypatch) -> None:
     monkeypatch.setenv("WORLD_SIZE", "2")
     monkeypatch.setenv("TPS_DDP_SHOOT", "1")
     assert suffix_ddp_requested() is True

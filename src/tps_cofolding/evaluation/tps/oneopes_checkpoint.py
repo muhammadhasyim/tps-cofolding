@@ -113,6 +113,13 @@ LATEST_FILENAME = "LATEST"
 STAGING_PREFIX = ".staging-"
 
 
+def _optional_compat_float(data: dict[str, Any], key: str) -> float | None:
+    """Read a fingerprint float; ``None`` when a legacy checkpoint omitted it."""
+    if key not in data or data[key] is None:
+        return None
+    return float(data[key])
+
+
 class CheckpointError(RuntimeError):
     """Raised when checkpoint data is incompatible or corrupt."""
 
@@ -156,6 +163,32 @@ class CompatibilitySpec:
     #: resuming into a different one would silently continue a different chain.
     mw_layout: tuple[int, ...] | None = None
     mw_bias_sharing: str | None = None
+    #: Move-mixture weights. Absent (``None``) on pre-pCN checkpoints so
+    #: resume of those runs does not false-mismatch; once present they are
+    #: dynamics-affecting and must agree.
+    pcn_prob: float | None = None
+    reshuffle_prob: float | None = None
+    shoot_min_frac: float | None = None
+    #: Shooting-point law and pCN kernel. Same legacy rule as the move
+    #: weights: absent on older checkpoints, dynamics-affecting once recorded.
+    shoot_index_mode: str | None = None
+    pcn_rho: float | None = None
+    pcn_full_seed: bool | None = None
+    move_schedule: str | None = None
+    #: Float32 matmul precision of the denoiser (``highest`` or ``high``/TF32).
+    #: ``None`` for backends that do not record it.
+    denoiser_matmul_precision: str | None = None
+    #: Whether the denoiser reused a per-trunk conditioning cache. Recorded for
+    #: provenance only: the cache reproduces the uncached call to float32
+    #: rounding, so it is not checked on resume.
+    denoiser_cached_conditioning: bool | None = None
+    #: SHA-256 of the SuCOS-pocket reference bundle when a ``sucos_pocket_*``
+    #: CV drives the bias: a different memory set is a different CV, so the
+    #: OPES state cannot carry over. ``None`` when no bias CV reads a bundle.
+    sucos_bundle_sha256: str | None = None
+    #: SHA-256 of the crystal reference when a ``*_xtal`` CV (ligand RMSD to
+    #: the experimental pose) drives the bias. Same rule as the SuCOS bundle.
+    xtal_reference_sha256: str | None = None
 
     def canonical_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict with stable key ordering."""
@@ -163,6 +196,12 @@ class CompatibilitySpec:
             "aux_cv_names": list(self.aux_cv_names),
             "bias_engine": self.bias_engine,
             "collect_replica0_interval": int(self.collect_replica0_interval),
+            "denoiser_cached_conditioning": (
+                None
+                if self.denoiser_cached_conditioning is None
+                else bool(self.denoiser_cached_conditioning)
+            ),
+            "denoiser_matmul_precision": self.denoiser_matmul_precision,
             "deterministic": bool(self.deterministic),
             "dump_cv_names": list(self.dump_cv_names),
             "exchange_interval": int(self.exchange_interval),
@@ -170,12 +209,16 @@ class CompatibilitySpec:
             "leading_ndim": self.leading_ndim,
             "leading_pace": self.leading_pace,
             "master_seed": int(self.master_seed),
+            "move_schedule": self.move_schedule,
             "mw_bias_sharing": self.mw_bias_sharing,
             "mw_layout": list(self.mw_layout) if self.mw_layout is not None else None,
             "n_replicas": int(self.n_replicas),
             "n_walkers_per_replica": int(self.n_walkers_per_replica),
             "oneopes_mode": str(self.oneopes_mode),
             "path_shape": list(self.path_shape) if self.path_shape is not None else None,
+            "pcn_full_seed": None if self.pcn_full_seed is None else bool(self.pcn_full_seed),
+            "pcn_prob": None if self.pcn_prob is None else float(self.pcn_prob),
+            "pcn_rho": None if self.pcn_rho is None else float(self.pcn_rho),
             "replica_configs": [
                 {
                     "bias_scale": float(cfg.get("bias_scale", 1.0)),
@@ -188,15 +231,20 @@ class CompatibilitySpec:
                 for cfg in self.replica_configs
             ],
             "replica_tempering_mode": self.replica_tempering_mode,
+            "reshuffle_prob": None if self.reshuffle_prob is None else float(self.reshuffle_prob),
             "schedule_power": self.schedule_power,
             "shared_explore": bool(self.shared_explore),
+            "shoot_index_mode": self.shoot_index_mode,
+            "shoot_min_frac": None if self.shoot_min_frac is None else float(self.shoot_min_frac),
             "sigma_min_stop": self.sigma_min_stop,
             "sigma_tempering_max": self.sigma_tempering_max,
             "sigma_tempering_min": self.sigma_tempering_min,
             "structure_dump_formats": list(self.structure_dump_formats),
             "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
             "structure_dump_scope": str(self.structure_dump_scope),
+            "sucos_bundle_sha256": self.sucos_bundle_sha256,
             "world_size": int(self.world_size),
+            "xtal_reference_sha256": self.xtal_reference_sha256,
         }
 
     @classmethod
@@ -235,6 +283,23 @@ class CompatibilitySpec:
             structure_dump_scope=str(data.get("structure_dump_scope", "all_walkers")),
             mw_layout=tuple(int(n) for n in mw_layout) if mw_layout is not None else None,
             mw_bias_sharing=data.get("mw_bias_sharing"),
+            pcn_prob=_optional_compat_float(data, "pcn_prob"),
+            reshuffle_prob=_optional_compat_float(data, "reshuffle_prob"),
+            shoot_min_frac=_optional_compat_float(data, "shoot_min_frac"),
+            shoot_index_mode=data.get("shoot_index_mode"),
+            pcn_rho=_optional_compat_float(data, "pcn_rho"),
+            pcn_full_seed=(
+                None if data.get("pcn_full_seed") is None else bool(data["pcn_full_seed"])
+            ),
+            move_schedule=data.get("move_schedule"),
+            denoiser_matmul_precision=data.get("denoiser_matmul_precision"),
+            denoiser_cached_conditioning=(
+                None
+                if data.get("denoiser_cached_conditioning") is None
+                else bool(data["denoiser_cached_conditioning"])
+            ),
+            sucos_bundle_sha256=data.get("sucos_bundle_sha256"),
+            xtal_reference_sha256=data.get("xtal_reference_sha256"),
         )
 
     def fingerprint(self) -> str:
@@ -249,12 +314,32 @@ class CompatibilitySpec:
         invalidating the run state. ``structure_dump_*`` is also observational
         but is fingerprinted so a resume cannot silently change the dump cadence.
         """
-        ignore = frozenset({"collect_replica0_interval", "dump_cv_names"})
+        ignore = frozenset(
+            {"collect_replica0_interval", "dump_cv_names", "denoiser_cached_conditioning"},
+        )
+        #: Omitted on older checkpoints (or by backends that do not record
+        #: them); skip only when one side never recorded the key.
+        legacy_optional = frozenset(
+            {
+                "pcn_prob",
+                "reshuffle_prob",
+                "shoot_min_frac",
+                "shoot_index_mode",
+                "pcn_rho",
+                "pcn_full_seed",
+                "move_schedule",
+                "denoiser_matmul_precision",
+                "sucos_bundle_sha256",
+                "xtal_reference_sha256",
+            },
+        )
         left = self.canonical_dict()
         right = other.canonical_dict()
         diffs: list[str] = []
         for key in sorted(set(left) | set(right)):
             if key in ignore:
+                continue
+            if key in legacy_optional and (left.get(key) is None or right.get(key) is None):
                 continue
             if left.get(key) != right.get(key):
                 diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
@@ -706,6 +791,9 @@ def pack_run_state_payload(
     }
     if run_state.event_stats is not None:
         payload["event_stats"] = list(run_state.event_stats)
+    controller = getattr(run_state, "pcn_rho_controller", None)
+    if controller is not None and hasattr(controller, "state_dict"):
+        payload["pcn_rho_controller"] = controller.state_dict()
     if rng_snapshot is not None:
         payload["rng"] = rng_snapshot.to_dict()
     if explore_biases is not None:
@@ -867,6 +955,13 @@ def unpack_run_state_payload(payload: dict[str, Any]) -> tuple[OneOPESRunState, 
             payload.get("multithermal_journal") or [],
         ),
     )
+    raw_ctrl = payload.get("pcn_rho_controller")
+    if raw_ctrl:
+        from tps_cofolding.evaluation.tps.pcn import PCNRhoController
+
+        controller = PCNRhoController()
+        controller.load_state_dict(raw_ctrl)
+        run_state.pcn_rho_controller = controller
     bias_graph = _deserialize_bias_graph(payload.get("bias_graph", {}))
     return run_state, bias_graph
 
@@ -979,23 +1074,17 @@ class OneOPESCheckpointManager:
         return self.checkpoint_root / LATEST_FILENAME
 
     def discover_latest(self) -> Path | None:
-        """Return the newest fully valid generation directory, or ``None``."""
+        """Return the newest fully valid generation directory, or ``None``.
+
+        A readable ``LATEST`` pointer is only a hint. Publishing a generation
+        and rewriting that pointer are separate writes, so a quota failure can
+        leave ``LATEST`` on an older valid generation. The newest valid
+        generation wins, and rank 0 rewrites ``LATEST`` to match it.
+        """
         if not self.checkpoint_root.is_dir():
             return None
 
         candidates: list[tuple[int, str, Path]] = []
-        latest_name: str | None = None
-        if self.latest_path.is_file():
-            latest_name = self.latest_path.read_text(encoding="utf-8").strip()
-
-        if latest_name:
-            latest_dir = self.checkpoint_root / latest_name
-            try:
-                self.validate_manifest(latest_dir)
-                return latest_dir
-            except CheckpointError:
-                pass
-
         for child in self.checkpoint_root.iterdir():
             if not child.is_dir():
                 continue
@@ -1019,7 +1108,14 @@ class OneOPESCheckpointManager:
         if not candidates:
             return None
         candidates.sort(key=lambda item: (item[0], item[1]))
-        return candidates[-1][2]
+        newest = candidates[-1][2]
+        if self.rank == 0:
+            current = ""
+            if self.latest_path.is_file():
+                current = self.latest_path.read_text(encoding="utf-8").strip()
+            if current != newest.name:
+                _atomic_write_text(self.latest_path, newest.name)
+        return newest
 
     def discover_generation(self, generation_name: str) -> Path:
         gen_dir = self.checkpoint_root / generation_name
@@ -1119,6 +1215,12 @@ class OneOPESCheckpointManager:
             include_exact_runtime=runtime.exact_runtime,
         )
         try:
+            if self.rank == 0:
+                # Free generations past keep_last before the new copy is
+                # staged. A full disk then fails this write and leaves the
+                # previous generation in place, instead of publishing one more
+                # copy and dying before prune.
+                self.prune_old_generations(self.keep_last)
             staging_dir.mkdir(parents=True, exist_ok=True)
 
             rng_snapshot = frozen_rng

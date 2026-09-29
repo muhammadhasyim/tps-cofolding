@@ -25,6 +25,10 @@ class LoopFakeKernel:
     def device(self) -> torch.device:
         return torch.device("cpu")
 
+    @property
+    def initial_sigma(self) -> float:
+        return 10.0
+
     def generate_path(self, *, batch_size: int = 1, score_scale: float = 1.0, noise_scale: float = 1.0) -> TPSPath:
         del score_scale, noise_scale
         L = self.n_steps
@@ -90,15 +94,13 @@ class _TrackingOPES(TorchOPESBias):
         super().update(cv_accepted, mc_step)
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 def _terminal_x_cv(x: torch.Tensor) -> torch.Tensor:
     return x[0, 0, 0].reshape(())
 
 
-def test_tps_step_accepts_reactive_suffix_without_opes() -> None:
+def test_tps_step_accepts_suffix_without_opes() -> None:
     kernel = LoopFakeKernel()
     init = kernel.generate_path(batch_size=1)
     new_path, accepted, log_ratio, cv_committed = tps_step(
@@ -107,7 +109,6 @@ def test_tps_step_accepts_reactive_suffix_without_opes() -> None:
         None,
         None,
         shoot_index=2,
-        reactivity_fn=_always_reactive,
     )
     assert accepted is True
     assert log_ratio == 0.0
@@ -132,7 +133,6 @@ def test_run_tps_opes_update_every_proposal_move_kmc_time() -> None:
         n_rounds=5,
         opes_bias=opes,
         cv_fn=cv_fn,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
     )
     n_accepted = sum(1 for s in stats if s["accepted"])
@@ -167,7 +167,6 @@ def test_run_tps_shoot_min_frac_restricts_shoot_index_to_late_path() -> None:
         kernel,
         init_path=init,
         n_rounds=50,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         shoot_min_frac=0.75,
         rng=rng,
@@ -187,7 +186,6 @@ def test_run_tps_reshuffle_move_runs_with_seed() -> None:
         kernel,
         init_path=init,
         n_rounds=8,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=1.0,
     )
     assert all(s["move"] == "reshuffle" for s in stats)

@@ -36,11 +36,8 @@ if TYPE_CHECKING:
     from tps_cofolding.physics.bias.walls import CompositeBias
 from tps_cofolding.evaluation.tps.loop import (
     ShootIndexConfig,
-    _DEFAULT_SIGMA_A,
-    _DEFAULT_SIGMA_B,
     _cv_batch,
     _device_uniforms,
-    _is_reactive,
     _metropolis_mask,
     _path_stat_sums,
     _sample_shoot_index,
@@ -347,6 +344,8 @@ class OneOPESRunState:
     expanded_journal: list[ExpandedObservationRecord] = field(default_factory=list)
     #: Sidecar for paper-faithful composite multithermal observations.
     multithermal_journal: list[MultithermalObservationRecord] = field(default_factory=list)
+    #: Adaptive pCN correlation. Persisted with bias state, not the fingerprint.
+    pcn_rho_controller: Any | None = None
 
 
 @runtime_checkable
@@ -1828,7 +1827,7 @@ def can_batch_cross_replica_shoots(
     specifically: its acceptance is available in a batched, vectorized form
     (:meth:`~tps_cofolding.physics.bias.opes_expanded_score_pt.TorchOPESExpandedScorePT.compute_acceptance_factor_from_path_sums_batch`)
     that :func:`_shoot_replicas_cross_batched` uses for ``move_kind in
-    ("shoot", "reshuffle")``. The tube path (``_tube_replicas_cross_batched``)
+    ("shoot", "reshuffle")``. The pCN path (``_pcn_replicas_cross_batched``)
     has not been extended to route acceptance through path sums, so any other
     ``move_kind`` (including the ``None`` default used by the DDP dist-shoot
     check) stays on the conservative per-replica ``tps_step`` fallback. A
@@ -1943,6 +1942,47 @@ def _replica_accept_factors(
             factor = torch.as_tensor(factor, dtype=torch.float64, device=device)
         factors.append(factor.reshape(()).to(dtype=torch.float64, device=device))
     return torch.stack(factors)
+
+
+def _local_move_accept_factors(
+    shooting_biases: Sequence[EnhancedSamplingBias | None],
+    replicas: Sequence[ReplicaState],
+    candidates: Sequence[TPSPath],
+    cv_old: torch.Tensor,
+    cv_new: torch.Tensor,
+    *,
+    leading_ndim: int | None,
+) -> torch.Tensor:
+    """Metropolis factors for a batched local move.
+
+    Composite OPES and score-PT expanded biases need path Radon--Nikodym
+    sums, not just terminal CVs. CV-only biases fall through to
+    :func:`_replica_accept_factors`.
+    """
+    expanded_bias = as_expanded_score_pt_bias(shooting_biases[0]) if shooting_biases else None
+    composite_bias = as_composite_kernel_expanded_bias(shooting_biases[0]) if shooting_biases else None
+    if composite_bias is not None:
+        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
+        sums_new = [_path_stat_sums(cand) for cand in candidates]
+        return composite_bias.compute_acceptance_factor_from_path_sums_batch(
+            cv_old,
+            cv_new,
+            sums_old,
+            sums_new,
+        )
+    if expanded_bias is not None:
+        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
+        sums_new = [_path_stat_sums(cand) for cand in candidates]
+        return expanded_bias.compute_acceptance_factor_from_path_sums_batch(
+            sums_old,
+            sums_new,
+        )
+    return _replica_accept_factors(
+        shooting_biases,
+        cv_old,
+        cv_new,
+        leading_ndim=leading_ndim,
+    )
 
 
 _BATCHED_REPLICA_SHOOT_LOGGED = False
@@ -2672,53 +2712,43 @@ def _generate_suffix_chunked(
     )
 
 
-def _batched_tube_step_eps_overrides(
+def _batched_pcn_step_eps_overrides(
     replicas: Sequence[ReplicaState],
     *,
     shoot_index: int,
-    tube_config: Any,
+    pcn_config: Any,
     rng: random.Random,
 ) -> list[torch.Tensor]:
-    """Per-suffix-step batched ``step_eps`` overrides for cross-replica tube."""
-    from tps_cofolding.evaluation.tps.brownian_tube import (
-        TubeConfig,
-        alpha_schedule_for_suffix,
-        perturb_step_eps,
+    """Per-suffix-step batched ``step_eps`` overrides for cross-replica pCN."""
+    from tps_cofolding.evaluation.tps.pcn import (
+        PCNConfig,
+        pcn_refresh_step,
     )
 
-    cfg = tube_config if tube_config is not None else TubeConfig()
+    cfg = pcn_config if pcn_config is not None else PCNConfig()
     L = replicas[0].path.n_steps
-    alphas = alpha_schedule_for_suffix(
-        cfg,
-        shoot_index=shoot_index,
-        sigmas=replicas[0].path.sigmas,
-        n_steps=L,
-    )
     overrides: list[torch.Tensor] = []
-    for j, alpha_m in enumerate(alphas):
-        m = shoot_index + j
+    for m in range(int(shoot_index), L):
         missing = any(
             rep.path.step_eps is None or rep.path.step_noise_var is None
             for rep in replicas
         )
         if missing:
-            raise ValueError("batched tube requires step_eps on every replica path")
+            raise ValueError("batched pCN requires step_eps on every replica path")
         q_stack = torch.stack(
             [rep.path.step_noise_var[m] for rep in replicas],  # type: ignore[index]
         )
-        record_host_read("tube.q", 1)
+        record_host_read("pcn.q", 1)
         q_list = [float(v) for v in q_stack.detach().reshape(-1).cpu().tolist()]
         rows: list[torch.Tensor] = []
         for idx, rep in enumerate(replicas):
             step_eps = rep.path.step_eps
             assert step_eps is not None
-            _, c = rep.config.tempering_params
             rows.append(
-                perturb_step_eps(
+                pcn_refresh_step(
                     step_eps[m],
-                    alpha_m,
+                    float(cfg.rho),
                     q_list[idx],
-                    float(c),
                     rng=rng,
                 ),
             )
@@ -2755,7 +2785,7 @@ def _steer_cv_for_replica(
     return make_steer_cv_fn(steer_cv_fn, tail, target_ndim=target_ndim)
 
 
-def _tube_steer_guide_fn(
+def _pcn_steer_guide_fn(
     replicas: Sequence[ReplicaState],
     shooting_biases: Sequence[EnhancedSamplingBias | None],
     *,
@@ -2829,7 +2859,7 @@ def _tube_steer_guide_fn(
     return _guide
 
 
-def _tube_steer_log_rn_delta(
+def _pcn_steer_log_rn_delta(
     *,
     old_path: TPSPath,
     candidate: TPSPath,
@@ -2860,7 +2890,7 @@ def _tube_steer_log_rn_delta(
     return max(min(float(lam_new - lam_old), 80.0), -80.0)
 
 
-def _tube_steer_log_rn_delta_all(
+def _pcn_steer_log_rn_delta_all(
     *,
     replicas: Sequence[ReplicaState],
     candidates: Sequence[TPSPath],
@@ -2920,7 +2950,7 @@ def _tube_steer_log_rn_delta_all(
         delta = (lam_new - lam_old).reshape(-1).to(dtype=torch.float64)
         return delta.clamp(-80.0, 80.0)
     rows = [
-        _tube_steer_log_rn_delta(
+        _pcn_steer_log_rn_delta(
             old_path=rep.path,
             candidate=candidates[r_idx],
             bias=bias,
@@ -2942,24 +2972,22 @@ def _tube_steer_log_rn_delta_all(
     return torch.tensor(rows, dtype=torch.float64)
 
 
-def _tube_replicas_cross_batched(
+def _pcn_replicas_cross_batched(
     state: OneOPESRunState,
     *,
     mc_step: int,
     kernel: TPSForwardKernel,
     cv_fn: Callable[[torch.Tensor], CVValue],
     rng: random.Random,
-    basin_fn: Callable[[torch.Tensor], bool] | None,
-    reactivity_fn: Callable[[list[float]], bool] | None,
     leading_ndim: int | None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     deposit_bias: bool = True,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> None:
-    """Shared shoot index and one batched tube suffix for all replicas."""
+    """Shared shoot index and one batched pCN suffix for all replicas."""
     replicas = state.replicas
     r = len(replicas)
     batched_slots = batched_deposit_slots(replicas)
@@ -2974,25 +3002,48 @@ def _tube_replicas_cross_batched(
         device=device,
         dtype=torch.float64,
     )
-    L = replicas[0].path.n_steps
-    k = (
-        _sample_shoot_index(
-            L,
-            rng,
-            shoot_min_frac=shoot_min_frac,
-            sigmas=replicas[0].path.sigmas,
-            config=shoot_index_config,
-        )
-        if L > 1
-        else max(L, 0)
+    from tps_cofolding.evaluation.tps.pcn import (
+        PCNConfig,
+        pcn_refresh_initial,
+        resolve_kernel_initial_sigma,
     )
-    x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
+
+    L = replicas[0].path.n_steps
+    cfg = pcn_config if pcn_config is not None else PCNConfig()
+    if bool(getattr(cfg, "full_seed", False)):
+        k = 0
+        sigma_init = resolve_kernel_initial_sigma(kernel)
+        x_k = torch.cat(
+            [
+                pcn_refresh_initial(
+                    rep.path.trajectory[0],
+                    float(cfg.rho),
+                    sigma_init,
+                    rng=rng,
+                )
+                for rep in replicas
+            ],
+            dim=0,
+        )
+    else:
+        k = (
+            _sample_shoot_index(
+                L,
+                rng,
+                shoot_min_frac=shoot_min_frac,
+                sigmas=replicas[0].path.sigmas,
+                config=shoot_index_config,
+            )
+            if L > 1
+            else max(L, 0)
+        )
+        x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
     score_scale = score_scale.to(device=x_k.device)
     noise_scale = noise_scale.to(device=x_k.device)
-    step_eps_override = _batched_tube_step_eps_overrides(
+    step_eps_override = _batched_pcn_step_eps_overrides(
         replicas,
         shoot_index=k,
-        tube_config=tube_config,
+        pcn_config=pcn_config,
         rng=rng,
     )
     _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
@@ -3019,7 +3070,7 @@ def _tube_replicas_cross_batched(
             cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
         cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
     cv_old = torch.stack(cv_old_list, dim=0)
-    guide_fn = _tube_steer_guide_fn(
+    guide_fn = _pcn_steer_guide_fn(
         replicas,
         shooting_biases,
         cv_fn=cv_fn,
@@ -3043,45 +3094,9 @@ def _tube_replicas_cross_batched(
     candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
     if suffix.trajectory.shape[1] != r:
         raise RuntimeError(
-            f"batched tube generate_suffix returned walker dim "
+            f"batched pCN generate_suffix returned walker dim "
             f"{suffix.trajectory.shape[1]} != n_replicas {r}",
         )
-
-    reactive = _is_reactive(
-        candidate_sigmas,
-        sigma_a_range=_DEFAULT_SIGMA_A,
-        sigma_b_range=_DEFAULT_SIGMA_B,
-        reactivity_fn=reactivity_fn,
-    )
-
-    if not reactive:
-        for r_idx, (rep, bias) in enumerate(zip(replicas, shooting_biases, strict=True)):
-            if deposit_bias and bias is not None and r_idx not in batched_slots:
-                _journal_and_update_single(
-                    state.deposit_journal,
-                    replica=rep,
-                    slot=r_idx,
-                    bias=bias,
-                    cv=_leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
-                    mc_step=mc_step,
-                    leading_ndim=leading_ndim,
-                    multithermal_journal=state.multithermal_journal,
-                )
-            _record_shoot_event(
-                state,
-                mc_step=mc_step,
-                replica_idx=r_idx,
-                accepted=False,
-                log_ratio=float("-inf"),
-                move="tube",
-            )
-        if deposit_bias and batched_slots:
-            _deposit_shared_from_state(
-                state,
-                mc_step=mc_step,
-                leading_ndim=leading_ndim,
-            )
-        return
 
     candidates: list[TPSPath] = []
     for r_idx, rep in enumerate(replicas):
@@ -3089,24 +3104,22 @@ def _tube_replicas_cross_batched(
         candidates.append(_splice_path(rep.path, suffix_i, k))
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)
-    basin_ok = [True] * r
-    if basin_fn is not None:
-        basin_ok = [bool(basin_fn(cand_terminals[i : i + 1])) for i in range(r)]
-
     any_bias = any(b is not None for b in shooting_biases)
-    accepted_mask = list(basin_ok)
-    log_ratios = [0.0 if ok else float("-inf") for ok in basin_ok]
+    accepted_mask = [True] * r
+    log_ratios = [0.0] * r
     cv_new: torch.Tensor | None = None
     if any_bias:
         cv_new = _cv_batch(cv_fn, cand_terminals)
-        factors = _replica_accept_factors(
+        factors = _local_move_accept_factors(
             shooting_biases,
+            replicas,
+            candidates,
             cv_old,
             cv_new,
             leading_ndim=leading_ndim,
         )
         if float(opes_steer_lambda) > 0.0:
-            rn_delta = _tube_steer_log_rn_delta_all(
+            rn_delta = _pcn_steer_log_rn_delta_all(
                 replicas=replicas,
                 candidates=candidates,
                 shooting_biases=shooting_biases,
@@ -3120,8 +3133,7 @@ def _tube_replicas_cross_batched(
                 rn_delta.to(device=factors.device, dtype=factors.dtype),
             )
         metro, log_ratio_t = _metropolis_mask(factors, rng)
-        basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
-        accepted_t = metro & basin_t
+        accepted_t = metro
         record_host_read("shoot.metropolis", 2)
         accepted_mask = accepted_t.tolist()
         log_ratios = log_ratio_t.detach().tolist()
@@ -3158,7 +3170,7 @@ def _tube_replicas_cross_batched(
             replica_idx=r_idx,
             accepted=accepted,
             log_ratio=float(log_ratios[r_idx]),
-            move="tube",
+            move="pcn",
         )
     if deposit_bias and batched_slots:
         _deposit_shared_from_state(
@@ -3228,8 +3240,6 @@ def _csmc_replicas_cross_batched(
     kernel: TPSForwardKernel,
     cv_fn: Callable[[torch.Tensor], CVValue],
     rng: random.Random,
-    basin_fn: Callable[[torch.Tensor], bool] | None,
-    reactivity_fn: Callable[[list[float]], bool] | None,
     leading_ndim: int | None,
     shoot_index: int,
     deposit_bias: bool,
@@ -3291,7 +3301,7 @@ def _csmc_replicas_cross_batched(
         chunk_slots = slots[start:end]
         chunk_reps = [replicas[i] for i in chunk_slots]
         chunk_biases = [shooting_biases[i] for i in chunk_slots]
-        chunk_guide = _tube_steer_guide_fn(
+        chunk_guide = _pcn_steer_guide_fn(
             chunk_reps,
             chunk_biases,
             cv_fn=cv_fn,
@@ -3313,8 +3323,6 @@ def _csmc_replicas_cross_batched(
             noise_scales=noise_scale[idx],
             score_scales=score_scale[idx],
             rng=rng,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             guide_fn=chunk_guide,
             auxiliary_biases=[list(rep.auxiliary_biases) for rep in chunk_reps],
         )
@@ -3379,8 +3387,6 @@ def _shoot_replicas_cross_batched(
     kernel: TPSForwardKernel,
     cv_fn: Callable[[torch.Tensor], CVValue],
     rng: random.Random,
-    basin_fn: Callable[[torch.Tensor], bool] | None,
-    reactivity_fn: Callable[[list[float]], bool] | None,
     leading_ndim: int | None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
@@ -3473,8 +3479,6 @@ def _shoot_replicas_cross_batched(
                     kernel=kernel,
                     cv_fn=cv_fn,
                     rng=rng,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
                     leading_ndim=leading_ndim,
                     shoot_index=k,
                     deposit_bias=False,
@@ -3503,7 +3507,7 @@ def _shoot_replicas_cross_batched(
         x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
         score_scale = score_scale.to(device=x_k.device)
         noise_scale = noise_scale.to(device=x_k.device)
-        guide_fn = _tube_steer_guide_fn(
+        guide_fn = _pcn_steer_guide_fn(
             replicas,
             shooting_biases,
             cv_fn=cv_fn,
@@ -3530,13 +3534,6 @@ def _shoot_replicas_cross_batched(
             f"{suffix.trajectory.shape[1]} != n_replicas {r}",
         )
 
-    reactive = _is_reactive(
-        candidate_sigmas,
-        sigma_a_range=_DEFAULT_SIGMA_A,
-        sigma_b_range=_DEFAULT_SIGMA_B,
-        reactivity_fn=reactivity_fn,
-    )
-
     cv_old_list: list[torch.Tensor] = []
     for rep, bias in zip(replicas, shooting_biases, strict=True):
         if bias is None:
@@ -3557,35 +3554,6 @@ def _shoot_replicas_cross_batched(
         cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
     cv_old = torch.stack(cv_old_list, dim=0)
 
-    if not reactive:
-        for r_idx, (rep, bias) in enumerate(zip(replicas, shooting_biases, strict=True)):
-            if deposit_bias and bias is not None and r_idx not in batched_slots:
-                _journal_and_update_single(
-                    state.deposit_journal,
-                    replica=rep,
-                    slot=r_idx,
-                    bias=bias,
-                    cv=_leading_cv_for_bias(cv_old[r_idx], leading_ndim=leading_ndim),
-                    mc_step=mc_step,
-                    leading_ndim=leading_ndim,
-                    multithermal_journal=state.multithermal_journal,
-                )
-            _record_shoot_event(
-                state,
-                mc_step=mc_step,
-                replica_idx=r_idx,
-                accepted=False,
-                log_ratio=float("-inf"),
-                move=move,
-            )
-        if deposit_bias and batched_slots:
-            _deposit_shared_from_state(
-                state,
-                mc_step=mc_step,
-                leading_ndim=leading_ndim,
-            )
-        return
-
     candidates: list[TPSPath] = []
     for r_idx, rep in enumerate(replicas):
         suffix_i = batched_suffix_for_replica(suffix, r_idx)
@@ -3595,47 +3563,22 @@ def _shoot_replicas_cross_batched(
             candidates.append(_splice_path(rep.path, suffix_i, k))
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)  # (R, N, 3)
-    basin_ok = [True] * r
-    if basin_fn is not None:
-        basin_ok = [bool(basin_fn(cand_terminals[i : i + 1])) for i in range(r)]
-
     any_bias = any(b is not None for b in shooting_biases)
-    accepted_mask = list(basin_ok)
-    log_ratios = [0.0 if ok else float("-inf") for ok in basin_ok]
+    accepted_mask = [True] * r
+    log_ratios = [0.0] * r
     cv_new: torch.Tensor | None = None
-    expanded_bias = as_expanded_score_pt_bias(shooting_biases[0]) if shooting_biases else None
-    composite_bias = as_composite_kernel_expanded_bias(shooting_biases[0]) if shooting_biases else None
     if any_bias:
         cv_new = _cv_batch(cv_fn, cand_terminals)
-        if composite_bias is not None:
-            sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-            sums_new = [_path_stat_sums(cand) for cand in candidates]
-            factors = composite_bias.compute_acceptance_factor_from_path_sums_batch(
-                cv_old,
-                cv_new,
-                sums_old,
-                sums_new,
-            )
-        elif expanded_bias is not None:
-            # Score-PT expanded bias: acceptance is a function of each
-            # replica's (old, candidate) path Radon--Nikodym statistics, not
-            # of ``cv_old``/``cv_new`` -- see loop.tps_step for the
-            # per-replica equivalent this mirrors.
-            sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-            sums_new = [_path_stat_sums(cand) for cand in candidates]
-            factors = expanded_bias.compute_acceptance_factor_from_path_sums_batch(
-                sums_old,
-                sums_new,
-            )
-        else:
-            factors = _replica_accept_factors(
-                shooting_biases,
-                cv_old,
-                cv_new,
-                leading_ndim=leading_ndim,
-            )
+        factors = _local_move_accept_factors(
+            shooting_biases,
+            replicas,
+            candidates,
+            cv_old,
+            cv_new,
+            leading_ndim=leading_ndim,
+        )
         if float(opes_steer_lambda) > 0.0 and not reshuffle:
-            rn_delta = _tube_steer_log_rn_delta_all(
+            rn_delta = _pcn_steer_log_rn_delta_all(
                 replicas=replicas,
                 candidates=candidates,
                 shooting_biases=shooting_biases,
@@ -3649,8 +3592,7 @@ def _shoot_replicas_cross_batched(
                 rn_delta.to(device=factors.device, dtype=factors.dtype),
             )
         metro, log_ratio_t = _metropolis_mask(factors, rng)
-        basin_t = torch.tensor(basin_ok, device=metro.device, dtype=torch.bool)
-        accepted_t = metro & basin_t
+        accepted_t = metro
         # Two reads for the whole ladder, independent of replica count.
         record_host_read("shoot.metropolis", 2)
         accepted_mask = accepted_t.tolist()
@@ -3699,6 +3641,36 @@ def _shoot_replicas_cross_batched(
 
 
 
+def _adapt_pcn_rho(
+    state: OneOPESRunState,
+    *,
+    move: str,
+    accepted: bool,
+    log_ratio: float | None,
+) -> None:
+    """Robbins–Monro update after a pCN Metropolis outcome, once OPES is frozen."""
+    from tps_cofolding.evaluation.tps.fes_box_occupancy import current_update_until
+    from tps_cofolding.evaluation.tps.pcn import is_pcn_move
+
+    controller = getattr(state, "pcn_rho_controller", None)
+    if controller is None or not is_pcn_move(move):
+        return
+    frozen = current_update_until([rep.explore_bias for rep in state.replicas]) is not None
+    delta_v = None if log_ratio is None else -float(log_ratio)
+    controller.observe(accepted, frozen=frozen, delta_v=delta_v)
+
+
+def _live_pcn_config(state: OneOPESRunState, pcn_config: Any) -> Any:
+    """Copy the controller's current ``rho`` onto the frozen config."""
+    from tps_cofolding.evaluation.tps.pcn import PCNConfig
+
+    cfg = pcn_config if pcn_config is not None else PCNConfig()
+    controller = getattr(state, "pcn_rho_controller", None)
+    if controller is None:
+        return cfg
+    return PCNConfig(rho=float(controller.rho), full_seed=bool(getattr(cfg, "full_seed", False)))
+
+
 def _record_shoot_event(
     state: OneOPESRunState,
     *,
@@ -3729,6 +3701,7 @@ def _record_shoot_event(
         if n_walkers != 1:
             event["n_walkers"] = n_walkers
         state.event_stats.append(event)
+    _adapt_pcn_rho(state, move=str(move), accepted=accepted, log_ratio=log_ratio)
 
 
 def _record_exchange_event(
@@ -4089,13 +4062,13 @@ def _draw_round_move(
     rng: random.Random,
     *,
     reshuffle_prob: float,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     move_schedule: str = "composed",
     exchange_prob: float = 0.5,
     has_regrow: bool = False,
 ) -> str:
-    """Choose this round's move: 'reshuffle', 'tube', 'shoot', 'exchange', or 'regrow'.
+    """Choose this round's move: 'reshuffle', 'pcn', 'shoot', 'exchange', or 'regrow'.
 
     'composed' returns only 'reshuffle'/'shoot' (the legacy per-round local-move
     coin); the caller still gates the exchange and regrow sweeps by their own
@@ -4113,18 +4086,18 @@ def _draw_round_move(
         )
     if move_schedule == "composed":
         rp = float(reshuffle_prob)
-        tp = float(tube_prob)
+        tp = float(pcn_prob)
         bp = float(cv_be_prob)
         if rp + tp + bp > 1.0 + 1e-12:
             raise ValueError(
-                f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1; "
+                f"reshuffle_prob + pcn_prob + cv_be_prob must be <= 1; "
                 f"got {rp} + {tp} + {bp}",
             )
         u = rng.random()
         if rp > 0.0 and u < rp:
             return "reshuffle"
         if tp > 0.0 and u < rp + tp:
-            return "tube"
+            return "pcn"
         if bp > 0.0 and u < rp + tp + bp:
             return "cv_be"
         return "shoot"
@@ -4135,11 +4108,11 @@ def _draw_round_move(
             f"exchange_prob must be in (0, 1) for move_schedule='mixture', got {p_ex}",
         )
     rp = float(reshuffle_prob)
-    tp = float(tube_prob)
+    tp = float(pcn_prob)
     bp = float(cv_be_prob)
     if rp + tp + bp > 1.0 + 1e-12:
         raise ValueError(
-            f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1 for "
+            f"reshuffle_prob + pcn_prob + cv_be_prob must be <= 1 for "
             f"move_schedule='mixture'; got {rp} + {tp} + {bp}",
         )
     if has_regrow:
@@ -4149,13 +4122,13 @@ def _draw_round_move(
         p_exchange = p_ex
         p_regrow = 0.0
     p_reshuffle = (1.0 - p_ex) * rp
-    p_tube = (1.0 - p_ex) * tp
+    p_pcn = (1.0 - p_ex) * tp
     p_cv_be = (1.0 - p_ex) * bp
     p_shoot = (1.0 - p_ex) * (1.0 - rp - tp - bp)
 
     categories: list[tuple[str, float]] = [
         ("reshuffle", p_reshuffle),
-        ("tube", p_tube),
+        ("pcn", p_pcn),
         ("cv_be", p_cv_be),
         ("shoot", p_shoot),
         ("exchange", p_exchange),
@@ -4183,13 +4156,11 @@ def advance_oneopes_round(
     *,
     explore_bias: EnhancedSamplingBias | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
@@ -4246,18 +4217,18 @@ def advance_oneopes_round(
     move_kind = _draw_round_move(
         rng,
         reshuffle_prob=reshuffle_prob,
-        tube_prob=tube_prob,
+        pcn_prob=pcn_prob,
         cv_be_prob=cv_be_prob,
         move_schedule=move_schedule,
         exchange_prob=exchange_prob,
         has_regrow=regrow_exchange is not None,
     )
     do_reshuffle = move_kind == "reshuffle"
-    do_tube = move_kind == "tube"
+    do_pcn = move_kind == "pcn"
     do_cv_be = move_kind == "cv_be"
     do_local_move = move_schedule != "mixture" or move_kind in (
         "reshuffle",
-        "tube",
+        "pcn",
         "shoot",
         "cv_be",
     )
@@ -4290,7 +4261,7 @@ def advance_oneopes_round(
         ddp_shoot_enabled()
         and is_distributed()
         and not do_reshuffle
-        and not do_tube
+        and not do_pcn
         and not do_cv_be
         and path_mh_log_ratio_fn is None
         and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W)
@@ -4306,8 +4277,6 @@ def advance_oneopes_round(
                 kernel=kernel,
                 cv_fn=cv_fn,
                 rng=rng,
-                basin_fn=basin_fn,
-                reactivity_fn=reactivity_fn,
                 leading_ndim=leading_ndim,
                 aux_cv_names=aux_cv_names,
                 shoot_min_frac=shoot_min_frac,
@@ -4315,10 +4284,10 @@ def advance_oneopes_round(
                 path_mh_log_ratio_fn=path_mh_log_ratio_fn,
                 reshuffle_prob=reshuffle_prob,
                 do_reshuffle=do_reshuffle,
-                do_tube=do_tube,
+                do_pcn=do_pcn,
                 do_cv_be=do_cv_be,
                 cv_be_dt=float(cv_be_dt),
-                tube_config=tube_config,
+                pcn_config=pcn_config,
                 opes_steer_lambda=opes_steer_lambda,
                 steer_cv_fn=steer_cv_fn,
                 particle_gibbs_n=particle_gibbs_n,
@@ -4480,8 +4449,6 @@ def _advance_shoot_stage(
     kernel: TPSForwardKernel,
     cv_fn: Callable[[torch.Tensor], CVValue],
     rng: random.Random,
-    basin_fn: Callable[[torch.Tensor], bool] | None,
-    reactivity_fn: Callable[[list[float]], bool] | None,
     leading_ndim: int | None,
     aux_cv_names: tuple[str, ...],
     shoot_min_frac: float,
@@ -4489,10 +4456,10 @@ def _advance_shoot_stage(
     path_mh_log_ratio_fn: Callable[[Any, Any, int], float] | None,
     reshuffle_prob: float,
     do_reshuffle: bool,
-    do_tube: bool = False,
+    do_pcn: bool = False,
     do_cv_be: bool = False,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
@@ -4504,35 +4471,35 @@ def _advance_shoot_stage(
     deposit_bias: bool = True,
 ) -> str:
     """The shoot stage of one round: batched or per-replica."""
+    if do_pcn:
+        pcn_config = _live_pcn_config(state, pcn_config)
     W = int(n_walkers_per_replica)
-    tube_batch_ok = (
-        do_tube
+    pcn_batch_ok = (
+        do_pcn
         and not do_reshuffle
         and path_mh_log_ratio_fn is None
-        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W, move_kind="tube")
+        and can_batch_cross_replica_shoots(state, n_walkers_per_replica=W, move_kind="pcn")
         and all(
             rep.path.step_eps is not None and rep.path.step_noise_var is not None
             for rep in state.replicas
         )
     )
-    if tube_batch_ok:
-        _tube_replicas_cross_batched(
+    if pcn_batch_ok:
+        _pcn_replicas_cross_batched(
             state,
             mc_step=mc_step,
             kernel=kernel,
             cv_fn=cv_fn,
             rng=rng,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
             shoot_index_config=shoot_index_config,
-            tube_config=tube_config,
+            pcn_config=pcn_config,
             deposit_bias=deposit_bias,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
         )
-        return "tube"
+        return "pcn"
     if (
         do_reshuffle
         and path_mh_log_ratio_fn is None
@@ -4546,8 +4513,6 @@ def _advance_shoot_stage(
             kernel=kernel,
             cv_fn=cv_fn,
             rng=rng,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
             shoot_index_config=shoot_index_config,
@@ -4559,7 +4524,7 @@ def _advance_shoot_stage(
         return "reshuffle"
     if (
         not do_reshuffle
-        and not do_tube
+        and not do_pcn
         and not do_cv_be
         and path_mh_log_ratio_fn is None
         and can_batch_cross_replica_shoots(
@@ -4574,8 +4539,6 @@ def _advance_shoot_stage(
             kernel=kernel,
             cv_fn=cv_fn,
             rng=rng,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             leading_ndim=leading_ndim,
             shoot_min_frac=shoot_min_frac,
             shoot_index_config=shoot_index_config,
@@ -4591,8 +4554,8 @@ def _advance_shoot_stage(
     else:
         if do_reshuffle:
             move_name = "reshuffle"
-        elif do_tube:
-            move_name = "tube"
+        elif do_pcn:
+            move_name = "pcn"
         elif do_cv_be:
             move_name = "cv_be"
         else:
@@ -4608,8 +4571,6 @@ def _advance_shoot_stage(
                     replica.path,
                     shooting_bias,
                     cv_fn,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
                     mc_step=mc_step,
                     cv_committed=replica.cv_committed,
                     rng=rng,
@@ -4617,10 +4578,10 @@ def _advance_shoot_stage(
                     leading_ndim=leading_ndim,
                     aux_cv_names=aux_cv_names,
                     reshuffle=do_reshuffle,
-                    tube=do_tube,
+                    pcn=do_pcn,
                     cv_be=do_cv_be,
                     cv_be_dt=float(cv_be_dt),
-                    tube_config=tube_config,
+                    pcn_config=pcn_config,
                     opes_steer_lambda=opes_steer_lambda,
                     steer_cv_fn=steer_cv_fn,
                     particle_gibbs_n=resolve_replica_particle_n(
@@ -4653,13 +4614,11 @@ def _advance_shoot_stage(
                     n_rounds=1,
                     opes_bias=shooting_bias,
                     cv_fn=cv_fn,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
                     reshuffle_prob=(1.0 if do_reshuffle else 0.0),
-                    tube_prob=(1.0 if do_tube else 0.0),
+                    pcn_prob=(1.0 if do_pcn else 0.0),
                     cv_be_prob=(1.0 if do_cv_be else 0.0),
                     cv_be_dt=float(cv_be_dt),
-                    tube_config=tube_config,
+                    pcn_config=pcn_config,
                     mc_step_start=mc_step - 1,
                     rng=rng,
                     shoot_min_frac=shoot_min_frac,
@@ -4789,13 +4748,11 @@ def _run_oneopes_rounds(
     *,
     explore_bias: EnhancedSamplingBias | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
@@ -4842,13 +4799,11 @@ def _run_oneopes_rounds(
             exchange_interval,
             explore_bias=explore_bias,
             evaluate_fn=evaluate_fn,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             reshuffle_prob=reshuffle_prob,
-            tube_prob=tube_prob,
+            pcn_prob=pcn_prob,
             cv_be_prob=cv_be_prob,
             cv_be_dt=cv_be_dt,
-            tube_config=tube_config,
+            pcn_config=pcn_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
             particle_gibbs_n=particle_gibbs_n,
@@ -4914,13 +4869,11 @@ def run_oneopes(
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
     init_paths: Sequence[TPSPath] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
@@ -4993,13 +4946,11 @@ def run_oneopes(
         exchange_interval,
         explore_bias=explore_bias,
         evaluate_fn=evaluate_fn,
-        basin_fn=basin_fn,
-        reactivity_fn=reactivity_fn,
         reshuffle_prob=reshuffle_prob,
-        tube_prob=tube_prob,
+        pcn_prob=pcn_prob,
         cv_be_prob=cv_be_prob,
         cv_be_dt=cv_be_dt,
-        tube_config=tube_config,
+        pcn_config=pcn_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,
         particle_gibbs_n=particle_gibbs_n,
@@ -5046,13 +4997,11 @@ def run_oneopes_batched(
     auxiliary_biases_list: Sequence[Sequence[EnhancedSamplingBias]] | None = None,
     init_paths: Sequence[TPSPath] | None = None,
     evaluate_fn: Callable[[EnhancedSamplingBias, CVValue], float] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.0,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     opes_steer_lambda: float = 0.0,
     steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
@@ -5094,13 +5043,11 @@ def run_oneopes_batched(
             auxiliary_biases_list=auxiliary_biases_list,
             init_paths=init_paths,
             evaluate_fn=evaluate_fn,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
             reshuffle_prob=reshuffle_prob,
-            tube_prob=tube_prob,
+            pcn_prob=pcn_prob,
             cv_be_prob=cv_be_prob,
             cv_be_dt=cv_be_dt,
-            tube_config=tube_config,
+            pcn_config=pcn_config,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
             particle_gibbs_n=particle_gibbs_n,
@@ -5170,13 +5117,11 @@ def run_oneopes_batched(
         exchange_interval,
         explore_bias=explore_bias,
         evaluate_fn=evaluate_fn,
-        basin_fn=basin_fn,
-        reactivity_fn=reactivity_fn,
         reshuffle_prob=reshuffle_prob,
-        tube_prob=tube_prob,
+        pcn_prob=pcn_prob,
         cv_be_prob=cv_be_prob,
         cv_be_dt=cv_be_dt,
-        tube_config=tube_config,
+        pcn_config=pcn_config,
         opes_steer_lambda=opes_steer_lambda,
         steer_cv_fn=steer_cv_fn,
         particle_gibbs_n=particle_gibbs_n,

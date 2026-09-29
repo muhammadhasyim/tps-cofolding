@@ -18,7 +18,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _replica_configs() -> tuple[ReplicaConfig, ReplicaConfig]:
@@ -36,7 +36,6 @@ def _advance_kwargs(
         "cv_fn": _terminal_x_cv,
         "exchange_interval": exchange_interval,
         "explore_bias": explore,
-        "reactivity_fn": _always_reactive,
         "collect_replica0_interval": 1,
     }
 
@@ -123,7 +122,6 @@ def test_run_oneopes_resume_matches_uninterrupted() -> None:
         n_rounds=n_first + n_second,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         init_paths=init_paths,
         rng=rng_full,
         collect_replica0_interval=1,
@@ -144,7 +142,6 @@ def test_run_oneopes_resume_matches_uninterrupted() -> None:
         n_rounds=n_first,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         rng=rng_split,
         initial_state=state,
         collect_replica0_interval=1,
@@ -156,7 +153,6 @@ def test_run_oneopes_resume_matches_uninterrupted() -> None:
         n_rounds=n_second,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         rng=rng_split,
         initial_state=state,
         collect_replica0_interval=1,
@@ -204,7 +200,6 @@ def test_run_oneopes_resume_does_not_regenerate_paths() -> None:
         n_rounds=2,
         exchange_interval=10,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         initial_state=state,
         rng=random.Random(0),
     )
@@ -234,7 +229,6 @@ def test_round_hooks_fire_in_order() -> None:
         n_rounds=3,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         init_paths=init_paths,
         seed=0,
         hooks=hooks,
@@ -262,7 +256,6 @@ def test_run_oneopes_batched_resume_matches_uninterrupted() -> None:
         exchange_interval=10,
         n_walkers_per_replica=1,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         init_paths=init_paths,
         rng=rng_full,
     )
@@ -283,7 +276,6 @@ def test_run_oneopes_batched_resume_matches_uninterrupted() -> None:
         exchange_interval=10,
         n_walkers_per_replica=1,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         rng=rng_split,
         initial_state=state,
     )
@@ -295,7 +287,6 @@ def test_run_oneopes_batched_resume_matches_uninterrupted() -> None:
         exchange_interval=10,
         n_walkers_per_replica=1,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         rng=rng_split,
         initial_state=state,
     )

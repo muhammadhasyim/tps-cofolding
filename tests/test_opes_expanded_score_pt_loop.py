@@ -26,7 +26,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tps_cofolding.physics.bias.opes_expanded_score_pt import TorchOPESExpandedScorePT
 from tps_cofolding.physics.tilt import PathStatSums
 
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _score_tempered_path(linear: float, quadratic: float, *, n_steps: int = 2) -> TPSPath:
@@ -155,7 +155,6 @@ def test_tps_step_uses_path_sums_for_acceptance_and_deposit() -> None:
         bias,
         None,  # no cv_fn: bias.cvs: [] is the campaign shape this method uses
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=random.Random(0),
     )
@@ -180,7 +179,6 @@ def test_tps_step_allows_steer_lambda_with_expanded_as_path_level_only() -> None
         bias,
         None,
         shoot_index=1,
-        reactivity_fn=_always_reactive,
         mc_step=1,
         rng=random.Random(0),
         opes_steer_lambda=0.5,
@@ -210,11 +208,11 @@ def test_can_batch_cross_replica_shoots_allowed_for_shared_expanded_bias() -> No
     )
     assert can_batch_cross_replica_shoots(state, move_kind="shoot") is True
     assert can_batch_cross_replica_shoots(state, move_kind="reshuffle") is True
-    # No move_kind (dist_shoot's caller) and "tube" (unimplemented for
+    # No move_kind (dist_shoot's caller) and "pcn" (unimplemented for
     # expanded bias) both stay conservative and fall back to per-replica
     # tps_step.
     assert can_batch_cross_replica_shoots(state) is False
-    assert can_batch_cross_replica_shoots(state, move_kind="tube") is False
+    assert can_batch_cross_replica_shoots(state, move_kind="pcn") is False
 
 
 def test_can_batch_cross_replica_shoots_disallowed_for_mismatched_expanded_biases() -> None:
@@ -276,7 +274,6 @@ def test_advance_oneopes_round_batches_expanded_score_pt_shoot() -> None:
         kernel=kernel,
         cv_fn=_terminal_x_cv,
         exchange_interval=10,
-        reactivity_fn=_always_reactive,
         rng=random.Random(0),
         collect_replica0_interval=1,
     )

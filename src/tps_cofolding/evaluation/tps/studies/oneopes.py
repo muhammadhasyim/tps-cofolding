@@ -455,6 +455,33 @@ def _warn_cpu_oversubscription(n_replicas: int, n_walkers: int) -> None:
         )
 
 
+def _sucos_bias_bundle_sha256(bias_cvs: Any, study: dict[str, Any]) -> str | None:
+    """Content hash of ``study.sucos.bundle`` when a bias CV reads it."""
+    if not any(str(c).startswith("sucos_pocket_") for c in (bias_cvs or ())):
+        return None
+    return _study_file_sha256((study.get("sucos") or {}).get("bundle"))
+
+
+def _xtal_bias_reference_sha256(bias_cvs: Any, study: dict[str, Any]) -> str | None:
+    """Content hash of ``study.xtal.reference`` when a ``*_xtal`` bias CV reads it."""
+    if not any(str(c).endswith("_xtal") for c in (bias_cvs or ())):
+        return None
+    return _study_file_sha256((study.get("xtal") or {}).get("reference"))
+
+
+def _study_file_sha256(raw: Any) -> str | None:
+    if not raw:
+        return None
+    path = Path(str(raw))
+    if not path.is_absolute():
+        from tps_cofolding.paths import repo_root  # noqa: PLC0415
+
+        path = repo_root() / path
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _build_compatibility_spec(
     *,
     explore_mode: str,
@@ -479,6 +506,17 @@ def _build_compatibility_spec(
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
+    pcn_prob: float = 0.0,
+    reshuffle_prob: float = 0.0,
+    shoot_min_frac: float = 0.0,
+    shoot_index_mode: str | None = None,
+    pcn_rho: float | None = None,
+    pcn_full_seed: bool | None = None,
+    move_schedule: str | None = None,
+    denoiser_matmul_precision: str | None = None,
+    denoiser_cached_conditioning: bool | None = None,
+    sucos_bundle_sha256: str | None = None,
+    xtal_reference_sha256: str | None = None,
 ) -> CompatibilitySpec:
     is_mw = replica_cfg.is_mw
     return CompatibilitySpec(
@@ -517,6 +555,17 @@ def _build_compatibility_spec(
         structure_dump_formats=tuple(structure_dump_formats),
         mw_layout=mw_group_sizes(replica_cfg.replicas) if is_mw else None,
         mw_bias_sharing=replica_cfg.bias_sharing if is_mw else None,
+        pcn_prob=float(pcn_prob),
+        reshuffle_prob=float(reshuffle_prob),
+        shoot_min_frac=float(shoot_min_frac),
+        shoot_index_mode=shoot_index_mode,
+        pcn_rho=pcn_rho,
+        pcn_full_seed=pcn_full_seed,
+        move_schedule=move_schedule,
+        denoiser_matmul_precision=denoiser_matmul_precision,
+        denoiser_cached_conditioning=denoiser_cached_conditioning,
+        sucos_bundle_sha256=sucos_bundle_sha256,
+        xtal_reference_sha256=xtal_reference_sha256,
     )
 
 
@@ -1118,7 +1167,7 @@ def resolve_unbiased_round_moves(
     *,
     bias_method: str,
     requested_reshuffle_prob: float | None,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     opes_steer_lambda: float = 0.0,
     particle_gibbs_n: int = 0,
@@ -1142,7 +1191,7 @@ def resolve_unbiased_round_moves(
     requested_reshuffle_prob
         Rate from ``study.reshuffle_prob`` or ``--reshuffle-prob``; ``None``
         when neither was given.
-    tube_prob, cv_be_prob, opes_steer_lambda, particle_gibbs_n
+    pcn_prob, cv_be_prob, opes_steer_lambda, particle_gibbs_n
         The other local-move knobs. Each either reuses the old path or steers
         the draw, so each is refused for the unbiased arm.
     move_schedule
@@ -1168,7 +1217,7 @@ def resolve_unbiased_round_moves(
             "the key to have it set for you.",
         )
     for name, value in (
-        ("tube_prob", float(tube_prob)),
+        ("pcn_prob", float(pcn_prob)),
         ("cv_be_prob", float(cv_be_prob)),
         ("opes_steer_lambda", float(opes_steer_lambda)),
     ):
@@ -1538,6 +1587,25 @@ def _mbar_fes_kwargs(
     return kwargs
 
 
+#: Journal-replay composite FES that :func:`_write_pooled_fes_estimators`
+#: returns under the key ``"composite"`` next to the pooled estimators.
+COMPOSITE_JOURNAL_FES_FILENAME = "composite_journal_reweight_fes.json"
+
+
+def _estimator_fes_filename(tempering_mode: str | None, estimator: str) -> str:
+    """Filename for every key :func:`_write_pooled_fes_estimators` returns.
+
+    ``"composite"`` is not a pooled estimator, so
+    :func:`~tps_cofolding.evaluation.tps.oneopes_fes.pooled_fes_out_path`
+    rejects it; resolving it through that function in the checkpoint log loop
+    raised and was reported as "Checkpoint pooled FES failed" even though the
+    file had been written.
+    """
+    if estimator == "composite":
+        return COMPOSITE_JOURNAL_FES_FILENAME
+    return pooled_fes_out_path(tempering_mode, estimator)
+
+
 def _write_pooled_fes_estimators(
     samples: Sequence[Any],
     *,
@@ -1599,7 +1667,7 @@ def _write_pooled_fes_estimators(
                 list(multithermal_journal or ()),
                 kernels=composite_kernels,
                 multithermals=composite_multithermals or {},
-                out_path=out_dir / "composite_journal_reweight_fes.json",
+                out_path=out_dir / COMPOSITE_JOURNAL_FES_FILENAME,
                 cv_index=cv_index,
                 kbt=float(kbt),
                 sigma=sigma,
@@ -1936,7 +2004,7 @@ def run_oneopes_study(
         requested_reshuffle_prob = None
     shoot_min_frac = float(study_block_early.get("shoot_min_frac", 0.0))
     shoot_index_config = parse_shoot_index_config(study_block_early)
-    tube_prob = float(study_block_early.get("tube_prob", 0.0))
+    pcn_prob = float(study_block_early.get("pcn_prob", 0.0))
     cv_be_prob = float(study_block_early.get("cv_be_prob", 0.0))
     cv_be_dt = float(study_block_early.get("cv_be_dt", 0.01))
     opes_steer_lambda = float(study_block_early.get("opes_steer_lambda", 0.0))
@@ -1951,7 +2019,7 @@ def run_oneopes_study(
     reshuffle_prob = resolve_unbiased_round_moves(
         bias_method=str(bias_cfg.method),
         requested_reshuffle_prob=requested_reshuffle_prob,
-        tube_prob=tube_prob,
+        pcn_prob=pcn_prob,
         cv_be_prob=cv_be_prob,
         opes_steer_lambda=opes_steer_lambda,
         particle_gibbs_n=particle_gibbs_n,
@@ -1968,15 +2036,32 @@ def run_oneopes_study(
             raise ValueError(
                 "opes_steer_lambda > 0 requires at least one differentiable steer CV",
             )
-    from tps_cofolding.evaluation.tps.brownian_tube import tube_config_from_dict
+    from tps_cofolding.evaluation.tps.pcn import (
+        forbid_guided_pcn,
+        pcn_config_from_dict,
+        reject_legacy_tube_keys,
+    )
 
-    tube_config = tube_config_from_dict(study_block_early.get("tube"))
-    if tube_prob > 0.0 and tube_config is None:
-        tube_config = tube_config_from_dict({"schedule": "constant", "alpha": 0.8})
-    if float(reshuffle_prob) + tube_prob + cv_be_prob > 1.0 + 1e-12:
+    reject_legacy_tube_keys(study_block_early)
+    pcn_config = pcn_config_from_dict(study_block_early.get("pcn"))
+    if pcn_prob > 0.0 and pcn_config is None:
+        pcn_config = pcn_config_from_dict({"rho": 0.8})
+
+
+    def _attach_pcn_controller(state: Any) -> None:
+        if pcn_prob <= 0.0 or state is None:
+            return
+        if getattr(state, "pcn_rho_controller", None) is not None:
+            return
+        from tps_cofolding.evaluation.tps.pcn import PCNRhoController
+
+        rho0 = 0.8 if pcn_config is None else float(pcn_config.rho)
+        state.pcn_rho_controller = PCNRhoController(rho=rho0, enabled=True)
+    forbid_guided_pcn(pcn_prob, opes_steer_lambda)
+    if float(reshuffle_prob) + pcn_prob + cv_be_prob > 1.0 + 1e-12:
         raise ValueError(
-            "study.reshuffle_prob + study.tube_prob + study.cv_be_prob must be <= 1; "
-            f"got {reshuffle_prob} + {tube_prob} + {cv_be_prob}",
+            "study.reshuffle_prob + study.pcn_prob + study.cv_be_prob must be <= 1; "
+            f"got {reshuffle_prob} + {pcn_prob} + {cv_be_prob}",
         )
 
     explore_params = dict(bias_cfg.params)
@@ -2238,7 +2323,7 @@ def run_oneopes_study(
             kernel_context=kernel_context,
         )
         logger.info(
-            "OPES FKC tube steer: lambda=%s steer_cvs=%s frozen_tail=%s",
+            "OPES FKC pCN steer: lambda=%s steer_cvs=%s frozen_tail=%s",
             opes_steer_lambda,
             list(steer_names),
             [name for name in bias_cfg.cvs if name not in steer_names],
@@ -2438,12 +2523,12 @@ def run_oneopes_study(
         )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
-        "reshuffle_prob=%s tube_prob=%s cv_be_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
+        "reshuffle_prob=%s pcn_prob=%s cv_be_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange if not free_cadence else f"n/a ({replica_cfg.mode})",
         reshuffle_prob,
-        tube_prob,
+        pcn_prob,
         cv_be_prob,
         shoot_min_frac,
         shoot_index_config.mode,
@@ -2530,6 +2615,26 @@ def run_oneopes_study(
         structure_dump_interval_rounds=int(dump_settings.interval_rounds),
         structure_dump_scope=str(dump_settings.scope),
         structure_dump_formats=tuple(dump_settings.formats),
+        pcn_prob=float(pcn_prob),
+        reshuffle_prob=float(reshuffle_prob),
+        shoot_min_frac=float(shoot_min_frac),
+        shoot_index_mode=str(shoot_index_config.mode),
+        pcn_rho=float(pcn_config.rho) if pcn_config is not None else None,
+        pcn_full_seed=bool(pcn_config.full_seed) if pcn_config is not None else None,
+        move_schedule=str(study_block_early.get("move_schedule", "composed")),
+        denoiser_matmul_precision=(
+            str(kernel_context["denoiser_matmul_precision"])
+            if kernel_context and kernel_context.get("denoiser_matmul_precision")
+            else None
+        ),
+        denoiser_cached_conditioning=(
+            bool(kernel_context["denoiser_cached_conditioning"])
+            if kernel_context
+            and kernel_context.get("denoiser_cached_conditioning") is not None
+            else None
+        ),
+        sucos_bundle_sha256=_sucos_bias_bundle_sha256(bias_cfg.cvs, study_block_early),
+        xtal_reference_sha256=_xtal_bias_reference_sha256(bias_cfg.cvs, study_block_early),
     )
 
     if do_resume and not ckpt_settings.enabled:
@@ -2591,6 +2696,7 @@ def run_oneopes_study(
             device=device,
             bias_engine=bias_cfg.engine,
         )
+        _attach_pcn_controller(initial_state)
         validate_resume_target(
             completed_round=initial_state.completed_round,
             target_rounds=target_rounds,
@@ -2708,10 +2814,10 @@ def run_oneopes_study(
             n_struct=dump_n_struct,
         ),
         reshuffle_prob=float(reshuffle_prob),
-        tube_prob=float(tube_prob),
+        pcn_prob=float(pcn_prob),
         cv_be_prob=float(cv_be_prob),
         cv_be_dt=float(cv_be_dt),
-        tube_config=tube_config,
+        pcn_config=pcn_config,
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_config=shoot_index_config,
         opes_steer_lambda=float(opes_steer_lambda),
@@ -2938,7 +3044,7 @@ def run_oneopes_study(
                     for estimator, written in estimator_summaries.items():
                         if written is None:
                             continue
-                        fes_name = pooled_fes_out_path(tempering_mode, estimator)
+                        fes_name = _estimator_fes_filename(tempering_mode, estimator)
                         logger.info(
                             "Checkpoint pooled FES (%s): %s n=%s ess=%.2f ess/n_r0=%.3f",
                             estimator,
@@ -3088,6 +3194,7 @@ def run_oneopes_study(
                 exchange_prob=exchange_prob,
                 deposit_timing=deposit_timing,
             )
+            _attach_pcn_controller(fresh_state)
             apply_deposit_weight_config(
                 fresh_state,
                 deposit_weight_mode=deposit_weight_mode,
@@ -3183,6 +3290,7 @@ def run_oneopes_study(
             exchange_prob=exchange_prob,
             deposit_timing=deposit_timing,
         )
+        _attach_pcn_controller(seeded_state)
         apply_deposit_weight_config(
             seeded_state,
             deposit_weight_mode=deposit_weight_mode,

@@ -28,7 +28,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tests.test_score_tempering_sde import ScoreTemperingFakeKernel
 
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def test_disabled_timer_records_nothing() -> None:
@@ -176,7 +176,6 @@ def _host_reads_for_round(n_replicas: int) -> int:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
         )
@@ -211,7 +210,6 @@ def _score_tempering_host_reads(n_replicas: int) -> int:
             kernel=kernel,
             cv_fn=lambda x: torch.zeros(x.shape[0] if x.ndim > 2 else 1),
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
             score_tempering=True,
@@ -246,7 +244,6 @@ def test_finish_round_and_summary_tolerate_single_phase_mixture_rounds() -> None
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=0.3,
                 move_schedule="mixture",
                 exchange_prob=0.4,
@@ -291,7 +288,6 @@ def test_advance_round_records_every_active_phase() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
         )

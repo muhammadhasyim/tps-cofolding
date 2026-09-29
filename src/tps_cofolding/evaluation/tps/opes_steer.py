@@ -26,7 +26,7 @@ def make_opes_steer_guide_fn(
 ) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
     """Build a latent-noise-mean ``guide_fn`` for stochastic Heun.
 
-    Returns ``None`` when ``lambda_t <= 0`` so tube/shoot paths use the base
+    Returns ``None`` when ``lambda_t <= 0`` so pCN/shoot paths use the base
     Brownian law. ``sigmas`` is the EDM ladder (length ``n_steps+1``).  The
     controller scale uses the actual guided-noise covariance
     ``h_j = noise_scale^2 (sigma_j^2 - sigma_{j+1}^2)``.

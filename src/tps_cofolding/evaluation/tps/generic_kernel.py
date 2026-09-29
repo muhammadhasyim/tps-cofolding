@@ -12,7 +12,21 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath
 if TYPE_CHECKING:
     from tps_cofolding.backends.base import SamplerCore
 
-__all__ = ["GenericSamplerKernel", "capability_from_core"]
+__all__ = ["GenericSamplerKernel", "capability_from_core", "initial_sigma_from_schedule"]
+
+
+def initial_sigma_from_schedule(schedule: Any) -> float:
+    """Read ``σ_0`` from a Boltz step object, ``(σ_tm, σ_t)`` pair, or scalar."""
+    first = schedule[0]
+    if isinstance(first, (tuple, list)):
+        return float(first[0])
+    sigma = getattr(first, "sigma_tm", None)
+    if sigma is not None:
+        return float(sigma)
+    item = getattr(first, "item", None)
+    if callable(item):
+        return float(item())
+    return float(first)
 
 
 def capability_from_core(
@@ -63,6 +77,12 @@ class GenericSamplerKernel:
         if schedule is None:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
+
+    @property
+    def initial_sigma(self) -> float:
+        """Prior width of ``x_0`` from the first schedule node."""
+        self._ensure_schedule()
+        return initial_sigma_from_schedule(self._core._schedule)
 
     def _ensure_schedule(self) -> None:
         """Make the core's schedule agree with :attr:`n_steps`.

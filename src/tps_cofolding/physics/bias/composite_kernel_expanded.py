@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+import numpy as np
 import torch
 
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
@@ -17,6 +18,11 @@ __all__ = ["CompositeOpesBias", "CompositeOneOPESBias"]
 
 
 def _leading_cv(cv: CVValue, ndim: int) -> torch.Tensor:
+    if isinstance(cv, np.ndarray):
+        # A numpy CV row (e.g. from an MBAR reduced-potential matrix) is a
+        # sequence, not a scalar; without this it fell through to the scalar
+        # branch and raised "scalar CV cannot satisfy ndim=2".
+        cv = torch.as_tensor(np.asarray(cv, dtype=np.float64))
     if isinstance(cv, torch.Tensor):
         flat = cv.reshape(-1)
         if flat.numel() < ndim:

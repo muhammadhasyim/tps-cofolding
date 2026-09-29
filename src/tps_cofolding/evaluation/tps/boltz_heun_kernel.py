@@ -75,6 +75,12 @@ class BoltzHeunKernel:
             self._core.build_schedule()
         return int(self._core.num_sampling_steps)
 
+    @property
+    def initial_sigma(self) -> float:
+        """Prior width of ``x_0`` from the first schedule node."""
+        self._ensure_schedule()
+        return float(self._core._schedule[0].sigma_tm)
+
     def _ensure_schedule(self) -> None:
         """Make the core's schedule agree with :attr:`n_steps`.
 
@@ -148,10 +154,10 @@ class BoltzHeunKernel:
         increment in both predictor and corrector.  Statistics used by score /
         noise tempering are computed from the centered increment ``dW-u``.
 
-        When ``eps_overrides`` is supplied together with a guide, each override
-        is interpreted as a centered increment.  Callers implementing a tube
-        around an already-guided path must therefore center the stored ``dW``
-        before refreshing it.
+        When ``eps_overrides`` is supplied, each override is a standardized
+        base draw ``N(0, q_k)``.  The kernel applies rung ``c`` and the guide
+        mean ``u`` downstream; stored ``step_eps`` remains guide-free and
+        rung-independent.
         """
         core = self._core
         if core.sampling_solver not in STOCHASTIC_HEUN_SOLVERS:
@@ -236,17 +242,20 @@ class BoltzHeunKernel:
 
                 z = torch.empty_like(x)
                 fill_standard_normal(z)
-                centered = c3 * math.sqrt(float(q_base)) * z
+                base_draw = math.sqrt(float(q_base)) * z
             else:
-                centered = _masked(
+                base_draw = _masked(
                     override.detach().to(dtype=x.dtype, device=x.device), mask_3,
                 )
-                if centered.shape != x.shape:
+                if base_draw.shape != x.shape:
                     raise ValueError(
-                        f"centered eps override shape {tuple(centered.shape)} "
+                        f"base-draw eps override shape {tuple(base_draw.shape)} "
                         f"!= state shape {tuple(x.shape)}",
                     )
+            from tps_cofolding.evaluation.tps.kernel import assert_standardized_base_draw
 
+            assert_standardized_base_draw(base_draw)
+            centered = c3 * base_draw
             dW = centered + u
             x_pred = x + float(h_sigma) * v0 + dW
             use_euler = (
@@ -326,7 +335,7 @@ class BoltzHeunKernel:
             )
             x_in = x_next
             traj.append(x_in)
-            eps_list.append(dW.detach())
+            eps_list.append(base_draw.detach())
 
         # Stochastic-Heun uses an implicit identity SE(3) augmentation.
         return traj, eps_list, [], [], meta_list

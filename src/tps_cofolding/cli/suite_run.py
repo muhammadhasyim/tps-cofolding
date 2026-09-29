@@ -13,7 +13,6 @@ import typer
 
 from tps_cofolding.evaluation.suite.basins import (
     load_case_references,
-    sigma_reactivity_fn_from_thresholds,
 )
 from tps_cofolding.evaluation.suite.config import BenchmarkCase, load_benchmark_case
 from tps_cofolding.evaluation.suite.cv_builder import make_benchmark_case_cv_fn
@@ -36,18 +35,10 @@ from tps_cofolding.physics.bias.factory import resolve_bias_config_from_campaign
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "build_reactivity_fn_from_case",
     "infer_target_from_case",
     "register_run_command",
     "run_benchmark_case_mdd",
 ]
-
-
-def build_reactivity_fn_from_case(
-    case: BenchmarkCase,
-) -> Callable[[list[float]], bool] | None:
-    """Thin wrapper around basins.sigma_reactivity_fn_from_thresholds(case.thresholds)."""
-    return sigma_reactivity_fn_from_thresholds(case.thresholds)
 
 
 def infer_target_from_case(case: BenchmarkCase) -> str:
@@ -148,8 +139,7 @@ def run_benchmark_case_mdd(
     repo_root: Path | None = None,
     **kwargs: Any,
 ) -> TpsFesCollection:
-    """Call run_mdd_tps_fes with manifest-driven reactivity_fn from case.thresholds."""
-    reactivity_fn = build_reactivity_fn_from_case(case)
+    """Call run_mdd_tps_fes for a benchmark-case MDD target."""
     target_name = infer_target_from_case(case)
 
     if reference_fes is None and case.md_reference_fes is not None:
@@ -180,7 +170,6 @@ def run_benchmark_case_mdd(
         cv_x=cv_x,
         cv_y=cv_y,
         cv_names=cv_names,
-        reactivity_fn=reactivity_fn,
         reference_fes=reference_fes,
         **kwargs,
     )

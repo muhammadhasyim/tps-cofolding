@@ -16,14 +16,12 @@ from tps_cofolding.backends.boltz import collective_variables as cv_mod
 from tps_cofolding.backends.boltz import edm_sampler
 from tps_cofolding.backends.boltz import network_kwargs as nk_mod
 from tps_cofolding.backends.boltz import session as boltz_session
-from tps_cofolding.backends.boltz import states as boltz_states
 from tps_cofolding.backends.boltz import utils as boltz_utils
 from tps_cofolding.backends.boltz.bridge import GPUTensorPool, batched_forward_segments, snapshot_from_gpu
 from tps_cofolding.backends.boltz.collective_variables import (
     _normalize_atom_mask_for_compute_cvs,
     compute_cvs,
     compute_simple_cvs,
-    make_training_sucos_pocket_qcov_traj_fn,
 )
 from tps_cofolding.backends.boltz.edm_sampler import boltz_denoised_velocity, heun_velocity_blend
 from tps_cofolding.backends.boltz.network_kwargs import boltz_network_kwargs
@@ -34,7 +32,6 @@ from tps_cofolding.backends.boltz.session import (
     write_ref_pdb_from_structure,
 )
 from tps_cofolding.backends.boltz.snapshot import BoltzSnapshot
-from tps_cofolding.backends.boltz.states import check_reactive, make_cv_in_range, make_sigma_in_range
 from tps_cofolding.backends.boltz.utils import (
     atomic_numbers_from_boltz_batch,
     build_network_condition_kwargs,
@@ -187,45 +184,6 @@ def test_boltz_network_kwargs_keeps_mace_when_requested():
 def test_boltz_network_kwargs_none_input_returns_empty():
     assert boltz_network_kwargs(None) == {}
 
-
-# --- states.py ----------------------------------------------------------------
-
-
-def test_check_reactive_true_when_a_to_b():
-    sigmas = torch.tensor([100.0, 50.0, 0.1])
-    assert bool(
-        check_reactive(sigmas, sigma_a_range=(4.0, 1e6), sigma_b_range=(0.0, 0.5))
-    )
-
-
-def test_check_reactive_false_when_end_not_in_b():
-    sigmas = torch.tensor([100.0, 50.0, 2.0])
-    assert not bool(
-        check_reactive(sigmas, sigma_a_range=(4.0, 1e6), sigma_b_range=(0.0, 0.5))
-    )
-
-
-def test_check_reactive_false_when_start_not_in_a():
-    sigmas = torch.tensor([0.1, 50.0, 0.1])
-    assert not bool(
-        check_reactive(sigmas, sigma_a_range=(4.0, 1e6), sigma_b_range=(0.0, 0.5))
-    )
-
-
-def test_make_sigma_in_range():
-    in_range = make_sigma_in_range(0.0, 1.0)
-    assert in_range(0.5) is True
-    assert in_range(-0.1) is False
-    assert in_range(1.1) is False
-
-
-def test_make_cv_in_range_predicate():
-    cv_fn = lambda c: c[:, 0, 0]
-    pred = make_cv_in_range(cv_fn, lo=0.0, hi=1.0)
-    inside = torch.tensor([[[0.5, 0.0, 0.0]]])
-    outside = torch.tensor([[[2.0, 0.0, 0.0]]])
-    assert bool(pred(inside))
-    assert not bool(pred(outside))
 
 
 # --- utils.py -----------------------------------------------------------------
@@ -389,30 +347,6 @@ def test_compute_cvs_delegates_with_topo(monkeypatch, tmp_path):
     assert out["ligand_pocket_dist"].tolist() == [2.0, 2.0]
 
 
-def test_make_training_sucos_pocket_qcov_traj_fn(monkeypatch):
-    coords_np = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32)
-
-    class _Scorer:
-        last = None
-
-        def score_coords(self, coords, structure, n):
-            _Scorer.last = (coords.copy(), n)
-            return 0.75
-
-    snap = BoltzSnapshot.from_gpu_batch(torch.zeros(1, 4, 3), step_index=3)
-    traj = [snap]
-
-    monkeypatch.setattr(
-        "tps_cofolding.backends.boltz.snapshot.snapshot_frame_numpy_copy",
-        lambda s: coords_np if s is snap else np.zeros((4, 3)),
-    )
-
-    fn = make_training_sucos_pocket_qcov_traj_fn(_Scorer(), structure=object(), n_struct=2)
-    assert fn(traj) == pytest.approx(0.75)
-    assert _Scorer.last[1] == 2
-    assert _Scorer.last[0].shape == (2, 3)
-
-
 def test_collective_variables_reexports_geometric_symbols():
     assert hasattr(cv_mod, "rmsd_to_reference")
     assert hasattr(cv_mod, "PoseCVIndexer")
@@ -512,5 +446,4 @@ def test_boltz_runtime_modules_export_public_api():
     assert "heun_velocity_blend" in edm_sampler.__all__
     assert "boltz_network_kwargs" in nk_mod.__all__
     assert boltz_session.DEFAULT_BOLTZ_CKPT_NAME == "boltz2_conf.ckpt"
-    assert "check_reactive" in boltz_states.__all__
     assert "build_network_condition_kwargs" in dir(boltz_utils)

@@ -108,15 +108,14 @@ atomistic system — see §8.
 For replica \(i\) with tempered path law \(P^{c_i}\) and fixed OPES bias \(V_i\),
 
 \[
-\pi_i(\mathbf X)\propto P^{c_i}(\mathbf X)\,e^{-V_i(\mathbf X)}\,\mathbf 1_{\mathrm{reactive}}.
+\pi_i(\mathbf X)\propto P^{c_i}(\mathbf X)\,e^{-V_i(\mathbf X)}.
 \]
 
 Suffix shooting from the exact \(P^{c_i}\) kernel cancels path probabilities in
 the acceptance ratio when \(V_i\) is fixed:
 
 \[
-\alpha=\min\!\left[1,\,e^{-V_i(\mathbf X')+V_i(\mathbf X)}
-\frac{\mathbf 1_{\mathrm{reactive}}(\mathbf X')}{\mathbf 1_{\mathrm{reactive}}(\mathbf X)}\right].
+\alpha=\min\!\left[1,\,e^{-V_i(\mathbf X')+V_i(\mathbf X)}\right].
 \]
 
 **Adaptive OPES:** while \(V\) is updating, there is no single fixed \(\pi_i\).
@@ -192,7 +191,7 @@ Three different uses of particles / steer on a TPS suffix:
 \log G_j=\Delta\log w_j^{\mathrm{Girsanov}}-\beta\bigl(V(s(x_{j+1}))-V(s(x_j))\bigr),
 \]
 
-with $G_L=-\infty$ on a non-reactive or basin-fail terminal. $V$ is the live steer kernel (composite `.kernel`). Tube and reshuffle stay on their current MH paths. Cross-replica shoot expands the Heun batch to $(R\cdot N_p)$ with reference rows at $r N_p$, chunked so `chunk * N_p <= TPS_CROSS_REPLICA_SHOOT_BATCH`.
+$V$ is the live steer kernel (composite `.kernel`). Tube and reshuffle stay on their current MH paths. Cross-replica shoot expands the Heun batch to $(R\cdot N_p)$ with reference rows at $r N_p$, chunked so `chunk * N_p <= TPS_CROSS_REPLICA_SHOOT_BATCH`.
 
 Do **not** add cSMC genealogy weights to FES logits. The committed draw already targets $\pi_V$; SNIS stays $a_i V/k_BT+\log W_{\gamma,c}$.
 

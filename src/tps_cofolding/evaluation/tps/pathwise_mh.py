@@ -1,8 +1,8 @@
 """Exact pathwise Metropolis–Hastings (LaTeX α) for path-density TPS.
 
-Exact acceptance (Case A reactive filter)::
+Exact acceptance::
 
-    alpha = A(X') * min(1, exp(
+    alpha = min(1, exp(
         -beta Delta V
         + Delta log q_fwd
         + Delta log K_rev
@@ -119,13 +119,6 @@ BOLTZ_HEUN_INVENTORY: tuple[dict[str, Any], ...] = (
         "stochastic": True,
         "density": "any normalized R; VE isotropic is valid for endpoint pi_U",
         "status": "closed",
-    },
-    {
-        "term": "reactive_filter",
-        "location": "tps_step _is_reactive",
-        "stochastic": False,
-        "density": "Case A: A(X') reject; no P_A normalization",
-        "status": "ok_case_A",
     },
 )
 

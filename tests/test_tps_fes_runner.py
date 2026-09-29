@@ -52,8 +52,6 @@ class FesFakeKernel:
         return TPSPath(trajectory=traj, sigmas=sigmas)
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 def _scalar_cv(x: torch.Tensor) -> torch.Tensor:
@@ -81,7 +79,6 @@ def test_run_tps_fes_returns_result_with_fake_kernel() -> None:
         n_mc_steps=6,
         opes_bias=opes,
         cv_fn=_scalar_cv,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         min_kernels=1,
     )

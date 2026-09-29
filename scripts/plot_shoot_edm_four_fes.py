@@ -121,6 +121,8 @@ STATE_SAMPLE_LABELS = {
     "mbar": "STATE (MBAR samples)",
     "equal_rung": "STATE (equal-rung samples)",
 }
+STATE_MBAR_SAMPLES_LABEL = STATE_SAMPLE_LABELS["mbar"]
+STATE_MBAR_SAMPLES_NPZ = "fes_state_mbar_samples_2d.npz"
 JOURNAL_HEIGHT_RULES = frozenset({"snis", "mbar", "equal_rung", "path_weight", "vanilla"})
 N_BINS_1D = 100
 N_BINS_2D = 80
@@ -1851,6 +1853,64 @@ def build_state_panel(
     raise ValueError(f"unsupported STATE height rule {state_rule!r}")
 
 
+def softmax_log_weights(log_w: np.ndarray) -> np.ndarray:
+    """Finite-weight softmax; ``-inf`` / NaN rows get height 0."""
+    logits = np.asarray(log_w, dtype=np.float64)
+    finite = np.isfinite(logits)
+    if not np.any(finite):
+        return np.zeros_like(logits, dtype=np.float64)
+    shifted = np.where(finite, logits - float(np.max(logits[finite])), -np.inf)
+    weights = np.exp(shifted)
+    weights = np.where(np.isfinite(weights), weights, 0.0)
+    total = float(weights.sum())
+    if total <= 0.0:
+        return np.zeros_like(logits, dtype=np.float64)
+    return weights / total
+
+
+def build_state_mbar_samples_surface(
+    rows: list[Any],
+    dump: dict[str, Any],
+    spec: FourFesSpec,
+    *,
+    log_mbar: np.ndarray,
+    vmax_kbt: float | None,
+    scout_n_bins: int | None,
+    device: str | torch.device | None = "cpu",
+    cache_npz: Path | None = None,
+    reuse: bool = True,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Journal-mixture FES with CV-dump centers and MBAR softmax heights."""
+    cache = Path(cache_npz) if cache_npz is not None else None
+    if reuse and cache is not None and cache.is_file():
+        return load_2d_fes_npz(cache)
+    records = project_deposit_records_to_spec(
+        synthesize_journal_from_samples(rows, dump),
+        spec,
+    )
+    weights = np.asarray(log_mbar, dtype=np.float64)
+    if len(records) != int(weights.size):
+        raise ValueError(
+            "STATE (MBAR samples) weight length "
+            f"{int(weights.size)} != synthesized samples {len(records)}",
+        )
+    payload, _centers = journal_state_payload(
+        records,
+        spec,
+        rule="mbar",
+        heights=softmax_log_weights(weights),
+        vmax_kbt=vmax_kbt,
+        scout_n_bins=scout_n_bins,
+        device=device,
+    )
+    x = np.asarray(payload["x_centres"], dtype=np.float64)
+    y = np.asarray(payload["y_centres"], dtype=np.float64)
+    fes = np.asarray(payload["fes_2d_kbt"], dtype=np.float64)
+    if cache is not None:
+        _save_2d_npz(cache, x, y, fes)
+    return x, y, fes
+
+
 def _finite_cv_weights(
     rows: list[Any],
     log_w: np.ndarray,
@@ -2186,6 +2246,7 @@ def _plot_2d_panel(
     share_axes: bool = True,
     vmax_kbt: float | None = None,
     n_rungs: int | None = None,
+    contour_step: float = FES_CONTOUR_STEP,
 ) -> Any:
     edges_by_label = cell_edges or {}
     limits = limits_by_label or {}
@@ -2209,7 +2270,7 @@ def _plot_2d_panel(
             )
             _overlay_histogram_grid(ax, x_e, y_e)
         else:
-            levels = fes_contour_levels(vmax=vmax)
+            levels = fes_contour_levels(vmax=vmax, step=contour_step)
             xx, yy = np.meshgrid(x, y)
             filled = ax.contourf(
                 xx,
@@ -2618,6 +2679,10 @@ def redraw_from_saved_fes(
     sample_density: str,
     state_height_rule: str | None = None,
     state_from_samples: bool = False,
+    contour_step: float = FES_CONTOUR_STEP,
+    dump_path: Path | None = None,
+    device: str = "cpu",
+    mbar_cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Redraw PNGs from saved JSON/NPZ surfaces. Does not recompute FES."""
     dest = Path(out_dir)
@@ -2635,7 +2700,6 @@ def redraw_from_saved_fes(
     all_rung = _load_json(dest / "fes_all_rung_normalized.json")
     snis = _load_json(dest / "fes_snis.json")
     mbar = _load_json(dest / "fes_mbar.json")
-    x_all_k, y_all_k, fes_all_k = load_2d_fes_npz(dest / "fes_all_rung_kernel_2d.npz")
     x_snis_k, y_snis_k, fes_snis_k = load_2d_fes_npz(dest / "fes_snis_kernel_2d.npz")
     density = str(sample_density).strip().lower()
     if density == "scott":
@@ -2648,6 +2712,44 @@ def redraw_from_saved_fes(
         mbar_label = "MBAR"
     overlay_xy, overlay_ridx = sample_overlay_xy(rows, spec)
     n_rungs = overlay_n_rungs(dump, rows)
+    spec_state = spec
+    if prev.get("state_grid_x") and prev.get("state_grid_y"):
+        spec_state = replace(
+            spec,
+            grid_x=(float(prev["state_grid_x"][0]), float(prev["state_grid_x"][1])),
+            grid_y=(float(prev["state_grid_y"][0]), float(prev["state_grid_y"][1])),
+        )
+    source_dump = Path(dump_path) if dump_path is not None else Path(prev["source_dump"])
+    log_mbar, _extra, fallback = resolve_mbar_log_weights(
+        rows,
+        dump=dump,
+        dump_path=source_dump,
+        spec=spec,
+        out_dir=dest,
+        reuse=True,
+        device=device,
+        cache_dir=mbar_cache_dir,
+    )
+    if fallback is not None or log_mbar is None:
+        raise RuntimeError(
+            f"STATE (MBAR samples) needs cached MBAR log weights: {fallback}",
+        )
+    state_mesh_vmax = (
+        float(balanced_fes_vmax_kbt)
+        if str(fit_axes_from) == "balanced"
+        else fes_vmax_kbt
+    )
+    x_state_mbar, y_state_mbar, fes_state_mbar = build_state_mbar_samples_surface(
+        rows,
+        dump,
+        spec_state,
+        log_mbar=log_mbar,
+        vmax_kbt=state_mesh_vmax,
+        scout_n_bins=N_BINS_KERNEL_SCOUT,
+        device=device,
+        cache_npz=dest / STATE_MBAR_SAMPLES_NPZ,
+        reuse=True,
+    )
     surfaces_1d = {
         "all-rung normalized": all_rung,
         SNIS_LABEL: snis,
@@ -2668,7 +2770,15 @@ def redraw_from_saved_fes(
         rugs=rugs,
     )
     four_panels = [
-        ("all-rung normalized", x_all_k, y_all_k, fes_all_k, overlay_xy, "samples", overlay_ridx),
+        (
+            STATE_MBAR_SAMPLES_LABEL,
+            x_state_mbar,
+            y_state_mbar,
+            fes_state_mbar,
+            overlay_xy,
+            "kernels",
+            overlay_ridx,
+        ),
         (SNIS_LABEL, x_snis_k, y_snis_k, fes_snis_k, overlay_xy, "samples", overlay_ridx),
         (
             state_label,
@@ -2681,20 +2791,12 @@ def redraw_from_saved_fes(
         ),
         (mbar_label, x_mbar_plot, y_mbar_plot, fes_mbar_plot, overlay_xy, "samples", overlay_ridx),
     ]
-    spec_state = spec
-    if prev.get("state_grid_x") and prev.get("state_grid_y"):
-        spec_state = replace(
-            spec,
-            grid_x=(float(prev["state_grid_x"][0]), float(prev["state_grid_x"][1])),
-            grid_y=(float(prev["state_grid_y"][0]), float(prev["state_grid_y"][1])),
-        )
     if str(fit_axes_from) == "balanced":
         plot_vmax = float(balanced_fes_vmax_kbt)
         balanced_x, balanced_y = balanced_plot_limits(
             [
                 (label, x, y, fes, xy)
                 for label, x, y, fes, xy, _kind, _ridx in four_panels
-                if label != "all-rung normalized"
             ],
             vmax=plot_vmax,
             window_x=cv_axis_window(spec.cv_x),
@@ -2716,6 +2818,7 @@ def redraw_from_saved_fes(
         share_axes=True,
         vmax_kbt=plot_vmax,
         n_rungs=n_rungs,
+        contour_step=contour_step,
     )
     estimator_json = dest / "fes_mbar_estimators_1d.json"
     if estimator_json.is_file():
@@ -2764,6 +2867,7 @@ def redraw_from_saved_fes(
             limits_by_label={state_label: (spec_state.grid_x, spec_state.grid_y)},
             share_axes=False,
             n_rungs=n_rungs,
+            contour_step=contour_step,
         )
     logger.info("redrawn PNGs from saved FES in %s", dest)
     return prev
@@ -2848,6 +2952,7 @@ def generate_run(
     cv_x: str | None = None,
     cv_y: str | None = None,
     mbar_cache_dir: Path | None = None,
+    contour_step: float = FES_CONTOUR_STEP,
 ) -> dict[str, Any]:
     """Build all four estimators for one run root."""
     density = str(sample_density).strip().lower()
@@ -2927,6 +3032,10 @@ def generate_run(
             sample_density=density,
             state_height_rule=state_height_rule,
             state_from_samples=bool(state_from_samples),
+            contour_step=float(contour_step),
+            dump_path=dump_path,
+            device=device,
+            mbar_cache_dir=mbar_cache_dir,
         )
 
     state_pt = dump_path.parent / "rank_000" / "state.pt"
@@ -3425,8 +3534,31 @@ def generate_run(
         mbar_label = "MBAR"
     overlay_xy, overlay_ridx = sample_overlay_xy(rows, spec)
     n_rungs = overlay_n_rungs(dump, rows)
+    x_state_mbar, y_state_mbar, fes_state_mbar = build_state_mbar_samples_surface(
+        rows,
+        dump,
+        spec_state,
+        log_mbar=log_mbar,
+        vmax_kbt=state_mesh_vmax,
+        scout_n_bins=(
+            scout_n_bins
+            if fit_axes == "balanced" or state_mesh_vmax is not None
+            else None
+        ),
+        device=device,
+        cache_npz=out_dir / STATE_MBAR_SAMPLES_NPZ,
+        reuse=reuse,
+    )
     four_panels = [
-        ("all-rung normalized", x_all_k, y_all_k, fes_all_k, overlay_xy, "samples", overlay_ridx),
+        (
+            STATE_MBAR_SAMPLES_LABEL,
+            x_state_mbar,
+            y_state_mbar,
+            fes_state_mbar,
+            overlay_xy,
+            "kernels",
+            overlay_ridx,
+        ),
         (SNIS_LABEL, x_snis_k, y_snis_k, fes_snis_k, overlay_xy, "samples", overlay_ridx),
         (
             state_label,
@@ -3445,7 +3577,6 @@ def generate_run(
             [
                 (label, x, y, fes, xy)
                 for label, x, y, fes, xy, _kind, _ridx in four_panels
-                if label != "all-rung normalized"
             ],
             vmax=plot_vmax,
             window_x=cv_axis_window(spec.cv_x),
@@ -3473,6 +3604,7 @@ def generate_run(
         share_axes=True,
         vmax_kbt=plot_vmax,
         n_rungs=n_rungs,
+        contour_step=float(contour_step),
     )
     estimator_1d = {
         "MBAR histogram": {
@@ -3533,6 +3665,7 @@ def generate_run(
         limits_by_label={state_label: (spec_state.grid_x, spec_state.grid_y)},
         share_axes=False,
         n_rungs=n_rungs,
+        contour_step=float(contour_step),
     )
 
     meta = {
@@ -3708,6 +3841,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=3,
         help="threads for STATE + sample logs inside one run (default 3)",
     )
+    parser.add_argument(
+        "--fes-contour-step",
+        type=float,
+        default=FES_CONTOUR_STEP,
+        help=f"FES contour spacing in kBT (default {FES_CONTOUR_STEP:g})",
+    )
     return parser
 
 
@@ -3740,6 +3879,7 @@ def _cli_run_job(payload: dict[str, Any]) -> dict[str, Any]:
         cv_x=payload.get("cv_x"),
         cv_y=payload.get("cv_y"),
         mbar_cache_dir=Path(cache) if cache else None,
+        contour_step=float(payload.get("fes_contour_step", FES_CONTOUR_STEP)),
     )
     logger.info("wrote %s", payload["out_dir"])
     logger.info("%s", json.dumps(meta, indent=2))
@@ -3817,6 +3957,7 @@ def main(argv: list[str] | None = None) -> int:
                     "intra_workers": int(args.intra_workers),
                     "cv_x": cv_x,
                     "cv_y": cv_y,
+                    "fes_contour_step": float(args.fes_contour_step),
                     "mbar_cache_dir": str(cache_dir) if cache_dir is not None else None,
                     "gpu_index": (job_i % n_gpu) if n_gpu > 0 else None,
                 },

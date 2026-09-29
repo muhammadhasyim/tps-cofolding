@@ -27,7 +27,7 @@ from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
 
 from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def test_occupancy_secondary_basin_and_phi_neg() -> None:
@@ -157,7 +157,6 @@ def test_shared_scaled_explore_uses_single_update_batch() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             rng=random.Random(step),
             collect_replica0_interval=1,
         )

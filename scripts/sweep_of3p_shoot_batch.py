@@ -54,6 +54,14 @@ CAMPAIGN_ROUNDS = 10_000
 #: resubmission, which is supported but worth knowing about before launch.
 QOS_WALL_HOURS = 47.0
 
+#: Prefer batches that keep the denoiser busy. Below this, nvidia-smi util
+#: on a wrap node can fall under the 75% keep-alive floor.
+BUSY_FRACTION_FLOOR = 0.85
+
+#: Treat wall time within this relative band of the fastest saturated batch
+#: as a non-regression so we can take the larger (more saturating) size.
+WALL_REGRESSION_TOL = 0.05
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -160,10 +168,13 @@ def _benchmark_environment(
         "compiled": "1",
         "campaign": "",
     }[args.compile_mode]
+    # Campaign YAMLs already request reduce-overhead compile; pad so the
+    # captured graph matches production ``TPS_COMPILE_BATCH_PAD``.
+    pad_batch = args.compile_mode in {"compiled", "campaign"}
     return {
         "TPS_CROSS_REPLICA_SHOOT_BATCH": str(batch),
         # Padding only helps a compiled graph. Eager padding wastes FLOPs.
-        "TPS_COMPILE_BATCH_PAD": str(batch) if args.compile_mode == "compiled" else "",
+        "TPS_COMPILE_BATCH_PAD": str(batch) if pad_batch else "",
         "TPS_COMPILE_BATCH_BUCKETS": "4",
         "TPS_OF3P_COMPILE": compile_flag,
         "TPS_PHASE_TIMING": "1",
@@ -357,17 +368,33 @@ def print_table(rows: list[dict[str, Any]]) -> None:
 
 
 def recommend(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Largest batch that ran, which is the one that amortizes the trunk best.
+    """Largest saturated batch whose wall time does not regress.
 
-    Batching walkers into one denoiser call is the only throughput lever left
-    once ``n_sde_steps`` is fixed, and the trunk cost per call is nearly
-    independent of batch until VRAM runs out. So the answer is the top of the
-    range that did not OOM, unless a smaller size is actually faster per round.
+    Among non-OOM rows, keep those with ``gpu_busy_fraction`` at or above
+    :data:`BUSY_FRACTION_FLOOR`. If none qualify, keep the highest busy
+    fraction instead. Then take the largest ``shoot_batch`` whose wall time
+    stays within :data:`WALL_REGRESSION_TOL` of the fastest row in that pool.
     """
     usable = [row for row in rows if "error" not in row]
     if not usable:
         return None
-    return min(usable, key=lambda row: float(row["wall_ms_per_round"]))
+
+    def _busy(row: dict[str, Any]) -> float:
+        value = row.get("gpu_busy_fraction")
+        return float(value) if value is not None else 0.0
+
+    saturated = [row for row in usable if _busy(row) >= BUSY_FRACTION_FLOOR]
+    if saturated:
+        pool = saturated
+    else:
+        max_busy = max(_busy(row) for row in usable)
+        pool = [row for row in usable if _busy(row) >= max_busy - 1e-12]
+    best_wall = min(float(row["wall_ms_per_round"]) for row in pool)
+    ceiling = best_wall * (1.0 + WALL_REGRESSION_TOL)
+    candidates = [
+        row for row in pool if float(row["wall_ms_per_round"]) <= ceiling
+    ]
+    return max(candidates, key=lambda row: int(row["shoot_batch"]))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -426,8 +453,11 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"\nrecommended shoot_batch={best['shoot_batch']}: "
         f"{best['wall_ms_per_round']:.1f} ms/round, "
+        f"busy={best.get('gpu_busy_fraction')}, "
         f"{best['peak_alloc_gib']:.2f} GiB peak, "
-        f"{hours:.1f} h per {CAMPAIGN_ROUNDS} rounds",
+        f"{hours:.1f} h per {CAMPAIGN_ROUNDS} rounds "
+        f"(largest saturated batch within {100.0 * WALL_REGRESSION_TOL:.0f}% "
+        f"of the fastest, busy floor {BUSY_FRACTION_FLOOR:.2f})",
     )
     print(f"wrote {rows_path}")
     return 0

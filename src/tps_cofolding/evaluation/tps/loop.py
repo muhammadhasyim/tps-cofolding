@@ -1,4 +1,4 @@
-"""Architecture-agnostic TPS MCMC loop (forward shooting + tube + reshuffle + OPES)."""
+"""Architecture-agnostic TPS MCMC loop (forward shooting + pCN + reshuffle + OPES)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from typing import Any
 
 import torch
 
-from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
 from tps_cofolding.evaluation.tps.fkc_steer import (
     require_evaluate_with_grad,
@@ -71,10 +70,6 @@ def parse_shoot_index_config(study_block: Mapping[str, Any] | None) -> ShootInde
         p_std=float(block.get("shoot_edm_p_std", _DEFAULT_EDM_P_STD)),
         sigma_data=float(block.get("shoot_edm_sigma_data", _DEFAULT_EDM_SIGMA_DATA)),
     )
-
-_DEFAULT_SIGMA_A = (2.0, 1e6)
-_DEFAULT_SIGMA_B = (0.0, 0.5)
-
 
 def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
     """Slice a batched ``generate_suffix`` path to one walker/replica."""
@@ -244,24 +239,6 @@ def _sigmas_list_from_tensor(sigmas: torch.Tensor) -> list[float]:
 def _splice_sigmas_list(prefix: list[float], suffix: list[float], shoot_index: int) -> list[float]:
     """Build candidate sigma ladder on CPU without transferring the full path."""
     return prefix[: int(shoot_index)] + suffix
-
-
-def _is_reactive(
-    sigmas: list[float],
-    *,
-    sigma_a_range: tuple[float, float],
-    sigma_b_range: tuple[float, float],
-    reactivity_fn: Callable[[list[float]], bool] | None,
-) -> bool:
-    if reactivity_fn is not None:
-        return bool(reactivity_fn(sigmas))
-    return check_reactive_sigma(
-        sigmas,
-        sigma_a_range[0],
-        sigma_a_range[1],
-        sigma_b_range[0],
-        sigma_b_range[1],
-    )
 
 
 def _align_step_stat_pair(
@@ -541,23 +518,23 @@ def _sample_local_move(
     rng: random.Random,
     *,
     reshuffle_prob: float,
-    tube_prob: float,
+    pcn_prob: float,
     cv_be_prob: float = 0.0,
 ) -> str:
-    """Sample among reshuffle, tube, terminal-BE, and shoot local moves."""
+    """Sample among reshuffle, pCN, terminal-BE, and shoot local moves."""
     rp = max(float(reshuffle_prob), 0.0)
-    tp = max(float(tube_prob), 0.0)
+    tp = max(float(pcn_prob), 0.0)
     bp = max(float(cv_be_prob), 0.0)
     if rp + tp + bp > 1.0 + 1e-12:
         raise ValueError(
-            f"reshuffle_prob + tube_prob + cv_be_prob must be <= 1; "
+            f"reshuffle_prob + pcn_prob + cv_be_prob must be <= 1; "
             f"got {rp} + {tp} + {bp}",
         )
     u = rng.random()
     if rp > 0.0 and u < rp:
         return "reshuffle"
     if tp > 0.0 and u < rp + tp:
-        return "tube"
+        return "pcn"
     if bp > 0.0 and u < rp + tp + bp:
         return "cv_be"
     return "shoot"
@@ -611,10 +588,6 @@ def tps_step(
     shoot_index: int | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    sigma_a_range: tuple[float, float] = _DEFAULT_SIGMA_A,
-    sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     mc_step: int = 0,
     cv_committed: CVValue | None = None,
     rng: random.Random | None = None,
@@ -626,8 +599,8 @@ def tps_step(
     aux_cv_names: tuple[str, ...] = (),
     step_diag: dict[str, Any] | None = None,
     reshuffle: bool = False,
-    tube: bool = False,
-    tube_config: Any | None = None,
+    pcn: bool = False,
+    pcn_config: Any | None = None,
     deposit_bias: bool = True,
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
     noise_scale: float = 1.0,
@@ -663,7 +636,7 @@ def tps_step(
     ``candidate.stat_sums()``) instead of ``cv_fn``, which -- if still given
     -- is only used to keep returning a CV for callers that log/dump it.
 
-    When ``particle_gibbs_n >= 2`` and the move is a forward shoot (not tube
+    When ``particle_gibbs_n >= 2`` and the move is a forward shoot (not pCN
     or reshuffle), the suffix is updated by conditional SMC and the draw is
     committed without a Metropolis factor. ``0`` keeps steer+MH.
     """
@@ -725,8 +698,8 @@ def tps_step(
     csmc_committed = False
     shoot_k = 0
     if cv_be:
-        if reshuffle or tube:
-            raise ValueError("cv_be=True is incompatible with reshuffle or tube")
+        if reshuffle or pcn:
+            raise ValueError("cv_be=True is incompatible with reshuffle or pcn")
         if cv_fn is None:
             raise ValueError("cv_be=True requires cv_fn")
         # Circular: terminal_mala.terminal_be_doob_step splices via this module.
@@ -745,8 +718,6 @@ def tps_step(
             noise_scale=float(noise_scale),
             score_scale=float(score_scale),
             path_mh_log_ratio_fn=path_mh_log_ratio_fn,
-            basin_fn=basin_fn,
-            reactivity_fn=reactivity_fn,
         )
         accepted = bool(accepted_t.reshape(-1)[0].item())
         log_ratio = float(log_a_t.reshape(-1)[0].item())
@@ -785,8 +756,8 @@ def tps_step(
         return result, accepted, log_ratio, committed_cv
 
     if reshuffle:
-        if tube:
-            raise ValueError("tube=True is incompatible with reshuffle=True")
+        if pcn:
+            raise ValueError("pcn=True is incompatible with reshuffle=True")
         candidate = kernel.generate_path(
             batch_size=current_path.terminal.shape[0],
             noise_scale=float(noise_scale),
@@ -812,7 +783,7 @@ def tps_step(
             k = int(shoot_index)
         shoot_k = k
 
-        if int(particle_gibbs_n) >= 2 and not tube:
+        if int(particle_gibbs_n) >= 2 and not pcn:
             if current_path.step_eps is None:
                 raise ValueError(
                     "particle_gibbs_n >= 2 requires path.step_eps "
@@ -832,8 +803,6 @@ def tps_step(
                 noise_scale=float(noise_scale),
                 score_scale=float(score_scale),
                 rng=rng,
-                basin_fn=basin_fn,
-                reactivity_fn=reactivity_fn,
                 auxiliary_biases=aux_stack,
             )
             if drawn is None:
@@ -849,31 +818,34 @@ def tps_step(
         else:
             x_k = current_path.trajectory[k]
             step_eps_override = None
-            if tube:
-                from tps_cofolding.evaluation.tps.brownian_tube import (
-                    TubeConfig,
-                    alpha_schedule_for_suffix,
-                    perturb_suffix_step_eps,
+            if pcn:
+                from tps_cofolding.evaluation.tps.pcn import (
+                    PCNConfig,
+                    pcn_refresh_initial,
+                    pcn_refresh_suffix,
+                    resolve_kernel_initial_sigma,
                 )
 
                 if current_path.step_eps is None or current_path.step_noise_var is None:
                     logger.warning(
-                        "Brownian tube requested but path lacks step_eps; falling back to shoot",
+                        "pCN requested but path lacks step_eps; falling back to shoot",
                     )
                 else:
-                    cfg = tube_config if tube_config is not None else TubeConfig()
-                    alphas = alpha_schedule_for_suffix(
-                        cfg,
-                        shoot_index=k,
-                        sigmas=current_path.sigmas,
-                        n_steps=L,
-                    )
-                    step_eps_override = perturb_suffix_step_eps(
+                    cfg = pcn_config if pcn_config is not None else PCNConfig()
+                    if cfg.full_seed:
+                        k = 0
+                        shoot_k = 0
+                        x_k = pcn_refresh_initial(
+                            current_path.trajectory[0],
+                            float(cfg.rho),
+                            resolve_kernel_initial_sigma(kernel),
+                            rng=rng,
+                        )
+                    step_eps_override = pcn_refresh_suffix(
                         current_path.step_eps,
                         current_path.step_noise_var,
-                        alphas,
+                        float(cfg.rho),
                         shoot_index=k,
-                        noise_scale=float(noise_scale),
                         rng=rng,
                     )
             suffix_kwargs: dict[str, Any] = {
@@ -912,28 +884,6 @@ def tps_step(
             _terminal_clash_count(candidate.terminal) if step_diag is not None else None
         )
         _record_step_diag(step_diag, reject_reason="accept", clash_count=clash_new)
-    elif not _is_reactive(
-        candidate_sigmas,
-        sigma_a_range=sigma_a_range,
-        sigma_b_range=sigma_b_range,
-        reactivity_fn=reactivity_fn,
-    ):
-        _deposit_held(cv_old)
-        _record_step_diag(step_diag, reject_reason="non_reactive")
-        return current_path, False, float("-inf"), cv_old
-
-    if not csmc_committed and basin_fn is not None and not basin_fn(candidate.terminal):
-        _deposit_held(cv_old)
-        _record_step_diag(
-            step_diag,
-            reject_reason="basin",
-            clash_count=(
-                _terminal_clash_count(candidate.terminal)
-                if step_diag is not None
-                else None
-            ),
-        )
-        return current_path, False, float("-inf"), cv_old
 
     if not csmc_committed:
         log_ratio = 0.0
@@ -1070,15 +1020,11 @@ def run_tps(
     *,
     opes_bias: EnhancedSamplingBias | None = None,
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    sigma_a_range: tuple[float, float] = _DEFAULT_SIGMA_A,
-    sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
     particle_gibbs_n: int = 0,
@@ -1125,11 +1071,11 @@ def run_tps(
             move = _sample_local_move(
                 rng,
                 reshuffle_prob=reshuffle_prob,
-                tube_prob=tube_prob,
+                pcn_prob=pcn_prob,
                 cv_be_prob=cv_be_prob,
             )
             do_reshuffle = move == "reshuffle"
-            do_tube = move == "tube"
+            do_pcn = move == "pcn"
             do_cv_be = move == "cv_be"
             accepted = False
             log_ratio = 0.0
@@ -1140,46 +1086,28 @@ def run_tps(
                 candidate = kernel.generate_path(batch_size=current_path.terminal.shape[0])
                 candidate_sigmas = _sigmas_list(candidate)
                 cv_new: CVValue | None = None
-                if _is_reactive(
-                    candidate_sigmas,
-                    sigma_a_range=sigma_a_range,
-                    sigma_b_range=sigma_b_range,
-                    reactivity_fn=reactivity_fn,
-                ):
-                    if basin_fn is not None and not basin_fn(candidate.terminal):
-                        accepted = False
-                        log_ratio = float("-inf")
-                        _record_step_diag(
-                            step_diag,
-                            reject_reason="basin",
-                            clash_count=_terminal_clash_count(candidate.terminal),
-                        )
-                    elif use_bias:
-                        cv_new = cv_fn(candidate.terminal)
-                        opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
-                        accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
-                        _record_step_diag(
-                            step_diag,
-                            reject_reason="accept" if accepted else "metropolis",
-                            clash_count=_terminal_clash_count(candidate.terminal),
-                        )
-                    else:
-                        accepted = True
-                        log_ratio = 0.0
-                        _record_step_diag(
-                            step_diag,
-                            reject_reason="accept",
-                            clash_count=_terminal_clash_count(candidate.terminal),
-                        )
-                    if accepted:
-                        current_path = candidate
-                        sigmas_cache[0] = candidate_sigmas
-                        if terminal_callback is not None:
-                            terminal_callback(mc_step, current_path.terminal, True)
+                if use_bias:
+                    cv_new = cv_fn(candidate.terminal)
+                    opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
+                    accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+                    _record_step_diag(
+                        step_diag,
+                        reject_reason="accept" if accepted else "metropolis",
+                        clash_count=_terminal_clash_count(candidate.terminal),
+                    )
                 else:
-                    accepted = False
-                    log_ratio = float("-inf")
-                    _record_step_diag(step_diag, reject_reason="non_reactive")
+                    accepted = True
+                    log_ratio = 0.0
+                    _record_step_diag(
+                        step_diag,
+                        reject_reason="accept",
+                        clash_count=_terminal_clash_count(candidate.terminal),
+                    )
+                if accepted:
+                    current_path = candidate
+                    sigmas_cache[0] = candidate_sigmas
+                    if terminal_callback is not None:
+                        terminal_callback(mc_step, current_path.terminal, True)
 
                 if use_bias:
                     cv_committed = cv_new if accepted else cv_committed
@@ -1195,10 +1123,6 @@ def run_tps(
                     current_path,
                     opes_bias,
                     cv_fn,
-                    basin_fn=basin_fn,
-                    sigma_a_range=sigma_a_range,
-                    sigma_b_range=sigma_b_range,
-                    reactivity_fn=reactivity_fn,
                     shoot_min_frac=shoot_min_frac,
                     shoot_index_config=shoot_index_config,
                     mc_step=mc_step,
@@ -1208,8 +1132,8 @@ def run_tps(
                     sigmas_cache=sigmas_cache,
                     pre_opes_update_callback=_pre_update,
                     step_diag=step_diag,
-                    tube=do_tube,
-                    tube_config=tube_config,
+                    pcn=do_pcn,
+                    pcn_config=pcn_config,
                     particle_gibbs_n=particle_gibbs_n,
                     particle_gibbs_resample=particle_gibbs_resample,
                     cv_be=do_cv_be,
@@ -1387,15 +1311,11 @@ def run_tps_walkers(
     *,
     opes_bias: EnhancedSamplingBias | None = None,
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    basin_fn: Callable[[torch.Tensor], bool] | None = None,
-    sigma_a_range: tuple[float, float] = _DEFAULT_SIGMA_A,
-    sigma_b_range: tuple[float, float] = _DEFAULT_SIGMA_B,
-    reactivity_fn: Callable[[list[float]], bool] | None = None,
     reshuffle_prob: float = 0.20,
-    tube_prob: float = 0.0,
+    pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
-    tube_config: Any | None = None,
+    pcn_config: Any | None = None,
     shoot_min_frac: float = 0.0,
     shoot_index_config: ShootIndexConfig | None = None,
     log_path: Path | None = None,
@@ -1465,11 +1385,11 @@ def run_tps_walkers(
             move = _sample_local_move(
                 rng,
                 reshuffle_prob=reshuffle_prob,
-                tube_prob=tube_prob,
+                pcn_prob=pcn_prob,
                 cv_be_prob=cv_be_prob,
             )
             do_reshuffle = move == "reshuffle"
-            do_tube = move == "tube"
+            do_pcn = move == "pcn"
             do_cv_be = move == "cv_be"
 
             if do_cv_be:
@@ -1493,8 +1413,6 @@ def run_tps_walkers(
                     rng=rng,
                     shoot_min_frac=shoot_min_frac,
                     shoot_index_config=shoot_index_config,
-                    basin_fn=basin_fn,
-                    reactivity_fn=reactivity_fn,
                 )
                 current_traj = committed.trajectory
                 current_sigmas = committed.sigmas
@@ -1563,29 +1481,31 @@ def run_tps_walkers(
                 x_k = current_traj[k]  # (R, N, 3)
                 suffix_kwargs: dict[str, Any] = {}
                 if (
-                    do_tube
+                    do_pcn
                     and current_step_eps is not None
                     and current_step_noise_var is not None
                 ):
-                    from tps_cofolding.evaluation.tps.brownian_tube import (
-                        TubeConfig,
-                        alpha_schedule_for_suffix,
-                        perturb_suffix_step_eps,
+                    from tps_cofolding.evaluation.tps.pcn import (
+                        PCNConfig,
+                        pcn_refresh_initial,
+                        pcn_refresh_suffix,
+                        resolve_kernel_initial_sigma,
                     )
 
-                    cfg = tube_config if tube_config is not None else TubeConfig()
-                    alphas = alpha_schedule_for_suffix(
-                        cfg,
-                        shoot_index=k,
-                        sigmas=current_sigmas,
-                        n_steps=L,
-                    )
-                    suffix_kwargs["step_eps_override"] = perturb_suffix_step_eps(
+                    cfg = pcn_config if pcn_config is not None else PCNConfig()
+                    if cfg.full_seed:
+                        k = 0
+                        x_k = pcn_refresh_initial(
+                            current_traj[0],
+                            float(cfg.rho),
+                            resolve_kernel_initial_sigma(kernel),
+                            rng=rng,
+                        )
+                    suffix_kwargs["step_eps_override"] = pcn_refresh_suffix(
                         current_step_eps,
                         current_step_noise_var,
-                        alphas,
+                        float(cfg.rho),
                         shoot_index=k,
-                        noise_scale=1.0,
                         rng=rng,
                     )
                 suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
@@ -1604,40 +1524,24 @@ def run_tps_walkers(
                     cand_step_eps = suffix.step_eps
                 cand_step_noise_var = suffix.step_noise_var or current_step_noise_var
 
-            reactive = _is_reactive(
-                cand_sigmas_list,
-                sigma_a_range=sigma_a_range,
-                sigma_b_range=sigma_b_range,
-                reactivity_fn=reactivity_fn,
-            )
-
             accepted_mask = [False] * R
             log_ratios = [float("-inf")] * R
             cand_terminals = cand_traj[-1]  # (R, N, 3)
 
-            if reactive:
-                basin_ok = [True] * R
-                if basin_fn is not None:
-                    basin_ok = [
-                        bool(basin_fn(cand_terminals[i : i + 1])) for i in range(R)
-                    ]
-                if use_bias:
-                    cv_new = _cv_batch(cv_fn, cand_terminals)  # (R, D)
-                    factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
-                    metro, log_ratio_t = _metropolis_mask(factors, rng)
-                    basin_t = torch.tensor(
-                        basin_ok, device=metro.device, dtype=torch.bool,
-                    )
-                    accepted_mask = (metro & basin_t).tolist()
-                    log_ratios = log_ratio_t.detach().tolist()
-                else:
-                    accepted_mask = list(basin_ok)
-                    log_ratios = [0.0 if basin_ok[i] else float("-inf") for i in range(R)]
+            if use_bias:
+                cv_new = _cv_batch(cv_fn, cand_terminals)  # (R, D)
+                factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
+                metro, log_ratio_t = _metropolis_mask(factors, rng)
+                accepted_mask = metro.tolist()
+                log_ratios = log_ratio_t.detach().tolist()
+            else:
+                accepted_mask = [True] * R
+                log_ratios = [0.0] * R
 
             mask_t = torch.tensor(
                 accepted_mask, device=current_traj.device, dtype=torch.bool,
             )
-            if reactive and bool(mask_t.any()):
+            if bool(mask_t.any()):
                 current_traj = torch.where(
                     mask_t.view(1, R, 1, 1), cand_traj, current_traj,
                 )

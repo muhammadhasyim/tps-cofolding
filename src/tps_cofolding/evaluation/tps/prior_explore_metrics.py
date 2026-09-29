@@ -361,7 +361,13 @@ def compute_prior_explore_kpis(
         barrier = float(getattr(bias, "barrier", float("nan")))
 
     events = list(event_stats if event_stats is not None else (checkpoint_state.get("event_stats") or []))
-    n_move = sum(1 for e in events if e.get("move") in ("shoot", "reshuffle"))
+    from tps_cofolding.evaluation.tps.pcn import is_pcn_move
+
+    n_move = sum(
+        1
+        for e in events
+        if e.get("move") in ("shoot", "reshuffle") or is_pcn_move(str(e.get("move")))
+    )
     n_reshuffle = sum(1 for e in events if e.get("move") == "reshuffle")
     reshuffle_frac = (n_reshuffle / n_move) if n_move else None
 

@@ -223,6 +223,22 @@ def test_fes_contour_levels_span_vmax(mod):
     assert np.all(np.diff(levels) == pytest.approx(5.0))
 
 
+def test_fes_contour_levels_two_kbt_step(mod):
+    levels = mod.fes_contour_levels(vmax=50.0, step=2.0)
+    assert levels[0] == pytest.approx(0.0)
+    assert levels[-1] == pytest.approx(50.0)
+    assert np.all(np.diff(levels) == pytest.approx(2.0))
+
+
+def test_softmax_log_weights_zeros_nonfinite(mod):
+    weights = mod.softmax_log_weights(np.array([0.0, -np.inf, np.nan, 0.0]))
+    assert weights[1] == pytest.approx(0.0)
+    assert weights[2] == pytest.approx(0.0)
+    assert weights[0] == pytest.approx(0.5)
+    assert weights[3] == pytest.approx(0.5)
+    assert weights.sum() == pytest.approx(1.0)
+
+
 def test_fes_contour_levels_sub_step_vmax_has_two_levels(mod):
     """Near-flat STATE (vmax < step) must still yield >=2 filled-contour levels."""
     levels = mod.fes_contour_levels(vmax=0.69, step=2.0)
@@ -1722,6 +1738,7 @@ def test_redraw_from_saved_fes_loads_npz_and_skips_state_pt(mod, tmp_path, monke
                 "snis_n_used": 2,
                 "state_grid_x": [0.0, 2.0],
                 "state_grid_y": [0.0, 2.0],
+                "source_dump": str(tmp_path / "cv_dump.pt"),
             },
         ),
         encoding="utf-8",
@@ -1737,6 +1754,16 @@ def test_redraw_from_saved_fes_loads_npz_and_skips_state_pt(mod, tmp_path, monke
 
     monkeypatch.setattr(mod, "build_state_panel", _no_state)
     monkeypatch.setattr(mod, "_sample_fes_2d", _no_state)
+    monkeypatch.setattr(
+        mod,
+        "resolve_mbar_log_weights",
+        lambda *_a, **_k: (np.zeros(len(rows)), {}, None),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_state_mbar_samples_surface",
+        lambda *_a, **_k: (x, y, fes),
+    )
     meta = mod.redraw_from_saved_fes(
         tmp_path,
         rows=rows,

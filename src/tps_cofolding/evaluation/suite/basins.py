@@ -6,11 +6,9 @@ Implements the TPS-OPES Evaluation Suite plan, Section 3 (basins/report wiring).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
-from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.core.bridge import kabsch_rmsd_aligned_numpy
 from tps_cofolding.evaluation.asbs_sampler_evaluator import compute_generated_cv_samples
 from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
@@ -40,7 +38,6 @@ __all__ = [
     "load_reference_coords",
     "merge_stored_and_computed_cvs",
     "rmsd_by_state_matrix",
-    "sigma_reactivity_fn_from_thresholds",
 ]
 
 
@@ -291,34 +288,3 @@ def rmsd_by_state_matrix(
     if not columns:
         return np.empty((0, 0), dtype=np.float64)
     return np.column_stack(columns)
-
-
-def sigma_reactivity_fn_from_thresholds(
-    thresholds: dict,
-) -> Callable[[list[float]], bool] | None:
-    """Build a check_reactive_sigma-based reactivity predicate from manifest thresholds.
-
-    Looks for ``thresholds["sigma_a_range"]`` and ``thresholds["sigma_b_range"]``,
-    each a 2-element [lo, hi].  Returns None if either key is absent.
-    """
-    sigma_a = thresholds.get("sigma_a_range")
-    sigma_b = thresholds.get("sigma_b_range")
-    if sigma_a is None or sigma_b is None:
-        return None
-    if not isinstance(sigma_a, (list, tuple)) or len(sigma_a) != 2:
-        raise ValueError("thresholds.sigma_a_range must be a 2-element [lo, hi] list")
-    if not isinstance(sigma_b, (list, tuple)) or len(sigma_b) != 2:
-        raise ValueError("thresholds.sigma_b_range must be a 2-element [lo, hi] list")
-    sigma_a_lo, sigma_a_hi = float(sigma_a[0]), float(sigma_a[1])
-    sigma_b_lo, sigma_b_hi = float(sigma_b[0]), float(sigma_b[1])
-
-    def _reactivity_fn(sigmas: list[float]) -> bool:
-        return check_reactive_sigma(
-            sigmas,
-            sigma_a_lo,
-            sigma_a_hi,
-            sigma_b_lo,
-            sigma_b_hi,
-        )
-
-    return _reactivity_fn

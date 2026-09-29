@@ -45,7 +45,7 @@ P_a(ξ) = ρ(x_0) Π_m N(r_m; s_a d_m, c_a² q_m I)
 ```
 
 Metropolis–Hastings is on `ξ`. The trajectory `Ω` is a deterministic
-function of `ξ`, used only for `V(t)` and reactivity. The `ξ → Ω`
+function of `ξ`, used only for `V(t)`. The `ξ → Ω`
 Jacobian is common to target and proposal and cancels. We never invert
 the Heun step.
 

@@ -75,8 +75,6 @@ class ZeroStepKernel:
         return TPSPath(trajectory=x_k.unsqueeze(0), sigmas=torch.tensor([0.1]))
 
 
-def _always_reactive(_sigmas: list[float]) -> bool:
-    return True
 
 
 def test_tps_step_handles_zero_length_path() -> None:
@@ -89,7 +87,6 @@ def test_tps_step_handles_zero_length_path() -> None:
         init,
         None,
         None,
-        reactivity_fn=_always_reactive,
     )
     assert new_path.trajectory.shape == init.trajectory.shape
     assert accepted is True
@@ -113,7 +110,6 @@ def test_run_tps_terminal_callback_before_step_callback() -> None:
         kernel,
         init_path=init,
         n_rounds=12,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         terminal_callback=terminal_cb,
         step_callback=step_cb,
@@ -139,7 +135,6 @@ def test_run_tps_seed_is_reproducible() -> None:
             kernel,
             init_path=init,
             n_rounds=10,
-            reactivity_fn=_always_reactive,
             reshuffle_prob=0.0,
             seed=seed,
         )
@@ -151,7 +146,6 @@ def test_run_tps_seed_is_reproducible() -> None:
         kernel,
         init_path=init,
         n_rounds=10,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         rng=rng,
     )
@@ -160,7 +154,6 @@ def test_run_tps_seed_is_reproducible() -> None:
         kernel,
         init_path=init,
         n_rounds=10,
-        reactivity_fn=_always_reactive,
         reshuffle_prob=0.0,
         rng=rng2,
     )

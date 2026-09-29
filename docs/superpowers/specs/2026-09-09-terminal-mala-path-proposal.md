@@ -23,7 +23,7 @@ level 2. No Euler MALA. No `F+V` drift. No `Jᵀ e / σ²` guide.
 Target is unchanged:
 
 ```
-μ(dξ) ∝ P_rev(dξ) exp(−β V(ζ(x_L))) 1_reactive(Ω)
+μ(dξ) ∝ P_rev(dξ) exp(−β V(ζ(x_L)))
 ```
 
 `V` is the real (possibly clipped) OPES bias on **realized** CVs.

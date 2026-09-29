@@ -232,6 +232,55 @@ def test_checkpoint_writes_both_estimators(tmp_path: Path) -> None:
     )
 
 
+def test_every_estimator_summary_key_names_the_file_it_was_written_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The checkpoint log loop resolves a filename for every returned key.
+
+    ``_write_pooled_fes_estimators`` also returns the journal-replay composite
+    FES under ``"composite"``, which ``pooled_fes_out_path`` rejects; resolving
+    it there raised inside the checkpoint hook and logged "Checkpoint pooled FES
+    failed: ... got 'composite'" on every composite cell although the file had
+    been written.
+    """
+    import tps_cofolding.evaluation.tps.studies.oneopes as study
+
+    written_to: dict[str, Path] = {}
+
+    def _fake_pooled(samples, *, out_path, estimator, **kwargs):
+        del samples, kwargs
+        written_to[estimator] = Path(out_path)
+        return {"n_samples": 1}
+
+    def _fake_composite(deposit, mt, *, out_path, **kwargs):
+        del deposit, mt, kwargs
+        written_to["composite"] = Path(out_path)
+        return {"n_samples": 1}
+
+    monkeypatch.setattr(study, "write_pooled_reweight_fes", _fake_pooled)
+    monkeypatch.setattr(study, "write_composite_reweight_fes", _fake_composite)
+    summaries = study._write_pooled_fes_estimators(
+        [],
+        out_dir=tmp_path,
+        fes_cfg={"estimators": ["per_replica", "opes", "mbar"]},
+        cv_index=0,
+        kbt=1.0,
+        sigma=0.1,
+        tempering_mode="score_tempering",
+        replica_ladder=[],
+        run_root=tmp_path,
+        deposit_journal=[object()],
+        composite_kernels={0: object()},
+    )
+    assert set(summaries) == {"per_replica", "opes", "mbar", "composite"}
+    for estimator in summaries:
+        name = study._estimator_fes_filename("score_tempering", estimator)
+        assert written_to[estimator] == tmp_path / name, estimator
+    assert study._estimator_fes_filename("score_tempering", "composite") == (
+        study.COMPOSITE_JOURNAL_FES_FILENAME
+    )
+
+
 def test_mbar_live_state_roundtrip_checkpoint() -> None:
     """Deposit-weight fields survive pack/unpack of run state."""
     state = OneOPESRunState(

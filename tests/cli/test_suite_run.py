@@ -13,9 +13,7 @@ import typer
 import yaml
 from typer.testing import CliRunner
 
-from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.cli.suite_run import (
-    build_reactivity_fn_from_case,
     infer_target_from_case,
     register_run_command,
     run_benchmark_case_mdd,
@@ -109,25 +107,6 @@ def _synthetic_collection(n: int = 4) -> TpsFesCollection:
     )
 
 
-class TestBuildReactivityFnFromCase:
-    def test_with_sigma_ranges(self) -> None:
-        case = _mdd_case(
-            thresholds={
-                "sigma_a_range": [0.8, 1.0],
-                "sigma_b_range": [0.0, 0.2],
-            },
-        )
-        fn = build_reactivity_fn_from_case(case)
-        assert fn is not None
-        assert fn([0.9, 0.5, 0.1]) == check_reactive_sigma(
-            [0.9, 0.5, 0.1], 0.8, 1.0, 0.0, 0.2
-        )
-
-    def test_without_sigma_ranges_returns_none(self) -> None:
-        case = _mdd_case(thresholds={"tau_rmsd_nm": 0.25})
-        assert build_reactivity_fn_from_case(case) is None
-
-
 class TestInferTargetFromCase:
     def test_from_case_id(self) -> None:
         case = _mdd_case()
@@ -142,13 +121,8 @@ class TestInferTargetFromCase:
 
 
 class TestRunBenchmarkCaseMdd:
-    def test_passes_reactivity_fn_to_run_mdd_tps_fes(self) -> None:
-        case = _mdd_case(
-            thresholds={
-                "sigma_a_range": [0.8, 1.0],
-                "sigma_b_range": [0.0, 0.2],
-            },
-        )
+    def test_forwards_target_name_to_run_mdd_tps_fes(self) -> None:
+        case = _mdd_case()
         collection = _synthetic_collection()
         kernel = MagicMock()
         opes_bias = MagicMock()
@@ -173,11 +147,6 @@ class TestRunBenchmarkCaseMdd:
 
         assert result is collection
         mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs["reactivity_fn"] is not None
-        assert kwargs["reactivity_fn"]([0.9, 0.1]) == check_reactive_sigma(
-            [0.9, 0.1], 0.8, 1.0, 0.0, 0.2
-        )
         assert mock_run.call_args[0][2] == "1a9u"
 
 

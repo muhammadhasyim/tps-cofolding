@@ -32,6 +32,7 @@ __all__ = [
     "diffusion_conditioning_kwargs",
     "expand_batch_sample_axis",
     "load_of3p_trunk_and_conditioning",
+    "widened_diffusion_conditioning_kwargs",
 ]
 
 #: Batch entries that carry no OF3 sample axis and must not be widened.
@@ -78,13 +79,15 @@ def expand_batch_sample_axis(
 ) -> dict[str, Any]:
     """Widen the OF3 sample axis (dim 1) of every batch feature to ``m``.
 
+    Reference layout only; the sampling path no longer uses it (see
+    :func:`diffusion_conditioning_kwargs`). Kept so the parity probe can
+    reproduce the pre-fix m-wide call.
+
     :func:`_prepare_diffusion_batch` gives each feature a size-1 sample axis,
-    matching OpenFold3 inference. The diffusion module concatenates the trunk
-    conditioning -- already expanded to ``m`` walkers -- with features it
-    recomputes from ``batch``; ``relpos_complex`` reads ``residue_index``,
-    ``asym_id`` and ``entity_id``. Leaving the batch at 1 therefore breaks
-    ``torch.cat([zij_trunk, relpos_zij], dim=-1)`` with a dim-1 mismatch, which
-    is why OF3p could only denoise a single walker per call.
+    matching OpenFold3 inference. If the trunk conditioning is expanded to
+    ``m`` walkers, the batch has to be too: ``relpos_complex`` reads
+    ``residue_index``, ``asym_id`` and ``entity_id`` from it, and
+    ``torch.cat([zij_trunk, relpos_zij], dim=-1)`` does not broadcast.
 
     Widening generically rather than by a key allowlist, because the atom
     attention encoder also consumes a long tail of ``ref_*`` features; an
@@ -137,20 +140,39 @@ def expand_batch_sample_axis(
     return out
 
 
-def diffusion_conditioning_kwargs(
+def diffusion_conditioning_kwargs(conditioning: OF3pConditioning) -> dict[str, Any]:
+    """Diffusion-module keyword arguments, trunk tensors at sample width 1.
+
+    Only ``xl_noisy`` (and ``t``) carry the ``m`` walkers; the batch features
+    and the trunk conditioning stay at width 1 and broadcast, which is how
+    OpenFold3's own sampler calls the module. Widening them instead makes
+    ``DiffusionConditioning`` materialise ``m`` identical copies of the
+    ``N_token^2`` pair representation and run its transitions ``m`` times per
+    call -- the bulk of the OF3p denoiser's cost before this was changed.
+
+    The batch and the conditioning must share a width (``torch.cat`` in
+    ``DiffusionConditioning`` does not broadcast), so both are left at 1.
+    """
+    batch = conditioning.batch
+    return {
+        "batch": batch,
+        "token_mask": batch["token_mask"],
+        "atom_mask": batch["atom_mask"],
+        "si_input": conditioning.s_inputs,
+        "si_trunk": conditioning.s,
+        "zij_trunk": conditioning.z,
+    }
+
+
+def widened_diffusion_conditioning_kwargs(
     conditioning: OF3pConditioning,
     multiplicity: int,
 ) -> dict[str, Any]:
-    """Diffusion-module keyword arguments for ``m`` walkers.
+    """The pre-fix layout: batch and trunk conditioning expanded to ``m``.
 
-    Every tensor the module reads has to present the same sample width: the
-    cached trunk conditioning (``s_inputs``, ``s``, ``z``) *and* the batch
-    features the module recomputes from. Expanding one without the other is
-    the failure mode :func:`expand_batch_sample_axis` documents, so both are
-    widened here in one place rather than in the sampling closure.
-
-    Every returned tensor is an ``expand``-ed view of the cached conditioning,
-    so this costs no memory and must be treated as read-only.
+    Reference for the parity probe only. Every returned tensor is an
+    ``expand``-ed view, but ``DiffusionConditioning`` materialises the pair
+    representation ``m`` times from it.
     """
     m = int(multiplicity)
     if m < 1:
@@ -370,7 +392,13 @@ def load_of3p_trunk_and_conditioning(
                 f"cfg['accel_config'] must be an OF3pAccelConfig; got "
                 f"{type(accel_cfg).__name__}",
             )
-        accel = OF3pDenoiserAccel(diffusion_module, accel_cfg)
+        cached_module = None
+        if accel_cfg.cache_conditioning:
+            from tps_cofolding.backends.of3p.diffusion_cache import CachedOF3pDiffusion
+
+            cached_module = CachedOF3pDiffusion(diffusion_module, cond)
+        accel = OF3pDenoiserAccel(diffusion_module, accel_cfg, cached_module=cached_module)
+        stale_cache_warned = False
 
         def denoise_net(
             *,
@@ -378,27 +406,55 @@ def load_of3p_trunk_and_conditioning(
             t_hat_noise_level: torch.Tensor,
             conditioning: OF3pConditioning,
         ) -> torch.Tensor:
-            # Padding has to precede the conditioning expansion: the expansion
-            # is sized by the batch the module will actually see.
+            nonlocal stale_cache_warned
             original_dtype = x_noisy.dtype
             x_work = accel.coords_for_module(x_noisy)
             xl_padded, t_padded, real_batch = accel.pad_batch(
                 x_work, t_hat_noise_level,
             )
-            m = int(xl_padded.shape[0])
+            uniform = (
+                not isinstance(t_hat_noise_level, torch.Tensor)
+                or int(t_hat_noise_level.numel()) == 1
+            )
             xl = xl_padded.unsqueeze(0)
-            t = t_padded.unsqueeze(0)
+            t = accel.sigma_for_module(t_padded, uniform=uniform)
+
+            use_cache = accel.uses_cached_conditioning
+            if use_cache and not accel.cached_module.matches(conditioning):
+                # A cloned or perturbed conditioning: the cache describes a
+                # different trunk, so run the uncached module for this call.
+                use_cache = False
+                if not stale_cache_warned:
+                    logger.warning(
+                        "OF3p denoiser called with a conditioning the diffusion "
+                        "cache was not built from; using the uncached module",
+                    )
+                    stale_cache_warned = True
 
             accel.mark_step()
-            with torch.no_grad(), accel.autocast(xl_padded.device.type):
-                out = accel.active_module()(
-                    xl_noisy=xl,
-                    t=t,
-                    use_conditioning=True,
-                    _mask_trans=True,
-                    **diffusion_conditioning_kwargs(conditioning, m),
-                    **accel.forward_flags(),
-                )
+            with (
+                torch.no_grad(),
+                accel.autocast(xl_padded.device.type),
+                accel.matmul_precision(),
+            ):
+                if use_cache:
+                    out = accel.active_module()(
+                        xl_noisy=xl, t=t, **accel.forward_flags(),
+                    )
+                else:
+                    module = (
+                        accel.raw_module
+                        if accel.uses_cached_conditioning
+                        else accel.active_module()
+                    )
+                    out = module(
+                        xl_noisy=xl,
+                        t=t,
+                        use_conditioning=True,
+                        _mask_trans=True,
+                        **diffusion_conditioning_kwargs(conditioning),
+                        **accel.forward_flags(),
+                    )
             if out.ndim == 4:
                 out = out.squeeze(0)
             return accel.unpad(out, real_batch).to(dtype=original_dtype)
@@ -408,12 +464,15 @@ def load_of3p_trunk_and_conditioning(
         denoise_net.accel = accel  # type: ignore[attr-defined]
 
         logger.info(
-            "Loaded OF3p trunk from %s (n_atoms=%d, recycles=%d, compile=%s, dtype=%s)",
+            "Loaded OF3p trunk from %s (n_atoms=%d, recycles=%d, compile=%s, "
+            "dtype=%s, cached_conditioning=%s, matmul_precision=%s)",
             checkpoint,
             n_atoms,
             num_recycles,
             accel_cfg.compile_model,
             accel_cfg.inference_dtype,
+            accel.uses_cached_conditioning,
+            accel_cfg.matmul_precision,
         )
         loaded = (denoise_net, cond, n_atoms)
         if reuse_trunk:

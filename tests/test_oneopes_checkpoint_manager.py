@@ -302,6 +302,60 @@ def test_compatibility_rejection(
         manager_mismatch.load_rank_state(0, generation=gen_dir)
 
 
+@pytest.mark.parametrize(
+    ("field", "stored", "runtime"),
+    [
+        ("shoot_index_mode", "uniform", "edm"),
+        ("pcn_rho", 0.8, 0.5),
+        ("pcn_full_seed", False, True),
+        ("move_schedule", "composed", "mixture"),
+        ("denoiser_matmul_precision", "highest", "high"),
+        ("sucos_bundle_sha256", "a" * 64, "b" * 64),
+        ("xtal_reference_sha256", "a" * 64, "b" * 64),
+    ],
+)
+def test_recorded_move_and_precision_fields_block_a_changed_resume(
+    field: str, stored: object, runtime: object,
+) -> None:
+    """Once recorded, the shooting law, pCN kernel and TF32 are dynamics."""
+    saved = dataclasses.replace(_make_spec(), **{field: stored})
+    changed = dataclasses.replace(_make_spec(), **{field: runtime})
+    with pytest.raises(CheckpointError, match=field):
+        saved.validate_against(changed)
+    saved.validate_against(dataclasses.replace(_make_spec(), **{field: stored}))
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["shoot_index_mode", "pcn_rho", "pcn_full_seed", "move_schedule",
+     "denoiser_matmul_precision", "sucos_bundle_sha256", "xtal_reference_sha256"],
+)
+def test_older_checkpoints_without_the_new_fields_still_resume(field: str) -> None:
+    """Running Boltz cells were checkpointed before these keys existed."""
+    legacy = CompatibilitySpec.from_canonical_dict(
+        {k: v for k, v in _make_spec().canonical_dict().items() if k != field},
+    )
+    assert getattr(legacy, field) is None
+    runtime = dataclasses.replace(
+        _make_spec(),
+        **{field: {"shoot_index_mode": "edm", "pcn_rho": 0.8, "pcn_full_seed": False,
+                   "move_schedule": "composed",
+                   "denoiser_matmul_precision": "high",
+                   "sucos_bundle_sha256": "c" * 64,
+                   "xtal_reference_sha256": "d" * 64}[field]},
+    )
+    legacy.validate_against(runtime)
+
+
+def test_cached_conditioning_is_provenance_not_dynamics() -> None:
+    """The cache reproduces the uncached call to float32 rounding."""
+    saved = dataclasses.replace(_make_spec(), denoiser_cached_conditioning=False)
+    runtime = dataclasses.replace(_make_spec(), denoiser_cached_conditioning=True)
+    saved.validate_against(runtime)
+    roundtrip = CompatibilitySpec.from_canonical_dict(runtime.canonical_dict())
+    assert roundtrip.denoiser_cached_conditioning is True
+
+
 def test_target_below_completed_round_fails() -> None:
     with pytest.raises(CheckpointError, match="target_rounds=5 < completed_round=10"):
         validate_resume_target(completed_round=10, target_rounds=5)
@@ -320,6 +374,43 @@ def test_discover_latest_fallback_when_latest_corrupt(tmp_path: Path) -> None:
     discovered = manager.discover_latest()
     assert discovered == gen2
     assert discovered != gen1
+    assert manager.latest_path.read_text(encoding="utf-8").strip() == gen2.name
+
+
+def test_discover_latest_prefers_newer_generation_over_stale_pointer(tmp_path: Path) -> None:
+    """A valid but older LATEST must not hide a newer published generation.
+
+    Publishing can succeed and the LATEST rewrite can still fail (disk quota).
+    Resume has to continue from the newer generation and repair the pointer.
+    """
+    manager = _manager(tmp_path)
+    older = _save(manager, _make_run_state(completed_round=2))
+    newer = _save(manager, _make_run_state(completed_round=8))
+    manager.latest_path.write_text(older.name + "\n", encoding="utf-8")
+
+    discovered = manager.discover_latest()
+
+    assert discovered == newer
+    assert manager.latest_path.read_text(encoding="utf-8").strip() == newer.name
+
+
+def test_keep_last_one_retains_only_the_newest_generation(tmp_path: Path) -> None:
+    manager = OneOPESCheckpointManager(
+        tmp_path,
+        compatibility=_make_spec(),
+        keep_last=1,
+    )
+    first = _save(manager, _make_run_state(completed_round=1))
+    second = _save(manager, _make_run_state(completed_round=2))
+
+    remaining = [
+        p.name
+        for p in (tmp_path / "checkpoints").iterdir()
+        if p.is_dir() and not p.name.startswith(".staging-")
+    ]
+    assert remaining == [second.name]
+    assert not first.exists()
+    assert manager.latest_path.read_text(encoding="utf-8").strip() == second.name
 
 
 def test_prune_old_generations(tmp_path: Path) -> None:

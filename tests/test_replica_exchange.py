@@ -39,7 +39,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tps_cofolding.physics.bias import CVValue
 
 from tests.conftest import require_repo_path
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 class _CountingKernel:
@@ -316,7 +316,6 @@ def test_run_oneopes_collects_replica0_terminals() -> None:
         n_rounds=4,
         exchange_interval=2,
         explore_bias=explore,
-        reactivity_fn=_always_reactive,
         seed=0,
         collect_replica0_interval=1,
     )
@@ -385,7 +384,6 @@ def test_advance_oneopes_round_batches_replica_shoots() -> None:
         kernel=kernel,
         cv_fn=_terminal_x_cv,
         exchange_interval=10,
-        reactivity_fn=_always_reactive,
         rng=random.Random(0),
         collect_replica0_interval=1,
     )
@@ -553,7 +551,7 @@ def test_draw_round_move_composed_matches_manual_coin_flip() -> None:
 
 
 def test_draw_round_move_composed_zero_prob_consumes_scheduler_coin() -> None:
-    # Composed scheduling always draws once so reshuffle/tube/shoot share one coin.
+    # Composed scheduling always draws once so reshuffle/pcn/shoot share one coin.
     rng = random.Random(0)
     move = _draw_round_move(rng, reshuffle_prob=0.0, move_schedule="composed")
     assert move == "shoot"
@@ -652,7 +650,6 @@ def test_advance_oneopes_round_mixture_counts_local_and_exchange_rounds() -> Non
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             reshuffle_prob=0.3,
             move_schedule="mixture",
             exchange_prob=0.4,
@@ -680,7 +677,6 @@ def test_advance_oneopes_round_composed_local_and_exchange_can_both_fire() -> No
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=1,
-            reactivity_fn=_always_reactive,
             move_schedule="composed",
             rng=rng,
             collect_replica0_interval=1,
@@ -695,8 +691,8 @@ def test_advance_oneopes_round_composed_local_and_exchange_can_both_fire() -> No
     assert progress.n_exchange_rounds == n_rounds
 
 
-def test_advance_oneopes_round_batched_tube(monkeypatch) -> None:
-    """Tube local moves batch all replicas into one generate_suffix call."""
+def test_advance_oneopes_round_batched_pcn(monkeypatch) -> None:
+    """pCN local moves batch all replicas into one generate_suffix call."""
     monkeypatch.setenv("TPS_CROSS_REPLICA_SHOOT_BATCH", "8")
     kernel, state = _mixture_state(n_replicas=4)
     calls: list[int] = []
@@ -707,7 +703,7 @@ def test_advance_oneopes_round_batched_tube(monkeypatch) -> None:
         return real_generate_suffix(x_k, start_step, **kwargs)
 
     kernel.generate_suffix = _counting_suffix  # type: ignore[method-assign]
-    from tps_cofolding.evaluation.tps.brownian_tube import TubeConfig
+    from tps_cofolding.evaluation.tps.pcn import PCNConfig
 
     advance_oneopes_round(
         state,
@@ -715,16 +711,53 @@ def test_advance_oneopes_round_batched_tube(monkeypatch) -> None:
         kernel=kernel,
         cv_fn=_terminal_x_cv,
         exchange_interval=0,
-        reactivity_fn=_always_reactive,
         move_schedule="composed",
-        tube_prob=1.0,
-        tube_config=TubeConfig(alpha=0.8),
+        pcn_prob=1.0,
+        pcn_config=PCNConfig(rho=0.8),
         rng=__import__("random").Random(3),
         collect_replica0_interval=1,
     )
     assert calls == [4]
     assert state.progress.n_local_rounds == 1
     assert state.progress.n_shoot == 4
+
+
+def test_local_move_accept_factors_uses_composite_path_sums(monkeypatch) -> None:
+    """Composite OPES on a pCN/shoot batch must use path sums, not CV-only accept."""
+    import tps_cofolding.evaluation.tps.replica_exchange as rex
+
+    _, state = _mixture_state(n_replicas=4)
+    calls: list[tuple[int, int]] = []
+
+    class _Composite:
+        def compute_acceptance_factor_from_path_sums_batch(
+            self, cv_old, cv_new, sums_old, sums_new,
+        ):
+            del cv_old, cv_new
+            calls.append((len(sums_old), len(sums_new)))
+            return torch.ones(len(sums_old), dtype=torch.float64)
+
+    monkeypatch.setattr(rex, "as_composite_kernel_expanded_bias", lambda _bias: _Composite())
+    monkeypatch.setattr(
+        rex,
+        "_replica_accept_factors",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("pCN must not fall back to CV-only accept on composite OPES"),
+        ),
+    )
+    replicas = list(state.replicas)
+    candidates = [rep.path for rep in replicas]
+    cv = torch.zeros(4, 1, dtype=torch.float64)
+    factors = rex._local_move_accept_factors(
+        [rep.explore_bias for rep in replicas],
+        replicas,
+        candidates,
+        cv,
+        cv,
+        leading_ndim=1,
+    )
+    assert calls == [(4, 4)]
+    assert factors.shape == (4,)
 
 
 def test_format_mc_round_progress_includes_round_level_counters() -> None:
@@ -768,7 +801,6 @@ def test_advance_oneopes_round_end_of_round_rejects_multi_walker() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
             n_walkers_per_replica=2,
@@ -788,7 +820,6 @@ def test_advance_oneopes_round_end_of_round_rejects_auxiliary_biases() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
             deposit_timing="end_of_round",
@@ -813,7 +844,6 @@ def test_advance_oneopes_round_end_of_round_matches_inline_deposit_totals() -> N
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 rng=rng,
                 collect_replica0_interval=1,
                 deposit_timing=deposit_timing,
@@ -851,7 +881,6 @@ def test_advance_oneopes_round_end_of_round_mixture_no_local_move_skips_deposit(
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
             move_schedule="mixture",

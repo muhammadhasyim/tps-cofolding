@@ -17,7 +17,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 from tps_cofolding.physics.bias.slice_cv_bias import SliceCVBias
 
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _make_path(terminal_x: float) -> TPSPath:
@@ -37,7 +37,6 @@ def test_per_replica_deposits_are_independent() -> None:
         n_rounds=3,
         exchange_interval=100,
         explore_biases=(explore0, explore1),
-        reactivity_fn=_always_reactive,
         seed=0,
     )
     assert len(explore0.updates or []) == 3

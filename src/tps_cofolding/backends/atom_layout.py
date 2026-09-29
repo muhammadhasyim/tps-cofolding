@@ -195,21 +195,33 @@ class LayoutRemappingKernel:
     def n_steps(self) -> int:
         return int(self.inner.n_steps)
 
+    def _inverse_permutation(self) -> np.ndarray:
+        inv = np.empty_like(self.permutation)
+        inv[self.permutation] = np.arange(self.permutation.size, dtype=np.int64)
+        return inv
+
     def _remap_path(self, path: TPSPath) -> TPSPath:
         traj = permute_coords(path.trajectory, self.permutation)
         assert isinstance(traj, torch.Tensor)
+        # Stored noise increments are per atom, so they follow the trajectory
+        # into Boltz order; generate_suffix maps overrides back.
+        step_eps = path.step_eps
+        if step_eps is not None:
+            step_eps = permute_coords(step_eps, self.permutation)
         return TPSPath(
             trajectory=traj,
             sigmas=path.sigmas,
-            step_eps=path.step_eps,
+            step_eps=step_eps,
             step_noise_var=path.step_noise_var,
             step_rot=path.step_rot,
             step_trans=path.step_trans,
+            step_aug_identity=path.step_aug_identity,
             step_logw=path.step_logw,
             step_score_linear=path.step_score_linear,
             step_score_quadratic=path.step_score_quadratic,
             step_eps_quadratic=path.step_eps_quadratic,
             step_noise_dof=path.step_noise_dof,
+            step_tilt_logw=path.step_tilt_logw,
         )
 
     def generate_path(self, **kwargs: Any) -> TPSPath:
@@ -218,10 +230,12 @@ class LayoutRemappingKernel:
     def generate_suffix(self, x_k: torch.Tensor, start_step: int, **kwargs: Any) -> TPSPath:
         # Incoming coordinates are already in Boltz order (from a prior remap
         # or from a Boltz-native path). Invert the permutation for the backend.
-        inv = np.empty_like(self.permutation)
-        inv[self.permutation] = np.arange(self.permutation.size, dtype=np.int64)
+        inv = self._inverse_permutation()
         x_backend = permute_coords(x_k, inv)
         assert isinstance(x_backend, torch.Tensor)
+        overrides = kwargs.get("step_eps_override")
+        if overrides is not None:
+            kwargs["step_eps_override"] = [permute_coords(eps, inv) for eps in overrides]
         return self._remap_path(
             self.inner.generate_suffix(x_backend, start_step, **kwargs)
         )

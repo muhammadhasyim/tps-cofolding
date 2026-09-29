@@ -10,7 +10,9 @@ import pytest
 import torch
 
 from tps_cofolding.data.native_targets.bm_target_pdb import save_x1_cache
+from tps_cofolding.evaluation.tps.cv_setup import resolve_all_atom_topology_for_mdd_native
 from tps_cofolding.evaluation.tps.studies import _kernel_build
+from tps_cofolding.paths import repo_root
 from tps_cofolding.io.all_atom_topology import AllAtomTopology
 from tps_cofolding.physics.bias.factory import BiasConfig
 
@@ -27,6 +29,55 @@ def _aa_topo(n_ca: int = 4) -> AllAtomTopology:
         heavy_to_all_index=np.arange(n, dtype=np.int64),
         residue_names={("A", i + 1): ("ALA" if i < n_ca else "LIG") for i in range(n)},
     )
+
+
+def test_ensure_mdd_native_does_not_mutate_frozen_boltz_bundle() -> None:
+    from dataclasses import dataclass
+
+    native = np.ones((5664, 3), dtype=np.float64) * 50.0
+    @dataclass(frozen=True)
+    class _FrozenBundle:
+        all_atom_topology: object | None = None
+        batch: object | None = None
+
+    bundle = _FrozenBundle(all_atom_topology=None, batch=None)
+    session = SimpleNamespace(n_real=5664, bundle=bundle)
+
+    def _pass_sanity(native_ang, aa_topo, **kwargs):
+        return True, ""
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(
+        "tps_cofolding.evaluation.tps.cv_setup.native_geometry_sanity_check",
+        _pass_sanity,
+    )
+    monkeypatch.setattr(
+        "tps_cofolding.evaluation.tps.cv_setup.resolve_all_atom_topology_for_mdd_native",
+        lambda session, topo: _aa_topo(),
+    )
+    try:
+        out = _kernel_build._ensure_mdd_native_ang(
+            session,
+            native,
+            target="1a9u",
+            topo_npz=Path("cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz"),
+            cache_dir=Path("cache/bm_targets/mdd"),
+        )
+        assert out.shape == native.shape
+        assert bundle.all_atom_topology is None
+    finally:
+        monkeypatch.undo()
+
+
+def test_resolve_all_atom_topology_from_prep_inventory() -> None:
+    root = repo_root()
+    topo = root / "cache/boltz_prep/mdd/1a9u/processed/structures/1a9u.npz"
+    if not topo.is_file():
+        pytest.skip("1a9u boltz prep not present")
+    session = SimpleNamespace(bundle=SimpleNamespace(all_atom_topology=None, batch=None))
+    aa_topo = resolve_all_atom_topology_for_mdd_native(session, topo)
+    assert aa_topo is not None
+    assert int(aa_topo.n_all) > 1000
 
 
 def test_ensure_mdd_native_raises_when_collapsed_and_rebuild_fails(monkeypatch) -> None:

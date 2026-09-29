@@ -23,7 +23,7 @@ Evidence (offline, `scripts/diagnose_oneopes_prior_coverage.py`):
 Per-replica target with tempered proposal \(P^{(i)}\) and frozen bias \(V_i\):
 
 \[
-\pi_i(\mathbf X)\propto P^{(i)}(\mathbf X)\,e^{-V_i(s)/k_BT}\,\mathbf 1_{\mathrm{reactive}}.
+\pi_i(\mathbf X)\propto P^{(i)}(\mathbf X)\,e^{-V_i(s)/k_BT}.
 \]
 
 Reweight to the base model path law \(P_0\):

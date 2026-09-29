@@ -44,7 +44,7 @@ from tps_cofolding.physics.bias.checkpoint import BiasGraphCheckpoint
 
 from tests.conftest import require_repo_path
 from tests.test_replica_exchange import MockBias, _independent_state, _mixture_state
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 # ---------------------------------------------------------------------------
 # Item 1/9/10 toy: a 2-replica / 4-state finite chain driven through the real
@@ -371,7 +371,6 @@ def test_move_frequencies_match_campaign_defaults_within_mc_tolerance() -> None:
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=reshuffle_prob,
                 move_schedule="mixture",
                 exchange_prob=exchange_prob,
@@ -412,7 +411,6 @@ def test_no_deposit_on_exchange_only_round(deposit_timing: str) -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             rng=random.Random(0),
             collect_replica0_interval=1,
             move_schedule="mixture",
@@ -453,7 +451,6 @@ def test_exchange_round_advances_only_on_exchange_rounds_and_survives_checkpoint
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=0.0,
                 move_schedule="mixture",
                 exchange_prob=0.5,
@@ -543,7 +540,6 @@ def test_bias_advances_at_most_once_and_never_mid_round_under_mixture_end_of_rou
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=0.0,
                 move_schedule="mixture",
                 exchange_prob=0.5,
@@ -600,7 +596,6 @@ def test_bias_advances_mid_round_under_composed_inline_default() -> None:
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=1,  # composed: exchange sweep runs every round
-                reactivity_fn=_always_reactive,
                 rng=random.Random(mc_step),
                 collect_replica0_interval=1,
                 # move_schedule/deposit_timing omitted -> "composed"/"inline" defaults
@@ -646,7 +641,6 @@ def test_deferred_deposit_equivalence_same_count_and_mc_step_values() -> None:
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=0.0,
                 move_schedule="mixture",
                 exchange_prob=0.5,
@@ -701,7 +695,6 @@ def test_shared_explore_bias_deposits_exactly_once_per_round(deposit_timing: str
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             reshuffle_prob=0.0,
             move_schedule="mixture",
             exchange_prob=0.5,
@@ -963,7 +956,6 @@ def test_composed_inline_explicit_defaults_match_omitted_defaults_bit_identical(
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=1,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=0.2,
                 rng=rng,
                 collect_replica0_interval=1,
@@ -1022,7 +1014,6 @@ def test_exchange_round_advances_on_regrow_only() -> None:
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             move_schedule="composed",
             rng=rng,
             regrow_exchange=regrow_cfg,
@@ -1063,7 +1054,6 @@ def test_exchange_round_same_phase_pt_and_regrow() -> None:
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=1,
-                reactivity_fn=_always_reactive,
                 move_schedule="composed",
                 rng=rng,
                 regrow_exchange=regrow_cfg,

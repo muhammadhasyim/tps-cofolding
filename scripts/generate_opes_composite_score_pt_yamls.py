@@ -28,6 +28,8 @@ from ablation_5x11_campaigns import (
     dump_cvs_for_boltz_target,
     expand_mw_ladder_to_n_walkers,
     expand_mw_ladder_to_slot_budget,
+    load_measured_sigma_table,
+    measured_for_target,
     write_campaign_yaml,
 )
 
@@ -144,7 +146,12 @@ def _load_study(name: str) -> dict:
     return doc
 
 
-def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
+def write_boltz_ablation_cells(
+    system: str,
+    *,
+    dry_run: bool = False,
+    measured: dict | None = None,
+) -> None:
     """Emit the five ablation arms for one Boltz target under ``ablation_5x11/``.
 
     The historical composite files under ``data/campaigns/studies/`` are
@@ -156,6 +163,8 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
         Key in ``SOURCE_BY_SYSTEM`` (``chignolin``, ``mek1``, ...).
     dry_run
         Print destination paths without writing.
+    measured
+        Optional i.i.d. ``sigma0`` / box record for this target.
 
     Side effects
     ------------
@@ -179,7 +188,9 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
             slots,
         )
         converted = convert(doc, system=system, variant=variant, kernel_method=kernel)
-        apply_ablation_overlays(converted, family="boltz", dump_cvs=dump_cvs)
+        apply_ablation_overlays(
+            converted, family="boltz", dump_cvs=dump_cvs, measured=measured,
+        )
         converted["name"] = ablation_cell_name(system, method)
         dest = ablation_yaml_path(system, method, repo_root=ROOT)
         header = ablation_header(
@@ -202,7 +213,9 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
         doc = apply_single_rung_opes(
             copy.deepcopy(src_doc), method=method, n_walkers=slots,
         )
-        apply_ablation_overlays(doc, family="boltz", dump_cvs=dump_cvs)
+        apply_ablation_overlays(
+            doc, family="boltz", dump_cvs=dump_cvs, measured=measured,
+        )
         doc["name"] = ablation_cell_name(system, method)
         dest = ablation_yaml_path(system, method, repo_root=ROOT)
         header = ablation_header(
@@ -216,7 +229,9 @@ def write_boltz_ablation_cells(system: str, *, dry_run: bool = False) -> None:
 
     slots = ablation_slot_count(system)
     iid = apply_iid_arm(copy.deepcopy(metad_doc), n_walkers=slots)
-    apply_ablation_overlays(iid, family="boltz", dump_cvs=dump_cvs)
+    apply_ablation_overlays(
+        iid, family="boltz", dump_cvs=dump_cvs, measured=measured,
+    )
     iid["name"] = ablation_cell_name(system, "iid")
     dest = ablation_yaml_path(system, "iid", repo_root=ROOT)
     header = ablation_header(
@@ -276,7 +291,12 @@ def main() -> None:
                 yaml.safe_dump(converted, fh, sort_keys=False, default_flow_style=False)
             print(f"wrote {dst} ({n_rungs} rungs, observation_steps={obs})")
         if not args.skip_ablation:
-            write_boltz_ablation_cells(system, dry_run=args.dry_run)
+            table = load_measured_sigma_table()
+            write_boltz_ablation_cells(
+                system,
+                dry_run=args.dry_run,
+                measured=measured_for_target(table, system),
+            )
 
 
 if __name__ == "__main__":

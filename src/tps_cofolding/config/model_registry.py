@@ -20,6 +20,7 @@ __all__ = [
     "default_confornet_ckpt",
     "ensure_default_confornet_ckpt",
     "get_model",
+    "pf0708_confornet_ckpt",
     "require_ready_model",
 ]
 
@@ -45,6 +46,23 @@ class ModelSpec:
         if self.allow_confornet_identity:
             out["allow_confornet_identity"] = True
         return out
+
+
+def pf0708_confornet_ckpt() -> Path:
+    """PF0708 seed-0 step-20 diversity checkpoint after the outputs inventory move."""
+    return (
+        repo_root()
+        / "outputs"
+        / "campaigns"
+        / "membrane"
+        / "membrane_paper_colabfold_dist"
+        / "PF0708"
+        / "diversity"
+        / "membrane"
+        / "PF0708"
+        / "seed_0"
+        / "PF0708_step_20_confornet_0.pt"
+    )
 
 
 def default_confornet_ckpt() -> Path:
@@ -164,17 +182,7 @@ def _build_registry() -> dict[str, ModelSpec]:
                 "(seed_0 step-20 balanced-diversity checkpoint), full W "
                 "(128x128) + b on the pair channel before the Pairformer"
             ),
-            confornet_ckpt=(
-                repo_root()
-                / "outputs"
-                / "membrane_paper_colabfold_dist"
-                / "PF0708"
-                / "diversity"
-                / "membrane"
-                / "PF0708"
-                / "seed_0"
-                / "PF0708_step_20_confornet_0.pt"
-            ),
+            confornet_ckpt=pf0708_confornet_ckpt(),
             pixi_env="of3p",
         ),
     }

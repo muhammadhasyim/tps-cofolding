@@ -13,6 +13,15 @@ dead on this path: the OF3p kernel builder never reads it. This module is what
 makes those flags mean something, and it keeps the levers separable so each can
 be gated on its own numerical-parity check rather than switched on as a bundle.
 
+Two further levers are exact or near-exact rather than precision trades:
+
+* ``cache_conditioning`` routes the call through
+  :class:`~tps_cofolding.backends.of3p.diffusion_cache.CachedOF3pDiffusion`,
+  which computes the trunk-only pair conditioning and every block's pair bias
+  once per trunk instead of on every denoiser call.
+* ``matmul_precision="high"`` lets float32 matmuls use TF32 tensor cores inside
+  the denoiser only; the trunk, CVs and bias stay on full float32.
+
 Notes
 -----
 Zero-padding the batch onto a fixed compile bucket is only sound because the
@@ -23,8 +32,10 @@ so they cannot influence the real ones.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -49,6 +60,10 @@ _DTYPES: dict[str, torch.dtype] = {
     "float32": torch.float32,
     "fp32": torch.float32,
 }
+
+#: Accepted ``system.of3p_matmul_precision`` values (``torch`` spellings).
+#: ``highest`` is plain float32; ``high`` allows TF32 tensor cores.
+_MATMUL_PRECISIONS = frozenset({"highest", "high"})
 
 
 def _build_compile_batch_buckets(pad: int, n_buckets: int) -> tuple[int, ...]:
@@ -139,6 +154,13 @@ class OF3pAccelConfig:
         Value of the module's ``use_high_precision_attention`` flag. Forced off
         when ``inference_dtype`` is set, since the flag would otherwise
         upcast the attention back to float32 and cancel the point of bf16.
+    cache_conditioning :
+        Compute the trunk-only pair conditioning and per-block pair biases once
+        per trunk (:mod:`~tps_cofolding.backends.of3p.diffusion_cache`) rather
+        than on every denoiser call.
+    matmul_precision :
+        ``torch.set_float32_matmul_precision`` value applied around each
+        denoiser call: ``highest`` (plain float32) or ``high`` (TF32).
     """
 
     compile_model: bool = False
@@ -147,9 +169,16 @@ class OF3pAccelConfig:
     compile_batch_buckets: int = 4
     inference_dtype: torch.dtype | None = None
     high_precision_attention: bool = True
+    cache_conditioning: bool = True
+    matmul_precision: str = "highest"
     buckets: tuple[int, ...] = field(default_factory=tuple, compare=False)
 
     def __post_init__(self) -> None:
+        if self.matmul_precision not in _MATMUL_PRECISIONS:
+            raise ValueError(
+                f"matmul_precision must be one of {sorted(_MATMUL_PRECISIONS)}; "
+                f"got {self.matmul_precision!r}",
+            )
         if self.compile_batch_pad is not None and int(self.compile_batch_pad) < 1:
             raise ValueError(
                 f"compile_batch_pad must be >= 1; got {self.compile_batch_pad}",
@@ -214,6 +243,8 @@ class OF3pAccelConfig:
             inference_dtype=dtype,
             # bf16 and high-precision attention are mutually defeating.
             high_precision_attention=dtype is None,
+            cache_conditioning=bool(_pick("of3p_cache_conditioning", True)),
+            matmul_precision=str(_pick("of3p_matmul_precision", "highest")),
         )
 
 
@@ -228,18 +259,33 @@ class OF3pDenoiserAccel:
     ``(x_noisy, t_hat) -> denoised`` contract used in tests and benchmarks.
     """
 
-    def __init__(self, module: Any, config: OF3pAccelConfig) -> None:
+    def __init__(
+        self,
+        module: Any,
+        config: OF3pAccelConfig,
+        cached_module: Any | None = None,
+    ) -> None:
         self._config = config
-        self._eager = module
+        self._raw = module
+        self._cached = cached_module
+        self._eager = self._select_eager()
         self._compiled: Any | None = None
         if config.compile_model:
-            self._compiled = torch.compile(module, mode=config.compile_mode)
+            self._compiled = torch.compile(self._eager, mode=config.compile_mode)
             logger.info(
-                "OF3p denoiser compiled (mode=%s, batch_pad=%s, dtype=%s)",
+                "OF3p denoiser compiled (mode=%s, batch_pad=%s, dtype=%s, "
+                "cached_conditioning=%s, matmul_precision=%s)",
                 config.compile_mode,
                 config.compile_batch_pad,
                 config.inference_dtype,
+                self.uses_cached_conditioning,
+                config.matmul_precision,
             )
+
+    def _select_eager(self) -> Any:
+        if self._config.cache_conditioning and self._cached is not None:
+            return self._cached
+        return self._raw
 
     # --- introspection ----------------------------------------------------
 
@@ -259,10 +305,25 @@ class OF3pDenoiserAccel:
     def compile_batch_buckets(self) -> tuple[int, ...]:
         return self._config.buckets
 
+    @property
+    def raw_module(self) -> Any:
+        """The OpenFold3 ``DiffusionModule`` itself, uncached."""
+        return self._raw
+
+    @property
+    def cached_module(self) -> Any | None:
+        return self._cached
+
+    @property
+    def uses_cached_conditioning(self) -> bool:
+        """Whether calls go through the per-trunk conditioning cache."""
+        return self._eager is self._cached and self._cached is not None
+
     def to(self, device: str | torch.device) -> OF3pDenoiserAccel:
-        """Move the wrapped module; returns ``self`` for chaining."""
-        if hasattr(self._eager, "to"):
-            self._eager.to(device)
+        """Move the wrapped module(s); returns ``self`` for chaining."""
+        for module in (self._raw, self._cached):
+            if module is not None and hasattr(module, "to"):
+                module.to(device)
         return self
 
     def set_compile(self, *, enabled: bool, mode: str | None = None) -> None:
@@ -283,6 +344,27 @@ class OF3pDenoiserAccel:
         """Swap the autocast dtype on a live wrapper, for the same reason."""
         object.__setattr__(self._config, "inference_dtype", dtype)
         object.__setattr__(self._config, "high_precision_attention", dtype is None)
+
+    def set_cache_conditioning(self, enabled: bool) -> None:
+        """Route calls through the cached or the raw module, for parity arms.
+
+        Drops any compiled graph, since it was traced for the other module;
+        call :meth:`set_compile` again afterwards if needed.
+        """
+        if enabled and self._cached is None:
+            raise ValueError("no cached module was built for this wrapper")
+        object.__setattr__(self._config, "cache_conditioning", bool(enabled))
+        self._eager = self._select_eager()
+        self._compiled = None
+
+    def set_matmul_precision(self, precision: str) -> None:
+        """Swap the float32 matmul precision on a live wrapper, for parity arms."""
+        if precision not in _MATMUL_PRECISIONS:
+            raise ValueError(
+                f"matmul_precision must be one of {sorted(_MATMUL_PRECISIONS)}; "
+                f"got {precision!r}",
+            )
+        object.__setattr__(self._config, "matmul_precision", precision)
 
     def active_module(self, *, grad_enabled: bool | None = None) -> Any:
         """The module to call now: compiled only while autograd is off.
@@ -361,7 +443,10 @@ class OF3pDenoiserAccel:
         x_padded = torch.cat(
             [x_noisy, x_noisy.new_zeros((n_pad, *x_noisy.shape[1:]))], dim=0,
         )
-        sigma_padded = torch.cat([sigma, sigma.new_zeros((n_pad,))], dim=0)
+        # Pad with a real sigma, not zero: the module takes log(t / sigma_data),
+        # so zero-sigma rows would be NaN (harmless to the real rows, but it
+        # trips any finiteness check on the raw output).
+        sigma_padded = torch.cat([sigma, sigma[:1].expand(n_pad)], dim=0)
         return x_padded, sigma_padded, batch_size
 
     @staticmethod
@@ -386,6 +471,35 @@ class OF3pDenoiserAccel:
             return torch.autocast(device_type, enabled=False)
         return torch.autocast(device_type, dtype=dtype)
 
+    @contextlib.contextmanager
+    def matmul_precision(self) -> Iterator[None]:
+        """Apply the configured float32 matmul precision for one call.
+
+        Scoped rather than process-wide so the trunk (re-run on every resume),
+        the CVs and the bias keep full float32. Dynamo guards on this global,
+        so a compiled graph is traced under the precision it runs with.
+        """
+        previous = torch.get_float32_matmul_precision()
+        wanted = self._config.matmul_precision
+        if previous == wanted:
+            yield
+            return
+        torch.set_float32_matmul_precision(wanted)
+        try:
+            yield
+        finally:
+            torch.set_float32_matmul_precision(previous)
+
+    @staticmethod
+    def sigma_for_module(sigma: torch.Tensor, *, uniform: bool) -> torch.Tensor:
+        """``(1, m)`` per-row sigma, or ``(1, 1)`` when every row shares it.
+
+        A shared sigma lets the single conditioning (and every AdaLN projection
+        of it) run once instead of once per walker, which is how OpenFold3's
+        own sampler calls the module.
+        """
+        return sigma[:1].unsqueeze(0) if uniform else sigma.unsqueeze(0)
+
     # --- simple path ------------------------------------------------------
 
     def __call__(
@@ -403,12 +517,13 @@ class OF3pDenoiserAccel:
         original_dtype = x_noisy.dtype
         x_work = self.coords_for_module(x_noisy)
         x_padded, sigma, real_batch = self.pad_batch(x_work, t_hat)
+        uniform = isinstance(t_hat, (int, float)) or int(t_hat.numel()) == 1
 
         module = self.active_module()
         self.mark_step()
         xl = x_padded.unsqueeze(0)
-        t = sigma.unsqueeze(0)
-        with self.autocast(x_padded.device.type):
+        t = self.sigma_for_module(sigma, uniform=uniform)
+        with self.autocast(x_padded.device.type), self.matmul_precision():
             out = module(
                 xl_noisy=xl,
                 t=t,

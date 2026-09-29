@@ -14,7 +14,6 @@ from tps_cofolding.cli.suite_run import (
     _lazy_resolve_eval_n_sde_steps,
     _resolve_native_reference_state,
     _resolve_topo_npz,
-    build_reactivity_fn_from_case,
     infer_target_from_case,
 )
 from tps_cofolding.evaluation.suite.baseline_runner import (
@@ -260,14 +259,12 @@ def register_baseline_commands(app: typer.Typer) -> None:
             )
         except (ValueError, FileNotFoundError, KeyError, RuntimeError) as exc:
             raise typer.BadParameter(str(exc)) from exc
-        reactivity_fn = build_reactivity_fn_from_case(ctx["case"])
         run_plain_tps_baseline(
             ctx["kernel"],
             n_mc_steps=n_mc_steps,
             output_dir=ctx["output_dir"],
             cv_fn=ctx["cv_fn"],
             cv_names=tuple(ctx["cv_names"]),
-            reactivity_fn=reactivity_fn,
             reshuffle_prob=reshuffle_prob,
         )
         typer.echo("baseline_mode: plain_tps")

@@ -7,14 +7,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tps_cofolding.backends.boltz.reactivity import check_reactive_sigma
 from tps_cofolding.evaluation.suite.basins import (
     basin_membership,
     compute_case_cv_values,
     load_case_references,
     load_reference_coords,
     rmsd_by_state_matrix,
-    sigma_reactivity_fn_from_thresholds,
 )
 from tps_cofolding.evaluation.suite.config import BenchmarkCase, ReferenceSpec
 
@@ -306,24 +304,3 @@ class TestRmsdByStateMatrix:
         cv_values = {"rmsd_to_A": np.array([0.1])}
         with pytest.raises(KeyError, match="rmsd_to_B"):
             rmsd_by_state_matrix(cv_values, ["A", "B"])
-
-
-class TestSigmaReactivityFn:
-    def test_matches_check_reactive_sigma(self) -> None:
-        thresholds = {
-            "sigma_a_range": [0.8, 1.0],
-            "sigma_b_range": [0.0, 0.2],
-        }
-        fn = sigma_reactivity_fn_from_thresholds(thresholds)
-        assert fn is not None
-        assert fn([0.9, 0.5, 0.1]) == check_reactive_sigma(
-            [0.9, 0.5, 0.1], 0.8, 1.0, 0.0, 0.2
-        )
-        assert fn([0.5, 0.1]) == check_reactive_sigma(
-            [0.5, 0.1], 0.8, 1.0, 0.0, 0.2
-        )
-
-    def test_returns_none_when_key_missing(self) -> None:
-        assert sigma_reactivity_fn_from_thresholds({}) is None
-        assert sigma_reactivity_fn_from_thresholds({"sigma_a_range": [0.0, 1.0]}) is None
-        assert sigma_reactivity_fn_from_thresholds({"sigma_b_range": [0.0, 1.0]}) is None

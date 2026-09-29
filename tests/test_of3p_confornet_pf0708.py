@@ -5,21 +5,16 @@ from __future__ import annotations
 import pytest
 import torch
 
-from tps_cofolding.config.model_registry import READY_MODEL_IDS, get_model, require_ready_model
+from tps_cofolding.config.model_registry import (
+    READY_MODEL_IDS,
+    get_model,
+    pf0708_confornet_ckpt,
+    require_ready_model,
+)
 from tps_cofolding.paths import repo_root
 
 _REPO = repo_root()
-_CKPT = (
-    _REPO
-    / "outputs"
-    / "membrane_paper_colabfold_dist"
-    / "PF0708"
-    / "diversity"
-    / "membrane"
-    / "PF0708"
-    / "seed_0"
-    / "PF0708_step_20_confornet_0.pt"
-)
+_CKPT = pf0708_confornet_ckpt()
 _MDFA_QUERY = _REPO / "data" / "of3p_queries" / "confornets" / "mdfA.json"
 
 

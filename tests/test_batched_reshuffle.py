@@ -19,7 +19,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
 )
 
 from tests.test_replica_exchange import MockBias
-from tests.test_tps_loop import LoopFakeKernel, _always_reactive, _terminal_x_cv
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
 
 
 def _state(n_replicas: int, kernel: LoopFakeKernel):
@@ -57,7 +57,6 @@ def _run_reshuffle_round(n_replicas: int, *, seed: int = 0):
             kernel=kernel,
             cv_fn=_terminal_x_cv,
             exchange_interval=0,
-            reactivity_fn=_always_reactive,
             reshuffle_prob=1.0,
             rng=random.Random(seed),
             collect_replica0_interval=1,
@@ -108,7 +107,6 @@ def test_batched_reshuffle_host_reads_do_not_scale_with_replica_count(monkeypatc
                 kernel=kernel,
                 cv_fn=_terminal_x_cv,
                 exchange_interval=0,
-                reactivity_fn=_always_reactive,
                 reshuffle_prob=1.0,
                 rng=random.Random(0),
                 collect_replica0_interval=1,
