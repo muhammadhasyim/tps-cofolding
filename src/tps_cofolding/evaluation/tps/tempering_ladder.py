@@ -37,6 +37,23 @@ whose mean is ``-KL`` and whose variance is ``s^2 c^2 Q + \\tfrac{1}{2} D (1 - c
 exactly. Treating the weights as log-normal then gives the usual
 ``ESS/n = exp(-Var log W)``.
 
+Temperature ladders
+-------------------
+A thermal rung is written by its temperature factor ``beta``
+(``T = T0 / beta``) and drawn with the drift shift ``s(beta)``:
+``(c^2 beta - 1) / 2`` along the drift direction, ``-theta(beta)`` along the
+band-pass direction. Neighbours cost ``0.5 (ds)^2 Q``, and ``Q`` itself grows
+as the rungs heat, so rungs of equal cost are equally spaced in the length
+
+.. math::
+
+    L(\\beta) = \\int_\\beta^1 \\sqrt{Q(\\beta') / 2}\\;
+               \\left|\\frac{ds}{d\\beta'}\\right| d\\beta' ,
+
+with adjacent KL equal to ``(Delta L)^2``. :func:`plan_temperature_ladder`
+integrates it, from a measured table of ``Q(beta)`` or from the base-rung
+``Q`` and the harmonic growth law of the direction.
+
 References
 ----------
 Kullback & Leibler, *Ann. Math. Statist.* **22**, 79 (1951);
@@ -49,6 +66,11 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Sequence
 
+from tps_cofolding.evaluation.tps.tempering_theory import (
+    TILT_DIRECTIONS,
+    bandpass_amplitude,
+    thermal_drift_shift,
+)
 from tps_cofolding.physics.tilt import drift_shift_scale
 
 if TYPE_CHECKING:
@@ -57,16 +79,22 @@ if TYPE_CHECKING:
 __all__ = [
     "adjacent_rung_kl",
     "adjacent_score_rung_kl",
+    "adjacent_temperature_rung_kl",
     "effective_sample_fraction",
     "estimate_log_weight_variance",
     "estimate_tempering_kl",
     "n_rungs_for_score_span",
     "plan_score_ladder",
+    "plan_temperature_ladder",
     "plan_tempering_ladder",
     "quantize_ladder_taus",
     "score_rung_delta_gamma",
+    "temperature_ladder_quadratic",
     "tempering_kl",
 ]
+
+#: Points of the grid the ladder length is integrated on.
+_LENGTH_GRID = 2001
 
 
 def _variance_kl_per_dof(noise_scale: float) -> float:
@@ -443,3 +471,191 @@ def max_replica_for_path_penalty(
         else:
             break
     return best
+
+
+def _check_direction(direction: str, noise_scale: float) -> None:
+    if direction not in TILT_DIRECTIONS:
+        raise ValueError(
+            f"direction must be one of {sorted(TILT_DIRECTIONS)}; got {direction!r}",
+        )
+    if not math.isfinite(noise_scale) or noise_scale <= 0.0:
+        raise ValueError(f"noise_scale must be finite and positive; got {noise_scale}")
+    if direction == "bandpass" and abs(float(noise_scale) - 1.0) > 1e-12:
+        raise ValueError(
+            f"the band-pass direction is calibrated at noise_scale 1; got {noise_scale}",
+        )
+
+
+def _thermal_shift(beta: float, direction: str, noise_scale: float) -> float:
+    if direction == "bandpass":
+        return -bandpass_amplitude(beta)
+    return thermal_drift_shift(beta, noise_scale)
+
+
+def _quadratic_table(
+    quadratic: float | Sequence[tuple[float, float]],
+) -> list[tuple[float, float]] | None:
+    """Measured ``(beta, Q)`` pairs sorted by ``beta``; ``None`` for a number."""
+    if isinstance(quadratic, (int, float)):
+        if not math.isfinite(float(quadratic)) or float(quadratic) <= 0.0:
+            raise ValueError(f"quadratic must be finite and positive; got {quadratic}")
+        return None
+    table = sorted((float(beta), float(q)) for beta, q in quadratic)
+    if len(table) < 2:
+        raise ValueError("a measured quadratic table needs at least two (beta, Q) pairs")
+    for beta, q in table:
+        if beta <= 0.0 or not math.isfinite(q) or q <= 0.0:
+            raise ValueError(
+                f"measured quadratic must be positive at positive beta; got Q({beta}) = {q}",
+            )
+    return table
+
+
+def temperature_ladder_quadratic(
+    beta: float,
+    quadratic: float | Sequence[tuple[float, float]],
+    *,
+    direction: str = "drift",
+) -> float:
+    """Path quadratic ``Q`` of a rung at temperature factor ``beta``.
+
+    Parameters
+    ----------
+    beta :
+        Temperature factor of the rung, ``T = T0 / beta``.
+    quadratic :
+        Either ``(beta, Q)`` pairs measured on a ladder, interpolated
+        linearly in ``beta``, or the base-rung ``Q`` alone. A lone number
+        grows by the harmonic law of the direction: the drift direction is
+        the noised state itself, hotter by ``1 / beta``, so
+        ``Q = Q1 / beta``; the band-pass direction sees a mode while it is
+        being heated, ``Q = Q1 (1 / beta - 1) / theta(beta)``.
+    direction :
+        ``"drift"`` or ``"bandpass"``; only used for a lone number.
+    """
+    b = float(beta)
+    if b <= 0.0:
+        raise ValueError(f"beta must be positive; got {beta}")
+    table = _quadratic_table(quadratic)
+    if table is None:
+        base = float(quadratic)  # type: ignore[arg-type]
+        if direction == "bandpass":
+            theta = bandpass_amplitude(b)
+            return base if abs(theta) < 1e-9 else base * (1.0 / b - 1.0) / theta
+        return base / b
+    if not (table[0][0] - 1e-12 <= b <= table[-1][0] + 1e-12):
+        raise ValueError(
+            f"beta {b:g} is outside the measured range "
+            f"[{table[0][0]:g}, {table[-1][0]:g}]",
+        )
+    for (b_lo, q_lo), (b_hi, q_hi) in zip(table, table[1:], strict=False):
+        if b <= b_hi:
+            if b_hi == b_lo:
+                return q_hi
+            weight = (b - b_lo) / (b_hi - b_lo)
+            return q_lo + min(max(weight, 0.0), 1.0) * (q_hi - q_lo)
+    return table[-1][1]
+
+
+def adjacent_temperature_rung_kl(
+    beta_cold: float,
+    beta_hot: float,
+    quadratic: float | Sequence[tuple[float, float]],
+    *,
+    direction: str = "drift",
+    noise_scale: float = 1.0,
+) -> float:
+    """KL between two thermal rungs, in nats, averaged over its two orders.
+
+    ``0.5 (s_cold - s_hot)^2 Q`` with ``Q`` the mean of the two rungs' own:
+    each order of the divergence is taken under one of the two laws.
+    """
+    _check_direction(direction, float(noise_scale))
+    delta = _thermal_shift(float(beta_cold), direction, float(noise_scale)) - _thermal_shift(
+        float(beta_hot), direction, float(noise_scale),
+    )
+    mean_q = 0.5 * (
+        temperature_ladder_quadratic(beta_cold, quadratic, direction=direction)
+        + temperature_ladder_quadratic(beta_hot, quadratic, direction=direction)
+    )
+    return 0.5 * delta * delta * mean_q
+
+
+def plan_temperature_ladder(
+    *,
+    t_max: float,
+    quadratic: float | Sequence[tuple[float, float]],
+    target_kl: float = 1.0,
+    n_rungs: int | None = None,
+    direction: str = "drift",
+    noise_scale: float = 1.0,
+) -> tuple[float, ...]:
+    """Temperature factors from 1 to ``1 / t_max`` with neighbours of equal cost.
+
+    Parameters
+    ----------
+    t_max :
+        Temperature of the last rung over the model's own, ``T_max / T0``.
+        Above 1 the ladder heats; below 1 it cools.
+    quadratic :
+        Path quadratic ``Q`` of the tilt direction the ladder runs, gate
+        included: the base-rung value, or measured ``(beta, Q)`` pairs that
+        reach ``1 / t_max``. See :func:`temperature_ladder_quadratic`.
+    target_kl :
+        Adjacent KL in nats; sets the rung count unless ``n_rungs`` is given.
+    n_rungs :
+        Rung count to spread the span over instead.
+    direction, noise_scale :
+        Tilt direction and the rungs' common noise scale ``c``.
+
+    Returns
+    -------
+    tuple of float
+        ``beta_scale`` of each rung, the base rung first.
+    """
+    if not math.isfinite(t_max) or t_max <= 0.0:
+        raise ValueError(f"t_max must be finite and positive; got {t_max}")
+    if not math.isfinite(target_kl) or target_kl <= 0.0:
+        raise ValueError(f"target_kl must be finite and positive; got {target_kl}")
+    if n_rungs is not None and int(n_rungs) < 2:
+        raise ValueError(f"n_rungs must be >= 2; got {n_rungs}")
+    _check_direction(direction, float(noise_scale))
+    table = _quadratic_table(quadratic)
+    beta_end = 1.0 / float(t_max)
+    if abs(beta_end - 1.0) < 1e-12:
+        return (1.0,)
+    if table is not None and not (
+        table[0][0] - 1e-12 <= min(1.0, beta_end) and max(1.0, beta_end) <= table[-1][0] + 1e-12
+    ):
+        raise ValueError(
+            f"the measured quadratic covers beta in [{table[0][0]:g}, {table[-1][0]:g}] "
+            f"and does not reach both 1 and 1 / t_max = {beta_end:g}",
+        )
+
+    betas = [
+        1.0 + (beta_end - 1.0) * i / float(_LENGTH_GRID - 1) for i in range(_LENGTH_GRID)
+    ]
+    shifts = [_thermal_shift(b, direction, float(noise_scale)) for b in betas]
+    costs = [temperature_ladder_quadratic(b, quadratic, direction=direction) for b in betas]
+    length = [0.0]
+    for k in range(_LENGTH_GRID - 1):
+        mean_q = 0.5 * (costs[k] + costs[k + 1])
+        length.append(length[-1] + math.sqrt(0.5 * mean_q) * abs(shifts[k + 1] - shifts[k]))
+    total = length[-1]
+    n = (
+        int(n_rungs)
+        if n_rungs is not None
+        else 1 + max(1, math.ceil(total / math.sqrt(float(target_kl)) - 1e-9))
+    )
+
+    ladder = [1.0]
+    k = 0
+    for i in range(1, n - 1):
+        wanted = total * i / float(n - 1)
+        while length[k + 1] < wanted:
+            k += 1
+        span = length[k + 1] - length[k]
+        weight = 0.0 if span <= 0.0 else (wanted - length[k]) / span
+        ladder.append(betas[k] + weight * (betas[k + 1] - betas[k]))
+    ladder.append(beta_end)
+    return tuple(ladder)

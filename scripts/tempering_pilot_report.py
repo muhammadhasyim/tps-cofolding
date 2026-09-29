@@ -125,7 +125,10 @@ def _mark(gate: dict[str, Any]) -> str:
 
 
 def print_table(cells: list[dict[str, Any]], control: dict[str, Any] | None, verdict: dict) -> None:
-    header = f"{'cell':<48}" + "".join(f"{name:>10}" for name in GATES) + f"{'rungs':>7}"
+    header = (
+        f"{'cell':<48}" + "".join(f"{name:>10}" for name in GATES)
+        + f"{'rungs':>7}{'T keep':>8}"
+    )
     print(header)
     for cell in cells:
         if cell["status"] != "evaluated":
@@ -133,7 +136,8 @@ def print_table(cells: list[dict[str, Any]], control: dict[str, Any] | None, ver
             continue
         marks = "".join(f"{_mark(cell['gates'][name]):>10}" for name in GATES)
         rungs = "-" if cell["implied_rungs"] is None else str(cell["implied_rungs"])
-        print(f"{cell['name']:<48}{marks}{rungs:>7}")
+        keep = "-" if cell["t_keep"] is None else f"{cell['t_keep']:.2f}"
+        print(f"{cell['name']:<48}{marks}{rungs:>7}{keep:>8}")
     for cell in cells:
         for name in cell.get("failed", []) + cell.get("incomplete", []):
             print(f"  {cell['name']} {name}: {cell['gates'][name]['detail']}")
@@ -146,6 +150,10 @@ def print_table(cells: list[dict[str, Any]], control: dict[str, Any] | None, ver
     )
     print(f"smallest passing floor on {', '.join(verdict['targets'])} -> {floors}")
     print(f"decision: {verdict['direction']} ({verdict['reason']})")
+    print(
+        "rungs: ladder rungs the cell's own tilt needs to its hot end; "
+        "T keep: hottest T / T0 that holds lDDT within 0.05 of the base rung",
+    )
     if verdict["targets_not_run"]:
         print(f"provisional: no cell was run on {', '.join(verdict['targets_not_run'])}")
 

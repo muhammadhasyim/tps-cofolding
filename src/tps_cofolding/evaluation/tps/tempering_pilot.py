@@ -19,6 +19,11 @@ smallest floor that passes every gate on every target; the band-pass
 direction replaces the drift direction if it also passes and needs at most
 half the rungs on every target.
 
+The gates judge rungs with temperature factors in ``[beta_min, 1.25]``. A
+cell whose hottest judged rung melts fails P4 at any floor; ``t_keep``, the
+hottest temperature that still holds the fold, is reported with every cell
+so the gates can be rerun on the ladder that is actually of use.
+
 The functions read the JSON written by ``scripts/tempering_thermometer.py``
 (``shell.json``, ``structure.json``, ``model.json``) and by
 ``scripts/amaro_boltzmann_report.py``. A gate whose report is missing is
@@ -34,6 +39,7 @@ from dataclasses import asdict, dataclass
 from statistics import median
 from typing import Any
 
+from tps_cofolding.evaluation.tps.stochastic_heun_ladder import choose_t_max_from_melting
 from tps_cofolding.evaluation.tps.tempering_theory import floor_gate_temperature
 
 __all__ = [
@@ -43,6 +49,7 @@ __all__ = [
     "Gate",
     "decide",
     "evaluate_cell",
+    "fold_kept_up_to",
     "gate_applied_shift",
     "gate_base_reads_one",
     "gate_fold",
@@ -357,6 +364,27 @@ def gate_fold(
     return Gate("P4", value <= bound, value, bound, f"lDDT drop, worst at {where}")
 
 
+def fold_kept_up_to(
+    structure: Mapping[str, Any] | None,
+    *,
+    bound: float = 0.05,
+) -> float | None:
+    """Hottest temperature, over the model's own, that keeps lDDT within ``bound``.
+
+    1 when the first heated rung already melts, ``None`` without a report.
+    """
+    rows = [
+        row for row in (structure or {}).get("rungs", [])
+        if row.get("lddt_drop") is not None and math.isfinite(float(row["lddt_drop"]))
+    ]
+    if not rows:
+        return None
+    try:
+        return choose_t_max_from_melting(rows, max_drop=bound)
+    except ValueError:
+        return 1.0
+
+
 def evaluate_cell(
     shell: Mapping[str, Any],
     structure: Mapping[str, Any] | None = None,
@@ -382,6 +410,7 @@ def evaluate_cell(
         "failed": [gate.name for gate in gates if gate.passed is False],
         "incomplete": [gate.name for gate in gates if gate.passed is None],
         "passed": all(gate.passed is True for gate in gates),
+        "t_keep": fold_kept_up_to(structure),
         "implied_rungs": implied.get("cell_tilt"),
         "path_quadratic": implied.get("cell_tilt_quadratic"),
         "beta_hot": implied.get("beta_hot"),

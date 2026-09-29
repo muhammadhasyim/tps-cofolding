@@ -494,3 +494,18 @@ def test_stiff_geometry_is_not_measured_when_the_structures_have_no_bonds() -> N
         row["bond_variance_ratio"] = float("nan")
         row["angle_variance_ratio"] = float("nan")
     assert gate_stiff_geometry(_shell(), structure, None).passed is None
+
+
+def test_a_cell_reports_how_hot_it_keeps_its_fold() -> None:
+    """P4 fails a cell whose hottest judged rung melts; the ladder top that
+    would still hold is what to rerun the gates with."""
+    structure = _structure()
+    assert evaluate_cell(_shell(), structure)["t_keep"] == pytest.approx(1.0 / 0.6)
+    _hot(structure)["lddt_drop"] = 0.3
+    cell = evaluate_cell(_shell(), structure)
+    assert cell["gates"]["P4"]["passed"] is False
+    assert cell["t_keep"] == pytest.approx(1.0 / 0.8)
+    for row in structure["rungs"]:
+        row["lddt_drop"] = 0.3
+    assert evaluate_cell(_shell(), structure)["t_keep"] == 1.0
+    assert evaluate_cell(_shell(), None)["t_keep"] is None
