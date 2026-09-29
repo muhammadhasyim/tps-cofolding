@@ -34,6 +34,7 @@ __all__ = [
     "TILT_DIRECTIONS",
     "TILT_PLACEMENTS",
     "bandpass_amplitude",
+    "bandpass_temperature",
     "beta_from_drift_multiplier",
     "continuum_temperature",
     "floor_gate_temperature",
@@ -91,6 +92,18 @@ def continuum_temperature(shift: float, noise_scale: float = 1.0) -> float:
             f"shift={shift} removes the whole thermostat drift; temperature diverges",
         )
     return c * c / denom
+
+
+def bandpass_temperature(theta: float) -> float:
+    """Temperature factor ``(e^{2 theta} - 1) / (2 theta)`` of a resolved mode.
+
+    Inverse of :func:`bandpass_amplitude`: a mode softer than every gated
+    noise level ends at this multiple of its untempered variance.
+    """
+    x = 2.0 * float(theta)
+    if abs(x) < 1e-6:
+        return 1.0 + 0.5 * x + x * x / 6.0
+    return math.expm1(x) / x
 
 
 def bandpass_amplitude(beta: float) -> float:

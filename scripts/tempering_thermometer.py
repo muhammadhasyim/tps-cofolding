@@ -22,7 +22,7 @@ Three subcommands, all read-only on the cell except for ``<cell>/thermometry``:
 
 A rung written the legacy way carries no ``beta_scale``; it is derived from
 its drift multiplier, so legacy ``score_scale = 0.85`` is reported as
-``beta_scale = 0.70``.
+``beta_scale = 0.70``. In a band-pass cell it is derived from the amplitude.
 
 Examples
 --------
@@ -88,6 +88,7 @@ class Rung:
     score_scale: float
     noise_scale: float
     configured_beta: float | None
+    direction: str = "drift"
     paths: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -100,7 +101,20 @@ class Rung:
     def beta_scale(self) -> float:
         if self.configured_beta is not None:
             return float(self.configured_beta)
+        if self.direction == "bandpass":
+            return 1.0 / theory.bandpass_temperature(-self.shift)
         return theory.beta_from_drift_multiplier(self.score_scale, self.noise_scale)
+
+    @property
+    def target_temperature(self) -> float | None:
+        """Temperature factor of a fully heated mode; ``None`` if it diverges."""
+        if self.configured_beta is not None:
+            return 1.0 / float(self.configured_beta)
+        if self.direction == "bandpass":
+            return theory.bandpass_temperature(-self.shift)
+        if 1.0 + 2.0 * self.shift <= 0.0:
+            return None
+        return theory.continuum_temperature(self.shift, self.noise_scale)
 
     @property
     def is_base(self) -> bool:
@@ -141,7 +155,12 @@ def load_compatibility(checkpoint: Path) -> dict[str, Any]:
     return dict(json.loads(manifest.read_text()).get("compatibility") or {})
 
 
-def group_rungs(replicas: list[dict[str, Any]]) -> list[Rung]:
+def tilt_direction(compat: dict[str, Any]) -> str:
+    """Tilt direction the cell ran; manifests written before it existed are drift."""
+    return str(compat.get("tempering_direction") or "drift")
+
+
+def group_rungs(replicas: list[dict[str, Any]], direction: str = "drift") -> list[Rung]:
     """Group paths by rung, base rung first, then by falling ``beta_scale``."""
     rungs: dict[tuple[float, float], Rung] = {}
     for rep in replicas:
@@ -156,6 +175,7 @@ def group_rungs(replicas: list[dict[str, Any]]) -> list[Rung]:
                 score_scale=key[0],
                 noise_scale=key[1],
                 configured_beta=float(beta) if beta is not None else None,
+                direction=direction,
             )
         rungs[key].paths.append(rep)
     return sorted(rungs.values(), key=lambda r: (not r.is_base, -r.beta_scale))
@@ -295,6 +315,7 @@ def _theory_profile(
         "gate": gate,
         "placement": compat.get("tilt_placement") or "legacy_corrector",
         "integrator": integrator,
+        "direction": rung.direction,
     }
     hot = theory.harmonic_mode_temperature(
         sigmas, mode_variance, shift=rung.shift, noise_scale=rung.noise_scale, **kwargs,
@@ -309,7 +330,8 @@ def _theory_profile(
 def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     checkpoint = find_checkpoint(cell, args.checkpoint)
     compat = load_compatibility(checkpoint)
-    rungs = group_rungs(load_replicas(checkpoint))
+    direction = tilt_direction(compat)
+    rungs = group_rungs(load_replicas(checkpoint), direction)
     sigmas = [float(s) for s in torch.as_tensor(rungs[0].paths[0]["sigmas"]).tolist()]
     gate = step_gate(sigmas, compat)
     base_rungs = [r for r in rungs if r.is_base]
@@ -342,11 +364,7 @@ def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
             "noise_scale": rung.noise_scale,
             "shift": rung.shift,
             "n_paths": len(rung.paths),
-            "target_temperature": (
-                theory.continuum_temperature(rung.shift, rung.noise_scale)
-                if 1.0 + 2.0 * rung.shift > 0.0
-                else None
-            ),
+            "target_temperature": rung.target_temperature,
             "virial_temperature": _window_mean(virial_t, sigmas, lo, hi),
             "shell_temperature": _window_mean(shell_ratio[idx], sigmas, lo, hi),
             "theory_virial_temperature": _window_mean(theory_hot, sigmas, lo, hi),
@@ -377,12 +395,22 @@ def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
         )
         for edge in (1.0, 0.3, 0.1)
     }
+    # The tilt the cell ran, gate and direction included, priced on the base rung.
+    cell_quadratic = float(
+        np.mean([row["path_quadratic"] for row, r in zip(rows, rungs) if r.is_base]),
+    )
+    hot_shift = (
+        theory.bandpass_amplitude(args.beta_hot)
+        if direction == "bandpass"
+        else abs(theory.thermal_drift_shift(args.beta_hot))
+    )
     report = {
         "cell": str(cell),
         "checkpoint": checkpoint.name,
         "kernel_integrator": compat.get("kernel_integrator"),
         "tilt_placement": compat.get("tilt_placement"),
         "tempering_gate": compat.get("tempering_gate"),
+        "tempering_direction": direction,
         "schedule_power": compat.get("schedule_power"),
         "statistic_source": sources,
         "window": [lo, hi],
@@ -397,6 +425,14 @@ def shell_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
         "implied_rungs": {
             "beta_hot": float(args.beta_hot),
             "target_kl": float(args.target_kl),
+            "cell_tilt": (
+                thermometry.rungs_for_shift(
+                    cell_quadratic, shift=hot_shift, target_kl=args.target_kl,
+                )
+                if cell_quadratic > 0.0
+                else None
+            ),
+            "cell_tilt_quadratic": cell_quadratic,
             "thermal_drift": thermometry.implied_rung_count(
                 base_quadratic, beta_hot=args.beta_hot, target_kl=args.target_kl,
             ),
@@ -434,7 +470,7 @@ def _terminals(rung: Rung, max_samples: int | None = None) -> torch.Tensor:
 
 def structure_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     checkpoint = find_checkpoint(cell, args.checkpoint)
-    rungs = group_rungs(load_replicas(checkpoint))
+    rungs = group_rungs(load_replicas(checkpoint), tilt_direction(load_compatibility(checkpoint)))
     base_rungs = [r for r in rungs if r.is_base]
     if not base_rungs:
         raise ValueError(f"{cell} has no untempered rung to take the modes from")
@@ -496,7 +532,7 @@ def model_report(cell: Path, args: argparse.Namespace) -> dict[str, Any]:
     from tps_cofolding.evaluation.tps.studies.oneopes import load_campaign_yaml
 
     checkpoint = find_checkpoint(cell, args.checkpoint)
-    rungs = group_rungs(load_replicas(checkpoint))
+    rungs = group_rungs(load_replicas(checkpoint), tilt_direction(load_compatibility(checkpoint)))
     campaign = load_campaign_yaml(args.yaml)
     system = dict(campaign.get("system") or {})
     # The divergence is a small difference of large numbers; bf16 and compiled

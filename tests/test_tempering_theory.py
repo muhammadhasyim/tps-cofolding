@@ -13,6 +13,7 @@ import pytest
 
 from tps_cofolding.evaluation.tps.tempering_theory import (
     bandpass_amplitude,
+    bandpass_temperature,
     beta_from_drift_multiplier,
     continuum_temperature,
     floor_gate_temperature,
@@ -170,6 +171,14 @@ def test_bandpass_amplitude_solves_its_calibration_equation() -> None:
         assert math.expm1(2.0 * theta) / (2.0 * theta) == pytest.approx(1.0 / beta)
     assert bandpass_amplitude(1.0) == 0.0
     assert bandpass_amplitude(0.7) == pytest.approx(0.3377, abs=5e-4)
+
+
+def test_bandpass_temperature_is_the_inverse_of_the_amplitude() -> None:
+    assert bandpass_temperature(0.0) == 1.0
+    for beta in (1.25, 0.9, 0.7, 0.5):
+        assert bandpass_temperature(bandpass_amplitude(beta)) == pytest.approx(1.0 / beta)
+    # Small amplitudes must not lose digits to 0 / 0.
+    assert bandpass_temperature(1e-9) == pytest.approx(1.0 + 1e-9, abs=1e-12)
 
 
 @pytest.mark.parametrize("beta", [0.9, 0.7, 0.5])

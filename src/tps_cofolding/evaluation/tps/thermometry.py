@@ -45,6 +45,7 @@ __all__ = [
     "implied_rung_count",
     "mode_variance_ratio",
     "realized_drift_virial",
+    "rungs_for_shift",
     "shell_temperature_map",
     "stein_ratio",
     "virial_temperature",
@@ -211,14 +212,30 @@ def implied_rung_count(
     ``shift_per_unit * delta`` and in KL by ``0.5 (shift_per_unit delta)^2 Q``.
     A thermal drift rung has ``shift_per_unit = 1/2``; a legacy score rung 1.
     """
+    if shift_per_unit <= 0.0:
+        raise ValueError(f"shift_per_unit must be positive; got {shift_per_unit}")
+    return rungs_for_shift(
+        quadratic,
+        shift=float(shift_per_unit) * (1.0 - float(beta_hot)),
+        target_kl=target_kl,
+    )
+
+
+def rungs_for_shift(quadratic: float, *, shift: float, target_kl: float = 1.0) -> int:
+    """Rungs needed to reach drift shift ``shift`` at ``target_kl`` nats per rung.
+
+    Neighbours whose shifts differ by ``ds`` differ in KL by ``0.5 ds^2 Q``,
+    whatever the direction the shift multiplies; ``quadratic`` is the path
+    quadratic ``Q`` of that direction.
+    """
     if quadratic <= 0.0:
         raise ValueError(f"quadratic must be positive; got {quadratic}")
-    if target_kl <= 0.0 or shift_per_unit <= 0.0:
-        raise ValueError("target_kl and shift_per_unit must be positive")
-    span = abs(1.0 - float(beta_hot))
+    if target_kl <= 0.0:
+        raise ValueError(f"target_kl must be positive; got {target_kl}")
+    span = abs(float(shift))
     if span <= 0.0:
         return 1
-    spacing = math.sqrt(2.0 * float(target_kl) / float(quadratic)) / float(shift_per_unit)
+    spacing = math.sqrt(2.0 * float(target_kl) / float(quadratic))
     return 1 + math.ceil(span / spacing - 1e-12)
 
 

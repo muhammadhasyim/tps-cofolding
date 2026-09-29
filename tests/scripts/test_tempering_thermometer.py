@@ -23,7 +23,10 @@ from tps_cofolding.evaluation.tps.loop import batched_suffix_for_replica
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     _path_payload_from_replica_path,
 )
-from tps_cofolding.evaluation.tps.tempering_theory import thermal_drift_multiplier
+from tps_cofolding.evaluation.tps.tempering_theory import (
+    bandpass_amplitude,
+    thermal_drift_multiplier,
+)
 from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion
 
 REPO = Path(__file__).resolve().parents[2]
@@ -62,6 +65,7 @@ def _write_cell(
     record: bool = True,
     thermal: bool = True,
     n_steps: int = N_STEPS,
+    direction: str = "drift",
 ) -> Path:
     core = BoltzSamplerCore(
         GaussianPosteriorMockDiffusion(mode_variance=100.0),
@@ -72,11 +76,16 @@ def _write_cell(
     )
     core.build_schedule(n_steps)
     core.tempering_gate = gate
+    core.tempering_direction = direction
     kernel = BoltzHeunKernel(core, n_steps=n_steps, schedule_power=0.0)
     torch.manual_seed(11)
     replicas = []
     for group, beta in enumerate(BETAS):
-        score_scale = thermal_drift_multiplier(beta)
+        score_scale = (
+            1.0 - bandpass_amplitude(beta)
+            if direction == "bandpass"
+            else thermal_drift_multiplier(beta)
+        )
         batched = kernel.generate_path(batch_size=WALKERS, score_scale=score_scale)
         for walker in range(WALKERS):
             payload = _path_payload_from_replica_path(
@@ -107,6 +116,7 @@ def _write_cell(
             "schedule_power": None if gate is not None else 0.0,
             "tilt_placement": "innovation",
             "tempering_gate": None if gate is None else gate.canonical_dict(),
+            "tempering_direction": None if direction == "drift" else direction,
         },
     }
     (ckpt / "manifest.json").write_text(json.dumps(manifest))
@@ -198,6 +208,64 @@ def test_gated_cell_still_reports_the_shell_below_the_floor(script, tmp_path) ->
         hot["theory_virial_temperature"], rel=0.06,
     )
     assert 1.05 < hot["virial_temperature"] < 1.0 / 0.6 - 0.1
+
+
+def test_bandpass_cell_is_read_against_the_bandpass_law(script, tmp_path) -> None:
+    cell = _write_cell(tmp_path / "cell", direction="bandpass", n_steps=96)
+    script.main(["shell", str(cell), "--window", "0.3", "3", *OVERLAY])
+    report = json.loads((cell / "thermometry" / "shell.json").read_text())
+    assert report["tempering_direction"] == "bandpass"
+    for beta in BETAS:
+        rung = _rung(report, beta)
+        assert rung["shift"] == pytest.approx(-bandpass_amplitude(beta))
+        assert rung["target_temperature"] == pytest.approx(1.0 / beta)
+        # The mode has rms 10, so below sigma = 3 it is resolved and reads 1/beta.
+        assert rung["virial_temperature"] == pytest.approx(1.0 / beta, rel=0.06)
+        assert rung["virial_temperature"] == pytest.approx(
+            rung["theory_virial_temperature"], rel=0.05,
+        )
+
+
+def test_bandpass_leaves_the_noise_dominated_shell_at_nominal(script, tmp_path) -> None:
+    cell = _write_cell(tmp_path / "cell", direction="bandpass", n_steps=96)
+    script.main(["shell", str(cell), "--window", "60", "300", *OVERLAY])
+    report = json.loads((cell / "thermometry" / "shell.json").read_text())
+    hot = _rung(report, 0.6)
+    assert hot["shell_temperature"] == pytest.approx(1.0, abs=0.06)
+    assert hot["shell_temperature"] == pytest.approx(
+        hot["theory_shell_temperature"], rel=0.05,
+    )
+
+
+def test_bandpass_rung_without_a_recorded_beta_is_relabelled_by_amplitude(
+    script, tmp_path,
+) -> None:
+    cell = _write_cell(tmp_path / "cell", direction="bandpass", thermal=False)
+    script.main(["shell", str(cell), *OVERLAY])
+    report = json.loads((cell / "thermometry" / "shell.json").read_text())
+    assert [r["beta_scale"] for r in report["rungs"]] == pytest.approx(list(BETAS))
+    assert not any(r["beta_scale_configured"] for r in report["rungs"])
+
+
+def test_implied_rungs_price_the_tilt_the_cell_ran(script, tmp_path) -> None:
+    beta_hot, target = 0.6, 0.05
+    flags = ["--beta-hot", str(beta_hot), "--target-kl", str(target), *OVERLAY]
+    counts = {}
+    for direction in ("drift", "bandpass"):
+        cell = _write_cell(tmp_path / direction, direction=direction)
+        script.main(["shell", str(cell), *flags])
+        report = json.loads((cell / "thermometry" / "shell.json").read_text())
+        quadratic = _rung(report, 1.0)["path_quadratic"]
+        span = bandpass_amplitude(beta_hot) if direction == "bandpass" else 0.5 * (1 - beta_hot)
+        spacing = np.sqrt(2.0 * target / quadratic)
+        implied = report["implied_rungs"]
+        assert implied["cell_tilt"] == 1 + int(np.ceil(span / spacing - 1e-12))
+        assert implied["cell_tilt_quadratic"] == pytest.approx(quadratic)
+        counts[direction] = implied
+    assert counts["drift"]["cell_tilt"] == counts["drift"]["thermal_drift"]
+    # The band-pass direction costs about 1/2 per resolved mode; the drift
+    # direction costs ln(tau_max / a), here 5.5, at under half the shift.
+    assert counts["bandpass"]["cell_tilt"] < counts["drift"]["cell_tilt"]
 
 
 def test_older_checkpoints_fall_back_to_the_stored_path(script, tmp_path) -> None:

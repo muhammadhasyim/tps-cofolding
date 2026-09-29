@@ -25,6 +25,7 @@ from tps_cofolding.evaluation.tps.thermometry import (
     implied_rung_count,
     mode_variance_ratio,
     realized_drift_virial,
+    rungs_for_shift,
     shell_temperature_map,
     stein_ratio,
     virial_temperature,
@@ -169,6 +170,21 @@ def test_implied_rung_count_follows_the_kl_budget() -> None:
         quadratic, beta_hot=0.85, target_kl=target_kl, shift_per_unit=1.0,
     ) == 1 + math.ceil(0.15 / math.sqrt(2.0 * target_kl / quadratic))
     assert implied_rung_count(quadratic, beta_hot=1.0) == 1
+
+
+def test_rungs_for_shift_spaces_neighbours_by_the_kl_budget() -> None:
+    # Neighbours a shift ds apart cost 0.5 ds^2 Q, so ds = sqrt(2 K / Q) = 0.1.
+    assert rungs_for_shift(200.0, shift=0.2, target_kl=1.0) == 3
+    assert rungs_for_shift(200.0, shift=-0.2, target_kl=1.0) == 3
+    assert rungs_for_shift(200.0, shift=0.25, target_kl=1.0) == 4
+    assert rungs_for_shift(200.0, shift=0.0) == 1
+    assert rungs_for_shift(2.0e5, shift=0.15, target_kl=1.0) == implied_rung_count(
+        2.0e5, beta_hot=0.7, target_kl=1.0,
+    )
+    with pytest.raises(ValueError, match="quadratic"):
+        rungs_for_shift(0.0, shift=0.2)
+    with pytest.raises(ValueError, match="target_kl"):
+        rungs_for_shift(10.0, shift=0.2, target_kl=0.0)
 
 
 @pytest.mark.parametrize("sigma_probe", [3.0, 10.0, 30.0])
