@@ -25,7 +25,7 @@ from tps_cofolding.backends.boltz.stochastic_heun import (
     reverse_sde_step_variance,
 )
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.physics.tilt import as_scale_tensor, log_rn_increment
+from tps_cofolding.physics.tilt import as_scale_tensor, drift_shift_scale, log_rn_increment
 
 if TYPE_CHECKING:
     from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
@@ -304,8 +304,20 @@ class BoltzHeunKernel:
                 )
 
             guide_log_rn = log_rn_increment(u, dW, q_eff).to(dtype=torch.float64)
+            tilt_meta: dict[str, Any] = {}
+            if core.record_tilt_direction:
+                tilt_meta = {
+                    "tilt_dir": step.d_k.detach(),
+                    "tilt_shift": drift_shift_scale(
+                        score_scale=as_scale_tensor(
+                            score_scale, batch=batch, like=linear,
+                        ),
+                        noise_scale=c.to(dtype=linear.dtype),
+                    ).detach(),
+                }
             meta_list.append(
                 {
+                    **tilt_meta,
                     "sigma_tm": sigma_k,
                     "sigma_t": sigma_kp1,
                     "t_hat": sigma_k,

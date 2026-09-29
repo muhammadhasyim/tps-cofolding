@@ -107,6 +107,41 @@ def resolve_tilt_placement(campaign_cfg: dict[str, Any] | None) -> str:
     return normalize_tilt_placement(adjoint.get("tilt_placement"))
 
 
+def campaign_has_tempered_rungs(campaign_cfg: dict[str, Any] | None) -> bool:
+    """Whether any rung of ``replicas.configs`` moves the sampler off the base law."""
+    block = (campaign_cfg or {}).get("replicas") or {}
+    configs = block.get("configs", block.get("replicas")) or []
+    for item in configs:
+        for key in ("score_scale", "noise_scale", "beta_scale"):
+            value = (item or {}).get(key)
+            if value is not None and abs(float(value) - 1.0) > 1e-15:
+                return True
+    return False
+
+
+def enable_tilt_recording(campaign_cfg: dict[str, Any] | None, *targets: Any) -> bool:
+    """Record per-step tilt directions on ``targets`` for a tempered ladder.
+
+    A path that a swap moves to another rung has to be re-standardized before
+    pCN refreshes its noise, and that needs the direction each step was drawn
+    against. The directions cost one more trajectory-sized tensor per path, so
+    untempered campaigns leave them off.
+
+    ``targets`` may be sampler cores, kernels, or layout wrappers holding the
+    kernel as ``inner``; ``None`` entries are skipped.
+    """
+    record = campaign_has_tempered_rungs(campaign_cfg)
+    for target in targets:
+        for obj in (target, getattr(target, "inner", None)):
+            if obj is None:
+                continue
+            if hasattr(obj, "record_tilt_direction"):
+                obj.record_tilt_direction = record
+            if hasattr(obj, "_record_tilt_direction"):
+                obj._record_tilt_direction = record
+    return record
+
+
 def resolve_tempering_bounds(
     campaign_cfg: dict[str, Any] | None,
 ) -> tuple[float | None, float | None]:
@@ -439,6 +474,7 @@ def build_live_protenix_score_tempering_kernel(
         kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
     if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
         kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    enable_tilt_recording(campaign_cfg, kernel)
     context = {
         "session": session,
         "integrator": "reverse_sde_euler",
@@ -609,6 +645,7 @@ def build_live_of3p_score_tempering_kernel(
             target._sigma_tempering_min = validate_tempering_bound(
                 "adjoint_sde.tempering_sigma_min", sigma_tempering_min,
             )
+    enable_tilt_recording(campaign_cfg, kernel)
     # Read the live wrapper rather than the config: the cache can be requested
     # and still not built (e.g. a loader path that bypasses it).
     session_core = getattr(getattr(session, "bundle", None), "core", None) or getattr(
@@ -982,6 +1019,7 @@ def build_live_boltz_score_tempering_kernel(
             session.bundle.core.sampling_solver = "stochastic_heun"
             session.bundle.core.tilt_placement = resolve_tilt_placement(campaign_cfg)
             base_context["tilt_placement"] = session.bundle.core.tilt_placement
+            enable_tilt_recording(campaign_cfg, session.bundle.core)
         kernel = BoltzHeunKernel(
             session.bundle.core,
             n_steps=resolved_steps,

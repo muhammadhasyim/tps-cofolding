@@ -2719,34 +2719,50 @@ def _batched_pcn_step_eps_overrides(
     pcn_config: Any,
     rng: random.Random,
 ) -> list[torch.Tensor]:
-    """Per-suffix-step batched ``step_eps`` overrides for cross-replica pCN."""
+    """Per-suffix-step batched ``step_eps`` overrides for cross-replica pCN.
+
+    Each replica's stored noise is first re-standardized against the rung that
+    holds it now -- the rung the batched suffix is about to be drawn on -- so a
+    path that arrived by a swap is refreshed in its holder's latents.
+    """
     from tps_cofolding.evaluation.tps.pcn import (
         PCNConfig,
         pcn_refresh_step,
+        rung_base_draws,
     )
 
     cfg = pcn_config if pcn_config is not None else PCNConfig()
     L = replicas[0].path.n_steps
-    overrides: list[torch.Tensor] = []
-    for m in range(int(shoot_index), L):
-        missing = any(
-            rep.path.step_eps is None or rep.path.step_noise_var is None
-            for rep in replicas
+    if any(
+        rep.path.step_eps is None or rep.path.step_noise_var is None
+        for rep in replicas
+    ):
+        raise ValueError("batched pCN requires step_eps on every replica path")
+    k = int(shoot_index)
+    held = [
+        rung_base_draws(
+            rep.path,
+            shift=drift_shift_scale(
+                score_scale=float(rep.config.score_scale),
+                noise_scale=float(rep.config.noise_scale),
+            ),
+            noise_scale=float(rep.config.noise_scale),
+            start_step=k,
         )
-        if missing:
-            raise ValueError("batched pCN requires step_eps on every replica path")
+        for rep in replicas
+    ]
+    overrides: list[torch.Tensor] = []
+    for m in range(k, L):
         q_stack = torch.stack(
             [rep.path.step_noise_var[m] for rep in replicas],  # type: ignore[index]
         )
         record_host_read("pcn.q", 1)
         q_list = [float(v) for v in q_stack.detach().reshape(-1).cpu().tolist()]
         rows: list[torch.Tensor] = []
-        for idx, rep in enumerate(replicas):
-            step_eps = rep.path.step_eps
-            assert step_eps is not None
+        for idx in range(len(replicas)):
             rows.append(
                 pcn_refresh_step(
-                    step_eps[m],
+                    held[idx][m - k],
                     float(cfg.rho),
                     q_list[idx],
                     rng=rng,

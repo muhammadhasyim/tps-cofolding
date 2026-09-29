@@ -27,7 +27,7 @@ from tps_cofolding.physics.bias.introspection import (
     as_composite_kernel_expanded_bias,
     as_expanded_score_pt_bias,
 )
-from tps_cofolding.physics.tilt import PathStatSums
+from tps_cofolding.physics.tilt import PathStatSums, drift_shift_scale
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,9 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_eps_quadratic=_slice_stat(suffix.step_eps_quadratic),
         step_noise_dof=_slice_stat(suffix.step_noise_dof),
         step_tilt_logw=tilt,
+        step_tilt_dir=_slice_batch_dim(suffix.step_tilt_dir, batch_dim=1),
+        step_tilt_shift=_slice_stat(suffix.step_tilt_shift),
+        step_noise_scale=_slice_stat(suffix.step_noise_scale),
     )
 
 
@@ -184,6 +187,9 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
         ),
         step_noise_dof=_cat_stat([path.step_noise_dof for path in paths], batches),
         step_tilt_logw=_cat_stat([path.step_tilt_logw for path in paths], batches),
+        step_tilt_dir=_cat_batch_dim([path.step_tilt_dir for path in paths], batch_dim=1),
+        step_tilt_shift=_cat_stat([path.step_tilt_shift for path in paths], batches),
+        step_noise_scale=_cat_stat([path.step_noise_scale for path in paths], batches),
     )
 
 
@@ -274,6 +280,60 @@ def _zeros_step_stat(
     if like is not None and like.ndim == 2:
         return torch.zeros(n, int(like.shape[1]), dtype=torch.float64, device=device)
     return torch.zeros(n, dtype=torch.float64, device=device)
+
+
+def _unknown_step_stat(
+    n: int,
+    like: torch.Tensor | None,
+    *,
+    device: torch.device,
+) -> torch.Tensor:
+    """NaN per-step tags: the rung that drew these steps was not recorded."""
+    return torch.full_like(_zeros_step_stat(n, like, device=device), float("nan"))
+
+
+def _splice_tilt_fields(
+    prefix: TPSPath,
+    suffix: TPSPath,
+    k: int,
+    *,
+    frame: torch.Tensor,
+) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+    """Splice ``(step_tilt_dir, step_tilt_shift, step_noise_scale)``.
+
+    A side that carries no tilt fields (an older path, or a move that does not
+    record them) contributes steps of unknown rung, which re-standardization
+    then leaves as stored.
+    """
+    if prefix.step_tilt_dir is None and suffix.step_tilt_dir is None:
+        return None, None, None
+    device = frame.device
+    n_suff = max(0, int(suffix.trajectory.shape[0]) - 1)
+    pref_shift = prefix.step_tilt_shift
+    suff_shift = suffix.step_tilt_shift
+    if prefix.step_tilt_dir is None:
+        pref_dir = frame.new_zeros((k, *frame.shape))
+        pref_shift = _unknown_step_stat(k, suff_shift, device=device)
+        pref_noise = _unknown_step_stat(k, suff_shift, device=device)
+    else:
+        assert pref_shift is not None and prefix.step_noise_scale is not None
+        pref_dir = prefix.step_tilt_dir[:k].to(device=device, dtype=frame.dtype)
+        pref_shift = pref_shift[:k].to(device=device, dtype=torch.float64)
+        pref_noise = prefix.step_noise_scale[:k].to(device=device, dtype=torch.float64)
+    if suffix.step_tilt_dir is None:
+        suff_dir = frame.new_zeros((n_suff, *frame.shape))
+        suff_shift = _unknown_step_stat(n_suff, pref_shift, device=device)
+        suff_noise = _unknown_step_stat(n_suff, pref_shift, device=device)
+    else:
+        assert suff_shift is not None and suffix.step_noise_scale is not None
+        suff_dir = suffix.step_tilt_dir.to(device=device, dtype=frame.dtype)
+        suff_shift = suff_shift.to(device=device, dtype=torch.float64)
+        suff_noise = suffix.step_noise_scale.to(device=device, dtype=torch.float64)
+    return (
+        torch.cat([pref_dir, suff_dir], dim=0),
+        _cat_step_stats(pref_shift, suff_shift),
+        _cat_step_stats(pref_noise, suff_noise),
+    )
 
 
 def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
@@ -400,6 +460,9 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         else:
             suff_t = suff_t.to(device=device, dtype=torch.float64)
         step_tilt_logw = _cat_step_stats(pref_t, suff_t)
+    step_tilt_dir, step_tilt_shift, step_noise_scale = _splice_tilt_fields(
+        prefix, suffix, k, frame=trajectory[0],
+    )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -414,6 +477,9 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_eps_quadratic=step_eps_quadratic,
         step_noise_dof=step_noise_dof,
         step_tilt_logw=step_tilt_logw,
+        step_tilt_dir=step_tilt_dir,
+        step_tilt_shift=step_tilt_shift,
+        step_noise_scale=step_noise_scale,
     )
 
 
@@ -824,6 +890,7 @@ def tps_step(
                     pcn_refresh_initial,
                     pcn_refresh_suffix,
                     resolve_kernel_initial_sigma,
+                    rung_base_draws,
                 )
 
                 if current_path.step_eps is None or current_path.step_noise_var is None:
@@ -841,8 +908,17 @@ def tps_step(
                             resolve_kernel_initial_sigma(kernel),
                             rng=rng,
                         )
+                    # The path may have been drawn on another rung; refresh
+                    # its noise as this rung sees it.
                     step_eps_override = pcn_refresh_suffix(
-                        current_path.step_eps,
+                        rung_base_draws(
+                            current_path,
+                            shift=drift_shift_scale(
+                                score_scale=float(score_scale),
+                                noise_scale=float(noise_scale),
+                            ),
+                            noise_scale=float(noise_scale),
+                        ),
                         current_path.step_noise_var,
                         float(cfg.rho),
                         shoot_index=k,

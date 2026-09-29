@@ -28,7 +28,12 @@ from typing import Any
 
 import torch
 
+from typing import TYPE_CHECKING
+
 from tps_cofolding.evaluation.tps.kernel import assert_standardized_base_draw
+
+if TYPE_CHECKING:
+    from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 __all__ = [
     "PCN_MOVE_KIND",
@@ -43,6 +48,7 @@ __all__ = [
     "pcn_refresh_suffix",
     "reject_legacy_tube_keys",
     "resolve_kernel_initial_sigma",
+    "rung_base_draws",
 ]
 
 PCN_MOVE_KIND = "pcn"
@@ -244,6 +250,84 @@ def pcn_refresh_initial(
         return sig * out
     coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
     return rho_f * x0 + coeff * sig * out
+
+
+def _per_step_scale(
+    value: torch.Tensor, like: torch.Tensor,
+) -> torch.Tensor:
+    """``(L,)`` or ``(L, B)`` per-step scalars broadcast onto ``(L, B, N, 3)``."""
+    t = value.to(device=like.device, dtype=torch.float64)
+    if t.ndim == 1:
+        return t.view(-1, 1, 1, 1)
+    return t.view(int(t.shape[0]), int(t.shape[1]), 1, 1)
+
+
+def _holder_scale(value: float | torch.Tensor, like: torch.Tensor) -> torch.Tensor:
+    """Scalar or ``(B,)`` holder-rung scalar broadcast onto ``(L, B, N, 3)``."""
+    if isinstance(value, torch.Tensor):
+        t = value.to(device=like.device, dtype=torch.float64).reshape(-1)
+        if int(t.numel()) not in (1, int(like.shape[1])):
+            raise ValueError(
+                f"holder rung has {int(t.numel())} entries; expected 1 or "
+                f"{int(like.shape[1])} walkers",
+            )
+        return t.view(1, -1, 1, 1)
+    return torch.tensor(float(value), dtype=torch.float64, device=like.device)
+
+
+def rung_base_draws(
+    path: "TPSPath",
+    *,
+    shift: float | torch.Tensor,
+    noise_scale: float | torch.Tensor,
+    start_step: int = 0,
+) -> torch.Tensor:
+    """Stored base draws re-standardized against the rung holding ``path``.
+
+    A step drawn on rung ``g`` realised ``s_g d + c_g eps``. Seen from the
+    holder rung ``(s_j, c_j)`` the same innovation has base draw
+
+        (c_g eps + (s_g - s_j) d) / c_j .
+
+    This is what pCN refreshes and what replay on the holder rung needs to
+    reproduce the path. Steps without a recorded direction, or whose drawing
+    rung is unknown, are returned as stored.
+
+    Parameters
+    ----------
+    path :
+        Path carrying ``step_eps`` and, when recorded, the tilt fields.
+    shift, noise_scale :
+        Drift shift ``s_j`` and noise scale ``c_j`` of the holder rung; scalars
+        or one value per walker.
+    start_step :
+        First step returned, e.g. the shoot index.
+
+    Returns
+    -------
+    Tensor
+        ``(L - start_step, B, N, 3)`` base draws with law ``N(0, q_k)`` under
+        the holder rung.
+    """
+    if path.step_eps is None:
+        raise ValueError("path has no stored step_eps to re-standardize")
+    k = int(start_step)
+    eps = path.step_eps[k:]
+    if path.step_tilt_dir is None:
+        return eps
+    assert path.step_tilt_shift is not None and path.step_noise_scale is not None
+    direction = path.step_tilt_dir[k:].to(device=eps.device, dtype=torch.float64)
+    shift_born = _per_step_scale(path.step_tilt_shift[k:], eps)
+    noise_born = _per_step_scale(path.step_noise_scale[k:], eps)
+    shift_now = _holder_scale(shift, eps)
+    noise_now = _holder_scale(noise_scale, eps)
+    known = torch.isfinite(shift_born) & torch.isfinite(noise_born)
+    converted = (
+        torch.nan_to_num(noise_born) * eps.to(dtype=torch.float64)
+        + (torch.nan_to_num(shift_born) - shift_now) * direction
+    ) / noise_now
+    out = torch.where(known, converted, eps.to(dtype=torch.float64))
+    return out.to(dtype=eps.dtype)
 
 
 def pcn_refresh_suffix(

@@ -277,6 +277,9 @@ def gather_batched_path(local: "TPSPath", *, n_replicas: int) -> "TPSPath":
         step_eps_quadratic=_gather_opt(local.step_eps_quadratic),
         step_noise_dof=_gather_opt(local.step_noise_dof),
         step_tilt_logw=_gather_opt(local.step_tilt_logw),
+        step_tilt_dir=_gather_opt(local.step_tilt_dir),
+        step_tilt_shift=_gather_opt(local.step_tilt_shift),
+        step_noise_scale=_gather_opt(local.step_noise_scale),
     )
 
 

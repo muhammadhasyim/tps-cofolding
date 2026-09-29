@@ -28,6 +28,15 @@ GAMMA = 0.9
 MODE_VARIANCE = 100.0
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _single_thread():
+    """Tiny tensors, many calls: intra-op threads only add contention."""
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(threads)
+
+
 class _Recording(GaussianPosteriorMockDiffusion):
     def __init__(self) -> None:
         super().__init__(mode_variance=MODE_VARIANCE)

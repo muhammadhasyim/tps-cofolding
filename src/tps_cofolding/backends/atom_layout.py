@@ -208,6 +208,9 @@ class LayoutRemappingKernel:
         step_eps = path.step_eps
         if step_eps is not None:
             step_eps = permute_coords(step_eps, self.permutation)
+        step_tilt_dir = path.step_tilt_dir
+        if step_tilt_dir is not None:
+            step_tilt_dir = permute_coords(step_tilt_dir, self.permutation)
         return TPSPath(
             trajectory=traj,
             sigmas=path.sigmas,
@@ -222,6 +225,9 @@ class LayoutRemappingKernel:
             step_eps_quadratic=path.step_eps_quadratic,
             step_noise_dof=path.step_noise_dof,
             step_tilt_logw=path.step_tilt_logw,
+            step_tilt_dir=step_tilt_dir,
+            step_tilt_shift=path.step_tilt_shift,
+            step_noise_scale=path.step_noise_scale,
         )
 
     def generate_path(self, **kwargs: Any) -> TPSPath:

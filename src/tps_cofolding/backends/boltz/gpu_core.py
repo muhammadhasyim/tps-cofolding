@@ -221,10 +221,16 @@ class BoltzSamplerCore:
         score_provider: Any | None = None,
         sampling_solver: str = "euler",
         tilt_placement: str = TILT_PLACEMENT_INNOVATION,
+        record_tilt_direction: bool = False,
     ) -> None:
         """
         Parameters
         ----------
+        record_tilt_direction : bool
+            Keep each stochastic-Heun step's tilt direction ``d_k`` and rung
+            on the path. A replica ladder needs them to re-standardize stored
+            noise when a swap moves a path to another rung; they cost one more
+            trajectory-sized tensor, so untempered runs leave this off.
         tilt_placement : str
             Where the rung tilt enters a stochastic-Heun step. ``innovation``
             passes it through the predictor, which keeps the stored path
@@ -292,6 +298,7 @@ class BoltzSamplerCore:
                 f"expected one of {sorted(_KNOWN_SAMPLING_SOLVERS)}",
             )
         self.tilt_placement = normalize_tilt_placement(tilt_placement)
+        self.record_tilt_direction = bool(record_tilt_direction)
         # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
         # When compile_model=True, use the compiled wrapper only while grad is disabled
         # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
@@ -705,7 +712,7 @@ class BoltzSamplerCore:
                 guide_mean=extra_shift,
             )
         if use_euler:
-            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
+            x_next, base_eps, d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
                 x,
                 denoised_i,
                 sigma_k,
@@ -731,7 +738,7 @@ class BoltzSamplerCore:
             )
             denoised_pred = self._call_denoiser(x_pred, sigma_kp1, batch_size=b)
             v1 = reverse_sde_velocity(x_pred, denoised_pred, sigma_kp1)
-            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_heun_corrector(
+            x_next, base_eps, d_k, linear, quadratic = reverse_sde_heun_corrector(
                 x,
                 v0,
                 v1,
@@ -784,7 +791,14 @@ class BoltzSamplerCore:
             "eps_quadratic": _stat_payload(eps_quadratic_t),
             "noise_dof": _stat_payload(noise_dof_t),
             "sampling_solver": solver_name,
+            "tilt_placement": self.tilt_placement,
         }
+        if self.record_tilt_direction:
+            meta["tilt_dir"] = d_k.detach()
+            meta["tilt_shift"] = drift_shift_scale(
+                score_scale=as_scale_tensor(gamma, batch=b, like=eps_quadratic_t),
+                noise_scale=as_scale_tensor(c, batch=b, like=eps_quadratic_t),
+            ).detach()
         if extra_shift is not None:
             a_shift = extra_shift * mask_3
             meta["guide_log_rn"] = log_rn_increment(a_shift, r_k, max(q_k, 1e-12))
@@ -860,6 +874,12 @@ class BoltzSamplerCore:
             "sampling_solver": str(self.sampling_solver),
             "tilt_placement": self.tilt_placement,
         }
+        if self.record_tilt_direction:
+            meta["tilt_dir"] = step.d_k.detach()
+            meta["tilt_shift"] = drift_shift_scale(
+                score_scale=as_scale_tensor(score_scale, batch=b, like=step.eps_quadratic),
+                noise_scale=c_b,
+            ).detach()
         if guide_mean is not None:
             mask_3 = mask.unsqueeze(-1)
             u = guide_mean * mask_3

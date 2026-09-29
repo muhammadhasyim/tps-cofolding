@@ -14,7 +14,55 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     CheckpointError,
     CompatibilitySpec,
 )
-from tps_cofolding.evaluation.tps.studies._kernel_build import resolve_tilt_placement
+from tps_cofolding.evaluation.tps.studies._kernel_build import (
+    campaign_has_tempered_rungs,
+    enable_tilt_recording,
+    resolve_tilt_placement,
+)
+
+
+def _ladder(*rungs: dict) -> dict:
+    return {"replicas": {"configs": [{"kbt": 2.5, **rung} for rung in rungs]}}
+
+
+def test_untempered_campaigns_have_no_tempered_rungs() -> None:
+    assert not campaign_has_tempered_rungs(None)
+    assert not campaign_has_tempered_rungs({})
+    assert not campaign_has_tempered_rungs(_ladder({}, {"score_scale": 1.0}))
+    assert not campaign_has_tempered_rungs(_ladder({"noise_scale": 1.0, "n_walkers": 8}))
+
+
+def test_any_tempering_knob_makes_a_tempered_ladder() -> None:
+    assert campaign_has_tempered_rungs(_ladder({}, {"score_scale": 0.9}))
+    assert campaign_has_tempered_rungs(_ladder({}, {"noise_scale": 1.1}))
+    assert campaign_has_tempered_rungs(_ladder({}, {"beta_scale": 0.8}))
+
+
+class _Core:
+    record_tilt_direction = False
+
+
+class _EulerKernel:
+    _record_tilt_direction = False
+
+
+class _Wrapped:
+    def __init__(self) -> None:
+        self.inner = _EulerKernel()
+
+
+def test_tilt_recording_follows_the_ladder() -> None:
+    tempered = _ladder({}, {"score_scale": 0.9})
+    core, plain, wrapped = _Core(), _EulerKernel(), _Wrapped()
+    enable_tilt_recording(tempered, core, plain, wrapped, None)
+    assert core.record_tilt_direction is True
+    assert plain._record_tilt_direction is True
+    assert wrapped.inner._record_tilt_direction is True
+
+    core, plain = _Core(), _EulerKernel()
+    enable_tilt_recording(_ladder({}), core, plain)
+    assert core.record_tilt_direction is False
+    assert plain._record_tilt_direction is False
 
 
 def _spec(**overrides) -> CompatibilitySpec:
