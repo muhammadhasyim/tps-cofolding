@@ -229,6 +229,8 @@ class ScoreTemperingReverseSDEKernel:
         quadratic_list: list[torch.Tensor] = []
         eps_quadratic_list: list[torch.Tensor] = []
         eps_list: list[torch.Tensor] = []
+        shell_list: list[torch.Tensor] = []
+        virial_list: list[torch.Tensor] = []
         dir_list: list[torch.Tensor] = []
         noise_var_list: list[float] = []
         sigma_out = [sigmas[start_step]]
@@ -268,6 +270,10 @@ class ScoreTemperingReverseSDEKernel:
             quadratic_list.append(((d * d).sum(dim=(-2, -1)) / h_safe).detach())
             eps_quadratic_list.append(((r * r).sum(dim=(-2, -1)) / h_safe).detach())
             eps_list.append(eta.detach())
+            # Thermometer statistics: ungated tilt quadratic and -(x - xbar) . s.
+            shell_list.append((h * (s * s).sum(dim=(-2, -1))).detach())
+            centred = x - x.mean(dim=-2, keepdim=True)
+            virial_list.append((-(centred * s).sum(dim=(-2, -1))).detach())
             if self._record_tilt_direction:
                 dir_list.append(d.detach())
             noise_var_list.append(max(h, 0.0))
@@ -295,6 +301,11 @@ class ScoreTemperingReverseSDEKernel:
             step_eps_quadratic,
             float(int(x_k.shape[-2]) * int(x_k.shape[-1])),
         )
+        step_shell_quadratic = None
+        step_virial = None
+        if shell_list:
+            step_shell_quadratic = stack_step_stat(shell_list, trajectory)
+            step_virial = stack_step_stat(virial_list, trajectory)
         step_tilt_dir = None
         step_tilt_shift = None
         step_noise_scale = None
@@ -318,6 +329,8 @@ class ScoreTemperingReverseSDEKernel:
             step_tilt_dir=step_tilt_dir,
             step_tilt_shift=step_tilt_shift,
             step_noise_scale=step_noise_scale,
+            step_shell_quadratic=step_shell_quadratic,
+            step_virial=step_virial,
         )
 
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:

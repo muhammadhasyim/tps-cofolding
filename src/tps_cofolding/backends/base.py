@@ -212,6 +212,19 @@ def path_from_segment(
     step_tilt_logw = None
     if meta_list and any("guide_log_rn" in m for m in meta_list):
         step_tilt_logw = _stack_meta_stat(meta_list, "guide_log_rn", trajectory)
+    step_shell_quadratic = None
+    step_virial = None
+    if meta_list and any("shell_quadratic" in m for m in meta_list):
+        nan = float("nan")
+        filled = [
+            {
+                "shell_quadratic": m.get("shell_quadratic", nan),
+                "virial": m.get("virial", nan),
+            }
+            for m in meta_list
+        ]
+        step_shell_quadratic = _stack_meta_stat(filled, "shell_quadratic", trajectory)
+        step_virial = _stack_meta_stat(filled, "virial", trajectory)
     step_tilt_dir = None
     step_tilt_shift = None
     step_noise_scale = None
@@ -255,4 +268,6 @@ def path_from_segment(
         step_tilt_dir=step_tilt_dir,
         step_tilt_shift=step_tilt_shift,
         step_noise_scale=step_noise_scale,
+        step_shell_quadratic=step_shell_quadratic,
+        step_virial=step_virial,
     )

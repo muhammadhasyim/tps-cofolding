@@ -105,6 +105,16 @@ class TPSPath:
     step. :func:`~tps_cofolding.evaluation.tps.pcn.rung_base_draws` turns them
     into the holder's base draws. A NaN shift marks a step whose drawing rung
     is unknown.
+
+    Thermometer statistics, both free by-products of a step:
+
+    * ``step_shell_quadratic`` -- ``G_k = |h v0|^2 / q_k``, the tilt-direction
+      quadratic without the gate. Its ratio to the base rung is the
+      noise-shell temperature at that level.
+    * ``step_virial`` -- ``-(x - xbar) . s``. Divided by the moving degrees of
+      freedom it is an absolute temperature: 1 on the base rung.
+
+    NaN marks a step that did not record them.
     """
 
     trajectory: torch.Tensor
@@ -126,6 +136,8 @@ class TPSPath:
     step_tilt_dir: torch.Tensor | None = None
     step_tilt_shift: torch.Tensor | None = None
     step_noise_scale: torch.Tensor | None = None
+    step_shell_quadratic: torch.Tensor | None = None
+    step_virial: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -180,6 +192,8 @@ class TPSPath:
             ("step_score_quadratic", self.step_score_quadratic),
             ("step_eps_quadratic", self.step_eps_quadratic),
             ("step_noise_dof", self.step_noise_dof),
+            ("step_shell_quadratic", self.step_shell_quadratic),
+            ("step_virial", self.step_virial),
         ):
             if tensor is not None:
                 if tensor.ndim not in (1, 2):

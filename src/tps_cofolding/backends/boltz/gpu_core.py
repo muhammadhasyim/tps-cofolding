@@ -44,6 +44,7 @@ from tps_cofolding.backends.boltz.stochastic_heun import (
     reverse_sde_sigma_increment,
     reverse_sde_step_variance,
     reverse_sde_velocity,
+    step_thermometer_stats,
 )
 from tps_cofolding.physics.tilt import (
     Scale,
@@ -696,8 +697,15 @@ class BoltzSamplerCore:
             or sigma_kp1 <= 0.0
             or step_idx >= self.num_sampling_steps - 1
         )
+        shell_quadratic, virial = step_thermometer_stats(
+            x, denoised_i, sigma_k, sigma_kp1, mask=mask,
+        )
+        thermometer = {
+            "shell_quadratic": _stat_payload(shell_quadratic),
+            "virial": _stat_payload(virial),
+        }
         if self.tilt_placement == TILT_PLACEMENT_INNOVATION:
-            return self._heun_innovation_forward_step(
+            out = self._heun_innovation_forward_step(
                 x,
                 denoised_i,
                 sigma_k,
@@ -714,6 +722,8 @@ class BoltzSamplerCore:
                 center_mean=center_mean,
                 guide_mean=extra_shift,
             )
+            out[4].update(thermometer)
+            return out
         if use_euler:
             x_next, base_eps, d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
                 x,
@@ -795,6 +805,7 @@ class BoltzSamplerCore:
             "noise_dof": _stat_payload(noise_dof_t),
             "sampling_solver": solver_name,
             "tilt_placement": self.tilt_placement,
+            **thermometer,
         }
         if self.record_tilt_direction:
             meta["tilt_dir"] = d_k.detach()

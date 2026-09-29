@@ -23,6 +23,7 @@ from tps_cofolding.backends.boltz.stochastic_heun import (
     reverse_sde_heun_innovation_step,
     reverse_sde_sigma_increment,
     reverse_sde_step_variance,
+    step_thermometer_stats,
 )
 from tps_cofolding.evaluation.tps.kernel import TPSPath
 from tps_cofolding.physics.tilt import as_scale_tensor, drift_shift_scale, log_rn_increment
@@ -316,9 +317,14 @@ class BoltzHeunKernel:
                         noise_scale=c.to(dtype=linear.dtype),
                     ).detach(),
                 }
+            shell_quadratic, virial = step_thermometer_stats(
+                x, denoised_0, sigma_k, sigma_kp1, mask=mask,
+            )
             meta_list.append(
                 {
                     **tilt_meta,
+                    "shell_quadratic": _stat_payload(shell_quadratic),
+                    "virial": _stat_payload(virial),
                     "sigma_tm": sigma_k,
                     "sigma_t": sigma_kp1,
                     "t_hat": sigma_k,

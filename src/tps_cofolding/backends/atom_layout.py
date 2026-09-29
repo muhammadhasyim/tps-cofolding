@@ -228,6 +228,8 @@ class LayoutRemappingKernel:
             step_tilt_dir=step_tilt_dir,
             step_tilt_shift=path.step_tilt_shift,
             step_noise_scale=path.step_noise_scale,
+            step_shell_quadratic=path.step_shell_quadratic,
+            step_virial=path.step_virial,
         )
 
     def generate_path(self, **kwargs: Any) -> TPSPath:

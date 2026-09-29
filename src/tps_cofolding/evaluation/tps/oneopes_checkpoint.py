@@ -686,6 +686,8 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_tilt_dir",
         "step_tilt_shift",
         "step_noise_scale",
+        "step_shell_quadratic",
+        "step_virial",
     ):
         val = getattr(path, key)
         if val is not None:
@@ -728,6 +730,8 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_tilt_dir=_optional_tensor("step_tilt_dir"),
         step_tilt_shift=_optional_tensor("step_tilt_shift"),
         step_noise_scale=_optional_tensor("step_noise_scale"),
+        step_shell_quadratic=_optional_tensor("step_shell_quadratic"),
+        step_virial=_optional_tensor("step_virial"),
     )
 
 

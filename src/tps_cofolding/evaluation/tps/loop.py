@@ -112,6 +112,8 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_tilt_dir=_slice_batch_dim(suffix.step_tilt_dir, batch_dim=1),
         step_tilt_shift=_slice_stat(suffix.step_tilt_shift),
         step_noise_scale=_slice_stat(suffix.step_noise_scale),
+        step_shell_quadratic=_slice_stat(suffix.step_shell_quadratic),
+        step_virial=_slice_stat(suffix.step_virial),
     )
 
 
@@ -190,6 +192,10 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
         step_tilt_dir=_cat_batch_dim([path.step_tilt_dir for path in paths], batch_dim=1),
         step_tilt_shift=_cat_stat([path.step_tilt_shift for path in paths], batches),
         step_noise_scale=_cat_stat([path.step_noise_scale for path in paths], batches),
+        step_shell_quadratic=_cat_stat(
+            [path.step_shell_quadratic for path in paths], batches,
+        ),
+        step_virial=_cat_stat([path.step_virial for path in paths], batches),
     )
 
 
@@ -290,6 +296,28 @@ def _unknown_step_stat(
 ) -> torch.Tensor:
     """NaN per-step tags: the rung that drew these steps was not recorded."""
     return torch.full_like(_zeros_step_stat(n, like, device=device), float("nan"))
+
+
+def _splice_optional_stat(
+    pref: torch.Tensor | None,
+    suff: torch.Tensor | None,
+    k: int,
+    n_suff: int,
+    *,
+    device: torch.device,
+) -> torch.Tensor | None:
+    """Splice a per-step statistic; a side that lacks it contributes NaN."""
+    if pref is None and suff is None:
+        return None
+    if pref is None:
+        pref = _unknown_step_stat(k, suff, device=device)
+    else:
+        pref = pref[:k].to(device=device, dtype=torch.float64)
+    if suff is None:
+        suff = _unknown_step_stat(n_suff, pref, device=device)
+    else:
+        suff = suff.to(device=device, dtype=torch.float64)
+    return _cat_step_stats(pref, suff)
 
 
 def _splice_tilt_fields(
@@ -463,6 +491,14 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     step_tilt_dir, step_tilt_shift, step_noise_scale = _splice_tilt_fields(
         prefix, suffix, k, frame=trajectory[0],
     )
+    n_suff_all = max(0, int(suffix.trajectory.shape[0]) - 1)
+    step_shell_quadratic = _splice_optional_stat(
+        prefix.step_shell_quadratic, suffix.step_shell_quadratic, k, n_suff_all,
+        device=device,
+    )
+    step_virial = _splice_optional_stat(
+        prefix.step_virial, suffix.step_virial, k, n_suff_all, device=device,
+    )
     return TPSPath(
         trajectory=trajectory,
         sigmas=sigmas,
@@ -480,6 +516,8 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_tilt_dir=step_tilt_dir,
         step_tilt_shift=step_tilt_shift,
         step_noise_scale=step_noise_scale,
+        step_shell_quadratic=step_shell_quadratic,
+        step_virial=step_virial,
     )
 
 

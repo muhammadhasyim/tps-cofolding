@@ -58,6 +58,7 @@ __all__ = [
     "reverse_sde_sigma_increment",
     "reverse_sde_step_variance",
     "reverse_sde_velocity",
+    "step_thermometer_stats",
 ]
 
 #: Where the rung tilt ``s d`` enters a stochastic-Heun step. ``innovation``
@@ -395,6 +396,36 @@ def reverse_sde_heun_step(
         z=z_out,
     )
     return x_next, base_eps, d_k, linear, quadratic
+
+
+def step_thermometer_stats(
+    x: torch.Tensor,
+    denoised: torch.Tensor,
+    sigma: float,
+    sigma_next: float,
+    *,
+    diffusion_scale: float = 1.0,
+    mask: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(G_k, virial_k)`` of one step, each of shape ``(B,)``.
+
+    ``G_k = |h v0|^2 / q_k`` is the tilt-direction quadratic with no gate.
+    ``virial_k = -(x . s)`` with ``s = (D - x) / sigma^2``; ``x`` is expected
+    centred, as the sampler keeps it. Neither needs a denoiser call beyond the
+    one the step already made.
+    """
+    h = reverse_sde_sigma_increment(sigma, sigma_next)
+    q = reverse_sde_step_variance(sigma, sigma_next)
+    v0 = _apply_mask(
+        reverse_sde_velocity(x, denoised, sigma, diffusion_scale=float(diffusion_scale)),
+        mask,
+    )
+    shell = (float(h) * v0).pow(2).sum(dim=(-2, -1)) / max(float(q), 1e-12)
+    residual = _apply_mask(x - denoised, mask)
+    virial = (_apply_mask(x, mask) * residual).sum(dim=(-2, -1)) / max(
+        float(sigma) ** 2, 1e-24,
+    )
+    return shell, virial
 
 
 class HeunInnovationStep(NamedTuple):
