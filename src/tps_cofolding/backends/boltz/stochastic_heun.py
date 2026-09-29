@@ -43,10 +43,14 @@ __all__ = [
     "REVERSE_SDE_HEUN_SOLVERS",
     "REVERSE_SDE_SOLVERS",
     "STOCHASTIC_HEUN_SOLVERS",
+    "TILT_DIRECTIONS",
+    "TILT_DIRECTION_BANDPASS",
+    "TILT_DIRECTION_DRIFT",
     "TILT_PLACEMENTS",
     "TILT_PLACEMENT_INNOVATION",
     "TILT_PLACEMENT_LEGACY",
     "HeunInnovationStep",
+    "normalize_tilt_direction",
     "normalize_tilt_placement",
     "pf_velocity",
     "reverse_sde_brownian",
@@ -68,12 +72,35 @@ TILT_PLACEMENT_INNOVATION = "innovation"
 TILT_PLACEMENT_LEGACY = "legacy_corrector"
 TILT_PLACEMENTS = frozenset({TILT_PLACEMENT_INNOVATION, TILT_PLACEMENT_LEGACY})
 
+#: What a rung tilts along. ``drift`` is the predictor drift ``h v0``: it heats
+#: every mode at every noise level, the noise shell included. ``bandpass`` is
+#: ``D(x, sigma_k) - D(x, sigma_{k+1})``, the change of the denoised structure
+#: with the declared noise level at fixed input: it vanishes on modes that are
+#: still noise, so only resolved modes are heated. Both depend on the state
+#: before the step's noise is drawn, so both keep the path weights exact.
+TILT_DIRECTION_DRIFT = "drift"
+TILT_DIRECTION_BANDPASS = "bandpass"
+TILT_DIRECTIONS = frozenset({TILT_DIRECTION_DRIFT, TILT_DIRECTION_BANDPASS})
+
 REVERSE_SDE_HEUN_SOLVERS = frozenset({"stochastic_heun", "heun_sde"})
 REVERSE_SDE_EULER_SOLVERS = frozenset({"euler_sde"})
 REVERSE_SDE_SOLVERS = REVERSE_SDE_HEUN_SOLVERS | REVERSE_SDE_EULER_SOLVERS
 STOCHASTIC_HEUN_SOLVERS = REVERSE_SDE_SOLVERS
 
 DenoiseFn = Callable[[torch.Tensor, float], torch.Tensor]
+
+
+def normalize_tilt_direction(value: str | None) -> str:
+    """Validate a ``tempering_direction`` name; ``None`` is ``drift``."""
+    if value is None:
+        return TILT_DIRECTION_DRIFT
+    name = str(value).strip().lower()
+    if name not in TILT_DIRECTIONS:
+        raise ValueError(
+            f"unknown tempering_direction {value!r}; expected one of "
+            f"{sorted(TILT_DIRECTIONS)}",
+        )
+    return name
 
 
 def normalize_tilt_placement(value: str | None) -> str:
@@ -461,11 +488,13 @@ def reverse_sde_heun_innovation_step(
     mask: torch.Tensor | None = None,
     guide_mean: torch.Tensor | None = None,
     tilt_in_predictor: bool = True,
+    tilt_direction: torch.Tensor | None = None,
 ) -> HeunInnovationStep:
     """Stochastic Heun with the rung tilt inside the Gaussian innovation.
 
     The rung draws ``ε = s d + u + c √q z`` with ``s = c²γ − 1``,
-    ``d = c_gate h v0`` and guide mean ``u``, then applies
+    ``d = c_gate h v0`` (or ``tilt_direction``, gate already applied, when one
+    is given) and guide mean ``u``, then applies
 
         x_pred = x + h v0 + ε,    x' = x + (h/2)(v0 + v1(x_pred)) + ε.
 
@@ -494,7 +523,10 @@ def reverse_sde_heun_innovation_step(
     shift = drift_shift_scale(
         score_scale=gamma, noise_scale=c.view(batch),
     ).view(batch, 1, 1)
-    d_k = float(c_gate) * float(h) * v0
+    if tilt_direction is None:
+        d_k = float(c_gate) * float(h) * v0
+    else:
+        d_k = _apply_mask(tilt_direction.to(dtype=x.dtype, device=x.device), mask)
     tilt = shift * d_k
     centered = tilt + c * float(diffusion_scale) * base_eps
     guide = torch.zeros_like(x) if guide_mean is None else _apply_mask(guide_mean, mask)

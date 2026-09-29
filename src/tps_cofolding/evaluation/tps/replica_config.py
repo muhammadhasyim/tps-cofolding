@@ -263,6 +263,9 @@ class ReplicaExchangeConfig:
     #: How the rungs were written: ``legacy`` (``score_scale`` / ``noise_scale``
     #: as given) or ``thermal`` (``beta_scale`` converted at parse time).
     parametrization: str = PARAMETRIZATION_LEGACY
+    #: Tilt direction the thermal rungs were calibrated for (``drift`` or
+    #: ``bandpass``); it decides which shift reads ``T = 1 / beta``.
+    tilt_direction: str = "drift"
 
     @property
     def is_mw(self) -> bool:
@@ -280,7 +283,18 @@ class ReplicaExchangeConfig:
         return sum(int(rep.n_walkers) for rep in self.replicas)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ReplicaExchangeConfig":
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        *,
+        tilt_direction: str | None = None,
+    ) -> "ReplicaExchangeConfig":
+        from tps_cofolding.backends.boltz.stochastic_heun import (
+            TILT_DIRECTION_BANDPASS,
+            normalize_tilt_direction,
+        )
+
+        direction = normalize_tilt_direction(tilt_direction)
         raw = data.get("configs", data.get("replicas"))
         if raw is None:
             raise ValueError("replicas block requires 'configs' or 'replicas' list")
@@ -296,8 +310,16 @@ class ReplicaExchangeConfig:
             preset_raw is not None
             and str(preset_raw).strip().lower() == THERMAL_PRESET
         )
+        if direction == TILT_DIRECTION_BANDPASS and not thermal:
+            raise ValueError(
+                "adjoint_sde.tempering_direction: bandpass needs replicas.preset: "
+                f"{THERMAL_PRESET}; its amplitude is calibrated from beta_scale",
+            )
         if thermal:
-            raw = [_thermal_rung_to_internal(item, index=i) for i, item in enumerate(raw)]
+            raw = [
+                _thermal_rung_to_internal(item, index=i, tilt_direction=direction)
+                for i, item in enumerate(raw)
+            ]
             fixed_variance = all(
                 abs(float(item.get("noise_scale", 1.0)) - 1.0) < 1e-15 for item in raw
             )
@@ -347,18 +369,30 @@ class ReplicaExchangeConfig:
             parametrization=(
                 PARAMETRIZATION_THERMAL if thermal else PARAMETRIZATION_LEGACY
             ),
+            tilt_direction=direction,
         )
 
 
-def _thermal_rung_to_internal(item: Any, *, index: int) -> dict[str, Any]:
+def _thermal_rung_to_internal(
+    item: Any,
+    *,
+    index: int,
+    tilt_direction: str = "drift",
+) -> dict[str, Any]:
     """Rewrite one ``preset: thermal`` rung onto the internal ``(gamma, c)``.
 
-    ``score_scale = (1 + c^2 beta) / (2 c^2)`` makes the sampler's shift
-    ``c^2 score_scale - 1`` equal to ``(c^2 beta - 1) / 2``: only the
-    thermostat half of the reverse-SDE drift is scaled, which is what reads
-    ``T = 1 / beta`` for every ``c``.
+    Drift direction: ``score_scale = (1 + c^2 beta) / (2 c^2)`` makes the
+    sampler's shift ``c^2 score_scale - 1`` equal to ``(c^2 beta - 1) / 2``:
+    only the thermostat half of the reverse-SDE drift is scaled, which is what
+    reads ``T = 1 / beta`` for every ``c``.
+
+    Band-pass direction: the shift is ``-theta`` with
+    ``(e^{2 theta} - 1) / (2 theta) = 1 / beta``, at fixed variance.
     """
-    from tps_cofolding.evaluation.tps.tempering_theory import thermal_drift_multiplier
+    from tps_cofolding.evaluation.tps.tempering_theory import (
+        bandpass_amplitude,
+        thermal_drift_multiplier,
+    )
 
     if not isinstance(item, dict):
         raise ValueError(f"replica {index} must be a mapping; got {type(item).__name__}")
@@ -372,7 +406,15 @@ def _thermal_rung_to_internal(item: Any, *, index: int) -> dict[str, Any]:
     c = float(item.get("noise_scale", 1.0))
     out = dict(item)
     out["beta_scale"] = beta
-    out["score_scale"] = thermal_drift_multiplier(beta, c)
+    if tilt_direction == "bandpass":
+        if abs(c - 1.0) > 1e-15:
+            raise ValueError(
+                f"replica {index} sets noise_scale={c} with a band-pass tilt, "
+                "which is calibrated at fixed variance only; drop noise_scale",
+            )
+        out["score_scale"] = 1.0 - bandpass_amplitude(beta)
+    else:
+        out["score_scale"] = thermal_drift_multiplier(beta, c)
     return out
 
 
@@ -383,7 +425,12 @@ def replica_configs_from_campaign(cfg: dict[str, Any]) -> ReplicaExchangeConfig:
         raise ValueError("campaign config missing 'replicas' block")
     if not isinstance(block, dict):
         raise ValueError("campaign config 'replicas' must be a mapping")
-    return ReplicaExchangeConfig.from_dict(block)
+    # The direction belongs to the sampler, but it decides which shift a
+    # thermal rung needs, so the ladder is parsed with it.
+    adjoint = cfg.get("adjoint_sde") or {}
+    return ReplicaExchangeConfig.from_dict(
+        block, tilt_direction=adjoint.get("tempering_direction"),
+    )
 
 
 def resolve_tempering_params(

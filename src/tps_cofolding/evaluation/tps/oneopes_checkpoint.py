@@ -161,6 +161,9 @@ class CompatibilitySpec:
     #: Band gate on the rung tilt, as ``TemperingGate.canonical_dict()``;
     #: ``None`` for the legacy ramp. Dynamics-affecting on every tempered rung.
     tempering_gate: dict[str, Any] | None = None
+    #: Tilt direction, ``bandpass`` or ``drift``. ``None`` and ``drift`` are
+    #: the same thing: checkpoints written before the key existed used drift.
+    tempering_direction: str | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -252,6 +255,11 @@ class CompatibilitySpec:
             "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
             "structure_dump_scope": str(self.structure_dump_scope),
             "sucos_bundle_sha256": self.sucos_bundle_sha256,
+            "tempering_direction": (
+                None
+                if self.tempering_direction in (None, "drift")
+                else str(self.tempering_direction)
+            ),
             "tempering_gate": (
                 None if self.tempering_gate is None else dict(self.tempering_gate)
             ),
@@ -295,6 +303,7 @@ class CompatibilitySpec:
             sigma_tempering_min=data.get("sigma_tempering_min"),
             tilt_placement=tilt_placement,
             tempering_gate=data.get("tempering_gate"),
+            tempering_direction=data.get("tempering_direction"),
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),

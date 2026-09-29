@@ -172,6 +172,26 @@ def apply_tempering_gate(gate: Any | None, *targets: Any) -> None:
                 obj._tempering_gate = gate
 
 
+def resolve_tempering_direction(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``adjoint_sde.tempering_direction``, else ``drift``."""
+    from tps_cofolding.backends.boltz.stochastic_heun import normalize_tilt_direction
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    return normalize_tilt_direction(adjoint.get("tempering_direction"))
+
+
+def apply_tempering_direction(direction: str, *targets: Any) -> None:
+    """Hand the tilt direction to sampler cores, kernels, and wrapped kernels."""
+    for target in targets:
+        for obj in (target, getattr(target, "inner", None)):
+            if obj is None:
+                continue
+            if hasattr(obj, "tempering_direction"):
+                obj.tempering_direction = direction
+            if hasattr(obj, "_tempering_direction"):
+                obj._tempering_direction = direction
+
+
 def _gate_record(gate: Any | None) -> dict[str, Any] | None:
     return None if gate is None else gate.canonical_dict()
 
@@ -546,12 +566,15 @@ def build_live_protenix_score_tempering_kernel(
     enable_tilt_recording(campaign_cfg, kernel)
     tempering_gate = resolve_tempering_gate(campaign_cfg)
     apply_tempering_gate(tempering_gate, kernel)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, kernel)
     context = {
         "session": session,
         "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
         "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
         "model_id": "protenix",
         "backend": "protenix",
     }
@@ -720,6 +743,8 @@ def build_live_of3p_score_tempering_kernel(
     enable_tilt_recording(campaign_cfg, kernel)
     tempering_gate = resolve_tempering_gate(campaign_cfg)
     apply_tempering_gate(tempering_gate, kernel)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, kernel)
     # Read the live wrapper rather than the config: the cache can be requested
     # and still not built (e.g. a loader path that bypasses it).
     session_core = getattr(getattr(session, "bundle", None), "core", None) or getattr(
@@ -734,6 +759,7 @@ def build_live_of3p_score_tempering_kernel(
         "sigma_tempering_max": sigma_tempering_max,
         "sigma_tempering_min": sigma_tempering_min,
         "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
         "model_id": resolved_model,
         "backend": "of3p",
         "compile_model": bool(accel_config.compile_model),
@@ -1080,11 +1106,14 @@ def build_live_boltz_score_tempering_kernel(
 
     tempering_gate = resolve_tempering_gate(campaign_cfg)
     apply_tempering_gate(tempering_gate, session.bundle.core)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, session.bundle.core)
     base_context = {
         "session": session,
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
         "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
@@ -1119,6 +1148,12 @@ def build_live_boltz_score_tempering_kernel(
         sigma_tempering_min=sigma_tempering_min,
     )
     apply_tempering_gate(tempering_gate, kernel)
+    if tempering_direction != "drift":
+        raise ValueError(
+            "adjoint_sde.tempering_direction: bandpass is not available on the "
+            "deprecated Boltz reverse-SDE Euler kernel; use rollout.integrator: "
+            "stochastic_heun",
+        )
     base_context["integrator"] = "reverse_sde_euler"
     base_context["sigma_min_stop"] = (
         float(sigma_min_stop) if sigma_min_stop is not None else None

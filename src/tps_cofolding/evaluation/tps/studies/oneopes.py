@@ -505,6 +505,7 @@ def _build_compatibility_spec(
     sigma_tempering_min: float | None = None,
     tilt_placement: str | None = None,
     tempering_gate: dict[str, Any] | None = None,
+    tempering_direction: str | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
@@ -554,6 +555,7 @@ def _build_compatibility_spec(
         sigma_tempering_min=sigma_tempering_min,
         tilt_placement=tilt_placement,
         tempering_gate=tempering_gate,
+        tempering_direction=tempering_direction,
         structure_dump_interval_rounds=int(structure_dump_interval_rounds),
         structure_dump_scope=str(structure_dump_scope),
         structure_dump_formats=tuple(structure_dump_formats),
@@ -2624,6 +2626,11 @@ def run_oneopes_study(
         tempering_gate=(
             dict(kernel_context["tempering_gate"])
             if kernel_context and kernel_context.get("tempering_gate") is not None
+            else None
+        ),
+        tempering_direction=(
+            str(kernel_context["tempering_direction"])
+            if kernel_context and kernel_context.get("tempering_direction") is not None
             else None
         ),
         structure_dump_interval_rounds=int(dump_settings.interval_rounds),

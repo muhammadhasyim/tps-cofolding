@@ -222,7 +222,23 @@ class BoltzHeunKernel:
                 eps_list.append(zero)
                 continue
 
-            denoised_0 = core._call_denoiser(x, sigma_k, batch_size=batch)
+            sigma_max = float(core.schedule[0].sigma_tm)
+            sigma_min = float(core.schedule[-1].sigma_t)
+            c_gate = tempering_gate_value(
+                sigma_k,
+                gate=core.tempering_gate,
+                sigma_max=sigma_max,
+                sigma_min=sigma_min,
+                power=float(self._schedule_power),
+            )
+            denoised_0, tilt_direction = core._denoise_with_tilt_direction(
+                x, sigma_k, sigma_kp1, c_gate=float(c_gate), mask_3=mask_3,
+            )
+            if tilt_direction is not None and core.tilt_placement != TILT_PLACEMENT_INNOVATION:
+                raise ValueError(
+                    "a band-pass tilt needs tilt_placement=innovation: the legacy "
+                    "corrector placement has no exact weight for it",
+                )
 
             u = guide_fn(x, step_idx)
             u = _masked(u.detach().to(dtype=x.dtype, device=x.device), mask_3)
@@ -259,15 +275,6 @@ class BoltzHeunKernel:
                     state, sigma, batch_size=_b,
                 )
 
-            sigma_max = float(core.schedule[0].sigma_tm)
-            sigma_min = float(core.schedule[-1].sigma_t)
-            c_gate = tempering_gate_value(
-                sigma_k,
-                gate=core.tempering_gate,
-                sigma_max=sigma_max,
-                sigma_min=sigma_min,
-                power=float(self._schedule_power),
-            )
             # One step function for guided and unguided propagation: the guide
             # and the rung tilt are both means of the same innovation.
             step = reverse_sde_heun_innovation_step(
@@ -283,6 +290,7 @@ class BoltzHeunKernel:
                 mask=mask,
                 guide_mean=u,
                 tilt_in_predictor=core.tilt_placement == TILT_PLACEMENT_INNOVATION,
+                tilt_direction=tilt_direction,
             )
             from tps_cofolding.evaluation.tps.kernel import assert_standardized_base_draw
 

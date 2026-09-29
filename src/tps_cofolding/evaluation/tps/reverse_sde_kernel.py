@@ -72,6 +72,7 @@ class ScoreTemperingReverseSDEKernel:
         self._record_tilt_direction = bool(record_tilt_direction)
         # ``None`` keeps the legacy ramp driven by ``schedule_power``.
         self._tempering_gate: TemperingGate | None = None
+        self._tempering_direction: str = "drift"
         # Validate now rather than at the first rollout: a bad ramp bound is a
         # config error, and discovering it 200 denoiser calls into a
         # 10,000-round cell is far too late.
@@ -250,7 +251,18 @@ class ScoreTemperingReverseSDEKernel:
                 sigma_min=sigma_min,
                 power=self._schedule_power,
             )
-            d = c * h * s
+            if self._tempering_direction == "bandpass":
+                # D(x, sigma_j) - D(x, sigma_{j+1}) at fixed input; the final
+                # step and gated-off steps stay untilted.
+                if c > 0.0 and sigma_jp1 > 0.0:
+                    lower = x + sigma_jp1 * sigma_jp1 * score_from_denoiser(
+                        self._core, x, sigma_jp1,
+                    )
+                    d = c * ((x + sigma_j * sigma_j * s) - lower)
+                else:
+                    d = torch.zeros_like(x)
+            else:
+                d = c * h * s
             mu_base = x + h * s
             gamma = _scale_for_coords(gamma_b, x)
             mu_gamma = mu_base + (gamma - 1.0) * d
