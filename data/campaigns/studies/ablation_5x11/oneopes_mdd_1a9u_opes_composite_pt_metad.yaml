@@ -38,31 +38,31 @@ study:
     bound:
       native_x1_npz: cache/bm_targets/mdd/1a9u_native_x1.npz
   fes:
-    reweight_cv: ligand_rmsd
-    cv_names: &id001
-    - ligand_rmsd
+    reweight_cv: ligand_rmsd_xtal
+    cv_names:
+    - ligand_rmsd_xtal
     - ligand_contacts
     dump_cvs:
-    - ligand_rmsd
+    - ligand_rmsd_xtal
     - ligand_pocket_dist
+    - lddt_pli_xtal
     - ligand_contacts
+    - ligand_rmsd
     - rmsd_to_bound
-    - ligand_theta
-    - ligand_phi
     dump_grid_min:
-    - 0.5896333953022957
-    - 84.00728985595703
-    - 84.00728985595703
-    - 84.00728985595703
-    - 84.00728985595703
-    - 84.00728985595703
+    - 0.552422948863397
+    - 76.69477762269494
+    - 76.69477762269494
+    - 76.69477762269494
+    - 76.69477762269494
+    - 76.69477762269494
     dump_grid_max:
-    - 0.6743419159173965
-    - 111.77563548278808
-    - 111.77563548278808
-    - 111.77563548278808
-    - 111.77563548278808
-    - 111.77563548278808
+    - 1.9918403693192355
+    - 112.88584313990543
+    - 112.88584313990543
+    - 112.88584313990543
+    - 112.88584313990543
+    - 112.88584313990543
     dump_n_bins:
     - 32
     - 32
@@ -71,12 +71,12 @@ study:
     - 32
     - 32
     dump_sigma:
-    - 0.01695675040660434
-    - 3.8391692523964855
-    - 3.8391692523964855
-    - 3.8391692523964855
-    - 3.8391692523964855
-    - 3.8391692523964855
+    - 0.24211769092543084
+    - 5.1479198734831275
+    - 5.1479198734831275
+    - 5.1479198734831275
+    - 5.1479198734831275
+    - 5.1479198734831275
     grid_min: 0.0
     grid_max: 2.5
     n_bins: 100
@@ -85,30 +85,32 @@ study:
       tempering_mode: score
       burnin_fraction: 0.4
       profiles_1d:
-      - cv: ligand_rmsd
-        grid_min: 0.5896333953022957
-        grid_max: 0.6743419159173965
+      - cv: ligand_rmsd_xtal
+        grid_min: 0.552422948863397
+        grid_max: 1.9918403693192355
         n_bins: 32
-        sigma: 0.01695675040660434
+        sigma: 0.24211769092543084
       - cv: ligand_contacts
-        grid_min: 84.00728985595703
-        grid_max: 111.77563548278808
+        grid_min: 76.69477762269494
+        grid_max: 112.88584313990543
         n_bins: 32
-        sigma: 3.8391692523964855
+        sigma: 5.1479198734831275
       profiles_2d:
-      - cvs: *id001
+      - cvs:
+        - ligand_rmsd_xtal
+        - ligand_contacts
         grid_min:
-        - 0.5896333953022957
-        - 84.00728985595703
+        - 0.552422948863397
+        - 76.69477762269494
         grid_max:
-        - 0.6743419159173965
-        - 111.77563548278808
+        - 1.9918403693192355
+        - 112.88584313990543
         n_bins:
         - 32
         - 32
         sigma:
-        - 0.01695675040660434
-        - 3.8391692523964855
+        - 0.24211769092543084
+        - 5.1479198734831275
         label: ligand_plane
     estimators:
     - per_replica
@@ -132,6 +134,8 @@ study:
     formats:
     - npz
     - mmcif
+  xtal:
+    reference: cache/xtal_refs/mdd_1a9u_sb2/reference.npz
   move_schedule: composed
   pcn:
     rho: 0.8
@@ -142,7 +146,7 @@ bias:
   kbt: 2.49434
   pace: 1
   cvs:
-  - ligand_rmsd
+  - ligand_rmsd_xtal
   - ligand_contacts
   params:
     barrier: 250.0
@@ -151,8 +155,8 @@ bias:
     max_bias_height_kbt: 1.0
     sigma: ADAPTIVE
     sigma_min:
-    - 0.003391350081320868
-    - 0.7678338504792972
+    - 0.04842353818508617
+    - 1.0295839746966255
     compression_threshold: 1.0
     recursive_merge_off: true
     deposit_weight_mode: path_weight

@@ -1,330 +1,347 @@
 {
-  "targets": {
-    "chignolin": {
-      "cv_names": [
-        "d_asp3n_gly7o",
-        "d_asp3n_thr8o"
-      ],
-      "sigma0": [
-        0.04560700914102641,
-        0.045201052112736305
-      ],
-      "sigma_min": [
-        0.009121401828205282,
-        0.009040210422547261
-      ],
-      "grid_min": [
-        6.220718921279907,
-        2.6852689077377323
-      ],
-      "grid_max": [
-        6.490908550167084,
-        2.8577482161998744
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 1480000,
-      "target": "chignolin",
-      "run_dir": "outputs/ablation_5x11/chignolin/iid"
-    },
-    "mek1": {
-      "cv_names": [
-        "ligand_rmsd",
-        "ligand_pocket_dist"
-      ],
-      "sigma0": [
-        0.027443534759879762,
-        0.0032529089829262644
-      ],
-      "sigma_min": [
-        0.005488706951975952,
-        0.000650581796585253
-      ],
-      "grid_min": [
-        0.44117433431744574,
-        0.06945886383801698
-      ],
-      "grid_max": [
-        0.5929339308738708,
-        0.08961011932194234
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 111000,
-      "target": "mek1",
-      "run_dir": "outputs/ablation_5x11/mek1/iid"
-    },
-    "kinase": {
-      "cv_names": [
-        "rmsd_to_dfg_in",
-        "rmsd_to_dfg_out"
-      ],
-      "sigma0": [
-        0.007588279987201335,
-        0.013086444220668784
-      ],
-      "sigma_min": [
-        0.0015176559974402672,
-        0.002617288844133757
-      ],
-      "grid_min": [
-        0.8985037978768349,
-        2.267409216594696
-      ],
-      "grid_max": [
-        0.9358615130901337,
-        2.343567913341522
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 37000,
-      "target": "kinase",
-      "run_dir": "outputs/ablation_5x11/kinase/iid"
-    },
-    "cryptic": {
-      "cv_names": [
-        "rmsd_to_apo",
-        "rg"
-      ],
-      "sigma0": [
-        0.04643264494895156,
-        0.011066332869737832
-      ],
-      "sigma_min": [
-        0.009286528989790313,
-        0.0022132665739475663
-      ],
-      "grid_min": [
-        0.16327796302735806,
-        2.110114004564285
-      ],
-      "grid_max": [
-        0.4302889895439147,
-        2.1784366035938265
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 37000,
-      "target": "cryptic",
-      "run_dir": "outputs/ablation_5x11/cryptic/iid"
-    },
-    "1a9u": {
-      "cv_names": [
-        "ligand_rmsd",
-        "ligand_pocket_dist"
-      ],
-      "sigma0": [
-        0.01695675040660434,
-        3.8391692523964855
-      ],
-      "sigma_min": [
-        0.003391350081320868,
-        0.7678338504792972
-      ],
-      "grid_min": [
-        0.5896333953022957,
-        84.00728985595703
-      ],
-      "grid_max": [
-        0.6743419159173965,
-        111.77563548278808
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "1a9u",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/1a9u/iid",
-      "pilot": true
-    },
-    "PF0708": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.026767732425114866,
-        0.04526205604351899
-      ],
-      "sigma_min": [
-        0.005353546485022974,
-        0.009052411208703799
-      ],
-      "grid_min": [
-        0.4335267187952995,
-        0.07459049978852272
-      ],
-      "grid_max": [
-        0.5898663575649261,
-        0.32811908832192416
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "PF0708",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/PF0708/iid",
-      "pilot": true
-    },
-    "OCC_13226": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.027358223927810402,
-        0.045116072872090476
-      ],
-      "sigma_min": [
-        0.005471644785562081,
-        0.009023214574418096
-      ],
-      "grid_min": [
-        0.43209699952602393,
-        0.07454059849232436
-      ],
-      "grid_max": [
-        0.5924271974563594,
-        0.340575276401639
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "OCC_13226",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/OCC_13226/iid",
-      "pilot": true
-    },
-    "TSIB_1728": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.029219889413139903,
-        0.05133985361833266
-      ],
-      "sigma_min": [
-        0.005843977882627981,
-        0.010267970723666532
-      ],
-      "grid_min": [
-        0.42746446188092235,
-        0.08191873556673526
-      ],
-      "grid_max": [
-        0.5894215240001676,
-        0.34132353545427313
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "TSIB_1728",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/TSIB_1728/iid",
-      "pilot": true
-    },
-    "TM_1701": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.02279588920890329,
-        0.04097041279907082
-      ],
-      "sigma_min": [
-        0.004559177841780658,
-        0.008194082559814164
-      ],
-      "grid_min": [
-        0.4550916640043259,
-        0.16180126755833624
-      ],
-      "grid_max": [
-        0.5900784899711609,
-        0.3795847797453403
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "TM_1701",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/TM_1701/iid",
-      "pilot": true
-    },
-    "mdfA": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.14192438663458737,
-        0.14934979339723264
-      ],
-      "sigma_min": [
-        0.028384877326917475,
-        0.02986995867944653
-      ],
-      "grid_min": [
-        0.06085965327024466,
-        0.05285509921461347
-      ],
-      "grid_max": [
-        0.5595051533818236,
-        0.5471987468391651
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "mdfA",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/mdfA/iid",
-      "pilot": true
-    },
-    "ptsG": {
-      "cv_names": [
-        "rmsd_to_state1",
-        "rmsd_to_state2"
-      ],
-      "sigma0": [
-        0.2359350374903311,
-        0.09413663070490201
-      ],
-      "sigma_min": [
-        0.04718700749806622,
-        0.018827326140980403
-      ],
-      "grid_min": [
-        0.1054019571334124,
-        0.1769379005044699
-      ],
-      "grid_max": [
-        1.1792797054111954,
-        0.8174459368526933
-      ],
-      "n_bins": [
-        32,
-        32
-      ],
-      "n_samples": 740,
-      "target": "ptsG",
-      "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/ptsG/iid",
-      "pilot": true
-    }
+ "targets": {
+  "chignolin": {
+   "cv_names": [
+    "d_asp3n_gly7o",
+    "d_asp3n_thr8o"
+   ],
+   "sigma0": [
+    0.04560700914102641,
+    0.045201052112736305
+   ],
+   "sigma_min": [
+    0.009121401828205282,
+    0.009040210422547261
+   ],
+   "grid_min": [
+    6.220718921279907,
+    2.6852689077377323
+   ],
+   "grid_max": [
+    6.490908550167084,
+    2.8577482161998744
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 1480000,
+   "target": "chignolin",
+   "run_dir": "outputs/ablation_5x11/chignolin/iid"
+  },
+  "mek1": {
+   "cv_names": [
+    "ligand_rmsd_xtal",
+    "ligand_pocket_dist"
+   ],
+   "sigma0": [
+    0.15021331431593773,
+    0.0033698686805029594
+   ],
+   "sigma_min": [
+    0.030042662863187547,
+    0.000673973736100592
+   ],
+   "grid_min": [
+    0.394453566043416,
+    0.06973291366942659
+   ],
+   "grid_max": [
+    1.191358448184066,
+    0.08923371981867545
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 1332,
+   "target": "mek1",
+   "run_dir": [
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11/mek1/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma/mek1/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma_archive_20260927/mek1/iid"
+   ],
+   "source": "structure_dumps"
+  },
+  "kinase": {
+   "cv_names": [
+    "rmsd_to_dfg_in",
+    "rmsd_to_dfg_out"
+   ],
+   "sigma0": [
+    0.008482376402601995,
+    0.009209370186801293
+   ],
+   "sigma_min": [
+    0.001696475280520399,
+    0.0018418740373602586
+   ],
+   "grid_min": [
+    0.04240202374361201,
+    0.751316388949996
+   ],
+   "grid_max": [
+    0.09284871655486658,
+    0.8031726322542473
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 444,
+   "target": "kinase",
+   "run_dir": [
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11/kinase/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma_archive_20260927/kinase/iid"
+   ],
+   "source": "structure_dumps"
+  },
+  "cryptic": {
+   "cv_names": [
+    "rmsd_to_apo",
+    "rg"
+   ],
+   "sigma0": [
+    0.08242668414272603,
+    0.011444396458773725
+   ],
+   "sigma_min": [
+    0.016485336828545204,
+    0.002288879291754745
+   ],
+   "grid_min": [
+    0.06177365967399266,
+    2.1135103421609496
+   ],
+   "grid_max": [
+    0.46910648639700697,
+    2.178246263238314
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 723,
+   "target": "cryptic",
+   "run_dir": [
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11/cryptic/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma/cryptic/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma_archive_20260928/cryptic/iid"
+   ],
+   "source": "structure_dumps"
+  },
+  "1a9u": {
+   "cv_names": [
+    "ligand_rmsd_xtal",
+    "ligand_contacts"
+   ],
+   "sigma0": [
+    0.24211769092543084,
+    5.1479198734831275
+   ],
+   "sigma_min": [
+    0.04842353818508617,
+    1.0295839746966255
+   ],
+   "grid_min": [
+    0.552422948863397,
+    76.69477762269494
+   ],
+   "grid_max": [
+    1.9918403693192355,
+    112.88584313990543
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 587,
+   "target": "1a9u",
+   "run_dir": [
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma/1a9u/iid",
+    "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma_archive_20260927/1a9u/iid"
+   ],
+   "source": "structure_dumps"
+  },
+  "PF0708": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.026767732425114866,
+    0.04526205604351899
+   ],
+   "sigma_min": [
+    0.005353546485022974,
+    0.009052411208703799
+   ],
+   "grid_min": [
+    0.4335267187952995,
+    0.07459049978852272
+   ],
+   "grid_max": [
+    0.5898663575649261,
+    0.32811908832192416
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "PF0708",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/PF0708/iid",
+   "pilot": true
+  },
+  "OCC_13226": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.027358223927810402,
+    0.045116072872090476
+   ],
+   "sigma_min": [
+    0.005471644785562081,
+    0.009023214574418096
+   ],
+   "grid_min": [
+    0.43209699952602393,
+    0.07454059849232436
+   ],
+   "grid_max": [
+    0.5924271974563594,
+    0.340575276401639
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "OCC_13226",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/OCC_13226/iid",
+   "pilot": true
+  },
+  "TSIB_1728": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.029219889413139903,
+    0.05133985361833266
+   ],
+   "sigma_min": [
+    0.005843977882627981,
+    0.010267970723666532
+   ],
+   "grid_min": [
+    0.42746446188092235,
+    0.08191873556673526
+   ],
+   "grid_max": [
+    0.5894215240001676,
+    0.34132353545427313
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "TSIB_1728",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/TSIB_1728/iid",
+   "pilot": true
+  },
+  "TM_1701": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.02279588920890329,
+    0.04097041279907082
+   ],
+   "sigma_min": [
+    0.004559177841780658,
+    0.008194082559814164
+   ],
+   "grid_min": [
+    0.4550916640043259,
+    0.16180126755833624
+   ],
+   "grid_max": [
+    0.5900784899711609,
+    0.3795847797453403
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "TM_1701",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/TM_1701/iid",
+   "pilot": true
+  },
+  "mdfA": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.14192438663458737,
+    0.14934979339723264
+   ],
+   "sigma_min": [
+    0.028384877326917475,
+    0.02986995867944653
+   ],
+   "grid_min": [
+    0.06085965327024466,
+    0.05285509921461347
+   ],
+   "grid_max": [
+    0.5595051533818236,
+    0.5471987468391651
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "mdfA",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/mdfA/iid",
+   "pilot": true
+  },
+  "ptsG": {
+   "cv_names": [
+    "rmsd_to_state1",
+    "rmsd_to_state2"
+   ],
+   "sigma0": [
+    0.2359350374903311,
+    0.09413663070490201
+   ],
+   "sigma_min": [
+    0.04718700749806622,
+    0.018827326140980403
+   ],
+   "grid_min": [
+    0.1054019571334124,
+    0.1769379005044699
+   ],
+   "grid_max": [
+    1.1792797054111954,
+    0.8174459368526933
+   ],
+   "n_bins": [
+    32,
+    32
+   ],
+   "n_samples": 740,
+   "target": "ptsG",
+   "run_dir": "/scratch/mh7373/tps-cofolding/outputs/sigma_pilot/ptsG/iid",
+   "pilot": true
   }
+ }
 }

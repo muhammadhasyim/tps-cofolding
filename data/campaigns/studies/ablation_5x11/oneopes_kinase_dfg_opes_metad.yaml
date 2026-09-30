@@ -34,8 +34,36 @@ study:
     exact: true
   native_cache_dir: cache/bm_targets/pilot
   reference_states:
-    dfg_in: kinase_dfg_in
-    dfg_out: kinase_dfg_out
+    dfg_in:
+      native_x1_npz: cache/bm_targets/pilot/kinase_dfg_in_native_x1.npz
+      align_residues:
+      - - 186
+        - 220
+      - - 241
+        - 320
+      - - 354
+        - 440
+      measure_residues:
+      - - 221
+        - 240
+      - - 321
+        - 353
+      atoms: CA
+    dfg_out:
+      native_x1_npz: cache/bm_targets/pilot/kinase_dfg_out_native_x1.npz
+      align_residues:
+      - - 186
+        - 220
+      - - 241
+        - 320
+      - - 354
+        - 440
+      measure_residues:
+      - - 221
+        - 240
+      - - 321
+        - 353
+      atoms: CA
   fes:
     reweight_cv: rmsd_to_dfg_in
     cv_names:
@@ -45,17 +73,17 @@ study:
     - rmsd_to_dfg_in
     - rmsd_to_dfg_out
     dump_grid_min:
-    - 0.8985037978768349
-    - 2.267409216594696
+    - 0.04240202374361201
+    - 0.751316388949996
     dump_grid_max:
-    - 0.9358615130901337
-    - 2.343567913341522
+    - 0.09284871655486658
+    - 0.8031726322542473
     dump_n_bins:
     - 32
     - 32
     dump_sigma:
-    - 0.007588279987201335
-    - 0.013086444220668784
+    - 0.008482376402601995
+    - 0.009209370186801293
     grid_min: 0.0
     grid_max: 4.0
     n_bins: 100
@@ -65,31 +93,31 @@ study:
       burnin_fraction: 0.4
       profiles_1d:
       - cv: rmsd_to_dfg_in
-        grid_min: 0.8985037978768349
-        grid_max: 0.9358615130901337
+        grid_min: 0.04240202374361201
+        grid_max: 0.09284871655486658
         n_bins: 32
-        sigma: 0.007588279987201335
+        sigma: 0.008482376402601995
       - cv: rmsd_to_dfg_out
-        grid_min: 2.267409216594696
-        grid_max: 2.343567913341522
+        grid_min: 0.751316388949996
+        grid_max: 0.8031726322542473
         n_bins: 32
-        sigma: 0.013086444220668784
+        sigma: 0.009209370186801293
       profiles_2d:
       - cvs:
         - rmsd_to_dfg_in
         - rmsd_to_dfg_out
         grid_min:
-        - 0.8985037978768349
-        - 2.267409216594696
+        - 0.04240202374361201
+        - 0.751316388949996
         grid_max:
-        - 0.9358615130901337
-        - 2.343567913341522
+        - 0.09284871655486658
+        - 0.8031726322542473
         n_bins:
         - 32
         - 32
         sigma:
-        - 0.007588279987201335
-        - 0.013086444220668784
+        - 0.008482376402601995
+        - 0.009209370186801293
         label: dfg_plane
     estimators:
     - per_replica
@@ -132,8 +160,8 @@ bias:
     max_bias_height_kbt: 1.0
     sigma: ADAPTIVE
     sigma_min:
-    - 0.0015176559974402672
-    - 0.002617288844133757
+    - 0.001696475280520399
+    - 0.0018418740373602586
     compression_threshold: 1.0
     recursive_merge_off: true
     deposit_weight_mode: path_weight

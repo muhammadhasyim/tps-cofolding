@@ -189,7 +189,7 @@ def write_boltz_ablation_cells(
         )
         converted = convert(doc, system=system, variant=variant, kernel_method=kernel)
         apply_ablation_overlays(
-            converted, family="boltz", dump_cvs=dump_cvs, measured=measured,
+            converted, family="boltz", dump_cvs=dump_cvs, measured=measured, target=system,
         )
         converted["name"] = ablation_cell_name(system, method)
         dest = ablation_yaml_path(system, method, repo_root=ROOT)
@@ -214,7 +214,7 @@ def write_boltz_ablation_cells(
             copy.deepcopy(src_doc), method=method, n_walkers=slots,
         )
         apply_ablation_overlays(
-            doc, family="boltz", dump_cvs=dump_cvs, measured=measured,
+            doc, family="boltz", dump_cvs=dump_cvs, measured=measured, target=system,
         )
         doc["name"] = ablation_cell_name(system, method)
         dest = ablation_yaml_path(system, method, repo_root=ROOT)
@@ -230,7 +230,7 @@ def write_boltz_ablation_cells(
     slots = ablation_slot_count(system)
     iid = apply_iid_arm(copy.deepcopy(metad_doc), n_walkers=slots)
     apply_ablation_overlays(
-        iid, family="boltz", dump_cvs=dump_cvs, measured=measured,
+        iid, family="boltz", dump_cvs=dump_cvs, measured=measured, target=system,
     )
     iid["name"] = ablation_cell_name(system, "iid")
     dest = ablation_yaml_path(system, "iid", repo_root=ROOT)
