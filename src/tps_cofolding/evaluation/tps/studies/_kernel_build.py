@@ -946,17 +946,21 @@ def _reference_atom_mask_from_npz(
     coords: np.ndarray,
     atom_mask_np: np.ndarray | None,
 ) -> torch.Tensor | None:
-    """Build a boolean atom mask for ``rmsd_to_state`` from cache metadata."""
+    """Build a boolean atom mask for ``rmsd_to_state`` from cache metadata.
+
+    An atom the reference builder could not place sits at the origin. Such a
+    row is never a real atom, however few there are: the kinase references
+    carry 31 of 3629, which added ~5 A to every reading while they were kept.
+    """
+    mask_bool = np.ones(coords.shape[0], dtype=bool)
     if atom_mask_np is not None:
         flat = np.asarray(atom_mask_np, dtype=np.float64).reshape(-1)
         if flat.shape[0] == coords.shape[0]:
-            mask_bool = flat > 0.5
-            if int(mask_bool.sum()) < int(flat.size):
-                return torch.as_tensor(mask_bool, dtype=torch.bool)
-    dist = np.linalg.norm(coords, axis=1)
-    n_zero = int((dist < 1.0).sum())
-    if coords.shape[0] > 0 and (n_zero / float(coords.shape[0])) > 0.05:
-        return torch.as_tensor(dist > 1.0, dtype=torch.bool)
+            mask_bool &= flat > 0.5
+    if coords.shape[0] > 0:
+        mask_bool &= np.linalg.norm(coords, axis=1) >= 1.0
+    if int(mask_bool.sum()) < int(mask_bool.size):
+        return torch.as_tensor(mask_bool, dtype=torch.bool)
     return None
 
 
