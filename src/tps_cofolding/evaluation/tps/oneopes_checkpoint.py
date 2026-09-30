@@ -120,6 +120,34 @@ def _optional_compat_float(data: dict[str, Any], key: str) -> float | None:
     return float(data[key])
 
 
+def _round_sig(value: float, digits: int = 12) -> float:
+    """Round to ``digits`` significant digits so JSON round trips are stable."""
+    return float(f"{float(value):.{digits}g}")
+
+
+def _canonical_sampler_params(params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Sampler parameters with float entries rounded to 12 significant digits."""
+    if params is None:
+        return None
+    out: dict[str, Any] = {}
+    for key in sorted(params):
+        value = params[key]
+        if isinstance(value, bool) or value is None or isinstance(value, str):
+            out[key] = value
+        elif isinstance(value, (int, float)):
+            out[key] = _round_sig(value) if isinstance(value, float) else int(value)
+        elif isinstance(value, dict):
+            out[key] = _canonical_sampler_params(value)
+        elif isinstance(value, (list, tuple)):
+            out[key] = [
+                _round_sig(v) if isinstance(v, float) and not isinstance(v, bool) else v
+                for v in value
+            ]
+        else:
+            out[key] = value
+    return out
+
+
 class CheckpointError(RuntimeError):
     """Raised when checkpoint data is incompatible or corrupt."""
 
@@ -169,6 +197,15 @@ class CompatibilitySpec:
     #: existed refreshed the noise as stored. Dynamics-affecting on every
     #: tempered ladder that exchanges paths.
     pcn_noise_frame: str | None = None
+    #: AF3 Algorithm 18 sampler parameters (``AF3Params.fingerprint_dict()``:
+    #: gamma_0, gamma_min, lambda_, eta, rho, sigma_min, sigma_max, sigma_data,
+    #: align_to_denoised, augmentation). ``None`` for every non-af3 kernel and
+    #: for checkpoints written before the key existed. Dynamics-affecting.
+    sampler_params: dict[str, Any] | None = None
+    #: What a suffix move does with the stored SE(3) augmentation, ``keep`` or
+    #: ``redraw``. ``None`` and ``keep`` are the same thing: checkpoints
+    #: written before the key existed kept it. Dynamics-affecting.
+    pcn_augmentation: str | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -208,7 +245,22 @@ class CompatibilitySpec:
     xtal_reference_sha256: str | None = None
 
     def canonical_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable dict with stable key ordering."""
+        """Return a JSON-serializable dict with stable key ordering.
+
+        ``sampler_params`` and ``pcn_augmentation`` are emitted only when they
+        carry information (params present, augmentation not ``keep``), so the
+        canonical dict, and therefore the fingerprint, of a checkpoint written
+        before they existed is byte-identical to what it was.
+        """
+        canonical = self._canonical_base()
+        sampler_params = _canonical_sampler_params(self.sampler_params)
+        if sampler_params is not None:
+            canonical["sampler_params"] = sampler_params
+        if self.pcn_augmentation not in (None, "keep"):
+            canonical["pcn_augmentation"] = str(self.pcn_augmentation)
+        return canonical
+
+    def _canonical_base(self) -> dict[str, Any]:
         return {
             "aux_cv_names": list(self.aux_cv_names),
             "bias_engine": self.bias_engine,
@@ -288,6 +340,11 @@ class CompatibilitySpec:
             "heun_sde",
         ):
             tilt_placement = "legacy_corrector"
+        tempering_direction = data.get("tempering_direction")
+        if tempering_direction is None and data.get("kernel_integrator") == "af3":
+            # af3's default direction; the reverse-SDE default stays ``drift``
+            # (canonical_dict maps that to None).
+            tempering_direction = "prefix_velocity"
         return cls(
             oneopes_mode=str(data["oneopes_mode"]),
             n_replicas=int(data["n_replicas"]),
@@ -313,8 +370,14 @@ class CompatibilitySpec:
             sigma_tempering_min=data.get("sigma_tempering_min"),
             tilt_placement=tilt_placement,
             tempering_gate=data.get("tempering_gate"),
-            tempering_direction=data.get("tempering_direction"),
+            tempering_direction=tempering_direction,
             pcn_noise_frame=data.get("pcn_noise_frame"),
+            sampler_params=(
+                None
+                if data.get("sampler_params") is None
+                else dict(data["sampler_params"])
+            ),
+            pcn_augmentation=data.get("pcn_augmentation"),
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),
@@ -382,6 +445,10 @@ class CompatibilitySpec:
                 continue
             if key in legacy_optional and (left.get(key) is None or right.get(key) is None):
                 continue
+            if key == "sampler_params" and _sampler_param_diffs(
+                left.get(key), right.get(key), diffs,
+            ):
+                continue
             if left.get(key) != right.get(key):
                 diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
                 if key in _RESUME_KEYS:
@@ -397,12 +464,31 @@ class CompatibilitySpec:
             )
 
 
+def _sampler_param_diffs(
+    left: dict[str, Any] | None,
+    right: dict[str, Any] | None,
+    diffs: list[str],
+) -> bool:
+    """Append one line per differing sampler entry; ``False`` if not both dicts."""
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    for name in sorted(set(left) | set(right)):
+        if left.get(name) != right.get(name):
+            diffs.append(
+                f"sampler_params.{name}: checkpoint={left.get(name)!r} "
+                f"runtime={right.get(name)!r}",
+            )
+    return True
+
+
 #: Fingerprint keys a campaign YAML can set back to what a checkpoint was
 #: sampled with: ``key -> (YAML key, value a manifest without the key means)``.
 _RESUME_KEYS: dict[str, tuple[str, str]] = {
     "tilt_placement": ("adjoint_sde.tilt_placement", "legacy_corrector"),
     "pcn_noise_frame": ("study.pcn.noise_frame", "stored"),
     "tempering_direction": ("adjoint_sde.tempering_direction", "drift"),
+    "kernel_integrator": ("rollout.integrator", "stochastic_heun"),
+    "pcn_augmentation": ("study.pcn.augmentation", "keep"),
 }
 
 

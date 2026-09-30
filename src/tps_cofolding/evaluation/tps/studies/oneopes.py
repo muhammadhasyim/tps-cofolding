@@ -521,6 +521,8 @@ def _build_compatibility_spec(
     tempering_gate: dict[str, Any] | None = None,
     tempering_direction: str | None = None,
     pcn_noise_frame: str | None = None,
+    sampler_params: dict[str, Any] | None = None,
+    pcn_augmentation: str | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
@@ -572,6 +574,8 @@ def _build_compatibility_spec(
         tempering_gate=tempering_gate,
         tempering_direction=tempering_direction,
         pcn_noise_frame=pcn_noise_frame,
+        sampler_params=dict(sampler_params) if sampler_params is not None else None,
+        pcn_augmentation=pcn_augmentation,
         structure_dump_interval_rounds=int(structure_dump_interval_rounds),
         structure_dump_scope=str(structure_dump_scope),
         structure_dump_formats=tuple(structure_dump_formats),
@@ -2600,14 +2604,30 @@ def run_oneopes_study(
             "tilt_placement", "tempering_gate", "tempering_direction", "pcn_noise_frame",
         )
     }
+    tempering_settings["integrator"] = (kernel_context or {}).get("integrator")
+    tempering_settings["pcn_augmentation"] = (
+        pcn_config.augmentation if pcn_config is not None else None
+    )
+    af3_sampler = (kernel_context or {}).get("sampler_params")
+    tempering_settings["align_to_denoised"] = (
+        af3_sampler.get("align_to_denoised") if isinstance(af3_sampler, dict) else None
+    )
     logger.info(
-        "tempering: tilt_placement=%s tempering_gate=%s tempering_direction=%s "
-        "pcn_noise_frame=%s",
+        "tempering: integrator=%s tilt_placement=%s tempering_gate=%s "
+        "tempering_direction=%s pcn_noise_frame=%s pcn_augmentation=%s",
+        tempering_settings["integrator"],
         tempering_settings["tilt_placement"],
         tempering_settings["tempering_gate"],
         tempering_settings["tempering_direction"],
         tempering_settings["pcn_noise_frame"],
+        tempering_settings["pcn_augmentation"],
     )
+    if isinstance(af3_sampler, dict):
+        logger.info(
+            "af3 sampler: align_to_denoised=%s params=%s",
+            tempering_settings["align_to_denoised"],
+            af3_sampler,
+        )
 
     compatibility = _build_compatibility_spec(
         explore_mode=explore_mode,
@@ -2676,6 +2696,14 @@ def run_oneopes_study(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_mode=str(shoot_index_config.mode),
+        sampler_params=(
+            dict(kernel_context["sampler_params"])
+            if kernel_context and kernel_context.get("sampler_params") is not None
+            else None
+        ),
+        pcn_augmentation=(
+            str(pcn_config.augmentation) if pcn_config is not None else None
+        ),
         pcn_rho=float(pcn_config.rho) if pcn_config is not None else None,
         pcn_full_seed=bool(pcn_config.full_seed) if pcn_config is not None else None,
         move_schedule=str(study_block_early.get("move_schedule", "composed")),
