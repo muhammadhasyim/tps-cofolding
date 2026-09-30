@@ -1,0 +1,722 @@
+{
+ "number": 22,
+ "part": "ppt/slides/slide25.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Towards Incorporating Physics in "
+      },
+      {
+       "t": "Cofolding"
+      },
+      {
+       "t": " Models"
+      }
+     ],
+     "text": "Towards Incorporating Physics in Cofolding Models"
+    }
+   ]
+  },
+  {
+   "id": 26,
+   "name": "Group 25",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 1,
+   "box": [
+    0.0757,
+    0.1426,
+    0.3343,
+    0.7111
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [
+    26
+   ],
+   "z": 2,
+   "box": [
+    0.0757,
+    0.1426,
+    0.3343,
+    0.5173
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image52.png",
+   "media_ext": "png",
+   "media_px": [
+    1428,
+    1164
+   ],
+   "file": "pptx/s22_4.png",
+   "file_px": [
+    1428,
+    1164
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [
+    26
+   ],
+   "z": 3,
+   "box": [
+    0.1548,
+    0.576,
+    0.2517,
+    0.7111
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image53.png",
+   "media_ext": "png",
+   "media_px": [
+    186,
+    146
+   ],
+   "file": "pptx/s22_5.png",
+   "file_px": [
+    186,
+    146
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Straight Connector 6",
+   "kind": "cxnSp",
+   "groups": [
+    26
+   ],
+   "z": 4,
+   "box": [
+    0.0768,
+    0.5171,
+    0.2032,
+    0.5941
+   ],
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "name": "Straight Connector 7",
+   "kind": "cxnSp",
+   "groups": [
+    26
+   ],
+   "z": 5,
+   "box": [
+    0.2024,
+    0.5171,
+    0.3332,
+    0.5941
+   ],
+   "flipH": true,
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "name": "Picture 12",
+   "kind": "pic",
+   "groups": [
+    26
+   ],
+   "z": 6,
+   "box": [
+    0.186,
+    0.5342,
+    0.2204,
+    0.5731
+   ],
+   "rot": 90.0,
+   "geom": "rect",
+   "media": "ppt/media/image54.emf",
+   "media_ext": "emf",
+   "file": "pptx/s22_13.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 15,
+   "name": "Picture 14",
+   "kind": "pic",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.4236,
+    0.1443,
+    0.9321,
+    0.5985
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image22.png",
+   "media_ext": "png",
+   "media_px": [
+    2054,
+    1032
+   ],
+   "file": "pptx/s22_15.png",
+   "file_px": [
+    2054,
+    1032
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Picture 15",
+   "kind": "pic",
+   "groups": [],
+   "z": 8,
+   "box": [
+    0.3801,
+    0.0808,
+    0.7396,
+    0.7198
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image23.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s22_16.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 31,
+   "name": "Group 30",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 9,
+   "box": [
+    0.0724,
+    0.709,
+    0.3332,
+    0.9663
+   ]
+  },
+  {
+   "id": 17,
+   "name": "Off-page Connector 16",
+   "kind": "sp",
+   "groups": [
+    31
+   ],
+   "z": 10,
+   "box": [
+    0.0724,
+    0.709,
+    0.3332,
+    0.9663
+   ],
+   "rot": 180.0,
+   "geom": "flowChartOffpageConnector",
+   "line": {
+    "w_pt": 4.5
+   }
+  },
+  {
+   "id": 18,
+   "name": "Picture 17",
+   "kind": "pic",
+   "groups": [
+    31
+   ],
+   "z": 11,
+   "box": [
+    0.1854,
+    0.7262,
+    0.2197,
+    0.7651
+   ],
+   "rot": 270.0,
+   "geom": "rect",
+   "media": "ppt/media/image54.emf",
+   "media_ext": "emf",
+   "file": "pptx/s22_18.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 11,
+   "name": "Picture 10",
+   "kind": "pic",
+   "groups": [
+    31
+   ],
+   "z": 12,
+   "descr": "Transition Path Sampling Simulations of Biological Systems | Springer  Nature Link",
+   "box": [
+    0.0768,
+    0.7879,
+    0.2052,
+    0.9563
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image55.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    480,
+    354
+   ],
+   "file": "pptx/s22_11.jpg",
+   "file_px": [
+    480,
+    354
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Picture 11",
+   "kind": "pic",
+   "groups": [
+    31
+   ],
+   "z": 13,
+   "descr": "Force Field | Encyclopedia MDPI",
+   "box": [
+    0.2063,
+    0.7879,
+    0.3247,
+    0.9527
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image56.png",
+   "media_ext": "png",
+   "media_px": [
+    847,
+    663
+   ],
+   "file": "pptx/s22_12.png",
+   "file_px": [
+    847,
+    663
+   ]
+  },
+  {
+   "id": 14,
+   "name": "TextBox 13",
+   "kind": "sp",
+   "groups": [
+    31
+   ],
+   "z": 14,
+   "box": [
+    0.2344,
+    0.7429,
+    0.303,
+    0.7967
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Forces",
+       "color": {
+        "kind": "srgbClr",
+        "val": "0070C0"
+       }
+      }
+     ],
+     "text": "Forces"
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "name": "TextBox 18",
+   "kind": "sp",
+   "groups": [
+    31
+   ],
+   "z": 15,
+   "box": [
+    0.0913,
+    0.74,
+    0.1832,
+    0.7938
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Sampling",
+       "color": {
+        "kind": "srgbClr",
+        "val": "0070C0"
+       }
+      }
+     ],
+     "text": "Sampling"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "name": "TextBox 20",
+   "kind": "sp",
+   "groups": [],
+   "z": 16,
+   "box": [
+    0.4616,
+    0.6618,
+    0.9055,
+    0.9599
+   ],
+   "geom": "rect",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   }
+  },
+  {
+   "id": 22,
+   "name": "Picture 21",
+   "kind": "pic",
+   "groups": [],
+   "z": 17,
+   "box": [
+    0.4907,
+    0.6741,
+    0.881,
+    0.9579
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image57.emf",
+   "media_ext": "emf",
+   "file": "pptx/s22_22.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 2,
+   "name": "TextBox 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 18,
+   "box": [
+    0.5637,
+    0.6137,
+    0.808,
+    0.6676
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "\u201cDesign Space\u201d of "
+      },
+      {
+       "t": "Cofolding"
+      }
+     ],
+     "text": "\u201cDesign Space\u201d of Cofolding"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Rectangle 5",
+   "kind": "sp",
+   "groups": [],
+   "z": 19,
+   "box": [
+    0.646,
+    0.1588,
+    0.9232,
+    0.576
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 20,
+   "name": "Group 19",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 20,
+   "box": [
+    0.5541,
+    0.6676,
+    0.7309,
+    0.7687
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Rectangle 8",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 21,
+   "box": [
+    0.5541,
+    0.6676,
+    0.7309,
+    0.7343
+   ],
+   "geom": "rect"
+  },
+  {
+   "id": 10,
+   "name": "Rectangle 9",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 22,
+   "box": [
+    0.6157,
+    0.7042,
+    0.6722,
+    0.7687
+   ],
+   "geom": "rect"
+  },
+  {
+   "id": 23,
+   "name": "Rectangle 22",
+   "kind": "sp",
+   "groups": [],
+   "z": 23,
+   "box": [
+    0.6836,
+    0.9318,
+    0.881,
+    0.9563
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 24,
+   "name": "Rectangle 23",
+   "kind": "sp",
+   "groups": [],
+   "z": 24,
+   "box": [
+    0.6157,
+    0.74,
+    0.881,
+    0.9318
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 26,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 16,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 15,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 31,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 6,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 21,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 22,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 24,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 20,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 23,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 10,
+  "ranges": {
+   "26": [
+    1,
+    null
+   ],
+   "16": [
+    2,
+    null
+   ],
+   "15": [
+    2,
+    null
+   ],
+   "31": [
+    3,
+    null
+   ],
+   "6": [
+    0,
+    3
+   ],
+   "2": [
+    5,
+    null
+   ],
+   "21": [
+    6,
+    null
+   ],
+   "22": [
+    7,
+    null
+   ],
+   "24": [
+    0,
+    7
+   ],
+   "20": [
+    0,
+    8
+   ],
+   "23": [
+    0,
+    9
+   ]
+  }
+ }
+}

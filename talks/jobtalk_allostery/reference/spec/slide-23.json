@@ -1,0 +1,853 @@
+{
+ "number": 23,
+ "part": "ppt/slides/slide26.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Datasets (Lessons from OMol25) "
+      }
+     ],
+     "text": "Datasets (Lessons from OMol25) "
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 1,
+   "box": [
+    0.7851,
+    0.017,
+    1.0145,
+    0.1995
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image57.emf",
+   "crop": {
+    "l": 0.12961,
+    "t": 0.0,
+    "r": 0.30532,
+    "b": 0.38164
+   },
+   "media_ext": "emf",
+   "file": "pptx/s23_4.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 5,
+   "name": "Rectangle 4",
+   "kind": "sp",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.9505,
+    0.0862,
+    1.0145,
+    0.2016
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 6,
+   "name": "Rectangle 5",
+   "kind": "sp",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.7719,
+    0.0986,
+    0.8539,
+    0.214
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 19,
+   "name": "Picture 18",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.5277,
+    0.3877,
+    0.6164,
+    0.516
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image58.png",
+   "media_ext": "png",
+   "media_px": [
+    258,
+    210
+   ],
+   "file": "pptx/s23_19.png",
+   "file_px": [
+    258,
+    210
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Picture 19",
+   "kind": "pic",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.5277,
+    0.2649,
+    0.6164,
+    0.3932
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image59.png",
+   "media_ext": "png",
+   "media_px": [
+    258,
+    210
+   ],
+   "file": "pptx/s23_20.png",
+   "file_px": [
+    258,
+    210
+   ]
+  },
+  {
+   "id": 21,
+   "name": "TextBox 20",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.499,
+    0.2034,
+    0.6585,
+    0.2572
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Literature Search"
+      }
+     ],
+     "text": "Literature Search"
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "name": "Picture 21",
+   "kind": "pic",
+   "groups": [],
+   "z": 7,
+   "descr": "Squiggle arrow Images - Free Download on Magnific (formerly ...",
+   "box": [
+    0.6273,
+    0.2947,
+    0.8073,
+    0.5075
+   ],
+   "rot": 347.28841666666665,
+   "geom": "rect",
+   "media": "ppt/media/image60.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    740,
+    493
+   ],
+   "file": "pptx/s23_22.jpg",
+   "file_px": [
+    740,
+    493
+   ]
+  },
+  {
+   "id": 23,
+   "name": "TextBox 22",
+   "kind": "sp",
+   "groups": [],
+   "z": 8,
+   "box": [
+    0.6323,
+    0.2702,
+    0.8129,
+    0.3241
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Data Augmentation"
+      }
+     ],
+     "text": "Data Augmentation"
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "name": "TextBox 23",
+   "kind": "sp",
+   "groups": [],
+   "z": 9,
+   "box": [
+    0.8183,
+    0.2323,
+    1.0066,
+    0.5689
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Chemical diversity"
+      }
+     ],
+     "bullet": "\u2022",
+     "text": "Chemical diversity"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Short-to-long interactions"
+      }
+     ],
+     "bullet": "\u2022",
+     "text": "Short-to-long interactions"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Interfaces"
+      }
+     ],
+     "bullet": "\u2022",
+     "text": "Interfaces"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Nuclear quantum effects"
+      }
+     ],
+     "bullet": "\u2022",
+     "text": "Nuclear quantum effects"
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Picture 1",
+   "kind": "pic",
+   "groups": [],
+   "z": 10,
+   "box": [
+    0.0133,
+    0.1426,
+    0.4996,
+    0.9473
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image61.png",
+   "media_ext": "png",
+   "media_px": [
+    1214,
+    1130
+   ],
+   "file": "pptx/s23_2.png",
+   "file_px": [
+    1214,
+    1130
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 11,
+   "box": [
+    0.4989,
+    0.5724,
+    0.9852,
+    0.9548
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   },
+   "line": {
+    "w_pt": 1.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   },
+   "shadow": true,
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Three-Part Dataset Strategy:",
+       "sz": 18.0,
+       "b": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Three-Part Dataset Strategy:",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Start with well-curated dataset",
+       "sz": 18.0
+      }
+     ],
+     "bullet": "auto:arabicPeriod",
+     "text": "Start with well-curated dataset",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Proteins:",
+       "sz": 18.0,
+       "u": true
+      },
+      {
+       "t": " \u201cOverexpress\u201d physics-driven mutations, e.g., evolutionary algorithms or MCMC",
+       "sz": 18.0
+      }
+     ],
+     "bullet": "auto:arabicPeriod",
+     "text": "Proteins: \u201cOverexpress\u201d physics-driven mutations, e.g., evolutionary algorithms or MCMC",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Ligands:",
+       "sz": 18.0,
+       "u": true
+      },
+      {
+       "t": " Fragment recombination + Sanitization with ",
+       "sz": 18.0
+      },
+      {
+       "t": "RDKit",
+       "sz": 18.0
+      },
+      {
+       "t": " and g-",
+       "sz": 18.0
+      },
+      {
+       "t": "xTB",
+       "sz": 18.0
+      }
+     ],
+     "bullet": "auto:arabicPeriod",
+     "text": "Ligands: Fragment recombination + Sanitization with RDKit and g-xTB",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "bullet": null,
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Picture 8",
+   "kind": "pic",
+   "groups": [],
+   "z": 12,
+   "box": [
+    0.0523,
+    0.214,
+    0.4422,
+    0.9071
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image10.png",
+   "media_ext": "png",
+   "media_px": [
+    851,
+    851
+   ],
+   "file": "pptx/s23_9.png",
+   "file_px": [
+    851,
+    851
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Picture 13",
+   "kind": "pic",
+   "groups": [],
+   "z": 13,
+   "box": [
+    0.7941,
+    0.6109,
+    0.9722,
+    0.7162
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image62.png",
+   "media_ext": "png",
+   "media_px": [
+    1372,
+    456
+   ],
+   "file": "pptx/s23_14.png",
+   "file_px": [
+    1372,
+    456
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Picture 15",
+   "kind": "pic",
+   "groups": [],
+   "z": 14,
+   "descr": "GitHub - grimme-lab/xtb: Semiempirical Extended Tight-Binding Program  Package \u00b7 GitHub",
+   "box": [
+    0.8644,
+    0.8461,
+    0.9655,
+    0.936
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image63.png",
+   "media_ext": "png",
+   "media_px": [
+    1280,
+    640
+   ],
+   "file": "pptx/s23_16.png",
+   "file_px": [
+    1280,
+    640
+   ]
+  },
+  {
+   "id": 17,
+   "name": "Picture 16",
+   "kind": "pic",
+   "groups": [],
+   "z": 15,
+   "descr": "The RDKit Documentation \u2014 The RDKit 2026.03.2 documentation",
+   "box": [
+    0.778,
+    0.8535,
+    0.8292,
+    0.9455
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image64.png",
+   "crop": {
+    "l": 0.04508,
+    "t": -0.01474,
+    "r": 0.07142,
+    "b": 0.18068
+   },
+   "media_ext": "png",
+   "media_px": [
+    200,
+    215
+   ],
+   "file": "pptx/s23_17.png",
+   "file_px": [
+    177,
+    179
+   ]
+  },
+  {
+   "id": 27,
+   "name": "Group 26",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 16,
+   "box": [
+    0.0134,
+    0.1364,
+    0.4858,
+    0.9473
+   ]
+  },
+  {
+   "id": 25,
+   "name": "Rectangle 24",
+   "kind": "sp",
+   "groups": [
+    27
+   ],
+   "z": 17,
+   "box": [
+    0.0134,
+    0.1364,
+    0.4858,
+    0.9473
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1",
+    "alpha": 0.87726
+   }
+  },
+  {
+   "id": 26,
+   "name": "Picture 25",
+   "kind": "pic",
+   "groups": [
+    27
+   ],
+   "z": 18,
+   "box": [
+    0.0607,
+    0.2431,
+    0.4476,
+    0.8307
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image65.png",
+   "media_ext": "png",
+   "media_px": [
+    1290,
+    1102
+   ],
+   "file": "pptx/s23_26.png",
+   "file_px": [
+    1290,
+    1102
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 3,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 9,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 9,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 21,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 20,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    },
+    {
+     "spid": 19,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 23,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 22,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 24,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 27,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 11,
+   "effects": [
+    {
+     "spid": 14,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 12,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "click": 13,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      3,
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "click": 14,
+   "effects": [
+    {
+     "spid": 17,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 16,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 14,
+  "ranges": {
+   "3": [
+    1,
+    null
+   ],
+   "9": [
+    1,
+    1
+   ],
+   "2": [
+    3,
+    null
+   ],
+   "21": [
+    4,
+    null
+   ],
+   "20": [
+    4,
+    null
+   ],
+   "19": [
+    4,
+    null
+   ],
+   "23": [
+    5,
+    null
+   ],
+   "22": [
+    5,
+    null
+   ],
+   "24": [
+    6,
+    null
+   ],
+   "27": [
+    7,
+    null
+   ],
+   "12": [
+    8,
+    null
+   ],
+   "12:p0": [
+    9,
+    null
+   ],
+   "12:p1": [
+    10,
+    null
+   ],
+   "14": [
+    11,
+    null
+   ],
+   "12:p2": [
+    12,
+    null
+   ],
+   "12:p3": [
+    13,
+    null
+   ],
+   "17": [
+    14,
+    null
+   ],
+   "16": [
+    14,
+    null
+   ]
+  }
+ }
+}

@@ -1,0 +1,51 @@
+% pptx slide 2 (presented 2): About Me. Reveal order from the pptx timeline:
+%   1: O(um) box -- Fundamental Physics of Disordered Systems (+ ref 7)
+%   2: O(nm) L-shaped group -- ML for electron density, OMol25, committor
+%      learning, co-folding
+%   3: refs 1-2        4: refs 5-6
+%   5: O(A) box -- nonadiabatic dynamics, EM control of supercooled liquids
+%      (+ refs 3-4; the pptx leaves those two refs on from the start)
+\begin{frame}[t]{About Me: Multiscale Modeling of Materials and Chemistry}
+
+% length-scale axis under the title bar
+\Pbox{0.050}{0.104}{0.140}{0.146}[l]{\pptpt{21}$O(\text{\AA})$}
+\Pbox{0.440}{0.104}{0.540}{0.146}[c]{\pptpt{21}$O(\mathrm{nm})$}
+\Pbox{0.860}{0.104}{0.953}{0.146}[r]{\pptpt{21}$O(\mu\mathrm{m})$}
+\Pdraw{\shade[left color=pptA, right color=pptC, middle color=pptB] (0.049,0.148) rectangle (0.953,0.155);}
+
+% ---- click 1: O(um) -- disordered systems
+\Prect<2->{0.745}{0.159}{0.975}{0.891}
+\Pimg<2->{0.786}{0.168}{0.930}{0.521}{s02_51}
+\Pimg<2->{0.769}{0.529}{0.959}{0.788}{s02_8}
+\Pbox<2->{0.765}{0.790}{0.963}{0.870}[c]{\pptpt{15}Fundamental Physics of\\Disordered Systems\textsuperscript{7}}
+
+% ---- click 2: O(nm) -- L-shaped group
+\Pdraw<3->{\draw[pptgroup] (0.024,0.159) -- (0.729,0.159) -- (0.729,0.888)
+  -- (0.519,0.888) -- (0.519,0.459) -- (0.024,0.459) -- cycle;}
+\Pimg<3->{0.070}{0.182}{0.304}{0.414}{s02_3}
+\Pbox<3->{0.046}{0.414}{0.328}{0.455}[c]{\pptpt{15}ML for Electron Density\textsuperscript{1}}
+\Pimg<3->{0.357}{0.168}{0.501}{0.423}{s02_57}
+\Pbox<3->{0.304}{0.414}{0.548}{0.455}[c]{\pptpt{15}Open Molecules 2025\textsuperscript{2}}
+\Pimg<3->{0.542}{0.169}{0.704}{0.534}{s02_23}
+\Pbox<3->{0.525}{0.536}{0.723}{0.577}[c]{\pptpt{15}Committor Learning\textsuperscript{5}}
+\Pimg<3->{0.553}{0.579}{0.697}{0.835}{s02_39}
+\Pbox<3->{0.525}{0.838}{0.723}{0.880}[c]{\pptpt{15}Co-folding Models\textsuperscript{6}}
+
+% ---- click 5: O(A) -- quantum dynamics / light-matter
+\Prect<6->{0.024}{0.477}{0.504}{0.889}
+\Pimg<6->{0.071}{0.486}{0.240}{0.828}{s02_4}
+\Pimg<6->{0.040}{0.676}{0.124}{0.839}{s02_5}
+\Pbox<6->{0.009}{0.832}{0.295}{0.873}[c]{\pptpt{15}Nonadiabatic (Photo)dynamics\textsuperscript{3}}
+\Pimg<6->{0.271}{0.493}{0.481}{0.812}{s02_18}
+\Pbox<6->{0.238}{0.815}{0.517}{0.889}[c]{\pptpt{15}Electromagnetic Control of\\Supercooled Liquids\textsuperscript{4}}
+
+% ---- references (footnote style), revealed with their work
+\Pbox<4->{0.012}{0.900}{0.538}{0.925}{\Pref\textsuperscript{1}Bogojeski, \me, Vogt-Maranto, M\"uller, Burke, Tuckerman, arXiv:2604.24563 (2026)}
+\Pbox<4->{0.012}{0.921}{0.538}{0.946}{\Pref\textsuperscript{2}Levine, Shuaibi, Spotte-Smith, Taylor, \me, Michel, et al., arXiv:2505.08762 (submitted to Nature) (2025)}
+\Pbox<6->{0.012}{0.942}{0.538}{0.967}{\Pref\textsuperscript{3}\me, Mandal, Reichman, J. Chem. Phys. (2026)}
+\Pbox<6->{0.012}{0.963}{0.538}{0.988}{\Pref\textsuperscript{4}\me, Damiani, Hoffmann, arXiv:2603.15693 (2026)}
+\Pbox<5->{0.528}{0.896}{0.950}{0.918}{\Pref\textsuperscript{5}\me, Batton, Mandadapu, J. Chem. Phys. (2022)}
+\Pbox<5->{0.528}{0.915}{0.950}{0.937}{\Pref\textsuperscript{6}\me, \textit{in prep} (2026)}
+\Pbox<2->{0.528}{0.933}{0.950}{0.998}{\Pref\textsuperscript{7}\me, Mandadapu, arXiv:2007.14968 (2020); Proc.\ Natl.\ Acad.\ Sci.\ U.S.A.\ (2024); J.\ Chem.\ Phys.\ (2021); Fraggedakis, \me, Mandadapu, Proc.\ Natl.\ Acad.\ Sci.\ U.S.A.\ (2023)}
+
+\end{frame}

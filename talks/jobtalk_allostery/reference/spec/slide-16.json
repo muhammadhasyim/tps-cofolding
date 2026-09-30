@@ -1,0 +1,861 @@
+{
+ "number": 16,
+ "part": "ppt/slides/slide19.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Results: MAP2K1 with FZC ligand"
+      }
+     ],
+     "text": "Results: MAP2K1 with FZC ligand"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [],
+   "z": 1,
+   "box": [
+    0.327,
+    0.3306,
+    0.6797,
+    0.8005
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image14.png",
+   "crop": {
+    "l": 0.3273,
+    "t": 0.0,
+    "r": 0.32837,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2640,
+    682
+   ],
+   "file": "pptx/s16_5.png",
+   "file_px": [
+    909,
+    682
+   ]
+  },
+  {
+   "id": 20,
+   "name": "TextBox 19",
+   "kind": "sp",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.327,
+    0.8032,
+    0.6395,
+    0.9378
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Qualitatively, ",
+       "i": true
+      },
+      {
+       "t": "functional group twists occur "
+      },
+      {
+       "t": "without any conformation change in the protein",
+       "b": true
+      }
+     ],
+     "align": "ctr",
+     "text": "Qualitatively, functional group twists occur without any conformation change in the protein"
+    }
+   ]
+  },
+  {
+   "id": 22,
+   "name": "TextBox 21",
+   "kind": "sp",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.3915,
+    0.5904,
+    0.432,
+    0.6488
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B0",
+       "sz": 20.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B0",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "name": "TextBox 22",
+   "kind": "sp",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.4074,
+    0.4914,
+    0.448,
+    0.5497
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B1",
+       "sz": 20.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B1",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "name": "TextBox 23",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.4462,
+    0.5956,
+    0.4867,
+    0.6539
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B2",
+       "sz": 20.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B2",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "name": "TextBox 24",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.4859,
+    0.3894,
+    0.5264,
+    0.4478
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B3",
+       "sz": 20.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B3",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Group 10",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.0915,
+    0.6352,
+    0.3997,
+    0.964
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Group 15",
+   "kind": "grpSp",
+   "groups": [
+    11
+   ],
+   "z": 8,
+   "box": [
+    0.0915,
+    0.6352,
+    0.2755,
+    0.964
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [
+    11,
+    16
+   ],
+   "z": 9,
+   "box": [
+    0.0915,
+    0.637,
+    0.2755,
+    0.964
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image38.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s16_8.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 12,
+   "name": "TextBox 11",
+   "kind": "sp",
+   "groups": [
+    11,
+    16
+   ],
+   "z": 10,
+   "box": [
+    0.2333,
+    0.6352,
+    0.2754,
+    0.6936
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B0",
+       "sz": 20.0,
+       "b": true
+      }
+     ],
+     "text": "B0",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "name": "Straight Connector 26",
+   "kind": "cxnSp",
+   "groups": [
+    11
+   ],
+   "z": 11,
+   "box": [
+    0.2754,
+    0.6466,
+    0.3997,
+    0.8023
+   ],
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "srgbClr",
+     "val": "00B0F0"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "name": "Group 16",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 12,
+   "box": [
+    0.4796,
+    0.6174,
+    0.9148,
+    0.951
+   ]
+  },
+  {
+   "id": 18,
+   "name": "Group 17",
+   "kind": "grpSp",
+   "groups": [
+    17
+   ],
+   "z": 13,
+   "box": [
+    0.7273,
+    0.6174,
+    0.9148,
+    0.951
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [
+    17,
+    18
+   ],
+   "z": 14,
+   "box": [
+    0.7273,
+    0.624,
+    0.9112,
+    0.951
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image39.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s16_10.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 14,
+   "name": "TextBox 13",
+   "kind": "sp",
+   "groups": [
+    17,
+    18
+   ],
+   "z": 15,
+   "box": [
+    0.8727,
+    0.6174,
+    0.9148,
+    0.6757
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B2",
+       "sz": 20.0,
+       "b": true
+      }
+     ],
+     "text": "B2",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 34,
+   "name": "Straight Connector 33",
+   "kind": "cxnSp",
+   "groups": [
+    17
+   ],
+   "z": 16,
+   "box": [
+    0.4796,
+    0.6389,
+    0.7119,
+    0.8023
+   ],
+   "flipH": true,
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "srgbClr",
+     "val": "00B0F0"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "name": "Group 12",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 17,
+   "box": [
+    0.5264,
+    0.1664,
+    0.9117,
+    0.4968
+   ]
+  },
+  {
+   "id": 19,
+   "name": "Group 18",
+   "kind": "grpSp",
+   "groups": [
+    13
+   ],
+   "z": 18,
+   "box": [
+    0.7277,
+    0.1664,
+    0.9117,
+    0.4968
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Picture 8",
+   "kind": "pic",
+   "groups": [
+    13,
+    19
+   ],
+   "z": 19,
+   "box": [
+    0.7277,
+    0.1698,
+    0.9117,
+    0.4968
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image40.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s16_9.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 15,
+   "name": "TextBox 14",
+   "kind": "sp",
+   "groups": [
+    13,
+    19
+   ],
+   "z": 20,
+   "box": [
+    0.8656,
+    0.1664,
+    0.9077,
+    0.2247
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B3",
+       "sz": 20.0,
+       "b": true
+      }
+     ],
+     "text": "B3",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 37,
+   "name": "Straight Connector 36",
+   "kind": "cxnSp",
+   "groups": [
+    13
+   ],
+   "z": 21,
+   "box": [
+    0.5264,
+    0.3279,
+    0.7164,
+    0.4186
+   ],
+   "flipH": true,
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "srgbClr",
+     "val": "00B0F0"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "name": "Group 6",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 22,
+   "box": [
+    0.0868,
+    0.1692,
+    0.4104,
+    0.5128
+   ]
+  },
+  {
+   "id": 30,
+   "name": "Straight Connector 29",
+   "kind": "cxnSp",
+   "groups": [
+    7
+   ],
+   "z": 23,
+   "box": [
+    0.2754,
+    0.2317,
+    0.4104,
+    0.4968
+   ],
+   "geom": "line",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "srgbClr",
+     "val": "00B0F0"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "name": "Group 3",
+   "kind": "grpSp",
+   "groups": [
+    7
+   ],
+   "z": 24,
+   "box": [
+    0.0868,
+    0.1692,
+    0.2842,
+    0.5128
+   ]
+  },
+  {
+   "id": 41,
+   "name": "Picture 40",
+   "kind": "pic",
+   "groups": [
+    7,
+    4
+   ],
+   "z": 25,
+   "descr": "B1 rep 3",
+   "box": [
+    0.0868,
+    0.1692,
+    0.2801,
+    0.5128
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image41.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s16_41.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 42,
+   "name": "TextBox 41",
+   "kind": "sp",
+   "groups": [
+    7,
+    4
+   ],
+   "z": 26,
+   "box": [
+    0.2421,
+    0.1712,
+    0.2842,
+    0.2295
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B1",
+       "sz": 20.0,
+       "b": true
+      }
+     ],
+     "text": "B1",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "TextBox 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 27,
+   "box": [
+    0.3669,
+    0.1606,
+    0.5974,
+    0.3357
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Note: "
+      },
+      {
+       "t": "Work in progress! ",
+       "i": true
+      }
+     ],
+     "align": "ctr",
+     "text": "Note: Work in progress! "
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Careful with convergence + developing \u201c"
+      },
+      {
+       "t": "OpenMM"
+      },
+      {
+       "t": "-like\u201d interface "
+      }
+     ],
+     "align": "ctr",
+     "text": "Careful with convergence + developing \u201cOpenMM-like\u201d interface "
+    }
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 22,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 11,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 23,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 7,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 24,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 17,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 25,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 13,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 20,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 10,
+  "ranges": {
+   "22": [
+    1,
+    null
+   ],
+   "11": [
+    2,
+    null
+   ],
+   "23": [
+    3,
+    null
+   ],
+   "7": [
+    4,
+    null
+   ],
+   "24": [
+    5,
+    null
+   ],
+   "17": [
+    6,
+    null
+   ],
+   "25": [
+    7,
+    null
+   ],
+   "13": [
+    8,
+    null
+   ],
+   "20": [
+    9,
+    null
+   ],
+   "2": [
+    10,
+    null
+   ]
+  }
+ }
+}

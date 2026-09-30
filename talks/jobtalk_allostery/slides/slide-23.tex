@@ -1,0 +1,67 @@
+% pptx slide 26 (presented 23): Datasets (Lessons from OMol25).
+% Reveal order from the pptx timeline:
+%   1: title + OMol25 overview (s23_9)        2: overview exits
+%   3: OMol25 figure (s23_2)                  4: Literature Search + icons
+%   5: Data Augmentation + squiggle arrow     6: bullet list
+%   7: faded panel with example structures    8: strategy callout box
+%   9: its heading   10: item 1   11: plinder logo   12: item 2   13: item 3
+%  14: RDKit + xTB logos
+% The top-right snippet (cropped + masked EMF in the pptx) shows only the
+% overbraced p(c) "Distribution of sequences (design)" of the slide-22
+% equation; it is on from the start and is moved just below the title bar.
+\begin{frame}[t]
+\frametitle{\visible<2->{Datasets (Lessons from OMol25)}}
+
+% ---- always: p(c) reminder (cropped equation)
+\Pbox{0.790}{0.083}{0.995}{0.235}[c]{\pptpt{16}%
+  $\displaystyle \overbrace{\textcolor{blue}{p(\bm c)}}^{\mathclap{%
+    \begin{array}{c}\textcolor{blue}{\text{Distribution of}}\\[-4pt]
+    \textcolor{blue}{\text{sequences (design)}}\end{array}}}$}
+
+% ---- click 1 (exits on click 2): OMol25 overview
+\Pimg<2-2>{0.052}{0.214}{0.442}{0.907}{s23_9}
+
+% ---- click 3: OMol25 figure
+\Pimg<4->{0.013}{0.143}{0.500}{0.947}{s23_2}
+
+% ---- click 4: literature search
+\Pbox<5->{0.499}{0.208}{0.658}{0.257}[c]{\pptpt{18}Literature Search}
+\Pimg<5->{0.528}{0.265}{0.616}{0.393}{s23_20}
+\Pimg<5->{0.528}{0.388}{0.616}{0.516}{s23_19}
+
+% ---- click 5: data augmentation (squiggle arrow rotated 12.7 deg ccw)
+\Pdraw<6->{\node[inner sep=0, rotate=12.7116] at (0.7173,0.4011)
+  {\includegraphics[width=0.1800\paperwidth]{s23_22}};}
+\Pbox<6->{0.632}{0.275}{0.813}{0.324}[c]{\pptpt{18}Data Augmentation}
+
+% ---- click 6: what the data must cover
+\Pbox<7->{0.815}{0.232}{0.992}{0.569}{\pptpt{18}%
+  \setlength{\leftmargini}{1.3em}\vspace*{-3pt}%
+  \begin{itemize}\setlength{\itemsep}{0pt}
+  \item Chemical diversity
+  \item Short-to-long interactions
+  \item Interfaces
+  \item Nuclear quantum effects
+  \end{itemize}}
+
+% ---- click 7: faded panel with example structures
+\Pdraw<8->{\fill[pptwash, opacity=0.877] (0.0134,0.1364) rectangle (0.4858,0.9473);}
+\Pimg<8->{0.061}{0.243}{0.448}{0.831}{s23_26}
+
+% ---- click 8: strategy callout; clicks 9, 10, 12, 13: its paragraphs
+\Prect<9->{0.499}{0.572}{0.985}{0.955}[pptcallout]
+\Pbox<9->{0.503}{0.588}{0.980}{0.955}{\pptpt{17.3}%
+  \onslide<10->{\centering\textbf{Three-Part Dataset Strategy:}\par}
+  \setlength{\labelsep}{0.9em}\vspace{-5pt}%
+  \begin{enumerate}\setlength{\itemsep}{3pt}
+  \item<11-> Start with well-curated dataset
+  \item<13-> \underline{Proteins:} ``Overexpress'' physics-driven mutations,\\
+    e.g., evolutionary algorithms or MCMC
+  \item<14-> \underline{Ligands:} Fragment recombination + Sanitization with\\
+    RDKit and g-xTB
+  \end{enumerate}}
+\Pimg<12->{0.794}{0.611}{0.972}{0.716}{s23_14}
+\Pimg<15->{0.778}{0.854}{0.829}{0.946}{s23_17}
+\Pimg<15->{0.864}{0.846}{0.966}{0.936}{s23_16}
+
+\end{frame}

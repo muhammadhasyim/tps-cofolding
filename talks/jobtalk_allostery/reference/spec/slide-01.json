@@ -1,0 +1,125 @@
+{
+ "number": 1,
+ "part": "ppt/slides/slide1.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Title 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   },
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Path sampling for probing conformational ensembles in co-folding models",
+       "sz": 35.0
+      }
+     ],
+     "text": "Path sampling for probing conformational ensembles in co-folding models",
+     "sz": 35.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Text Placeholder 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "body",
+   "box": [
+    0.1707,
+    0.4454,
+    0.8293,
+    0.526
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Muhammad R Hasyim"
+      },
+      {
+       "t": "1",
+       "sz": 26.0,
+       "baseline": 30.0
+      }
+     ],
+     "text": "Muhammad R Hasyim1",
+     "sz": 26.0
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Text Placeholder 3",
+   "kind": "sp",
+   "groups": [],
+   "z": 2,
+   "placeholder": "body",
+   "box": [
+    0.1707,
+    0.5418,
+    0.8293,
+    0.7113
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "1",
+       "baseline": 30.0
+      },
+      {
+       "t": "The Simons Center for Computational Physical Chemistry, "
+      }
+     ],
+     "text": "1The Simons Center for Computational Physical Chemistry, "
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "New York University, New York, NY 10003"
+      }
+     ],
+     "text": "New York University, New York, NY 10003"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Text Placeholder 8",
+   "kind": "sp",
+   "groups": [],
+   "z": 3,
+   "placeholder": "body",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "07/24/2026"
+      }
+     ],
+     "text": "07/24/2026"
+    }
+   ]
+  }
+ ],
+ "clicks": [],
+ "visibility": {
+  "n_clicks": 0,
+  "ranges": {}
+ }
+}

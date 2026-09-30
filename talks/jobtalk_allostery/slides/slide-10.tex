@@ -1,0 +1,51 @@
+% pptx slide 13 (presented 10): The Solution: Reintroduce "Molecular Dynamics".
+% Reveal order from the pptx timeline (overlay n = click n-1):
+%   1: title                      2: diffusion schematic (cat picture, #18)
+%   3: (exit #18 -- the click-state renders keep it on until click 6)
+%   4: "Transition Path Sampling (TPS)" + Bolhuis ref
+%   5: TPS group: shooting-move schematic (s10_7, vector) + 4 protein
+%      snapshots; white masks hide all but step (1)
+%   6: #18 exits              7-9: the masks exit, revealing steps (2)-(4)
+%   10: "Using TPS on Boltz-2 (Ubiquitin)" + video
+%   11: Key Takeaway box      12: its heading      13: its message
+\begin{frame}[t]
+\frametitle{\visible<2->{The Solution: Reintroduce ``Molecular Dynamics''}}
+
+% ---- click 5: TPS group (schematic + protein snapshots)
+\Pimg<6->{0.012}{0.144}{0.550}{0.964}{s10_7}
+\Pimg<6->{0.433}{0.211}{0.567}{0.448}{s10_10}
+\Pimg<6->{0.435}{0.407}{0.569}{0.644}{s10_11}
+% pptx rot = 307.97 deg clockwise -> 52.03 deg counter-clockwise, about the box centre
+\Pdraw<6->{%
+  \node[inner sep=0pt, rotate=52.034] at (0.5021,0.6893)
+    {\includegraphics[width=0.1332\paperwidth,height=0.2369\paperheight]{s10_12}};
+  \node[inner sep=0pt, rotate=52.034] at (0.5000,0.8786)
+    {\includegraphics[width=0.1332\paperwidth,height=0.2369\paperheight]{s10_14}};}
+
+% ---- click 10: Boltz-2 TPS movie
+\begin{textblock}{0.4158}(0.5524,0.1757)%
+  \only<11->{\centering
+    \href{figures/pptx/s10_4_video.mp4}{\includegraphics[width=0.4158\paperwidth,height=0.4502\paperheight]{s10_4}}\par}%
+\end{textblock}
+% caption sits above the movie (pptx z-order)
+\Pbox<11->{0.627}{0.149}{0.926}{0.199}[c]{\pptpt{16}Using TPS on \underline{\textbf{Boltz-2}} (Ubiquitin)}
+
+% ---- white masks over the schematic (exit on clicks 7, 8, 9)
+\Pdraw<1-7>{\usebeamercolor{background canvas}\fill[bg] (0.0118,0.3702) rectangle (0.5390,0.5646);}
+\Pdraw<1-8>{\usebeamercolor{background canvas}\fill[bg] (0.0118,0.5646) rectangle (0.5390,0.7599);}
+\Pdraw<1-9>{\usebeamercolor{background canvas}\fill[bg] (0.0118,0.7599) rectangle (0.5390,0.9771);}
+
+% ---- click 2: diffusion-model schematic (on until click 6)
+\Pimg<3-6>{0.014}{0.333}{0.541}{0.701}{s10_18}
+
+% ---- click 4: TPS heading (moved just under the Metropolis title bar)
+\Pbox<5->{0.032}{0.108}{0.539}{0.188}[c]{\pptpt{18}Transition Path Sampling (TPS)\\[-0.3ex]
+  {\pptpt{12}Bolhuis, et al.\ \textit{Ann.\ Rev.\ Phys.\ Chem.\ (2002)}}}
+
+% ---- clicks 11-13: Key Takeaway
+\Prect<12->{0.569}{0.690}{0.957}{0.931}[pptcallout]
+\Pbox<12->{0.575}{0.705}{0.951}{0.925}[c]{%
+  \onslide<13->{\pptpt{22}\underline{\textbf{Key Takeaway}}\par}\vspace{0.6ex}
+  \onslide<14->{\pptpt{21}Turn cofolding model into an MCMC simulation and combine with all enhanced sampling techniques\par}}
+
+\end{frame}

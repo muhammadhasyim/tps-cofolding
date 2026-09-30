@@ -1,0 +1,344 @@
+{
+ "number": 15,
+ "part": "ppt/slides/slide18.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Results: Boltz-2 on MAP2K1 with FZC"
+      }
+     ],
+     "text": "Results: Boltz-2 on MAP2K1 with FZC"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 1,
+   "box": [
+    0.0256,
+    0.1474,
+    0.5422,
+    0.5394
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image36.png",
+   "crop": {
+    "l": 0.0,
+    "t": 0.0,
+    "r": 0.3238,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2066,
+    596
+   ],
+   "file": "pptx/s15_4.png",
+   "file_px": [
+    1397,
+    596
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.0193,
+    0.5746,
+    0.5884,
+    0.964
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image14.png",
+   "crop": {
+    "l": 0.0,
+    "t": 0.0,
+    "r": 0.32938,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2640,
+    682
+   ],
+   "file": "pptx/s15_5.png",
+   "file_px": [
+    1770,
+    682
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.7964,
+    0.0109,
+    0.9913,
+    0.2569
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image37.png",
+   "crop": {
+    "l": 0.42607,
+    "t": 0.0,
+    "r": 0.0,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2210,
+    900
+   ],
+   "file": "pptx/s15_10.png",
+   "file_px": [
+    1268,
+    900
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Picture 10",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.6098,
+    0.2153,
+    0.8607,
+    0.6405
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image37.png",
+   "crop": {
+    "l": 0.0,
+    "t": 0.13284,
+    "r": 0.62933,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2210,
+    900
+   ],
+   "file": "pptx/s15_11.png",
+   "file_px": [
+    819,
+    780
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.6209,
+    0.6102,
+    0.9682,
+    0.9502
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   },
+   "line": {
+    "w_pt": 1.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   },
+   "shadow": true,
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Bias along the ligand RMSD:",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": " ",
+       "sz": 20.0
+      },
+      {
+       "t": "Something is in the tails",
+       "sz": 20.0,
+       "u": true
+      },
+      {
+       "t": " (alternate ligand poses)",
+       "sz": 20.0
+      }
+     ],
+     "text": "Bias along the ligand RMSD: Something is in the tails (alternate ligand poses)",
+     "sz": 20.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Bias along RMSD and pocket-distance:",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": " Structures resting in metastable basins ",
+       "sz": 20.0
+      }
+     ],
+     "text": "Bias along RMSD and pocket-distance: Structures resting in metastable basins ",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "TextBox 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.6374,
+    0.5499,
+    0.8391,
+    0.6037
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Role: Signaling Kinase"
+      }
+     ],
+     "text": "Role: Signaling Kinase"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "TextBox 5",
+   "kind": "sp",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.8183,
+    0.2197,
+    0.9552,
+    0.2736
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Role: Inhibitor"
+      }
+     ],
+     "text": "Role: Inhibitor"
+    }
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 4,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 5,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 4,
+  "ranges": {
+   "8:p0": [
+    1,
+    null
+   ],
+   "4": [
+    2,
+    null
+   ],
+   "8:p1": [
+    3,
+    null
+   ],
+   "5": [
+    4,
+    null
+   ]
+  }
+ }
+}

@@ -105,21 +105,27 @@ def prebuilt_cv_fns_for_session(
                 "model output (arbitrary offset) and disulfides are not detected",
                 amaro_names,
             )
+        bias_cvs = {str(c) for c in (((campaign_cfg or {}).get("bias") or {}).get("cvs") or ())}
+        # Dump-only by default: compute once per round at collection. A bias
+        # CV must be evaluated wherever the sampler asks, so never skip those.
+        collect_only = bool(cfg.get("collect_only", True)) and not (bias_cvs & set(amaro_names))
         out.update(
             make_amaro_cv_functions(
                 table,
                 amaro_names,
                 device=dev,
                 reference_coords=ref,
+                collect_only=collect_only,
                 checkpoint=cfg.get("checkpoint"),
                 hutchinson_probes=int(cfg.get("hutchinson_probes", 4)),
                 max_atoms_per_call=int(cfg.get("max_atoms_per_call", 1 << 12)),
                 seed=int(cfg.get("seed", 0)),
+                compile_model=bool(cfg.get("compile", False)),
             ),
         )
         logger.info(
-            "AMARO CVs %s on %s: %d scored heavy atoms",
-            amaro_names, dev, int(table.is_protein.sum()),
+            "AMARO CVs %s on %s: %d scored heavy atoms (collect_only=%s, compile=%s)",
+            amaro_names, dev, int(table.is_protein.sum()), collect_only, bool(cfg.get("compile", False)),
         )
     sucos_names = [n for n in wanted if n in SUCOS_CV_NAMES]
     if sucos_names:

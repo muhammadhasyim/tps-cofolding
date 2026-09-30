@@ -43,6 +43,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from tps_cofolding.physics.cv.eval_context import collecting
 from tps_cofolding.physics.cv.live_atoms import LiveAtomTable
 
 logger = logging.getLogger(__name__)
@@ -383,6 +384,9 @@ class AmaroEvaluator:
         steps lose to float32 rounding of the displaced coordinates.
     seed
         Seeds the probe generator, so the Laplacian column is reproducible.
+    compile_model
+        ``torch.compile`` the energy (and, through AOTAutograd, its gradient).
+        Chunks are padded to one fixed walker count so each pass compiles once.
     """
 
     def __init__(
@@ -398,6 +402,7 @@ class AmaroEvaluator:
         fd_step: float = 1e-2,
         seed: int = 0,
         model: nn.Module | None = None,
+        compile_model: bool = False,
     ) -> None:
         self.device = torch.device(device)
         idx = np.flatnonzero(np.asarray(mask, dtype=bool))
@@ -415,6 +420,12 @@ class AmaroEvaluator:
         self._gen.manual_seed(int(seed))
         self._batch_cache: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._cache: _Cached | None = None
+        self.compile_model = bool(compile_model)
+        self._core = (
+            torch.compile(self._model_energy_core, dynamic=False)
+            if self.compile_model
+            else self._model_energy_core
+        )
         self.u_offset = torch.zeros((), dtype=torch.float64, device=self.device)
         self.offset_is_native = False
         if reference_coords is not None:
@@ -453,9 +464,18 @@ class AmaroEvaluator:
         ``batch.max().item()``, a host sync on every call; every walker here has
         the same atoms, so the sum is a reshape.
         """
-        m = self.model
         z, batch = self._flat_inputs(n_walkers)
         self.distance.n_per_walker = self.n_atoms
+        return self._core(pos_flat, z, batch, n_walkers)
+
+    def _model_energy_core(
+        self,
+        pos_flat: torch.Tensor,
+        z: torch.Tensor,
+        batch: torch.Tensor,
+        n_walkers: int,
+    ) -> torch.Tensor:
+        m = self.model
         x, v, z, pos, batch = m.representation_model(z, pos_flat, batch)
         x = m.output_model.pre_reduce(x, v, z, pos, batch)
         if m.std is not None:
@@ -479,6 +499,19 @@ class AmaroEvaluator:
         per = max(1, budget // self.n_atoms)
         return [(s, min(s + per, n_walkers)) for s in range(0, n_walkers, per)]
 
+    def _blocks(self, sel: torch.Tensor, *, derivatives: bool = False):
+        """``(block, n_real)`` walker blocks; padded to a fixed size when compiled."""
+        spans = self._chunks(int(sel.shape[0]), derivatives=derivatives)
+        per = spans[0][1] - spans[0][0] if spans else 1
+        for s, e in spans:
+            blk = sel[s:e]
+            if self.compile_model and e - s < per:
+                # Dummy walkers (atoms 10 Å apart: no neighbours) fill the tail.
+                pad = torch.zeros((per - (e - s), *blk.shape[1:]), device=blk.device, dtype=blk.dtype)
+                pad[..., 0] = torch.arange(self.n_atoms, device=blk.device, dtype=blk.dtype) * 10.0
+                blk = torch.cat([blk, pad])
+            yield blk, e - s
+
     def _select(self, coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Scored atoms as float32, with non-finite walkers swapped for a dummy.
 
@@ -495,8 +528,8 @@ class AmaroEvaluator:
         sel, finite = self._select(coords)
         out = []
         with torch.no_grad():
-            for s, e in self._chunks(int(sel.shape[0])):
-                out.append(self._model_energy(sel[s:e].reshape(-1, 3), e - s))
+            for blk, n in self._blocks(sel):
+                out.append(self._model_energy(blk.reshape(-1, 3), int(blk.shape[0]))[:n])
         energy = torch.cat(out)
         return torch.where(finite, energy, torch.full_like(energy, float("nan")))
 
@@ -523,25 +556,26 @@ class AmaroEvaluator:
         sel, finite = self._select(x)
         energies, fsq, lap = [], [], []
         h = self.fd_step
-        for s, e in self._chunks(int(sel.shape[0]), derivatives=True):
-            pos = sel[s:e].reshape(-1, 3)
-            u, g = self._grad(pos, e - s)
-            fsq.append((g.to(torch.float64) ** 2).reshape(e - s, -1).sum(-1))
+        for blk, n in self._blocks(sel, derivatives=True):
+            nb = int(blk.shape[0])
+            pos = blk.reshape(-1, 3)
+            u, g = self._grad(pos, nb)
+            fsq.append((g.to(torch.float64) ** 2).reshape(nb, -1).sum(-1)[:n])
             if want_lap:
                 # Hutchinson: laplacian = E_v[v . H v]; H v by a central
                 # difference of forces (error O(h^2)), so memory stays that of
                 # one backward pass instead of a double-backward graph.
-                acc = torch.zeros(e - s, dtype=torch.float64, device=self.device)
+                acc = torch.zeros(nb, dtype=torch.float64, device=self.device)
                 for _ in range(self.hutchinson_probes):
                     v = torch.randint(
                         0, 2, pos.shape, generator=self._gen, device=self.device,
                     ).to(pos.dtype).mul_(2).sub_(1)
-                    _, g_plus = self._grad(pos + h * v, e - s)
-                    _, g_minus = self._grad(pos - h * v, e - s)
+                    _, g_plus = self._grad(pos + h * v, nb)
+                    _, g_minus = self._grad(pos - h * v, nb)
                     hv = (g_plus - g_minus).to(torch.float64) / (2.0 * h)
-                    acc += (hv * v.to(torch.float64)).reshape(e - s, -1).sum(-1)
-                lap.append(acc / self.hutchinson_probes)
-            energies.append(u)
+                    acc += (hv * v.to(torch.float64)).reshape(nb, -1).sum(-1)
+                lap.append((acc / self.hutchinson_probes)[:n])
+            energies.append(u[:n])
         energy = torch.cat(energies)
         nan = torch.full_like(energy, float("nan"))
         out = {"amaro_energy": torch.where(finite, energy - self.u_offset, nan)}
@@ -574,12 +608,19 @@ def make_amaro_cv_functions(
     device: torch.device | str,
     reference_coords: np.ndarray | None = None,
     evaluator: AmaroEvaluator | None = None,
+    collect_only: bool = False,
     **evaluator_kwargs: Any,
 ) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
     """One callable per requested AMARO name, sharing a single evaluator.
 
     Each callable maps ``(B, N, 3)`` (or ``(N, 3)``) Å to ``(B,)`` (or a
     scalar) float64 on the coordinate device.
+
+    With ``collect_only`` the model runs only inside
+    :func:`~tps_cofolding.physics.cv.eval_context.collecting_samples` -- the
+    sampler's once-per-round collection, whose values fill the dumps -- and
+    every other call (shooting candidates, exchanges, refreshes) gets NaN.
+    Use it only for dump CVs; a bias CV must see real values.
     """
     wanted = tuple(n for n in AMARO_CV_NAMES if n in set(names))
     unknown = sorted(set(names) - set(AMARO_CV_NAMES))
@@ -593,6 +634,9 @@ def make_amaro_cv_functions(
 
     def _make(name: str) -> Callable[[torch.Tensor], torch.Tensor]:
         def _cv(coords: torch.Tensor) -> torch.Tensor:
+            if collect_only and not collecting():
+                shape = (int(coords.shape[0]),) if coords.dim() == 3 else ()
+                return torch.full(shape, float("nan"), device=coords.device, dtype=torch.float64)
             vals = evaluator.cached(coords, wanted)[name].to(coords.device)
             return vals[0] if coords.dim() == 2 else vals
 

@@ -1,0 +1,40 @@
+% pptx slide 21 (presented 18): Further Enhancing Exploration with TPS-OPES.
+% Reveal order from the pptx timeline:
+%   1: OneOPES schematic (Rizzi et al.) + citation (group 19)
+%   2: bullet "Motivation"   3: bullet "Parallel tempering"
+%   4: bullet "Score rescaling:"
+%   5: score-rescaling equation (EMF image42 cropped into two halves, both
+%      on this click) -- retyped natively on the two lines the crops occupy
+%   6: boxed reweighting equations (s18_16.png, a picture of LaTeX) --
+%      retyped natively in a framed box
+% s18_17 (d_k, h_k, r_k, ... block) sits entirely below the slide (y > 1)
+% and is never shown, so it is omitted.
+\begin{frame}[t]{Further Enhancing Exploration with TPS-OPES}
+
+% ---- body placeholder: bordered box with shadow, always on
+\Prect{0.491}{0.143}{0.974}{0.670}[pptcallout]
+\Pbox{0.498}{0.152}{0.968}{0.660}{\pptpt{24}%
+  \begin{itemize}
+    \item<3-> \textbf{Motivation: B}alance exploration vs.\ exploitation
+    \item<4-> \textbf{Parallel tempering: I}nitiate replicas at different temperatures and initiate exchange!
+    \item<5-> \textbf{Score rescaling:}
+  \end{itemize}}
+
+% ---- click 5: score rescaling (two crops of one equation line)
+\Pbox<6->{0.514}{0.543}{0.974}{0.594}[l]{\pptpt{22}%
+  $s_\theta(x,\sigma)\;\longmapsto\;\bigl[1+(\gamma_i-1)\,c(\sigma)\bigr]\,s_\theta(x,\sigma),$}
+\Pbox<6->{0.602}{0.602}{0.878}{0.654}[l]{\pptpt{22}%
+  $c(\sigma_{\max})=0,\ c(\sigma_{\min})=1.$}
+
+% ---- click 6: reweighting (framed)
+\Prect<7->{0.193}{0.709}{0.831}{0.983}[draw=black, line width=0.6pt]
+\Pbox<7->{0.193}{0.722}{0.831}{0.975}[c]{\pptpt{22}%
+  $\displaystyle \log w=\frac{V(s)}{k_BT}+\log W_\gamma(\mathbf{X}),$\\[0.9em]
+  $\displaystyle \log W_\gamma(\mathbf{X})=\sum_k\Bigl[-(\gamma-1)\,L_k+\tfrac12(\gamma-1)^2\,Q_k\Bigr]
+   =\log\frac{P^{1}(\mathbf{X})}{P^{(\gamma)}(\mathbf{X})}.$}
+
+% ---- click 1: OneOPES schematic + citation (group 19)
+\Pimg<2->{0.007}{0.143}{0.480}{0.594}{s18_10}
+\Pbox<2->{0.015}{0.595}{0.479}{0.682}{\pptpt{18}Rizzi, V.; Aureli, S.; Ansari, N.; Gervasio, F. L. \textit{J. Chem. Theory Comput.} \textbf{2023}}
+
+\end{frame}

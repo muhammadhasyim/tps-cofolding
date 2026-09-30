@@ -1,0 +1,27 @@
+% pptx slide 22 (presented 19): Results: Chignolin with Boltz-2 and TPS-OPES-PT.
+% Reveal order from the pptx timeline:
+%   1: bullet "i.i.d. sampling"      2: zoomed i.i.d. FES (s19_6)
+%   3: bullet "TPS-OPES-PT"          4: s19_6 exits
+%   5: i.i.d. vs TPS-OPES-PT FES side by side (s19_8)
+%   6: boxed minima s* (EMF s19_7) -- retyped natively in a framed box
+\begin{frame}[t]{Results: Chignolin with Bolt-2 and TPS-OPES-PT}
+
+% ---- body placeholder: bordered box with shadow, always on
+\Prect{0.612}{0.184}{0.949}{0.648}[pptcallout]
+\Pbox{0.617}{0.193}{0.945}{0.640}{\pptpt{25}%
+  \begin{itemize}
+    \item<2-> \textbf{i.i.d.\ sampling:} The basin is highly localized around a single minimum
+    \item<4-> \textbf{TPS-OPES-PT:} Further exploration in unfolded structures!
+  \end{itemize}}
+
+\Pimg<3-4>{0.105}{0.221}{0.525}{0.859}{s19_6}
+\Pimg<6->{0.019}{0.269}{0.612}{0.750}{s19_8}
+
+% ---- click 6: minima (framed)
+\Pbox<7->{0.600}{0.722}{0.958}{0.923}[c]{\pptpt{26}\setlength{\fboxsep}{3pt}%
+  \fbox{$\begin{aligned}
+    \mathbf{s}^\star_{\mathrm{IID}} &= \bigl(6.37,\ 2.77\bigr)\\
+    \mathbf{s}^\star_{\mathrm{OneOPES}} &= \bigl(7.07,\ 3.54\bigr)
+  \end{aligned}$}}
+
+\end{frame}

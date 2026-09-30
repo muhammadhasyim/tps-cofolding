@@ -1,0 +1,253 @@
+{
+ "number": 19,
+ "part": "ppt/slides/slide22.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.6118,
+    0.1841,
+    0.9488,
+    0.648
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "i.i.d.",
+       "sz": 25.0,
+       "b": true
+      },
+      {
+       "t": " sampling:",
+       "sz": 25.0,
+       "b": true
+      },
+      {
+       "t": " The basin is highly localized around a single minimum",
+       "sz": 25.0
+      }
+     ],
+     "text": "i.i.d. sampling: The basin is highly localized around a single minimum",
+     "sz": 25.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "TPS-OPES-PT: ",
+       "sz": 25.0,
+       "b": true
+      },
+      {
+       "t": "Further exploration in unfolded structures!",
+       "sz": 25.0
+      }
+     ],
+     "text": "TPS-OPES-PT: Further exploration in unfolded structures!",
+     "sz": 25.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Results: Chignolin with Bolt-2 and TPS-OPES-PT"
+      }
+     ],
+     "text": "Results: Chignolin with Bolt-2 and TPS-OPES-PT"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Picture 5",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.1053,
+    0.2205,
+    0.5251,
+    0.8594
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image46.png",
+   "media_ext": "png",
+   "media_px": [
+    896,
+    768
+   ],
+   "file": "pptx/s19_6.png",
+   "file_px": [
+    896,
+    768
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Picture 6",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.6246,
+    0.7349,
+    0.9329,
+    0.923
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image47.emf",
+   "media_ext": "emf",
+   "file": "pptx/s19_7.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.0186,
+    0.2688,
+    0.6118,
+    0.7502
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image48.png",
+   "media_ext": "png",
+   "media_px": [
+    1056,
+    482
+   ],
+   "file": "pptx/s19_8.png",
+   "file_px": [
+    1056,
+    482
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 6,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 6,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 7,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 6,
+  "ranges": {
+   "2:p0": [
+    1,
+    null
+   ],
+   "6": [
+    2,
+    3
+   ],
+   "2:p1": [
+    3,
+    null
+   ],
+   "8": [
+    5,
+    null
+   ],
+   "7": [
+    6,
+    null
+   ]
+  }
+ }
+}

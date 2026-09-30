@@ -1,0 +1,705 @@
+{
+ "number": 24,
+ "part": "ppt/slides/slide27.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.3352,
+    0.5488,
+    0.6782,
+    0.9505
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Three-Part Training Strategy:",
+       "sz": 18.0,
+       "b": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Three-Part Training Strategy:",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "1. Take ",
+       "sz": 18.0
+      },
+      {
+       "t": "cofolding",
+       "sz": 18.0
+      },
+      {
+       "t": " models as pretrained models for on-policy learning",
+       "sz": 18.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "1. Take cofolding models as pretrained models for on-policy learning",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "2. Combine with classical force field or machine learning force fields",
+       "sz": 18.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "2. Combine with classical force field or machine learning force fields",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "3. Push sampling to rare event regions (TPS-OPES or other steering) ",
+       "sz": 18.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "3. Push sampling to rare event regions (TPS-OPES or other steering) ",
+     "sz": 18.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "align": "ctr",
+     "bullet": null,
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Model and Training"
+      }
+     ],
+     "text": "Model and Training"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.0285,
+    0.1426,
+    0.3137,
+    0.4446
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image13.png",
+   "crop": {
+    "l": 0.4702,
+    "t": 0.0,
+    "r": 0.0,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2796,
+    882
+   ],
+   "file": "pptx/s24_4.png",
+   "file_px": [
+    1481,
+    882
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.5,
+    0.1443,
+    0.7678,
+    0.4591
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image13.png",
+   "crop": {
+    "l": 0.0,
+    "t": -0.00714,
+    "r": 0.51943,
+    "b": -1e-05
+   },
+   "media_ext": "png",
+   "media_px": [
+    2796,
+    882
+   ],
+   "file": "pptx/s24_5.png",
+   "file_px": [
+    1344,
+    888
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Picture 10",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "descr": "ATLAS | Search",
+   "box": [
+    0.097,
+    0.4591,
+    0.2452,
+    0.6306
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image66.png",
+   "media_ext": "png",
+   "media_px": [
+    500,
+    326
+   ],
+   "file": "pptx/s24_11.png",
+   "file_px": [
+    500,
+    326
+   ]
+  },
+  {
+   "id": 12,
+   "name": "TextBox 11",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.125,
+    0.9242,
+    0.2173,
+    0.978
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Expensive",
+       "b": true
+      }
+     ],
+     "text": "Expensive"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Group 6",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.3352,
+    0.1261,
+    0.9565,
+    0.5278
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Picture 13",
+   "kind": "pic",
+   "groups": [
+    7
+   ],
+   "z": 7,
+   "box": [
+    0.3352,
+    0.1261,
+    0.9565,
+    0.5278
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image67.png",
+   "media_ext": "png",
+   "media_px": [
+    1776,
+    646
+   ],
+   "file": "pptx/s24_14.png",
+   "file_px": [
+    1776,
+    646
+   ]
+  },
+  {
+   "id": 6,
+   "name": "TextBox 5",
+   "kind": "sp",
+   "groups": [
+    7
+   ],
+   "z": 8,
+   "box": [
+    0.4655,
+    0.4141,
+    0.7826,
+    0.4612
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Adapted from Havens, et. al. (ICML) 2025 ",
+       "sz": 15.0
+      }
+     ],
+     "text": "Adapted from Havens, et. al. (ICML) 2025 ",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 9,
+   "box": [
+    0.8509,
+    -0.0,
+    1.0,
+    0.1687
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image57.emf",
+   "crop": {
+    "l": 0.50654,
+    "t": 0.23214,
+    "r": 0.0,
+    "b": 0.0
+   },
+   "media_ext": "emf",
+   "file": "pptx/s24_8.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 13,
+   "name": "Group 12",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 10,
+   "box": [
+    0.7212,
+    0.5151,
+    0.96,
+    0.985
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Picture 15",
+   "kind": "pic",
+   "groups": [
+    13
+   ],
+   "z": 11,
+   "box": [
+    0.7212,
+    0.5448,
+    0.95,
+    0.985
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image68.png",
+   "media_ext": "png",
+   "media_px": [
+    1048,
+    1134
+   ],
+   "file": "pptx/s24_16.png",
+   "file_px": [
+    1048,
+    1134
+   ]
+  },
+  {
+   "id": 9,
+   "name": "TextBox 8",
+   "kind": "sp",
+   "groups": [
+    13
+   ],
+   "z": 12,
+   "box": [
+    0.7212,
+    0.5151,
+    0.96,
+    0.5555
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Batatia",
+       "sz": 12.0
+      },
+      {
+       "t": ", et al. arXiv:2602.19411 (2026)",
+       "sz": 12.0
+      }
+     ],
+     "text": "Batatia, et al. arXiv:2602.19411 (2026)",
+     "sz": 12.0
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "name": "Group 20",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 13,
+   "box": [
+    0.0533,
+    0.6241,
+    0.301,
+    0.9341
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [
+    21
+   ],
+   "z": 14,
+   "box": [
+    0.0533,
+    0.6241,
+    0.301,
+    0.9034
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image69.png",
+   "media_ext": "png",
+   "media_px": [
+    1072,
+    680
+   ],
+   "file": "pptx/s24_10.png",
+   "file_px": [
+    1072,
+    680
+   ]
+  },
+  {
+   "id": 19,
+   "name": "TextBox 18",
+   "kind": "sp",
+   "groups": [
+    21
+   ],
+   "z": 15,
+   "box": [
+    0.0756,
+    0.887,
+    0.2785,
+    0.9341
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Lewis, et al. ",
+       "sz": 15.0
+      },
+      {
+       "t": "Science ",
+       "sz": 15.0,
+       "i": true
+      },
+      {
+       "t": "(2024)",
+       "sz": 15.0
+      }
+     ],
+     "text": "Lewis, et al. Science (2024)",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Rectangle 19",
+   "kind": "sp",
+   "groups": [],
+   "z": 16,
+   "box": [
+    0.0029,
+    0.1448,
+    0.3252,
+    0.9931
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1",
+    "alpha": 0.87726
+   }
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 4,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 11,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 21,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 20,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 5,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 7,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 11,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "click": 12,
+   "effects": [
+    {
+     "spid": 13,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 13,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      3,
+      3
+     ]
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 13,
+  "ranges": {
+   "4": [
+    1,
+    null
+   ],
+   "11": [
+    2,
+    null
+   ],
+   "21": [
+    3,
+    null
+   ],
+   "12": [
+    4,
+    null
+   ],
+   "20": [
+    5,
+    null
+   ],
+   "5": [
+    6,
+    null
+   ],
+   "7": [
+    7,
+    null
+   ],
+   "2": [
+    8,
+    null
+   ],
+   "2:p0": [
+    9,
+    null
+   ],
+   "2:p1": [
+    10,
+    null
+   ],
+   "2:p2": [
+    11,
+    null
+   ],
+   "13": [
+    12,
+    null
+   ],
+   "2:p3": [
+    13,
+    null
+   ]
+  }
+ }
+}

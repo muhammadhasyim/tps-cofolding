@@ -1,0 +1,351 @@
+{
+ "number": 25,
+ "part": "ppt/slides/slide28.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.1509,
+    0.729,
+    0.8539,
+    0.9564
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Main Question",
+       "sz": 25.0,
+       "b": true,
+       "u": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Main Question",
+     "sz": 25.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "The models memorize their training set! How do we improve their ability to generalize? ",
+       "sz": 25.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "The models memorize their training set! How do we improve their ability to generalize? ",
+     "sz": 25.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Future Directions: Challenges in "
+      },
+      {
+       "t": "Cofolding"
+      },
+      {
+       "t": " Models"
+      }
+     ],
+     "text": "Future Directions: Challenges in Cofolding Models"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.1722,
+    0.1409,
+    0.4739,
+    0.6421
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image49.png",
+   "media_ext": "png",
+   "media_px": [
+    489,
+    456
+   ],
+   "file": "pptx/s25_4.png",
+   "file_px": [
+    489,
+    456
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Picture 5",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "descr": "Fig. 1: Binding site mutagenesis challenges against co-folding models using the CDK2 system (PDB: 1B38).",
+   "box": [
+    0.4827,
+    0.1615,
+    0.8168,
+    0.6258
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image50.png",
+   "media_ext": "png",
+   "media_px": [
+    1719,
+    1344
+   ],
+   "file": "pptx/s25_6.png",
+   "file_px": [
+    1719,
+    1344
+   ]
+  },
+  {
+   "id": 7,
+   "name": "TextBox 6",
+   "kind": "sp",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.221,
+    0.6333,
+    0.4605,
+    0.7141
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Skrinjar, et al. ",
+       "sz": 15.0
+      },
+      {
+       "t": "Nat. Struct. Mol. Biol.",
+       "sz": 15.0,
+       "i": true
+      },
+      {
+       "t": " (2026)",
+       "sz": 15.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Skrinjar, et al. Nat. Struct. Mol. Biol. (2026)",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "TextBox 7",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.5362,
+    0.6352,
+    0.7756,
+    0.716
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Masters, Mahmoud, Lil. ",
+       "sz": 15.0
+      },
+      {
+       "t": "Nat. Comm.",
+       "sz": 15.0,
+       "i": true
+      },
+      {
+       "t": " (2026)",
+       "sz": 15.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Masters, Mahmoud, Lil. Nat. Comm. (2026)",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.1839,
+    0.1418,
+    0.4739,
+    0.6421
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image51.png",
+   "media_ext": "png",
+   "media_px": [
+    606,
+    588
+   ],
+   "file": "pptx/s25_10.png",
+   "file_px": [
+    606,
+    588
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 4,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 7,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 10,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 6,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 6,
+  "ranges": {
+   "4": [
+    1,
+    null
+   ],
+   "7": [
+    1,
+    null
+   ],
+   "10": [
+    2,
+    null
+   ],
+   "6": [
+    3,
+    null
+   ],
+   "8": [
+    3,
+    null
+   ],
+   "2": [
+    4,
+    null
+   ],
+   "2:p0": [
+    5,
+    null
+   ],
+   "2:p1": [
+    6,
+    null
+   ]
+  }
+ }
+}

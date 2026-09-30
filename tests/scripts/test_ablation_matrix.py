@@ -208,7 +208,8 @@ def test_export_shell_includes_shoot_batch(matrix) -> None:
     of3p_env = matrix.export_shell(of3p)
     assert f"SHOOT_BATCH={matrix.DEFAULT_BOLTZ_SHOOT_BATCH}\n" in boltz_env
     assert "SHOOT_BATCH=119\n" in of3p_env
-    assert "N_WALKERS=4292\n" in boltz_env
+    # Chignolin is capped at ABLATION_MAX_WALKERS (inverse-atom count 4292).
+    assert "N_WALKERS=148\n" in boltz_env
     assert "N_WALKERS=119\n" in of3p_env
 
 
@@ -219,7 +220,7 @@ def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) ->
         for line in matrix.export_shell(chig).splitlines()
         if "=" in line
     )
-    assert env["N_WALKERS"] == "4292"
+    assert env["N_WALKERS"] == "148"
     assert env["SHOOT_BATCH"] == str(matrix.recommended_shoot_batch("chignolin"))
     pf = matrix.decode_pair("PF0708", "iid")
     pf_env = dict(

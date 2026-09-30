@@ -116,3 +116,27 @@ def test_elements_are_inferred_when_the_topology_has_none(res: str, atom: str, e
     """Boltz-2 StructureV2 atom records carry no element field."""
     table = LiveAtomTable.from_keys([("A", 1, atom)], res_names=[res], elements=[""])
     assert table.element[0] == element
+
+
+def test_collect_only_amaro_columns_compute_only_while_collecting() -> None:
+    from tps_cofolding.physics.cv.amaro_energy import make_amaro_cv_functions  # noqa: PLC0415
+    from tps_cofolding.physics.cv.eval_context import collecting_samples  # noqa: PLC0415
+
+    calls = []
+
+    class _Fake:
+        def cached(self, coords, names):
+            calls.append(tuple(names))
+            n = int(coords.shape[0])
+            return {k: torch.full((n,), 7.0, dtype=torch.float64) for k in names}
+
+    table = LiveAtomTable.from_keys([("A", 1, "CA")], res_names=["GLY"], elements=["C"])
+    fns = make_amaro_cv_functions(
+        table, ["amaro_energy", "amaro_laplacian"], device="cpu", evaluator=_Fake(), collect_only=True,
+    )
+    x = torch.zeros(3, 1, 3)
+    assert torch.isnan(fns["amaro_energy"](x)).all() and not calls
+    with collecting_samples():
+        assert torch.equal(fns["amaro_laplacian"](x), torch.full((3,), 7.0, dtype=torch.float64))
+    assert len(calls) == 1
+    assert torch.isnan(fns["amaro_laplacian"](x)).all()

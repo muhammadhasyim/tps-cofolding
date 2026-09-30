@@ -737,7 +737,8 @@ def test_local_move_accept_factors_uses_composite_path_sums(monkeypatch) -> None
             calls.append((len(sums_old), len(sums_new)))
             return torch.ones(len(sums_old), dtype=torch.float64)
 
-    monkeypatch.setattr(rex, "as_composite_kernel_expanded_bias", lambda _bias: _Composite())
+    shared = _Composite()
+    monkeypatch.setattr(rex, "as_composite_kernel_expanded_bias", lambda _bias: shared)
     monkeypatch.setattr(
         rex,
         "_replica_accept_factors",
@@ -758,6 +759,48 @@ def test_local_move_accept_factors_uses_composite_path_sums(monkeypatch) -> None
     )
     assert calls == [(4, 4)]
     assert factors.shape == (4,)
+
+
+def test_local_move_accept_factors_scores_each_row_with_its_own_group_bias(monkeypatch) -> None:
+    """Per-group composite banks: a row is accepted under its own group's bias.
+
+    Regression: every row used to be scored with row 0's bias, so hot rungs
+    sampled under group 0's kernels while swaps assumed their own.
+    """
+    import tps_cofolding.evaluation.tps.replica_exchange as rex
+
+    _, state = _mixture_state(n_replicas=4)
+
+    class _Group:
+        def __init__(self, factor: float) -> None:
+            self.factor = factor
+            self.rows_seen: list[list[float]] = []
+
+        def compute_acceptance_factor_from_path_sums_batch(self, cv_old, cv_new, sums_old, sums_new):
+            assert len(sums_old) == len(sums_new) == cv_old.shape[0] == cv_new.shape[0]
+            self.rows_seen.append(cv_old[:, 0].tolist())
+            return torch.full((cv_old.shape[0],), self.factor, dtype=torch.float64)
+
+    group_a, group_b = _Group(2.0), _Group(3.0)
+    tags = ["a", "b", "a", "b"]
+    monkeypatch.setattr(
+        rex,
+        "as_composite_kernel_expanded_bias",
+        lambda bias: group_a if bias == "a" else group_b,
+    )
+    replicas = list(state.replicas)
+    cv_old = torch.arange(4, dtype=torch.float64).reshape(4, 1)
+    factors = rex._local_move_accept_factors(
+        tags,
+        replicas,
+        [rep.path for rep in replicas],
+        cv_old,
+        cv_old + 10.0,
+        leading_ndim=1,
+    )
+    assert factors.tolist() == [2.0, 3.0, 2.0, 3.0]
+    assert group_a.rows_seen == [[0.0, 2.0]]
+    assert group_b.rows_seen == [[1.0, 3.0]]
 
 
 def test_format_mc_round_progress_includes_round_level_counters() -> None:

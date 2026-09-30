@@ -1,0 +1,596 @@
+{
+ "number": 8,
+ "part": "ppt/slides/slide11.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.5,
+    0.1443,
+    0.95,
+    0.5333
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Enhanced sampling: ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "Steering molecular dynamics through a ",
+       "sz": 20.0
+      },
+      {
+       "t": "well-chosen ",
+       "sz": 20.0,
+       "u": true
+      },
+      {
+       "t": "potential",
+       "sz": 20.0
+      }
+     ],
+     "text": "Enhanced sampling: Steering molecular dynamics through a well-chosen potential",
+     "sz": 20.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Collective variables: ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "a small set of functions describing the physics of the problem",
+       "sz": 20.0
+      }
+     ],
+     "text": "Collective variables: a small set of functions describing the physics of the problem",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Molecular Dynamics (MD)"
+      }
+     ],
+     "text": "Molecular Dynamics (MD)"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "descr": "OneOPES, a combined enhanced sampling method to rule them all | bioRxiv",
+   "box": [
+    0.4665,
+    0.5558,
+    0.9835,
+    0.8702
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image24.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    1280,
+    438
+   ],
+   "file": "pptx/s08_5.jpg",
+   "file_px": [
+    1280,
+    438
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.0463,
+    0.1414,
+    0.4435,
+    0.8884
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image25.png",
+   "media_ext": "png",
+   "media_px": [
+    1108,
+    1172
+   ],
+   "file": "pptx/s08_8.png",
+   "file_px": [
+    1108,
+    1172
+   ]
+  },
+  {
+   "id": 9,
+   "name": "TextBox 8",
+   "kind": "sp",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.05,
+    0.8861,
+    0.4448,
+    0.9803
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Free-energy landscape ",
+       "b": true
+      },
+      {
+       "t": "from "
+      },
+      {
+       "t": "metadynamics"
+      },
+      {
+       "t": " simulations. Kuzmanic, et al. "
+      },
+      {
+       "t": "eLIFE",
+       "i": true
+      },
+      {
+       "t": " (2017)",
+       "i": true
+      }
+     ],
+     "text": "Free-energy landscape from metadynamics simulations. Kuzmanic, et al. eLIFE (2017)"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.5552,
+    0.2635,
+    0.8948,
+    0.3906
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image26.emf",
+   "media_ext": "emf",
+   "file": "pptx/s08_10.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 11,
+   "name": "TextBox 10",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.5552,
+    0.8557,
+    1.0531,
+    0.9903
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Dihedral angles in alanine dipeptide. "
+      }
+     ],
+     "bullet": "auto:alphaLcParenBoth",
+     "text": "Dihedral angles in alanine dipeptide. "
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "(b) Pocket geometry in trypsin-benzamidine"
+      }
+     ],
+     "text": "(b) Pocket geometry in trypsin-benzamidine"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "(c) Inter-residue distances in chignolin"
+      }
+     ],
+     "text": "(c) Inter-residue distances in chignolin"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Group 11",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.0752,
+    0.2219,
+    0.4274,
+    0.7781
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Picture 5",
+   "kind": "pic",
+   "groups": [
+    12
+   ],
+   "z": 8,
+   "box": [
+    0.0752,
+    0.2219,
+    0.4113,
+    0.7781
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image27.gif",
+   "crop": {
+    "l": 0.19084,
+    "t": 0.0,
+    "r": 0.20489,
+    "b": 0.0
+   },
+   "media_ext": "gif",
+   "media_px": [
+    640,
+    360
+   ],
+   "animated_gif": true,
+   "file": "pptx/s08_6.png",
+   "file_px": [
+    387,
+    360
+   ]
+  },
+  {
+   "id": 7,
+   "name": "TextBox 6",
+   "kind": "sp",
+   "groups": [
+    12
+   ],
+   "z": 9,
+   "box": [
+    0.0766,
+    0.713,
+    0.4274,
+    0.7601
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "MD simulations of Villin (TCB Group @ UIUC)",
+       "sz": 15.0
+      }
+     ],
+     "text": "MD simulations of Villin (TCB Group @ UIUC)",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Group 13",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 10,
+   "box": [
+    0.6922,
+    0.2635,
+    0.8948,
+    0.3923
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Rectangle 3",
+   "kind": "sp",
+   "groups": [
+    14
+   ],
+   "z": 11,
+   "box": [
+    0.7277,
+    0.2635,
+    0.8948,
+    0.3906
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 13,
+   "name": "Rectangle 12",
+   "kind": "sp",
+   "groups": [
+    14
+   ],
+   "z": 12,
+   "box": [
+    0.6922,
+    0.3007,
+    0.8592,
+    0.3923
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 3,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 10,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 14,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      3,
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 5,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 11,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    },
+    {
+     "spid": 11,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      1,
+      1
+     ]
+    },
+    {
+     "spid": 11,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "click": 11,
+   "effects": [
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 9,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 11,
+  "ranges": {
+   "3": [
+    1,
+    null
+   ],
+   "10": [
+    2,
+    null
+   ],
+   "12": [
+    3,
+    7
+   ],
+   "2": [
+    4,
+    null
+   ],
+   "2:p0": [
+    5,
+    null
+   ],
+   "14": [
+    0,
+    5
+   ],
+   "2:p3": [
+    7,
+    null
+   ],
+   "5": [
+    9,
+    null
+   ],
+   "11:p0": [
+    10,
+    null
+   ],
+   "11:p1": [
+    10,
+    null
+   ],
+   "11:p2": [
+    10,
+    null
+   ],
+   "8": [
+    11,
+    null
+   ],
+   "9": [
+    11,
+    null
+   ]
+  }
+ }
+}

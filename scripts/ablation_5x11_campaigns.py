@@ -50,6 +50,12 @@ ABLATION_VRAM_MAX_WALKERS: dict[str, int] = {
     "boltz": 4292,
     "of3p": 148,
 }
+# Walker ceiling independent of VRAM; only chignolin (inverse-atom 4292) is
+# above it. At 4292 walkers a chignolin round took ~2000 s, so in 47 h no cell
+# reached its first 250-round checkpoint and each chain had ~80 steps. The GPU
+# is instead filled by packing several 148-walker chignolin cells into one job
+# (scripts/slurm/run_oneopes_packed.slurm).
+ABLATION_MAX_WALKERS = 148
 ABLATION_PCN_RHO = 0.8
 OPES_BIAS_METHODS = frozenset({"opes_metad", "opes_explore", "opes_composite"})
 BOLTZ_SDE_STEPS = 200
@@ -155,11 +161,11 @@ def ablation_slot_count(
 ) -> int:
     """Return the per-target walker budget for one ablation cell.
 
-    ``W = clip(round(148 * N_mek1 / N_target), W_min, W_max)``. Smaller
-    proteins than MEK1 get more walkers; larger ones get fewer. Composite
-    cells cannot drop below 148 slots (the 139-rung score ladder). The
-    family VRAM ceiling clips the high side so chignolin does not request
-    an unmeasured thousands-walker fill.
+    ``W = clip(round(148 * N_mek1 / N_target), W_min, W_max)``. Larger
+    proteins than MEK1 get fewer walkers. The high side is clipped by the
+    family VRAM ceiling and by :data:`ABLATION_MAX_WALKERS`, so smaller
+    proteins stay at 148. Composite cells cannot drop below 148 slots (the
+    139-rung score ladder).
 
     Parameters
     ----------
@@ -182,7 +188,7 @@ def ablation_slot_count(
         raise ValueError(f"{target}: n_atoms must be positive, got {atoms}")
     fam = str(family or ablation_family(target))
     raw = int(round(ABLATION_N_WALKERS * MEK1_N_ATOMS / atoms))
-    slots = min(raw, int(ABLATION_VRAM_MAX_WALKERS[fam]))
+    slots = min(raw, int(ABLATION_VRAM_MAX_WALKERS[fam]), ABLATION_MAX_WALKERS)
     if composite:
         slots = max(slots, ABLATION_N_WALKERS)
     if slots < 1:

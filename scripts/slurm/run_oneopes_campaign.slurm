@@ -93,8 +93,11 @@ _forward_usr1() {
 trap '_forward_usr1' USR1
 run_rc=""
 while [[ -z "${run_rc}" ]]; do
-  wait "${run_pid}"
-  rc=$?
+  # `|| rc=$?`, not a bare wait: the USR1 trap makes wait return >128, and
+  # under set -e that exited the script, so Slurm killed python before the
+  # requested checkpoint was written.
+  rc=0
+  wait "${run_pid}" || rc=$?
   if kill -0 "${run_pid}" 2>/dev/null; then continue; fi
   run_rc="${rc}"
 done
