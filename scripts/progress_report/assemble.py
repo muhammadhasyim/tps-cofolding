@@ -216,13 +216,12 @@ def s2_share(fes: dict[str, Any], set_key: str = "archive") -> list[tuple[str, s
 
 
 RISKS = [
-    ["ConforNet composite cells", "12 of 18 cells not submitted", "Study 2 beyond the i.i.d. reference", "Submit as GPUs free up. Take the round cost from the running i.i.d. cells before fixing the cap."],
-    ["Composite arms and the tempering ladder", "Sampled before the ladder fixes; results disagree with the three other methods", "The composite columns of Study 1, and the method of Studies 2 and 3", "Tempering pilot, then ladder validation. Then decide between rerunning the composite arms and pinning them to the old sampler."],
-    ["Boltz-2 cells restarted on 29 Sep", "1a9u OPES MetaD, kinase i.i.d. and OPES MetaD, cryptic i.i.d. and OPES MetaD are at rounds 36 to 303", "A full five-method comparison on 1a9u, kinase and cryptic in the current run", "Let them run to the first checkpoints and rerun the convergence tool."],
-    ["Two Composite MetaD cells stopped early", "1a9u at round 7, kinase at round 4, idle since 29 Sep 13:00", "Composite MetaD on those two targets", "Read their Slurm logs, fix and resubmit."],
-    ["Chignolin biased cells", "Archived at round 0 to 80 with 4292 walkers; restart job pending", "Chignolin row of Study 1. The i.i.d. reference is done (10,000 rounds).", "Wait for the pending job to start."],
-    ["Runs N' Poses surfaces", "Running, no CV dump yet", "Study 3 figure", "Compute the first surface at round 250; stop by the convergence rule or at about 1000 rounds."],
-    ["GPU limit", "16 GPUs per user, shared with other projects; 13 in use by this study", "Everything queued: composite ConforNet cells, tempering pilot, chignolin restart", "Stop cells as they converge so queued cells start."],
+    ["Composite arms on Algorithm 18", "Not in run set 3 yet: the tempering pilot that picks the knob has not run", "The composite columns of Study 1, and the method of Studies 2 and 3", "Land the branch on main, run the pilot, then submit the composite cells of run set 3."],
+    ["Run set 3 checkpoints", "Reweighted surfaces and convergence exist only up to each cell's last 250-round checkpoint", "Run-set-3 surfaces and convergence numbers for cells short of round 250", "Rebuild this page after the next checkpoints."],
+    ["Run set 3 queue", "Cells beyond the GPU limit wait in the queue (see the status matrix)", "Study 1 on the queued targets; Study 2 on Algorithm 18", "Stop cells as they converge so queued cells start."],
+    ["Runs N' Poses on Algorithm 18", "The set-2 cells stopped on 29 Sep; the run-set-3 cells are configured but not submitted", "Study 3 figure", "Submit the two run-set-3 cells."],
+    ["Comparability across run sets", "Sets 1 and 2 ran three different samplers across the arms; set 3 runs one", "Every cross-method number from sets 1 and 2", "Quote cross-method comparisons from run set 3; keep sets 1 and 2 as history."],
+    ["GPU limit", "16 GPUs per user, shared with other projects", "Everything queued", "Stop cells as they converge."],
 ]
 
 
@@ -242,14 +241,29 @@ def study_texts(
     n_dump = sum(1 for t in OF3P_TARGETS if "iid" in ((fes.get(t) or {}).get("cells", {}).get("current") or {}))
     if of3p_rounds:
         dump_txt = (
-            "None has written a CV dump, so no surface exists yet from the runs in scope."
+            "None has written a CV dump, so no surface exists from them."
             if not n_dump
-            else f"{n_dump} of the six have written their round-250 CV dump, and those first surfaces are in the explorer above."
+            else ("All six" if n_dump == len(OF3P_TARGETS) else f"{n_dump} of the six")
+            + " wrote their round-250 CV dump, and those first surfaces are in the explorer above."
         )
+        iid_running = any((cur_cells.get(f"{t}/iid") or {}).get("state") == "running" for t in OF3P_TARGETS)
+        where = f"are at rounds {range_txt}" if iid_running else f"stopped at rounds {range_txt}"
         s2text.append(
-            f"The six i.i.d. cells started on 29 Sep with 119 walkers and are at rounds {range_txt}. "
-            f"{dump_txt} The 12 composite cells are not submitted: they wait for GPUs that the Boltz-2 cells hold."
+            f"In run set 2 the six i.i.d. cells (119 walkers, started 29 Sep) {where}. "
+            f"{dump_txt} The 12 composite cells were not submitted."
         )
+    af3 = state_sets.get("af3") or {}
+    if af3.get("started"):
+        af3_cells = af3.get("cells", {})
+        n_af3 = sum(1 for t in OF3P_TARGETS if (af3_cells.get(f"{t}/iid") or {}).get("exists"))
+        started_txt = (
+            "none of the six ConforNet i.i.d. cells has started on Algorithm 18 yet"
+            if n_af3 == 0
+            else "all six ConforNet i.i.d. cells have started on Algorithm 18"
+            if n_af3 == len(OF3P_TARGETS)
+            else f"{n_af3} of the six ConforNet i.i.d. cells have started on Algorithm 18"
+        )
+        s2text.append(f"In run set 3 {started_txt}. Its composite cells wait for the tempering pilot.")
     if s2rows:
         s2text.append(
             "An earlier run with 32 walkers (OPES MetaD and OPES Explore, no pCN moves, archived on 27 Sep) reached 500 to 1000 rounds on five of the six targets. "
@@ -261,11 +275,24 @@ def study_texts(
     s3text: list[str] = []
     live = rnp.get("current") or {}
     a, b = live.get("rnp_8a3a_kyr"), live.get("rnp_8c3u_t9c")
+    rnp_state = (state_sets.get("current") or {}).get("rnp", {})
+    running = {n: (rnp_state.get(n) or {}).get("state") == "running" for n in ("rnp_8a3a_kyr", "rnp_8c3u_t9c")}
+    af3_rnp = any(c.get("exists") for c in ((state_sets.get("af3") or {}).get("rnp") or {}).values())
     if a and b:
+        if all(running.values()):
+            status = (
+                f"Both cells have run since 11:05 on 29 Sep and are at round {a['round']} (8a3a) and {b['round']} (8c3u). "
+                "Exchange acceptance is {:.2f} and {:.2f}."
+            )
+        else:
+            status = (
+                f"Both cells started at 11:05 on 29 Sep and stopped at round {a['round']} (8a3a) and {b['round']} (8c3u)"
+                + ("; run set 3 has started its own cells on Algorithm 18." if af3_rnp else "; they have not been resubmitted.")
+                + " Exchange acceptance was {:.2f} and {:.2f}."
+            )
         try:
             s3text += [
-                f"Both cells have run since 11:05 on 29 Sep and are at round {a['round']} (8a3a) and {b['round']} (8c3u). "
-                f"Exchange acceptance is {a['swap']:.2f} and {b['swap']:.2f}.",
+                status.format(a["swap"], b["swap"]),
                 f"8a3a: the untempered walkers visit the crystal pose often, under a bias that pushes them away from where they have been. {100 * a['g1_frac_below_2A']:.0f}% of their logged snapshots are below 2 Å, and the lowest is {a['g1_rmsd_min']:.2f} Å.",
                 f"8c3u: no walker has come close to the crystal pose. On the untempered rungs the lowest RMSD is {b['g1_rmsd_min']:.1f} Å and the median {b['g1_rmsd_median']:.1f} Å; "
                 f"the lowest on any rung is {b['all_rmsd_min']:.1f} Å. The highest SuCOS-pocket similarity on the untempered rungs is {b['g1_sucos_max']:.2f}.",
@@ -278,9 +305,15 @@ def study_texts(
                 "8a3a has written its round-250 checkpoint, and its first reweighted surface is in the explorer above under Runs N' Poses: "
                 "a 44 × 44 grid on SuCOS-pocket similarity against RMSD, from the 1500 samples of the untempered group "
                 f"(effective sample size {ess:.0f}). The mass sits within about 1 Å of the crystal pose at SuCOS 0.5 to 0.8. "
-                "No bin is resolved at 2σ yet. 8c3u reaches round 250 in "
-                f"{max(0, 250 - b['round'])} rounds. The plan caps both runs near 1000 rounds."
-            )
+                "No bin is resolved at 2σ yet. "
+                + (
+                    f"8c3u reaches round 250 in {max(0, 250 - b['round'])} rounds. The plan caps both runs near 1000 rounds."
+                    if running["rnp_8c3u_t9c"]
+                    else "8c3u stopped before its round-250 checkpoint, so it has no surface."
+                    if b["round"] < 250
+                    else ""
+                )
+            ).rstrip()
         except SKIP:
             print("study 3 surface sentence dropped (no surface yet)")
     return s2text, s3text, range_txt

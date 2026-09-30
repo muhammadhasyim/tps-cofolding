@@ -17,12 +17,12 @@
     },
     {
       "key": "current",
-      "label": "Current run (pCN moves)",
+      "label": "Run set 2 (pCN moves)",
       "ablation_roots": ["outputs/ablation_5x11_adaptive_sigma", "outputs/ablation_5x11_adaptive_sigma_legacy_composite"],
       "rnp_root": "outputs/rnp_duality",
       "sampler": "churn Euler η=1.5 (Boltz-2 cells, recorded as 'heun'), reverse-SDE Euler (OpenFold3 cells); composed move schedule with pCN moves",
-      "note": "Current run: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep.",
-      "scope_labels": {"of3p_composite": "planned", "of3p_other": "out of scope", "chignolin": "restart queued"}
+      "note": "Run set 2: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep. Stopped at 11:23 on 30 Sep, except the chignolin OPES restart (MetaD and Explore, 148 walkers, two seeds each, packed on one GPU from 11:25 on 30 Sep).",
+      "scope_labels": {"of3p_composite": "not submitted", "of3p_other": "out of scope", "chignolin": "restarted 30 Sep"}
     },
     {
       "key": "af3",
@@ -30,7 +30,7 @@
       "ablation_roots": ["outputs/ablation_5x11_af3"],
       "rnp_root": "outputs/rnp_duality_af3",
       "sampler": "AF3 Algorithm 18 on both backends",
-      "note": "Every cell rerun with the AF3 Algorithm 18 sampler, the same step on Boltz-2 and OpenFold3. The badge of each cell in the status matrix shows the sampler its checkpoints record."
+      "note": "Run set 3: every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3, submitted on 30 Sep. i.i.d. and OPES arms only so far; the composite arms wait for the tempering pilot. The badge of each cell in the status matrix shows the sampler its checkpoints record."
     }
   ]
 }
