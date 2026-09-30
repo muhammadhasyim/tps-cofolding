@@ -24,9 +24,11 @@ AugOverride = Sequence[tuple[torch.Tensor, torch.Tensor] | None]
 class AF3Kernel:
     """Forward kernel: Algorithm 18 paths with stored noise and augmentation."""
 
-    def __init__(self, core: Any, *, n_steps: int | None = None) -> None:
+    def __init__(self, core: Any, *, n_steps: int | None = None, schedule_power: float = 0.0) -> None:
         self._core = core
         self._n_steps_override = n_steps
+        # Gate ramp exponent; 0 is the Algorithm 18 default (its tail is the floor).
+        self._schedule_power = float(schedule_power)
 
     @property
     def core(self) -> Any:
@@ -102,6 +104,7 @@ class AF3Kernel:
             n,
             noise_scale=noise_scale,
             score_scale=score_scale,
+            schedule_power=self._schedule_power,
             eps_overrides=list(step_eps_override) if step_eps_override is not None else None,
             aug_overrides=list(step_aug_override) if step_aug_override is not None else None,
             prefix_velocity=prefix_velocity,

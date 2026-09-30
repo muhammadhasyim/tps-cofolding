@@ -331,8 +331,14 @@ def test_bandpass_rungs_carry_the_calibrated_amplitude() -> None:
 def test_drift_rungs_are_unchanged_by_the_direction_key() -> None:
     cfg = replica_configs_from_campaign(_campaign("drift", {}, {"beta_scale": 0.7}))
     assert cfg.replicas[1].score_scale == pytest.approx(0.85)
-    cfg = replica_configs_from_campaign(_campaign(None, {}, {"beta_scale": 0.7}))
+    campaign = _campaign(None, {}, {"beta_scale": 0.7})
+    campaign["rollout"] = {"integrator": "stochastic_heun"}
+    cfg = replica_configs_from_campaign(campaign)
     assert cfg.replicas[1].score_scale == pytest.approx(0.85)
+    # Without an integrator the campaign is Algorithm 18, where beta is the noise knob.
+    cfg = replica_configs_from_campaign(_campaign(None, {}, {"beta_scale": 0.7}))
+    assert cfg.replicas[1].score_scale == pytest.approx(0.7)
+    assert cfg.replicas[1].noise_scale == pytest.approx(0.7 ** -0.5)
 
 
 @pytest.mark.parametrize(

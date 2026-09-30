@@ -69,7 +69,7 @@ def build_of3p_session(
     )
     session.query_json = str(query_json)
     session.cfg = cfg or {}
-    if bool((cfg or {}).get("use_reverse_sde", True)):
+    if bool((cfg or {}).get("use_reverse_sde", False)):
         session.use_reverse_sde = True
         session.cfg["use_reverse_sde"] = True
     return session

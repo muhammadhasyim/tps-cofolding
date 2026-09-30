@@ -34,6 +34,10 @@ OF3P_ENTRY_POINTS = [
     "tps_cofolding.backends.of3p.denoiser_accel",
     "tps_cofolding.evaluation.tps.studies.oneopes",
     "tps_cofolding.evaluation.tps.reverse_sde_kernel",
+    "tps_cofolding.backends.af3",
+    "tps_cofolding.backends.af3.segment",
+    "tps_cofolding.evaluation.tps.af3_kernel",
+    "tps_cofolding.backends.of3p.kernel",
 ]
 
 _BLOCKER = '''

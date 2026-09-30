@@ -321,8 +321,10 @@ def generate_suffix_distributed(
     master_seed: int,
     step_eps_override=None,
     guide_fn=None,
+    replay=None,
 ) -> "TPSPath":
     """Shard ``generate_suffix`` across ranks and merge on all ranks."""
+    from tps_cofolding.evaluation.tps.af3_replay import slice_replay
     from tps_cofolding.evaluation.tps.row_rng import row_rng_context
 
     device = torch.device(
@@ -340,6 +342,7 @@ def generate_suffix_distributed(
             master_seed=master_seed,
             step_eps_override=step_eps_override,
             guide_fn=guide_fn,
+            replay=replay,
         )
 
     bx, bscore, bnoise, k, step, seed = broadcast_shoot_batch(
@@ -374,5 +377,6 @@ def generate_suffix_distributed(
             master_seed=seed,
             step_eps_override=step_eps_override,
             guide_fn=guide_fn,
+            replay=slice_replay(replay, int(shard.indices[0]), int(shard.indices[-1]) + 1) if replay else None,
         )
     return gather_batched_path(local, n_replicas=n_replicas)

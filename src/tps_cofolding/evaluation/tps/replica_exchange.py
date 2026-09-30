@@ -2611,8 +2611,14 @@ def _generate_suffix_local(
     master_seed: int | None = None,
     step_eps_override: Sequence[torch.Tensor] | None = None,
     guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
+    replay: dict[str, Any] | None = None,
 ) -> TPSPath:
-    """Chunked ``generate_suffix`` without distributed wrappers."""
+    """Chunked ``generate_suffix`` without distributed wrappers.
+
+    ``replay`` holds Algorithm 18 replay inputs (``step_aug_override``,
+    ``prefix_velocity``) batched like ``x_k``; they are sliced per chunk.
+    """
+    from tps_cofolding.evaluation.tps.af3_replay import slice_replay
     from tps_cofolding.evaluation.tps.row_rng import row_rng_chunk_context
     from tps_cofolding.evaluation.tps.stream_pool import (
         StreamPool,
@@ -2632,6 +2638,8 @@ def _generate_suffix_local(
             suffix_kwargs["step_eps_override"] = list(step_eps_override)
         if guide_fn is not None:
             suffix_kwargs["guide_fn"] = guide_fn
+        elif replay:
+            suffix_kwargs.update(replay)
         with row_rng_chunk_context(master_seed, mc_step, 0):
             return kernel.generate_suffix(
                 x_k,
@@ -2677,6 +2685,8 @@ def _generate_suffix_local(
             ]
         if guide_fn is not None:
             chunk_kwargs["guide_fn"] = guide_fn
+        elif replay:
+            chunk_kwargs.update(slice_replay(replay, start, end))
         with row_rng_chunk_context(master_seed, mc_step, start):
             chunks.append(
                 kernel.generate_suffix(
@@ -2703,6 +2713,7 @@ def _generate_suffix_chunked(
     master_seed: int | None = None,
     step_eps_override: Sequence[torch.Tensor] | None = None,
     guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
+    replay: dict[str, Any] | None = None,
 ) -> TPSPath:
     """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
     from tps_cofolding.evaluation.tps.distributed_shoot import (
@@ -2724,6 +2735,7 @@ def _generate_suffix_chunked(
             master_seed=seed,
             step_eps_override=step_eps_override,
             guide_fn=guide_fn,
+            replay=replay,
         )
 
     return _generate_suffix_local(
@@ -2736,6 +2748,7 @@ def _generate_suffix_chunked(
         master_seed=master_seed,
         step_eps_override=step_eps_override,
         guide_fn=guide_fn,
+        replay=replay,
     )
 
 
@@ -3121,6 +3134,8 @@ def _pcn_replicas_cross_batched(
         lambda_t=float(opes_steer_lambda),
         sigmas=replicas[0].path.sigmas,
     )
+    from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
+
     suffix = _generate_suffix_chunked(
         kernel,
         x_k,
@@ -3131,6 +3146,11 @@ def _pcn_replicas_cross_batched(
         master_seed=_master_seed,
         step_eps_override=step_eps_override,
         guide_fn=guide_fn,
+        replay=af3_replay_for_replicas(
+            kernel, [rep.path for rep in replicas], k,
+            score_scale=score_scale, noise_scale=noise_scale,
+            keep_augmentation=(pcn_config is None or getattr(pcn_config, "augmentation", "keep") == "keep"),
+        ),
     )
     suffix_sigmas = _sigmas_list(suffix)
     prefix_sigmas = _sigmas_list(replicas[0].path)
@@ -3441,6 +3461,7 @@ def _shoot_replicas_cross_batched(
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
     particle_gibbs_resample: str = "systematic",
+    pcn_config: Any | None = None,
 ) -> None:
     """One shared shoot index ``k``; one batched suffix (or full path) for all replicas."""
     global _BATCHED_REPLICA_SHOOT_LOGGED
@@ -3558,6 +3579,8 @@ def _shoot_replicas_cross_batched(
             lambda_t=float(opes_steer_lambda),
             sigmas=replicas[0].path.sigmas,
         )
+        from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
+
         suffix = _generate_suffix_chunked(
             kernel,
             x_k,
@@ -3567,6 +3590,11 @@ def _shoot_replicas_cross_batched(
             mc_step=mc_step,
             master_seed=_master_seed,
             guide_fn=guide_fn,
+            replay=af3_replay_for_replicas(
+                kernel, [rep.path for rep in replicas], k,
+                score_scale=score_scale, noise_scale=noise_scale,
+                keep_augmentation=(pcn_config is None or getattr(pcn_config, "augmentation", "keep") == "keep"),
+            ),
         )
         suffix_sigmas = _sigmas_list(suffix)
         prefix_sigmas = _sigmas_list(replicas[0].path)
@@ -4576,6 +4604,7 @@ def _advance_shoot_stage(
             deposit_bias=deposit_bias,
             opes_steer_lambda=opes_steer_lambda,
             steer_cv_fn=steer_cv_fn,
+            pcn_config=pcn_config,
         )
         return "reshuffle"
     if (
@@ -4605,6 +4634,7 @@ def _advance_shoot_stage(
             particle_gibbs_n_r0=particle_gibbs_n_r0,
             particle_gibbs_n_hot=particle_gibbs_n_hot,
             particle_gibbs_resample=particle_gibbs_resample,
+            pcn_config=pcn_config,
         )
         return "shoot"
     else:

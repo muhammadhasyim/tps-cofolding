@@ -211,19 +211,22 @@ def record_only(core: AF3Core, noise_scale: Scale, score_scale: Scale) -> bool:
     return not bool((drift_shift_scale(score_scale=g_t, noise_scale=c_t).abs() > 1e-15).any())
 
 
-def af3_prefix_velocity(core: AF3Core, path: Any, k: int) -> torch.Tensor | None:
+def af3_prefix_velocity(core: AF3Core, path: Any, k: int, *, schedule_step: int | None = None, strict: bool = True) -> torch.Tensor | None:
     """``u_{k-1} = (D_{k-1} - x_hat_{k-1}) / t_hat_{k-1}^2`` rebuilt from a stored path.
 
-    One denoiser call. Returns ``None`` for ``k == 0`` (no previous step) or when
-    step ``k-1`` injected no noise (its velocity is never tilted along).
+    One denoiser call. Returns ``None`` for ``k == 0`` (no previous step).
     The stored draw is re-applied on the rung the path was drawn with, using
     the tilt fields when present; the reconstructed ``x_k`` is checked against
     ``path.trajectory[k]`` so a non-reproducible denoiser is caught here.
+    ``schedule_step`` names the schedule index of step ``k-1`` when ``path`` is
+    a window that does not start at step 0. ``strict=False`` skips the check:
+    a path without tilt fields (``noise_frame: stored``) drawn on a shifted
+    rung cannot be replayed exactly, and that frame is inexact by design.
     """
     k = int(k)
     if k <= 0:
         return None
-    sch = core.schedule[k - 1]
+    sch = core.schedule[k - 1 if schedule_step is None else int(schedule_step)]
     x_prev = path.trajectory[k - 1]
     b = int(x_prev.shape[0])
     mask, mask_3, count = core._mask_terms(x_prev.device, x_prev.dtype)
@@ -239,8 +242,11 @@ def af3_prefix_velocity(core: AF3Core, path: Any, k: int) -> torch.Tensor | None
     eps = path.step_eps[k - 1].to(device=x.device, dtype=x.dtype) if path.step_eps is not None else torch.zeros_like(x)
     actual = eps
     if path.step_tilt_dir is not None and path.step_noise_scale is not None:
-        c_row = path.step_noise_scale[k - 1]
-        s_row = path.step_tilt_shift[k - 1]
+        c_row = path.step_noise_scale[k - 1].reshape(-1)
+        s_row = path.step_tilt_shift[k - 1].reshape(-1)
+        if c_row.numel() == 1 and b > 1:
+            c_row = c_row.expand(b)
+            s_row = s_row.expand(b)
         known = torch.isfinite(c_row)
         if bool(known.any()):
             c_b = torch.where(known, c_row, torch.ones_like(c_row)).to(device=x.device, dtype=x.dtype).view(-1, 1, 1)
@@ -255,8 +261,10 @@ def af3_prefix_velocity(core: AF3Core, path: Any, k: int) -> torch.Tensor | None
     residual = x_noisy - denoised
     x_k = x_noisy + float(params.eta) * (sch.sigma_t - float(sch.t_hat)) * (residual / sig)
     stored = path.trajectory[k].to(device=x_k.device, dtype=x_k.dtype)
-    scale = float(stored.abs().max().clamp(min=1.0))
-    if not torch.allclose(x_k, stored, atol=1e-3 * scale, rtol=0.0):
+    # The Euler step can contract x_hat by orders of magnitude, so float32
+    # rounding is relative to x_hat, not to the stored frame.
+    scale = float(max(stored.abs().max().clamp(min=1.0), x_noisy.abs().max()))
+    if strict and not torch.allclose(x_k, stored, atol=1e-4 * scale, rtol=0.0):
         raise RuntimeError(
             f"prefix velocity at step {k}: the replayed step {k - 1} does not land on the "
             "stored coordinates; the denoiser is not reproducible or the path fields are stale",

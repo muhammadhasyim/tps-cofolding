@@ -1,17 +1,21 @@
-"""OF3p AF3-style TPS sampler core (heavy-atom-only by default).
+"""OF3p sampler core: OpenFold3's denoiser behind the shared Algorithm 18 step.
 
-Implements the :class:`~tps_cofolding.backends.base.SamplerCore` protocol with
-an AF3-like predictor-corrector schedule matching OpenFold3 / Protenix
-conventions. The denoiser is injected as a callable so unit tests can use a
-fake network without importing ``openfold3``.
+Implements the :class:`~tps_cofolding.backends.base.SamplerCore` protocol and
+the :class:`~tps_cofolding.backends.af3.segment.AF3Core` protocol, so
+:class:`~tps_cofolding.evaluation.tps.af3_kernel.AF3Kernel` runs exactly the
+step the Boltz-2 core runs, with OF3's native details (``sigma_min = 4e-4``,
+no rigid alignment). The denoiser is injected as a callable so unit tests can
+use a fake network without importing ``openfold3``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import torch
+
+from tps_cofolding.backends.af3.params import AF3Params, StepSchedule, af3_schedule
 
 __all__ = ["OF3pConditioning", "OF3pSamplerCore"]
 
@@ -47,10 +51,74 @@ class OF3pSamplerCore:
     _schedule: torch.Tensor | None = None
     num_sampling_steps: int = 32
     diffusion: Any = field(default_factory=lambda: _DeviceHolder())
+    # Tempering attributes read by the shared Algorithm 18 segment.
+    tempering_gate: Any | None = None
+    tempering_direction: str | None = None
+    record_tilt_direction: bool = False
+    always_direction: bool = True
+    _steps: list[StepSchedule] | None = None
+    _mask_cache: dict[Any, Any] = field(default_factory=dict)
 
     @property
     def device(self) -> torch.device:
         return self.conditioning.s_inputs.device
+
+    @property
+    def af3_params(self) -> AF3Params:
+        """OpenFold3's native details of Algorithm 18: no alignment, its own sigma_min."""
+        return AF3Params.from_of3p_conditioning(self.conditioning)
+
+    @property
+    def atom_mask(self) -> torch.Tensor:
+        """``(1, N)`` real-atom mask from the batch, else every atom is real."""
+        batch = self.conditioning.batch if isinstance(self.conditioning.batch, dict) else {}
+        mask = batch.get("atom_mask")
+        n = int(self.conditioning.n_atoms)
+        if mask is None:
+            return torch.ones(1, n)
+        m = torch.as_tensor(mask).reshape(-1)[:n].to(dtype=torch.float32)
+        return m.reshape(1, -1)
+
+    def _mask_terms(self, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        key = (device, dtype)
+        cached = self._mask_cache.get(key)
+        if cached is None:
+            mask = self.atom_mask.to(device=device, dtype=dtype)
+            mask_3 = mask.unsqueeze(-1)
+            count = mask.sum(dim=1, keepdim=True).clamp(min=1.0).unsqueeze(-1)
+            cached = (mask, mask_3, count)
+            self._mask_cache[key] = cached
+        return cached
+
+    @property
+    def schedule(self) -> list[StepSchedule]:
+        if self._steps is None:
+            if self._schedule is None:
+                self.build_schedule()
+            self._steps = af3_schedule(self.af3_params, self._schedule.tolist())
+        return self._steps
+
+    def set_sigma_ladder(self, sigmas: Sequence[float]) -> None:
+        """Replace the sigma ladder (tests: run the Boltz ladder through this core)."""
+        self._schedule = torch.tensor([float(s) for s in sigmas], dtype=torch.float64)
+        self.num_sampling_steps = len(sigmas) - 1
+        self._steps = None
+
+    def _call_denoiser(self, x_noisy: torch.Tensor, sigma: Any, *, batch_size: int) -> torch.Tensor:
+        """Denoiser at ``(x, sigma)`` with NFE accounting, ``sigma`` a float or a ``(B,)`` tensor."""
+        from tps_cofolding.evaluation.nfe_accounting import increment_nfe
+
+        increment_nfe(int(batch_size))
+        if isinstance(sigma, torch.Tensor):
+            t = sigma.to(device=x_noisy.device, dtype=x_noisy.dtype).reshape(-1)
+            if t.numel() == 1:
+                t = t.expand(int(x_noisy.shape[0]))
+        else:
+            t = torch.full((int(x_noisy.shape[0]),), float(sigma), device=x_noisy.device, dtype=x_noisy.dtype)
+        out = self.denoise_net(x_noisy=x_noisy, t_hat_noise_level=t, conditioning=self.conditioning)
+        if isinstance(out, torch.Tensor) and out.ndim == 4:
+            out = out.squeeze(1)
+        return out
 
     def build_schedule(self, num_sampling_steps: int | None = None) -> None:
         n = int(num_sampling_steps if num_sampling_steps is not None else self.num_sampling_steps)
@@ -70,6 +138,7 @@ class OF3pSamplerCore:
         )
         sigmas[-1] = 0.0
         self._schedule = sigmas
+        self._steps = None
 
     def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
         """Gaussian noise at the schedule's first sigma, ``(batch_size, N, 3)``.
@@ -94,41 +163,31 @@ class OF3pSamplerCore:
         atom_coords: torch.Tensor,
         start_step: int,
         end_step: int,
-    ) -> tuple[list[torch.Tensor], list[dict[str, Any]]]:
-        """Run steps ``[start_step, end_step)`` of the AF3 predictor-corrector.
+        *,
+        noise_scale: Any = 1.0,
+        score_scale: Any = 1.0,
+        schedule_power: float = 0.0,
+        eps_overrides: Sequence[torch.Tensor | None] | None = None,
+        aug_overrides: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        prefix_velocity: torch.Tensor | None = None,
+    ):
+        """Steps ``[start_step, end_step)`` of Algorithm 18; see ``backends/af3``."""
+        from tps_cofolding.backends.af3.segment import af3_segment
 
-        Frames go into one preallocated ``(n_frames, ...)`` buffer instead of a
-        per-step ``.clone()``. Each frame has to be copied out regardless --
-        under ``torch.compile(mode="reduce-overhead")`` the denoiser reuses its
-        output buffer between replays -- so writing into a slab costs one
-        allocation rather than ``end_step - start_step``.
-
-        Returns
-        -------
-        tuple
-            ``(frames, per_step_metadata)``. The frames are views into a single
-            buffer and share storage, so treat them as read-only.
-        """
         if self._schedule is None:
             self.build_schedule()
-        schedule = self._schedule
-        assert schedule is not None
-        n_steps = int(end_step) - int(start_step)
-        if n_steps < 0:
-            raise ValueError(
-                f"end_step ({end_step}) must be >= start_step ({start_step})",
-            )
-        buffer = atom_coords.new_empty((n_steps + 1, *atom_coords.shape))
-        buffer[0].copy_(atom_coords)
-        meta_list: list[dict[str, Any]] = []
-        x = atom_coords
-        pairs = list(zip(schedule[:-1].tolist(), schedule[1:].tolist()))
-        for offset, step_idx in enumerate(range(start_step, end_step), start=1):
-            c_last, c_tau = pairs[step_idx]
-            x, meta = _of3p_single_step(x, float(c_last), float(c_tau), self)
-            buffer[offset].copy_(x)
-            meta_list.append(meta)
-        return list(buffer.unbind(0)), meta_list
+        return af3_segment(
+            self,
+            atom_coords,
+            int(start_step),
+            int(end_step),
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            schedule_power=float(schedule_power),
+            eps_overrides=eps_overrides,
+            aug_overrides=aug_overrides,
+            prefix_velocity=prefix_velocity,
+        )
 
     def call_denoiser(self, x_noisy: torch.Tensor, t_hat: float) -> torch.Tensor:
         """Public denoiser hook for :class:`DenoiserScoreProvider`."""
@@ -145,23 +204,3 @@ class OF3pSamplerCore:
 
 class _DeviceHolder:
     device: torch.device = torch.device("cpu")
-
-
-def _of3p_single_step(
-    x_l: torch.Tensor,
-    c_tau_last: float,
-    c_tau: float,
-    core: OF3pSamplerCore,
-) -> tuple[torch.Tensor, dict[str, float]]:
-    """One AF3 predictor-corrector step."""
-    cond = core.conditioning
-    gamma = float(cond.gamma0) if c_tau > cond.gamma_min else 0.0
-    t_hat = c_tau_last * (gamma + 1.0)
-    delta_noise = (t_hat**2 - c_tau_last**2) ** 0.5
-    x_noisy = x_l + cond.noise_scale_lambda * delta_noise * torch.randn_like(x_l)
-    x_denoised = core.call_denoiser(x_noisy, t_hat)
-    delta = (x_noisy - x_denoised) / max(t_hat, 1e-12)
-    dt = c_tau - t_hat
-    x_next = x_noisy + cond.step_scale_eta * dt * delta
-    meta = {"sigma_tm": float(c_tau_last), "sigma_t": float(c_tau), "t_hat": float(t_hat)}
-    return x_next, meta

@@ -304,6 +304,9 @@ class BoltzSamplerCore:
             )
         self.tilt_placement = normalize_tilt_placement(tilt_placement)
         self.record_tilt_direction = bool(record_tilt_direction)
+        # Algorithm 18: build the tilt direction on every path (some rung of
+        # the ladder shifts along it). Builders clear it for shift-free ladders.
+        self.always_direction = True
         # ``None`` keeps the legacy ramp driven by ``schedule_power``.
         self.tempering_gate: Any | None = None
         self.tempering_direction: str = TILT_DIRECTION_DRIFT

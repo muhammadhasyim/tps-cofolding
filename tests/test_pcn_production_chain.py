@@ -48,6 +48,7 @@ def _environment(monkeypatch):
 
 def _campaign(direction: str, frame: str) -> dict:
     return {
+        "rollout": {"integrator": "stochastic_heun"},
         "adjoint_sde": {"tempering_direction": direction},
         "study": {"pcn": {"rho": 0.8, "noise_frame": frame}},
         "replicas": {

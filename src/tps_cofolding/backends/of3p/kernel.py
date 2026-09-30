@@ -7,7 +7,7 @@ from typing import Any
 
 from tps_cofolding.backends.base import CofoldBackendCapability
 from tps_cofolding.backends.of3p.sampler_core import OF3pConditioning, OF3pSamplerCore
-from tps_cofolding.evaluation.tps.generic_kernel import GenericSamplerKernel
+from tps_cofolding.evaluation.tps.af3_kernel import AF3Kernel
 
 __all__ = ["OF3pEvalSession", "OF3pKernel", "build_of3p_session_from_modules"]
 
@@ -31,15 +31,12 @@ class OF3pEvalSession:
     use_reverse_sde: bool = False
 
 
-class OF3pKernel(GenericSamplerKernel):
-    """TPS kernel for OpenFold3-preview."""
+class OF3pKernel(AF3Kernel):
+    """TPS kernel for OpenFold3: Algorithm 18 through the shared step."""
 
     def __init__(self, session: OF3pEvalSession, *, n_steps: int | None = None) -> None:
-        super().__init__(
-            session.core,
-            capability=session.capability,
-            n_steps=n_steps,
-        )
+        super().__init__(session.core, n_steps=n_steps)
+        self.capability = session.capability
         self.session = session
 
 
