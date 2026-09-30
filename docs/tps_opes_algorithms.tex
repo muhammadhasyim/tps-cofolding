@@ -27,6 +27,8 @@
 \newcommand{\csig}{c}                % tempering ramp c(\sigma)
 \newcommand{\cnoise}{c_\eta}         % noise_scale (churn std-dev multiplier)
 \newcommand{\dshift}{s}              % drift shift multiplier c_\eta^2\gamma-1
+\newcommand{\btemp}{\beta_{\mathrm{th}}}  % beta_scale: temperature factor, T = T_0 / beta
+\newcommand{\gate}{g}                % tempering gate g(\sigma)
 
 \begin{document}
 
@@ -226,6 +228,42 @@
 \end{algorithm}
 
 % =====================================================================
+% Algorithm 5b -- stochastic-Heun step of a thermal rung
+% =====================================================================
+\begin{algorithm}[t]
+\caption{$\op{ThermalHeunStep}$: stochastic Heun with the tilt in the innovation}
+\label{alg:thermal}
+\begin{algorithmic}[1]
+\Require state $x_k$; noise levels $\sigma_k>\sigma_{k+1}$; temperature factor
+         $\btemp$ ($T=T_0/\btemp$); noise scale $\cnoise$; gate
+         $\gate(\sigma)\in[0,1]$; direction \texttt{drift} or \texttt{bandpass}
+\Ensure  $x_{k+1}$; rescorable stats $(E_k,L_k,Q_k)$; base draw and direction
+\State $h_k\gets\sigma_{k+1}-\sigma_k$;\quad $q_k\gets\sigma_k^2-\sigma_{k+1}^2$;\quad
+       $v_0\gets 2\bigl(x_k-D_\theta(x_k,\sigma_k)\bigr)/\sigma_k$
+\If{\texttt{drift}}
+    \State $d_k\gets\gate(\sigma_k)\,h_k\,v_0$;\quad
+           $\dshift\gets\tfrac12(\cnoise^2\btemp-1)$
+            \Comment{thermostat half of the drift only}
+\Else
+    \State $d_k\gets\gate(\sigma_k)\bigl[D_\theta(x_k,\sigma_k)-D_\theta(x_k,\sigma_{k+1})\bigr]$;\quad
+           $\dshift\gets-\theta$,\; $\tfrac{e^{2\theta}-1}{2\theta}=\tfrac1{\btemp}$
+            \Comment{one more denoiser call; $\cnoise=1$}
+\EndIf
+\State $Z_k\sim\mathcal N(0,I)$;\quad
+       $\varepsilon_k\gets\dshift\,d_k+\cnoise\sqrt{q_k}\,Z_k$
+        \Comment{all rung dependence is here}
+\State $x_{\mathrm{pred}}\gets x_k+h_kv_0+\varepsilon_k$;\quad
+       $v_1\gets 2\bigl(x_{\mathrm{pred}}-D_\theta(x_{\mathrm{pred}},\sigma_{k+1})\bigr)/\sigma_{k+1}$
+\State $x_{k+1}\gets x_k+\tfrac{h_k}{2}(v_0+v_1)+\varepsilon_k$
+        \Comment{same $\varepsilon_k$: the map $\varepsilon\mapsto x_{k+1}$ is rung independent}
+\State $E_k\gets\lVert\varepsilon_k\rVert^2/q_k$;\quad
+       $L_k\gets(\varepsilon_k\cdot d_k)/q_k$;\quad
+       $Q_k\gets(d_k\cdot d_k)/q_k$
+\State \Return $x_{k+1}$,\; $(E_k,L_k,Q_k)$,\; $\sqrt{q_k}Z_k$,\; $d_k$,\; $(\dshift,\cnoise)$
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
 % Algorithm 6 -- cross-gamma replica swap
 % =====================================================================
 \begin{algorithm}[t]
@@ -341,27 +379,66 @@ $Q_k=(d_k\!\cdot\!d_k)/h_k$ and $D_k=3n_{\mathrm{real}}$. Setting $\cnoise=1$
 recovers the $(L,Q)$ formula above; setting $\dshift=0$ recovers
 $D_k\log\cnoise+\tfrac12(1-\cnoise^2)\lVert Z_k\rVert^2$.
 
-\paragraph{Which ladder is a temperature.}
-The Einstein relation $D=k_BT/(m\zeta)$ sends $T\to\tau T$ to
-``variance $\times\,\tau$, drift unchanged'', i.e.\ drift multiplier
-$\cnoise^2\gscore=1$ with $\cnoise=\sqrt\tau$, $\gscore=1/\tau$, hence
-$\dshift=0$. So \texttt{fdt\_tempering} (and its
-\texttt{noise\_tempering\_edm} parameterisation) is thermodynamic temperature
-tempering, while \texttt{score\_tempering} --- drift moved at fixed variance ---
-is not: it is an exactly reweightable Girsanov tilt of the proposal and targets
-neither $P^{\gscore}$ nor $P^{1/\tau}$. The two differ sharply in cost. The
-drift tilt pays $\tfrac12(\gscore-1)^2\sum_kQ_k$, which the ramp
-$\csig(\sigma)$ keeps small; the temperature ladder pays
+\paragraph{The temperature of a rung.}
+In the variance clock $\tau=\sigma^2$ the reverse SDE is
+$dx=s_\theta\,d\tau^-+dW$. Half of its drift is transport (the
+probability-flow ODE, $\tfrac12s_\theta$); the other half, paired with the
+noise, is a Langevin thermostat. For a harmonic mode of data variance $a$ a
+sampler with drift multiplier $\kappa=1+\dshift$ and noise scale $\cnoise$
+obeys
+\[
+\frac{dV}{d\tau}=\frac{2\kappa V}{a+\tau}-\cnoise^2
+\;\Longrightarrow\;
+V=T\,(a+\tau),\qquad
+\boxed{T/T_0=\frac{\cnoise^2}{2\kappa-1}}
+\]
+for every $a$. Hence \texttt{noise} rungs ($\kappa=1$) are at $\cnoise^2$, the
+Einstein-relation ladder; legacy \texttt{score} rungs ($\kappa=\gscore$,
+$\cnoise=1$) are at $1/(2\gscore-1)$, not $1/\gscore$, because the multiplier
+acts on the transport half as well; and \texttt{thermal} rungs
+(Alg.~\ref{alg:thermal}), which scale the thermostat half only,
+$\kappa=\tfrac12(1+\cnoise^2\btemp)$, are at $1/\btemp$ for every $\cnoise$. A
+legacy rung $\gscore$ is the thermal rung $\btemp=2\gscore-1$. This is a
+fluctuation temperature, exact for harmonic modes; no rung samples an escort
+$P^{\btemp}$ of an anharmonic model law, and every rung is exactly
+reweightable to the base law regardless.
+
+\paragraph{Which modes are heated.}
+A mode's temperature is decided while $\sigma^2$ is comparable to its variance.
+A gate that is off below a floor $\sigma_{\mathrm{lo}}$ therefore heats the
+modes softer than the floor and leaves covalent geometry at $T_0$:
+$T(a)/T_0=1+(1/\btemp-1)\,a/(a+\sigma_{\mathrm{lo}}^2)$ for the drift direction.
+The band-pass direction is the score filtered by the signal fraction
+$a/(a+\tau)$; it leaves the noise shell at $T_0$ at every level and costs
+$Q\approx\tfrac12$ per resolved mode against $\approx\ln(\tau_{\max}/a)$ for the
+drift direction, for one more denoiser call per step. The gate is a function
+of $\sigma$ and the direction a function of the prefix, so neither enters
+exactness.
+
+\paragraph{Exactness on the predictor--corrector.}
+In Alg.~\ref{alg:thermal} the same innovation passes through the predictor and
+the corrector, so the map $\varepsilon\mapsto x_{k+1}$ is identical on every
+rung, $dP_i/dP_j$ is a product of Gaussian ratios in $\varepsilon$, and the
+Jacobian of the Heun map cancels in shooting and in swaps. Swaps exchange whole
+paths; a step drawn on rung $g$ and held by rung $j$ has base draw
+$(\cnoise_g\sqrt{q}Z+(\dshift_g-\dshift_j)d)/\cnoise_j$, which is what a
+preconditioned Crank--Nicolson move refreshes.
+
+\paragraph{Cost.}
+Neighbours whose shifts differ by $\Delta\dshift$ differ in KL by
+$\tfrac12(\Delta\dshift)^2Q$ and swap with mean acceptance
+$\operatorname{erfc}\sqrt{\mathrm{KL}/2}$. For thermal drift rungs at
+$\cnoise=1$ that is $(\Delta\btemp)^2Q/8$. Heating by the noise instead pays
 \[
 \mathrm{KL}\;=\;\tfrac12 D\!\left(\cnoise^2-1-2\log\cnoise\right)
-\;\approx\; n_{\mathrm{churn}}D\,(\cnoise-1)^2,
+\;\approx\; n_{\mathrm{steps}}D\,(\cnoise-1)^2,
 \]
 extensive in the atom count, so usable spacings are
-$\cnoise-1\lesssim(n_{\mathrm{churn}}D)^{-1/2}$ --- parts in a thousand, not
+$\cnoise-1\lesssim(n_{\mathrm{steps}}D)^{-1/2}$ --- parts in a thousand, not
 percent. Because $(E_k,L_k,Q_k,D_k)$ are frozen path statistics, a stored path
 rescores at any $(\gscore,\cnoise)$, which is what makes cross-$\cnoise$ swaps
 in Alg.~\ref{alg:swap} well posed: whole paths, i.e.\ the extended state
-$(\Xpath,\boldsymbol\eta)$, are exchanged.
+$(\Xpath,\boldsymbol\varepsilon)$, are exchanged.
 
 \clearpage
 

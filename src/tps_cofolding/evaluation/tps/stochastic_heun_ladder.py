@@ -1,11 +1,20 @@
-"""Score-only replica ladders for stochastic-Heun reverse-SDE tempering."""
+"""Replica ladders for stochastic-Heun reverse-SDE tempering.
+
+Two ways of writing a ladder live here. The legacy one names the drift
+multiplier ``score_scale`` of every rung. The thermal one names the
+temperature factor ``beta_scale`` (``T = T0 / beta_scale``) and leaves the
+multiplier to the parser, which also knows the tilt direction.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from tps_cofolding.evaluation.tps.tempering_ladder import plan_score_ladder
+from tps_cofolding.evaluation.tps.tempering_ladder import (
+    plan_score_ladder,
+    plan_temperature_ladder,
+)
 
 KBT = 2.4943398
 
@@ -20,9 +29,12 @@ __all__ = [
     "DEFAULT_GAMMA_HOT",
     "choose_gamma_hot",
     "choose_gamma_hot_from_live_span",
+    "choose_t_max_from_melting",
     "kl_score_ladder_replica_block",
     "linear_score_ladder",
     "score_ladder_replica_block",
+    "thermal_adjoint_block",
+    "thermal_ladder_replica_block",
 ]
 
 
@@ -135,3 +147,137 @@ def choose_gamma_hot_from_live_span(
     if not eligible:
         return max(float(gamma) for gamma, _span in rungs)
     return min(eligible)
+
+
+def thermal_ladder_replica_block(
+    *,
+    t_max: float,
+    quadratic: float | Sequence[tuple[float, float]],
+    target_kl: float = 1.0,
+    n_rungs: int | None = None,
+    direction: str = "drift",
+    kbt: float = KBT,
+    total_walkers: int | None = None,
+    walker_layout: str = "base",
+    exchange_interval: int = 1,
+) -> dict[str, Any]:
+    """YAML ``replicas`` block of a thermal ladder of equal-cost rungs.
+
+    Parameters
+    ----------
+    t_max, quadratic, target_kl, n_rungs, direction :
+        As in :func:`~tps_cofolding.evaluation.tps.tempering_ladder.plan_temperature_ladder`.
+    kbt :
+        Bias temperature of every rung, in kJ/mol.
+    total_walkers :
+        Walkers of the cell; one per rung when omitted.
+    walker_layout :
+        ``"base"``: every tempered rung holds one walker and the base rung
+        the rest, which is where the unbiased estimate is taken. ``"even"``:
+        the rungs hold equal shares and the base rung the remainder, so each
+        sweep attempts as many swaps per pair of rungs as a share holds.
+    exchange_interval :
+        Rounds between exchange sweeps.
+    """
+    betas = plan_temperature_ladder(
+        t_max=t_max,
+        quadratic=quadratic,
+        target_kl=target_kl,
+        n_rungs=n_rungs,
+        direction=direction,
+    )
+    configs: list[dict[str, Any]] = [
+        {"kbt": float(kbt), "beta_scale": round(float(beta), 6)} for beta in betas
+    ]
+    if walker_layout not in {"base", "even"}:
+        raise ValueError(f"walker_layout must be 'base' or 'even'; got {walker_layout!r}")
+    if total_walkers is not None:
+        share = int(total_walkers) // len(configs) if walker_layout == "even" else 1
+        spare = int(total_walkers) - share * (len(configs) - 1)
+        if share < 1 or spare < 1:
+            raise ValueError(
+                f"total_walkers {total_walkers} leaves no walker for some rung "
+                f"of a {len(configs)}-rung ladder",
+            )
+        configs[0]["n_walkers"] = spare
+        if walker_layout == "even":
+            for config in configs[1:]:
+                config["n_walkers"] = share
+    return {
+        "preset": "thermal",
+        "mode": "mw",
+        "exchange_interval": int(exchange_interval),
+        "configs": configs,
+    }
+
+
+def thermal_adjoint_block(
+    *,
+    direction: str = "drift",
+    sigma_off_below: float = 0.0,
+    sigma_off_above: float | None = None,
+    taper_log_width: float | None = None,
+) -> dict[str, Any]:
+    """YAML ``adjoint_sde`` keys a thermal ladder is sampled with.
+
+    The tilt passes through the Heun predictor, runs along ``direction``, and
+    is on for noise levels in ``[sigma_off_below, sigma_off_above]``.
+    """
+    gate: dict[str, Any] = {"kind": "band", "sigma_off_below": float(sigma_off_below)}
+    if sigma_off_above is not None:
+        gate["sigma_off_above"] = float(sigma_off_above)
+    if taper_log_width is not None:
+        gate["taper_log_width"] = float(taper_log_width)
+    return {
+        "tilt_placement": "innovation",
+        "tempering_direction": str(direction),
+        "tempering_gate": gate,
+    }
+
+
+def choose_t_max_from_melting(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    max_drop: float = 0.05,
+    key: str = "lddt_drop",
+    beta_key: str = "beta_scale",
+) -> float:
+    """Hottest temperature, over the model's own, that keeps the fold.
+
+    Parameters
+    ----------
+    rows :
+        One mapping per rung of a pilot ladder with its temperature factor
+        and the drop of an order parameter from the base rung, e.g. the
+        ``rungs`` of ``thermometry/structure.json``.
+    max_drop :
+        Largest drop that still counts as folded, in the order parameter's
+        units.
+    key, beta_key :
+        Names of the two columns.
+
+    Returns
+    -------
+    float
+        ``1 / beta`` of the hottest rung reached before the first one that
+        drops by more than ``max_drop``.
+
+    Raises
+    ------
+    ValueError
+        When the first heated rung already melts, or none is given.
+    """
+    heated = sorted(
+        (row for row in rows if float(row[beta_key]) < 1.0 - 1e-9),
+        key=lambda row: -float(row[beta_key]),
+    )
+    kept: float | None = None
+    for row in heated:
+        if float(row[key]) > float(max_drop):
+            break
+        kept = float(row[beta_key])
+    if kept is None:
+        raise ValueError(
+            f"no heated rung keeps {key} within {max_drop}; the ladder has no room to heat",
+        )
+    return 1.0 / kept

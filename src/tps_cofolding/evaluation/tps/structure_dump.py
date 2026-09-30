@@ -53,11 +53,15 @@ class StructureDumpSettings:
     formats
         Output kinds. ``npz`` is the coordinate archive; ``mmcif`` is one
         viewable file per walker, using the same topology the CVs use.
+    mmcif_walkers
+        Write mmCIF for the first this-many flat slots of each snapshot only;
+        ``None`` writes every walker. The npz always holds every walker.
     """
 
     interval_rounds: int = _DEFAULT_INTERVAL_ROUNDS
     scope: str = _DEFAULT_SCOPE
     formats: tuple[str, ...] = _DEFAULT_FORMATS
+    mmcif_walkers: int | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +120,9 @@ def write_all_walker_snapshot(
     formats: Sequence[str],
     topology: Any | None = None,
     n_struct: int | None = None,
+    noise_scale: np.ndarray | None = None,
+    beta_scale: np.ndarray | None = None,
+    mmcif_walkers: int | None = None,
 ) -> Path:
     """Write one all-walker snapshot (compressed npz and optional per-walker mmCIF).
 
@@ -131,6 +138,12 @@ def write_all_walker_snapshot(
         1-D arrays of length ``n_walkers``, aligned with ``coords`` rows.
         ``score_scale`` is dimensionless; ``log_path_weight`` is the path
         log-weight at that slot's ``(gamma, c)`` (NaN when unknown).
+    noise_scale, beta_scale
+        Optional 1-D arrays of length ``n_walkers``: the slot's noise scale
+        ``c`` (1 when omitted) and the temperature factor its rung was written
+        with, ``T = T0 / beta_scale`` (NaN where the rung carries none).
+    mmcif_walkers
+        Number of leading rows written as mmCIF; ``None`` writes them all.
     formats
         Subset of ``npz`` / ``mmcif``.
     topology
@@ -160,6 +173,12 @@ def write_all_walker_snapshot(
         "mc_step": np.asarray(mc_step),
         "score_scale": np.asarray(score_scale),
         "log_path_weight": np.asarray(log_path_weight),
+        "noise_scale": (
+            np.ones(n_walkers) if noise_scale is None else np.asarray(noise_scale)
+        ),
+        "beta_scale": (
+            np.full(n_walkers, np.nan) if beta_scale is None else np.asarray(beta_scale)
+        ),
     }
     for name, arr in arrays.items():
         if arr.shape[0] != n_walkers:
@@ -197,6 +216,8 @@ def write_all_walker_snapshot(
             mc_step=arrays["mc_step"].astype(np.int32, copy=False),
             score_scale=arrays["score_scale"].astype(np.float64, copy=False),
             log_path_weight=arrays["log_path_weight"].astype(np.float64, copy=False),
+            noise_scale=arrays["noise_scale"].astype(np.float64, copy=False),
+            beta_scale=arrays["beta_scale"].astype(np.float64, copy=False),
         )
 
     if "mmcif" in wanted:
@@ -207,7 +228,8 @@ def write_all_walker_snapshot(
             )
         n_atoms = _resolve_n_struct(topology, n_struct, n_coord_atoms=int(coords.shape[1]))
         xyz = np.asarray(coords, dtype=np.float64)[:, :n_atoms, :]
-        for row in range(n_walkers):
+        n_cif = n_walkers if mmcif_walkers is None else min(n_walkers, int(mmcif_walkers))
+        for row in range(n_cif):
             r_idx = int(arrays["replica_idx"][row])
             w_idx = int(arrays["walker_idx"][row])
             cif_path = dest / f"r{r_idx:03d}_w{w_idx:03d}.cif"

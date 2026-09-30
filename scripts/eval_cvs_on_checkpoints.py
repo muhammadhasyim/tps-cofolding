@@ -55,6 +55,11 @@ from tps_cofolding.physics.cv.sucos_pocket import (  # noqa: E402
     SUCOS_CV_NAMES,
     SucosPocketEvaluator,
 )
+from tps_cofolding.physics.cv.xtal_pose import (  # noqa: E402
+    XTAL_CV_NAMES,
+    XtalPoseEvaluator,
+    load_xtal_reference,
+)
 
 logger = logging.getLogger("eval_cvs_on_checkpoints")
 OUT_SUBDIR = "posthoc_cvs"
@@ -83,6 +88,8 @@ def _sources(cell: Path, max_samples: int | None, seed: int):
     for npz in sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz")):
         z = np.load(npz)
         meta = {k: z[k] for k in ("replica_idx", "walker_idx", "mc_step", "score_scale", "log_path_weight")}
+        # Snapshots written before the thermal preset carry neither.
+        meta.update({k: z[k] for k in ("noise_scale", "beta_scale") if k in z.files})
         yield npz.parent.parent.name, z["coords"], meta
     ens = cell / "tps_terminal_ensemble.npz"
     if ens.is_file():
@@ -112,8 +119,15 @@ def _md5(path: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cells", nargs="+", type=Path, help="ablation cell directories")
-    ap.add_argument("--cvs", nargs="+", required=True, choices=list(ae.AMARO_CV_NAMES) + list(SUCOS_CV_NAMES))
+    ap.add_argument(
+        "--cvs", nargs="+", required=True,
+        choices=list(ae.AMARO_POSTHOC_NAMES) + list(SUCOS_CV_NAMES) + list(XTAL_CV_NAMES),
+    )
     ap.add_argument("--sucos-bundle", type=Path, help="bundle for sucos_* CVs")
+    ap.add_argument(
+        "--xtal-reference", type=Path,
+        help="reference.npz from scripts/build_xtal_reference.py, for *_xtal CVs",
+    )
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--batch", type=int, default=512, help="walkers per GPU call")
     ap.add_argument("--max-samples", type=int, default=None, help="subsample terminal ensembles")
@@ -123,10 +137,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     dev = torch.device(args.device)
-    amaro_names = [n for n in args.cvs if n in ae.AMARO_CV_NAMES]
+    amaro_names = [n for n in args.cvs if n in ae.AMARO_POSTHOC_NAMES]
     sucos_names = [n for n in args.cvs if n in SUCOS_CV_NAMES]
+    xtal_names = [n for n in args.cvs if n in XTAL_CV_NAMES]
     if sucos_names and args.sucos_bundle is None:
         raise SystemExit("sucos_* CVs need --sucos-bundle")
+    if xtal_names and args.xtal_reference is None:
+        raise SystemExit("*_xtal CVs need --xtal-reference")
     model = ae.load_amaro_model(device=dev) if amaro_names else None
 
     for cell in args.cells:
@@ -149,6 +166,14 @@ def main(argv: list[str] | None = None) -> int:
         if sucos_names:
             query, refs = sr.sucos_tensors_for_live_table(sr.load_bundle(args.sucos_bundle), table)
             evaluators["sucos"] = SucosPocketEvaluator(query, refs, device=dev)
+        if xtal_names:
+            xtal_ref = load_xtal_reference(args.xtal_reference)
+            if xtal_ref.n_live > table.n_live:
+                raise SystemExit(
+                    f"{args.xtal_reference} indexes {xtal_ref.n_live} live slots but "
+                    f"{cell} has {table.n_live}",
+                )
+            evaluators["xtal"] = XtalPoseEvaluator(xtal_ref, device=dev)
         logger.info("%s: %d live slots, CVs %s", cell, n_live, args.cvs)
         for name, coords, meta in _sources(cell, args.max_samples, args.seed):
             dest = out_dir / f"{name}.npz"
@@ -168,6 +193,10 @@ def main(argv: list[str] | None = None) -> int:
                     vals = evaluators["sucos"].evaluate(x, need=sucos_names)
                     for n in sucos_names:
                         cols[n].append(vals[n].cpu().numpy())
+                if "xtal" in evaluators:
+                    vals = evaluators["xtal"].evaluate(x, need=xtal_names)
+                    for n in xtal_names:
+                        cols[n].append(vals[n].cpu().numpy())
             elapsed = time.perf_counter() - t0
             out_dir.mkdir(exist_ok=True)
             arrays = {n: np.concatenate(v) for n, v in cols.items()}
@@ -180,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             "amaro_checkpoint_md5": _md5(ae.default_amaro_checkpoint()) if amaro_names else None,
             "amaro_energy": "raw model output, kJ/mol (offset arbitrary, identical per target)",
             "sucos_bundle": str(args.sucos_bundle) if sucos_names else None,
+            "xtal_reference": str(args.xtal_reference) if xtal_names else None,
             "hutchinson_probes": args.hutchinson_probes,
             "max_samples": args.max_samples,
             "n_live": n_live,

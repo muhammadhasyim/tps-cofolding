@@ -35,14 +35,25 @@ from tps_cofolding.backends.boltz.network_kwargs import (
 from tps_cofolding.backends.boltz.stochastic_heun import (
     REVERSE_SDE_EULER_SOLVERS,
     STOCHASTIC_HEUN_SOLVERS,
+    TILT_DIRECTION_BANDPASS,
+    TILT_DIRECTION_DRIFT,
+    TILT_PLACEMENT_INNOVATION,
+    normalize_tilt_placement,
     reverse_sde_euler_maruyama_step,
     reverse_sde_heun_corrector,
+    reverse_sde_heun_innovation_step,
     reverse_sde_heun_predictor,
     reverse_sde_sigma_increment,
     reverse_sde_step_variance,
     reverse_sde_velocity,
+    step_thermometer_stats,
 )
-from tps_cofolding.physics.tilt import Scale, drift_shift_scale, log_rn_increment
+from tps_cofolding.physics.tilt import (
+    Scale,
+    as_scale_tensor,
+    drift_shift_scale,
+    log_rn_increment,
+)
 from tps_cofolding.utils.einsum import einsum
 
 
@@ -212,10 +223,22 @@ class BoltzSamplerCore:
         quotient_space_sampling: bool = False,
         score_provider: Any | None = None,
         sampling_solver: str = "euler",
+        tilt_placement: str = TILT_PLACEMENT_INNOVATION,
+        record_tilt_direction: bool = False,
     ) -> None:
         """
         Parameters
         ----------
+        record_tilt_direction : bool
+            Keep each stochastic-Heun step's tilt direction ``d_k`` and rung
+            on the path. A replica ladder needs them to re-standardize stored
+            noise when a swap moves a path to another rung; they cost one more
+            trajectory-sized tensor, so untempered runs leave this off.
+        tilt_placement : str
+            Where the rung tilt enters a stochastic-Heun step. ``innovation``
+            passes it through the predictor, which keeps the stored path
+            weights exact. ``legacy_corrector`` adds it after the predictor and
+            is only for reproducing runs made that way.
         score_provider : optional object with
             ``compute_denoiser(x_noisy, sigma, ...)`` → x̂_0.
             When set, replaces the frozen Boltz-2 ``preconditioned_network_forward``
@@ -277,6 +300,11 @@ class BoltzSamplerCore:
                 f"unknown sampling_solver {self.sampling_solver!r}; "
                 f"expected one of {sorted(_KNOWN_SAMPLING_SOLVERS)}",
             )
+        self.tilt_placement = normalize_tilt_placement(tilt_placement)
+        self.record_tilt_direction = bool(record_tilt_direction)
+        # ``None`` keeps the legacy ramp driven by ``schedule_power``.
+        self.tempering_gate: Any | None = None
+        self.tempering_direction: str = TILT_DIRECTION_DRIFT
         # Keep the raw denoiser on ``diffusion`` for trainable-finetuning paths (grad).
         # When compile_model=True, use the compiled wrapper only while grad is disabled
         # (rollout + ``generate_segment``), matching trainable Boltz finetuning paths.
@@ -618,7 +646,7 @@ class BoltzSamplerCore:
         extra_shift: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
         """σ-time reverse SDE: ``v = 2 v_PF`` at λ=1, same ΔW in the Heun predictor."""
-        from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+        from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_gate_value
 
         sch = self.schedule[step_idx]
         b = int(x.shape[0])
@@ -649,14 +677,17 @@ class BoltzSamplerCore:
             }
             return denoised, torch.zeros_like(x), random_r, random_tr, meta, denoised, x
 
-        denoised_i = self._call_denoiser(x, sigma_k, batch_size=b)
         sigma_max = float(self.schedule[0].sigma_tm)
         sigma_min = float(self.schedule[-1].sigma_t)
-        c_gate = tempering_schedule_c(
+        c_gate = tempering_gate_value(
             sigma_k,
+            gate=self.tempering_gate,
             sigma_max=sigma_max,
             sigma_min=sigma_min,
             power=float(schedule_power),
+        )
+        denoised_i, tilt_direction = self._denoise_with_tilt_direction(
+            x, sigma_k, sigma_kp1, c_gate=float(c_gate), mask_3=mask_3,
         )
         z: torch.Tensor | None
         if eps is None:
@@ -671,8 +702,41 @@ class BoltzSamplerCore:
             or sigma_kp1 <= 0.0
             or step_idx >= self.num_sampling_steps - 1
         )
+        shell_quadratic, virial = step_thermometer_stats(
+            x, denoised_i, sigma_k, sigma_kp1, mask=mask,
+        )
+        thermometer = {
+            "shell_quadratic": _stat_payload(shell_quadratic),
+            "virial": _stat_payload(virial),
+        }
+        if self.tilt_placement == TILT_PLACEMENT_INNOVATION:
+            out = self._heun_innovation_forward_step(
+                x,
+                denoised_i,
+                sigma_k,
+                sigma_kp1,
+                q_k,
+                z=z,
+                use_euler=use_euler,
+                noise_scale=c,
+                score_scale=gamma,
+                c_gate=float(c_gate),
+                mask=mask,
+                random_r=random_r,
+                random_tr=random_tr,
+                center_mean=center_mean,
+                guide_mean=extra_shift,
+                tilt_direction=tilt_direction,
+            )
+            out[4].update(thermometer)
+            return out
+        if tilt_direction is not None:
+            raise ValueError(
+                "a band-pass tilt needs tilt_placement=innovation: the legacy "
+                "corrector placement has no exact weight for it",
+            )
         if use_euler:
-            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
+            x_next, base_eps, d_k, linear, quadratic = reverse_sde_euler_maruyama_step(
                 x,
                 denoised_i,
                 sigma_k,
@@ -698,7 +762,7 @@ class BoltzSamplerCore:
             )
             denoised_pred = self._call_denoiser(x_pred, sigma_kp1, batch_size=b)
             v1 = reverse_sde_velocity(x_pred, denoised_pred, sigma_kp1)
-            x_next, base_eps, _d_k, linear, quadratic = reverse_sde_heun_corrector(
+            x_next, base_eps, d_k, linear, quadratic = reverse_sde_heun_corrector(
                 x,
                 v0,
                 v1,
@@ -751,11 +815,144 @@ class BoltzSamplerCore:
             "eps_quadratic": _stat_payload(eps_quadratic_t),
             "noise_dof": _stat_payload(noise_dof_t),
             "sampling_solver": solver_name,
+            "tilt_placement": self.tilt_placement,
+            **thermometer,
         }
+        if self.record_tilt_direction:
+            meta["tilt_dir"] = d_k.detach()
+            meta["tilt_shift"] = drift_shift_scale(
+                score_scale=as_scale_tensor(gamma, batch=b, like=eps_quadratic_t),
+                noise_scale=as_scale_tensor(c, batch=b, like=eps_quadratic_t),
+            ).detach()
         if extra_shift is not None:
             a_shift = extra_shift * mask_3
             meta["guide_log_rn"] = log_rn_increment(a_shift, r_k, max(q_k, 1e-12))
         return x_next, base_eps, random_r, random_tr, meta, atom_coords_denoised, x
+
+    def _denoise_with_tilt_direction(
+        self,
+        x: torch.Tensor,
+        sigma_k: float,
+        sigma_kp1: float,
+        *,
+        c_gate: float,
+        mask_3: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """``D(x, sigma_k)`` and, for a band-pass rung, its gated tilt direction.
+
+        The direction ``c_gate [D(x, sigma_k) - D(x, sigma_{k+1})]`` costs one
+        more denoiser evaluation at the same input. It is skipped where the
+        gate is zero and on the final step, since no network evaluates
+        ``D(x, 0)``; both leave that step untilted. The two evaluations share
+        one call when the compiled batch shape has room for ``2 B`` rows.
+        """
+        b = int(x.shape[0])
+        if self.tempering_direction != TILT_DIRECTION_BANDPASS:
+            return self._call_denoiser(x, sigma_k, batch_size=b), None
+        if c_gate <= 0.0 or sigma_kp1 <= 0.0:
+            denoised = self._call_denoiser(x, sigma_k, batch_size=b)
+            return denoised, torch.zeros_like(x)
+        pad = self.compile_batch_pad
+        if pad is None or 2 * b <= int(pad):
+            sigmas = torch.cat(
+                [x.new_full((b,), float(sigma_k)), x.new_full((b,), float(sigma_kp1))],
+            )
+            both = self._call_denoiser(torch.cat([x, x], dim=0), sigmas, batch_size=2 * b)
+            denoised, lower = both[:b], both[b:]
+        else:
+            # A compiled graph reuses its output buffer on the next call.
+            denoised = self._call_denoiser(x, sigma_k, batch_size=b).clone()
+            lower = self._call_denoiser(x, sigma_kp1, batch_size=b)
+        return denoised, float(c_gate) * (denoised - lower) * mask_3
+
+    def _heun_innovation_forward_step(
+        self,
+        x: torch.Tensor,
+        denoised_i: torch.Tensor,
+        sigma_k: float,
+        sigma_kp1: float,
+        q_k: float,
+        *,
+        z: torch.Tensor | None,
+        use_euler: bool,
+        noise_scale: Scale,
+        score_scale: Scale,
+        c_gate: float,
+        mask: torch.Tensor,
+        random_r: torch.Tensor,
+        random_tr: torch.Tensor,
+        center_mean: torch.Tensor,
+        guide_mean: torch.Tensor | None,
+        tilt_direction: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any], torch.Tensor, torch.Tensor]:
+        """Stochastic Heun with the rung tilt and guide inside the innovation."""
+        b = int(x.shape[0])
+        denoise = None
+        if not use_euler:
+            denoise = lambda state, sigma: self._call_denoiser(  # noqa: E731
+                state, sigma, batch_size=b,
+            )
+        step = reverse_sde_heun_innovation_step(
+            x,
+            denoised_i,
+            sigma_k,
+            sigma_kp1,
+            denoise=denoise,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            c_gate=float(c_gate),
+            z=z,
+            mask=mask,
+            guide_mean=guide_mean,
+            tilt_direction=tilt_direction,
+        )
+        noise_dof_t = 3.0 * mask.sum(dim=-1).to(dtype=x.dtype)
+        c_b = as_scale_tensor(noise_scale, batch=b, like=step.eps_quadratic)
+        log_w_k: float | torch.Tensor = 0.0
+        if bool((c_b != 1.0).any()):
+            log_w_k = _stat_payload(
+                noise_dof_t * torch.log(c_b)
+                + 0.5 * (1.0 / (c_b * c_b) - 1.0) * step.eps_quadratic,
+            )
+        meta = {
+            "sigma_tm": sigma_k,
+            "sigma_t": sigma_kp1,
+            "t_hat": sigma_k,
+            "noise_var": q_k,
+            "step_scale": 1.0,
+            "center_mean": center_mean,
+            "log_w_k": log_w_k,
+            "noise_scale": (
+                noise_scale if not isinstance(noise_scale, torch.Tensor)
+                else noise_scale.detach()
+            ),
+            "score_scale": (
+                score_scale if not isinstance(score_scale, torch.Tensor)
+                else score_scale.detach()
+            ),
+            "score_linear": _stat_payload(step.linear),
+            "score_quadratic": _stat_payload(step.quadratic),
+            "eps_quadratic": _stat_payload(step.eps_quadratic),
+            "noise_dof": _stat_payload(noise_dof_t),
+            "sampling_solver": str(self.sampling_solver),
+            "tilt_placement": self.tilt_placement,
+            "tempering_direction": self.tempering_direction,
+        }
+        if self.record_tilt_direction:
+            meta["tilt_dir"] = step.d_k.detach()
+            meta["tilt_shift"] = drift_shift_scale(
+                score_scale=as_scale_tensor(score_scale, batch=b, like=step.eps_quadratic),
+                noise_scale=c_b,
+            ).detach()
+        if guide_mean is not None:
+            mask_3 = mask.unsqueeze(-1)
+            u = guide_mean * mask_3
+            c3 = as_scale_tensor(noise_scale, batch=b, like=x).view(b, 1, 1)
+            meta["guide_log_rn"] = log_rn_increment(
+                u, u + c3 * step.base_eps, (c_b * c_b).to(dtype=x.dtype) * max(q_k, 1e-12),
+            )
+            meta["guide_noise_mean"] = u.detach()
+        return step.x_next, step.base_eps, random_r, random_tr, meta, step.denoised, x
 
     def _single_forward_step_core(
         self,
@@ -827,6 +1024,11 @@ class BoltzSamplerCore:
                 "extra_shift / guide_fn is only defined for stochastic_heun "
                 f"(got sampling_solver={self.sampling_solver!r})"
             )
+        if self.tempering_direction != TILT_DIRECTION_DRIFT:
+            raise ValueError(
+                f"tempering_direction={self.tempering_direction!r} is only defined "
+                f"for stochastic_heun (got sampling_solver={self.sampling_solver!r})"
+            )
 
         c = noise_scale if isinstance(noise_scale, torch.Tensor) else float(noise_scale)
         if eps is None:
@@ -877,7 +1079,7 @@ class BoltzSamplerCore:
         )
         if noise_var > 0.0 or always_score_stats:
             if noise_var > 0.0:
-                from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_schedule_c
+                from tps_cofolding.backends.boltz.reverse_sde_sampler import tempering_gate_value
 
                 sigma_tm = float(sch.sigma_tm)
                 sigma_max = float(self.schedule[0].sigma_tm)
@@ -885,8 +1087,9 @@ class BoltzSamplerCore:
                 denoised_pre = self._call_denoiser(x, sch.sigma_tm, batch_size=b)
                 sig_sq = max(sigma_tm * sigma_tm, 1e-12)
                 score = ((denoised_pre - x) / sig_sq) * mask_3
-                c_gate = tempering_schedule_c(
+                c_gate = tempering_gate_value(
                     sigma_tm,
+                    gate=self.tempering_gate,
                     sigma_max=sigma_max,
                     sigma_min=sigma_min,
                     power=float(schedule_power),

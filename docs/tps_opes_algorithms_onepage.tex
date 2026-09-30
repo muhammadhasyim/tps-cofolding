@@ -150,7 +150,10 @@
 {\footnotesize
 \textbf{Reweight:} $\log w=\bias/k_BT+\log\Wpath_{\gscore}$.\;
 $\gscore\neq\gopes$ (explore: $\sigma_0{\leftarrow}\sigma_0\sqrt{\gopes}$).\;
-Base $=$ reverse-SDE at $\gscore{=}1$.
+Base $=$ reverse-SDE at $\gscore{=}1$.\;
+Harmonic modes of rung $\gscore$ are at $T/T_0{=}1/(2\gscore{-}1)$; a rung
+written \texttt{beta\_scale}${=}\beta_{\mathrm{th}}$ uses
+$\gscore{=}(1{+}\beta_{\mathrm{th}})/2$ and is at $T_0/\beta_{\mathrm{th}}$.
 }
 \end{minipage}
 

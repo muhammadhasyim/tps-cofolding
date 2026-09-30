@@ -513,3 +513,84 @@ def test_dumped_mmcif_round_trips_coords_against_npz(tmp_path: Path) -> None:
     residue = next(iter(next(iter(model))))
     assert residue.name == "ALA"
     assert residue.seqid.num == 1
+
+
+def test_snapshot_records_the_temperature_factor_of_each_walker(tmp_path: Path) -> None:
+    """Post-hoc tools label rungs by ``beta_scale``; the drift multiplier alone
+    does not say which temperature a band-pass rung was written for."""
+    kernel = LoopFakeKernel()
+    configs = (
+        ReplicaConfig(kbt=1.0),
+        ReplicaConfig(kbt=1.0, score_scale=0.85, beta_scale=0.7),
+        ReplicaConfig(kbt=1.0, score_scale=0.9, noise_scale=1.1),
+    )
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_biases=(None, None, None),
+    )
+    dump = _dump_runtime(tmp_path, interval_rounds=1, formats=("npz",))
+    _maybe_dump_all_walker_structures(state, mc_step=1, structure_dump=dump)
+    payload = np.load(tmp_path / "checkpoints" / "step_000000000001" / "structures" / "all_walkers.npz")
+    assert payload["score_scale"].tolist() == [1.0, 0.85, 0.9]
+    assert payload["noise_scale"].tolist() == [1.0, 1.0, 1.1]
+    beta = payload["beta_scale"]
+    assert np.isnan(beta[0]) and np.isnan(beta[2])
+    assert beta[1] == 0.7
+
+
+def test_mmcif_walkers_defaults_to_every_walker_and_can_be_capped() -> None:
+    assert _parse_structure_dump_settings({}).mmcif_walkers is None
+    settings = _parse_structure_dump_settings(
+        {"study": {"structure_dump": {"formats": ["npz", "mmcif"], "mmcif_walkers": 2}}},
+    )
+    assert settings.mmcif_walkers == 2
+
+
+@pytest.mark.parametrize("value", [0, -3, 1.5, "two", True])
+def test_mmcif_walkers_must_be_a_positive_count(value: object) -> None:
+    with pytest.raises(ValueError, match="mmcif_walkers"):
+        _parse_structure_dump_settings(
+            {"study": {"structure_dump": {"formats": ["npz", "mmcif"], "mmcif_walkers": value}}},
+        )
+
+
+def test_capped_snapshot_names_atoms_once_and_keeps_every_coordinate(tmp_path: Path) -> None:
+    """The npz holds every walker; the mmCIF files are there to name the atoms
+    and to look at, and a thousand of them per round is only inodes."""
+    pytest.importorskip("gemmi")
+    topology = _tiny_all_atom_topology()
+    replicas = []
+    for walker in range(5):
+        traj = torch.zeros(3, 1, 3, 3, dtype=torch.float64)
+        traj[-1, 0] = torch.arange(9, dtype=torch.float64).reshape(3, 3) + walker
+        replicas.append(
+            ReplicaState(
+                config=ReplicaConfig(kbt=1.0),
+                path=TPSPath(trajectory=traj, sigmas=torch.linspace(10.0, 0.1, 3)),
+                group_idx=0,
+                walker_idx=walker,
+            ),
+        )
+    state = OneOPESRunState(
+        replicas=replicas,
+        completed_round=0,
+        exchange_round=0,
+        replica0_terminals=[],
+        replica0_samples=[],
+        all_replica_samples=[],
+        progress=_empty_progress(),
+    )
+    dump = StructureDumpRuntime(
+        settings=StructureDumpSettings(
+            interval_rounds=1, scope="all_walkers", formats=("npz", "mmcif"), mmcif_walkers=2,
+        ),
+        checkpoint_root=tmp_path / "checkpoints",
+        topology=topology,
+        n_struct=3,
+    )
+    _maybe_dump_all_walker_structures(state, mc_step=1, structure_dump=dump)
+    snap = tmp_path / "checkpoints" / "step_000000000001" / "structures"
+    assert np.load(snap / "all_walkers.npz")["coords"].shape[0] == 5
+    assert sorted(p.name for p in snap.glob("*.cif")) == ["r000_w000.cif", "r000_w001.cif"]

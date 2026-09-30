@@ -152,6 +152,23 @@ class CompatibilitySpec:
     #: Ramp floor: sigma at and below which the tempering ramp is saturated
     #: at ``c = 1``. Dynamics-affecting -- it changes every rung's drift.
     sigma_tempering_min: float | None = None
+    #: Where the rung tilt enters a stochastic-Heun step (``innovation`` or
+    #: ``legacy_corrector``); ``None`` for kernels without a Heun predictor.
+    #: Dynamics-affecting on every tempered rung, so it is never skipped on
+    #: resume: a stochastic-Heun checkpoint written before the key existed is
+    #: read as ``legacy_corrector``, which is how it was sampled.
+    tilt_placement: str | None = None
+    #: Band gate on the rung tilt, as ``TemperingGate.canonical_dict()``;
+    #: ``None`` for the legacy ramp. Dynamics-affecting on every tempered rung.
+    tempering_gate: dict[str, Any] | None = None
+    #: Tilt direction, ``bandpass`` or ``drift``. ``None`` and ``drift`` are
+    #: the same thing: checkpoints written before the key existed used drift.
+    tempering_direction: str | None = None
+    #: Frame pCN refreshes stored noise in, ``holder`` or ``stored``. ``None``
+    #: and ``stored`` are the same thing: checkpoints written before the key
+    #: existed refreshed the noise as stored. Dynamics-affecting on every
+    #: tempered ladder that exchanges paths.
+    pcn_noise_frame: str | None = None
     #: Observational all-walker dump cadence. Fingerprinted so a resume cannot
     #: silently change which terminals are written or how often.
     structure_dump_interval_rounds: int = 250
@@ -217,6 +234,11 @@ class CompatibilitySpec:
             "oneopes_mode": str(self.oneopes_mode),
             "path_shape": list(self.path_shape) if self.path_shape is not None else None,
             "pcn_full_seed": None if self.pcn_full_seed is None else bool(self.pcn_full_seed),
+            "pcn_noise_frame": (
+                None
+                if self.pcn_noise_frame in (None, "stored")
+                else str(self.pcn_noise_frame)
+            ),
             "pcn_prob": None if self.pcn_prob is None else float(self.pcn_prob),
             "pcn_rho": None if self.pcn_rho is None else float(self.pcn_rho),
             "replica_configs": [
@@ -243,6 +265,15 @@ class CompatibilitySpec:
             "structure_dump_interval_rounds": int(self.structure_dump_interval_rounds),
             "structure_dump_scope": str(self.structure_dump_scope),
             "sucos_bundle_sha256": self.sucos_bundle_sha256,
+            "tempering_direction": (
+                None
+                if self.tempering_direction in (None, "drift")
+                else str(self.tempering_direction)
+            ),
+            "tempering_gate": (
+                None if self.tempering_gate is None else dict(self.tempering_gate)
+            ),
+            "tilt_placement": self.tilt_placement,
             "world_size": int(self.world_size),
             "xtal_reference_sha256": self.xtal_reference_sha256,
         }
@@ -251,6 +282,12 @@ class CompatibilitySpec:
     def from_canonical_dict(cls, data: dict[str, Any]) -> CompatibilitySpec:
         path_shape = data.get("path_shape")
         mw_layout = data.get("mw_layout")
+        tilt_placement = data.get("tilt_placement")
+        if "tilt_placement" not in data and data.get("kernel_integrator") in (
+            "stochastic_heun",
+            "heun_sde",
+        ):
+            tilt_placement = "legacy_corrector"
         return cls(
             oneopes_mode=str(data["oneopes_mode"]),
             n_replicas=int(data["n_replicas"]),
@@ -274,6 +311,10 @@ class CompatibilitySpec:
             sigma_min_stop=data.get("sigma_min_stop"),
             sigma_tempering_max=data.get("sigma_tempering_max"),
             sigma_tempering_min=data.get("sigma_tempering_min"),
+            tilt_placement=tilt_placement,
+            tempering_gate=data.get("tempering_gate"),
+            tempering_direction=data.get("tempering_direction"),
+            pcn_noise_frame=data.get("pcn_noise_frame"),
             structure_dump_formats=tuple(
                 data.get("structure_dump_formats", ("npz", "mmcif")),
             ),
@@ -343,11 +384,26 @@ class CompatibilitySpec:
                 continue
             if left.get(key) != right.get(key):
                 diffs.append(f"{key}: checkpoint={left.get(key)!r} runtime={right.get(key)!r}")
+                if key in _RESUME_KEYS:
+                    yaml_key, absent = _RESUME_KEYS[key]
+                    value = left.get(key) if left.get(key) is not None else absent
+                    diffs.append(
+                        f"  to resume the run as it was sampled, set {yaml_key}: {value}",
+                    )
         if diffs:
             raise CheckpointError(
                 "compatibility mismatch between checkpoint and runtime:\n  "
                 + "\n  ".join(diffs),
             )
+
+
+#: Fingerprint keys a campaign YAML can set back to what a checkpoint was
+#: sampled with: ``key -> (YAML key, value a manifest without the key means)``.
+_RESUME_KEYS: dict[str, tuple[str, str]] = {
+    "tilt_placement": ("adjoint_sde.tilt_placement", "legacy_corrector"),
+    "pcn_noise_frame": ("study.pcn.noise_frame", "stored"),
+    "tempering_direction": ("adjoint_sde.tempering_direction", "drift"),
+}
 
 
 def validate_resume_target(*, completed_round: int, target_rounds: int) -> None:
@@ -597,6 +653,7 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
         "bias_scale": float(config.bias_scale),
         "score_scale": float(config.score_scale),
         "noise_scale": float(config.noise_scale),
+        "beta_scale": config.beta_scale,
         "temperature_scale": config.temperature_scale,
         "tempering_mode": config.tempering_mode,
         "multithermal_temp_max": config.multithermal_temp_max,
@@ -607,12 +664,14 @@ def _serialize_replica_config(config: ReplicaConfig) -> dict[str, Any]:
 def _deserialize_replica_config(data: dict[str, Any]) -> ReplicaConfig:
     temp_max = data.get("multithermal_temp_max")
     tau = data.get("temperature_scale")
+    beta = data.get("beta_scale")
     return ReplicaConfig(
         kbt=float(data["kbt"]),
         multithermal_temp_max=float(temp_max) if temp_max is not None else None,
         bias_scale=float(data.get("bias_scale", 1.0)),
         score_scale=float(data.get("score_scale", 1.0)),
         noise_scale=float(data.get("noise_scale", 1.0)),
+        beta_scale=float(beta) if beta is not None else None,
         temperature_scale=float(tau) if tau is not None else None,
         tempering_mode=data.get("tempering_mode"),
         n_walkers=int(data.get("n_walkers", 1)),
@@ -659,6 +718,11 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_noise_var",
         "step_rot",
         "step_trans",
+        "step_tilt_dir",
+        "step_tilt_shift",
+        "step_noise_scale",
+        "step_shell_quadratic",
+        "step_virial",
     ):
         val = getattr(path, key)
         if val is not None:
@@ -698,6 +762,11 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_eps_quadratic=_optional_tensor("step_eps_quadratic"),
         step_noise_dof=_optional_tensor("step_noise_dof"),
         step_tilt_logw=_optional_tensor("step_tilt_logw"),
+        step_tilt_dir=_optional_tensor("step_tilt_dir"),
+        step_tilt_shift=_optional_tensor("step_tilt_shift"),
+        step_noise_scale=_optional_tensor("step_noise_scale"),
+        step_shell_quadratic=_optional_tensor("step_shell_quadratic"),
+        step_virial=_optional_tensor("step_virial"),
     )
 
 

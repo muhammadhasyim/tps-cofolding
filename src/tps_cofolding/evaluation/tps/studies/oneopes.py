@@ -263,7 +263,9 @@ def _parse_structure_dump_settings(
         ``interval_rounds=250``, ``scope=all_walkers``, ``formats=["npz"]``.
         ``mmcif`` is opt-in: the writer needs the same topology the CVs use,
         so a study that never asked for mmCIF must not be refused for lacking
-        one. Ablation cells name both formats in the YAML.
+        one. Ablation cells name both formats in the YAML. ``mmcif_walkers``
+        caps the mmCIF files per snapshot; the npz holds every walker
+        regardless.
     interval_override
         Cadence from ``--structure-dump-interval``, which wins over the
         campaign's ``interval_rounds``. ``None`` leaves the campaign's value
@@ -279,7 +281,8 @@ def _parse_structure_dump_settings(
     Raises
     ------
     ValueError
-        Non-positive interval, unknown scope, or unknown format.
+        Non-positive interval, unknown scope, unknown format, or an
+        ``mmcif_walkers`` that is not a positive integer.
     """
     study = campaign.get("study") or {}
     raw = study.get("structure_dump") or {}
@@ -317,10 +320,21 @@ def _parse_structure_dump_settings(
             )
         if name not in formats:
             formats.append(name)
+    mmcif_walkers = raw.get("mmcif_walkers")
+    if mmcif_walkers is not None and (
+        isinstance(mmcif_walkers, bool)
+        or not isinstance(mmcif_walkers, int)
+        or mmcif_walkers < 1
+    ):
+        raise ValueError(
+            "study.structure_dump.mmcif_walkers must be a positive integer or "
+            f"omitted; got {mmcif_walkers!r}",
+        )
     return StructureDumpSettings(
         interval_rounds=interval,
         scope=scope,
         formats=tuple(formats),
+        mmcif_walkers=mmcif_walkers,
     )
 
 
@@ -503,6 +517,10 @@ def _build_compatibility_spec(
     sigma_min_stop: float | None = None,
     sigma_tempering_max: float | None = None,
     sigma_tempering_min: float | None = None,
+    tilt_placement: str | None = None,
+    tempering_gate: dict[str, Any] | None = None,
+    tempering_direction: str | None = None,
+    pcn_noise_frame: str | None = None,
     structure_dump_interval_rounds: int = 250,
     structure_dump_scope: str = "all_walkers",
     structure_dump_formats: tuple[str, ...] = ("npz",),
@@ -550,6 +568,10 @@ def _build_compatibility_spec(
         sigma_min_stop=sigma_min_stop,
         sigma_tempering_max=sigma_tempering_max,
         sigma_tempering_min=sigma_tempering_min,
+        tilt_placement=tilt_placement,
+        tempering_gate=tempering_gate,
+        tempering_direction=tempering_direction,
+        pcn_noise_frame=pcn_noise_frame,
         structure_dump_interval_rounds=int(structure_dump_interval_rounds),
         structure_dump_scope=str(structure_dump_scope),
         structure_dump_formats=tuple(structure_dump_formats),
@@ -2572,6 +2594,21 @@ def run_oneopes_study(
         ckpt_settings.interval_rounds,
     )
 
+    tempering_settings = {
+        key: (kernel_context or {}).get(key)
+        for key in (
+            "tilt_placement", "tempering_gate", "tempering_direction", "pcn_noise_frame",
+        )
+    }
+    logger.info(
+        "tempering: tilt_placement=%s tempering_gate=%s tempering_direction=%s "
+        "pcn_noise_frame=%s",
+        tempering_settings["tilt_placement"],
+        tempering_settings["tempering_gate"],
+        tempering_settings["tempering_direction"],
+        tempering_settings["pcn_noise_frame"],
+    )
+
     compatibility = _build_compatibility_spec(
         explore_mode=explore_mode,
         replica_cfg=replica_cfg,
@@ -2610,6 +2647,26 @@ def run_oneopes_study(
         sigma_tempering_min=(
             float(kernel_context["sigma_tempering_min"])
             if kernel_context and kernel_context.get("sigma_tempering_min") is not None
+            else None
+        ),
+        tilt_placement=(
+            str(kernel_context["tilt_placement"])
+            if kernel_context and kernel_context.get("tilt_placement") is not None
+            else None
+        ),
+        tempering_gate=(
+            dict(kernel_context["tempering_gate"])
+            if kernel_context and kernel_context.get("tempering_gate") is not None
+            else None
+        ),
+        tempering_direction=(
+            str(kernel_context["tempering_direction"])
+            if kernel_context and kernel_context.get("tempering_direction") is not None
+            else None
+        ),
+        pcn_noise_frame=(
+            str(kernel_context["pcn_noise_frame"])
+            if kernel_context and kernel_context.get("pcn_noise_frame") is not None
             else None
         ),
         structure_dump_interval_rounds=int(dump_settings.interval_rounds),
@@ -3456,6 +3513,7 @@ def run_oneopes_study(
         "n_replica0_samples": len(result.replica0_samples),
         "n_all_replica_samples": len(result.all_replica_samples),
         "seed": master_seed,
+        "tempering": tempering_settings,
         "rank_seed": rank_seed,
         "resumed_from": resumed_from,
         "compatibility_fingerprint": compatibility.fingerprint(),

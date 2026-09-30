@@ -36,6 +36,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+    GATE_BAND,
+    TemperingGate,
     resolve_tempering_window,
     tempering_schedule_c,
 )
@@ -43,6 +45,7 @@ from tps_cofolding.evaluation.tps.tempering_ladder import adjacent_score_rung_kl
 
 __all__ = [
     "USABLE_ACCEPTANCE_BAND",
+    "BandGateProfile",
     "LadderDiagnostics",
     "RampCoverage",
     "RampProfile",
@@ -120,6 +123,33 @@ class RampProfile:
 
 
 @dataclass(frozen=True)
+class BandGateProfile:
+    """A band gate, priced the same way as a :class:`RampProfile`.
+
+    Parameters match :class:`~tps_cofolding.backends.boltz.reverse_sde_sampler.TemperingGate`
+    with ``kind="band"``; :func:`quadratic_for_ramp` takes either profile.
+    """
+
+    sigma_off_below: float | None = None
+    sigma_off_above: float | None = None
+    taper_log_width: float = 0.0
+
+    @property
+    def gate(self) -> TemperingGate:
+        return TemperingGate(
+            kind=GATE_BAND,
+            sigma_off_below=self.sigma_off_below,
+            sigma_off_above=self.sigma_off_above,
+            taper_log_width=self.taper_log_width,
+        )
+
+    def values(self, sigmas: Sequence[float]) -> list[float]:
+        """Gate at each transition's *starting* sigma."""
+        gate = self.gate
+        return [gate.value(float(sigma)) for sigma in sigmas[:-1]]
+
+
+@dataclass(frozen=True)
 class RampCoverage:
     """How much of a trajectory a ramp actually tempers.
 
@@ -173,7 +203,7 @@ def ramp_coverage(sigmas: Sequence[float], profile: RampProfile) -> RampCoverage
 def quadratic_for_ramp(
     step_geometry: Sequence[float],
     sigmas: Sequence[float],
-    profile: RampProfile,
+    profile: RampProfile | BandGateProfile,
 ) -> float:
     """``Q = sum_k c_k^2 G_k`` for one ramp against a measured geometry.
 

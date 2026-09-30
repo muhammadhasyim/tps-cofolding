@@ -40,37 +40,59 @@ Implemented in `oneopes_fes.reweight_log_weights_for_samples` as
 
 ## Supported proposal-driving modes
 
-| Preset | Proposal | Exchange | Base model |
-|--------|----------|----------|------------|
-| `score` | churn mean shift \((\gamma-1)d_k\) at fixed variance | cross-\(\gamma\) via \((L,Q)\) | production stochastic Heun (\(\gamma=1\)) |
-| `noise` | churn variance \(c^2h_k\) at fixed drift (\(m=0\)) | cross-\(c\) via \((E,L,Q,D)\) | production stochastic Heun |
-| `joint` | \(\eta_k\sim\mathcal N(m d_k,c^2h_kI)\), \(m=c^2\gamma-1\) | cross-\((\gamma,c)\) | production stochastic Heun |
+| Preset | Rung key | Proposal | Exchange | \(T/T_0\) of a harmonic mode |
+|--------|----------|----------|----------|------------------------------|
+| `thermal` | `beta_scale` \(=\beta\) | innovation mean shift \(\tfrac12(c^2\beta-1)\,d_k\) (drift direction) or \(-\theta(\beta)\,d_k\) (band-pass) | cross-\(\beta\) via \((E,L,Q,D)\) | \(1/\beta\) |
+| `score` | `score_scale` \(=\gamma\) | mean shift \((\gamma-1)d_k\) at fixed variance | cross-\(\gamma\) via \((L,Q)\) | \(1/(2\gamma-1)\) |
+| `noise` | `noise_scale` \(=c\) | variance \(c^2q_k\) at fixed drift (\(s=0\)) | cross-\(c\) via \((E,L,Q,D)\) | \(c^2\) |
+| `joint` | both | \(\varepsilon_k\sim\mathcal N(s\,d_k,c^2q_kI)\), \(s=c^2\gamma-1\) | cross-\((\gamma,c)\) | \(c^2/(2c^2\gamma-1)\) |
+
+The base model of every preset is the production stochastic-Heun sampler at
+\(\beta=\gamma=c=1\). `thermal` is parsed onto the internal \((\gamma,c)\) of
+`score` or `joint`, so weights, swaps and estimators are shared.
 
 Former `fdt_tempering` is `preset: noise` with `noise_scale = sqrt(tau)`.
 Former `cv_umbrella` is not a replica preset; use `bias.method: restraint`.
 Walker count and `bias_sharing` are layout on \(B_i\), not seed-law modes.
 
-## `score_scale` is not a temperature
+## What temperature a rung has
 
-It is worth being blunt about this, because the name invites the wrong reading.
-Tempering the *drift* alone, which is what `score_scale` does, breaks the
-fluctuation–dissipation relation: raising a temperature by \(\tau\) scales the
-diffusion by \(\tau\) and leaves the drift alone, so a rung that moves the drift
-at fixed variance is not sampling \(P_{\mathrm{model}}^{1/\tau}\), nor
-\(P_{\mathrm{model}}^{\gamma}\), nor any other escort of the model law. It is a
-Girsanov tilt of the proposal — legitimate, exactly reweightable, and *not* a
-thermodynamic state.
+The reverse-SDE drift is two things added together: the transport that
+carries the noised law from one noise level to the next (the probability-flow
+ODE, half the score), and a Langevin thermostat (the other half, paired with
+the noise). A harmonic mode run with drift multiplier \(\kappa\) and noise
+scale \(c\) ends at
 
-`preset: noise` is the corner that does temper temperature: with
-\(c=\sqrt\tau\) and \(\gamma=1/\tau\) the drift multiplier \(c^2\gamma\) is
-exactly 1, so the drift is untouched and only the diffusion scales. The cost of
-that is the whole reason the two presets are not interchangeable: the drift tilt
-is priced by \(\tfrac12(\gamma-1)^2\sum_kQ_k\), which the \(c(\sigma)\) gate
-keeps small, while the temperature ladder is priced by
-\(\approx n_{\mathrm{churn}}D(c-1)^2\), which is extensive in the atom count.
-Usable \(\tau\) spacings are parts in a thousand, not percent. See
-`docs/score_tempering_reweighting.md` §8 and
-`evaluation.tps.tempering_ladder.plan_tempering_ladder`.
+\[
+T/T_0=\frac{c^2}{2\kappa-1}
+\]
+
+times its untempered variance, whatever its stiffness.
+
+`score_scale` multiplies the whole drift, transport included. That is why it
+never read as a temperature: its rungs are at \(1/(2\gamma-1)\), not
+\(1/\gamma\), and the scale runs away at \(\gamma=\tfrac12\). The earlier
+version of this note called it "not a temperature" outright; for harmonic
+modes it is one, under the wrong label. `beta_scale` multiplies the
+thermostat half only and reads \(T=T_0/\beta\). A legacy rung \(\gamma\) is
+the thermal rung \(\beta=2\gamma-1\).
+
+Two qualifications, both in `docs/thermal_tempering.md`:
+
+- The temperature is a fluctuation temperature, exact for harmonic modes. No
+  rung samples an escort \(P_{\mathrm{model}}^{\beta}\) of an anharmonic model
+  law; every rung is exactly reweightable to the base law regardless.
+- Which modes are heated is a choice. With a noise floor
+  (`adjoint_sde.tempering_gate`) modes softer than the floor are heated and
+  covalent geometry is left at \(T_0\).
+
+`preset: noise` heats by the diffusion alone (\(c=\sqrt\tau\), drift multiplier
+1). It is a temperature too, and the expensive one: it is priced by
+\(\approx n_{\mathrm{steps}}D(c-1)^2\), extensive in the atom count, against
+\(\tfrac12 s^2\sum_kQ_k\) for a drift tilt. Usable \(\tau\) spacings are parts
+in a thousand, not percent. See `docs/score_tempering_reweighting.md` §8,
+`evaluation.tps.tempering_ladder.plan_tempering_ladder` for noise ladders and
+`plan_temperature_ladder` for thermal ones.
 
 Recommended production campaigns:
 

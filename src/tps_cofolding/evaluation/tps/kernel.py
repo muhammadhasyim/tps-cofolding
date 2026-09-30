@@ -97,6 +97,24 @@ class TPSPath:
     under every rung's seed measure. Rung scaling ``c_i``, rung drift, and
     guide mean ``u`` are applied downstream by the kernel, never baked into
     the stored increment.
+
+    A base draw is standardized against the rung that drew it. The realised
+    innovation ``s_g d_k + c_g step_eps`` is what belongs to the path, so a
+    path that changes rung carries ``step_tilt_dir`` (``d_k``, gate included)
+    and the drawing rung's ``step_tilt_shift`` / ``step_noise_scale`` per
+    step. :func:`~tps_cofolding.evaluation.tps.pcn.rung_base_draws` turns them
+    into the holder's base draws. A NaN shift marks a step whose drawing rung
+    is unknown.
+
+    Thermometer statistics, both free by-products of a step:
+
+    * ``step_shell_quadratic`` -- ``G_k = |h v0|^2 / q_k``, the tilt-direction
+      quadratic without the gate. Its ratio to the base rung is the
+      noise-shell temperature at that level.
+    * ``step_virial`` -- ``-(x - xbar) . s``. Divided by the moving degrees of
+      freedom it is an absolute temperature: 1 on the base rung.
+
+    NaN marks a step that did not record them.
     """
 
     trajectory: torch.Tensor
@@ -115,6 +133,11 @@ class TPSPath:
     step_eps_quadratic: torch.Tensor | None = None
     step_noise_dof: torch.Tensor | None = None
     step_tilt_logw: torch.Tensor | None = None
+    step_tilt_dir: torch.Tensor | None = None
+    step_tilt_shift: torch.Tensor | None = None
+    step_noise_scale: torch.Tensor | None = None
+    step_shell_quadratic: torch.Tensor | None = None
+    step_virial: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         if self.trajectory.ndim != 4:
@@ -169,6 +192,8 @@ class TPSPath:
             ("step_score_quadratic", self.step_score_quadratic),
             ("step_eps_quadratic", self.step_eps_quadratic),
             ("step_noise_dof", self.step_noise_dof),
+            ("step_shell_quadratic", self.step_shell_quadratic),
+            ("step_virial", self.step_virial),
         ):
             if tensor is not None:
                 if tensor.ndim not in (1, 2):
@@ -201,6 +226,29 @@ class TPSPath:
                 )
             if self.step_score_quadratic is not None and int(self.step_score_quadratic.shape[0]) != n_stats:
                 raise ValueError("step_score_linear and step_score_quadratic length mismatch")
+        tilt_fields = (self.step_tilt_dir, self.step_tilt_shift, self.step_noise_scale)
+        if any(t is None for t in tilt_fields) and any(t is not None for t in tilt_fields):
+            raise ValueError(
+                "step_tilt_dir, step_tilt_shift and step_noise_scale must all be "
+                "set or all None",
+            )
+        if self.step_tilt_dir is not None:
+            expected_dir = (n_steps, *tuple(self.trajectory.shape[1:]))
+            if tuple(self.step_tilt_dir.shape) != expected_dir:
+                raise ValueError(
+                    f"step_tilt_dir must be {expected_dir}, "
+                    f"got {tuple(self.step_tilt_dir.shape)}",
+                )
+            for name, tensor in (
+                ("step_tilt_shift", self.step_tilt_shift),
+                ("step_noise_scale", self.step_noise_scale),
+            ):
+                assert tensor is not None
+                if tensor.ndim not in (1, 2) or int(tensor.shape[0]) != n_steps:
+                    raise ValueError(
+                        f"{name} must be (L,) or (L, B) with L={n_steps}, "
+                        f"got {tuple(tensor.shape)}",
+                    )
         if self.step_tilt_logw is not None:
             if self.step_tilt_logw.ndim not in (1, 2):
                 raise ValueError(
@@ -362,6 +410,11 @@ class TPSPath:
             step_eps_quadratic=_mv(self.step_eps_quadratic),
             step_noise_dof=_mv(self.step_noise_dof),
             step_tilt_logw=_mv(self.step_tilt_logw),
+            step_tilt_dir=_mv(self.step_tilt_dir),
+            step_tilt_shift=_mv(self.step_tilt_shift),
+            step_noise_scale=_mv(self.step_noise_scale),
+            step_shell_quadratic=_mv(self.step_shell_quadratic),
+            step_virial=_mv(self.step_virial),
         )
 
     @property

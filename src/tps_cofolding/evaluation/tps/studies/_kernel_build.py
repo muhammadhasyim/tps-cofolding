@@ -94,6 +94,233 @@ def resolve_schedule_power(
     return value
 
 
+def resolve_tilt_placement(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``adjoint_sde.tilt_placement``, else the exact ``innovation``.
+
+    ``innovation`` passes the rung tilt through the stochastic-Heun predictor,
+    which keeps path weights exact. ``legacy_corrector`` reproduces runs made
+    before the placement was configurable; it is the only way to resume them.
+    """
+    from tps_cofolding.backends.boltz.stochastic_heun import normalize_tilt_placement
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    return normalize_tilt_placement(adjoint.get("tilt_placement"))
+
+
+_TEMPERING_GATE_KEYS = frozenset(
+    {"kind", "sigma_off_below", "sigma_off_above", "taper_log_width"},
+)
+#: Legacy ramp knobs a band gate replaces. ``tempering_sigma_min`` in
+#: particular means the opposite of a band floor (full tilt *below* it).
+_LEGACY_RAMP_KEYS = ("schedule_power", "tempering_sigma_min")
+
+
+def resolve_tempering_gate(campaign_cfg: dict[str, Any] | None) -> Any | None:
+    """Return ``adjoint_sde.tempering_gate`` as a gate, or ``None`` for the legacy ramp.
+
+    ``kind: band`` switches the tilt off below ``sigma_off_below`` and above
+    ``sigma_off_above``. It cannot be combined with the legacy ramp knobs:
+    mixing them would leave it unclear which of two opposite floors applies.
+    """
+    from tps_cofolding.backends.boltz.reverse_sde_sampler import (
+        GATE_BAND,
+        TemperingGate,
+    )
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    raw = adjoint.get("tempering_gate")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"adjoint_sde.tempering_gate must be a mapping; got {type(raw).__name__}",
+        )
+    unknown = sorted(set(raw) - _TEMPERING_GATE_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unknown adjoint_sde.tempering_gate keys {unknown}; "
+            f"allowed {sorted(_TEMPERING_GATE_KEYS)}",
+        )
+    lo = raw.get("sigma_off_below")
+    hi = raw.get("sigma_off_above")
+    gate = TemperingGate(
+        kind=str(raw.get("kind", GATE_BAND)).strip().lower(),
+        sigma_off_below=float(lo) if lo is not None else None,
+        sigma_off_above=float(hi) if hi is not None else None,
+        taper_log_width=float(raw.get("taper_log_width", 0.0)),
+    )
+    if gate.kind == GATE_BAND:
+        clash = [key for key in _LEGACY_RAMP_KEYS if adjoint.get(key) is not None]
+        if clash:
+            raise ValueError(
+                f"adjoint_sde.tempering_gate kind=band replaces the legacy ramp; "
+                f"remove adjoint_sde.{clash[0]}"
+                + ("" if len(clash) == 1 else f" and adjoint_sde.{clash[1]}"),
+            )
+    return gate
+
+
+def _sampler_objects(target: Any) -> list[Any]:
+    """``target``, the kernel a layout wrapper holds, and the samplers inside them."""
+    found: list[Any] = []
+    for obj in (target, getattr(target, "inner", None)):
+        if obj is None:
+            continue
+        found.append(obj)
+        sampler = getattr(obj, "_sde", None)
+        if sampler is not None:
+            found.append(sampler)
+    return found
+
+
+def apply_tempering_gate(gate: Any | None, *targets: Any) -> None:
+    """Hand ``gate`` to sampler cores, kernels, wrapped kernels and their samplers."""
+    for target in targets:
+        for obj in _sampler_objects(target):
+            if hasattr(obj, "tempering_gate"):
+                obj.tempering_gate = gate
+            if hasattr(obj, "_tempering_gate"):
+                obj._tempering_gate = gate
+
+
+def refuse_unsupported_tempering(
+    campaign_cfg: dict[str, Any] | None,
+    *,
+    backend: str,
+) -> None:
+    """Refuse tempering settings the sampler of ``backend`` does not read.
+
+    Raises
+    ------
+    ValueError
+        If the campaign sets ``adjoint_sde.tempering_gate`` or asks for the
+        band-pass direction. Accepting them would record a gate that was never
+        applied, or apply a band-pass amplitude along the drift direction.
+    """
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    if adjoint.get("tempering_gate") is not None:
+        raise ValueError(
+            f"adjoint_sde.tempering_gate is not applied by the {backend} sampler; "
+            "remove it, or run the ladder on a backend that reads it",
+        )
+    if resolve_tempering_direction(campaign_cfg) != "drift":
+        raise ValueError(
+            f"adjoint_sde.tempering_direction: bandpass is not available on the "
+            f"{backend} sampler",
+        )
+
+
+def resolve_tempering_direction(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``adjoint_sde.tempering_direction``, else ``drift``."""
+    from tps_cofolding.backends.boltz.stochastic_heun import normalize_tilt_direction
+
+    adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
+    return normalize_tilt_direction(adjoint.get("tempering_direction"))
+
+
+def apply_tempering_direction(direction: str, *targets: Any) -> None:
+    """Hand the tilt direction to sampler cores, kernels, and wrapped kernels."""
+    for target in targets:
+        for obj in (target, getattr(target, "inner", None)):
+            if obj is None:
+                continue
+            if hasattr(obj, "tempering_direction"):
+                obj.tempering_direction = direction
+            if hasattr(obj, "_tempering_direction"):
+                obj._tempering_direction = direction
+
+
+def _gate_record(gate: Any | None) -> dict[str, Any] | None:
+    return None if gate is None else gate.canonical_dict()
+
+
+def campaign_has_tempered_rungs(campaign_cfg: dict[str, Any] | None) -> bool:
+    """Whether any rung of ``replicas.configs`` moves the sampler off the base law."""
+    block = (campaign_cfg or {}).get("replicas") or {}
+    configs = block.get("configs", block.get("replicas")) or []
+    for item in configs:
+        for key in ("score_scale", "noise_scale", "beta_scale"):
+            value = (item or {}).get(key)
+            if value is not None and abs(float(value) - 1.0) > 1e-15:
+                return True
+    return False
+
+
+def resolve_pcn_noise_frame(campaign_cfg: dict[str, Any] | None) -> str:
+    """Return ``study.pcn.noise_frame``, else ``holder``."""
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER, normalize_noise_frame
+
+    block = ((campaign_cfg or {}).get("study") or {}).get("pcn") or {}
+    if "noise_frame" not in block:
+        return NOISE_FRAME_HOLDER
+    return normalize_noise_frame(block["noise_frame"])
+
+
+def effective_pcn_noise_frame(
+    campaign_cfg: dict[str, Any] | None,
+    *,
+    tilt_placement: str | None = None,
+) -> str:
+    """Frame stored noise is refreshed in, as the run will actually do it.
+
+    ``holder`` only for a tempered ladder that asks for it; a ladder whose
+    rungs all sample the base law has nothing to convert. This is the value
+    that enters the checkpoint fingerprint.
+
+    Raises
+    ------
+    ValueError
+        For a tempered ladder under ``tilt_placement: legacy_corrector`` with
+        the holder frame: there the Heun map depends on the rung, so noise
+        converted to another rung does not reproduce the path.
+    """
+    from tps_cofolding.backends.boltz.stochastic_heun import TILT_PLACEMENT_LEGACY
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER, NOISE_FRAME_STORED
+
+    frame = resolve_pcn_noise_frame(campaign_cfg)
+    if not campaign_has_tempered_rungs(campaign_cfg) or frame == NOISE_FRAME_STORED:
+        return NOISE_FRAME_STORED
+    if tilt_placement == TILT_PLACEMENT_LEGACY:
+        raise ValueError(
+            "adjoint_sde.tilt_placement: legacy_corrector cannot refresh stored noise "
+            "in the holder rung's frame, because its Heun step depends on the rung. "
+            "Set study.pcn.noise_frame: stored to run the ladder as it ran before "
+            "the setting existed.",
+        )
+    return NOISE_FRAME_HOLDER
+
+
+def enable_tilt_recording(campaign_cfg: dict[str, Any] | None, *targets: Any) -> bool:
+    """Record per-step tilt directions on ``targets`` when pCN will need them.
+
+    A path that a swap moves to another rung has to be re-standardized before
+    pCN refreshes its noise, and that needs the direction each step was drawn
+    against. The directions cost one more trajectory-sized tensor per path, so
+    they are recorded only for a tempered ladder whose
+    ``study.pcn.noise_frame`` is ``holder``. Without them
+    :func:`~tps_cofolding.evaluation.tps.pcn.rung_base_draws` returns the
+    noise as stored.
+
+    ``targets`` may be sampler cores, kernels, or layout wrappers holding the
+    kernel as ``inner``; ``None`` entries are skipped.
+    """
+    from tps_cofolding.evaluation.tps.pcn import NOISE_FRAME_HOLDER
+
+    record = (
+        campaign_has_tempered_rungs(campaign_cfg)
+        and resolve_pcn_noise_frame(campaign_cfg) == NOISE_FRAME_HOLDER
+    )
+    for target in targets:
+        for obj in (target, getattr(target, "inner", None)):
+            if obj is None:
+                continue
+            if hasattr(obj, "record_tilt_direction"):
+                obj.record_tilt_direction = record
+            if hasattr(obj, "_record_tilt_direction"):
+                obj._record_tilt_direction = record
+    return record
+
+
 def resolve_tempering_bounds(
     campaign_cfg: dict[str, Any] | None,
 ) -> tuple[float | None, float | None]:
@@ -306,6 +533,7 @@ def build_live_decaf_score_tempering_kernel(
     boltz_keys = _boltz_keys_from_campaign(campaign_cfg) or session.boltz_atom_keys
     if boltz_keys is not None:
         session.boltz_atom_keys = list(boltz_keys)
+    refuse_unsupported_tempering(campaign_cfg, backend="decaf")
     decaf_session = session.session
     decaf_session.use_reverse_sde = False
     session.use_reverse_sde = False
@@ -426,11 +654,19 @@ def build_live_protenix_score_tempering_kernel(
         kernel._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
     if hasattr(getattr(kernel, "inner", None), "_schedule_power"):
         kernel.inner._schedule_power = float(schedule_power)  # type: ignore[attr-defined]
+    enable_tilt_recording(campaign_cfg, kernel)
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, kernel)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, kernel)
     context = {
         "session": session,
         "integrator": "reverse_sde_euler",
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
+        "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": "protenix",
         "backend": "protenix",
     }
@@ -596,6 +832,11 @@ def build_live_of3p_score_tempering_kernel(
             target._sigma_tempering_min = validate_tempering_bound(
                 "adjoint_sde.tempering_sigma_min", sigma_tempering_min,
             )
+    enable_tilt_recording(campaign_cfg, kernel)
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, kernel)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, kernel)
     # Read the live wrapper rather than the config: the cache can be requested
     # and still not built (e.g. a loader path that bypasses it).
     session_core = getattr(getattr(session, "bundle", None), "core", None) or getattr(
@@ -609,6 +850,9 @@ def build_live_of3p_score_tempering_kernel(
         "schedule_power": float(schedule_power),
         "sigma_tempering_max": sigma_tempering_max,
         "sigma_tempering_min": sigma_tempering_min,
+        "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": resolved_model,
         "backend": "of3p",
         "compile_model": bool(accel_config.compile_model),
@@ -953,10 +1197,17 @@ def build_live_boltz_score_tempering_kernel(
     use_karras_heun = integrator_name in {"heun", "heun_churn"}
     use_stochastic_heun = integrator_name in {"stochastic_heun", "heun_sde"}
 
+    tempering_gate = resolve_tempering_gate(campaign_cfg)
+    apply_tempering_gate(tempering_gate, session.bundle.core)
+    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    apply_tempering_direction(tempering_direction, session.bundle.core)
     base_context = {
         "session": session,
         "n_sde_steps": resolved_steps,
         "schedule_power": float(schedule_power),
+        "tempering_gate": _gate_record(tempering_gate),
+        "tempering_direction": tempering_direction,
+        "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
@@ -967,6 +1218,12 @@ def build_live_boltz_score_tempering_kernel(
         session.bundle.core._always_record_score_tempering_stats = True
         if use_stochastic_heun:
             session.bundle.core.sampling_solver = "stochastic_heun"
+            session.bundle.core.tilt_placement = resolve_tilt_placement(campaign_cfg)
+            base_context["tilt_placement"] = session.bundle.core.tilt_placement
+            base_context["pcn_noise_frame"] = effective_pcn_noise_frame(
+                campaign_cfg, tilt_placement=session.bundle.core.tilt_placement,
+            )
+            enable_tilt_recording(campaign_cfg, session.bundle.core)
         kernel = BoltzHeunKernel(
             session.bundle.core,
             n_steps=resolved_steps,
@@ -987,7 +1244,16 @@ def build_live_boltz_score_tempering_kernel(
         sigma_tempering_max=sigma_tempering_max,
         sigma_tempering_min=sigma_tempering_min,
     )
+    apply_tempering_gate(tempering_gate, kernel)
+    if tempering_direction != "drift":
+        raise ValueError(
+            "adjoint_sde.tempering_direction: bandpass is not available on the "
+            "deprecated Boltz reverse-SDE Euler kernel; use rollout.integrator: "
+            "stochastic_heun",
+        )
     base_context["integrator"] = "reverse_sde_euler"
+    # This kernel records no tilt directions, so it refreshes noise as stored.
+    base_context["pcn_noise_frame"] = "stored"
     base_context["sigma_min_stop"] = (
         float(sigma_min_stop) if sigma_min_stop is not None else None
     )
