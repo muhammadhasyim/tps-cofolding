@@ -1,38 +1,53 @@
 #!/usr/bin/env python
-"""Thermal ladder campaigns planned from what the tempering pilot measured.
+"""Thermal ladder campaigns planned from what the Algorithm 18 pilot measured.
 
 For each target this writes ``oneopes_<target>_thermal_validation.yaml``: an
 unbiased ladder that redraws every walker each round and exchanges
-neighbours, at the noise floor and tilt direction the pilot decided on. It is
-the short run that shows the ladder swaps as its cost predicts and leaves the
+neighbours, on the knob, direction and gate the pilot decided on. It is the
+short run that shows the ladder swaps as its cost predicts and leaves the
 base rung alone (``scripts/thermal_ladder_validation_report.py``).
 
-The ladder is planned from the pilot cell of that floor and direction:
+The pilot's decision is ``decision.knob`` (``noise`` or ``tilt``),
+``decision.direction`` (``prefix_velocity`` or ``pre_noise_score``; none for
+the noise knob), ``decision.gate`` (none or the 3 A band gate) and
+``decision.t_max`` in ``pilot_report.json`` under ``--pilot-root``. The ladder
+is planned from the pilot cell of that knob:
 
-* its top ``t_max`` is the hottest pilot rung that kept the fold
-  (``thermometry/structure.json``, lDDT to the base medoid), and
-* its rungs are equally spaced in cost, from the path quadratic the pilot
-  measured on every rung (``thermometry/shell.json``).
+noise
+    Rungs geometric in the noise scale up to ``T_rel = t_max``, each
+    neighbouring pair at ``--target-kl`` nats. On Algorithm 18 the cost of a
+    rung is the variance channel, ``n_noisy * dof * (r^2 - 1 - 2 ln r) / 2``,
+    extensive in the noisy degrees of freedom: ``n_noisy`` (noisy steps the
+    change acts on) and ``dof`` are read from the pilot's ``shell.json`` (the
+    report level, else ``implied_rungs.af3_noise_*``), else counted from the campaign's sigma schedule and the structure dump.
+tilt
+    Rungs equally spaced in the shift ``s`` (``score_scale = 1 + s``) up to
+    ``shift_max`` (``decision.shift_max``, else the pilot's hottest rung). A
+    pair ``ds`` apart costs ``ds^2 Q / 2`` with ``Q`` the path quadratic of the
+    base rung, ``path_quadratic`` in ``shell.json``.
 
-``--floor``, ``--direction``, ``--t-max`` and ``--n-rungs`` override what the
-pilot says. ``ladder_plan.json`` beside the campaigns records what was used.
+``--knob``, ``--direction``, ``--gate``, ``--t-max``, ``--shift-max`` override
+what the pilot says. ``ladder_plan.json`` beside the campaigns records what
+was used, and the rounds to run for (``n_rounds``).
 
 Example
 -------
 ::
 
     pixi run python scripts/generate_thermal_ladder_campaigns.py \\
-        --pilot-root outputs/tempering_pilot
+        --pilot-root outputs/tempering_pilot_af3
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -42,19 +57,25 @@ for entry in (REPO / "src", REPO / "scripts"):
 
 import generate_tempering_pilot_campaigns as pilot  # noqa: E402
 
+from tps_cofolding.backends.af3.params import (  # noqa: E402
+    AF3Params,
+    af3_schedule,
+    native_sigma_ladder,
+)
 from tps_cofolding.evaluation.tps.stochastic_heun_ladder import (  # noqa: E402
+    af3_noise_ladder_replica_block,
+    af3_tilt_ladder_replica_block,
     choose_t_max_from_melting,
-    thermal_ladder_replica_block,
 )
-from tps_cofolding.evaluation.tps.tempering_ladder import (  # noqa: E402
-    adjacent_temperature_rung_kl,
-)
+from tps_cofolding.evaluation.tps.tempering_ladder import _variance_kl_per_dof  # noqa: E402
 from tps_cofolding.evaluation.tps.tempering_ramp import swap_acceptance_from_kl  # noqa: E402
 
 OUT = REPO / "data" / "campaigns" / "studies" / "thermal_ladder"
 #: Walkers of a validation cell, spread evenly over its rungs: a sweep
 #: attempts as many swaps per pair of rungs as the smaller of the two holds.
 TOTAL_WALKERS = pilot.TOTAL_WALKERS
+#: Rounds the validation run is asked for, with an exchange sweep every round.
+ROUNDS = 50
 #: Rounds between checkpoints and between structure dumps.
 CADENCE = 25
 HEADER = (
@@ -73,49 +94,157 @@ def _read(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text())
 
 
-def pilot_decision(root: Path, floor: float | None, direction: str | None) -> tuple[float, str]:
-    """Noise floor and tilt direction: the flags, else the pilot's decision."""
-    if floor is not None and direction is not None:
-        return float(floor), str(direction)
-    decision = _read(root / "pilot_report.json")["decision"]
-    chosen = direction if direction is not None else decision.get("direction")
-    if chosen is None:
+def gate_tag(value: Any) -> str:
+    """``g0`` or ``g3`` from the pilot's gate: a tag, a sigma, a mapping, or none."""
+    if value is None or value is False:
+        return "g0"
+    if isinstance(value, dict):
+        below = value.get("sigma_off_below")
+        return "g0" if below in (None, 0, 0.0) else gate_tag(float(below))
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"", "none", "off", "g0"}:
+            return "g0"
+        if text in pilot.GATES:
+            return text
+        if text in {"band", "band3"}:
+            return "g3"
+        try:
+            return gate_tag(float(text))
+        except ValueError:
+            raise SystemExit(f"unknown gate {value!r}; use one of {sorted(pilot.GATES)}") from None
+    sigma = float(value)
+    for tag, below in pilot.GATES.items():
+        if (below or 0.0) == sigma:
+            return tag
+    raise SystemExit(f"no pilot gate at sigma = {sigma:g}; gates are {pilot.GATES}")
+
+
+def direction_tag(direction: str | None) -> str | None:
+    if direction is None:
+        return None
+    for tag, name in pilot.DIRECTIONS.items():
+        if direction in (tag, name):
+            return tag
+    raise SystemExit(f"unknown tilt direction {direction!r}; use one of {sorted(pilot.DIRECTIONS.values())}")
+
+
+def pilot_decision(root: Path, args) -> tuple[str, str | None, str, dict[str, Any]]:
+    """``(knob, direction tag, gate tag, decision)``: the flags, else the pilot's decision."""
+    decision = _read(root / "pilot_report.json").get("decision") or {}
+    knob = args.knob if args.knob is not None else decision.get("knob")
+    if knob is None:
         raise SystemExit(
             f"{root / 'pilot_report.json'} holds no decision ({decision.get('reason')}); "
-            "pass --floor and --direction to plan a ladder anyway",
+            "pass --knob (and --direction, --gate) to plan a ladder anyway",
         )
-    chosen_floor = floor if floor is not None else decision["floor"].get(chosen)
-    if chosen_floor is None:
-        raise SystemExit(
-            f"{root / 'pilot_report.json'} holds no decision on the floor of the "
-            f"{chosen} direction; pass --floor",
-        )
-    return float(chosen_floor), str(chosen)
+    if knob not in pilot.KNOBS:
+        raise SystemExit(f"unknown knob {knob!r}; use one of {pilot.KNOBS}")
+    if knob == "tilt":
+        chosen = args.direction if args.direction is not None else decision.get("direction")
+        if chosen is None:
+            raise SystemExit(
+                f"the tilt knob needs a direction, and {root / 'pilot_report.json'} names none; "
+                "pass --direction",
+            )
+        dir_tag = direction_tag(chosen)
+    else:
+        dir_tag = None
+    gate = args.gate if args.gate is not None else decision.get("gate")
+    return knob, dir_tag, gate_tag(gate), decision
 
 
-def measured_quadratic(shell: dict[str, Any]) -> list[tuple[float, float]]:
-    """``(beta, Q)`` of every rung of a pilot cell, the base rung first."""
-    table = sorted(
-        (
-            (float(row["beta_scale"]), float(row["path_quadratic"]))
-            for row in shell["rungs"]
-            if float(row["path_quadratic"]) > 0.0
-        ),
-        reverse=True,
-    )
-    if len(table) < 2:
-        raise SystemExit("the pilot cell measured the path quadratic on fewer than two rungs")
-    return table
+def count_noisy_steps(n_steps: int, sigma_off_below: float | None, params: AF3Params | None = None) -> int:
+    """Noisy steps of the Algorithm 18 schedule the tempering change acts on.
+
+    A step injects noise while ``gamma > 0``; a band gate keeps it only where the
+    step starts at ``sigma >= sigma_off_below``.
+    """
+    params = params or AF3Params()
+    steps = af3_schedule(params, native_sigma_ladder(params, int(n_steps)))
+    floor = float(sigma_off_below or 0.0)
+    return sum(1 for s in steps if s.noise_var > 0.0 and s.sigma_tm >= floor)
+
+
+def _dump_atoms(cell: Path) -> int | None:
+    """Rows of the structure dump of a pilot cell, or ``None`` without one."""
+    for npz in sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz")):
+        return int(np.load(npz)["coords"].shape[1])
+    return None
+
+
+def noisy_dof(
+    shell: dict[str, Any], cell: Path, cfg: dict[str, Any], sigma_off_below: float | None,
+) -> tuple[int, float]:
+    """``(n_noisy, dof)`` of a pilot cell: as reported, else counted."""
+    implied = shell.get("implied_rungs") or {}
+    n_noisy = shell.get("n_noisy", implied.get("af3_noise_n_noisy"))
+    dof = shell.get("dof", implied.get("af3_noise_dof"))
+    if n_noisy is None:
+        n_noisy = count_noisy_steps(int(cfg["rollout"]["n_sde_steps"]), sigma_off_below)
+    if dof is None:
+        atoms = _dump_atoms(cell)
+        if atoms is None:
+            raise SystemExit(
+                f"{cell / 'thermometry' / 'shell.json'} holds no dof and {cell} has no structure "
+                "dump to count atoms from",
+            )
+        dof = 3.0 * atoms
+    return int(n_noisy), float(dof)
+
+
+def _is_base(row: dict[str, Any]) -> bool:
+    if row.get("is_base") is not None:
+        return bool(row["is_base"])
+    if row.get("knob") is not None:
+        return row["knob"] == "base"
+    for key in ("beta_scale", "score_scale"):
+        if row.get(key) is not None and abs(float(row[key]) - 1.0) > 1e-9:
+            return False
+    return abs(float(row.get("shift") or 0.0)) < 1e-12
+
+
+def base_quadratic(shell: dict[str, Any]) -> float:
+    """Path quadratic ``Q`` of the base rung of a pilot cell."""
+    rows = shell.get("rungs") or []
+    base = [float(r["path_quadratic"]) for r in rows if _is_base(r) and r.get("path_quadratic") is not None]
+    quadratic = base[0] if base else None
+    if quadratic is None or not quadratic > 0.0:
+        raise SystemExit("the pilot cell measured no positive path quadratic on its base rung")
+    return quadratic
+
+
+def _per_target(value: Any, target: str) -> Any:
+    return value.get(target) if isinstance(value, dict) else value
+
+
+def _shift_max(decision: dict[str, Any], shell: dict[str, Any], target: str, args) -> float:
+    if args.shift_max is not None:
+        return float(args.shift_max)
+    chosen = _per_target(decision.get("shift_max"), target)
+    if chosen is not None:
+        return float(chosen)
+    shifts = [float(r["shift"]) for r in shell.get("rungs") or [] if r.get("shift") is not None]
+    if not shifts:
+        raise SystemExit("no shift_max in the decision and no rung shifts in shell.json; pass --shift-max")
+    return max(shifts, key=abs)
+
+
+def _t_max(decision: dict[str, Any], cell: Path, target: str, args) -> float:
+    if args.t_max is not None:
+        return float(args.t_max)
+    chosen = _per_target(decision.get("t_max"), target)
+    if chosen is not None:
+        return float(chosen)
+    structure = cell / "thermometry" / "structure.json"
+    return choose_t_max_from_melting(_read(structure)["rungs"], max_drop=float(args.max_lddt_drop))
 
 
 def validation_cell(
-    target: str,
-    *,
-    floor: float,
-    direction: str,
-    replicas: dict[str, Any],
+    target: str, *, knob: str, direction: str | None, gate: str, replicas: dict[str, Any],
 ) -> dict[str, Any]:
-    cfg = pilot.thermal_cell(target, direction, floor)
+    """The pilot cell's campaign with the validation ladder and exchange in place of its rungs."""
+    cfg = pilot.pilot_cell(target, knob, direction, gate)
     cfg["name"] = validation_name(target)
     cfg["replicas"] = {
         "preset": replicas["preset"],
@@ -130,47 +259,74 @@ def validation_cell(
     return cfg
 
 
-def plan_target(root: Path, target: str, floor: float, direction: str, args) -> dict[str, Any]:
-    cell = root / pilot.cell_name(target, direction, floor) / "thermometry"
-    table = measured_quadratic(_read(cell / "shell.json"))
-    hottest = 1.0 / min(beta for beta, _q in table)
-    if args.t_max is not None:
-        t_max = float(args.t_max)
+def _fill(build, target: str) -> dict[str, Any]:
+    try:
+        return build(total_walkers=TOTAL_WALKERS[target], walker_layout="even")
+    except ValueError as exc:
+        raise SystemExit(f"{target}: {exc}; the ladder needs more walkers than {TOTAL_WALKERS[target]}") from exc
+
+
+def plan_target(
+    root: Path, target: str, knob: str, dir_tag: str | None, gate: str,
+    decision: dict[str, Any], args,
+) -> dict[str, Any]:
+    cell = root / pilot.cell_name(target, knob, dir_tag, gate)
+    shell = _read(cell / "thermometry" / "shell.json")
+    template = pilot.pilot_cell(target, knob, dir_tag, gate)
+    sigma_off = pilot.GATES[gate]
+    kl = float(args.target_kl)
+    if knob == "noise":
+        t_max = _t_max(decision, cell, target, args)
+        n_noisy, dof = noisy_dof(shell, cell, template, sigma_off)
+        replicas = _fill(
+            lambda **kw: af3_noise_ladder_replica_block(
+                t_max=t_max, n_noisy=n_noisy, dof=dof, target_kl=kl, **kw,
+            ),
+            target,
+        )
+        betas = [float(c.get("beta_scale", 1.0)) for c in replicas["configs"]]
+        costs = [
+            n_noisy * dof * _variance_kl_per_dof(math.sqrt(cold / hot))
+            for cold, hot in zip(betas, betas[1:], strict=False)
+        ]
+        detail: dict[str, Any] = {
+            "t_max": t_max, "beta_scale": betas, "n_noisy": n_noisy, "dof": dof,
+        }
     else:
-        t_max = choose_t_max_from_melting(
-            _read(cell / "structure.json")["rungs"], max_drop=float(args.max_lddt_drop),
+        quadratic = base_quadratic(shell)
+        shift_max = _shift_max(decision, shell, target, args)
+        replicas = _fill(
+            lambda **kw: af3_tilt_ladder_replica_block(
+                shift_max=shift_max, quadratic=quadratic, target_kl=kl, **kw,
+            ),
+            target,
         )
-    if t_max > hottest + 1e-9:
-        raise SystemExit(
-            f"{target}: t_max {t_max:g} is hotter than the hottest pilot rung "
-            f"({hottest:g}); the path quadratic was not measured there",
-        )
-    replicas = thermal_ladder_replica_block(
-        t_max=t_max,
-        quadratic=table,
-        target_kl=float(args.target_kl),
-        n_rungs=args.n_rungs,
-        direction=direction,
-        total_walkers=TOTAL_WALKERS[target],
-        walker_layout="even",
-    )
-    betas = [float(rung["beta_scale"]) for rung in replicas["configs"]]
-    costs = [
-        adjacent_temperature_rung_kl(cold, hot, table, direction=direction)
-        for cold, hot in zip(betas, betas[1:], strict=False)
-    ]
+        gammas = [float(c.get("score_scale", 1.0)) for c in replicas["configs"]]
+        costs = [0.5 * (a - b) ** 2 * quadratic for a, b in zip(gammas, gammas[1:], strict=False)]
+        detail = {"shift_max": shift_max, "quadratic": quadratic, "score_scale": gammas}
     return {
         "replicas": replicas,
         "plan": {
-            "t_max": t_max,
-            "n_rungs": len(betas),
-            "beta_scale": betas,
+            **detail,
+            "n_rungs": len(replicas["configs"]),
             "adjacent_kl": costs,
             "predicted_swap_acceptance": swap_acceptance_from_kl(max(costs)) if costs else None,
-            "measured_quadratic": [list(pair) for pair in table],
-            "pilot_cell": str(cell.parent),
+            "pilot_cell": str(cell),
         },
     }
+
+
+def _what(target: str, knob: str, direction: str | None, gate: str, plan: dict[str, Any]) -> str:
+    sigma = pilot.GATES[gate]
+    where = "all noise levels" if sigma is None else f"sigma >= {sigma:g} A only"
+    reach = (
+        f"to T = {plan['t_max']:.3f} T0" if knob == "noise" else f"to shift {plan['shift_max']:g}"
+    )
+    along = "" if knob == "noise" else f" along {pilot.DIRECTIONS[str(direction)]}"
+    return (
+        f"Thermal ladder validation {target}: {knob} knob{along}, {where}, "
+        f"{plan['n_rungs']} rungs {reach}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,36 +336,40 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pilot-root", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--targets", nargs="+", default=list(pilot.TARGETS), choices=list(pilot.TARGETS))
-    ap.add_argument("--floor", type=float, default=None, help="noise floor; default: the pilot's")
-    ap.add_argument("--direction", choices=pilot.DIRECTIONS, default=None)
-    ap.add_argument("--t-max", type=float, default=None, help="ladder top; default: from melting")
-    ap.add_argument("--max-lddt-drop", type=float, default=0.05)
+    ap.add_argument("--knob", choices=pilot.KNOBS, default=None, help="default: the pilot's")
+    ap.add_argument("--direction", default=None, help="tilt direction; default: the pilot's")
+    ap.add_argument("--gate", default=None, help="g0 or g3; default: the pilot's")
+    ap.add_argument("--t-max", type=float, default=None, help="noise ladder top T_rel; default: the pilot's")
+    ap.add_argument("--shift-max", type=float, default=None, help="tilt ladder reach; default: the pilot's")
+    ap.add_argument("--max-lddt-drop", type=float, default=0.05,
+                    help="melting bound when the pilot names no t_max")
     ap.add_argument("--target-kl", type=float, default=1.0, help="adjacent KL in nats")
-    ap.add_argument("--n-rungs", type=int, default=None)
     args = ap.parse_args(argv)
 
-    floor, direction = pilot_decision(args.pilot_root, args.floor, args.direction)
+    knob, dir_tag, gate, decision = pilot_decision(args.pilot_root, args)
+    direction = None if dir_tag is None else pilot.DIRECTIONS[dir_tag]
     plans: dict[str, Any] = {}
     args.out.mkdir(parents=True, exist_ok=True)
     for target in args.targets:
-        planned = plan_target(args.pilot_root, target, floor, direction, args)
+        planned = plan_target(args.pilot_root, target, knob, dir_tag, gate, decision, args)
         cfg = validation_cell(
-            target, floor=floor, direction=direction, replicas=planned["replicas"],
+            target, knob=knob, direction=dir_tag, gate=gate, replicas=planned["replicas"],
         )
         path = args.out / f"{cfg['name']}.yaml"
-        what = (
-            f"Thermal ladder validation {target}: {direction} direction, tilt off below "
-            f"sigma = {floor:g}, {planned['plan']['n_rungs']} rungs to T = "
-            f"{planned['plan']['t_max']:.3f} T0"
-        )
+        what = _what(target, knob, dir_tag, gate, planned["plan"])
         path.write_text(HEADER.format(what=what) + yaml.safe_dump(cfg, sort_keys=False))
         plans[target] = planned["plan"]
         print(f"wrote {path.name}: {what}")
     plan = {
         "pilot_root": str(args.pilot_root),
+        "knob": knob,
         "direction": direction,
-        "floor": floor,
+        "gate": gate,
         "target_kl": float(args.target_kl),
+        "n_rounds": ROUNDS,
+        "total_walkers": {t: TOTAL_WALKERS[t] for t in args.targets}
+        if len({TOTAL_WALKERS[t] for t in args.targets}) > 1
+        else TOTAL_WALKERS[args.targets[0]],
         "targets": plans,
     }
     (args.out / "ladder_plan.json").write_text(json.dumps(plan, indent=1) + "\n")

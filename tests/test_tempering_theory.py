@@ -10,7 +10,9 @@ from __future__ import annotations
 import math
 
 import pytest
+import torch
 
+from tps_cofolding.backends.af3.params import AF3Params, af3_schedule, native_sigma_ladder
 from tps_cofolding.evaluation.tps.tempering_theory import (
     bandpass_amplitude,
     bandpass_temperature,
@@ -255,3 +257,201 @@ def test_untempered_rung_has_unit_temperature_and_rejects_bad_input(
         harmonic_mode_temperature(boltz2_sigmas, 1.0, shift=0.0, direction="x")
     with pytest.raises(ValueError, match="beta"):
         thermal_drift_shift(0.0)
+
+
+# --- Algorithm 18 -------------------------------------------------------------
+
+AF3_DIRECTIONS = ("prefix_velocity", "pre_noise_score")
+
+
+@pytest.fixture(scope="module")
+def af3_params() -> AF3Params:
+    return AF3Params(sigma_min=0.01, sigma_max=10.0, sigma_data=16.0)
+
+
+@pytest.fixture(scope="module")
+def af3_sigmas(af3_params) -> list[float]:
+    return native_sigma_ladder(af3_params, 40)
+
+
+@pytest.mark.parametrize("direction", AF3_DIRECTIONS)
+def test_af3_noise_only_rung_heats_every_mode_by_c_squared(af3_sigmas, af3_params, direction) -> None:
+    """The deterministic tail is one contraction shared by all rungs."""
+    c = 1.2
+    for a in (1e-4, 1e-2, 1.0, 100.0, 1e4):
+        result = harmonic_mode_temperature(
+            af3_sigmas, a, shift=0.0, noise_scale=c, direction=direction,
+            integrator="af3", params=af3_params,
+        )
+        assert result.temperature == pytest.approx(c * c, abs=1e-6), a
+
+
+def test_af3_base_rung_is_unit_relative_and_natively_cold(af3_sigmas, af3_params) -> None:
+    for direction in AF3_DIRECTIONS:
+        soft = harmonic_mode_temperature(
+            af3_sigmas, 1.0, shift=0.0, direction=direction, integrator="af3", params=af3_params,
+        )
+        assert soft.temperature == pytest.approx(1.0, abs=1e-12)
+        assert soft.native_temperature < 1.0
+        assert soft.native_temperature == pytest.approx(soft.base_terminal_variance / 1.0)
+    unit_eta = AF3Params(eta=1.0, sigma_min=0.01, sigma_max=10.0, sigma_data=16.0)
+    result = harmonic_mode_temperature(
+        native_sigma_ladder(unit_eta, 40), 100.0, shift=0.0, direction="prefix_velocity",
+        integrator="af3", params=unit_eta,
+    )
+    assert result.native_temperature == pytest.approx(0.75, abs=0.1)
+
+
+@pytest.mark.parametrize("direction", AF3_DIRECTIONS)
+def test_af3_shifted_rung_heats_soft_modes_more_than_stiff_ones(af3_sigmas, af3_params, direction) -> None:
+    soft, stiff = (
+        harmonic_mode_temperature(
+            af3_sigmas, a, shift=-0.1, direction=direction, integrator="af3", params=af3_params,
+        ).temperature
+        for a in (100.0, 0.01)
+    )
+    assert stiff > 1.0
+    assert soft > stiff
+
+
+def test_af3_relative_temperature_ignores_the_tail(af3_sigmas, af3_params) -> None:
+    """Stopping at the last noisy step gives the same rung-over-base ratio."""
+    schedule = af3_schedule(af3_params, af3_sigmas)
+    last_noisy = max(k for k, step in enumerate(schedule) if step.noise_var > 0.0)
+    assert last_noisy < len(schedule) - 1
+    truncated = af3_sigmas[: last_noisy + 2]
+    for direction in AF3_DIRECTIONS:
+        for a in (0.01, 1.0, 100.0):
+            kwargs = dict(shift=-0.15, noise_scale=1.1, direction=direction, integrator="af3", params=af3_params)
+            full = harmonic_mode_temperature(af3_sigmas, a, **kwargs).temperature
+            cut = harmonic_mode_temperature(truncated, a, **kwargs).temperature
+            assert cut == pytest.approx(full, rel=1e-9), (direction, a)
+
+
+def test_af3_gate_may_be_a_sequence_or_an_object_with_value(af3_sigmas, af3_params) -> None:
+    class Band:
+        def value(self, sigma: float) -> float:
+            return 1.0 if sigma >= 30.0 else 0.0
+
+    per_step = [Band().value(s) for s in af3_sigmas[:-1]]
+    kwargs = dict(shift=-0.3, direction="pre_noise_score", integrator="af3", params=af3_params)
+    ungated = harmonic_mode_temperature(af3_sigmas, 1.0, **kwargs).temperature
+    by_seq = harmonic_mode_temperature(af3_sigmas, 1.0, gate=per_step, **kwargs).temperature
+    by_obj = harmonic_mode_temperature(af3_sigmas, 1.0, gate=Band(), **kwargs).temperature
+    assert by_seq == pytest.approx(by_obj, rel=1e-12)
+    assert by_seq != pytest.approx(ungated, rel=1e-3)
+    assert predicted_path_quadratic(
+        [1.0], af3_sigmas, gate=Band(), direction="pre_noise_score", integrator="af3", params=af3_params,
+    ) < predicted_path_quadratic(
+        [1.0], af3_sigmas, direction="pre_noise_score", integrator="af3", params=af3_params,
+    )
+
+
+def test_af3_rejects_reverse_sde_directions_and_vice_versa(af3_sigmas, af3_params) -> None:
+    for bad in ("drift", "bandpass"):
+        with pytest.raises(ValueError, match="af3"):
+            harmonic_mode_temperature(af3_sigmas, 1.0, shift=0.0, direction=bad, integrator="af3")
+    for integrator in ("stochastic_heun", "euler"):
+        with pytest.raises(ValueError, match="prefix_velocity"):
+            harmonic_mode_temperature(
+                af3_sigmas, 1.0, shift=0.0, direction="prefix_velocity", integrator=integrator,
+            )
+    with pytest.raises(ValueError, match="params"):
+        harmonic_mode_temperature(
+            af3_sigmas, 1.0, shift=0.0, direction="drift", integrator="euler", params=af3_params,
+        )
+    # Default params are the Boltz-2 ones.
+    default = harmonic_mode_temperature(af3_sigmas, 1.0, shift=-0.1, direction="pre_noise_score", integrator="af3")
+    explicit = harmonic_mode_temperature(
+        af3_sigmas, 1.0, shift=-0.1, direction="pre_noise_score", integrator="af3", params=AF3Params(),
+    )
+    assert default.temperature == explicit.temperature
+
+
+N_MC_STEPS = 8
+N_MC_WALKERS = 4000
+N_MC_ATOMS = 64
+MC_MODE = 25.0
+
+
+def _af3_mc_kernel(direction: str):
+    from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion
+    from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
+    from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+
+    diffusion = GaussianPosteriorMockDiffusion(mode_variance=MC_MODE)
+    diffusion.gamma_0 = 0.8
+    core = BoltzSamplerCore(
+        diffusion, torch.ones(1, N_MC_ATOMS), {}, multiplicity=1, sampling_solver="af3",
+    )
+    core.tempering_direction = direction
+    core.build_schedule(N_MC_STEPS)
+    return BoltzHeunKernel(core, n_steps=N_MC_STEPS, schedule_power=0.0)
+
+
+def _mc_rung(kernel, shift: float, noise_scale: float):
+    torch.manual_seed(20240607)
+    gamma = (1.0 + shift) / (noise_scale * noise_scale)
+    return kernel.generate_path(batch_size=N_MC_WALKERS, score_scale=gamma, noise_scale=noise_scale)
+
+
+def _terminal_variance(path) -> float:
+    """Second moment per coordinate about the centre of mass.
+
+    The stored state carries the random rigid translation of the last step, so
+    the centre of mass is removed before the ratio is taken.
+    """
+    x = path.trajectory[-1].double()
+    x = x - x.mean(dim=1, keepdim=True)
+    return float(x.pow(2).mean())
+
+
+def _centre_of_mass_quadratic(schedule, gate, direction: str, a: float) -> float:
+    """``sum_k |d_k|^2 / tau_k^2`` carried by the centre of mass, base rung.
+
+    The mode theory covers the ``3 (n - 1)`` internal coordinates. The centre
+    of mass is re-drawn every step: the state is centred, then given a unit
+    Gaussian rigid translation (orthonormal amplitude ``sqrt(n)``) plus the
+    noise of the previous step, and both enter the direction.
+    """
+    n = N_MC_ATOMS
+    total = 0.0
+    for k, step in enumerate(schedule):
+        tau2 = float(step.noise_var)
+        if tau2 <= 0.0:
+            continue
+        if direction == "pre_noise_score":
+            total += gate[k] ** 2 * tau2 * n / (a + step.sigma_tm**2) ** 2
+        elif k >= 1:
+            prev = schedule[k - 1]
+            total += gate[k] ** 2 * tau2 * (prev.noise_var + n) / (a + prev.t_hat**2) ** 2
+    return 3.0 * total
+
+
+@pytest.mark.parametrize("direction", AF3_DIRECTIONS)
+@pytest.mark.parametrize("shift, noise_scale", [(0.0, 1.2), (-0.2, 1.0)])
+def test_af3_theory_matches_the_kernel_on_a_gaussian_mode(direction, shift, noise_scale) -> None:
+    from tps_cofolding.backends.af3.segment import af3_gate_value
+
+    kernel = _af3_mc_kernel(direction)
+    core = kernel.core
+    sigmas = [core.schedule[0].sigma_tm] + [s.sigma_t for s in core.schedule]
+    gate = [af3_gate_value(core, s.sigma_tm, schedule_power=0.0) for s in core.schedule]
+    theory = harmonic_mode_temperature(
+        sigmas, MC_MODE, shift=shift, noise_scale=noise_scale, gate=gate,
+        direction=direction, integrator="af3", params=core.af3_params,
+    )
+    base_path = _mc_rung(kernel, 0.0, 1.0)
+    rung_path = _mc_rung(kernel, shift, noise_scale)
+    measured = _terminal_variance(rung_path) / _terminal_variance(base_path)
+    assert measured == pytest.approx(theory.temperature, rel=3e-2)
+
+    # The kernel sums |d|^2 / tau^2 over all 3 n coordinates: 3 (n - 1) internal
+    # modes plus the centre of mass, which the mode theory does not describe.
+    measured_q = float(base_path.step_score_quadratic.sum(0).mean())
+    mode_q = predicted_path_quadratic(
+        [MC_MODE], sigmas, gate=gate, direction=direction, integrator="af3", params=core.af3_params,
+    )
+    com_q = _centre_of_mass_quadratic(core.schedule, gate, direction, MC_MODE)
+    assert measured_q == pytest.approx(3 * (N_MC_ATOMS - 1) * mode_q + com_q, rel=1e-2)
+    print(direction, shift, noise_scale, "T_rel", theory.temperature, measured, "Q", 3 * (N_MC_ATOMS - 1) * mode_q + com_q, measured_q)

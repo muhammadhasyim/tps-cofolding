@@ -1,0 +1,836 @@
+<title>Co-folding Sampling Progress</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap">
+<style>
+/* Layout: one reading column; wide figures and tables break out to the full wrapper width. */
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --sunken: #eceef2;
+  --fg: #171b26;
+  --muted: #586074;
+  --line: #d5d9e2;
+  --accent: #1f5c7a;
+  --accent-soft: #dcebf2;
+  --good: #1c7a4b;
+  --warn: #9a5b00;
+  --bad: #a8323a;
+  --m-iid: #1f9d63;
+  --m-metad: #5b2a86;
+  --m-explore: #2f6f9f;
+  --m-cmetad: #b57a00;
+  --m-cexplore: #c0392b;
+  --display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11141b; --surface: #191d27; --sunken: #141821; --fg: #e7e9ef; --muted: #9aa2b5;
+    --line: #2c3240; --accent: #7fc1de; --accent-soft: #1d3340;
+    --good: #5fcf96; --warn: #e6b052; --bad: #f0868c;
+    --m-iid: #4fd093; --m-metad: #b98ae0; --m-explore: #6fb3e0; --m-cmetad: #e9b640; --m-cexplore: #f07c6e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11141b; --surface: #191d27; --sunken: #141821; --fg: #e7e9ef; --muted: #9aa2b5;
+  --line: #2c3240; --accent: #7fc1de; --accent-soft: #1d3340;
+  --good: #5fcf96; --warn: #e6b052; --bad: #f0868c;
+  --m-iid: #4fd093; --m-metad: #b98ae0; --m-explore: #6fb3e0; --m-cmetad: #e9b640; --m-cexplore: #f07c6e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55; margin: 0; }
+.wrap { max-width: 1120px; margin: 0 auto; padding-inline: 20px; padding-block: 36px 72px; display: flex; flex-direction: column; gap: 44px; }
+.prose { max-width: 70ch; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.2; }
+h1 { font-size: 2.1rem; }
+h2 { font-size: 1.5rem; }
+h3 { font-size: 1.1rem; }
+p { margin: 0; }
+section { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.num, td.n, th.n { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+
+header.top { display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 24px; }
+.stand { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0; border: 1px solid var(--line); background: var(--surface); }
+.stand > div { padding: 16px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stand .k { font-family: var(--mono); font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+
+.studies { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.study { background: var(--surface); border: 1px solid var(--line); padding: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.study dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 0.9rem; }
+.study dt { color: var(--muted); }
+.study dd { margin: 0; }
+
+.pill { display: inline-block; font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.04em; padding: 1px 7px; border: 1px solid currentColor; border-radius: 999px; white-space: nowrap; }
+.pill.run { color: var(--accent); }
+.pill.done { color: var(--good); }
+.pill.stop { color: var(--muted); }
+.pill.early { color: var(--warn); }
+.pill.none { color: var(--muted); border-style: dashed; }
+.pill.queue { color: var(--warn); }
+.pill.arch { color: var(--muted); border-style: dotted; }
+.badge { display: inline-block; align-self: flex-start; font-family: var(--mono); font-size: 0.66rem; line-height: 1.5; padding: 0 6px; border-radius: 3px; background: var(--sunken); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.mixed { color: var(--warn); border-color: var(--warn); }
+.setlist { display: flex; flex-direction: column; gap: 8px; font-size: 0.875rem; margin-top: 14px; }
+.setlist > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.setlist .lbl { font-weight: 600; }
+
+.scroll { overflow-x: auto; border: 1px solid var(--line); background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 0.78rem; letter-spacing: 0.03em; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+tr.group td { background: var(--sunken); font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.cellstate { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font: inherit; font-size: 0.85rem; padding: 5px 11px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; border-radius: 3px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.seg button:disabled { color: var(--muted); cursor: not-allowed; opacity: 0.55; }
+.seglabel { font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+
+.figure { background: var(--surface); border: 1px solid var(--line); padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; }
+.panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.panel .ttl { font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.panel .meta { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.heat { position: relative; aspect-ratio: 1 / 1; max-width: 100%; background: var(--sunken); border: 1px solid var(--line); }
+.heat canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.heat .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 0.8rem; color: var(--muted); }
+.axis { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.68rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legendbar { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; font-size: 0.8rem; color: var(--muted); }
+.cbar { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 0.72rem; }
+.cbar i { display: block; width: 160px; max-width: 40vw; height: 10px; border: 1px solid var(--line); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8rem; }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+svg.chart { width: 100%; height: auto; display: block; }
+svg.chart text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+svg.chart .grid { stroke: var(--line); stroke-width: 1; }
+svg.chart .ax { stroke: var(--muted); stroke-width: 1; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; font-size: 0.92rem; }
+.note.warn { border-left-color: var(--warn); }
+footer { border-top: 1px solid var(--line); padding-top: 18px; font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+@media (max-width: 520px) { h1 { font-size: 1.7rem; } .wrap { padding-inline: 16px; } }
+</style>
+
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">Progress report · snapshot <span id="snap"></span></div>
+  <h1>Enhanced sampling of co-folding models: where the study stands</h1>
+  <p class="prose muted">Three studies feed the results section of the paper. This page lists what each one has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running, and the run sets shown differ in their sampler and their move schedule. Each run set states its sampler below, and the status matrix shows the sampler each cell actually ran.</p>
+</header>
+
+<section>
+  <div class="stand" id="stand"></div>
+  <div class="setlist" id="setlist"></div>
+</section>
+
+<section id="studies">
+  <h2>The three studies</h2>
+  <div class="studies">
+    <div class="study">
+      <div class="eyebrow">Study 1</div>
+      <h3>Method ablation on Boltz-2</h3>
+      <p class="small">Does biasing the sampler recover the same free energies as plain sampling, for less compute? Five methods on five targets, compared at matched GPU-hours.</p>
+      <dl>
+        <dt>Methods</dt><dd>i.i.d., OPES MetaD, OPES Explore, Composite MetaD, Composite Explore</dd>
+        <dt>Targets</dt><dd>chignolin, mek1, 1a9u, kinase (DFG), cryptic pocket</dd>
+        <dt>State</dt><dd id="s1state"></dd>
+        <dt>Samplers</dt><dd id="s1samplers"></dd>
+        <dt>FES</dt><dd id="s1fes"></dd>
+      </dl>
+    </div>
+    <div class="study">
+      <div class="eyebrow">Study 2</div>
+      <h3>ConforNet transfer on OpenFold3</h3>
+      <p class="small">Does a ConforNet steer still produce both conformational states on other membrane proteins, and does enhanced sampling widen what it reaches? Six targets on the plane of RMSD to the two reference states.</p>
+      <dl>
+        <dt>Methods</dt><dd>i.i.d., Composite Explore, Composite MetaD (18 cells, scope set on 29 Sep)</dd>
+        <dt>Targets</dt><dd>PF0708, OCC_13226, TSIB_1728, TM_1701, mdfA, ptsG</dd>
+        <dt>State</dt><dd id="s2state"></dd>
+        <dt>Samplers</dt><dd id="s2samplers"></dd>
+        <dt>FES</dt><dd id="s2fes"></dd>
+      </dl>
+    </div>
+    <div class="study">
+      <div class="eyebrow">Study 3</div>
+      <h3>Boltz-2 on Runs N' Poses</h3>
+      <p class="small">What does the model's own landscape look like for a complex it predicts well and for one it fails on? Two complexes released after the training cutoff, biased on similarity to training poses and on RMSD to the crystal pose.</p>
+      <dl>
+        <dt>Method</dt><dd>Composite MetaD, 148 walkers, 2-D bias (SuCOS-pocket × ligand RMSD)</dd>
+        <dt>Targets</dt><dd>8a3a / KYR (every model succeeds), 8c3u / T9C (every model fails)</dd>
+        <dt>State</dt><dd id="s3state"></dd>
+        <dt>Samplers</dt><dd id="s3samplers"></dd>
+        <dt>FES</dt><dd>8a3a: first surface at round 250, nothing resolved at 2σ yet. 8c3u: none before its round-250 checkpoint.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section id="matrix">
+  <h2>Run status, cell by cell</h2>
+  <p class="prose muted small">Round reached by each cell of the selected run set. A cell counts as running when its occupancy file changed in the last 30 minutes. Reweighted results exist only up to the last checkpoint, which is written every 250 rounds. The badge under the round is the sampler recorded in the newest checkpoint manifest of the cell (the integrator, with align and η when the manifest has them); an amber badge means the cell's checkpoints disagree.</p>
+  <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="matrixset"></div></div></div>
+  <p class="small muted" id="matrixnote"></p>
+  <div class="scroll"><table id="matrixtable"></table></div>
+  <div class="key" id="matrixkey"></div>
+</section>
+
+<section id="fes">
+  <h2>Free-energy surfaces</h2>
+  <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a target share axes and colour scale, so differences between methods are differences in the estimate.</p>
+  <div class="figure">
+    <div class="controls">
+      <div class="stack" style="gap:4px"><span class="seglabel">Boltz-2 targets</span><div class="seg" id="tg-boltz"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">OpenFold3 ConforNet targets</span><div class="seg" id="tg-of3p"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">Runs N' Poses</span><div class="seg" id="tg-rnp"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="setsel"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">Statistical limit</span><div class="seg" id="modesel"></div></div>
+    </div>
+    <p class="small muted" id="fesnote"></p>
+    <div class="panels" id="panels"></div>
+    <div class="legendbar">
+      <div class="cbar"><span>0</span><i id="cbar"></i><span>12 k<sub>B</sub>T</span></div>
+      <span>Empty area: no reweighted mass, or hidden by the chosen limit.</span>
+      <span id="trustlegend"></span>
+      <span id="axisnames"></span>
+    </div>
+    <div class="stack">
+      <h3>How far each estimate can be trusted</h3>
+      <div class="scroll"><table id="trusttable"></table></div>
+      <div class="two">
+        <div class="stack">
+          <h3 id="errtitle">Error against free energy</h3>
+          <svg class="chart" id="errchart" viewBox="0 0 560 300" role="img" aria-label="Median bootstrap error of the free energy in bands of free energy, one line per method"></svg>
+          <div class="key" id="errkey"></div>
+        </div>
+        <p class="small muted">Median error of the bins in each 2 k<sub>B</sub>T band of free energy (the last band is 8 to 12). Plain sampling has the smallest error at the bottom of the basin and loses bins as F grows, since a bin at free energy F holds about e<sup>−F</sup> of the samples. A flat bias spreads the samples over the biased region, so the error grows more slowly with F and the resolved region extends further, at the price of a larger error at the bottom.</p>
+      </div>
+      <p class="small muted">A bin is resolved at k σ when k times its bootstrap standard error is at most 1 k<sub>B</sub>T and the bin holds at least k² effective samples. The error comes from a round-block bootstrap (10 blocks, 200 resamples) of the same weighted histogram, so it includes the spread of the importance weights and the correlation between rounds. The ceiling is the highest free energy among resolved bins. ESS is the effective number of samples of the whole cell.</p>
+    </div>
+    <div class="stack">
+      <h3 id="margtitle"></h3>
+      <svg class="chart" id="marg" viewBox="0 0 760 300" role="img" aria-label="One-dimensional free energy along the first CV, one line per method"></svg>
+      <div class="key" id="margkey"></div>
+    </div>
+  </div>
+  <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on a 44 × 44 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only. The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
+</section>
+
+<section id="s1">
+  <h2>Study 1: what the numbers say so far</h2>
+  <div class="two">
+    <div class="figure">
+      <h3>mek1: basin free-energy difference against compute</h3>
+      <div class="controls"><div class="seg" id="dfset"></div></div>
+      <p class="small muted" id="dfstatus"></p>
+      <svg class="chart" id="dfchart" viewBox="0 0 560 330" role="img" aria-label="Basin free-energy difference of mek1 against GPU-hours, one line per method"></svg>
+      <div class="key" id="dfkey"></div>
+      <p class="small muted">ΔF between the two basins of the ligand RMSD, split at the barrier. Bands are 68% round-block bootstrap intervals; they understate correlated error.</p>
+    </div>
+    <div class="stack">
+      <h3>Findings</h3>
+      <ul class="prose" id="findings"></ul>
+    </div>
+  </div>
+  <div class="stack">
+    <h3>Convergence table</h3>
+    <p class="prose small muted">ΔF is the basin difference on the first CV. Only mek1 has two basins. For the other targets the split is the weighted median of the reference method, so ΔF measures the departure from that reference and 0 means agreement. A cell is marked converged when ΔF drifts by less than 0.5 k<sub>B</sub>T over the last quarter of its rounds and the 1-D FES changes by less than 0.5 k<sub>B</sub>T RMS.</p>
+    <div class="controls"><div class="seg" id="tabset"></div></div>
+    <p class="small muted" id="tabstatus"></p>
+    <div class="scroll"><table id="convtable"></table></div>
+  </div>
+</section>
+
+<section id="s2">
+  <h2>Study 2: ConforNet transfer</h2>
+  <div class="prose stack" id="s2text"></div>
+</section>
+
+<section id="s3">
+  <h2>Study 3: Runs N' Poses</h2>
+  <div class="prose stack" id="s3text"></div>
+  <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="rnpset"></div></div></div>
+  <p class="small muted" id="rnpstatus"></p>
+  <div class="two" id="rnpfigs"></div>
+  <p class="prose small muted">These histograms count walkers as logged every ten rounds. They are drawn under the bias and are not reweighted, so they show where the sampler has been, not the model's probabilities.</p>
+</section>
+
+<section id="temper">
+  <h2>One sampler for every arm</h2>
+  <div class="prose stack">
+    <p>The three run sets do not share a sampler. In sets 1 and 2 the Boltz-2 i.i.d. and OPES arms ran the native AF3 Algorithm 18 sampler (η = 1.5, cold and stiffness-dependent), the composite arms our stochastic-Heun reverse SDE at T = 1, and the OpenFold3 arms a reverse-SDE Euler kernel that is mildly hot; their free energies are not comparable across arms. Tempering by the step scale is impossible: η sits inside the update map and the last 46 steps inject no noise.</p>
+    <p>Run set 3 samples every arm of both backends with Algorithm 18, and tempers it through the law of the injected noise only: the noise knob (<code>beta_scale</code>, every harmonic mode at 1/β of the native variance) or a mean tilt along a prefix-only direction. The implementation is on the branch <code>worktree-score-tempering-v2</code>; the pilot that chooses the knob is <span class="num" id="pilotcount"></span>.</p>
+    <p class="note warn">Set 2 composite cells were resampled before the tempering fixes and stopped on 29 Sep; the eight Boltz-2 composite cells were resubmitted from scratch at 22:01 EDT on 29 Sep (array 18842419, on the stochastic-Heun kernel with the fixes) by another session. They still run a different sampler from the i.i.d. and OPES arms, so they do not answer the ablation question; run set 3 does.</p>
+    <p class="small">Mathematics of the reverse-SDE tempering: <a href="https://claude.ai/artifact/HLMUQPBdHuXtRyDEH7Vsh6">Thermal Score Tempering</a>; the Algorithm 18 analysis: <a href="https://claude.ai/artifact/2jKzLKpQ5rE9f5PeXCFh3J">Step Scale and Path Weights</a>.</p>
+  </div>
+</section>
+
+<section id="next">
+  <h2>What is missing, in order of risk</h2>
+  <div class="scroll"><table id="risktable"></table></div>
+</section>
+
+<footer>
+  <div id="sources"></div>
+  <div>Generated <span id="gen"></span>. Nothing on this page updates by itself.</div>
+</footer>
+</div>
+
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById('data').textContent);
+  var METHODS = ['iid', 'opes_metad', 'opes_explore', 'composite_metad', 'composite_explore'];
+  var MNAME = { iid: 'i.i.d.', opes_metad: 'OPES MetaD', opes_explore: 'OPES Explore', composite_metad: 'Composite MetaD', composite_explore: 'Composite Explore' };
+  var MVAR = { iid: '--m-iid', opes_metad: '--m-metad', opes_explore: '--m-explore', composite_metad: '--m-cmetad', composite_explore: '--m-cexplore' };
+  var BOLTZ = ['chignolin', 'mek1', '1a9u', 'kinase', 'cryptic'];
+  var OF3P = ['PF0708', 'OCC_13226', 'TSIB_1728', 'TM_1701', 'mdfA', 'ptsG'];
+  var RNP = ['rnp_8a3a_kyr', 'rnp_8c3u_t9c'], RNPNAME = { rnp_8a3a_kyr: '8a3a / KYR', rnp_8c3u_t9c: '8c3u / T9C' };
+  var SETS = D.sets, SETBY = {};
+  SETS.forEach(function (s) { SETBY[s.key] = s; });
+  function setName(k) { return SETBY[k] ? SETBY[k].label : k; }
+  var STARTED = SETS.filter(function (s) { return s.started; });
+  var FOCUS = SETBY.current ? 'current' : (STARTED[0] || SETS[0] || { key: 'current' }).key;  // the set the headline tiles describe
+  var LATEST = (STARTED.length ? STARTED[STARTED.length - 1] : SETBY[FOCUS] || { key: FOCUS }).key;  // default selection of the set selectors
+  var NS = 'http://www.w3.org/2000/svg';
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, text) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function sv(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if ((k === 'fill' || k === 'stroke') && String(attrs[k]).indexOf('var(') === 0) e.style[k] = attrs[k];
+      else e.setAttribute(k, attrs[k]);
+    });
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function fmt(v, d) { return (v === null || v === undefined || !isFinite(v)) ? '–' : Number(v).toFixed(d); }
+  function sig(v) { var a = Math.abs(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3); }
+
+  $('snap').textContent = D.snapshot;
+  $('gen').textContent = D.snapshot;
+
+  // ---------------------------------------------------------------- cell states
+  var STATE_UI = { none: ['none', 'not started'], done: ['done', 'done'], running: ['run', 'running'], early: ['early', 'stopped early'], stopped: ['stop', 'stopped'], archived: ['arch', 'archived'] };
+  function stateOf(key, setKey) {
+    var c = (D.cells[setKey] || {})[key];
+    if (!c || !c.exists) return { cls: 'none', label: 'not started', round: null, rec: null };
+    var u = STATE_UI[c.state] || STATE_UI.stopped;
+    return { cls: u[0], label: u[1], round: c.round, rec: c };
+  }
+  function count(targets, pred) {
+    var n = 0;
+    targets.forEach(function (t) { METHODS.forEach(function (m) { if (pred(stateOf(t + '/' + m, FOCUS), t, m)) n++; }); });
+    return n;
+  }
+  var runB = count(BOLTZ, function (s) { return s.cls === 'run'; });
+  var stopB = count(BOLTZ, function (s) { return s.cls === 'stop'; });
+  var doneB = count(BOLTZ, function (s) { return s.cls === 'done'; });
+  var noneB = count(BOLTZ, function (s) { return s.cls === 'none' || s.cls === 'early'; });
+  var runO = count(OF3P, function (s) { return s.cls === 'run'; });
+  function fesCount(setKey, targets) {
+    var n = 0;
+    targets.forEach(function (t) { var c = (D.fes[t] || {}).cells || {}; n += Object.keys(c[setKey] || {}).length; });
+    return n;
+  }
+  var IN_SCOPE = ['iid', 'composite_metad', 'composite_explore'];
+  function fesScope(setKey) {
+    var n = 0;
+    OF3P.forEach(function (t) { var c = ((D.fes[t] || {}).cells || {})[setKey] || {}; IN_SCOPE.forEach(function (m) { if (c[m]) n++; }); });
+    return n;
+  }
+  var fesScopeN = fesScope(FOCUS);
+  var fesCur = fesCount(FOCUS, BOLTZ), fesArc = 0, fesArcO = 0;
+  SETS.forEach(function (s) { if (s.key !== FOCUS) { fesArc += fesCount(s.key, BOLTZ); fesArcO += fesCount(s.key, OF3P); } });
+
+  var stand = [
+    [String(runB + runO + D.rnp_running), 'cells running now', runB + ' Boltz-2, ' + runO + ' ConforNet, ' + D.rnp_running + " Runs N' Poses"],
+    [String(fesCur) + ' / 25', 'Boltz-2 cells with a reweighted FES', 'current run; ' + fesArc + ' more from the other run sets'],
+    [fesScopeN + ' / 18', 'ConforNet cells with a FES in scope', 'i.i.d. cells are at rounds ' + D.of3p_round_range + '; composite cells not submitted'],
+    [D.days_to_figures + ' days', 'to the figure date, 6 Oct', 'paper deadline about 9 Oct 2026']
+  ];
+  stand.forEach(function (s) {
+    var d = el('div');
+    d.appendChild(el('span', { 'class': 'k' }, s[0]));
+    d.appendChild(el('span', null, s[1]));
+    d.appendChild(el('span', { 'class': 'small muted' }, s[2]));
+    $('stand').appendChild(d);
+  });
+  var SETSTATUS = { 'not started': 'none', running: 'run', stopped: 'stop', archived: 'arch' };
+  function tally(map) { return Object.keys(map).map(function (k) { return k + ' × ' + map[k]; }).join(', '); }
+  SETS.forEach(function (s) {
+    var d = el('div');
+    d.appendChild(el('span', { 'class': 'lbl' }, s.label));
+    d.appendChild(el('span', { 'class': 'pill ' + (SETSTATUS[s.status] || 'none') }, s.status));
+    d.appendChild(el('span', { 'class': 'muted' }, 'sampler: ' + (s.sampler || 'not stated')));
+    if (s.started) {
+      d.appendChild(el('span', { 'class': 'num small muted' }, s.n_cells + ' ablation cells' + (s.has_rnp ? ', ' + s.n_rnp + " Runs N' Poses" : '')));
+      if (Object.keys(s.sampler_counts).length) d.appendChild(el('span', { 'class': 'small muted' }, 'ran with ' + tally(s.sampler_counts)));
+    }
+    $('setlist').appendChild(d);
+  });
+  function samplerLines(host, sets) {
+    host.textContent = '';
+    sets.forEach(function (s) {
+      var d = el('div', { 'class': 'small' });
+      d.appendChild(el('span', { 'class': 'lbl' }, s.label + ': '));
+      d.appendChild(document.createTextNode((s.sampler || 'not stated') + (s.started ? '' : ' (not started)')));
+      host.appendChild(d);
+    });
+  }
+  samplerLines($('s1samplers'), SETS);
+  samplerLines($('s2samplers'), SETS);
+  samplerLines($('s3samplers'), SETS.filter(function (s) { return s.has_rnp; }));
+  $('s1state').textContent = doneB + ' done, ' + runB + ' running, ' + stopB + ' stopped on 29 Sep, ' + noneB + ' not started or stopped in the first rounds.';
+  $('s1fes').textContent = fesCur + ' cells in the current run, ' + fesArc + ' in the other run sets.';
+  $('s2state').textContent = runO + ' i.i.d. cells running (rounds ' + D.of3p_round_range + '). The 12 composite cells are not submitted yet.';
+  $('s2fes').textContent = (fesScopeN ? fesScopeN + ' of 18 in scope, all i.i.d. at round 250. ' : 'None in scope. ') + fesArcO + ' OPES cells from an earlier run with 32 walkers, shown for orientation.';
+  (function () {
+    var rn = D.rnp[FOCUS] || {}, a = rn.rnp_8a3a_kyr, b = rn.rnp_8c3u_t9c;
+    var st = (D.rnp_state || {})[FOCUS] || {}, nrun = ['rnp_8a3a_kyr', 'rnp_8c3u_t9c'].filter(function (k) { return st[k] && st[k].state === 'running'; }).length;
+    $('s3state').textContent = !(a && b) ? 'No live log of the current run set.' : nrun === 2 ? 'Both running: round ' + a.round + ' (8a3a) and ' + b.round + ' (8c3u).'
+      : 'Round ' + a.round + ' (8a3a) and ' + b.round + ' (8c3u); ' + (nrun ? 'one has' : 'neither has') + ' written to its occupancy file in the last 30 minutes.';
+  })();
+  $('pilotcount').textContent = D.pilot;
+  (function () {
+    var host = $('sources'), bits = [];
+    SETS.forEach(function (s) { bits.push(s.label + ': ' + s.roots.concat(s.rnp_root ? [s.rnp_root] : []).join(', ')); });
+    host.appendChild(document.createTextNode('Sources: newest CV dumps, checkpoint manifests and '));
+    host.appendChild(el('code', null, 'occupancy.json'));
+    host.appendChild(document.createTextNode(" of each cell, Slurm logs of the Runs N' Poses jobs, and the convergence tool "));
+    host.appendChild(el('code', null, 'scripts/convergence_from_dump.py'));
+    host.appendChild(document.createTextNode(' rerun for this page. Run sets and their output roots: ' + bits.join('; ') + '. Scope and deadlines are from the paper triage plan of 29 Sep 2026.'));
+  })();
+
+  // matrix
+  var msel = LATEST;
+  function samplerBadge(rec) {
+    if (!rec || !rec.sampler) return null;
+    var sm = rec.sampler;
+    return el('span', { 'class': 'badge' + (sm.mixed ? ' mixed' : ''), title: sm.detail + (sm.mixed ? '. Checkpoints disagree: ' + sm.mixed.join(' / ') : '') }, sm.label + (sm.mixed ? ' (mixed)' : ''));
+  }
+  function renderMatrix() {
+    var host = $('matrixset'); host.textContent = '';
+    SETS.forEach(function (s) {
+      var b = el('button', { type: 'button', 'aria-pressed': String(msel === s.key) }, s.label + (s.started ? '' : ' · not started'));
+      b.addEventListener('click', function () { msel = s.key; renderMatrix(); }); host.appendChild(b);
+    });
+    var S = SETBY[msel] || { key: msel, label: msel, sampler: '', note: '', started: false, scope_labels: {}, roots: [] };
+    var nt = 'Sampler of this run set: ' + (S.sampler || 'not stated') + '.' + (S.note ? ' ' + S.note : '');
+    if (!S.started) nt = 'Not started: none of ' + S.roots.concat(S.rnp_root ? [S.rnp_root] : []).join(', ') + ' exists yet. ' + nt;
+    $('matrixnote').textContent = nt;
+    var t = $('matrixtable'); t.textContent = '';
+    var head = el('tr'); head.appendChild(el('th', null, 'Target'));
+    METHODS.forEach(function (m) { head.appendChild(el('th', null, MNAME[m])); });
+    var thead = el('thead'); thead.appendChild(head); t.appendChild(thead);
+    var tb = el('tbody'), sl = S.scope_labels || {};
+    function group(name, targets) {
+      var g = el('tr', { 'class': 'group' }); var td = el('td', { colspan: '6' }, name); g.appendChild(td); tb.appendChild(g);
+      targets.forEach(function (tg) {
+        var tr = el('tr'); tr.appendChild(el('td', null, tg));
+        METHODS.forEach(function (m) {
+          var s = stateOf(tg + '/' + m, msel), td = el('td'), box = el('div', { 'class': 'cellstate' });
+          var label = s.label;
+          if (s.cls === 'none' && OF3P.indexOf(tg) >= 0) label = (m.indexOf('composite') === 0 ? sl.of3p_composite : sl.of3p_other) || label;
+          if (s.cls === 'none' && tg === 'chignolin' && sl.chignolin) label = sl.chignolin;
+          box.appendChild(el('span', { 'class': 'pill ' + (label === 'restart queued' ? 'queue' : s.cls) }, label));
+          if (s.round !== null && s.round !== undefined) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + s.round));
+          var bd = samplerBadge(s.rec); if (bd) box.appendChild(bd);
+          td.appendChild(box); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+    }
+    group('Study 1 · Boltz-2 · 148 walkers (chignolin i.i.d. 4292)', BOLTZ);
+    group('Study 2 · OpenFold3 ConforNet · 119 walkers', OF3P);
+    t.appendChild(tb);
+  }
+  renderMatrix();
+  [['run', 'running', 'occupancy file updated in the last 30 min'], ['stop', 'stopped', 'occupancy file not updated for 30 min or more'], ['early', 'stopped early', 'ended before round 25'], ['done', 'done', 'all rounds finished'], ['arch', 'archived', 'frozen run set, kept for comparison'], ['queue', 'restart queued', 'job pending'], ['none', 'not started / planned / out of scope', 'no output directory']].forEach(function (k) {
+    var s = el('span'); s.appendChild(el('span', { 'class': 'pill ' + k[0] }, k[1])); s.appendChild(el('span', { 'class': 'muted' }, k[2])); $('matrixkey').appendChild(s);
+  });
+
+  // ---------------------------------------------------------------- FES explorer
+  var VIR = [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37]];
+  function vir(u) {
+    u = Math.max(0, Math.min(1, u)) * (VIR.length - 1);
+    var i = Math.min(VIR.length - 2, Math.floor(u)), f = u - i, a = VIR[i], b = VIR[i + 1];
+    return [Math.round(a[0] + f * (b[0] - a[0])), Math.round(a[1] + f * (b[1] - a[1])), Math.round(a[2] + f * (b[2] - a[2]))];
+  }
+  $('cbar').style.background = 'linear-gradient(90deg,' + VIR.map(function (c) { return 'rgb(' + c.join(',') + ')'; }).join(',') + ')';
+  var CAP = 12, cur = { target: (['mek1'].concat(BOLTZ, OF3P, RNP).filter(function (t) { return !!D.fes[t]; })[0] || 'mek1'), set: LATEST, k: 2 };
+  var MODENAME = { 0: 'Estimate to 12 kBT', 2: 'Resolved at 2σ', 3: 'Resolved at 3σ' };
+  function trustStats(c, k) {
+    var n = 0, fmax = null, nfin = 0, n12 = 0;
+    if (!c.s) return null;
+    for (var j = 0; j < c.f.length; j++) for (var i = 0; i < c.f[j].length; i++) {
+      var v = c.f[j][i]; if (v === null) continue; nfin++; if (v <= CAP) n12++;
+      if (trusted(c.s[j][i], c.ne ? c.ne[j][i] : undefined, k)) { n++; if (fmax === null || v > fmax) fmax = v; }
+    }
+    return { n: n, fmax: fmax, nfin: nfin, n12: n12 };
+  }
+  function cellRec(target, m, setKey) {
+    if (RNP.indexOf(target) >= 0) return ((D.rnp_state || {})[setKey] || {})[target] || null;
+    return ((D.cells || {})[setKey] || {})[target + '/' + m] || null;
+  }
+  function hasSet(t, s) { var e = D.fes[t]; return !!(e && e.cells[s] && Object.keys(e.cells[s]).length); }
+  function buildButtons(host, items, get, set, label, enabled) {
+    host.textContent = '';
+    items.forEach(function (it) {
+      var b = el('button', { type: 'button', 'aria-pressed': String(get() === it) }, label(it));
+      if (!enabled(it)) b.disabled = true;
+      b.addEventListener('click', function () { set(it); renderFes(); });
+      host.appendChild(b);
+    });
+  }
+  function trusted(s, ne, k) { return s !== null && s !== undefined && k * s <= 1.0 && (ne === undefined || ne >= k * k); }
+  function drawHeat(canvas, f, s, ne, k, nb) {
+    var off = document.createElement('canvas'); off.width = nb; off.height = nb;
+    var g = off.getContext('2d'), img = g.createImageData(nb, nb);
+    for (var j = 0; j < nb; j++) for (var i = 0; i < nb; i++) {
+      var v = f[j][i], p = 4 * ((nb - 1 - j) * nb + i);
+      if (v === null) { img.data[p + 3] = 0; continue; }
+      var ok = (k === 0) || trusted(s ? s[j][i] : null, ne ? ne[j][i] : undefined, k);
+      if (v > CAP) {
+        // above the colour scale: shown only when resolved, in neutral grey
+        if (k === 0 || !ok) { img.data[p + 3] = 0; continue; }
+        img.data[p] = 128; img.data[p + 1] = 132; img.data[p + 2] = 140; img.data[p + 3] = 255; continue;
+      }
+      var c = vir(v / CAP);
+      img.data[p] = c[0]; img.data[p + 1] = c[1]; img.data[p + 2] = c[2]; img.data[p + 3] = ok ? 255 : 60;
+    }
+    g.putImageData(img, 0, 0);
+    canvas.width = 352; canvas.height = 352;
+    var ctx = canvas.getContext('2d'); ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, 352, 352);
+    ctx.drawImage(off, 0, 0, 352, 352);
+  }
+  function lineChart(svg, W, H, series, opts) {
+    svg.textContent = '';
+    var m = { l: 52, r: 14, t: 12, b: 40 }, x0 = opts.x[0], x1 = opts.x[1], y0 = opts.y[0], y1 = opts.y[1];
+    function X(v) { return m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r); }
+    function Y(v) { return H - m.b - (v - y0) / (y1 - y0) * (H - m.t - m.b); }
+    opts.yticks.forEach(function (v) {
+      svg.appendChild(sv('line', { 'class': 'grid', x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v) }));
+      svg.appendChild(sv('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, String(v)));
+    });
+    opts.xticks.forEach(function (v) {
+      svg.appendChild(sv('line', { 'class': 'ax', x1: X(v), x2: X(v), y1: H - m.b, y2: H - m.b + 4 }));
+      svg.appendChild(sv('text', { x: X(v), y: H - m.b + 17, 'text-anchor': 'middle' }, opts.xfmt(v)));
+    });
+    svg.appendChild(sv('line', { 'class': 'ax', x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b }));
+    svg.appendChild(sv('text', { x: (m.l + W - m.r) / 2, y: H - 6, 'text-anchor': 'middle' }, opts.xlabel));
+    var yl = sv('text', { x: 14, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 14 ' + (m.t + H - m.b) / 2 + ')' }, opts.ylabel);
+    svg.appendChild(yl);
+    series.forEach(function (s) {
+      var col = 'var(' + MVAR[s.method] + ')';
+      if (s.lo) {
+        var up = [], dn = [];
+        s.x.forEach(function (xv, i) {
+          if (s.lo[i] === null || s.hi[i] === null) return;
+          up.push(X(xv).toFixed(1) + ',' + Y(Math.min(y1, Math.max(y0, s.hi[i]))).toFixed(1));
+          dn.unshift(X(xv).toFixed(1) + ',' + Y(Math.min(y1, Math.max(y0, s.lo[i]))).toFixed(1));
+        });
+        if (up.length > 1) svg.appendChild(sv('polygon', { points: up.concat(dn).join(' '), fill: col, 'fill-opacity': '0.15', stroke: 'none' }));
+      }
+      var d = '', pen = false;
+      s.x.forEach(function (xv, i) {
+        var yv = s.y[i];
+        if (yv === null || yv === undefined || !isFinite(yv) || yv > y1 || yv < y0) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + X(xv).toFixed(1) + ' ' + Y(yv).toFixed(1) + ' '; pen = true;
+      });
+      var path = sv('path', { d: d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' });
+      if (s.method === 'iid') path.setAttribute('stroke-dasharray', '6 4');
+      svg.appendChild(path);
+    });
+  }
+  function keyFor(host, methods, extra) {
+    host.textContent = '';
+    methods.forEach(function (m) {
+      var s = el('span'); var sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')';
+      s.appendChild(sw); s.appendChild(document.createTextNode(MNAME[m] + (extra ? extra(m) : ''))); host.appendChild(s);
+    });
+  }
+  function ticks(a, b, n) {
+    var span = b - a, step = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step;
+    step *= err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1;
+    var out = [], v = Math.ceil(a / step) * step;
+    for (; v <= b + 1e-9; v += step) out.push(Number(v.toPrecision(10)));
+    return out;
+  }
+  function renderFes() {
+    var curSet = SETBY[cur.set];
+    if (!hasSet(cur.target, cur.set) && !(curSet && !curSet.started)) {
+      var alt = SETS.filter(function (s) { return hasSet(cur.target, s.key); });
+      if (alt.length) cur.set = (alt.filter(function (s) { return s.key === LATEST; })[0] || alt[alt.length - 1]).key;
+    }
+    var lab = function (t) { return t; };
+    buildButtons($('tg-boltz'), BOLTZ, function () { return cur.target; }, function (t) { cur.target = t; }, lab, function (t) { return !!D.fes[t]; });
+    buildButtons($('tg-of3p'), OF3P, function () { return cur.target; }, function (t) { cur.target = t; }, lab, function (t) { return !!D.fes[t]; });
+    buildButtons($('tg-rnp'), RNP, function () { return cur.target; }, function (t) { cur.target = t; }, function (t) { return RNPNAME[t]; }, function (t) { return !!D.fes[t]; });
+    buildButtons($('setsel'), SETS.map(function (s) { return s.key; }), function () { return cur.set; }, function (s) { cur.set = s; },
+      function (s) { return setName(s) + (SETBY[s].started ? '' : ' · not started'); }, function (s) { return hasSet(cur.target, s) || !SETBY[s].started; });
+    buildButtons($('modesel'), [0, 2, 3], function () { return cur.k; }, function (k) { cur.k = k; }, function (k) { return MODENAME[k]; }, function () { return true; });
+    $('trustlegend').textContent = cur.k === 0 ? 'Every bin with an estimate below 12 kBT is shown at full strength.' : 'Faded bins: the ' + cur.k + 'σ error exceeds 1 kBT. Grey bins: resolved, but above the 12 kBT colour scale.';
+    var e = D.fes[cur.target];
+    if (!e) {
+      $('fesnote').textContent = 'No reweighted surface exists yet for ' + cur.target + ' in any run set.';
+      $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
+      $('marg').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('axisnames').textContent = '';
+      return;
+    }
+    var S = SETBY[cur.set] || { label: cur.set, sampler: '', note: '', note_of3p: '', started: true }, cells = (e.cells || {})[cur.set] || {};
+    var other = {};
+    SETS.forEach(function (o) { if (o.key !== cur.set) Object.keys((e.cells || {})[o.key] || {}).forEach(function (m) { other[m] = true; }); });
+    var isO = OF3P.indexOf(cur.target) >= 0;
+    $('fesnote').textContent = (RNP.indexOf(cur.target) >= 0
+      ? 'Study 3 cell: Composite MetaD with a per-group bias, so the surface uses the untempered group only (1500 samples at round 250). Horizontal: similarity of the pocket to memorised training poses; vertical: ligand RMSD to the crystal pose in Å.'
+      : (isO && S.note_of3p ? S.note_of3p : S.note)) +
+      (S.sampler ? ' Sampler: ' + S.sampler + '.' : '') + (S.started ? '' : ' This run set has not started.');
+    $('axisnames').textContent = 'Horizontal: ' + e.cv_x + '. Vertical: ' + e.cv_y + '.';
+    var host = $('panels'); host.textContent = '';
+    METHODS.forEach(function (m) {
+      var c = cells[m], p = el('div', { 'class': 'panel' });
+      var t = el('div', { 'class': 'ttl' }), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')';
+      t.appendChild(sw); t.appendChild(document.createTextNode(MNAME[m])); p.appendChild(t);
+      var h = el('div', { 'class': 'heat' });
+      if (c) {
+        var cv = el('canvas', { role: 'img', 'aria-label': 'Free energy of ' + cur.target + ', ' + MNAME[m] });
+        h.appendChild(cv); drawHeat(cv, c.f, c.s, c.ne, cur.k, e.nb);
+        var ts = cur.k ? trustStats(c, cur.k) : null;
+        p.appendChild(el('div', { 'class': 'meta' }, 'round ' + c.round + ' · ESS/N ' + (c.ess < 0.001 ? '<0.001' : c.ess.toFixed(3)) +
+          (ts ? ' · resolved ' + ts.n + ' bins, to ' + (ts.fmax === null ? '–' : ts.fmax.toFixed(1)) + ' kBT' : '')));
+        var cb = samplerBadge(cellRec(cur.target, m, cur.set)); if (cb) p.appendChild(cb);
+      } else {
+        var s = stateOf(cur.target + '/' + m, cur.set), why = 'No CV dump in this run set.';
+        if (!S.started) why = 'This run set has not started.';
+        else if (RNP.indexOf(cur.target) >= 0) why = 'Not part of Study 3, which runs Composite MetaD only.';
+        else if (s.cls === 'none') why = 'Not started in this run set.';
+        else if (!S.frozen) why = 'No CV dump yet: at round ' + s.round + ', first dump at round 250.';
+        if (other[m]) why += ' Another run set has one.';
+        h.appendChild(el('div', { 'class': 'empty' }, why));
+        p.appendChild(el('div', { 'class': 'meta' }, '–'));
+      }
+      p.appendChild(h);
+      var ax = el('div', { 'class': 'axis' }); ax.appendChild(el('span', null, sig(e.x[0]))); ax.appendChild(el('span', null, e.cv_x)); ax.appendChild(el('span', null, sig(e.x[1]))); p.appendChild(ax);
+      var ay = el('div', { 'class': 'axis' }); ay.appendChild(el('span', null, e.cv_y + ': ' + sig(e.y[0]) + ' (bottom) to ' + sig(e.y[1]) + ' (top)')); p.appendChild(ay);
+      host.appendChild(p);
+    });
+    var xs = []; for (var i = 0; i < e.nb; i++) xs.push(e.x[0] + (i + 0.5) * (e.x[1] - e.x[0]) / e.nb);
+    var have = METHODS.filter(function (m) { return !!cells[m]; });
+    $('margtitle').textContent = 'Free energy along ' + e.cv_x;
+    lineChart($('marg'), 760, 300, have.map(function (m) {
+      var c = cells[m], lo = null, hi = null;
+      if (c.fx_s) {
+        lo = c.fx.map(function (v, i) { return (v === null || c.fx_s[i] === null) ? null : v - 2 * c.fx_s[i]; });
+        hi = c.fx.map(function (v, i) { return (v === null || c.fx_s[i] === null) ? null : v + 2 * c.fx_s[i]; });
+      }
+      return { method: m, x: xs, y: c.fx, lo: lo, hi: hi };
+    }), {
+      x: e.x, y: [0, 20], yticks: [0, 4, 8, 12, 16, 20], xticks: ticks(e.x[0], e.x[1], 6), xfmt: sig, xlabel: e.cv_x, ylabel: 'F / kBT'
+    });
+    keyFor($('margkey'), have, function (m) { return ' (round ' + cells[m].round + ')'; });
+    // trust table for this target and run set
+    var tt = $('trusttable'); tt.textContent = '';
+    var hr = el('tr');
+    [['Method', 0], ['Rounds', 1], ['ESS', 1], ['Bins ≤ 12 kBT', 1], ['Bins with any estimate', 1], ['Resolved at 2σ', 1], ['Ceiling at 2σ', 1], ['Resolved at 3σ', 1], ['Ceiling at 3σ', 1]].forEach(function (h) { hr.appendChild(el('th', h[1] ? { 'class': 'n' } : null, h[0])); });
+    var th = el('thead'); th.appendChild(hr); tt.appendChild(th);
+    var tb = el('tbody');
+    have.forEach(function (m) {
+      var c = cells[m], t2 = trustStats(c, 2), t3 = trustStats(c, 3), tr = el('tr');
+      var md = el('td'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')'; sw.style.display = 'inline-block'; sw.style.marginRight = '6px';
+      md.appendChild(sw); md.appendChild(document.createTextNode(MNAME[m])); tr.appendChild(md);
+      tr.appendChild(el('td', { 'class': 'n' }, String(c.round)));
+      tr.appendChild(el('td', { 'class': 'n' }, c.ess_total === undefined ? '–' : Math.round(c.ess_total).toLocaleString('en-US')));
+      tr.appendChild(el('td', { 'class': 'n' }, t2 ? String(t2.n12) : '–'));
+      tr.appendChild(el('td', { 'class': 'n' }, t2 ? String(t2.nfin) : '–'));
+      tr.appendChild(el('td', { 'class': 'n' }, t2 ? String(t2.n) : '–'));
+      tr.appendChild(el('td', { 'class': 'n' }, t2 && t2.fmax !== null ? t2.fmax.toFixed(1) + ' kBT' : '–'));
+      tr.appendChild(el('td', { 'class': 'n' }, t3 ? String(t3.n) : '–'));
+      tr.appendChild(el('td', { 'class': 'n' }, t3 && t3.fmax !== null ? t3.fmax.toFixed(1) + ' kBT' : '–'));
+      tb.appendChild(tr);
+    });
+    tt.appendChild(tb);
+    // median error by free-energy band
+    var BANDS = [[0, 2], [2, 4], [4, 6], [6, 8], [8, 12]];
+    var errSeries = have.filter(function (m) { return !!cells[m].s; }).map(function (m) {
+      var c = cells[m], ys = BANDS.map(function (b) {
+        var vals = [];
+        for (var j = 0; j < c.f.length; j++) for (var i = 0; i < c.f[j].length; i++) {
+          var v = c.f[j][i], sg = c.s[j][i];
+          if (v === null || sg === null || v < b[0] || v >= b[1]) continue;
+          vals.push(sg);
+        }
+        if (vals.length < 5) return null;
+        vals.sort(function (a, b2) { return a - b2; });
+        return vals[Math.floor(vals.length / 2)];
+      });
+      return { method: m, x: BANDS.map(function (b) { return (b[0] + b[1]) / 2; }), y: ys };
+    });
+    lineChart($('errchart'), 560, 300, errSeries, {
+      x: [0, 12], y: [0, 1.5], yticks: [0, 0.5, 1, 1.5], xticks: [0, 2, 4, 6, 8, 10, 12], xfmt: function (v) { return String(v); },
+      xlabel: 'free energy of the bin, kBT', ylabel: 'median σF, kBT'
+    });
+    keyFor($('errkey'), errSeries.map(function (s) { return s.method; }));
+  }
+  renderFes();
+
+  function setButtons(host, get, set, redraw) {
+    host.textContent = '';
+    SETS.forEach(function (s) {
+      var b = el('button', { type: 'button', 'aria-pressed': String(get() === s.key) }, s.label + (s.started ? '' : ' · not started'));
+      b.addEventListener('click', function () { set(s.key); redraw(); }); host.appendChild(b);
+    });
+  }
+  function convStatus(key) {
+    var s = SETBY[key], cs = (D.conv_status || {})[key];
+    if (!s || !s.started) return 'Not started: no output directory for this run set yet.';
+    if (cs === 'no data') return 'No convergence data yet: no cell of this run set has written a CV dump.';
+    if (cs === 'skipped') return 'Convergence was not computed for this build.';
+    return '';
+  }
+
+  // ---------------------------------------------------------------- mek1 dF chart
+  var dfset = LATEST;
+  function renderDf() {
+    setButtons($('dfset'), function () { return dfset; }, function (k) { dfset = k; }, renderDf);
+    var ser = (D.df_series || {})[dfset] || [], xmax = 0;
+    ser.forEach(function (s) { xmax = Math.max(xmax, s.x[s.x.length - 1]); });
+    xmax = Math.ceil(xmax / 10) * 10 || 10;
+    $('dfstatus').textContent = ser.length ? '' : (convStatus(dfset) || 'No mek1 series in this run set yet.');
+    lineChart($('dfchart'), 560, 330, ser.map(function (s) { return { method: s.method, x: s.x, y: s.y, lo: s.lo, hi: s.hi }; }), {
+      x: [0, xmax], y: [0, 10], yticks: [0, 2, 4, 6, 8, 10], xticks: ticks(0, xmax, 6), xfmt: function (v) { return String(v); }, xlabel: 'GPU-hours', ylabel: 'ΔF / kBT'
+    });
+    keyFor($('dfkey'), ser.map(function (s) { return s.method; }), function (m) {
+      var s = ser.filter(function (q) { return q.method === m; })[0]; return ' (' + s.round + ' rounds)';
+    });
+  }
+  renderDf();
+
+  D.findings.forEach(function (f) { $('findings').appendChild(el('li', null, f)); });
+
+  // ---------------------------------------------------------------- convergence table
+  var tabset = LATEST;
+  function renderTab() {
+    setButtons($('tabset'), function () { return tabset; }, function (k) { tabset = k; }, renderTab);
+    var rows = (D.summary || {})[tabset] || [];
+    $('tabstatus').textContent = rows.length ? '' : (convStatus(tabset) || 'No cell of this run set has a convergence summary yet.');
+    var t = $('convtable'); t.textContent = '';
+    var hr = el('tr');
+    [['Target', 0], ['Method', 0], ['Rounds', 1], ['GPU-h', 1], ['s / round', 1], ['ΔF (kBT)', 1], ['68% interval', 1], ['ESS / N', 1], ['Tail drift', 1], ['Verdict', 0]].forEach(function (h) {
+      hr.appendChild(el('th', h[1] ? { 'class': 'n' } : null, h[0]));
+    });
+    var th = el('thead'); th.appendChild(hr); t.appendChild(th);
+    var tb = el('tbody');
+    rows.forEach(function (c) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, c.target));
+      var md = el('td'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[c.method] + ')'; sw.style.display = 'inline-block'; sw.style.marginRight = '6px';
+      md.appendChild(sw); md.appendChild(document.createTextNode(MNAME[c.method])); tr.appendChild(md);
+      tr.appendChild(el('td', { 'class': 'n' }, String(c.round_now)));
+      tr.appendChild(el('td', { 'class': 'n' }, fmt(c.gpu_hours_now, 1)));
+      tr.appendChild(el('td', { 'class': 'n' }, fmt(c.median_round_s, 0)));
+      tr.appendChild(el('td', { 'class': 'n' }, (c.dF >= 0 ? '+' : '') + fmt(c.dF, 2)));
+      tr.appendChild(el('td', { 'class': 'n' }, fmt(c.dF_ci[0], 2) + ' to ' + fmt(c.dF_ci[1], 2)));
+      tr.appendChild(el('td', { 'class': 'n' }, c.ess_over_n < 0.001 ? '<0.001' : fmt(c.ess_over_n, 3)));
+      tr.appendChild(el('td', { 'class': 'n' }, fmt(c.tail_dF_drift_kt, 2)));
+      var v = el('td'); v.appendChild(el('span', { 'class': 'pill ' + (c.converged ? 'done' : 'early') }, c.converged ? 'converged' : 'not converged')); tr.appendChild(v);
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+  }
+  renderTab();
+
+  // ---------------------------------------------------------------- study 2 / 3 text
+  D.s2text.forEach(function (p) { $('s2text').appendChild(el('p', null, p)); });
+  D.s3text.forEach(function (p) { $('s3text').appendChild(el('p', null, p)); });
+  var RNPSETS = SETS.filter(function (s) { return s.has_rnp; });
+  var rnpwith = RNPSETS.filter(function (s) { return Object.keys((D.rnp || {})[s.key] || {}).length; });
+  var rnpsel = (rnpwith.length ? rnpwith[rnpwith.length - 1] : (RNPSETS.filter(function (s) { return s.started; }).pop() || RNPSETS[RNPSETS.length - 1] || { key: FOCUS })).key;
+  function renderRnp() {
+    var bh = $('rnpset'); bh.textContent = '';
+    RNPSETS.forEach(function (s) {
+      var b = el('button', { type: 'button', 'aria-pressed': String(rnpsel === s.key) }, s.label + (s.started ? '' : ' · not started'));
+      b.addEventListener('click', function () { rnpsel = s.key; renderRnp(); }); bh.appendChild(b);
+    });
+    var RS = SETBY[rnpsel] || { started: false, sampler: '' };
+    var nlive = Object.keys((D.rnp || {})[rnpsel] || {}).length;
+    $('rnpstatus').textContent = 'Sampler: ' + (RS.sampler || 'not stated') + '.' + (!RS.started ? ' This run set has not started.' : (nlive ? '' : ' No Slurm log with walker snapshots was found for this run set.'));
+    var fhost = $('rnpfigs'); fhost.textContent = '';
+    [['rnp_8a3a_kyr', '8a3a / KYR: the complex every model predicts well'], ['rnp_8c3u_t9c', '8c3u / T9C: the complex every model fails on']].forEach(function (it) {
+    var r = ((D.rnp || {})[rnpsel] || {})[it[0]];
+    if (!r) return;
+    var fig = el('div', { 'class': 'figure' });
+    fig.appendChild(el('h3', null, it[1]));
+    var svg = sv('svg', { 'class': 'chart', viewBox: '0 0 520 280', role: 'img', 'aria-label': 'Histogram of ligand RMSD to the crystal pose over logged walkers' });
+    fig.appendChild(svg);
+    var W = 520, H = 280, m = { l: 48, r: 12, t: 12, b: 40 }, n = r.rmsd_hist_g1.length;
+    var f1 = r.rmsd_hist_g1.map(function (v) { return v / (r.n_g1 || 1); }), f2 = r.rmsd_hist_hot.map(function (v) { return v / (r.n_hot || 1); });
+    var ymax = Math.max.apply(null, f1.concat(f2)); ymax = Math.ceil(ymax * 10) / 10;
+    function X(v) { return m.l + v / 40 * (W - m.l - m.r); }
+    function Y(v) { return H - m.b - v / ymax * (H - m.t - m.b); }
+    for (var k = 0; k <= 4; k++) {
+      var yv = ymax * k / 4;
+      svg.appendChild(sv('line', { 'class': 'grid', x1: m.l, x2: W - m.r, y1: Y(yv), y2: Y(yv) }));
+      svg.appendChild(sv('text', { x: m.l - 8, y: Y(yv) + 4, 'text-anchor': 'end' }, yv.toFixed(2)));
+    }
+    for (var xv = 0; xv <= 40; xv += 10) svg.appendChild(sv('text', { x: X(xv), y: H - m.b + 17, 'text-anchor': 'middle' }, String(xv)));
+    svg.appendChild(sv('line', { 'class': 'ax', x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b }));
+    svg.appendChild(sv('text', { x: (m.l + W - m.r) / 2, y: H - 6, 'text-anchor': 'middle' }, 'ligand RMSD to the crystal pose (Å)'));
+    svg.appendChild(sv('text', { x: 12, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 12 ' + (m.t + H - m.b) / 2 + ')' }, 'fraction of walkers'));
+    var bw = (W - m.l - m.r) / n;
+    for (var i = 0; i < n; i++) {
+      if (f2[i] > 0) svg.appendChild(sv('rect', { x: (X(i) + 1).toFixed(1), y: Y(f2[i]).toFixed(1), width: (bw - 2).toFixed(1), height: (H - m.b - Y(f2[i])).toFixed(1), fill: 'var(--m-cmetad)', 'fill-opacity': '0.45' }));
+      if (f1[i] > 0) svg.appendChild(sv('rect', { x: (X(i) + bw * 0.25).toFixed(1), y: Y(f1[i]).toFixed(1), width: (bw * 0.5).toFixed(1), height: (H - m.b - Y(f1[i])).toFixed(1), fill: 'var(--accent)' }));
+    }
+    var key = el('div', { 'class': 'key' });
+    var a = el('span'), sa = el('span', { 'class': 'swatch' }); sa.style.background = 'var(--accent)'; a.appendChild(sa); a.appendChild(document.createTextNode('untempered rungs (γ ≈ 1), ' + r.n_g1 + ' walker snapshots')); key.appendChild(a);
+    var b = el('span'), sb = el('span', { 'class': 'swatch' }); sb.style.background = 'var(--m-cmetad)'; sb.style.opacity = '0.6'; b.appendChild(sb); b.appendChild(document.createTextNode('tempered rungs, ' + r.n_hot)); key.appendChild(b);
+    fig.appendChild(key);
+    var tbl = el('table'), rows = [
+      ['Round reached', String(r.round)],
+      ['Exchange acceptance', fmt(r.swap, 2)],
+      ['Lowest RMSD, untempered rungs', fmt(r.g1_rmsd_min, 2) + ' Å'],
+      ['Lowest RMSD, any rung', fmt(r.all_rmsd_min, 2) + ' Å'],
+      ['Median RMSD, untempered rungs', fmt(r.g1_rmsd_median, 1) + ' Å'],
+      ['Untempered walkers below 2 Å', (100 * r.g1_frac_below_2A).toFixed(0) + '%'],
+      ['Highest SuCOS-pocket, untempered rungs', fmt(r.g1_sucos_max, 2)],
+      ['Sampler', r.sampler ? r.sampler.label : '–']
+    ];
+    rows.forEach(function (q) { var tr = el('tr'); tr.appendChild(el('td', null, q[0])); tr.appendChild(el('td', { 'class': 'n' }, q[1])); tbl.appendChild(tr); });
+    var sc = el('div', { 'class': 'scroll' }); sc.appendChild(tbl); fig.appendChild(sc);
+    fhost.appendChild(fig);
+    });
+  }
+  renderRnp();
+
+  // risks
+  (function () {
+    var t = $('risktable'), hr = el('tr');
+    ['Item', 'State', 'What it blocks', 'Next step'].forEach(function (h) { hr.appendChild(el('th', null, h)); });
+    var th = el('thead'); th.appendChild(hr); t.appendChild(th);
+    var tb = el('tbody');
+    D.risks.forEach(function (r) { var tr = el('tr'); r.forEach(function (c) { tr.appendChild(el('td', null, c)); }); tb.appendChild(tr); });
+    t.appendChild(tb);
+  })();
+})();
+</script>

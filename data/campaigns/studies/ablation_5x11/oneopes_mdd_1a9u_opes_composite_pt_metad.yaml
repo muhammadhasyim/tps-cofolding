@@ -15,7 +15,7 @@ system:
   recycling_steps: 3
 rollout:
   n_sde_steps: 200
-  integrator: stochastic_heun
+  integrator: af3
   recycling_steps: 3
 adjoint_sde:
   sigma_max: 1.0

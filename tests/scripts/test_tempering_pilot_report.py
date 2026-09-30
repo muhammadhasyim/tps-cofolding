@@ -22,14 +22,28 @@ def _load(name: str):
     return module
 
 
-@pytest.fixture(scope="module")
-def generator():
-    return _load("generate_tempering_pilot_campaigns")
+class _LegacyNames:
+    """The reverse-SDE pilot's cell names, as the report script still builds them.
+
+    The generator now writes Algorithm 18 cells; the legacy root layout these
+    tests exercise is the report script's own fallback.
+    """
+
+    def __init__(self, script):
+        self.TARGETS = script.LEGACY_TARGETS
+        self.FLOORS = script.LEGACY_FLOORS
+        self.cell_name = script.legacy_name
+        self.control_name = script.legacy_control_name
 
 
 @pytest.fixture(scope="module")
-def script(generator):
+def script():
     return _load("tempering_pilot_report")
+
+
+@pytest.fixture(scope="module")
+def generator(script):
+    return _LegacyNames(script)
 
 
 def _write_cell(

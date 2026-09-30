@@ -58,6 +58,14 @@ ABLATION_VRAM_MAX_WALKERS: dict[str, int] = {
 ABLATION_MAX_WALKERS = 148
 ABLATION_PCN_RHO = 0.8
 OPES_BIAS_METHODS = frozenset({"opes_metad", "opes_explore", "opes_composite"})
+# Run set 3: every arm and both backends use AF3 Algorithm 18. This is also the
+# default when a campaign names no integrator; it is stamped so the manifest and
+# ``cell_meta.json`` state it.
+ABLATION_INTEGRATOR = "af3"
+# ``adjoint_sde.schedule_power`` for run set 3. Algorithm 18 has no reverse-SDE
+# tempering ramp, so 0.0 means "no ramp"; the sampler's deterministic tail below
+# 1 A is its noise floor, and a ``tempering_sigma_min`` would have no meaning.
+ABLATION_AF3_SCHEDULE_POWER = 0.0
 BOLTZ_SDE_STEPS = 200
 # One γ for Metad and Explore; Explore at γ=50 over-repelled r0 from its basin.
 BOLTZ_OPES_BIASFACTOR = 10.0
@@ -534,8 +542,8 @@ def apply_ablation_overlays(
     doc
         Campaign mapping, mutated in place and returned.
     family
-        ``"boltz"`` (stochastic Heun, 200 steps, 3 recycles) or ``"of3p"``
-        (reverse-SDE Euler, 200 steps, 3 recycles).
+        ``"boltz"`` or ``"of3p"``. Both run AF3 Algorithm 18
+        (``rollout.integrator: af3``), 200 steps, 3 recycles.
     dump_cvs
         Optional replacement for ``study.fes.dump_cvs``.
 
@@ -551,13 +559,13 @@ def apply_ablation_overlays(
     rollout = doc.setdefault("rollout", {})
     system = doc.setdefault("system", {})
     if family == "boltz":
-        rollout["integrator"] = "stochastic_heun"
+        rollout["integrator"] = ABLATION_INTEGRATOR
         rollout["n_sde_steps"] = BOLTZ_SDE_STEPS
         rollout["recycling_steps"] = BOLTZ_RECYCLING_STEPS
         system["diffusion_steps"] = BOLTZ_SDE_STEPS
         system["recycling_steps"] = BOLTZ_RECYCLING_STEPS
     elif family == "of3p":
-        rollout["integrator"] = "reverse_sde_euler"
+        rollout["integrator"] = ABLATION_INTEGRATOR
         rollout["n_sde_steps"] = OF3P_SDE_STEPS
         rollout["recycling_steps"] = OF3P_RECYCLING_STEPS
         system["diffusion_steps"] = OF3P_SDE_STEPS
@@ -565,6 +573,11 @@ def apply_ablation_overlays(
         system["of3p_matmul_precision"] = OF3P_MATMUL_PRECISION
     else:
         raise ValueError(f"unknown ablation family {family!r}")
+    adjoint = doc.get("adjoint_sde")
+    if isinstance(adjoint, dict):
+        # Boltz parents carry an ``adjoint_sde`` block that af3 ignores; keep it
+        # (harmless) but pin the ramp exponent to "no ramp".
+        adjoint["schedule_power"] = ABLATION_AF3_SCHEDULE_POWER
     study = doc.setdefault("study", {})
     study["checkpoint"] = {
         "enabled": True,

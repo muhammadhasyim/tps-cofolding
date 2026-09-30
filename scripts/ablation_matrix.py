@@ -66,10 +66,14 @@ METHOD_YAML_SUFFIX: dict[str, str] = {
 
 STUDIES_ROOT = Path("data/campaigns/studies/ablation_5x11")
 OUTPUT_ROOT = Path("outputs/ablation_5x11")
-# Current Slurm ``OUT_ROOT`` for the adaptive-sigma ablation array; FES / convergence
-# plotting defaults here. ``submit_ablation_matrix.sh`` still defaults to OUTPUT_ROOT
-# unless overridden at submit time.
-ACTIVE_ABLATION_RUN_ROOT = Path("outputs/ablation_5x11_adaptive_sigma")
+# Run set 3 (AF3 Algorithm 18 on every arm): the Slurm ``OUT_ROOT`` default of
+# ``submit_ablation_matrix.sh`` in prod mode; FES / convergence plotting defaults
+# here. OUTPUT_ROOT is the historical module default that ``ablation_matrix.py``
+# cell decoding still reports; the submitter's ``OUT_ROOT`` overrides it.
+# Earlier run sets stay in place: ``ablation_5x11_adaptive_sigma`` (set 2) and
+# the ``ablation_5x11_adaptive_sigma_archive_*`` / ``ablation_5x11_of3p_legacy_*``
+# trees (set 1). See docs/outputs_layout.md.
+ACTIVE_ABLATION_RUN_ROOT = Path("outputs/ablation_5x11_af3")
 N_CELLS = len(TARGETS) * len(METHODS)
 DEFAULT_N_ROUNDS = 10_000
 DEFAULT_RESUME = "auto"

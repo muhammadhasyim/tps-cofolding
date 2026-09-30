@@ -112,8 +112,8 @@ def test_cv_umbrella_campaign_is_rejected() -> None:
         )
 
 
-def test_default_integrator_is_stochastic_heun() -> None:
-    assert DEFAULT_INTEGRATOR == "stochastic_heun"
+def test_default_integrator_is_algorithm_18() -> None:
+    assert DEFAULT_INTEGRATOR == "af3"
 
 
 def test_bias_method_composite_alias() -> None:

@@ -288,13 +288,18 @@ class ReplicaExchangeConfig:
         data: dict[str, Any],
         *,
         tilt_direction: str | None = None,
+        integrator: str | None = None,
     ) -> "ReplicaExchangeConfig":
+        from tps_cofolding.backends.af3.step import normalize_af3_direction
         from tps_cofolding.backends.boltz.stochastic_heun import (
             TILT_DIRECTION_BANDPASS,
             normalize_tilt_direction,
         )
+        from tps_cofolding.evaluation.tps.integrators import INTEGRATOR_AF3, canonical_integrator
 
-        direction = normalize_tilt_direction(tilt_direction)
+        integrator = canonical_integrator(integrator) if integrator is not None else None
+        af3 = integrator == INTEGRATOR_AF3
+        direction = normalize_af3_direction(tilt_direction) if af3 else normalize_tilt_direction(tilt_direction)
         raw = data.get("configs", data.get("replicas"))
         if raw is None:
             raise ValueError("replicas block requires 'configs' or 'replicas' list")
@@ -317,7 +322,7 @@ class ReplicaExchangeConfig:
             )
         if thermal:
             raw = [
-                _thermal_rung_to_internal(item, index=i, tilt_direction=direction)
+                _thermal_rung_to_internal(item, index=i, tilt_direction=direction, integrator=integrator)
                 for i, item in enumerate(raw)
             ]
             fixed_variance = all(
@@ -378,17 +383,24 @@ def _thermal_rung_to_internal(
     *,
     index: int,
     tilt_direction: str = "drift",
+    integrator: str | None = None,
 ) -> dict[str, Any]:
     """Rewrite one ``preset: thermal`` rung onto the internal ``(gamma, c)``.
 
-    Drift direction: ``score_scale = (1 + c^2 beta) / (2 c^2)`` makes the
-    sampler's shift ``c^2 score_scale - 1`` equal to ``(c^2 beta - 1) / 2``:
-    only the thermostat half of the reverse-SDE drift is scaled, which is what
-    reads ``T = 1 / beta`` for every ``c``.
+    Algorithm 18 (``af3``): the temperature knob is the noise scale,
+    ``c = 1 / sqrt(beta)`` with ``score_scale = beta`` so the mean shift
+    ``c^2 score_scale - 1`` vanishes; every harmonic mode then reads
+    ``T = T_native(a) / beta``. A rung may not set ``noise_scale`` itself.
+
+    Reverse SDE, drift direction: ``score_scale = (1 + c^2 beta) / (2 c^2)``
+    makes the sampler's shift ``c^2 score_scale - 1`` equal to
+    ``(c^2 beta - 1) / 2``: only the thermostat half of the drift is scaled,
+    which is what reads ``T = 1 / beta`` for every ``c``.
 
     Band-pass direction: the shift is ``-theta`` with
     ``(e^{2 theta} - 1) / (2 theta) = 1 / beta``, at fixed variance.
     """
+    from tps_cofolding.evaluation.tps.integrators import INTEGRATOR_AF3
     from tps_cofolding.evaluation.tps.tempering_theory import (
         bandpass_amplitude,
         thermal_drift_multiplier,
@@ -403,9 +415,20 @@ def _thermal_rung_to_internal(
             "and score_scale is derived from it",
         )
     beta = float(item.get("beta_scale", 1.0) if item.get("beta_scale") is not None else 1.0)
+    if beta <= 0.0:
+        raise ValueError(f"replica {index}: beta_scale must be positive; got {beta}")
     c = float(item.get("noise_scale", 1.0))
     out = dict(item)
     out["beta_scale"] = beta
+    if integrator == INTEGRATOR_AF3:
+        if item.get("noise_scale") is not None:
+            raise ValueError(
+                f"replica {index} sets noise_scale under replicas.preset: {THERMAL_PRESET} "
+                "on Algorithm 18, where the noise scale is the temperature knob; drop it",
+            )
+        out["noise_scale"] = 1.0 / math.sqrt(beta)
+        out["score_scale"] = beta
+        return out
     if tilt_direction == "bandpass":
         if abs(c - 1.0) > 1e-15:
             raise ValueError(
@@ -427,10 +450,22 @@ def replica_configs_from_campaign(cfg: dict[str, Any]) -> ReplicaExchangeConfig:
         raise ValueError("campaign config 'replicas' must be a mapping")
     # The direction belongs to the sampler, but it decides which shift a
     # thermal rung needs, so the ladder is parsed with it.
-    adjoint = cfg.get("adjoint_sde") or {}
-    return ReplicaExchangeConfig.from_dict(
-        block, tilt_direction=adjoint.get("tempering_direction"),
+    from tps_cofolding.backends.boltz.stochastic_heun import TILT_DIRECTIONS
+    from tps_cofolding.evaluation.tps.integrators import (
+        INTEGRATOR_STOCHASTIC_HEUN,
+        requested_integrator,
+        resolve_campaign_integrator,
     )
+
+    adjoint = cfg.get("adjoint_sde") or {}
+    direction = adjoint.get("tempering_direction")
+    integrator = resolve_campaign_integrator(cfg)
+    # A campaign that names no integrator but a reverse-SDE direction is parsed
+    # as the reverse-SDE ladder it describes; the kernel builder still refuses
+    # the pair if it runs Algorithm 18.
+    if requested_integrator(cfg) is None and direction is not None and str(direction).lower() in TILT_DIRECTIONS:
+        integrator = INTEGRATOR_STOCHASTIC_HEUN
+    return ReplicaExchangeConfig.from_dict(block, tilt_direction=direction, integrator=integrator)
 
 
 def resolve_tempering_params(

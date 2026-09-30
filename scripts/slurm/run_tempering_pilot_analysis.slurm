@@ -11,7 +11,12 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/slurm/tp_analysis_%j.out
 #
-# Thermometers and gate table of tempering pilot cells.
+# Thermometers and gate table of tempering pilot cells (Algorithm 18: noise
+# and tilt ladders, scripts/generate_tempering_pilot_campaigns.py).
+#
+# The cell manifest (pilot_manifest.json, written with the campaigns) is copied
+# to OUT_ROOT so that the report finds the knob, direction and gate of each
+# cell beside its outputs.
 #
 # For every cell of CELLS under OUT_ROOT that has a checkpoint:
 #   shell and structure thermometers (no model),
@@ -20,7 +25,8 @@
 # then the gate table of OUT_ROOT. A step that fails is reported and the rest
 # still run: a missing report leaves its gate "not measured".
 #
-# Env: OUT_ROOT, CELLS (space separated cell names; required), RUN_ROOT,
+# Env: OUT_ROOT, CELLS (space separated cell names; required), MANIFEST (the
+# campaigns' pilot_manifest.json; default: CODE_ROOT's), RUN_ROOT,
 # CODE_ROOT (see run_oneopes_campaign.slurm), PIXI_ENV (default),
 # SIGMA_PROBES ("0.3 1 3 10"), MAX_SAMPLES (64), STEIN_BATCH (8),
 # BETA_HOT (0.7), TARGET_KL (1.0), AMARO (1).
@@ -41,6 +47,7 @@ export TPS_COFOLDING_PIXI_ENV="${PIXI_ENV}"
 # shellcheck disable=SC2206
 PROBES=(${SIGMA_PROBES:-0.3 1 3 10})
 CAMPAIGNS="${CODE}/data/campaigns/studies/tempering_pilot"
+MANIFEST="${MANIFEST:-${CAMPAIGNS}/pilot_manifest.json}"
 
 export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 PYTHONUNBUFFERED=1
 # The AMARO checkpoint and torchmd-net live with the caches, not with the code.
@@ -54,11 +61,18 @@ echo "============================================================"
 echo "tempering pilot analysis  job=${SLURM_JOB_ID:-local}  host=$(hostname)  $(date)"
 echo "  OUT_ROOT=${OUT_ROOT}"
 echo "  CELLS=${CELLS}"
+echo "  MANIFEST=${MANIFEST}"
 echo "  ROOT=${ROOT}  CODE_ROOT=${CODE}"
 nvidia-smi || true
 echo "============================================================"
 
 failed=0
+mkdir -p "${OUT_ROOT}"
+if [[ -f "${MANIFEST}" ]]; then
+  cp -f "${MANIFEST}" "${OUT_ROOT}/pilot_manifest.json"
+else
+  echo "no manifest ${MANIFEST}; the report falls back to the cell names" >&2
+fi
 _step() {
   echo "--- $*"
   if ! "$@"; then

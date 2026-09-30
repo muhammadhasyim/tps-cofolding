@@ -32,7 +32,8 @@ case "${MODE}" in
   # the wrapper's N_ROUNDS would silently override the smoke preset and the
   # short run would become a 10,000-round one.
   prod)
-    OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11}"
+    # Run set 3 (AF3 Algorithm 18 on every arm) has its own root; sets 1 and 2 stay put.
+    OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11_af3}"
     N_ROUNDS="${N_ROUNDS:-10000}"
     RESUME="${RESUME:-auto}"
     ;;

@@ -1,26 +1,36 @@
 #!/usr/bin/env python
-"""Pilot campaigns that decide the noise floor and the tilt direction.
+"""Pilot campaigns of the Algorithm 18 study: which knob, which direction, which gate.
+
+The study samples with AF3 Algorithm 18 (``rollout.integrator: af3``) on every
+arm. Score tempering on it changes only the law of the noise injected on the
+noisy steps; the deterministic tail below 1 A is the sampler's own noise floor.
+There are two knobs:
+
+noise
+    ``replicas.preset: thermal``, ``beta_scale: beta``. The injected noise
+    scales as ``1 / sqrt(beta)``, so every harmonic mode reads ``T_rel = 1 /
+    beta``. The cost of a rung is extensive in the degrees of freedom.
+tilt
+    ``replicas.preset: score``, ``score_scale: 1 + s`` at fixed variance,
+    along ``adjoint_sde.tempering_direction`` (``prefix_velocity`` or
+    ``pre_noise_score``, which costs one more denoiser call per noisy step).
+
+Either can be restricted to noise levels sigma >= 3 A by a band gate.
 
 For each target this writes, under ``data/campaigns/studies/tempering_pilot``,
-one cell per (tilt direction, noise floor):
+one cell per (knob, direction, gate), each an unbiased ladder with no exchange
+(the ablation iid arm, dumped every round):
 
-``oneopes_<target>_pilot_<direction>_floor<floor>.yaml``
-    The ablation iid arm (no bias, full regeneration every round, no exchange)
-    turned into a thermal ladder: group 0 is the untempered base, the other
-    groups are temperature factors ``beta_scale`` (``T = T0 / beta_scale``).
-    With no bias and no exchange every rung draws independent paths from its
-    own law, so ``scripts/tempering_thermometer.py`` reads it directly.
+``oneopes_<slug>_pilot_af3_noise_nodir_<g0|g3>_all.yaml``
+    The base rung and the five noise rungs ``beta`` in 0.9 ... 0.5.
+``oneopes_<slug>_pilot_af3_tilt_<pv|pns>_<g0|g3>_all.yaml``
+    The base rung and the four tilt rungs ``s`` in -0.05 ... -0.3.
 
-``oneopes_chignolin_pilot_legacy_control.yaml``
-    The all-modes drift cell written the legacy way (``preset: score``, legacy
-    ramp with ``schedule_power: 0``). It has to read the same temperatures
-    as its thermal twin, from which it differs in the first step only, where
-    the legacy ramp is off. It controls the parametrization, not the old
-    sampler: both run the innovation placement.
-
-Each cell has its own base group because a campaign whose rungs are all
-untempered is routed to the churn kernel, not to stochastic Heun, and would
-not be a base rung for these ladders.
+``g0`` is no gate, ``g3`` a band gate at sigma = 3 A. With no bias and no
+exchange every rung draws independent paths from its own law, so
+``scripts/tempering_thermometer.py`` reads a cell directly and reads every
+rung of it. ``pilot_manifest.json`` beside the cells lists them for the
+report.
 
 The ablation YAMLs are read, never written, so running cells are unaffected.
 """
@@ -28,57 +38,71 @@ The ablation YAMLs are read, never written, so running cells are unaffected.
 from __future__ import annotations
 
 import argparse
-import copy
+import json
+import sys
 from pathlib import Path
 
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
+if str(REPO / "src") not in sys.path:
+    sys.path.insert(0, str(REPO / "src"))
+
+from tps_cofolding.evaluation.tps.stochastic_heun_ladder import af3_adjoint_block  # noqa: E402
+
 ABLATION = REPO / "data" / "campaigns" / "studies" / "ablation_5x11"
 OUT = REPO / "data" / "campaigns" / "studies" / "tempering_pilot"
+MANIFEST = "pilot_manifest.json"
 
-#: Temperature factors per target, base rung first. 1.25 is a cooling rung: it
-#: checks that the same knob runs through low-temperature sampling.
-TARGETS: dict[str, tuple[float, ...]] = {
-    "chignolin": (1.0, 1.25, 0.9, 0.8, 0.7, 0.6, 0.5),
-    "mek1_fzc": (1.0, 0.9, 0.8, 0.7, 0.6),
-}
-#: Walkers of a cell: the ablation budget of the target, which is what
-#: saturates a GPU. Rungs hold equal shares and the base rung the remainder.
+#: Targets, by the slug of their ablation cells.
+TARGETS: tuple[str, ...] = ("chignolin", "mek1_fzc")
+#: Walkers of a cell. Rungs hold equal shares and the base rung the remainder.
 TOTAL_WALKERS: dict[str, int] = {
-    "chignolin": 4292,
+    "chignolin": 148,
     "mek1_fzc": 148,
 }
 #: Rounds a cell is run for. Every round redraws every walker, so the
 #: structural thermometers pool ``ROUNDS`` times the walkers of a rung.
 ROUNDS = 8
-DIRECTIONS = ("drift", "bandpass")
-#: Noise floors in coordinate units; 0 heats every mode.
-FLOORS = (0.0, 0.1, 0.3, 1.0)
+#: Noise knob: temperature factors of the heated rungs (``T_rel = 1 / beta``).
+NOISE_BETAS: tuple[float, ...] = (0.9, 0.8, 0.7, 0.6, 0.5)
+#: Tilt knob: shifts ``s`` of the rungs, ``score_scale = 1 + s``.
+TILT_SHIFTS: tuple[float, ...] = (-0.05, -0.1, -0.2, -0.3)
+KNOBS = ("noise", "tilt")
+#: Tilt direction tag of a cell name, and what the YAML says.
+DIRECTIONS: dict[str, str] = {"pv": "prefix_velocity", "pns": "pre_noise_score"}
+#: Gate tag of a cell name, and the sigma below which the change is off.
+GATES: dict[str, float | None] = {"g0": None, "g3": 3.0}
 HEADER = (
     "# Auto-generated by scripts/generate_tempering_pilot_campaigns.py\n"
     "# {what}. Regenerate; do not hand-edit.\n"
 )
 
 
-def _floor_tag(floor: float) -> str:
-    return f"{floor:g}".replace(".", "p")
+def cell_name(slug: str, knob: str, direction_tag: str | None, gate: str) -> str:
+    """``oneopes_<slug>_pilot_af3_<knob>_<pv|pns|nodir>_<g0|g3>_all``."""
+    if knob not in KNOBS:
+        raise ValueError(f"knob must be one of {KNOBS}; got {knob!r}")
+    if gate not in GATES:
+        raise ValueError(f"gate must be one of {sorted(GATES)}; got {gate!r}")
+    if knob == "noise":
+        tag = "nodir"
+    elif direction_tag in DIRECTIONS:
+        tag = direction_tag
+    else:
+        raise ValueError(f"a tilt cell needs a direction in {sorted(DIRECTIONS)}; got {direction_tag!r}")
+    return f"oneopes_{slug}_pilot_af3_{knob}_{tag}_{gate}_all"
 
 
-def cell_name(target: str, direction: str, floor: float) -> str:
-    return f"oneopes_{target}_pilot_{direction}_floor{_floor_tag(floor)}"
-
-
-def control_name(target: str) -> str:
-    return f"oneopes_{target}_pilot_legacy_control"
-
-
-def _base_cell(target: str) -> dict:
+def _base_cell(slug: str) -> dict:
     """The ablation iid arm, dumped every round, with no occupancy logic."""
-    cfg = yaml.safe_load((ABLATION / f"oneopes_{target}_iid.yaml").read_text())
+    cfg = yaml.safe_load((ABLATION / f"oneopes_{slug}_iid.yaml").read_text())
     study = cfg["study"]
     study["reshuffle_prob"] = 1.0
     study["pcn_prob"] = 0.0
+    # Written out, not left to the default: the holder frame and the stored
+    # augmentation are what the ladder chains are proven at.
+    study["pcn"] = {**study.get("pcn", {}), "noise_frame": "holder", "augmentation": "keep"}
     # The per-step statistics are read from the last round's paths alone.
     study["checkpoint"] = {
         **study.get("checkpoint", {}), "interval_rounds": ROUNDS, "keep_last": 1,
@@ -91,87 +115,129 @@ def _base_cell(target: str) -> dict:
         "mmcif_walkers": 1,
     }
     study["occupancy_freeze"] = {**study.get("occupancy_freeze", {}), "enabled": False}
+    cfg["rollout"]["integrator"] = "af3"
     cfg["bias"]["method"] = "none"
     cfg["bias"]["params"] = {}
     return cfg
 
 
-def _rungs(target: str, kbt: float, key: str, values: tuple[float, ...]) -> list[dict]:
-    share = TOTAL_WALKERS[target] // len(values)
-    spare = TOTAL_WALKERS[target] - share * (len(values) - 1)
-    rungs: list[dict] = [{"kbt": kbt, "n_walkers": spare}]
-    for value in values[1:]:
+def _rungs(
+    total: int, kbt: float, key: str, values: tuple[float, ...], *, base: dict | None = None,
+) -> list[dict]:
+    """The base rung and one rung per value, in equal shares; the base takes the remainder."""
+    share = total // (len(values) + 1)
+    spare = total - share * len(values)
+    rungs: list[dict] = [{"kbt": kbt, **(base or {}), "n_walkers": spare}]
+    for value in values:
         rungs.append({"kbt": kbt, key: value, "n_walkers": share})
     return rungs
 
 
-def thermal_cell(target: str, direction: str, floor: float) -> dict:
-    cfg = _base_cell(target)
-    cfg["name"] = cell_name(target, direction, floor)
+def pilot_cell(slug: str, knob: str, direction_tag: str | None, gate: str) -> dict:
+    """One pilot campaign: ``knob`` ladder, tilt direction ``direction_tag``, gate ``gate``."""
+    cfg = _base_cell(slug)
+    cfg["name"] = cell_name(slug, knob, direction_tag, gate)
+    sigma_off = GATES[gate]
+    direction = "prefix_velocity" if knob == "noise" else DIRECTIONS[str(direction_tag)]
     adjoint = cfg["adjoint_sde"]
-    # A band gate replaces the legacy ramp; the two cannot share a config.
-    adjoint.pop("schedule_power", None)
+    adjoint.pop("tempering_gate", None)
     adjoint.pop("tempering_sigma_min", None)
-    adjoint["tilt_placement"] = "innovation"
-    adjoint["tempering_direction"] = direction
-    adjoint["tempering_gate"] = {"kind": "band", "sigma_off_below": float(floor)}
+    adjoint.update(af3_adjoint_block(direction=direction, sigma_off_below=sigma_off))
+    if sigma_off is not None:
+        # A band gate refuses a legacy ramp key, even at 0; Algorithm 18 has no
+        # ramp by default, so leaving the key out is the same sampler.
+        adjoint.pop("schedule_power", None)
     kbt = float(cfg["replicas"]["configs"][0]["kbt"])
+    total = TOTAL_WALKERS[slug]
+    if knob == "noise":
+        # A noise ladder has no direction to choose: the rungs carry no tilt.
+        adjoint.pop("tempering_direction")
+        preset = "thermal"
+        configs = _rungs(total, kbt, "beta_scale", NOISE_BETAS)
+    else:
+        preset = "score"
+        configs = _rungs(
+            total, kbt, "score_scale", tuple(round(1.0 + s, 6) for s in TILT_SHIFTS),
+            base={"score_scale": 1.0},
+        )
     cfg["replicas"] = {
-        "preset": "thermal",
+        "preset": preset,
         "mode": "mw",
         "bias_sharing": cfg["replicas"].get("bias_sharing", "global"),
         "exchange_interval": 0,
-        "configs": _rungs(target, kbt, "beta_scale", TARGETS[target]),
+        "configs": configs,
     }
     return cfg
 
 
-def legacy_control_cell(target: str) -> dict:
-    cfg = _base_cell(target)
-    cfg["name"] = control_name(target)
-    adjoint = cfg["adjoint_sde"]
-    adjoint["schedule_power"] = 0.0
-    adjoint["tilt_placement"] = "innovation"
-    kbt = float(cfg["replicas"]["configs"][0]["kbt"])
-    # Legacy drift multiplier of the thermal rung beta: (1 + beta) / 2.
-    scales = tuple(0.5 * (1.0 + beta) for beta in TARGETS[target])
-    cfg["replicas"] = {
-        "preset": "score",
-        "mode": "mw",
-        "bias_sharing": cfg["replicas"].get("bias_sharing", "global"),
-        "exchange_interval": 0,
-        "configs": _rungs(target, kbt, "score_scale", scales),
-    }
-    return cfg
+def all_cells() -> list[tuple[str, str, str | None, str]]:
+    """``(slug, knob, direction_tag, gate)`` of every cell, target by target."""
+    cells: list[tuple[str, str, str | None, str]] = []
+    for slug in TARGETS:
+        for gate in GATES:
+            cells.append((slug, "noise", None, gate))
+        for direction_tag in DIRECTIONS:
+            for gate in GATES:
+                cells.append((slug, "tilt", direction_tag, gate))
+    return cells
 
 
-def _write(path: Path, cfg: dict, what: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(HEADER.format(what=what) + yaml.safe_dump(cfg, sort_keys=False))
+def _what(slug: str, knob: str, direction_tag: str | None, gate: str) -> str:
+    sigma = GATES[gate]
+    where = "all noise levels" if sigma is None else f"sigma >= {sigma:g} A only"
+    if knob == "noise":
+        return f"Tempering pilot {slug}: noise knob, beta {list(NOISE_BETAS)}, {where}"
+    return (
+        f"Tempering pilot {slug}: tilt knob along {DIRECTIONS[str(direction_tag)]}, "
+        f"shifts {list(TILT_SHIFTS)}, {where}"
+    )
+
+
+def _yaml_path(out: Path, name: str) -> str:
+    path = out / f"{name}.yaml"
+    try:
+        return path.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args(argv)
-    for target in TARGETS:
-        for direction in DIRECTIONS:
-            for floor in FLOORS:
-                cfg = thermal_cell(target, direction, floor)
-                floor_text = "all modes" if floor == 0.0 else f"tilt off below sigma = {floor:g}"
-                _write(
-                    args.out / f"{cfg['name']}.yaml",
-                    cfg,
-                    f"Tempering pilot {target}: {direction} direction, {floor_text}",
-                )
-                print("wrote", cfg["name"])
-    control = legacy_control_cell("chignolin")
-    _write(
-        args.out / f"{control['name']}.yaml",
-        control,
-        "Tempering pilot chignolin: all-modes drift cell written as preset score",
-    )
-    print("wrote", control["name"])
+    args.out.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    for slug, knob, direction_tag, gate in all_cells():
+        cfg = pilot_cell(slug, knob, direction_tag, gate)
+        path = args.out / f"{cfg['name']}.yaml"
+        path.write_text(
+            HEADER.format(what=_what(slug, knob, direction_tag, gate))
+            + yaml.safe_dump(cfg, sort_keys=False),
+        )
+        rows.append(
+            {
+                "name": cfg["name"],
+                "target": slug,
+                "slug": slug,
+                "knob": knob,
+                "direction": None if knob == "noise" else DIRECTIONS[str(direction_tag)],
+                "gate": gate,
+                "sigma_off_below": GATES[gate],
+                "levels": list(NOISE_BETAS if knob == "noise" else TILT_SHIFTS),
+                "n_walkers": TOTAL_WALKERS[slug],
+                "yaml": _yaml_path(args.out, cfg["name"]),
+            },
+        )
+        print("wrote", cfg["name"])
+    # Cells of the old floor x direction matrix and its legacy control.
+    written = {row["name"] for row in rows}
+    for stale in sorted(args.out.glob("oneopes_*_pilot_*.yaml")):
+        if stale.stem not in written:
+            stale.unlink()
+            print("removed", stale.name)
+    manifest = {"n_rounds": ROUNDS, "cells": rows}
+    (args.out / MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
+    print("wrote", MANIFEST)
     return 0
 
 

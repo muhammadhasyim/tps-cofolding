@@ -521,7 +521,7 @@ def test_kernel_builder_threads_compile_flags_to_the_session(
     # And the study context records it, so a run's summary shows what it ran.
     assert context["compile_model"] is True
     assert context["inference_dtype"] == "torch.bfloat16"
-    assert context["integrator"] == "reverse_sde_euler"
+    assert context["integrator"] == "af3"
 
 
 # --- CUDA: the lever actually engaging ------------------------------------

@@ -13,6 +13,7 @@ import torch
 from tps_cofolding.backends.boltz.cv_factory import cv_names_require_topo_npz
 from tps_cofolding.backends.boltz.reverse_sde_sampler import validate_tempering_bound
 from tps_cofolding.evaluation.confidence_rescore import build_confidence_network_kwargs
+from tps_cofolding.evaluation.tps.integrators import AF3_INTEGRATOR_ALIASES, INTEGRATOR_AF3
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
 from tps_cofolding.physics.bias.cv_registry import (
@@ -167,9 +168,10 @@ def _sampler_objects(target: Any) -> list[Any]:
         if obj is None:
             continue
         found.append(obj)
-        sampler = getattr(obj, "_sde", None)
-        if sampler is not None:
-            found.append(sampler)
+        for attr in ("_sde", "_core"):
+            sampler = getattr(obj, attr, None)
+            if sampler is not None and sampler not in found:
+                found.append(sampler)
     return found
 
 
@@ -210,20 +212,41 @@ def refuse_unsupported_tempering(
         )
 
 
-def resolve_tempering_direction(campaign_cfg: dict[str, Any] | None) -> str:
-    """Return ``adjoint_sde.tempering_direction``, else ``drift``."""
-    from tps_cofolding.backends.boltz.stochastic_heun import normalize_tilt_direction
+def resolve_tempering_direction(
+    campaign_cfg: dict[str, Any] | None, *, integrator: str | None = None,
+) -> str:
+    """``adjoint_sde.tempering_direction`` for the sampler in use.
+
+    Algorithm 18 (``af3``) tilts along ``prefix_velocity`` (default) or
+    ``pre_noise_score``; the reverse-SDE kernels along ``drift`` (default) or
+    ``bandpass``. A direction of the other family is refused: it names a
+    quantity the sampler does not compute.
+    """
+    from tps_cofolding.backends.af3.step import AF3_TILT_DIRECTIONS, normalize_af3_direction
+    from tps_cofolding.backends.boltz.stochastic_heun import TILT_DIRECTIONS, normalize_tilt_direction
 
     adjoint = (campaign_cfg or {}).get("adjoint_sde") or {}
-    return normalize_tilt_direction(adjoint.get("tempering_direction"))
+    raw = adjoint.get("tempering_direction")
+    name = None if raw is None else str(raw).strip().lower()
+    if integrator == INTEGRATOR_AF3:
+        if name in TILT_DIRECTIONS:
+            raise ValueError(
+                f"tempering_direction {raw!r} belongs to the reverse-SDE kernels; on "
+                f"Algorithm 18 use one of {sorted(AF3_TILT_DIRECTIONS)}",
+            )
+        return normalize_af3_direction(name)
+    if name in AF3_TILT_DIRECTIONS:
+        raise ValueError(
+            f"tempering_direction {raw!r} belongs to Algorithm 18 (rollout.integrator: af3); "
+            f"the {integrator or 'reverse-SDE'} kernel takes one of {sorted(TILT_DIRECTIONS)}",
+        )
+    return normalize_tilt_direction(name)
 
 
 def apply_tempering_direction(direction: str, *targets: Any) -> None:
     """Hand the tilt direction to sampler cores, kernels, and wrapped kernels."""
     for target in targets:
-        for obj in (target, getattr(target, "inner", None)):
-            if obj is None:
-                continue
+        for obj in _sampler_objects(target):
             if hasattr(obj, "tempering_direction"):
                 obj.tempering_direction = direction
             if hasattr(obj, "_tempering_direction"):
@@ -310,15 +333,37 @@ def enable_tilt_recording(campaign_cfg: dict[str, Any] | None, *targets: Any) ->
         campaign_has_tempered_rungs(campaign_cfg)
         and resolve_pcn_noise_frame(campaign_cfg) == NOISE_FRAME_HOLDER
     )
+    shifts = campaign_has_shifted_rungs(campaign_cfg)
     for target in targets:
-        for obj in (target, getattr(target, "inner", None)):
-            if obj is None:
-                continue
+        for obj in _sampler_objects(target):
             if hasattr(obj, "record_tilt_direction"):
                 obj.record_tilt_direction = record
             if hasattr(obj, "_record_tilt_direction"):
                 obj._record_tilt_direction = record
+            # Algorithm 18 cores build a direction only when some rung shifts along it.
+            if hasattr(obj, "always_direction"):
+                obj.always_direction = bool(shifts)
     return record
+
+
+def campaign_has_shifted_rungs(campaign_cfg: dict[str, Any] | None) -> bool:
+    """Whether any rung of ``replicas.configs`` has a non-zero mean shift ``c^2 gamma - 1``.
+
+    A ``noise`` or ``thermal`` (Algorithm 18) rung scales the noise without a
+    shift; only such ladders can skip the tilt direction.
+    """
+    from tps_cofolding.evaluation.tps.replica_config import replica_configs_from_campaign
+    from tps_cofolding.physics.tilt import drift_shift_scale
+
+    try:
+        configs = replica_configs_from_campaign(campaign_cfg or {})
+    except Exception:  # noqa: BLE001 - a malformed block is reported by the real parser
+        return campaign_has_tempered_rungs(campaign_cfg)
+    for cfg in configs.replicas:
+        gamma, c = cfg.tempering_params
+        if abs(float(drift_shift_scale(score_scale=float(gamma), noise_scale=float(c)))) > 1e-15:
+            return True
+    return False
 
 
 def resolve_tempering_bounds(
@@ -676,21 +721,18 @@ def build_live_protenix_score_tempering_kernel(
 #: OF3p only ships the VE reverse-SDE Euler kernel. ``euler`` /
 #: ``reverse_sde`` are the aliases the Boltz builder accepts for the same
 #: integrator, kept here so one campaign YAML can name either backend.
-OF3P_SUPPORTED_INTEGRATORS = frozenset({"euler", "reverse_sde", "reverse_sde_euler"})
+OF3P_LEGACY_REVERSE_SDE_ALIASES = frozenset({"euler", "reverse_sde", "reverse_sde_euler"})
+OF3P_SUPPORTED_INTEGRATORS = OF3P_LEGACY_REVERSE_SDE_ALIASES | AF3_INTEGRATOR_ALIASES
 
 
 def resolve_of3p_integrator(campaign_cfg: dict[str, Any]) -> str:
-    """Validate the campaign's requested integrator for the OF3p path.
+    """The campaign's integrator on the OF3p path: ``af3`` (default) or the legacy reverse SDE.
 
     Reads ``rollout.integrator``, then ``system.integrator``, then
-    ``study.integrator``, matching the precedence
-    :func:`build_live_boltz_score_tempering_kernel` uses. Returns the
-    canonical ``"reverse_sde_euler"`` for every supported alias and raises on
-    anything else.
-
-    The OF3p path has always forced reverse-SDE Euler; the point of the check
-    is that a YAML asking for stochastic Heun now fails instead of running a
-    whole campaign on a base measure nobody selected.
+    ``study.integrator``. Algorithm 18 (``af3``) is OpenFold3's own sampler
+    and the one every arm of the study runs; ``reverse_sde_euler`` and its
+    aliases keep the VE Euler–Maruyama kernel of earlier OF3p runs. Stochastic
+    Heun exists only on the Boltz core and is refused here.
     """
     study = campaign_cfg.get("study") or {}
     sys_cfg = campaign_cfg.get("system") or {}
@@ -701,14 +743,16 @@ def resolve_of3p_integrator(campaign_cfg: dict[str, Any]) -> str:
         or study.get("integrator")
     )
     if requested is None:
-        return "reverse_sde_euler"
+        return INTEGRATOR_AF3
     name = str(requested).strip().lower()
-    if name not in OF3P_SUPPORTED_INTEGRATORS:
+    if name in AF3_INTEGRATOR_ALIASES:
+        return INTEGRATOR_AF3
+    if name not in OF3P_LEGACY_REVERSE_SDE_ALIASES:
         raise ValueError(
             f"integrator {name!r} is not available on the OF3p backend; "
             f"supported: {sorted(OF3P_SUPPORTED_INTEGRATORS)}. OF3p samples "
-            "with VE reverse-SDE Euler; stochastic Heun exists only on the "
-            "Boltz core.",
+            "with Algorithm 18 (af3) or the legacy VE reverse-SDE Euler; "
+            "stochastic Heun exists only on the Boltz core.",
         )
     return "reverse_sde_euler"
 
@@ -786,7 +830,7 @@ def build_live_of3p_score_tempering_kernel(
 
     accel_config = OF3pAccelConfig.from_campaign(campaign_cfg)
     cfg = {
-        "use_reverse_sde": True,
+        "use_reverse_sde": integrator != INTEGRATOR_AF3,
         "boltz_atom_keys": _boltz_keys_from_campaign(campaign_cfg),
         "num_recycles": int(study.get("num_recycles", 10)),
         "batch_cache_dir": study.get("of3p_batch_cache"),
@@ -817,7 +861,9 @@ def build_live_of3p_score_tempering_kernel(
     # Resolved here as well as in ``build_live_kernel_for_backend`` so the three
     # ramp knobs are read from one place. Idempotent: the campaign value wins if
     # present, otherwise the caller's already-resolved value flows through.
-    schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
+    schedule_power = resolve_schedule_power(
+        campaign_cfg, default=0.0 if integrator == INTEGRATOR_AF3 else schedule_power,
+    )
     sigma_tempering_max, sigma_tempering_min = resolve_tempering_bounds(campaign_cfg)
     for target in (kernel, getattr(kernel, "inner", None)):
         if target is None:
@@ -835,7 +881,7 @@ def build_live_of3p_score_tempering_kernel(
     enable_tilt_recording(campaign_cfg, kernel)
     tempering_gate = resolve_tempering_gate(campaign_cfg)
     apply_tempering_gate(tempering_gate, kernel)
-    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    tempering_direction = resolve_tempering_direction(campaign_cfg, integrator=integrator)
     apply_tempering_direction(tempering_direction, kernel)
     # Read the live wrapper rather than the config: the cache can be requested
     # and still not built (e.g. a loader path that bypasses it).
@@ -855,6 +901,11 @@ def build_live_of3p_score_tempering_kernel(
         "pcn_noise_frame": effective_pcn_noise_frame(campaign_cfg),
         "model_id": resolved_model,
         "backend": "of3p",
+        "sampler_params": (
+            session_core.af3_params.fingerprint_dict()
+            if integrator == INTEGRATOR_AF3 and hasattr(session_core, "af3_params")
+            else None
+        ),
         "compile_model": bool(accel_config.compile_model),
         "compile_mode": str(accel_config.compile_mode),
         "compile_batch_pad": accel_config.compile_batch_pad,
@@ -1070,13 +1121,28 @@ def build_live_boltz_kernel(
     yaml_path: Path,
     device: str,
     n_sde_steps: int | None = None,
-    integrator: str = "heun",
+    integrator: str | None = None,
     multiplicity: int = 1,
     seed: int | None = None,
 ) -> tuple[TPSForwardKernel, dict[str, Any]]:
-    """Build a :class:`BoltzHeunKernel` and session context from campaign YAML."""
+    """Build the untempered Boltz kernel: Algorithm 18 through the shared step.
+
+    The label written to the checkpoint is ``af3`` when the campaign asks for
+    it (or names no integrator) and ``heun_churn`` when it names one of the
+    Heun kernels: an untempered ladder always ran the churn branch, and that
+    branch is Algorithm 18 with the pre-noise score direction.
+    """
     from tps_cofolding.core.inference.boltz_eval_session import build_boltz_eval_session
     from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+    from tps_cofolding.evaluation.tps.integrators import (
+        INTEGRATOR_HEUN_CHURN,
+        resolve_campaign_integrator,
+    )
+
+    if integrator is None:
+        integrator = resolve_campaign_integrator(campaign_cfg)
+        if integrator != INTEGRATOR_AF3:
+            integrator = INTEGRATOR_HEUN_CHURN
 
     session = build_boltz_eval_session(
         yaml_path,
@@ -1094,11 +1160,18 @@ def build_live_boltz_kernel(
         if n_sde_steps is not None
         else min(diffusion_steps, rollout_steps)
     )
-    kernel = BoltzHeunKernel(session.bundle.core, n_steps=resolved_steps)
+    core = session.bundle.core
+    core.sampling_solver = "af3"
+    core.always_direction = False
+    if integrator == INTEGRATOR_AF3:
+        apply_tempering_direction(resolve_tempering_direction(campaign_cfg, integrator=INTEGRATOR_AF3), core)
+    kernel = BoltzHeunKernel(core, n_steps=resolved_steps, schedule_power=resolve_schedule_power(campaign_cfg, default=0.0))
     context = {
         "session": session,
         "integrator": integrator,
         "n_sde_steps": resolved_steps,
+        "sampler_params": core.af3_params.fingerprint_dict(),
+        "tempering_direction": core.tempering_direction,
     }
     return kernel, context
 
@@ -1187,19 +1260,22 @@ def build_live_boltz_score_tempering_kernel(
     schedule_power = resolve_schedule_power(campaign_cfg, default=schedule_power)
     sigma_min_stop = adjoint.get("schedule_sigma_min")
     sigma_tempering_max, sigma_tempering_min = resolve_tempering_bounds(campaign_cfg)
-    rollout = campaign_cfg.get("rollout") or {}
-    integrator_name = str(
-        rollout.get("integrator")
-        or sys_cfg.get("integrator")
-        or study.get("integrator")
-        or "stochastic_heun"
-    ).strip().lower()
-    use_karras_heun = integrator_name in {"heun", "heun_churn"}
-    use_stochastic_heun = integrator_name in {"stochastic_heun", "heun_sde"}
+    from tps_cofolding.evaluation.tps.integrators import (
+        INTEGRATOR_HEUN_CHURN,
+        INTEGRATOR_STOCHASTIC_HEUN,
+        resolve_campaign_integrator,
+    )
+
+    integrator_name = resolve_campaign_integrator(campaign_cfg)
+    use_af3 = integrator_name == INTEGRATOR_AF3
+    use_karras_heun = integrator_name == INTEGRATOR_HEUN_CHURN
+    use_stochastic_heun = integrator_name == INTEGRATOR_STOCHASTIC_HEUN
 
     tempering_gate = resolve_tempering_gate(campaign_cfg)
     apply_tempering_gate(tempering_gate, session.bundle.core)
-    tempering_direction = resolve_tempering_direction(campaign_cfg)
+    tempering_direction = resolve_tempering_direction(
+        campaign_cfg, integrator=INTEGRATOR_AF3 if use_af3 else integrator_name,
+    )
     apply_tempering_direction(tempering_direction, session.bundle.core)
     base_context = {
         "session": session,
@@ -1211,6 +1287,20 @@ def build_live_boltz_score_tempering_kernel(
         "model_id": resolved_model,
         "conditioning_id": getattr(perturbation, "conditioning_id", resolved_model),
     }
+
+    if use_af3:
+        from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
+
+        core = session.bundle.core
+        core.sampling_solver = "af3"
+        enable_tilt_recording(campaign_cfg, core)
+        # Algorithm 18 has its own noise floor: no ramp unless the campaign asks.
+        schedule_power = resolve_schedule_power(campaign_cfg, default=0.0)
+        base_context["schedule_power"] = float(schedule_power)
+        kernel = BoltzHeunKernel(core, n_steps=resolved_steps, schedule_power=float(schedule_power))
+        base_context["integrator"] = INTEGRATOR_AF3
+        base_context["sampler_params"] = core.af3_params.fingerprint_dict()
+        return kernel, base_context
 
     if use_karras_heun or use_stochastic_heun:
         from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel

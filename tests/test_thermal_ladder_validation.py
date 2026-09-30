@@ -192,3 +192,34 @@ def test_base_rung_agreement_needs_samples_and_matching_columns() -> None:
     ] is None
     with pytest.raises(ValueError, match="columns"):
         base_rung_agreement(np.zeros((5, 3)), np.zeros((5, 2)), names=("a", "b"))
+
+
+def test_predicted_acceptance_counts_the_variance_channel_of_a_noise_ladder() -> None:
+    """Rungs that differ in noise scale pay ``D/2 (rho - 1 - ln rho)`` per path too."""
+    import math
+
+    ladder = [
+        {"replica_idx": 0, "gamma": 1.0, "c": 1.0},
+        {"replica_idx": 1, "gamma": 1.0 / 1.0201, "c": 1.01},
+    ]
+    dof = {0: 3000.0 * 150, 1: 3000.0 * 150}  # total noisy dof per path
+    predicted = predicted_swap_acceptance(ladder, {0: 0.0, 1: 0.0}, noise_dof=dof)
+    rho = 1.01**2
+    kl = 0.5 * 3000.0 * 150 * (rho - 1.0 - math.log(rho))
+    assert predicted[(0, 1)]["kl"] == pytest.approx(kl, rel=1e-9)
+    assert 0.0 < predicted[(0, 1)]["acceptance"] < 1.0
+    # without the dof the variance channel cannot be priced: refuse rather than under-predict
+    with pytest.raises(ValueError, match="noise_dof"):
+        predicted_swap_acceptance(ladder, {0: 0.0, 1: 0.0})
+
+
+def test_rung_noise_dof_reads_the_recorded_path_dof() -> None:
+    from tps_cofolding.evaluation.tps.thermal_ladder_validation import rung_noise_dof
+
+    samples = [
+        {"replica_idx": 0, "path_noise_dof": 900.0},
+        {"replica_idx": 0, "path_noise_dof": 900.0},
+        {"replica_idx": 1, "path_noise_dof": 900.0},
+        {"replica_idx": 1},
+    ]
+    assert rung_noise_dof(samples) == {0: 900.0, 1: 900.0}

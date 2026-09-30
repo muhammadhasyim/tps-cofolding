@@ -18,6 +18,19 @@ therefore reads ``T = 1 / (2 gamma - 1)`` at ``c = 1``. Scaling only the
 thermostat half, ``shift = (c^2 beta - 1) / 2``, reads ``T = 1 / beta`` for
 every ``c``; ``c^2 = 1 / beta`` is the existing noise preset.
 
+Algorithm 18 (``integrator="af3"``) is the same story with a different map.
+Step ``k`` raises the noise to ``t_hat_k = sigma_k (1 + gamma_k)``, injects
+``eps_k ~ N(s d_k, c^2 tau_k^2)`` with ``tau_k^2 = lambda^2 (t_hat_k^2 - sigma_k^2)``
+(zero below ``gamma_min``), and takes one Euler step with step scale ``eta``.
+For a mode of variance ``a`` that is ``x_{k+1} = m_k (x_k + eps_k)`` with
+``m_k = 1 - eta (t_hat_k - sigma_{k+1}) t_hat_k / (a + t_hat_k^2)``, and the
+prefix-only directions are linear in ``x_k``: ``d_k = d_coef_k x_k``. The
+variance recursion ``V_hat = (1 + s d_coef)^2 V + c^2 tau^2``,
+``V' = m^2 V_hat`` is exact. The deterministic tail is one contraction shared
+by every rung, so the temperature is *relative*, ``T = V_n(rung) / V_n(base)``;
+the native sampler is itself cold and mode dependent, and its own
+``V_n(base) / a`` is reported as ``native_temperature``.
+
 Everything here is closed form or an exact linear recursion on a sigma
 ladder. Nothing calls a model, so the same functions price ladders, overlay
 theory on measured thermometers, and pin the samplers in tests.
@@ -28,8 +41,12 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
+
+from tps_cofolding.backends.af3.params import AF3Params, af3_schedule
 
 __all__ = [
+    "AF3_DIRECTIONS",
     "HarmonicModeResult",
     "TILT_DIRECTIONS",
     "TILT_PLACEMENTS",
@@ -47,7 +64,9 @@ __all__ = [
 
 TILT_DIRECTIONS = frozenset({"drift", "bandpass"})
 TILT_PLACEMENTS = frozenset({"innovation", "legacy_corrector"})
-_INTEGRATORS = frozenset({"stochastic_heun", "euler"})
+AF3_DIRECTIONS = frozenset({"prefix_velocity", "pre_noise_score"})
+_REVERSE_SDE_INTEGRATORS = frozenset({"stochastic_heun", "euler"})
+_INTEGRATORS = _REVERSE_SDE_INTEGRATORS | {"af3"}
 
 
 def _check_beta_c(beta: float, noise_scale: float) -> tuple[float, float]:
@@ -203,7 +222,15 @@ class HarmonicModeResult:
     path_quadratic :
         Rung-mean ``sum_k |d_k|^2 / q_k`` for this mode; dimensionless.
     shell_temperature :
-        ``V_k / (a + sigma_k^2)`` at the start of each step.
+        ``V_k / (a + sigma_k^2)`` at the start of each step. For Algorithm 18
+        this is the rung's shell over the base rung's, ``V_k / V_k(base)``.
+    native_temperature :
+        Algorithm 18 only: ``V_n(base) / a``, the temperature of the native
+        sampler itself (``temperature`` is then relative to it). ``None`` for
+        the reverse-SDE integrators.
+
+    For Algorithm 18 ``path_quadratic`` is the base rung's
+    ``sum_k d_coef_k^2 V_k / tau_k^2`` over the noisy steps.
     """
 
     temperature: float
@@ -211,6 +238,7 @@ class HarmonicModeResult:
     base_terminal_variance: float
     path_quadratic: float
     shell_temperature: tuple[float, ...]
+    native_temperature: float | None = None
 
 
 def _resolve_gate(gate: Sequence[float] | None, n_steps: int) -> list[float]:
@@ -222,6 +250,57 @@ def _resolve_gate(gate: Sequence[float] | None, n_steps: int) -> list[float]:
             f"gate has {len(values)} entries but the schedule has {n_steps} steps",
         )
     return values
+
+
+def _resolve_af3_gate(gate: Any, sigmas: Sequence[float]) -> list[float]:
+    """Per-step gate at ``sigma_k``: ``None``, a per-step sequence or ``.value(sigma)``."""
+    n_steps = len(sigmas) - 1
+    if gate is not None and hasattr(gate, "value"):
+        return [float(gate.value(float(sig))) for sig in sigmas[:n_steps]]
+    return _resolve_gate(gate, n_steps)
+
+
+def _carry_af3_mode(
+    schedule: Sequence[Any],
+    sigma_0: float,
+    a: float,
+    *,
+    shift: float,
+    noise_scale: float,
+    gate: Sequence[float],
+    direction: str,
+    eta: float,
+    base: Sequence[float] | None = None,
+) -> tuple[list[float], float]:
+    """Variances ``V_0 .. V_n`` of one mode through Algorithm 18, and ``Q``.
+
+    ``Q = sum_k d_coef_k^2 V_k / tau_k^2`` uses the ``V_k`` passed as ``base``
+    (the base rung's), else this run's own.
+    """
+    variance = float(sigma_0) ** 2
+    variances = [variance]
+    quadratic = 0.0
+    prev_coef_den = 0.0  # (a + t_hat_{k-1}^2) m_{k-1}
+    for k, step in enumerate(schedule):
+        t_hat, sig, sig_next = float(step.t_hat), float(step.sigma_tm), float(step.sigma_t)
+        tau2 = float(step.noise_var)
+        m = 1.0 - eta * (t_hat - sig_next) * t_hat / (a + t_hat * t_hat)
+        if tau2 > 0.0:
+            if direction == "pre_noise_score":
+                d_coef = -gate[k] * tau2 / (a + sig * sig)
+            elif k == 0:
+                d_coef = 0.0
+            else:
+                d_coef = -gate[k] * tau2 / prev_coef_den
+            v_base = variance if base is None else base[k]
+            quadratic += d_coef * d_coef * v_base / tau2
+            v_hat = (1.0 + shift * d_coef) ** 2 * variance + noise_scale * noise_scale * tau2
+        else:
+            v_hat = variance
+        variance = m * m * v_hat
+        variances.append(variance)
+        prev_coef_den = (a + t_hat * t_hat) * m
+    return variances, quadratic
 
 
 def _carry_mode(
@@ -275,16 +354,68 @@ def _carry_mode(
     return variance, quadratic, tuple(shell)
 
 
+def _check_direction(direction: str, integrator: str, params: AF3Params | None) -> None:
+    if integrator not in _INTEGRATORS:
+        raise ValueError(f"integrator must be one of {sorted(_INTEGRATORS)}; got {integrator!r}")
+    if integrator == "af3":
+        if direction not in AF3_DIRECTIONS:
+            raise ValueError(
+                f"integrator 'af3' takes direction in {sorted(AF3_DIRECTIONS)}; got {direction!r}",
+            )
+        return
+    if params is not None:
+        raise ValueError("params (Algorithm 18 hyperparameters) only apply to integrator='af3'")
+    if direction in AF3_DIRECTIONS:
+        raise ValueError(
+            f"direction {direction!r} is an Algorithm 18 direction; "
+            f"use integrator='af3' (integrator {integrator!r} takes {sorted(TILT_DIRECTIONS)})",
+        )
+    if direction not in TILT_DIRECTIONS:
+        raise ValueError(f"direction must be one of {sorted(TILT_DIRECTIONS)}; got {direction!r}")
+
+
+def _af3_mode_temperature(
+    sigmas: Sequence[float],
+    a: float,
+    *,
+    shift: float,
+    noise_scale: float,
+    gate: Any,
+    direction: str,
+    params: AF3Params,
+) -> HarmonicModeResult:
+    if len(sigmas) < 2:
+        raise ValueError("schedule needs at least two sigmas")
+    schedule = af3_schedule(params, sigmas)
+    gate_values = _resolve_af3_gate(gate, sigmas)
+    common = {"gate": gate_values, "direction": direction, "eta": float(params.eta)}
+    base_v, quadratic = _carry_af3_mode(
+        schedule, sigmas[0], a, shift=0.0, noise_scale=1.0, **common,
+    )
+    rung_v, _ = _carry_af3_mode(
+        schedule, sigmas[0], a, shift=shift, noise_scale=noise_scale, base=base_v, **common,
+    )
+    return HarmonicModeResult(
+        temperature=rung_v[-1] / base_v[-1],
+        terminal_variance=rung_v[-1],
+        base_terminal_variance=base_v[-1],
+        path_quadratic=quadratic,
+        shell_temperature=tuple(r / b for r, b in zip(rung_v[:-1], base_v[:-1])),
+        native_temperature=base_v[-1] / a,
+    )
+
+
 def harmonic_mode_temperature(
     sigmas: Sequence[float],
     mode_variance: float,
     *,
     shift: float,
     noise_scale: float = 1.0,
-    gate: Sequence[float] | None = None,
+    gate: Sequence[float] | Any | None = None,
     direction: str = "drift",
     placement: str = "innovation",
     integrator: str = "stochastic_heun",
+    params: AF3Params | None = None,
 ) -> HarmonicModeResult:
     """Exact variance recursion of one Gaussian mode through a tempered sampler.
 
@@ -302,24 +433,33 @@ def harmonic_mode_temperature(
         Rung noise scale ``c``.
     gate :
         Per-step gate ``c_k`` in ``[0, 1]``; ``None`` tilts every step.
+        Algorithm 18 also takes an object with ``value(sigma)`` (a
+        ``TemperingGate``), read at ``sigma_k``.
     direction :
         ``"drift"`` tilts along the predictor drift ``h v0``; ``"bandpass"``
-        along ``D(x, sigma_k) - D(x, sigma_{k+1})``.
+        along ``D(x, sigma_k) - D(x, sigma_{k+1})``. With ``integrator="af3"``
+        the directions are ``"prefix_velocity"`` and ``"pre_noise_score"``.
     placement :
         ``"innovation"`` passes the tilt through the Heun predictor;
         ``"legacy_corrector"`` adds it after the predictor.
     integrator :
-        ``"stochastic_heun"`` (sigma clock) or ``"euler"`` (variance clock).
+        ``"stochastic_heun"`` (sigma clock), ``"euler"`` (variance clock) or
+        ``"af3"`` (Algorithm 18; ``temperature`` is then relative to the native
+        sampler, see :class:`HarmonicModeResult`).
+    params :
+        Algorithm 18 hyperparameters (default Boltz-2); only with ``"af3"``.
     """
     a = float(mode_variance)
     if not math.isfinite(a) or a <= 0.0:
         raise ValueError(f"mode_variance must be finite and positive; got {mode_variance}")
-    if direction not in TILT_DIRECTIONS:
-        raise ValueError(f"direction must be one of {sorted(TILT_DIRECTIONS)}; got {direction!r}")
+    _check_direction(direction, integrator, params)
+    if integrator == "af3":
+        return _af3_mode_temperature(
+            sigmas, a, shift=float(shift), noise_scale=float(noise_scale),
+            gate=gate, direction=direction, params=params or AF3Params(),
+        )
     if placement not in TILT_PLACEMENTS:
         raise ValueError(f"placement must be one of {sorted(TILT_PLACEMENTS)}; got {placement!r}")
-    if integrator not in _INTEGRATORS:
-        raise ValueError(f"integrator must be one of {sorted(_INTEGRATORS)}; got {integrator!r}")
     n_steps = len(sigmas) - 1
     if n_steps < 1:
         raise ValueError("schedule needs at least two sigmas")
@@ -348,9 +488,10 @@ def predicted_path_quadratic(
     mode_variances: Sequence[float],
     sigmas: Sequence[float],
     *,
-    gate: Sequence[float] | None = None,
+    gate: Sequence[float] | Any | None = None,
     direction: str = "drift",
     integrator: str = "stochastic_heun",
+    params: AF3Params | None = None,
 ) -> float:
     """Base-rung ``Q = sum_k |d_k|^2 / q_k`` summed over harmonic modes.
 
@@ -359,7 +500,8 @@ def predicted_path_quadratic(
     """
     return sum(
         harmonic_mode_temperature(
-            sigmas, a, shift=0.0, gate=gate, direction=direction, integrator=integrator,
+            sigmas, a, shift=0.0, gate=gate, direction=direction,
+            integrator=integrator, params=params,
         ).path_quadratic
         for a in mode_variances
     )

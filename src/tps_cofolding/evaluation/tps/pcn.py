@@ -123,6 +123,14 @@ def forbid_guided_pcn(pcn_prob: float, opes_steer_lambda: float) -> None:
         )
 
 
+#: What a suffix move does with the stored SE(3) augmentation of the steps it
+#: replays (Algorithm 18 paths): ``keep`` reuses it, so ``rho = 1`` reproduces
+#: the path; ``redraw`` samples a new frame per step. Both are symmetric moves.
+AUGMENTATION_KEEP = "keep"
+AUGMENTATION_REDRAW = "redraw"
+PCN_AUGMENTATIONS = frozenset({AUGMENTATION_KEEP, AUGMENTATION_REDRAW})
+
+
 @dataclass(frozen=True)
 class PCNConfig:
     """Configuration for a global-rho pCN noise refresh.
@@ -144,11 +152,16 @@ class PCNConfig:
     rho: float = 0.8
     full_seed: bool = False
     noise_frame: str = NOISE_FRAME_HOLDER
+    augmentation: str = AUGMENTATION_KEEP
 
     def __post_init__(self) -> None:
         if not (0.0 <= float(self.rho) <= 1.0):
             raise ValueError(f"pcn.rho must be in [0, 1]; got {self.rho}")
         normalize_noise_frame(self.noise_frame)
+        if self.augmentation not in PCN_AUGMENTATIONS:
+            raise ValueError(
+                f"pcn.augmentation must be one of {sorted(PCN_AUGMENTATIONS)}; got {self.augmentation!r}",
+            )
 
 
 def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
@@ -171,7 +184,7 @@ def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
             + ". To restore a profile later, set delta_j = w_j * delta "
             "with one adapted scalar.",
         )
-    allowed = {"rho", "full_seed", "noise_frame"}
+    allowed = {"rho", "full_seed", "noise_frame", "augmentation"}
     extra = sorted(set(raw) - allowed)
     if extra:
         raise ValueError(f"unknown study.pcn keys: {extra}; allowed {sorted(allowed)}")
@@ -183,6 +196,7 @@ def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
             if "noise_frame" in raw
             else NOISE_FRAME_HOLDER
         ),
+        augmentation=str(raw.get("augmentation", AUGMENTATION_KEEP)).lower(),
     )
 
 

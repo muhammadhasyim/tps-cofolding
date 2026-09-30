@@ -84,8 +84,8 @@ def test_replica_subset_note() -> None:
     )
 
 
-def test_active_ablation_run_root_is_adaptive_sigma_tree() -> None:
-    assert ACTIVE_ABLATION_RUN_ROOT == Path("outputs/ablation_5x11_adaptive_sigma")
+def test_active_ablation_run_root_is_the_algorithm_18_tree() -> None:
+    assert ACTIVE_ABLATION_RUN_ROOT == Path("outputs/ablation_5x11_af3")
     assert OUTPUT_ROOT == Path("outputs/ablation_5x11")
 
 

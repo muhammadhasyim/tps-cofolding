@@ -983,6 +983,16 @@ def tps_step(
                     suffix_kwargs["guide_fn"] = guide_fn
             if step_eps_override is not None:
                 suffix_kwargs["step_eps_override"] = step_eps_override
+            if "guide_fn" not in suffix_kwargs:
+                from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_path
+
+                suffix_kwargs.update(
+                    af3_replay_for_path(
+                        kernel, current_path, k,
+                        score_scale=float(score_scale), noise_scale=float(noise_scale),
+                        keep_augmentation=(pcn_config is None or pcn_config.augmentation == "keep"),
+                    ),
+                )
             suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
             candidate = _splice_path(current_path, suffix, k)
             if current_sigmas is not None:

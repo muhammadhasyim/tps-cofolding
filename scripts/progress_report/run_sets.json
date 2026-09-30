@@ -1,0 +1,36 @@
+{
+  "sets": [
+    {
+      "key": "archive",
+      "label": "Earlier run (archived 27–28 Sep)",
+      "frozen": true,
+      "ablation_roots": [
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260927",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260928",
+        "outputs/ablation_5x11_of3p_legacy_20260927"
+      ],
+      "rnp_root": null,
+      "log_root": "outputs/ablation_5x11_adaptive_sigma",
+      "sampler": "mixed: stochastic Heun (composite), churn Euler η=1.5 (Boltz iid/OPES), reverse-SDE Euler (OF3p)",
+      "note": "Earlier run: same campaigns without pCN moves, archived on 27–28 Sep. Longer than the current run.",
+      "note_of3p": "Earlier run of the ConforNet cells: 32 walkers, no pCN moves, archived on 27 Sep. Not part of the 18-cell scope."
+    },
+    {
+      "key": "current",
+      "label": "Current run (pCN moves)",
+      "ablation_roots": ["outputs/ablation_5x11_adaptive_sigma", "outputs/ablation_5x11_adaptive_sigma_legacy_composite"],
+      "rnp_root": "outputs/rnp_duality",
+      "sampler": "churn Euler η=1.5 (Boltz-2 cells, recorded as 'heun'), reverse-SDE Euler (OpenFold3 cells); composed move schedule with pCN moves",
+      "note": "Current run: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep.",
+      "scope_labels": {"of3p_composite": "planned", "of3p_other": "out of scope", "chignolin": "restart queued"}
+    },
+    {
+      "key": "af3",
+      "label": "Run set 3 (Algorithm 18)",
+      "ablation_roots": ["outputs/ablation_5x11_af3"],
+      "rnp_root": "outputs/rnp_duality_af3",
+      "sampler": "AF3 Algorithm 18 on both backends",
+      "note": "Every cell rerun with the AF3 Algorithm 18 sampler, the same step on Boltz-2 and OpenFold3. The badge of each cell in the status matrix shows the sampler its checkpoints record."
+    }
+  ]
+}

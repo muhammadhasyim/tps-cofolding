@@ -1,0 +1,142 @@
+"""2-D FES and bootstrap error of the Runs N' Poses cells (read-only), in the page's format.
+
+One entry per complex; every run set that has an ``rnp_root`` with a CV dump adds a cell under its
+key. The view (axis range) of a complex is shared by its cells.
+"""
+from __future__ import annotations
+
+import json
+import zlib
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+from scripts.progress_report import fes2d as base
+from scripts.progress_report.common import CODE_ROOT, RNP_CELLS, RNP_METHOD, RNP_YAML_DIR, RunSet
+
+NB, N_BLOCKS, N_BOOT, SEED = 44, 10, 200, 11
+
+
+def cell_rng(name: str, set_key: str) -> np.random.Generator:
+    return np.random.default_rng([SEED, zlib.crc32(f"{name}/{set_key}".encode())])
+
+
+def _load(cell_dir: Path, name: str) -> dict[str, Any] | None:
+    dump_path = base._newest_cv_dump_json(cell_dir) if cell_dir.is_dir() else None
+    if dump_path is None:
+        return None
+    p4 = base._shoot_fes()
+    spec = base.fes_spec_from_campaign(CODE_ROOT / RNP_YAML_DIR / f"oneopes_{name}_{RNP_METHOD}.yaml")
+    dump = json.loads(dump_path.read_text(encoding="utf-8"))
+    rows = base.filter_replica_samples(dump.get("samples") or [])
+    per_group = str(dump.get("bias_sharing", "")).lower() == "per_group"
+    cap = 0 if per_group else base.DEFAULT_COMPOSITE_REPLICA_IDX_MAX
+    rows = p4.keep_replicas_upto(rows, max_idx=cap)
+    if not rows:
+        return None
+    logw = base.reweight_log_weights_pooled(
+        rows, burnin_fraction=float(spec.burnin), kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+        tempering_mode=dump.get("tempering_mode"), bias_scale_by_replica=p4.bias_scale_by_replica(dump) or None,
+    )
+    cv = np.array([r.cv for r in rows], dtype=np.float64)[:, [spec.ix, spec.iy]]
+    step = np.array([r.mc_step for r in rows], dtype=np.int64)
+    ok = np.isfinite(logw) & np.isfinite(cv).all(1)
+    if ok.sum() < 50:
+        return None
+    cv, step, lw = cv[ok], step[ok], logw[ok]
+    w = np.exp(lw - lw.max())
+    return {"cv": cv, "step": step, "w": w, "ess": float(w.sum() ** 2 / (w @ w)), "cv_x": spec.cv_x, "cv_y": spec.cv_y,
+            "lo": np.array([base.wquant(cv[:, k], w, 0.002) for k in range(2)]),
+            "hi": np.array([base.wquant(cv[:, k], w, 0.998) for k in range(2)])}
+
+
+def _cell(c: dict[str, Any], ex: np.ndarray, ey: np.ndarray, rng: np.random.Generator) -> tuple[dict[str, Any], str]:
+    cv, step, w = c["cv"], c["step"], c["w"]
+    edges = np.quantile(step, np.linspace(0, 1, N_BLOCKS + 1))
+    blk = np.clip(np.searchsorted(edges, step, side="right") - 1, 0, N_BLOCKS - 1)
+    H = np.zeros((N_BLOCKS, NB, NB))
+    Hx = np.zeros((N_BLOCKS, NB))
+    for b in range(N_BLOCKS):
+        m = blk == b
+        H[b], _, _ = np.histogram2d(cv[m, 0], cv[m, 1], bins=[ex, ey], weights=w[m])
+        Hx[b], _ = np.histogram(cv[m, 0], bins=ex, weights=w[m])
+    h, hx = H.sum(0), Hx.sum(0)
+    with np.errstate(divide="ignore"):
+        f = -np.log(h / h.max())
+        fx = -np.log(hx / hx.max())
+    f[~np.isfinite(f)] = np.nan
+    fx[~np.isfinite(fx)] = np.nan
+    w2, _, _ = np.histogram2d(cv[:, 0], cv[:, 1], bins=[ex, ey], weights=w * w)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        neff = np.where(w2 > 0, h * h / w2, 0.0)
+    ref = np.unravel_index(int(np.argmax(h)), h.shape)
+    refx = int(np.argmax(hx))
+    picks = rng.integers(0, N_BLOCKS, size=(N_BOOT, N_BLOCKS))
+    Fs, Fxs = np.full((N_BOOT, NB, NB), np.nan), np.full((N_BOOT, NB), np.nan)
+    for k in range(N_BOOT):
+        mult = np.bincount(picks[k], minlength=N_BLOCKS).astype(float)
+        hs = np.tensordot(mult, H, 1)
+        with np.errstate(divide="ignore"):
+            g = -np.log(hs)
+        g[~np.isfinite(g)] = np.nan
+        Fs[k] = g - g[ref]
+        hxs = np.tensordot(mult, Hx, 1)
+        with np.errstate(divide="ignore"):
+            gx = -np.log(hxs)
+        gx[~np.isfinite(gx)] = np.nan
+        Fxs[k] = gx - gx[refx]
+    sig = np.nanstd(Fs, axis=0)
+    sig[np.isfinite(Fs).mean(0) < 0.5] = np.nan
+    sigx = np.nanstd(Fxs, axis=0)
+    sigx[np.isfinite(Fxs).mean(0) < 0.5] = np.nan
+    ess = c["ess"]
+    out = {
+        "round": int(step.max()), "ess": round(ess / len(w), 4), "ess_total": round(ess, 1),
+        "f": [[None if np.isnan(f[i, j]) else round(float(f[i, j]), 1) for i in range(NB)] for j in range(NB)],
+        "s": [[None if np.isnan(sig[i, j]) else round(float(sig[i, j]), 2) for i in range(NB)] for j in range(NB)],
+        "ne": [[int(round(neff[i, j])) for i in range(NB)] for j in range(NB)],
+        "fx": [None if np.isnan(v) else round(float(v), 2) for v in fx],
+        "fx_s": [None if np.isnan(v) else round(float(v), 2) for v in sigx],
+    }
+    n2 = int(np.sum(np.isfinite(sig) & (2 * sig <= 1) & (neff >= 4)))
+    return out, f"round {int(step.max())} n {len(w)} ESS {round(ess, 1)} resolved(2σ) {n2}"
+
+
+def compute(
+    repo_root: Path,
+    run_sets: list[RunSet],
+    log: Callable[[str], None] = lambda s: print(s, flush=True),
+    rng_for: Callable[[str, str], np.random.Generator] = cell_rng,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name in RNP_CELLS:
+        loaded: dict[str, dict[str, Any]] = {}
+        for rs in run_sets:
+            if not rs.rnp_root:
+                continue
+            try:
+                got = _load(repo_root / rs.rnp_root / name / RNP_METHOD, name)
+            except Exception as exc:  # noqa: BLE001
+                log(f"skip {rs.rnp_root}/{name}: {type(exc).__name__}: {exc}")
+                got = None
+            if got is None:
+                log(f"{name} [{rs.key}] no dump")
+                continue
+            loaded[rs.key] = got
+        if not loaded:
+            continue
+        lo = np.min([c["lo"] for c in loaded.values()], axis=0)
+        hi = np.max([c["hi"] for c in loaded.values()], axis=0)
+        pad = 0.08 * (hi - lo)
+        lo, hi = np.maximum(lo - pad, [0.0, 0.0]), hi + pad
+        ex, ey = np.linspace(lo[0], hi[0], NB + 1), np.linspace(lo[1], hi[1], NB + 1)
+        any_cell = next(iter(loaded.values()))
+        entry = {"cv_x": any_cell["cv_x"], "cv_y": any_cell["cv_y"], "x": [float(lo[0]), float(hi[0])],
+                 "y": [float(lo[1]), float(hi[1])], "nb": NB, "cells": {}}
+        for set_key, c in loaded.items():
+            cell, msg = _cell(c, ex, ey, rng_for(name, set_key))
+            entry["cells"][set_key] = {RNP_METHOD: cell}
+            log(f"{name} [{set_key}] {msg} view {lo} {hi} {c['cv_x']} {c['cv_y']}")
+        result[name] = entry
+    return result

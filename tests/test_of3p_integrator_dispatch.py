@@ -24,8 +24,8 @@ def _cfg(integrator: str | None, *, key: str = "rollout") -> dict:
     return {key: {"integrator": integrator}}
 
 
-def test_absent_integrator_defaults_to_reverse_sde_euler() -> None:
-    assert resolve_of3p_integrator({}) == "reverse_sde_euler"
+def test_absent_integrator_defaults_to_algorithm_18() -> None:
+    assert resolve_of3p_integrator({}) == "af3"
 
 
 @pytest.mark.parametrize("name", ["euler", "reverse_sde", "reverse_sde_euler"])
