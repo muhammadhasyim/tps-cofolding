@@ -27,6 +27,13 @@ how to measure it on a run, and how to pick a ladder. Formulas are in
 `evaluation/tps/tempering_theory.py`; every number in a table below is that
 module evaluated on the 200-step Boltz-2 schedule unless it says *measured*.
 
+**Sections 1–10 describe tempering on the reverse-SDE (stochastic-Heun)
+kernel.** Since 30 Sep 2026 every arm of the study samples with the native
+AF3 Algorithm 18 sampler instead (`rollout.integrator: af3`, the default), on
+which the same rung keys mean something else: section 12 is the chapter to
+read for the runs that matter now. The reverse-SDE chapters stay for the
+runs that were made with it.
+
 ## 1. Where the law comes from
 
 In the variance clock \(\tau=\sigma^2\) the reverse SDE the samplers integrate
@@ -452,6 +459,7 @@ direction in bfloat16.
 | what | where |
 |---|---|
 | harmonic theory, growth laws | `src/tps_cofolding/evaluation/tps/tempering_theory.py` |
+| Algorithm 18 step, schedule, augmentation, prefix velocity | `src/tps_cofolding/backends/af3/` (`params.py`, `augmentation.py`, `step.py`, `segment.py`), `src/tps_cofolding/evaluation/tps/af3_kernel.py`, `af3_replay.py`, `integrators.py` |
 | innovation-space Heun step, tilt direction | `src/tps_cofolding/backends/boltz/stochastic_heun.py`, `gpu_core.py` |
 | gate | `src/tps_cofolding/backends/boltz/reverse_sde_sampler.py` (`TemperingGate`) |
 | thermal preset | `src/tps_cofolding/evaluation/tps/replica_config.py` |
@@ -460,3 +468,152 @@ direction in bfloat16.
 | pilot campaigns, launcher, gates | `scripts/generate_tempering_pilot_campaigns.py`, `scripts/slurm/submit_tempering_pilot.sh`, `src/tps_cofolding/evaluation/tps/tempering_pilot.py`, `scripts/tempering_pilot_report.py` |
 | ladder planner and emitter | `src/tps_cofolding/evaluation/tps/tempering_ladder.py`, `stochastic_heun_ladder.py` |
 | validation | `scripts/generate_thermal_ladder_campaigns.py`, `scripts/thermal_ladder_validation_report.py`, `src/tps_cofolding/evaluation/tps/thermal_ladder_validation.py` |
+
+## 12. Algorithm 18: the same knobs on the native sampler
+
+Boltz-2 and OpenFold3 both sample with AF3 Algorithm 18. One step from
+\(\sigma_k\) to \(\sigma_{k+1}\): a random rigid motion, a noise injection up
+to \(\hat t_k = \sigma_k(1+\gamma_0)\) while \(\sigma_{k+1} > \gamma_{\min}=1\) Å
+(none below), one denoiser call at \(\hat t_k\), and a single Euler step with
+\(\eta = 1.5\):
+
+\[
+\hat x = x + \varepsilon,\quad \varepsilon\sim\mathcal N(0,\tau_k^2 I),\quad
+\tau_k^2 = \lambda^2(\hat t_k^2-\sigma_k^2),\qquad
+x_{k+1} = \hat x + \eta\,\frac{\sigma_{k+1}-\hat t_k}{\hat t_k}\big(\hat x - D(\hat x,\hat t_k)\big).
+\]
+
+\(\gamma_0 = 0.8\), \(\lambda = 1.003\), \(\eta = 1.5\), \(\rho = 7\), 200
+steps on both models; Boltz-2 additionally aligns \(\hat x\) rigidly onto
+\(D(\hat x)\) before the Euler step and uses \(\sigma_{\min} = 10^{-4}\cdot 16\)
+Å, OpenFold3 does not align and uses \(4\times10^{-4}\cdot 16\) Å. Those two
+details stay native per model and are part of the checkpoint fingerprint
+(`sampler_params`). One implementation serves both backends:
+`src/tps_cofolding/backends/af3/`.
+
+### 12.1 What can be tempered
+
+\(\eta\) sits *inside* the update map, so two values of \(\eta\) are two
+different maps and no path weight relates them; the last ~46 steps inject no
+noise at all, so two step scales produce mutually singular path measures.
+Tempering by `step_scale` is out.
+
+What is exact is a rung that changes only the *law of the injected noise* on
+the noisy steps, with \(\eta,\gamma_0,\lambda\) and the schedule shared:
+
+\[
+\varepsilon_k \sim \mathcal N\!\big(s\,d_k,\; c^2\tau_k^2 I\big),
+\qquad d_k \text{ a function of the path prefix only.}
+\]
+
+Every rung then pushes its noise through the same map, the Jacobians cancel,
+and the path density ratio is the product of Gaussian ratios of section 4,
+\(\log W = D\log c + \tfrac12(c^{-2}-1)E - (s/c^2)L + \tfrac12(s^2/c^2)Q\),
+from the statistics the step records. The deterministic tail is identical on
+every rung: it is the noise floor, built in, at 1 Å.
+
+Two prefix-only directions are implemented (`adjoint_sde.tempering_direction`):
+
+| direction | \(d_k\) | extra denoiser calls |
+|---|---|---|
+| `prefix_velocity` (default) | \(\tau_k^2\,u_{k-1}R_k\), \(u_{k-1} = (D_{k-1}-\hat x_{k-1})/\hat t_{k-1}^2\) carried into this step's frame; \(d_0 = 0\) | none |
+| `pre_noise_score` | \(\tau_k^2\,(D(x_k,\sigma_k)-x_k)/\sigma_k^2\) | one per noisy step |
+
+A suffix regenerated from step \(k\) (a shooting or pCN move) replays the
+stored rigid motions (`study.pcn.augmentation: keep`, the default) and
+rebuilds \(u_{k-1}\) with one denoiser call, checking that the replayed step
+lands on the stored coordinates.
+
+### 12.2 The two knobs and their temperature law
+
+For a harmonic mode of variance \(a\) the exact denoiser is
+\(D = a x/(a+\sigma^2)\) and a step is a rescaling
+\(x_{k+1} = m_k(x_k+\varepsilon_k)\) with
+\(m_k = 1-\eta(\hat t_k-\sigma_{k+1})\hat t_k/(a+\hat t_k^2)\). The variance
+recursion (`harmonic_mode_temperature(..., integrator="af3")`) is
+
+\[
+\hat V_k = (1+s\,\delta_k)^2 V_k + c^2\tau_k^2,\qquad V_{k+1} = m_k^2 \hat V_k,
+\]
+
+with \(\delta_k = -\tau_k^2/(a+\sigma_k^2)\) for `pre_noise_score` and
+\(\delta_k = -\tau_k^2/\big((a+\hat t_{k-1}^2)m_{k-1}\big)\) for
+`prefix_velocity`. The native sampler is not at any one temperature: at
+\(\eta=1.5\) a 10 Å mode ends near \(T\approx0.4\) of the data variance, a
+0.1 Å mode near \(0.015\). So every reading on this sampler is **relative**,
+\(T_{\rm rel} = V_n(\text{rung})/V_n(\text{base})\).
+
+| key | rung | \((\gamma, c)\) handed to the sampler | shift \(s = c^2\gamma-1\) | temperature |
+|---|---|---|---|---|
+| `preset: thermal`, `beta_scale: β` | noise knob | \((\beta, 1/\sqrt\beta)\) | 0 | \(T_{\rm rel} = 1/\beta\) for *every* mode, tail included (checked to \(10^{-6}\)) |
+| `preset: score`, `score_scale: γ` | tilt knob | \((\gamma, 1)\) | \(\gamma-1\) | mode-dependent; read it with the thermometers |
+
+The noise knob is the clean thermal law the user asked for, relative to the
+sampler everybody runs. Its cost is the variance channel of the KL,
+\(\tfrac12 D(\rho-1-\ln\rho)\) per path with \(\rho = c_i^2/c_j^2\) and
+\(D\) the noisy degrees of freedom of a path (\(3n\) per noisy step): at
+\(d\approx10^4\) and 150 noisy steps, one nat per rung allows
+\(\Delta\ln c\approx 7\times10^{-4}\), several hundred rungs to reach
+\(T_{\rm rel} = 1.44\). The tilt knob costs \(\tfrac12\Delta s^2 Q\) with
+\(Q\) the measured path quadratic, independent of \(d\), but it is not one
+temperature. The pilot measures both (`scripts/generate_tempering_pilot_campaigns.py`).
+
+Ladder blocks: `af3_noise_ladder_replica_block` (geometric in \(c\), each
+pair at the target KL) and `af3_tilt_ladder_replica_block` (shifts spaced by
+\(\sqrt{2\,\mathrm{KL}/Q}\)) in `stochastic_heun_ladder.py`;
+`af3_adjoint_block` writes the direction and an optional band gate. The
+swap-acceptance prediction of the validation report counts the variance
+channel.
+
+### 12.3 Thermometers and gates on this sampler
+
+Free, from the recorded statistics: the injected noise scale
+\(\hat c = \sqrt{(E - s^2Q)/D}\) per step and band (the bookkeeping check of a
+noise rung; the base rung must read 1 within \(\sqrt{2/D}\)); the shell ratio
+\(|d_k|^2/\tau_k^2\) and the virial \((\hat x-\bar x)\cdot(\hat x - D)/\hat t^2\),
+both rung over base per band, against the recursion above. From structures:
+mode variances and the Stein ratio against the per-mode \(T_{\rm rel}(a)\);
+lDDT to the base medoid and bond/angle variances as before. On this sampler
+there is no floor to exempt stiff modes: the noise knob heats bonds by the
+same \(1/\beta\), so the stiff-geometry gate is judged in every cell.
+
+### 12.4 YAML
+
+```yaml
+rollout:
+  integrator: af3                 # default; heun_churn / stochastic_heun / reverse_sde_euler name the old kernels
+adjoint_sde:
+  tempering_direction: prefix_velocity   # or pre_noise_score
+  schedule_power: 0.0             # no ramp; the tail is the floor
+  tempering_gate: {kind: band, sigma_off_below: 3.0}   # optional
+study:
+  pcn: {rho: 0.8, noise_frame: holder, augmentation: keep}
+replicas:
+  preset: thermal                 # noise knob: T_rel = 1/beta_scale
+  mode: mw
+  configs:
+    - {kbt: 2.5, beta_scale: 1.0, n_walkers: 138}
+    - {kbt: 2.5, beta_scale: 0.9}
+```
+
+Fingerprinted: `kernel_integrator`, `sampler_params`, `tempering_direction`,
+`tempering_gate`, `pcn_noise_frame`, `pcn_augmentation`. A checkpoint made by
+another kernel loads for analysis and refuses to resume under `af3`, naming
+`rollout.integrator` and the value to set. `drift`/`bandpass` are refused on
+`af3`, and the `af3` direction names on the reverse-SDE kernels.
+
+### 12.5 What has been checked
+
+On the Gaussian mock, without a GPU: the shared step reproduces the churn
+branch bitwise (the sampler the Boltz-2 iid/OPES arms ran) and the OF3p core
+gives the same path as the Boltz core for the same draws; stored draws and
+rigid motions replay a path, and the holder-rung conversion replays it on
+another rung; the recorded statistics give the exact Gaussian ratio between
+rungs; the recursion matches the kernel to 0.03% in \(T_{\rm rel}\) and 0.06%
+in \(Q\); a three-rung chain through the production batched pCN and swap
+moves keeps every rung's second moment within 4% for the noise ladder and
+the tilt ladder, both directions, with kept and redrawn rigid motions.
+
+Not yet measured on the real network: the size of \(Q\) for either direction,
+whether the noise knob's bond heating is acceptable (P3), and the number of
+rungs either knob needs. That is the af3 pilot.
