@@ -128,6 +128,49 @@ def _ligand_symmetries(code: str, names: Sequence[str], max_perms: int) -> np.nd
     return np.stack([ident, *perms]) if perms else ident[None, :]
 
 
+#: Share of the overlapping residues whose names must agree for a numbering match.
+_NUMBERING_MATCH_FRACTION = 0.9
+
+
+def _match_chain_numbering(
+    live_chain: str,
+    live_res: dict[int, str],
+    xtal_chains: dict[str, dict[int, tuple[str, dict[str, np.ndarray]]]],
+    crystal_cif: str | Path,
+) -> tuple[str, int]:
+    """The crystal chain and offset (``label_seq - live resseq``) that reproduce a live chain.
+
+    A crystal entity often carries residues the sampled construct does not (a
+    tag, a longer terminus), so ``label_seq_id`` runs ahead of the live index.
+    The offset is chosen by residue-name agreement over the overlap; a live
+    chain no crystal chain reproduces is refused rather than paired atom by
+    atom with the wrong residues.
+    """
+    best: tuple[int, str, int] | None = None
+    for chain_name, residues in xtal_chains.items():
+        offsets = {
+            label_seq - resseq for label_seq in residues for resseq in live_res
+        }
+        for offset in offsets:
+            matched = sum(
+                1 for label_seq, (name, _atoms) in residues.items()
+                if live_res.get(label_seq - offset) == name
+            )
+            overlap = sum(1 for label_seq in residues if (label_seq - offset) in live_res)
+            if overlap == 0 or matched < _NUMBERING_MATCH_FRACTION * overlap:
+                continue
+            key = (matched, chain_name, -abs(offset))
+            if best is None or key > best:
+                best = key
+    if best is None:
+        raise ValueError(
+            f"{crystal_cif}: no receptor chain reproduces the residue names of live "
+            f"chain {live_chain!r} at any numbering offset",
+        )
+    _matched, chain_name, neg_offset = best
+    return chain_name, -neg_offset
+
+
 def build_xtal_reference(
     table: LiveAtomTable,
     crystal_cif: str | Path,
@@ -155,7 +198,8 @@ def build_xtal_reference(
     st.setup_entities()
     st.remove_alternative_conformations()
     st.remove_hydrogens()
-    prot_xyz: dict[tuple[int, str], np.ndarray] = {}
+    # Crystal receptor residues per chain: label_seq -> (residue name, atom -> xyz).
+    xtal_chains: dict[str, dict[int, tuple[str, dict[str, np.ndarray]]]] = {}
     lig_xyz: dict[str, np.ndarray] = {}
     for ch in st[0]:
         for res in ch:
@@ -174,10 +218,26 @@ def build_xtal_reference(
                     continue
                 if not res.label_seq:
                     continue
-                for a in res:
-                    prot_xyz[(int(res.label_seq), a.name.upper())] = np.asarray(a.pos.tolist())
+                xtal_chains.setdefault(ch.name, {})[int(res.label_seq)] = (
+                    res.name.upper(),
+                    {a.name.upper(): np.asarray(a.pos.tolist()) for a in res},
+                )
     if not lig_xyz:
         raise ValueError(f"{crystal_cif}: no {ligand_code} ligand")
+
+    # Live receptor residues per chain, then the crystal chain and numbering
+    # offset that reproduce each live chain's residue names.
+    live_chains: dict[str, dict[int, str]] = {}
+    for i in np.flatnonzero(table.is_protein):
+        live_chains.setdefault(str(table.chain[i]), {})[int(table.resseq[i])] = str(table.res_name[i]).upper()
+    residue_offset: dict[str, int] = {}
+    prot_xyz: dict[tuple[str, int, str], np.ndarray] = {}
+    for live_chain, live_res in live_chains.items():
+        chain_name, offset = _match_chain_numbering(live_chain, live_res, xtal_chains, crystal_cif)
+        residue_offset[live_chain] = offset
+        for label_seq, (_name, atoms) in xtal_chains[chain_name].items():
+            for aname, xyz in atoms.items():
+                prot_xyz[(live_chain, label_seq - offset, aname)] = xyz
 
     lig_slots = [
         int(i) for i in np.flatnonzero(table.is_ligand & (table.res_name == ligand_code.upper()))
@@ -191,7 +251,7 @@ def build_xtal_reference(
 
     prot_idx, prot_ref = [], []
     for i in np.flatnonzero(table.is_protein):
-        key = (int(table.resseq[i]), str(table.atom_name[i]))
+        key = (str(table.chain[i]), int(table.resseq[i]), str(table.atom_name[i]).upper())
         if key in prot_xyz:
             prot_idx.append(int(i))
             prot_ref.append(prot_xyz[key])
@@ -228,6 +288,7 @@ def build_xtal_reference(
         "protein_heavy_resolved": int(prot_idx.size),
         "binding_site_residues": sorted(site_res),
         "binding_site_radius": radius,
+        "residue_offset": residue_offset,
         "pli_receptor_atoms_within_6A": int((d < LDDT_PLI_RADIUS).sum()),
     }
     return ref, summary
