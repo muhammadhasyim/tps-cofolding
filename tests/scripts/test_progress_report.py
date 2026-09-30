@@ -1,0 +1,222 @@
+"""Progress-report pipeline on a tiny synthetic run root: config, cell state, sampler labels, page build.
+
+Nothing here touches the real outputs or runs the FES passes; the builder is called with
+``skip_convergence`` and ``skip_fes``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+_REPO = Path(__file__).resolve().parents[2]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from scripts.progress_report import build_progress_report as bpr  # noqa: E402
+from scripts.progress_report import cell_state  # noqa: E402
+from scripts.progress_report.check_page import check  # noqa: E402
+from scripts.progress_report.common import (  # noqa: E402
+    DEFAULT_RUN_SETS,
+    load_run_sets,
+    sampler_info,
+    set_started,
+)
+
+FIXTURE_ROOT = "outputs/fixture_ablation"
+
+
+def _write_cell(
+    repo: Path,
+    root: str,
+    target: str = "mek1",
+    method: str = "iid",
+    integrator: str | None = "heun",
+    params: dict | None = None,
+    round_: int = 250,
+    age_s: float = 0.0,
+) -> Path:
+    cell = repo / root / target / method
+    ck = cell / "checkpoints" / "step_000000000250-abc"
+    ck.mkdir(parents=True)
+    compat: dict = {"kernel_integrator": integrator}
+    if params is not None:
+        compat["sampler_params"] = params
+    (ck / "manifest.json").write_text(json.dumps({"compatibility": compat}))
+    occ = cell / "occupancy.json"
+    occ.write_text(json.dumps({"completed_round": round_, "frozen": False}))
+    if age_s:
+        t = time.time() - age_s
+        import os
+
+        os.utime(occ, (t, t))
+    return cell
+
+
+def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
+    sets = [
+        {"key": "fix", "label": "Fixture run", "ablation_roots": [FIXTURE_ROOT], "rnp_root": None, "sampler": "churn Euler", "note": "fixture"},
+        {"key": "later", "label": "Later run", "ablation_roots": ["outputs/does_not_exist"], "rnp_root": "outputs/also_missing", "sampler": "AF3 Algorithm 18"},
+    ] + (extra_sets or [])
+    p = tmp_path / "run_sets.json"
+    p.write_text(json.dumps({"sets": sets}))
+    return p
+
+
+def test_shipped_config_loads_and_lists_three_sets():
+    sets = load_run_sets(DEFAULT_RUN_SETS)
+    assert [s.key for s in sets] == ["archive", "current", "af3"]
+    by = {s.key: s for s in sets}
+    assert len(by["archive"].ablation_roots) == 3 and by["archive"].rnp_root is None
+    assert by["current"].rnp_root == "outputs/rnp_duality"
+    assert by["af3"].ablation_roots == ("outputs/ablation_5x11_af3",) and by["af3"].rnp_root == "outputs/rnp_duality_af3"
+    assert all(s.sampler for s in sets)
+
+
+def test_only_filter_and_unknown_key(tmp_path):
+    cfg = _config(tmp_path)
+    assert [s.key for s in load_run_sets(cfg, ["later"])] == ["later"]
+    with pytest.raises(ValueError):
+        load_run_sets(cfg, ["nope"])
+
+
+@pytest.mark.parametrize(
+    ("integrator", "params", "label"),
+    [
+        ("heun", None, "churn Euler · η 1.5"),
+        ("heun_churn", None, "churn Heun"),
+        ("stochastic_heun", None, "stoch. Heun"),
+        ("reverse_sde_euler", None, "rev-SDE Euler"),
+        ("af3", {"align_to_denoised": True, "eta": 1.5}, "AF3 · align on · η 1.5"),
+        ("af3", {"align_to_denoised": False, "eta": 1.0}, "AF3 · align off · η 1"),
+        ("something_new", None, "something_new"),
+    ],
+)
+def test_sampler_labels(integrator, params, label):
+    assert sampler_info(integrator, params)["label"] == label
+
+
+def test_cell_state_reports_round_and_sampler(tmp_path):
+    _write_cell(tmp_path, FIXTURE_ROOT)
+    rec = cell_state.cell_record(tmp_path / FIXTURE_ROOT / "mek1" / "iid", time.time())
+    assert rec["exists"] and rec["round"] == 250 and rec["checkpoint_round"] == 250
+    assert rec["sampler"]["integrator"] == "heun"
+    assert rec["sampler"]["label"].startswith("churn Euler")
+    assert cell_state.classify(rec, frozen=False) == "running"
+    assert cell_state.classify(rec, frozen=True) == "archived"
+
+
+def test_cell_state_classes(tmp_path):
+    old = _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "iid", age_s=3 * 3600)
+    early = _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "opes_metad", round_=4, age_s=3 * 3600)
+    now = time.time()
+    assert cell_state.classify(cell_state.cell_record(old, now), False) == "stopped"
+    assert cell_state.classify(cell_state.cell_record(early, now), False) == "early"
+    assert cell_state.classify(cell_state.cell_record(tmp_path / "nowhere", now), False) == "none"
+
+
+def test_sampler_read_from_newest_manifest_and_mixed(tmp_path):
+    cell = _write_cell(tmp_path, FIXTURE_ROOT, integrator="heun")
+    newer = cell / "checkpoints" / "step_000000000500-def"
+    newer.mkdir()
+    (newer / "manifest.json").write_text(
+        json.dumps({"compatibility": {"kernel_integrator": "af3", "sampler_params": {"align_to_denoised": False, "eta": 1.5}}})
+    )
+    got = cell_state.read_samplers(cell / "checkpoints")
+    assert got["integrator"] == "af3" and got["align"] is False and got["eta"] == 1.5
+    assert len(got["mixed"]) == 2
+    assert cell_state.read_samplers(tmp_path / "no_checkpoints") is None
+
+
+def test_set_started_and_missing_root(tmp_path):
+    _write_cell(tmp_path, FIXTURE_ROOT)
+    fix, later = load_run_sets(_config(tmp_path))
+    assert set_started(tmp_path, fix) and not set_started(tmp_path, later)
+    st = cell_state.set_state(tmp_path, later)
+    assert st["started"] is False and not any(c["exists"] for c in st["cells"].values())
+    assert st["rnp"]["rnp_8a3a_kyr"]["state"] == "none"
+
+
+def _data_of(page: Path) -> dict:
+    html = page.read_text(encoding="utf-8")
+    blob = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    return json.loads(blob.replace("<\\/", "</"))
+
+
+def test_build_page_with_fixture_and_not_started_sets(tmp_path):
+    repo = tmp_path / "repo"
+    _write_cell(repo, FIXTURE_ROOT, "mek1", "iid", "heun")
+    _write_cell(repo, FIXTURE_ROOT, "mek1", "opes_metad", "af3", {"align_to_denoised": True, "eta": 1.5}, round_=10, age_s=2 * 3600)
+    out = tmp_path / "out"
+    page = bpr.build(repo, load_run_sets(_config(tmp_path)), out, skip_convergence=True, skip_fes=True)
+    assert page.is_file()
+    data = _data_of(page)
+
+    sets = {s["key"]: s for s in data["sets"]}
+    assert list(sets) == ["fix", "later"]
+    assert sets["fix"]["started"] and sets["fix"]["status"] == "running"
+    assert sets["later"]["started"] is False and sets["later"]["status"] == "not started"
+    assert sets["fix"]["sampler"] == "churn Euler"
+
+    fix_cells = data["cells"]["fix"]
+    assert fix_cells["mek1/iid"]["round"] == 250 and fix_cells["mek1/iid"]["state"] == "running"
+    assert fix_cells["mek1/iid"]["sampler"]["integrator"] == "heun"
+    assert fix_cells["mek1/opes_metad"]["state"] == "early"
+    assert fix_cells["mek1/opes_metad"]["sampler"]["label"] == "AF3 · align on · η 1.5"
+    assert fix_cells["kinase/iid"]["state"] == "none"
+    assert all(c["state"] == "none" for c in data["cells"]["later"].values())
+    assert data["conv_status"] == {"fix": "skipped", "later": "not started"}
+    assert data["fes"] == {} and data["rnp"] == {}
+    assert data["df_series"]["later"] == [] and data["summary"]["later"] == []
+    # nothing quoting the missing sets survives
+    assert data["findings"] == [] or all("current run" not in f for f in data["findings"])
+    assert check(page) == []
+
+
+def test_build_with_only_missing_roots_does_not_crash(tmp_path):
+    out = tmp_path / "out"
+    page = bpr.build(tmp_path / "no_such_repo", load_run_sets(_config(tmp_path)), out, skip_convergence=False, skip_fes=False)
+    data = _data_of(page)
+    assert [s["status"] for s in data["sets"]] == ["not started", "not started"]
+    assert set(data["conv_status"].values()) == {"not started"}
+    assert check(page) == []
+
+
+def test_cli_main_sets_filter(tmp_path):
+    repo = tmp_path / "repo"
+    _write_cell(repo, FIXTURE_ROOT)
+    out = tmp_path / "out"
+    rc = bpr.main(
+        ["--repo-root", str(repo), "--run-sets", str(_config(tmp_path)), "--out-dir", str(out), "--skip-convergence", "--skip-fes", "--sets", "fix"]
+    )
+    assert rc == 0
+    assert [s["key"] for s in _data_of(out / bpr.PAGE_NAME)["sets"]] == ["fix"]
+
+
+def test_merge_convergence_keeps_furthest_root(tmp_path):
+    def part(name: str, rows: list[tuple[str, str, int]]) -> Path:
+        d = tmp_path / name
+        d.mkdir()
+        for target, method, rnd in rows:
+            (d / target).mkdir(exist_ok=True)
+            (d / target / f"{method}.json").write_text(json.dumps({"round_now": rnd, "from": name}))
+        (d / "summary.json").write_text(
+            json.dumps([{"target": t, "method": m, "round_now": r, "from": name} for t, m, r in rows])
+        )
+        return d
+
+    a = part("a", [("mek1", "iid", 250), ("mek1", "opes_metad", 300)])
+    b = part("b", [("mek1", "iid", 500), ("cryptic", "iid", 100), ("mek1", "opes_metad", 300)])
+    out = tmp_path / "merged"
+    out.mkdir()
+    bpr._merge_convergence([a, b], out)
+    rows = {(r["target"], r["method"]): r for r in json.loads((out / "summary.json").read_text())}
+    assert rows["mek1", "iid"]["from"] == "b" and rows["mek1", "iid"]["round_now"] == 500
+    assert rows["mek1", "opes_metad"]["from"] == "a"  # a tie keeps the earlier root
+    assert rows["cryptic", "iid"]["from"] == "b"
+    assert json.loads((out / "mek1" / "iid.json").read_text())["from"] == "b"

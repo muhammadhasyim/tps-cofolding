@@ -1,0 +1,149 @@
+"""Shared pieces of the progress-report pipeline: paths, run-set config, sampler labels.
+
+Two roots are kept apart. ``CODE_ROOT`` is the checkout this package lives in (analysis code,
+campaign YAMLs); ``repo_root`` is the checkout whose ``outputs/`` and ``logs/`` are read. Every
+read of the second one is read-only.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+CODE_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_REPO_ROOT = Path("/scratch/mh7373/tps-cofolding")
+DEFAULT_RUN_SETS = Path(__file__).resolve().with_name("run_sets.json")
+DEFAULT_OUT_DIR = Path(
+    "/tmp/claude-4253265/-scratch-mh7373-tps-cofolding/beff7942-b705-4c3c-869a-a8aa02773fb3/scratchpad/progress_report_build"
+)
+TEMPLATE = Path(__file__).resolve().with_name("template.html")
+
+METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore")
+BOLTZ_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic")
+OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+TARGETS = BOLTZ_TARGETS + OF3P_TARGETS
+RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c")
+RNP_METHOD = "composite_metad"
+RNP_YAML_DIR = "data/campaigns/studies/rnp_duality"
+RUNNING_MAX_AGE_MIN = 30
+
+
+def ensure_paths() -> None:
+    """Make ``scripts.*`` and ``tps_cofolding.*`` importable from this checkout."""
+    for p in (CODE_ROOT / "src", CODE_ROOT):
+        if str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+
+
+@dataclass(frozen=True)
+class RunSet:
+    key: str
+    label: str
+    ablation_roots: tuple[str, ...]
+    rnp_root: str | None = None
+    log_root: str | None = None
+    sampler: str = ""
+    note: str = ""
+    note_of3p: str = ""
+    frozen: bool = False
+    scope_labels: dict[str, str] = field(default_factory=dict)
+
+    def public(self) -> dict[str, Any]:
+        """The fields the page needs (roots are kept out of the page)."""
+        return {
+            "key": self.key,
+            "label": self.label,
+            "sampler": self.sampler,
+            "note": self.note,
+            "note_of3p": self.note_of3p,
+            "frozen": self.frozen,
+            "scope_labels": self.scope_labels,
+            "has_rnp": self.rnp_root is not None,
+        }
+
+
+def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = None) -> list[RunSet]:
+    """Read ``run_sets.json``; ``only`` keeps the listed keys, in the file's order."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    sets: list[RunSet] = []
+    seen: set[str] = set()
+    for item in raw["sets"]:
+        key = str(item["key"])
+        if key in seen:
+            raise ValueError(f"duplicate run-set key {key!r} in {path}")
+        seen.add(key)
+        sets.append(
+            RunSet(
+                key=key,
+                label=str(item.get("label", key)),
+                ablation_roots=tuple(str(r) for r in item.get("ablation_roots") or ()),
+                rnp_root=item.get("rnp_root") or None,
+                log_root=item.get("log_root") or None,
+                sampler=str(item.get("sampler", "")),
+                note=str(item.get("note", "")),
+                note_of3p=str(item.get("note_of3p", "")),
+                frozen=bool(item.get("frozen", False)),
+                scope_labels=dict(item.get("scope_labels") or {}),
+            )
+        )
+    if only:
+        unknown = sorted(set(only) - seen)
+        if unknown:
+            raise ValueError(f"unknown run-set key(s) {unknown}; configured: {sorted(seen)}")
+        sets = [s for s in sets if s.key in only]
+    return sets
+
+
+def existing_roots(repo_root: Path, roots: tuple[str, ...] | list[str]) -> list[Path]:
+    return [repo_root / r for r in roots if (repo_root / r).is_dir()]
+
+
+def set_started(repo_root: Path, rs: RunSet) -> bool:
+    """A set has started when any of its output roots exists."""
+    roots = list(rs.ablation_roots) + ([rs.rnp_root] if rs.rnp_root else [])
+    return bool(existing_roots(repo_root, roots))
+
+
+# --------------------------------------------------------------------------- samplers
+# manifest ``compatibility.kernel_integrator`` -> (short badge text, one-line explanation).
+# Old manifests wrote "heun" for what was in fact the churn Euler step with eta = 1.5.
+SAMPLER_LABELS: dict[str, tuple[str, str]] = {
+    "heun": ("churn Euler", "churn Euler, eta 1.5 (old manifests call this 'heun')"),
+    "heun_churn": ("churn Heun", "churn Heun"),
+    "stochastic_heun": ("stoch. Heun", "stochastic Heun"),
+    "reverse_sde_euler": ("rev-SDE Euler", "reverse-SDE Euler"),
+    "af3": ("AF3", "AF3 Algorithm 18"),
+}
+
+
+def _num(v: Any) -> str:
+    f = float(v)
+    return str(int(f)) if f == int(f) else f"{f:g}"
+
+
+def sampler_info(integrator: str | None, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Badge fields for one manifest: short label, tooltip, and align/eta when the manifest has them."""
+    params = params if isinstance(params, dict) else None
+    if integrator is None:
+        return {"integrator": None, "label": "unknown", "detail": "manifest has no kernel_integrator"}
+    short, detail = SAMPLER_LABELS.get(integrator, (str(integrator), f"unrecognised integrator {integrator!r}"))
+    out: dict[str, Any] = {"integrator": integrator, "label": short, "detail": detail}
+    if params:
+        align = params.get("align_to_denoised", params.get("align"))
+        eta = params.get("eta")
+        extra = []
+        if align is not None:
+            out["align"] = bool(align)
+            extra.append("align on" if align else "align off")
+        if eta is not None:
+            out["eta"] = float(eta)
+            extra.append(f"η {_num(eta)}")
+        if extra:
+            out["label"] = short + " · " + " · ".join(extra)
+            out["detail"] = detail + " (" + ", ".join(extra) + ")"
+    elif integrator == "heun":
+        out["eta"] = 1.5
+        out["label"] = short + " · η 1.5"
+    return out
