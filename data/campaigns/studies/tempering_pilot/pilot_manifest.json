@@ -1,0 +1,213 @@
+{
+ "n_rounds": 8,
+ "cells": [
+  {
+   "name": "oneopes_chignolin_pilot_af3_noise_nodir_g0_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "noise",
+   "direction": null,
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    0.9,
+    0.8,
+    0.7,
+    0.6,
+    0.5
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_noise_nodir_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_chignolin_pilot_af3_noise_nodir_g3_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "noise",
+   "direction": null,
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    0.9,
+    0.8,
+    0.7,
+    0.6,
+    0.5
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_noise_nodir_g3_all.yaml"
+  },
+  {
+   "name": "oneopes_chignolin_pilot_af3_tilt_pv_g0_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "tilt",
+   "direction": "prefix_velocity",
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_tilt_pv_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_chignolin_pilot_af3_tilt_pv_g3_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "tilt",
+   "direction": "prefix_velocity",
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_tilt_pv_g3_all.yaml"
+  },
+  {
+   "name": "oneopes_chignolin_pilot_af3_tilt_pns_g0_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "tilt",
+   "direction": "pre_noise_score",
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_tilt_pns_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_chignolin_pilot_af3_tilt_pns_g3_all",
+   "target": "chignolin",
+   "slug": "chignolin",
+   "knob": "tilt",
+   "direction": "pre_noise_score",
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_chignolin_pilot_af3_tilt_pns_g3_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_noise_nodir_g0_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "noise",
+   "direction": null,
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    0.9,
+    0.8,
+    0.7,
+    0.6,
+    0.5
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_noise_nodir_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_noise_nodir_g3_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "noise",
+   "direction": null,
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    0.9,
+    0.8,
+    0.7,
+    0.6,
+    0.5
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_noise_nodir_g3_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_tilt_pv_g0_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "tilt",
+   "direction": "prefix_velocity",
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_tilt_pv_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_tilt_pv_g3_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "tilt",
+   "direction": "prefix_velocity",
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_tilt_pv_g3_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_tilt_pns_g0_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "tilt",
+   "direction": "pre_noise_score",
+   "gate": "g0",
+   "sigma_off_below": null,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_tilt_pns_g0_all.yaml"
+  },
+  {
+   "name": "oneopes_mek1_fzc_pilot_af3_tilt_pns_g3_all",
+   "target": "mek1_fzc",
+   "slug": "mek1_fzc",
+   "knob": "tilt",
+   "direction": "pre_noise_score",
+   "gate": "g3",
+   "sigma_off_below": 3.0,
+   "levels": [
+    -0.05,
+    -0.1,
+    -0.2,
+    -0.3
+   ],
+   "n_walkers": 148,
+   "yaml": "data/campaigns/studies/tempering_pilot/oneopes_mek1_fzc_pilot_af3_tilt_pns_g3_all.yaml"
+  }
+ ]
+}

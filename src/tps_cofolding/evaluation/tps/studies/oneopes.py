@@ -131,7 +131,7 @@ __all__ = [
 ]
 
 #: CLI fallback used when a campaign does not declare ``rollout.integrator``.
-DEFAULT_INTEGRATOR = "stochastic_heun"
+DEFAULT_INTEGRATOR = "af3"
 
 #: Names accepted for ``rollout.integrator``. ``_kernel_build`` maps the
 #: Karras Heun aliases and reverse-SDE Heun aliases to
@@ -140,6 +140,10 @@ DEFAULT_INTEGRATOR = "stochastic_heun"
 #: :class:`BoltzReverseSDEKernel`.
 _KNOWN_INTEGRATORS = frozenset(
     {
+        "af3",
+        "algorithm18",
+        "alg18",
+        "native",
         "heun",
         "heun_churn",
         "stochastic_heun",
@@ -2127,6 +2131,12 @@ def run_oneopes_study(
         rollout_integrator=rollout_block.get("integrator"),
         score_tempering=needs_mean_shift_kernel,
     )
+    # A noise-knob ladder has no mean shift but still needs the tempering
+    # builder: its gate, holder frame and tilt recording live there.
+    from tps_cofolding.evaluation.tps.studies._kernel_build import campaign_has_tempered_rungs
+
+    if campaign_has_tempered_rungs(campaign):
+        needs_mean_shift_kernel = True
     tempering_mode = (
         replica_cfg.preset or replica_cfg.mode if path_tempering else None
     )

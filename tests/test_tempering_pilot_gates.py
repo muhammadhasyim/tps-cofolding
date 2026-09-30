@@ -9,6 +9,7 @@ fail it for one reason.
 from __future__ import annotations
 
 import copy
+import math
 
 import pytest
 
@@ -553,3 +554,459 @@ def test_a_cell_reports_how_hot_it_keeps_its_fold() -> None:
         row["lddt_drop"] = 0.3
     assert evaluate_cell(_shell(), structure)["t_keep"] == 1.0
     assert evaluate_cell(_shell(), None)["t_keep"] is None
+
+
+# =============================================================================
+# Algorithm 18 (af3): the noise knob and the tilt knob, one relative temperature
+# =============================================================================
+
+AF3_LABELS = [
+    "inf-300", "300-50", "50-10", "10-3", "3-1", "1-0.3", "0.3-0.1", "0.1-0.03", "0.03-0",
+]
+#: Noisy steps per band: the schedule stops injecting noise below sigma ~ 1.
+AF3_STEPS = [0, 11, 13, 8, 5, 0, 0, 0, 0]
+AF3_TILT_TEMPERATURES = (1.0, 1.15, 1.3)
+AF3_SE = 0.004
+
+
+def _by_label(values: list) -> dict:
+    return dict(zip(AF3_LABELS, values))
+
+
+def _af3_profile(temperature: float) -> list:
+    """Relative shell of a rung: the first band is still settling, empty bands are ``None``."""
+    settled = [None, 0.5 * (1.0 + temperature), temperature, temperature, temperature]
+    return settled + [None] * 4
+
+
+def _af3_row(knob: str, temperature: float, *, shift: float = 0.0) -> dict:
+    beta = 1.0 / temperature
+    c = 1.0 / math.sqrt(beta) if knob == "noise" else 1.0
+    profile = _af3_profile(temperature)
+    row = {
+        "sampler": "af3",
+        "knob": knob,
+        "beta_scale": beta,
+        "shift": shift,
+        "n_paths": 40,
+        "target_temperature": temperature,
+        "noise_scale_target": c,
+        "noise_scale_read": c + 0.001,
+        "noise_scale_read_stderr": AF3_SE,
+        "noise_scale_by_band": _by_label([None if v is None else c for v in profile]),
+        "noise_scale_stderr_by_band": _by_label([None if v is None else 0.01 for v in profile]),
+        "shell_ratio_by_band": _by_label(profile),
+        "virial_ratio_by_band": _by_label(profile),
+        "theory_shell_by_band": list(profile),
+        "theory_virial_by_band": list(profile),
+        "theory_soft_mode_temperature": temperature,
+        "theory_stiff_mode_temperature": temperature,
+        "path_quadratic": 4000.0,
+    }
+    if knob == "tilt":
+        row["applied_shift"] = shift + 0.001
+        row["applied_shift_stderr"] = 0.003
+    return row
+
+
+def _af3_shell(knob: str = "noise", gate_floor: float | None = None) -> dict:
+    temperatures = (1.0, 1.0 / 0.8, 1.0 / 0.6) if knob == "noise" else AF3_TILT_TEMPERATURES
+    rows = [_af3_row("base", 1.0)]
+    rows[0].update(shift=0.0, noise_scale_read=1.0005)
+    rows[0].pop("applied_shift", None)
+    for temperature in temperatures[1:]:
+        rows.append(_af3_row(knob, temperature, shift=-0.1 * (temperature - 1.0) / 0.15))
+    return {
+        "sampler": "af3",
+        "knob": knob,
+        "kernel_integrator": "af3",
+        "tempering_direction": "prefix_velocity",
+        "tempering_gate": (
+            None if gate_floor is None
+            else {"kind": "band", "sigma_off_below": gate_floor}
+        ),
+        "sigma_bands": SIGMA_BANDS,
+        "sigma_band_labels": AF3_LABELS,
+        "noisy_steps_by_band": list(AF3_STEPS),
+        "rungs": rows,
+        "implied_rungs": {"af3_noise": 30, "af3_tilt": 6, "cell_tilt": None},
+    }
+
+
+def _af3_structure(temperatures=(1.0 / 0.8, 1.0 / 0.6)) -> dict:
+    rows = []
+    for temperature in temperatures:
+        rows.append(
+            {
+                "sampler": "af3",
+                "knob": "noise",
+                "beta_scale": 1.0 / temperature,
+                "target_temperature": temperature,
+                "softness": list(SOFTNESS),
+                "variance_ratio": [temperature] * len(SOFTNESS),
+                "theory_temperature": [temperature] * len(SOFTNESS),
+                "lddt_drop": 0.02,
+                "bond_variance_ratio": 1.03,
+                "angle_variance_ratio": 1.05,
+            },
+        )
+    return {"base": {"lddt_to_medoid": 0.97}, "rungs": rows}
+
+
+def _af3_model(temperatures=(1.0, 1.0 / 0.8, 1.0 / 0.6), knob="noise", native=0.6) -> dict:
+    """Stein ratios: the base reads the native temperature, a rung reads it times ``T_rel``."""
+    rows = []
+    for temperature in temperatures:
+        probes = []
+        for sigma in (0.3, 1.0, 3.0):
+            purity = 0.8
+            expected = temperature if knob == "noise" else 1.0 + (temperature - 1.0) * purity
+            probes.append(
+                {"sigma_probe": sigma, "purity": purity, "stein_ratio": native * expected},
+            )
+        rows.append(
+            {
+                "sampler": "af3",
+                "knob": "base" if temperature == 1.0 else knob,
+                "beta_scale": 1.0 / temperature,
+                "target_temperature": temperature,
+                "probes": probes,
+            },
+        )
+    return {"rungs": rows}
+
+
+def _af3_hot(report: dict, temperature: float = 1.0 / 0.6) -> dict:
+    return next(r for r in report["rungs"] if abs(r["target_temperature"] - temperature) < 1e-9)
+
+
+# --- G0 on af3 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("knob", ["noise", "tilt"])
+def test_af3_g0_passes_when_every_rung_was_drawn_as_configured(knob) -> None:
+    gate = gate_applied_shift(_af3_shell(knob))
+    assert gate.passed is True
+    assert gate.bound == 3.0
+    assert 0.0 < gate.value < 1.0
+
+
+def test_af3_g0_fails_when_a_noise_rung_reads_another_scale() -> None:
+    shell = _af3_shell("noise")
+    _af3_hot(shell)["noise_scale_read"] += 0.05
+    gate = gate_applied_shift(shell)
+    assert gate.passed is False
+    assert gate.value == pytest.approx((0.05 + 0.001) / AF3_SE)
+    assert "noise scale" in gate.detail
+
+
+def test_af3_g0_fails_when_the_base_does_not_read_one() -> None:
+    shell = _af3_shell("noise")
+    shell["rungs"][0]["noise_scale_read"] = 1.03
+    gate = gate_applied_shift(shell)
+    assert gate.passed is False
+    assert "base" in gate.detail
+
+
+def test_af3_g0_fails_when_a_tilt_rung_was_drawn_with_another_shift() -> None:
+    shell = _af3_shell("tilt")
+    _af3_hot(shell, 1.3)["applied_shift"] += 0.05
+    gate = gate_applied_shift(shell)
+    assert gate.passed is False
+    assert "shift" in gate.detail
+
+
+def test_af3_g0_is_not_measured_without_any_reading() -> None:
+    shell = _af3_shell("noise")
+    for row in shell["rungs"]:
+        row.pop("noise_scale_read")
+        row.pop("noise_scale_read_stderr")
+    assert gate_applied_shift(shell).passed is None
+
+
+# --- G1 on af3 ---------------------------------------------------------------
+
+
+def test_af3_g1_passes_when_the_base_reads_one_in_every_band_and_needs_no_model() -> None:
+    gate = gate_base_reads_one(_af3_shell("noise"), None)
+    assert gate.passed is True
+    assert gate.bound == 3.0
+    # The shell and the virial of the base are one by construction: not judged.
+    shell = _af3_shell("noise")
+    shell["rungs"][0]["virial_ratio_by_band"] = _by_label([9.0] * 9)
+    assert gate_base_reads_one(shell, None).passed is True
+
+
+def test_af3_g1_fails_when_one_band_of_the_base_is_off() -> None:
+    shell = _af3_shell("noise")
+    shell["rungs"][0]["noise_scale_by_band"]["10-3"] = 1.05
+    gate = gate_base_reads_one(shell, None)
+    assert gate.passed is False
+    assert gate.value == pytest.approx(5.0)
+    assert "10-3" in gate.detail
+
+
+def test_af3_g1_is_not_measured_without_a_base_reading() -> None:
+    shell = _af3_shell("noise")
+    shell["rungs"][0].pop("noise_scale_by_band")
+    assert gate_base_reads_one(shell, None).passed is None
+
+
+# --- P1 on af3 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("knob", ["noise", "tilt"])
+def test_af3_p1_passes_on_the_recursion_profile(knob) -> None:
+    gate = gate_noise_temperature(_af3_shell(knob))
+    assert gate.passed is True
+    assert gate.value == pytest.approx(0.0, abs=1e-12)
+
+
+def test_af3_p1_fails_when_the_shell_ratio_leaves_the_recursion() -> None:
+    shell = _af3_shell("noise")
+    _af3_hot(shell)["shell_ratio_by_band"]["10-3"] *= 1.2
+    gate = gate_noise_temperature(shell)
+    assert gate.passed is False
+    assert gate.value == pytest.approx(0.2)
+    assert "shell" in gate.detail and "10-3" in gate.detail
+
+
+def test_af3_p1_judges_the_virial_ratio_too() -> None:
+    shell = _af3_shell("noise")
+    _af3_hot(shell)["virial_ratio_by_band"]["3-1"] *= 0.8
+    gate = gate_noise_temperature(shell)
+    assert gate.passed is False
+    assert "virial" in gate.detail
+
+
+def test_af3_p1_drops_bands_with_fewer_than_three_noisy_steps() -> None:
+    shell = _af3_shell("noise")
+    shell["noisy_steps_by_band"][4] = 2
+    _af3_hot(shell)["shell_ratio_by_band"]["3-1"] *= 1.5
+    assert gate_noise_temperature(shell).passed is True
+    shell["noisy_steps_by_band"][4] = 3
+    assert gate_noise_temperature(shell).passed is False
+
+
+def test_af3_p1_leaves_out_bands_where_the_theory_is_not_finite() -> None:
+    shell = _af3_shell("noise")
+    hot = _af3_hot(shell)
+    hot["shell_ratio_by_band"]["50-10"] *= 2.0
+    hot["theory_shell_by_band"][2] = None
+    assert gate_noise_temperature(shell).passed is True
+
+
+def test_af3_p1_is_not_measured_without_theory_rows_or_judged_rungs() -> None:
+    shell = _af3_shell("noise")
+    for row in shell["rungs"]:
+        row.pop("theory_shell_by_band")
+    gate = gate_noise_temperature(shell)
+    assert gate.passed is None and "shell subcommand" in gate.detail
+    shell = _af3_shell("noise")
+    shell["rungs"] = shell["rungs"][:1]
+    assert gate_noise_temperature(shell).passed is None
+
+
+def test_af3_p1_does_not_judge_rungs_hotter_than_the_target() -> None:
+    shell = _af3_shell("noise")
+    extra = copy.deepcopy(_af3_hot(shell))
+    extra.update(beta_scale=0.5, target_temperature=2.0)
+    extra["shell_ratio_by_band"] = _by_label([None, 1.0, 1.0, 1.0, 1.0] + [None] * 4)
+    shell["rungs"].append(extra)
+    assert gate_noise_temperature(shell).passed is True
+    assert gate_noise_temperature(shell, beta_min=0.5).passed is False
+
+
+# --- P2 on af3 ---------------------------------------------------------------
+
+
+def test_af3_p2_passes_on_the_per_mode_recursion_temperature() -> None:
+    gate = gate_soft_mode_temperature(_af3_shell(), _af3_structure(), _af3_model())
+    assert gate.passed is True
+    assert gate.value == pytest.approx(0.0, abs=1e-9)
+
+
+def test_af3_p2_reads_a_mode_dependent_target() -> None:
+    """A tilt rung is not at one temperature: soft modes read hotter than stiff ones."""
+    structure = _af3_structure()
+    for row in structure["rungs"]:
+        theory = [1.0 + 0.3 * a / (a + 1.0) for a in SOFTNESS]
+        row["theory_temperature"] = theory
+        row["variance_ratio"] = list(theory)
+    assert gate_soft_mode_temperature(
+        _af3_shell("tilt"), structure, _af3_model(knob="tilt"),
+    ).passed is True
+    _af3_hot(structure)["variance_ratio"] = [1.0] * len(SOFTNESS)
+    assert gate_soft_mode_temperature(_af3_shell("tilt"), structure, None).passed is False
+
+
+def test_af3_p2_fails_when_the_modes_stay_cold() -> None:
+    structure = _af3_structure()
+    _af3_hot(structure)["variance_ratio"] = [1.0] * len(SOFTNESS)
+    gate = gate_soft_mode_temperature(_af3_shell(), structure, _af3_model())
+    assert gate.passed is False
+    assert gate.value == pytest.approx(1.0 - 0.6, rel=0.02)
+
+
+def test_af3_p2_fails_on_the_stein_ratio_over_the_base() -> None:
+    model = _af3_model()
+    _af3_hot(model)["probes"][-1]["stein_ratio"] *= 0.7
+    gate = gate_soft_mode_temperature(_af3_shell(), _af3_structure(), model)
+    assert gate.passed is False
+    assert "stein" in gate.detail.lower()
+
+
+def test_af3_p2_is_not_measured_without_the_model_or_the_structure() -> None:
+    gate = gate_soft_mode_temperature(_af3_shell(), _af3_structure(), None)
+    assert gate.passed is None and "model.json" in gate.detail
+    assert gate_soft_mode_temperature(_af3_shell(), None, _af3_model()).passed is None
+    structure = _af3_structure()
+    for row in structure["rungs"]:
+        row.pop("theory_temperature")
+    assert gate_soft_mode_temperature(_af3_shell(), structure, _af3_model()).passed is None
+
+
+# --- P3 on af3 ---------------------------------------------------------------
+
+
+def test_af3_p3_is_judged_in_every_cell_even_without_a_gate() -> None:
+    shell = _af3_shell("noise", gate_floor=None)
+    gate = gate_stiff_geometry(shell, _af3_structure(), None)
+    assert gate.judged is True
+    assert gate.passed is True
+    assert gate.value == pytest.approx(1.05)
+    assert "reported only" not in gate.detail
+
+
+def test_af3_p3_fails_on_strained_bonds_with_no_gate() -> None:
+    structure = _af3_structure()
+    _af3_hot(structure)["bond_variance_ratio"] = 1.6
+    gate = gate_stiff_geometry(_af3_shell("noise"), structure, None)
+    assert gate.passed is False and gate.judged is True
+    assert gate.value == pytest.approx(1.6)
+
+
+def test_af3_p3_is_not_measured_without_a_structure_report() -> None:
+    gate = gate_stiff_geometry(_af3_shell("noise"), None, None)
+    assert gate.passed is None and gate.judged is True
+
+
+# --- P4 and the cell ---------------------------------------------------------
+
+
+def test_af3_p4_is_the_lddt_drop_of_the_judged_rungs() -> None:
+    structure = _af3_structure()
+    assert gate_fold(structure).passed is True
+    _af3_hot(structure)["lddt_drop"] = 0.2
+    assert gate_fold(structure).passed is False
+
+
+def test_an_af3_noise_cell_passes_when_every_gate_does() -> None:
+    cell = evaluate_cell(_af3_shell("noise"), _af3_structure(), _af3_model())
+    assert cell["passed"] is True, cell["failed"] + cell["incomplete"]
+    assert cell["sampler"] == "af3" and cell["knob"] == "noise"
+    assert cell["not_judged"] == []
+    assert set(cell["gates"]) == {"G0", "G1", "P1", "P2", "P3", "P4"}
+    # P5 is reported, per knob; the cell's own ladder is the one it ran.
+    assert cell["p5"] == {"af3_noise": 30, "af3_tilt": 6}
+    assert cell["implied_rungs"] == 30
+
+
+def test_an_af3_tilt_cell_reports_the_tilt_ladder_as_its_cost() -> None:
+    structure = _af3_structure(AF3_TILT_TEMPERATURES[1:])
+    cell = evaluate_cell(_af3_shell("tilt"), structure, _af3_model(AF3_TILT_TEMPERATURES, "tilt"))
+    assert cell["passed"] is True, cell["failed"] + cell["incomplete"]
+    assert cell["knob"] == "tilt"
+    assert cell["implied_rungs"] == 6
+
+
+def test_an_af3_cell_without_model_or_structure_is_incomplete() -> None:
+    cell = evaluate_cell(_af3_shell("noise"), None, None)
+    assert cell["passed"] is False
+    # G1 is answered by the base rung's noise scale alone.
+    assert cell["incomplete"] == ["P2", "P3", "P4"]
+    assert cell["failed"] == []
+
+
+def test_the_reverse_sde_reports_are_still_judged_the_old_way_next_to_af3() -> None:
+    shell = _shell()
+    assert "sampler" not in shell
+    cell = evaluate_cell(shell, _structure(), _model(), _amaro())
+    assert cell["passed"] is True and "p5" not in cell
+
+
+# --- decision on af3 ---------------------------------------------------------
+
+
+def _af3_decision_cell(
+    target: str, knob: str, direction, gate: str, passed: bool, rungs: int | None,
+) -> dict:
+    return {
+        "target": target, "knob": knob, "direction": direction, "gate": gate,
+        "passed": passed, "implied_rungs": rungs,
+    }
+
+
+PV, PNS = "prefix_velocity", "pre_noise_score"
+
+
+def test_af3_decision_takes_the_simplest_passing_cell_unless_another_halves_the_ladder() -> None:
+    cells = [
+        _af3_decision_cell("chignolin", "noise", None, "g0", True, 40),
+        _af3_decision_cell("mek1_fzc", "noise", None, "g0", True, 60),
+        _af3_decision_cell("chignolin", "tilt", PV, "g0", True, 30),
+        _af3_decision_cell("mek1_fzc", "tilt", PV, "g0", True, 50),
+    ]
+    verdict = decide(cells)
+    assert (verdict["knob"], verdict["direction"], verdict["gate"]) == ("noise", None, "g0")
+    assert verdict["targets"] == ["chignolin", "mek1_fzc"]
+    assert "2x" in verdict["reason"]
+
+    cells[2] = _af3_decision_cell("chignolin", "tilt", PV, "g0", True, 20)
+    cells[3] = _af3_decision_cell("mek1_fzc", "tilt", PV, "g0", True, 30)
+    verdict = decide(cells)
+    assert (verdict["knob"], verdict["direction"], verdict["gate"]) == ("tilt", PV, "g0")
+    assert verdict["rung_ratio"] == {"chignolin": 2.0, "mek1_fzc": 2.0}
+
+
+def test_af3_decision_needs_a_configuration_that_passes_on_every_target() -> None:
+    cells = [
+        _af3_decision_cell("chignolin", "noise", None, "g0", True, 40),
+        _af3_decision_cell("mek1_fzc", "noise", None, "g0", False, 60),
+        _af3_decision_cell("chignolin", "tilt", PNS, "g3", True, 10),
+        _af3_decision_cell("mek1_fzc", "tilt", PNS, "g3", True, 10),
+        _af3_decision_cell("chignolin", "tilt", PV, "g0", True, 12),
+    ]
+    verdict = decide(cells)
+    assert (verdict["knob"], verdict["direction"], verdict["gate"]) == ("tilt", PNS, "g3")
+    assert verdict["passing"] == [{"knob": "tilt", "direction": PNS, "gate": "g3"}]
+    # tilt/pv/g0 was not run on mek1, so it cannot be the decision.
+
+
+def test_af3_decision_prefers_the_cheaper_direction_and_the_ungated_cell_on_a_tie() -> None:
+    cells = []
+    for target in ("chignolin", "mek1_fzc"):
+        cells += [
+            _af3_decision_cell(target, "tilt", PNS, "g0", True, 10),
+            _af3_decision_cell(target, "tilt", PV, "g3", True, 12),
+            _af3_decision_cell(target, "tilt", PV, "g0", True, 12),
+        ]
+    verdict = decide(cells)
+    assert (verdict["knob"], verdict["direction"], verdict["gate"]) == ("tilt", PV, "g0")
+
+
+def test_af3_decision_is_none_when_nothing_passes() -> None:
+    verdict = decide([_af3_decision_cell("chignolin", "noise", None, "g0", False, 40)])
+    assert verdict["knob"] is None and verdict["direction"] is None and verdict["gate"] is None
+    assert "no cell" in verdict["reason"]
+
+
+def test_af3_decision_accepts_the_short_direction_tags_of_the_cell_names() -> None:
+    cells = [
+        _af3_decision_cell("chignolin", "tilt", "pv", "g0", True, 10),
+        _af3_decision_cell("chignolin", "tilt", "pns", "g0", True, 4),
+        _af3_decision_cell("chignolin", "noise", "nodir", "g0", False, 40),
+    ]
+    verdict = decide(cells)
+    assert verdict["direction"] == PNS
+    assert verdict["rung_ratio"] == {"chignolin": 2.5}
