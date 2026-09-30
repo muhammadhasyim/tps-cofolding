@@ -367,7 +367,7 @@ def build_data(
         "rnp_running": running,
         "of3p_round_range": of3p_range,
         "days_to_figures": max(0, (FIGURE_DATE - dt.date.fromtimestamp(now)).days),
-        "pilot": "9 sampling jobs and 2 analysis jobs, submitted on 29 Sep",
+        "pilot": "12 cells (noise knob and tilt knob, with and without a 3 Å band gate, chignolin and mek1) ready to submit after the branch lands on main; the stochastic-Heun pilot of 29 Sep was cancelled",
         "df_series": df_series,
         "summary": summ,
         "findings": findings,
