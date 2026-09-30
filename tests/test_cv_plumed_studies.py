@@ -226,9 +226,11 @@ def test_funnel_wall_radius_boundary_is_zero_contour() -> None:
 
 
 def test_ligand_spherical_coords_match_vmetad_tutorial() -> None:
+    # No atom at the origin: a reference row there is an unresolved atom and
+    # is left out of the host frame.
     ref = np.zeros((6, 3), dtype=np.float64)
-    ref[:4, 0] = np.linspace(0.0, 9.0, 4)
-    ref[4:6] = np.array([[12.0, 1.0, 2.0], [13.0, -1.0, 4.0]])
+    ref[:4, 0] = np.linspace(2.0, 11.0, 4)
+    ref[4:6] = np.array([[14.0, 1.0, 2.0], [15.0, -1.0, 4.0]])
     indexer = _make_pose_indexer(ref)
 
     coords_t = torch.as_tensor(ref, dtype=torch.float64)
