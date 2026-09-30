@@ -1964,12 +1964,39 @@ def _local_move_accept_factors(
     if composite_bias is not None:
         sums_old = [_path_stat_sums(rep.path) for rep in replicas]
         sums_new = [_path_stat_sums(cand) for cand in candidates]
-        return composite_bias.compute_acceptance_factor_from_path_sums_batch(
-            cv_old,
-            cv_new,
-            sums_old,
-            sums_new,
-        )
+        # Under ``per_group`` sharing every group owns its composite bank (and
+        # multithermal term), so each row must be scored by its own group's
+        # bias. Scoring all rows with row 0's bias made every hot rung sample
+        # p_gamma * exp(-V_0/kT) while swaps assumed its own V_g + V_mt,g.
+        buckets: dict[int, tuple[Any, list[int]]] = {}
+        for row, bias in enumerate(shooting_biases):
+            inner = as_composite_kernel_expanded_bias(bias)
+            if inner is None:
+                raise TypeError(
+                    f"batched composite move: row {row} has non-composite bias {type(bias).__name__}"
+                )
+            buckets.setdefault(id(inner), (inner, []))[1].append(row)
+        if len(buckets) == 1:
+            return composite_bias.compute_acceptance_factor_from_path_sums_batch(
+                cv_old,
+                cv_new,
+                sums_old,
+                sums_new,
+            )
+        out: torch.Tensor | None = None
+        for inner, rows in buckets.values():
+            idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
+            factors = inner.compute_acceptance_factor_from_path_sums_batch(
+                cv_old.index_select(0, idx),
+                cv_new.index_select(0, idx.to(cv_new.device)),
+                [sums_old[i] for i in rows],
+                [sums_new[i] for i in rows],
+            )
+            if out is None:
+                out = torch.empty(len(shooting_biases), dtype=factors.dtype, device=factors.device)
+            out[idx.to(out.device)] = factors
+        assert out is not None
+        return out
     if expanded_bias is not None:
         sums_old = [_path_stat_sums(rep.path) for rep in replicas]
         sums_new = [_path_stat_sums(cand) for cand in candidates]
