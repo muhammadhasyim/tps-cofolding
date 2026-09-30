@@ -125,3 +125,19 @@
 \date{07/24/2026}
 \author{Muhammad R.~Hasyim}
 \institute{The Simons Center for Computational Physical Chemistry,\\ New York University, New York, NY 10003}
+
+% ---------------------------------------------------------------------------
+% Algorithm boxes (slides 11-13 and the replica-exchange slide), typeset in
+% the style of the pptx pictures they replace: rules above/below, "Algorithm
+% N" header, Require/Ensure, numbered lines, right-aligned italic comments,
+% function names in blue typewriter, Latin Modern Roman text.
+\usepackage{algpseudocode}
+\algrenewcommand\algorithmiccomment[1]{\hfill\(\triangleright\)~\textit{#1}}
+\newcommand{\Fn}[1]{\textcolor{blue!65!black}{\texttt{#1}}}
+% \LongComment{text}: a comment on its own line, right-aligned
+\newcommand{\LongComment}[1]{\Statex\hfill\(\triangleright\)~\textit{#1}}
+\newenvironment{Palgo}[2]{%
+  \begin{minipage}{\linewidth}\fontfamily{lmr}\selectfont\fontsize{7.6}{9.05}\selectfont
+  \hrule height 0.8pt\vspace{2.5pt}%
+  \textbf{Algorithm #1}\ #2\par\vspace{2pt}\hrule height 0.4pt\vspace{1pt}}%
+  {\par\vspace{2pt}\hrule height 0.8pt\end{minipage}}

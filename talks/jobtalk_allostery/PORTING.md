@@ -6,7 +6,8 @@ bar) and **native LaTeX math**. What must match the PowerPoint is
 with figures at their true aspect ratio, and (2) **the reveal order**: which
 object appears, disappears or changes on which click.
 
-`slides/slide-02.tex` (About Me) is the worked example; read it first.
+`slides/slide-16.tex` (MAP2K1 basins) is a good worked example. (The original
+worked example, About Me `slide-02.tex`, was cut; see the 2026-09-30 notes.)
 
 ## Inputs (numbered by *presented* slide; the pptx hides slides 4, 5, 10)
 
@@ -100,3 +101,44 @@ render one page: `/scratch/mh7373/.pixi/envs/texlive-core/bin/pdftoppm -r 150 -p
   CMU fonts in ~/.local/share/fonts), `tools/build.py` (tectonic build + compare).
 * The previous port (per-section folders 02-… to 18-…, old figures) is no longer
   built; a full copy of the old tree is in `../_backup_jobtalk_allostery_20260929/`.
+
+## Edits after the port (2026-09-30)
+
+The deck is now a talk on the work only (16 frames, 79 pages):
+
+* Cut: About Me (presented 2-3), the two outline slides (4-5, 20) and the
+  future-directions block (21-25); the files are gone from `slides/` (recover
+  them from git). Slide files keep their pptx-presented numbers.
+* Bullet blocks no longer sit in boxes: the pptx callout/frame behind a bullet
+  list is dropped (slides 6, 8, 9, 14, 15, 18) and the bullets keep their
+  places as plain Metropolis bullets. Clicks that only revealed an empty box
+  are gone (slides 6, 8). Takeaway/question callouts and equation frames stay.
+* Slide 10: the diffusion schematic leaves when "Transition Path Sampling"
+  comes in (it used to sit over the TPS schematic until a later click); the
+  two clicks that changed nothing are gone.
+* Slide 19 (tempering results) now shows EF-Tu (cryptic pocket), i.i.d. vs
+  TPS-OPES-PT, instead of chignolin. Figures: `tools/make_tempering_fes.py`
+  -> `figures/results/`.
+* Slide 26 (summary) is a bullet summary of the work instead of the
+  two-column outline.
+
+## Layout and content pass (2026-09-30, later)
+
+* Every slide re-spaced so no label, figure, caption or bullet overlaps
+  another or runs into the title bar, the page edge or the page number
+  (content kept between ~0.12 and ~0.92 of the page height, 0.03-0.97 wide).
+  Slides 10 and 16/17 are affine rescales of the pptx groups; 16/17 now share
+  one computed layout, with the cyan connectors drawn under the free-energy
+  picture so they never cross its axis labels.
+* `figures/pptx/s15_5_fixed.png`, `s16_5_fixed.png`: the MAP2K1 pictures with
+  their raw-LaTeX "(\AA)" axis labels redrawn as "(Å)" (`tools/fix_axis_labels.py`).
+* Slides 11-13: Algorithms 1-3 typeset natively (`Palgo` + algpseudocode in the
+  preamble, same look as the pictures), corrected against the code: samples
+  are recorded every round (not only on acceptance), there is no physical
+  energy U, the pCN move is listed, ShootMove has no Reactive/InBasin test,
+  and the OPES update states the Explore differences.
+* New `slides/slide-18b.tex`: Algorithm 4, the replica exchange behind
+  TPS-OPES-PT. Slide 18's maths now uses thermal rungs T_i = T0/beta_i (the
+  pptx scaled the whole score by gamma, which is T0/(2 gamma - 1)); the
+  swap ratio and the unbiasing weight share Phi_r = V_r/kT0 + log W_r.
+* New `slides/slide-19b.tex`: OF3p-ConforNet transferability (PF0708).

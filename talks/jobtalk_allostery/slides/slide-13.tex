@@ -1,6 +1,38 @@
 % pptx slide 16 (presented 13): Example: Probing Boltz-2 with OPES.
-% A single full-slide picture of the algorithm box (typeset pseudo-code,
-% kept as the figure); no animations.
+% Algorithm 3, typeset natively (the pptx has a picture of it), checked
+% against physics/bias/opes_gpu.py: Metad and Explore differ in the kernel
+% weight (e^{V/kT} vs 1) and the prefactor (1 - 1/gamma vs gamma - 1);
+% kernels merge below a unit Mahalanobis distance; Z is the mean of P over
+% the kernel centres. No animations.
 \begin{frame}[t]{Example: Probing Boltz-2 with OPES}
-\Pimg{0.106}{0.178}{0.894}{0.900}{s13_2}
+\Pbox{0.080}{0.135}{0.920}{0.930}{%
+\begin{Palgo}{3}{$V.\Fn{Update}$: OPES deposition (PLUMED \texttt{OPES\_METAD}, \texttt{OPES\_METAD\_EXPLORE})}
+\begin{algorithmic}[1]
+\Require committed CV $s$; round $t$; bias factor $\gamma$; \texttt{pace}; $k_BT$; barrier $\Delta$;
+  kernels $\{(c_i,\Sigma_i,h_i)\}_{i=1}^{n}$; weight sum $W$; norm $Z$
+\Statex \textbf{define} truncated Gaussian $G(s;c,\Sigma)=\exp\bigl(-\tfrac12\lVert\tfrac{s-c}{\Sigma}\rVert^2\bigr)-\epsilon_{\mathrm{cut}}$;
+  \ prefactor $\eta=1-\tfrac1\gamma$ (Explore: $\gamma-1$)
+\State $\Fn{Welford}(s)$
+  \Comment{online mean/variance for the adaptive bandwidth}
+\State \textbf{if} $t\bmod\texttt{pace}\neq0$ \textbf{then return}
+\State $\Sigma\gets\Fn{AdaptiveBandwidth}()$
+  \Comment{Silverman rule from the Welford variance}
+\State $h\gets\exp\bigl(V(s)/k_BT\bigr)$
+  \Comment{well-tempered weight ($h=1$ in Explore)}
+\State $h\gets h\cdot\prod_d\sigma_{0,d}/\Sigma_d$
+  \Comment{PLUMED height rescaling}
+\If{$\exists j:\ \lVert\tfrac{s-c_j}{\Sigma_j}\rVert^2<1$}
+  \State merge $(s,\Sigma,h)$ into kernel $j$
+    \Comment{kernel compression (recursive merge)}
+\Else
+  \State append $(c_{n+1},\Sigma_{n+1},h_{n+1})\gets(s,\Sigma,h)$
+\EndIf
+\State $W\gets W+h$;\ \ $Z\gets\frac1n\sum_iP(c_i)$
+  \Comment{update the normalizations}
+\Statex \textbf{resulting bias:}\ \
+  $V(s)=\eta\,k_BT\log\Bigl(\dfrac{P(s)}{Z}+\epsilon\Bigr)$,\ \
+  $P(s)=\dfrac1W\sum_ih_i\,G(s;c_i,\Sigma_i)$,\ \
+  $\epsilon=e^{-\Delta/(\eta\,k_BT)}$
+\end{algorithmic}
+\end{Palgo}}
 \end{frame}
