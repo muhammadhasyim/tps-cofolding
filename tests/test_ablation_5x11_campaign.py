@@ -20,6 +20,7 @@ import yaml
 from ablation_5x11_campaigns import PF0708_PATH_QUADRATIC, ablation_slot_count
 from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, all_cells, OF3P_TARGETS, BOLTZ_TARGETS
 from generate_transfer_ladder_campaigns import (
+    ABLATION_AF3_SCHEDULE_POWER,
     ABLATION_SCHEDULE_POWER_DEFAULT,
     ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
     _ablation_adjoint_sde,
@@ -72,6 +73,9 @@ EXPECTED_N_ATOMS = {
 # OOM; clip still has to exist so a later measured max can lower W without a
 # formula change.
 EXPECTED_VRAM_MAX = {"boltz": 4292, "of3p": 148}
+# Run set 3 caps every cell at 148 walkers regardless of VRAM; only chignolin
+# (inverse-atom count 4292) is above it. See ablation_5x11_campaigns.ABLATION_MAX_WALKERS.
+EXPECTED_MAX_WALKERS = 148
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
 BOLTZ_LIGAND_DUMP_CVS = (
     "ligand_rmsd",
@@ -158,7 +162,7 @@ def _native_boltz_dump_cvs(target: str) -> list[str]:
 def _expected_slots(target: str, *, composite: bool) -> int:
     family = "of3p" if target in OF3P_TARGETS else "boltz"
     raw = round(ABLATION_N_WALKERS * EXPECTED_N_ATOMS["mek1"] / EXPECTED_N_ATOMS[target])
-    slots = min(raw, EXPECTED_VRAM_MAX[family])
+    slots = min(raw, EXPECTED_VRAM_MAX[family], EXPECTED_MAX_WALKERS)
     if composite:
         slots = max(slots, ABLATION_N_WALKERS)
     return int(slots)
@@ -192,14 +196,16 @@ def test_ablation_slot_count_scales_inversely_with_atoms() -> None:
     assert ABLATION_N_ATOMS == EXPECTED_N_ATOMS
     assert ABLATION_VRAM_MAX_WALKERS == EXPECTED_VRAM_MAX
     assert ablation_slot_count("mek1") == ABLATION_N_WALKERS
-    assert ablation_slot_count("chignolin") == 4292
+    # Inverse-atom count 4292, capped at ABLATION_MAX_WALKERS (148); the GPU is
+    # filled by packing chignolin cells instead (run_oneopes_packed.slurm).
+    assert ablation_slot_count("chignolin") == 148
     assert ablation_slot_count("1a9u") == 143
     assert ablation_slot_count("kinase") == 113
     assert ablation_slot_count("cryptic") == 131
     assert ablation_slot_count("PF0708") == 119
     assert ablation_slot_count("mdfA") == 140
     assert ablation_slot_count("TM_1701") == 117
-    assert ablation_slot_count("chignolin", composite=True) == 4292
+    assert ablation_slot_count("chignolin", composite=True) == 148
     assert ablation_slot_count("1a9u", composite=True) == ABLATION_N_WALKERS
     assert ablation_slot_count("PF0708", composite=True) == ABLATION_N_WALKERS
     for target in (*BOLTZ_TARGETS, *OF3P_TARGETS):
@@ -324,6 +330,11 @@ def test_the_shipped_ramp_is_the_measured_one() -> None:
     assert ABLATION_TEMPERING_SIGMA_MIN_DEFAULT == pytest.approx(160.0)
 
 
+def test_ablation_cells_use_the_af3_schedule_power() -> None:
+    """Run set 3 ablation cells run Algorithm 18, which has no reverse-SDE ramp."""
+    assert ABLATION_AF3_SCHEDULE_POWER == 0.0
+
+
 def test_generators_are_idempotent_on_existing_and_ablation_yamls() -> None:
     """A re-run must not rewrite historical composites or already-emitted cells.
 
@@ -397,7 +408,7 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
         for key, value in MEK1_OCCUPANCY_FREEZE.items():
             assert freeze[key] == value, f"{cell.label} occupancy_freeze.{key}"
         if cell.family == "boltz":
-            assert doc["rollout"]["integrator"] == "stochastic_heun"
+            assert doc["rollout"]["integrator"] == "af3"
             assert int(doc["rollout"]["n_sde_steps"]) == 200
             assert int(doc["rollout"]["recycling_steps"]) == 3
             assert int(doc["system"]["diffusion_steps"]) == 200
@@ -407,21 +418,17 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
             else:
                 assert list(fes["dump_cvs"]) == _native_boltz_dump_cvs(cell.target)
         else:
-            assert doc["rollout"]["integrator"] == "reverse_sde_euler"
+            assert doc["rollout"]["integrator"] == "af3"
             assert int(doc["rollout"]["n_sde_steps"]) == 200
             assert int(doc["rollout"]["recycling_steps"]) == 3
             assert int(doc["system"]["diffusion_steps"]) == 200
             assert int(doc["system"]["recycling_steps"]) == 3
             assert list(fes["dump_cvs"]) == list(CONFORNET_DUMP_CVS)
             adjoint = doc["adjoint_sde"]
-            assert float(adjoint["schedule_power"]) == pytest.approx(
-                ABLATION_SCHEDULE_POWER_DEFAULT,
-            )
-            assert float(adjoint["tempering_sigma_min"]) == pytest.approx(
-                ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
-            )
-            # A Boltz-scale ceiling would zero the ramp over nearly the whole
-            # OF3p schedule, leaving tempering only in the last fifth.
+            # Algorithm 18 has no reverse-SDE ramp: power 0 means no ramp and
+            # the sampler's own deterministic tail is the noise floor.
+            assert float(adjoint["schedule_power"]) == pytest.approx(0.0)
+            assert "tempering_sigma_min" not in adjoint
             assert "sigma_max" not in adjoint
         bias_cfg = bias_config_from_campaign(doc)
         validate_dump_cvs_known(
@@ -653,3 +660,30 @@ def test_boltz_opes_cells_share_one_biasfactor() -> None:
         assert float(doc["bias"]["params"]["biasfactor"]) == BOLTZ_OPES_BIASFACTOR, path.name
         seen += 1
     assert seen == 20
+
+
+def test_every_generated_ablation_yaml_carries_the_af3_integrator(
+    generated_ablation_cells,
+) -> None:
+    """Run set 3: one sampler (AF3 Algorithm 18) on every arm and both backends."""
+    cells = generated_ablation_cells
+    assert len(cells) == 55
+    for cell in cells:
+        doc = _load_cell(cell)
+        assert doc["rollout"]["integrator"] == "af3", cell.label
+        power = (doc.get("adjoint_sde") or {}).get("schedule_power")
+        if power is not None:
+            assert float(power) == 0.0, cell.label
+        assert "tempering_sigma_min" not in (doc.get("adjoint_sde") or {}), cell.label
+
+
+def test_apply_ablation_overlays_stamps_af3_for_both_families() -> None:
+    from ablation_5x11_campaigns import apply_ablation_overlays
+
+    for family in ("boltz", "of3p"):
+        doc = apply_ablation_overlays(
+            {"rollout": {"integrator": "stochastic_heun"}}, family=family,
+        )
+        assert doc["rollout"]["integrator"] == "af3"
+        assert doc["rollout"]["n_sde_steps"] == 200
+        assert doc["rollout"]["recycling_steps"] == 3

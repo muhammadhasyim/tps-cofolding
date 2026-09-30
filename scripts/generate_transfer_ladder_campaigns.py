@@ -17,6 +17,8 @@ from pathlib import Path
 import yaml
 
 from ablation_5x11_campaigns import (
+    ABLATION_AF3_SCHEDULE_POWER,
+    ABLATION_INTEGRATOR,
     CONFORNET_DUMP_CVS,
     DEFAULT_KBT,
     ablation_cell_name,
@@ -42,6 +44,11 @@ SCORE_LADDER = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6)
 # production 139-rung ladder; see docs/score_tempering_reweighting.md. The
 # inherited exponent survives; the floor is what OF3p's 12.7 log-sigma span
 # needs. At the native floor c stays under 0.1 until step 104 of 200.
+# These describe the reverse-SDE ramp (``rollout.integrator: reverse_sde_euler``)
+# and are kept for that integrator. The ablation cells (run set 3) run AF3
+# Algorithm 18 instead, which has no ramp: they use
+# ``ABLATION_AF3_SCHEDULE_POWER`` (0.0, "no ramp", defined in
+# ablation_5x11_campaigns) and omit ``tempering_sigma_min``.
 ABLATION_SCHEDULE_POWER_DEFAULT = 2.0
 ABLATION_TEMPERING_SIGMA_MIN_DEFAULT = 160.0
 ABLATION_CONFORNET_GRID_MAX = 10.0
@@ -273,7 +280,7 @@ def _confornet_ablation_base(
             "boltz_compile": True,
             "boltz_compile_mode": "reduce-overhead",
         },
-        "rollout": {"n_sde_steps": 200, "integrator": "reverse_sde_euler", "recycling_steps": 3},
+        "rollout": {"n_sde_steps": 200, "integrator": ABLATION_INTEGRATOR, "recycling_steps": 3},
         "adjoint_sde": _ablation_adjoint_sde(
             schedule_power=schedule_power,
             tempering_sigma_min=tempering_sigma_min,
@@ -370,12 +377,18 @@ def write_confornet_ablation_cells(
     Writes under ``data/campaigns/studies/ablation_5x11/``. Does not rewrite
     the TM_0287v2 transfer-ladder campaigns produced by :func:`_write_campaign`.
     """
-    floor = "native" if tempering_sigma_min is None else f"{tempering_sigma_min}"
-    extra = (
-        f"tempering ramp: adjoint_sde.schedule_power={schedule_power}, "
-        f"tempering_sigma_min={floor} (measured on PF0708; see "
-        "docs/score_tempering_reweighting.md)"
-    )
+    if schedule_power == 0.0 and tempering_sigma_min is None:
+        extra = (
+            "sampler: AF3 Algorithm 18 (rollout.integrator: af3); "
+            "adjoint_sde.schedule_power=0.0 means no tempering ramp"
+        )
+    else:
+        floor = "native" if tempering_sigma_min is None else f"{tempering_sigma_min}"
+        extra = (
+            f"tempering ramp: adjoint_sde.schedule_power={schedule_power}, "
+            f"tempering_sigma_min={floor} (measured on PF0708; see "
+            "docs/score_tempering_reweighting.md)"
+        )
     table = load_measured_sigma_table()
     for tid in OF3P_TARGETS:
         base = _confornet_ablation_base(
@@ -448,21 +461,23 @@ def main() -> int:
     parser.add_argument(
         "--schedule-power",
         type=float,
-        default=ABLATION_SCHEDULE_POWER_DEFAULT,
+        default=ABLATION_AF3_SCHEDULE_POWER,
         help=(
             "Exponent of the log-sigma tempering ramp on ConforNet ablation "
-            "cells. Lowering it flattens the high-sigma roll-off the ramp "
-            "exists to provide; prefer raising --tempering-sigma-min instead."
+            "cells. Default 0.0: the cells run AF3 Algorithm 18, which has no "
+            "ramp. Only a reverse_sde_euler re-run wants "
+            f"{ABLATION_SCHEDULE_POWER_DEFAULT} with --tempering-sigma-min "
+            f"{ABLATION_TEMPERING_SIGMA_MIN_DEFAULT}."
         ),
     )
     parser.add_argument(
         "--tempering-sigma-min",
         type=float,
-        default=ABLATION_TEMPERING_SIGMA_MIN_DEFAULT,
+        default=None,
         help=(
             "Sigma at and below which the ramp saturates at c=1, so raising it "
             "lifts c over the bulk of the trajectory. The key is omitted when "
-            "unset, which leaves the native schedule floor."
+            "unset (the default, and what af3 wants)."
         ),
     )
     parser.add_argument(

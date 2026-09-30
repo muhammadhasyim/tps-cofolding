@@ -27,7 +27,8 @@ List the root with `find outputs -maxdepth 1 -type d | sort`.
 | `outputs/gates/` | SDE convergence gates. Do not move while a gate is running or planned. |
 | `outputs/profile/` | GPU / OF3p benches (`phase_timing.jsonl`, `summary.json`). |
 | `outputs/ablation_smoke/` | 5-method smoke cells used by the local gate chain. |
-| `outputs/ablation_5x11/` | Planned 55-cell production matrix. |
+| `outputs/ablation_5x11_af3/` | Run set 3 of the 55-cell production matrix (AF3 Algorithm 18 on every arm). |
+| `outputs/ablation_5x11/` | Legacy default root of the 55-cell matrix (pre-set-3 submitter default). |
 | `outputs/analysis/` | Post-hoc QC, inventories, bench JSON, galleries. |
 | `outputs/campaigns/` | Finished campaign trees, grouped by family. |
 | `outputs/benchmarks/` | Paper panels and reference FES. |
@@ -53,7 +54,7 @@ Campaign families under `outputs/campaigns/`:
 
 Live / planned work still writes at the root:
 
-- `outputs/ablation_5x11/{target}/{method}/`
+- `outputs/ablation_5x11_af3/{target}/{method}/` (run set 3)
 - `outputs/ablation_smoke/{target}/{method}/`
 - `outputs/gates/sde_convergence/{target}/verdict.json`
 - `outputs/profile/{bench_name}/`
@@ -72,8 +73,25 @@ Finished history (no root alias):
 
 Only the gate / 55-cell matrix surface plus bucket parents:
 
-- `gates/`, `profile/`, `ablation_smoke/`, `ablation_5x11/`, `analysis/`
+- `gates/`, `profile/`, `ablation_smoke/`, `ablation_5x11*/` (run sets), `analysis/`
 - `campaigns/`, `benchmarks/`, `smoke/`, `prep/`, `archive/`, `scratch/`
+
+## Ablation run sets
+
+The 55-cell matrix has been run three times. Each set has its own root and
+nothing is moved or archived when a new set starts.
+
+| Set | Root(s) | Samplers |
+|-----|---------|----------|
+| 1 | `outputs/ablation_5x11_adaptive_sigma_archive_20260927`, `outputs/ablation_5x11_adaptive_sigma_archive_20260928`, `outputs/ablation_5x11_of3p_legacy_20260927` | Mixed: `stochastic_heun` on Boltz cells, `reverse_sde_euler` on OF3p cells |
+| 2 | `outputs/ablation_5x11_adaptive_sigma` | Mixed as in set 1, with suffix pCN moves |
+| 3 | `outputs/ablation_5x11_af3` | AF3 Algorithm 18 (`rollout.integrator: af3`) on every arm and both backends |
+
+`scripts/ablation_matrix.py::ACTIVE_ABLATION_RUN_ROOT` and the prod default of
+`scripts/slurm/submit_ablation_matrix.sh` point at set 3. Results are not
+comparable across sets: the samplers differ, so the same target and method
+draw from a different proposal law and a different noise floor. Compare arms
+within a set only.
 
 ## Naming new runs
 

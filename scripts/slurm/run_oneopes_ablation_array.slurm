@@ -197,6 +197,11 @@ fi
 trap '_cleanup_local_triton' EXIT
 echo "  TRITON_CACHE_DIR=${TRITON_CACHE_DIR}"
 
+# Quick label for the status page only: the study's own manifest is the
+# authority. A missing key or any failure falls back to the af3 default.
+INTEGRATOR="$(pixi run --frozen -e default python -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])) or {}; print((d.get("rollout") or {}).get("integrator") or "af3")' "${YAML}" 2>/dev/null | tail -n 1 || true)"
+INTEGRATOR="${INTEGRATOR:-af3}"
+
 cat > "${OUTPUT}/cell_meta.json" <<EOF
 {
   "target": "${TARGET}",
@@ -204,6 +209,7 @@ cat > "${OUTPUT}/cell_meta.json" <<EOF
   "label": "${LABEL}",
   "index": ${INDEX},
   "model_id": "${MODEL_ID}",
+  "integrator": "${INTEGRATOR}",
   "campaign_yaml": "${YAML}",
   "shoot_batch": ${SHOOT_BATCH},
   "n_rounds": ${N_ROUNDS},

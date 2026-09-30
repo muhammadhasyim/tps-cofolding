@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -208,7 +210,8 @@ def test_export_shell_includes_shoot_batch(matrix) -> None:
     of3p_env = matrix.export_shell(of3p)
     assert f"SHOOT_BATCH={matrix.DEFAULT_BOLTZ_SHOOT_BATCH}\n" in boltz_env
     assert "SHOOT_BATCH=119\n" in of3p_env
-    assert "N_WALKERS=4292\n" in boltz_env
+    # Chignolin is capped at ABLATION_MAX_WALKERS (inverse-atom count 4292).
+    assert "N_WALKERS=148\n" in boltz_env
     assert "N_WALKERS=119\n" in of3p_env
 
 
@@ -219,7 +222,7 @@ def test_export_shell_emits_inverse_atom_walkers_and_vram_shoot_batch(matrix) ->
         for line in matrix.export_shell(chig).splitlines()
         if "=" in line
     )
-    assert env["N_WALKERS"] == "4292"
+    assert env["N_WALKERS"] == "148"
     assert env["SHOOT_BATCH"] == str(matrix.recommended_shoot_batch("chignolin"))
     pf = matrix.decode_pair("PF0708", "iid")
     pf_env = dict(
@@ -262,3 +265,47 @@ def test_submitter_guards_and_dry_run() -> None:
             continue
         assert not stripped.startswith("scancel")
         assert "sbatch" not in stripped or "DRY_RUN" in text
+
+
+def test_active_run_root_and_submitter_default_are_the_af3_run_set(matrix) -> None:
+    """Run set 3 (AF3 Algorithm 18 on every arm) writes to its own root."""
+    assert Path("outputs/ablation_5x11_af3") == matrix.ACTIVE_ABLATION_RUN_ROOT
+    text = _SUBMIT.read_text(encoding="utf-8")
+    assert 'OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/ablation_5x11_af3}"' in text
+    assert "outputs/ablation_5x11}" not in text
+
+
+def test_cell_meta_records_the_campaign_integrator() -> None:
+    text = _SLURM.read_text(encoding="utf-8")
+    assert '"integrator": "${INTEGRATOR}"' in text
+
+
+def test_submitter_dry_run_reports_the_af3_out_root(tmp_path: Path) -> None:
+    """DRY_RUN=1 prints the run set 3 root and never calls sbatch."""
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    pixi = shim_dir / "pixi"
+    # ``pixi run --frozen -e default python ARGS...`` -> the test interpreter.
+    pixi.write_text(f'#!/usr/bin/env bash\nshift 5\nexec "{sys.executable}" "$@"\n')
+    pixi.chmod(0o755)
+    for name in ("sbatch", "squeue"):
+        stub = shim_dir / name
+        stub.write_text("#!/usr/bin/env bash\nexit 99\n")
+        stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in {"OUT_ROOT", "MODE"}}
+    env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["DRY_RUN"] = "1"
+    src = str(_REPO / "src")
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    proc = subprocess.run(
+        ["bash", str(_SUBMIT)],
+        cwd=_REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert f"out_root={_REPO}/outputs/ablation_5x11_af3\n" in proc.stdout
+    # The stub sbatch exits 99; a dry run must never reach it.
+    assert "Submitted DRY_RUN_JOBID" in proc.stdout
