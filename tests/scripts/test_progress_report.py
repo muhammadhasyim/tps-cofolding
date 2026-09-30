@@ -76,7 +76,7 @@ def test_shipped_config_loads_and_lists_three_sets():
     assert by["current"].rnp_root == "outputs/rnp_duality"
     # Set 3 runs from the worktree until the branch lands, so its root is listed
     # both under the main checkout and as the worktree's absolute path.
-    assert by["af3"].ablation_roots[0] == "outputs/ablation_5x11_af3"
+    assert "outputs/ablation_5x11_af3" in by["af3"].ablation_roots
     assert all(r.endswith("outputs/ablation_5x11_af3") for r in by["af3"].ablation_roots)
     assert by["af3"].rnp_root == "outputs/rnp_duality_af3"
     assert all(s.sampler for s in sets)

@@ -35,8 +35,8 @@
       "key": "af3",
       "label": "Run set 3 (Algorithm 18)",
       "ablation_roots": [
-        "outputs/ablation_5x11_af3",
-        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3"
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
+        "outputs/ablation_5x11_af3"
       ],
       "rnp_root": "outputs/rnp_duality_af3",
       "sampler": "AF3 Algorithm 18 on both backends",
@@ -44,7 +44,8 @@
       "log_dirs": [
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
-      "job_name": "ablation_5x11_af3"
+      "job_name": "ablation_5x11_af3",
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3"
     }
   ]
 }
