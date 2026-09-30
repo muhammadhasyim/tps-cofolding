@@ -338,3 +338,36 @@ def test_pair_distance_variance_ratio_reads_the_heating_of_stiff_pairs() -> None
     assert pair_distance_variance_ratio(ensemble(0.02), ensemble(0.02), bonds) == pytest.approx(
         1.0, rel=0.05,
     )
+
+
+def test_noise_scale_read_recovers_the_injected_scale_from_e_and_d() -> None:
+    """``c_hat^2 = (E - s^2 Q) / D`` per band: exact in expectation, free of any model."""
+    from tps_cofolding.evaluation.tps.thermometry import noise_scale_read
+
+    torch.manual_seed(0)
+    dof, steps = 300.0, 400
+    c, s = 1.2, -0.1
+    q = torch.full((steps,), 50.0, dtype=torch.float64)
+    # E = |c z + s d|^2 / h with z ~ N(0, h): E[E] = c^2 D + s^2 Q (the cross term averages out)
+    z = torch.randn(steps, int(dof), dtype=torch.float64)
+    d = torch.randn(steps, int(dof), dtype=torch.float64) * torch.sqrt(q[:, None] / dof)
+    r = c * z + s * d
+    e = (r * r).sum(dim=1)
+    q_meas = (d * d).sum(dim=1)
+    read = noise_scale_read(e, torch.full((steps,), dof, dtype=torch.float64), shift=s, quadratic=q_meas)
+    assert read.shape == (steps,)
+    assert float(read.mean()) == pytest.approx(c, rel=0.01)
+    # ignoring the shift over-reads the scale by the s^2 Q / D term
+    naive = noise_scale_read(e, torch.full((steps,), dof, dtype=torch.float64))
+    assert float(naive.mean()) > c
+
+
+def test_relative_temperature_profile_divides_rung_by_base_per_step() -> None:
+    from tps_cofolding.evaluation.tps.thermometry import relative_temperature_profile
+
+    rung = torch.tensor([[2.0, 4.0, float("nan")], [2.0, 4.0, float("nan")]], dtype=torch.float64)
+    base = torch.tensor([[1.0, 2.0, float("nan")]], dtype=torch.float64)
+    out = relative_temperature_profile(rung, base)
+    assert out.shape == (2, 3)
+    assert torch.allclose(out[:, :2], torch.tensor([[2.0, 2.0], [2.0, 2.0]], dtype=torch.float64))
+    assert torch.isnan(out[:, 2]).all()

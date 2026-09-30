@@ -44,6 +44,7 @@ from tps_cofolding.evaluation.tps.thermal_ladder_validation import (  # noqa: E4
     gate_swap_acceptance,
     pair_swap_statistics,
     predicted_swap_acceptance,
+    rung_noise_dof,
     rung_quadratics,
 )
 
@@ -97,6 +98,7 @@ def validation_report(cell: Path, reference: Path | None, checkpoint: str | None
     measured = pair_swap_statistics(state["event_stats"], slot_rungs=slot_rungs)
     predicted = predicted_swap_acceptance(
         ladder, rung_quadratics(state["all_replica_samples"]),
+        noise_dof=rung_noise_dof(state["all_replica_samples"]),
     )
     swaps = gate_swap_acceptance(measured, predicted)
     pairs = [

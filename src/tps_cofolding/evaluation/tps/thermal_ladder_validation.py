@@ -108,11 +108,30 @@ def rung_quadratics(samples: Sequence[Mapping[str, Any]]) -> dict[int, float]:
     return {rung: float(np.mean(values)) for rung, values in sorted(collected.items())}
 
 
+def rung_noise_dof(samples: Sequence[Mapping[str, Any]]) -> dict[int, float]:
+    """Mean noisy degrees of freedom per path ``D`` of each rung's recorded samples."""
+    collected: dict[int, list[float]] = {}
+    for sample in samples:
+        value = sample.get("path_noise_dof")
+        if value is None or not math.isfinite(float(value)):
+            continue
+        collected.setdefault(int(sample.get("replica_idx", 0)), []).append(float(value))
+    return {rung: float(np.mean(values)) for rung, values in sorted(collected.items())}
+
+
 def predicted_swap_acceptance(
     ladder: Sequence[Mapping[str, Any]],
     quadratic: Mapping[int, float],
+    *,
+    noise_dof: Mapping[int, float] | None = None,
 ) -> dict[Pair, dict[str, float]]:
     """KL and mean swap acceptance of each pair of neighbouring rungs.
+
+    Neighbours with shifts ``s_i, s_j`` and noise scales ``c_i, c_j`` differ by
+    ``KL = D/2 (rho - 1 - ln rho) + (s_i - s_j)^2 Q / 2`` with ``rho`` the ratio of the wider to the narrower variance
+    (the variance channel of :func:`tempering_ladder.tempering_kl`, extensive in
+    the noisy degrees of freedom ``D`` of a path). ``noise_dof`` is required
+    when any pair differs in ``c``; ``rung_noise_dof`` reads it from samples.
 
     Parameters
     ----------
@@ -121,6 +140,8 @@ def predicted_swap_acceptance(
         ``gamma`` and noise scale ``c``.
     quadratic :
         Mean path quadratic of each rung, by rung index.
+    noise_dof :
+        Mean noisy degrees of freedom per path of each rung, by rung index.
     """
     out: dict[Pair, dict[str, float]] = {}
     for cold, hot in zip(ladder, ladder[1:], strict=False):
@@ -132,6 +153,18 @@ def predicted_swap_acceptance(
             for r in (cold, hot)
         ]
         kl = 0.5 * (shifts[0] - shifts[1]) ** 2 * 0.5 * (quadratic[i] + quadratic[j])
+        c_i, c_j = float(cold["c"]), float(hot["c"])
+        if abs(c_i - c_j) > 1e-15:
+            if noise_dof is None or i not in noise_dof or j not in noise_dof:
+                raise ValueError(
+                    f"rungs {i} and {j} differ in noise scale ({c_i} vs {c_j}); the variance "
+                    "channel of their KL needs noise_dof (rung_noise_dof of the samples)",
+                )
+            # Same convention as tempering_ladder.adjacent_rung_kl: the ratio of
+            # the wider variance to the narrower one.
+            rho = max(c_i, c_j) ** 2 / min(c_i, c_j) ** 2
+            dof = 0.5 * (float(noise_dof[i]) + float(noise_dof[j]))
+            kl += 0.5 * dof * (rho - 1.0 - math.log(rho))
         out[(i, j)] = {"kl": float(kl), "acceptance": float(swap_acceptance_from_kl(kl))}
     return out
 

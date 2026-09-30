@@ -53,6 +53,8 @@ __all__ = [
     "shell_temperature_map",
     "stein_ratio",
     "virial_temperature",
+    "noise_scale_read",
+    "relative_temperature_profile",
 ]
 
 DenoiseFn = Callable[[torch.Tensor, float], torch.Tensor]
@@ -69,6 +71,41 @@ def virial_temperature(
     """
     moving = step_noise_dof.to(dtype=torch.float64) - 3.0
     return step_virial.to(dtype=torch.float64) / moving.clamp(min=1.0)
+
+
+def noise_scale_read(
+    step_eps_quadratic: torch.Tensor,
+    step_noise_dof: torch.Tensor,
+    *,
+    shift: float | torch.Tensor = 0.0,
+    quadratic: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """The injected noise scale ``c`` read back from the recorded ``(E, D, Q)`` per step.
+
+    On every noisy step the realised innovation is ``r = c z + s d`` with
+    ``z ~ N(0, h I)``, so ``E = |r|^2/h`` has expectation ``c^2 D + s^2 Q`` and
+    ``c_hat = sqrt((E - s^2 Q) / D)``. It costs nothing (Algorithm 18 records
+    ``E`` and ``D`` on every noisy step), needs no model, and is the bookkeeping
+    check of a noise-knob rung: the base rung must read 1 within ``sqrt(2/D)``.
+    """
+    e = step_eps_quadratic.to(dtype=torch.float64)
+    d = step_noise_dof.to(dtype=torch.float64)
+    s2 = (shift.to(dtype=torch.float64) if isinstance(shift, torch.Tensor) else torch.tensor(float(shift))) ** 2
+    q = torch.zeros_like(e) if quadratic is None else quadratic.to(dtype=torch.float64)
+    out = torch.sqrt(((e - s2 * q) / d.clamp(min=1.0)).clamp(min=0.0))
+    return torch.where(d > 0.0, out, torch.full_like(out, float("nan")))
+
+
+def relative_temperature_profile(rung: torch.Tensor, base: torch.Tensor) -> torch.Tensor:
+    """Per-step ratio of a rung's statistic to the base rungs' mean, ``(R, L)`` over ``(B, L)``.
+
+    Every Algorithm 18 thermometer is a relative reading: the native sampler
+    is not at any single temperature, so a rung is described by how much it
+    heats each step (or mode) over the base sampler.
+    """
+    top = rung.to(dtype=torch.float64)
+    bottom = torch.nanmean(base.to(dtype=torch.float64), dim=0)
+    return top / bottom
 
 
 def shell_temperature_map(

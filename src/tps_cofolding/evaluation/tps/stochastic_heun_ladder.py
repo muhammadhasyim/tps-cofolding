@@ -8,6 +8,8 @@ multiplier to the parser, which also knows the tilt direction.
 
 from __future__ import annotations
 
+import math
+
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -233,6 +235,111 @@ def thermal_adjoint_block(
         "tempering_direction": str(direction),
         "tempering_gate": gate,
     }
+
+
+def _share_walkers(configs: list[dict[str, Any]], total_walkers: int | None, walker_layout: str) -> None:
+    if walker_layout not in {"base", "even"}:
+        raise ValueError(f"walker_layout must be 'base' or 'even'; got {walker_layout!r}")
+    if total_walkers is None:
+        return
+    share = int(total_walkers) // len(configs) if walker_layout == "even" else 1
+    spare = int(total_walkers) - share * (len(configs) - 1)
+    if share < 1 or spare < 1:
+        raise ValueError(
+            f"total_walkers {total_walkers} leaves no walker for some rung "
+            f"of a {len(configs)}-rung ladder",
+        )
+    configs[0]["n_walkers"] = spare
+    if walker_layout == "even":
+        for config in configs[1:]:
+            config["n_walkers"] = share
+
+
+def af3_noise_ladder_replica_block(
+    *,
+    t_max: float,
+    n_noisy: int,
+    dof: float,
+    target_kl: float = 1.0,
+    kbt: float = KBT,
+    total_walkers: int | None = None,
+    walker_layout: str = "base",
+    exchange_interval: int = 1,
+) -> dict[str, Any]:
+    """``replicas`` block of an Algorithm 18 noise-knob ladder up to ``T_rel = t_max``.
+
+    On Algorithm 18 ``preset: thermal`` scales the injected noise, ``c = 1/sqrt(beta)``,
+    and every harmonic mode reads ``T_rel = 1/beta``. Neighbours differ by a
+    variance ratio, so the cost is the variance channel of the KL,
+    ``n_noisy * dof * (r^2 - 1 - 2 ln r)/2`` with ``r = c_hot/c_cold``: it is
+    extensive in the noisy degrees of freedom of a path, which is why such a
+    ladder is long. The rungs are geometric in ``c``, each pair at ``target_kl``.
+    """
+    from tps_cofolding.evaluation.tps.tempering_ladder import _ratio_at_kl
+
+    if t_max < 1.0:
+        raise ValueError(f"t_max must be >= 1 (a relative temperature); got {t_max}")
+    if n_noisy <= 0 or dof <= 0.0:
+        raise ValueError("n_noisy and dof must be positive")
+    ratio = _ratio_at_kl(float(target_kl), float(n_noisy) * float(dof))  # c ratio per rung
+    n_rungs = 1 if t_max <= 1.0 else 1 + math.ceil(math.log(math.sqrt(t_max)) / math.log(ratio) - 1e-12)
+    configs: list[dict[str, Any]] = [
+        {"kbt": float(kbt), "beta_scale": round(float(ratio ** (-2 * i)), 8)} for i in range(n_rungs)
+    ]
+    _share_walkers(configs, total_walkers, walker_layout)
+    return {"preset": "thermal", "mode": "mw", "exchange_interval": int(exchange_interval), "configs": configs}
+
+
+def af3_tilt_ladder_replica_block(
+    *,
+    shift_max: float,
+    quadratic: float,
+    target_kl: float = 1.0,
+    kbt: float = KBT,
+    total_walkers: int | None = None,
+    walker_layout: str = "base",
+    exchange_interval: int = 1,
+) -> dict[str, Any]:
+    """``replicas`` block of an Algorithm 18 mean-tilt ladder to shift ``shift_max``.
+
+    ``preset: score`` at fixed variance: ``score_scale = 1 + s`` along the
+    campaign's ``tempering_direction``. Neighbours ``ds`` apart cost
+    ``ds^2 Q / 2`` with ``Q`` the path quadratic measured on the base rung.
+    """
+    from tps_cofolding.evaluation.tps.thermometry import rungs_for_shift
+
+    n_rungs = rungs_for_shift(float(quadratic), shift=float(shift_max), target_kl=float(target_kl))
+    shifts = [float(shift_max) * i / max(n_rungs - 1, 1) for i in range(n_rungs)]
+    configs: list[dict[str, Any]] = [
+        {"kbt": float(kbt), "score_scale": round(1.0 + s, 8)} for s in shifts
+    ]
+    _share_walkers(configs, total_walkers, walker_layout)
+    return {"preset": "score", "mode": "mw", "exchange_interval": int(exchange_interval), "configs": configs}
+
+
+def af3_adjoint_block(
+    *,
+    direction: str = "prefix_velocity",
+    sigma_off_below: float | None = None,
+    sigma_off_above: float | None = None,
+) -> dict[str, Any]:
+    """``adjoint_sde`` keys of an Algorithm 18 ladder: the direction and an optional band.
+
+    There is no placement to choose (the noise enters one map) and no ramp:
+    the deterministic tail is the floor. A band gate above it is optional.
+    """
+    from tps_cofolding.backends.af3.step import normalize_af3_direction
+
+    block: dict[str, Any] = {
+        "tempering_direction": normalize_af3_direction(direction),
+        "schedule_power": 0.0,
+    }
+    if sigma_off_below is not None or sigma_off_above is not None:
+        gate: dict[str, Any] = {"kind": "band", "sigma_off_below": float(sigma_off_below or 0.0)}
+        if sigma_off_above is not None:
+            gate["sigma_off_above"] = float(sigma_off_above)
+        block["tempering_gate"] = gate
+    return block
 
 
 def choose_t_max_from_melting(
