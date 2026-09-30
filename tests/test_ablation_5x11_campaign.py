@@ -158,7 +158,7 @@ def _native_boltz_dump_cvs(target: str) -> list[str]:
 def _expected_slots(target: str, *, composite: bool) -> int:
     family = "of3p" if target in OF3P_TARGETS else "boltz"
     raw = round(ABLATION_N_WALKERS * EXPECTED_N_ATOMS["mek1"] / EXPECTED_N_ATOMS[target])
-    slots = min(raw, EXPECTED_VRAM_MAX[family])
+    slots = min(raw, EXPECTED_VRAM_MAX[family], ABLATION_N_WALKERS)  # ABLATION_MAX_WALKERS
     if composite:
         slots = max(slots, ABLATION_N_WALKERS)
     return int(slots)
@@ -192,14 +192,16 @@ def test_ablation_slot_count_scales_inversely_with_atoms() -> None:
     assert ABLATION_N_ATOMS == EXPECTED_N_ATOMS
     assert ABLATION_VRAM_MAX_WALKERS == EXPECTED_VRAM_MAX
     assert ablation_slot_count("mek1") == ABLATION_N_WALKERS
-    assert ablation_slot_count("chignolin") == 4292
+    # Inverse-atom count 4292, capped at ABLATION_MAX_WALKERS (148); the GPU is
+    # filled by packing chignolin cells instead (run_oneopes_packed.slurm).
+    assert ablation_slot_count("chignolin") == 148
     assert ablation_slot_count("1a9u") == 143
     assert ablation_slot_count("kinase") == 113
     assert ablation_slot_count("cryptic") == 131
     assert ablation_slot_count("PF0708") == 119
     assert ablation_slot_count("mdfA") == 140
     assert ablation_slot_count("TM_1701") == 117
-    assert ablation_slot_count("chignolin", composite=True) == 4292
+    assert ablation_slot_count("chignolin", composite=True) == 148
     assert ablation_slot_count("1a9u", composite=True) == ABLATION_N_WALKERS
     assert ablation_slot_count("PF0708", composite=True) == ABLATION_N_WALKERS
     for target in (*BOLTZ_TARGETS, *OF3P_TARGETS):
