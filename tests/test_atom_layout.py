@@ -96,3 +96,28 @@ def test_permuted_coords_change_ligand_rmsd_style_index() -> None:
     rmsd_shuffled = float(np.sqrt(((shuffled - ref) ** 2).sum() / 3.0))
     assert rmsd_id == pytest.approx(0.0)
     assert rmsd_shuffled > 0.5
+
+
+def test_layout_wrapper_permutes_the_prefix_velocity_but_not_the_augmentation() -> None:
+    backend_keys = [("A", 1, "CA"), ("A", 1, "N"), ("A", 1, "C")]
+    boltz_keys = [("A", 1, "N"), ("A", 1, "CA"), ("A", 1, "C")]
+    perm = backend_to_boltz_permutation(backend_keys, boltz_keys)
+    seen: dict = {}
+
+    class _Inner:
+        device = torch.device("cpu")
+        n_steps = 1
+
+        def generate_suffix(self, x_k, start_step, **kwargs):
+            seen.update(kwargs)
+            return TPSPath(trajectory=torch.stack([x_k, x_k], dim=0), sigmas=torch.tensor([1.0, 0.0]))
+
+    wrapped = LayoutRemappingKernel(inner=_Inner(), permutation=perm)
+    x_boltz = torch.tensor([[[2.0, 0, 0], [1.0, 0, 0], [3.0, 0, 0]]])  # N, CA, C
+    velocity = torch.tensor([[[20.0, 0, 0], [10.0, 0, 0], [30.0, 0, 0]]])
+    rot = torch.eye(3).unsqueeze(0)
+    trans = torch.zeros(1, 1, 3)
+    wrapped.generate_suffix(x_boltz, 0, prefix_velocity=velocity, step_aug_override=[(rot, trans)])
+    # backend order is CA, N, C: the velocity follows the atoms, the frame does not change
+    assert seen["prefix_velocity"][0, :, 0].tolist() == [10.0, 20.0, 30.0]
+    assert torch.equal(seen["step_aug_override"][0][0], rot)

@@ -244,6 +244,11 @@ class LayoutRemappingKernel:
         overrides = kwargs.get("step_eps_override")
         if overrides is not None:
             kwargs["step_eps_override"] = [permute_coords(eps, inv) for eps in overrides]
+        # The prefix velocity is a per-atom field like the coordinates; the
+        # rigid augmentations are atom-independent and pass through.
+        velocity = kwargs.get("prefix_velocity")
+        if velocity is not None:
+            kwargs["prefix_velocity"] = permute_coords(velocity, inv)
         return self._remap_path(
             self.inner.generate_suffix(x_backend, start_step, **kwargs)
         )
