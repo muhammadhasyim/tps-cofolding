@@ -1,0 +1,46 @@
+% pptx slide 27 (presented 24): Model and Training. Reveal order:
+%   1: off-policy schematic      2: ATLAS logo     3: BioEmu (+ Lewis ref)
+%   4: "Expensive"               5: white wash over the left column
+%   6: on-policy schematic       7: Havens et al. training loop (covers 6)
+%   8: empty callout box         9: its heading    10: item 1   11: item 2
+%  12: Batatia et al. MACE layout                  13: item 3
+% Always on: the cropped corner of the p(x,c) equation (EMF s24_8), retyped,
+% just below the title bar.
+\begin{frame}[t]{Model and Training}
+
+% ---- left column (off-policy / ATLAS / BioEmu)
+\Pimg<2->{0.029}{0.143}{0.314}{0.445}{s24_4}
+\Pimg<3->{0.097}{0.459}{0.245}{0.631}{s24_11}
+\Pimg<4->{0.053}{0.624}{0.301}{0.903}{s24_10}
+\Pbox<4->{0.056}{0.900}{0.299}{0.947}[c]{\pptpt{15}Lewis, et al. \textit{Science} (2024)}
+\Pbox<5->{0.105}{0.938}{0.237}{0.992}[c]{\pptpt{18}\textbf{Expensive}}
+\Pdraw<6->{\fill[pptwash, opacity=0.877] (0.003,0.145) rectangle (0.325,0.993);}
+
+% ---- on-policy schematic, then the Havens et al. loop on top of it
+\Pimg<7->{0.500}{0.144}{0.768}{0.459}[trim=0 0 0 6,clip]{s24_5}
+\Pimg<8->{0.335}{0.126}{0.957}{0.528}{s24_14}
+\Pbox<8->{0.446}{0.414}{0.802}{0.461}[c]{\pptpt{15}Adapted from Havens, et.\ al.\ (ICML) 2025}
+
+% ---- three-part training strategy callout
+\Prect<9->{0.335}{0.549}{0.678}{0.951}[pptcallout]
+\Pbox<9->{0.345}{0.563}{0.668}{0.951}[c]{\pptpt{18}%
+  \setlength{\parskip}{0.7em}%
+  \onslide<10->{\textbf{Three-Part Training Strategy:}}\par
+  \onslide<11->{1. Take cofolding models as pretrained models for on-policy learning}\par
+  \onslide<12->{2. Combine with classical force field or machine learning force fields}\par
+  \onslide<14->{3. Push sampling to rare event regions (TPS-OPES or other steering)}}
+
+% ---- MACE / electrostatics layout (Batatia et al.)
+\Pimg<13->{0.721}{0.545}{0.950}{0.985}{s24_16}
+\Pbox<13->{0.711}{0.515}{0.970}{0.555}[c]{\pptpt{12}Batatia, et al.\ arXiv:2602.19411 (2026)}
+
+% ---- always: bottom-right corner of the p(x,c) equation, as cropped in the
+% pptx (EMF s24_8, crop l=0.51 t=0.23): the Boltzmann factor, its underbrace
+% and label. The pptx puts it in the title corner; here it sits just below the
+% Metropolis title bar in the free top-right corner (as slide 23's p(c) does),
+% in the pptx colours.
+\Pbox{0.842}{0.108}{0.996}{0.205}[c]{\resizebox{\linewidth}{!}{%
+  $\displaystyle\underbrace{\color{red}\frac{1}{Q(\bm{c})}e^{-\beta V(\bm{x};\bm{c})}}_{%
+    \textstyle\color{red}p(\bm{x}|\bm{c})\ \text{Boltzmann ensemble}}$}}
+
+\end{frame}

@@ -1,0 +1,1231 @@
+{
+ "number": 3,
+ "part": "ppt/slides/slide3.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 12,
+   "name": "Rounded Rectangle 11",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "box": [
+    0.0236,
+    0.4769,
+    0.504,
+    0.8888
+   ],
+   "geom": "roundRect",
+   "line": {
+    "w_pt": 3.0
+   }
+  },
+  {
+   "id": 2,
+   "name": "Title 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "box": [
+    0.0,
+    0.0,
+    1.0,
+    0.1323
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "About Me: Multiscale Modeling of Materials and Chemistry",
+       "sz": 28.0
+      }
+     ],
+     "text": "About Me: Multiscale Modeling of Materials and Chemistry",
+     "sz": 28.0
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Group 6",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.0459,
+    0.1822,
+    0.3281,
+    0.4588
+   ]
+  },
+  {
+   "id": 35,
+   "name": "TextBox 34",
+   "kind": "sp",
+   "groups": [
+    7
+   ],
+   "z": 3,
+   "box": [
+    0.0459,
+    0.4117,
+    0.3281,
+    0.4588
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "ML for Electron Density",
+       "sz": 15.0
+      },
+      {
+       "t": "1",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "ML for Electron Density1",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Picture 2",
+   "kind": "pic",
+   "groups": [
+    7
+   ],
+   "z": 4,
+   "box": [
+    0.0695,
+    0.1822,
+    0.3045,
+    0.4142
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image1.png",
+   "media_ext": "png",
+   "media_px": [
+    904,
+    502
+   ],
+   "file": "pptx/s03_3.png",
+   "file_px": [
+    904,
+    502
+   ]
+  },
+  {
+   "id": 53,
+   "name": "Group 52",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.0091,
+    0.486,
+    0.2949,
+    0.8726
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Group 5",
+   "kind": "grpSp",
+   "groups": [
+    53
+   ],
+   "z": 6,
+   "box": [
+    0.0399,
+    0.486,
+    0.2405,
+    0.8388
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [
+    53,
+    6
+   ],
+   "z": 7,
+   "box": [
+    0.0708,
+    0.486,
+    0.2405,
+    0.8308
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image2.png",
+   "media_ext": "png",
+   "media_px": [
+    574,
+    656
+   ],
+   "file": "pptx/s03_4.png",
+   "file_px": [
+    574,
+    656
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [
+    53,
+    6
+   ],
+   "z": 8,
+   "box": [
+    0.0399,
+    0.6756,
+    0.1243,
+    0.8388
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image3.png",
+   "media_ext": "png",
+   "media_px": [
+    500,
+    544
+   ],
+   "file": "pptx/s03_5.png",
+   "file_px": [
+    500,
+    544
+   ]
+  },
+  {
+   "id": 40,
+   "name": "TextBox 39",
+   "kind": "sp",
+   "groups": [
+    53
+   ],
+   "z": 9,
+   "box": [
+    0.0091,
+    0.8255,
+    0.2949,
+    0.8726
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Nonadiabatic (Photo)dynamics",
+       "sz": 15.0
+      },
+      {
+       "t": "3",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Nonadiabatic (Photo)dynamics3",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Group 10",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 10,
+   "box": [
+    0.0485,
+    0.0636,
+    0.9534,
+    0.147
+   ]
+  },
+  {
+   "id": 27,
+   "name": "Picture 26",
+   "kind": "pic",
+   "groups": [
+    11
+   ],
+   "z": 11,
+   "box": [
+    0.8734,
+    0.0636,
+    0.9379,
+    0.105
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image4.png",
+   "media_ext": "png",
+   "media_px": [
+    150,
+    54
+   ],
+   "file": "pptx/s03_27.png",
+   "file_px": [
+    150,
+    54
+   ]
+  },
+  {
+   "id": 28,
+   "name": "Picture 27",
+   "kind": "pic",
+   "groups": [
+    11
+   ],
+   "z": 12,
+   "box": [
+    0.4582,
+    0.0636,
+    0.5219,
+    0.105
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image5.png",
+   "media_ext": "png",
+   "media_px": [
+    148,
+    54
+   ],
+   "file": "pptx/s03_28.png",
+   "file_px": [
+    148,
+    54
+   ]
+  },
+  {
+   "id": 29,
+   "name": "Picture 28",
+   "kind": "pic",
+   "groups": [
+    11
+   ],
+   "z": 13,
+   "box": [
+    0.067,
+    0.0645,
+    0.1161,
+    0.1104
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image6.png",
+   "media_ext": "png",
+   "media_px": [
+    114,
+    60
+   ],
+   "file": "pptx/s03_29.png",
+   "file_px": [
+    114,
+    60
+   ]
+  },
+  {
+   "id": 41,
+   "name": "Rectangle 40",
+   "kind": "sp",
+   "groups": [
+    11
+   ],
+   "z": 14,
+   "box": [
+    0.0485,
+    0.1118,
+    0.9534,
+    0.147
+   ],
+   "geom": "rect",
+   "line": {
+    "w_pt": 1.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "bg1"
+    }
+   }
+  },
+  {
+   "id": 54,
+   "name": "Group 53",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 15,
+   "box": [
+    0.238,
+    0.4929,
+    0.5175,
+    0.8933
+   ]
+  },
+  {
+   "id": 18,
+   "name": "Picture 17",
+   "kind": "pic",
+   "groups": [
+    54
+   ],
+   "z": 16,
+   "box": [
+    0.2714,
+    0.4929,
+    0.4811,
+    0.8333
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image7.png",
+   "media_ext": "png",
+   "media_px": [
+    670,
+    612
+   ],
+   "file": "pptx/s03_18.png",
+   "file_px": [
+    670,
+    612
+   ]
+  },
+  {
+   "id": 43,
+   "name": "TextBox 42",
+   "kind": "sp",
+   "groups": [
+    54
+   ],
+   "z": 17,
+   "box": [
+    0.238,
+    0.8125,
+    0.5175,
+    0.8933
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Electromagnetic Control of Supercooled Liquids",
+       "sz": 15.0
+      },
+      {
+       "t": "4",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Electromagnetic Control of Supercooled Liquids4",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 55,
+   "name": "Group 54",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 18,
+   "box": [
+    0.5073,
+    0.5787,
+    0.7508,
+    0.8805
+   ]
+  },
+  {
+   "id": 39,
+   "name": "Picture 38",
+   "kind": "pic",
+   "groups": [
+    55
+   ],
+   "z": 19,
+   "box": [
+    0.5529,
+    0.5787,
+    0.6967,
+    0.8366
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image8.png",
+   "media_ext": "png",
+   "media_px": [
+    438,
+    442
+   ],
+   "file": "pptx/s03_39.png",
+   "file_px": [
+    438,
+    442
+   ]
+  },
+  {
+   "id": 45,
+   "name": "TextBox 44",
+   "kind": "sp",
+   "groups": [
+    55
+   ],
+   "z": 20,
+   "box": [
+    0.5073,
+    0.8334,
+    0.7508,
+    0.8805
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Co-folding Models",
+       "sz": 15.0
+      },
+      {
+       "t": "6",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Co-folding Models6",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 49,
+   "name": "TextBox 48",
+   "kind": "sp",
+   "groups": [],
+   "z": 21,
+   "box": [
+    0.0049,
+    0.8978,
+    0.538,
+    1.001
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "1",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Bogojeski, ",
+       "sz": 10.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", Vogt-Maranto, M\u00fcller, Burke, Tuckerman, arXiv:2604.24563 (2026)",
+       "sz": 10.0
+      }
+     ],
+     "text": "1Bogojeski, Hasyim, Vogt-Maranto, M\u00fcller, Burke, Tuckerman, arXiv:2604.24563 (2026)",
+     "sz": 10.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "2",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Levine, Shuaibi, ",
+       "sz": 10.0
+      },
+      {
+       "t": "Spotte",
+       "sz": 10.0
+      },
+      {
+       "t": "-Smith, Taylor, ",
+       "sz": 10.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", Michel, et al., arXiv:2505.08762 (submitted to Nature) (2025)",
+       "sz": 10.0
+      }
+     ],
+     "text": "2Levine, Shuaibi, Spotte-Smith, Taylor, Hasyim, Michel, et al., arXiv:2505.08762 (submitted to Nature) (2025)",
+     "sz": 10.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "3",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", Mandal, Reichman, J. Chem. Phys. (2026)",
+       "sz": 10.0
+      }
+     ],
+     "text": "3Hasyim, Mandal, Reichman, J. Chem. Phys. (2026)",
+     "sz": 10.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "4",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", Damiani, Hoffmann, arXiv:2603.15693 (2026)",
+       "sz": 10.0
+      }
+     ],
+     "text": "4Hasyim, Damiani, Hoffmann, arXiv:2603.15693 (2026)",
+     "sz": 10.0
+    }
+   ]
+  },
+  {
+   "id": 50,
+   "name": "TextBox 49",
+   "kind": "sp",
+   "groups": [],
+   "z": 22,
+   "box": [
+    0.5259,
+    0.8909,
+    0.9673,
+    0.9941
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "5",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", Batton, ",
+       "sz": 10.0
+      },
+      {
+       "t": "Mandadapu",
+       "sz": 10.0
+      },
+      {
+       "t": ", J. Chem. Phys. (2022)",
+       "sz": 10.0
+      }
+     ],
+     "text": "5Hasyim, Batton, Mandadapu, J. Chem. Phys. (2022)",
+     "sz": 10.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "6",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim, ",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": "in prep (2026); ",
+       "sz": 10.0,
+       "i": true
+      }
+     ],
+     "text": "6Hasyim, in prep (2026); ",
+     "sz": 10.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "7",
+       "sz": 10.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", ",
+       "sz": 10.0
+      },
+      {
+       "t": "Mandadapu",
+       "sz": 10.0
+      },
+      {
+       "t": ", arXiv:2007.14968 (2020);  Proc. Natl. Acad. Sci. U.S.A. (2024); , J. Chem. Phys. (2021); ",
+       "sz": 10.0
+      },
+      {
+       "t": "Fraggedakis",
+       "sz": 10.0
+      },
+      {
+       "t": ", ",
+       "sz": 10.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 10.0,
+       "b": true
+      },
+      {
+       "t": ", ",
+       "sz": 10.0
+      },
+      {
+       "t": "Mandadapu",
+       "sz": 10.0
+      },
+      {
+       "t": ", Proc. Natl. Acad. Sci. U.S.A. (2023)",
+       "sz": 10.0
+      }
+     ],
+     "text": "7Hasyim, Mandadapu, arXiv:2007.14968 (2020);  Proc. Natl. Acad. Sci. U.S.A. (2024); , J. Chem. Phys. (2021); Fraggedakis, Hasyim, Mandadapu, Proc. Natl. Acad. Sci. U.S.A. (2023)",
+     "sz": 10.0
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "name": "Group 19",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 23,
+   "box": [
+    0.0236,
+    0.1585,
+    0.7286,
+    0.8881
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Rounded Rectangle 13",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 24,
+   "box": [
+    0.0236,
+    0.1585,
+    0.7286,
+    0.4586
+   ],
+   "geom": "roundRect",
+   "line": {
+    "w_pt": 3.0
+   }
+  },
+  {
+   "id": 15,
+   "name": "Rounded Rectangle 14",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 25,
+   "box": [
+    0.5192,
+    0.2168,
+    0.7285,
+    0.8881
+   ],
+   "geom": "roundRect",
+   "line": {
+    "w_pt": 3.0
+   }
+  },
+  {
+   "id": 17,
+   "name": "Rectangle 16",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 26,
+   "box": [
+    0.501,
+    0.1933,
+    0.7183,
+    0.4561
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 19,
+   "name": "Rectangle 18",
+   "kind": "sp",
+   "groups": [
+    20
+   ],
+   "z": 27,
+   "box": [
+    0.5208,
+    0.2228,
+    0.727,
+    0.4896
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 21,
+   "name": "Group 20",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 28,
+   "box": [
+    0.5096,
+    0.169,
+    0.753,
+    0.5768
+   ]
+  },
+  {
+   "id": 22,
+   "name": "TextBox 21",
+   "kind": "sp",
+   "groups": [
+    21
+   ],
+   "z": 29,
+   "box": [
+    0.5096,
+    0.5297,
+    0.753,
+    0.5768
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "ML for Reaction Rates",
+       "sz": 15.0
+      },
+      {
+       "t": "5",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "ML for Reaction Rates5",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "name": "Picture 22",
+   "kind": "pic",
+   "groups": [
+    21
+   ],
+   "z": 30,
+   "box": [
+    0.5425,
+    0.169,
+    0.7042,
+    0.5377
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image9.png",
+   "media_ext": "png",
+   "media_px": [
+    672,
+    862
+   ],
+   "file": "pptx/s03_23.png",
+   "file_px": [
+    672,
+    862
+   ]
+  },
+  {
+   "id": 32,
+   "name": "Group 31",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 31,
+   "box": [
+    0.3044,
+    0.1675,
+    0.5478,
+    0.4569
+   ]
+  },
+  {
+   "id": 57,
+   "name": "Picture 56",
+   "kind": "pic",
+   "groups": [
+    32
+   ],
+   "z": 32,
+   "box": [
+    0.3573,
+    0.1675,
+    0.5009,
+    0.4228
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image10.png",
+   "media_ext": "png",
+   "media_px": [
+    851,
+    851
+   ],
+   "file": "pptx/s03_57.png",
+   "file_px": [
+    851,
+    851
+   ]
+  },
+  {
+   "id": 25,
+   "name": "TextBox 24",
+   "kind": "sp",
+   "groups": [
+    32
+   ],
+   "z": 33,
+   "box": [
+    0.3044,
+    0.4098,
+    0.5478,
+    0.4569
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Open Molecules 2025",
+       "sz": 15.0
+      },
+      {
+       "t": "2",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Open Molecules 20252",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Group 12",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 34,
+   "box": [
+    0.7452,
+    0.1585,
+    0.9745,
+    0.8909
+   ]
+  },
+  {
+   "id": 24,
+   "name": "Rounded Rectangle 23",
+   "kind": "sp",
+   "groups": [
+    13
+   ],
+   "z": 35,
+   "box": [
+    0.7452,
+    0.1585,
+    0.9745,
+    0.8909
+   ],
+   "geom": "roundRect",
+   "line": {
+    "w_pt": 3.0
+   }
+  },
+  {
+   "id": 9,
+   "name": "Group 8",
+   "kind": "grpSp",
+   "groups": [
+    13
+   ],
+   "z": 36,
+   "box": [
+    0.769,
+    0.1675,
+    0.9592,
+    0.8558
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Group 9",
+   "kind": "grpSp",
+   "groups": [
+    13,
+    9
+   ],
+   "z": 37,
+   "box": [
+    0.769,
+    0.1675,
+    0.9592,
+    0.8558
+   ]
+  },
+  {
+   "id": 48,
+   "name": "TextBox 47",
+   "kind": "sp",
+   "groups": [
+    13,
+    9,
+    10
+   ],
+   "z": 38,
+   "box": [
+    0.769,
+    0.7751,
+    0.9592,
+    0.8558
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Fundamental Physics of ",
+       "sz": 15.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Fundamental Physics of ",
+     "sz": 15.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Disordered Systems",
+       "sz": 15.0
+      },
+      {
+       "t": "7",
+       "sz": 15.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Disordered Systems7",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 51,
+   "name": "Picture 50",
+   "kind": "pic",
+   "groups": [
+    13,
+    9,
+    10
+   ],
+   "z": 39,
+   "box": [
+    0.7859,
+    0.1675,
+    0.9296,
+    0.5211
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image11.png",
+   "media_ext": "png",
+   "media_px": [
+    672,
+    930
+   ],
+   "file": "pptx/s03_51.png",
+   "file_px": [
+    672,
+    930
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [
+    13,
+    9
+   ],
+   "z": 40,
+   "box": [
+    0.769,
+    0.5293,
+    0.9592,
+    0.7876
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image12.png",
+   "media_ext": "png",
+   "media_px": [
+    906,
+    692
+   ],
+   "file": "pptx/s03_8.png",
+   "file_px": [
+    906,
+    692
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Rectangle 15",
+   "kind": "sp",
+   "groups": [],
+   "z": 41,
+   "box": [
+    0.0,
+    0.0052,
+    1.0,
+    0.9993
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1",
+    "alpha": 0.80016
+   }
+  },
+  {
+   "id": 26,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 42,
+   "placeholder": "body",
+   "box": [
+    0.2716,
+    0.4048,
+    0.7431,
+    0.595
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "I bring a ",
+       "sz": 24.0
+      },
+      {
+       "t": "breadth ",
+       "sz": 24.0,
+       "b": true
+      },
+      {
+       "t": "of computational and machine-learning tools to tackle ",
+       "sz": 24.0
+      },
+      {
+       "t": "multiscale",
+       "sz": 24.0,
+       "b": true
+      },
+      {
+       "t": " scientific problems",
+       "sz": 24.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "I bring a breadth of computational and machine-learning tools to tackle multiscale scientific problems",
+     "sz": 24.0
+    }
+   ]
+  }
+ ],
+ "clicks": [],
+ "visibility": {
+  "n_clicks": 0,
+  "ranges": {}
+ }
+}

@@ -166,6 +166,7 @@ study:
     reference: cache/xtal_refs/rnp_8c3u_t9c/reference.npz
   amaro:
     hutchinson_probes: 1
+    compile: true
 bias:
   engine: torch
   method: opes_composite

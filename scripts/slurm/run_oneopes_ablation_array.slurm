@@ -188,7 +188,9 @@ if [[ "${LOCAL_TRITON_CACHE:-1}" == "1" && ! -f "${CUDA_HEADER_DIR:-/usr/local/c
   LOCAL_TRITON_CACHE=0
 fi
 if [[ "${LOCAL_TRITON_CACHE:-1}" == "1" ]]; then
-  export TRITON_CACHE_DIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/tps_triton_${SLURM_JOB_ID:-$$}"
+  # TRITON_CACHE_TAG separates cells packed into one job (run_oneopes_packed.slurm),
+  # which share SLURM_JOB_ID and would otherwise remove each other's cache on exit.
+  export TRITON_CACHE_DIR="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/tps_triton_${SLURM_JOB_ID:-$$}${TRITON_CACHE_TAG:+_${TRITON_CACHE_TAG}}"
   mkdir -p "${TRITON_CACHE_DIR}"
   _cleanup_local_triton() { rm -rf "${TRITON_CACHE_DIR}"; }
 else
@@ -268,8 +270,11 @@ trap '_forward_usr1' USR1
 # https://www.gnu.org/software/bash/manual/bash.html#Job-Control-Builtins.
 run_rc=""
 while [[ -z "${run_rc}" ]]; do
-  wait "${run_pid}"
-  rc=$?
+  # `|| rc=$?`, not a bare wait: the USR1 trap makes wait return >128, and
+  # under set -e that exited the script, so Slurm killed python before the
+  # requested checkpoint was written.
+  rc=0
+  wait "${run_pid}" || rc=$?
   if kill -0 "${run_pid}" 2>/dev/null; then
     continue
   fi

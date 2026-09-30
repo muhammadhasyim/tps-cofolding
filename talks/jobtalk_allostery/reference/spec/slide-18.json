@@ -1,0 +1,387 @@
+{
+ "number": 18,
+ "part": "ppt/slides/slide21.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.4907,
+    0.1426,
+    0.9737,
+    0.6703
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Motivation: B",
+       "sz": 24.0,
+       "b": true
+      },
+      {
+       "t": "alance exploration vs. exploitation",
+       "sz": 24.0
+      }
+     ],
+     "text": "Motivation: Balance exploration vs. exploitation",
+     "sz": 24.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Parallel tempering: I",
+       "sz": 24.0,
+       "b": true
+      },
+      {
+       "t": "nitiate replicas at different temperatures and initiate exchange!",
+       "sz": 24.0
+      }
+     ],
+     "text": "Parallel tempering: Initiate replicas at different temperatures and initiate exchange!",
+     "sz": 24.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Score rescaling:",
+       "sz": 24.0,
+       "b": true
+      }
+     ],
+     "text": "Score rescaling:",
+     "sz": 24.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Further Enhancing Exploration with TPS-OPES"
+      }
+     ],
+     "text": "Further Enhancing Exploration with TPS-OPES"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Picture 12",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.5117,
+    0.5398,
+    0.9737,
+    0.5942
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image42.emf",
+   "crop": {
+    "l": 0.0,
+    "t": 0.0,
+    "r": 0.40107,
+    "b": 0.0
+   },
+   "media_ext": "emf",
+   "file": "pptx/s18_13.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 14,
+   "name": "Picture 13",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.5683,
+    0.5994,
+    0.8777,
+    0.6539
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image42.emf",
+   "crop": {
+    "l": 0.59893,
+    "t": 0.0,
+    "r": 0.0,
+    "b": 0.0
+   },
+   "media_ext": "emf",
+   "file": "pptx/s18_14.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 16,
+   "name": "Picture 15",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.193,
+    0.7086,
+    0.8305,
+    0.9825
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image43.png",
+   "media_ext": "png",
+   "media_px": [
+    2002,
+    484
+   ],
+   "file": "pptx/s18_16.png",
+   "file_px": [
+    2002,
+    484
+   ]
+  },
+  {
+   "id": 17,
+   "name": "Picture 16",
+   "kind": "pic",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.193,
+    1.0674,
+    0.8305,
+    1.3678
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image44.emf",
+   "media_ext": "emf",
+   "file": "pptx/s18_17.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 19,
+   "name": "Group 18",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.0075,
+    0.1426,
+    0.4802,
+    0.6822
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [
+    19
+   ],
+   "z": 7,
+   "box": [
+    0.0075,
+    0.1426,
+    0.4802,
+    0.5937
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image45.png",
+   "media_ext": "png",
+   "media_px": [
+    1278,
+    686
+   ],
+   "file": "pptx/s18_10.png",
+   "file_px": [
+    1278,
+    686
+   ]
+  },
+  {
+   "id": 18,
+   "name": "TextBox 17",
+   "kind": "sp",
+   "groups": [
+    19
+   ],
+   "z": 8,
+   "box": [
+    0.0075,
+    0.588,
+    0.4789,
+    0.6822
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Rizzi, V.; Aureli, S.; Ansari, N.; Gervasio, F. L. "
+      },
+      {
+       "t": "J. Chem. Theory ",
+       "i": true
+      },
+      {
+       "t": "Comput",
+       "i": true
+      },
+      {
+       "t": ".",
+       "i": true
+      },
+      {
+       "t": " "
+      },
+      {
+       "t": "2023",
+       "b": true
+      }
+     ],
+     "text": "Rizzi, V.; Aureli, S.; Ansari, N.; Gervasio, F. L. J. Chem. Theory Comput. 2023"
+    }
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 19,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      2,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 13,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 14,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 16,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 6,
+  "ranges": {
+   "19": [
+    1,
+    null
+   ],
+   "2:p0": [
+    2,
+    null
+   ],
+   "2:p1": [
+    3,
+    null
+   ],
+   "2:p2": [
+    4,
+    null
+   ],
+   "13": [
+    5,
+    null
+   ],
+   "14": [
+    5,
+    null
+   ],
+   "16": [
+    6,
+    null
+   ]
+  }
+ }
+}

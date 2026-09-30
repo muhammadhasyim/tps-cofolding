@@ -1,0 +1,647 @@
+{
+ "number": 10,
+ "part": "ppt/slides/slide13.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.5687,
+    0.6895,
+    0.9572,
+    0.9312
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Key Takeaway ",
+       "sz": 22.0,
+       "b": true,
+       "u": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Key Takeaway ",
+     "sz": 22.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Turn ",
+       "sz": 21.0
+      },
+      {
+       "t": "cofolding",
+       "sz": 21.0
+      },
+      {
+       "t": " model into an MCMC simulation and combine with all enhanced sampling techniques",
+       "sz": 21.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Turn cofolding model into an MCMC simulation and combine with all enhanced sampling techniques",
+     "sz": 21.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "The Solution: Reintroduce \u201cMolecular Dynamics\u201d"
+      }
+     ],
+     "text": "The Solution: Reintroduce \u201cMolecular Dynamics\u201d"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Group 7",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.0118,
+    0.1445,
+    0.5687,
+    0.997
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Picture 6",
+   "kind": "pic",
+   "groups": [
+    8
+   ],
+   "z": 3,
+   "box": [
+    0.0118,
+    0.1445,
+    0.5503,
+    0.964
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image28.emf",
+   "media_ext": "emf",
+   "file": "pptx/s10_7.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [
+    8
+   ],
+   "z": 4,
+   "box": [
+    0.4334,
+    0.2114,
+    0.5666,
+    0.4483
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image23.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s10_10.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 11,
+   "name": "Picture 10",
+   "kind": "pic",
+   "groups": [
+    8
+   ],
+   "z": 5,
+   "box": [
+    0.4355,
+    0.4067,
+    0.5687,
+    0.6436
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image23.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s10_11.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Picture 11",
+   "kind": "pic",
+   "groups": [
+    8
+   ],
+   "z": 6,
+   "box": [
+    0.4355,
+    0.5708,
+    0.5687,
+    0.8077
+   ],
+   "rot": 307.9659833333333,
+   "geom": "rect",
+   "media": "ppt/media/image29.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s10_12.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 14,
+   "name": "Picture 13",
+   "kind": "pic",
+   "groups": [
+    8
+   ],
+   "z": 7,
+   "box": [
+    0.4334,
+    0.7601,
+    0.5666,
+    0.997
+   ],
+   "rot": 307.9659833333333,
+   "geom": "rect",
+   "media": "ppt/media/image29.png",
+   "media_ext": "png",
+   "media_px": [
+    1200,
+    1200
+   ],
+   "file": "pptx/s10_14.png",
+   "file_px": [
+    1200,
+    1200
+   ]
+  },
+  {
+   "id": 6,
+   "name": "Group 5",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 8,
+   "box": [
+    0.5524,
+    0.1495,
+    0.9682,
+    0.6259
+   ]
+  },
+  {
+   "id": 4,
+   "name": "ubiquitin_tps_opes_explore_1k.mp4",
+   "kind": "video",
+   "groups": [
+    6
+   ],
+   "z": 9,
+   "box": [
+    0.5524,
+    0.1757,
+    0.9682,
+    0.6259
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image30.png",
+   "crop": {
+    "l": 0.25285,
+    "t": 0.21139,
+    "r": 0.07642,
+    "b": 0.2439
+   },
+   "video": "ppt/media/media2.mp4",
+   "media_ext": "png",
+   "media_px": [
+    960,
+    720
+   ],
+   "file": "pptx/s10_4.png",
+   "file_px": [
+    644,
+    392
+   ],
+   "video_file": "pptx/s10_4_video.mp4"
+  },
+  {
+   "id": 5,
+   "name": "TextBox 4",
+   "kind": "sp",
+   "groups": [
+    6
+   ],
+   "z": 10,
+   "box": [
+    0.6272,
+    0.1495,
+    0.9265,
+    0.1989
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Using TPS on ",
+       "sz": 16.0
+      },
+      {
+       "t": "Boltz-2",
+       "sz": 16.0,
+       "b": true,
+       "u": true
+      },
+      {
+       "t": " (Ubiquitin)",
+       "sz": 16.0
+      }
+     ],
+     "align": "ctr",
+     "text": "Using TPS on Boltz-2 (Ubiquitin)",
+     "sz": 16.0
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Rectangle 12",
+   "kind": "sp",
+   "groups": [],
+   "z": 11,
+   "box": [
+    0.0118,
+    0.7599,
+    0.539,
+    0.9771
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 15,
+   "name": "Rectangle 14",
+   "kind": "sp",
+   "groups": [],
+   "z": 12,
+   "box": [
+    0.0118,
+    0.3702,
+    0.539,
+    0.5646
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 16,
+   "name": "Rectangle 15",
+   "kind": "sp",
+   "groups": [],
+   "z": 13,
+   "box": [
+    0.0118,
+    0.5646,
+    0.539,
+    0.7599
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   }
+  },
+  {
+   "id": 17,
+   "name": "TextBox 16",
+   "kind": "sp",
+   "groups": [],
+   "z": 14,
+   "box": [
+    0.1792,
+    -0.2043,
+    0.1944,
+    -0.1505
+   ],
+   "geom": "rect"
+  },
+  {
+   "id": 18,
+   "name": "Picture 17",
+   "kind": "pic",
+   "groups": [],
+   "z": 15,
+   "box": [
+    0.0143,
+    0.3332,
+    0.5411,
+    0.7008
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image15.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    1024,
+    402
+   ],
+   "file": "pptx/s10_18.jpg",
+   "file_px": [
+    1024,
+    402
+   ]
+  },
+  {
+   "id": 9,
+   "name": "TextBox 8",
+   "kind": "sp",
+   "groups": [],
+   "z": 16,
+   "box": [
+    0.0318,
+    0.1155,
+    0.539,
+    0.1963
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Transition Path Sampling (TPS)"
+      }
+     ],
+     "align": "ctr",
+     "text": "Transition Path Sampling (TPS)"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Bolhuis, et al. ",
+       "sz": 12.0
+      },
+      {
+       "t": "Ann. Rev. Phys. Chem. (2002)",
+       "sz": 12.0,
+       "i": true
+      }
+     ],
+     "align": "ctr",
+     "text": "Bolhuis, et al. Ann. Rev. Phys. Chem. (2002)",
+     "sz": 12.0
+    }
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 3,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 18,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 18,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 9,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 8,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 18,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 15,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 16,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 9,
+   "effects": [
+    {
+     "spid": 13,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 10,
+   "effects": [
+    {
+     "spid": 6,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 11,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 12,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 13,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 13,
+  "ranges": {
+   "3": [
+    1,
+    null
+   ],
+   "18": [
+    2,
+    5
+   ],
+   "9": [
+    4,
+    null
+   ],
+   "8": [
+    5,
+    null
+   ],
+   "15": [
+    0,
+    6
+   ],
+   "16": [
+    0,
+    7
+   ],
+   "13": [
+    0,
+    8
+   ],
+   "6": [
+    10,
+    null
+   ],
+   "2": [
+    11,
+    null
+   ],
+   "2:p0": [
+    12,
+    null
+   ],
+   "2:p1": [
+    13,
+    null
+   ]
+  }
+ }
+}

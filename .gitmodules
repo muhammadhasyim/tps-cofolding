@@ -53,3 +53,6 @@
 [submodule "third_party/so3lr"]
 	path = third_party/so3lr
 	url = https://github.com/general-molecular-simulations/so3lr
+[submodule "third_party/torchmd-net"]
+	path = third_party/torchmd-net
+	url = https://github.com/torchmd/torchmd-net

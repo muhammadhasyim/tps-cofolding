@@ -83,7 +83,9 @@ def build(name: str, seed: int, template: dict) -> dict:
     study["xtal"] = {"reference": f"cache/xtal_refs/{name}/reference.npz"}
     # One probe per sample: the configurational temperature is an ensemble
     # average, so per-sample Laplacian noise averages out at a third the cost.
-    study["amaro"] = {"hutchinson_probes": 1}
+    # AMARO is dump-only, so it runs once per round at collection
+    # (collect_only, the default) and compiled (2.6x on energy + gradient).
+    study["amaro"] = {"hutchinson_probes": 1, "compile": True}
     fes = study["fes"]
     fes["reweight_cv"] = BIAS_CVS[0]
     fes["cv_names"] = list(BIAS_CVS)

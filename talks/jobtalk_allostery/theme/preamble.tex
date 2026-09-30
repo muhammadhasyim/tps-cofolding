@@ -1,0 +1,127 @@
+% Shared preamble for the jobtalk_allostery Beamer deck (built with tectonic).
+% Metropolis theme (BerkBlue/Medalist palette) from
+% github.com/muhammadhasyim/barcelona-talk, plus placement macros that put
+% every object where jobtalk_allostery.pptx puts it.
+\makeatletter
+\def\input@path{{theme/}{slides/}}
+\makeatother
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{xparse}
+\usepackage[export]{adjustbox}
+\usepackage{xcolor}
+\usepackage{relsize}
+\usepackage[beamer]{hf-tikz}
+\usepackage{bm}
+\usepackage[T1]{fontenc}
+\usepackage{mathtools}
+\usepackage{pgfplots,tikz}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{matrix,positioning,arrows,arrows.meta,fit,calc,shadows,fadings}
+\usetheme[progressbar=frametitle]{metropolis}
+\usepackage{appendixnumberbeamer}
+\usepackage{booktabs}
+\usepackage{lmodern}
+\usepackage{xspace}
+\usepackage{graphicx}
+% Videos: the poster frame links to the mp4 (\href). pdfpc plays linked movies
+% in place; other viewers open them in the system player. (media9's Flash
+% player no longer runs in PDF readers; multimedia's \movie needs pdfmark,
+% which XeTeX/tectonic lacks.)
+\usepackage[absolute,overlay]{textpos}
+\usepackage{etoolbox}
+\usepackage{xfp}
+
+\graphicspath{{figures/}{figures/pptx/}}
+\setbeamertemplate{navigation symbols}{}
+
+\setbeamercolor{block title}{fg=Medalist,bg=white}
+\setbeamercolor{block body}{fg=black,bg=white}
+\setbeamercolor{block alerted title}{fg=white,bg=BerkBlue!80}
+\setbeamercolor{block alerted body}{fg=black,bg=BerkBlue!10}
+\setbeamercolor{block title example}{fg=BerkBlue,bg=white}
+\setbeamercolor{block body example}{fg=black,bg=white}
+\metroset{block=fill}
+
+\newcommand*{\diff}{\mathop{}\!\mathrm{d}}
+\DeclareMathOperator{\Tr}{Tr}
+
+% ---------------------------------------------------------------------------
+% Placement from the PowerPoint. The pptx and this deck are both 16:9, so a
+% pptx box given as page fractions (x0, y0, x1, y1) -- reference/spec/*.md --
+% lands on the same spot here. Coordinates are fractions of the page.
+\TPGrid[0pt,0pt]{1}{1}% \TPHorizModule = \paperwidth, \TPVertModule = \paperheight
+\setlength{\TPHorizModule}{\paperwidth}
+\setlength{\TPVertModule}{\paperheight}
+\textblockorigin{0pt}{0pt}
+
+% PowerPoint point size -> the same fraction of the page here
+% (13.333 in wide pptx slide vs. 16 cm Beamer page: x 0.4724).
+\newcommand{\pptpt}[1]{\fontsize{\fpeval{#1*0.4724}pt}{\fpeval{#1*0.4724*1.18}pt}\selectfont}
+
+% \Pbox<overlay>{x0}{y0}{x1}{y1}[align]{content}: content set in the pptx box.
+% align: l (default), c, r.
+\newcommand{\Palignl}{\raggedright}
+\newcommand{\Palignc}{\centering}
+\newcommand{\Palignr}{\raggedleft}
+\NewDocumentCommand{\Pbox}{D<>{1-} m m m m O{l} +m}{%
+  \begin{textblock}{\fpeval{#4-#2}}(#2,#3)%
+    \visible<#1>{\csname Palign#6\endcsname #7\par}%
+  \end{textblock}}
+
+% \Pimg<overlay>{x0}{y0}{x1}{y1}[graphicx keys]{file}: picture fitted into the
+% pptx box with its aspect ratio kept (width *or* height binds), centred.
+\NewDocumentCommand{\Pimg}{D<>{1-} m m m m O{} m}{%
+  \begin{textblock}{\fpeval{#4-#2}}(#2,#3)%
+    \visible<#1>{\centering
+      \includegraphics[width=\linewidth,height=\fpeval{#5-#3}\paperheight,keepaspectratio,#6]{#7}\par}%
+  \end{textblock}}
+
+% \Prect<overlay>{x0}{y0}{x1}{y1}[tikz style]: outlined/filled (rounded) box,
+% e.g. the frames that group related work.
+\tikzset{
+  pptgroup/.style={draw=mDarkTeal, line width=1.1pt, rounded corners=7pt},
+  pptcallout/.style={draw=black, line width=0.6pt, fill=white,
+    drop shadow={opacity=0.55, shadow xshift=1.4pt, shadow yshift=-1.4pt}},
+}
+\NewDocumentCommand{\Prect}{D<>{1-} m m m m O{pptgroup}}{%
+  \begin{textblock}{\fpeval{#4-#2}}(#2,#3)%
+    \visible<#1>{%
+      \tikz\path[#6] (0,0) rectangle (\fpeval{#4-#2}\paperwidth,-\fpeval{#5-#3}\paperheight);}%
+  \end{textblock}}
+
+% \Pdraw<overlay>{tikz commands}: TikZ in page-fraction coordinates, (0,0) the
+% top-left corner and (1,1) the bottom-right, e.g.
+%   \Pdraw<2->{\draw[pptgroup] (0.02,0.16) -- (0.73,0.16) -- (0.73,0.89) -- cycle;}
+\NewDocumentCommand{\Pdraw}{D<>{1-} +m}{%
+  \begin{textblock}{1}(0,0)%
+    \visible<#1>{\tikz[x=\paperwidth,y=-\paperheight]{%
+      \path[use as bounding box] (0,0) rectangle (1,1);#2}}%
+  \end{textblock}}
+
+% Washes fade toward the Metropolis page background (black!2), not pure white.
+\colorlet{pptwash}{black!2}
+
+% \Pfade<overlay>[opacity]: white wash over the whole slide (the pptx dims a
+% finished slide before a takeaway callout).
+\NewDocumentCommand{\Pfade}{D<>{1-} O{0.78}}{%
+  \begin{textblock}{1}(0,0)%
+    \visible<#1>{\tikz\fill[pptwash,opacity=#2] (0,0) rectangle (\paperwidth,-\paperheight);}%
+  \end{textblock}}
+
+% pptx length-scale gradient (About Me): #581845 -> #900C3F -> #FF5733
+\definecolor{pptA}{HTML}{581845}
+\definecolor{pptB}{HTML}{900C3F}
+\definecolor{pptC}{HTML}{FF5733}
+
+% Overlay convention: Beamer overlay n = PowerPoint click n-1.
+
+% Footnote-sized references, as the pptx sets them (10 pt there).
+\newcommand{\Pref}{\pptpt{10}}
+\newcommand{\me}{\textbf{Hasyim}}
+
+\title{Path sampling for probing conformational ensembles in co-folding models}
+\date{07/24/2026}
+\author{Muhammad R.~Hasyim}
+\institute{The Simons Center for Computational Physical Chemistry,\\ New York University, New York, NY 10003}

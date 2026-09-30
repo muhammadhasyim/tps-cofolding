@@ -1,0 +1,675 @@
+{
+ "number": 6,
+ "part": "ppt/slides/slide8.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.6245,
+    0.1922,
+    0.9659,
+    0.9231
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "AlphaFold: ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "A generative model of protein structure from amino acid sequence",
+       "sz": 20.0
+      }
+     ],
+     "text": "AlphaFold: A generative model of protein structure from amino acid sequence",
+     "sz": 20.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Cofolding",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": ": ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "A model that jointly predicts biomolecular complexes",
+       "sz": 20.0
+      }
+     ],
+     "text": "Cofolding: A model that jointly predicts biomolecular complexes",
+     "sz": 20.0
+    },
+    {
+     "lvl": 1,
+     "runs": [
+      {
+       "t": "AlphaFold3 (Abramson, et al. ",
+       "sz": 14.0
+      },
+      {
+       "t": "Nature ",
+       "sz": 14.0,
+       "i": true
+      },
+      {
+       "t": "(2024)) and OpenFold3",
+       "sz": 14.0
+      }
+     ],
+     "align": "l",
+     "text": "AlphaFold3 (Abramson, et al. Nature (2024)) and OpenFold3",
+     "sz": 14.0
+    },
+    {
+     "lvl": 1,
+     "runs": [
+      {
+       "t": "Boltz-X series, (Wohlwend, ",
+       "sz": 14.0
+      },
+      {
+       "t": "et al.",
+       "sz": 14.0,
+       "i": true
+      },
+      {
+       "t": ", bioRxiv (2024); Passaro, ",
+       "sz": 14.0
+      },
+      {
+       "t": "et al.",
+       "sz": 14.0,
+       "i": true
+      },
+      {
+       "t": ", bioRxiv (2025))",
+       "sz": 14.0
+      }
+     ],
+     "align": "l",
+     "text": "Boltz-X series, (Wohlwend, et al., bioRxiv (2024); Passaro, et al., bioRxiv (2025))",
+     "sz": 14.0
+    },
+    {
+     "lvl": 1,
+     "runs": [
+      {
+       "t": "Chai-X (Chai Discovery Team, bioRxiv (2024))",
+       "sz": 14.0
+      }
+     ],
+     "align": "l",
+     "text": "Chai-X (Chai Discovery Team, bioRxiv (2024))",
+     "sz": 14.0
+    },
+    {
+     "lvl": 1,
+     "runs": [
+      {
+       "t": "Protenix",
+       "sz": 14.0
+      },
+      {
+       "t": " (Chen, ",
+       "sz": 14.0
+      },
+      {
+       "t": "et al.",
+       "sz": 14.0,
+       "i": true
+      },
+      {
+       "t": ", bioRxiv (2025))",
+       "sz": 14.0
+      }
+     ],
+     "align": "l",
+     "text": "Protenix (Chen, et al., bioRxiv (2025))",
+     "sz": 14.0
+    },
+    {
+     "lvl": 1,
+     "runs": [
+      {
+       "t": "ESMFold2 (from ",
+       "sz": 14.0
+      },
+      {
+       "t": "BioHub",
+       "sz": 14.0
+      },
+      {
+       "t": ") ",
+       "sz": 14.0
+      }
+     ],
+     "align": "l",
+     "text": "ESMFold2 (from BioHub) ",
+     "sz": 14.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Diffusion Models: ",
+       "sz": 18.0,
+       "b": true
+      },
+      {
+       "t": "A model that samples noise into data",
+       "sz": 18.0
+      }
+     ],
+     "text": "Diffusion Models: A model that samples noise into data",
+     "sz": 18.0
+    },
+    {
+     "lvl": 1,
+     "runs": [],
+     "align": "l",
+     "bullet": null,
+     "text": ""
+    },
+    {
+     "lvl": 1,
+     "runs": [],
+     "align": "l",
+     "bullet": null,
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "The AlphaFold Revolution (2020 \u2013 Onwards)"
+      }
+     ],
+     "text": "The AlphaFold Revolution (2020 \u2013 Onwards)"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.0299,
+    0.1699,
+    0.5897,
+    0.5606
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image15.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    1024,
+    402
+   ],
+   "file": "pptx/s06_4.jpg",
+   "file_px": [
+    1024,
+    402
+   ]
+  },
+  {
+   "id": 7,
+   "name": "TextBox 6",
+   "kind": "sp",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.0647,
+    0.5576,
+    0.5787,
+    0.6048
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Diffusion models as a denoising process. Tang, ",
+       "sz": 15.0
+      },
+      {
+       "t": "arXiv:2603.18992",
+       "sz": 15.0
+      },
+      {
+       "t": " (2026) ",
+       "sz": 15.0
+      }
+     ],
+     "text": "Diffusion models as a denoising process. Tang, arXiv:2603.18992 (2026) ",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "descr": "AlphaFold 2: The Frontier of Protein Structure Prediction and Beyond",
+   "box": [
+    0.1286,
+    0.1746,
+    0.5401,
+    0.5857
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image16.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    791,
+    444
+   ],
+   "file": "pptx/s06_10.jpg",
+   "file_px": [
+    791,
+    444
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Group 11",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.1286,
+    0.6327,
+    0.4988,
+    0.964
+   ]
+  },
+  {
+   "id": 8,
+   "name": "boltz_diffusion_32step_front.mp4",
+   "kind": "video",
+   "groups": [
+    12
+   ],
+   "z": 6,
+   "box": [
+    0.1954,
+    0.6327,
+    0.4988,
+    0.964
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image17.png",
+   "crop": {
+    "l": 0.08408,
+    "t": 0.0,
+    "r": 0.0,
+    "b": 0.0
+   },
+   "video": "ppt/media/media1.mp4",
+   "media_ext": "png",
+   "media_px": [
+    1280,
+    720
+   ],
+   "file": "pptx/s06_8.png",
+   "file_px": [
+    1172,
+    720
+   ],
+   "video_file": "pptx/s06_8_video.mp4"
+  },
+  {
+   "id": 11,
+   "name": "TextBox 10",
+   "kind": "sp",
+   "groups": [
+    12
+   ],
+   "z": 7,
+   "box": [
+    0.1286,
+    0.6693,
+    0.2406,
+    0.8847
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Boltz-2 producing a "
+      },
+      {
+       "t": "protein-ligand complex",
+       "b": true
+      }
+     ],
+     "align": "ctr",
+     "text": "Boltz-2 producing a protein-ligand complex"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "Picture 12",
+   "kind": "pic",
+   "groups": [],
+   "z": 8,
+   "descr": "Full Architecture",
+   "box": [
+    0.0217,
+    1.0375,
+    0.5897,
+    1.3288
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image18.png",
+   "media_ext": "png",
+   "media_px": [
+    2766,
+    798
+   ],
+   "file": "pptx/s06_13.png",
+   "file_px": [
+    2766,
+    798
+   ]
+  },
+  {
+   "id": 14,
+   "name": "TextBox 13",
+   "kind": "sp",
+   "groups": [],
+   "z": 9,
+   "box": [
+    0.1068,
+    1.3266,
+    0.5401,
+    1.3738
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "AlphaFold3 Architecture. Abramson, et al. ",
+       "sz": 15.0
+      },
+      {
+       "t": "Nature ",
+       "sz": 15.0,
+       "i": true
+      },
+      {
+       "t": "(2024)  ",
+       "sz": 15.0
+      }
+     ],
+     "text": "AlphaFold3 Architecture. Abramson, et al. Nature (2024)  ",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Rectangle 14",
+   "kind": "sp",
+   "groups": [],
+   "z": 10,
+   "box": [
+    0.4079,
+    1.0946,
+    0.5897,
+    1.2947
+   ],
+   "geom": "rect",
+   "line": {
+    "w_pt": 3.0,
+    "color": {
+     "kind": "srgbClr",
+     "val": "FF0000"
+    }
+   }
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      2,
+      2
+     ]
+    },
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      3,
+      3
+     ]
+    },
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      4,
+      4
+     ]
+    },
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      5,
+      5
+     ]
+    },
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect",
+     "paras": [
+      6,
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      7,
+      7
+     ]
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 10,
+     "class": "exit",
+     "preset": 10,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 7,
+   "effects": [
+    {
+     "spid": 4,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 7,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 8,
+   "effects": [
+    {
+     "spid": 12,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 8,
+  "ranges": {
+   "2": [
+    1,
+    null
+   ],
+   "2:p0": [
+    2,
+    null
+   ],
+   "2:p1": [
+    3,
+    null
+   ],
+   "2:p2": [
+    4,
+    null
+   ],
+   "2:p3": [
+    4,
+    null
+   ],
+   "2:p4": [
+    4,
+    null
+   ],
+   "2:p5": [
+    4,
+    null
+   ],
+   "2:p6": [
+    4,
+    null
+   ],
+   "2:p7": [
+    5,
+    null
+   ],
+   "10": [
+    0,
+    5
+   ],
+   "4": [
+    7,
+    null
+   ],
+   "7": [
+    7,
+    null
+   ],
+   "12": [
+    8,
+    null
+   ]
+  }
+ }
+}

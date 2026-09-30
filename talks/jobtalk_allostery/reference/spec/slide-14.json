@@ -1,0 +1,212 @@
+{
+ "number": 14,
+ "part": "ppt/slides/slide17.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.5491,
+    0.5586,
+    0.95,
+    0.9505
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Bias along root mean-squared deviation (",
+       "sz": 17.0
+      },
+      {
+       "t": ") and radius of gyration (",
+       "sz": 17.0
+      },
+      {
+       "t": ") using OPES (Invernizzi and Parrinello, J. Phys. Chem. Lett. (2020))",
+       "sz": 17.0
+      }
+     ],
+     "text": "Bias along root mean-squared deviation () and radius of gyration () using OPES (Invernizzi and Parrinello, J. Phys. Chem. Lett. (2020))",
+     "sz": 17.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Boltz-2 folded structure agree reasonably with molecular dynamics (MD) simulations",
+       "sz": 17.0
+      }
+     ],
+     "text": "Boltz-2 folded structure agree reasonably with molecular dynamics (MD) simulations",
+     "sz": 17.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Boltz-2 fails to capture details on free-energy surface. ",
+       "sz": 17.0
+      }
+     ],
+     "text": "Boltz-2 fails to capture details on free-energy surface. ",
+     "sz": 17.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Results: Boltz-2 on Ubiquitin"
+      }
+     ],
+     "text": "Results: Boltz-2 on Ubiquitin"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Picture 3",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.05,
+    0.1531,
+    0.5186,
+    0.964
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image34.png",
+   "media_ext": "png",
+   "media_px": [
+    978,
+    952
+   ],
+   "file": "pptx/s14_4.png",
+   "file_px": [
+    978,
+    952
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.5834,
+    0.1426,
+    0.9157,
+    0.5346
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image35.png",
+   "media_ext": "png",
+   "media_px": [
+    826,
+    548
+   ],
+   "file": "pptx/s14_8.png",
+   "file_px": [
+    826,
+    548
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 4,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      2,
+      2
+     ]
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 4,
+  "ranges": {
+   "2:p0": [
+    1,
+    null
+   ],
+   "2:p1": [
+    2,
+    null
+   ],
+   "4": [
+    3,
+    null
+   ],
+   "2:p2": [
+    4,
+    null
+   ]
+  }
+ }
+}

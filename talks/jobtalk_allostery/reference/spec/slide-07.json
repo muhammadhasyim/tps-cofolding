@@ -1,0 +1,412 @@
+{
+ "number": 7,
+ "part": "ppt/slides/slide9.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.1509,
+    0.7472,
+    0.8539,
+    0.9564
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Main Question",
+       "sz": 25.0,
+       "b": true,
+       "u": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Main Question",
+     "sz": 25.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "How can we sample the conformational ensemble without \u201chacking\u201d into the generative model?",
+       "sz": 25.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "How can we sample the conformational ensemble without \u201chacking\u201d into the generative model?",
+     "sz": 25.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Recent Trends: Sampling Conformational Ensembles"
+      }
+     ],
+     "text": "Recent Trends: Sampling Conformational Ensembles"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Picture 14",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "box": [
+    0.5574,
+    0.1988,
+    0.689,
+    0.6892
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image19.png",
+   "media_ext": "png",
+   "media_px": [
+    458,
+    960
+   ],
+   "file": "pptx/s07_15.png",
+   "file_px": [
+    458,
+    960
+   ]
+  },
+  {
+   "id": 16,
+   "name": "Picture 15",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.6812,
+    0.1877,
+    1.0,
+    0.6892
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image20.png",
+   "media_ext": "png",
+   "media_px": [
+    1112,
+    984
+   ],
+   "file": "pptx/s07_16.png",
+   "file_px": [
+    1112,
+    984
+   ]
+  },
+  {
+   "id": 17,
+   "name": "TextBox 16",
+   "kind": "sp",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.6045,
+    0.155,
+    0.9745,
+    0.2022
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Reuse ",
+       "sz": 15.0
+      },
+      {
+       "t": "cofolding",
+       "sz": 15.0
+      },
+      {
+       "t": " models by adding new features . . .",
+       "sz": 15.0
+      }
+     ],
+     "text": "Reuse cofolding models by adding new features . . .",
+     "sz": 15.0
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "name": "TextBox 17",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.6453,
+    0.6751,
+    0.95,
+    0.7289
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Lee, et al. arXiv:2604.18559 (2026)"
+      }
+     ],
+     "text": "Lee, et al. arXiv:2604.18559 (2026)"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Group 9",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.0219,
+    0.2171,
+    0.5709,
+    0.7074
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Rectangle 6",
+   "kind": "sp",
+   "groups": [
+    10
+   ],
+   "z": 7,
+   "box": [
+    0.0219,
+    0.2171,
+    0.5709,
+    0.7074
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1",
+    "alpha": 0.61028
+   }
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [
+    10
+   ],
+   "z": 8,
+   "box": [
+    0.111,
+    0.2993,
+    0.4733,
+    0.6141
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image21.gif",
+   "crop": {
+    "l": 0.0,
+    "t": 0.0,
+    "r": 0.02029,
+    "b": 0.0
+   },
+   "media_ext": "gif",
+   "media_px": [
+    710,
+    340
+   ],
+   "animated_gif": true,
+   "file": "pptx/s07_8.png",
+   "file_px": [
+    696,
+    340
+   ]
+  },
+  {
+   "id": 9,
+   "name": "TextBox 8",
+   "kind": "sp",
+   "groups": [
+    10
+   ],
+   "z": 9,
+   "box": [
+    0.0442,
+    0.6235,
+    0.5419,
+    0.6773
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Conformational flexibility in\u00a0"
+      },
+      {
+       "t": "SUMO-1"
+      },
+      {
+       "t": "\u00a0protein (PDB:"
+      },
+      {
+       "t": "1a5r"
+      },
+      {
+       "t": ")"
+      }
+     ],
+     "text": "Conformational flexibility in\u00a0SUMO-1\u00a0protein (PDB:1a5r)"
+    }
+   ]
+  }
+ ],
+ "clicks": [
+  {
+   "click": 1,
+   "effects": [
+    {
+     "spid": 10,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 2,
+   "effects": [
+    {
+     "spid": 17,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 3,
+   "effects": [
+    {
+     "spid": 15,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    },
+    {
+     "spid": 16,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    },
+    {
+     "spid": 18,
+     "class": "entr",
+     "preset": 1,
+     "node": "withEffect"
+    }
+   ]
+  },
+  {
+   "click": 4,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect"
+    }
+   ]
+  },
+  {
+   "click": 5,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "click": 6,
+   "effects": [
+    {
+     "spid": 2,
+     "class": "entr",
+     "preset": 1,
+     "node": "clickEffect",
+     "paras": [
+      1,
+      1
+     ]
+    }
+   ]
+  }
+ ],
+ "visibility": {
+  "n_clicks": 6,
+  "ranges": {
+   "10": [
+    1,
+    null
+   ],
+   "17": [
+    2,
+    null
+   ],
+   "15": [
+    3,
+    null
+   ],
+   "16": [
+    3,
+    null
+   ],
+   "18": [
+    3,
+    null
+   ],
+   "2": [
+    4,
+    null
+   ],
+   "2:p0": [
+    5,
+    null
+   ],
+   "2:p1": [
+    6,
+    null
+   ]
+  }
+ }
+}

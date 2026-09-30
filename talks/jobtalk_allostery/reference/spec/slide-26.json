@@ -1,0 +1,461 @@
+{
+ "number": 26,
+ "part": "ppt/slides/slide29.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Title 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "In Summary . . "
+      },
+      {
+       "t": "."
+      }
+     ],
+     "text": "In Summary . . ."
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Content Placeholder 3",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "body",
+   "box": [
+    0.513,
+    0.1637,
+    0.813,
+    0.9046
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Future Directions",
+       "sz": 20.0
+      },
+      {
+       "t": "3",
+       "sz": 20.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Future Directions3",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Content Placeholder 4",
+   "kind": "sp",
+   "groups": [],
+   "z": 2,
+   "placeholder": "body",
+   "box": [
+    0.1864,
+    0.1637,
+    0.4864,
+    0.9046
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Cofolding",
+       "sz": 20.0
+      },
+      {
+       "t": " Models",
+       "sz": 20.0
+      },
+      {
+       "t": "2",
+       "sz": 20.0,
+       "baseline": 30.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Cofolding Models2",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.2478,
+    0.4747,
+    0.4281,
+    0.7982
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image8.png",
+   "media_ext": "png",
+   "media_px": [
+    438,
+    442
+   ],
+   "file": "pptx/s26_8.png",
+   "file_px": [
+    438,
+    442
+   ]
+  },
+  {
+   "id": 12,
+   "name": "Picture 11",
+   "kind": "pic",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.5851,
+    0.5238,
+    0.7513,
+    0.8192
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image10.png",
+   "media_ext": "png",
+   "media_px": [
+    851,
+    851
+   ],
+   "file": "pptx/s26_12.png",
+   "file_px": [
+    851,
+    851
+   ]
+  },
+  {
+   "id": 14,
+   "name": "TextBox 13",
+   "kind": "sp",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.1951,
+    0.8043,
+    0.482,
+    0.8985
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "2",
+       "sz": 12.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Hasyim, M.R.",
+       "sz": 12.0,
+       "b": true
+      },
+      {
+       "t": " ",
+       "sz": 12.0,
+       "b": true
+      },
+      {
+       "t": "in prep (2026); ",
+       "sz": 12.0,
+       "i": true
+      },
+      {
+       "t": "https://muhammadhasyim.github.io/blog/tps-diffusion",
+       "sz": 12.0
+      }
+     ],
+     "text": "2Hasyim, M.R. in prep (2026); https://muhammadhasyim.github.io/blog/tps-diffusion",
+     "sz": 12.0
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "name": "TextBox 16",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.526,
+    0.8043,
+    0.813,
+    0.8985
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "3",
+       "sz": 12.0,
+       "baseline": 30.0
+      },
+      {
+       "t": "Levine, Shuaibi, ",
+       "sz": 12.0
+      },
+      {
+       "t": "Spotte",
+       "sz": 12.0
+      },
+      {
+       "t": "-Smith, Taylor, ",
+       "sz": 12.0
+      },
+      {
+       "t": "Hasyim",
+       "sz": 12.0,
+       "b": true
+      },
+      {
+       "t": ", Michel, et al., arXiv:2505.08762 (submitted to Nature) (2025)",
+       "sz": 12.0
+      }
+     ],
+     "text": "3Levine, Shuaibi, Spotte-Smith, Taylor, Hasyim, Michel, et al., arXiv:2505.08762 (submitted to Nature) (2025)",
+     "sz": 12.0
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "Picture 6",
+   "kind": "pic",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.5519,
+    0.2366,
+    0.7753,
+    0.4992
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image13.png",
+   "crop": {
+    "l": 0.0,
+    "t": -0.00714,
+    "r": 0.51943,
+    "b": -1e-05
+   },
+   "media_ext": "png",
+   "media_px": [
+    2796,
+    882
+   ],
+   "file": "pptx/s26_7.png",
+   "file_px": [
+    1344,
+    888
+   ]
+  },
+  {
+   "id": 19,
+   "name": "Group 18",
+   "kind": "grpSp",
+   "groups": [],
+   "z": 8,
+   "box": [
+    0.2478,
+    0.226,
+    0.4408,
+    0.4832
+   ]
+  },
+  {
+   "id": 9,
+   "name": "Picture 8",
+   "kind": "pic",
+   "groups": [
+    19
+   ],
+   "z": 9,
+   "box": [
+    0.2478,
+    0.226,
+    0.4408,
+    0.4832
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image14.png",
+   "crop": {
+    "l": 0.3273,
+    "t": 0.0,
+    "r": 0.32837,
+    "b": 0.0
+   },
+   "media_ext": "png",
+   "media_px": [
+    2640,
+    682
+   ],
+   "file": "pptx/s26_9.png",
+   "file_px": [
+    909,
+    682
+   ]
+  },
+  {
+   "id": 11,
+   "name": "TextBox 10",
+   "kind": "sp",
+   "groups": [
+    19
+   ],
+   "z": 10,
+   "box": [
+    0.2786,
+    0.3755,
+    0.3085,
+    0.4137
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B0",
+       "sz": 11.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B0",
+     "sz": 11.0
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "name": "TextBox 12",
+   "kind": "sp",
+   "groups": [
+    19
+   ],
+   "z": 11,
+   "box": [
+    0.2886,
+    0.3165,
+    0.3203,
+    0.3546
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B1",
+       "sz": 11.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B1",
+     "sz": 11.0
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "name": "TextBox 15",
+   "kind": "sp",
+   "groups": [
+    19
+   ],
+   "z": 12,
+   "box": [
+    0.3098,
+    0.3669,
+    0.3448,
+    0.405
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B2",
+       "sz": 11.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B2",
+     "sz": 11.0
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "name": "TextBox 17",
+   "kind": "sp",
+   "groups": [
+    19
+   ],
+   "z": 13,
+   "box": [
+    0.3295,
+    0.2627,
+    0.3645,
+    0.3008
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "B3",
+       "sz": 11.0,
+       "color": {
+        "kind": "schemeClr",
+        "val": "bg1"
+       }
+      }
+     ],
+     "text": "B3",
+     "sz": 11.0
+    }
+   ]
+  }
+ ],
+ "clicks": [],
+ "visibility": {
+  "n_clicks": 0,
+  "ranges": {}
+ }
+}

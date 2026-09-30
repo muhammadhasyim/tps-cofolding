@@ -1,0 +1,26 @@
+% pptx slide 17 (presented 14): Results: Boltz-2 on Ubiquitin.
+% Reveal order from the pptx timeline:
+%   1: bullet 1 (bias along RMSD and R_g with OPES)
+%   2: bullet 2 (agreement with MD)
+%   3: free-energy comparison figure (left)
+%   4: bullet 3 (fails to capture FES details)
+\begin{frame}[t]{Results: Boltz-2 on Ubiquitin}
+
+% ubiquitin render (always)
+\Pimg{0.583}{0.143}{0.916}{0.535}{s14_8}
+
+% bullet box: the pptx body placeholder draws a thin frame around an inner
+% shadowed panel
+\Prect{0.549}{0.559}{0.950}{0.951}[draw=black, line width=0.5pt]
+\Prect{0.556}{0.567}{0.928}{0.912}[pptcallout]
+\Pbox{0.558}{0.574}{0.926}{0.905}{\pptpt{15.5}%
+  \begin{itemize}\setlength{\itemsep}{0.4em}
+    \item<2-> Bias along root mean-squared deviation ($\bm{\mathit{RMSD}}$) and radius of gyration ($\bm{R_g}$) using OPES (Invernizzi and Parrinello, J.\ Phys.\ Chem.\ Lett.\ (2020))
+    \item<3-> Boltz-2 folded structure agree reasonably with molecular dynamics (MD) simulations
+    \item<5-> Boltz-2 fails to capture details on free-energy surface.
+  \end{itemize}}
+
+% click 3: MD vs TPS+OPES free-energy surfaces
+\Pimg<4->{0.050}{0.153}{0.519}{0.964}{s14_4}
+
+\end{frame}

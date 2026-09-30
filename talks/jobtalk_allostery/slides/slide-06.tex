@@ -1,0 +1,45 @@
+% pptx slide 8 (presented 6): The AlphaFold Revolution. Reveal order:
+%   0: AlphaFold/DeepMind picture (exits on click 6)
+%   1: bullet box (empty)   2: AlphaFold   3: Cofolding
+%   4: the five cofolding models   5: Diffusion Models
+%   6: AlphaFold picture exits
+%   7: diffusion-as-denoising schematic + caption
+%   8: Boltz-2 movie + label
+% (The AlphaFold3 architecture figure, its caption and red box sit below the
+% pptx slide, off the page, and are not ported.)
+\begin{frame}[t]{The AlphaFold Revolution (2020 -- Onwards)}
+
+\Pimg<1-6>{0.129}{0.175}{0.540}{0.586}{s06_10}
+
+% ---- bullet box
+\Prect<2->{0.625}{0.192}{0.966}{0.923}[pptcallout]
+\Pbox<2->{0.632}{0.200}{0.962}{0.915}{%
+  \begin{itemize}
+    \setlength{\itemsep}{0.45em}
+    \item<3-> \pptpt{20}\textbf{AlphaFold:} A generative model of protein structure from amino acid sequence
+    \item<4-> \pptpt{20}\textbf{Cofolding:} A model that jointly predicts biomolecular complexes
+    \begin{itemize}
+      \setlength{\itemsep}{0.1em}
+      \item<5-> \pptpt{14}AlphaFold3 (Abramson, et al.\ \textit{Nature} (2024)) and OpenFold3
+      \item<5-> \pptpt{14}Boltz-X series, (Wohlwend, \textit{et al.}, bioRxiv (2024); Passaro, \textit{et al.}, bioRxiv (2025))
+      \item<5-> \pptpt{14}Chai-X (Chai Discovery Team, bioRxiv (2024))
+      \item<5-> \pptpt{14}Protenix (Chen, \textit{et al.}, bioRxiv (2025))
+      \item<5-> \pptpt{14}ESMFold2 (from BioHub)
+    \end{itemize}
+    \item<6-> \pptpt{18}\textbf{Diffusion Models:} A model that samples noise into data
+  \end{itemize}}
+
+% ---- click 7: diffusion models as denoising
+\Pimg<8->{0.030}{0.170}{0.590}{0.561}{s06_4}
+\Pbox<8->{0.065}{0.558}{0.579}{0.605}[c]{\pptpt{15}Diffusion models as a denoising process. Tang,
+  \href{https://arxiv.org/abs/2603.18992}{\textcolor{blue}{\underline{arXiv:2603.18992}}} (2026)}
+
+% ---- click 8: Boltz-2 movie
+\begin{textblock}{0.3034}(0.1954,0.6327)%
+  \only<9->{\centering
+    \href{figures/pptx/s06_8_video.mp4}{\includegraphics[width=0.3034\paperwidth,height=0.3313\paperheight]{s06_8}}\par}%
+\end{textblock}
+% label drawn over the poster's left edge, as in the pptx
+\Pbox<9->{0.129}{0.669}{0.241}{0.885}[c]{\pptpt{18}Boltz-2 producing a \textbf{protein-ligand complex}}
+
+\end{frame}

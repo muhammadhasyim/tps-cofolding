@@ -1,0 +1,341 @@
+{
+ "number": 9,
+ "part": "ppt/slides/slide12.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 2,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "body",
+   "box": [
+    0.5,
+    0.1443,
+    0.95,
+    0.5333
+   ],
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Enhanced sampling: ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "Steering molecular dynamics through a ",
+       "sz": 20.0
+      },
+      {
+       "t": "well-chosen ",
+       "sz": 20.0,
+       "u": true
+      },
+      {
+       "t": "potential",
+       "sz": 20.0
+      }
+     ],
+     "text": "Enhanced sampling: Steering molecular dynamics through a well-chosen potential",
+     "sz": 20.0
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    },
+    {
+     "lvl": 0,
+     "runs": [],
+     "text": ""
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Collective variables: ",
+       "sz": 20.0,
+       "b": true
+      },
+      {
+       "t": "a small set of functions describing the physics of the problem",
+       "sz": 20.0
+      }
+     ],
+     "text": "Collective variables: a small set of functions describing the physics of the problem",
+     "sz": 20.0
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 1,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Enhanced Sampling in Molecular Dynamics (MD)"
+      }
+     ],
+     "text": "Enhanced Sampling in Molecular Dynamics (MD)"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "Picture 4",
+   "kind": "pic",
+   "groups": [],
+   "z": 2,
+   "descr": "OneOPES, a combined enhanced sampling method to rule them all | bioRxiv",
+   "box": [
+    0.4665,
+    0.5558,
+    0.9835,
+    0.8702
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image24.jpeg",
+   "media_ext": "jpeg",
+   "media_px": [
+    1280,
+    438
+   ],
+   "file": "pptx/s09_5.jpg",
+   "file_px": [
+    1280,
+    438
+   ]
+  },
+  {
+   "id": 8,
+   "name": "Picture 7",
+   "kind": "pic",
+   "groups": [],
+   "z": 3,
+   "box": [
+    0.0463,
+    0.1414,
+    0.4435,
+    0.8884
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image25.png",
+   "media_ext": "png",
+   "media_px": [
+    1108,
+    1172
+   ],
+   "file": "pptx/s09_8.png",
+   "file_px": [
+    1108,
+    1172
+   ]
+  },
+  {
+   "id": 9,
+   "name": "TextBox 8",
+   "kind": "sp",
+   "groups": [],
+   "z": 4,
+   "box": [
+    0.05,
+    0.8861,
+    0.4448,
+    0.9803
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Free-energy landscape from "
+      },
+      {
+       "t": "metadynamics"
+      },
+      {
+       "t": " simulations. Kuzmanic, et al. "
+      },
+      {
+       "t": "eLIFE",
+       "i": true
+      },
+      {
+       "t": " (2017)",
+       "i": true
+      }
+     ],
+     "text": "Free-energy landscape from metadynamics simulations. Kuzmanic, et al. eLIFE (2017)"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Picture 9",
+   "kind": "pic",
+   "groups": [],
+   "z": 5,
+   "box": [
+    0.5552,
+    0.2635,
+    0.8948,
+    0.3906
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image26.emf",
+   "media_ext": "emf",
+   "file": "pptx/s09_10.emf",
+   "needs_convert": true
+  },
+  {
+   "id": 11,
+   "name": "TextBox 10",
+   "kind": "sp",
+   "groups": [],
+   "z": 6,
+   "box": [
+    0.5552,
+    0.8557,
+    1.0531,
+    0.9903
+   ],
+   "geom": "rect",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Dihedral angles in alanine dipeptide. "
+      }
+     ],
+     "bullet": "auto:alphaLcParenBoth",
+     "text": "Dihedral angles in alanine dipeptide. "
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "(b) Pocket geometry in trypsin-benzamidine"
+      }
+     ],
+     "text": "(b) Pocket geometry in trypsin-benzamidine"
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "(c) Inter-residue distances in chignolin"
+      }
+     ],
+     "text": "(c) Inter-residue distances in chignolin"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "Rectangle 3",
+   "kind": "sp",
+   "groups": [],
+   "z": 7,
+   "box": [
+    0.0,
+    0.0024,
+    1.0,
+    1.0
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1",
+    "alpha": 0.89
+   }
+  },
+  {
+   "id": 6,
+   "name": "Content Placeholder 1",
+   "kind": "sp",
+   "groups": [],
+   "z": 8,
+   "box": [
+    0.1513,
+    0.3667,
+    0.9026,
+    0.6333
+   ],
+   "geom": "rect",
+   "fill": {
+    "kind": "schemeClr",
+    "val": "bg1"
+   },
+   "line": {
+    "w_pt": 1.0,
+    "color": {
+     "kind": "schemeClr",
+     "val": "tx1"
+    }
+   },
+   "shadow": true,
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Challenge",
+       "sz": 35.0,
+       "b": true
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "Challenge",
+     "sz": 35.0
+    },
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "How can we leverage ",
+       "sz": 30.0
+      },
+      {
+       "t": "existing",
+       "sz": 30.0,
+       "u": true
+      },
+      {
+       "t": " physics-based tools to probe ",
+       "sz": 30.0
+      },
+      {
+       "t": "cofolding",
+       "sz": 30.0
+      },
+      {
+       "t": " models?",
+       "sz": 30.0
+      }
+     ],
+     "align": "ctr",
+     "bullet": null,
+     "text": "How can we leverage existing physics-based tools to probe cofolding models?",
+     "sz": 30.0
+    }
+   ]
+  }
+ ],
+ "clicks": [],
+ "visibility": {
+  "n_clicks": 0,
+  "ranges": {}
+ }
+}

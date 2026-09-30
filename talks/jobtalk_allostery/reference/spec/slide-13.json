@@ -1,0 +1,56 @@
+{
+ "number": 13,
+ "part": "ppt/slides/slide16.xml",
+ "slide_aspect": 1.7777777777777777,
+ "shapes": [
+  {
+   "id": 3,
+   "name": "Title 2",
+   "kind": "sp",
+   "groups": [],
+   "z": 0,
+   "placeholder": "title",
+   "paras": [
+    {
+     "lvl": 0,
+     "runs": [
+      {
+       "t": "Example: Probing Boltz-2 with OPES"
+      }
+     ],
+     "text": "Example: Probing Boltz-2 with OPES"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Picture 1",
+   "kind": "pic",
+   "groups": [],
+   "z": 1,
+   "box": [
+    0.106,
+    0.1776,
+    0.894,
+    0.9005
+   ],
+   "geom": "rect",
+   "media": "ppt/media/image33.png",
+   "media_ext": "png",
+   "media_px": [
+    1062,
+    548
+   ],
+   "file": "pptx/s13_2.png",
+   "file_px": [
+    1062,
+    548
+   ]
+  }
+ ],
+ "clicks": [],
+ "visibility": {
+  "n_clicks": 0,
+  "ranges": {}
+ }
+}

@@ -1,0 +1,139 @@
+{
+ "presented": [
+  {
+   "number": 1,
+   "part": "ppt/slides/slide1.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 2,
+   "part": "ppt/slides/slide2.xml",
+   "n_clicks": 5
+  },
+  {
+   "number": 3,
+   "part": "ppt/slides/slide3.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 4,
+   "part": "ppt/slides/slide6.xml",
+   "n_clicks": 4
+  },
+  {
+   "number": 5,
+   "part": "ppt/slides/slide7.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 6,
+   "part": "ppt/slides/slide8.xml",
+   "n_clicks": 8
+  },
+  {
+   "number": 7,
+   "part": "ppt/slides/slide9.xml",
+   "n_clicks": 6
+  },
+  {
+   "number": 8,
+   "part": "ppt/slides/slide11.xml",
+   "n_clicks": 11
+  },
+  {
+   "number": 9,
+   "part": "ppt/slides/slide12.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 10,
+   "part": "ppt/slides/slide13.xml",
+   "n_clicks": 13
+  },
+  {
+   "number": 11,
+   "part": "ppt/slides/slide14.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 12,
+   "part": "ppt/slides/slide15.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 13,
+   "part": "ppt/slides/slide16.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 14,
+   "part": "ppt/slides/slide17.xml",
+   "n_clicks": 4
+  },
+  {
+   "number": 15,
+   "part": "ppt/slides/slide18.xml",
+   "n_clicks": 4
+  },
+  {
+   "number": 16,
+   "part": "ppt/slides/slide19.xml",
+   "n_clicks": 10
+  },
+  {
+   "number": 17,
+   "part": "ppt/slides/slide20.xml",
+   "n_clicks": 3
+  },
+  {
+   "number": 18,
+   "part": "ppt/slides/slide21.xml",
+   "n_clicks": 6
+  },
+  {
+   "number": 19,
+   "part": "ppt/slides/slide22.xml",
+   "n_clicks": 6
+  },
+  {
+   "number": 20,
+   "part": "ppt/slides/slide23.xml",
+   "n_clicks": 0
+  },
+  {
+   "number": 21,
+   "part": "ppt/slides/slide24.xml",
+   "n_clicks": 6
+  },
+  {
+   "number": 22,
+   "part": "ppt/slides/slide25.xml",
+   "n_clicks": 10
+  },
+  {
+   "number": 23,
+   "part": "ppt/slides/slide26.xml",
+   "n_clicks": 14
+  },
+  {
+   "number": 24,
+   "part": "ppt/slides/slide27.xml",
+   "n_clicks": 13
+  },
+  {
+   "number": 25,
+   "part": "ppt/slides/slide28.xml",
+   "n_clicks": 6
+  },
+  {
+   "number": 26,
+   "part": "ppt/slides/slide29.xml",
+   "n_clicks": 0
+  }
+ ],
+ "hidden": [
+  "ppt/slides/slide10.xml",
+  "ppt/slides/slide4.xml",
+  "ppt/slides/slide5.xml"
+ ]
+}

@@ -62,6 +62,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     Replica0Sample,
     ReplicaCVSample,
 )
+from tps_cofolding.physics.cv.eval_context import collecting_samples
 from tps_cofolding.evaluation.tps.phase_timing import (
     get_round_timer,
     notify_round_complete,
@@ -3835,7 +3836,9 @@ def _prefetch_collect_payload(
     pool = StreamPool()
 
     def _payload() -> tuple[torch.Tensor, torch.Tensor]:
-        cvs = _cv_batch(cv_fn, terminals)
+        # Set inside the payload: it may run on the stream pool's worker.
+        with collecting_samples():
+            cvs = _cv_batch(cv_fn, terminals)
         host = terminals.detach().cpu()
         return cvs, host
 
@@ -3868,7 +3871,8 @@ def _maybe_collect_replica0(
     if n_slots > 0 and (cvs_batch is None or terminals_host is None):
         terminals = _stack_replica_terminals(state.replicas)
         if cvs_batch is None:
-            cvs_batch = _cv_batch(cv_fn, terminals)
+            with collecting_samples():
+                cvs_batch = _cv_batch(cv_fn, terminals)
         if terminals_host is None:
             record_host_read("collect.terminals", 1)
             terminals_host = terminals.detach().cpu()

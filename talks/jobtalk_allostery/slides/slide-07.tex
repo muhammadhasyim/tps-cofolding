@@ -1,0 +1,30 @@
+% pptx slide 9 (presented 7): Recent Trends. Reveal order from the pptx timeline:
+%   1: SUMO-1 group (animated GIF -> first frame, caption)
+%   2: "Reuse cofolding models ..." line
+%   3: ConforNets figures (s07_15, s07_16) + Lee et al. reference
+%   4: Main Question callout box (empty)
+%   5: "Main Question"          6: the question itself
+\definecolor{pptLink}{HTML}{0563C1}
+\begin{frame}[t]{Recent Trends: Sampling Conformational Ensembles}
+
+% ---- click 1: SUMO-1 conformational flexibility
+\Pimg<2->{0.111}{0.299}{0.473}{0.614}{s07_8}
+\Pbox<2->{0.030}{0.624}{0.556}{0.677}[c]{\pptpt{18}Conformational flexibility in
+  \textcolor{pptLink}{\underline{SUMO-1}} protein (PDB:\textcolor{pptLink}{\underline{1a5r}})}
+
+% ---- click 2: headline of the right column
+\Pbox<3->{0.605}{0.162}{0.975}{0.202}[l]{\pptpt{15}\hspace*{0.6em}Reuse cofolding models by adding new features \dots}
+
+% ---- click 3: ConforNets figures + reference
+\Pimg<4->{0.557}{0.199}{0.689}{0.689}{s07_15}
+\Pimg<4->{0.681}{0.188}{1.000}{0.689}{s07_16}
+\Pbox<4->{0.600}{0.683}{0.990}{0.729}[c]{\pptpt{18}Lee, et al. arXiv:2604.18559 (2026)}
+
+% ---- click 4: Main Question callout; its two paragraphs on clicks 5 and 6
+\Prect<5->{0.151}{0.747}{0.854}{0.956}[pptcallout]
+\Pbox<5->{0.151}{0.762}{0.854}{0.956}[c]{\pptpt{25}%
+  \onslide<6->{\textbf{\underline{Main Question}}}\\[0.25em]
+  \onslide<7->{How can we sample the conformational ensemble without\\
+    ``hacking'' into the generative model?}}
+
+\end{frame}
