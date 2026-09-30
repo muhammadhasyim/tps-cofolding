@@ -280,6 +280,14 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   </div>
 </section>
 
+<section id="rmsd">
+  <h2>RMSD against the deposited structure</h2>
+  <div class="prose stack">
+    <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. In run sets 1 and 2 the surfaces of these targets are therefore not interpretable; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
+    <p>From run set 3 (cells resubmitted at 18:30 on 30 Sep) every RMSD is against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
+  </div>
+</section>
+
 <section id="next">
   <h2>What is missing, in order of risk</h2>
   <div class="scroll"><table id="risktable"></table></div>
