@@ -94,8 +94,15 @@ render one page: `/scratch/mh7373/.pixi/envs/texlive-core/bin/pdftoppm -r 150 -p
   `s10_7` (TPS schematic) are LaTeX-rendered equations and are retyped natively.
   LibreOffice cannot draw these EMFs, so the reference click PNGs show them
   blank — the Beamer pages show what PowerPoint shows.
-* Videos (slides 6, 10): the poster frame links to the mp4 with `\href`.
-  Present with pdfpc to play them in place; other viewers open the system player.
+* Videos (slides 6, 10): embedded in the PDF with media9 (`\Pmovie` in the
+  preamble: `\includemedia` + `VPlayer.swf`, each mp4 embedded once). The
+  poster frame shows until the movie is clicked; the player is Flash, so it
+  plays only in viewers that still run it.
+* Animated GIFs (slides 7, 8: SUMO-1, Villin): converted to H.264 mp4 with
+  the pptx's crop (`s07_8_video.mp4`, `s08_6_video.mp4`, from
+  `figures/s09_sumo1_flexibility.gif` and `figures/s11_villin_md.gif`) and
+  embedded with `\Pgif`, which starts on page open and loops with no control
+  bar. Their posters are the GIFs' first frames.
 * Tools: `tools/pptx_spec.py` (spec + cropped figures), `tools/render_click_states.py`
   (reference PNGs via the LibreOffice AppImage in /scratch/mh7373/tools/libreoffice,
   CMU fonts in ~/.local/share/fonts), `tools/build.py` (tectonic build + compare).

@@ -1,5 +1,5 @@
 % pptx slide 9 (presented 7): Recent Trends. Reveal order from the pptx timeline:
-%   1: SUMO-1 group (animated GIF -> first frame, caption)
+%   1: SUMO-1 group (animated GIF -> looping embedded movie, caption)
 %   2: "Reuse cofolding models ..." line
 %   3: ConforNets figures (s07_15, s07_16) + Lee et al. reference
 %   4: Main Question callout box (empty)
@@ -8,7 +8,13 @@
 \begin{frame}[t]{Recent Trends: Sampling Conformational Ensembles}
 
 % ---- click 1: SUMO-1 conformational flexibility
-\Pimg<2->{0.080}{0.220}{0.442}{0.535}{s07_8}
+% the GIF, embedded as a looping movie (figures/s09_sumo1_flexibility.gif
+% cropped to the pptx's 696x340 window, padded to 704x352 and played 4x so the
+% loop does not rely on the player -> s07_8_video.mp4); poster = frame 0, same pad.
+% Box = the pptx box grown by the pad (4 px left/right, 6 px top/bottom).
+\begin{textblock}{0.3662}(0.0779,0.2145)%
+  \only<2-7>{\centering\Pgif{0.3662}{0.3255}{s07_8}{figures/pptx/s07_8_video.mp4}\par}%
+\end{textblock}
 \Pbox<2->{0.020}{0.555}{0.500}{0.600}[c]{\pptpt{18}Conformational flexibility in
   \textcolor{pptLink}{\underline{SUMO-1}} protein (PDB:\textcolor{pptLink}{\underline{1a5r}})}
 

@@ -25,10 +25,23 @@
 \usepackage{lmodern}
 \usepackage{xspace}
 \usepackage{graphicx}
-% Videos: the poster frame links to the mp4 (\href). pdfpc plays linked movies
-% in place; other viewers open them in the system player. (media9's Flash
-% player no longer runs in PDF readers; multimedia's \movie needs pdfmark,
-% which XeTeX/tectonic lacks.)
+% Videos are embedded in the PDF with media9 (VPlayer.swf), as in the earlier
+% talks: the poster frame shows until the movie is clicked. The player is
+% Flash, so it plays only in viewers that still run it; elsewhere the poster
+% stays up.
+\usepackage{media9}
+% \Pmovie{width}{height}{poster}{mp4}: sizes as fractions of the page.
+\newcommand{\Pmovie}[4]{%
+  \includemedia[width=#1\paperwidth,height=#2\paperheight,passcontext,transparent,
+    addresource=#4,flashvars={source=#4}]%
+    {\includegraphics[width=#1\paperwidth,height=#2\paperheight]{#3}}{VPlayer.swf}}
+% \Pgif{width}{height}{poster}{mp4}: an animated GIF (converted to mp4) that
+% starts with the page and loops, with no control bar, like the GIF did.
+\newcommand{\Pgif}[4]{%
+  \includemedia[width=#1\paperwidth,height=#2\paperheight,activate=pageopen,
+    passcontext,transparent,addresource=#4,
+    flashvars={source=#4&autoPlay=true&loop=true&hideBar=true}]%
+    {\includegraphics[width=#1\paperwidth,height=#2\paperheight]{#3}}{VPlayer.swf}}
 \usepackage[absolute,overlay]{textpos}
 \usepackage{etoolbox}
 \usepackage{xfp}

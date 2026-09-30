@@ -14,7 +14,11 @@
 \begin{frame}[t]{\visible<2->{Molecular Dynamics (MD)}}
 
 % ---- click 3 .. 6: Villin MD snapshot (exits on click 7)
-\Pimg<4-7>{0.075}{0.222}{0.411}{0.778}{s08_6}
+% the GIF, embedded as a looping movie (figures/s11_villin_md.gif cropped
+% to the pptx's window, x = 122..510 -> s08_6_video.mp4); poster = frame 0
+\begin{textblock}{0.336}(0.075,0.222)%
+  \only<4-7>{\centering\Pgif{0.336}{0.5556}{s08_6}{figures/pptx/s08_6_video.mp4}\par}%
+\end{textblock}
 \Pbox<4-7>{0.060}{0.790}{0.425}{0.830}[c]{\pptpt{15}MD simulations of Villin (TCB Group @ UIUC)}
 
 % ---- bullets on clicks 4 and 6
