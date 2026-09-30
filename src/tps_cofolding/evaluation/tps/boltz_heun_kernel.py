@@ -132,6 +132,16 @@ class BoltzHeunKernel:
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:
         return path.score_tempering_log_weight(score_scale)
 
+    def prefix_velocity(self, path: TPSPath, k: int) -> torch.Tensor | None:
+        """Velocity of step ``k-1`` for an Algorithm 18 suffix starting at ``k``."""
+        from tps_cofolding.backends.af3.segment import af3_prefix_velocity
+        from tps_cofolding.backends.boltz.gpu_core import AF3_SOLVERS
+
+        if getattr(self._core, "sampling_solver", None) not in AF3_SOLVERS:
+            return None
+        self._ensure_schedule()
+        return af3_prefix_velocity(self._core, path, int(k))
+
     def _guided_segment(
         self,
         atom_coords: torch.Tensor,
@@ -370,10 +380,17 @@ class BoltzHeunKernel:
         schedule_power: float | None = None,
         guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         eps_overrides: Sequence[torch.Tensor | None] | None = None,
+        aug_overrides: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        prefix_velocity: torch.Tensor | None = None,
     ):
         """Segment API used by cSMC; guided calls use controlled latent noise."""
         self._ensure_schedule()
         if guide_fn is None:
+            extra: dict[str, Any] = {}
+            if aug_overrides is not None:
+                extra["aug_overrides"] = aug_overrides
+            if prefix_velocity is not None:
+                extra["prefix_velocity"] = prefix_velocity
             return self._core.generate_segment(
                 atom_coords,
                 int(start_step),
@@ -384,7 +401,10 @@ class BoltzHeunKernel:
                     self._schedule_power if schedule_power is None else float(schedule_power)
                 ),
                 eps_overrides=eps_overrides,
+                **extra,
             )
+        if aug_overrides is not None or prefix_velocity is not None:
+            raise ValueError("guided segments take no augmentation replay or prefix velocity")
         if schedule_power is not None and not math.isclose(
             float(schedule_power), self._schedule_power,
         ):
@@ -412,8 +432,15 @@ class BoltzHeunKernel:
         score_scale: float | torch.Tensor = 1.0,
         guide_fn=None,
         step_eps_override: Sequence[torch.Tensor] | None = None,
+        step_aug_override: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        prefix_velocity: torch.Tensor | None = None,
     ) -> TPSPath:
-        """Forward-integrate from ``start_step`` with fresh or replayed noise."""
+        """Forward-integrate from ``start_step`` with fresh or replayed noise.
+
+        ``step_aug_override`` replays stored SE(3) augmentations and
+        ``prefix_velocity`` seeds the ``prefix_velocity`` tilt direction; both
+        are Algorithm 18 inputs (see :meth:`prefix_velocity`).
+        """
         del batch_size
         self._ensure_schedule()
         L = self.n_steps
@@ -427,6 +454,8 @@ class BoltzHeunKernel:
             score_scale=score_scale,
             guide_fn=guide_fn,
             eps_overrides=(list(step_eps_override) if step_eps_override is not None else None),
+            aug_overrides=(list(step_aug_override) if step_aug_override is not None else None),
+            prefix_velocity=prefix_velocity,
         )
         solver = getattr(self._core, "sampling_solver", None)
         aug_identity = solver in STOCHASTIC_HEUN_SOLVERS

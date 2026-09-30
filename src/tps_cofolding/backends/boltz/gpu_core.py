@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover - torch<2.4
 from boltz.model.loss.diffusionv2 import weighted_rigid_align
 from boltz.model.modules.utils import compute_random_augmentation
 
+from tps_cofolding.backends.af3.params import AF3Params
 from tps_cofolding.backends.boltz.network_kwargs import (
     boltz_network_kwargs as _kwargs_for_preconditioned_forward,
 )
@@ -106,7 +107,8 @@ def apply_se3_augmentation(
     return torch.baddbmm(translation, x, rotation)
 
 
-_KNOWN_SAMPLING_SOLVERS = frozenset({"euler", "heun"}) | STOCHASTIC_HEUN_SOLVERS
+AF3_SOLVERS = frozenset({"af3", "euler"})
+_KNOWN_SAMPLING_SOLVERS = frozenset({"heun"}) | AF3_SOLVERS | STOCHASTIC_HEUN_SOLVERS
 
 logger = logging.getLogger(__name__)
 
@@ -404,6 +406,11 @@ class BoltzSamplerCore:
                     noise_var=noise_var,
                 )
             )
+
+    @property
+    def af3_params(self) -> AF3Params:
+        """Native Boltz-2 details of Algorithm 18, read from the diffusion module."""
+        return AF3Params.from_boltz_diffusion(self.diffusion)
 
     @property
     def num_sampling_steps(self) -> int:
@@ -1024,6 +1031,33 @@ class BoltzSamplerCore:
                 "extra_shift / guide_fn is only defined for stochastic_heun "
                 f"(got sampling_solver={self.sampling_solver!r})"
             )
+        if self.sampling_solver in AF3_SOLVERS:
+            # Algorithm 18: the shared step of ``backends/af3``. The single-step
+            # API always builds the direction, as the churn branch it replaces did.
+            from tps_cofolding.backends.af3.segment import af3_direction_for_core, af3_gate_value
+            from tps_cofolding.backends.af3.step import af3_step
+
+            _mask, _mask_3, count = self._mask_terms(x.device, x.dtype)
+            out = af3_step(
+                atom_coords,
+                sch,
+                params=self.af3_params,
+                denoise=lambda state, sigma: self._call_denoiser(state, sigma, batch_size=b),
+                mask=mask,
+                mask_3=mask_3,
+                count=count,
+                rotation=random_r,
+                translation=random_tr,
+                base_eps=eps,
+                noise_scale=noise_scale,
+                score_scale=score_scale,
+                gate=af3_gate_value(self, sch.sigma_tm, schedule_power=float(schedule_power)),
+                direction=af3_direction_for_core(self),
+                prev_velocity=None,
+                need_direction=True,
+                record_tilt=self.record_tilt_direction,
+            )
+            return out.x_next, out.base_eps, random_r, random_tr, out.meta, out.denoised, out.x_noisy
         if self.tempering_direction != TILT_DIRECTION_DRIFT:
             raise ValueError(
                 f"tempering_direction={self.tempering_direction!r} is only defined "
@@ -1329,6 +1363,8 @@ class BoltzSamplerCore:
         schedule_power: float = 2.0,
         guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         eps_overrides: Sequence[torch.Tensor | None] | None = None,
+        aug_overrides: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        prefix_velocity: torch.Tensor | None = None,
     ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
         """Apply forward steps ``start_step .. end_step - 1`` inclusive."""
         if guide_fn is not None and self.sampling_solver not in STOCHASTIC_HEUN_SOLVERS:
@@ -1336,6 +1372,26 @@ class BoltzSamplerCore:
                 "guide_fn is only defined for stochastic_heun "
                 f"(got sampling_solver={self.sampling_solver!r})"
             )
+        if self.sampling_solver in AF3_SOLVERS:
+            from tps_cofolding.backends.af3.segment import af3_segment
+
+            self._assert_coords_device(atom_coords)
+            if self._schedule is None:
+                self.build_schedule()
+            return af3_segment(
+                self,
+                atom_coords,
+                int(start_step),
+                int(end_step),
+                noise_scale=noise_scale,
+                score_scale=score_scale,
+                schedule_power=float(schedule_power),
+                eps_overrides=eps_overrides,
+                aug_overrides=aug_overrides,
+                prefix_velocity=prefix_velocity,
+            )
+        if aug_overrides is not None or prefix_velocity is not None:
+            raise ValueError("aug_overrides / prefix_velocity are Algorithm 18 replay inputs")
         n_steps = int(end_step) - int(start_step)
         if n_steps < 0:
             raise ValueError(f"end_step {end_step} < start_step {start_step}")
