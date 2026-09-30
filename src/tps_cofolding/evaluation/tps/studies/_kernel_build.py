@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -937,6 +937,92 @@ def _rmsd_to_state_names(cv_names: Sequence[str]) -> list[str]:
     return out
 
 
+#: Atom names a ``reference_states[state].atoms`` selection stands for.
+_REFERENCE_SELECTION_ATOMS: dict[str, frozenset[str] | None] = {
+    "CA": frozenset({"CA"}),
+    "BACKBONE": frozenset({"N", "CA", "C", "O"}),
+    "HEAVY": None,
+}
+
+
+def _reference_state_selection_specs(
+    campaign_cfg: dict[str, Any],
+    cv_names: Sequence[str],
+) -> dict[str, dict[str, Any]]:
+    """``align_residues`` / ``measure_residues`` / ``atoms`` per ``rmsd_to_*`` state.
+
+    A state RMSD that superposes on the part of the protein that does not
+    move and reads the part that does is written as::
+
+        reference_states:
+          dfg_in:
+            native_x1_npz: ...
+            align_residues: [[270, 520]]     # live residue numbers, inclusive
+            measure_residues: [[404, 432]]
+            atoms: CA                        # CA (default) | backbone | heavy
+    """
+    ref_block = (_study_block(campaign_cfg).get("reference_states") or {})
+    out: dict[str, dict[str, Any]] = {}
+    for state in _rmsd_to_state_names(cv_names):
+        spec = ref_block.get(state) if isinstance(ref_block, dict) else None
+        if not isinstance(spec, dict):
+            continue
+        align = spec.get("align_residues")
+        measure = spec.get("measure_residues")
+        if align is None and measure is None:
+            continue
+        if align is None or measure is None:
+            raise ValueError(
+                f"study.reference_states[{state!r}]: align_residues and measure_residues "
+                "go together (superpose on one, read the other)",
+            )
+        atoms = str(spec.get("atoms", "CA")).upper()
+        if atoms not in _REFERENCE_SELECTION_ATOMS:
+            raise ValueError(
+                f"study.reference_states[{state!r}].atoms must be one of "
+                f"{sorted(_REFERENCE_SELECTION_ATOMS)}, got {atoms!r}",
+            )
+        out[state] = {
+            "align_residues": [(int(a), int(b)) for a, b in align],
+            "measure_residues": [(int(a), int(b)) for a, b in measure],
+            "atoms": atoms,
+            "chain": spec.get("chain"),
+        }
+    return out
+
+
+def _selection_masks_from_atom_keys(
+    spec: Mapping[str, Any],
+    atom_keys: Sequence[tuple[str, int, str]],
+    n_live: int,
+    *,
+    state: str,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(align_mask, measure_mask)`` over the live rows for one selection spec."""
+    names = _REFERENCE_SELECTION_ATOMS[str(spec["atoms"])]
+    chain = spec.get("chain")
+    out = []
+    for key in ("align_residues", "measure_residues"):
+        mask = torch.zeros(n_live, dtype=torch.bool)
+        for i, (c, resseq, atom) in enumerate(atom_keys[:n_live]):
+            if chain is not None and str(c) != str(chain):
+                continue
+            atom_u = str(atom).upper()
+            if names is not None and atom_u not in names:
+                continue
+            if atom_u.startswith("H"):
+                continue
+            if any(lo <= int(resseq) <= hi for lo, hi in spec[key]):
+                mask[i] = True
+        if int(mask.sum()) == 0:
+            raise ValueError(
+                f"study.reference_states[{state!r}].{key} {spec[key]} selects no "
+                f"{spec['atoms']} atom of the live topology",
+            )
+        out.append(mask)
+    return out[0], out[1]
+
+
 def _coords_from_native_npz(path: Path) -> np.ndarray:
     coords, _mask, _source = _coords_and_mask_from_native_npz(path)
     return coords
@@ -1699,6 +1785,20 @@ def build_study_cv_fn_with_context(
             padded = np.zeros((n_live, 3), dtype=np.float64)
             padded[: int(native_ang.shape[0])] = native_ang
             native_ang = padded
+    selection_specs = _reference_state_selection_specs(campaign_cfg, name_list)
+    reference_state_selections: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
+    if selection_specs:
+        if reference_atom_indices is not None:
+            raise ValueError(
+                "align_residues/measure_residues need reference_states in the live atom "
+                "layout; the compacted Cα-by-residue layout cannot be selected by residue",
+            )
+        atom_keys = _atom_keys_from_kernel_session(session, campaign_cfg)
+        width = int(reference_states[next(iter(selection_specs))][0].shape[0])
+        reference_state_selections = {
+            state: _selection_masks_from_atom_keys(spec, atom_keys, width, state=state)
+            for state, spec in selection_specs.items()
+        }
     funnel_kwargs = _funnel_factory_kwargs(study)
     all_atom_topology = None
     if session is not None:
@@ -1720,6 +1820,7 @@ def build_study_cv_fn_with_context(
         scale_distance_to_nm=True,
         reference_states=reference_states or None,
         reference_state_atom_indices=reference_atom_indices,
+        reference_state_selections=reference_state_selections,
         **funnel_kwargs,
         **pocket_plddt_kwargs,
         **session_cv_kwargs,
