@@ -1,4 +1,6 @@
 <title>Co-folding Sampling Progress</title>
+<script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, chtml: { scale: 0.95 } };</script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-chtml.js"></script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap">
 <style>
 /* Layout: one reading column; wide figures and tables break out to the full wrapper width. */
@@ -284,7 +286,76 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   <h2>RMSD against the deposited structure</h2>
   <div class="prose stack">
     <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. In run sets 1 and 2 the surfaces of these targets are therefore not interpretable; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
-    <p>From run set 3 (cells resubmitted at 18:30 on 30 Sep) every RMSD is against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
+    <p>From run set 3 (cells resubmitted at 15:08 on 30 Sep) every RMSD is against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
+  </div>
+</section>
+
+<section id="cvmaths">
+  <h2>The collective variables, as computed</h2>
+  <div class="prose stack">
+    <p>Every quantity below is evaluated on the sampler's own atom rows, batched over walkers on the GPU. Coordinates are in Å; the study stores distances and RMSDs in nm except the crystal-pose CVs, which stay in Å. A subscript set names the atoms a sum runs over.</p>
+
+    <h3>Superposition</h3>
+    <p>For an atom set \(A\) with model coordinates \(x_i\) and reference coordinates \(y_i\), the Kabsch fit is the proper rotation and translation that minimise the squared deviation over \(A\) alone:</p>
+    \[
+      (R_A, t_A) = \arg\min_{R\in SO(3),\,t} \sum_{i\in A} \lVert R x_i + t - y_i\rVert^2,
+      \qquad
+      t_A = \bar y_A - R_A \bar x_A ,
+    \]
+    <p>with \(R_A\) from the SVD of the cross-covariance of the centred sets and the reflection corrected. An RMSD then reads a (possibly different) set \(M\) through that fit:</p>
+    \[
+      \mathrm{RMSD}_{M\mid A}(x) = \sqrt{\frac{1}{|M|}\sum_{i\in M} \lVert R_A x_i + t_A - y_i\rVert^2 } .
+    \]
+    <p>The plain Kabsch RMSD is the case \(M = A\). Both sets are intersected with the atoms the reference resolves: a reference row the deposition does not place is stored at the origin and belongs to neither set.</p>
+
+    <h3>Ligand pose against the crystal (<code>ligand_rmsd_xtal</code>, <code>lddt_pli_xtal</code>)</h3>
+    <p>The reference is the deposited complex mapped onto the live rows: receptor atoms by (chain, residue, atom name) after choosing, per chain, the numbering offset \(k\) that reproduces the live residue names, and ligand atoms by CCD atom name. \(A\) is the backbone (N, Cα, C, O) of the residues with any atom within 4 Å of the crystal ligand; \(M\) is the ligand's heavy atoms \(L\). Symmetry-equivalent atom orderings \(\pi \in \Pi\) of the ligand (graph automorphisms of the CCD component, identity first) are combined by a softmin so the CV stays smooth enough to bias:</p>
+    \[
+      r_\pi = \sqrt{\frac{1}{|L|}\sum_{i\in L}\lVert R_A x_i + t_A - y_{\pi(i)}\rVert^2 },
+      \qquad
+      \mathrm{RMSD}_{\rm xtal} = \sum_{\pi\in\Pi} w_\pi r_\pi,\quad
+      w_\pi = \frac{e^{-r_\pi/\tau}}{\sum_{\pi'} e^{-r_{\pi'}/\tau}},\ \tau = 0.1\ \text{Å}.
+    \]
+    <p>This is the Runs N' Poses (OpenStructure) definition; the softmin never goes below the hard minimum over \(\Pi\). LDDT-PLI counts receptor–ligand distances (receptor atoms within 6 Å of the reference ligand, plus contacts the model makes that the crystal does not) preserved within 0.5, 1, 2 and 4 Å, averaged over the four thresholds and maximised over \(\Pi\):</p>
+    \[
+      \mathrm{LDDT\text{-}PLI} = \max_{\pi\in\Pi}\ \frac{1}{|P_\pi|}\sum_{(i,j)\in P_\pi} \frac{1}{4}\sum_{\delta\in\{0.5,1,2,4\}} \mathbf 1\big[\,|d_{ij}(x) - d^{\rm ref}_{\pi(i)j}| < \delta\,\big] .
+    \]
+
+    <h3>Ligand pose, MD convention (<code>ligand_rmsd</code>, dump only)</h3>
+    <p>\(A\) = every resolved protein Cα, \(M = L\) in identity order, no symmetry: the definition used for the MD reference surfaces of the MDD targets, kept as a dump column so those surfaces can still be compared.</p>
+
+    <h3>Conformational-state RMSDs (<code>rmsd_to_&lt;state&gt;</code>)</h3>
+    <p>Reference = the deposited structure of the state mapped onto the live rows. With <code>align_residues</code> / <code>measure_residues</code> the CV is \(\mathrm{RMSD}_{M\mid A}\) on the named atoms (Cα by default); without them it is the plain Kabsch RMSD over every resolved heavy atom.</p>
+    <ul class="small">
+      <li><strong>kinase</strong> (Src; references 2SRC as <code>dfg_in</code>, 1Y57 as <code>dfg_out</code>): \(A\) = kinase-domain Cα of live residues 186–220, 241–320, 354–440 (the domain without the αC helix, the activation segment and the C-tail); \(M\) = Cα of 221–240 (αC) and 321–353 (DFG…APE). The two references differ by 7.9 Å on \(M\) and 1.5 Å on \(A\).</li>
+      <li><strong>cryptic</strong> (EF-Tu; 1EXM apo, 1HA3 holo): \(A\) = G-domain Cα (live 6–198); \(M\) = Cα of the 30 residues with an atom within 5 Å of aurodox in 1HA3 chain B. Apo and holo differ by 5.2 Å on \(M\).</li>
+      <li><strong>ConforNet targets</strong> (<code>rmsd_to_state1/2</code>): plain Kabsch RMSD over the resolved atoms of each state's deposition; the transition is a whole-protein rearrangement, and the caches mask unresolved atoms.</li>
+      <li><strong>mek1</strong> <code>rmsd_to_bound</code> (dump): plain Kabsch RMSD of the whole complex against the 7XLP overlay, resolved atoms only.</li>
+    </ul>
+
+    <h3>Geometric CVs</h3>
+    \[
+      d_{\rm pocket} = \lVert \bar x_{L} - \bar x_{C_{\rm site}}\rVert ,\qquad
+      N_{\rm contacts} = \sum_{i\in L}\sum_{j\in H_{\rm site}} s(d_{ij}),\ \
+      s(d) = \frac{1-(d/r_0)^6}{1-(d/r_0)^{12}},\ r_0 = 3.5\ \text{Å},
+    \]
+    <p>where \(C_{\rm site}\) are the Cα and \(H_{\rm site}\) the heavy atoms of the residues that touch the ligand (any atom within 6 Å) in the reference pose; \(s\) is the PLUMED rational switching function (\(s = 1/2\) at \(d = r_0\)). Chignolin is biased on two backbone distances, \(d(\mathrm{Asp3\,N},\mathrm{Gly7\,O})\) and \(d(\mathrm{Asp3\,N},\mathrm{Thr8\,O})\), and dumps</p>
+    \[
+      R_g = \sqrt{\frac{1}{N}\sum_{i}\lVert x_i - \bar x\rVert^2},\qquad d_{\rm ee} = \lVert x_{\rm C\alpha,1} - x_{\rm C\alpha,N}\rVert .
+    \]
+
+    <h3>Runs N' Poses similarity (<code>sucos_pocket_protein</code>) and AMARO energy</h3>
+    <p>For each memorised training pose \(k\): the pocket coverage \(q_k\) (weighted fraction of the reference pocket residues present, residue membership a sigmoid of a soft-min residue–ligand distance around 6 Å) times SuCOS\(_k = \tfrac12\,\)FeatMap \(+ \tfrac12(1-\)shape protrusion\()\), the ligand carried into the reference frame through the pocket Cα superposition. The CV is the softmax-weighted mean over \(k\) (τ = 0.01), a smooth maximum that never exceeds \(\max_k q_k\,\mathrm{SuCOS}_k\). <code>amaro_energy</code> is the AMARO TensorNet energy \(U(x) - U(x_{\rm native})\) in kJ/mol on heavy-atom beads, a Boltzmann diagnostic, never biased.</p>
+
+    <h3>What was wrong, in the same notation</h3>
+    <p><strong>Placeholders inside the fit.</strong> Let \(U\subset A\) be the reference rows stored at the origin (\(y_i = 0\)). The objective the old <code>ligand_rmsd</code> minimised was</p>
+    \[
+      \sum_{i\in A\setminus U}\lVert R x_i + t - y_i\rVert^2 \;+\; \sum_{i\in U}\lVert R x_i + t\rVert^2 ,
+    \]
+    <p>so the second sum rewards mapping the model's real positions of the unresolved residues onto the origin. Its weight is \(|U|/|A|\) and its lever arm is the distance of the origin from the protein, tens of Å; the optimum is a compromise rigid motion that is wrong for every atom. On mek1 (\(|U| = 36\) of 348 Cα) the pocket Cα landed 6.5 Å off after the fit, and \(\mathrm{RMSD}_{L\mid A}\) read 5.6 Å for a ligand that reads 0.52 Å with \(A\) restricted to the resolved pocket Cα and 0.67 Å with all resolved Cα.</p>
+    <p><strong>Placeholders inside the reading.</strong> <code>rmsd_to_&lt;state&gt;</code> masked origin rows only when they exceeded 5 % of the structure. Below that, a fraction \(f = |U|/|M|\) of rows at distance \(D\) from where the model puts those atoms adds \(f D^2\) to the mean square deviation: \(\mathrm{RMSD}^2_{\rm read} = \mathrm{RMSD}^2_{\rm true} + f D^2\). With \(f = 0.9\,\%\) and \(D \approx 90\) Å (kinase) that is \(\sim 70\) Å², which turned a 4.3 Å reading into 9.2 Å; with \(f = 2.9\,\%\) (cryptic holo) 2.9 Å became 6.3 Å, and the apparent apo/holo separation of run sets 1–2 was this term.</p>
+    <p><strong>Wrong pairing.</strong> The crystal builder paired receptor atoms by <code>label_seq_id</code> = live residue index. 1A9U's entity starts three residues before the sampled construct, so atom \(i\) was compared with atom \(i+3\) of the same chain; the sum ran over 66 % of the receptor (the rest unmatched) and read 22 Å of Cα RMSD for the crystal fold, and the 1a9u ligand reference built by the older holo path did not match the deposited SB2 atom names at all (5.6 Å between the two after a rigid fit). The fix chooses \(k\) per chain by residue-name agreement and refuses a chain nothing reproduces; all 2833 receptor atoms now resolve and the samples read 1.1 Å.</p>
+    <p><strong>Whole-protein RMSD as a state coordinate.</strong> With \(M = A =\) everything, a segment of \(n\) atoms displaced by \(\Delta\) contributes at most \((n/N)\Delta^2\) to the mean square and also pulls the fit, so the reading is dominated by whatever moves most atoms — for Src, the SH3–SH2–kinase arrangement (22 Å between 2SRC and 1Y57), not the activation segment. Superposing on the rigid core and reading the moving element makes the CV \(\mathrm{RMSD}_{M\mid A}\) with \(A \cap M = \varnothing\): 7.9 Å between the two Src references on the segment, 0.6 Å and 7.8 Å for the i.i.d. samples, which now sit in the 2SRC state.</p>
   </div>
 </section>
 

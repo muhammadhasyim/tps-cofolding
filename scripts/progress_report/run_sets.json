@@ -24,11 +24,11 @@
       ],
       "rnp_root": "outputs/rnp_duality",
       "sampler": "churn Euler η=1.5 (Boltz-2 cells, recorded as 'heun'), reverse-SDE Euler (OpenFold3 cells); composed move schedule with pCN moves",
-      "note": "Run set 2: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep. Stopped at 11:23 on 30 Sep, except the chignolin OPES restart (MetaD and Explore, 148 walkers, two seeds each, packed on one GPU from 11:25 on 30 Sep). RMSD CVs of mek1, 1a9u, kinase and cryptic in this set are not error to the crystal (unresolved reference atoms at the origin entered the superposition; the 1a9u ligand reference was mislabelled; kinase and cryptic used whole-protein RMSD), so their surfaces and ΔF are not interpretable; see the RMSD note.",
+      "note": "Run set 2: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep. Stopped at 11:23 on 30 Sep; the packed chignolin OPES restart (MetaD and Explore, 148 walkers, two seeds each, one GPU from 11:25) was cancelled at 15:48 on 30 Sep. RMSD CVs of mek1, 1a9u, kinase and cryptic in this set are not error to the crystal (unresolved reference atoms at the origin entered the superposition; the 1a9u ligand reference was mislabelled; kinase and cryptic used whole-protein RMSD), so their surfaces and ΔF are not interpretable; see the RMSD note.",
       "scope_labels": {
         "of3p_composite": "not submitted",
         "of3p_other": "out of scope",
-        "chignolin": "restarted 30 Sep"
+        "chignolin": "restart cancelled 15:48, 30 Sep"
       }
     },
     {
@@ -40,7 +40,11 @@
       ],
       "rnp_root": "outputs/rnp_duality_af3",
       "sampler": "AF3 Algorithm 18 on both backends",
-      "note": "Run set 3: every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3, submitted on 30 Sep. i.i.d. and OPES arms only so far; the composite arms wait for the tempering pilot. The badge of each cell in the status matrix shows the sampler its checkpoints record. From 30 Sep 18:30 the mek1, 1a9u, kinase and cryptic cells bias RMSDs against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs); earlier set-3 output of those targets was set aside."
+      "note": "Run set 3: every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3, submitted on 30 Sep. i.i.d. and OPES arms only so far; the composite arms wait for the tempering pilot. The badge of each cell in the status matrix shows the sampler its checkpoints record. From 15:08 on 30 Sep the mek1, 1a9u, kinase and cryptic cells bias RMSDs against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs); earlier set-3 output of those targets was set aside.",
+      "log_dirs": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
+      ],
+      "job_name": "ablation_5x11_af3"
     }
   ]
 }

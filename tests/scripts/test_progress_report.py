@@ -224,3 +224,32 @@ def test_merge_convergence_keeps_furthest_root(tmp_path):
     assert rows["mek1", "opes_metad"]["from"] == "a"  # a tie keeps the earlier root
     assert rows["cryptic", "iid"]["from"] == "b"
     assert json.loads((out / "mek1" / "iid.json").read_text())["from"] == "b"
+
+
+def test_a_cell_dead_for_a_day_is_stopped_not_early(tmp_path):
+    """'early' flags a job that died young; one dead since yesterday is superseded."""
+    dead = _write_cell(tmp_path, FIXTURE_ROOT, "1a9u", "composite_metad", round_=7, age_s=30 * 3600)
+    assert cell_state.classify(cell_state.cell_record(dead, time.time()), False) == "stopped"
+
+
+def test_pending_array_tasks_show_as_queued(tmp_path, monkeypatch):
+    """A set whose launcher array has a pending task for a cell shows that cell queued."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "iid")
+    rs = RunSet(key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), job_name="ablation_5x11_af3")
+    # 1a9u/iid is array index 10 (5 methods per target, 1a9u third); kinase/opes_metad is 16.
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: {10, 16} if job_name == "ablation_5x11_af3" else set())
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["1a9u/iid"]["state"] == "queue"
+    assert st["cells"]["kinase/opes_metad"]["state"] == "queue"
+    assert st["cells"]["mek1/iid"]["state"] == "running"
+    assert st["cells"]["cryptic/iid"]["state"] == "none"
+
+
+def test_run_set_log_dirs_are_loaded(tmp_path):
+    p = _config(tmp_path, [{"key": "wt", "label": "w", "ablation_roots": ["/abs/root"], "log_dirs": ["/abs/logs/slurm"], "job_name": "ablation_5x11_af3"}])
+    by = {s.key: s for s in load_run_sets(p)}
+    assert by["wt"].log_dirs == ("/abs/logs/slurm",)
+    assert by["wt"].job_name == "ablation_5x11_af3"
+    assert by["fix"].log_dirs == () and by["fix"].job_name is None

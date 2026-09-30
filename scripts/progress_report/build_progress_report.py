@@ -109,6 +109,7 @@ def run_convergence(repo_root: Path, rs: RunSet, out: Path) -> str:
     # The copy lives in scripts/progress_report/, so its own ``parents[1]`` is wrong for data lookups.
     mod._REPO = repo_root
     mod.LOG_DIR = repo_root / "logs/slurm"
+    mod.LOG_DIRS = [repo_root / "logs/slurm"] + [repo_root / d for d in rs.log_dirs]
     log_root = repo_root / (rs.log_root or rs.ablation_roots[0])
     parts: list[Path] = []
     splits: dict[str, float] = {}

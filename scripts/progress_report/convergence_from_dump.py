@@ -66,6 +66,8 @@ from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples, rew
 
 DEFAULT_OUT = _REPO / "outputs/analysis/convergence"
 LOG_DIR = _REPO / "logs/slurm"
+#: Every directory whose ``ablation_*.out/.err`` are searched for round times (a set may log elsewhere).
+LOG_DIRS: list[Path] = [LOG_DIR]
 _ROUND_RE = re.compile(r"OneOPES MC round (\d+) done in ([0-9.]+)s")
 SPLIT_REFERENCE = ("iid", "opes_metad", "composite_metad", "opes_explore", "composite_explore")
 METHOD_STYLE = {
@@ -89,7 +91,7 @@ def round_seconds(log_cell_dir: Path, *, until: float | None = None) -> dict[int
     """
     want = str((_REPO / log_cell_dir).resolve()) if not log_cell_dir.is_absolute() else str(log_cell_dir)
     logs: list[tuple[float, Path]] = []
-    for out in LOG_DIR.glob("ablation_*.out"):
+    for out in (o for d in LOG_DIRS for o in Path(d).glob("ablation_*.out")):
         try:
             head = out.read_text(errors="replace")[:20000]
         except OSError:

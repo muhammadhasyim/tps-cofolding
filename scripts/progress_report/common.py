@@ -44,6 +44,11 @@ class RunSet:
     ablation_roots: tuple[str, ...]
     rnp_root: str | None = None
     log_root: str | None = None
+    #: Extra Slurm log directories (absolute or repo-relative) holding the
+    #: ``ablation_*.out/.err`` of this set's cells, e.g. a worktree's ``logs/slurm``.
+    log_dirs: tuple[str, ...] = ()
+    #: Slurm job name of this set's launcher array; pending tasks show as queued.
+    job_name: str | None = None
     sampler: str = ""
     note: str = ""
     note_of3p: str = ""
@@ -81,6 +86,8 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 ablation_roots=tuple(str(r) for r in item.get("ablation_roots") or ()),
                 rnp_root=item.get("rnp_root") or None,
                 log_root=item.get("log_root") or None,
+                log_dirs=tuple(str(d) for d in item.get("log_dirs") or ()),
+                job_name=item.get("job_name") or None,
                 sampler=str(item.get("sampler", "")),
                 note=str(item.get("note", "")),
                 note_of3p=str(item.get("note_of3p", "")),
