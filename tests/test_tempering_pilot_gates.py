@@ -866,6 +866,42 @@ def test_af3_p2_is_not_measured_without_the_model_or_the_structure() -> None:
     assert gate_soft_mode_temperature(_af3_shell(), structure, _af3_model()).passed is None
 
 
+def test_af3_p2_ignores_modes_below_the_coordinate_resolution() -> None:
+    """A base-rung mode narrower than the coordinates resolve carries no temperature.
+
+    The chignolin pilot's structures hold ~35 PCA modes of variance 1e-4..1e-2 A^2
+    (std below 0.1 A, the bf16 coordinate noise); their 'ratios' read 10-400 and
+    had the all-mode median fail every cell while the resolved modes sat on 1/beta.
+    """
+    structure = _af3_structure()
+    for row in structure["rungs"]:
+        temperature = row["target_temperature"]
+        row["softness"] = list(SOFTNESS) + [3e-4, 2.4e-4, 2e-4, 1e-3, 5e-3, 2e-2, 4e-2]
+        row["theory_temperature"] = [temperature] * len(row["softness"])
+        row["variance_ratio"] = [temperature] * len(SOFTNESS) + [46.0, 46.4, 39.9, 20.0, 9.0, 3.9, 2.5]
+    gate = gate_soft_mode_temperature(_af3_shell(), structure, _af3_model())
+    assert gate.passed is True
+    assert gate.value == pytest.approx(0.0, abs=1e-9)
+    assert "resolved" in gate.detail
+
+
+def test_af3_p2_does_not_judge_stein_probes_with_too_few_samples() -> None:
+    """Twenty-odd samples cannot read a Stein ratio; the structures decide, the probe is reported."""
+    model = _af3_model()
+    for row in model["rungs"]:
+        for probe in row["probes"]:
+            probe["n_samples"] = 24
+    _af3_hot(model)["probes"][-1]["stein_ratio"] *= 0.1  # would read 90% off
+    gate = gate_soft_mode_temperature(_af3_shell(), _af3_structure(), model)
+    assert gate.passed is True
+    assert "stein" in gate.detail.lower() and "samples" in gate.detail.lower()
+    # Enough samples: the same probe fails the gate as before.
+    for row in model["rungs"]:
+        for probe in row["probes"]:
+            probe["n_samples"] = 400
+    assert gate_soft_mode_temperature(_af3_shell(), _af3_structure(), model).passed is False
+
+
 # --- P3 on af3 ---------------------------------------------------------------
 
 
