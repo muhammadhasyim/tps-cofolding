@@ -38,9 +38,9 @@
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
         "outputs/ablation_5x11_af3"
       ],
-      "rnp_root": "outputs/rnp_duality_af3",
+      "rnp_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/rnp_duality_af3",
       "sampler": "AF3 Algorithm 18 on both backends",
-      "note": "Run set 3: every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3, submitted on 30 Sep. i.i.d. and OPES arms only so far; the composite arms wait for the tempering pilot. The badge of each cell in the status matrix shows the sampler its checkpoints record. From 15:08 on 30 Sep the mek1, 1a9u, kinase and cryptic cells bias RMSDs against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs); earlier set-3 output of those targets was set aside.",
+      "note": "Run set 3: every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3, submitted on 30 Sep. The composite arms (tilt ladders from the pilot: prefix_velocity, no gate, shift to -0.2) and the Runs N' Poses cells were submitted on 2 Oct. The badge of each cell in the status matrix shows the sampler its checkpoints record. From 15:08 on 30 Sep the mek1, 1a9u, kinase and cryptic cells bias RMSDs against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs); earlier set-3 output of those targets was set aside.",
       "log_dirs": [
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
