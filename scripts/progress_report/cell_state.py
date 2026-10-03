@@ -138,10 +138,26 @@ def _best(records: list[dict[str, Any]]) -> dict[str, Any]:
     return max(live, key=lambda r: (r.get("round") or -1, r.get("checkpoint_round") or -1))
 
 
+def _pending_job_names() -> set[str]:
+    """Names of the user's pending Slurm jobs (empty when squeue is unavailable)."""
+    import os
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["squeue", "-h", "-u", os.environ.get("USER", ""), "-t", "PENDING", "-o", "%j"],
+            capture_output=True, text=True, timeout=20, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {line.strip() for line in out.splitlines() if line.strip()}
+
+
 def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     out: dict[str, Any] = {"started": set_started(repo_root, rs), "cells": {}, "rnp": {}}
     pending = _pending_array_tasks(rs.job_name) if rs.job_name else set()
+    names = _pending_job_names() if (rs.cell_job_pattern or rs.rnp_job_pattern) else set()
     for t in TARGETS:
         for m in METHODS:
             recs = []
@@ -152,7 +168,11 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
                 recs.append(r)
             best = _best(recs)
             best["state"] = classify(best, rs.frozen)
-            if best["state"] in ("none", "stopped", "early") and _array_index(t, m) in pending:
+            waiting = _array_index(t, m) in pending or (
+                rs.cell_job_pattern is not None
+                and rs.cell_job_pattern.format(target=t, method=m) in names
+            )
+            if best["state"] in ("none", "stopped", "early") and waiting:
                 best["state"] = "queue"
             out["cells"][f"{t}/{m}"] = best
     if rs.rnp_root:
@@ -161,6 +181,12 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
             if r.get("exists"):
                 r["root"] = rs.rnp_root
             r["state"] = classify(r, rs.frozen)
+            if (
+                r["state"] in ("none", "stopped", "early")
+                and rs.rnp_job_pattern is not None
+                and rs.rnp_job_pattern.format(name=name) in names
+            ):
+                r["state"] = "queue"
             out["rnp"][name] = r
     return out
 

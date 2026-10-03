@@ -49,6 +49,10 @@ class RunSet:
     log_dirs: tuple[str, ...] = ()
     #: Slurm job name of this set's launcher array; pending tasks show as queued.
     job_name: str | None = None
+    #: Job-name patterns of cells submitted one job each (``{target}``, ``{method}``;
+    #: ``{name}`` for a Runs N' Poses system); a pending job of that name shows the cell queued.
+    cell_job_pattern: str | None = None
+    rnp_job_pattern: str | None = None
     sampler: str = ""
     note: str = ""
     note_of3p: str = ""
@@ -88,6 +92,8 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 log_root=item.get("log_root") or None,
                 log_dirs=tuple(str(d) for d in item.get("log_dirs") or ()),
                 job_name=item.get("job_name") or None,
+                cell_job_pattern=item.get("cell_job_pattern") or None,
+                rnp_job_pattern=item.get("rnp_job_pattern") or None,
                 sampler=str(item.get("sampler", "")),
                 note=str(item.get("note", "")),
                 note_of3p=str(item.get("note_of3p", "")),

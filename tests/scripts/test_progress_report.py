@@ -253,3 +253,25 @@ def test_run_set_log_dirs_are_loaded(tmp_path):
     assert by["wt"].log_dirs == ("/abs/logs/slurm",)
     assert by["wt"].job_name == "ablation_5x11_af3"
     assert by["fix"].log_dirs == () and by["fix"].job_name is None
+
+
+def test_pending_jobs_named_per_cell_show_as_queued(tmp_path, monkeypatch):
+    """Composite and Runs N' Poses cells are single jobs named per cell, not array tasks."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "1a9u", "composite_metad", round_=1, age_s=2 * 3600)  # failed first attempt
+    rs = RunSet(
+        key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), rnp_root="outputs/rnp_fixture",
+        cell_job_pattern="ab_{target}_{method}_tilt", rnp_job_pattern="{name}_tilt",
+    )
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: set())
+    monkeypatch.setattr(
+        cell_state, "_pending_job_names",
+        lambda: {"ab_1a9u_composite_metad_tilt", "ab_kinase_composite_explore_tilt", "rnp_8c3u_t9c_tilt"},
+    )
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["1a9u/composite_metad"]["state"] == "queue"
+    assert st["cells"]["kinase/composite_explore"]["state"] == "queue"
+    assert st["cells"]["kinase/composite_metad"]["state"] == "none"
+    assert st["rnp"]["rnp_8c3u_t9c"]["state"] == "queue"
+    assert st["rnp"]["rnp_8a3a_kyr"]["state"] == "none"

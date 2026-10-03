@@ -45,7 +45,9 @@
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
       "job_name": "ablation_5x11_af3",
-      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3"
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
+      "cell_job_pattern": "ab_{target}_{method}_tilt",
+      "rnp_job_pattern": "{name}_tilt"
     }
   ]
 }
