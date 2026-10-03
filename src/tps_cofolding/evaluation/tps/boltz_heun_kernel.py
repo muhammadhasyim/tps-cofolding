@@ -135,7 +135,7 @@ class BoltzHeunKernel:
     def prefix_velocity(self, path: TPSPath, k: int) -> torch.Tensor | None:
         """Velocity of step ``k-1`` for an Algorithm 18 suffix starting at ``k``."""
         from tps_cofolding.backends.af3.segment import af3_prefix_velocity
-        from tps_cofolding.backends.boltz.gpu_core import AF3_SOLVERS
+        from tps_cofolding.backends.af3.params import AF3_SOLVERS
 
         if getattr(self._core, "sampling_solver", None) not in AF3_SOLVERS:
             return None

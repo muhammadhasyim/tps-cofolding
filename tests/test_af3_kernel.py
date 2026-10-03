@@ -180,3 +180,47 @@ def test_recorded_statistics_give_the_exact_gaussian_ratio_between_rungs() -> No
         total += logn(target[1], s_t) - logn(born[1], s_b)
     # TPSPath weights are log p_base / p_rung, the reciprocal of the density ratio above
     assert math.isclose(float(got), -float(total), abs_tol=1e-3, rel_tol=1e-4)
+
+
+def test_replay_takes_the_prefix_velocity_from_the_stored_direction_without_a_denoiser_call() -> None:
+    """A path that recorded ``d_k`` carries ``u_{k-1}`` on its real atoms: no call, no reproducibility check.
+
+    On the GPU the compiled bf16 denoiser does not reproduce its own output to
+    1e-4 of the coordinates, so the replayed step that the recomputation
+    checked against the stored frame failed on every composite cell.
+    """
+    from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
+
+    kernel = _boltz_kernel(GaussianPosteriorMockDiffusion(mode_variance=4.0), padded=1, direction="prefix_velocity", record=True)
+    kernel.core.diffusion.gamma_0 = 0.8
+    kernel.core.build_schedule(N_STEPS)
+    torch.manual_seed(5)
+    path = kernel.generate_path(batch_size=3, score_scale=0.85)
+    k = 2
+    expected = kernel.generate_suffix(
+        path.trajectory[k], k, score_scale=0.85,
+        step_eps_override=[path.step_eps[i] for i in range(k, N_STEPS)],
+        step_aug_override=[(path.step_rot[i], path.step_trans[i]) for i in range(k, N_STEPS)],
+        prefix_velocity=kernel.prefix_velocity(path, k),
+    )
+    scale = float(path.trajectory.abs().max())
+    assert torch.allclose(expected.trajectory, path.trajectory[k:], atol=1e-5 * scale)
+
+    # The denoiser now forgets what it did: a recomputation could not pass the check.
+    original = kernel.core._call_denoiser
+
+    def irreproducible(x, sigma, *, batch_size):
+        return original(x, sigma, batch_size=batch_size) + 0.3
+
+    kernel.core._call_denoiser = irreproducible
+    reset_nfe_counter()
+    replay = af3_replay_for_replicas(kernel, [path], k, score_scale=0.85)
+    assert get_nfe_counter() == 0
+    kernel.core._call_denoiser = original
+    suffix = kernel.generate_suffix(
+        path.trajectory[k], k, score_scale=0.85,
+        step_eps_override=[path.step_eps[i] for i in range(k, N_STEPS)],
+        **replay,
+    )
+    assert torch.allclose(suffix.trajectory, path.trajectory[k:], atol=1e-5 * scale)
+    assert torch.allclose(suffix.step_tilt_dir, path.step_tilt_dir[k:], atol=1e-5 * scale)

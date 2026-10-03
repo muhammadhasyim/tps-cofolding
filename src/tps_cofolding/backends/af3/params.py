@@ -28,6 +28,11 @@ AUGMENTATION_IDENTITY = "identity"
 AUGMENTATIONS = frozenset({AUGMENTATION_RANDOM_SE3, AUGMENTATION_IDENTITY})
 
 
+#: ``sampling_solver`` names of a Boltz core that runs Algorithm 18 (``euler`` is the legacy alias).
+#: Kept here, boltz-free, because the replay helpers consult it in the of3p environment.
+AF3_SOLVERS = frozenset({"af3", "euler"})
+
+
 @dataclass(frozen=True)
 class StepSchedule:
     """One sampling step: sigma_tm -> sigma_t with gamma on the upper index."""
