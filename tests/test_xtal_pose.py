@@ -9,6 +9,7 @@ import pytest
 import torch
 
 from tps_cofolding.physics.cv.xtal_pose import (
+    XTAL_CV_NAMES,
     XtalPoseEvaluator,
     XtalReference,
     make_xtal_cv_functions,
@@ -162,3 +163,34 @@ def test_reproduces_runs_n_poses_scores_on_boltz2_predictions() -> None:
         row = csv[(csv.target == sid) & (csv.seed == int(seed)) & (csv["sample"] == int(sample))].iloc[0]
         assert float(out["ligand_rmsd_xtal"][0]) == pytest.approx(row.rmsd, abs=0.05)
         assert float(out["lddt_pli_xtal"][0]) == pytest.approx(row.lddt_pli, abs=0.01)
+
+
+def test_cached_values_follow_the_coordinates_not_the_buffer() -> None:
+    """New coordinates in the same buffer at the same version must not read as the old ones.
+
+    The 1a9u i.i.d. cell handed the evaluator a fresh tensor each round that
+    the allocator placed at the same address with version 0, so the cache
+    returned round 1's RMSD for 1,250 rounds (143 distinct values over
+    178,750 samples) while the uncached CVs varied normally.
+    """
+    ref, x = _toy()
+    ev = XtalPoseEvaluator(ref, device="cpu")
+    calls = {"n": 0}
+    real = ev.evaluate
+
+    def counting(coords, *, need=XTAL_CV_NAMES):
+        calls["n"] += 1
+        return real(coords, need=need)
+
+    ev.evaluate = counting  # type: ignore[method-assign]
+    a = torch.as_tensor(x).unsqueeze(0).clone()
+    first = ev.cached(a, ("ligand_rmsd_xtal",))["ligand_rmsd_xtal"].clone()
+    ev.cached(a, ("ligand_rmsd_xtal",))
+    assert calls["n"] == 1  # the same tensor, untouched: served from the cache
+    moved = a.clone()
+    moved[:, ref.lig_idx] += 2.0
+    # Same storage, same version counter: what the allocator reuse looks like to a key on the address.
+    a.untyped_storage().copy_(moved.untyped_storage())
+    second = ev.cached(a, ("ligand_rmsd_xtal",))["ligand_rmsd_xtal"]
+    assert float(second[0]) > float(first[0]) + 1.0
+    assert calls["n"] == 2

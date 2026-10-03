@@ -361,6 +361,10 @@ def _native_problem(scored: torch.Tensor, min_sep: float = 0.5) -> str | None:
 class _Cached:
     key: tuple[Any, ...]
     values: dict[str, torch.Tensor]
+    #: The coordinates the values belong to: the key (address, version, shape)
+    #: is necessary, not sufficient -- a fresh tensor the allocator places at a
+    #: freed tensor's address has the same key at version 0.
+    coords: torch.Tensor
 
 
 class AmaroEvaluator:
@@ -615,8 +619,14 @@ class AmaroEvaluator:
             coords.data_ptr(), coords._version, tuple(coords.shape),
             coords.dtype, str(coords.device), tuple(names),
         )
-        if self._cache is None or self._cache.key != key:
-            self._cache = _Cached(key=key, values=self.evaluate(coords, need=names))
+        hit = (
+            self._cache is not None and self._cache.key == key
+            and torch.equal(self._cache.coords, coords)
+        )
+        if not hit:
+            self._cache = _Cached(
+                key=key, values=self.evaluate(coords, need=names), coords=coords.detach().clone(),
+            )
         return self._cache.values
 
 

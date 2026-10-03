@@ -345,7 +345,7 @@ class XtalPoseEvaluator:
         self.chunk = int(chunk_walkers)
         self.max_elements = 3e7  # per LDDT-PLI pass: walkers * P * m * Np
         self._site_w = torch.ones(ref.site_idx.shape[0], device=dev, dtype=f64)
-        self._cache: tuple[tuple[Any, ...], dict[str, torch.Tensor]] | None = None
+        self._cache: tuple[tuple[Any, ...], dict[str, torch.Tensor], torch.Tensor] | None = None
 
     def _rmsd(self, x: torch.Tensor) -> torch.Tensor:
         mobile = x[:, self.site_idx]
@@ -396,9 +396,20 @@ class XtalPoseEvaluator:
                str(coords.device), coords.requires_grad, tuple(names))
         if coords.requires_grad:
             return self.evaluate(coords, need=names)
-        if self._cache is None or self._cache[0] != key:
-            self._cache = (key, self.evaluate(coords, need=names))
+        if not _same_coordinates(self._cache, key, coords):
+            self._cache = (key, self.evaluate(coords, need=names), coords.detach().clone())
         return self._cache[1]
+
+
+def _same_coordinates(cache: tuple | None, key: tuple, coords: torch.Tensor) -> bool:
+    """Whether ``cache`` holds the values of ``coords``.
+
+    The key (address, version, shape, ...) is necessary, not sufficient: a
+    fresh tensor the allocator places at the address of a freed one has the
+    same key at version 0, and the 1a9u i.i.d. cell read round 1's values for
+    1,250 rounds that way. The cached copy of the coordinates settles it.
+    """
+    return cache is not None and cache[0] == key and torch.equal(cache[2], coords)
 
 
 def make_xtal_cv_functions(

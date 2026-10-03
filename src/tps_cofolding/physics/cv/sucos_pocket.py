@@ -258,6 +258,17 @@ def _quat_to_rot(q: torch.Tensor) -> torch.Tensor:
     )
 
 
+def _same_coordinates(cache: tuple | None, key: tuple, coords: torch.Tensor) -> bool:
+    """Whether ``cache`` holds the values of ``coords``.
+
+    The key (address, version, shape, ...) is necessary, not sufficient: a
+    fresh tensor the allocator places at the address of a freed one has the
+    same key at version 0, and the 1a9u i.i.d. cell read round 1's values for
+    1,250 rounds that way. The cached copy of the coordinates settles it.
+    """
+    return cache is not None and cache[0] == key and torch.equal(cache[2], coords)
+
+
 class SucosPocketEvaluator:
     """Batched SuCOS-pocket scores for ``(B, N, 3)`` walker coordinates.
 
@@ -467,11 +478,11 @@ class SucosPocketEvaluator:
             coords.data_ptr(), coords._version, tuple(coords.shape), coords.dtype,
             str(coords.device), coords.requires_grad, tuple(names),
         )
-        if coords.requires_grad or self._cache is None or self._cache[0] != key:
+        if coords.requires_grad or not _same_coordinates(self._cache, key, coords):
             values = self.evaluate(coords, need=names)
             if coords.requires_grad:
                 return values
-            self._cache = (key, values)
+            self._cache = (key, values, coords.detach().clone())
         return self._cache[1]
 
 
