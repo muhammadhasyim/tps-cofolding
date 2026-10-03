@@ -45,9 +45,9 @@ study:
     - ligand_contacts
     dump_cvs:
     - ligand_rmsd_xtal
+    - ligand_contacts
     - ligand_pocket_dist
     - lddt_pli_xtal
-    - ligand_contacts
     - ligand_rmsd
     - rmsd_to_bound
     dump_grid_min:

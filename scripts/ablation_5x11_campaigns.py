@@ -84,11 +84,21 @@ CHECKPOINT_KEEP_LAST = 1
 STRUCTURE_DUMP_INTERVAL_ROUNDS = 250
 FES_ESTIMATORS = ["per_replica", "opes", "mbar"]
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
+#: The study plots and boxes the first two dump CVs (``oneopes_cv_dump``), so a
+#: target's dump list starts with its two bias CVs, in bias order.
 BOLTZ_LIGAND_DUMP_CVS = (
     "ligand_rmsd_xtal",
     "ligand_pocket_dist",
     "lddt_pli_xtal",
     "ligand_contacts",
+    "ligand_rmsd",
+    "rmsd_to_bound",
+)
+BOLTZ_1A9U_DUMP_CVS = (
+    "ligand_rmsd_xtal",
+    "ligand_contacts",
+    "ligand_pocket_dist",
+    "lddt_pli_xtal",
     "ligand_rmsd",
     "rmsd_to_bound",
 )
@@ -135,7 +145,7 @@ GROUND_TRUTH_CVS: dict[str, dict[str, Any]] = {
     },
     "1a9u": {
         "bias_cvs": ("ligand_rmsd_xtal", "ligand_contacts"),
-        "dump_cvs": BOLTZ_LIGAND_DUMP_CVS,
+        "dump_cvs": BOLTZ_1A9U_DUMP_CVS,
         "rename": {"ligand_rmsd": "ligand_rmsd_xtal"},
         "xtal_reference": "cache/xtal_refs/mdd_1a9u_sb2/reference.npz",
     },
@@ -488,7 +498,7 @@ def dump_cvs_for_boltz_target(target: str, source_doc: Mapping[str, Any]) -> lis
     cryptic have no ligand; their existing composite dump lists are kept.
     """
     if target in BOLTZ_LIGAND_TARGETS:
-        return list(BOLTZ_LIGAND_DUMP_CVS)
+        return list(GROUND_TRUTH_CVS[target]["dump_cvs"])
     fes = (source_doc.get("study") or {}).get("fes") or {}
     return [str(name) for name in fes["dump_cvs"]]
 

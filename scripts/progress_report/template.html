@@ -230,7 +230,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       <div class="key" id="margkey"></div>
     </div>
   </div>
-  <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on a 44 × 44 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only. The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
+  <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on an 88 × 88 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only. The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
 </section>
 
 <section id="s1">
@@ -678,6 +678,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       return;
     }
     var S = SETBY[cur.set] || { label: cur.set, sampler: '', note: '', note_of3p: '', started: true }, cells = (e.cells || {})[cur.set] || {};
+    var V = (e.views && e.views[cur.set]) || e;  // this set's axes: sets with other CV definitions do not share them
     var other = {};
     SETS.forEach(function (o) { if (o.key !== cur.set) Object.keys((e.cells || {})[o.key] || {}).forEach(function (m) { other[m] = true; }); });
     var isO = OF3P.indexOf(cur.target) >= 0;
@@ -685,7 +686,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       ? 'Study 3 cell: Composite MetaD with a per-group bias, so the surface uses the untempered group only (1500 samples at round 250). Horizontal: similarity of the pocket to memorised training poses; vertical: ligand RMSD to the crystal pose in Å.'
       : (isO && S.note_of3p ? S.note_of3p : S.note)) +
       (S.sampler ? ' Sampler: ' + S.sampler + '.' : '') + (S.started ? '' : ' This run set has not started.');
-    $('axisnames').textContent = 'Horizontal: ' + e.cv_x + '. Vertical: ' + e.cv_y + '.';
+    $('axisnames').textContent = 'Horizontal: ' + V.cv_x + '. Vertical: ' + V.cv_y + '.';
     var host = $('panels'); host.textContent = '';
     METHODS.forEach(function (m) {
       var c = cells[m], p = el('div', { 'class': 'panel' });
@@ -710,13 +711,13 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         p.appendChild(el('div', { 'class': 'meta' }, '–'));
       }
       p.appendChild(h);
-      var ax = el('div', { 'class': 'axis' }); ax.appendChild(el('span', null, sig(e.x[0]))); ax.appendChild(el('span', null, e.cv_x)); ax.appendChild(el('span', null, sig(e.x[1]))); p.appendChild(ax);
-      var ay = el('div', { 'class': 'axis' }); ay.appendChild(el('span', null, e.cv_y + ': ' + sig(e.y[0]) + ' (bottom) to ' + sig(e.y[1]) + ' (top)')); p.appendChild(ay);
+      var ax = el('div', { 'class': 'axis' }); ax.appendChild(el('span', null, sig(V.x[0]))); ax.appendChild(el('span', null, V.cv_x)); ax.appendChild(el('span', null, sig(V.x[1]))); p.appendChild(ax);
+      var ay = el('div', { 'class': 'axis' }); ay.appendChild(el('span', null, V.cv_y + ': ' + sig(V.y[0]) + ' (bottom) to ' + sig(V.y[1]) + ' (top)')); p.appendChild(ay);
       host.appendChild(p);
     });
-    var xs = []; for (var i = 0; i < e.nb; i++) xs.push(e.x[0] + (i + 0.5) * (e.x[1] - e.x[0]) / e.nb);
+    var xs = []; for (var i = 0; i < e.nb; i++) xs.push(V.x[0] + (i + 0.5) * (V.x[1] - V.x[0]) / e.nb);
     var have = METHODS.filter(function (m) { return !!cells[m]; });
-    $('margtitle').textContent = 'Free energy along ' + e.cv_x;
+    $('margtitle').textContent = 'Free energy along ' + V.cv_x;
     lineChart($('marg'), 760, 300, have.map(function (m) {
       var c = cells[m], lo = null, hi = null;
       if (c.fx_s) {
@@ -725,7 +726,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       }
       return { method: m, x: xs, y: c.fx, lo: lo, hi: hi };
     }), {
-      x: e.x, y: [0, 20], yticks: [0, 4, 8, 12, 16, 20], xticks: ticks(e.x[0], e.x[1], 6), xfmt: sig, xlabel: e.cv_x, ylabel: 'F / kBT'
+      x: V.x, y: [0, 20], yticks: [0, 4, 8, 12, 16, 20], xticks: ticks(V.x[0], V.x[1], 6), xfmt: sig, xlabel: V.cv_x, ylabel: 'F / kBT'
     });
     keyFor($('margkey'), have, function (m) { return ' (round ' + cells[m].round + ')'; });
     // trust table for this target and run set

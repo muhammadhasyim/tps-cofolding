@@ -275,3 +275,13 @@ def test_pending_jobs_named_per_cell_show_as_queued(tmp_path, monkeypatch):
     assert st["cells"]["kinase/composite_metad"]["state"] == "none"
     assert st["rnp"]["rnp_8c3u_t9c"]["state"] == "queue"
     assert st["rnp"]["rnp_8a3a_kyr"]["state"] == "none"
+
+
+def test_fes_axes_are_the_bias_cvs_found_by_name_in_the_dump():
+    """A dump whose columns are in another order is read by name; an old dump keeps its own axes."""
+    from scripts.progress_report import fes2d
+
+    stored = ["ligand_rmsd_xtal", "ligand_pocket_dist", "lddt_pli_xtal", "ligand_contacts"]
+    assert fes2d._axes(stored, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 3, "ligand_rmsd_xtal", "ligand_contacts")
+    old = ["ligand_rmsd", "ligand_contacts", "rmsd_to_bound"]
+    assert fes2d._axes(old, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 1, "ligand_rmsd", "ligand_contacts")

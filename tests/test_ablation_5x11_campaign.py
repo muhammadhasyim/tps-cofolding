@@ -416,7 +416,9 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
             assert int(doc["system"]["diffusion_steps"]) == 200
             assert int(doc["system"]["recycling_steps"]) == 3
             if cell.target in BOLTZ_LIGAND_TARGETS:
-                assert list(fes["dump_cvs"]) == list(BOLTZ_LIGAND_DUMP_CVS)
+                # The first two dump CVs are the plotted, boxed ones: the bias CVs, in order.
+                assert list(fes["dump_cvs"][:2]) == list(doc["bias"]["cvs"]), cell.yaml_path
+                assert set(fes["dump_cvs"]) == set(BOLTZ_LIGAND_DUMP_CVS)
             else:
                 assert list(fes["dump_cvs"]) == _native_boltz_dump_cvs(cell.target)
         else:

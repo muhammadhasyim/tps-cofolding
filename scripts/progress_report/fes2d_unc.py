@@ -34,10 +34,11 @@ def compute(
     result: dict[str, Any] = {}
     for target, e in views.items():
         nb = e["nb"]
-        ex = np.linspace(e["x"][0], e["x"][1], nb + 1)
-        ey = np.linspace(e["y"][0], e["y"][1], nb + 1)
         result[target] = {}
         for set_key, methods in e["cells"].items():
+            view = (e.get("views") or {}).get(set_key, e)
+            ex = np.linspace(view["x"][0], view["x"][1], nb + 1)
+            ey = np.linspace(view["y"][0], view["y"][1], nb + 1)
             for method, meta in methods.items():
                 try:
                     got = base.load(repo_root / meta["root"] / target / method, target, method)
