@@ -118,69 +118,49 @@ def _f2(v: float) -> str:
 
 def findings_text(
     cur: dict[tuple[str, str], dict[str, Any]],
-    arc: dict[tuple[str, str], dict[str, Any]],
     fes: dict[str, Any],
     resolved: dict[tuple[str, str, str], dict[Any, Any]],
-    have_current: bool,
+    focus: str,
 ) -> list[str]:
-    """The Study 1 findings. Each sentence is dropped when the numbers it quotes are missing."""
+    """The Study 1 findings of the run set ``focus``. Each sentence is dropped when the numbers it quotes are missing."""
 
-    def R(t: str, s: str, m: str, k: int) -> str:
-        return str(resolved[(t, s, m)][k][0])
+    def R(t: str, m: str, k: int) -> str:
+        return str(resolved[(t, focus, m)][k][0])
 
-    def C(t: str, s: str, m: str, k: int) -> str:
-        v = resolved[(t, s, m)][k][1]
+    def C(t: str, m: str, k: int) -> str:
+        v = resolved[(t, focus, m)][k][1]
         return "–" if v is None else f"{v:.1f}"
 
-    def ess_total(t: str, s: str, m: str) -> int:
-        return int(fes[t]["cells"][s][m]["ess_total"])
+    def ess_total(t: str, m: str) -> int:
+        return int(fes[t]["cells"][focus][m]["ess_total"])
 
     def basin_agree() -> str:
-        return ("On mek1, i.i.d., OPES MetaD and OPES Explore give the same basin difference: "
-                f"{_f2(cur['mek1','iid']['dF'])}, {_f2(cur['mek1','opes_metad']['dF'])} and {_f2(cur['mek1','opes_explore']['dF'])} kBT in the current run, "
-                f"{_f2(arc['mek1','iid']['dF'])}, {_f2(arc['mek1','opes_metad']['dF'])} and {_f2(arc['mek1','opes_explore']['dF'])} in the earlier one.")
+        return ("On mek1, the basin difference reads "
+                f"{_f2(cur['mek1','iid']['dF'])} kBT from i.i.d., {_f2(cur['mek1','opes_metad']['dF'])} from OPES MetaD and "
+                f"{_f2(cur['mek1','opes_explore']['dF'])} from OPES Explore.")
 
-    def plain_first() -> str:
-        cur['mek1', 'iid']
-        return ("Plain sampling gets there first. i.i.d. is within 0.5 kBT of its final value at its first evaluation (3.4 GPU-hours). "
-                "OPES MetaD needs about 10 GPU-hours and OPES Explore about 25, because their early samples carry a bias that is still changing. "
-                "On this quantity the biased methods show no gain at matched compute.")
-
-    def composite_disagree() -> str:
-        return ("The composite methods agree neither with the other three nor with themselves across runs. Composite MetaD gives "
-                f"{_f2(cur['mek1','composite_metad']['dF'])} kBT after {cur['mek1','composite_metad']['round_now']} rounds in the current run and "
-                f"{_f2(arc['mek1','composite_metad']['dF'])} after {arc['mek1','composite_metad']['round_now']} in the earlier one. "
-                "Composite Explore is not converged in either.")
+    def composite_basin() -> str:
+        return ("The composite cells read "
+                f"{_f2(cur['mek1','composite_metad']['dF'])} kBT (Composite MetaD, round {cur['mek1','composite_metad']['round_now']}) and "
+                f"{_f2(cur['mek1','composite_explore']['dF'])} kBT (Composite Explore, round {cur['mek1','composite_explore']['round_now']}) for the same difference.")
 
     def biased_resolve() -> str:
-        return ("The biased methods resolve a larger region. On mek1 in the current run, i.i.d. resolves "
-                f"{R('mek1','current','iid',2)} bins at 2σ, up to {C('mek1','current','iid',2)} kBT; OPES MetaD resolves {R('mek1','current','opes_metad',2)} bins up to {C('mek1','current','opes_metad',2)} kBT "
-                f"and OPES Explore {R('mek1','current','opes_explore',2)} up to {C('mek1','current','opes_explore',2)} kBT. At 3σ: "
-                f"{R('mek1','current','iid',3)} bins to {C('mek1','current','iid',3)} kBT, against {R('mek1','current','opes_metad',3)} to {C('mek1','current','opes_metad',3)} and {R('mek1','current','opes_explore',3)} to {C('mek1','current','opes_explore',3)}. "
-                "The earlier run gives the same picture.")
-
-    def plain_ceiling() -> str:
-        return ("Plain sampling cannot buy its way out of this. Its ceiling grows with the logarithm of the sample count: "
-                f"{C('mek1','current','iid',2)} kBT from {ess_total('mek1','current','iid'):,} samples and {C('mek1','archive','iid',2)} kBT from {ess_total('mek1','archive','iid'):,}, "
-                "which is the expected ln 4 ≈ 1.4 kBT for four times the samples. A flat bias spends samples where the free energy is high, so its error grows slowly with F: for OPES MetaD it goes from 0.04 kBT at the bottom of the basin to 0.5 at 8 to 12 kBT, where i.i.d. has no bins at all.")
+        return ("How far up each method resolves the mek1 surface: i.i.d. resolves "
+                f"{R('mek1','iid',2)} bins at 2σ, up to {C('mek1','iid',2)} kBT; OPES MetaD {R('mek1','opes_metad',2)} bins up to {C('mek1','opes_metad',2)} kBT; "
+                f"OPES Explore {R('mek1','opes_explore',2)} up to {C('mek1','opes_explore',2)} kBT. At 3σ: "
+                f"{R('mek1','iid',3)} bins to {C('mek1','iid',3)} kBT, {R('mek1','opes_metad',3)} to {C('mek1','opes_metad',3)} and {R('mek1','opes_explore',3)} to {C('mek1','opes_explore',3)}.")
 
     def composite_area() -> str:
-        return ("The composite cells spread over the widest area but resolve the least of it: their error is close to 0.7 kBT everywhere, so almost no bin passes at 2σ "
-                f"({R('mek1','current','composite_metad',2)} and {R('mek1','current','composite_explore',2)} bins on mek1). Their effective sample counts are 1000 and 100.")
+        return ("On mek1 the composite cells resolve "
+                f"{R('mek1','composite_metad',2)} (MetaD) and {R('mek1','composite_explore',2)} (Explore) bins at 2σ, from effective sample sizes of "
+                f"{ess_total('mek1','composite_metad'):,} and {ess_total('mek1','composite_explore'):,}.")
 
-    def pcn_ess() -> str:
-        cur['mek1', 'opes_explore']
-        arc['mek1', 'opes_explore']
-        return ("With pCN moves the effective sample size of OPES Explore is higher: ESS/N is 0.05 to 0.15 in the current run and 0.001 to 0.005 in the earlier one. "
-                "The runs also differ in length, so this is not a controlled comparison.")
-
-    def round_cost() -> str:
-        if not have_current:
-            raise KeyError("current")
-        return ("A round of the current run costs about 490 s for i.i.d. and 65 to 240 s for the biased methods, depending on the target. That is why methods are compared at matched GPU-hours and not at matched rounds.")
+    def sample_sizes() -> str:
+        return ("Effective sample sizes behind the mek1 surfaces: "
+                f"{ess_total('mek1','iid'):,} (i.i.d.), {ess_total('mek1','opes_metad'):,} (OPES MetaD) and {ess_total('mek1','opes_explore'):,} (OPES Explore).")
 
     out: list[str] = []
-    for fn in (basin_agree, plain_first, composite_disagree, biased_resolve, plain_ceiling, composite_area, pcn_ess, round_cost):
+    for fn in (basin_agree, composite_basin, biased_resolve, composite_area, sample_sizes):
         try:
             out.append(fn())
         except SKIP:
@@ -188,7 +168,7 @@ def findings_text(
     return out
 
 
-def s2_share(fes: dict[str, Any], set_key: str = "archive") -> list[tuple[str, str, int, float]]:
+def s2_share(fes: dict[str, Any], set_key: str) -> list[tuple[str, str, int, float]]:
     """Share of reweighted mass nearer to state 1 than to state 2, from the grids of one set."""
     rows = []
     for t in OF3P_TARGETS:
@@ -216,11 +196,11 @@ def s2_share(fes: dict[str, Any], set_key: str = "archive") -> list[tuple[str, s
 
 
 RISKS = [
-    ["Composite arms on Algorithm 18", "Not in run set 3 yet: the tempering pilot that picks the knob has not run", "The composite columns of Study 1, and the method of Studies 2 and 3", "Land the branch on main, run the pilot, then submit the composite cells of run set 3."],
-    ["Run set 3 checkpoints", "Reweighted surfaces and convergence exist only up to each cell's last 250-round checkpoint", "Run-set-3 surfaces and convergence numbers for cells short of round 250", "Rebuild this page after the next checkpoints."],
-    ["Run set 3 queue", "Cells beyond the GPU limit wait in the queue (see the status matrix)", "Study 1 on the queued targets; Study 2 on Algorithm 18", "Stop cells as they converge so queued cells start."],
-    ["Runs N' Poses on Algorithm 18", "The set-2 cells stopped on 29 Sep; the run-set-3 cells are configured but not submitted", "Study 3 figure", "Submit the two run-set-3 cells."],
-    ["Comparability across run sets", "Sets 1 and 2 ran three different samplers across the arms; set 3 runs one", "Every cross-method number from sets 1 and 2", "Quote cross-method comparisons from run set 3; keep sets 1 and 2 as history."],
+    ["Queue", "Cells beyond the GPU limit wait in the queue (see the status matrix)", "Every study", "Stop cells as they converge so queued cells start."],
+    ["Checkpoints", "A reweighted surface exists only up to a cell's last 250-round checkpoint", "Cells short of round 250, which includes every restarted cell", "Rebuild this page after the next checkpoints."],
+    ["Restarted cells", "The 1a9u column and the Explore cells of mek1, kinase and cryptic restarted from round 0 on 3 Oct at a 40 kBT OPES barrier", "Their entries in Study 1", "None; they need rounds."],
+    ["Runs N' Poses", "Both cells were resubmitted on 3 Oct after a campaign-file fix and have no surface yet", "Study 3 figure", "Check the swap acceptance over their first rounds."],
+    ["ConforNet i.i.d. reference", "The six i.i.d. cells were first submitted on 3 Oct, after the composite cells", "The unbiased reference of Study 2", "None; they need rounds."],
     ["GPU limit", "16 GPUs per user, shared with other projects", "Everything queued", "Stop cells as they converge."],
 ]
 
@@ -230,92 +210,65 @@ def study_texts(
     fes: dict[str, Any],
     rnp_fes: dict[str, Any],
     rnp: dict[str, dict[str, Any]],
+    focus: str,
 ) -> tuple[list[str], list[str], str]:
-    s2rows = s2_share(fes, "archive")
-    cur_cells = (state_sets.get("current") or {}).get("cells", {})
-    of3p_rounds = [cur_cells[f"{t}/iid"]["round"] for t in OF3P_TARGETS if (cur_cells.get(f"{t}/iid") or {}).get("round") is not None]
+    """Study 2 and Study 3 paragraphs for the run set ``focus``, and the round range of its ConforNet i.i.d. cells."""
+    st = state_sets.get(focus) or {}
+    cells = st.get("cells", {})
+    of3p_rounds = [cells[f"{t}/iid"]["round"] for t in OF3P_TARGETS if (cells.get(f"{t}/iid") or {}).get("round") is not None]
     range_txt = f"{min(of3p_rounds)}–{max(of3p_rounds)}" if of3p_rounds else "–"
 
-    near = ", ".join(f"{t} {100 * p:.1f}%" for t, m, r, p in s2rows if m == "opes_metad")
-    s2text = ["Scope, as set on 29 Sep: six targets and three methods (i.i.d., Composite Explore, Composite MetaD), 18 cells."]
-    n_dump = sum(1 for t in OF3P_TARGETS if "iid" in ((fes.get(t) or {}).get("cells", {}).get("current") or {}))
-    if of3p_rounds:
-        dump_txt = (
-            "None has written a CV dump, so no surface exists from them."
-            if not n_dump
-            else ("All six" if n_dump == len(OF3P_TARGETS) else f"{n_dump} of the six")
-            + " wrote their round-250 CV dump, and those first surfaces are in the explorer above."
-        )
-        iid_running = any((cur_cells.get(f"{t}/iid") or {}).get("state") == "running" for t in OF3P_TARGETS)
-        where = f"are at rounds {range_txt}" if iid_running else f"stopped at rounds {range_txt}"
+    s2text = ["Scope: six targets and three methods (i.i.d., Composite Explore, Composite MetaD), 18 cells."]
+    n_iid = sum(1 for t in OF3P_TARGETS if (cells.get(f"{t}/iid") or {}).get("exists"))
+    n_comp = sum(
+        1 for t in OF3P_TARGETS for m in ("composite_metad", "composite_explore") if (cells.get(f"{t}/{m}") or {}).get("exists")
+    )
+    n_dump = sum(1 for t in OF3P_TARGETS if "iid" in ((fes.get(t) or {}).get("cells", {}).get(focus) or {}))
+    iid_txt = (
+        "None of the six ConforNet i.i.d. cells has written output yet"
+        if n_iid == 0
+        else f"{'All six' if n_iid == len(OF3P_TARGETS) else f'{n_iid} of the six'} ConforNet i.i.d. cells have output, at rounds {range_txt}"
+    )
+    dump_txt = "" if not n_dump else f" {n_dump} of them have a round-250 CV dump and a first surface in the explorer above."
+    s2text.append(f"{iid_txt}.{dump_txt} {n_comp} of the 12 composite cells have output.")
+    s2rows = s2_share(fes, focus)
+    near = ", ".join(f"{t} {100 * p:.1f}%" for t, m, r, p in s2rows if m == "iid")
+    if near:
         s2text.append(
-            f"In run set 2 the six i.i.d. cells (119 walkers, started 29 Sep) {where}. "
-            f"{dump_txt} The 12 composite cells were not submitted."
-        )
-    af3 = state_sets.get("af3") or {}
-    if af3.get("started"):
-        af3_cells = af3.get("cells", {})
-        n_af3 = sum(1 for t in OF3P_TARGETS if (af3_cells.get(f"{t}/iid") or {}).get("exists"))
-        started_txt = (
-            "none of the six ConforNet i.i.d. cells has started on Algorithm 18 yet"
-            if n_af3 == 0
-            else "all six ConforNet i.i.d. cells have started on Algorithm 18"
-            if n_af3 == len(OF3P_TARGETS)
-            else f"{n_af3} of the six ConforNet i.i.d. cells have started on Algorithm 18"
-        )
-        s2text.append(f"In run set 3 {started_txt}. Its composite cells wait for the tempering pilot.")
-    if s2rows:
-        s2text.append(
-            "An earlier run with 32 walkers (OPES MetaD and OPES Explore, no pCN moves, archived on 27 Sep) reached 500 to 1000 rounds on five of the six targets. "
-            "Its surfaces are in the explorer above, under the ConforNet targets. "
-            f"Share of the reweighted mass nearer to state 1 than to state 2, OPES MetaD, inside the plotted range: {near}. "
-            "So on four targets the model stays on the side of state 2, and on mdfA it splits between the two. These numbers come from the binned estimates and are for orientation only."
+            f"Share of the reweighted mass nearer to state 1 than to state 2, i.i.d., inside the plotted range: {near}. "
+            "These numbers come from the binned estimates and are for orientation only."
         )
 
     s3text: list[str] = []
-    live = rnp.get("current") or {}
+    live = rnp.get(focus) or {}
     a, b = live.get("rnp_8a3a_kyr"), live.get("rnp_8c3u_t9c")
-    rnp_state = (state_sets.get("current") or {}).get("rnp", {})
-    running = {n: (rnp_state.get(n) or {}).get("state") == "running" for n in ("rnp_8a3a_kyr", "rnp_8c3u_t9c")}
-    af3_rnp = any(c.get("exists") for c in ((state_sets.get("af3") or {}).get("rnp") or {}).values())
+    rnp_state = st.get("rnp", {})
     if a and b:
-        if all(running.values()):
-            status = (
-                f"Both cells have run since 11:05 on 29 Sep and are at round {a['round']} (8a3a) and {b['round']} (8c3u). "
-                "Exchange acceptance is {:.2f} and {:.2f}."
-            )
-        else:
-            status = (
-                f"Both cells started at 11:05 on 29 Sep and stopped at round {a['round']} (8a3a) and {b['round']} (8c3u)"
-                + ("; run set 3 has started its own cells on Algorithm 18." if af3_rnp else "; they have not been resubmitted.")
-                + " Exchange acceptance was {:.2f} and {:.2f}."
-            )
         try:
             s3text += [
-                status.format(a["swap"], b["swap"]),
-                f"8a3a: the untempered walkers visit the crystal pose often, under a bias that pushes them away from where they have been. {100 * a['g1_frac_below_2A']:.0f}% of their logged snapshots are below 2 Å, and the lowest is {a['g1_rmsd_min']:.2f} Å.",
-                f"8c3u: no walker has come close to the crystal pose. On the untempered rungs the lowest RMSD is {b['g1_rmsd_min']:.1f} Å and the median {b['g1_rmsd_median']:.1f} Å; "
+                f"8a3a is at round {a['round']} and 8c3u at round {b['round']}. Exchange acceptance is {a['swap']:.2f} and {b['swap']:.2f}.",
+                f"8a3a: {100 * a['g1_frac_below_2A']:.0f}% of the logged snapshots of the untempered walkers are below 2 Å from the crystal pose, and the lowest is {a['g1_rmsd_min']:.2f} Å.",
+                f"8c3u: on the untempered rungs the lowest RMSD is {b['g1_rmsd_min']:.1f} Å and the median {b['g1_rmsd_median']:.1f} Å; "
                 f"the lowest on any rung is {b['all_rmsd_min']:.1f} Å. The highest SuCOS-pocket similarity on the untempered rungs is {b['g1_sucos_max']:.2f}.",
             ]
         except SKIP:
             print("study 3 text dropped (missing numbers)")
+    else:
+        states = {n: (rnp_state.get(n) or {}).get("state", "none") for n in ("rnp_8a3a_kyr", "rnp_8c3u_t9c")}
+        words = {"queue": "queued", "requeue": "stopped and requeued", "none": "not started", "running": "running", "early": "in its first rounds", "stopped": "stopped"}
+        s3text.append(
+            f"8a3a is {words.get(states['rnp_8a3a_kyr'], states['rnp_8a3a_kyr'])} and 8c3u is "
+            f"{words.get(states['rnp_8c3u_t9c'], states['rnp_8c3u_t9c'])}; neither has a log to report from yet."
+        )
+    for name, short in (("rnp_8a3a_kyr", "8a3a"), ("rnp_8c3u_t9c", "8c3u")):
         try:
-            ess = rnp_fes["rnp_8a3a_kyr"]["cells"]["current"][RNP_METHOD]["ess_total"]
+            ess = rnp_fes[name]["cells"][focus][RNP_METHOD]["ess_total"]
             s3text.append(
-                "8a3a has written its round-250 checkpoint, and its first reweighted surface is in the explorer above under Runs N' Poses: "
-                "a 44 × 44 grid on SuCOS-pocket similarity against RMSD, from the 1500 samples of the untempered group "
-                f"(effective sample size {ess:.0f}). The mass sits within about 1 Å of the crystal pose at SuCOS 0.5 to 0.8. "
-                "No bin is resolved at 2σ yet. "
-                + (
-                    f"8c3u reaches round 250 in {max(0, 250 - b['round'])} rounds. The plan caps both runs near 1000 rounds."
-                    if running["rnp_8c3u_t9c"]
-                    else "8c3u stopped before its round-250 checkpoint, so it has no surface."
-                    if b["round"] < 250
-                    else ""
-                )
-            ).rstrip()
+                f"{short} has a reweighted surface in the explorer above under Runs N' Poses, on SuCOS-pocket similarity against RMSD, "
+                f"from the untempered group (effective sample size {ess:.0f})."
+            )
         except SKIP:
-            print("study 3 surface sentence dropped (no surface yet)")
+            print(f"study 3 surface sentence dropped for {short} (no surface yet)")
     return s2text, s3text, range_txt
 
 
@@ -373,11 +326,12 @@ def build_data(
 
     df_series = {rs.key: series(conv_dirs[rs.key]) if rs.key in conv_dirs else [] for rs in run_sets}
     summ = {rs.key: summary(conv_dirs[rs.key] / "summary.json") if rs.key in conv_dirs else [] for rs in run_sets}
-    cur = {(c["target"], c["method"]): c for c in summ.get("current", [])}
-    arc = {(c["target"], c["method"]): c for c in summ.get("archive", [])}
+    # The set the page's text describes: the first one that has output (the template's FOCUS).
+    focus = next((rs.key for rs in run_sets if sets_state[rs.key]["started"]), run_sets[0].key if run_sets else "af3")
+    cur = {(c["target"], c["method"]): c for c in summ.get(focus, [])}
 
-    findings = findings_text(cur, arc, fes, resolved, bool((sets_state.get("current") or {}).get("started")))
-    s2text, s3text, of3p_range = study_texts(sets_state, fes, rnp_fes, rnp)
+    findings = findings_text(cur, fes, resolved, focus)
+    s2text, s3text, of3p_range = study_texts(sets_state, fes, rnp_fes, rnp, focus)
 
     status_final = {}
     for rs in run_sets:
@@ -400,7 +354,7 @@ def build_data(
         "rnp_running": running,
         "of3p_round_range": of3p_range,
         "days_to_figures": max(0, (FIGURE_DATE - dt.date.fromtimestamp(now)).days),
-        "pilot": "12 cells (noise knob and tilt knob, with and without a 3 Å band gate, chignolin and mek1) ready to submit after the branch lands on main; the stochastic-Heun pilot of 29 Sep was cancelled",
+        "pilot": "a mean tilt along the prefix velocity, no gate, hottest rung at shift −0.2 (12 pilot cells on chignolin and mek1; the noise knob cost as many rungs and followed the harmonic law less closely)",
         "df_series": df_series,
         "summary": summ,
         "findings": findings,

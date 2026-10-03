@@ -68,18 +68,40 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
     return p
 
 
-def test_shipped_config_loads_and_lists_three_sets():
+def test_shipped_config_lists_run_set_3_only():
+    """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["archive", "current", "af3"]
-    by = {s.key: s for s in sets}
-    assert len(by["archive"].ablation_roots) == 3 and by["archive"].rnp_root is None
-    assert by["current"].rnp_root == "outputs/rnp_duality"
+    assert [s.key for s in sets] == ["af3"]
+    af3 = sets[0]
     # Set 3 runs from the worktree until the branch lands, so its root is listed
     # both under the main checkout and as the worktree's absolute path.
-    assert "outputs/ablation_5x11_af3" in by["af3"].ablation_roots
-    assert all(r.endswith("outputs/ablation_5x11_af3") for r in by["af3"].ablation_roots)
-    assert by["af3"].rnp_root.endswith("outputs/rnp_duality_af3")
-    assert all(s.sampler for s in sets)
+    assert "outputs/ablation_5x11_af3" in af3.ablation_roots
+    assert all(r.endswith("outputs/ablation_5x11_af3") for r in af3.ablation_roots)
+    assert af3.rnp_root.endswith("outputs/rnp_duality_af3")
+    assert af3.sampler
+    archived = json.loads(DEFAULT_RUN_SETS.with_name("run_sets_archived.json").read_text())
+    assert [s["key"] for s in archived["sets"]] == ["archive", "current"]
+
+
+def test_page_text_speaks_of_the_one_run_set_only(tmp_path):
+    """No sentence, risk row or template paragraph refers to a run set the page does not show."""
+    repo = tmp_path / "repo"
+    root = "outputs/ablation_5x11_af3"
+    _write_cell(repo, root, "mek1", "iid", "af3", {"align_to_denoised": True, "eta": 1.5})
+    _write_cell(repo, root, "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    cfg = tmp_path / "run_sets.json"
+    cfg.write_text(json.dumps({"sets": [
+        {"key": "af3", "label": "Run set 3 (Algorithm 18)", "ablation_roots": [root], "rnp_root": "outputs/rnp_duality_af3", "sampler": "AF3 Algorithm 18"},
+    ]}))
+    page = bpr.build(repo, load_run_sets(cfg), tmp_path / "out", skip_convergence=True, skip_fes=True)
+    data = _data_of(page)
+    text = " ".join(data["findings"] + data["s2text"] + data["s3text"] + [c for row in data["risks"] for c in row] + [data["pilot"]])
+    html = page.read_text(encoding="utf-8")
+    for stale in ("run set 2", "Run set 2", "set 2 ", "Set 2 ", "sets 1 and 2", "Sets 1 and 2", "earlier run", "other run sets", "three run sets", "29 Sep", "current run"):
+        assert stale not in text, stale
+        assert stale not in html, stale
+    assert any("ConforNet i.i.d." in t for t in data["s2text"])
+    assert check(page) == []
 
 
 def test_only_filter_and_unknown_key(tmp_path):

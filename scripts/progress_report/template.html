@@ -133,7 +133,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <header class="top">
   <div class="eyebrow">Progress report · snapshot <span id="snap"></span></div>
   <h1>Enhanced sampling of co-folding models: where the study stands</h1>
-  <p class="prose muted">Three studies feed the results section of the paper. This page lists what each one has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running, and the run sets shown differ in their sampler and their move schedule. Each run set states its sampler below, and the status matrix shows the sampler each cell actually ran.</p>
+  <p class="prose muted">Three studies feed the results section of the paper. This page lists what each one has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p>
 </header>
 
 <section>
@@ -161,7 +161,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       <h3>ConforNet transfer on OpenFold3</h3>
       <p class="small">Does a ConforNet steer still produce both conformational states on other membrane proteins, and does enhanced sampling widen what it reaches? Six targets on the plane of RMSD to the two reference states.</p>
       <dl>
-        <dt>Methods</dt><dd>i.i.d., Composite Explore, Composite MetaD (18 cells, scope set on 29 Sep)</dd>
+        <dt>Methods</dt><dd>i.i.d., Composite Explore, Composite MetaD (18 cells)</dd>
         <dt>Targets</dt><dd>PF0708, OCC_13226, TSIB_1728, TM_1701, mdfA, ptsG</dd>
         <dt>State</dt><dd id="s2state"></dd>
         <dt>Samplers</dt><dd id="s2samplers"></dd>
@@ -185,7 +185,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 
 <section id="matrix">
   <h2>Run status, cell by cell</h2>
-  <p class="prose muted small">Round reached by each cell of the selected run set. A cell counts as running when its occupancy file changed in the last 30 minutes. Reweighted results exist only up to the last checkpoint, which is written every 250 rounds. The badge under the round is the sampler recorded in the newest checkpoint manifest of the cell (the integrator, with align and η when the manifest has them); an amber badge means the cell's checkpoints disagree.</p>
+  <p class="prose muted small">Round reached by each cell. A cell counts as running when its occupancy file changed in the last 30 minutes. Reweighted results exist only up to the last checkpoint, which is written every 250 rounds. The badge under the round is the sampler recorded in the newest checkpoint manifest of the cell (the integrator, with align and η when the manifest has them); an amber badge means the cell's checkpoints disagree.</p>
   <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="matrixset"></div></div></div>
   <p class="small muted" id="matrixnote"></p>
   <div class="scroll"><table id="matrixtable"></table></div>
@@ -275,9 +275,8 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <section id="temper">
   <h2>One sampler for every arm</h2>
   <div class="prose stack">
-    <p>The three run sets do not share a sampler. In sets 1 and 2 the Boltz-2 i.i.d. and OPES arms ran the native AF3 Algorithm 18 sampler (η = 1.5, cold and stiffness-dependent), the composite arms our stochastic-Heun reverse SDE at T = 1, and the OpenFold3 arms a reverse-SDE Euler kernel that is mildly hot; their free energies are not comparable across arms. Tempering by the step scale is impossible: η sits inside the update map and the last 46 steps inject no noise.</p>
-    <p>Run set 3 samples every arm of both backends with Algorithm 18, and tempers it through the law of the injected noise only: the noise knob (<code>beta_scale</code>, every harmonic mode at 1/β of the native variance) or a mean tilt along a prefix-only direction. The implementation is on the branch <code>worktree-score-tempering-v2</code>; the pilot that chooses the knob is <span class="num" id="pilotcount"></span>.</p>
-    <p class="note warn">Set 2 composite cells were sampled before the tempering fixes and stopped on 29 Sep. Their resubmission (array 18842419) was cancelled on 30 Sep before it started, and the other set-2 cells were stopped at 11:23 on 30 Sep, except the packed chignolin OPES restart. Run set 3 answers the ablation question; its composite arms wait for the tempering pilot.</p>
+    <p>Every arm of both backends samples with AF3 Algorithm 18 (η = 1.5), the sampler shipped with Boltz-2 and OpenFold3, so the i.i.d. control and every biased or tempered arm draw from the same model distribution. Tempering by the step scale is impossible: η sits inside the update map and the last 46 steps inject no noise.</p>
+    <p>A rung is tempered through the law of the injected noise only: either the noise scale (<code>beta_scale</code>, every harmonic mode at 1/β of the native variance) or a mean tilt along a direction that depends on the path prefix alone. The pilot chose <span class="num" id="pilotcount"></span>. Ladders are planned from the measured path quadratic, about 73 per coordinate.</p>
     <p class="small">Mathematics of the reverse-SDE tempering: <a href="https://claude.ai/artifact/HLMUQPBdHuXtRyDEH7Vsh6">Thermal Score Tempering</a>; the Algorithm 18 analysis: <a href="https://claude.ai/artifact/2jKzLKpQ5rE9f5PeXCFh3J">Step Scale and Path Weights</a>.</p>
   </div>
 </section>
@@ -285,8 +284,8 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <section id="rmsd">
   <h2>RMSD against the deposited structure</h2>
   <div class="prose stack">
-    <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. In run sets 1 and 2 the surfaces of these targets are therefore not interpretable; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
-    <p>From run set 3 (cells resubmitted at 15:08 on 30 Sep) every RMSD is against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
+    <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. Output made with those definitions is not shown on this page; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
+    <p>Every cell on this page (resubmitted at 15:08 on 30 Sep or later) reads every RMSD against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
   </div>
 </section>
 
@@ -384,10 +383,12 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   SETS.forEach(function (s) { SETBY[s.key] = s; });
   function setName(k) { return SETBY[k] ? SETBY[k].label : k; }
   var STARTED = SETS.filter(function (s) { return s.started; });
-  var FOCUS = SETBY.current ? 'current' : (STARTED[0] || SETS[0] || { key: 'current' }).key;  // the set the headline tiles describe
+  var FOCUS = (STARTED[0] || SETS[0] || { key: 'af3' }).key;  // the set the headline tiles describe
   var LATEST = (STARTED.length ? STARTED[STARTED.length - 1] : SETBY[FOCUS] || { key: FOCUS }).key;  // default selection of the set selectors
   var NS = 'http://www.w3.org/2000/svg';
   function $(id) { return document.getElementById(id); }
+  // One run set: its selectors carry no choice, so they are not shown.
+  if (SETS.length < 2) ['matrixset', 'setsel', 'rnpset'].forEach(function (id) { var e = $(id); if (e && e.parentNode) e.parentNode.style.display = 'none'; });
   function el(tag, attrs, text) {
     var e = document.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
@@ -444,8 +445,8 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 
   var stand = [
     [String(runB + runO + D.rnp_running), 'cells running now', runB + ' Boltz-2, ' + runO + ' ConforNet, ' + D.rnp_running + " Runs N' Poses"],
-    [String(fesCur) + ' / 25', 'Boltz-2 cells with a reweighted FES', 'current run; ' + fesArc + ' more from the other run sets'],
-    [fesScopeN + ' / 18', 'ConforNet cells with a FES in scope', 'i.i.d. cells are at rounds ' + D.of3p_round_range + '; composite cells not submitted'],
+    [String(fesCur) + ' / 25', 'Boltz-2 cells with a reweighted FES', setName(FOCUS)],
+    [fesScopeN + ' / 18', 'ConforNet cells with a FES in scope', 'i.i.d. cells are at rounds ' + D.of3p_round_range],
     [D.days_to_figures + ' days', 'to the figure date, 6 Oct', 'paper deadline about 9 Oct 2026']
   ];
   stand.forEach(function (s) {
@@ -480,14 +481,14 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   samplerLines($('s1samplers'), SETS);
   samplerLines($('s2samplers'), SETS);
   samplerLines($('s3samplers'), SETS.filter(function (s) { return s.has_rnp; }));
-  $('s1state').textContent = doneB + ' done, ' + runB + ' running, ' + stopB + ' stopped on 29 Sep, ' + noneB + ' not started or stopped in the first rounds.';
-  $('s1fes').textContent = fesCur + ' cells in the current run, ' + fesArc + ' in the other run sets.';
-  $('s2state').textContent = runO + ' i.i.d. cells running (rounds ' + D.of3p_round_range + '). The 12 composite cells are not submitted yet.';
-  $('s2fes').textContent = (fesScopeN ? fesScopeN + ' of 18 in scope, all i.i.d. at round 250. ' : 'None in scope. ') + fesArcO + ' OPES cells from an earlier run with 32 walkers, shown for orientation.';
+  $('s1state').textContent = doneB + ' done, ' + runB + ' running, ' + stopB + ' stopped, ' + noneB + ' not started or stopped in the first rounds.';
+  $('s1fes').textContent = fesCur + ' of 25 cells.';
+  $('s2state').textContent = runO + ' cells running; i.i.d. cells at rounds ' + D.of3p_round_range + '.';
+  $('s2fes').textContent = (fesScopeN ? fesScopeN + ' of 18 in scope.' : 'None in scope yet.');
   (function () {
     var rn = D.rnp[FOCUS] || {}, a = rn.rnp_8a3a_kyr, b = rn.rnp_8c3u_t9c;
     var st = (D.rnp_state || {})[FOCUS] || {}, nrun = ['rnp_8a3a_kyr', 'rnp_8c3u_t9c'].filter(function (k) { return st[k] && st[k].state === 'running'; }).length;
-    $('s3state').textContent = !(a && b) ? 'No live log of the current run set.' : nrun === 2 ? 'Both running: round ' + a.round + ' (8a3a) and ' + b.round + ' (8c3u).'
+    $('s3state').textContent = !(a && b) ? 'No live log yet.' : nrun === 2 ? 'Both running: round ' + a.round + ' (8a3a) and ' + b.round + ' (8c3u).'
       : 'Round ' + a.round + ' (8a3a) and ' + b.round + ' (8c3u); ' + (nrun ? 'one has' : 'neither has') + ' written to its occupancy file in the last 30 minutes.';
   })();
   $('pilotcount').textContent = D.pilot;
@@ -498,7 +499,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     host.appendChild(el('code', null, 'occupancy.json'));
     host.appendChild(document.createTextNode(" of each cell, Slurm logs of the Runs N' Poses jobs, and the convergence tool "));
     host.appendChild(el('code', null, 'scripts/convergence_from_dump.py'));
-    host.appendChild(document.createTextNode(' rerun for this page. Run sets and their output roots: ' + bits.join('; ') + '. Scope and deadlines are from the paper triage plan of 29 Sep 2026.'));
+    host.appendChild(document.createTextNode(' rerun for this page. Run sets and their output roots: ' + bits.join('; ') + '. Scope and deadlines are from the paper triage plan.'));
   })();
 
   // matrix
