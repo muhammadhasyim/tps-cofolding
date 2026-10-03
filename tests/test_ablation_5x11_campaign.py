@@ -791,3 +791,21 @@ def test_chignolin_explore_cells_get_a_barrier_the_peptide_can_afford() -> None:
         {"bias": {"method": "opes_explore", "params": {"barrier": 250.0}}}, family="boltz", target="mek1",
     )
     assert other["bias"]["params"]["barrier"] == 250.0
+
+
+def test_1a9u_runs_every_opes_kernel_at_the_confornet_barrier() -> None:
+    """At 250 kBT the 1a9u bias reaches -100 kBT and the reweighting collapses (ESS/N 0.002 MetaD, 0.0007 Explore)."""
+    from ablation_5x11_campaigns import OPES_BARRIER, apply_ablation_overlays
+
+    assert OPES_BARRIER["1a9u"] == 40.0
+    for method, params in (
+        ("opes_metad", {"barrier": 250.0}),
+        ("opes_explore", {"barrier": 250.0}),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_explore"}),
+    ):
+        doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target="1a9u")
+        assert doc["bias"]["params"]["barrier"] == 40.0, (method, params)
+    # chignolin keeps its MetaD barrier and the explore override; mek1 is untouched
+    assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin")["bias"]["params"]["barrier"] == 250.0
+    assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="mek1")["bias"]["params"]["barrier"] == 250.0

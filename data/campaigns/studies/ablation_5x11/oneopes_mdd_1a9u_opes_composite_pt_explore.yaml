@@ -149,7 +149,7 @@ bias:
   - ligand_rmsd_xtal
   - ligand_contacts
   params:
-    barrier: 250.0
+    barrier: 40.0
     biasfactor: 10.0
     update_until: null
     max_bias_height_kbt: 1.0

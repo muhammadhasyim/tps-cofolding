@@ -74,6 +74,11 @@ BOLTZ_OPES_BIASFACTOR = 10.0
 #: reweighted surface rests on ~0.1% of the samples (ESS/N 0.0008; 0.0003 in set 1).
 #: Applies to the explore kernel only (opes_explore cells and composite_explore).
 OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0}
+#: OPES barrier (kBT) per target for every kernel. 1a9u at the MEK1 recipe's
+#: 250 drove the bias to -100 kBT and the reweighting to ESS/N 0.002 (MetaD) /
+#: 0.0007 (Explore), where mek1, kinase and cryptic MetaD read 0.46-0.67; it
+#: runs at the ConforNet value instead.
+OPES_BARRIER: dict[str, float] = {"1a9u": 40.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
 OF3P_RECYCLING_STEPS = 3
@@ -724,6 +729,8 @@ def apply_ablation_overlays(
             doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
         params = doc["bias"].setdefault("params", {})
         kernel = str(params.get("kernel_method") or bias_method)
+        if target in OPES_BARRIER:
+            params["barrier"] = OPES_BARRIER[target]
         if target in OPES_EXPLORE_BARRIER and kernel == "opes_explore":
             params["barrier"] = OPES_EXPLORE_BARRIER[target]
     apply_opes_bandwidth_overlay(doc, measured=measured)
