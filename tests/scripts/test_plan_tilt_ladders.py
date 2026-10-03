@@ -93,3 +93,24 @@ def test_plan_and_compose_writes_every_cell(tmp_path):
         assert doc["adjoint_sde"]["tempering_direction"] == "prefix_velocity"
         assert doc["rollout"]["integrator"] == "af3"
     assert len(out) == 2 * len(mod.PLANNED_TARGETS) + len(mod.RNP_SYSTEMS)
+
+
+def test_runs_n_poses_cells_carry_the_expanded_term_the_launcher_requires(tmp_path):
+    """opes_composite refuses a ladder whose rungs >= multithermal_start_replica lack multithermal_temp_max (job 19079943)."""
+    mod.run(
+        plan_path=_REPO / "data/campaigns/studies/thermal_ladder_tilt/ladder_plan.json",
+        out_dir=tmp_path / "ablation_5x11_tilt",
+        rnp_out_dir=tmp_path / "rnp_duality_tilt",
+        plan_out=tmp_path / "ladder_plan_by_dof.json",
+    )
+    reference = yaml.safe_load(
+        (tmp_path / "ablation_5x11_tilt" / mod.composite_name("1a9u", "metad")).read_text()
+    )
+    for name in mod.RNP_SYSTEMS:
+        doc = yaml.safe_load((tmp_path / "rnp_duality_tilt" / f"oneopes_{name}_composite_metad.yaml").read_text())
+        start = int(doc["bias"]["params"]["multithermal_start_replica"])
+        configs = doc["replicas"]["configs"]
+        missing = [i for i, c in enumerate(configs) if i >= start and "multithermal_temp_max" not in c]
+        assert missing == [], (name, missing[:5])
+        # same per-rung keys as an ablation composite of the same generator
+        assert set(configs[-1]) == set(reference["replicas"]["configs"][-1])

@@ -113,7 +113,9 @@ def _rnp_cell(rnp, ctc, name: str, template: dict[str, Any], shifts: list[float]
     configs[0]["n_walkers"] = TOTAL_WALKERS - (len(shifts) - 1)
     doc["replicas"]["configs"] = configs
     doc["adjoint_sde"]["tempering_direction"] = "prefix_velocity"
-    return doc
+    # The same stamp as the ablation composites: without it the hot rungs carry
+    # no multithermal_temp_max and opes_composite refuses the campaign at launch.
+    return ctc.stamp_composite_ladder(doc, kernel_method="opes_metad")
 
 
 def run(

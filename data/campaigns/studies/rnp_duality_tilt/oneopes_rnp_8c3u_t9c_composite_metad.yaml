@@ -189,7 +189,7 @@ bias:
     compression_threshold: 1.0
     recursive_merge_off: true
     deposit_weight_mode: path_weight
-    observation_steps: 1018
+    observation_steps: 691
     adaptive_sigma_stride: 10
     kernel_method: opes_metad
     multithermal_start_replica: 4
@@ -215,216 +215,288 @@ replicas:
   - kbt: 2.4943398
     score_scale: 0.98933333
     bias_scale: 1.0
+    multithermal_temp_max: 350.0
   - kbt: 2.4943398
     score_scale: 0.98666667
     bias_scale: 1.0
+    multithermal_temp_max: 350.7
   - kbt: 2.4943398
     score_scale: 0.984
     bias_scale: 1.0
+    multithermal_temp_max: 351.41
   - kbt: 2.4943398
     score_scale: 0.98133333
     bias_scale: 1.0
+    multithermal_temp_max: 352.11
   - kbt: 2.4943398
     score_scale: 0.97866667
     bias_scale: 1.0
+    multithermal_temp_max: 352.82
   - kbt: 2.4943398
     score_scale: 0.976
     bias_scale: 1.0
+    multithermal_temp_max: 353.52
   - kbt: 2.4943398
     score_scale: 0.97333333
     bias_scale: 1.0
+    multithermal_temp_max: 354.23
   - kbt: 2.4943398
     score_scale: 0.97066667
     bias_scale: 1.0
+    multithermal_temp_max: 354.93
   - kbt: 2.4943398
     score_scale: 0.968
     bias_scale: 1.0
+    multithermal_temp_max: 355.63
   - kbt: 2.4943398
     score_scale: 0.96533333
     bias_scale: 1.0
+    multithermal_temp_max: 356.34
   - kbt: 2.4943398
     score_scale: 0.96266667
     bias_scale: 1.0
+    multithermal_temp_max: 357.04
   - kbt: 2.4943398
     score_scale: 0.96
     bias_scale: 1.0
+    multithermal_temp_max: 357.75
   - kbt: 2.4943398
     score_scale: 0.95733333
     bias_scale: 1.0
+    multithermal_temp_max: 358.45
   - kbt: 2.4943398
     score_scale: 0.95466667
     bias_scale: 1.0
+    multithermal_temp_max: 359.15
   - kbt: 2.4943398
     score_scale: 0.952
     bias_scale: 1.0
+    multithermal_temp_max: 359.86
   - kbt: 2.4943398
     score_scale: 0.94933333
     bias_scale: 1.0
+    multithermal_temp_max: 360.56
   - kbt: 2.4943398
     score_scale: 0.94666667
     bias_scale: 1.0
+    multithermal_temp_max: 361.27
   - kbt: 2.4943398
     score_scale: 0.944
     bias_scale: 1.0
+    multithermal_temp_max: 361.97
   - kbt: 2.4943398
     score_scale: 0.94133333
     bias_scale: 1.0
+    multithermal_temp_max: 362.68
   - kbt: 2.4943398
     score_scale: 0.93866667
     bias_scale: 1.0
+    multithermal_temp_max: 363.38
   - kbt: 2.4943398
     score_scale: 0.936
     bias_scale: 1.0
+    multithermal_temp_max: 364.08
   - kbt: 2.4943398
     score_scale: 0.93333333
     bias_scale: 1.0
+    multithermal_temp_max: 364.79
   - kbt: 2.4943398
     score_scale: 0.93066667
     bias_scale: 1.0
+    multithermal_temp_max: 365.49
   - kbt: 2.4943398
     score_scale: 0.928
     bias_scale: 1.0
+    multithermal_temp_max: 366.2
   - kbt: 2.4943398
     score_scale: 0.92533333
     bias_scale: 1.0
+    multithermal_temp_max: 366.9
   - kbt: 2.4943398
     score_scale: 0.92266667
     bias_scale: 1.0
+    multithermal_temp_max: 367.61
   - kbt: 2.4943398
     score_scale: 0.92
     bias_scale: 1.0
+    multithermal_temp_max: 368.31
   - kbt: 2.4943398
     score_scale: 0.91733333
     bias_scale: 1.0
+    multithermal_temp_max: 369.01
   - kbt: 2.4943398
     score_scale: 0.91466667
     bias_scale: 1.0
+    multithermal_temp_max: 369.72
   - kbt: 2.4943398
     score_scale: 0.912
     bias_scale: 1.0
+    multithermal_temp_max: 370.42
   - kbt: 2.4943398
     score_scale: 0.90933333
     bias_scale: 1.0
+    multithermal_temp_max: 371.13
   - kbt: 2.4943398
     score_scale: 0.90666667
     bias_scale: 1.0
+    multithermal_temp_max: 371.83
   - kbt: 2.4943398
     score_scale: 0.904
     bias_scale: 1.0
+    multithermal_temp_max: 372.54
   - kbt: 2.4943398
     score_scale: 0.90133333
     bias_scale: 1.0
+    multithermal_temp_max: 373.24
   - kbt: 2.4943398
     score_scale: 0.89866667
     bias_scale: 1.0
+    multithermal_temp_max: 373.94
   - kbt: 2.4943398
     score_scale: 0.896
     bias_scale: 1.0
+    multithermal_temp_max: 374.65
   - kbt: 2.4943398
     score_scale: 0.89333333
     bias_scale: 1.0
+    multithermal_temp_max: 375.35
   - kbt: 2.4943398
     score_scale: 0.89066667
     bias_scale: 1.0
+    multithermal_temp_max: 376.06
   - kbt: 2.4943398
     score_scale: 0.888
     bias_scale: 1.0
+    multithermal_temp_max: 376.76
   - kbt: 2.4943398
     score_scale: 0.88533333
     bias_scale: 1.0
+    multithermal_temp_max: 377.46
   - kbt: 2.4943398
     score_scale: 0.88266667
     bias_scale: 1.0
+    multithermal_temp_max: 378.17
   - kbt: 2.4943398
     score_scale: 0.88
     bias_scale: 1.0
+    multithermal_temp_max: 378.87
   - kbt: 2.4943398
     score_scale: 0.87733333
     bias_scale: 1.0
+    multithermal_temp_max: 379.58
   - kbt: 2.4943398
     score_scale: 0.87466667
     bias_scale: 1.0
+    multithermal_temp_max: 380.28
   - kbt: 2.4943398
     score_scale: 0.872
     bias_scale: 1.0
+    multithermal_temp_max: 380.99
   - kbt: 2.4943398
     score_scale: 0.86933333
     bias_scale: 1.0
+    multithermal_temp_max: 381.69
   - kbt: 2.4943398
     score_scale: 0.86666667
     bias_scale: 1.0
+    multithermal_temp_max: 382.39
   - kbt: 2.4943398
     score_scale: 0.864
     bias_scale: 1.0
+    multithermal_temp_max: 383.1
   - kbt: 2.4943398
     score_scale: 0.86133333
     bias_scale: 1.0
+    multithermal_temp_max: 383.8
   - kbt: 2.4943398
     score_scale: 0.85866667
     bias_scale: 1.0
+    multithermal_temp_max: 384.51
   - kbt: 2.4943398
     score_scale: 0.856
     bias_scale: 1.0
+    multithermal_temp_max: 385.21
   - kbt: 2.4943398
     score_scale: 0.85333333
     bias_scale: 1.0
+    multithermal_temp_max: 385.92
   - kbt: 2.4943398
     score_scale: 0.85066667
     bias_scale: 1.0
+    multithermal_temp_max: 386.62
   - kbt: 2.4943398
     score_scale: 0.848
     bias_scale: 1.0
+    multithermal_temp_max: 387.32
   - kbt: 2.4943398
     score_scale: 0.84533333
     bias_scale: 1.0
+    multithermal_temp_max: 388.03
   - kbt: 2.4943398
     score_scale: 0.84266667
     bias_scale: 1.0
+    multithermal_temp_max: 388.73
   - kbt: 2.4943398
     score_scale: 0.84
     bias_scale: 1.0
+    multithermal_temp_max: 389.44
   - kbt: 2.4943398
     score_scale: 0.83733333
     bias_scale: 1.0
+    multithermal_temp_max: 390.14
   - kbt: 2.4943398
     score_scale: 0.83466667
     bias_scale: 1.0
+    multithermal_temp_max: 390.85
   - kbt: 2.4943398
     score_scale: 0.832
     bias_scale: 1.0
+    multithermal_temp_max: 391.55
   - kbt: 2.4943398
     score_scale: 0.82933333
     bias_scale: 1.0
+    multithermal_temp_max: 392.25
   - kbt: 2.4943398
     score_scale: 0.82666667
     bias_scale: 1.0
+    multithermal_temp_max: 392.96
   - kbt: 2.4943398
     score_scale: 0.824
     bias_scale: 1.0
+    multithermal_temp_max: 393.66
   - kbt: 2.4943398
     score_scale: 0.82133333
     bias_scale: 1.0
+    multithermal_temp_max: 394.37
   - kbt: 2.4943398
     score_scale: 0.81866667
     bias_scale: 1.0
+    multithermal_temp_max: 395.07
   - kbt: 2.4943398
     score_scale: 0.816
     bias_scale: 1.0
+    multithermal_temp_max: 395.77
   - kbt: 2.4943398
     score_scale: 0.81333333
     bias_scale: 1.0
+    multithermal_temp_max: 396.48
   - kbt: 2.4943398
     score_scale: 0.81066667
     bias_scale: 1.0
+    multithermal_temp_max: 397.18
   - kbt: 2.4943398
     score_scale: 0.808
     bias_scale: 1.0
+    multithermal_temp_max: 397.89
   - kbt: 2.4943398
     score_scale: 0.80533333
     bias_scale: 1.0
+    multithermal_temp_max: 398.59
   - kbt: 2.4943398
     score_scale: 0.80266667
     bias_scale: 1.0
+    multithermal_temp_max: 399.3
   - kbt: 2.4943398
     score_scale: 0.8
     bias_scale: 1.0
+    multithermal_temp_max: 400.0
