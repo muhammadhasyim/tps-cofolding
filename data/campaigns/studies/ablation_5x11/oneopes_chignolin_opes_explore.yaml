@@ -133,7 +133,7 @@ bias:
   - d_asp3n_gly7o
   - d_asp3n_thr8o
   params:
-    barrier: 250.0
+    barrier: 30.0
     biasfactor: 10.0
     update_until: null
     max_bias_height_kbt: 1.0

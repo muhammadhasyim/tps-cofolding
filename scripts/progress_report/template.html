@@ -410,10 +410,10 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   $('gen').textContent = D.snapshot;
 
   // ---------------------------------------------------------------- cell states
-  var STATE_UI = { none: ['none', 'not started'], done: ['done', 'done'], running: ['run', 'running'], early: ['early', 'stopped early'], stopped: ['stop', 'stopped'], archived: ['arch', 'archived'] };
+  var STATE_UI = { none: ['none', 'not started'], done: ['done', 'done'], running: ['run', 'running'], early: ['early', 'stopped early'], stopped: ['stop', 'stopped'], archived: ['arch', 'archived'], queue: ['queue', 'queued'], requeue: ['queue', 'stopped, requeued'] };
   function stateOf(key, setKey) {
     var c = (D.cells[setKey] || {})[key];
-    if (!c || !c.exists) return { cls: 'none', label: 'not started', round: null, rec: null };
+    if (!c || (!c.exists && c.state !== 'queue')) return { cls: 'none', label: 'not started', round: null, rec: null };
     var u = STATE_UI[c.state] || STATE_UI.stopped;
     return { cls: u[0], label: u[1], round: c.round, rec: c };
   }
@@ -532,7 +532,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
           var label = s.label;
           if (s.cls === 'none' && OF3P.indexOf(tg) >= 0) label = (m.indexOf('composite') === 0 ? sl.of3p_composite : sl.of3p_other) || label;
           if (s.cls === 'none' && tg === 'chignolin' && sl.chignolin) label = sl.chignolin;
-          box.appendChild(el('span', { 'class': 'pill ' + (label === 'restart queued' ? 'queue' : s.cls) }, label));
+          box.appendChild(el('span', { 'class': 'pill ' + s.cls }, label));
           if (s.round !== null && s.round !== undefined) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + s.round));
           var bd = samplerBadge(s.rec); if (bd) box.appendChild(bd);
           td.appendChild(box); tr.appendChild(td);
@@ -545,7 +545,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     t.appendChild(tb);
   }
   renderMatrix();
-  [['run', 'running', 'occupancy file updated in the last 30 min'], ['stop', 'stopped', 'occupancy file not updated for 30 min or more'], ['early', 'stopped early', 'ended before round 25'], ['done', 'done', 'all rounds finished'], ['arch', 'archived', 'frozen run set, kept for comparison'], ['queue', 'restart queued', 'job pending'], ['none', 'not started / planned / out of scope', 'no output directory']].forEach(function (k) {
+  [['run', 'running', 'occupancy file updated in the last 30 min'], ['stop', 'stopped', 'occupancy file not updated for 30 min or more'], ['early', 'stopped early', 'ended before round 25'], ['done', 'done', 'all rounds finished'], ['arch', 'archived', 'frozen run set, kept for comparison'], ['queue', 'queued / stopped, requeued', 'a Slurm job for the cell is pending; "stopped, requeued" when the cell already has output it will resume from'], ['none', 'not started / planned / out of scope', 'no output directory']].forEach(function (k) {
     var s = el('span'); s.appendChild(el('span', { 'class': 'pill ' + k[0] }, k[1])); s.appendChild(el('span', { 'class': 'muted' }, k[2])); $('matrixkey').appendChild(s);
   });
 

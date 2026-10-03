@@ -270,7 +270,7 @@ def test_pending_jobs_named_per_cell_show_as_queued(tmp_path, monkeypatch):
         lambda: {"ab_1a9u_composite_metad_tilt", "ab_kinase_composite_explore_tilt", "rnp_8c3u_t9c_tilt"},
     )
     st = cell_state.set_state(tmp_path, rs)
-    assert st["cells"]["1a9u/composite_metad"]["state"] == "queue"
+    assert st["cells"]["1a9u/composite_metad"]["state"] == "requeue"  # it has output from a first attempt
     assert st["cells"]["kinase/composite_explore"]["state"] == "queue"
     assert st["cells"]["kinase/composite_metad"]["state"] == "none"
     assert st["rnp"]["rnp_8c3u_t9c"]["state"] == "queue"
@@ -285,3 +285,16 @@ def test_fes_axes_are_the_bias_cvs_found_by_name_in_the_dump():
     assert fes2d._axes(stored, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 3, "ligand_rmsd_xtal", "ligand_contacts")
     old = ["ligand_rmsd", "ligand_contacts", "rmsd_to_bound"]
     assert fes2d._axes(old, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 1, "ligand_rmsd", "ligand_contacts")
+
+
+def test_a_stopped_cell_with_a_pending_job_is_requeued_not_merely_queued(tmp_path, monkeypatch):
+    """'queued' is a cell that never ran; a cell that stopped and has a job pending reads 'stopped, requeued'."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "iid", round_=1324, age_s=5 * 3600)
+    rs = RunSet(key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), job_name="ablation_5x11_af3")
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: {5, 10})  # mek1/iid, 1a9u/iid
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["mek1/iid"]["state"] == "requeue"
+    assert st["cells"]["mek1/iid"]["round"] == 1324
+    assert st["cells"]["1a9u/iid"]["state"] == "queue"

@@ -60,7 +60,7 @@ def read_samplers(ckpt_dir: Path) -> dict[str, Any] | None:
 
 
 def classify(rec: dict[str, Any], frozen: bool) -> str:
-    """One of none, done, archived, running, early, stopped (the page colours its pills by it)."""
+    """One of none, done, archived, running, early, stopped (the page colours its pills by it); set_state adds queue and requeue."""
     if not rec.get("exists"):
         return "none"
     if rec.get("status") == "done":
@@ -173,7 +173,8 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
                 and rs.cell_job_pattern.format(target=t, method=m) in names
             )
             if best["state"] in ("none", "stopped", "early") and waiting:
-                best["state"] = "queue"
+                # A cell that ran and has a job pending is requeued; one that never ran is queued.
+                best["state"] = "requeue" if best.get("exists") else "queue"
             out["cells"][f"{t}/{m}"] = best
     if rs.rnp_root:
         for name in RNP_CELLS:
@@ -186,7 +187,7 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
                 and rs.rnp_job_pattern is not None
                 and rs.rnp_job_pattern.format(name=name) in names
             ):
-                r["state"] = "queue"
+                r["state"] = "requeue" if r.get("exists") else "queue"
             out["rnp"][name] = r
     return out
 

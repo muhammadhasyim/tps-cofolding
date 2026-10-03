@@ -767,3 +767,27 @@ def test_every_generated_boltz_cell_carries_the_ground_truth_cvs(generated_ablat
             assert doc["study"]["xtal"]["reference"] == spec["xtal_reference"], cell.yaml_path
         for state, ref in (spec.get("reference_states") or {}).items():
             assert doc["study"]["reference_states"][state]["measure_residues"] == [list(r) for r in ref["measure_residues"]], cell.yaml_path
+
+
+def test_chignolin_explore_cells_get_a_barrier_the_peptide_can_afford() -> None:
+    """OPES Explore at the MEK1 recipe's 250 kBT barrier unfolds chignolin (ESS/N 0.0008 in every set)."""
+    from ablation_5x11_campaigns import OPES_EXPLORE_BARRIER, apply_ablation_overlays
+
+    assert OPES_EXPLORE_BARRIER["chignolin"] == 30.0
+    explore = apply_ablation_overlays(
+        {"bias": {"method": "opes_explore", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin",
+    )
+    assert explore["bias"]["params"]["barrier"] == 30.0
+    composite = apply_ablation_overlays(
+        {"bias": {"method": "opes_composite", "params": {"barrier": 250.0, "kernel_method": "opes_explore"}}},
+        family="boltz", target="chignolin",
+    )
+    assert composite["bias"]["params"]["barrier"] == 30.0
+    metad = apply_ablation_overlays(
+        {"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin",
+    )
+    assert metad["bias"]["params"]["barrier"] == 250.0
+    other = apply_ablation_overlays(
+        {"bias": {"method": "opes_explore", "params": {"barrier": 250.0}}}, family="boltz", target="mek1",
+    )
+    assert other["bias"]["params"]["barrier"] == 250.0

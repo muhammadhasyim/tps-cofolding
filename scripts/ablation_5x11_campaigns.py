@@ -69,6 +69,11 @@ ABLATION_AF3_SCHEDULE_POWER = 0.0
 BOLTZ_SDE_STEPS = 200
 # One γ for Metad and Explore; Explore at γ=50 over-repelled r0 from its basin.
 BOLTZ_OPES_BIASFACTOR = 10.0
+#: OPES Explore barrier (kBT) per target where the MEK1 recipe's 250 is too much:
+#: at 250 the chignolin hairpin is driven open (Asp3N-Gly7O up to 17 A) and the
+#: reweighted surface rests on ~0.1% of the samples (ESS/N 0.0008; 0.0003 in set 1).
+#: Applies to the explore kernel only (opes_explore cells and composite_explore).
+OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
 OF3P_RECYCLING_STEPS = 3
@@ -717,6 +722,10 @@ def apply_ablation_overlays(
         apply_pure_pcn_moves(doc)
         if family == "boltz":
             doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
+        params = doc["bias"].setdefault("params", {})
+        kernel = str(params.get("kernel_method") or bias_method)
+        if target in OPES_EXPLORE_BARRIER and kernel == "opes_explore":
+            params["barrier"] = OPES_EXPLORE_BARRIER[target]
     apply_opes_bandwidth_overlay(doc, measured=measured)
     return doc
 
