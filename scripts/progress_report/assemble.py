@@ -116,55 +116,67 @@ def _f2(v: float) -> str:
     return f"{v:.2f}"
 
 
+METHOD_LABEL = {
+    "iid": "i.i.d.",
+    "opes_metad": "OPES MetaD",
+    "opes_explore": "OPES Explore",
+    "composite_metad": "Composite MetaD",
+    "composite_explore": "Composite Explore",
+}
+
+
 def findings_text(
     cur: dict[tuple[str, str], dict[str, Any]],
     fes: dict[str, Any],
     resolved: dict[tuple[str, str, str], dict[Any, Any]],
     focus: str,
 ) -> list[str]:
-    """The Study 1 findings of the run set ``focus``. Each sentence is dropped when the numbers it quotes are missing."""
+    """The Study 1 findings of the run set ``focus`` on mek1.
 
-    def R(t: str, m: str, k: int) -> str:
-        return str(resolved[(t, focus, m)][k][0])
+    Each sentence lists the methods that have the number it quotes and is
+    dropped when fewer than two (one for the composite sentence) have it.
+    """
+    target = "mek1"
 
-    def C(t: str, m: str, k: int) -> str:
-        v = resolved[(t, focus, m)][k][1]
-        return "–" if v is None else f"{v:.1f}"
+    def have(fn: Callable[[str], str]) -> list[str]:
+        parts = []
+        for m in METHOD_LABEL:
+            try:
+                parts.append(fn(m))
+            except SKIP:
+                continue
+        return parts
 
-    def ess_total(t: str, m: str) -> int:
-        return int(fes[t]["cells"][focus][m]["ess_total"])
+    def basin(m: str) -> str:
+        c = cur[target, m]
+        if c["dF"] is None:
+            raise KeyError(m)
+        tail = f", round {c['round_now']}" if m.startswith("composite") else ""
+        return f"{_f2(c['dF'])} kBT ({METHOD_LABEL[m]}{tail})"
 
-    def basin_agree() -> str:
-        return ("On mek1, the basin difference reads "
-                f"{_f2(cur['mek1','iid']['dF'])} kBT from i.i.d., {_f2(cur['mek1','opes_metad']['dF'])} from OPES MetaD and "
-                f"{_f2(cur['mek1','opes_explore']['dF'])} from OPES Explore.")
+    def bins(k: int) -> Callable[[str], str]:
+        def one(m: str) -> str:
+            n, ceil = resolved[(target, focus, m)][k]
+            if ceil is None:
+                raise KeyError(m)
+            return f"{n} bins up to {ceil:.1f} kBT ({METHOD_LABEL[m]})"
 
-    def composite_basin() -> str:
-        return ("The composite cells read "
-                f"{_f2(cur['mek1','composite_metad']['dF'])} kBT (Composite MetaD, round {cur['mek1','composite_metad']['round_now']}) and "
-                f"{_f2(cur['mek1','composite_explore']['dF'])} kBT (Composite Explore, round {cur['mek1','composite_explore']['round_now']}) for the same difference.")
+        return one
 
-    def biased_resolve() -> str:
-        return ("How far up each method resolves the mek1 surface: i.i.d. resolves "
-                f"{R('mek1','iid',2)} bins at 2σ, up to {C('mek1','iid',2)} kBT; OPES MetaD {R('mek1','opes_metad',2)} bins up to {C('mek1','opes_metad',2)} kBT; "
-                f"OPES Explore {R('mek1','opes_explore',2)} up to {C('mek1','opes_explore',2)} kBT. At 3σ: "
-                f"{R('mek1','iid',3)} bins to {C('mek1','iid',3)} kBT, {R('mek1','opes_metad',3)} to {C('mek1','opes_metad',3)} and {R('mek1','opes_explore',3)} to {C('mek1','opes_explore',3)}.")
-
-    def composite_area() -> str:
-        return ("On mek1 the composite cells resolve "
-                f"{R('mek1','composite_metad',2)} (MetaD) and {R('mek1','composite_explore',2)} (Explore) bins at 2σ, from effective sample sizes of "
-                f"{ess_total('mek1','composite_metad'):,} and {ess_total('mek1','composite_explore'):,}.")
-
-    def sample_sizes() -> str:
-        return ("Effective sample sizes behind the mek1 surfaces: "
-                f"{ess_total('mek1','iid'):,} (i.i.d.), {ess_total('mek1','opes_metad'):,} (OPES MetaD) and {ess_total('mek1','opes_explore'):,} (OPES Explore).")
+    def ess(m: str) -> str:
+        return f"{int(fes[target]['cells'][focus][m]['ess_total']):,} ({METHOD_LABEL[m]})"
 
     out: list[str] = []
-    for fn in (basin_agree, composite_basin, biased_resolve, composite_area, sample_sizes):
-        try:
-            out.append(fn())
-        except SKIP:
-            print(f"finding dropped (missing numbers): {fn.__name__}")
+    for lead, parts, tail in (
+        ("On mek1 the basin difference reads ", have(basin), "."),
+        ("Resolved at 2σ on mek1: ", have(bins(2)), "."),
+        ("Resolved at 3σ: ", have(bins(3)), "."),
+        ("Effective sample sizes behind these surfaces: ", have(ess), "."),
+    ):
+        if len(parts) >= 2:
+            out.append(lead + ", ".join(parts) + tail)
+        else:
+            print(f"finding dropped (fewer than two methods have numbers): {lead.strip()}")
     return out
 
 

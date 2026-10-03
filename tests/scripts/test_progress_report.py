@@ -320,3 +320,29 @@ def test_a_stopped_cell_with_a_pending_job_is_requeued_not_merely_queued(tmp_pat
     assert st["cells"]["mek1/iid"]["state"] == "requeue"
     assert st["cells"]["mek1/iid"]["round"] == 1324
     assert st["cells"]["1a9u/iid"]["state"] == "queue"
+
+
+def test_findings_quote_the_methods_that_have_numbers():
+    """A restarted Explore cell must not silence the findings of the methods that do have numbers."""
+    from scripts.progress_report.assemble import findings_text
+
+    cur = {
+        ("mek1", "iid"): {"dF": 1.25, "round_now": 1311},
+        ("mek1", "opes_metad"): {"dF": 1.31, "round_now": 3083},
+        ("mek1", "composite_metad"): {"dF": 1.02, "round_now": 750},
+    }
+    resolved = {
+        ("mek1", "af3", "iid"): {2: (1943, 4.7), 3: (1288, 3.9)},
+        ("mek1", "af3", "opes_metad"): {2: (2470, 20.6), 3: (1453, 17.2)},
+        ("mek1", "af3", "composite_metad"): {2: (463, 10.0), 3: (73, 5.9)},
+    }
+    fes = {"mek1": {"cells": {"af3": {
+        "iid": {"ess_total": 116416.0}, "opes_metad": {"ess_total": 124587.3}, "composite_metad": {"ess_total": 7162.2},
+    }}}}
+    out = findings_text(cur, fes, resolved, "af3")
+    text = " ".join(out)
+    assert "1.25 kBT (i.i.d.)" in text and "1.31 kBT (OPES MetaD)" in text and "1.02 kBT (Composite MetaD, round 750)" in text
+    assert "1943 bins up to 4.7 kBT (i.i.d.)" in text and "2470 bins up to 20.6 kBT (OPES MetaD)" in text
+    assert "116,416 (i.i.d.)" in text and "7,162 (Composite MetaD)" in text
+    assert "Explore" not in text
+    assert findings_text({}, {}, {}, "af3") == []
