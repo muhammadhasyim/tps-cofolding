@@ -73,7 +73,9 @@ BOLTZ_OPES_BIASFACTOR = 10.0
 #: at 250 the chignolin hairpin is driven open (Asp3N-Gly7O up to 17 A) and the
 #: reweighted surface rests on ~0.1% of the samples (ESS/N 0.0008; 0.0003 in set 1).
 #: Applies to the explore kernel only (opes_explore cells and composite_explore).
-OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0}
+#: mek1, kinase and cryptic Explore at 250 reweight on ESS/N 0.06-0.14 where their
+#: MetaD cells read 0.46-0.67; they take the ConforNet value of 40 (3 Oct 2026).
+OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0, "mek1": 40.0, "kinase": 40.0, "cryptic": 40.0}
 #: OPES barrier (kBT) per target for every kernel. 1a9u at the MEK1 recipe's
 #: 250 drove the bias to -100 kBT and the reweighting to ESS/N 0.002 (MetaD) /
 #: 0.0007 (Explore), where mek1, kinase and cryptic MetaD read 0.46-0.67; it
