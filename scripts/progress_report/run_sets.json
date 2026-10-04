@@ -17,6 +17,31 @@
       "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
       "cell_job_pattern": "ab_{target}_{method}_tilt",
       "rnp_job_pattern": "{name}_tilt"
+    },
+    {
+      "key": "of3_vanilla",
+      "label": "Vanilla OpenFold3 twins",
+      "ablation_roots": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_of3_vanilla",
+        "outputs/ablation_5x11_af3_of3_vanilla"
+      ],
+      "rnp_root": null,
+      "sampler": "AF3 Algorithm 18",
+      "note": "The six ConforNet targets on vanilla OpenFold3 (model of3p, no ConforNet affine), from the same campaign files as the ConforNet cells: same CVs, reference states and tilt ladders. Submitted on 4 Oct. Compare each surface with the same target in run set 3.",
+      "targets": [
+        "PF0708",
+        "OCC_13226",
+        "TSIB_1728",
+        "TM_1701",
+        "mdfA",
+        "ptsG"
+      ],
+      "of3p_label": "vanilla OpenFold3",
+      "log_dirs": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
+      ],
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_of3_vanilla",
+      "cell_job_pattern": "ab_{target}_{method}_vanilla"
     }
   ]
 }

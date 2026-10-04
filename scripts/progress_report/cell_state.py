@@ -158,7 +158,7 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
     out: dict[str, Any] = {"started": set_started(repo_root, rs), "cells": {}, "rnp": {}}
     pending = _pending_array_tasks(rs.job_name) if rs.job_name else set()
     names = _pending_job_names() if (rs.cell_job_pattern or rs.rnp_job_pattern) else set()
-    for t in TARGETS:
+    for t in rs.targets or TARGETS:
         for m in METHODS:
             recs = []
             for root in rs.ablation_roots:

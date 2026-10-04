@@ -71,8 +71,12 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
 def test_shipped_config_lists_run_set_3_only():
     """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["af3"]
-    af3 = sets[0]
+    assert [s.key for s in sets] == ["af3", "of3_vanilla"]
+    af3, vanilla = sets
+    # The vanilla OpenFold3 twins of the ConforNet cells: same targets, no ConforNet affine.
+    assert vanilla.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+    assert vanilla.cell_job_pattern == "ab_{target}_{method}_vanilla" and vanilla.rnp_root is None
+    assert af3.targets == ()
     # Set 3 runs from the worktree until the branch lands, so its root is listed
     # both under the main checkout and as the worktree's absolute path.
     assert "outputs/ablation_5x11_af3" in af3.ablation_roots
@@ -346,3 +350,29 @@ def test_findings_quote_the_methods_that_have_numbers():
     assert "116,416 (i.i.d.)" in text and "7,162 (Composite MetaD)" in text
     assert "Explore" not in text
     assert findings_text({}, {}, {}, "af3") == []
+
+
+def test_a_set_restricted_to_targets_reports_only_those_cells(tmp_path, monkeypatch):
+    """The vanilla OpenFold3 twins exist for the six ConforNet targets only."""
+    import scripts.progress_report.cell_state as cs
+
+    repo = tmp_path / "repo"
+    _write_cell(repo, "outputs/main", "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    _write_cell(repo, "outputs/vanilla", "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    cfg = tmp_path / "run_sets.json"
+    cfg.write_text(json.dumps({"sets": [
+        {"key": "af3", "label": "Run set 3", "ablation_roots": ["outputs/main"], "sampler": "AF3 Algorithm 18"},
+        {"key": "of3_vanilla", "label": "Vanilla OpenFold3 twins", "ablation_roots": ["outputs/vanilla"], "sampler": "AF3 Algorithm 18",
+         "targets": ["PF0708", "mdfA"], "cell_job_pattern": "ab_{target}_{method}_vanilla", "of3p_label": "vanilla OpenFold3"},
+    ]}))
+    monkeypatch.setattr(cs, "_pending_job_names", lambda: {"ab_mdfA_iid_vanilla", "ab_mek1_iid_vanilla"})
+    page = bpr.build(repo, load_run_sets(cfg), tmp_path / "out", skip_convergence=True, skip_fes=True)
+    data = _data_of(page)
+    cells = data["cells"]["of3_vanilla"]
+    assert sorted({k.split("/")[0] for k in cells}) == ["PF0708", "mdfA"]
+    assert cells["PF0708/iid"]["state"] == "running" and cells["mdfA/iid"]["state"] == "queue"
+    meta = {s["key"]: s for s in data["sets"]}["of3_vanilla"]
+    assert meta["targets"] == ["PF0708", "mdfA"] and meta["of3p_label"] == "vanilla OpenFold3"
+    twin = [t for t in data["s2text"] if "Vanilla OpenFold3 twins" in t]
+    assert len(twin) == 1 and "1 running" in twin[0] and "1 queued" in twin[0]
+    assert check(page) == []

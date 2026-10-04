@@ -58,6 +58,10 @@ class RunSet:
     note_of3p: str = ""
     frozen: bool = False
     scope_labels: dict[str, str] = field(default_factory=dict)
+    #: Targets this set covers; empty means all of them.
+    targets: tuple[str, ...] = ()
+    #: Name of the OpenFold3 model in this set's status matrix (default "OpenFold3 ConforNet").
+    of3p_label: str = ""
 
     def public(self) -> dict[str, Any]:
         """The fields the page needs (roots are kept out of the page)."""
@@ -70,6 +74,8 @@ class RunSet:
             "frozen": self.frozen,
             "scope_labels": self.scope_labels,
             "has_rnp": self.rnp_root is not None,
+            "targets": list(self.targets),
+            "of3p_label": self.of3p_label,
         }
 
 
@@ -99,6 +105,8 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 note_of3p=str(item.get("note_of3p", "")),
                 frozen=bool(item.get("frozen", False)),
                 scope_labels=dict(item.get("scope_labels") or {}),
+                targets=tuple(str(t) for t in item.get("targets") or ()),
+                of3p_label=str(item.get("of3p_label", "")),
             )
         )
     if only:

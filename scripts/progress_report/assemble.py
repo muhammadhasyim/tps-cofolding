@@ -344,6 +344,18 @@ def build_data(
 
     findings = findings_text(cur, fes, resolved, focus)
     s2text, s3text, of3p_range = study_texts(sets_state, fes, rnp_fes, rnp, focus)
+    for rs in run_sets:
+        # A set restricted to the ConforNet targets is a twin of those cells on another model.
+        if rs.key == focus or not rs.targets or not set(rs.targets) <= set(OF3P_TARGETS):
+            continue
+        states = Counter(c.get("state", "none") for c in sets_state[rs.key]["cells"].values())
+        n_fes = sum(len(((fes.get(t) or {}).get("cells", {}).get(rs.key) or {})) for t in rs.targets)
+        s2text.append(
+            f"{rs.label}: the same campaigns on {rs.of3p_label or 'another model'}, to show whether ConforNet deepens a basin "
+            f"the base model already has or creates a new one. Of {sum(states.values())} cells, {states['running']} running, "
+            f"{states['queue'] + states['requeue']} queued, {states['stopped'] + states['early']} stopped, {states['none']} not started; "
+            f"{n_fes} have a surface in the explorer above."
+        )
 
     status_final = {}
     for rs in run_sets:
