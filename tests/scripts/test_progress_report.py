@@ -375,4 +375,6 @@ def test_a_set_restricted_to_targets_reports_only_those_cells(tmp_path, monkeypa
     assert meta["targets"] == ["PF0708", "mdfA"] and meta["of3p_label"] == "vanilla OpenFold3"
     twin = [t for t in data["s2text"] if "Vanilla OpenFold3 twins" in t]
     assert len(twin) == 1 and "1 running" in twin[0] and "1 queued" in twin[0]
+    # methods never submitted for the twin set are not counted as cells
+    assert "Of 2 submitted cells" in twin[0]
     assert check(page) == []

@@ -352,8 +352,8 @@ def build_data(
         n_fes = sum(len(((fes.get(t) or {}).get("cells", {}).get(rs.key) or {})) for t in rs.targets)
         s2text.append(
             f"{rs.label}: the same campaigns on {rs.of3p_label or 'another model'}, to show whether ConforNet deepens a basin "
-            f"the base model already has or creates a new one. Of {sum(states.values())} cells, {states['running']} running, "
-            f"{states['queue'] + states['requeue']} queued, {states['stopped'] + states['early']} stopped, {states['none']} not started; "
+            f"the base model already has or creates a new one. Of {sum(states.values()) - states['none']} submitted cells, {states['running']} running, "
+            f"{states['queue'] + states['requeue']} queued, {states['stopped'] + states['early']} stopped; "
             f"{n_fes} have a surface in the explorer above."
         )
 
