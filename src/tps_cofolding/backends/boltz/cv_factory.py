@@ -87,6 +87,8 @@ SINGLE_CV_NAMES: list[str] = [
     "sucos_pocket_ref",
     "ligand_rmsd_xtal",
     "lddt_pli_xtal",
+    "ligand_rmsd_site2_xtal",
+    "lddt_pli_site2_xtal",
 ]
 
 # Replaced by the GPU SuCOS-pocket CVs (tps_cofolding.physics.cv.sucos_pocket);
@@ -132,6 +134,7 @@ _FKC_NON_DIFFERENTIABLE_CVS: frozenset[str] = frozenset(
         "sucos_pocket_ref",
         # Thresholded distance agreement: zero gradient almost everywhere.
         "lddt_pli_xtal",
+        "lddt_pli_site2_xtal",
     }
 )
 """CV types that are NOT autograd-differentiable and must not be used as FKC

@@ -194,3 +194,32 @@ def test_cached_values_follow_the_coordinates_not_the_buffer() -> None:
     second = ev.cached(a, ("ligand_rmsd_xtal",))["ligand_rmsd_xtal"]
     assert float(second[0]) > float(first[0]) + 1.0
     assert calls["n"] == 2
+
+
+def test_second_site_cvs_read_their_own_reference(tmp_path: Path) -> None:
+    """``*_site2_xtal`` CVs score the pose against ``study.xtal.reference_site2`` (a ligand with two crystal sites)."""
+    from types import SimpleNamespace
+
+    from tps_cofolding.physics.cv.session_cvs import SESSION_CV_NAMES, _xtal_fns
+    from tps_cofolding.physics.cv.xtal_pose import save_xtal_reference
+
+    ref1, x1 = _toy()
+    shift = np.array([0.0, 0.0, 12.0])
+    ref2 = XtalReference(
+        lig_idx=ref1.lig_idx, lig_ref=ref1.lig_ref + shift, perms=ref1.perms,
+        site_idx=ref1.site_idx, site_ref=ref1.site_ref, prot_idx=ref1.prot_idx, prot_ref=ref1.prot_ref, n_live=ref1.n_live,
+    )
+    p1 = save_xtal_reference(tmp_path / "site1.npz", ref1)
+    p2 = save_xtal_reference(tmp_path / "site2.npz", ref2)
+    cfg = {"study": {"xtal": {"reference": str(p1), "reference_site2": str(p2)}}}
+    names = ["ligand_rmsd_xtal", "ligand_rmsd_site2_xtal", "lddt_pli_site2_xtal"]
+    assert set(names) <= set(SESSION_CV_NAMES)
+    fns = _xtal_fns(names, SimpleNamespace(n_live=ref1.n_live), cfg, torch.device("cpu"))
+    assert set(fns) == set(names)
+    x2 = x1.copy()
+    x2[ref1.lig_idx] += shift
+    at1, at2 = torch.as_tensor(x1, dtype=torch.float32), torch.as_tensor(x2, dtype=torch.float32)
+    assert float(fns["ligand_rmsd_xtal"](at1)) < 0.05 and float(fns["ligand_rmsd_site2_xtal"](at1)) == pytest.approx(12.0, abs=0.1)
+    assert float(fns["ligand_rmsd_site2_xtal"](at2)) < 0.05 and float(fns["ligand_rmsd_xtal"](at2)) == pytest.approx(12.0, abs=0.1)
+    with pytest.raises(ValueError, match="reference_site2"):
+        _xtal_fns(["ligand_rmsd_site2_xtal"], SimpleNamespace(n_live=ref1.n_live), {"study": {"xtal": {"reference": str(p1)}}}, torch.device("cpu"))

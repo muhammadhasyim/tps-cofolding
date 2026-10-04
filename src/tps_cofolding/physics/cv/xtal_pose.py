@@ -36,6 +36,7 @@ from tps_cofolding.physics.cv.live_atoms import LiveAtomTable
 
 __all__ = [
     "XTAL_CV_NAMES",
+    "XTAL_SITE2_CV_NAMES",
     "XtalPoseEvaluator",
     "XtalReference",
     "build_xtal_reference",
@@ -45,6 +46,8 @@ __all__ = [
 ]
 
 XTAL_CV_NAMES = ("ligand_rmsd_xtal", "lddt_pli_xtal")
+#: The same two scores against a second crystal site of the ligand (``study.xtal.reference_site2``).
+XTAL_SITE2_CV_NAMES = ("ligand_rmsd_site2_xtal", "lddt_pli_site2_xtal")
 LDDT_THRESHOLDS = (0.5, 1.0, 2.0, 4.0)
 LDDT_PLI_RADIUS = 6.0
 BINDING_SITE_RADIUS = 4.0

@@ -85,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--topo-npz", type=Path, required=True, help="Boltz processed structure npz (live layout)")
     ap.add_argument("--crystal-cif", type=Path, required=True)
     ap.add_argument("--ligand-code", required=True)
+    ap.add_argument("--ligand-subchains", nargs="*", default=None,
+                    help="label_asym_id of the ligand copy to use (default: the first copy)")
     ap.add_argument("--n-live", type=int, default=None, help="pad to the live window width")
     ap.add_argument("--out-dir", type=Path, required=True)
     args = ap.parse_args(argv)
@@ -95,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:
     table = LiveAtomTable.from_boltz_structure(structure)
     if args.n_live is not None:
         table = table.padded_to(args.n_live)
-    ref, summary = build_xtal_reference(table, args.crystal_cif, ligand_code=args.ligand_code)
+    ref, summary = build_xtal_reference(
+        table, args.crystal_cif, ligand_code=args.ligand_code, ligand_subchains=args.ligand_subchains,
+    )
     out = args.out_dir
     save_xtal_reference(out / "reference.npz", ref, crystal=str(args.crystal_cif), topo=str(args.topo_npz))
     native = native_live_coords(ref)

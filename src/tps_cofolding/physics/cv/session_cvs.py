@@ -18,13 +18,13 @@ import torch
 
 from tps_cofolding.physics.cv.amaro_energy import AMARO_CV_NAMES
 from tps_cofolding.physics.cv.sucos_pocket import SUCOS_CV_NAMES
-from tps_cofolding.physics.cv.xtal_pose import XTAL_CV_NAMES
+from tps_cofolding.physics.cv.xtal_pose import XTAL_CV_NAMES, XTAL_SITE2_CV_NAMES
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["SESSION_CV_NAMES", "prebuilt_cv_fns_for_session", "session_cv_names"]
 
-SESSION_CV_NAMES: tuple[str, ...] = AMARO_CV_NAMES + SUCOS_CV_NAMES + XTAL_CV_NAMES
+SESSION_CV_NAMES: tuple[str, ...] = AMARO_CV_NAMES + SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES
 
 
 def session_cv_names(names: Sequence[str]) -> list[str]:
@@ -130,7 +130,7 @@ def prebuilt_cv_fns_for_session(
     sucos_names = [n for n in wanted if n in SUCOS_CV_NAMES]
     if sucos_names:
         out.update(_sucos_fns(sucos_names, table, campaign_cfg, dev))
-    xtal_names = [n for n in wanted if n in XTAL_CV_NAMES]
+    xtal_names = [n for n in wanted if n in XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES]
     if xtal_names:
         out.update(_xtal_fns(xtal_names, table, campaign_cfg, dev))
     return out
@@ -153,7 +153,28 @@ def _xtal_fns(
     campaign_cfg: dict[str, Any] | None,
     device: torch.device,
 ) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
-    """Crystal-pose CVs from ``study.xtal.reference`` (see build_xtal_reference.py)."""
+    """Crystal-pose CVs from ``study.xtal.reference`` (see build_xtal_reference.py).
+
+    ``*_site2_xtal`` names are the same scores against ``study.xtal.reference_site2``,
+    for a ligand the crystal shows at two sites.
+    """
+    site2 = [n for n in names if n in XTAL_SITE2_CV_NAMES]
+    if site2:
+        out = _xtal_fns([n for n in names if n not in site2], table, campaign_cfg, device) if len(site2) < len(names) else {}
+        fns = _xtal_fns_for([n.replace("_site2_xtal", "_xtal") for n in site2], table, campaign_cfg, device, key="reference_site2")
+        out.update({n: fns[n.replace("_site2_xtal", "_xtal")] for n in site2})
+        return out
+    return _xtal_fns_for(names, table, campaign_cfg, device, key="reference")
+
+
+def _xtal_fns_for(
+    names: list[str],
+    table: Any,
+    campaign_cfg: dict[str, Any] | None,
+    device: torch.device,
+    *,
+    key: str,
+) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
     from tps_cofolding.physics.cv.xtal_pose import (  # noqa: PLC0415
         XtalPoseEvaluator,
         load_xtal_reference,
@@ -162,12 +183,12 @@ def _xtal_fns(
 
     study = (campaign_cfg or {}).get("study") or {}
     cfg = dict(study.get("xtal") or {})
-    if not cfg.get("reference"):
+    if not cfg.get(key):
         raise ValueError(
-            f"CVs {names} need study.xtal.reference: a crystal reference from "
+            f"CVs {names} need study.xtal.{key}: a crystal reference from "
             "scripts/build_xtal_reference.py",
         )
-    path = _resolve_repo_path(cfg["reference"])
+    path = _resolve_repo_path(cfg[key])
     ref = load_xtal_reference(path)
     if ref.n_live > table.n_live:
         raise ValueError(
