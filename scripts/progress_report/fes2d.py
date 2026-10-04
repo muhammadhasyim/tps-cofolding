@@ -96,6 +96,9 @@ def load(cell_dir: Path, target: str, method: str) -> dict[str, Any] | None:
         "cv": cv[ok],
         "w": w,
         "step": step[ok],
+        # identity of each sample, to match it to a dumped structure (basin_structures.py)
+        "rep": np.array([r.replica_idx for r in rows], dtype=np.int64)[ok],
+        "walker": np.array([r.walker_idx for r in rows], dtype=np.int64)[ok],
         "round": int(step.max()),
         "n": int(ok.sum()),
         "ess": float(w.sum() ** 2 / (w @ w) / w.size),
