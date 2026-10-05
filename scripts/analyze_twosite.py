@@ -46,6 +46,9 @@ def cv_shares(cell: Path) -> dict | None:
     i1, i2 = names.index("ligand_rmsd_xtal"), names.index("ligand_rmsd_site2_xtal")
     rows = [s for s in d["samples"] if s.get("replica_idx", 0) == 0]
     cv = np.array([s["cv"] for s in rows], dtype=float)
+    ok = np.isfinite(cv[:, [i1, i2]]).all(1)  # a walker whose CV was not evaluated carries NaN
+    rows = [s for s, k in zip(rows, ok) if k]
+    cv = cv[ok]
     # importance weight of a biased sample: exp(+V/kT) with the bias as recorded (frozen when present)
     bias = np.array([(s.get("frozen_bias_kbt") if s.get("frozen_bias_kbt") is not None else s.get("explore_bias_kbt") or 0.0) for s in rows], dtype=float)
     biased = bool(np.abs(bias).max() > 0) and str(d.get("bias_method", "")) != "none"

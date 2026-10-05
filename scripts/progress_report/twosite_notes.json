@@ -1,0 +1,9 @@
+{
+  "notes": [
+    "Why this system: on mek1 and 1a9u the ligand never leaves its pocket; the basins are ring flips and a swinging end group. p38α with 4-FPP is a ligand the crystal shows at two sites of one protein (PDB 2P5A): the ATP site and the lipid pocket of the C-lobe, 33 Å apart.",
+    "The model holds both sites, each as a sharp pose within about 0.6 Å of the crystal, and the choice is all-or-nothing. Alone, every unbiased sample is at the ATP site. With SB203580 co-folded in the ATP site, every sample is at the lipid pocket. No sample of either run is anywhere else.",
+    "So the second pocket is a deep state of the model, but for the ligand alone its weight is below the reach of plain sampling. The biased runs test whether a bias on the two RMSDs can carry the ligand there without a blocker; their rows above are updated as they run.",
+    "The lipid-pocket pose is less comfortable than the ATP-site pose by the force field: the ligand is buried more deeply but too tightly, with weaker packing on average, a tail of structures with a net clash, and more internal strain. The model puts the ligand in the right place without fully opening the pocket around it.",
+    "Caution: 2P5A was deposited in 2007, so both poses were very likely seen in training. This shows that the model can express two pockets for one ligand, not that it would find an unseen one."
+  ]
+}
