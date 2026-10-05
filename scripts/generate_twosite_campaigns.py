@@ -28,15 +28,20 @@ CVS = ["ligand_rmsd_xtal", "ligand_rmsd_site2_xtal"]
 DUMP = CVS + ["lddt_pli_xtal", "lddt_pli_site2_xtal"]
 #: Å. The two crystal poses are 33 Å apart, so either RMSD spans 0 to about 40.
 GRID_MIN, GRID_MAX, N_BINS, SIGMA = [0.0, 0.0], [40.0, 40.0], [80, 80], [0.5, 0.5]
+#: Harmonic restraint on the RMSD to the lipid-pocket pose, V = kappa/2 * r^2 (kJ/mol per Å^2), centred on the pose.
+#: OPES on the two RMSDs displaces the ligand around the ATP site without direction; a restraint pulls it one way,
+#: and its samples reweight exactly (static bias). At 33 Å the pull is kappa * 33 kJ/mol per Å.
+RESTRAINT_KAPPA = {"restraint_k0p5": 0.5, "restraint_k0p05": 0.05}
 SYSTEMS = {
-    "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
+    "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore", *RESTRAINT_KAPPA],
     "p38_sb2_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
 }
 
 
 def campaign(system: str, method: str) -> dict:
     # composite arms: the 1a9u tilt ladder (same protein, 9 atoms fewer, so the same path quadratic)
-    src = SRC.parent / "ablation_5x11_tilt" / f"oneopes_mdd_1a9u_{method}_tilt.yaml" if "composite" in method else SRC / f"oneopes_mdd_1a9u_{method}.yaml"
+    base = "opes_metad" if method in RESTRAINT_KAPPA else method
+    src = SRC.parent / "ablation_5x11_tilt" / f"oneopes_mdd_1a9u_{base}_tilt.yaml" if "composite" in method else SRC / f"oneopes_mdd_1a9u_{base}.yaml"
     doc = copy.deepcopy(yaml.safe_load(src.read_text()))
     doc["name"] = f"oneopes_twosite_{system}_{method}"
     sysb = doc["system"]
@@ -73,6 +78,9 @@ def campaign(system: str, method: str) -> dict:
         if isinstance(cfg.get("sigma_min"), list):
             cfg["sigma_min"] = [0.05, 0.05]
     bias["params"] = params
+    if method in RESTRAINT_KAPPA:
+        bias.update(method="restraint", cvs=[CVS[1]], params={"at": 0.0, "kappa": RESTRAINT_KAPPA[method]})
+        st["occupancy_freeze"] = {"enabled": False}
     return doc
 
 
