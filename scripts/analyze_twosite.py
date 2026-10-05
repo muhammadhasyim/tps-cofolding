@@ -37,6 +37,26 @@ def kabsch(x: np.ndarray, y: np.ndarray):
     return u @ np.diag([1, 1, d]) @ vt, xc, yc
 
 
+def artefact_rounds(step: np.ndarray, r1: np.ndarray) -> set[int]:
+    """Rounds whose recorded RMSD to the ATP pose is not a measurement.
+
+    Before the stream-pool fix the prefetched CV batch could be computed from coordinates the GPU had not
+    written yet: every walker of the round then reads the same constant, NaN, or a noise-sized value, while
+    the saved structures are normal. A round where all walkers are identical, all NaN, or all more than 3 Å
+    off the pose at once is such a round (walkers move independently; they do not all jump together).
+    """
+    bad = set()
+    for st in np.unique(step):
+        v = r1[step == st]
+        if len(v) < 8:
+            continue
+        vals, counts = np.unique(np.round(v[~np.isnan(v)], 6), return_counts=True)
+        repeated = len(counts) > 0 and counts.max() >= max(8, 0.1 * len(v))  # many walkers on one exact value
+        if np.isnan(v).all() or np.nanstd(v) < 1e-9 or np.nanmin(v) > AT_SITE or repeated:
+            bad.add(int(st))
+    return bad
+
+
 def cv_shares(cell: Path) -> dict | None:
     dumps = sorted(cell.glob("checkpoints/step_*-*/all_replicas_cv_dump.json"))
     if not dumps:
@@ -46,7 +66,9 @@ def cv_shares(cell: Path) -> dict | None:
     i1, i2 = names.index("ligand_rmsd_xtal"), names.index("ligand_rmsd_site2_xtal")
     rows = [s for s in d["samples"] if s.get("replica_idx", 0) == 0]
     cv = np.array([s["cv"] for s in rows], dtype=float)
-    ok = np.isfinite(cv[:, [i1, i2]]).all(1)  # a walker whose CV was not evaluated carries NaN
+    steps_all = np.array([s["mc_step"] for s in rows])
+    bad = artefact_rounds(steps_all, cv[:, i1])
+    ok = np.isfinite(cv[:, [i1, i2]]).all(1) & ~np.isin(steps_all, list(bad))
     rows = [s for s, k in zip(rows, ok) if k]
     cv = cv[ok]
     # importance weight of a biased sample: exp(+V/kT) with the bias as recorded (frozen when present)
@@ -58,7 +80,8 @@ def cv_shares(cell: Path) -> dict | None:
     r1, r2 = cv[:, i1], cv[:, i2]
     s1, s2 = r1 < AT_SITE, r2 < AT_SITE
     return {
-        "dump": str(dumps[-1]), "round": int(max(s["mc_step"] for s in rows)), "n": len(rows), "biased": biased,
+        "dump": str(dumps[-1]), "round": int(steps_all.max()), "n": len(rows), "biased": biased, "artefact_rounds": len(bad),
+        "rmsd1_max": float(cv[:, i1].max()),
         "ess": float(1.0 / (w @ w)),
         "share_site1": float(w[s1].sum()), "share_site2": float(w[s2].sum()), "share_other": float(w[~s1 & ~s2].sum()),
         "count_site1": int(s1.sum()), "count_site2": int(s2.sum()), "count_other": int((~s1 & ~s2).sum()),

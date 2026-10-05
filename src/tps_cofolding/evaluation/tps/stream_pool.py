@@ -71,6 +71,10 @@ class StreamPool:
             return PrefetchHandle(value=fn(), event=None)
         stream = self._streams[self._index % len(self._streams)]
         self._index += 1
+        # ``fn`` reads tensors the current stream produced. Streams are not ordered against each other, so
+        # without this wait the side stream can read them before they are written (seen on a GPU shared with
+        # another job: whole rounds of prefetched CVs computed from zeros, NaN or half-denoised coordinates).
+        stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
             value = fn()
             event = torch.cuda.Event()

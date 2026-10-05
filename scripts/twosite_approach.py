@@ -39,6 +39,15 @@ def main() -> None:
         step = np.array([s["mc_step"] for s in rows])
         cv = np.array([s["cv"] for s in rows], dtype=float)
         ok = np.isfinite(cv[:, [i1, i2]]).all(1)
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scripts.analyze_twosite import artefact_rounds
+
+        bad = artefact_rounds(step, cv[:, i1])
+        if bad:
+            print(f"   dropped {len(bad)} rounds whose recorded ATP-pose RMSD is an evaluation artefact: {sorted(bad)[:12]}")
+        ok &= ~np.isin(step, list(bad))
         step, r1, r2 = step[ok], cv[ok, i1], cv[ok, i2]
         print("   rounds        n   RMSD to ATP pose: median  95%   max | share > 3 Å | closest to lipid-pocket pose")
         for lo in range(0, int(step.max()) + 1, args.block):

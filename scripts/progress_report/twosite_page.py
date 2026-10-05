@@ -70,7 +70,8 @@ def main() -> None:
             # whether the sampler reaches the second site at all, and that does not depend on the reweighting.
             "site1": sh["count_site1"] / sh["n"], "site2": sh["count_site2"] / sh["n"], "other": sh["count_other"] / sh["n"],
             "n_site1": sh["count_site1"], "n_site2": sh["count_site2"], "n_other": sh["count_other"],
-            "rmsd2_min": round(sh["rmsd2_min"], 1), "n_structures": pl["n_structures"],
+            "rmsd2_min": round(sh["rmsd2_min"], 1), "rmsd1_max": round(sh["rmsd1_max"], 1), "dropped_rounds": sh["artefact_rounds"],
+            "n_structures": pl["n_structures"],
             "places": [{"share": c["share"], "n": c["n"], "residues": c["residues"]} for c in pl["clusters"][:4]],
         })
     energy = []
