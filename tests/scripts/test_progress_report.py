@@ -390,5 +390,5 @@ def test_added_boltz_target_follows_the_matrix_and_finds_its_campaigns():
     for t in EXTRA_BOLTZ_TARGETS:
         for m in METHODS:
             assert campaign_yaml_for(t, m).is_file(), (t, m)
-    assert set(EXTRA_BOLTZ_TARGETS) == {"p38_gg5", "p38_sb2_gg5"}
+    assert set(EXTRA_BOLTZ_TARGETS) == {"p38_gg5", "p38_sb2_gg5", "p38_apo"}
     assert campaign_yaml_for("mek1", "iid").name == "oneopes_mek1_fzc_iid.yaml"

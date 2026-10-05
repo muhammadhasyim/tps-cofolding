@@ -1,7 +1,8 @@
 #!/bin/bash
 # p38α with 4-FPP (two-site ligand, PDB 2P5A) as Boltz-2 targets of the method study: the ligand alone
 # (p38_gg5) and with SB203580 blocking the ATP site (p38_sb2_gg5). Five arms each, in run set 3's layout
-# (outputs/ablation_5x11_af3/{system}/{method}, job ab_{system}_{method}_tilt). SYSTEMS selects.
+# (outputs/ablation_5x11_af3/{system}/{method}, job ab_{system}_{method}_tilt). SYSTEMS selects; p38_apo is the
+# ligand-free protein biased on the opening of both pockets. N_ROUNDS is a ceiling the jobs resume toward.
 #
 #   scripts/slurm/submit_p38_gg5_study.sh
 #   METHODS="iid opes_metad" DRY_RUN=1 scripts/slurm/submit_p38_gg5_study.sh
@@ -28,7 +29,7 @@ for method in ${METHODS}; do
   cmd=(sbatch --parsable --job-name="ab_${system}_${method}_tilt"
     --partition="${PARTITION}" --qos="${QOS}" --time="${TIME_LIMIT}"
     --output="${ROOT}/logs/slurm/campaign_%x_%j.out"
-    --export="ALL,RUN_ROOT=${ROOT},CODE_ROOT=${ROOT},YAML=${yaml},OUTPUT=${OUT_ROOT}/${system}/${method},N_ROUNDS=10000,RESUME=auto,SHOOT_BATCH=148,MODEL_ID=boltz2,PIXI_ENV=default,CHECKPOINT_KEEP_LAST=1"
+    --export="ALL,RUN_ROOT=${ROOT},CODE_ROOT=${ROOT},YAML=${yaml},OUTPUT=${OUT_ROOT}/${system}/${method},N_ROUNDS=${N_ROUNDS:-100000},RESUME=auto,SHOOT_BATCH=148,MODEL_ID=boltz2,PIXI_ENV=default,CHECKPOINT_KEEP_LAST=1"
     "${ROOT}/scripts/slurm/run_oneopes_campaign.slurm")
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
     printf '%q ' "${cmd[@]}"; echo
