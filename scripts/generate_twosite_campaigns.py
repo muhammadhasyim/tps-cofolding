@@ -36,15 +36,17 @@ GRID_MIN, GRID_MAX, N_BINS, SIGMA = [0.0, 0.0], [40.0, 40.0], [80, 80], [0.5, 0.
 RESTRAINT_KAPPA = {"restraint_k0p5": 0.5, "restraint_k0p05": 0.05, "restraint_k5": 5.0, "restraint_k5_rho0p5": 5.0}
 #: pCN correlation of the noise proposal for the variants that override the campaign's 0.8 (smaller = larger moves).
 RESTRAINT_RHO = {"restraint_k5_rho0p5": 0.5}
+#: OPES MetaD on the ATP-pose RMSD plus a pull (kJ/mol per Å^2) toward the lipid-pocket pose.
+FLOOD_WALL_KAPPA = {"flood_wall_k0p5": 0.5, "flood_wall_k2": 2.0}
 SYSTEMS = {
-    "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore", *RESTRAINT_KAPPA],
+    "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore", *RESTRAINT_KAPPA, *FLOOD_WALL_KAPPA],
     "p38_sb2_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
 }
 
 
 def campaign(system: str, method: str) -> dict:
     # composite arms: the 1a9u tilt ladder (same protein, 9 atoms fewer, so the same path quadratic)
-    base = "opes_metad" if method in RESTRAINT_KAPPA else method
+    base = "opes_metad" if method in RESTRAINT_KAPPA or method in FLOOD_WALL_KAPPA else method
     src = SRC.parent / "ablation_5x11_tilt" / f"oneopes_mdd_1a9u_{base}_tilt.yaml" if "composite" in method else SRC / f"oneopes_mdd_1a9u_{base}.yaml"
     doc = copy.deepcopy(yaml.safe_load(src.read_text()))
     doc["name"] = f"oneopes_twosite_{system}_{method}"
@@ -82,6 +84,18 @@ def campaign(system: str, method: str) -> dict:
         if isinstance(cfg.get("sigma_min"), list):
             cfg["sigma_min"] = [0.05, 0.05]
     bias["params"] = params
+    if method in FLOOD_WALL_KAPPA:
+        # Flood the ATP site with OPES MetaD on the RMSD to its pose alone, and give the displaced ligand a
+        # direction: an upper wall at 0 on the RMSD to the lipid-pocket pose is a pull toward that pose. A second
+        # wall keeps the ligand from leaving the protein (broken structures read thousands of Å).
+        bias["cvs"] = [CVS[0]]
+        if "sigma_min" in params:
+            params["sigma_min"] = [0.05]
+        bias["walls"] = [
+            {"cv": CVS[1], "at": 0.0, "kappa": FLOOD_WALL_KAPPA[method], "kind": "upper"},
+            {"cv": CVS[0], "at": 45.0, "kappa": 5.0, "kind": "upper"},
+        ]
+        st["occupancy_freeze"] = {"enabled": False}
     if method in RESTRAINT_KAPPA:
         bias.update(method="restraint", cvs=[CVS[1]], params={"at": 0.0, "kappa": RESTRAINT_KAPPA[method]})
         st["occupancy_freeze"] = {"enabled": False}
