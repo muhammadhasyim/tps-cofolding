@@ -378,3 +378,15 @@ def test_a_set_restricted_to_targets_reports_only_those_cells(tmp_path, monkeypa
     # methods never submitted for the twin set are not counted as cells
     assert "Of 2 submitted cells" in twin[0]
     assert check(page) == []
+
+
+def test_added_boltz_target_follows_the_matrix_and_finds_its_campaigns():
+    """p38_gg5 (two-site ligand) is a page target without moving the matrix's array indices."""
+    from scripts.ablation_matrix import TARGETS as MATRIX_TARGETS
+    from scripts.progress_report.common import EXTRA_BOLTZ_TARGETS, METHODS, TARGETS
+    from scripts.progress_report.fes2d import campaign_yaml_for
+
+    assert TARGETS[: len(MATRIX_TARGETS)] == MATRIX_TARGETS and TARGETS[len(MATRIX_TARGETS):] == EXTRA_BOLTZ_TARGETS
+    for m in METHODS:
+        assert campaign_yaml_for("p38_gg5", m).is_file(), m
+    assert campaign_yaml_for("mek1", "iid").name == "oneopes_mek1_fzc_iid.yaml"

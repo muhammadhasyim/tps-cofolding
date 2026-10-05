@@ -29,13 +29,15 @@ DUMP = CVS + ["lddt_pli_xtal", "lddt_pli_site2_xtal"]
 #: Å. The two crystal poses are 33 Å apart, so either RMSD spans 0 to about 40.
 GRID_MIN, GRID_MAX, N_BINS, SIGMA = [0.0, 0.0], [40.0, 40.0], [80, 80], [0.5, 0.5]
 SYSTEMS = {
-    "p38_gg5": ["iid", "opes_metad", "opes_explore"],
+    "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
     "p38_sb2_gg5": ["iid", "opes_metad"],
 }
 
 
 def campaign(system: str, method: str) -> dict:
-    doc = copy.deepcopy(yaml.safe_load((SRC / f"oneopes_mdd_1a9u_{method}.yaml").read_text()))
+    # composite arms: the 1a9u tilt ladder (same protein, 9 atoms fewer, so the same path quadratic)
+    src = SRC.parent / "ablation_5x11_tilt" / f"oneopes_mdd_1a9u_{method}_tilt.yaml" if "composite" in method else SRC / f"oneopes_mdd_1a9u_{method}.yaml"
+    doc = copy.deepcopy(yaml.safe_load(src.read_text()))
     doc["name"] = f"oneopes_twosite_{system}_{method}"
     sysb = doc["system"]
     sysb["benchmark"] = "twosite"
@@ -67,6 +69,9 @@ def campaign(system: str, method: str) -> dict:
     params = bias.get("params") or {}
     if "sigma_min" in params:
         params["sigma_min"] = [0.05, 0.05]
+    for cfg in doc["replicas"]["configs"]:  # per-rung kernel settings of the composite ladder
+        if isinstance(cfg.get("sigma_min"), list):
+            cfg["sigma_min"] = [0.05, 0.05]
     bias["params"] = params
     return doc
 

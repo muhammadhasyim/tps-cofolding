@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from scripts.progress_report.common import METHODS, TARGETS, RunSet, ensure_paths
+from scripts.progress_report.common import CODE_ROOT, EXTRA_CAMPAIGNS, METHODS, TARGETS, RunSet, ensure_paths
 
 ensure_paths()
 
@@ -26,15 +26,24 @@ from scripts.plot_ablation_5x11_system_fes import (  # noqa: E402
     DEFAULT_COMPOSITE_REPLICA_IDX_MAX,
     _newest_cv_dump_json,
     _shoot_fes,
-    campaign_yaml_for,
     fes_spec_from_campaign,
 )
+from scripts.plot_ablation_5x11_system_fes import campaign_yaml_for as _matrix_campaign_yaml_for  # noqa: E402
 from tps_cofolding.evaluation.tps.oneopes_fes import (  # noqa: E402
     filter_replica_samples,
     reweight_log_weights_pooled,
 )
 
 NB = 88
+
+
+def campaign_yaml_for(target: str, method: str) -> Path:
+    """Campaign file of a cell: the 5 x 11 matrix's, or an added target's (``common.EXTRA_CAMPAIGNS``)."""
+    if target in EXTRA_CAMPAIGNS:
+        from scripts.ablation_matrix import METHOD_YAML_SUFFIX
+
+        return CODE_ROOT / EXTRA_CAMPAIGNS[target].format(suffix=METHOD_YAML_SUFFIX[method])
+    return _matrix_campaign_yaml_for(target, method)
 CAP = 60.0  # effectively uncapped: the page decides what to show
 
 
