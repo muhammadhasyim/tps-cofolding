@@ -37,22 +37,30 @@ def kabsch(x: np.ndarray, y: np.ndarray):
     return u @ np.diag([1, 1, d]) @ vt, xc, yc
 
 
-def artefact_rounds(step: np.ndarray, r1: np.ndarray) -> set[int]:
+def artefact_rounds(step: np.ndarray, r1: np.ndarray, r2: np.ndarray) -> set[int]:
     """Rounds whose recorded RMSD to the ATP pose is not a measurement.
 
     Before the stream-pool fix the prefetched CV batch could be computed from coordinates the GPU had not
     written yet: every walker of the round then reads the same constant, NaN, or a noise-sized value, while
-    the saved structures are normal. A round where all walkers are identical, all NaN, or all more than 3 Å
-    off the pose at once is such a round (walkers move independently; they do not all jump together).
+    the saved structures are normal and the RMSD to the other site, evaluated later in the same call, is right.
+    A round is dropped when its values are all NaN, when many walkers share one exact value, or when every
+    walker jumps away from the run's usual RMSD at once while the RMSD to the other site does not move
+    (walkers move independently, and a ligand that moves changes both RMSDs).
     """
+    rounds = np.unique(step)
+    med1 = np.array([np.nanmedian(r1[step == st]) if np.isfinite(r1[step == st]).any() else np.nan for st in rounds])
+    med2 = np.array([np.nanmedian(r2[step == st]) if np.isfinite(r2[step == st]).any() else np.nan for st in rounds])
+    base1, base2 = np.nanmedian(med1), np.nanmedian(med2)
     bad = set()
-    for st in np.unique(step):
+    for st, m1, m2 in zip(rounds, med1, med2):
         v = r1[step == st]
         if len(v) < 8:
             continue
-        vals, counts = np.unique(np.round(v[~np.isnan(v)], 6), return_counts=True)
-        repeated = len(counts) > 0 and counts.max() >= max(8, 0.1 * len(v))  # many walkers on one exact value
-        if np.isnan(v).all() or np.nanstd(v) < 1e-9 or np.nanmin(v) > AT_SITE or repeated:
+        fin = v[np.isfinite(v)]
+        _, counts = np.unique(np.round(fin, 6), return_counts=True)
+        repeated = len(counts) > 0 and counts.max() >= max(8, 0.1 * len(v))
+        jumped = len(fin) > 0 and fin.min() > base1 + AT_SITE and abs(m2 - base2) < 0.5
+        if len(fin) == 0 or repeated or jumped:
             bad.add(int(st))
     return bad
 
@@ -67,7 +75,7 @@ def cv_shares(cell: Path) -> dict | None:
     rows = [s for s in d["samples"] if s.get("replica_idx", 0) == 0]
     cv = np.array([s["cv"] for s in rows], dtype=float)
     steps_all = np.array([s["mc_step"] for s in rows])
-    bad = artefact_rounds(steps_all, cv[:, i1])
+    bad = artefact_rounds(steps_all, cv[:, i1], cv[:, i2])
     ok = np.isfinite(cv[:, [i1, i2]]).all(1) & ~np.isin(steps_all, list(bad))
     rows = [s for s, k in zip(rows, ok) if k]
     cv = cv[ok]

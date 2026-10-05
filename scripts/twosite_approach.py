@@ -44,7 +44,7 @@ def main() -> None:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from scripts.analyze_twosite import artefact_rounds
 
-        bad = artefact_rounds(step, cv[:, i1])
+        bad = artefact_rounds(step, cv[:, i1], cv[:, i2])
         if bad:
             print(f"   dropped {len(bad)} rounds whose recorded ATP-pose RMSD is an evaluation artefact: {sorted(bad)[:12]}")
         ok &= ~np.isin(step, list(bad))
