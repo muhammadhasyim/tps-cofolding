@@ -31,7 +31,11 @@ GRID_MIN, GRID_MAX, N_BINS, SIGMA = [0.0, 0.0], [40.0, 40.0], [80, 80], [0.5, 0.
 #: Harmonic restraint on the RMSD to the lipid-pocket pose, V = kappa/2 * r^2 (kJ/mol per Å^2), centred on the pose.
 #: OPES on the two RMSDs displaces the ligand around the ATP site without direction; a restraint pulls it one way,
 #: and its samples reweight exactly (static bias). At 33 Å the pull is kappa * 33 kJ/mol per Å.
-RESTRAINT_KAPPA = {"restraint_k0p5": 0.5, "restraint_k0p05": 0.05}
+#: kappa 0.05 and 0.5 did not move the ligand in 30 rounds (it sits 0.6 Å from the ATP pose with a spread of
+#: about 0.1 Å, so the model's restoring force beats a pull of up to 16 kJ/mol per Å); kappa 5 pulls ten times harder.
+RESTRAINT_KAPPA = {"restraint_k0p5": 0.5, "restraint_k0p05": 0.05, "restraint_k5": 5.0, "restraint_k5_rho0p5": 5.0}
+#: pCN correlation of the noise proposal for the variants that override the campaign's 0.8 (smaller = larger moves).
+RESTRAINT_RHO = {"restraint_k5_rho0p5": 0.5}
 SYSTEMS = {
     "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore", *RESTRAINT_KAPPA],
     "p38_sb2_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
@@ -81,6 +85,8 @@ def campaign(system: str, method: str) -> dict:
     if method in RESTRAINT_KAPPA:
         bias.update(method="restraint", cvs=[CVS[1]], params={"at": 0.0, "kappa": RESTRAINT_KAPPA[method]})
         st["occupancy_freeze"] = {"enabled": False}
+        if method in RESTRAINT_RHO:
+            st["pcn"] = {**(st.get("pcn") or {}), "rho": RESTRAINT_RHO[method]}
     return doc
 
 
