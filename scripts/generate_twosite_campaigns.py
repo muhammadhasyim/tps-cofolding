@@ -30,7 +30,7 @@ DUMP = CVS + ["lddt_pli_xtal", "lddt_pli_site2_xtal"]
 GRID_MIN, GRID_MAX, N_BINS, SIGMA = [0.0, 0.0], [40.0, 40.0], [80, 80], [0.5, 0.5]
 SYSTEMS = {
     "p38_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
-    "p38_sb2_gg5": ["iid", "opes_metad"],
+    "p38_sb2_gg5": ["iid", "opes_metad", "opes_explore", "opes_composite_pt_metad", "opes_composite_pt_explore"],
 }
 
 

@@ -25,8 +25,8 @@ BOLTZ_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic")
 OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
 #: Boltz-2 targets added after the 5 x 11 matrix was laid out. They follow the matrix targets in TARGETS so the
 #: array indices of the matrix cells do not move; their campaigns live outside ``ablation_5x11``.
-EXTRA_BOLTZ_TARGETS = ("p38_gg5",)
-EXTRA_CAMPAIGNS = {"p38_gg5": "data/campaigns/studies/twosite/oneopes_twosite_p38_gg5_{suffix}.yaml"}
+EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5")
+EXTRA_CAMPAIGNS = {t: f"data/campaigns/studies/twosite/oneopes_twosite_{t}_{{suffix}}.yaml" for t in EXTRA_BOLTZ_TARGETS}
 TARGETS = BOLTZ_TARGETS + OF3P_TARGETS + EXTRA_BOLTZ_TARGETS
 RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c")
 RNP_METHOD = "composite_metad"
