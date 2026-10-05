@@ -78,7 +78,8 @@ def _template(cif: str):
     atoms = list(pdbx.topology.atoms())
     prot = np.array([a.index for a in atoms if a.residue.name in PROTEIN])
     lig = np.array([a.index for a in atoms if a.residue.name not in PROTEIN and a.element is not None and a.element.symbol != "H"], dtype=int)
-    return pdbx.topology, prot, lig
+    names = np.array([a.residue.name for a in atoms])
+    return pdbx.topology, prot, lig, names
 
 
 LIGAND_FF = "gaff-2.11"
@@ -88,16 +89,24 @@ _FF = None
 _GEN: dict[str, object] = {}
 
 
-def _ligand(top: app.Topology, xyz: np.ndarray):
-    """OpenFF molecule of the (single) ligand residue with the dump's heavy-atom coordinates and added hydrogens."""
+def _ligands(top: app.Topology, xyz: np.ndarray, scored: str | None = None):
+    """OpenFF molecules of every ligand residue, the scored one (``scored``, default the last) at the end."""
+    res = [r for r in top.residues() if r.name not in PROTEIN]
+    if not res:
+        raise ValueError("no ligand residue")
+    if scored is not None:
+        res = [r for r in res if r.name != scored] + [r for r in res if r.name == scored]
+    return [_ligand(r, xyz) for r in res]
+
+
+def _ligand(residue, xyz: np.ndarray):
+    """OpenFF molecule of one ligand residue with the dump's heavy-atom coordinates and added hydrogens."""
     import pickle
 
     from openff.toolkit import Molecule
     from rdkit import Chem
 
-    res = [r for r in top.residues() if r.name not in PROTEIN]
-    if len(res) != 1:
-        raise ValueError(f"{len(res)} non-protein residues; one ligand is supported")
+    res = [residue]
     atoms = [a for a in res[0].atoms() if a.element.symbol != "H"]
     with open(CCD_MOLS / f"{res[0].name}.pkl", "rb") as fh:
         mol = Chem.RemoveHs(pickle.load(fh))
@@ -117,14 +126,14 @@ def _ligand(top: app.Topology, xyz: np.ndarray):
     return off, np.array(molh.GetConformer().GetPositions()) * 0.1
 
 
-def _generator(off):
+def _generator(offs):
     from openmmforcefields.generators import SystemGenerator
 
-    key = off.to_smiles()
+    key = "|".join(o.to_smiles() for o in offs)
     if key not in _GEN:
         GEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
         _GEN[key] = SystemGenerator(
-            forcefields=["amber14-all.xml"], small_molecule_forcefield=LIGAND_FF, molecules=[off], cache=str(GEN_CACHE),
+            forcefields=["amber14-all.xml"], small_molecule_forcefield=LIGAND_FF, molecules=list(offs), cache=str(GEN_CACHE),
             forcefield_kwargs={"constraints": None, "rigidWater": False},
             nonperiodic_forcefield_kwargs={"nonbondedMethod": app.NoCutoff},
         )
@@ -138,9 +147,11 @@ def _ff() -> app.ForceField:
     return _FF
 
 
-def score(cif: str, coords: np.ndarray, with_ligand: bool = True) -> dict:
+def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand: str | None = None) -> dict:
     """Energy terms (kJ/mol) and clash measures of one structure; ``coords`` in Å in the dump's atom order."""
-    top, prot, lig = _template(cif)
+    top, prot, lig, resnames = _template(cif)
+    if scored_ligand is not None:
+        lig = lig[resnames[lig] == scored_ligand]
     n = top.getNumAtoms()
     xyz = np.asarray(coords, dtype=np.float64)[:n]
     model = app.Modeller(top, (xyz * 0.1) * unit.nanometer)
@@ -152,10 +163,12 @@ def score(cif: str, coords: np.ndarray, with_ligand: bool = True) -> dict:
     lig_error = None
     if lig.size and with_ligand:
         try:
-            off, lpos = _ligand(top, xyz)
-            n_prot_atoms = model.topology.getNumAtoms()
-            model.add(off.to_topology().to_openmm(), lpos * unit.nanometer)
-            system = _generator(off).create_system(model.topology, molecules=[off])
+            mols = _ligands(top, xyz, scored_ligand)
+            for off, lpos in mols:
+                # everything before the scored ligand (protein and any other ligand) is its environment
+                n_prot_atoms = model.topology.getNumAtoms()
+                model.add(off.to_topology().to_openmm(), lpos * unit.nanometer)
+            system = _generator([m[0] for m in mols]).create_system(model.topology, molecules=[m[0] for m in mols])
             lig_in_ff = True
         except Exception as exc:  # noqa: BLE001 - fall back to the protein-only score
             lig_error = f"{type(exc).__name__}: {exc}"[:200]
@@ -274,7 +287,7 @@ def _one(job: dict) -> dict:
     t0 = time.time()
     try:
         coords = np.load(job["npz"], allow_pickle=False)["coords"][int(job["row"])]
-        res = score(job["cif"], coords)
+        res = score(job["cif"], coords, scored_ligand=job.get("ligand"))
         res["ok"] = True
     except Exception as exc:  # noqa: BLE001 - one unscoreable structure must not stop the batch
         res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
