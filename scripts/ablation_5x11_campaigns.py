@@ -80,7 +80,11 @@ OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0, "mek1": 40.0, "kina
 #: 250 drove the bias to -100 kBT and the reweighting to ESS/N 0.002 (MetaD) /
 #: 0.0007 (Explore), where mek1, kinase and cryptic MetaD read 0.46-0.67; it
 #: runs at the ConforNet value instead.
-OPES_BARRIER: dict[str, float] = {"1a9u": 40.0}
+#: cryptic and kinase (5 Oct 2026): at 250 the MetaD bias in a newly reached basin sat 13 kBT below the main
+#: basin while walkers were still flowing in (10 to 52 of 131 over 2,500 rounds on cryptic), so the reweighted
+#: weight of that basin read 6 kBT too low against the unbiased cell. The 250 runs are kept under
+#: outputs/ablation_5x11_af3_barrier250.
+OPES_BARRIER: dict[str, float] = {"1a9u": 40.0, "cryptic": 40.0, "kinase": 40.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
 OF3P_RECYCLING_STEPS = 3
