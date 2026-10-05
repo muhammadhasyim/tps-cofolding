@@ -6,7 +6,8 @@
 #       <gpu> <system> <method> <n_rounds> <shoot_batch> > logs/local/twosite/<system>_<method>.log 2>&1 &
 #
 # The burn keeps the GPU busy, so rounds are slower than in a batch job; size
-# <shoot_batch> to the free VRAM (about 28 GiB on an L40S with the burn loaded).
+# <shoot_batch> to the free VRAM (about 28 GiB on an L40S with the burn loaded). YAML overrides the campaign
+# (default: the two-site campaign for <system>/<method>); output goes to ${OUT_ROOT:-outputs/twosite_wrap}.
 set -euo pipefail
 GPU="$1"; SYSTEM="$2"; METHOD="$3"; N_ROUNDS="$4"; SHOOT_BATCH="$5"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,7 +25,7 @@ OUT="${OUT_ROOT:-outputs/twosite_wrap}/${SYSTEM}/${METHOD}"
 mkdir -p "${OUT}"
 echo "twosite on wrap: host=$(hostname -s) gpu=${GPU} ${SYSTEM}/${METHOD} rounds=${N_ROUNDS} batch=${SHOOT_BATCH} $(date)"
 pixi run --frozen -e default python -m tps_cofolding.evaluation.tps.studies.oneopes \
-  --yaml "data/campaigns/studies/twosite/oneopes_twosite_${SYSTEM}_${METHOD}.yaml" --output "${OUT}" \
+  --yaml "${YAML:-data/campaigns/studies/twosite/oneopes_twosite_${SYSTEM}_${METHOD}.yaml}" --output "${OUT}" \
   --n-rounds "${N_ROUNDS}" --device cuda:0 --n-walkers 1 --resume auto --checkpoint-keep-last 1 --model-id boltz2 \
   --checkpoint-interval "${CKPT:-5}" --structure-dump-interval "${CKPT:-5}"
 echo "finished $(date) rc=$?"
