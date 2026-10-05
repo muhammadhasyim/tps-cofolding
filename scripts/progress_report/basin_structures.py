@@ -25,6 +25,7 @@ import io
 import json
 import re
 import zlib
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +35,29 @@ from scripts.progress_report import fes2d
 from scripts.progress_report.common import BOLTZ_TARGETS, DEFAULT_REPO_ROOT, METHODS, OF3P_TARGETS, load_run_sets
 
 NB = 44
-F_MAX = 8.0  # kBT: bins above this do not seed or join a basin
+F_MAX = 12.0  # kBT: bins above this do not seed or join a basin
 PERSISTENCE = 1.0  # kBT: a minimum shallower than this against its saddle is merged into its neighbour
+#: Above RARE_F a minimum rests on a handful of samples, so it must stand twice as far below its saddle.
+RARE_F = 6.0
+RARE_PERSISTENCE = 1.5
 MAX_BASINS = 4
 MIN_STRUCTURES = 3
 N_ENERGY = 48  # structures scored per basin
 SEED = 20261004
+#: Earlier output of cells that were restarted with a changed bias setting. The newest round wins, so a
+#: restarted cell is read from here until its new run has gone further.
+ARCHIVE_ROOTS = (str(Path(__file__).resolve().parents[2] / "outputs/ablation_5x11_af3_barrier250"),)
+#: Walker drift: blocks of the post-burn-in rounds, and what counts as "still flowing" between the first and
+#: last third (the share of a cell's walkers in a basin changing by more than 5 points and by a quarter).
+DRIFT_BLOCKS = 6
+DRIFT_ABS = 0.05
+DRIFT_REL = 0.25
 #: Cα displacement (Å) from the first basin's representative above which a residue is highlighted.
 MOVED_A = 2.0
+#: A sampled structure is a conformation only if its chain is intact: consecutive Cα separations of a trans
+#: peptide are 3.8 Å. Beyond BREAK_A the chain is torn, and a basin of torn chains is not a state of the model.
+BREAK_A = 4.6
+BREAK_FRAC = 0.02
 
 
 # ----------------------------------------------------------------------------- basins
@@ -77,7 +93,8 @@ def watershed(f: np.ndarray, fmax: float = F_MAX, persistence: float = PERSISTEN
         deepest = min(roots, key=lambda r: birth[r][0])
         label[i, j] = deepest
         for r in roots - {deepest}:
-            if v - birth[r][0] < persistence:  # r is a dimple on the side of ``deepest``
+            need = persistence if birth[r][0] < RARE_F else max(persistence, RARE_PERSISTENCE)
+            if v - birth[r][0] < need:  # r is a dimple on the side of ``deepest``
                 parent[r] = deepest
     out = np.zeros_like(label)
     basins = []
@@ -89,11 +106,15 @@ def watershed(f: np.ndarray, fmax: float = F_MAX, persistence: float = PERSISTEN
 
 
 def reference_density(cells: dict[str, dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Pooled density on the basin grid: each cell's normalised histogram weighted by its effective sample size."""
+    """Pooled density on the basin grid: each cell's normalised histogram weighted by its effective sample size.
+
+    The grid spans what the samplers visited, not only where the model's weight is: a rare basin that the
+    biased cells flood (cryptic's second one, 7 Å from apo) has saved structures and must be on the map.
+    """
     from scipy.ndimage import gaussian_filter
 
-    lo = np.array([min(fes2d.wquant(c["cv"][:, k], c["w"], 0.002) for c in cells.values()) for k in range(2)])
-    hi = np.array([max(fes2d.wquant(c["cv"][:, k], c["w"], 0.998) for c in cells.values()) for k in range(2)])
+    lo = np.array([min(np.quantile(c["cv"][:, k], 0.005) for c in cells.values()) for k in range(2)])
+    hi = np.array([max(np.quantile(c["cv"][:, k], 0.995) for c in cells.values()) for k in range(2)])
     pad = 0.08 * (hi - lo)
     ex, ey = np.linspace(lo[0] - pad[0], hi[0] + pad[0], NB + 1), np.linspace(lo[1] - pad[1], hi[1] + pad[1], NB + 1)
     p = np.zeros((NB, NB))
@@ -108,8 +129,99 @@ def reference_density(cells: dict[str, dict[str, Any]]) -> tuple[np.ndarray, np.
     return gaussian_filter(p / tot, 1.0, mode="constant"), ex, ey
 
 
+def chain_breaks(coords: np.ndarray, ca: np.ndarray, resseq: np.ndarray) -> np.ndarray:
+    """Share of consecutive Cα separations above :data:`BREAK_A`, per frame of ``coords`` ``(F, N, 3)``."""
+    keep = np.flatnonzero(np.diff(resseq[ca]) == 1)
+    if keep.size == 0:
+        return np.zeros(len(coords))
+    a, b = ca[keep], ca[keep + 1]
+    d = np.linalg.norm(coords[:, a] - coords[:, b], axis=2)
+    return (d > BREAK_A).mean(1)
+
+
+def walker_drift(cells: dict[str, dict[str, Any]], lab: np.ndarray, ex: np.ndarray, ey: np.ndarray, n_basins: int) -> dict[str, Any]:
+    """Share of each cell's walkers in each basin, and outside every basin (last column), by block of rounds.
+
+    Unweighted: where the sampler is, not what the model weighs. A share still moving between the first and
+    last third of the run means the walkers have not equilibrated under the bias, and the reweighted weight
+    of that basin is not yet an estimate. The outside column catches walkers flowing into a region the basin
+    map does not resolve (cryptic's 7 Å region, washed out of the pooled surface).
+    """
+    nb = lab.shape[0]
+    out = {}
+    for m, c in cells.items():
+        x, y = c["cv"][:, 0], c["cv"][:, 1]
+        bx, by = np.searchsorted(ex, x) - 1, np.searchsorted(ey, y) - 1
+        inside = (bx >= 0) & (bx < nb) & (by >= 0) & (by < nb)
+        which = np.zeros(len(x), dtype=int)
+        which[inside] = lab[bx[inside], by[inside]]
+        rounds = np.unique(c["step"])
+        if len(rounds) < 3 * DRIFT_BLOCKS:
+            continue
+        edges = np.array_split(rounds, DRIFT_BLOCKS)
+        series = []
+        for e in edges:
+            w = which[np.isin(c["step"], e)]
+            series.append([float((w == n).mean()) for n in range(1, n_basins + 1)] + [float((w == 0).mean())])
+        third = max(1, DRIFT_BLOCKS // 3)
+        first, last = np.mean(series[:third], axis=0), np.mean(series[-third:], axis=0)
+        moving = [bool(abs(b_ - a_) > DRIFT_ABS and abs(b_ - a_) > DRIFT_REL * max(a_, b_)) for a_, b_ in zip(first, last)]
+        out[m] = {"rounds": [int(e[-1]) for e in edges], "share": [[round(v, 4) for v in row] for row in series],
+                  "first": [round(float(v), 4) for v in first], "last": [round(float(v), 4) for v in last], "moving": moving}
+    return out
+
+
+def load_cells(repo: Path, roots: list[str], target: str, log=print) -> dict[str, dict[str, Any]]:
+    """The newest dump of each method across ``roots``."""
+    cells: dict[str, dict[str, Any]] = {}
+    for m in METHODS:
+        for root in roots:
+            cdir = repo / root / target / m
+            try:
+                got = fes2d.load(cdir, target, m)
+            except Exception as exc:  # noqa: BLE001
+                log(f"  skip {target}/{m}: {type(exc).__name__}: {exc}")
+                got = None
+            if got is not None and (m not in cells or got["round"] > cells[m]["round"]):
+                got["dir"] = cdir
+                cells[m] = got
+    return cells
+
+
+def stage_drift(args: argparse.Namespace) -> None:
+    """Recompute walker drift on each target's existing basin map, keeping its selected structures."""
+    rs = [r for r in load_run_sets() if r.key == args.set][0]
+    path = args.work / "selection.json"
+    sel = json.loads(path.read_text())
+    for t, e in sel.items():
+        if args.targets and t not in args.targets:
+            continue
+        cells = load_cells(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, log=lambda *_: None)
+        nb = int(e["nb"])
+        ex, ey = np.linspace(e["x"][0], e["x"][1], nb + 1), np.linspace(e["y"][0], e["y"][1], nb + 1)
+        e["drift"] = walker_drift(cells, np.array(e["labels"]), ex, ey, len(e["basins"]))
+        flags = {m: [k for k, mv in enumerate(d["moving"]) if mv] for m, d in e["drift"].items()}
+        print(f"{t}: " + "; ".join(f"{m} {d['first']} -> {d['last']}" + (f" MOVING {flags[m]}" if flags[m] else "") for m, d in e["drift"].items()), flush=True)
+    path.write_text(json.dumps(sel))
+
+
 # ----------------------------------------------------------------------------- structures
-def dumped_structures(cell_dir: Path) -> list[tuple[Path, np.lib.npyio.NpzFile]]:
+@lru_cache(maxsize=64)
+def _ca_index(npz: Path) -> tuple[np.ndarray, np.ndarray]:
+    """``(ca_rows, residue numbers)`` of a dump, from the mmCIF written beside it."""
+    import gemmi
+
+    cif = sorted(npz.parent.glob("r*_w*.cif"))[0]
+    st = gemmi.read_structure(str(cif))
+    rows = [(res.seqid.num, a.name, res.name) for ch in st[0] for res in ch for a in res]
+    ca = np.array([i for i, (_n, a, r) in enumerate(rows) if a == "CA" and r in PROTEIN_RES], dtype=int)
+    return ca, np.array([rows[i][0] for i in range(len(rows))], dtype=int)
+
+
+PROTEIN_RES = frozenset("ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL".split())
+
+
+def dumped_structures(cell_dir: Path) -> list[Path]:
     out = []
     for d in sorted((cell_dir / "checkpoints").glob("step_*/structures/all_walkers.npz")):
         if re.fullmatch(r"step_\d+", d.parent.parent.name):
@@ -143,11 +255,16 @@ def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Gene
     # dumped structures -> basin
     cand: dict[int, list[dict[str, Any]]] = {k: [] for k in range(len(basins))}
     n_dumped = 0
+    n_torn = 0
     for m, c in cells.items():
         key = {(int(s), int(r), int(w)): i for i, (s, r, w) in enumerate(zip(c["step"], c["rep"], c["walker"])) if s % 250 == 0}
         for npz in dumped_structures(c["dir"]):
             z = np.load(npz)
+            torn = chain_breaks(z["coords"], *_ca_index(npz)) > BREAK_FRAC
             for row, (s, r, w) in enumerate(zip(z["mc_step"], z["replica_idx"], z["walker_idx"])):
+                if torn[row]:
+                    n_torn += 1
+                    continue
                 i = key.get((int(s), int(r), int(w)))
                 if i is None:  # burn-in, a tempered rung, or a non-finite CV
                     continue
@@ -194,11 +311,13 @@ def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Gene
         return None
     remap = {b["label"]: n for n, b in enumerate(out_basins, 1)}
     lab = np.vectorize(lambda v: remap.get(int(v), 0))(labels)
+    drift = walker_drift(cells, lab, ex, ey, len(out_basins))
     any_cell = next(iter(cells.values()))
     return {
         "cv_x": any_cell["cv_x"], "cv_y": any_cell["cv_y"], "x": [float(ex[0]), float(ex[-1])], "y": [float(ey[0]), float(ey[-1])], "nb": NB,
-        "f": [[None if not np.isfinite(v) or v > 12 else round(float(v), 2) for v in row] for row in f],
-        "labels": lab.tolist(), "basins": out_basins, "n_dumped": n_dumped,
+        "f": [[None if not np.isfinite(v) or v > 14 else round(float(v), 2) for v in row] for row in f],
+        "labels": lab.tolist(), "basins": out_basins, "n_dumped": n_dumped, "n_torn": n_torn, "drift": drift,
+        "archived": sorted(m for m, c in cells.items() if any(a in str(c["dir"]) for a in ARCHIVE_ROOTS)),
         "cells": {m: {"round": c["round"], "ess": round(c["ess"] * c["n"], 1)} for m, c in cells.items()},
     }
 
@@ -206,17 +325,18 @@ def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Gene
 def stage_select(args: argparse.Namespace) -> None:
     rs = [r for r in load_run_sets() if r.key == args.set][0]
     sel: dict[str, Any] = {}
-    jobs = []
+    sel_path = args.work / "selection.json"
+    if args.targets and sel_path.is_file():
+        sel = {t: v for t, v in json.loads(sel_path.read_text()).items() if t not in args.targets}
     for t in args.targets or (BOLTZ_TARGETS + OF3P_TARGETS):
         print(f"== {t}", flush=True)
         rng = np.random.default_rng([SEED, zlib.crc32(t.encode())])
-        got = select_target(args.repo_root, list(rs.ablation_roots), t, rng)
+        got = select_target(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, rng)
         if got is None:
             print("  no surface or no dumped structure in a basin")
             continue
         sel[t] = got
-        for b in got["basins"]:
-            jobs += [{"id": s["id"], "npz": s["npz"], "row": s["row"], "cif": s["cif"]} for s in b["members"]]
+    jobs = [{"id": s["id"], "npz": s["npz"], "row": s["row"], "cif": s["cif"]} for got in sel.values() for b in got["basins"] for s in b["members"]]
     args.work.mkdir(parents=True, exist_ok=True)
     (args.work / "selection.json").write_text(json.dumps(sel))
     (args.work / "jobs.json").write_text(json.dumps(jobs))
@@ -350,6 +470,8 @@ def stage_render(args: argparse.Namespace) -> None:
 # ----------------------------------------------------------------------------- assemble
 def stage_assemble(args: argparse.Namespace) -> None:
     sel = json.loads((args.work / "selection.json").read_text())
+    order = list(BOLTZ_TARGETS + OF3P_TARGETS)  # the page's order, whatever order targets were selected in
+    sel = dict(sorted(sel.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else len(order)))
     geo = json.loads((args.work / "geometry.json").read_text()) if (args.work / "geometry.json").is_file() else {}
     energy = {r["id"]: r for r in json.loads((args.work / "energy.json").read_text())} if (args.work / "energy.json").is_file() else {}
     notes = json.loads(args.notes.read_text()) if args.notes and args.notes.is_file() else {}
@@ -392,6 +514,7 @@ def stage_assemble(args: argparse.Namespace) -> None:
             })
         out["targets"][t] = {
             **{k: e[k] for k in ("cv_x", "cv_y", "x", "y", "nb", "f", "labels", "cells", "n_dumped")},
+            "drift": e.get("drift", {}), "archived": e.get("archived", []),
             "has_ligand": bool((geo.get(t) or {}).get("has_ligand")), "basins": tb, "note": notes.get(t, ""),
         }
     buf = io.StringIO()
@@ -402,14 +525,14 @@ def stage_assemble(args: argparse.Namespace) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["select", "render", "assemble"])
+    ap.add_argument("stage", choices=["select", "render", "drift", "assemble"])
     ap.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
     ap.add_argument("--work", type=Path, default=Path("outputs/analysis/basin_structures"))
     ap.add_argument("--set", default="af3", help="run-set key whose cells are read")
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--notes", type=Path, default=Path(__file__).with_name("basin_notes.json"))
     args = ap.parse_args()
-    {"select": stage_select, "render": stage_render, "assemble": stage_assemble}[args.stage](args)
+    {"select": stage_select, "render": stage_render, "drift": stage_drift, "assemble": stage_assemble}[args.stage](args)
 
 
 if __name__ == "__main__":
