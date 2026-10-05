@@ -27,7 +27,13 @@ CELLS = [
     ("p38_sb2_gg5", "iid", "4-FPP, ATP site blocked by SB203580", "unbiased"),
     ("p38_gg5", "opes_metad", "4-FPP alone", "OPES MetaD on both RMSDs"),
     ("p38_gg5", "opes_explore", "4-FPP alone", "OPES Explore on both RMSDs"),
-    ("p38_sb2_gg5", "opes_metad", "4-FPP, ATP site blocked by SB203580", "OPES MetaD on both RMSDs"),
+    ("p38_gg5", "opes_composite_pt_metad", "4-FPP alone", "Composite MetaD (tempered ladder), rung 0"),
+    ("p38_gg5", "restraint_k0p05", "4-FPP alone", "Restraint toward the lipid-pocket pose, κ = 0.05"),
+    ("p38_gg5", "restraint_k0p5", "4-FPP alone", "Restraint toward the lipid-pocket pose, κ = 0.5"),
+    ("p38_gg5", "restraint_k5", "4-FPP alone", "Restraint toward the lipid-pocket pose, κ = 5"),
+    ("p38_gg5", "restraint_k5_rho0p5", "4-FPP alone", "Restraint κ = 5, larger moves"),
+    ("p38_gg5", "flood_wall_k0p5", "4-FPP alone", "OPES MetaD on the ATP-pose RMSD + wall toward the lipid pocket, κ = 0.5"),
+    ("p38_gg5", "flood_wall_k2", "4-FPP alone", "OPES MetaD on the ATP-pose RMSD + wall toward the lipid pocket, κ = 2"),
 ]
 ENERGY_ROWS = [
     ("lig_lj", "Ligand Lennard-Jones with its surroundings (kJ/mol)", 0),
