@@ -58,6 +58,19 @@ ABLATION_VRAM_MAX_WALKERS: dict[str, int] = {
 ABLATION_MAX_WALKERS = 148
 ABLATION_PCN_RHO = 0.8
 OPES_BIAS_METHODS = frozenset({"opes_metad", "opes_explore", "opes_composite"})
+#: The Boltz-2 single-rung OPES recipe, also applied to the ConforNet single-rung OPES arms (7 Oct 2026). Those
+#: arms used to inherit the transfer-ladder campaign's pace 50 and bias factor 8: with the adaptive-width window of
+#: 10 x pace that is 500 rounds before the first deposit and one deposit per 50 rounds after it, so they sampled
+#: unbiased for their first ~20 GPU-hours (ptsG's MetaD and Explore cells were bit-identical through round 500).
+#: Pace 1 gives a 10-round window. The pace-50 runs are kept under outputs/ablation_5x11_af3_confornet_pace50.
+BOLTZ_OPES_RECIPE: dict[str, Any] = {
+    "biasfactor": 10.0,
+    "update_until": None,
+    "max_bias_height_kbt": 1.0,
+    "compression_threshold": 1.0,
+    "recursive_merge_off": True,
+    "deposit_weight_mode": "path_weight",
+}
 # Run set 3: every arm and both backends use AF3 Algorithm 18. This is also the
 # default when a campaign names no integrator; it is stamped so the manifest and
 # ``cell_meta.json`` state it.
@@ -733,6 +746,9 @@ def apply_ablation_overlays(
         apply_pure_pcn_moves(doc)
         if family == "boltz":
             doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
+        elif bias_method in ("opes_metad", "opes_explore"):
+            doc["bias"]["pace"] = 1
+            doc["bias"].setdefault("params", {}).update(BOLTZ_OPES_RECIPE)
         params = doc["bias"].setdefault("params", {})
         kernel = str(params.get("kernel_method") or bias_method)
         if target in OPES_BARRIER:

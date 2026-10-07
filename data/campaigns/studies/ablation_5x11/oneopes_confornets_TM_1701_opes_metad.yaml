@@ -121,18 +121,23 @@ bias:
   engine: torch
   method: opes_metad
   kbt: 2.4943398
-  pace: 50
+  pace: 1
   cvs:
   - rmsd_to_state1
   - rmsd_to_state2
   params:
     barrier: 40.0
-    biasfactor: 8.0
+    biasfactor: 10.0
     sigma: ADAPTIVE
     sigma_min:
     - 0.004559177841780658
     - 0.008194082559814164
-    adaptive_sigma_stride: 500
+    update_until: null
+    max_bias_height_kbt: 1.0
+    compression_threshold: 1.0
+    recursive_merge_off: true
+    deposit_weight_mode: path_weight
+    adaptive_sigma_stride: 10
 replicas:
   mode: mw
   bias_sharing: global
