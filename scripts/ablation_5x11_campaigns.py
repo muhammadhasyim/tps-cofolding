@@ -62,7 +62,8 @@ OPES_BIAS_METHODS = frozenset({"opes_metad", "opes_explore", "opes_composite"})
 #: arms used to inherit the transfer-ladder campaign's pace 50 and bias factor 8: with the adaptive-width window of
 #: 10 x pace that is 500 rounds before the first deposit and one deposit per 50 rounds after it, so they sampled
 #: unbiased for their first ~20 GPU-hours (ptsG's MetaD and Explore cells were bit-identical through round 500).
-#: Pace 1 gives a 10-round window. The pace-50 runs are kept under outputs/ablation_5x11_af3_confornet_pace50.
+#: Pace 1 gives a 10-round window. The composite kernels had the same settings and take the recipe too. The
+#: pace-50 runs are kept under outputs/ablation_5x11_af3_confornet_pace50.
 BOLTZ_OPES_RECIPE: dict[str, Any] = {
     "biasfactor": 10.0,
     "update_until": None,
@@ -746,7 +747,7 @@ def apply_ablation_overlays(
         apply_pure_pcn_moves(doc)
         if family == "boltz":
             doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
-        elif bias_method in ("opes_metad", "opes_explore"):
+        else:  # ConforNet: single-rung arms and composite kernels alike
             doc["bias"]["pace"] = 1
             doc["bias"].setdefault("params", {}).update(BOLTZ_OPES_RECIPE)
         params = doc["bias"].setdefault("params", {})
