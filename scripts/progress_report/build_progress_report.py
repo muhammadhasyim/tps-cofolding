@@ -11,7 +11,9 @@ HTML page ``<out-dir>/cofolding-sampling-progress.html``. A run set whose output
 is recorded as "not started" and shown as such; it never stops the build.
 
 The FES pass reloads every CV dump and takes about ten minutes per pass (two passes); its JSON
-is cached in the out-dir and ``--skip-fes`` reuses it. ``--skip-convergence`` does the same for
+is cached in the out-dir and ``--skip-fes`` reuses it. ``--skip-composite`` reuses the composite estimators by rung cut
+(``composite_fes.py``; its per-checkpoint replays are cached in ``<out-dir>/composite_cache``
+and redone only when a cell writes a new checkpoint). ``--skip-convergence`` does the same for
 the convergence summaries. ``--sets a,b`` builds only the listed sets (the page shows only those).
 """
 from __future__ import annotations
@@ -150,6 +152,7 @@ def build(
     out_dir: Path,
     skip_convergence: bool = False,
     skip_fes: bool = False,
+    skip_composite: bool = False,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     started = {rs.key: set_started(repo_root, rs) for rs in run_sets}
@@ -181,6 +184,8 @@ def build(
             conv_dirs[rs.key] = d
 
     fes_path, unc_path, rnp_fes_path = out_dir / "fes2d.json", out_dir / "fes2d_unc.json", out_dir / "rnp_fes.json"
+    pairs_path = out_dir / assemble.PAIRS_PAGE_FILE  # every pair of stored CVs, loaded by the page on demand
+    rungs_path = out_dir / assemble.RUNGS_PAGE_FILE  # each composite rung's own surface and temperature (rung_fes)
     any_cells = any(
         c.get("exists") for s in state["sets"].values() for c in list(s["cells"].values()) + list(s["rnp"].values())
     )
@@ -196,14 +201,39 @@ def build(
         from scripts.progress_report import fes2d, fes2d_unc, rnp_fes as rnp_fes_mod
 
         log("== FES 2-D")
-        fes_raw = fes2d.compute(repo_root, run_sets, log)
+        pairs: dict[str, Any] = {}
+        fes_raw = fes2d.compute(repo_root, run_sets, log, pairs_out=pairs)
         fes_path.write_text(json.dumps(fes_raw, separators=(",", ":")))
+        pairs_path.write_text(json.dumps(pairs, separators=(",", ":"), allow_nan=False))
+        log(f"wrote {pairs_path} ({pairs_path.stat().st_size} bytes)")
+        log("== tempered rungs: thermometer and per-rung surfaces")
+        from scripts.progress_report import rung_fes
+
+        rung_fes.refresh_thermometers(repo_root, log=log)
+        rungs = rung_fes.compute(repo_root, log=log, fes_json=fes_path,
+                                 amaro_dir=CODE_ROOT / "outputs/analysis/rungs/amaro")
+        rungs_path.write_text(json.dumps(rungs, separators=(",", ":"), allow_nan=False))
+        log(f"wrote {rungs_path} ({rungs_path.stat().st_size} bytes)")
         log("== FES bootstrap error")
         unc = fes2d_unc.compute(repo_root, fes_raw, log)
         unc_path.write_text(json.dumps(unc, separators=(",", ":")))
         log("== Runs N' Poses surfaces")
         rnp_fes = rnp_fes_mod.compute(repo_root, run_sets, log)
         rnp_fes_path.write_text(json.dumps(rnp_fes, separators=(",", ":")))
+
+    log("== composite estimators by rung cut")
+    comp_path = out_dir / "composite_fes.json"
+    if skip_composite:
+        comp = _load_json(comp_path, {})
+    else:
+        from scripts.progress_report import composite_fes
+
+        comp = {}
+        focus = [rs for rs in run_sets if set_started(repo_root, rs)]
+        if focus and fes_raw:
+            rs = focus[-1]
+            comp = {"set": rs.key, "cells": composite_fes.compute(repo_root, rs, fes_raw, out_dir / "composite_cache", log=log)}
+            comp_path.write_text(json.dumps(comp, separators=(",", ":")))
 
     log("== Runs N' Poses walker histograms")
     from scripts.progress_report import rnp_live
@@ -213,6 +243,26 @@ def build(
 
     log("== assemble")
     data = assemble.build_data(run_sets, state, fes_raw, unc, rnp_fes, rnp_live_res, conv_dirs, conv_status)
+    data["fes_comp"] = comp or {"set": None, "cells": {}}
+    # Recorded CVs per target, for the page's axis menus (the surfaces themselves are in fes_pairs.json).
+    pairs_meta = _load_json(pairs_path, {})
+    data["fes_cvs"] = {t: {"cvs": v["cvs"], "default": v["default"]} for t, v in pairs_meta.items()}
+    # Tempered rungs: temperatures go into the page; the per-rung surfaces stay in fes_rungs.json.
+    rungs_all = _load_json(rungs_path, {"cells": {}})
+    data["rungs"] = {"set": rungs_all.get("set"), "cells": {
+        t: {m: {k: v for k, v in r.items() if k != "surf"} | {"stops": sorted(int(k) for k in r.get("surf", {}))}
+            for m, r in ms.items()} for t, ms in (rungs_all.get("cells") or {}).items()}}
+    # Structures behind the basins: built separately (basin_structures.py), included when present.
+    basins_path = CODE_ROOT / "outputs/analysis/basin_structures/basins.json"
+    data["basins"] = _load_json(basins_path, {"targets": {}})
+    # Two-site test (p38α with 4-FPP): built separately (twosite_page.py), included when present.
+    data["twosite"] = _load_json(CODE_ROOT / "outputs/analysis/twosite/page.json", {"rows": []})
+    # Why each target is in the study (shown above the basin notes).
+    data["stories"] = _load_json(Path(__file__).with_name("target_stories.json"), {})
+    # Full-extent surfaces go to a file of their own, loaded by the page on demand (artifact size limit).
+    full = assemble.split_full(data)
+    (out_dir / assemble.FULL_PAGE_FILE).write_text(json.dumps(full, separators=(",", ":"), allow_nan=False))
+    log(f"wrote {out_dir / assemble.FULL_PAGE_FILE} ({(out_dir / assemble.FULL_PAGE_FILE).stat().st_size} bytes)")
     (out_dir / "data.json").write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
     page = out_dir / PAGE_NAME
     page.write_text(assemble.render_html(data), encoding="utf-8")
@@ -235,12 +285,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     ap.add_argument("--skip-convergence", action="store_true", help="reuse <out-dir>/convergence_<key>/summary.json where present")
     ap.add_argument("--skip-fes", action="store_true", help="reuse fes2d.json, fes2d_unc.json and rnp_fes.json from the out-dir")
+    ap.add_argument("--skip-composite", action="store_true",
+                    help="reuse composite_fes.json (all-rung composite estimators by rung cut) from the out-dir")
     ap.add_argument("--sets", default=None, help="comma-separated run-set keys to build (default: all configured)")
     args = ap.parse_args(argv)
     only = [k for k in (args.sets or "").split(",") if k] or None
     run_sets = load_run_sets(args.run_sets, only)
     t0 = time.time()
-    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes)
+    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite)
     log(f"done in {time.time() - t0:.0f} s; code from {CODE_ROOT}")
     return 0
 

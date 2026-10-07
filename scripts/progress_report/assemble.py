@@ -6,14 +6,18 @@ numbers of a particular set are dropped, not guessed, when that set lacks the nu
 """
 from __future__ import annotations
 
+import base64
 import copy
 import datetime as dt
 import json
 import math
 import time
+import zlib
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
+
+import numpy as np
 
 from scripts.progress_report.common import (
     METHODS,
@@ -92,6 +96,10 @@ def merge_fes(
                 c["s"], c["fx_s"], c["ess_total"] = u["s"], u["fx_s"], u["ess_total"]
                 # effective samples per bin, rounded; the page needs only whether it clears k^2
                 c["ne"] = [[round(v) for v in row] for row in u["neff"]]
+                if u.get("full") and c.get("full"):
+                    uf, cf = u["full"], c["full"]
+                    cf["s"], cf["fx_s"] = uf["s"], uf["fx_s"]
+                    cf["ne"] = [[round(v) for v in row] for row in uf["neff"]]
                 st: dict[Any, Any] = {}
                 for k in (2, 3):
                     n = 0
@@ -281,6 +289,21 @@ def study_texts(
             )
         except SKIP:
             print(f"study 3 surface sentence dropped for {short} (no surface yet)")
+    cj = rnp_state.get("rnp_8cjg_uv3") or {}
+    if cj.get("exists"):
+        rnd = cj.get("round")
+        s3text.append(
+            "8cjg / UV3 is 7-bromotryptophan in a flavoprotein, released on 14 Jun 2023, after the Boltz-2 cutoff. Its SuCOS-pocket similarity to the "
+            "training set is 0, no training system has a similar ligand, and Boltz-2's top-ranked pose is correct (ligand RMSD 1.09 Å, LDDT-PLI 0.81). "
+            "It runs on a wrap allocation, not Slurm: Composite MetaD with 148 walkers on a 137-rung tilt ladder (1.3 nat per rung to shift -0.2; "
+            "the 1 nat recipe would need 157 rungs, more than there are walkers), "
+            + (f"at round {rnd}." if rnd is not None else "started.")
+        )
+        s3text.append(
+            "8cjg biases the position-blind SuCOS-pocket shape against RMSD. Its reference set is four FAD and NADP systems, and the protein-frame "
+            "similarity reads 0.000 on the crystal pose but 0.16 with the ligand moved onto the site of either FAD-bound reference, 25 to 26 Å away, "
+            "so that version only detects the cofactor site."
+        )
     return s2text, s3text, range_txt
 
 
@@ -392,3 +415,51 @@ def build_data(
 def render_html(data: dict[str, Any], template: Path = TEMPLATE) -> str:
     blob = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
     return template.read_text(encoding="utf-8").replace("/*DATA*/", blob)
+
+
+# ---------------------------------------------------------------------------- full-extent view
+FULL_PAGE_FILE = "fes_full.json"
+PAIRS_PAGE_FILE = "fes_pairs.json"
+RUNGS_PAGE_FILE = "fes_rungs.json"  # per-rung surfaces of the composite cells (rung_fes.py)  # written by the FES pass (fes2d.pair_surfaces); --skip-fes keeps the last one
+
+
+def _pack16(rows: list[list[Any]], scale: float) -> str:
+    """Rows of floats (None = no value) -> zlib + base64 of little-endian uint16 (value / scale), 65535 = None."""
+    a = np.array([[np.nan if v is None else v for v in r] for r in rows], dtype=np.float64)
+    q = np.full(a.shape, 65535, dtype="<u2")
+    ok = np.isfinite(a)
+    q[ok] = np.minimum(np.rint(a[ok] / scale), 65534).astype("<u2")
+    return base64.b64encode(zlib.compress(np.ascontiguousarray(q).tobytes(), 9)).decode("ascii")
+
+
+def split_full(data: dict[str, Any]) -> dict[str, Any]:
+    """Move the full-extent surfaces out of the page data into the payload of ``fes_full.json``.
+
+    The page loads that file only when the full-extent view is chosen, which keeps the page itself
+    under the artifact size limit. Surfaces are packed as uint16: F in steps of 0.05 kBT, sigma_F in
+    steps of 0.001 kBT, effective samples as integers (capped at 65534).
+    """
+    out: dict[str, Any] = {"fes": {}, "comp": {}}
+    for t, e in (data.get("fes") or {}).items():
+        vf = e.pop("views_full", None)
+        cells: dict[str, Any] = {}
+        for set_key, methods in (e.get("cells") or {}).items():
+            for m, c in methods.items():
+                f = c.pop("full", None)
+                if not f or not vf or set_key not in vf:
+                    continue
+                rec = {"f": _pack16(f["f"], 0.05), "fx": f["fx"], "fx_s": f.get("fx_s"), "inside": f.get("inside")}
+                if f.get("s") is not None:
+                    rec["s"] = _pack16(f["s"], 0.001)
+                    rec["ne"] = _pack16(f["ne"], 1.0)
+                cells.setdefault(set_key, {})[m] = rec
+        if vf and cells:
+            out["fes"][t] = {"views": vf, "cells": cells}
+    comp = data.get("fes_comp") or {}
+    for t, methods in (comp.get("cells") or {}).items():
+        for m, r in methods.items():
+            sf, inf = r.pop("surf_full", None), r.pop("inside_full", None)
+            if sf:
+                out["comp"].setdefault(t, {})[m] = {"surf": sf, "inside": inf}
+    out["comp_set"] = comp.get("set")
+    return out

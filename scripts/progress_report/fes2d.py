@@ -8,6 +8,11 @@ shared by that set's methods, so panels of a set are comparable; sets whose CV d
 differ (run sets 1-2 measured other RMSDs than set 3) do not share axes. The two plotted CVs
 are the campaign's bias CVs (``study.fes.cv_names``), located by name in the dump's stored
 columns, so a dump whose columns are in another order is read correctly.
+
+Each target also gets a *full-extent* view per set (``views_full``, and ``full`` in every cell):
+axes from where the samplers went (unweighted pooled samples of all the set's cells, 0.05 to
+99.95%), not from where the reweighted mass is, and no cap on F. The default view clips the
+high-F regions the biased cells explored.
 """
 from __future__ import annotations
 
@@ -35,6 +40,8 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (  # noqa: E402
 )
 
 NB = 88
+FULL_Q = 0.0005  # full-extent view: unweighted pooled quantiles, so a few stray samples do not set the axes
+FULL_PAD = 0.03
 
 
 def campaign_yaml_for(target: str, method: str) -> Path:
@@ -95,7 +102,8 @@ def load(cell_dir: Path, target: str, method: str) -> dict[str, Any] | None:
         tempering_mode=dump.get("tempering_mode"),
         bias_scale_by_replica=p4.bias_scale_by_replica(dump) or None,
     )
-    cv = np.array([r.cv for r in rows], dtype=np.float64)[:, [ix, iy]]
+    cv_all = np.array([r.cv for r in rows], dtype=np.float64)
+    cv = cv_all[:, [ix, iy]]
     step = np.array([r.mc_step for r in rows], dtype=np.int64)
     ok = np.isfinite(logw) & np.isfinite(cv).all(1)
     if ok.sum() < 50:
@@ -113,9 +121,99 @@ def load(cell_dir: Path, target: str, method: str) -> dict[str, Any] | None:
         "ess": float(w.sum() ** 2 / (w @ w) / w.size),
         "cv_x": cv_x,
         "cv_y": cv_y,
+        # every stored column, for the page's free choice of axes (fes_pairs)
+        "cv_all": cv_all[ok] if len(stored) == cv_all.shape[1] else None,
+        "names": stored if len(stored) == cv_all.shape[1] else [],
         "dump": str(dump_path),
         "mtime": dump_path.stat().st_mtime,
     }
+
+
+def full_view(in_set: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
+    """Axis range of the full-extent view: where the samplers went, all cells pooled without weights."""
+    allcv = np.concatenate([c["cv"] for c in in_set])
+    lo, hi = np.quantile(allcv, FULL_Q, axis=0), np.quantile(allcv, 1 - FULL_Q, axis=0)
+    pad = FULL_PAD * (hi - lo)
+    return lo - pad, hi + pad
+
+
+def surface(cv: np.ndarray, w: np.ndarray, ex: np.ndarray, ey: np.ndarray, cap: float) -> dict[str, Any]:
+    """Page format of one reweighted surface on the given bins: ``f[y][x]``, the x marginal, the mass inside."""
+    h, _, _ = np.histogram2d(cv[:, 0], cv[:, 1], bins=[ex, ey], weights=w)
+    inside = float(h.sum() / w.sum())
+    with np.errstate(divide="ignore"):
+        f = -np.log(h / h.max())  # no smoothing: a bin's estimate comes from its own samples
+    f[~np.isfinite(f) | (f > cap)] = np.nan
+    hx = h.sum(1)
+    with np.errstate(divide="ignore"):
+        fx = -np.log(hx / hx.max())
+    fx[~np.isfinite(fx)] = np.nan
+    nb = len(ex) - 1
+    return {
+        "inside": round(inside, 4),
+        # rows are y (top to bottom handled in the page), columns x
+        "f": [[None if np.isnan(v) else round(float(v), 1) for v in f[:, j]] for j in range(nb)],
+        "fx": [None if np.isnan(v) else round(float(v), 2) for v in fx],
+    }
+
+
+PAIR_NB = 64
+
+
+def _pack16(a: np.ndarray, scale: float) -> str:
+    """``a[y, x]`` -> zlib + base64 of little-endian uint16 (value / scale), 65535 = no value."""
+    import base64
+    import zlib
+
+    q = np.full(a.shape, 65535, dtype="<u2")
+    ok = np.isfinite(a)
+    q[ok] = np.minimum(np.rint(a[ok] / scale), 65534).astype("<u2")
+    return base64.b64encode(zlib.compress(np.ascontiguousarray(q).tobytes(), 9)).decode("ascii")
+
+
+def pair_surfaces(in_set: dict[str, dict[str, Any]], names: list[str]) -> dict[str, Any]:
+    """Every pair of stored CVs of one target and set, in the basin and the full-extent view.
+
+    ``in_set`` maps method -> loaded cell (``load``). No bootstrap: each bin carries F and its effective
+    sample count. Surfaces are packed rows of y (uint16: F in 0.05 kBT steps, effective samples as integers).
+    """
+    out: dict[str, Any] = {}
+    cells = {m: c for m, c in in_set.items() if c.get("cv_all") is not None and c["names"] == names}
+    if not cells:
+        return out
+    k = len(names)
+    for a in range(k):
+        for b in range(a + 1, k):  # each unordered pair once; the page transposes for swapped axes
+            key = f"{names[a]}|{names[b]}"
+            views: dict[str, Any] = {}
+            for vname in ("basin", "full"):
+                if vname == "basin":
+                    lo = np.array([min(wquant(c["cv_all"][:, i], c["w"], 0.002) for c in cells.values()) for i in (a, b)])
+                    hi = np.array([max(wquant(c["cv_all"][:, i], c["w"], 0.998) for c in cells.values()) for i in (a, b)])
+                    pad = 0.08 * (hi - lo)
+                else:
+                    allcv = np.concatenate([c["cv_all"][:, [a, b]] for c in cells.values()])
+                    lo, hi = np.quantile(allcv, FULL_Q, axis=0), np.quantile(allcv, 1 - FULL_Q, axis=0)
+                    pad = FULL_PAD * (hi - lo)
+                lo, hi = lo - pad, hi + pad
+                if not (np.all(np.isfinite([lo, hi])) and np.all(hi > lo)):
+                    continue
+                ex, ey = np.linspace(lo[0], hi[0], PAIR_NB + 1), np.linspace(lo[1], hi[1], PAIR_NB + 1)
+                vc: dict[str, Any] = {}
+                for m, c in cells.items():
+                    x, y, w = c["cv_all"][:, a], c["cv_all"][:, b], c["w"]
+                    h, _, _ = np.histogram2d(x, y, bins=[ex, ey], weights=w)
+                    h2, _, _ = np.histogram2d(x, y, bins=[ex, ey], weights=w * w)
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        f = -np.log(h / h.max())
+                        ne = np.where(h2 > 0, h * h / h2, np.nan)
+                    f[~np.isfinite(f)] = np.nan
+                    vc[m] = {"f": _pack16(f.T, 0.05), "ne": _pack16(ne.T, 1.0),
+                             "inside": round(float(h.sum() / w.sum()), 4)}
+                views[vname] = {"x": [float(lo[0]), float(hi[0])], "y": [float(lo[1]), float(hi[1])], "cells": vc}
+            if views:
+                out[key] = views
+    return out
 
 
 def wquant(x: np.ndarray, w: np.ndarray, q: float) -> float:
@@ -128,7 +226,13 @@ def compute(
     repo_root: Path,
     run_sets: list[RunSet],
     log: Callable[[str], None] = lambda s: print(s, flush=True),
+    pairs_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Per target: the shared and full-extent views and each cell's surfaces.
+
+    ``pairs_out``, when given, receives every pair of stored CVs per target and set (``pair_surfaces``),
+    for the page's free choice of axes.
+    """
     result: dict[str, Any] = {}
     for target in TARGETS:
         cells: dict = {}
@@ -151,7 +255,9 @@ def compute(
             continue
         # One view per target and set: where the reweighted mass of that set's cells lives.
         views: dict[str, dict[str, Any]] = {}
+        views_full: dict[str, dict[str, Any]] = {}
         bins: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        bins_full: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         for rs in run_sets:
             in_set = [c for (sk, _m), c in cells.items() if sk == rs.key]
             if not in_set:
@@ -163,26 +269,28 @@ def compute(
             bins[rs.key] = (np.linspace(lo[0], hi[0], NB + 1), np.linspace(lo[1], hi[1], NB + 1))
             views[rs.key] = {"cv_x": in_set[0]["cv_x"], "cv_y": in_set[0]["cv_y"],
                              "x": [float(lo[0]), float(hi[0])], "y": [float(lo[1]), float(hi[1])]}
+            flo, fhi = full_view(in_set)
+            bins_full[rs.key] = (np.linspace(flo[0], fhi[0], NB + 1), np.linspace(flo[1], fhi[1], NB + 1))
+            views_full[rs.key] = {"cv_x": in_set[0]["cv_x"], "cv_y": in_set[0]["cv_y"],
+                                  "x": [float(flo[0]), float(fhi[0])], "y": [float(flo[1]), float(fhi[1])]}
         latest = views[[rs.key for rs in run_sets if rs.key in views][-1]]
-        entry = {**latest, "nb": NB, "views": views, "cells": {}}
+        entry = {**latest, "nb": NB, "views": views, "views_full": views_full, "cells": {}}
         for (set_key, method), c in cells.items():
-            ex, ey = bins[set_key]
-            h, _, _ = np.histogram2d(c["cv"][:, 0], c["cv"][:, 1], bins=[ex, ey], weights=c["w"])
-            inside = float(h.sum() / c["w"].sum())
-            with np.errstate(divide="ignore"):
-                f = -np.log(h / h.max())  # no smoothing: a bin's estimate comes from its own samples
-            f[~np.isfinite(f) | (f > CAP)] = np.nan
-            # 1-D marginal along x, unsmoothed.
-            hx = h.sum(1)
-            with np.errstate(divide="ignore"):
-                fx = -np.log(hx / hx.max())
-            fx[~np.isfinite(fx)] = np.nan
             entry["cells"].setdefault(set_key, {})[method] = {
-                "round": c["round"], "n": c["n"], "ess": round(c["ess"], 4), "inside": round(inside, 4),
+                "round": c["round"], "n": c["n"], "ess": round(c["ess"], 4),
                 "root": c["root"], "mtime": c["mtime"],
-                # rows are y (top to bottom handled in the page), columns x
-                "f": [[None if np.isnan(v) else round(float(v), 1) for v in f[:, j]] for j in range(NB)],
-                "fx": [None if np.isnan(v) else round(float(v), 2) for v in fx],
+                **surface(c["cv"], c["w"], *bins[set_key], CAP),
+                "full": surface(c["cv"], c["w"], *bins_full[set_key], np.inf),
             }
         result[target] = entry
+        if pairs_out is not None:
+            for rs in run_sets:
+                in_set = {m: c for (sk, m), c in cells.items() if sk == rs.key}
+                names = next((c["names"] for c in in_set.values() if c.get("names")), [])
+                if len(names) >= 2:
+                    ps = pair_surfaces(in_set, names)
+                    if ps:
+                        t_out = pairs_out.setdefault(target, {"nb": PAIR_NB, "cvs": names, "default": [entry["cv_x"], entry["cv_y"]], "sets": {}})
+                        t_out["sets"][rs.key] = ps
+                        log(f"pairs {rs.key:8s} {target:10s} {len(ps)} axis pairs of {names}")
     return result
