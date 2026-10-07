@@ -14,7 +14,9 @@ rounds R (each sample carries its round and the bias it was drawn under):
                   is the rate at which a sampler buys precision; an i.i.d. sampler pays N.
 
 GPU-hours at R come from the Slurm logs' ``MC round N done in Xs`` lines (array logs: every round; campaign
-logs: every 10th, the rest filled with the median). The reference dF_k is the i.i.d. cell's final estimate where
+logs: every 10th, the rest filled with the median), in A100-equivalent hours: almost every round ran on an A100;
+rounds on another GPU type are scaled by the cell's own A100/other median round-time ratio when it ran on both,
+else by the ratio of the same arm across targets (the i.i.d. ConforNet cells that ran on L40S: about 0.7). The reference dF_k is the i.i.d. cell's final estimate where
 it holds at least ``MIN_REF`` samples in basin k after burn-in; a cell has converged on dF_k at the GPU-hours
 after which its estimate stays within ``TOL`` kBT of it.
 
@@ -47,13 +49,19 @@ TOL = 0.5  # kBT
 N_POINTS = 60
 N_BLOCKS = 20
 N_BOOT = 300
+FACTORS: dict[str, dict[str, float]] = {}
 _ROUND_RE = re.compile(r"OneOPES MC round (\d+) done in ([0-9.]+)s")
 _OUTPUT_RE = re.compile(r"OUTPUT=(\S+)")
 
 
 # ------------------------------------------------------------------------------------------- timing
-def _log_index() -> list[tuple[str, float, Path]]:
-    """``(OUTPUT path, mtime, file holding the round lines)`` for every array and campaign log."""
+GPU_KIND = {"ga": "A100", "gl": "L40S", "gh": "H200", "gb": "B200"}
+
+
+def _log_index() -> list[dict[str, Any]]:
+    """Every array and campaign log: the OUTPUT it ran, its round times, and the GPU type of its node."""
+    import subprocess
+
     out = []
     for f in list(LOG_DIR.glob("ablation_*.out")) + list(LOG_DIR.glob("campaign_*.out")):
         try:
@@ -61,32 +69,74 @@ def _log_index() -> list[tuple[str, float, Path]]:
         except OSError:
             continue
         m = _OUTPUT_RE.search(head)
-        if not m:
+        j = re.search(r"_(\d+(?:_\d+)?)\.out$", f.name)
+        if not m or not j:
             continue
         src = f.with_suffix(".err") if f.name.startswith("ablation_") else f
-        if src.is_file():
-            out.append((str(Path(m.group(1)).resolve()), src.stat().st_mtime, src))
+        if not src.is_file():
+            continue
+        rounds = []
+        with src.open(errors="replace") as fh:
+            for line in fh:
+                if "done in" in line:
+                    r = _ROUND_RE.search(line)
+                    if r:
+                        rounds.append((int(r.group(1)), float(r.group(2))))
+        out.append({"output": str(Path(m.group(1)).resolve()), "mtime": src.stat().st_mtime, "job": j.group(1),
+                    "rounds": rounds, "gpu": "?"})
+    ids = sorted({x["job"] for x in out})
+    node: dict[str, str] = {}
+    for i in range(0, len(ids), 200):
+        r = subprocess.run(["sacct", "-j", ",".join(ids[i:i + 200]), "-X", "-n", "-P", "-o", "JobID,NodeList"],
+                           capture_output=True, text=True, timeout=300)
+        for line in r.stdout.splitlines():
+            if "|" in line:
+                a, b = line.split("|", 1)
+                node[a] = b
+    for x in out:
+        x["gpu"] = GPU_KIND.get(node.get(x["job"], "")[:2], "?")
     return out
 
 
-def round_seconds(index: list[tuple[str, float, Path]], cell: Path, until: float | None) -> dict[int, float]:
-    """``round -> seconds`` for the run that wrote ``cell``; a log that starts at round 1 restarts the record."""
+def gpu_factors(index: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """``cell output -> {gpu type: A100-equivalent factor}``: own ratio if the cell ran on both, else the arm's."""
+    from collections import defaultdict
+
+    med: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for x in index:
+        med[x["output"]][x["gpu"]] += [t for _, t in x["rounds"]]
+    arm: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for cell, d in med.items():
+        for g, ts in d.items():
+            if ts:
+                arm[Path(cell).name][g].append(float(np.median(ts)))
+    out: dict[str, dict[str, float]] = {}
+    for cell, d in med.items():
+        out[cell] = {"A100": 1.0}
+        for g, ts in d.items():
+            if g == "A100" or not ts:
+                continue
+            if d.get("A100"):
+                out[cell][g] = float(np.median(d["A100"]) / np.median(ts))
+            elif arm[Path(cell).name].get("A100") and arm[Path(cell).name].get(g):
+                out[cell][g] = float(np.median(arm[Path(cell).name]["A100"]) / np.median(arm[Path(cell).name][g]))
+            else:
+                out[cell][g] = 1.0
+    return out
+
+
+def round_seconds(index: list[dict[str, Any]], cell: Path, until: float | None,
+                  factors: dict[str, dict[str, float]] | None = None) -> dict[int, float]:
+    """A100-equivalent ``round -> seconds`` for the run that wrote ``cell``; a log starting at round 1 restarts it."""
     want = str(cell.resolve())
+    fac = (factors or {}).get(want, {})
     times: dict[int, float] = {}
-    for _, _, src in sorted((x for x in index if x[0] == want and (until is None or x[1] <= until)), key=lambda x: x[1]):
-        first = True
-        with src.open(errors="replace") as fh:
-            for line in fh:
-                if "done in" not in line:
-                    continue
-                m = _ROUND_RE.search(line)
-                if not m:
-                    continue
-                r = int(m.group(1))
-                if first and r <= 10:
-                    times.clear()
-                first = False
-                times[r] = float(m.group(2))
+    for x in sorted((x for x in index if x["output"] == want and (until is None or x["mtime"] <= until)), key=lambda x: x["mtime"]):
+        f = fac.get(x["gpu"], 1.0)
+        for i, (r, t) in enumerate(x["rounds"]):
+            if i == 0 and r <= 10:
+                times.clear()
+            times[r] = t * f
     return times
 
 
@@ -176,7 +226,7 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
     lab, flat = basin_of(d["cv"], d["names"], T)
     r_now = int(step.max())
     rounds = np.unique(np.linspace(max(1, r_now // N_POINTS), r_now, N_POINTS).astype(int))
-    times = round_seconds(index, cell if until is None else Path(str(cell).replace("_barrier250", "")), until)
+    times = round_seconds(index, cell if until is None else Path(str(cell).replace("_barrier250", "")), until, FACTORS)
     gh, med_s = gpu_hours(times, rounds)
     # exploration: first round each in-basin bin and each basin was reached (all samples, no burn-in)
     nb = int(T["nb"])
@@ -217,8 +267,11 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
     w = np.exp(raw[m] - raw[m].max())
     p_now = populations(w, lab[m], nbas) / w.sum()
     var = np.nanvar(block_boot(w, lab[m], step[m], nbas, 7), axis=0)
-    n_eff = [float(p * (1 - p) / v) if v > 0 and 0 < p < 1 else None for p, v in zip(p_now, var)]
     n_basin = [int((lab[m] == k).sum()) for k in range(1, nbas + 1)]
+    # an effective count needs the basin to be sampled: below 10 samples the bootstrap variance is ~0 and meaningless
+    # ... and a weight: a basin holding samples but ~0 reweighted population (p ~ 1e-10) has var ~ 0 as well
+    n_eff = [float(p * (1 - p) / v) if v > 0 and min(p, 1 - p) > 1e-4 and nb_k >= 10 else None
+             for p, v, nb_k in zip(p_now, var, n_basin)]
     return {
         "target": target, "method": method, "cell": str(cell), "dump": str(d["dump"]), "round_now": r_now,
         "n_logged_rounds": len(times), "median_round_s": med_s, "gpu_hours_now": float(gh[-1]) if gh.size else None,
@@ -247,11 +300,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--set", default="af3")
+    ap.add_argument("--selection", type=Path, default=SEL)
     args = ap.parse_args()
-    sel = json.loads(SEL.read_text())
+    sel = json.loads(args.selection.read_text())
     rs = [r for r in load_run_sets() if r.key == args.set][0]
     roots = [Path(r) if Path(r).is_absolute() else _REPO / r for r in rs.ablation_roots] + [Path(a) for a in ARCHIVE_ROOTS]
     index = _log_index()
+    FACTORS.update(gpu_factors(index))
     OUT.mkdir(parents=True, exist_ok=True)
     summary = {}
     for t, T in sel.items():

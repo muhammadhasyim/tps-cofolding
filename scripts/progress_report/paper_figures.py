@@ -235,9 +235,20 @@ def fig_composite(d: dict, comp: dict, out: Path) -> dict:
     return {"shown": f"{t0}/{m0}", "rows": rows}
 
 
+#: Rows of the basin figure: targets whose extended map resolves more than one basin, one per kind of motion.
+BASIN_ROWS = ("mek1", "cryptic", "PF0708", "mdfA")
+#: What each basin is, from the structures (outputs/analysis/basin_structures, compare_eftu_states.py).
+BASIN_NAMES = {
+    ("mek1", 1): "crystal pose", ("mek1", 2): "ring flipped", ("mek1", 3): "second pose (1.9 Å)",
+    ("cryptic", 1): "GTP-like form", ("cryptic", 2): "open GDP form (1TUI, 1.6 Å)",
+    ("PF0708", 1): "main state", ("PF0708", 2): "one bundle end opened",
+    ("mdfA", 1): "reference state 1 (1.1 Å)", ("mdfA", 2): "reference state 2 (1.1 Å)",
+}
+
+
 def fig_basins(d: dict, img_dir: Path, out: Path) -> dict:
     B = d["basins"]["targets"]
-    pick = [t for t in ("mek1", "1a9u", "PF0708", "mdfA") if t in B]
+    pick = [t for t in BASIN_ROWS if t in B]
     ncol = 1 + max(len(B[t]["basins"]) for t in pick)
     fig, axes = plt.subplots(len(pick), ncol, figsize=(6.75, 1.62 * len(pick)), squeeze=False)
     bcol = ["#1f5c7a", "#b57a00", "#c0392b", "#5b2a86"]
@@ -271,7 +282,8 @@ def fig_basins(d: dict, img_dir: Path, out: Path) -> dict:
             g = b.get("geo") or {}
             pop = b["pop"]
             ptxt = "<0.01" if pop < 1e-4 else f"{100 * pop:.{2 if pop < 0.01 else 1}f}"
-            ax.set_title(f"basin {bi + 1}: {ptxt}% · {b['n_structures']} structures",
+            what = BASIN_NAMES.get((t, bi + 1))
+            ax.set_title(f"basin {bi + 1}{': ' + what if what else ''}\n{ptxt}% · {b['n_structures']} structures",
                          fontsize=5.4, color=bcol[bi % 4], pad=2)
             info[t].append({"pop": pop, "n": b["n_structures"], "n_moved": g.get("n_moved"), "max_disp": g.get("max_disp"),
                             "by_method": b.get("by_method")})
@@ -454,13 +466,253 @@ def tab_composite(rows: dict, out: Path) -> None:
     (out / "tab_composite.tex").write_text("\n".join(lines) + "\n")
 
 
+# ------------------------------------------------------------------------------- convergence vs compute
+#: Two-basin targets drawn in full; every multi-basin target with an i.i.d. reference enters the summaries.
+CONV_ROWS = ("mek1", "TSIB_1728", "mdfA", "cryptic")
+
+
+def _interp(x: list, y: list, at: float) -> float | None:
+    pts = [(a, b) for a, b in zip(x, y) if a is not None and b is not None]
+    if not pts or at < pts[0][0]:
+        return None
+    xs, ys = zip(*pts)
+    return float(np.interp(at, xs, ys))
+
+
+def fig_convergence(conv_dir: Path, out: Path) -> dict:
+    """Exploration (basin-map coverage) and convergence (dF to basin 2) against A100-equivalent GPU-hours."""
+    docs = {f.stem: json.loads(f.read_text()) for f in sorted(conv_dir.glob("*.json")) if f.stem != "summary"}
+    docs = {t: D for t, D in docs.items() if D["cells"]}
+    rows = [t for t in CONV_ROWS if t in docs]
+    fig = plt.figure(figsize=(6.75, 1.55 * len(rows) + 1.75))
+    gs = fig.add_gridspec(len(rows) + 1, 6, height_ratios=[1] * len(rows) + [1.15], hspace=0.62, wspace=1.1)
+    info: dict = {"targets": {}}
+    for i, t in enumerate(rows):
+        D = docs[t]
+        axc, axd = fig.add_subplot(gs[i, 0:3]), fig.add_subplot(gs[i, 3:6])
+        ref = D["ref"].get("2")
+        for m in METHODS:
+            c = D["cells"].get(m)
+            if c is None:
+                continue
+            x = c["gpu_hours"]
+            axc.plot(x, c["coverage"], color=MCOL[m], lw=0.9, label=MNAME[m])
+            y, lo, hi = c["dF"]["2"], c["dF_lo"]["2"], c["dF_hi"]["2"]
+            ok = [k for k in range(len(x)) if y[k] is not None]
+            if ok:
+                axd.plot([x[k] for k in ok], [y[k] for k in ok], color=MCOL[m], lw=0.9)
+                band = [k for k in ok if lo[k] is not None and hi[k] is not None]
+                if band:
+                    axd.fill_between([x[k] for k in band], [lo[k] for k in band], [hi[k] for k in band], color=MCOL[m], alpha=0.15, lw=0)
+            fb = c["first_basin_gpu_h"][1] if len(c["first_basin_gpu_h"]) > 1 else None
+            if fb is not None:
+                axc.plot([fb], [0.02], marker="v", color=MCOL[m], ms=3, clip_on=False)
+        if ref:
+            axd.axhspan(ref["dF"] - 0.5, ref["dF"] + 0.5, color="0.85", lw=0, zorder=0)
+            axd.axhline(ref["dF"], color="0.35", lw=0.6, ls="--", zorder=0.5)
+            axd.set_ylim(max(-1.0, ref["dF"] - 4.0), ref["dF"] + 8.0)  # transients above are clipped, not dropped
+        else:
+            axd.text(0.02, 0.92, "no i.i.d. reference: the unbiased cell never reaches basin 2", transform=axd.transAxes,
+                     fontsize=4.8, va="top")
+        axc.set_ylim(0, 1)
+        axc.set_ylabel(f"{tname(t)}\ncoverage", fontsize=6)
+        axd.set_ylabel(r"$\Delta F_{2}$ ($k_BT$)", fontsize=6)
+        for a in (axc, axd):
+            a.tick_params(labelsize=5.2, length=1.5)
+            a.set_xscale("log")
+            if i == len(rows) - 1:
+                a.set_xlabel("A100-equivalent GPU-hours", fontsize=6)
+        if i == 0:
+            axc.set_title("exploration: share of the basin map visited", fontsize=6.4)
+            axd.set_title(r"convergence: $\Delta F$ to basin 2 (band: i.i.d. reference $\pm$0.5 $k_BT$)", fontsize=6.4)
+        info["targets"][t] = {"ref": ref, "pop": D["pop"]}
+    # summaries over every multi-basin target with a reference
+    summ = [t for t, D in docs.items() if D["ref"].get("2")]
+    allt = list(docs)
+    ax1, ax2, ax3 = (fig.add_subplot(gs[len(rows), 2 * k:2 * k + 2]) for k in range(3))
+    xs = {m: j for j, m in enumerate(METHODS)}
+    cov_at, neff, tconv = {m: [] for m in METHODS}, {m: [] for m in METHODS}, {m: [] for m in METHODS}
+    for t in allt:
+        D = docs[t]
+        budget = min(c["gpu_hours"][-1] for c in D["cells"].values() if c["gpu_hours"])
+        for m, c in D["cells"].items():
+            v = _interp(c["gpu_hours"], c["coverage"], budget)
+            if v is not None:
+                cov_at[m].append((t, v))
+            if t not in summ:
+                continue
+            if len(c["n_eff_per_gpu_h"]) > 1 and c["n_eff_per_gpu_h"][1]:
+                neff[m].append((t, c["n_eff_per_gpu_h"][1]))
+            tconv[m].append((t, c["t_conv"].get("2"), c["gpu_hours"][-1]))
+    rng = np.random.default_rng(0)
+    for m in METHODS:
+        jit = lambda n: xs[m] + rng.uniform(-0.18, 0.18, n)  # noqa: E731
+        if cov_at[m]:
+            v = [b for _, b in cov_at[m]]
+            ax1.scatter(jit(len(v)), v, s=6, color=MCOL[m], lw=0)
+            ax1.plot([xs[m] - 0.3, xs[m] + 0.3], [np.median(v)] * 2, color=MCOL[m], lw=1.2)
+        if neff[m]:
+            v = [b for _, b in neff[m]]
+            ax2.scatter(jit(len(v)), v, s=6, color=MCOL[m], lw=0)
+            ax2.plot([xs[m] - 0.3, xs[m] + 0.3], [np.median(v)] * 2, color=MCOL[m], lw=1.2)
+        done = [a for _, a, _ in tconv[m] if a is not None]
+        never = [b for _, a, b in tconv[m] if a is None]
+        if done:
+            ax3.scatter(jit(len(done)), done, s=6, color=MCOL[m], lw=0)
+        if never:
+            ax3.scatter(jit(len(never)), never, s=9, marker="^", facecolors="none", edgecolors=MCOL[m], lw=0.6)
+    ax1.set_ylabel("coverage at equal budget", fontsize=6)
+    ax2.set_ylabel("effective samples of $p_2$\nper GPU-hour", fontsize=6)
+    ax2.set_yscale("log")
+    ax3.set_ylabel(r"GPU-hours to $|\Delta F_2-\mathrm{ref}|\leq0.5$", fontsize=6)
+    ax3.set_yscale("log")
+    for a in (ax1, ax2, ax3):
+        a.set_xticks(range(len(METHODS)))
+        a.set_xticklabels([MNAME[m].replace("Composite ", "Comp. ").replace("OPES ", "") for m in METHODS], rotation=40, ha="right", fontsize=5)
+        a.tick_params(labelsize=5.2, length=1.5)
+    ax3.text(0.98, 0.02, "△ not converged (at run length)", transform=ax3.transAxes, fontsize=4.6, ha="right", va="bottom")
+    handles = [plt.Line2D([], [], color=MCOL[m], lw=1.2, label=MNAME[m]) for m in METHODS]
+    fig.legend(handles=handles, loc="upper center", ncol=5, fontsize=5.6, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.subplots_adjust(left=0.08, right=0.99, top=0.925, bottom=0.09)
+    fig.savefig(out / "fig_convergence.pdf"); plt.close(fig)
+    info["summary"] = {"targets": summ, "coverage_targets": allt,
+                       "coverage_at_budget": {m: v for m, v in cov_at.items()},
+                       "n_eff_per_gpu_h": {m: v for m, v in neff.items()},
+                       "t_conv": {m: v for m, v in tconv.items()}}
+    return info
+
+
+def _pareto(points: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    """Non-dominated points when both coordinates are to be maximised, ordered by the first."""
+    front = [a for a in points if not any(b[0] >= a[0] and b[1] >= a[1] and (b[0] > a[0] or b[1] > a[1]) for b in points)]
+    return sorted(front, key=lambda a: a[0])
+
+
+def fig_pareto(conv_dir: Path, out: Path) -> dict:
+    """Exploration against precision: one point per method and target, the non-dominated ones joined.
+
+    x: share of the basin map visited at the target's equal budget (the shortest cell's GPU-hours).
+    y: effective independent samples of the basin-2 population per A100-equivalent GPU-hour.
+    Last panel: every method against i.i.d. on the same target (coverage gain, precision ratio), with medians.
+    """
+    docs = {f.stem: json.loads(f.read_text()) for f in sorted(conv_dir.glob("*.json")) if f.stem != "summary"}
+    targets = [t for t, D in docs.items() if D["ref"].get("2") and "iid" in D["cells"]]
+    n = len(targets) + 1
+    ncol = 4
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(6.75, 1.6 * nrow + 0.35), squeeze=False)
+    info: dict = {}
+    rel: dict[str, list[tuple[float, float]]] = {m: [] for m in METHODS if m != "iid"}
+    for i, t in enumerate(targets):
+        ax = axes[i // ncol][i % ncol]
+        D = docs[t]
+        budget = min(c["gpu_hours"][-1] for c in D["cells"].values() if c["gpu_hours"])
+        pts = []
+        for m, c in D["cells"].items():
+            cov = _interp(c["gpu_hours"], c["coverage"], budget)
+            ne = c["n_eff_per_gpu_h"][1] if len(c["n_eff_per_gpu_h"]) > 1 else None
+            if cov is None or not ne:
+                continue
+            pts.append((cov, ne, m))
+            ax.scatter([cov], [ne], s=14, color=MCOL[m], zorder=3, lw=0)
+        front = _pareto(pts)
+        if len(front) > 1:
+            ax.plot([a[0] for a in front], [a[1] for a in front], color="0.4", lw=0.7, ls="-", zorder=2)
+        for a in front:
+            ax.scatter([a[0]], [a[1]], s=26, facecolors="none", edgecolors="0.2", lw=0.6, zorder=4)
+        ax.set_yscale("log")
+        ax.set_title(f"{tname(t)} · {budget:.0f} GPU-h", fontsize=5.8)
+        ax.tick_params(labelsize=5, length=1.5)
+        base = next((a for a in pts if a[2] == "iid"), None)
+        if base:
+            for cov, ne, m in pts:
+                if m != "iid":
+                    rel[m].append((cov - base[0], ne / base[1]))
+        info[t] = {"budget": budget, "points": pts, "front": [a[2] for a in front]}
+        if i % ncol == 0:
+            ax.set_ylabel("eff. samples of $p_2$ / GPU-h", fontsize=5.6)
+        ax.set_xlabel("coverage at budget", fontsize=5.6)
+    ax = axes[(n - 1) // ncol][(n - 1) % ncol]
+    for m, v in rel.items():
+        if not v:
+            continue
+        x, y = zip(*v)
+        ax.scatter(x, y, s=9, color=MCOL[m], lw=0, alpha=0.75)
+        ax.scatter([np.median(x)], [np.median(y)], s=40, color=MCOL[m], marker="D", edgecolors="k", lw=0.5, zorder=4)
+    ax.scatter([0], [1], s=40, color=MCOL["iid"], marker="D", edgecolors="k", lw=0.5, zorder=5)
+    ax.axhline(1, color="0.6", lw=0.5, ls=":")
+    ax.axvline(0, color="0.6", lw=0.5, ls=":")
+    ax.set_yscale("log")
+    ax.set_title("all targets vs i.i.d. (◆ median)", fontsize=5.8)
+    ax.set_xlabel("coverage gain over i.i.d.", fontsize=5.6)
+    ax.set_ylabel("precision rate / i.i.d.", fontsize=5.6)
+    ax.tick_params(labelsize=5, length=1.5)
+    for k in range(n, nrow * ncol):
+        axes[k // ncol][k % ncol].axis("off")
+    handles = [plt.Line2D([], [], marker="o", ls="", color=MCOL[m], label=MNAME[m], ms=4) for m in METHODS]
+    handles.append(plt.Line2D([], [], marker="o", ls="-", color="0.4", mfc="none", mec="0.2", label="Pareto front", ms=5, lw=0.7))
+    fig.legend(handles=handles, loc="upper center", ncol=6, fontsize=5.4, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.subplots_adjust(left=0.08, right=0.99, top=1 - 0.42 / (1.6 * nrow + 0.35), bottom=0.09, wspace=0.42, hspace=0.62)
+    fig.savefig(out / "fig_pareto.pdf"); plt.close(fig)
+    info["relative_to_iid"] = {m: {"n": len(v), "median_coverage_gain": float(np.median([a for a, _ in v])) if v else None,
+                                   "median_precision_ratio": float(np.median([b for _, b in v])) if v else None}
+                               for m, v in rel.items()}
+    return info
+
+
+def tab_convergence(conv_dir: Path, out: Path) -> None:
+    """Per target and method: coverage, basins found, first visit of basin 2, time to converge, n_eff/GPU-h."""
+    docs = {f.stem: json.loads(f.read_text()) for f in sorted(conv_dir.glob("*.json")) if f.stem != "summary"}
+    fmt = lambda v, d=1: "--" if v is None else f"{v:.{d}f}"  # noqa: E731
+    lines = [r"\begin{tabular}{llrrrrrr}", r"\toprule",
+             r"Target & Method & GPU-h & Coverage & Basins & First $B_2$ (GPU-h) & Conv. (GPU-h) & $n_\mathrm{eff}(p_2)$/GPU-h \\",
+             r"\midrule"]
+    for t, D in docs.items():
+        ref = D["ref"].get("2")
+        first = True
+        for m in METHODS:
+            c = D["cells"].get(m)
+            if c is None:
+                continue
+            tc = c["t_conv"].get("2") if ref else None
+            fb = c["first_basin_gpu_h"][1] if len(c["first_basin_gpu_h"]) > 1 else None
+            ne = c["n_eff_per_gpu_h"][1] if len(c["n_eff_per_gpu_h"]) > 1 else None
+            name = TNAME.get(t, t.replace("_", "\\_")) if first else ""
+            lines.append(f"{name} & {MNAME[m]} & {fmt(c['gpu_hours'][-1])} & {fmt(c['coverage'][-1], 2)} & "
+                         f"{c['basins_found'][-1]}/{D['n_basins']} & {fmt(fb)} & "
+                         f"{'--' if not ref else ('n.c.' if tc is None else fmt(tc))} & {fmt(ne, 0)} \\\\")
+            first = False
+        lines.append(r"\midrule")
+    lines[-1] = r"\bottomrule"
+    lines.append(r"\end{tabular}")
+    (out / "tab_convergence.tex").write_text("\n".join(lines) + "\n")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--build", type=Path, required=True, help="progress page out-dir (data.json, composite_fes.json)")
     ap.add_argument("--images", type=Path, default=Path("outputs/analysis/basin_structures/images"))
+    ap.add_argument("--basins", type=Path, default=None,
+                    help="basins.json from basin_structures.py assemble; overrides the build's copy")
+    ap.add_argument("--convergence", type=Path, default=Path("outputs/analysis/convergence_basins"),
+                    help="convergence_basins.py output (fig_convergence.pdf, tab_convergence.tex)")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--preview", action="store_true", help="also write a PNG next to every PDF")
     a = ap.parse_args()
+    if a.preview:
+        from matplotlib.figure import Figure
+
+        _save = Figure.savefig
+
+        def _with_png(self, fname, *args, **kw):
+            _save(self, fname, *args, **kw)
+            if str(fname).endswith(".pdf"):
+                _save(self, str(fname)[:-4] + ".png", dpi=110)
+
+        Figure.savefig = _with_png
     d = json.loads((a.build / "data.json").read_text())
+    if a.basins is not None:
+        d["basins"] = json.loads(a.basins.read_text())
     comp = d.get("fes_comp") or json.loads((a.build / "composite_fes.json").read_text())
     a.out.mkdir(parents=True, exist_ok=True)
     nums = {"snapshot": d["snapshot"], "status": fig_status(d, a.out)}
@@ -468,6 +720,10 @@ def main() -> None:
     nums["confornet"] = fes_grid(d, OF3P, a.out, "fig_confornet_fes.pdf", 6.75)
     nums["composite"] = fig_composite(d, comp, a.out)
     nums["basins"] = fig_basins(d, a.images, a.out)
+    if a.convergence.is_dir() and any(a.convergence.glob("*.json")):
+        nums["convergence"] = fig_convergence(a.convergence, a.out)
+        nums["pareto"] = fig_pareto(a.convergence, a.out)
+        tab_convergence(a.convergence, a.out)
     rungs_path = a.build / "fes_rungs.json"
     if rungs_path.is_file():
         nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out)
