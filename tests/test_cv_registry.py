@@ -293,3 +293,48 @@ def test_build_cv_rmsd_to_state_kabsch_nm_scale() -> None:
     out = cv_fn(mobile)
     assert out.shape == ()
     assert float(out.item()) < 1e-4
+
+
+def test_rmsd_to_state_superposes_on_the_align_mask_and_reads_the_measure_mask() -> None:
+    """A state CV can superpose on a rigid core and measure a moving segment."""
+    rng = np.random.default_rng(5)
+    ref = torch.as_tensor(rng.normal(size=(50, 3)) * 8.0)
+    core = torch.zeros(50, dtype=torch.bool)
+    core[:35] = True
+    segment = ~core
+    theta = 0.6
+    rot = torch.tensor(
+        [[np.cos(theta), -np.sin(theta), 0.0], [np.sin(theta), np.cos(theta), 0.0], [0.0, 0.0, 1.0]],
+        dtype=ref.dtype,
+    )
+    mobile = ref @ rot.T + torch.tensor([4.0, 1.0, -2.0], dtype=ref.dtype)
+    mobile[segment] += torch.tensor([2.0, 0.0, 0.0], dtype=ref.dtype) @ rot.T
+    cv_fn = build_cv(
+        "rmsd_to_S",
+        reference_states={"S": (ref, None)},
+        reference_state_selections={"S": (core, segment)},
+    )
+    assert float(cv_fn(mobile)) == pytest.approx(2.0, abs=1e-6)
+    # Without the selection the segment pulls the fit and the reading is diluted.
+    plain = build_cv("rmsd_to_S", reference_states={"S": (ref, None)})
+    assert float(plain(mobile)) < 2.0
+
+
+def test_rmsd_to_state_selection_respects_the_reference_resolved_mask() -> None:
+    """Unresolved reference atoms stay out of both the fit and the reading."""
+    rng = np.random.default_rng(6)
+    ref = torch.as_tensor(rng.normal(size=(40, 3)) * 8.0)
+    resolved = torch.ones(40, dtype=torch.bool)
+    resolved[3] = False
+    resolved[38] = False
+    ref[~resolved] = 0.0
+    core = torch.zeros(40, dtype=torch.bool)
+    core[:30] = True
+    mobile = ref.clone()
+    mobile[~resolved] = 50.0  # the model puts the unresolved atoms somewhere real
+    cv_fn = build_cv(
+        "rmsd_to_S",
+        reference_states={"S": (ref, resolved)},
+        reference_state_selections={"S": (core, ~core)},
+    )
+    assert float(cv_fn(mobile)) < 1e-6

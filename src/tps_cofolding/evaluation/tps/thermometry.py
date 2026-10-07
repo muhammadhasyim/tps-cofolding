@@ -527,6 +527,11 @@ def medoid_index(structures: torch.Tensor, *, chunk: int = 16) -> int:
     return int(torch.argmin(drmsd_sq.sqrt().mean(dim=1)))
 
 
+#: A listed pair whose base variance exceeds the median pair's by this factor is
+#: a contact, not a bond, and is left out of the pair-distance reading.
+SPURIOUS_PAIR = 10.0
+
+
 def bonded_pairs(
     reference: torch.Tensor,
     *,
@@ -571,10 +576,15 @@ def pair_distance_variance_ratio(
     hot: torch.Tensor,
     pairs: torch.Tensor,
 ) -> float:
-    """Hot-over-base variance of the listed pair distances, summed over pairs.
+    """Hot-over-base variance of the listed pair distances: the median over pairs.
 
     For bonds and 1-3 pairs this is the temperature of the stiffest modes a
-    structure has, read without a force field.
+    structure has, read without a force field. A pair that sits within the
+    bond cutoff in the reference but is no bond (a contact of two flexible
+    atoms) has a distance variance thousands of times a bond's and would set
+    a summed ratio by itself; pairs whose base variance is more than
+    ``SPURIOUS_PAIR`` times the median are left out, and the ratio is the
+    median of the per-pair ratios.
     """
     if int(pairs.shape[0]) == 0:
         return float("nan")
@@ -582,6 +592,12 @@ def pair_distance_variance_ratio(
     def _variance(structures: torch.Tensor) -> torch.Tensor:
         x = structures.to(dtype=torch.float64)
         length = (x[:, pairs[:, 0]] - x[:, pairs[:, 1]]).norm(dim=-1)
-        return length.var(dim=0, unbiased=True).sum()
+        return length.var(dim=0, unbiased=True)
 
-    return float(_variance(hot) / _variance(base).clamp(min=1e-300))
+    var_base = _variance(base)
+    var_hot = _variance(hot)
+    keep = var_base <= SPURIOUS_PAIR * var_base.median()
+    keep &= var_base > 0.0
+    if int(keep.sum()) == 0:
+        return float("nan")
+    return float((var_hot[keep] / var_base[keep]).median())

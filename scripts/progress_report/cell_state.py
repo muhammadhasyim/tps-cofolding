@@ -17,6 +17,14 @@ from scripts.progress_report.common import (
     set_started,
 )
 
+#: A cell that stopped before round 25 counts as "stopped early" this long; after that it is just stopped.
+EARLY_MAX_AGE_MIN = 12 * 60
+
+
+def _array_index(target: str, method: str) -> int:
+    """Index of a cell in the ablation launcher array (``scripts/ablation_matrix.decode_cell``)."""
+    return TARGETS.index(target) * len(METHODS) + METHODS.index(method)
+
 
 def _step_of(name: str) -> int | None:
     try:
@@ -52,7 +60,7 @@ def read_samplers(ckpt_dir: Path) -> dict[str, Any] | None:
 
 
 def classify(rec: dict[str, Any], frozen: bool) -> str:
-    """One of none, done, archived, running, early, stopped (the page colours its pills by it)."""
+    """One of none, done, archived, running, early, stopped (the page colours its pills by it); set_state adds queue and requeue."""
     if not rec.get("exists"):
         return "none"
     if rec.get("status") == "done":
@@ -62,9 +70,31 @@ def classify(rec: dict[str, Any], frozen: bool) -> str:
     age = rec.get("age_min")
     if age is not None and age <= RUNNING_MAX_AGE_MIN:
         return "running"
-    if (rec.get("round") or 0) < 25:
+    # A job that died young is worth a look; one dead for longer is superseded.
+    if (rec.get("round") or 0) < 25 and (age is None or age <= EARLY_MAX_AGE_MIN):
         return "early"
     return "stopped"
+
+
+def _pending_array_tasks(job_name: str) -> set[int]:
+    """Array indices of ``job_name`` tasks that are pending in Slurm (empty when squeue is unavailable)."""
+    import os
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["squeue", "-h", "-r", "-u", os.environ.get("USER", ""), "-n", job_name, "-t", "PENDING", "-o", "%K"],
+            capture_output=True, text=True, timeout=20, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    pending: set[int] = set()
+    for tok in out.split():
+        try:
+            pending.add(int(tok))
+        except ValueError:
+            continue
+    return pending
 
 
 def cell_record(cell: Path, now: float) -> dict[str, Any]:
@@ -108,10 +138,27 @@ def _best(records: list[dict[str, Any]]) -> dict[str, Any]:
     return max(live, key=lambda r: (r.get("round") or -1, r.get("checkpoint_round") or -1))
 
 
+def _pending_job_names() -> set[str]:
+    """Names of the user's pending Slurm jobs (empty when squeue is unavailable)."""
+    import os
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["squeue", "-h", "-u", os.environ.get("USER", ""), "-t", "PENDING", "-o", "%j"],
+            capture_output=True, text=True, timeout=20, check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {line.strip() for line in out.splitlines() if line.strip()}
+
+
 def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     out: dict[str, Any] = {"started": set_started(repo_root, rs), "cells": {}, "rnp": {}}
-    for t in TARGETS:
+    pending = _pending_array_tasks(rs.job_name) if rs.job_name else set()
+    names = _pending_job_names() if (rs.cell_job_pattern or rs.rnp_job_pattern) else set()
+    for t in rs.targets or TARGETS:
         for m in METHODS:
             recs = []
             for root in rs.ablation_roots:
@@ -121,6 +168,13 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
                 recs.append(r)
             best = _best(recs)
             best["state"] = classify(best, rs.frozen)
+            waiting = _array_index(t, m) in pending or (
+                rs.cell_job_pattern is not None
+                and rs.cell_job_pattern.format(target=t, method=m) in names
+            )
+            if best["state"] in ("none", "stopped", "early") and waiting:
+                # A cell that ran and has a job pending is requeued; one that never ran is queued.
+                best["state"] = "requeue" if best.get("exists") else "queue"
             out["cells"][f"{t}/{m}"] = best
     if rs.rnp_root:
         for name in RNP_CELLS:
@@ -128,6 +182,12 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
             if r.get("exists"):
                 r["root"] = rs.rnp_root
             r["state"] = classify(r, rs.frozen)
+            if (
+                r["state"] in ("none", "stopped", "early")
+                and rs.rnp_job_pattern is not None
+                and rs.rnp_job_pattern.format(name=name) in names
+            ):
+                r["state"] = "requeue" if r.get("exists") else "queue"
             out["rnp"][name] = r
     return out
 

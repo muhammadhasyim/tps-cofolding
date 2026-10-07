@@ -56,3 +56,18 @@ def test_reference_mask_none_when_fully_mapped() -> None:
     mask_np = np.ones(2, dtype=np.float64)
     mask = _reference_atom_mask_from_npz(coords, mask_np)
     assert mask is None
+
+
+def test_reference_mask_excludes_origin_rows_even_when_they_are_few() -> None:
+    """An unresolved atom is at the origin whatever its share of the structure.
+
+    The kinase references carry 31 such rows out of 3629 (under one percent);
+    left in, they add ~5 A to every rmsd_to_state reading.
+    """
+    coords = np.random.default_rng(0).normal(size=(400, 3)) * 20.0 + 50.0
+    coords[7] = 0.0
+    coords[300] = 0.0
+    mask = _reference_atom_mask_from_npz(coords, np.ones(400))
+    assert mask is not None
+    assert not mask[7] and not mask[300]
+    assert int(mask.sum()) == 398

@@ -110,6 +110,12 @@ STEIN_PROBE = 3.0
 DIRECTION_RUNG_RATIO = 2.0
 #: A band is read on Algorithm 18 only with this many noisy steps in it.
 MIN_NOISY_STEPS = 3
+#: A base-rung mode narrower than this (A^2) is below what the coordinates
+#: resolve (std under ~0.2 A; bf16 inference leaves ~0.05 A of noise on a
+#: 10 A coordinate): its variance ratio is noise over noise, not a temperature.
+AF3_RESOLVED_MODE = 0.05
+#: A Stein probe is judged only with this many samples; fewer are reported.
+STEIN_MIN_SAMPLES = 200
 #: Cell-name tags of a tilt direction, and the direction they stand for.
 AF3_DIRECTION_TAGS = {
     "pv": "prefix_velocity",
@@ -436,23 +442,28 @@ def _af3_soft_modes(
         beta = float(row["beta_scale"])
         if beta > 1.0 or row.get("theory_temperature") is None:
             continue
+        softness = row.get("softness") or [float("inf")] * len(row["variance_ratio"])
         ratios = [
             float(measured) / float(expected)
-            for expected, measured in zip(
-                row["theory_temperature"], row["variance_ratio"], strict=True,
+            for expected, measured, a in zip(
+                row["theory_temperature"], row["variance_ratio"], softness, strict=True,
             )
             if math.isfinite(float(measured)) and math.isfinite(float(expected))
-            and float(expected) > 0.0
+            and float(expected) > 0.0 and float(a) >= AF3_RESOLVED_MODE
         ]
         if ratios:
             readings.append(
-                (abs(median(ratios) - 1.0), f"mode variance, beta {beta:g}, {len(ratios)} modes"),
+                (
+                    abs(median(ratios) - 1.0),
+                    f"mode variance, beta {beta:g}, {len(ratios)} resolved modes",
+                ),
             )
     if not readings:
         return _not_measured(
-            "P2", tolerance, "no structure report with the af3 temperature of each mode",
+            "P2", tolerance, "no structure report with the af3 temperature of a resolved mode",
         )
     stein = False
+    sparse = 0
     model_rows = list((model or {}).get("rungs", []))
     base = next((row for row in model_rows if _is_base(row)), None)
     base_by_sigma = {
@@ -470,6 +481,10 @@ def _af3_soft_modes(
                 continue
             if not base_by_sigma.get(sigma):
                 continue
+            n_samples = probe.get("n_samples")
+            if n_samples is not None and int(n_samples) < STEIN_MIN_SAMPLES:
+                sparse += 1
+                continue
             stein = True
             # Every mode of the noise knob is at ``1 / beta``; a tilt rung heats the
             # modes the probe resolves and leaves the rest, so its reading is a mixture.
@@ -486,6 +501,14 @@ def _af3_soft_modes(
                 ),
             )
     value, where = _worst(readings)
+    if sparse and not stein:
+        # The structures carry the model's per-mode temperature on this
+        # sampler; a Stein probe with too few samples is reported, not judged.
+        return Gate(
+            "P2", value <= tolerance, value, tolerance,
+            f"worst: {where}; {sparse} Stein probe(s) with fewer than "
+            f"{STEIN_MIN_SAMPLES} samples reported only",
+        )
     return _needs_model("P2", value, tolerance, f"worst: {where}", has_model=stein)
 
 

@@ -195,3 +195,35 @@ diagnostics and AMARO energy/force²/Laplacian (1 Hutchinson probe).
 Both released after Boltz-2's cutoff. Jobs: `scripts/slurm/run_oneopes_campaign.slurm`
 under QoS `gpu168` (separate 4-GPU per-user pool; >48 h walltime) on
 `a100_chemistry`, so they do not use the ablation array's `gpu48` slots.
+
+## RMSD CVs against the deposited structure (30 Sep 2026)
+
+Every RMSD the study biases or reports is error to the crystal, superposed on
+the part of the protein that does not move. The rules, after the audit that
+found the mek1, 1a9u, kinase and cryptic surfaces of run sets 1–2 uninterpretable:
+
+- **Unresolved reference atoms never enter a superposition or a reading.** A
+  reference mapped onto the live layout leaves the residues the deposition
+  does not resolve at the origin. `rmsd_to_<state>` masks them whatever their
+  share (`_reference_atom_mask_from_npz`; it used to keep them below 5 %, which
+  added ~5 Å to the kinase readings and 3.4 Å to cryptic-holo), and the pose
+  indexer superposes only on the Cα the reference resolves (36 of mek1's 348
+  Cα were at the origin; `ligand_rmsd` read 5.6 Å for a 0.5 Å pose).
+- **Ligand targets bias `ligand_rmsd_xtal`** (this table), built by
+  `scripts/build_xtal_reference.py` from the deposited mmCIF into
+  `cache/xtal_refs/<name>/reference.npz` and named in `study.xtal.reference`.
+  The builder matches crystal residues to the live sequence per chain at the
+  numbering offset that reproduces the residue names (1A9U's entity starts
+  three residues before the sampled construct). `ligand_rmsd` (all resolved
+  protein Cα, the MDD convention) stays as a dump column for comparison with
+  MD reference surfaces.
+- **State targets superpose on a rigid core and read the moving element**:
+  `study.reference_states[state]` takes `align_residues`, `measure_residues`
+  (live residue numbers, inclusive ranges) and `atoms` (`CA` default,
+  `backbone`, `heavy`). Kinase (Src): core = kinase domain without αC, the
+  DFG..APE activation segment and the C-tail; read αC + activation segment
+  (2SRC vs 1Y57: 7.9 Å there, 1.5 Å on the core). Cryptic (EF-Tu): core = G
+  domain; read the Cα of the residues within 5 Å of aurodox in 1HA3 chain B
+  (apo vs holo 5.2 Å). The table of definitions is `GROUND_TRUTH_CVS` in
+  `scripts/ablation_5x11_campaigns.py`; `scripts/derive_sigma0_from_structure_dumps.py`
+  re-derives the OPES `sigma0` and dump boxes for them from i.i.d. structure dumps.

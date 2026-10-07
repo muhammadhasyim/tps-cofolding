@@ -68,14 +68,44 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
     return p
 
 
-def test_shipped_config_loads_and_lists_three_sets():
+def test_shipped_config_lists_run_set_3_only():
+    """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["archive", "current", "af3"]
-    by = {s.key: s for s in sets}
-    assert len(by["archive"].ablation_roots) == 3 and by["archive"].rnp_root is None
-    assert by["current"].rnp_root == "outputs/rnp_duality"
-    assert by["af3"].ablation_roots == ("outputs/ablation_5x11_af3",) and by["af3"].rnp_root == "outputs/rnp_duality_af3"
-    assert all(s.sampler for s in sets)
+    assert [s.key for s in sets] == ["af3", "of3_vanilla"]
+    af3, vanilla = sets
+    # The vanilla OpenFold3 twins of the ConforNet cells: same targets, no ConforNet affine.
+    assert vanilla.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+    assert vanilla.cell_job_pattern == "ab_{target}_{method}_vanilla" and vanilla.rnp_root is None
+    assert af3.targets == ()
+    # Set 3 runs from the worktree until the branch lands, so its root is listed
+    # both under the main checkout and as the worktree's absolute path.
+    assert "outputs/ablation_5x11_af3" in af3.ablation_roots
+    assert all(r.endswith("outputs/ablation_5x11_af3") for r in af3.ablation_roots)
+    assert af3.rnp_root.endswith("outputs/rnp_duality_af3")
+    assert af3.sampler
+    archived = json.loads(DEFAULT_RUN_SETS.with_name("run_sets_archived.json").read_text())
+    assert [s["key"] for s in archived["sets"]] == ["archive", "current"]
+
+
+def test_page_text_speaks_of_the_one_run_set_only(tmp_path):
+    """No sentence, risk row or template paragraph refers to a run set the page does not show."""
+    repo = tmp_path / "repo"
+    root = "outputs/ablation_5x11_af3"
+    _write_cell(repo, root, "mek1", "iid", "af3", {"align_to_denoised": True, "eta": 1.5})
+    _write_cell(repo, root, "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    cfg = tmp_path / "run_sets.json"
+    cfg.write_text(json.dumps({"sets": [
+        {"key": "af3", "label": "Run set 3 (Algorithm 18)", "ablation_roots": [root], "rnp_root": "outputs/rnp_duality_af3", "sampler": "AF3 Algorithm 18"},
+    ]}))
+    page = bpr.build(repo, load_run_sets(cfg), tmp_path / "out", skip_convergence=True, skip_fes=True)
+    data = _data_of(page)
+    text = " ".join(data["findings"] + data["s2text"] + data["s3text"] + [c for row in data["risks"] for c in row] + [data["pilot"]])
+    html = page.read_text(encoding="utf-8")
+    for stale in ("run set 2", "Run set 2", "set 2 ", "Set 2 ", "sets 1 and 2", "Sets 1 and 2", "earlier run", "other run sets", "three run sets", "29 Sep", "current run"):
+        assert stale not in text, stale
+        assert stale not in html, stale
+    assert any("ConforNet i.i.d." in t for t in data["s2text"])
+    assert check(page) == []
 
 
 def test_only_filter_and_unknown_key(tmp_path):
@@ -220,3 +250,145 @@ def test_merge_convergence_keeps_furthest_root(tmp_path):
     assert rows["mek1", "opes_metad"]["from"] == "a"  # a tie keeps the earlier root
     assert rows["cryptic", "iid"]["from"] == "b"
     assert json.loads((out / "mek1" / "iid.json").read_text())["from"] == "b"
+
+
+def test_a_cell_dead_for_a_day_is_stopped_not_early(tmp_path):
+    """'early' flags a job that died young; one dead since yesterday is superseded."""
+    dead = _write_cell(tmp_path, FIXTURE_ROOT, "1a9u", "composite_metad", round_=7, age_s=30 * 3600)
+    assert cell_state.classify(cell_state.cell_record(dead, time.time()), False) == "stopped"
+
+
+def test_pending_array_tasks_show_as_queued(tmp_path, monkeypatch):
+    """A set whose launcher array has a pending task for a cell shows that cell queued."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "iid")
+    rs = RunSet(key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), job_name="ablation_5x11_af3")
+    # 1a9u/iid is array index 10 (5 methods per target, 1a9u third); kinase/opes_metad is 16.
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: {10, 16} if job_name == "ablation_5x11_af3" else set())
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["1a9u/iid"]["state"] == "queue"
+    assert st["cells"]["kinase/opes_metad"]["state"] == "queue"
+    assert st["cells"]["mek1/iid"]["state"] == "running"
+    assert st["cells"]["cryptic/iid"]["state"] == "none"
+
+
+def test_run_set_log_dirs_are_loaded(tmp_path):
+    p = _config(tmp_path, [{"key": "wt", "label": "w", "ablation_roots": ["/abs/root"], "log_dirs": ["/abs/logs/slurm"], "job_name": "ablation_5x11_af3"}])
+    by = {s.key: s for s in load_run_sets(p)}
+    assert by["wt"].log_dirs == ("/abs/logs/slurm",)
+    assert by["wt"].job_name == "ablation_5x11_af3"
+    assert by["fix"].log_dirs == () and by["fix"].job_name is None
+
+
+def test_pending_jobs_named_per_cell_show_as_queued(tmp_path, monkeypatch):
+    """Composite and Runs N' Poses cells are single jobs named per cell, not array tasks."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "1a9u", "composite_metad", round_=1, age_s=2 * 3600)  # failed first attempt
+    rs = RunSet(
+        key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), rnp_root="outputs/rnp_fixture",
+        cell_job_pattern="ab_{target}_{method}_tilt", rnp_job_pattern="{name}_tilt",
+    )
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: set())
+    monkeypatch.setattr(
+        cell_state, "_pending_job_names",
+        lambda: {"ab_1a9u_composite_metad_tilt", "ab_kinase_composite_explore_tilt", "rnp_8c3u_t9c_tilt"},
+    )
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["1a9u/composite_metad"]["state"] == "requeue"  # it has output from a first attempt
+    assert st["cells"]["kinase/composite_explore"]["state"] == "queue"
+    assert st["cells"]["kinase/composite_metad"]["state"] == "none"
+    assert st["rnp"]["rnp_8c3u_t9c"]["state"] == "queue"
+    assert st["rnp"]["rnp_8a3a_kyr"]["state"] == "none"
+
+
+def test_fes_axes_are_the_bias_cvs_found_by_name_in_the_dump():
+    """A dump whose columns are in another order is read by name; an old dump keeps its own axes."""
+    from scripts.progress_report import fes2d
+
+    stored = ["ligand_rmsd_xtal", "ligand_pocket_dist", "lddt_pli_xtal", "ligand_contacts"]
+    assert fes2d._axes(stored, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 3, "ligand_rmsd_xtal", "ligand_contacts")
+    old = ["ligand_rmsd", "ligand_contacts", "rmsd_to_bound"]
+    assert fes2d._axes(old, ["ligand_rmsd_xtal", "ligand_contacts"]) == (0, 1, "ligand_rmsd", "ligand_contacts")
+
+
+def test_a_stopped_cell_with_a_pending_job_is_requeued_not_merely_queued(tmp_path, monkeypatch):
+    """'queued' is a cell that never ran; a cell that stopped and has a job pending reads 'stopped, requeued'."""
+    from scripts.progress_report.common import RunSet
+
+    _write_cell(tmp_path, FIXTURE_ROOT, "mek1", "iid", round_=1324, age_s=5 * 3600)
+    rs = RunSet(key="fix", label="f", ablation_roots=(FIXTURE_ROOT,), job_name="ablation_5x11_af3")
+    monkeypatch.setattr(cell_state, "_pending_array_tasks", lambda job_name: {5, 10})  # mek1/iid, 1a9u/iid
+    st = cell_state.set_state(tmp_path, rs)
+    assert st["cells"]["mek1/iid"]["state"] == "requeue"
+    assert st["cells"]["mek1/iid"]["round"] == 1324
+    assert st["cells"]["1a9u/iid"]["state"] == "queue"
+
+
+def test_findings_quote_the_methods_that_have_numbers():
+    """A restarted Explore cell must not silence the findings of the methods that do have numbers."""
+    from scripts.progress_report.assemble import findings_text
+
+    cur = {
+        ("mek1", "iid"): {"dF": 1.25, "round_now": 1311},
+        ("mek1", "opes_metad"): {"dF": 1.31, "round_now": 3083},
+        ("mek1", "composite_metad"): {"dF": 1.02, "round_now": 750},
+    }
+    resolved = {
+        ("mek1", "af3", "iid"): {2: (1943, 4.7), 3: (1288, 3.9)},
+        ("mek1", "af3", "opes_metad"): {2: (2470, 20.6), 3: (1453, 17.2)},
+        ("mek1", "af3", "composite_metad"): {2: (463, 10.0), 3: (73, 5.9)},
+    }
+    fes = {"mek1": {"cells": {"af3": {
+        "iid": {"ess_total": 116416.0}, "opes_metad": {"ess_total": 124587.3}, "composite_metad": {"ess_total": 7162.2},
+    }}}}
+    out = findings_text(cur, fes, resolved, "af3")
+    text = " ".join(out)
+    assert "1.25 kBT (i.i.d.)" in text and "1.31 kBT (OPES MetaD)" in text and "1.02 kBT (Composite MetaD, round 750)" in text
+    assert "1943 bins up to 4.7 kBT (i.i.d.)" in text and "2470 bins up to 20.6 kBT (OPES MetaD)" in text
+    assert "116,416 (i.i.d.)" in text and "7,162 (Composite MetaD)" in text
+    assert "Explore" not in text
+    assert findings_text({}, {}, {}, "af3") == []
+
+
+def test_a_set_restricted_to_targets_reports_only_those_cells(tmp_path, monkeypatch):
+    """The vanilla OpenFold3 twins exist for the six ConforNet targets only."""
+    import scripts.progress_report.cell_state as cs
+
+    repo = tmp_path / "repo"
+    _write_cell(repo, "outputs/main", "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    _write_cell(repo, "outputs/vanilla", "PF0708", "iid", "af3", {"align_to_denoised": False, "eta": 1.5})
+    cfg = tmp_path / "run_sets.json"
+    cfg.write_text(json.dumps({"sets": [
+        {"key": "af3", "label": "Run set 3", "ablation_roots": ["outputs/main"], "sampler": "AF3 Algorithm 18"},
+        {"key": "of3_vanilla", "label": "Vanilla OpenFold3 twins", "ablation_roots": ["outputs/vanilla"], "sampler": "AF3 Algorithm 18",
+         "targets": ["PF0708", "mdfA"], "cell_job_pattern": "ab_{target}_{method}_vanilla", "of3p_label": "vanilla OpenFold3"},
+    ]}))
+    monkeypatch.setattr(cs, "_pending_job_names", lambda: {"ab_mdfA_iid_vanilla", "ab_mek1_iid_vanilla"})
+    page = bpr.build(repo, load_run_sets(cfg), tmp_path / "out", skip_convergence=True, skip_fes=True)
+    data = _data_of(page)
+    cells = data["cells"]["of3_vanilla"]
+    assert sorted({k.split("/")[0] for k in cells}) == ["PF0708", "mdfA"]
+    assert cells["PF0708/iid"]["state"] == "running" and cells["mdfA/iid"]["state"] == "queue"
+    meta = {s["key"]: s for s in data["sets"]}["of3_vanilla"]
+    assert meta["targets"] == ["PF0708", "mdfA"] and meta["of3p_label"] == "vanilla OpenFold3"
+    twin = [t for t in data["s2text"] if "Vanilla OpenFold3 twins" in t]
+    assert len(twin) == 1 and "1 running" in twin[0] and "1 queued" in twin[0]
+    # methods never submitted for the twin set are not counted as cells
+    assert "Of 2 submitted cells" in twin[0]
+    assert check(page) == []
+
+
+def test_added_boltz_target_follows_the_matrix_and_finds_its_campaigns():
+    """p38_gg5 (two-site ligand) is a page target without moving the matrix's array indices."""
+    from scripts.ablation_matrix import TARGETS as MATRIX_TARGETS
+    from scripts.progress_report.common import EXTRA_BOLTZ_TARGETS, METHODS, TARGETS
+    from scripts.progress_report.fes2d import campaign_yaml_for
+
+    assert TARGETS[: len(MATRIX_TARGETS)] == MATRIX_TARGETS and TARGETS[len(MATRIX_TARGETS):] == EXTRA_BOLTZ_TARGETS
+    for t in EXTRA_BOLTZ_TARGETS:
+        for m in METHODS:
+            assert campaign_yaml_for(t, m).is_file(), (t, m)
+    assert set(EXTRA_BOLTZ_TARGETS) == {"p38_gg5", "p38_sb2_gg5", "p38_apo", "cryptic_swing", "cryptic_swing_s2"}
+    assert campaign_yaml_for("mek1", "iid").name == "oneopes_mek1_fzc_iid.yaml"

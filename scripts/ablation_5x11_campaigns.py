@@ -69,6 +69,22 @@ ABLATION_AF3_SCHEDULE_POWER = 0.0
 BOLTZ_SDE_STEPS = 200
 # One γ for Metad and Explore; Explore at γ=50 over-repelled r0 from its basin.
 BOLTZ_OPES_BIASFACTOR = 10.0
+#: OPES Explore barrier (kBT) per target where the MEK1 recipe's 250 is too much:
+#: at 250 the chignolin hairpin is driven open (Asp3N-Gly7O up to 17 A) and the
+#: reweighted surface rests on ~0.1% of the samples (ESS/N 0.0008; 0.0003 in set 1).
+#: Applies to the explore kernel only (opes_explore cells and composite_explore).
+#: mek1, kinase and cryptic Explore at 250 reweight on ESS/N 0.06-0.14 where their
+#: MetaD cells read 0.46-0.67; they take the ConforNet value of 40 (3 Oct 2026).
+OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0, "mek1": 40.0, "kinase": 40.0, "cryptic": 40.0}
+#: OPES barrier (kBT) per target for every kernel. 1a9u at the MEK1 recipe's
+#: 250 drove the bias to -100 kBT and the reweighting to ESS/N 0.002 (MetaD) /
+#: 0.0007 (Explore), where mek1, kinase and cryptic MetaD read 0.46-0.67; it
+#: runs at the ConforNet value instead.
+#: cryptic and kinase (5 Oct 2026): at 250 the MetaD bias in a newly reached basin sat 13 kBT below the main
+#: basin while walkers were still flowing in (10 to 52 of 131 over 2,500 rounds on cryptic), so the reweighted
+#: weight of that basin read 6 kBT too low against the unbiased cell. The 250 runs are kept under
+#: outputs/ablation_5x11_af3_barrier250.
+OPES_BARRIER: dict[str, float] = {"1a9u": 40.0, "cryptic": 40.0, "kinase": 40.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
 OF3P_RECYCLING_STEPS = 3
@@ -84,14 +100,124 @@ CHECKPOINT_KEEP_LAST = 1
 STRUCTURE_DUMP_INTERVAL_ROUNDS = 250
 FES_ESTIMATORS = ["per_replica", "opes", "mbar"]
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
+#: The study plots and boxes the first two dump CVs (``oneopes_cv_dump``), so a
+#: target's dump list starts with its two bias CVs, in bias order.
 BOLTZ_LIGAND_DUMP_CVS = (
-    "ligand_rmsd",
+    "ligand_rmsd_xtal",
     "ligand_pocket_dist",
+    "lddt_pli_xtal",
     "ligand_contacts",
+    "ligand_rmsd",
     "rmsd_to_bound",
-    "ligand_theta",
-    "ligand_phi",
 )
+BOLTZ_1A9U_DUMP_CVS = (
+    "ligand_rmsd_xtal",
+    "ligand_contacts",
+    "ligand_pocket_dist",
+    "lddt_pli_xtal",
+    "ligand_rmsd",
+    "rmsd_to_bound",
+)
+#: Every RMSD the study biases or reports is against the deposited structure,
+#: superposed on the part that does not move. Ligand targets bias
+#: ``ligand_rmsd_xtal`` (binding-site backbone superposition, symmetry
+#: corrected, crystal ligand by CCD atom name; ``scripts/build_xtal_reference.py``).
+#: State targets superpose ``rmsd_to_*`` on a rigid core and read the moving
+#: element, on Cα, with the reference's unresolved atoms out of both sets.
+#: Residue numbers are the live (sampled construct) numbering.
+#:
+#: kinase (Src, 2SRC "dfg_in" / 1Y57 "dfg_out"): core = kinase domain without
+#: αC (221-240), the DFG..APE activation segment (321-353) and the C-tail;
+#: read αC + activation segment. cryptic (EF-Tu, 1EXM apo / 1HA3 holo): core =
+#: the G domain; read the Cα of the residues within 5 Å of aurodox (MAU) in
+#: 1HA3 chain B.
+_KINASE_CORE = [[186, 220], [241, 320], [354, 440]]
+_KINASE_MOVING = [[221, 240], [321, 353]]
+_CRYPTIC_CORE = [[6, 198]]
+_CRYPTIC_POCKET = [
+    [r, r]
+    for r in (
+        91, 95, 115, 116, 119, 120, 122, 123, 124, 125, 158, 159, 160,
+        319, 321, 323, 324, 325, 326, 341, 342, 343, 383, 384, 385, 387, 392, 394, 395, 396,
+    )
+]
+
+
+def _state_spec(npz: str, align: list[list[int]], measure: list[list[int]]) -> dict[str, Any]:
+    return {
+        "native_x1_npz": npz,
+        "align_residues": [list(r) for r in align],
+        "measure_residues": [list(r) for r in measure],
+        "atoms": "CA",
+    }
+
+
+GROUND_TRUTH_CVS: dict[str, dict[str, Any]] = {
+    "mek1": {
+        "bias_cvs": ("ligand_rmsd_xtal", "ligand_pocket_dist"),
+        "dump_cvs": BOLTZ_LIGAND_DUMP_CVS,
+        "rename": {"ligand_rmsd": "ligand_rmsd_xtal"},
+        "xtal_reference": "cache/xtal_refs/hero_mek1_fzc_7xlp/reference.npz",
+    },
+    "1a9u": {
+        "bias_cvs": ("ligand_rmsd_xtal", "ligand_contacts"),
+        "dump_cvs": BOLTZ_1A9U_DUMP_CVS,
+        "rename": {"ligand_rmsd": "ligand_rmsd_xtal"},
+        "xtal_reference": "cache/xtal_refs/mdd_1a9u_sb2/reference.npz",
+    },
+    "kinase": {
+        "reference_states": {
+            "dfg_in": _state_spec("cache/bm_targets/pilot/kinase_dfg_in_native_x1.npz", _KINASE_CORE, _KINASE_MOVING),
+            "dfg_out": _state_spec("cache/bm_targets/pilot/kinase_dfg_out_native_x1.npz", _KINASE_CORE, _KINASE_MOVING),
+        },
+    },
+    "cryptic": {
+        "reference_states": {
+            "apo": _state_spec("cache/bm_targets/pilot/cryptic_apo_native_x1.npz", _CRYPTIC_CORE, _CRYPTIC_POCKET),
+            "holo": _state_spec("cache/bm_targets/pilot/cryptic_holo_native_x1.npz", _CRYPTIC_CORE, _CRYPTIC_POCKET),
+        },
+    },
+}
+
+
+def apply_ground_truth_cvs(doc: dict[str, Any], *, target: str) -> dict[str, Any]:
+    """Point a Boltz target's RMSD CVs at the deposited structure (:data:`GROUND_TRUTH_CVS`).
+
+    Ligand targets: ``bias.cvs``, ``study.fes`` names and the model-FES
+    profiles are renamed to the crystal CV and ``study.xtal.reference`` set.
+    State targets: ``study.reference_states`` become align/measure specs.
+    Targets without an entry are returned unchanged.
+    """
+    spec = GROUND_TRUTH_CVS.get(target)
+    if spec is None:
+        return doc
+    study = doc.setdefault("study", {})
+    fes = study.setdefault("fes", {})
+    if "bias_cvs" in spec:
+        rename = dict(spec["rename"])
+
+        def _name(cv: Any) -> str:
+            return rename.get(str(cv), str(cv))
+
+        bias = doc.setdefault("bias", {})
+        bias["cvs"] = list(spec["bias_cvs"])
+        fes["reweight_cv"] = spec["bias_cvs"][0]
+        fes["cv_names"] = list(spec["bias_cvs"])
+        fes["dump_cvs"] = list(spec["dump_cvs"])
+        model_fes = fes.get("model_fes") or {}
+        keep = set(spec["dump_cvs"])
+        if model_fes.get("profiles_1d"):
+            model_fes["profiles_1d"] = [
+                {**p, "cv": _name(p["cv"])} for p in model_fes["profiles_1d"] if _name(p["cv"]) in keep
+            ]
+        for prof in model_fes.get("profiles_2d") or []:
+            prof["cvs"] = [_name(c) for c in prof["cvs"]]
+        study["xtal"] = {"reference": spec["xtal_reference"]}
+    if "reference_states" in spec:
+        study["reference_states"] = {
+            state: dict(ref) for state, ref in spec["reference_states"].items()
+        }
+    return doc
 CONFORNET_DUMP_CVS = ("rmsd_to_state1", "rmsd_to_state2")
 MEK1_OCCUPANCY_FREEZE = {
     "enabled": True,
@@ -388,7 +514,7 @@ def dump_cvs_for_boltz_target(target: str, source_doc: Mapping[str, Any]) -> lis
     cryptic have no ligand; their existing composite dump lists are kept.
     """
     if target in BOLTZ_LIGAND_TARGETS:
-        return list(BOLTZ_LIGAND_DUMP_CVS)
+        return list(GROUND_TRUTH_CVS[target]["dump_cvs"])
     fes = (source_doc.get("study") or {}).get("fes") or {}
     return [str(name) for name in fes["dump_cvs"]]
 
@@ -534,6 +660,7 @@ def apply_ablation_overlays(
     family: str,
     dump_cvs: Sequence[str] | None = None,
     measured: Mapping[str, Any] | None = None,
+    target: str | None = None,
 ) -> dict[str, Any]:
     """Stamp the campaign-wide ablation knobs onto an in-memory YAML mapping.
 
@@ -546,6 +673,9 @@ def apply_ablation_overlays(
         (``rollout.integrator: af3``), 200 steps, 3 recycles.
     dump_cvs
         Optional replacement for ``study.fes.dump_cvs``.
+    target
+        Ablation target key; a Boltz target listed in :data:`GROUND_TRUTH_CVS`
+        gets its RMSD CVs pointed at the deposited structure.
 
     Returns
     -------
@@ -596,11 +726,19 @@ def apply_ablation_overlays(
     fes["estimators"] = list(FES_ESTIMATORS)
     if dump_cvs is not None:
         fes["dump_cvs"] = list(dump_cvs)
+    if target is not None and family == "boltz":
+        apply_ground_truth_cvs(doc, target=target)
     bias_method = str((doc.get("bias") or {}).get("method") or "")
     if bias_method in OPES_BIAS_METHODS:
         apply_pure_pcn_moves(doc)
         if family == "boltz":
             doc["bias"].setdefault("params", {})["biasfactor"] = BOLTZ_OPES_BIASFACTOR
+        params = doc["bias"].setdefault("params", {})
+        kernel = str(params.get("kernel_method") or bias_method)
+        if target in OPES_BARRIER:
+            params["barrier"] = OPES_BARRIER[target]
+        if target in OPES_EXPLORE_BARRIER and kernel == "opes_explore":
+            params["barrier"] = OPES_EXPLORE_BARRIER[target]
     apply_opes_bandwidth_overlay(doc, measured=measured)
     return doc
 

@@ -107,7 +107,7 @@ def apply_se3_augmentation(
     return torch.baddbmm(translation, x, rotation)
 
 
-AF3_SOLVERS = frozenset({"af3", "euler"})
+from tps_cofolding.backends.af3.params import AF3_SOLVERS  # noqa: E402  (boltz-free home of the solver names)
 _KNOWN_SAMPLING_SOLVERS = frozenset({"heun"}) | AF3_SOLVERS | STOCHASTIC_HEUN_SOLVERS
 
 logger = logging.getLogger(__name__)

@@ -113,6 +113,19 @@ def is_heavy_atom_name(atom_name: str) -> bool:
     return not str(atom_name).strip().upper().startswith("H")
 
 
+#: A reference atom the builder could not place sits at the origin.
+UNRESOLVED_REFERENCE_RADIUS_ANGSTROM = 1.0
+
+
+def _resolved_in_reference(ref: np.ndarray, atom_indices: np.ndarray) -> np.ndarray:
+    """``atom_indices`` whose reference coordinates are not the origin placeholder."""
+    idx = np.asarray(atom_indices, dtype=np.int64).reshape(-1)
+    if idx.size == 0:
+        return idx
+    dist = np.linalg.norm(np.asarray(ref, dtype=np.float64)[idx], axis=1)
+    return idx[dist >= UNRESOLVED_REFERENCE_RADIUS_ANGSTROM]
+
+
 def _heavy_atom_indices_from_structure(
     structure: Any,
     atom_indices: np.ndarray,
@@ -370,7 +383,11 @@ class PoseCVIndexer:
                 [str(atoms[i]["name"]).strip() for i in self.protein_idx]
             )
             ca_mask = prot_names == "CA"
-            self.protein_ca_idx: np.ndarray = self.protein_idx[ca_mask]
+            # Superposition uses the Cα the reference resolves; an origin
+            # placeholder would drag the fit away from the pocket.
+            self.protein_ca_idx: np.ndarray = _resolved_in_reference(
+                ref, self.protein_idx[ca_mask],
+            )
         else:
             self.protein_ca_idx = np.array([], dtype=np.int64)
 
@@ -517,7 +534,9 @@ class PoseCVIndexer:
         indexer.protein_idx = np.asarray(protein_idx_list, dtype=np.int64)
         indexer.ligand_idx = np.asarray(ligand_idx_list, dtype=np.int64)
         indexer.ligand_heavy_idx = np.asarray(ligand_heavy_list, dtype=np.int64)
-        indexer.protein_ca_idx = np.asarray(protein_ca_list, dtype=np.int64)
+        indexer.protein_ca_idx = _resolved_in_reference(
+            ref, np.asarray(protein_ca_list, dtype=np.int64),
+        )
         indexer.n_atoms = n_all
 
         if len(indexer.ligand_heavy_idx) > 0:

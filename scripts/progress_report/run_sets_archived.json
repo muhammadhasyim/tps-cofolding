@@ -1,0 +1,36 @@
+{
+  "_comment": "Run sets 1 and 2, no longer shown on the progress page (3 Oct 2026). Their outputs are untouched; to rebuild a page that includes them, merge these entries back into run_sets.json or pass a combined file to --run-sets.",
+  "sets": [
+    {
+      "key": "archive",
+      "label": "Earlier run (archived 27–28 Sep)",
+      "frozen": true,
+      "ablation_roots": [
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260927",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260928",
+        "outputs/ablation_5x11_of3p_legacy_20260927"
+      ],
+      "rnp_root": null,
+      "log_root": "outputs/ablation_5x11_adaptive_sigma",
+      "sampler": "mixed: stochastic Heun (composite), churn Euler η=1.5 (Boltz iid/OPES), reverse-SDE Euler (OF3p)",
+      "note": "Earlier run: same campaigns without pCN moves, archived on 27–28 Sep. Longer than the current run. RMSD CVs of mek1, 1a9u, kinase and cryptic in this set are not error to the crystal (unresolved reference atoms at the origin entered the superposition; the 1a9u ligand reference was mislabelled; kinase and cryptic used whole-protein RMSD), so their surfaces and ΔF are not interpretable; see the RMSD note.",
+      "note_of3p": "Earlier run of the ConforNet cells: 32 walkers, no pCN moves, archived on 27 Sep. Not part of the 18-cell scope."
+    },
+    {
+      "key": "current",
+      "label": "Run set 2 (pCN moves)",
+      "ablation_roots": [
+        "outputs/ablation_5x11_adaptive_sigma",
+        "outputs/ablation_5x11_adaptive_sigma_legacy_composite"
+      ],
+      "rnp_root": "outputs/rnp_duality",
+      "sampler": "churn Euler η=1.5 (Boltz-2 cells, recorded as 'heun'), reverse-SDE Euler (OpenFold3 cells); composed move schedule with pCN moves",
+      "note": "Run set 2: composed move schedule with pCN moves (ρ = 0.8), started 27–29 Sep. Stopped at 11:23 on 30 Sep; the packed chignolin OPES restart (MetaD and Explore, 148 walkers, two seeds each, one GPU from 11:25) was cancelled at 15:48 on 30 Sep. RMSD CVs of mek1, 1a9u, kinase and cryptic in this set are not error to the crystal (unresolved reference atoms at the origin entered the superposition; the 1a9u ligand reference was mislabelled; kinase and cryptic used whole-protein RMSD), so their surfaces and ΔF are not interpretable; see the RMSD note.",
+      "scope_labels": {
+        "of3p_composite": "not submitted",
+        "of3p_other": "out of scope",
+        "chignolin": "restart cancelled 15:48, 30 Sep"
+      }
+    }
+  ]
+}

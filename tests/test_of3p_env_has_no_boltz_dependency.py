@@ -35,6 +35,8 @@ OF3P_ENTRY_POINTS = [
     "tps_cofolding.evaluation.tps.studies.oneopes",
     "tps_cofolding.evaluation.tps.reverse_sde_kernel",
     "tps_cofolding.backends.af3",
+    "tps_cofolding.evaluation.tps.af3_replay",
+    "tps_cofolding.evaluation.tps.replica_exchange",
     "tps_cofolding.backends.af3.segment",
     "tps_cofolding.evaluation.tps.af3_kernel",
     "tps_cofolding.backends.of3p.kernel",
@@ -99,3 +101,28 @@ def test_the_blocker_itself_works() -> None:
     """
     result = _import_with_boltz_blocked("boltz")
     assert result.returncode != 0, "the boltz blocker is not blocking anything"
+
+
+_CALL_BLOCKER = _BLOCKER.replace(
+    'importlib.import_module("__TARGET__")',
+    '''from types import SimpleNamespace
+from tps_cofolding.evaluation.tps.af3_kernel import AF3Kernel
+from tps_cofolding.evaluation.tps.af3_replay import af3_core_of
+core = SimpleNamespace(name="of3p core")
+assert af3_core_of(AF3Kernel(core, n_steps=4)) is core''',
+)
+
+
+def test_af3_replay_finds_an_of3p_core_without_boltz() -> None:
+    """``af3_core_of`` runs at the first pCN move of every ConforNet composite cell.
+
+    Importing the module is not enough: the function itself reached for the
+    Boltz core's solver names and died with ModuleNotFoundError in the of3p
+    environment, after the cell had seeded its 148 paths.
+    """
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", textwrap.dedent(_CALL_BLOCKER)],
+        capture_output=True, text=True, timeout=600, check=False,
+    )
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert "OK" in result.stdout

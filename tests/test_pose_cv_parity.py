@@ -223,13 +223,14 @@ def test_pose_cv_invariant_under_rigid_motion() -> None:
 
 
 def test_all_atom_indexer_exposes_heavy_ligand_indices() -> None:
+    # No atom at the origin: that is the unresolved-atom placeholder.
     ref = np.array(
         [
-            [0.0, 0.0, 0.0],
-            [3.8, 0.0, 0.0],
-            [7.6, 0.0, 0.0],
-            [11.4, 0.0, 0.0],
-            [12.0, 1.0, 0.5],
+            [2.0, 0.0, 0.0],
+            [5.8, 0.0, 0.0],
+            [9.6, 0.0, 0.0],
+            [13.4, 0.0, 0.0],
+            [14.0, 1.0, 0.5],
         ],
         dtype=np.float64,
     )

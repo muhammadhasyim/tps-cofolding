@@ -68,8 +68,11 @@ class HarmonicUmbrellaBias:
         exponent = max(-700.0, min(700.0, exponent))
         return torch.exp(torch.tensor(exponent, dtype=torch.float64))
 
-    def update(self, cv_committed: float | np.ndarray, mc_step: int) -> None:
-        """Record the committed CV (every kMC tick) for MBAR-compatible post-processing."""
+    def update(self, cv_committed: float | np.ndarray, mc_step: int, **_deposit_kwargs: object) -> None:
+        """Record the committed CV (every kMC tick) for MBAR-compatible post-processing.
+
+        Deposit arguments of the adaptive biases (``height_scale``) are accepted and ignored: the restraint is static.
+        """
         phi = self._scalar_cv(cv_committed)
         self._samples.append(
             {

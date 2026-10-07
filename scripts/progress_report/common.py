@@ -23,7 +23,14 @@ TEMPLATE = Path(__file__).resolve().with_name("template.html")
 METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore")
 BOLTZ_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic")
 OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
-TARGETS = BOLTZ_TARGETS + OF3P_TARGETS
+#: Boltz-2 targets added after the 5 x 11 matrix was laid out. They follow the matrix targets in TARGETS so the
+#: array indices of the matrix cells do not move; their campaigns live outside ``ablation_5x11``.
+EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5", "p38_apo", "cryptic_swing", "cryptic_swing_s2")
+EXTRA_CAMPAIGNS = {
+    **{t: f"data/campaigns/studies/twosite/oneopes_twosite_{t}_{{suffix}}.yaml" for t in ("p38_gg5", "p38_sb2_gg5", "p38_apo")},
+    **{t: f"data/campaigns/studies/cryptic_swing/oneopes_{t}_{{suffix}}.yaml" for t in ("cryptic_swing", "cryptic_swing_s2")},
+}
+TARGETS = BOLTZ_TARGETS + OF3P_TARGETS + EXTRA_BOLTZ_TARGETS
 RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c")
 RNP_METHOD = "composite_metad"
 RNP_YAML_DIR = "data/campaigns/studies/rnp_duality"
@@ -44,11 +51,24 @@ class RunSet:
     ablation_roots: tuple[str, ...]
     rnp_root: str | None = None
     log_root: str | None = None
+    #: Extra Slurm log directories (absolute or repo-relative) holding the
+    #: ``ablation_*.out/.err`` of this set's cells, e.g. a worktree's ``logs/slurm``.
+    log_dirs: tuple[str, ...] = ()
+    #: Slurm job name of this set's launcher array; pending tasks show as queued.
+    job_name: str | None = None
+    #: Job-name patterns of cells submitted one job each (``{target}``, ``{method}``;
+    #: ``{name}`` for a Runs N' Poses system); a pending job of that name shows the cell queued.
+    cell_job_pattern: str | None = None
+    rnp_job_pattern: str | None = None
     sampler: str = ""
     note: str = ""
     note_of3p: str = ""
     frozen: bool = False
     scope_labels: dict[str, str] = field(default_factory=dict)
+    #: Targets this set covers; empty means all of them.
+    targets: tuple[str, ...] = ()
+    #: Name of the OpenFold3 model in this set's status matrix (default "OpenFold3 ConforNet").
+    of3p_label: str = ""
 
     def public(self) -> dict[str, Any]:
         """The fields the page needs (roots are kept out of the page)."""
@@ -61,6 +81,8 @@ class RunSet:
             "frozen": self.frozen,
             "scope_labels": self.scope_labels,
             "has_rnp": self.rnp_root is not None,
+            "targets": list(self.targets),
+            "of3p_label": self.of3p_label,
         }
 
 
@@ -81,11 +103,17 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 ablation_roots=tuple(str(r) for r in item.get("ablation_roots") or ()),
                 rnp_root=item.get("rnp_root") or None,
                 log_root=item.get("log_root") or None,
+                log_dirs=tuple(str(d) for d in item.get("log_dirs") or ()),
+                job_name=item.get("job_name") or None,
+                cell_job_pattern=item.get("cell_job_pattern") or None,
+                rnp_job_pattern=item.get("rnp_job_pattern") or None,
                 sampler=str(item.get("sampler", "")),
                 note=str(item.get("note", "")),
                 note_of3p=str(item.get("note_of3p", "")),
                 frozen=bool(item.get("frozen", False)),
                 scope_labels=dict(item.get("scope_labels") or {}),
+                targets=tuple(str(t) for t in item.get("targets") or ()),
+                of3p_label=str(item.get("of3p_label", "")),
             )
         )
     if only:

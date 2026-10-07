@@ -546,6 +546,32 @@ def kabsch_rmsd_aligned_torch(
     return diff_sq.mean(dim=-1).sqrt()
 
 
+def kabsch_rmsd_align_measure_torch(
+    mobile: torch.Tensor,
+    reference: torch.Tensor,
+    *,
+    align_mask: torch.Tensor,
+    measure_mask: torch.Tensor,
+) -> torch.Tensor:
+    """RMSD over ``measure_mask`` after superposing on ``align_mask``, shape ``(B,)``.
+
+    A conformational-state CV superposes on the part of the protein that
+    does not move and measures the part that does; one mask for both would
+    let the moving part pull the fit and dilute the reading over atoms that
+    never move. With equal masks this is :func:`kabsch_rmsd_aligned_torch`.
+    """
+    rot = kabsch_rotation_torch(mobile, reference, mask=align_mask)
+    centre_m = _mask_weighted_centroid(mobile, align_mask)
+    centre_r = _mask_weighted_centroid(reference, align_mask)
+    aligned = torch.einsum("bij,bnj->bni", rot, mobile - centre_m) + centre_r
+    diff_sq = (aligned - reference).pow(2).sum(dim=-1)
+    m2 = measure_mask.to(diff_sq.dtype)
+    if m2.dim() == 3:
+        m2 = m2.squeeze(-1)
+    denom = m2.sum(dim=-1).clamp(min=1.0)
+    return (diff_sq * m2).sum(dim=-1).div(denom).sqrt()
+
+
 def kabsch_rmsd_aligned_numpy(
     coords_a: "Any",
     coords_b: "Any",

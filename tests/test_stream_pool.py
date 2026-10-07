@@ -209,3 +209,37 @@ def test_collect_prefetch_matches_serial_cv_batch() -> None:
     )
     assert calls["n"] == 1
     assert len(state.replica0_samples) >= 1
+
+
+def test_prefetch_waits_for_the_producing_stream(monkeypatch) -> None:
+    """The side stream must wait for the stream that produced its inputs.
+
+    Without it a prefetched CV batch can read terminals the default stream has
+    not written yet: on a GPU shared with another job, whole rounds recorded a
+    constant, NaN or noise-sized ligand RMSD while the saved structures were fine.
+    """
+    import contextlib
+
+    import torch
+
+    from tps_cofolding.evaluation.tps import stream_pool as sp
+
+    calls: list[str] = []
+
+    class FakeStream:
+        def wait_stream(self, other) -> None:
+            calls.append(f"wait:{other}")
+
+    class FakeEvent:
+        def record(self, stream) -> None:
+            calls.append("record")
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "Stream", FakeStream)
+    monkeypatch.setattr(torch.cuda, "Event", FakeEvent)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: "producer")
+    monkeypatch.setattr(torch.cuda, "stream", lambda stream: contextlib.nullcontext())
+    pool = sp.StreamPool()
+    handle = pool.prefetch(lambda: calls.append("fn") or 7)
+    assert handle.value == 7
+    assert calls == ["wait:producer", "fn", "record"]

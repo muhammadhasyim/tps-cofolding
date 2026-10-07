@@ -25,7 +25,7 @@ REPLAY_KEYS = ("step_aug_override", "prefix_velocity")
 
 def af3_core_of(kernel: Any) -> Any | None:
     """The Algorithm 18 core behind ``kernel`` (through layout wrappers), else ``None``."""
-    from tps_cofolding.backends.boltz.gpu_core import AF3_SOLVERS
+    from tps_cofolding.backends.af3.params import AF3_SOLVERS
     from tps_cofolding.evaluation.tps.af3_kernel import AF3Kernel
 
     inner = getattr(kernel, "inner", kernel)
@@ -125,6 +125,12 @@ def af3_replay_for_replicas(
         ensure = getattr(inner, "_ensure_schedule", None)
         if callable(ensure):
             ensure()
+        stored = _velocity_from_stored_direction(
+            core, paths, k, schedule_power=float(getattr(inner, "_schedule_power", 0.0)),
+        )
+        if stored is not None:
+            out["prefix_velocity"] = stored
+            return out
         view = _prefix_view(paths, k)
         from tps_cofolding.backends.af3.segment import record_only
 
@@ -135,6 +141,38 @@ def af3_replay_for_replicas(
         if velocity is not None:
             out["prefix_velocity"] = velocity
     return out
+
+
+def _velocity_from_stored_direction(
+    core: Any, paths: Sequence[TPSPath], k: int, *, schedule_power: float,
+) -> torch.Tensor | None:
+    """``u_{k-1}`` on the real atoms, read off the recorded ``d_k`` of step ``k``.
+
+    ``d_k = gate_k tau_k^2 (u_{k-1} R_k) mask``, so with the stored rotation
+    ``u_{k-1} mask = (d_k / (gate_k tau_k^2)) R_k^T``: the very direction the
+    step was drawn with, without a denoiser call and without asking the
+    denoiser to reproduce itself (on the GPU the compiled bf16 network does
+    not, to the 1e-4 of the coordinates the recomputation checks). A step
+    whose gate or noise is zero has ``d_k = 0`` and uses no velocity; zeros are
+    returned for it. ``None`` when a path did not record its directions.
+    """
+    from tps_cofolding.backends.af3.segment import af3_gate_value
+
+    if any(p.step_tilt_dir is None for p in paths):
+        return None
+    sch = core.schedule[k]
+    gate = af3_gate_value(core, sch.sigma_tm, schedule_power=schedule_power)
+    factor = float(gate) * float(sch.noise_var)
+    d_k = torch.cat([p.step_tilt_dir[k] for p in paths], dim=0)
+    if not torch.isfinite(d_k).all():
+        return None
+    if factor <= 0.0:
+        return torch.zeros_like(d_k)
+    u_rot = d_k / factor
+    if all(p.step_rot is not None and not p.step_aug_identity for p in paths):
+        rot = torch.cat([p.step_rot[k] for p in paths], dim=0).to(device=u_rot.device, dtype=u_rot.dtype)
+        return torch.bmm(u_rot, rot.transpose(-1, -2))
+    return u_rot
 
 
 def af3_replay_for_path(

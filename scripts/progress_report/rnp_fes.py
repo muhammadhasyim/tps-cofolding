@@ -15,7 +15,7 @@ import numpy as np
 from scripts.progress_report import fes2d as base
 from scripts.progress_report.common import CODE_ROOT, RNP_CELLS, RNP_METHOD, RNP_YAML_DIR, RunSet
 
-NB, N_BLOCKS, N_BOOT, SEED = 44, 10, 200, 11
+NB, N_BLOCKS, N_BOOT, SEED = 88, 10, 200, 11
 
 
 def cell_rng(name: str, set_key: str) -> np.random.Generator:
@@ -134,8 +134,17 @@ def compute(
         any_cell = next(iter(loaded.values()))
         entry = {"cv_x": any_cell["cv_x"], "cv_y": any_cell["cv_y"], "x": [float(lo[0]), float(hi[0])],
                  "y": [float(lo[1]), float(hi[1])], "nb": NB, "cells": {}}
+        # Full-extent view: where the sampler went, unweighted (see fes2d.full_view).
+        flo, fhi = base.full_view(list(loaded.values()))
+        flo = np.maximum(flo, [0.0, 0.0])  # both RnP CVs are non-negative, as in the basin view
+        exf, eyf = np.linspace(flo[0], fhi[0], NB + 1), np.linspace(flo[1], fhi[1], NB + 1)
+        vfull = {"cv_x": any_cell["cv_x"], "cv_y": any_cell["cv_y"], "x": [float(flo[0]), float(fhi[0])], "y": [float(flo[1]), float(fhi[1])]}
+        entry["views_full"] = {}
         for set_key, c in loaded.items():
             cell, msg = _cell(c, ex, ey, rng_for(name, set_key))
+            full, _ = _cell(c, exf, eyf, cell_rng(name, set_key + "/full"))
+            cell["full"] = {k: full[k] for k in ("f", "s", "ne", "fx", "fx_s")}
+            entry["views_full"][set_key] = vfull
             entry["cells"][set_key] = {RNP_METHOD: cell}
             log(f"{name} [{set_key}] {msg} view {lo} {hi} {c['cv_x']} {c['cv_y']}")
         result[name] = entry

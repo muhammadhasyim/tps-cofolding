@@ -267,7 +267,40 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
                     f"{int(ref_coords.shape[0])} rows; the two must line up "
                     "row-for-row because this CV does no atom-key remapping",
                 )
-        from tps_cofolding.core.bridge import kabsch_rmsd_aligned_torch  # noqa: PLC0415
+        from tps_cofolding.core.bridge import (  # noqa: PLC0415
+            kabsch_rmsd_align_measure_torch,
+            kabsch_rmsd_aligned_torch,
+        )
+
+        # Optional (align_mask, measure_mask) over the reference rows: superpose
+        # on the first, read the second. Atoms the reference does not resolve
+        # (``atom_mask`` False) stay out of both.
+        selections: Mapping[str, tuple[torch.Tensor, torch.Tensor]] | None = factory_kwargs.get(
+            "reference_state_selections",
+        )
+        selection = selections.get(state_name) if selections else None
+        if selection is not None:
+            if select is not None:
+                raise ValueError(
+                    f"rmsd_to_state CV {state_name!r}: align/measure selections need a "
+                    "reference in the live atom layout, not a compacted one",
+                )
+            align_sel, measure_sel = (torch.as_tensor(m, dtype=torch.bool).reshape(-1) for m in selection)
+            if int(align_sel.shape[0]) != int(ref_coords.shape[0]) or int(measure_sel.shape[0]) != int(ref_coords.shape[0]):
+                raise ValueError(
+                    f"rmsd_to_state CV {state_name!r}: selection masks must have one entry per "
+                    f"reference row ({int(ref_coords.shape[0])})",
+                )
+            if atom_mask is not None:
+                resolved = torch.as_tensor(atom_mask, dtype=torch.bool).reshape(-1)
+                align_sel = align_sel & resolved
+                measure_sel = measure_sel & resolved
+            if int(align_sel.sum()) < 3 or int(measure_sel.sum()) < 1:
+                raise ValueError(
+                    f"rmsd_to_state CV {state_name!r}: the align selection needs at least three "
+                    f"resolved atoms and the measure selection one (got {int(align_sel.sum())}, "
+                    f"{int(measure_sel.sum())})",
+                )
 
         def _rmsd_to_state(coords: torch.Tensor) -> torch.Tensor:
             mobile = _coords_batch_3d(coords)
@@ -275,6 +308,11 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
                 mobile = mobile[:, select.to(device=mobile.device), :]
             ref = ref_coords.to(device=mobile.device, dtype=mobile.dtype)
             ref_b = ref.unsqueeze(0).expand(mobile.shape[0], -1, -1)
+            if selection is not None:
+                a = align_sel.to(device=mobile.device).unsqueeze(0).expand(mobile.shape[0], -1)
+                m = measure_sel.to(device=mobile.device).unsqueeze(0).expand(mobile.shape[0], -1)
+                rmsd_b = kabsch_rmsd_align_measure_torch(mobile, ref_b, align_mask=a, measure_mask=m)
+                return _maybe_squeeze_cv(rmsd_b, coords)
             mask = atom_mask
             if mask is not None:
                 mask = mask.to(device=mobile.device)
@@ -290,7 +328,7 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
     cv_kwargs = {
         k: v
         for k, v in factory_kwargs.items()
-        if k not in {"reference_states", "reference_state_atom_indices"}
+        if k not in {"reference_states", "reference_state_atom_indices", "reference_state_selections"}
     }
     return make_cv_function(cv_type, **cv_kwargs)
 

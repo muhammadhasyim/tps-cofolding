@@ -77,13 +77,15 @@ EXPECTED_VRAM_MAX = {"boltz": 4292, "of3p": 148}
 # (inverse-atom count 4292) is above it. See ablation_5x11_campaigns.ABLATION_MAX_WALKERS.
 EXPECTED_MAX_WALKERS = 148
 BOLTZ_LIGAND_TARGETS = frozenset({"mek1", "1a9u"})
+# Every RMSD against the deposited structure: the crystal pose CV leads, the
+# MDD-convention ligand_rmsd stays as a dump column, lab-frame angles are gone.
 BOLTZ_LIGAND_DUMP_CVS = (
-    "ligand_rmsd",
+    "ligand_rmsd_xtal",
     "ligand_pocket_dist",
+    "lddt_pli_xtal",
     "ligand_contacts",
+    "ligand_rmsd",
     "rmsd_to_bound",
-    "ligand_theta",
-    "ligand_phi",
 )
 CONFORNET_DUMP_CVS = ("rmsd_to_state1", "rmsd_to_state2")
 MEK1_OCCUPANCY_FREEZE = {
@@ -414,7 +416,9 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
             assert int(doc["system"]["diffusion_steps"]) == 200
             assert int(doc["system"]["recycling_steps"]) == 3
             if cell.target in BOLTZ_LIGAND_TARGETS:
-                assert list(fes["dump_cvs"]) == list(BOLTZ_LIGAND_DUMP_CVS)
+                # The first two dump CVs are the plotted, boxed ones: the bias CVs, in order.
+                assert list(fes["dump_cvs"][:2]) == list(doc["bias"]["cvs"]), cell.yaml_path
+                assert set(fes["dump_cvs"]) == set(BOLTZ_LIGAND_DUMP_CVS)
             else:
                 assert list(fes["dump_cvs"]) == _native_boltz_dump_cvs(cell.target)
         else:
@@ -687,3 +691,141 @@ def test_apply_ablation_overlays_stamps_af3_for_both_families() -> None:
         assert doc["rollout"]["integrator"] == "af3"
         assert doc["rollout"]["n_sde_steps"] == 200
         assert doc["rollout"]["recycling_steps"] == 3
+
+
+def test_ground_truth_cv_overlay_rewrites_the_ligand_targets_to_the_crystal_cvs() -> None:
+    """mek1 / 1a9u bias, reweight and dump on ``ligand_rmsd_xtal`` from a crystal reference."""
+    from ablation_5x11_campaigns import GROUND_TRUTH_CVS, apply_ground_truth_cvs
+
+    doc = {
+        "bias": {"cvs": ["ligand_rmsd", "ligand_pocket_dist"], "params": {"sigma": [0.03, 0.003]}},
+        "study": {
+            "fes": {
+                "reweight_cv": "ligand_rmsd",
+                "cv_names": ["ligand_rmsd", "ligand_pocket_dist"],
+                "dump_cvs": ["ligand_rmsd", "ligand_pocket_dist", "ligand_theta"],
+                "model_fes": {
+                    "profiles_1d": [{"cv": "ligand_rmsd"}, {"cv": "ligand_theta"}],
+                    "profiles_2d": [{"cvs": ["ligand_rmsd", "ligand_pocket_dist"], "label": "rmsd_pocket"}],
+                },
+            },
+        },
+    }
+    out = apply_ground_truth_cvs(doc, target="mek1")
+    assert out["bias"]["cvs"] == ["ligand_rmsd_xtal", "ligand_pocket_dist"]
+    fes = out["study"]["fes"]
+    assert fes["reweight_cv"] == "ligand_rmsd_xtal"
+    assert fes["cv_names"] == ["ligand_rmsd_xtal", "ligand_pocket_dist"]
+    assert fes["dump_cvs"] == list(GROUND_TRUTH_CVS["mek1"]["dump_cvs"])
+    assert "ligand_theta" not in fes["dump_cvs"]
+    assert [p["cv"] for p in fes["model_fes"]["profiles_1d"]] == ["ligand_rmsd_xtal"]
+    assert fes["model_fes"]["profiles_2d"][0]["cvs"] == ["ligand_rmsd_xtal", "ligand_pocket_dist"]
+    assert out["study"]["xtal"]["reference"] == "cache/xtal_refs/hero_mek1_fzc_7xlp/reference.npz"
+
+
+def test_ground_truth_cv_overlay_gives_state_targets_align_and_measure_regions() -> None:
+    from ablation_5x11_campaigns import apply_ground_truth_cvs
+
+    doc = {
+        "bias": {"cvs": ["rmsd_to_dfg_in", "rmsd_to_dfg_out"]},
+        "study": {"reference_states": {"dfg_in": "kinase_dfg_in", "dfg_out": "kinase_dfg_out"}, "fes": {"dump_cvs": ["rmsd_to_dfg_in", "rmsd_to_dfg_out"]}},
+    }
+    out = apply_ground_truth_cvs(doc, target="kinase")
+    for state in ("dfg_in", "dfg_out"):
+        spec = out["study"]["reference_states"][state]
+        assert spec["native_x1_npz"] == f"cache/bm_targets/pilot/kinase_{state}_native_x1.npz"
+        assert spec["atoms"] == "CA"
+        # the DFG..APE activation segment (live 321-353) is read, not superposed on
+        assert [321, 353] in spec["measure_residues"]
+        assert all(not (lo <= 323 <= hi) for lo, hi in spec["align_residues"])
+    assert out["bias"]["cvs"] == ["rmsd_to_dfg_in", "rmsd_to_dfg_out"]
+
+    doc = {"bias": {"cvs": ["rmsd_to_apo", "rg"]}, "study": {"reference_states": {"apo": "cryptic_apo", "holo": "cryptic_holo"}, "fes": {"dump_cvs": ["rmsd_to_apo", "rg", "rmsd_to_holo"]}}}
+    out = apply_ground_truth_cvs(doc, target="cryptic")
+    holo = out["study"]["reference_states"]["holo"]
+    assert holo["align_residues"] == [[6, 198]]
+    assert [91, 91] in holo["measure_residues"] and [396, 396] in holo["measure_residues"]
+
+
+def test_ground_truth_cv_overlay_leaves_chignolin_alone() -> None:
+    from ablation_5x11_campaigns import apply_ground_truth_cvs
+
+    doc = {"bias": {"cvs": ["d_asp3n_gly7o", "d_asp3n_thr8o"]}, "study": {"fes": {"dump_cvs": ["rg"]}}}
+    assert apply_ground_truth_cvs(copy.deepcopy(doc), target="chignolin") == doc
+
+
+def test_every_generated_boltz_cell_carries_the_ground_truth_cvs(generated_ablation_cells) -> None:
+    from ablation_5x11_campaigns import GROUND_TRUTH_CVS
+
+    for cell in all_cells():
+        if cell.target not in GROUND_TRUTH_CVS:
+            continue
+        doc = yaml.safe_load(cell.yaml_path.read_text())
+        spec = GROUND_TRUTH_CVS[cell.target]
+        if "bias_cvs" in spec:
+            assert doc["bias"]["cvs"] == list(spec["bias_cvs"]), cell.yaml_path
+            assert doc["study"]["xtal"]["reference"] == spec["xtal_reference"], cell.yaml_path
+        for state, ref in (spec.get("reference_states") or {}).items():
+            assert doc["study"]["reference_states"][state]["measure_residues"] == [list(r) for r in ref["measure_residues"]], cell.yaml_path
+
+
+def test_chignolin_explore_cells_get_a_barrier_the_peptide_can_afford() -> None:
+    """OPES Explore at the MEK1 recipe's 250 kBT barrier unfolds chignolin (ESS/N 0.0008 in every set)."""
+    from ablation_5x11_campaigns import OPES_EXPLORE_BARRIER, apply_ablation_overlays
+
+    assert OPES_EXPLORE_BARRIER["chignolin"] == 30.0
+    explore = apply_ablation_overlays(
+        {"bias": {"method": "opes_explore", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin",
+    )
+    assert explore["bias"]["params"]["barrier"] == 30.0
+    composite = apply_ablation_overlays(
+        {"bias": {"method": "opes_composite", "params": {"barrier": 250.0, "kernel_method": "opes_explore"}}},
+        family="boltz", target="chignolin",
+    )
+    assert composite["bias"]["params"]["barrier"] == 30.0
+    metad = apply_ablation_overlays(
+        {"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin",
+    )
+    assert metad["bias"]["params"]["barrier"] == 250.0
+    other = apply_ablation_overlays(
+        {"bias": {"method": "opes_explore", "params": {"barrier": 250.0}}}, family="of3p", target="PF0708",
+    )
+    assert other["bias"]["params"]["barrier"] == 250.0
+
+
+def test_1a9u_runs_every_opes_kernel_at_the_confornet_barrier() -> None:
+    """At 250 kBT the 1a9u bias reaches -100 kBT and the reweighting collapses (ESS/N 0.002 MetaD, 0.0007 Explore)."""
+    from ablation_5x11_campaigns import OPES_BARRIER, apply_ablation_overlays
+
+    assert OPES_BARRIER["1a9u"] == 40.0
+    for method, params in (
+        ("opes_metad", {"barrier": 250.0}),
+        ("opes_explore", {"barrier": 250.0}),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_explore"}),
+    ):
+        doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target="1a9u")
+        assert doc["bias"]["params"]["barrier"] == 40.0, (method, params)
+    # chignolin keeps its MetaD barrier and the explore override; mek1 is untouched
+    assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin")["bias"]["params"]["barrier"] == 250.0
+    assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="mek1")["bias"]["params"]["barrier"] == 250.0
+
+
+def test_mek1_kinase_and_cryptic_explore_cells_run_at_the_confornet_barrier() -> None:
+    """At 250 kBT the Explore reweighting of these targets rests on ESS/N 0.06-0.14 (MetaD: 0.46-0.67)."""
+    from ablation_5x11_campaigns import OPES_EXPLORE_BARRIER, apply_ablation_overlays
+
+    for target in ("mek1", "kinase", "cryptic"):
+        assert OPES_EXPLORE_BARRIER[target] == 40.0
+        for method, params in (
+            ("opes_explore", {"barrier": 250.0}),
+            ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_explore"}),
+        ):
+            doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target=target)
+            assert doc["bias"]["params"]["barrier"] == 40.0, (target, method)
+        for method, params in (
+            ("opes_metad", {"barrier": 250.0}),
+            ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}),
+        ):
+            doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target=target)
+            assert doc["bias"]["params"]["barrier"] == 250.0, (target, method)

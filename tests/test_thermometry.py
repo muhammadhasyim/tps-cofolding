@@ -371,3 +371,30 @@ def test_relative_temperature_profile_divides_rung_by_base_per_step() -> None:
     assert out.shape == (2, 3)
     assert torch.allclose(out[:, :2], torch.tensor([[2.0, 2.0], [2.0, 2.0]], dtype=torch.float64))
     assert torch.isnan(out[:, 2]).all()
+
+
+def test_pair_distance_variance_ratio_is_not_carried_by_a_spurious_contact() -> None:
+    """A pair that sits within the bond cutoff in the reference but is no bond
+    (a contact of two flexible atoms) has a distance variance thousands of times
+    a bond's; summed over pairs it alone sets the ratio. On mek1 one such pair
+    (base variance 83 A^2, mean length 6 A) made the bond ratio read 2.7 where
+    the bonds read 1.1. The reading is the median over pairs of the per-pair
+    ratios, pairs whose base variance is far above a bond's left out.
+    """
+    gen = torch.Generator().manual_seed(11)
+    reference = _chain(40, gen)
+    # Atom 39 is dragged next to atom 0 in the reference only.
+    reference[39] = reference[0] + torch.tensor([1.8, 0.0, 0.0], dtype=torch.float64)
+    bonds, _angles = bonded_pairs(reference)
+    assert [0, 39] in bonds.tolist()
+
+    def ensemble(amplitude: float, contact_amplitude: float) -> torch.Tensor:
+        x = reference + amplitude * torch.randn(4000, 40, 3, generator=gen, dtype=torch.float64)
+        x[:, 39] += contact_amplitude * torch.randn(4000, 3, generator=gen, dtype=torch.float64)
+        return x
+
+    base = ensemble(0.02, 3.0)
+    same = ensemble(0.02, 1.0)  # bonds at the same temperature, the contact calmer
+    hot = ensemble(0.02 * math.sqrt(1.5), 6.0)  # bonds 1.5x, the contact wilder
+    assert pair_distance_variance_ratio(base, same, bonds) == pytest.approx(1.0, rel=0.05)
+    assert pair_distance_variance_ratio(base, hot, bonds) == pytest.approx(1.5, rel=0.05)

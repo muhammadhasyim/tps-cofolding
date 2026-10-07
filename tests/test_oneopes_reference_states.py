@@ -131,3 +131,80 @@ def test_pad_reference_state_matches_live_boltz_width() -> None:
     assert not bool(mask[4:].any())
     assert torch.allclose(padded[:4], ref)
     assert torch.allclose(padded[4:], torch.zeros(4, 3, dtype=torch.float64))
+
+
+def _rotation(theta: float) -> np.ndarray:
+    c, s = np.cos(theta), np.sin(theta)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _keys(n_res: int) -> list[tuple[str, int, str]]:
+    keys = []
+    for r in range(1, n_res + 1):
+        for a in ("N", "CA", "C", "O", "CB"):
+            keys.append(("A", r, a))
+    return keys
+
+
+def test_reference_state_align_and_measure_residues(tmp_path: Path) -> None:
+    """``align_residues`` superpose the fit, ``measure_residues`` are read, both on the named atoms."""
+    from types import SimpleNamespace
+
+    n_res = 12
+    keys = _keys(n_res)
+    n = len(keys)
+    rng = np.random.default_rng(4)
+    ref = rng.normal(size=(n, 3)) * 8.0
+    _write_native(tmp_path, "dfg_in", ref)
+    campaign = {
+        "system": {"benchmark": "pilot", "boltz_yaml": "data/boltz_yamls/pilot/src_dfg.yaml"},
+        "study": {
+            "native_cache_dir": str(tmp_path),
+            "reference_states": {
+                "dfg_in": {
+                    "native_x1_npz": str(tmp_path / "dfg_in_native_x1.npz"),
+                    "align_residues": [[1, 8]],
+                    "measure_residues": [[9, 12]],
+                    "atoms": "CA",
+                },
+            },
+        },
+    }
+    bias = BiasConfig(engine="torch", method="opes_explore", kbt=2.4943398, pace=10, cvs=("rmsd_to_dfg_in",))
+    session = SimpleNamespace(boltz_atom_keys=keys, n_atoms=n, bundle=None)
+    cv_fn = _kernel_build.build_study_cv_fn_with_context(campaign, bias, kernel_context={"session": session})
+
+    # The complex rigidly moved, residues 9-12 displaced by 3 A: the CA of 9-12 read 0.3 nm.
+    mobile = ref @ _rotation(0.8).T + np.array([2.0, 3.0, -1.0])
+    moving = np.array([k[1] >= 9 for k in keys])
+    mobile[moving] += np.array([3.0, 0.0, 0.0]) @ _rotation(0.8).T
+    assert float(cv_fn(torch.as_tensor(mobile))) == pytest.approx(0.3, abs=1e-6)
+    # CB atoms of the measured residues moved too, but only CA are read: same value when CB moves more.
+    cb = np.array([k[1] >= 9 and k[2] == "CB" for k in keys])
+    mobile[cb] += np.array([0.0, 5.0, 0.0])
+    assert float(cv_fn(torch.as_tensor(mobile))) == pytest.approx(0.3, abs=1e-6)
+
+
+def test_reference_state_selection_names_an_unknown_residue(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    keys = _keys(4)
+    ref = np.random.default_rng(1).normal(size=(len(keys), 3))
+    _write_native(tmp_path, "dfg_in", ref)
+    campaign = {
+        "system": {"benchmark": "pilot", "boltz_yaml": "data/boltz_yamls/pilot/src_dfg.yaml"},
+        "study": {
+            "native_cache_dir": str(tmp_path),
+            "reference_states": {
+                "dfg_in": {
+                    "native_x1_npz": str(tmp_path / "dfg_in_native_x1.npz"),
+                    "align_residues": [[1, 2]],
+                    "measure_residues": [[30, 40]],
+                },
+            },
+        },
+    }
+    bias = BiasConfig(engine="torch", method="opes_explore", kbt=2.4943398, pace=10, cvs=("rmsd_to_dfg_in",))
+    session = SimpleNamespace(boltz_atom_keys=keys, n_atoms=len(keys), bundle=None)
+    with pytest.raises(ValueError, match="measure_residues"):
+        _kernel_build.build_study_cv_fn_with_context(campaign, bias, kernel_context={"session": session})
