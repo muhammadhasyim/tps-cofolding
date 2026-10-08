@@ -88,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", choices=sorted(MODEL_CUTOFFS), required=True)
     ap.add_argument("--cutoff", help="override the model's release-date cutoff (YYYY-MM-DD)")
     ap.add_argument("--top-k", type=int, default=8)
+    ap.add_argument("--min-frame", type=int, default=3,
+                    help="skip references with fewer pocket frame pairs (the sampler needs at least 3 to place the ligand)")
     ap.add_argument("--min-tm", type=float, default=0.3)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
@@ -141,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if entry is None:
                 skipped.append((f"{sid}:{lig.code}", "no aligned pocket residues"))
+                continue
+            if len(entry["frame_pairs"]) < args.min_frame:
+                skipped.append((f"{sid}:{lig.code}", f"only {len(entry['frame_pairs'])} pocket frame pairs"))
                 continue
             references.append(entry)
             n_rnp += int(date is not None)

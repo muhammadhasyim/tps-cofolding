@@ -31,7 +31,7 @@ EXTRA_CAMPAIGNS = {
     **{t: f"data/campaigns/studies/cryptic_swing/oneopes_{t}_{{suffix}}.yaml" for t in ("cryptic_swing", "cryptic_swing_s2")},
 }
 TARGETS = BOLTZ_TARGETS + OF3P_TARGETS + EXTRA_BOLTZ_TARGETS
-RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c")
+RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3")
 RNP_METHOD = "composite_metad"
 RNP_YAML_DIR = "data/campaigns/studies/rnp_duality"
 RUNNING_MAX_AGE_MIN = 30

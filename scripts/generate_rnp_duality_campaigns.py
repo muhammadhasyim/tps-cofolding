@@ -44,6 +44,10 @@ OUT = REPO / "data/campaigns/studies/rnp_duality"
 SYSTEMS = {
     "rnp_8c3u_t9c": {"seed": 20260929, "role": "poorest (8c3u__1__1.A__1.C, T9C)"},
     "rnp_8a3a_kyr": {"seed": 20260930, "role": "best (8a3a__1__1.A__1.B, KYR)"},
+    "rnp_8cjg_uv3": {"seed": 20261007, "role": "correct pose in an unseen pocket (8cjg__1__1.A__1.D, UV3)",
+     # No training pocket overlaps 8CJG, so the benchmark-style (position-blind) SuCOS is biased instead.
+     "bias_cvs": ["sucos_pocket_shape", "ligand_rmsd_xtal"],
+     "dumps": {"sucos_pocket_shape": (0.0, 1.0, 100, 0.01)}},
 }
 BIAS_CVS = ["sucos_pocket_protein", "ligand_rmsd_xtal"]
 SIGMA_MIN = [0.005, 0.05]  # SuCOS (unitless), RMSD (Å)
@@ -69,6 +73,9 @@ HEADER = (
 
 def build(name: str, seed: int, template: dict) -> dict:
     cfg = copy.deepcopy(template)
+    spec = SYSTEMS.get(name, {})
+    bias_cvs = list(spec.get("bias_cvs", BIAS_CVS))
+    dumps = {**DUMPS, **spec.get("dumps", {})}
     cfg["name"] = f"oneopes_{name}_composite_metad"
     system = cfg["system"]
     system["boltz_yaml"] = f"data/boltz_yamls/rnp/{name}.yaml"
@@ -87,26 +94,27 @@ def build(name: str, seed: int, template: dict) -> dict:
     # (collect_only, the default) and compiled (2.6x on energy + gradient).
     study["amaro"] = {"hutchinson_probes": 1, "compile": True}
     fes = study["fes"]
-    fes["reweight_cv"] = BIAS_CVS[0]
-    fes["cv_names"] = list(BIAS_CVS)
-    fes["dump_cvs"] = list(DUMPS)
-    fes["dump_grid_min"] = [v[0] for v in DUMPS.values()]
-    fes["dump_grid_max"] = [v[1] for v in DUMPS.values()]
-    fes["dump_n_bins"] = [v[2] for v in DUMPS.values()]
-    fes["dump_sigma"] = [v[3] for v in DUMPS.values()]
-    fes["grid_min"], fes["grid_max"], fes["n_bins"] = 0.0, 1.0, 100
+    fes["reweight_cv"] = bias_cvs[0]
+    fes["cv_names"] = list(bias_cvs)
+    fes["dump_cvs"] = list(dumps)
+    fes["dump_grid_min"] = [v[0] for v in dumps.values()]
+    fes["dump_grid_max"] = [v[1] for v in dumps.values()]
+    fes["dump_n_bins"] = [v[2] for v in dumps.values()]
+    fes["dump_sigma"] = [v[3] for v in dumps.values()]
+    fes["grid_min"], fes["grid_max"], fes["n_bins"] = *dumps[bias_cvs[0]][:2], 100
     prof = []
-    for cv in ("sucos_pocket_protein", "ligand_rmsd_xtal", "lddt_pli_xtal", "amaro_energy"):
-        lo, hi, n, s = DUMPS[cv]
+    extra = ("sucos_pocket_protein",) if bias_cvs[0] != "sucos_pocket_protein" else ()
+    for cv in (bias_cvs[0], *extra, "ligand_rmsd_xtal", "lddt_pli_xtal", "amaro_energy"):
+        lo, hi, n, s = dumps[cv]
         prof.append({"cv": cv, "grid_min": lo, "grid_max": hi, "n_bins": n, "sigma": s})
     fes["model_fes"]["profiles_1d"] = prof
-    (lo0, hi0, n0, s0), (lo1, hi1, n1, s1) = DUMPS[BIAS_CVS[0]], DUMPS[BIAS_CVS[1]]
+    (lo0, hi0, n0, s0), (lo1, hi1, n1, s1) = dumps[bias_cvs[0]], dumps[bias_cvs[1]]
     fes["model_fes"]["profiles_2d"] = [{
-        "cvs": list(BIAS_CVS), "grid_min": [lo0, lo1], "grid_max": [hi0, hi1],
+        "cvs": list(bias_cvs), "grid_min": [lo0, lo1], "grid_max": [hi0, hi1],
         "n_bins": [n0, n1], "sigma": [s0, s1], "label": "sucos_rmsd",
     }]
     bias = cfg["bias"]
-    bias["cvs"] = list(BIAS_CVS)
+    bias["cvs"] = list(bias_cvs)
     bias["params"]["sigma_min"] = list(SIGMA_MIN)
     return cfg
 
