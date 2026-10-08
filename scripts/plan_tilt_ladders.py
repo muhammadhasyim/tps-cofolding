@@ -178,7 +178,7 @@ def run(
         shifts = [v - 1.0 for v in by_dof[name]["score_scale"]]
         doc = _rnp_cell(rnp, ctc, name, template, shifts)
         path = rnp_out_dir / f"{doc['name']}.yaml"
-        header = rnp.HEADER.format(role=rnp.SYSTEMS[name]["role"]) + (
+        header = rnp.HEADER.format(role=rnp.SYSTEMS[name]["role"], method="OPES composite MetaD") + (
             f"# Tilt ladder prefix_velocity, {len(shifts)} rungs to shift {shifts[-1]:.3f} from "
             f"Q = {q_per_dof:.1f} x {by_dof[name]['dof']:.0f} dof at {target_kl:g} nat/rung (plan_tilt_ladders.py).\n"
         )

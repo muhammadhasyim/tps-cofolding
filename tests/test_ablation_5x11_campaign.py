@@ -813,7 +813,7 @@ def test_1a9u_runs_every_opes_kernel_at_the_confornet_barrier() -> None:
 
 def test_mek1_kinase_and_cryptic_explore_cells_run_at_the_confornet_barrier() -> None:
     """At 250 kBT the Explore reweighting of these targets rests on ESS/N 0.06-0.14 (MetaD: 0.46-0.67)."""
-    from ablation_5x11_campaigns import OPES_EXPLORE_BARRIER, apply_ablation_overlays
+    from ablation_5x11_campaigns import OPES_BARRIER, OPES_EXPLORE_BARRIER, apply_ablation_overlays
 
     for target in ("mek1", "kinase", "cryptic"):
         assert OPES_EXPLORE_BARRIER[target] == 40.0
@@ -828,4 +828,5 @@ def test_mek1_kinase_and_cryptic_explore_cells_run_at_the_confornet_barrier() ->
             ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}),
         ):
             doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target=target)
-            assert doc["bias"]["params"]["barrier"] == 250.0, (target, method)
+            # kinase and cryptic MetaD moved to 40 kBT on 5 Oct 2026 (OPES_BARRIER); mek1 keeps the 250 recipe
+            assert doc["bias"]["params"]["barrier"] == OPES_BARRIER.get(target, 250.0), (target, method)
