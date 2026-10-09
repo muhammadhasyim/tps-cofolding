@@ -18,7 +18,9 @@ logs: every 10th, the rest filled with the median), in A100-equivalent hours: al
 rounds on another GPU type are scaled by the cell's own A100/other median round-time ratio when it ran on both,
 else by the ratio of the same arm across targets (the i.i.d. ConforNet cells that ran on L40S: about 0.7). The reference dF_k is the i.i.d. cell's final estimate where
 it holds at least ``MIN_REF`` samples in basin k after burn-in; a cell has converged on dF_k at the GPU-hours
-after which its estimate stays within ``TOL`` kBT of it.
+after which its estimate stays within ``TOL`` kBT of it. ``p_var`` (the bootstrap variance of each p_k at the final
+round, unguarded) lets a reader add the squared bias against that reference to the variance: a biased cell can be
+precise and wrong.
 
     pixi run python -m scripts.progress_report.convergence_basins [--targets mek1 PF0708 ...]
 """
@@ -44,7 +46,7 @@ from scripts.progress_report.common import METHODS, load_run_sets  # noqa: E402
 SEL = _REPO / "outputs/analysis/basin_structures/selection.json"
 OUT = _REPO / "outputs/analysis/convergence_basins"
 LOG_DIR = _REPO / "logs/slurm"
-MIN_REF = 30
+MIN_REF = 20
 TOL = 0.5  # kBT
 N_POINTS = 60
 N_BLOCKS = 20
@@ -280,7 +282,8 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
         "first_basin_gpu_h": [None if f is None else float(gpu_hours(times, np.array([f]))[0][0]) for f in first_basin],
         "dF": {str(k): v for k, v in dF.items()}, "dF_lo": {str(k): v for k, v in lo.items()},
         "dF_hi": {str(k): v for k, v in hi.items()},
-        "p_now": p_now.tolist(), "n_basin_samples": n_basin, "n_samples": int(m.sum()), "n_eff": n_eff,
+        "p_now": p_now.tolist(), "p_var": [float(v) for v in var], "n_basin_samples": n_basin, "n_samples": int(m.sum()),
+        "n_eff": n_eff,
         "ess_over_n": float(w.sum() ** 2 / (w @ w) / w.size),
     }
 

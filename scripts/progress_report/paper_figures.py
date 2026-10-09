@@ -40,7 +40,7 @@ OF3P = ["PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG"]
 METHODS = ["iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore"]
 MNAME = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore",
          "composite_metad": "Composite MetaD", "composite_explore": "Composite Explore"}
-TNAME = {"chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "1a9u": "MDD 1a9u", "kinase": "Src DFG",
+TNAME = {"chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "1a9u": "1a9u", "kinase": "Src kinase",
          "cryptic": "EF-Tu", "PF0708": "PF0708", "OCC_13226": "OCC\\_13226", "TSIB_1728": "TSIB\\_1728",
          "TM_1701": "TM\\_1701", "mdfA": "mdfA", "ptsG": "ptsG"}
 MCOL = {"iid": "#1f9d63", "opes_metad": "#5b2a86", "opes_explore": "#2f6f9f",
