@@ -48,8 +48,12 @@ class ModelSpec:
         return out
 
 
-def pf0708_confornet_ckpt() -> Path:
-    """PF0708 seed-0 step-20 diversity checkpoint after the outputs inventory move."""
+def pf0708_confornet_ckpt(index: int = 0) -> Path:
+    """PF0708 seed-0 step-20 diversity checkpoint after the outputs inventory move.
+
+    The diversity objective trains a pair: ``confornet_0`` steers OpenFold3 to the outward-facing state of PF0708
+    and ``confornet_1`` to the inward-facing state, so a two-state prediction needs both networks.
+    """
     return (
         repo_root()
         / "outputs"
@@ -61,7 +65,7 @@ def pf0708_confornet_ckpt() -> Path:
         / "membrane"
         / "PF0708"
         / "seed_0"
-        / "PF0708_step_20_confornet_0.pt"
+        / f"PF0708_step_20_confornet_{index}.pt"
     )
 
 
@@ -183,6 +187,18 @@ def _build_registry() -> dict[str, ModelSpec]:
                 "(128x128) + b on the pair channel before the Pairformer"
             ),
             confornet_ckpt=pf0708_confornet_ckpt(),
+            pixi_env="of3p",
+        ),
+        "of3p_confornet_pf0708_1": ModelSpec(
+            model_id="of3p_confornet_pf0708_1",
+            backend="of3p",
+            conditioning_id="of3p_confornet_pf0708_1",
+            ready=True,
+            description=(
+                "OF3p with the second network of the PF0708 ConforNet pair (seed_0 step-20 confornet_1, "
+                "the inward-facing steer); full W (128x128) + b on the pair channel before the Pairformer"
+            ),
+            confornet_ckpt=pf0708_confornet_ckpt(1),
             pixi_env="of3p",
         ),
     }

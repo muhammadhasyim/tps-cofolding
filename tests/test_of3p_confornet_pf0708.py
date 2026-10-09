@@ -34,6 +34,18 @@ def test_of3p_confornet_pf0708_registered_and_ckpt_exists() -> None:
     assert spec.pixi_env == tm.pixi_env
 
 
+def test_of3p_confornet_pf0708_pair_partner_registered() -> None:
+    """The diversity pair's second network (inward-facing steer) is its own ready model on its own checkpoint."""
+    spec = require_ready_model("of3p_confornet_pf0708_1")
+    first = require_ready_model("of3p_confornet_pf0708")
+    assert spec.backend == first.backend == "of3p"
+    assert spec.pixi_env == first.pixi_env
+    assert spec.confornet_ckpt == pf0708_confornet_ckpt(1)
+    assert spec.confornet_ckpt.name == "PF0708_step_20_confornet_1.pt"
+    assert spec.confornet_ckpt.is_file()
+    assert spec.confornet_ckpt != first.confornet_ckpt
+
+
 def test_pf0708_adapter_affine_is_non_identity() -> None:
     """The step-20 PF0708 checkpoint must load as a real W,b affine (of3p env)."""
     pytest.importorskip("confornet")
