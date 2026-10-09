@@ -690,7 +690,32 @@ def test_apply_ablation_overlays_stamps_af3_for_both_families() -> None:
         )
         assert doc["rollout"]["integrator"] == "af3"
         assert doc["rollout"]["n_sde_steps"] == 200
-        assert doc["rollout"]["recycling_steps"] == 3
+        assert doc["rollout"]["recycling_steps"] == (3 if family == "boltz" else 0)
+
+
+def test_of3p_overlay_samples_without_recycling_as_the_confornets_were_trained() -> None:
+    """The PF0708 ConforNet pair was trained at 0 recycles; at 3 its affine is washed out."""
+    from ablation_5x11_campaigns import apply_ablation_overlays
+
+    doc = apply_ablation_overlays({"study": {"num_recycles": 3}, "system": {"recycling_steps": 3}}, family="of3p")
+    assert doc["study"]["num_recycles"] == 0
+    assert doc["system"]["recycling_steps"] == 0
+    assert doc["rollout"]["recycling_steps"] == 0
+    boltz = apply_ablation_overlays({"study": {}}, family="boltz")
+    assert "num_recycles" not in boltz["study"]
+
+
+def test_every_written_confornet_cell_samples_without_recycling() -> None:
+    """Read-only check of the committed ConforNet campaigns, both networks of the pair."""
+    paths = sorted(Path("data/campaigns/studies/ablation_5x11").glob("oneopes_confornets_*.yaml"))
+    paths += sorted(Path("data/campaigns/studies/ablation_5x11_tilt").glob("oneopes_confornets_*_tilt.yaml"))
+    paths += sorted(Path("data/campaigns/studies/confornet_pair1").glob("oneopes_confornet1_*.yaml"))
+    assert len(paths) == 72  # 30 matrix cells, their 12 composite bases, 30 cells of the second network
+    for path in paths:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert int(doc["study"]["num_recycles"]) == 0, path.name
+        assert int(doc["system"]["recycling_steps"]) == 0, path.name
+        assert int(doc["rollout"]["recycling_steps"]) == 0, path.name
 
 
 def test_ground_truth_cv_overlay_rewrites_the_ligand_targets_to_the_crystal_cvs() -> None:

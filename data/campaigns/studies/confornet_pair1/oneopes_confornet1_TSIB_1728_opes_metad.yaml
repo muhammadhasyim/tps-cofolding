@@ -9,7 +9,7 @@ system:
   boltz_yaml: data/boltz_yamls/confornets/TSIB_1728.yaml
   boltz_prep_dir: cache/boltz_prep/confornets
   diffusion_steps: 200
-  recycling_steps: 3
+  recycling_steps: 0
   energy_backend: none
   boltz_compile: true
   boltz_compile_mode: reduce-overhead
@@ -17,7 +17,7 @@ system:
 rollout:
   n_sde_steps: 200
   integrator: af3
-  recycling_steps: 3
+  recycling_steps: 0
 adjoint_sde:
   schedule_type: geometric
   schedule_power: 0.0
@@ -25,7 +25,7 @@ study:
   seed: 20260816
   target_id: TSIB_1728
   target_group: membrane
-  num_recycles: 3
+  num_recycles: 0
   model_id: of3p_confornet_pf0708_1
   of3p_query_json: data/of3p_queries/confornets/TSIB_1728.json
   of3p_batch_cache: cache/of3p_batches/confornets/TSIB_1728

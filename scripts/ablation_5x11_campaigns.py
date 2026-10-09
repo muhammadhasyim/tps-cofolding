@@ -101,7 +101,11 @@ OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0, "mek1": 40.0, "kina
 OPES_BARRIER: dict[str, float] = {"1a9u": 40.0, "cryptic": 40.0, "kinase": 40.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
-OF3P_RECYCLING_STEPS = 3
+#: The PF0708 ConforNet pair was trained, and its transfer runs sampled, with no trunk recycling
+#: (scripts/submit_membrane_official.sh, NUM_RECYCLES=0). With 3 recycles the affine is washed out: the
+#: inward-facing network (confornet_1) put 238 of 238 PF0708 samples 0.8-1.1 A from the outward-facing state,
+#: and at 0 recycles 119 of 119 1.6-1.7 A from the inward-facing state, as in its own training (9 Oct 2026).
+OF3P_RECYCLING_STEPS = 0
 # TF32 float32 matmuls inside the OF3p denoiser only (Boltz already runs TF32).
 # Set in the shared system block so the iid and TPS arms run the same numerics;
 # parity in outputs/profile/of3p_accel/*_cache_tf32.json.
@@ -684,7 +688,8 @@ def apply_ablation_overlays(
         Campaign mapping, mutated in place and returned.
     family
         ``"boltz"`` or ``"of3p"``. Both run AF3 Algorithm 18
-        (``rollout.integrator: af3``), 200 steps, 3 recycles.
+        (``rollout.integrator: af3``), 200 steps; Boltz-2 with 3 recycles, OpenFold3p with
+        :data:`OF3P_RECYCLING_STEPS` (0, as the ConforNets were trained).
     dump_cvs
         Optional replacement for ``study.fes.dump_cvs``.
     target
@@ -715,6 +720,7 @@ def apply_ablation_overlays(
         system["diffusion_steps"] = OF3P_SDE_STEPS
         system["recycling_steps"] = OF3P_RECYCLING_STEPS
         system["of3p_matmul_precision"] = OF3P_MATMUL_PRECISION
+        doc.setdefault("study", {})["num_recycles"] = OF3P_RECYCLING_STEPS  # what the OF3p trunk reads
     else:
         raise ValueError(f"unknown ablation family {family!r}")
     adjoint = doc.get("adjoint_sde")
