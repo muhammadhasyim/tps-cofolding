@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ablation_5x11_campaigns import PF0708_PATH_QUADRATIC, ablation_slot_count
+from ablation_5x11_campaigns import OF3P_RECYCLING_STEPS, PF0708_PATH_QUADRATIC, ablation_slot_count
 from ablation_matrix import METHOD_YAML_SUFFIX, TARGET_SLUGS, all_cells, OF3P_TARGETS, BOLTZ_TARGETS
 from generate_transfer_ladder_campaigns import (
     ABLATION_AF3_SCHEDULE_POWER,
@@ -424,9 +424,10 @@ def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
         else:
             assert doc["rollout"]["integrator"] == "af3"
             assert int(doc["rollout"]["n_sde_steps"]) == 200
-            assert int(doc["rollout"]["recycling_steps"]) == 3
+            # the PF0708 ConforNet pair is sampled without trunk recycling, as it was trained
+            assert int(doc["rollout"]["recycling_steps"]) == OF3P_RECYCLING_STEPS
             assert int(doc["system"]["diffusion_steps"]) == 200
-            assert int(doc["system"]["recycling_steps"]) == 3
+            assert int(doc["system"]["recycling_steps"]) == OF3P_RECYCLING_STEPS
             assert list(fes["dump_cvs"]) == list(CONFORNET_DUMP_CVS)
             adjoint = doc["adjoint_sde"]
             # Algorithm 18 has no reverse-SDE ramp: power 0 means no ramp and
@@ -818,19 +819,20 @@ def test_chignolin_explore_cells_get_a_barrier_the_peptide_can_afford() -> None:
     assert other["bias"]["params"]["barrier"] == 250.0
 
 
-def test_1a9u_runs_every_opes_kernel_at_the_confornet_barrier() -> None:
-    """At 250 kBT the 1a9u bias reaches -100 kBT and the reweighting collapses (ESS/N 0.002 MetaD, 0.0007 Explore)."""
-    from ablation_5x11_campaigns import OPES_BARRIER, apply_ablation_overlays
+def test_1a9u_runs_single_rung_opes_at_250_and_composites_at_the_confornet_barrier() -> None:
+    """Composite kernels stay at 40; at 40 the single-rung cells' walkers left the main basin for good (11 Oct 2026)."""
+    from ablation_5x11_campaigns import OPES_BARRIER, OPES_COMPOSITE_BARRIER, apply_ablation_overlays
 
-    assert OPES_BARRIER["1a9u"] == 40.0
-    for method, params in (
-        ("opes_metad", {"barrier": 250.0}),
-        ("opes_explore", {"barrier": 250.0}),
-        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}),
-        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_explore"}),
+    assert "1a9u" not in OPES_BARRIER
+    assert OPES_COMPOSITE_BARRIER["1a9u"] == 40.0
+    for method, params, want in (
+        ("opes_metad", {"barrier": 250.0}, 250.0),
+        ("opes_explore", {"barrier": 250.0}, 250.0),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_metad"}, 40.0),
+        ("opes_composite", {"barrier": 250.0, "kernel_method": "opes_explore"}, 40.0),
     ):
         doc = apply_ablation_overlays({"bias": {"method": method, "params": dict(params)}}, family="boltz", target="1a9u")
-        assert doc["bias"]["params"]["barrier"] == 40.0, (method, params)
+        assert doc["bias"]["params"]["barrier"] == want, (method, params)
     # chignolin keeps its MetaD barrier and the explore override; mek1 is untouched
     assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="chignolin")["bias"]["params"]["barrier"] == 250.0
     assert apply_ablation_overlays({"bias": {"method": "opes_metad", "params": {"barrier": 250.0}}}, family="boltz", target="mek1")["bias"]["params"]["barrier"] == 250.0
