@@ -251,7 +251,8 @@ def mouth_up(site: np.ndarray, body: np.ndarray, keep: np.ndarray) -> None:
 def pocket_inset(ins: "Inset", obj: str, lig_sel: str, *, keep: np.ndarray, offset: int, flat=None,
                  ghost: list[tuple] = (), top: list[tuple] = (), extra: list[str] = (), label_also: list[int] = (),
                  n_labels: int = 6, zoom: float = 7.0, highlight: dict[int, str] | None = None,
-                 lining_sel: str | None = None, slab_margin: float = 1.0, style: str | None = None) -> None:
+                 lining_sel: str | None = None, slab_margin: float = 1.0, style: str | None = None,
+                 orient=None, zoom_sel: str | None = None, frame_radius: float = 10.0) -> None:
     """A pocket in slab section. The camera looks in from the pocket's mouth; the protein's surface is cut by two
     planes ``slab_margin`` Å in front of the nearest and behind the farthest of ``keep`` (the ligand atoms), so
     the cut faces (``cut_face``) outline the cavity around the ligand in cross-section, over a faint silhouette
@@ -261,13 +262,15 @@ def pocket_inset(ins: "Inset", obj: str, lig_sel: str, *, keep: np.ndarray, offs
     site = np.asarray(keep).mean(0)
     cmd.orient(lig_sel)
     style = style or POCKET_STYLE
-    if style == "ribbon":
+    if orient is not None:
+        orient()
+    elif style == "ribbon":
         cmd.orient(f"{obj} and polymer")
         best_view(np.asarray(keep), body)
         zoom = zoom + 1.5
     else:
         look_into(site, body, flat)
-    cmd.zoom(lig_sel, zoom)
+    cmd.zoom(zoom_sel or lig_sel, zoom)
     view = list(cmd.get_view())
     m, cam, origin = st.view_matrices(view)
     dist = -(((np.asarray(keep) - origin) @ m) + cam)[:, 2]
@@ -287,7 +290,7 @@ def pocket_inset(ins: "Inset", obj: str, lig_sel: str, *, keep: np.ndarray, offs
     soft = {"ambient": 0.68, "direct": 0.38, "specular": 0.0, "reflect": 0.0, "ambient_occlusion_mode": 1,
             "ambient_occlusion_scale": 12.0, "ambient_occlusion_smooth": 10, "surface_quality": 2}
     if style == "ribbon":  # flat ribbon of the surroundings over the softly shaded opaque surface; ligand in front
-        frame = f"byres ({obj} and polymer within 10 of ({lining_sel or lig_sel}))"
+        frame = f"byres ({obj} and polymer within {frame_radius} of ({lining_sel or lig_sel}))"
         cmd.set_color("pocket", st.rgb(st.BACKDROP))
         png = render(ins.stem, open_view, ins.size, section=[srf], section_view=open_view, section_light=soft,
                      section_ink=None, under=[(frame, "cartoon", "sage")] + under, ghost=list(ghost), top=list(top),
@@ -374,6 +377,7 @@ class Inset:
         self.anchors: dict[str, np.ndarray] = {}
         self.arrows: list[dict] = []
         self.marks: list[dict] = []
+        self.arcs: list[dict] = []
         self.notes: dict = {}
 
     def anchor(self, name: str, p) -> None:
@@ -384,6 +388,11 @@ class Inset:
         a, b = np.asarray(a, float), np.asarray(b, float)
         self.arrows.append({"a": a, "b": a + scale * (b - a), "scale": scale, "rad": rad, "kind": kind,
                             "label": label, "both": both, "length_A": float(np.linalg.norm(b - a))})
+
+    def arc(self, center, a, b, label: str = "") -> None:
+        """A rotation about an axis through ``center`` (seen end-on), from point ``a`` to point ``b``."""
+        self.arcs.append({"c": np.asarray(center, float), "a": np.asarray(a, float), "b": np.asarray(b, float),
+                          "label": label})
 
     def mark(self, p, radius_A: float, label: str = "") -> None:
         self.marks.append({"p": np.asarray(p, float), "r": radius_A, "label": label})
@@ -411,6 +420,7 @@ class Inset:
                "arrows": [{**{k: v for k, v in a.items() if k not in ("a", "b")}, "from": pj(a["a"]), "to": pj(a["b"])}
                           for a in self.arrows],
                "marks": [{"at": pj(m["p"]), "r_px": float(m["r"] * px_per_A), "label": m["label"]} for m in self.marks],
+               "arcs": [{"center": pj(a["c"]), "from": pj(a["a"]), "to": pj(a["b"]), "label": a["label"]} for a in self.arcs],
                "notes": self.notes}
         (OUT / f"{self.stem}.json").write_text(json.dumps(doc, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
         print(f"  {self.stem}: {r - l}x{b - t}px, {len(self.arrows)} arrows, anchors {sorted(self.anchors)}", flush=True)
@@ -536,6 +546,44 @@ def mek1(S: dict) -> None:
                  ghost=[("p1 and not polymer", "sticks", "ghost"), (h1, "dashes", "ghost_ink")],
                  top=[("p2 and not polymer", "sticks", "el:slate"), (f"p2 and not polymer and name {sel_moved}", "sticks", "el:gold")],
                  extra=[h2], label_also=[159, 115, 111], n_labels=0, zoom=4.5)
+
+    # the terminal ring seen down its O18-C19 ether bond: it rotates about that bond between the basins
+    def tors(o):
+        a = [centroid(f"{o} and not polymer and name {n}") for n in ("C17", "O18", "C19", "C20")]
+        b0, b1, b2 = a[0] - a[1], a[2] - a[1], a[3] - a[2]
+        b1n = b1 / np.linalg.norm(b1)
+        v, w = b0 - (b0 @ b1n) * b1n, b2 - (b2 @ b1n) * b1n
+        return float(np.degrees(np.arctan2(np.cross(b1n, v) @ w, v @ w)))
+
+    t1, t2 = tors("p1"), tors("p2")
+    o18, c19 = centroid("p1 and not polymer and name O18"), centroid("p1 and not polymer and name C19")
+    ring = "name C19+C20+C21+C22+C23+C25+N24"
+    ring_a, ring_b = centroid(f"p1 and not polymer and {ring}"), centroid(f"p2 and not polymer and {ring}")
+    n_a, n_b = centroid("p1 and not polymer and name N24"), centroid("p2 and not polymer and name N24")
+
+    def side_view():
+        """The amine's sweep left to right in the screen plane, the O18-C19 bond turned into the plane too."""
+        cmd.orient("p1 and not polymer")
+        in_plane(n_a, n_b)
+        m, _c, _o = st.view_matrices(cmd.get_view())
+        bnd = (c19 - o18) @ m
+        cmd.turn("x", -np.degrees(np.arctan2(bnd[2], bnd[1])))
+
+    ins = Inset("mek1_ring", (900, 760))
+    axis = (c19 - o18) / np.linalg.norm(c19 - o18)
+    ins.arrow(o18 - 1.2 * axis, c19 + 2.6 * axis, kind="axis", label="")
+    ins.arrow(n_a, n_b, rad=-0.5, label=f"{abs(t2 - t1):.0f}°")
+    ins.anchor("ring_b1", ring_a)
+    ins.anchor("ring_b2", ring_b)
+    ins.anchor("ether", o18)
+    ins.notes = {"torsion_C17_O18_C19_C20": {"basin1": t1, "basin2": t2}, "uniprot_offset": UNIPROT_OFFSET["mek1"]}
+    pocket_inset(ins, "p2", "p2 and not polymer", keep=np.vstack([la, lb]), offset=UNIPROT_OFFSET["mek1"],
+                 lining_sel="(p2 and not polymer)", orient=side_view,
+                 zoom_sel=f"(p1 and not polymer and ({ring} or name O18)) or (p2 and not polymer and {ring}) or "
+                          "(p2 and resi 159+115 and not name N+C+O+CA)", zoom=1.6, frame_radius=6.0,
+                 ghost=[("p1 and not polymer", "sticks", "ghost"), (h1, "dashes", "ghost_ink")],
+                 top=[("p2 and not polymer", "sticks", "el:slate"), (f"p2 and not polymer and name {sel_moved}", "sticks", "el:gold")],
+                 extra=[h2], label_also=[159, 160, 115, 117], n_labels=0)
 
 
 def p38_sb203580(S: dict) -> None:
@@ -762,7 +810,112 @@ def p38_apo(S: dict) -> None:
     print("  apo notes:", notes, flush=True)
 
 
-TARGETS = {"chignolin": chignolin, "mek1": mek1, "1a9u": p38_sb203580, "kinase": src, "cryptic": eftu,
+def structures_on_map(S: dict, t: str) -> list[dict]:
+    """Every saved structure of every cell of ``t`` with its position on the basin map (map CVs) and method."""
+    from scripts.progress_report import fes2d
+    from scripts.progress_report.basin_structures import ARCHIVE_ROOTS, BREAK_FRAC, _ca_index, chain_breaks, dumped_structures
+
+    T = S[t]
+    out = []
+    for m in ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore"):
+        best = None
+        for root in (_REPO / "outputs/ablation_5x11_af3", Path(ARCHIVE_ROOTS[0])):
+            try:
+                got = fes2d.load(root / t / m, t, m)
+            except Exception:  # noqa: BLE001
+                got = None
+            if got is not None and (best is None or got["round"] > best["round"]):
+                got["dir"] = root / t / m
+                best = got
+        if best is None:
+            continue
+        key = {(int(a), int(r), int(w)): i for i, (a, r, w) in enumerate(zip(best["step"], best["rep"], best["walker"])) if a % 250 == 0}
+        for npz in dumped_structures(best["dir"]):
+            z = np.load(npz)
+            torn = chain_breaks(z["coords"], *_ca_index(npz)) > BREAK_FRAC
+            for row, (a, r, w) in enumerate(zip(z["mc_step"], z["replica_idx"], z["walker_idx"])):
+                i = key.get((int(a), int(r), int(w)))
+                if i is None or torn[row]:
+                    continue
+                out.append({"cif": str(npz.parent / f"r{int(r):03d}_w{int(w):03d}.cif"), "cv": [float(v) for v in best["cv"][i]],
+                            "method": m, "step": int(a)})
+    return out
+
+
+def src_tour(S: dict) -> None:
+    """A walk across the Src surface drawn in the paper (OPES MetaD on the basin map): the tip of the pointed upper
+    tongue (A), the minimum (B), the bottom of the lower lobe (C), each the saved structure nearest that point of
+    the map. Each is superposed on the kinase core over a ghost of B; arrows follow the centroids of αC and of the
+    two halves of the activation loop, four times their displacement."""
+    T = S["kinase"]
+    B = json.loads((_REPO / "outputs/analysis/basin_fes" / "kinase.json").read_text())
+    f = np.array([[np.nan if v is None else v for v in r] for r in B["cells"][TOUR_METHOD]["f_hi"]])  # [iy][ix]
+    nh = f.shape[0]
+    xc = np.linspace(T["x"][0], T["x"][1], nh + 1)
+    yc = np.linspace(T["y"][0], T["y"][1], nh + 1)
+    xc, yc = 0.5 * (xc[1:] + xc[:-1]), 0.5 * (yc[1:] + yc[:-1])
+    jj, ii = np.nonzero(np.isfinite(f) & (f <= TOUR_FMAX))
+    up, dn = int(np.argmax(yc[jj])), int(np.argmin(yc[jj]))
+    jm, im = np.unravel_index(np.nanargmin(f), f.shape)
+    stops = {"A": (xc[ii[up]], yc[jj[up]]), "B": (xc[im], yc[jm]), "C": (xc[ii[dn]], yc[jj[dn]])}
+    cand = structures_on_map(S, "kinase")
+    scale = np.array([T["x"][1] - T["x"][0], T["y"][1] - T["y"][0]])
+    pick = {}
+    for k, pt in stops.items():
+        d = [np.linalg.norm((np.array(c["cv"]) - np.array(pt)) / scale) for c in cand]
+        pick[k] = cand[int(np.argmin(d))]
+        print(f"  stop {k}: map point {np.round(10 * np.array(pt), 2)} A -> {pick[k]['method']} "
+              f"{np.round(10 * np.array(pick[k]['cv']), 2)} A", flush=True)
+    reset()
+    core = "resi 186-220+241-320+354-440"
+    for k in "ABC":
+        load(pick[k]["cif"], f"s{k}")
+    for k in "AC":
+        fit(f"s{k} and {core}", f"sB and {core}")
+    segs = {"αC": "221-240", "A-loop (N)": "321-337", "A-loop (C)": "338-353"}
+    region = "resi 210-245+318-356"
+    cmd.orient(f"sB and {region} and polymer")
+    shift = {k: {n: float(np.linalg.norm(centroid(f"s{k} and name CA and resi {r}") - centroid(f"sB and name CA and resi {r}")))
+                 for n, r in segs.items()} for k in "AC"}
+    big = max(("A", "C"), key=lambda k: shift[k]["A-loop (C)"] + shift[k]["αC"])
+    in_plane(centroid("sB and name CA and resi 221-224"), centroid("sB and name CA and resi 237-240"))
+    cmd.zoom(f"sB and {region} and polymer", 1.5)
+    view = cmd.get_view()
+    for k in "ABC":
+        cmd.create(f"srf{k}", f"s{k} and polymer and resi 180-452")
+    notes = {"method": TOUR_METHOD, "fmax": TOUR_FMAX, "shift_A": shift,
+             "stops": {k: {"map_point_A": [10 * float(v) for v in stops[k]], "cv_A": [10 * v for v in pick[k]["cv"]],
+                           "method": pick[k]["method"], "cif": pick[k]["cif"]} for k in "ABC"}}
+    for k in "ABC":
+        for j in "ABC":
+            (cmd.enable if j == k or j == "B" else cmd.disable)(f"s{j}")
+        ins = Inset(f"src_tour_{k}", (820, 760))
+        ghost = [] if k == "B" else [("sB and resi 221-240+321-353", "cartoon", "ghost")]
+        top = [(f"s{k} and polymer and resi 180-452", "cartoon", "sage"), (f"s{k} and resi 221-240", "cartoon", "slate"),
+               (f"s{k} and resi 321-353", "cartoon", "gold"),
+               (f"s{k} and resi 324+335 and not name N+C+O", "sticks", "gold_dark")]
+        if k != "B":
+            ghost.append(("sB and resi 324+335 and not name N+C+O", "sticks", "ghost"))
+        png = render(ins.stem, view, ins.size, halo=[f"srf{k}"], ghost=ghost, top=top)
+        ins.anchor("Phe405", centroid(f"s{k} and resi 324 and not name N+C+O+CA"))
+        ins.anchor("Tyr416", centroid(f"s{k} and resi 335 and not name N+C+O+CA"))
+        ins.anchor("preaC", centroid(f"s{k} and name CA and resi 216-219"))
+        ins.anchor("aC", centroid(f"s{k} and name CA and resi 221-240"))
+        ins.anchor("Aloop", centroid(f"s{k} and name CA and resi 321-353"))
+        if k != "B":
+            for n, r in segs.items():
+                a0, a1 = centroid(f"sB and name CA and resi {r}"), centroid(f"s{k} and name CA and resi {r}")
+                if np.linalg.norm(a1 - a0) > 0.5:
+                    ins.arrow(a0, a1, scale=4.0, label=n)
+        ins.notes = notes
+        ins.finish(view, png)
+    print("  tour shifts (A):", json.dumps(shift), flush=True)
+
+
+#: The surface the Src tour walks on, and the highest free energy (kBT) a stop may sit at.
+TOUR_METHOD = "opes_metad"
+TOUR_FMAX = 9.0
+TARGETS = {"src_tour": src_tour, "chignolin": chignolin, "mek1": mek1, "1a9u": p38_sb203580, "kinase": src, "cryptic": eftu,
            "p38_two_site": p38_two_site, "p38_apo": p38_apo}
 
 

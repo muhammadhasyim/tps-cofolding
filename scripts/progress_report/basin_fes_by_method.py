@@ -34,12 +34,22 @@ SEL = _REPO / "outputs/analysis/basin_structures/selection.json"
 OUT = _REPO / "outputs/analysis/basin_fes"
 LIVE = _REPO / "outputs/ablation_5x11_af3"
 PACE50 = _REPO / "outputs/ablation_5x11_af3_confornet_pace50"
+#: Fine grid for drawing: bins per axis, Gaussian smoothing in fine bins, and the highest free energy kept.
+HI_NB = 120
+HI_SIGMA = 2.0
+HI_FMAX = 120.0
 OF3P = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
 
 
+def _rounds(cell: Path) -> int:
+    occ = cell / "occupancy.json"
+    return int(json.loads(occ.read_text()).get("completed_round") or 0) if occ.is_file() else -1
+
+
 def cell_dir(t: str, m: str, archived: list[str]) -> Path:
-    if m in archived:
-        return Path(ARCHIVE_ROOTS[0]) / t / m
+    if m in archived:  # read whichever run has gone further: the archived one or its restart
+        arch, live = Path(ARCHIVE_ROOTS[0]) / t / m, LIVE / t / m
+        return arch if _rounds(arch) >= _rounds(live) else live
     if t in OF3P and m != "iid":
         return PACE50 / t / m
     return LIVE / t / m
@@ -61,7 +71,20 @@ def surface(t: str, m: str, T: dict, archived: list[str]) -> dict | None:
     with np.errstate(divide="ignore"):
         f = -np.log(h / h.max())
     pops = [float(w[lab == k].sum() / w.sum()) for k in range(1, nbas + 1)]
+    # the same surface on a fine grid, the weighted density smoothed by a Gaussian of HI_SIGMA fine bins: what the
+    # paper draws (the coarse grid stays the one the basins and their populations are defined on)
+    from scipy.ndimage import gaussian_filter
+
+    ix, iy = d["names"].index(T["cv_x"]), d["names"].index(T["cv_y"])
+    hh, _, _ = np.histogram2d(cv[:, ix], cv[:, iy], bins=[np.linspace(*T["x"], HI_NB + 1), np.linspace(*T["y"], HI_NB + 1)],
+                              weights=w)
+    ph = gaussian_filter(hh, HI_SIGMA, mode="constant")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fh = -np.log(ph / ph.max())
+    fh[ph < ph.max() * np.exp(-HI_FMAX)] = np.nan
     return {"round": int(d["step"].max()), "n": int(keep.sum()), "ess": float(w.sum() ** 2 / (w @ w)),
+            "cell": str(cell_dir(t, m, archived)),
+            "f_hi": [[None if not math.isfinite(v) else round(float(v), 2) for v in row] for row in fh.T],  # [iy][ix]
             "in_map": float(w[ok].sum() / w.sum()),
             "f": [[None if not math.isfinite(v) else round(float(v), 3) for v in row] for row in f.T],  # [iy][ix]
             "pop": pops, "n_basin": [int((lab == k).sum()) for k in range(1, nbas + 1)]}

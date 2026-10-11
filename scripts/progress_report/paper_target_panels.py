@@ -98,48 +98,49 @@ def pop_text(B: dict, k: int) -> str:
 #: Per target: the surface to draw (method), and the insets: image stem, slot, what on the surface it comes from
 #: (basin k, or a CV point), caption, and labels (anchor -> text). Residue anchors ("res:...") label themselves.
 PANELS = {
-    "chignolin": dict(title="Chignolin", method="opes_metad", cap=110.0, insets=[
-        dict(stem="chignolin_folded", slot="R1", at=("basin", 1), caption="folded β-hairpin",
-             labels={"Tyr2": "Tyr2", "Trp9": "Trp9", "hbond": "H-bond"}),
-        dict(stem="chignolin_unfolded", slot="R2", at=("note", "d_N3_O7", "d_N3_O8"), caption="unfolded: strand 2 peels off",
-             nobadge=True, labels={})]),
-    "mek1": dict(title="MAP2K1–FZC", method="iid", insets=[
-        dict(stem="mek1_whole", slot="R1", at=("basin", 1), caption="crystal pose", labels={"ligand": "FZC"}),
-        dict(stem="mek1_flip", slot="R2", at=("basin", 2), caption="amine swings", labels={})]),
-    "kinase": dict(title="Src kinase", method="opes_metad", insets=[
-        dict(stem="src_inactive", slot="R1", at=("basin", 1), caption="inactive, as 2SRC",
-             labels={"aC": "αC", "Aloop": "A-loop", "SH2": "SH2"}),
-        dict(stem="src_basin2", slot="R2", at=("basin", 2), caption="SH2 and A-loop shift", labels={"SH2": "SH2", "Aloop": "A-loop"})]),
-    "cryptic": dict(title="EF-Tu", method="iid", insets=[
-        dict(stem="eftu_b1", slot="T", at=("basin", 1), caption="GTP-like, closed",
-             labels={"domI": "I", "domII": "II", "domIII": "III", "effector": "effector helix"}, big_labels=True),
-        dict(stem="eftu_b2", slot="R1", at=("basin", 2), caption="effector refolded, half open",
-             labels={"domI": "I", "domII": "II", "domIII": "III", "effector": "β-hairpin"}, big_labels=True),
-        dict(stem="eftu_b3", slot="R2", at=("basin", 3), caption="open GDP form (1TUI)",
-             labels={"domI": "I", "domII": "II", "domIII": "III"}, big_labels=True)]),
-    "1a9u": dict(title="p38α–SB203580 (1a9u)", method="iid", insets=[
-        dict(stem="1a9u_whole", slot="R1", at=("basin", 1), caption="SB203580 in the ATP site", labels={"ligand": "SB203580"}),
-        dict(stem="1a9u_spread", slot="R2", at=("basin", 1), caption="eleven saved poses", nobadge=True, labels={})]),
-    "p38_gg5": dict(title="p38α + 4-FPP", method="iid", insets=[
-        dict(stem="p38_gg5_b1", slot="T", at=("basin", 1), caption="4-FPP in the ATP site",
-             labels={"GG5": "4-FPP", "lipid_pocket": "lipid pocket"}),
-        dict(stem="p38_gg5_b2", slot="R1", at=("basin", 2), caption="4-FPP in the lipid pocket",
-             labels={"gly_loop": "Gly-rich loop"}),
-        dict(stem="p38_gg5_lipid", slot="R2", at=("basin", 2), caption="lipid pocket", nobadge=True, labels={"GG5": "4-FPP"})]),
-    "p38_sb2_gg5": dict(title="p38α + SB203580 + 4-FPP", method="iid", insets=[
-        dict(stem="p38_sb2_gg5_b1", slot="R1", at=("basin", 1), caption="SB203580 in ATP site, 4-FPP in lipid pocket",
-             labels={"SB2": "SB203580", "GG5": "4-FPP"}),
-        dict(stem="p38_sb2_gg5_b2", slot="R2", at=("basin", 2), caption="the two ligands swap sites",
-             labels={"SB2": "SB203580", "GG5": "4-FPP"})]),
-    "p38_apo": dict(title="p38α, no ligand", method="iid", insets=[
-        dict(stem="p38_apo_b1", slot="R1", at=("basin", 1), caption="Tyr35 folded over the ATP site",
-             labels={"ligand_site": "ATP site"}),
-        dict(stem="p38_apo_b2", slot="R2", at=("basin", 2), caption="Tyr35 swung out, site open",
-             labels={"ligand_site": "ATP site"})]),
+    "chignolin": dict(title="Chignolin", method="opes_metad", cap=110.0, order=["folded", "FES", "unfolded"], insets={
+        "folded": dict(stem="chignolin_folded", at=("basin", 1), caption="folded β-hairpin",
+                       labels={"Tyr2": "Tyr2", "Trp9": "Trp9", "hbond": "H-bond"}),
+        "unfolded": dict(stem="chignolin_unfolded", at=("note", "d_N3_O7", "d_N3_O8"), caption="unfolded: strand 2 peels off",
+                         nobadge=True, labels={})}),
+    "mek1": dict(title="MAP2K1–FZC", method="opes_metad", order=["whole", "FES", "ring"], insets={
+        "whole": dict(stem="mek1_whole", at=("basin", 1), caption="FZC in the ATP site", labels={"ligand": "FZC"}),
+        "ring": dict(stem="mek1_ring", at=("basin", 2), caption="terminal ring turns about its O–C bond; amine swaps partner",
+                     labels={})}),
+    "kinase": dict(title="Src kinase", method="opes_metad", order=["A", "FES", "B", "C"], tour=True, insets={
+        "A": dict(stem="src_tour_A", at=("stop", "A"), caption="tip of the upper tongue",
+                  labels={"aC": "αC", "Tyr416": "Tyr416", "Phe405": "Phe405"}),
+        "B": dict(stem="src_tour_B", at=("stop", "B"), caption="minimum: inactive, as 2SRC",
+                  labels={"aC": "αC", "Aloop": "A-loop", "Tyr416": "Tyr416"}),
+        "C": dict(stem="src_tour_C", at=("stop", "C"), caption="bottom of the lower lobe",
+                  labels={"aC": "αC", "preaC": "pre-αC loop", "Tyr416": "Tyr416"})}),
+    "cryptic": dict(title="EF-Tu", method="iid", order=["b1", "FES", "b2", "b3"], insets={
+        "b1": dict(stem="eftu_b1", at=("basin", 1), caption="GTP-like, closed",
+                   labels={"domI": "I", "domII": "II", "domIII": "III", "effector": "effector helix"}, big_labels=True),
+        "b2": dict(stem="eftu_b2", at=("basin", 2), caption="effector refolded, half open",
+                   labels={"domI": "I", "domII": "II", "domIII": "III", "effector": "β-hairpin"}, big_labels=True),
+        "b3": dict(stem="eftu_b3", at=("basin", 3), caption="open GDP form (1TUI)",
+                   labels={"domI": "I", "domII": "II", "domIII": "III"}, big_labels=True)}),
+    "1a9u": dict(title="p38α–SB203580 (1a9u)", method="iid", order=["whole", "FES", "spread"], insets={
+        "whole": dict(stem="1a9u_whole", at=("basin", 1), caption="SB203580 in the ATP site", labels={"ligand": "SB203580"}),
+        "spread": dict(stem="1a9u_spread", at=("basin", 1), caption="eleven saved poses", nobadge=True, labels={})}),
+    "p38_gg5": dict(title="p38α + 4-FPP", method="iid", order=["b1", "FES", "b2", "lipid"], insets={
+        "b1": dict(stem="p38_gg5_b1", at=("basin", 1), caption="4-FPP in the ATP site",
+                   labels={"GG5": "4-FPP", "lipid_pocket": "lipid pocket"}),
+        "b2": dict(stem="p38_gg5_b2", at=("basin", 2), caption="4-FPP in the lipid pocket", labels={"gly_loop": "Gly-rich loop"}),
+        "lipid": dict(stem="p38_gg5_lipid", at=("basin", 2), caption="the lipid pocket", nobadge=True, labels={})}),
+    "p38_sb2_gg5": dict(title="p38α + SB203580 + 4-FPP", method="iid", order=["b1", "FES", "b2"], insets={
+        "b1": dict(stem="p38_sb2_gg5_b1", at=("basin", 1), caption="SB203580 in ATP site, 4-FPP in lipid pocket",
+                   labels={"SB2": "SB203580", "GG5": "4-FPP"}),
+        "b2": dict(stem="p38_sb2_gg5_b2", at=("basin", 2), caption="the ligands swap sites",
+                   labels={"SB2": "SB203580", "GG5": "4-FPP"})}),
+    "p38_apo": dict(title="p38α, no ligand", method="opes_metad", order=["b1", "FES", "b2"], insets={
+        "b1": dict(stem="p38_apo_b1", at=("basin", 1), caption="Tyr35 folded over the ATP site", labels={"ligand_site": "ATP site"}),
+        "b2": dict(stem="p38_apo_b2", at=("basin", 2), caption="Tyr35 swung out, site open", labels={"ligand_site": "ATP site"})}),
 }
 ARROW_TEXT = {"GG5": "", "SB2": "", "domain I swing": "", "pose spread": "", "SH2 βD": "", "SH2 loop": "",
               "A-loop tip": "", "Gly-rich loop": "", "strand 2 peels off": "",
-              "amine swings": "", "Tyr35 swings": ""}
+              "amine swings": "", "Tyr35 swings": "", "αC": "", "A-loop (N)": "", "A-loop (C)": ""}
 
 
 def place(fig, x0: float, y0: float, box: tuple[float, float, float, float], aspect: float | None = None):
@@ -158,42 +159,64 @@ def place(fig, x0: float, y0: float, box: tuple[float, float, float, float], asp
 
 
 def draw_fes(ax, t: str, method: str, cap: float = CAP) -> tuple[dict, dict]:
+    """The cell's smoothed fine-grid surface as filled contours, grey above ``cap``, thin isolines, and the pooled
+    basins as soft dashed outlines."""
+    from scipy.ndimage import gaussian_filter, zoom
+
     B = json.loads((BFES / f"{t}.json").read_text())
     c = B["cells"][method]
-    f = arr(c["f"])  # [iy][ix]
+    f = arr(c["f_hi"])  # [iy][ix]
     sx, sy = sc(B["cv_x"]), sc(B["cv_y"])
+    nh = f.shape[0]
     ext = [B["x"][0] * sx, B["x"][1] * sx, B["y"][0] * sy, B["y"][1] * sy]
-    img = np.zeros(f.shape + (4,))
-    fin = np.isfinite(f)
-    img[fin] = FES_CMAP(np.clip(f[fin] / cap, 0, 1))
-    img[fin & (f > cap)] = ABOVE
-    ax.imshow(img, origin="lower", interpolation="nearest", aspect="auto", extent=ext)
-    nb = int(B["nb"])
-    lab = np.array(B["labels"]).T
-    xs, ys = np.linspace(ext[0], ext[1], nb + 1), np.linspace(ext[2], ext[3], nb + 1)
+    xs = np.linspace(ext[0], ext[1], nh + 1); ys = np.linspace(ext[2], ext[3], nh + 1)
     xc, yc = 0.5 * (xs[1:] + xs[:-1]), 0.5 * (ys[1:] + ys[:-1])
+    fin = np.isfinite(f)
+    ax.contourf(xc, yc, np.where(fin & (f <= cap), f, np.nan), levels=np.linspace(0, cap, 25), cmap=FES_CMAP, zorder=1)
+    ax.contourf(xc, yc, np.where(fin & (f > cap), 1.0, np.nan), levels=[0.5, 1.5], colors=[ABOVE[:3]], zorder=1)
+    step = 2.0 if cap <= 20 else 20.0
+    ax.contour(xc, yc, np.where(fin, f, np.nan), levels=np.arange(step, cap + 1e-6, step), colors=[INK], linewidths=0.25,
+               alpha=0.45, zorder=2)
+    nb = int(B["nb"])
+    lab = np.array(B["labels"]).T  # [iy][ix] on the coarse grid
+    xb = np.linspace(ext[0], ext[1], nb + 1); yb = np.linspace(ext[2], ext[3], nb + 1)
     for k in range(1, len(B["basins"]) + 1):
-        ax.contour(xc, yc, (lab == k).astype(float), levels=[0.5], colors=[INK], linewidths=0.45, linestyles="--")
-    # zoom on what this surface and the basins cover
-    jj, ii = np.nonzero(fin | (lab > 0))
-    x0, x1 = xs[max(ii.min() - 2, 0)], xs[min(ii.max() + 3, nb)]
-    y0, y1 = ys[max(jj.min() - 2, 0)], ys[min(jj.max() + 3, nb)]
+        m = gaussian_filter(zoom((lab == k).astype(float), nh / nb, order=1), 1.5)
+        ax.contour(xc, yc, m, levels=[0.5], colors=[INK], linewidths=0.5, linestyles=[(0, (3, 1.5))], zorder=3)
+    jj, ii = np.nonzero(fin | (zoom((lab > 0).astype(float), nh / nb, order=0) > 0.5))
+    x0, x1 = xs[max(ii.min() - 4, 0)], xs[min(ii.max() + 5, nh)]
+    y0, y1 = ys[max(jj.min() - 4, 0)], ys[min(jj.max() + 5, nh)]
     ax.set_xlim(x0, x1); ax.set_ylim(y0, y1)
-    ax.set_xlabel(CV_LABEL.get(B["cv_x"], B["cv_x"]), fontsize=5.4, labelpad=1)
-    ax.set_ylabel(CV_LABEL.get(B["cv_y"], B["cv_y"]), fontsize=5.4, labelpad=1)
-    ax.tick_params(labelsize=4.8, length=1.6, pad=1)
-    ax.set_title(f"{METHOD[method]} · {c['round']:,} rounds", fontsize=4.8, pad=2.5, loc="left")
+    ax.set_xlabel(CV_LABEL.get(B["cv_x"], B["cv_x"]), fontsize=5.2, labelpad=1)
+    ax.set_ylabel(CV_LABEL.get(B["cv_y"], B["cv_y"]), fontsize=5.2, labelpad=1)
+    ax.tick_params(labelsize=4.6, length=1.5, pad=1)
     pts = {k + 1: (b["centre"][0] * sx, b["centre"][1] * sy) for k, b in enumerate(B["basins"])}
+    # the method label goes in the emptiest corner: no basin near it, least surface under it
+    fx_ = (xc - x0) / (x1 - x0)
+    fy_ = (yc - y0) / (y1 - y0)
+    best = None
+    for cx, cy in ((1, 0), (0, 1), (1, 1), (0, 0)):
+        inx = (fx_ > 0.55) if cx else (fx_ < 0.45)
+        iny = (fy_ > 0.78) if cy else (fy_ < 0.22)
+        dens = float(np.mean(np.isfinite(f[np.ix_(iny, inx)]) & (f[np.ix_(iny, inx)] <= cap))) if inx.any() and iny.any() else 0.0
+        near = sum(1 for q in pts.values()  # inside the footprint of the label (about 2/3 of the width, 1/6 of the height)
+                   if (((q[0] - x0) / (x1 - x0) > 0.33) if cx else ((q[0] - x0) / (x1 - x0) < 0.67))
+                   and (((q[1] - y0) / (y1 - y0) > 0.8) if cy else ((q[1] - y0) / (y1 - y0) < 0.2)))
+        score = 10 * near + dens
+        if best is None or score < best[0]:
+            best = (score, cx, cy)
+    _, cx, cy = best
+    ax.text(0.97 if cx else 0.03, 0.97 if cy else 0.03, f"{METHOD[method]} · {c['round']:,} rounds", transform=ax.transAxes,
+            fontsize=4.4, ha="right" if cx else "left", va="top" if cy else "bottom", zorder=10,
+            bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85))
     return B, pts
 
 
-def draw_inset(fig, x0, y0, spec: dict, B: dict, k: int | None):
+def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
     d = json.loads((INS / f"{spec['stem']}.json").read_text())
     img = plt.imread(INS / d["png"])
     h, w = img.shape[:2]
-    sx, sy, sw, sh = SLOTS[spec["slot"]]
-    cap_h = 0.2
-    ax = place(fig, x0, y0, (sx, sy, sw, sh - cap_h), aspect=h / w)
+    ax = place(fig, x0, y0, box, aspect=h / w)
     ax.imshow(img)
     ax.set_xlim(0, w); ax.set_ylim(h, 0)
     ax.set_xticks([]); ax.set_yticks([])
@@ -206,14 +229,33 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k: int | None):
         ax.set_frame_on(False)
     # arrows over the render
     for a in d["arrows"]:
+        if a.get("kind") == "axis":  # a rotation axis: dashed, no head
+            ax.plot([a["from"][0], a["to"][0]], [a["from"][1], a["to"][1]], ls=(0, (2.5, 1.5)), lw=0.8, color=INK,
+                    zorder=5)
+            continue
         style = "<|-|>,head_length=3.2,head_width=1.7" if a.get("both") else "-|>,head_length=3.6,head_width=1.9"
         ax.add_patch(FancyArrowPatch(a["from"], a["to"], arrowstyle=style, connectionstyle=f"arc3,rad={a['rad']}",
-                                     lw=1.0, color=ARROW, shrinkA=1, shrinkB=1, zorder=5))
+                                     lw=1.25, color=ARROW, shrinkA=1, shrinkB=1, zorder=5))
         txt = ARROW_TEXT.get(a["label"], a["label"])
         if txt:
             mx, my = (a["from"][0] + a["to"][0]) / 2, (a["from"][1] + a["to"][1]) / 2
             ax.annotate(txt, (mx, my), xytext=(0, 5), textcoords="offset points", ha="center", fontsize=4.3,
                         color=ARROW, style="italic", zorder=6)
+    for a in d.get("arcs", []):  # a rotation about an axis seen end-on: an arc around it, arrow at the end
+        c = np.array(a["center"]); u, v = np.array(a["from"]) - c, np.array(a["to"]) - c
+        t1, t2 = math.atan2(u[1], u[0]), math.atan2(v[1], v[0])
+        dt = (t2 - t1 + math.pi) % (2 * math.pi) - math.pi
+        r = max(0.5 * (np.linalg.norm(u) + np.linalg.norm(v)), 0.16 * w)
+        ts = np.linspace(t1, t1 + dt, 40)
+        from matplotlib.path import Path as MPath
+
+        pts = np.stack([c[0] + r * np.cos(ts), c[1] + r * np.sin(ts)], 1)
+        ax.add_patch(FancyArrowPatch(path=MPath(pts), arrowstyle="-|>,head_length=3.6,head_width=1.9", lw=1.1,
+                                     color=ARROW, zorder=6))
+        mid = t1 + dt / 2
+        ax.annotate(a["label"], (c[0] + 1.18 * r * math.cos(mid), c[1] + 1.18 * r * math.sin(mid)), ha="center",
+                    va="center", fontsize=5.0, color=ARROW, fontweight="bold", zorder=7,
+                    bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.75))
     for m in d["marks"]:
         ax.add_patch(Circle(m["at"], m["r_px"], fill=False, ls=(0, (2, 1.5)), lw=0.7, ec=SLATE, zorder=5))
     # labels: residues (UniProt numbering) and named anchors
@@ -231,89 +273,138 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k: int | None):
                     fontsize=6.5 if big else 4.4, fontweight="bold" if big else "normal", color=INK, zorder=7,
                     bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.72))
     # caption above the image, the basin number in a circle as on the surface
-    pop = "" if spec.get("nobadge") or k is None else f" · {pop_text(B, k)}"
+    pop = "" if spec.get("nobadge") or not isinstance(k, int) else f" · {pop_text(B, k)}"
     pos = ax.get_position()
     FW = fig.get_size_inches()[0]
     tx = pos.x0
     if not spec.get("nobadge") and k is not None:
-        fig.text(pos.x0 + 0.045 / FW, pos.y1 + 0.006, str(k), fontsize=4.4, fontweight="bold", ha="center",
-                 va="bottom", bbox=dict(boxstyle="circle,pad=0.18", fc="white", ec=INK, lw=0.5))
+        fig.text(pos.x0 + 0.045 / FW, pos.y0 - 0.008, str(k), fontsize=4.4, fontweight="bold", ha="center",
+                 va="top", bbox=dict(boxstyle="circle,pad=0.18", fc="white", ec=INK, lw=0.5))
         tx = pos.x0 + 0.12 / FW
     import textwrap
 
     scales = sorted({a["scale"] for a in d["arrows"] if a.get("scale", 1.0) != 1.0})
     note = f" (arrows ×{scales[0]:g})" if scales else ""
-    text = "\n".join(textwrap.wrap(f"{spec['caption']}{pop}{note}", 33))
-    fig.text(tx, pos.y1 + 0.004, text, fontsize=4.9, ha="left", va="bottom", linespacing=1.15)
+    text = "\n".join(textwrap.wrap(f"{spec['caption']}{pop}{note}", max(18, int(32 * (pos.x1 - pos.x0) * FW / 1.45))))
+    fig.text(tx, pos.y0 - 0.006, text, fontsize=4.9, ha="left", va="top", linespacing=1.15)
     return ax
 
 
-def leader(fig, fes_ax, point, ax):
-    """Thin line from a point of the surface to the nearest edge midpoint of an inset."""
-    p = fig.transFigure.inverted().transform(fes_ax.transData.transform(point))
-    b = ax.get_position()
-    cands = [(b.x0, (b.y0 + b.y1) / 2), (b.x1, (b.y0 + b.y1) / 2), ((b.x0 + b.x1) / 2, b.y0), ((b.x0 + b.x1) / 2, b.y1)]
-    q = min(cands, key=lambda c: (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2)
-    fig.add_artist(Line2D([p[0], q[0]], [p[1], q[1]], transform=fig.transFigure, lw=0.5, color=INK, alpha=0.75,
-                          zorder=3))
+ROW_H = 1.92            # inches per target row
+FES_W = 1.30            # surface axes, square
+BLOCK_W = 2.05          # the surface, its axis labels and colour bar
+PAGE_W = 6.75
+CAP_H = 0.27            # caption strip above an inset
 
 
-def panel(fig, x0: float, y0: float, t: str) -> dict:
+def _fig_pt(fig, ax, xy):
+    return fig.transFigure.inverted().transform(ax.transData.transform(xy))
+
+
+def row(fig, y0: float, t: str) -> dict:
+    """One target: insets left and right of the surface, sized to the row height, leader lines to each."""
     P = PANELS[t]
-    fig.text((x0 + 0.08) / fig.get_size_inches()[0], (y0 + PANEL_H - 0.02) / fig.get_size_inches()[1], P["title"],
-             fontsize=7.2, fontweight="bold", ha="left", va="top")
-    fx, fy, fw, fh = FES_BOX
-    fes_ax = place(fig, x0, y0, (fx, fy, fw, fh))
+    FW, FH = fig.get_size_inches()
+    order = P["order"]
+    i_fes = order.index("FES")
+    hs = ROW_H - CAP_H - 0.13
+    dims = {}
+    for key in order:
+        if key == "FES":
+            continue
+        d = json.loads((INS / f"{P['insets'][key]['stem']}.json").read_text())
+        w, h = d["size"]
+        dims[key] = (min(hs * w / h, 2.2), hs)
+    avail = PAGE_W - BLOCK_W - 0.06 * (len(order) - 1)
+    total = sum(w for w, _ in dims.values())
+    shrink = min(1.0, avail / total)
+    widths = [BLOCK_W if k == "FES" else dims[k][0] * shrink for k in order]
+    x = (PAGE_W - sum(widths) - 0.06 * (len(order) - 1)) / 2
+    xs = []
+    for wdt in widths:
+        xs.append(x)
+        x += wdt + 0.06
+    # the surface
+    fx = xs[i_fes] + 0.42
+    fy = 0.27
+    fes_ax = place(fig, 0, y0, (fx, fy, FES_W, FES_W))
     cap = P.get("cap", CAP)
     B, pts = draw_fes(fes_ax, t, P["method"], cap)
-    cax = place(fig, x0, y0, (fx + fw + 0.04, fy, 0.045, fh * 0.6))
+    cax = place(fig, 0, y0, (fx + FES_W + 0.05, fy, 0.05, FES_W * 0.55))
     cb = fig.colorbar(plt.cm.ScalarMappable(cmap=FES_CMAP, norm=plt.Normalize(0, cap)), cax=cax)
-    cb.ax.tick_params(labelsize=4.2, length=1.2, pad=0.8)
-    cb.outline.set_linewidth(0.35)
+    cb.ax.tick_params(labelsize=4.0, length=1.1, pad=0.6)
+    cb.outline.set_linewidth(0.3)
     cb.set_ticks([0, cap / 2, cap])
-    cax.set_title(r"$F/k_BT$", fontsize=4.3, pad=1.5)
-    info = {"method": P["method"], "insets": []}
+    cax.set_title(r"$F/k_BT$", fontsize=4.2, pad=1.2)
+    fig.text(0.04 / FW, (y0 + ROW_H - 0.01) / FH, P["title"], fontsize=7.2, fontweight="bold", ha="left", va="top")
     lims = fes_ax.get_xlim(), fes_ax.get_ylim()
-    for spec in P["insets"]:
+    clamp = lambda q: (min(max(q[0], lims[0][0]), lims[0][1]), min(max(q[1], lims[1][0]), lims[1][1]))  # noqa: E731
+    stops = {}
+    info = {"method": P["method"], "insets": []}
+    for j, key in enumerate(order):
+        if key == "FES":
+            continue
+        spec = P["insets"][key]
         at = spec["at"]
         if at[0] == "basin":
             k, pt = at[1], pts[at[1]]
+        elif at[0] == "stop":
+            note = json.loads((INS / f"{spec['stem']}.json").read_text())["notes"]
+            k, pt = at[1], tuple(note["stops"][at[1]]["map_point_A"])
+            stops[at[1]] = pt
         else:
             note = json.loads((INS / f"{spec['stem']}.json").read_text())["notes"]
             k, pt = None, (note[at[1]], note[at[2]])
-        pt = (min(max(pt[0], lims[0][0]), lims[0][1]), min(max(pt[1], lims[1][0]), lims[1][1]))
-        ax = draw_inset(fig, x0, y0, spec, B, k)
-        leader(fig, fes_ax, pt, ax)
-        info["insets"].append({"stem": spec["stem"], "basin": k})
+        pt = clamp(pt)
+        box = (xs[j], CAP_H, widths[j], hs)
+        ax = draw_inset(fig, 0, y0, spec, B, k, box)
+        # leader: straight to an adjacent inset; to a farther one along the top of the row
+        p0 = _fig_pt(fig, fes_ax, pt)
+        bpos = ax.get_position()
+        if abs(j - i_fes) == 1:
+            q = (bpos.x0, (bpos.y0 + bpos.y1) / 2) if j > i_fes else (bpos.x1, (bpos.y0 + bpos.y1) / 2)
+            path = [p0, q]
+        else:
+            rail = (y0 + ROW_H - 0.055) / FH
+            qx = (bpos.x0 + bpos.x1) / 2
+            path = [p0, (p0[0], rail), (qx, rail), (qx, bpos.y1)]
+        fig.add_artist(Line2D([q[0] for q in path], [q[1] for q in path], transform=fig.transFigure, lw=0.45,
+                              color=INK, alpha=0.7, zorder=3))
+        info["insets"].append({"stem": spec["stem"], "at": str(at)})
+    if P.get("tour"):
+        seq = [stops[s_] for s_ in sorted(stops)]
+        fes_ax.plot([q[0] for q in seq], [q[1] for q in seq], ls=(0, (1.2, 1.2)), lw=0.9, color=ARROW, zorder=7)
+        for s_, q in stops.items():
+            fes_ax.plot(*q, marker="o", ms=6.5, mfc="white", mec=ARROW, mew=0.7, zorder=8)
+            fes_ax.text(*q, s_, fontsize=4.6, ha="center", va="center", zorder=9, fontweight="bold", color=ARROW)
     iid = B["cells"].get("iid")
-    for k, p in pts.items():
-        fes_ax.plot(*p, marker="o", ms=6.5, mfc="white", mec=INK, mew=0.6, zorder=8)
-        fes_ax.text(*p, str(k), fontsize=4.6, ha="center", va="center", zorder=9, fontweight="bold")
+    for k, q in pts.items():
+        if P.get("tour"):
+            break
+        fes_ax.plot(*q, marker="o", ms=6.5, mfc="white", mec=INK, mew=0.6, zorder=8)
+        fes_ax.text(*q, str(k), fontsize=4.6, ha="center", va="center", zorder=9, fontweight="bold")
         if k > 1 and iid and iid["n_basin"][k - 1] >= 3 and iid["pop"][0] > 0 and iid["pop"][k - 1] > 0:
             dF = -math.log(iid["pop"][k - 1] / iid["pop"][0])
-            xl, yl = fes_ax.get_xlim(), fes_ax.get_ylim()
-            right = (p[0] - xl[0]) / (xl[1] - xl[0]) < 0.62
-            fes_ax.annotate(rf"$\Delta F={dF:.1f}$", p, xytext=(6 if right else -6, -7), textcoords="offset points",
-                            fontsize=4.4, ha="left" if right else "right", va="center", zorder=9,
+            right = (q[0] - lims[0][0]) / (lims[0][1] - lims[0][0]) < 0.62
+            low = (q[1] - lims[1][0]) / (lims[1][1] - lims[1][0]) < 0.25
+            fes_ax.annotate(rf"$\Delta F={dF:.1f}$", q, xytext=(6 if right else -6, 8 if low else -7), textcoords="offset points",
+                            fontsize=4.3, ha="left" if right else "right", va="center", zorder=9,
                             bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.8))
-        info.setdefault("dF_iid", {})
-    for spec in P["insets"]:
+            info.setdefault("dF_iid", {})[k] = dF
+    for spec in P["insets"].values():
         if spec["at"][0] == "note":
             note = json.loads((INS / f"{spec['stem']}.json").read_text())["notes"]
-            pt = (note[spec["at"][1]], note[spec["at"][2]])
-            pt = (min(max(pt[0], lims[0][0]), lims[0][1]), min(max(pt[1], lims[1][0]), lims[1][1]))
-            fes_ax.plot(*pt, marker="D", ms=3.2, mfc=ARROW, mec="white", mew=0.4, zorder=8, clip_on=False)
+            fes_ax.plot(*clamp((note[spec["at"][1]], note[spec["at"][2]])), marker="D", ms=3.2, mfc=ARROW, mec="white",
+                        mew=0.4, zorder=8, clip_on=False)
     return info
 
 
 def page(targets: list[str], out: Path, name: str) -> dict:
-    rows = math.ceil(len(targets) / 2)
-    FW, FH = 2 * PANEL_W + 0.15, rows * PANEL_H + 0.05
-    fig = plt.figure(figsize=(FW, FH))
+    FH = len(targets) * ROW_H + 0.04
+    fig = plt.figure(figsize=(PAGE_W, FH))
     info = {}
     for i, t in enumerate(targets):
-        r, c = divmod(i, 2)
-        info[t] = panel(fig, c * (PANEL_W + 0.15), FH - (r + 1) * PANEL_H - 0.02, t)
+        info[t] = row(fig, FH - (i + 1) * ROW_H, t)
     fig.savefig(out / name, dpi=300)
     plt.close(fig)
     return info
