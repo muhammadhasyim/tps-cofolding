@@ -44,6 +44,12 @@ OUT = _REPO / "outputs/analysis/convergence_agnostic"
 TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic", "p38_gg5", "p38_sb2_gg5", "p38_apo")
 #: The ligand-free p38α cells ran as steps of wrap jobs whose logs are not indexed: borrow round times from here.
 TIME_PROXY = {"p38_apo": "p38_gg5"}
+#: Cells read from another root. The 1a9u OPES cells of the matrix froze their bias at round 33-35 (occupancy
+#: freeze), after which their walkers left the main basin for good and the reweighting collapsed (ESS 20 / 8); the
+#: same cells with the freeze off, otherwise identical, are the ones scored. A cell without round times of its own
+#: (the nofreeze Explore cell ran on Lambda) borrows those of the matrix cell of the same target and method.
+CELL_OVERRIDE = {("1a9u", "opes_metad"): _REPO / "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
+                 ("1a9u", "opes_explore"): _REPO / "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_explore"}
 N_POINTS = 36
 MIN_REF = 20
 MISS_KBT = 5.0
@@ -85,7 +91,7 @@ def main() -> None:
         nb = int(T["nb"])
         rows, secs = {}, {}
         for m in METHODS:
-            cell = cell_dir(t, m, T.get("archived") or [])
+            cell = CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])
             d = cb.load_rows(t, m, cell)
             if d is None:
                 continue
@@ -98,6 +104,8 @@ def main() -> None:
             d["fine"] = np.where(inside, fx_ * NF + fy_, -1)
             rows[m] = d
             times = cb.round_seconds(index, cell, None, cb.FACTORS)
+            if not times and (t, m) in CELL_OVERRIDE:
+                times = cb.round_seconds(index, cell_dir(t, m, T.get("archived") or []), None, cb.FACTORS)
             if not times and t in TIME_PROXY:
                 times = cb.round_seconds(index, cell_dir(TIME_PROXY[t], m, S[TIME_PROXY[t]].get("archived") or []), None, cb.FACTORS)
             secs[m] = times
@@ -162,7 +170,8 @@ def main() -> None:
                 err.append(float(np.sqrt(e2.mean())) if e2.size else None)
             x = (gh / u).tolist() if math.isfinite(u) else [None] * len(rounds)
             doc["cells"][m] = {"rounds": rounds.tolist(), "gpu_h": gh.tolist(), "x": x, "coverage": cov, "js": js, "err": err,
-                               "cell": str(cell_dir(t, m, T.get("archived") or [])), "time_proxy": t in TIME_PROXY}
+                               "cell": str(CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])),
+                               "time_proxy": t in TIME_PROXY}
             print(f"{t:12s} {m:18s} R {r_max:6d} x_end {x[-1] if x[-1] is not None else float('nan'):8.0f} "
                   f"coverage {cov[-1]:.2f} JS {js[-1] if js[-1] is not None else float('nan'):.4f} "
                   f"err {err[-1] if err[-1] is not None else float('nan'):.2f} kBT (resolved bins {int(omega.sum())})", flush=True)

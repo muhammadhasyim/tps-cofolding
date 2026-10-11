@@ -354,7 +354,7 @@ def fig_agnostic(out: Path) -> dict:
     front = _pareto(meds)
     # error runs downwards, so better is up and to the right; the front is the staircase of the medians that no
     # other method beats on both, and the shaded region below and left of it is what the front dominates
-    YLO, YHI = 0.003, 8.0
+    YLO, YHI = 0.002, 0.6
     if front:
         cs, es = [a[0] for a in front], [10 ** -a[1] for a in front]
         sx, sy = [0.0], [es[0]]
