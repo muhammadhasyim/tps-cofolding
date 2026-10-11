@@ -9,6 +9,7 @@ import math
 import os
 import random
 import secrets
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -237,6 +238,11 @@ class _CheckpointSettings:
     keep_last: int = 3
     resume: str = "auto"
     exact: bool = True
+    #: Write the partial ``tps_terminal_ensemble.npz`` at every checkpoint
+    #: (``study.checkpoint.terminal_export``). This is the only ensemble a
+    #: cell killed by TIMEOUT ever gets, at the cost of rewriting one float32
+    #: file the size of the replica-0 terminals (a few GB late in a run).
+    terminal_export: bool = True
 
 
 def _parse_checkpoint_settings(campaign: dict[str, Any]) -> _CheckpointSettings:
@@ -250,6 +256,7 @@ def _parse_checkpoint_settings(campaign: dict[str, Any]) -> _CheckpointSettings:
         keep_last=int(raw.get("keep_last", 3)),
         resume=str(raw.get("resume", "auto")).lower(),
         exact=bool(raw.get("exact", True)),
+        terminal_export=bool(raw.get("terminal_export", True)),
     )
 
 
@@ -1753,6 +1760,54 @@ def _composite_fes_kwargs(state: Any) -> dict[str, Any]:
     return kwargs
 
 
+def _checkpoint_terminal_export(
+    state: Any,
+    *,
+    run_root: Path,
+    gen_dir: Path,
+    campaign_yaml: Path | None,
+    kbt0: float,
+    tempering_mode: str | None,
+) -> dict[str, Any] | None:
+    """Partial ``tps_terminal_ensemble.npz`` from the in-memory state.
+
+    Runs at every checkpoint so a cell that is killed before its final round
+    still leaves a suite-readable ensemble. Uses the state the hook already
+    holds rather than re-reading ``state.pt``. For a long time this call
+    passed a keyword the exporter did not accept and the failure was logged
+    at DEBUG, so no checkpoint ensemble was ever written; a failure is now a
+    warning, and the checkpoint itself still never fails on it.
+    """
+    from tps_cofolding.evaluation.tps.terminal_ensemble_export import (
+        export_oneopes_terminals_from_state,
+    )
+
+    started = time.perf_counter()
+    try:
+        summary = export_oneopes_terminals_from_state(
+            state,
+            checkpoint_dir=Path(run_root) / "checkpoints",
+            generation=Path(gen_dir).name,
+            output_dir=Path(run_root),
+            campaign_yaml=campaign_yaml,
+            kbt0=float(kbt0),
+            tempering_mode=tempering_mode,
+            partial=True,
+            compress=False,
+        )
+    except Exception as exc:  # noqa: BLE001 — checkpoint must not fail
+        logger.warning("checkpoint terminal export failed: %s", exc)
+        return None
+    logger.info(
+        "Checkpoint terminal ensemble: %s n=%s n_eff=%.1f (%.1f s)",
+        summary.get("ensemble_npz"),
+        summary.get("n_samples"),
+        float(summary.get("n_eff", float("nan"))),
+        time.perf_counter() - started,
+    )
+    return summary
+
+
 def _maybe_write_bias_epoch(
     probe: Any,
     root: Path,
@@ -2260,29 +2315,11 @@ def run_oneopes_study(
         campaign, interval_override=structure_dump_interval,
     )
     if resume is not None:
-        ckpt_settings = _CheckpointSettings(
-            enabled=ckpt_settings.enabled,
-            interval_rounds=ckpt_settings.interval_rounds,
-            keep_last=ckpt_settings.keep_last,
-            resume=str(resume).lower(),
-            exact=ckpt_settings.exact,
-        )
+        ckpt_settings = replace(ckpt_settings, resume=str(resume).lower())
     if checkpoint_interval is not None:
-        ckpt_settings = _CheckpointSettings(
-            enabled=ckpt_settings.enabled,
-            interval_rounds=int(checkpoint_interval),
-            keep_last=ckpt_settings.keep_last,
-            resume=ckpt_settings.resume,
-            exact=ckpt_settings.exact,
-        )
+        ckpt_settings = replace(ckpt_settings, interval_rounds=int(checkpoint_interval))
     if checkpoint_keep_last is not None:
-        ckpt_settings = _CheckpointSettings(
-            enabled=ckpt_settings.enabled,
-            interval_rounds=ckpt_settings.interval_rounds,
-            keep_last=int(checkpoint_keep_last),
-            resume=ckpt_settings.resume,
-            exact=ckpt_settings.exact,
-        )
+        ckpt_settings = replace(ckpt_settings, keep_last=int(checkpoint_keep_last))
 
     target_rounds = int(n_rounds)
     if ckpt_settings.exact:
@@ -3282,23 +3319,15 @@ def run_oneopes_study(
 
             if _stopped("terminal ensemble export"):
                 return
-            try:
-                from tps_cofolding.evaluation.tps.terminal_ensemble_export import (
-                    export_oneopes_terminals,
-                )
-
-                export_oneopes_terminals(
-                    ck_root=out / "checkpoints",
-                    output_dir=out,
+            if ckpt_settings.terminal_export:
+                _checkpoint_terminal_export(
+                    state,
+                    run_root=out,
+                    gen_dir=Path(gen_dir),
                     campaign_yaml=campaign_yaml_path,
                     kbt0=float(bias_cfg.kbt),
                     tempering_mode=tempering_mode,
-                    partial=True,
-                    compress=False,
-                    generation=Path(gen_dir).name,
                 )
-            except Exception as exc:  # noqa: BLE001 — checkpoint must not fail
-                logger.debug("checkpoint terminal export skipped: %s", exc)
 
         hooks = CheckpointRoundHooks(
             checkpoint_manager,
