@@ -1,0 +1,45 @@
+% New (not in the pptx): Algorithm 4, the replica-exchange loop behind
+% TPS-OPES-PT, in the style of Algorithms 1-3. From the code
+% (evaluation/tps/replica_exchange.py; physics/bias/composite_kernel_expanded.py):
+%   - each rung r samples its own tempered path law P_r under its own bias
+%     V_r = CV kernel bias (+ OPES-MultiThermal part on u = -log W_r on the
+%     hot rungs, as in OneOPES);
+%   - even/odd neighbour sweeps alternate; one walker of each rung is paired;
+%   - the swap ratio is Phi_r(X_i) + Phi_{r+1}(X_j) - Phi_r(X_j) - Phi_{r+1}(X_i)
+%     with Phi_r = V_r/kT + log dP_1/dP_r, i.e. the log unbiasing weight, and
+%     log W_r is rescored from the stored noise sums (L, Q): no model call;
+%   - the whole path, stored noise included, is swapped;
+%   - every walker is recorded each round with log w = Phi_r.
+% No animations.
+\begin{frame}[t]{TPS-OPES-PT: Replica Exchange Between Rungs}
+\Pbox{0.080}{0.135}{0.920}{0.930}{%
+\begin{Palgo}{4}{TPS-OPES-PT: replica exchange across tempered rungs}
+\begin{algorithmic}[1]
+\Require rungs $r=0,\dots,R-1$ at $T_r=T_0/\beta_r$ ($\beta_0=1$), $n_r$ walkers each;
+  per-rung bias $V_r$ (CV kernels, plus OPES-MultiThermal on hot rungs);
+  path weight $\log W_r=\log\frac{P_1}{P_r}$ from the stored $L_k,Q_k$
+\Ensure base-law ensemble $\{x_L\}$ with weights $\{w\}$
+\Statex \textbf{define} $\Phi_r(\mathcal X)=V_r(\mathcal X)/k_BT_0+\log W_r(\mathcal X)$
+  \Comment{log-weight of $\mathcal X$ on rung $r$ against the base law}
+\State $\mathcal X\gets\Fn{FullDenoise}(\beta_r)$ for every walker of every rung
+  \Comment{each rung draws from its own path law $P_r$}
+\For{$t=1,2,\dots,T$}
+  \State local move and $V_r.\Fn{Update}$ on every rung
+    \Comment{Alg.~1 loop body, with rung $r$'s kernel and bias}
+  \If{$t\bmod\texttt{exchange\_interval}=0$}
+    \For{neighbours $(r,r+1)$, $r\equiv m\pmod 2$}
+      \Comment{$m$ = sweep count: even/odd sweeps alternate}
+      \State pick walker $i$ on rung $r$ and walker $j$ on rung $r+1$
+      \State $\log a\gets\Phi_r(\mathcal X_i)+\Phi_{r+1}(\mathcal X_j)-\Phi_r(\mathcal X_j)-\Phi_{r+1}(\mathcal X_i)$
+        \Comment{rescored from stored noise}
+      \State \textbf{if} $\log\Fn{rand}()<\log a$ \textbf{then} swap $\mathcal X_i\leftrightarrow\mathcal X_j$
+        \Comment{whole path, noise included}
+    \EndFor
+    \State $m\gets m+1$
+  \EndIf
+  \State record every walker: $x_L$,\ \ $\log w\gets\Phi_r(\mathcal X)$
+    \Comment{pooled over rungs by SNIS / MBAR}
+\EndFor
+\end{algorithmic}
+\end{Palgo}}
+\end{frame}

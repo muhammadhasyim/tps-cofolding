@@ -1,0 +1,25 @@
+{
+ "target": "PF0708",
+ "method": "opes_explore",
+ "iid_root": "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma",
+ "tempering_root": "outputs/ablation_5x11_of3p_legacy_20260927",
+ "view_x": [
+  0.21358053654165948,
+  0.7199835976687902
+ ],
+ "view_y": [
+  0.03512810743773573,
+  0.5585353935922286
+ ],
+ "color_vmax_kbt": 13.0,
+ "panels": [
+  {
+   "title": "i.i.d. sampling",
+   "note": "step_000000000250-b99f96d4f553 \u03c3=(0.004928,0.008346)"
+  },
+  {
+   "title": "TPS-OPES",
+   "note": "step_000000001000-fa550e6cc5e1 \u03c3=(0.005167,0.008825)"
+  }
+ ]
+}

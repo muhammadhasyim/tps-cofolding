@@ -2,39 +2,46 @@
 % Reveal order from the pptx timeline:
 %   1: OneOPES schematic (Rizzi et al.) + citation (group 19)
 %   2: bullet "Motivation"   3: bullet "Parallel tempering"
-%   4: bullet "Score rescaling:"
-%   5: score-rescaling equation (EMF image42 cropped into two halves, both
-%      on this click) -- retyped natively on the two lines the crops occupy
-%   6: boxed reweighting equations (s18_16.png, a picture of LaTeX) --
-%      retyped natively in a framed box
-% s18_17 (d_k, h_k, r_k, ... block) sits entirely below the slide (y > 1)
-% and is never shown, so it is omitted.
+%   4: bullet "Score rescaling"
+%   5: score-rescaling equation + what it does to the temperature
+%   6: boxed reweighting equations, now with L_k, Q_k, d_k defined
+% Maths (2026-09-30, docs/score_tempering_reweighting.md section 8 and
+% docs/thermal_tempering.md): the pptx scaled the whole score by gamma, which
+% puts a harmonic mode at T0/(2 gamma - 1), not at a temperature gamma. A rung
+% at T_i = T0/beta_i scales only the thermostat half of the reverse-SDE drift:
+% multiplier (1 + beta_i)/2, tilt s_i = (beta_i - 1)/2 (legacy score scale
+% gamma is the rung beta = 2 gamma - 1). The path weight is the Gaussian
+% ratio of the base and tilted innovations; the gate is written g(sigma)
+% (the pptx's c(sigma)) because c is the noise scale elsewhere.
 \begin{frame}[t]{Further Enhancing Exploration with TPS-OPES}
 
-% ---- body placeholder: bordered box with shadow, always on
-\Prect{0.491}{0.143}{0.974}{0.670}[pptcallout]
-\Pbox{0.498}{0.152}{0.968}{0.660}{\pptpt{24}%
-  \begin{itemize}
-    \item<3-> \textbf{Motivation: B}alance exploration vs.\ exploitation
-    \item<4-> \textbf{Parallel tempering: I}nitiate replicas at different temperatures and initiate exchange!
-    \item<5-> \textbf{Score rescaling:}
+% ---- bullets (plain Metropolis; the pptx's bordered box is dropped)
+\Pbox{0.480}{0.135}{0.970}{0.470}{\pptpt{18}%
+  \begin{itemize}\setlength{\itemsep}{0.3em}
+    \item<3-> \textbf{Motivation:} Balance exploration vs.\ exploitation
+    \item<4-> \textbf{Parallel tempering:} Initiate replicas at different
+      temperatures $T_i=T_0/\beta_i$ and exchange!
+    \item<5-> \textbf{Score rescaling:} scale only the thermostat half of the
+      reverse-SDE drift
   \end{itemize}}
 
-% ---- click 5: score rescaling (two crops of one equation line)
-\Pbox<6->{0.514}{0.543}{0.974}{0.594}[l]{\pptpt{22}%
-  $s_\theta(x,\sigma)\;\longmapsto\;\bigl[1+(\gamma_i-1)\,c(\sigma)\bigr]\,s_\theta(x,\sigma),$}
-\Pbox<6->{0.602}{0.602}{0.878}{0.654}[l]{\pptpt{22}%
-  $c(\sigma_{\max})=0,\ c(\sigma_{\min})=1.$}
+% ---- click 5: score rescaling and its temperature
+\Pbox<6->{0.480}{0.450}{0.970}{0.600}[c]{\pptpt{18}%
+  $s_\theta(x,\sigma)\;\longmapsto\;\Bigl[1+\tfrac{\beta_i-1}{2}\,g(\sigma)\Bigr]\,s_\theta(x,\sigma)$\par
+  \vspace{0.3em}{\pptpt{14}$g(\sigma)\in[0,1]$: where it is tempered;\ \ harmonic modes sit at $T_0/\beta_i$}\par}
 
-% ---- click 6: reweighting (framed)
-\Prect<7->{0.193}{0.709}{0.831}{0.983}[draw=black, line width=0.6pt]
-\Pbox<7->{0.193}{0.722}{0.831}{0.975}[c]{\pptpt{22}%
-  $\displaystyle \log w=\frac{V(s)}{k_BT}+\log W_\gamma(\mathbf{X}),$\\[0.9em]
-  $\displaystyle \log W_\gamma(\mathbf{X})=\sum_k\Bigl[-(\gamma-1)\,L_k+\tfrac12(\gamma-1)^2\,Q_k\Bigr]
-   =\log\frac{P^{1}(\mathbf{X})}{P^{(\gamma)}(\mathbf{X})}.$}
+% ---- click 6: reweighting (framed), and one line on what L_k, Q_k are
+\Prect<7->{0.160}{0.635}{0.840}{0.870}[draw=black, line width=0.6pt]
+\Pbox<7->{0.160}{0.650}{0.840}{0.865}[c]{\pptpt{18}%
+  $\displaystyle \log w=\Phi_i(\mathbf X)\equiv\frac{V_i(\mathbf s)}{k_BT_0}+\log W_i(\mathbf X)$\par
+  \vspace{0.5em}%
+  $\displaystyle \log W_i(\mathbf X)=\log\frac{P_{1}(\mathbf X)}{P_{i}(\mathbf X)}
+   =\sum_k\Bigl[-s_i\,L_k+\tfrac12\,s_i^2\,Q_k\Bigr]$\par}
+\Pbox<7->{0.100}{0.880}{0.900}{0.915}[c]{\pptpt{14}%
+  $s_i=\tfrac{\beta_i-1}{2}$;\ \ $L_k,\,Q_k$: Girsanov statistics of the injected noise, stored with every path}
 
 % ---- click 1: OneOPES schematic + citation (group 19)
-\Pimg<2->{0.007}{0.143}{0.480}{0.594}{s18_10}
-\Pbox<2->{0.015}{0.595}{0.479}{0.682}{\pptpt{18}Rizzi, V.; Aureli, S.; Ansari, N.; Gervasio, F. L. \textit{J. Chem. Theory Comput.} \textbf{2023}}
+\Pimg<2->{0.030}{0.140}{0.450}{0.540}{s18_10}
+\Pbox<2->{0.030}{0.555}{0.450}{0.640}{\pptpt{15}Rizzi, V.; Aureli, S.; Ansari, N.; Gervasio, F. L. \textit{J. Chem. Theory Comput.} \textbf{2023}}
 
 \end{frame}

@@ -1,27 +1,23 @@
-% pptx slide 22 (presented 19): Results: Chignolin with Boltz-2 and TPS-OPES-PT.
-% Reveal order from the pptx timeline:
-%   1: bullet "i.i.d. sampling"      2: zoomed i.i.d. FES (s19_6)
-%   3: bullet "TPS-OPES-PT"          4: s19_6 exits
-%   5: i.i.d. vs TPS-OPES-PT FES side by side (s19_8)
-%   6: boxed minima s* (EMF s19_7) -- retyped natively in a framed box
-\begin{frame}[t]{Results: Chignolin with Bolt-2 and TPS-OPES-PT}
+% Tempering results (replaces pptx slide 22, the chignolin comparison): EF-Tu
+% cryptic pocket, i.i.d. vs TPS-OPES-PT (OPES composite metad, score-tempered
+% replica exchange), same CV box and colour scale.
+% Figures: tools/make_tempering_fes.py -> figures/results/.
+% Reveal order:
+%   1: bullet "i.i.d. sampling" + i.i.d. FES (right panel still blank)
+%   2: bullet "TPS-OPES-PT" + the TPS-OPES-PT FES beside it
+\begin{frame}[t]{Results: EF-Tu with Boltz-2 and TPS-OPES-PT}
 
-% ---- body placeholder: bordered box with shadow, always on
-\Prect{0.612}{0.184}{0.949}{0.648}[pptcallout]
-\Pbox{0.617}{0.193}{0.945}{0.640}{\pptpt{25}%
-  \begin{itemize}
-    \item<2-> \textbf{i.i.d.\ sampling:} The basin is highly localized around a single minimum
-    \item<4-> \textbf{TPS-OPES-PT:} Further exploration in unfolded structures!
+% ---- bullets
+\Pbox{0.617}{0.193}{0.975}{0.700}{\pptpt{22}%
+  \begin{itemize}\setlength{\itemsep}{0.6em}
+    \item<2-> \textbf{i.i.d.\ sampling:} Boltz-2 stays in a single basin near the apo structure
+    \item<3-> \textbf{TPS-OPES-PT:} Further exploration away from apo, towards larger $R_g$!
   \end{itemize}}
 
-\Pimg<3-4>{0.105}{0.221}{0.525}{0.859}{s19_6}
-\Pimg<6->{0.019}{0.269}{0.612}{0.750}{s19_8}
-
-% ---- click 6: minima (framed)
-\Pbox<7->{0.600}{0.722}{0.958}{0.923}[c]{\pptpt{26}\setlength{\fboxsep}{3pt}%
-  \fbox{$\begin{aligned}
-    \mathbf{s}^\star_{\mathrm{IID}} &= \bigl(6.37,\ 2.77\bigr)\\
-    \mathbf{s}^\star_{\mathrm{OneOPES}} &= \bigl(7.07,\ 3.54\bigr)
-  \end{aligned}$}}
+% ---- FES: i.i.d. alone, then i.i.d. | TPS-OPES-PT (same frame)
+\Pimg<2>{0.019}{0.240}{0.612}{0.780}{results/tempering_fes_cryptic_iid_only}
+\Pimg<3->{0.019}{0.240}{0.612}{0.780}{results/tempering_fes_cryptic}
+\Pbox<2->{0.019}{0.755}{0.612}{0.800}[c]{\Pref Elongation factor Tu (EF-Tu), cryptic pocket;
+  CVs: RMSD to the apo structure and radius of gyration $R_g$}
 
 \end{frame}

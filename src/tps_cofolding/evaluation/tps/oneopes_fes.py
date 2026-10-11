@@ -25,7 +25,9 @@ from tps_cofolding.utils.atomic_json import atomic_write_json
 
 __all__ = [
     "Replica0Sample",
+    "PathStatArrays",
     "ReplicaCVSample",
+    "path_stat_arrays",
     "compute_replica0_reweight_fes",
     "compute_samples_reweight_fes_2d",
     "filter_replica_samples",
@@ -157,6 +159,55 @@ class Replica0Sample:
 
 def _opt_float(value: Any) -> float | None:
     return None if value is None else float(value)
+
+
+@dataclass(frozen=True)
+class PathStatArrays:
+    """Column-major path statistics ``(E, L, Q, D)`` of many samples.
+
+    ``valid`` is true where the row has the two drift statistics, exactly the
+    condition under which its ``stat_sums`` property is not ``None``; the
+    other rows hold zeros so vectorised rescoring can run over the whole
+    array and mask afterwards.
+    """
+
+    eps_quadratic: np.ndarray
+    linear: np.ndarray
+    quadratic: np.ndarray
+    noise_dof: np.ndarray
+    valid: np.ndarray
+
+
+def path_stat_arrays(rows: Sequence[Any]) -> PathStatArrays:
+    """Stack the ``path_*`` fields of ``rows`` into arrays (``None`` -> 0).
+
+    Works for any record carrying :data:`PATH_STAT_FIELDS`
+    (:class:`ReplicaCVSample`, journal deposit records).
+    """
+    n = len(rows)
+    cols = {name: np.zeros(n, dtype=np.float64) for name in PATH_STAT_FIELDS}
+    valid = np.zeros(n, dtype=bool)
+    for i, row in enumerate(rows):
+        lin = row.path_score_linear
+        quad = row.path_score_quadratic
+        if lin is None or quad is None:
+            continue
+        valid[i] = True
+        cols["path_score_linear"][i] = float(lin)
+        cols["path_score_quadratic"][i] = float(quad)
+        eps = row.path_eps_quadratic
+        if eps is not None:
+            cols["path_eps_quadratic"][i] = float(eps)
+        dof = row.path_noise_dof
+        if dof is not None:
+            cols["path_noise_dof"][i] = float(dof)
+    return PathStatArrays(
+        eps_quadratic=cols["path_eps_quadratic"],
+        linear=cols["path_score_linear"],
+        quadratic=cols["path_score_quadratic"],
+        noise_dof=cols["path_noise_dof"],
+        valid=valid,
+    )
 
 
 def filter_replica_samples(
@@ -1306,16 +1357,27 @@ def per_replica_composite_bias_kbt_fn(
         # assembles; the composite's CVValue contract is float | Tensor, so a
         # bare numpy row would otherwise read as a scalar and fail on any
         # multi-CV kernel.
-        cv_rows = torch.as_tensor(np.asarray(cv, dtype=np.float64))
+        cv_rows = np.asarray(cv, dtype=np.float64)
+        if cv_rows.ndim == 1:
+            cv_rows = cv_rows.reshape(-1, 1)
         if int(cv_rows.shape[0]) != len(used):
             raise ValueError(
                 f"composite bias callback got {int(cv_rows.shape[0])} CV rows but "
                 f"{len(used)} samples; the rows behind the CV matrix must be passed",
             )
-        out = np.empty(len(used), dtype=np.float64)
-        for i, row in enumerate(used):
-            kernel = float(bias.evaluate_kernel_kbt(cv_rows[i]))
-            out[i] = kernel + float(bias.evaluate_multithermal_kbt(row.stat_sums))
-        return out
+        # Batched: one KDE pass per rung and one closed-form path-weight pass,
+        # instead of 2N scalar torch calls. A per-row loop here was the
+        # multi-hour post-checkpoint stall of every composite cell (MBAR calls
+        # this once per rung over every retained sample).
+        stats = path_stat_arrays(used)
+        kernel = bias.evaluate_kernel_kbt_batch(cv_rows)
+        mt = bias.evaluate_multithermal_kbt_from_sums(
+            stats.eps_quadratic,
+            stats.linear,
+            stats.quadratic,
+            stats.noise_dof,
+            valid=stats.valid,
+        )
+        return kernel + mt
 
     return _fn

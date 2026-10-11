@@ -1,6 +1,27 @@
 % pptx slide 15 (presented 12): Example: Probing Boltz-2 with OPES.
-% A single full-slide picture of the algorithm box (typeset pseudo-code,
-% kept as the figure); no animations.
+% Algorithm 2, typeset natively (the pptx has a picture of it), corrected
+% against the code (evaluation/tps/loop.py): there is no Reactive / InBasin
+% rejection, and the prefix kept is x_0..x_k (the suffix regrows from x_k).
+% The pathwise-MH correction (off by default) is left out. No animations.
 \begin{frame}[t]{Example: Probing Boltz-2 with OPES}
-\Pimg{0.072}{0.239}{0.907}{0.894}{s12_4}
+\Pbox{0.080}{0.200}{0.920}{0.930}{%
+\begin{Palgo}{2}{\Fn{ShootMove}: one forward-shooting Metropolis step}
+\begin{algorithmic}[1]
+\Require current path $\mathcal X=(x_0,\dots,x_L)$ on the ladder $(\sigma_0,\dots,\sigma_L)$;
+  OPES bias $V$; CV $s$; shoot restriction $\phi=\texttt{shoot\_min\_frac}$
+\State $k\sim\Fn{Uniform}\{\max(1,\lceil\phi(L-1)\rceil),\dots,L-1\}$
+  \Comment{shooting point (larger $k$ = smaller perturbation)}
+\State $(x'_{k+1},\dots,x'_L)\gets\Fn{ForwardShoot}(x_k,k)$
+  \Comment{re-integrate $\sigma_k\to\sigma_L$ with fresh noise}
+\State $\mathcal X'\gets(x_0,\dots,x_k)\oplus(x'_{k+1},\dots,x'_L)$
+  \Comment{splice retained prefix + new suffix}
+\State $s_{\mathrm{old}}\gets s(x_L)$;\ \ $s_{\mathrm{new}}\gets s(x'_L)$
+\State $\log a\gets-\bigl[V(s_{\mathrm{new}})-V(s_{\mathrm{old}})\bigr]/k_BT$
+  \Comment{path probabilities cancel: only the OPES bias is left}
+\State $\mathrm{acc}\gets\bigl[\log\Fn{rand}()<\log a\bigr]$
+  \Comment{accept with prob.\ $\min(1,e^{\log a})$}
+\State \Return $\mathcal X',\ \mathrm{acc}$
+  \Comment{same acceptance for \Fn{ReshuffleMove} and \Fn{PCNMove}}
+\end{algorithmic}
+\end{Palgo}}
 \end{frame}

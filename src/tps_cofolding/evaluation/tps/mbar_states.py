@@ -58,6 +58,7 @@ from tps_cofolding.evaluation.tps.oneopes_fes import (
     PATH_STAT_FIELDS,
     ReplicaCVSample,
     filter_replica_samples,
+    path_stat_arrays,
 )
 from tps_cofolding.physics.mbar import (
     MBARSolution,
@@ -65,7 +66,7 @@ from tps_cofolding.physics.mbar import (
     mbar_overlap_matrix,
     solve_mbar_free_energies,
 )
-from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_sums
+from tps_cofolding.physics.tilt import joint_tempering_log_weight_from_sums_batch
 
 __all__ = [
     "BiasKbtFn",
@@ -342,15 +343,15 @@ def build_reduced_potential_matrix(
     # log W_j is a property of the frozen noise realisation, so it is defined
     # for every rung, not just the one that produced the sample. That is the
     # same argument that licenses cross-rung replica exchange.
+    stats = path_stat_arrays(samples)
     log_w_by_replica = {
-        idx: np.asarray(
-            [
-                joint_tempering_log_weight_from_sums(
-                    row.stat_sums, score_scale=gamma, noise_scale=c,
-                )
-                for row in samples
-            ],
-            dtype=np.float64,
+        idx: joint_tempering_log_weight_from_sums_batch(
+            stats.eps_quadratic,
+            stats.linear,
+            stats.quadratic,
+            stats.noise_dof,
+            score_scale=gamma,
+            noise_scale=c,
         )
         for idx, (gamma, c, _) in rungs.items()
     }

@@ -38,6 +38,7 @@ __all__ = [
     "resolve_stored_cv_names",
     "write_samples_parquet",
     "export_oneopes_terminals",
+    "export_oneopes_terminals_from_state",
 ]
 
 TERMINAL_ENSEMBLE_FILENAME = "tps_terminal_ensemble.npz"
@@ -69,7 +70,11 @@ def samples_from_checkpoint_payload(
     payload: Mapping[str, Any],
 ) -> list[Replica0Sample]:
     """Deserialize ``replica0_samples`` from a checkpoint dict."""
-    raw = payload.get("replica0_samples") or []
+    return _replica0_samples(payload.get("replica0_samples") or [])
+
+
+def _replica0_samples(raw: Sequence[Any]) -> list[Replica0Sample]:
+    """Normalise raw rows (dicts or sample objects) to :class:`Replica0Sample`."""
     rows = filter_replica_samples(list(raw))
     return [
         Replica0Sample(
@@ -88,12 +93,20 @@ def samples_from_checkpoint_payload(
     ]
 
 
-def terminals_to_coords(terminals: Sequence[torch.Tensor]) -> np.ndarray:
-    """Stack replica-0 terminal tensors into ``(n, N, 3)`` float64 coords."""
+def terminals_to_coords(
+    terminals: Sequence[torch.Tensor],
+    *,
+    dtype: Any = np.float64,
+) -> np.ndarray:
+    """Stack replica-0 terminal tensors into ``(n, N, 3)`` coords.
+
+    The ensemble file stores float32, so an export passes ``dtype=np.float32``
+    and skips a float64 copy that, for a long run, is several GB on its own.
+    """
     if not terminals:
-        return np.empty((0, 0, 3), dtype=np.float64)
+        return np.empty((0, 0, 3), dtype=dtype)
     stacked = torch.stack([t.detach().cpu() for t in terminals], dim=0)
-    arr = stacked.numpy().astype(np.float64)
+    arr = stacked.numpy().astype(dtype, copy=False)
     if arr.ndim == 4 and arr.shape[1] == 1:
         arr = arr[:, 0]
     if arr.ndim != 3 or arr.shape[-1] != 3:
@@ -225,14 +238,84 @@ def export_oneopes_terminals(
     compress: bool = True,
     generation: str | None = None,
 ) -> dict[str, Any]:
-    """Export checkpoint replica-0 data to suite-compatible artifacts."""
+    """Export checkpoint replica-0 data to suite-compatible artifacts.
+
+    Loads ``rank_000/state.pt`` of the latest (or given) generation. Inside the
+    run, where that state is already in memory, use
+    :func:`export_oneopes_terminals_from_state` instead of re-reading it.
+    """
     ck_root = Path(checkpoint_dir).expanduser().resolve()
     payload, gen_id, state_path = load_latest_checkpoint_state(
         ck_root,
         generation=generation,
     )
-    samples = samples_from_checkpoint_payload(payload)
-    terminals_raw = payload.get("replica0_terminals") or []
+    return _export_terminals(
+        samples=samples_from_checkpoint_payload(payload),
+        terminals=payload.get("replica0_terminals") or [],
+        ck_root=ck_root,
+        gen_id=gen_id,
+        state_path=state_path,
+        output_dir=output_dir,
+        campaign_yaml=campaign_yaml,
+        kbt0=kbt0,
+        tempering_mode=tempering_mode,
+        partial=partial,
+        compress=compress,
+    )
+
+
+def export_oneopes_terminals_from_state(
+    state: Any,
+    *,
+    checkpoint_dir: Path,
+    generation: str,
+    output_dir: Path | None = None,
+    campaign_yaml: Path | None = None,
+    kbt0: float | None = None,
+    tempering_mode: str | None = None,
+    partial: bool = True,
+    compress: bool = False,
+) -> dict[str, Any]:
+    """:func:`export_oneopes_terminals` from the live run state.
+
+    The checkpoint hook calls this right after ``state.pt`` was written; the
+    terminals and samples it would read back are the ones in ``state``, so
+    reloading a multi-GB file is skipped. ``generation`` names the directory
+    just published under ``checkpoint_dir``.
+    """
+    ck_root = Path(checkpoint_dir).expanduser().resolve()
+    return _export_terminals(
+        samples=_replica0_samples(list(getattr(state, "replica0_samples", ()) or ())),
+        terminals=list(getattr(state, "replica0_terminals", ()) or ()),
+        ck_root=ck_root,
+        gen_id=str(generation),
+        state_path=ck_root / str(generation) / "rank_000" / "state.pt",
+        output_dir=output_dir,
+        campaign_yaml=campaign_yaml,
+        kbt0=kbt0,
+        tempering_mode=tempering_mode,
+        partial=partial,
+        compress=compress,
+    )
+
+
+def _export_terminals(
+    *,
+    samples: list[Replica0Sample],
+    terminals: Sequence[torch.Tensor],
+    ck_root: Path,
+    gen_id: str,
+    state_path: Path,
+    output_dir: Path | None,
+    campaign_yaml: Path | None,
+    kbt0: float | None,
+    tempering_mode: str | None,
+    partial: bool,
+    compress: bool,
+) -> dict[str, Any]:
+    terminals_raw = [
+        t if isinstance(t, torch.Tensor) else torch.as_tensor(t) for t in terminals
+    ]
     if len(terminals_raw) != len(samples):
         raise ValueError(
             "replica0_terminals length "
@@ -254,7 +337,7 @@ def export_oneopes_terminals(
         status_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         return summary
 
-    coords = terminals_to_coords(terminals_raw)
+    coords = terminals_to_coords(terminals_raw, dtype=np.float32)
     times, sample_cvs, _ = samples_to_arrays(samples)
     resolved_kbt0 = float(kbt0) if kbt0 is not None else 2.4943398
     weights, reweight_method = compute_terminal_importance_weights(

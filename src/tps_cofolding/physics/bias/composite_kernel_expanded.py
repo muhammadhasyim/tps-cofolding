@@ -12,9 +12,17 @@ import torch
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
 from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
-from tps_cofolding.physics.tilt import PathStatSums, joint_tempering_log_weight_from_sums
+from tps_cofolding.physics.tilt import (
+    PathStatSums,
+    joint_tempering_log_weight_from_sums,
+    joint_tempering_log_weight_from_sums_batch,
+)
 
 __all__ = ["CompositeOpesBias", "CompositeOneOPESBias"]
+
+#: Upper bound on ``rows x kernels`` per batched KDE block (~400 MB of float64
+#: distances), so a mature kernel bank does not turn one call into one tensor.
+_KERNEL_BLOCK_ELEMENTS = 50_000_000
 
 
 def _leading_cv(cv: CVValue, ndim: int) -> torch.Tensor:
@@ -150,6 +158,57 @@ class CompositeOpesBias(EnhancedSamplingBias):
             return 0.0
         assert self.multithermal is not None
         return float(self.multithermal.evaluate(self.surrogate_energy(sums))) / self.kbt
+
+    def evaluate_kernel_kbt_batch(self, cv: np.ndarray | torch.Tensor) -> np.ndarray:
+        """:meth:`evaluate_kernel_kbt` at every row of an ``(N, n_cv)`` matrix.
+
+        Equal to the row-by-row loop to round-off. Rows are taken in chunks so
+        the ``(chunk, n_kernels)`` kernel-distance block stays a few hundred MB
+        however many kernels the bank has grown to.
+        """
+        rows = torch.as_tensor(np.asarray(cv, dtype=np.float64))
+        if rows.dim() == 1:
+            rows = rows.reshape(-1, 1)
+        if int(rows.shape[1]) < self.main_ndim:
+            raise ValueError(f"CV rows have {int(rows.shape[1])} values, need {self.main_ndim}")
+        rows = rows[:, : self.main_ndim]
+        out = np.empty(int(rows.shape[0]), dtype=np.float64)
+        chunk = max(256, _KERNEL_BLOCK_ELEMENTS // max(1, int(self.kernel.n_kernels)))
+        for start in range(0, int(rows.shape[0]), chunk):
+            block = self.kernel.evaluate_batch(rows[start : start + chunk])
+            out[start : start + chunk] = block.detach().cpu().numpy()
+        return out / self.kbt
+
+    def evaluate_multithermal_kbt_from_sums(
+        self,
+        eps_quadratic: np.ndarray,
+        linear: np.ndarray,
+        quadratic: np.ndarray,
+        noise_dof: np.ndarray,
+        valid: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """:meth:`evaluate_multithermal_kbt` over ``(N,)`` path statistics.
+
+        ``valid`` marks the rows that carry path sums; the others get ``0``
+        exactly as ``evaluate_multithermal_kbt(None)`` does.
+        """
+        n = int(np.asarray(linear).shape[0])
+        if not self._multithermal_ready():
+            return np.zeros(n, dtype=np.float64)
+        assert self.multithermal is not None
+        energy = -joint_tempering_log_weight_from_sums_batch(
+            eps_quadratic,
+            linear,
+            quadratic,
+            noise_dof,
+            score_scale=float(self.score_scale),
+            noise_scale=float(self.noise_scale),
+        )
+        bias = self.multithermal.evaluate_batch(torch.as_tensor(energy))
+        out = bias.detach().cpu().numpy().astype(np.float64) / self.kbt
+        if valid is not None:
+            out = np.where(np.asarray(valid, dtype=bool), out, 0.0)
+        return out
 
     def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
         return self.kernel.evaluate_batch(cv[..., : self.main_ndim])

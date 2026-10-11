@@ -1,0 +1,30 @@
+% New (not in the pptx): transferability to OF3p-ConforNet. PF0708 membrane
+% transporter (the ConforNets showcase, slide "Recent Trends"), i.i.d. vs
+% TPS-OPES (OPES Explore), same CV box and colour scale.
+% Figures: tools/make_tempering_fes.py --target PF0708 --method opes_explore
+%   --tempering-root outputs/ablation_5x11_of3p_legacy_20260927
+%   (i.i.d. from outputs/ablation_5x11_adaptive_sigma; both arms use the
+%   OF3p reverse-SDE Euler sampler and the same CVs).
+% Reveal order:
+%   1: bullets "OF3p-ConforNet" and "i.i.d." + i.i.d. FES (right panel blank)
+%   2: bullet "TPS-OPES" + the TPS-OPES FES beside it
+\begin{frame}[t]{Transferability: OF3p-ConforNet on a Membrane Transporter}
+
+% ---- bullets
+\Pbox{0.617}{0.150}{0.975}{0.900}{\pptpt{19}%
+  \begin{itemize}\setlength{\itemsep}{0.55em}
+    \item<2-> \textbf{OF3p-ConforNet} (Lee, et al.\ 2026) on PF0708:
+      inward- (6FHZ) and outward-facing (3VVS) states
+    \item<2-> \textbf{i.i.d.\ sampling:} the outward-facing basin; the way to
+      inward-facing only as scattered islands
+    \item<3-> \textbf{TPS-OPES:} same basins, and one connected valley towards
+      the inward-facing state. No change to the method!
+  \end{itemize}}
+
+% ---- FES: i.i.d. alone, then i.i.d. | TPS-OPES (same frame)
+\Pimg<2>{0.019}{0.240}{0.600}{0.780}{results/confornet_fes_PF0708_iid_only}
+\Pimg<3->{0.019}{0.240}{0.600}{0.780}{results/confornet_fes_PF0708}
+\Pbox<2->{0.019}{0.765}{0.600}{0.840}[c]{\Pref OF3p-ConforNet, PF0708; CVs: C$_\alpha$ RMSD to the
+  inward- (6FHZ) and outward-facing (3VVS) structures}
+
+\end{frame}

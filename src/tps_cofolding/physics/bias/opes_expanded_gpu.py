@@ -292,6 +292,26 @@ class TorchOPESExpanded:
             return 0.0
         return float(self._bias_from_energy(self._energy_scalar(energy)).item())
 
+    def evaluate_batch(self, energies: torch.Tensor, *, chunk: int = 1 << 15) -> torch.Tensor:
+        """:meth:`evaluate` at ``(P,)`` energies, shape ``(P,)`` on this device.
+
+        Same ``-kbt (logsumexp_k(-ECV_k + delta_f_k / kbt) - log N)`` as the
+        scalar path, taken ``chunk`` energies at a time so the ``(P, N)``
+        intermediate stays bounded. Before the expansion is initialised the
+        bias is zero, as in :meth:`evaluate`.
+        """
+        u = torch.as_tensor(energies).reshape(-1).to(device=self.device, dtype=self.dtype)
+        if not self.initialized:
+            return torch.zeros_like(u)
+        out = torch.empty_like(u)
+        offset = self.delta_f / self.kbt
+        log_n = math.log(float(self.delta_f_size))
+        for start in range(0, int(u.numel()), max(1, int(chunk))):
+            block = u[start : start + chunk]
+            diff = -block[:, None] * self.der_ecv[None, :] + offset[None, :]
+            out[start : start + chunk] = -self.kbt * (torch.logsumexp(diff, dim=1) - log_n)
+        return out
+
     def compute_acceptance_factor(
         self,
         energy_old: Union[float, torch.Tensor],

@@ -25,10 +25,23 @@
 \usepackage{lmodern}
 \usepackage{xspace}
 \usepackage{graphicx}
-% Videos: the poster frame links to the mp4 (\href). pdfpc plays linked movies
-% in place; other viewers open them in the system player. (media9's Flash
-% player no longer runs in PDF readers; multimedia's \movie needs pdfmark,
-% which XeTeX/tectonic lacks.)
+% Videos are embedded in the PDF with media9 (VPlayer.swf), as in the earlier
+% talks: the poster frame shows until the movie is clicked. The player is
+% Flash, so it plays only in viewers that still run it; elsewhere the poster
+% stays up.
+\usepackage{media9}
+% \Pmovie{width}{height}{poster}{mp4}: sizes as fractions of the page.
+\newcommand{\Pmovie}[4]{%
+  \includemedia[width=#1\paperwidth,height=#2\paperheight,passcontext,transparent,
+    addresource=#4,flashvars={source=#4}]%
+    {\includegraphics[width=#1\paperwidth,height=#2\paperheight]{#3}}{VPlayer.swf}}
+% \Pgif{width}{height}{poster}{mp4}: an animated GIF (converted to mp4) that
+% starts with the page and loops, with no control bar, like the GIF did.
+\newcommand{\Pgif}[4]{%
+  \includemedia[width=#1\paperwidth,height=#2\paperheight,activate=pageopen,
+    passcontext,transparent,addresource=#4,
+    flashvars={source=#4&autoPlay=true&loop=true&hideBar=true}]%
+    {\includegraphics[width=#1\paperwidth,height=#2\paperheight]{#3}}{VPlayer.swf}}
 \usepackage[absolute,overlay]{textpos}
 \usepackage{etoolbox}
 \usepackage{xfp}
@@ -125,3 +138,19 @@
 \date{07/24/2026}
 \author{Muhammad R.~Hasyim}
 \institute{The Simons Center for Computational Physical Chemistry,\\ New York University, New York, NY 10003}
+
+% ---------------------------------------------------------------------------
+% Algorithm boxes (slides 11-13 and the replica-exchange slide), typeset in
+% the style of the pptx pictures they replace: rules above/below, "Algorithm
+% N" header, Require/Ensure, numbered lines, right-aligned italic comments,
+% function names in blue typewriter, Latin Modern Roman text.
+\usepackage{algpseudocode}
+\algrenewcommand\algorithmiccomment[1]{\hfill\(\triangleright\)~\textit{#1}}
+\newcommand{\Fn}[1]{\textcolor{blue!65!black}{\texttt{#1}}}
+% \LongComment{text}: a comment on its own line, right-aligned
+\newcommand{\LongComment}[1]{\Statex\hfill\(\triangleright\)~\textit{#1}}
+\newenvironment{Palgo}[2]{%
+  \begin{minipage}{\linewidth}\fontfamily{lmr}\selectfont\fontsize{7.6}{9.05}\selectfont
+  \hrule height 0.8pt\vspace{2.5pt}%
+  \textbf{Algorithm #1}\ #2\par\vspace{2pt}\hrule height 0.4pt\vspace{1pt}}%
+  {\par\vspace{2pt}\hrule height 0.8pt\end{minipage}}

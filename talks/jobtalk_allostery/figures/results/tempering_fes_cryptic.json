@@ -1,0 +1,27 @@
+{
+ "target": "cryptic",
+ "method": "composite_metad",
+ "iid_root": "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma",
+ "tempering_root": "/scratch/mh7373/tps-cofolding/outputs/ablation_5x11_adaptive_sigma_legacy_composite",
+ "view_x": [
+  0.03373043637429864,
+  1.0340703673351361
+ ],
+ "view_y": [
+  2.063648374610599,
+  2.3565241436627575
+ ],
+ "color_vmax_kbt": 13.0,
+ "panels": [
+  {
+   "title": "i.i.d. sampling",
+   "note": "step_000000000110-8b83e8e52628 \u03c3=(0.01029,0.002405)"
+  },
+  {
+   "title": "TPS-OPES-PT",
+   "note": "step_000000001750-fe937b66ad1c \u03c3=(0.01554,0.004971)"
+  }
+ ],
+ "composite_replica_max": 4,
+ "composite_ess_over_n": 0.1572591567659849
+}
