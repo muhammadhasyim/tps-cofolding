@@ -90,19 +90,15 @@ BOLTZ_OPES_BIASFACTOR = 10.0
 #: mek1, kinase and cryptic Explore at 250 reweight on ESS/N 0.06-0.14 where their
 #: MetaD cells read 0.46-0.67; they take the ConforNet value of 40 (3 Oct 2026).
 OPES_EXPLORE_BARRIER: dict[str, float] = {"chignolin": 30.0, "mek1": 40.0, "kinase": 40.0, "cryptic": 40.0}
-#: OPES barrier (kBT) per target for every kernel.
+#: OPES barrier (kBT) per target for every kernel. 1a9u at the MEK1 recipe's
+#: 250 drove the bias to -100 kBT and the reweighting to ESS/N 0.002 (MetaD) /
+#: 0.0007 (Explore), where mek1, kinase and cryptic MetaD read 0.46-0.67; it
+#: runs at the ConforNet value instead.
 #: cryptic and kinase (5 Oct 2026): at 250 the MetaD bias in a newly reached basin sat 13 kBT below the main
 #: basin while walkers were still flowing in (10 to 52 of 131 over 2,500 rounds on cryptic), so the reweighted
 #: weight of that basin read 6 kBT too low against the unbiased cell. The 250 runs are kept under
 #: outputs/ablation_5x11_af3_barrier250.
-OPES_BARRIER: dict[str, float] = {"cryptic": 40.0, "kinase": 40.0}
-#: OPES barrier (kBT) per target for the composite kernels only. 1a9u at the MEK1 recipe's 250 drove the bias to
-#: -100 kBT and the reweighting to ESS/N 0.002 (MetaD) / 0.0007 (Explore), so all its kernels moved to the ConforNet
-#: value of 40. Its single-rung OPES cells went back to 250 on 11 Oct 2026: at 40 the bias froze by round 35 at
-#: 16 kBT over the crystal pose, the walkers left the region the i.i.d. cell resolves for good by round ~400, and
-#: after the 40% burn-in the reweighted surface rested on ESS 20 (MetaD) / 8 (Explore) with an error of 3-5 kBT.
-#: The barrier-40 single-rung output is kept under outputs/ablation_5x11_af3_barrier40.
-OPES_COMPOSITE_BARRIER: dict[str, float] = {"1a9u": 40.0}
+OPES_BARRIER: dict[str, float] = {"1a9u": 40.0, "cryptic": 40.0, "kinase": 40.0}
 OF3P_SDE_STEPS = 200
 BOLTZ_RECYCLING_STEPS = 3
 #: The PF0708 ConforNet pair was trained, and its transfer runs sampled, with no trunk recycling
@@ -764,8 +760,6 @@ def apply_ablation_overlays(
         kernel = str(params.get("kernel_method") or bias_method)
         if target in OPES_BARRIER:
             params["barrier"] = OPES_BARRIER[target]
-        if target in OPES_COMPOSITE_BARRIER and bias_method == "opes_composite":
-            params["barrier"] = OPES_COMPOSITE_BARRIER[target]
         if target in OPES_EXPLORE_BARRIER and kernel == "opes_explore":
             params["barrier"] = OPES_EXPLORE_BARRIER[target]
     apply_opes_bandwidth_overlay(doc, measured=measured)
