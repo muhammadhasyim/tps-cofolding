@@ -13,6 +13,9 @@ Inputs (all produced by the scripts named):
 
 Writes:
 
+``fig_agnostic.pdf``         Boltz-2 pooled over targets in units that do not depend on the system: coverage and
+                             free-energy error against compute (median and interquartile range over targets), and
+                             coverage against error at one budget, every cell a point, with the front of the medians
 ``fig_overview.pdf``         Boltz-2 at a glance: MAP2K1 by method on the full range; coverage and dF_2 against
                              rounds; exploration against precision with the Pareto front, i.i.d. as one point
 ``fig_boltz_targets.pdf``    the five matrix targets: best single surface on the basin map, and every basin's
@@ -30,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import warnings
 from pathlib import Path
 
 import matplotlib
@@ -46,6 +50,10 @@ CONV = _REPO / "outputs/analysis/convergence_basins"
 BFES = _REPO / "outputs/analysis/basin_fes"
 BSTR = _REPO / "outputs/analysis/basin_structures"
 CNACC = _REPO / "outputs/analysis/confornet_accuracy"
+AGN = _REPO / "outputs/analysis/convergence_agnostic"
+#: Targets pooled in fig_agnostic, and the compute (i.i.d.-round equivalents) at which its last panel is read.
+AGN_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic", "p38_gg5", "p38_sb2_gg5", "p38_apo")
+AGN_BUDGET = 250.0
 
 plt.rcParams.update({"font.size": 7, "font.family": "serif", "axes.linewidth": 0.5,
                      "xtick.major.width": 0.5, "ytick.major.width": 0.5, "pdf.fonttype": 42})
@@ -260,6 +268,110 @@ def fig_overview(build: Path, out: Path) -> dict:
     fig.legend(handles=handles, loc="lower center", ncol=6, fontsize=5.8, frameon=False, bbox_to_anchor=(0.5, 0.0))
     fig.subplots_adjust(left=0.08, right=0.97, top=0.97, bottom=0.075)
     fig.savefig(out / "fig_overview.pdf", dpi=300); plt.close(fig)
+    return info
+
+
+def _agn_at(c: dict, key: str, grid: np.ndarray, log: bool = False) -> np.ndarray:
+    """A cell's curve on a compute grid, interpolated in log compute; NaN outside the compute it has run."""
+    pts = [(x, y) for x, y in zip(c["x"], c[key]) if x is not None and y is not None and x > 0]
+    pts = [(x, y) for x, y in pts if not log or y > 0]
+    if len(pts) < 2:
+        return np.full(len(grid), np.nan)
+    lx = np.log(np.array([a for a, _ in pts]))
+    y = np.array([b for _, b in pts])
+    y = np.log(y) if log else y
+    v = np.interp(np.log(grid), lx, y, left=np.nan, right=np.nan)
+    return np.exp(v) if log else v
+
+
+def fig_agnostic(out: Path) -> dict:
+    """Coverage and convergence of every Boltz-2 cell in system-independent units (``convergence_agnostic.py``).
+
+    (a) coverage of the target's support and (b) free-energy error against the i.i.d. reference, both against compute
+    in i.i.d.-round equivalents: per method the median over targets (line) and the interquartile range (band), drawn
+    where every target has run that far, so that the set of targets behind a curve does not change along it. (c) every cell at one compute budget, coverage against error;
+    per method the median (diamond) and an ellipse whose semi-axes are half the interquartile ranges; the medians that
+    no other method beats on both are joined (the front).
+    """
+    D = {t: json.loads((AGN / f"{t}.json").read_text()) for t in AGN_TARGETS if (AGN / f"{t}.json").is_file()}
+    grid = np.geomspace(1, 3000, 100)
+    fig, axs = plt.subplots(1, 3, figsize=(6.9, 2.15), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
+    info: dict = {"budget": AGN_BUDGET, "targets": list(D), "curves": {}, "cells": {}, "medians": {}}
+    for key, ax, log in (("coverage", axs[0], False), ("err", axs[1], True)):
+        for m in METHODS:
+            Y = np.array([_agn_at(d["cells"][m], key, grid, log) for d in D.values() if m in d["cells"]])
+            ok = np.isfinite(Y).all(0)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns, outside the drawn range
+                q1, med, q3 = (np.nanpercentile(Y, q, axis=0) for q in (25, 50, 75))
+            ax.fill_between(grid[ok], q1[ok], q3[ok], color=MCOL[m], alpha=0.13, lw=0)
+            ax.plot(grid[ok], med[ok], color=MCOL[m], lw=1.1)
+            info["curves"].setdefault(key, {})[m] = {
+                f"{b:g}": [float(np.interp(np.log(b), np.log(grid[ok]), v[ok])) if ok.any() else None for v in (q1, med, q3)]
+                for b in (30, 100, 300, 1000)}
+        ax.set_xscale("log")
+        ax.set_xlim(3, 2000)
+        ax.set_xlabel("compute (i.i.d.-round equivalents)", fontsize=6.4, labelpad=1.5)
+        ax.tick_params(labelsize=5.8, length=2)
+        ax.axvline(AGN_BUDGET, color="0.55", lw=0.5, ls=(0, (3, 2)), zorder=0)
+    axs[0].set_ylim(0, 1)
+    axs[0].set_ylabel("coverage of the support", fontsize=6.6)
+    axs[1].set_yscale("log")
+    axs[1].set_ylim(0.003, 8)
+    axs[1].set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
+    # (c) one point per cell at the budget
+    ax = axs[2]
+    from matplotlib.patches import Ellipse
+
+    meds = []
+    for m in METHODS:
+        pts = []
+        for t, d in D.items():
+            c = d["cells"].get(m)
+            if c is None:
+                continue
+            cov = _agn_at(c, "coverage", np.array([AGN_BUDGET]))[0]
+            err = _agn_at(c, "err", np.array([AGN_BUDGET]), log=True)[0]
+            if np.isfinite(cov) and np.isfinite(err):
+                pts.append((t, float(cov), float(err)))
+                info["cells"].setdefault(m, {})[t] = {"coverage": float(cov), "err": float(err)}
+        if not pts:
+            continue
+        cv = np.array([a[1] for a in pts]); le = np.log10([a[2] for a in pts])
+        ax.scatter(cv, 10 ** le, s=9, color=MCOL[m], lw=0, alpha=0.55, zorder=3)
+        mc, ml = float(np.median(cv)), float(np.median(le))
+        wc = float(np.subtract(*np.percentile(cv, [75, 25]))); wl = float(np.subtract(*np.percentile(le, [75, 25])))
+        # the ellipse lives in (coverage, log10 err): draw it as a polygon on the log axis
+        th = np.linspace(0, 2 * np.pi, 80)
+        ex, ey = mc + 0.5 * wc * np.cos(th), 10 ** (ml + 0.5 * wl * np.sin(th))
+        ax.fill(ex, ey, color=MCOL[m], alpha=0.14, lw=0, zorder=1)
+        ax.plot(ex, ey, color=MCOL[m], lw=0.6, alpha=0.7, zorder=2)
+        ax.scatter([mc], [10 ** ml], s=30, marker="D", color=MCOL[m], edgecolors="k", lw=0.5, zorder=5)
+        meds.append((mc, -ml, m))
+        info["medians"][m] = {"n": len(pts), "coverage": mc, "err": 10 ** ml, "coverage_iqr": wc, "log10_err_iqr": wl,
+                              "points": pts}
+    front = _pareto(meds)
+    if len(front) > 1:
+        ax.plot([a[0] for a in front], [10 ** -a[1] for a in front], color="0.25", lw=0.8, ls="-", zorder=4)
+    info["front"] = [a[2] for a in front]
+    ax.set_yscale("log")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0.003, 8)
+    ax.set_xlabel(f"coverage at {AGN_BUDGET:.0f} i.i.d.-round equivalents", fontsize=6.4, labelpad=1.5)
+    ax.set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
+    ax.tick_params(labelsize=5.8, length=2)
+    ax.annotate("better", xy=(0.97, 0.04), xytext=(0.80, 0.17), xycoords="axes fraction", fontsize=5.8, color="0.35",
+                ha="center", va="center", arrowprops=dict(arrowstyle="-|>", color="0.45", lw=0.7))
+    for a, l in zip(axs, "abc"):
+        a.text(-0.2, 1.04, l, transform=a.transAxes, fontsize=9, fontweight="bold", va="bottom")
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+    handles = [plt.Line2D([], [], color=MCOL[m], lw=1.4, label=MNAME[m]) for m in METHODS]
+    handles.append(plt.Line2D([], [], color="0.25", lw=0.8, label="front of the medians"))
+    fig.legend(handles=handles, loc="upper center", ncol=6, fontsize=6.0, frameon=False, bbox_to_anchor=(0.5, 1.02),
+               handlelength=1.6, columnspacing=1.2)
+    fig.subplots_adjust(left=0.065, right=0.99, top=0.86, bottom=0.17)
+    fig.savefig(out / "fig_agnostic.pdf", dpi=300); plt.close(fig)
     return info
 
 
@@ -612,7 +724,8 @@ def main() -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     nums_path = a.out / "results_numbers.json"
     nums = json.loads(nums_path.read_text()) if nums_path.is_file() else {}
-    jobs = {"overview": lambda: fig_overview(a.build, a.out),
+    jobs = {"agnostic": lambda: fig_agnostic(a.out),
+            "overview": lambda: fig_overview(a.build, a.out),
             "targets": lambda: fig_targets(MATRIX, "fig_boltz_targets.pdf", a.out, {"mek1", "1a9u"}),
             "p38": lambda: fig_targets(P38, "fig_p38.pdf", a.out, {"p38_gg5", "p38_sb2_gg5"}),
             "cn_accuracy": lambda: fig_cn_accuracy(a.out),
