@@ -289,10 +289,11 @@ def fig_agnostic(out: Path) -> dict:
 
     (a) coverage of the target's support and (b) free-energy error against the i.i.d. reference, both against compute
     in i.i.d.-round equivalents: per method the median over targets (line) and the interquartile range (band), drawn
-    where every target has run that far, so that the set of targets behind a curve does not change along it. (c) every cell at one compute budget, coverage against error;
-    per method the median (diamond) and an ellipse whose semi-axes are half the interquartile ranges. The error axis
-    runs downwards so that better is up and to the right; the staircase through the medians that no other method beats
-    on both is the front, and the region it dominates is shaded.
+    where every target has run that far, so that the set of targets behind a curve does not change along it. (c) every
+    cell at one compute budget against the i.i.d. cell of its own target: coverage gain and accuracy (the i.i.d. error
+    over the cell's), so that better is up and to the right and the spread between targets drops out. Per method the
+    median (diamond) and asymmetric quantile crosshairs (25-75% and 10-90% of the targets); the staircase through the
+    medians that no other method beats on both is the front, and the region it dominates is shaded.
     """
     D = {t: json.loads((AGN / f"{t}.json").read_text()) for t in AGN_TARGETS if (AGN / f"{t}.json").is_file()}
     grid = np.geomspace(1, 3000, 100)
@@ -320,57 +321,65 @@ def fig_agnostic(out: Path) -> dict:
     axs[1].set_yscale("log")
     axs[1].set_ylim(0.003, 8)
     axs[1].set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
-    # (c) one point per cell at the budget
+    # (c) every cell at the budget, paired with the i.i.d. cell of its target: the spread between targets (how much
+    # of a support is reachable at all, how small any error can get) is shared by every method and drops out
     ax = axs[2]
-    from matplotlib.patches import Ellipse
-
-    meds = []
+    at = np.array([AGN_BUDGET])
     for m in METHODS:
-        pts = []
         for t, d in D.items():
             c = d["cells"].get(m)
             if c is None:
                 continue
-            cov = _agn_at(c, "coverage", np.array([AGN_BUDGET]))[0]
-            err = _agn_at(c, "err", np.array([AGN_BUDGET]), log=True)[0]
+            cov, err = _agn_at(c, "coverage", at)[0], _agn_at(c, "err", at, log=True)[0]
             if np.isfinite(cov) and np.isfinite(err):
-                pts.append((t, float(cov), float(err)))
                 info["cells"].setdefault(m, {})[t] = {"coverage": float(cov), "err": float(err)}
-        if not pts:
+    base = info["cells"].get("iid", {})
+    meds = [(0.0, 0.0, "iid")]
+    info["medians"]["iid"] = {"n": len(base), "gain": 0.0, "accuracy": 1.0}
+    for m in METHODS:
+        if m == "iid":
             continue
-        cv = np.array([a[1] for a in pts]); le = np.log10([a[2] for a in pts])
-        ax.scatter(cv, 10 ** le, s=9, color=MCOL[m], lw=0, alpha=0.55, zorder=3)
-        mc, ml = float(np.median(cv)), float(np.median(le))
-        wc = float(np.subtract(*np.percentile(cv, [75, 25]))); wl = float(np.subtract(*np.percentile(le, [75, 25])))
-        # the ellipse lives in (coverage, log10 err): draw it as a polygon on the log axis
-        th = np.linspace(0, 2 * np.pi, 80)
-        ex, ey = mc + 0.5 * wc * np.cos(th), 10 ** (ml + 0.5 * wl * np.sin(th))
-        ax.fill(ex, ey, color=MCOL[m], alpha=0.14, lw=0, zorder=1)
-        ax.plot(ex, ey, color=MCOL[m], lw=0.6, alpha=0.7, zorder=2)
-        ax.scatter([mc], [10 ** ml], s=30, marker="D", color=MCOL[m], edgecolors="k", lw=0.5, zorder=5)
-        meds.append((mc, -ml, m))
-        info["medians"][m] = {"n": len(pts), "coverage": mc, "err": 10 ** ml, "coverage_iqr": wc, "log10_err_iqr": wl,
-                              "points": pts}
+        rows = [(t, v["coverage"] - base[t]["coverage"], np.log10(base[t]["err"] / v["err"]))
+                for t, v in info["cells"].get(m, {}).items() if t in base]
+        if not rows:
+            continue
+        g = np.array([r[1] for r in rows]); la = np.array([r[2] for r in rows])
+        mg, ma = float(np.median(g)), float(np.median(la))
+        ax.scatter(g, 10 ** la, s=8, color=MCOL[m], lw=0, alpha=0.45, zorder=3)
+        # asymmetric quantile crosshairs: 25-75% of the targets thick, 10-90% thin, each side as far as the data go
+        for lo, hi, lw in ((10, 90, 0.6), (25, 75, 2.0)):
+            gl, gh = np.percentile(g, [lo, hi]); al, ah = np.percentile(la, [lo, hi])
+            ax.plot([gl, gh], [10 ** ma] * 2, color=MCOL[m], lw=lw, solid_capstyle="butt", zorder=2)
+            ax.plot([mg] * 2, [10 ** al, 10 ** ah], color=MCOL[m], lw=lw, solid_capstyle="butt", zorder=2)
+        ax.scatter([mg], [10 ** ma], s=30, marker="D", color=MCOL[m], edgecolors="k", lw=0.5, zorder=5)
+        meds.append((mg, ma, m))
+        info["medians"][m] = {"n": len(rows), "gain": mg, "accuracy": 10 ** ma,
+                              "gain_q": [float(v) for v in np.percentile(g, [10, 25, 75, 90])],
+                              "accuracy_q": [float(10 ** v) for v in np.percentile(la, [10, 25, 75, 90])],
+                              "points": [(t, float(x), float(10 ** y)) for t, x, y in rows]}
+    ax.scatter([0], [1], s=30, marker="D", color=MCOL["iid"], edgecolors="k", lw=0.5, zorder=5)
     front = _pareto(meds)
-    # error runs downwards, so better is up and to the right; the front is the staircase of the medians that no
-    # other method beats on both, and the shaded region below and left of it is what the front dominates
-    YLO, YHI = 0.002, 0.6
+    # better is up and to the right; the staircase through the medians that no other method beats on both is the front,
+    # and the shaded region below and left of it is what the front dominates
+    XL, XH, YLO, YHI = -0.12, 0.62, 0.015, 3.0
     if front:
-        cs, es = [a[0] for a in front], [10 ** -a[1] for a in front]
-        sx, sy = [0.0], [es[0]]
-        for i in range(len(cs)):
-            sx += [cs[i], cs[i]]
-            sy += [es[i], es[i + 1] if i + 1 < len(cs) else YHI]
-        ax.fill_between(sx, sy, YHI, color="0.5", alpha=0.08, lw=0, zorder=0)
+        gs_, as_ = [a[0] for a in front], [10 ** a[1] for a in front]
+        sx, sy = [XL], [as_[0]]
+        for i in range(len(gs_)):
+            sx += [gs_[i], gs_[i]]
+            sy += [as_[i], as_[i + 1] if i + 1 < len(gs_) else YLO]
+        ax.fill_between(sx, YLO, sy, color="0.5", alpha=0.08, lw=0, zorder=0)
         ax.plot(sx, sy, color="0.25", lw=0.8, zorder=4)
     info["front"] = [a[2] for a in front]
+    ax.axhline(1, color="0.7", lw=0.5, ls=":", zorder=0)
+    ax.axvline(0, color="0.7", lw=0.5, ls=":", zorder=0)
     ax.set_yscale("log")
-    ax.set_xlim(0, 1)
-    ax.set_ylim(YHI, YLO)  # inverted: small error at the top
-    ax.set_xlabel(f"coverage at {AGN_BUDGET:.0f} i.i.d.-round equivalents", fontsize=6.4, labelpad=1.5)
-    ax.set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
+    ax.set_xlim(XL, XH)
+    ax.set_ylim(YLO, YHI)
+    ax.set_xlabel(f"coverage gain over i.i.d. at {AGN_BUDGET:.0f}", fontsize=6.4, labelpad=1.5)
+    ax.set_ylabel(r"accuracy vs i.i.d. ($\varepsilon_{\mathrm{iid}}/\varepsilon$)", fontsize=6.6)
     ax.tick_params(labelsize=5.8, length=2)
-    ax.annotate("better", xy=(0.97, 0.97), xytext=(0.80, 0.80), xycoords="axes fraction", fontsize=5.8, color="0.35",
+    ax.annotate("better", xy=(0.98, 0.70), xytext=(0.84, 0.55), xycoords="axes fraction", fontsize=5.8, color="0.35",
                 ha="center", va="center", arrowprops=dict(arrowstyle="-|>", color="0.45", lw=0.7))
     for a, l in zip(axs, "abc"):
         a.text(-0.2, 1.04, l, transform=a.transAxes, fontsize=9, fontweight="bold", va="bottom")
