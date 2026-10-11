@@ -103,10 +103,13 @@ PANELS = {
                        labels={"Tyr2": "Tyr2", "Trp9": "Trp9", "hbond": "H-bond"}),
         "unfolded": dict(stem="chignolin_unfolded", at=("note", "d_N3_O7", "d_N3_O8"), caption="unfolded: strand 2 peels off",
                          nobadge=True, labels={})}),
-    "mek1": dict(title="MAP2K1–FZC", method="opes_metad", order=["whole", "FES", "ring"], insets={
-        "whole": dict(stem="mek1_whole", at=("basin", 1), caption="FZC in the ATP site", labels={"ligand": "FZC"}),
-        "ring": dict(stem="mek1_ring", at=("basin", 2), caption="terminal ring turns about its O–C bond; amine swaps partner",
-                     labels={})}),
+    "mek1": dict(title="MAP2K1–FZC", method="opes_metad", order=["whole", "FES", "lig1", "lig2"], insets={
+        "whole": dict(stem="mek1_whole", at=("basin", 1), caption="FZC in the ATP site", nobadge=True,
+                      labels={"ligand": "FZC"}),
+        "lig1": dict(stem="mek1_lig_b1", at=("basin", 1), caption="terminal ring (gold) anti, torsion 168°",
+                     labels={"amine": "NH$_2$"}),
+        "lig2": dict(stem="mek1_lig_b2", at=("basin", 2), caption="ring turned 61° about the O–C bond (107°)",
+                     labels={"amine": "NH$_2$"})}),
     "kinase": dict(title="Src kinase", method="opes_metad", order=["A", "FES", "B", "C"], tour=True, insets={
         "A": dict(stem="src_tour_A", at=("stop", "A"), caption="tip of the upper tongue",
                   labels={"aC": "αC", "Tyr416": "Tyr416", "Phe405": "Phe405"}),
@@ -229,9 +232,24 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
         ax.set_frame_on(False)
     # arrows over the render
     for a in d["arrows"]:
-        if a.get("kind") == "axis":  # a rotation axis: dashed, no head
-            ax.plot([a["from"][0], a["to"][0]], [a["from"][1], a["to"][1]], ls=(0, (2.5, 1.5)), lw=0.8, color=INK,
+        if a.get("kind") in ("axis", "spin"):  # a rotation axis: dashed, no head
+            ax.plot([a["from"][0], a["to"][0]], [a["from"][1], a["to"][1]], ls=(0, (2.5, 1.5)), lw=0.9, color=INK,
                     zorder=5)
+            if a["kind"] == "spin":  # the rotation symbol: an arc wrapped around the axis, arrowhead at its end
+                f0, f1 = np.array(a["from"]), np.array(a["to"])
+                u = (f1 - f0) / np.linalg.norm(f1 - f0)
+                n = np.array([-u[1], u[0]])
+                c = f0 + 0.72 * (f1 - f0)
+                r1, r2 = 0.085 * w, 0.03 * w
+                ts = np.radians(np.linspace(-160, 150, 60))
+                pts = np.stack([c + r1 * np.cos(tt) * n + r2 * np.sin(tt) * u for tt in ts])
+                from matplotlib.path import Path as MPath
+
+                ax.add_patch(FancyArrowPatch(path=MPath(pts), arrowstyle="-|>,head_length=4.2,head_width=2.2", lw=1.3,
+                                             color=ARROW, zorder=6))
+                lab_at = c - 1.6 * r1 * n
+                ax.annotate(a["label"], lab_at, ha="center", va="center", fontsize=5.6, color=ARROW, fontweight="bold",
+                            zorder=7, bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.8))
             continue
         style = "<|-|>,head_length=3.2,head_width=1.7" if a.get("both") else "-|>,head_length=3.6,head_width=1.9"
         ax.add_patch(FancyArrowPatch(a["from"], a["to"], arrowstyle=style, connectionstyle=f"arc3,rad={a['rad']}",
@@ -268,8 +286,9 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
             continue
         x, y = d["anchors"][key]
         big = spec.get("big_labels") and key.startswith("dom")
-        ax.annotate(text, (x, y), xytext=(0, 0) if big else (2.5, 2.5), textcoords="offset points",
-                    ha="center" if big else "left", va="center" if big else "bottom",
+        edge = x > 0.78 * w  # near the right edge: the label goes to the left of its point
+        ax.annotate(text, (x, y), xytext=(0, 0) if big else ((-2.5 if edge else 2.5), 2.5), textcoords="offset points",
+                    ha="center" if big else ("right" if edge else "left"), va="center" if big else "bottom",
                     fontsize=6.5 if big else 4.4, fontweight="bold" if big else "normal", color=INK, zorder=7,
                     bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.72))
     # caption above the image, the basin number in a circle as on the surface

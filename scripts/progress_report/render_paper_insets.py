@@ -397,9 +397,9 @@ class Inset:
     def mark(self, p, radius_A: float, label: str = "") -> None:
         self.marks.append({"p": np.asarray(p, float), "r": radius_A, "label": label})
 
-    def finish(self, view, full_png: Path) -> None:
+    def finish(self, view, full_png: Path, box: tuple[int, int, int, int] | None = None) -> None:
         W, H = self.size
-        l, t, r, b = st.crop_box(full_png, pad=16)
+        l, t, r, b = box if box is not None else st.crop_box(full_png, pad=16)
         # keep arrows and marks inside the crop
         pts = [st.project(a["a"], view, W, H)[0] for a in self.arrows] + [st.project(a["b"], view, W, H)[0] for a in self.arrows]
         pts += [st.project(m["p"], view, W, H)[0] for m in self.marks]
@@ -584,6 +584,47 @@ def mek1(S: dict) -> None:
                  ghost=[("p1 and not polymer", "sticks", "ghost"), (h1, "dashes", "ghost_ink")],
                  top=[("p2 and not polymer", "sticks", "el:slate"), (f"p2 and not polymer and name {sel_moved}", "sticks", "el:gold")],
                  extra=[h2], label_also=[159, 160, 115, 117], n_labels=0)
+
+    # FZC alone in each basin, same view (superposed on the pocket): the terminal ring in gold, the O18-C19 bond
+    # as the rotation axis, the amine's partners as faint sticks with their hydrogen bonds
+    side_view()
+    end = f"{ring} or name O18+C17+C16+C26"
+    cmd.zoom(f"((p1 or p2) and not polymer and ({end})) or (p1 and resi 159+160 and not name N+C+O+CA) or "
+             "(p2 and resi 115+117 and not name N+C+O+CA)", 1.0)
+    view = cmd.get_view()
+    cmd.set("stick_radius", 0.3)
+    torsion = {1: t1, 2: t2}
+    partners = {1: ("p1", "resi 159+160", h1), 2: ("p2", "resi 115+117", h2)}
+    done = []
+    for k in (1, 2):
+        o, res, hb = partners[k]
+        ins = Inset(f"mek1_lig_b{k}", (900, 760))
+        ins.arrow(o18 - 1.0 * axis, c19 + 3.2 * axis, kind="spin" if k == 2 else "axis",
+                  label=f"{abs(t2 - t1):.0f}°" if k == 2 else "")
+        ring_k = centroid(f"{o} and not polymer and {ring}")
+        ins.anchor("ring", ring_k)
+        ins.anchor("amine", centroid(f"{o} and not polymer and name N24"))
+        ins.anchor("indazole", centroid(f"{o} and not polymer and name C15+C16+C17+C26+C27+N29+N30+C31+C32"))
+        for r, nm in ((159, "Ser194"), (160, "Asn195"), (115, "Ser150"), (117, "Asp152")):
+            if f"{r}" in res:
+                ins.anchor(f"res:{nm}", centroid(f"{o} and resi {r} and not name N+C+O+CA"))
+        ins.notes = {"torsion_C17_O18_C19_C20": torsion[k], "uniprot_offset": UNIPROT_OFFSET["mek1"]}
+        ghost = [] if k == 1 else [(f"p1 and not polymer and {ring}", "sticks", "ghost")]
+        for j in ("p1", "p2"):
+            (cmd.enable if j == o or (k == 2 and j == "p1") else cmd.disable)(j)
+        png = render(ins.stem, view, ins.size,
+                     under=[(f"{o} and {res} and not name N+C+O", "sticks", "sage")], under_alpha=0.75,
+                     ghost=ghost,
+                     top=[(f"{o} and not polymer", "sticks", "el:slate"), (f"{o} and not polymer and {ring}", "sticks", "el:gold")],
+                     extra=[hb])
+        done.append((ins, png))
+    # one crop for both, so the pair lines up
+    boxes = [st.crop_box(png, pad=24) for _ins, png in done]
+    union = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+    for ins, png in done:
+        ins.finish(view, png, box=union)
+    cmd.enable("p1")
+    cmd.enable("p2")
 
 
 def p38_sb203580(S: dict) -> None:
