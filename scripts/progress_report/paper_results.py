@@ -290,8 +290,9 @@ def fig_agnostic(out: Path) -> dict:
     (a) coverage of the target's support and (b) free-energy error against the i.i.d. reference, both against compute
     in i.i.d.-round equivalents: per method the median over targets (line) and the interquartile range (band), drawn
     where every target has run that far, so that the set of targets behind a curve does not change along it. (c) every cell at one compute budget, coverage against error;
-    per method the median (diamond) and an ellipse whose semi-axes are half the interquartile ranges; the medians that
-    no other method beats on both are joined (the front).
+    per method the median (diamond) and an ellipse whose semi-axes are half the interquartile ranges. The error axis
+    runs downwards so that better is up and to the right; the staircase through the medians that no other method beats
+    on both is the front, and the region it dominates is shaded.
     """
     D = {t: json.loads((AGN / f"{t}.json").read_text()) for t in AGN_TARGETS if (AGN / f"{t}.json").is_file()}
     grid = np.geomspace(1, 3000, 100)
@@ -351,23 +352,32 @@ def fig_agnostic(out: Path) -> dict:
         info["medians"][m] = {"n": len(pts), "coverage": mc, "err": 10 ** ml, "coverage_iqr": wc, "log10_err_iqr": wl,
                               "points": pts}
     front = _pareto(meds)
-    if len(front) > 1:
-        ax.plot([a[0] for a in front], [10 ** -a[1] for a in front], color="0.25", lw=0.8, ls="-", zorder=4)
+    # error runs downwards, so better is up and to the right; the front is the staircase of the medians that no
+    # other method beats on both, and the shaded region below and left of it is what the front dominates
+    YLO, YHI = 0.003, 8.0
+    if front:
+        cs, es = [a[0] for a in front], [10 ** -a[1] for a in front]
+        sx, sy = [0.0], [es[0]]
+        for i in range(len(cs)):
+            sx += [cs[i], cs[i]]
+            sy += [es[i], es[i + 1] if i + 1 < len(cs) else YHI]
+        ax.fill_between(sx, sy, YHI, color="0.5", alpha=0.08, lw=0, zorder=0)
+        ax.plot(sx, sy, color="0.25", lw=0.8, zorder=4)
     info["front"] = [a[2] for a in front]
     ax.set_yscale("log")
     ax.set_xlim(0, 1)
-    ax.set_ylim(0.003, 8)
+    ax.set_ylim(YHI, YLO)  # inverted: small error at the top
     ax.set_xlabel(f"coverage at {AGN_BUDGET:.0f} i.i.d.-round equivalents", fontsize=6.4, labelpad=1.5)
     ax.set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
     ax.tick_params(labelsize=5.8, length=2)
-    ax.annotate("better", xy=(0.97, 0.04), xytext=(0.80, 0.17), xycoords="axes fraction", fontsize=5.8, color="0.35",
+    ax.annotate("better", xy=(0.97, 0.97), xytext=(0.80, 0.80), xycoords="axes fraction", fontsize=5.8, color="0.35",
                 ha="center", va="center", arrowprops=dict(arrowstyle="-|>", color="0.45", lw=0.7))
     for a, l in zip(axs, "abc"):
         a.text(-0.2, 1.04, l, transform=a.transAxes, fontsize=9, fontweight="bold", va="bottom")
         for sp in ("top", "right"):
             a.spines[sp].set_visible(False)
     handles = [plt.Line2D([], [], color=MCOL[m], lw=1.4, label=MNAME[m]) for m in METHODS]
-    handles.append(plt.Line2D([], [], color="0.25", lw=0.8, label="front of the medians"))
+    handles.append(plt.Line2D([], [], color="0.25", lw=0.8, label="Pareto front (medians)"))
     fig.legend(handles=handles, loc="upper center", ncol=6, fontsize=6.0, frameon=False, bbox_to_anchor=(0.5, 1.02),
                handlelength=1.6, columnspacing=1.2)
     fig.subplots_adjust(left=0.065, right=0.99, top=0.86, bottom=0.17)
