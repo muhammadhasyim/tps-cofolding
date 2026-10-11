@@ -11,7 +11,7 @@ import random
 import secrets
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import yaml
 
@@ -1653,13 +1653,23 @@ def _write_pooled_fes_estimators(
     composite_kernels: Mapping[int, Any] | None = None,
     composite_multithermals: Mapping[int, Any] | None = None,
     per_replica_bias_kbt_fn: Any | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, dict[str, Any] | None]:
-    """Write one pooled reweight FES JSON per configured estimator."""
+    """Write one pooled reweight FES JSON per configured estimator.
+
+    ``should_stop`` is polled between estimators; once it returns true the
+    remaining ones are skipped (and reported as ``None``) so a stop signal is
+    not held up by diagnostics the checkpoint itself does not need.
+    """
     written: dict[str, dict[str, Any] | None] = {}
     grid_min = float(fes_cfg.get("grid_min", -3.14))
     grid_max = float(fes_cfg.get("grid_max", 3.14))
     period = float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None
     for estimator in resolve_fes_estimators(fes_cfg):
+        if should_stop is not None and should_stop():
+            logger.info("Stop signal: skipping pooled FES estimator %s", estimator)
+            written[estimator] = None
+            continue
         fes_name = pooled_fes_out_path(tempering_mode, estimator)
         try:
             summary = write_pooled_reweight_fes(
@@ -1689,6 +1699,8 @@ def _write_pooled_fes_estimators(
             logger.warning("Pooled FES (%s) failed: %s", estimator, exc)
             summary = None
         written[estimator] = summary
+    if should_stop is not None and should_stop():
+        return written
     if deposit_journal and composite_kernels:
         try:
             period = float(fes_cfg["period"]) if fes_cfg.get("period") is not None else None
@@ -3055,7 +3067,23 @@ def run_oneopes_study(
         fes_cfg_live = (campaign.get("study") or {}).get("fes") or {}
         bias_epoch_stride = int(fes_cfg_live.get("bias_epoch_stride", 0) or 0)
 
-        def _on_checkpoint(gen_dir: Path, state: Any) -> None:
+        def _on_checkpoint(
+            gen_dir: Path,
+            state: Any,
+            *,
+            should_stop: Callable[[], bool] | None = None,
+        ) -> None:
+            def _stopped(step: str) -> bool:
+                if should_stop is None or not should_stop():
+                    return False
+                logger.info(
+                    "Stop signal during checkpoint diagnostics: skipping %s "
+                    "(generation %s is complete)",
+                    step,
+                    Path(gen_dir).name,
+                )
+                return True
+
             if occupancy_cfg is not None:
                 try:
                     sync_occupancy_freeze(
@@ -3102,6 +3130,8 @@ def run_oneopes_study(
                     replica_ladder=replica_ladder,
                     bias_sharing=replica_cfg.bias_sharing,
                 )
+            if _stopped("pooled FES estimators"):
+                return
             # Canonical pooled reweight FES at every checkpoint (score/noise PT).
             try:
                 fes_live = fes_cfg_live if isinstance(fes_cfg_live, dict) else {}
@@ -3134,6 +3164,7 @@ def run_oneopes_study(
                         replica_ladder=replica_ladder,
                         run_root=out,
                         bias_sharing=replica_cfg.bias_sharing,
+                        should_stop=should_stop,
                         **_composite_fes_kwargs(state),
                     )
                     for estimator, written in estimator_summaries.items():
@@ -3150,6 +3181,8 @@ def run_oneopes_study(
                         )
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.warning("Checkpoint pooled FES failed: %s", exc)
+            if _stopped("bias saturation check"):
+                return
             # Warn when explore bias has collapsed to the ε floor (no drive left).
             try:
                 from tps_cofolding.evaluation.tps.prior_explore_metrics import (
@@ -3203,6 +3236,8 @@ def run_oneopes_study(
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.debug("bias saturation check skipped: %s", exc)
 
+            if _stopped("ESS control-rule report"):
+                return
             # ESS control-rule self-report (production diagnostic).
             try:
                 from tps_cofolding.evaluation.tps.oneopes_cv_dump import (
@@ -3245,6 +3280,8 @@ def run_oneopes_study(
             except Exception as exc:  # noqa: BLE001 — diagnostic only
                 logger.debug("ESS control-rule report skipped: %s", exc)
 
+            if _stopped("terminal ensemble export"):
+                return
             try:
                 from tps_cofolding.evaluation.tps.terminal_ensemble_export import (
                     export_oneopes_terminals,

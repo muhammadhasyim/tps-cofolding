@@ -60,6 +60,7 @@ import math
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+import numpy as np
 import torch
 
 __all__ = [
@@ -74,6 +75,7 @@ __all__ = [
     "joint_tempering_log_weight_from_stats",
     "joint_tempering_log_weight_from_sum_tensors",
     "joint_tempering_log_weight_from_sums",
+    "joint_tempering_log_weight_from_sums_batch",
     "log_rn_increment",
     "log_rn_increment_from_lq",
     "log_rn_increment_joint",
@@ -408,6 +410,54 @@ def joint_tempering_log_weight_from_sums(
         one * float(sums.noise_dof),
         score_scale=score_scale,
         noise_scale=noise_scale,
+    )
+
+
+def joint_tempering_log_weight_from_sums_batch(
+    eps_quadratic: np.ndarray,
+    linear: np.ndarray,
+    quadratic: np.ndarray,
+    noise_dof: np.ndarray,
+    *,
+    score_scale: float = 1.0,
+    noise_scale: float = 1.0,
+) -> np.ndarray:
+    """Vectorised :func:`joint_tempering_log_weight_from_sums` over ``(N,)`` paths.
+
+    Same special cases as the scalar function, so each entry equals it to
+    floating-point round-off: ``c = 1`` is plain score tempering (``E`` and
+    ``D`` drop out) and a vanishing drift shift drops ``L`` and ``Q``. One rung
+    costs a handful of array operations instead of ``N`` torch round trips,
+    which matters because MBAR rescored every sample at every rung one at a
+    time.
+    """
+    c = float(noise_scale)
+    eps_quadratic = np.asarray(eps_quadratic, dtype=np.float64)
+    linear = np.asarray(linear, dtype=np.float64)
+    quadratic = np.asarray(quadratic, dtype=np.float64)
+    noise_dof = np.asarray(noise_dof, dtype=np.float64)
+    if abs(c - 1.0) < _SCALE_TOL:
+        c = 1.0
+    elif not math.isfinite(c) or c <= 0.0:
+        raise ValueError(f"noise_scale must be finite and positive; got {noise_scale}")
+    shift = float(drift_shift_scale(score_scale=score_scale, noise_scale=c))
+    if c == 1.0:
+        # Score tempering: E and D carry no weight at c = 1.
+        eps_quadratic = np.zeros_like(linear)
+        noise_dof = np.zeros_like(linear)
+    if abs(shift) < _SCALE_TOL:
+        linear = np.zeros_like(eps_quadratic)
+        quadratic = np.zeros_like(eps_quadratic)
+    return np.asarray(
+        _joint_log_weight_terms(
+            eps_quadratic,
+            linear,
+            quadratic,
+            noise_dof,
+            shift=shift,
+            noise_scale=c,
+        ),
+        dtype=np.float64,
     )
 
 

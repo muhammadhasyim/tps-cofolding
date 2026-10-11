@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import random
@@ -626,12 +627,39 @@ class CheckpointRoundHooks:
         self.runtime.driver_rng = rng
         self.runtime.explore_biases = self.plumed_biases
         gen_dir = self.manager.save_generation(state, self.runtime)
-        if self.on_checkpoint is not None:
-            self.on_checkpoint(gen_dir, state)
-        self._pending_dump_step = None
+        # The generation is complete and LATEST already points at it; what
+        # follows is diagnostics. A USR1 that arrived while saving is
+        # satisfied by this generation. One that arrives during the
+        # diagnostics (or a TERM/INT) must not wait for them -- on composite
+        # cells they ran for hours, during which no signal was honoured -- so
+        # the hook is told to stop, and a USR1 keeps its request: the next
+        # round boundary then writes the generation the sender is waiting on.
         OneOPESCheckpointManager.request_checkpoint = False
+        if self.on_checkpoint is not None:
+            self._run_on_checkpoint(gen_dir, state)
+        self._pending_dump_step = None
         if OneOPESCheckpointManager.request_exit:
             raise SystemExit(130)
+
+    @staticmethod
+    def stop_requested() -> bool:
+        """True once a checkpoint or exit signal arrived after the save."""
+        return bool(
+            OneOPESCheckpointManager.request_exit
+            or OneOPESCheckpointManager.request_checkpoint,
+        )
+
+    def _run_on_checkpoint(self, gen_dir: Path, state: "OneOPESRunState") -> None:
+        """Call ``on_checkpoint``, handing it ``should_stop`` when it takes one."""
+        assert self.on_checkpoint is not None
+        try:
+            takes_stop = "should_stop" in inspect.signature(self.on_checkpoint).parameters
+        except (TypeError, ValueError):
+            takes_stop = False
+        if takes_stop:
+            self.on_checkpoint(gen_dir, state, should_stop=self.stop_requested)
+        else:
+            self.on_checkpoint(gen_dir, state)
 
     def _should_checkpoint(self, completed_round: int, *, is_final: bool) -> bool:
         if OneOPESCheckpointManager.request_checkpoint:
