@@ -24,6 +24,7 @@ from tps_cofolding.evaluation.tps.replica_exchange import (
     OneOPESRunState,
     ReplicaState,
     _pcn_replicas_cross_batched,
+    _shoot_replicas_cross_batched,
     attempt_replica_swap,
 )
 from tps_cofolding.evaluation.tps.studies._kernel_build import enable_tilt_recording
@@ -66,8 +67,8 @@ def _moment(terminal: torch.Tensor) -> float:
     return float((centred.pow(2).sum(dim=(-2, -1)) / (3.0 * mask.sum())).mean())
 
 
-def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str = "keep") -> list[float]:
-    """Chain second moment of each rung over that of independent draws."""
+def _chain(preset: str, direction: str, frame: str, walkers: int):
+    """Rungs, kernel, a draw at a rung's own law, and exact starting walkers."""
     campaign = _campaign(preset, direction, frame)
     rungs = replica_configs_from_campaign(campaign).replicas
     diffusion = GaussianPosteriorMockDiffusion(mode_variance=100.0)
@@ -83,22 +84,26 @@ def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str =
         gamma, c = rung.tempering_params
         return kernel.generate_path(batch_size=n, score_scale=gamma, noise_scale=c)
 
-    torch.manual_seed(211)
-    reference = [_moment(draw(r, 20000).trajectory[-1]) for r in rungs]
-    torch.manual_seed(212)
-    replicas: list[ReplicaState] = []
-    for group, rung in enumerate(rungs):
-        batch = draw(rung, WALKERS)
-        replicas.extend(
-            ReplicaState(
-                config=rung,
-                path=batched_suffix_for_replica(batch, walker),
-                group_idx=group,
-                walker_idx=walker,
+    def walkers_at_own_law() -> list[ReplicaState]:
+        replicas: list[ReplicaState] = []
+        for group, rung in enumerate(rungs):
+            batch = draw(rung, walkers)
+            replicas.extend(
+                ReplicaState(
+                    config=rung,
+                    path=batched_suffix_for_replica(batch, walker),
+                    group_idx=group,
+                    walker_idx=walker,
+                )
+                for walker in range(walkers)
             )
-            for walker in range(WALKERS)
-        )
-    state = OneOPESRunState(
+        return replicas
+
+    return rungs, kernel, draw, walkers_at_own_law
+
+
+def _run_state(replicas: list[ReplicaState]) -> OneOPESRunState:
+    return OneOPESRunState(
         replicas=replicas,
         completed_round=0,
         exchange_round=0,
@@ -110,15 +115,26 @@ def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str =
             per_replica=[{"n_shoot": 0, "n_shoot_accepted": 0} for _ in replicas],
         ),
     )
-    rng = random.Random(205)
 
-    def cv_fn(x: torch.Tensor) -> torch.Tensor:
-        return x.reshape(x.shape[0], -1)[:, :2].double()
+
+def _cv(x: torch.Tensor) -> torch.Tensor:
+    return x.reshape(x.shape[0], -1)[:, :2].double()
+
+
+def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str = "keep") -> list[float]:
+    """Chain second moment of each rung over that of independent draws."""
+    rungs, kernel, draw, walkers_at_own_law = _chain(preset, direction, frame, WALKERS)
+    torch.manual_seed(211)
+    reference = [_moment(draw(r, 20000).trajectory[-1]) for r in rungs]
+    torch.manual_seed(212)
+    replicas = walkers_at_own_law()
+    state = _run_state(replicas)
+    rng = random.Random(205)
 
     sums = [0.0] * len(rungs)
     for sweep in range(SWEEPS):
         _pcn_replicas_cross_batched(
-            state, mc_step=sweep + 1, kernel=kernel, cv_fn=cv_fn, rng=rng,
+            state, mc_step=sweep + 1, kernel=kernel, cv_fn=_cv, rng=rng,
             leading_ndim=2, pcn_config=PCNConfig(rho=0.8, full_seed=False, augmentation=augmentation),
             deposit_bias=False,
         )
@@ -127,7 +143,7 @@ def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str =
             attempt_replica_swap(
                 replicas[pair * WALKERS + walker],
                 replicas[(pair + 1) * WALKERS + walker],
-                explore_bias=None, cv_fn=cv_fn, rng=rng,
+                explore_bias=None, cv_fn=_cv, rng=rng,
             )
         if sweep >= BURN:
             for group in range(len(rungs)):
@@ -148,6 +164,31 @@ def test_holder_frame_keeps_every_rung_at_its_own_law(preset, direction, augment
     ratios = _rung_ratios(preset, direction, "holder", augmentation=augmentation)
     assert ratios == pytest.approx([1.0, 1.0, 1.0], abs=0.04)
     assert abs(ratios[-1] - ratios[0]) < 0.05
+
+
+@pytest.mark.parametrize("move", ["pcn", "shoot", "reshuffle"])
+def test_batched_moves_draw_noise_rungs_without_a_mean_shift(move) -> None:
+    """A noise rung is ``(gamma, c) = (1 / c^2, c)``, so its mean shift is zero.
+
+    Its raw ``score_scale`` field stays 1. Batched moves that read it drew every
+    hot rung with the shift ``c^2 - 1`` that the swap weights take to be absent.
+    The noise case above then sat at +1% / +2.4% / +4.2% at c = 1.0 / 1.1 / 1.2
+    over 100 sweeps (pCN alone, no swaps, 22 sweeps: -0.1% / +2.8% / +5.4%).
+    """
+    _, kernel, _, walkers_at_own_law = _chain("noise", "prefix_velocity", "holder", 4)
+    torch.manual_seed(3)
+    replicas = walkers_at_own_law()
+    state = _run_state(replicas)
+    kwargs = dict(mc_step=1, kernel=kernel, cv_fn=_cv, rng=random.Random(4), leading_ndim=2, deposit_bias=False)
+    if move == "pcn":
+        _pcn_replicas_cross_batched(state, pcn_config=PCNConfig(rho=0.8), **kwargs)
+    else:
+        _shoot_replicas_cross_batched(state, reshuffle=move == "reshuffle", **kwargs)
+    assert {rep.config.noise_scale for rep in replicas} == set(NOISE_RUNGS)
+    for rep in replicas:
+        noisy = rep.path.step_noise_var > 0
+        shift = rep.path.step_tilt_shift[noisy].double()
+        assert torch.allclose(shift, torch.zeros_like(shift), atol=1e-6), (rep.config.noise_scale, shift)
 
 
 def test_stored_frame_runs_without_tilt_fields() -> None:

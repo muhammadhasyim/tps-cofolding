@@ -647,17 +647,7 @@ def _seed_initial_paths(
     W = int(n_walkers_per_replica)
     n_replicas = len(configs)
     if _can_batch_initial_seeding(configs, n_walkers_per_replica=W):
-        device = kernel.device
-        score_scale = torch.tensor(
-            [float(cfg.score_scale) for cfg in configs],
-            device=device,
-            dtype=torch.float64,
-        )
-        noise_scale = torch.tensor(
-            [float(cfg.noise_scale) for cfg in configs],
-            device=device,
-            dtype=torch.float64,
-        )
+        score_scale, noise_scale = _rung_scale_tensors(configs, device=kernel.device)
         batched = _generate_path_chunked(
             kernel,
             batch_size=n_replicas,
@@ -701,6 +691,25 @@ def _shoot_tempering_kwargs(config: ReplicaConfig) -> dict[str, float]:
     """Both knobs, resolved. ``run_tps`` always takes them, unlike the kernels."""
     gamma, c = config.tempering_params
     return {"score_scale": gamma, "noise_scale": c}
+
+
+def _rung_scale_tensors(
+    configs: Sequence[ReplicaConfig],
+    *,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Resolved ``(gamma, c)`` of each rung as ``(R,)`` float64 tensors.
+
+    The raw ``score_scale`` field is not the sampler's ``gamma`` under
+    ``preset: noise``: it stays 1 while ``gamma = 1 / c^2``. A batched launch
+    fed the raw field draws a noise rung with the mean shift ``c^2 - 1`` that
+    its swap weights assume absent.
+    """
+    params = [cfg.tempering_params for cfg in configs]
+    return (
+        torch.tensor([float(g) for g, _ in params], device=device, dtype=torch.float64),
+        torch.tensor([float(c) for _, c in params], device=device, dtype=torch.float64),
+    )
 
 
 def _path_log_weight_for_sample(
@@ -2784,10 +2793,10 @@ def _batched_pcn_step_eps_overrides(
         rung_base_draws(
             rep.path,
             shift=drift_shift_scale(
-                score_scale=float(rep.config.score_scale),
-                noise_scale=float(rep.config.noise_scale),
+                score_scale=rep.config.tempering_params[0],
+                noise_scale=rep.config.tempering_params[1],
             ),
-            noise_scale=float(rep.config.noise_scale),
+            noise_scale=rep.config.tempering_params[1],
             start_step=k,
         )
         for rep in replicas
@@ -3049,15 +3058,8 @@ def _pcn_replicas_cross_batched(
     r = len(replicas)
     batched_slots = batched_deposit_slots(replicas)
     device = replicas[0].path.trajectory.device
-    score_scale = torch.tensor(
-        [float(rep.config.score_scale) for rep in replicas],
-        device=device,
-        dtype=torch.float64,
-    )
-    noise_scale = torch.tensor(
-        [float(rep.config.noise_scale) for rep in replicas],
-        device=device,
-        dtype=torch.float64,
+    score_scale, noise_scale = _rung_scale_tensors(
+        [rep.config for rep in replicas], device=device,
     )
     from tps_cofolding.evaluation.tps.pcn import (
         PCNConfig,
@@ -3480,15 +3482,8 @@ def _shoot_replicas_cross_batched(
         )
         _BATCHED_REPLICA_SHOOT_LOGGED = True
     device = replicas[0].path.trajectory.device
-    score_scale = torch.tensor(
-        [float(rep.config.score_scale) for rep in replicas],
-        device=device,
-        dtype=torch.float64,
-    )
-    noise_scale = torch.tensor(
-        [float(rep.config.noise_scale) for rep in replicas],
-        device=device,
-        dtype=torch.float64,
+    score_scale, noise_scale = _rung_scale_tensors(
+        [rep.config for rep in replicas], device=device,
     )
     _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
     _master_seed = int(_raw_seed) if _raw_seed else None
