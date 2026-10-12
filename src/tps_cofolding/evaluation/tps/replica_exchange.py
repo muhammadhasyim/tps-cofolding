@@ -3090,6 +3090,7 @@ def _pcn_replicas_cross_batched(
                 shoot_min_frac=shoot_min_frac,
                 sigmas=replicas[0].path.sigmas,
                 config=shoot_index_config,
+                noise_var=replicas[0].path.step_noise_var,
             )
             if L > 1
             else max(L, 0)
@@ -3515,6 +3516,7 @@ def _shoot_replicas_cross_batched(
                 shoot_min_frac=shoot_min_frac,
                 sigmas=replicas[0].path.sigmas,
                 config=shoot_index_config,
+                noise_var=replicas[0].path.step_noise_var,
             )
             if L > 1
             else max(L, 0)

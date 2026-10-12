@@ -45,6 +45,9 @@ _DEFAULT_EDM_P_MEAN = -1.2
 _DEFAULT_EDM_P_STD = 1.5
 _DEFAULT_EDM_SIGMA_DATA = 16.0
 _SHOOT_INDEX_MODES = frozenset({"uniform", "edm"})
+#: Redraw cap of the edm law conditioned on a noisy suffix. On the 200-step
+#: ladders 16% of draws snap into the tail, so the cap is never reached.
+_EDM_MAX_REDRAWS = 10_000
 
 
 @dataclass(frozen=True)
@@ -556,6 +559,7 @@ def _sample_shoot_index(
     p_std: float = _DEFAULT_EDM_P_STD,
     sigma_data: float = _DEFAULT_EDM_SIGMA_DATA,
     config: ShootIndexConfig | None = None,
+    noise_var: Sequence[float] | torch.Tensor | None = None,
 ) -> int:
     """Sample a shooting point ``k``.
 
@@ -567,6 +571,15 @@ def _sample_shoot_index(
     node in ``log σ`` over ``k ∈ [0, L-1]`` (skipping non-positive terminal
     σ). That is the score-matching noise law discretized onto the actual
     generation ladder.
+
+    ``noise_var`` is the path's per-step injected variance
+    (``TPSPath.step_noise_var``). When it is given the law is conditioned on a
+    suffix that injects noise. Past the last noisy step (Algorithm 18's tail,
+    ``σ_{k+1} <= γ_min``) a suffix move replays the stored rigid motions with
+    no noise and regenerates the current path, so those indices are never
+    returned: ``uniform`` stops at the last noisy index, and ``edm`` discards a
+    draw that snaps into the tail and redraws ``Z``. Noisy indices keep their
+    relative odds, and a first draw that lands on one is returned unchanged.
     """
     if config is not None:
         mode = config.mode
@@ -575,13 +588,20 @@ def _sample_shoot_index(
         sigma_data = config.sigma_data
     if L <= 1:
         return L
+    last_noisy = _last_noisy_step(noise_var, L)
     mode_norm = str(mode).strip().lower()
     if mode_norm == "uniform":
-        if shoot_min_frac <= 0.0:
-            return rng.randint(1, L - 1)
-        frac = min(max(float(shoot_min_frac), 0.0), 1.0)
-        lo = min(max(1, math.ceil(frac * (L - 1))), L - 1)
-        return rng.randint(lo, L - 1)
+        lo = 1
+        if shoot_min_frac > 0.0:
+            frac = min(max(float(shoot_min_frac), 0.0), 1.0)
+            lo = min(max(1, math.ceil(frac * (L - 1))), L - 1)
+        hi = L - 1 if last_noisy is None else min(L - 1, last_noisy)
+        if hi < lo:
+            raise ValueError(
+                f"no shoot index in [{lo}, {L - 1}] has a suffix that injects noise "
+                f"(last noisy step {last_noisy})",
+            )
+        return rng.randint(lo, hi)
     if mode_norm != "edm":
         allowed = ", ".join(sorted(_SHOOT_INDEX_MODES))
         raise ValueError(f"shoot index mode must be one of {{{allowed}}}; got {mode!r}")
@@ -605,17 +625,45 @@ def _sample_shoot_index(
             log_sigmas.append(math.log(sigma_k))
     if not candidates:
         return lo
-    z = rng.gauss(0.0, 1.0)
-    sigma = float(sigma_data) * math.exp(float(p_mean) + float(p_std) * z)
-    log_target = math.log(sigma) if sigma > 0.0 else float("-inf")
-    best_i = 0
-    best_dist = abs(log_sigmas[0] - log_target)
-    for i, log_sigma_k in enumerate(log_sigmas):
-        dist = abs(log_sigma_k - log_target)
-        if dist < best_dist:
-            best_dist = dist
-            best_i = i
-    return candidates[best_i]
+    if last_noisy is not None and candidates[0] > last_noisy:
+        raise ValueError(
+            f"no shoot index in [{lo}, {upper - 1}] has a suffix that injects noise "
+            f"(last noisy step {last_noisy})",
+        )
+    for _ in range(_EDM_MAX_REDRAWS):
+        z = rng.gauss(0.0, 1.0)
+        sigma = float(sigma_data) * math.exp(float(p_mean) + float(p_std) * z)
+        log_target = math.log(sigma) if sigma > 0.0 else float("-inf")
+        best_i = 0
+        best_dist = abs(log_sigmas[0] - log_target)
+        for i, log_sigma_k in enumerate(log_sigmas):
+            dist = abs(log_sigma_k - log_target)
+            if dist < best_dist:
+                best_dist = dist
+                best_i = i
+        if last_noisy is None or candidates[best_i] <= last_noisy:
+            return candidates[best_i]
+    raise RuntimeError(
+        f"edm shoot index: {_EDM_MAX_REDRAWS} draws in a row snapped past the last "
+        f"noisy step {last_noisy}; the law has almost no mass on noisy indices",
+    )
+
+
+def _last_noisy_step(
+    noise_var: Sequence[float] | torch.Tensor | None, L: int,
+) -> int | None:
+    """Largest ``k < L`` whose step injects noise; ``-1`` if none, ``None`` if unknown."""
+    if noise_var is None:
+        return None
+    if isinstance(noise_var, torch.Tensor):
+        flat = noise_var.detach().reshape(int(noise_var.shape[0]), -1)
+        values = flat.amax(dim=1).cpu().tolist()
+    else:
+        values = [float(q) for q in noise_var]
+    for k in range(min(int(L), len(values)) - 1, -1, -1):
+        if values[k] > 0.0:
+            return k
+    return -1
 
 
 def _sample_local_move(
@@ -882,6 +930,7 @@ def tps_step(
                     shoot_min_frac=shoot_min_frac,
                     sigmas=current_path.sigmas,
                     config=shoot_index_config,
+                    noise_var=current_path.step_noise_var,
                 )
         else:
             k = int(shoot_index)
@@ -1598,6 +1647,7 @@ def run_tps_walkers(
                         shoot_min_frac=shoot_min_frac,
                         sigmas=current_sigmas,
                         config=shoot_index_config,
+                        noise_var=current_step_noise_var,
                     )
                     if L > 1
                     else max(L, 0)

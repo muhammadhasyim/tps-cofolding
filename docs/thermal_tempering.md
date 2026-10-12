@@ -524,6 +524,24 @@ stored rigid motions (`study.pcn.augmentation: keep`, the default) and
 rebuilds \(u_{k-1}\) with one denoiser call, checking that the replayed step
 lands on the stored coordinates.
 
+**Shoot index and the tail.** A shoot index past the last noisy step
+(\(\sigma_{k+1}\le\gamma_{\min}\), \(k\ge154\) of 200 on Boltz-2, \(k\ge160\)
+on OF3) regenerates the current path: no noise, same rigid motions,
+\(\Delta V=0\). The EDM law (`study.shoot_index_mode: edm`,
+\(\sigma=\sigma_{\rm data}e^{P_{\rm mean}+P_{\rm std}Z}\) snapped to the nearest
+\(\log\sigma_k\)) puts 15.7% of its mass there on both 200-step ladders.
+Such a round cost a suffix, deposited an OPES kernel at the unchanged point
+and showed the pCN controller a free acceptance. Since 11 Oct 2026 the law is
+conditioned on a noisy suffix: a draw that snaps into the tail is discarded
+and \(Z\) is redrawn (`_sample_shoot_index(..., noise_var=path.step_noise_var)`;
+`uniform` stops at the last noisy index). Every noisy index has its old
+probability divided by \(1-0.157\), and a first draw that lands on a noisy
+index returns the same \(k\) as before. The index is still drawn independently
+of the path, so each fixed-\(k\) move keeps detailed balance and so does the
+mixture. The kernel per round changes from \(p I + (1-p)K\) to \(K\), where
+\(p = 0.157\) and \(K\) is the noisy-index move, and the stationary law does
+not change.
+
 ### 12.2 The two knobs and their temperature law
 
 For a harmonic mode of variance \(a\) the exact denoiser is
