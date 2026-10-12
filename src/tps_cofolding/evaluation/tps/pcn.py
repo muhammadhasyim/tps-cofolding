@@ -416,6 +416,15 @@ class PCNRhoController:
     with ``gamma_t = c / t**0.6``. Adaptation starts only after the caller
     reports that the OPES bias has frozen; until then ``rho`` is held fixed
     so diminishing adaptation is preserved.
+
+    Each update is projected onto ``rho in [rho_min, rho_max]``, a finite
+    ``theta`` interval. Without it ``theta`` grows without bound whenever the
+    target is out of reach (acceptance above 0.234 even at full refresh), and
+    with ``gamma_t`` already small it can never come back: the chignolin
+    opes_metad controller ended at ``theta = 122`` after 1.36M steps. ``rho =
+    0.1`` keeps 1% of the old draw's variance, which is full refresh in
+    practice. A restored ``theta`` outside the interval is projected on the
+    next update.
     """
 
     target_accept: float = 0.234
@@ -425,10 +434,22 @@ class PCNRhoController:
     enabled: bool = False
     step: int = 0
     delta_v_values: list[float] = field(default_factory=list)
+    rho_min: float = 0.1
+    rho_max: float = 0.995
 
     def __post_init__(self) -> None:
+        if not 0.0 < float(self.rho_min) < float(self.rho_max) < 1.0:
+            raise ValueError(
+                f"need 0 < rho_min < rho_max < 1; got rho_min={self.rho_min}, rho_max={self.rho_max}",
+            )
         delta = max(1e-8, min(1.0 - 1e-8, 1.0 - float(self.rho) ** 2))
         self._theta = math.log(delta / (1.0 - delta))
+
+    def _theta_range(self) -> tuple[float, float]:
+        """``(theta_lo, theta_hi)`` for ``rho`` in ``[rho_min, rho_max]``, ``delta = 1 - rho^2``."""
+        lo = 1.0 - float(self.rho_max) ** 2
+        hi = 1.0 - float(self.rho_min) ** 2
+        return math.log(lo / (1.0 - lo)), math.log(hi / (1.0 - hi))
 
     @property
     def delta(self) -> float:
@@ -450,7 +471,8 @@ class PCNRhoController:
         t = max(1, self.step)
         gamma = float(self.step_size) / (t ** float(self.exponent))
         hat_a = 1.0 if accepted else 0.0
-        self._theta += gamma * (hat_a - float(self.target_accept))
+        theta_lo, theta_hi = self._theta_range()
+        self._theta = min(theta_hi, max(theta_lo, self._theta + gamma * (hat_a - float(self.target_accept))))
         delta = self.delta
         self.rho = math.sqrt(max(0.0, 1.0 - delta))
         return float(self.rho)
@@ -465,6 +487,8 @@ class PCNRhoController:
             "target_accept": float(self.target_accept),
             "step_size": float(self.step_size),
             "exponent": float(self.exponent),
+            "rho_min": float(self.rho_min),
+            "rho_max": float(self.rho_max),
         }
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
@@ -477,3 +501,5 @@ class PCNRhoController:
         self.target_accept = float(state.get("target_accept", self.target_accept))
         self.step_size = float(state.get("step_size", self.step_size))
         self.exponent = float(state.get("exponent", self.exponent))
+        self.rho_min = float(state.get("rho_min", self.rho_min))
+        self.rho_max = float(state.get("rho_max", self.rho_max))

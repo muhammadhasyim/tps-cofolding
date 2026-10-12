@@ -108,6 +108,73 @@ def test_rho_controller_logit_stays_in_unit_interval() -> None:
     assert restored.step == ctrl.step
 
 
+def _logit(p: float) -> float:
+    return math.log(p / (1.0 - p))
+
+
+def test_rho_controller_projects_theta_onto_rho_range() -> None:
+    """Above-target acceptance at full refresh pins rho at rho_min, not theta at infinity."""
+    ctrl = PCNRhoController(rho=0.8, enabled=True)
+    theta_hi = _logit(1.0 - ctrl.rho_min**2)
+    theta_lo = _logit(1.0 - ctrl.rho_max**2)
+    for _ in range(50_000):
+        ctrl.observe(True, frozen=True)
+    assert ctrl.state_dict()["theta"] == pytest.approx(theta_hi)
+    assert ctrl.rho == pytest.approx(ctrl.rho_min)
+    ctrl.observe(False, frozen=True)
+    assert ctrl.state_dict()["theta"] < theta_hi
+    for _ in range(50_000):
+        ctrl.observe(False, frozen=True)
+    assert ctrl.state_dict()["theta"] == pytest.approx(theta_lo)
+    assert ctrl.rho == pytest.approx(ctrl.rho_max)
+
+
+def test_rho_controller_recovers_from_a_wound_up_checkpoint() -> None:
+    """The chignolin opes_metad controller ended at theta = 122 after 1.36M steps.
+
+    Unprojected, 50k rejections move theta by about 2.4 and rho stays 0. The
+    projection puts theta at the bound on the first update, so the same
+    rejections bring rho back above 0.2.
+    """
+    ctrl = PCNRhoController(rho=0.8, enabled=True)
+    ctrl.load_state_dict(
+        {"rho": 0.0, "theta": 122.1622275976344, "step": 1_355_384, "enabled": True},
+    )
+    assert ctrl.state_dict()["theta"] == pytest.approx(122.1622275976344)
+    assert ctrl.rho == 0.0
+    for _ in range(50_000):
+        ctrl.observe(False, frozen=True)
+    assert ctrl.rho > 0.2
+
+
+def test_rho_controller_holds_a_configured_rho_outside_the_range_until_frozen() -> None:
+    ctrl = PCNRhoController(rho=0.999, enabled=True)
+    for _ in range(10):
+        ctrl.observe(False, frozen=False)
+    assert ctrl.rho == pytest.approx(0.999)
+    ctrl.observe(False, frozen=True)
+    assert ctrl.rho == pytest.approx(ctrl.rho_max)
+
+
+def test_rho_controller_state_carries_the_range_and_loads_legacy_dicts() -> None:
+    ctrl = PCNRhoController(rho=0.8, enabled=True, rho_min=0.2, rho_max=0.9)
+    state = ctrl.state_dict()
+    assert (state["rho_min"], state["rho_max"]) == (0.2, 0.9)
+    restored = PCNRhoController()
+    restored.load_state_dict(state)
+    assert (restored.rho_min, restored.rho_max) == (0.2, 0.9)
+    legacy = {k: v for k, v in state.items() if k not in ("rho_min", "rho_max")}
+    fresh = PCNRhoController()
+    fresh.load_state_dict(legacy)
+    assert (fresh.rho_min, fresh.rho_max) == (PCNRhoController.rho_min, PCNRhoController.rho_max)
+
+
+@pytest.mark.parametrize("bounds", [(0.0, 0.9), (0.5, 0.5), (0.9, 0.5), (0.1, 1.0)])
+def test_rho_controller_rejects_a_range_that_does_not_bound_theta(bounds) -> None:
+    with pytest.raises(ValueError, match="rho_min"):
+        PCNRhoController(rho_min=bounds[0], rho_max=bounds[1])
+
+
 def test_lambda_squared_from_var_dv_vs_delta() -> None:
     """Regress Var(dV) against delta at fixed V; slope is Lambda^2."""
     rng = random.Random(11)
