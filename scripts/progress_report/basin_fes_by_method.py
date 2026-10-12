@@ -50,8 +50,8 @@ def cell_dir(t: str, m: str, archived: list[str]) -> Path:
     if m in archived:  # read whichever run has gone further: the archived one or its restart
         arch, live = Path(ARCHIVE_ROOTS[0]) / t / m, LIVE / t / m
         return arch if _rounds(arch) >= _rounds(live) else live
-    if t in OF3P and m != "iid":
-        return PACE50 / t / m
+    # the OpenFold3p cells in LIVE are the 0-recycle restarts of 9 Oct 2026; PACE50 holds the earlier 3-recycle,
+    # pace-50 runs and is no longer read
     return LIVE / t / m
 
 

@@ -956,8 +956,275 @@ def src_tour(S: dict) -> None:
 #: The surface the Src tour walks on, and the highest free energy (kBT) a stop may sit at.
 TOUR_METHOD = "opes_metad"
 TOUR_FMAX = 9.0
+
+# ------------------------------------------------------------------------------------------ ConforNet transporters
+#: The six transporters of the ConforNet ladder; their references are Cα-only caches in query numbering
+#: (row i = query residue i), state 1 inward-facing (IF) and state 2 outward-facing (OF).
+CN_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+CN_NATIVE = _REPO / "cache/bm_targets/confornets"
+#: Names of the static core and the moving part, by fold (MATE: PF0708 and its three homologs).
+CN_PARTS = {"mdfA": ("C-domain", "N-domain"), "ptsG": ("scaffold", "transport domain")}
+CN_PARTS_DEFAULT = ("N-lobe", "C-lobe")
+#: Basins drawn per target (default: every basin, at most two).
+CN_SHOW = {"mdfA": (1, 3)}
+#: A residue belongs to the moving part when its Cα moves more than this after the core fit (Å), smoothed over
+#: a window of CN_WIN residues; the core is refit on the residues that move less than CN_CORE.
+CN_MOVE, CN_WIN, CN_CORE = 5.0, 15, 2.0
+#: The domain moves are 2-10 A on a ~50 A protein: arrows are drawn at twice the displacement.
+CN_ARROW = 2.0
+
+
+def _kabsch(P: np.ndarray, Q: np.ndarray):
+    """The rigid map that superposes P on Q (least squares)."""
+    pc, qc = P.mean(0), Q.mean(0)
+    U, _s, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    Rm = Vt.T @ D @ U.T
+    return lambda X: (np.asarray(X) - pc) @ Rm.T + qc
+
+
+def cn_parts(t: str) -> dict:
+    """The two references, the core they share, and the moving part (query rows), from an iterative core fit."""
+    z1, z2 = np.load(CN_NATIVE / f"{t}_state1_native_x1.npz"), np.load(CN_NATIVE / f"{t}_state2_native_x1.npz")
+    A, B = z1["x1"][0].astype(float), z2["x1"][0].astype(float)
+    m = z1["atom_mask"].ravel().astype(bool) & z2["atom_mask"].ravel().astype(bool)
+    rmsd = float(np.sqrt(np.mean(np.sum((_kabsch(A[m], B[m])(A[m]) - B[m]) ** 2, 1))))
+    core = m.copy()
+    for _ in range(10):
+        d = np.linalg.norm(_kabsch(A[core], B[core])(A) - B, axis=1)
+        new = m & (d < max(CN_CORE, float(np.quantile(d[m], 0.4))))
+        if (new == core).all():
+            break
+        core = new
+    d = np.where(m, np.linalg.norm(_kabsch(A[core], B[core])(A) - B, axis=1), 0.0)
+    k = np.ones(CN_WIN) / CN_WIN
+    moving = m & (np.convolve((d > CN_MOVE).astype(float), k, mode="same") > 0.5)
+    return {"A": A, "B": B, "mask": m, "core": core, "moving": moving, "disp": d, "rmsd_if_of": rmsd}
+
+
+def _resi(rows: np.ndarray) -> str:
+    """``resi`` selection of query rows (row i is residue i + 1), as ranges."""
+    idx = np.flatnonzero(rows) + 1
+    if not idx.size:
+        return "resi 0"
+    runs, a = [], idx[0]
+    for p, q in zip(idx[:-1], idx[1:]):
+        if q != p + 1:
+            runs.append((a, p)); a = q
+    runs.append((a, idx[-1]))
+    return "resi " + "+".join(f"{x}-{y}" if y > x else f"{x}" for x, y in runs)
+
+
+def cn_write_ref(t: str, s: int, X: np.ndarray, mask: np.ndarray) -> Path:
+    """A Cα-only PDB of reference state ``s`` in query numbering."""
+    TMP.mkdir(parents=True, exist_ok=True)
+    p = TMP / f"cn_{t}_state{s}.pdb"
+    with p.open("w") as fh:
+        for i in np.flatnonzero(mask):
+            x, y, z = X[i]
+            fh.write(f"ATOM  {i + 1:5d}  CA  ALA A{i + 1:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00           C\n")
+        fh.write("END\n")
+    return p
+
+
+def cn_cylinders(obj: str, ssmap: dict[int, str], sel: str, color: str, name: str) -> tuple[str, str]:
+    """CGO cylinders along the helices of the Cα-only ``obj`` within ``sel`` (one per helix, on its principal axis,
+    radius as the cartoon's), in ``color``; returns (the CGO object, a selection of the residues not in a helix,
+    which are drawn as a Cα trace)."""
+    from pymol import cgo
+
+    rows = {int(a.resi): np.array(a.coord, float) for a in cmd.get_model(f"{obj} and name CA and {sel}").atom}
+    rgb = list(cmd.get_color_tuple(color))
+    radius = float(cmd.get("cartoon_helix_radius"))
+    obj_cgo, in_helix, run = [], set(), []
+    for r in sorted(rows) + [None]:
+        if r is not None and ssmap.get(r) == "H" and (not run or r == run[-1] + 1):
+            run.append(r)
+            continue
+        if len(run) >= 5:
+            X = np.stack([rows[q] for q in run])
+            c = X.mean(0)
+            v = np.linalg.svd(X - c)[2][0]
+            pr = (X - c) @ v
+            a, b = c + v * pr.min(), c + v * pr.max()
+            obj_cgo += [cgo.CYLINDER, *a, *b, radius, *rgb, *rgb]
+            in_helix.update(run)
+        run = [r] if r is not None and ssmap.get(r) == "H" else []
+    cmd.load_cgo(obj_cgo, name)
+    loops = "resi " + "+".join(str(q) for q in sorted(set(rows) - in_helix)) if set(rows) - in_helix else "resi 0"
+    return name, loops
+
+
+def _spin_for(vectors: list[tuple[np.ndarray, np.ndarray]]) -> None:
+    """Turn the camera about the screen's vertical axis so the moves ``(from, to)`` lie most in the screen plane."""
+    best = (-1.0, 0)
+    for ang in range(0, 360, 10):
+        cmd.turn("y", 10 if ang else 0)
+        mat, _c, _o = st.view_matrices(cmd.get_view())
+        s = sum(float(np.linalg.norm(((b - a) @ mat)[:2])) for a, b in vectors)
+        if s > best[0]:
+            best = (s, ang)
+    cmd.turn("y", 10)  # back to the start (36 x 10 = 360)
+    cmd.turn("y", best[1])
+
+
+def confornet(S: dict) -> None:
+    """Each transporter: the inward- and outward-facing references superposed on their shared core, the moving part
+    in gold over a ghost of the outward-facing state; then each basin's representative over a ghost of the reference
+    it is nearer to. The membrane normal (mean axis of the long helices) is vertical; arrows follow the centroids of
+    the upper and lower halves of the moving part, so a rocker switch shows two opposed arrows and an elevator two
+    parallel ones."""
+    for t in CN_TARGETS:
+        if t not in S:
+            continue
+        print(f"  -- {t}", flush=True)
+        T = S[t]
+        P = cn_parts(t)
+        static_name, moving_name = CN_PARTS.get(t, CN_PARTS_DEFAULT)
+        mov, core, mask = _resi(P["moving"]), _resi(P["core"]), P["mask"]
+        static = _resi(mask & ~P["moving"])
+        reset()
+        # transmembrane helices as cylinders (drawable from Cα alone, so references and models look alike)
+        cmd.set("cartoon_cylindrical_helices", 1)
+        cmd.set("cartoon_helix_radius", 1.9)
+        show = CN_SHOW.get(t, tuple(range(1, min(2, len(T["basins"])) + 1)))
+        for k in show:
+            load(rep_cif(S, t, k), f"b{k}")
+        n_ca = cmd.count_atoms(f"b{show[0]} and name CA")
+        assert n_ca == len(mask), (t, n_ca, len(mask))
+        cmd.load(str(cn_write_ref(t, 1, P["A"], mask)), "if1")
+        cmd.load(str(cn_write_ref(t, 2, P["B"], mask)), "of2")
+        for o in ("if1", "of2"):
+            cmd.set("cartoon_trace_atoms", 1, o)
+        # secondary structure of the references from the first representative (the caches hold Cα only)
+        cmd.dss(f"b{show[0]}")
+        ssmap = {int(a.resi): a.ss or "L" for a in cmd.get_model(f"b{show[0]} and name CA").atom}
+        for o in ("if1", "of2"):
+            cmd.alter(o, "ss=ssmap.get(int(resi), 'L')", space={"ssmap": ssmap})
+            cmd.alter(o, "vdw=3.0")
+        for k in show:
+            cmd.dss(f"b{k}")
+        cmd.rebuild()
+        # everything on the outward-facing reference's core
+        # residue for residue (same query numbering); align() would sequence-align the poly-Ala traces
+        cmd.pair_fit(f"if1 and name CA and {core}", f"of2 and name CA and {core}")
+        for k in show:
+            r = cmd.pair_fit(f"b{k} and name CA and {core}", f"of2 and name CA and {core}")
+            print(f"     basin {k} core RMSD to OF core {r:.2f} A", flush=True)
+        # membrane normal: mean axis of the long helices of the outward-facing reference
+        axes = []
+        helix = [int(a.resi) for a in cmd.get_model("of2 and name CA").atom if a.ss == "H"]
+        runs, a0 = [], None
+        for p, q in zip([None] + helix, helix + [None]):
+            if a0 is None:
+                a0 = q
+            elif q is None or q != p + 1:
+                runs.append((a0, p)); a0 = q
+        for x, y in runs:
+            if y - x >= 14:
+                v = xyz(f"of2 and name CA and resi {y}")[0] - xyz(f"of2 and name CA and resi {x}")[0]
+                axes.append(v / np.linalg.norm(v))
+        # the leading axis of the helix-orientation tensor (sign-free, so antiparallel helices agree)
+        w_, V_ = np.linalg.eigh(sum(np.outer(v, v) for v in axes))
+        nrm = V_[:, -1]
+        ctr = centroid("of2")
+
+        def part_halves(obj: str, sel: str) -> tuple[np.ndarray, np.ndarray]:
+            X = xyz(f"{obj} and name CA and {sel}")
+            h = (X - ctr) @ nrm
+            return X[h > 0].mean(0), X[h <= 0].mean(0)
+
+        # orient the normal so the cytoplasm is down: the side on which the two parts lie farther apart in the
+        # inward-facing reference than in the outward-facing one is the side that opens to the cytoplasm
+        gap = {}
+        for o in ("if1", "of2"):
+            (su, sl), (mu, ml) = part_halves(o, static), part_halves(o, mov)
+            gap[o] = (float(np.linalg.norm(su - mu)), float(np.linalg.norm(sl - ml)))
+        opens_up = (gap["if1"][0] - gap["of2"][0]) > (gap["if1"][1] - gap["of2"][1])
+        if opens_up:
+            nrm = -nrm
+            gap = {o: (g[1], g[0]) for o, g in gap.items()}
+        cmd.orient("of2")
+        in_plane(ctr - 20 * nrm, ctr + 20 * nrm, horizontal=True)
+        cmd.turn("z", 90)
+        m_, _c, _o = st.view_matrices(cmd.get_view())
+        if (nrm @ m_)[1] < 0:  # periplasm up on the screen
+            cmd.turn("z", 180)
+
+        def halves(obj: str) -> dict:
+            """Centroids of the moving part on the periplasmic and cytoplasmic sides of the protein's centre."""
+            X = xyz(f"{obj} and name CA and {mov}")
+            h = (X - ctr) @ nrm
+            return {"periplasmic": X[h > 0].mean(0), "cytoplasmic": X[h <= 0].mean(0)}
+
+        h_of, h_if = halves("of2"), halves("if1")
+        _spin_for([(h_of[s], h_if[s]) for s in ("periplasmic", "cytoplasmic")])
+        cmd.zoom("of2 or if1", 3)
+        view = cmd.get_view()
+        cmd.create("srf_if", "if1")
+        notes = {"rmsd_if_of_A": P["rmsd_if_of"], "core": core, "moving": mov, "parts": [static_name, moving_name],
+                 "max_disp_A": float(P["disp"].max()), "normal": nrm.tolist(),
+                 "lobe_gap_A": {r: {"periplasmic": gap[o][0], "cytoplasmic": gap[o][1]}
+                                for r, o in (("IF", "if1"), ("OF", "of2"))}}
+        # (1) the two references
+        cyl = {}
+        for o in ("if1", "of2"):
+            for part, sel_, col in (("static", static, "sage"), ("moving", mov, "gold"), ("ghost", mov, "ghost")):
+                cyl[(o, part)] = cn_cylinders(o, ssmap, sel_, col, f"cyl_{o}_{part}")
+        cmd.disable("cyl_*")
+
+        def ref_items(o: str, part: str, col: str) -> list[tuple]:
+            name, loops = cyl[(o, part)]
+            cmd.enable(name)
+            return [(name, "cgo", col), (f"{o} and {loops}", "cartoon", col)]
+
+        for o in cmd.get_object_list():
+            (cmd.enable if o in ("if1", "of2", "srf_if") else cmd.disable)(o)
+        ins = Inset(f"cn_{t}_refs", (820, 900))
+        png = render(ins.stem, view, ins.size, halo=["srf_if"], ghost=ref_items("of2", "ghost", "ghost"),
+                     top=ref_items("if1", "static", "sage") + ref_items("if1", "moving", "gold"))
+        ins.anchor("static", centroid(f"if1 and {static}"))
+        ins.anchor("moving", centroid(f"if1 and {mov}"))
+        for s in ("periplasmic", "cytoplasmic"):
+            ins.arrow(h_of[s], h_if[s], scale=CN_ARROW)
+        notes["shift_halves_A"] = {s: float(np.linalg.norm(h_if[s] - h_of[s])) for s in ("periplasmic", "cytoplasmic")}
+        ins.notes = dict(notes)
+        ins.finish(view, png)
+        # (2) each basin over the reference it is nearer to
+        for k in show:
+            b = T["basins"][k - 1]
+            d_if, d_of = 10 * b["centre"][0], 10 * b["centre"][1]  # the map is in nm
+            ref = "if1" if d_if < d_of else "of2"
+            hr, hb = halves(ref), halves(f"b{k}")
+            cmd.create(f"srf_b{k}", f"b{k} and polymer")
+            for o in cmd.get_object_list():
+                (cmd.enable if o in (f"b{k}", ref, f"srf_b{k}") else cmd.disable)(o)
+            ins = Inset(f"cn_{t}_b{k}", (820, 900))
+            png = render(ins.stem, view, ins.size, halo=[f"srf_b{k}"], ghost=ref_items(ref, "ghost", "ghost"),
+                         top=[(f"b{k} and polymer and {static}", "cartoon", "sage"),
+                              (f"b{k} and polymer and {mov}", "cartoon", "gold")])
+            ins.anchor("static", centroid(f"b{k} and name CA and {static}"))
+            ins.anchor("moving", centroid(f"b{k} and name CA and {mov}"))
+            shifts, way = {}, {}
+            other = h_if if ref == "of2" else h_of
+            for s in ("periplasmic", "cytoplasmic"):
+                shifts[s] = float(np.linalg.norm(hb[s] - hr[s]))
+                # fraction of the way from the nearer reference to the other one, along the line between them
+                u = other[s] - hr[s]
+                way[s] = float((hb[s] - hr[s]) @ u / (u @ u))
+                if shifts[s] > 1.0:
+                    ins.arrow(hr[s], hb[s], scale=CN_ARROW)
+            ins.notes = {**notes, "basin": k, "pop_map": b["pop"], "centre_A": [d_if, d_of],
+                         "nearer": "IF" if ref == "if1" else "OF", "shift_halves_A": shifts, "fraction_toward_other": way,
+                         "lobe_gap_A": dict(zip(("periplasmic", "cytoplasmic"),
+                                                (float(np.linalg.norm(a - b)) for a, b in
+                                                 zip(part_halves(f"b{k}", static), part_halves(f"b{k}", mov))))),
+                         "rep": b["rep"]["id"]}
+            ins.finish(view, png)
+
+
 TARGETS = {"src_tour": src_tour, "chignolin": chignolin, "mek1": mek1, "1a9u": p38_sb203580, "kinase": src, "cryptic": eftu,
-           "p38_two_site": p38_two_site, "p38_apo": p38_apo}
+           "p38_two_site": p38_two_site, "p38_apo": p38_apo, "confornet": confornet}
 
 
 def main() -> None:

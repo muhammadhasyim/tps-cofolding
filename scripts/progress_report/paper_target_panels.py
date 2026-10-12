@@ -9,8 +9,9 @@ residues (UniProt numbering), domains and ligands.
 
     pixi run python -m scripts.progress_report.paper_target_panels --out <paper>/figures [--preview]
 
-Writes ``fig_targets_boltz.pdf`` (chignolin, MAP2K1–FZC, Src kinase, EF-Tu) and ``fig_targets_p38.pdf``
-(p38α with SB203580, with 4-FPP, with both, without ligand).
+Writes ``fig_targets_boltz.pdf`` (chignolin, MAP2K1–FZC, Src kinase, EF-Tu), ``fig_targets_p38.pdf``
+(p38α with SB203580, with 4-FPP, with both, without ligand) and ``fig_targets_confornet.pdf`` (the six
+transporters of the ConforNet ladder, each on its inward/outward-facing plane with both references marked).
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ plt.rcParams.update({"font.size": 6, "font.family": "serif", "axes.linewidth": 0
                      "xtick.color": INK, "ytick.color": INK, "axes.labelcolor": INK})
 
 NM = {"ligand_pocket_dist", "rmsd_to_dfg_in", "rmsd_to_dfg_out", "rmsd_to_apo", "rg", "rmsd_to_lipid_open",
-      "rmsd_to_atp_holo"}
+      "rmsd_to_atp_holo", "rmsd_to_state1", "rmsd_to_state2"}
 CV_LABEL = {
     "d_asp3n_gly7o": "Asp3 N–Gly7 O (Å)", "d_asp3n_thr8o": "Asp3 N–Thr8 O (Å)",
     "ligand_rmsd_xtal": "ligand RMSD to crystal (Å)", "ligand_pocket_dist": "ligand–pocket distance (Å)",
@@ -54,6 +55,7 @@ CV_LABEL = {
     "rmsd_to_apo": "pocket RMSD to 1EXM (Å)", "rg": r"$R_g$ (Å)",
     "ligand_rmsd_site2_xtal": "RMSD to lipid-pocket pose (Å)",
     "rmsd_to_lipid_open": "lipid pocket, RMSD to 2P5A (Å)", "rmsd_to_atp_holo": "ATP site, RMSD to 2P5A (Å)",
+    "rmsd_to_state1": "RMSD to inward-facing (Å)", "rmsd_to_state2": "RMSD to outward-facing (Å)",
 }
 METHOD = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore",
           "composite_metad": "Composite MetaD", "composite_explore": "Composite Explore"}
@@ -82,7 +84,13 @@ def pct(p: float) -> str:
     return f"{p:.0e}".replace("e-0", "e-").replace("e-", "×10^-")
 
 
-def pop_text(B: dict, k: int) -> str:
+def pop_text(B: dict, k: int, method: str | None = None) -> str:
+    if method:  # a surface without an i.i.d. reference: the population by the drawn method (named on the surface)
+        p = B["cells"][method]["pop"][k - 1]
+        if p >= 0.001:
+            return pct(p)
+        e = int(math.floor(math.log10(p)))
+        return rf"${p / 10 ** e:.1f}\times10^{{{e}}}$"
     iid = B["cells"].get("iid")
     if iid and iid["n_basin"][k - 1] >= 20:
         p = iid["pop"][k - 1]
@@ -141,6 +149,44 @@ PANELS = {
         "b1": dict(stem="p38_apo_b1", at=("basin", 1), caption="Tyr35 folded over the ATP site", labels={"ligand_site": "ATP site"}),
         "b2": dict(stem="p38_apo_b2", at=("basin", 2), caption="Tyr35 swung out, site open", labels={"ligand_site": "ATP site"})}),
 }
+#: The ConforNet transporters: sequence identity to PF0708 (Needleman–Wunsch), fold, and the basins drawn.
+CN_ROWS = {"PF0708": ("PF0708 (PfMATE)", 1.000, "MATE", "opes_explore", (1, 2)),
+           "OCC_13226": ("OCC_13226", 0.961, "MATE", "opes_metad", (1, 2)),
+           "TSIB_1728": ("TSIB_1728", 0.859, "MATE", "opes_metad", (1,)),
+           "TM_1701": ("TM_1701", 0.581, "MATE", "opes_metad", (1, 2)),
+           "mdfA": ("mdfA", 0.314, "MFS", "opes_metad", (1, 3)),
+           "ptsG": ("ptsG", 0.313, "EIIC", "opes_metad", (1,))}
+
+
+#: Static core and moving part, by fold (as in render_paper_insets.CN_PARTS).
+CN_PARTS = {"MATE": ("N-lobe", "C-lobe"), "MFS": ("C-domain", "N-domain"), "EIIC": ("scaffold", "transport domain")}
+
+
+#: What each basin is, read from the lobe gaps and the shift of each half of the moving part toward the other
+#: reference (render_paper_insets notes ``lobe_gap_A``, ``fraction_toward_other``; 0-recycle runs of 12 Oct 2026).
+CN_STATE = {("PF0708", 1): "outward-facing, periplasm partly closed", ("PF0708", 2): "occluded",
+            ("OCC_13226", 1): "occluded", ("OCC_13226", 2): "outward-facing, periplasm partly closed",
+            ("TSIB_1728", 1): "outward-facing, periplasm half closed",
+            ("TM_1701", 1): "occluded", ("TM_1701", 2): "outward-facing, periplasm partly closed",
+            ("mdfA", 1): "inward-facing, cytoplasm partly closed", ("mdfA", 3): "outward-facing",
+            ("ptsG", 1): "neither state"}
+
+
+def _cn_caption(t: str, k: int) -> str:
+    n = json.loads((INS / f"cn_{t}_b{k}.json").read_text())["notes"]
+    d_if, d_of = n["centre_A"]
+    return f"{CN_STATE[(t, k)]} · {d_if:.1f} / {d_of:.1f} Å from IF / OF"
+
+
+for _t, (_title, _ident, _fold, _m, _show) in CN_ROWS.items():
+    PANELS[_t] = dict(
+        title=f"{_title} · {_fold} · identity {_ident:.3f}", method=_m, pop_method=True, refs=True,
+        order=["refs", "FES"] + [f"b{k}" for k in _show],
+        insets={"refs": dict(stem=f"cn_{_t}_refs", at=("ref", "IF"), nobadge=True,
+                             caption="references: IF (colour) over OF (grey)", no_scale_note=True,
+                             labels=dict(zip(("static", "moving"), CN_PARTS[_fold]))),
+                **{f"b{k}": dict(stem=f"cn_{_t}_b{k}", at=("basin", k), caption=None, no_scale_note=True,
+                                 labels=dict(zip(("static", "moving"), CN_PARTS[_fold]))) for k in _show}})
 ARROW_TEXT = {"GG5": "", "SB2": "", "domain I swing": "", "pose spread": "", "SH2 βD": "", "SH2 loop": "",
               "A-loop tip": "", "Gly-rich loop": "", "strand 2 peels off": "",
               "amine swings": "", "Tyr35 swings": "", "αC": "", "A-loop (N)": "", "A-loop (C)": ""}
@@ -292,7 +338,9 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
                     fontsize=6.5 if big else 4.4, fontweight="bold" if big else "normal", color=INK, zorder=7,
                     bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.72))
     # caption above the image, the basin number in a circle as on the surface
-    pop = "" if spec.get("nobadge") or not isinstance(k, int) else f" · {pop_text(B, k)}"
+    pop = "" if spec.get("nobadge") or not isinstance(k, int) else f" · {pop_text(B, k, spec.get('pop_method'))}"
+    if spec.get("caption") is None and spec["stem"].startswith("cn_"):
+        spec = {**spec, "caption": _cn_caption(spec["stem"][3:spec["stem"].rindex("_b")], k)}
     pos = ax.get_position()
     FW = fig.get_size_inches()[0]
     tx = pos.x0
@@ -303,8 +351,9 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
     import textwrap
 
     scales = sorted({a["scale"] for a in d["arrows"] if a.get("scale", 1.0) != 1.0})
-    note = f" (arrows ×{scales[0]:g})" if scales else ""
-    text = "\n".join(textwrap.wrap(f"{spec['caption']}{pop}{note}", max(18, int(32 * (pos.x1 - pos.x0) * FW / 1.45))))
+    note = f" (arrows ×{scales[0]:g})" if scales and not spec.get("no_scale_note") else ""
+    body = f"{pop[3:]} · {spec['caption']}{note}" if (spec.get("pop_method") and pop) else f"{spec['caption']}{pop}{note}"
+    text = "\n".join(textwrap.wrap(body, max(18, int(32 * (pos.x1 - pos.x0) * FW / 1.45))))
     fig.text(tx, pos.y0 - 0.006, text, fontsize=4.9, ha="left", va="top", linespacing=1.15)
     return ax
 
@@ -349,6 +398,20 @@ def row(fig, y0: float, t: str) -> dict:
     fes_ax = place(fig, 0, y0, (fx, fy, FES_W, FES_W))
     cap = P.get("cap", CAP)
     B, pts = draw_fes(fes_ax, t, P["method"], cap)
+    refpts = {}
+    if P.get("refs"):  # both references on the plane: IF at (0, d), OF at (d, 0), d their RMSD
+        d = json.loads((INS / f"{P['insets']['refs']['stem']}.json").read_text())["notes"]["rmsd_if_of_A"]
+        refpts = {"IF": (0.0, d), "OF": (d, 0.0)}
+        (a0, a1), (b0, b1) = fes_ax.get_xlim(), fes_ax.get_ylim()
+        hi = max(a1, b1, d) * 1.06
+        fes_ax.set_xlim(-0.04 * hi, hi); fes_ax.set_ylim(-0.04 * hi, hi)
+        fes_ax.plot([0, d], [d, 0], ls=(0, (2, 1.5)), lw=0.6, color=SLATE, zorder=4)
+        for name, q in refpts.items():
+            fes_ax.plot(*q, marker="s", ms=4.2, mfc=SLATE, mec="white", mew=0.5, zorder=8, clip_on=False)
+            fes_ax.annotate(name, q, xytext=(4, 2) if name == "IF" else (2, 4), textcoords="offset points", fontsize=4.8,
+                            color=SLATE, fontweight="bold", zorder=9)
+        for spec in P["insets"].values():
+            spec["pop_method"] = P["method"]
     cax = place(fig, 0, y0, (fx + FES_W + 0.05, fy, 0.05, FES_W * 0.55))
     cb = fig.colorbar(plt.cm.ScalarMappable(cmap=FES_CMAP, norm=plt.Normalize(0, cap)), cax=cax)
     cb.ax.tick_params(labelsize=4.0, length=1.1, pad=0.6)
@@ -367,6 +430,8 @@ def row(fig, y0: float, t: str) -> dict:
         at = spec["at"]
         if at[0] == "basin":
             k, pt = at[1], pts[at[1]]
+        elif at[0] == "ref":
+            k, pt = None, refpts[at[1]]
         elif at[0] == "stop":
             note = json.loads((INS / f"{spec['stem']}.json").read_text())["notes"]
             k, pt = at[1], tuple(note["stops"][at[1]]["map_point_A"])
@@ -433,6 +498,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--only", nargs="*", default=None, help="pages to build: boltz, p38, confornet")
     a = ap.parse_args()
     if a.preview:
         from matplotlib.figure import Figure
@@ -446,9 +512,18 @@ def main() -> None:
 
         Figure.savefig = _with_png
     a.out.mkdir(parents=True, exist_ok=True)
-    info = {"boltz": page(["chignolin", "mek1", "kinase", "cryptic"], a.out, "fig_targets_boltz.pdf"),
-            "p38": page(["1a9u", "p38_gg5", "p38_sb2_gg5", "p38_apo"], a.out, "fig_targets_p38.pdf")}
-    (a.out / "targets_numbers.json").write_text(json.dumps(info, indent=1))
+    ap_only = getattr(a, "only", None)
+    info = {}
+    if not ap_only or "boltz" in ap_only:
+        info["boltz"] = page(["chignolin", "mek1", "kinase", "cryptic"], a.out, "fig_targets_boltz.pdf")
+    if not ap_only or "p38" in ap_only:
+        info["p38"] = page(["1a9u", "p38_gg5", "p38_sb2_gg5", "p38_apo"], a.out, "fig_targets_p38.pdf")
+    if not ap_only or "confornet" in ap_only:
+        info["confornet"] = {**page(["PF0708", "OCC_13226", "TSIB_1728"], a.out, "fig_targets_confornet.pdf"),
+                             **page(["TM_1701", "mdfA", "ptsG"], a.out, "fig_targets_confornet2.pdf")}
+    nums = a.out / "targets_numbers.json"
+    old = json.loads(nums.read_text()) if nums.is_file() else {}
+    nums.write_text(json.dumps({**old, **info}, indent=1))
 
 
 if __name__ == "__main__":

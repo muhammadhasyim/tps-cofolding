@@ -74,7 +74,7 @@ def ref_separation(t: str) -> float | None:
 def cell_stats(t: str, m: str) -> dict | None:
     from scripts.progress_report.convergence_basins import burnin_mask, load_rows
 
-    cell = (LIVE if m == "iid" else PACE50) / t / m
+    cell = LIVE / t / m  # the 0-recycle restarts of 9 Oct 2026; PACE50 holds the 3-recycle runs
     d = load_rows(t, m, cell)
     if d is None:
         return None
