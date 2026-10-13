@@ -1,0 +1,28 @@
+% New (13 Oct): introduction to OPES, in the style of slides 9-10 (idea, figure that builds click by click, one
+% equation in crimson, key takeaway). Figure: tools/make_intro_figures.py, a real one-dimensional OPES run
+% (well-tempered MetaD mode, Algorithm 3) on a double well F = 6(1-s^2)^2 k_BT, gamma = 8, 60 000 rounds.
+% Maths: theory.tex, "Introduction to OPES" (V = kappa log(P/Z + eps), kappa = 1 - 1/gamma, w = e^{V/k_BT}).
+% Reveal order: 1 the trap, 2 kernels estimate the density, 3 the bias, 4 the biased surface, 5 takeaway.
+\providecolor{eqCrimson}{RGB}{191,0,64}
+\begin{frame}[t]{OPES: Learn the Bias While Sampling}
+
+\Pimg<1>{0.020}{0.135}{0.590}{0.545}{intro/opes_k00}
+\Pimg<2>{0.020}{0.135}{0.590}{0.545}{intro/opes_k01}
+\Pimg<3>{0.020}{0.135}{0.590}{0.545}{intro/opes_k02}
+\Pimg<4->{0.020}{0.135}{0.590}{0.545}{intro/opes_k03}
+\Pbox<4->{0.020}{0.548}{0.590}{0.595}[c]{\pptpt{13}Toy run: $\gamma=8$, 60\,000 rounds, the bias is still converging}
+
+\Pbox<1->{0.620}{0.150}{0.975}{0.560}{\pptpt{18}%
+  \begin{itemize}\setlength{\itemsep}{0.45em}
+    \item<1-> \textbf{The trap:} a $6\,k_BT$ barrier; plain sampling stays in one well
+    \item<2-> \textbf{Estimate:} every \texttt{pace} rounds each walker drops a Gaussian kernel at its CV
+    \item<3-> \textbf{Bias:} push down where we have been
+  \end{itemize}}
+
+\Pbox<3->{0.050}{0.620}{0.950}{0.710}[c]{\pptpt{22}\textcolor{eqCrimson}{$V(s)=\bigl(1-\tfrac1\gamma\bigr)k_BT\,\log\!\Bigl(\dfrac{\widehat P(s)}{Z}+\varepsilon\Bigr)$}}
+\Pbox<4->{0.050}{0.725}{0.950}{0.800}[c]{\pptpt{18}\textbf{Result:} a flatter surface $F+V$. The target is $P^{\mathrm{WT}}\propto P^{1/\gamma}$: barriers $\Delta F\to\Delta F/\gamma$}
+
+\Prect<5->{0.150}{0.805}{0.850}{0.940}[pptcallout]
+\Pbox<5->{0.160}{0.815}{0.840}{0.935}[c]{\pptpt{17}\underline{\textbf{Key Takeaway}}\par\vspace{0.4ex}\pptpt{16}The bias is learned from the walkers' own samples; each sample is reweighted by $e^{+V/k_BT}$}
+
+\end{frame}
