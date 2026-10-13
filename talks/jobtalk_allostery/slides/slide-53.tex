@@ -1,0 +1,47 @@
+% New (13 Oct): the composite ensemble, the two ideas of slides 51-52 together. Content from the code
+% (evaluation/tps/replica_exchange.py, physics/bias/composite_kernel_expanded.py) and the paper (theory.tex, "Replica
+% exchange"): rung r draws tempered noise eps = m_r d + c_r sqrt(nu) xi with the same generator; each rung keeps its OPES
+% bias V_r (CV kernels, plus OPES-MultiThermal on u = -log W_r on the hot rungs); neighbours swap whole paths with
+% log a = Phi_r(X_i) + Phi_{r+1}(X_j) - Phi_r(X_j) - Phi_{r+1}(X_i), Phi_r = V_r/k_BT_0 + log W_r, and log W_r is
+% rescored from the stored noise sums (L_k, Q_k), so a swap costs no model call. Every walker is recorded with
+% log w = Phi_r. Reveal order: 1 rung 0, 2 the hotter rungs, 3 the swaps, 4 the swap rule, 5 pooling, 6 takeaway.
+\providecolor{eqCrimson}{RGB}{191,0,64}
+\definecolor{rungA}{HTML}{1B6B7A}\definecolor{rungB}{HTML}{4F9A6A}\definecolor{rungC}{HTML}{E08A1E}\definecolor{rungD}{HTML}{BF0040}
+\tikzset{rung/.style={rounded corners=5pt, line width=1.1pt, minimum width=0.43\paperwidth, minimum height=0.085\paperheight},
+  walker/.style={circle, fill=#1, minimum size=0.17cm, inner sep=0pt}}
+\begin{frame}[t]{The Composite Ensemble: OPES on a Tempered Ladder}
+
+% rungs: y (fraction of height), colour; hottest at the top
+\Pdraw<1->{\node[rung, draw=rungA, anchor=west] at (0.03,0.60) {};
+  \node[anchor=west, font=\pptpt{14}] at (0.04,0.60) {rung 0: Boltz-2's own law};
+  \foreach \x in {0.38,0.41,0.44}{\node[walker=rungA] at (\x,0.60) {};}}
+\Pdraw<2->{\node[rung, draw=rungB, anchor=west] at (0.03,0.46) {};
+  \node[anchor=west, font=\pptpt{14}] at (0.04,0.46) {rung 1: tempered, $\beta_1<1$};
+  \foreach \x in {0.38,0.41,0.44}{\node[walker=rungB] at (\x,0.46) {};}
+  \node[rung, draw=rungC, anchor=west] at (0.03,0.32) {};
+  \node[anchor=west, font=\pptpt{14}] at (0.04,0.32) {rung 2: hotter};
+  \foreach \x in {0.38,0.41,0.44}{\node[walker=rungC] at (\x,0.32) {};}
+  \node[rung, draw=rungD, anchor=west] at (0.03,0.18) {};
+  \node[anchor=west, font=\pptpt{14}] at (0.04,0.18) {rung $R{-}1$: hottest};
+  \foreach \x in {0.38,0.41,0.44}{\node[walker=rungD] at (\x,0.18) {};}}
+% the OPES bias each rung carries
+\Pdraw<2->{\foreach \y in {0.60,0.46,0.32,0.18}{\node[font=\pptpt{12}, anchor=east] at (0.505,\y) {$V_r$};}}
+% swaps
+\Pdraw<3->{\foreach \y in {0.53,0.39,0.25}{\draw[<->, line width=1.2pt, eqCrimson] (0.265,\y-0.027) -- (0.265,\y+0.027);
+    \node[font=\pptpt{12}, eqCrimson, anchor=west] at (0.275,\y) {swap};}}
+\Pbox<3->{0.030}{0.680}{0.500}{0.750}[c]{\pptpt{14}Neighbouring rungs swap whole paths, stored noise included}
+
+\Pbox<1->{0.545}{0.150}{0.975}{0.480}{\pptpt{18}%
+  \begin{itemize}\setlength{\itemsep}{0.4em}
+    \item<1-> \textbf{Rung 0} is Boltz-2 itself, with the OPES bias $V_0$ on the CVs
+    \item<2-> \textbf{Hotter rungs} draw tempered noise from the same model; each keeps its own bias $V_r$
+    \item<3-> \textbf{Exchange} brings what a hot rung finds to rung 0
+  \end{itemize}}
+\Pbox<4->{0.545}{0.470}{0.975}{0.555}[c]{\pptpt{16}\textcolor{eqCrimson}{$\log a=\Phi_r(\mathcal X_i)+\Phi_{r+1}(\mathcal X_j)-\Phi_r(\mathcal X_j)-\Phi_{r+1}(\mathcal X_i)$}}
+\Pbox<4->{0.545}{0.565}{0.975}{0.650}[c]{\pptpt{15}$\Phi_r=V_r/k_BT_0+\log W_r$, with $\log W_r$ rescored from stored noise sums: no model call}
+\Pbox<5->{0.545}{0.665}{0.975}{0.765}{\pptpt{17}\textbf{Pool:} every walker is recorded with $\log w=\Phi_r$; reweighting to the base law gives the free energy}
+
+\Prect<6->{0.100}{0.800}{0.900}{0.945}[pptcallout]
+\Pbox<6->{0.110}{0.806}{0.890}{0.945}[c]{\pptpt{17}\underline{\textbf{Key Takeaway}}\par\vspace{0.4ex}\pptpt{16}OPES learns the bias along the CVs; exchange rescues what the CVs miss. The composite ensemble runs both on every rung}
+
+\end{frame}

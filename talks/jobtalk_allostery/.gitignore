@@ -16,3 +16,9 @@
 /figures/*
 !/figures/pptx/
 !/figures/results/
+!/figures/intro/
+!/figures/paper/
+/figures/paper/*
+!/figures/paper/agnostic/
+!/figures/paper/mek1_marginals/
+!/figures/paper/targets/
