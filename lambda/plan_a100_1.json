@@ -1,0 +1,15 @@
+{
+ "hosts": [
+  {
+   "label": "a100-1",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/composite_explore"
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}

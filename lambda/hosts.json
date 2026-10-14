@@ -1,0 +1,42 @@
+{
+ "cluster-1": {
+  "ip": "132.145.179.107",
+  "gpu_short": "A100 80 GB"
+ },
+ "cluster-2": {
+  "ip": "132.145.128.223",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-3": {
+  "ip": "129.213.24.3",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-4": {
+  "ip": "150.136.39.23",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-5": {
+  "ip": "129.213.21.55",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-6": {
+  "ip": "158.101.124.7",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-7": {
+  "ip": "150.136.218.178",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-8": {
+  "ip": "132.145.195.177",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-9": {
+  "ip": "129.213.151.244",
+  "gpu_short": "A100 40 GB"
+ },
+ "cluster-10": {
+  "ip": "150.136.209.240",
+  "gpu_short": "A100 40 GB"
+ }
+}

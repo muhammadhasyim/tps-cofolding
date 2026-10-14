@@ -1,0 +1,105 @@
+{
+ "hosts": [
+  {
+   "label": "cluster-1",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/composite_explore"
+    }
+   ]
+  },
+  {
+   "label": "cluster-2",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/opes_explore"
+    }
+   ]
+  },
+  {
+   "label": "cluster-3",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/opes_metad"
+    }
+   ]
+  },
+  {
+   "label": "cluster-4",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/iid"
+    }
+   ]
+  },
+  {
+   "label": "cluster-5",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/kinase/composite_metad"
+    }
+   ]
+  },
+  {
+   "label": "cluster-6",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic/composite_metad"
+    }
+   ]
+  },
+  {
+   "label": "cluster-7",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/kinase/opes_metad"
+    }
+   ]
+  },
+  {
+   "label": "cluster-8",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic/opes_metad"
+    }
+   ]
+  },
+  {
+   "label": "cluster-9",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3_nofreeze/1a9u/opes_explore"
+    }
+   ]
+  },
+  {
+   "label": "cluster-10",
+   "gpu_class": "a100",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/composite_metad"
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}

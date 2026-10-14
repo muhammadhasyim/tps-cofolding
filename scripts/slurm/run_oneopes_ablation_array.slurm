@@ -76,6 +76,9 @@ if [[ -n "${SAVED_OUTPUT}" ]]; then
 elif [[ -n "${OUT_ROOT:-}" ]]; then
   OUTPUT="${OUT_ROOT}/${TARGET}/${METHOD}"
 fi
+# shellcheck source=scripts/slurm/lib/offload_guard.sh
+source "${ROOT}/scripts/slurm/lib/offload_guard.sh"
+offload_guard "${OUTPUT}"
 YAML="${SAVED_YAML:-${YAML}}"
 RESUME="${RESUME:-auto}"
 # One generation on disk. The previous copy is removed before the new one is

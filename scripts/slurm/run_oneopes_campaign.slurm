@@ -41,6 +41,9 @@ source "${ROOT}/scripts/slurm/lib/pixi_env.sh"
 
 : "${YAML:?set YAML to the campaign file}"
 : "${OUTPUT:?set OUTPUT to the run directory}"
+# shellcheck source=scripts/slurm/lib/offload_guard.sh
+source "${ROOT}/scripts/slurm/lib/offload_guard.sh"
+offload_guard "${OUTPUT}"
 N_ROUNDS="${N_ROUNDS:-10000}"
 RESUME="${RESUME:-auto}"
 SHOOT_BATCH="${SHOOT_BATCH:-148}"

@@ -1,0 +1,195 @@
+{
+ "hosts": [
+  {
+   "label": "a10",
+   "gpu_class": "a10",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/iid"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mek1/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mek1/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/kinase/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/kinase/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3_nofreeze/1a9u/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing_s2/iid"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/cryptic_swing/iid"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/ptsG/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/ptsG/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mdfA/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mdfA/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TM_1701/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TM_1701/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TSIB_1728/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TSIB_1728/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/OCC_13226/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/OCC_13226/opes_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/PF0708/opes_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mdfA/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/PF0708/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/PF0708/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/OCC_13226/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/ptsG/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/ptsG/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/mdfA/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TSIB_1728/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TM_1701/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TM_1701/composite_metad"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/TSIB_1728/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/OCC_13226/composite_explore"
+    },
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/PF0708/opes_metad"
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}

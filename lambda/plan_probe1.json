@@ -1,0 +1,15 @@
+{
+ "hosts": [
+  {
+   "label": "probe-1",
+   "gpu_class": "a10",
+   "cells": [
+    {
+     "gpu": 0,
+     "id": "ablation_5x11_af3/p38_apo/composite_metad"
+    }
+   ]
+  }
+ ],
+ "unplaced": []
+}
