@@ -19,11 +19,11 @@
       "rnp_job_pattern": "{name}_tilt",
       "cell_overrides": {
         "1a9u/opes_metad": {
-          "dir": "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
+          "dir": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
           "job_name": "ablation_5x11_af3_nofreeze"
         },
         "1a9u/opes_explore": {
-          "dir": "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_explore",
+          "dir": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_nofreeze/1a9u/opes_explore",
           "job_name": "ablation_5x11_af3_nofreeze"
         }
       },
