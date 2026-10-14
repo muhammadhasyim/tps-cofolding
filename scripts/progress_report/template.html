@@ -83,6 +83,8 @@ header.top { display: flex; flex-direction: column; gap: 10px; border-bottom: 1p
 .pill.none { color: var(--muted); border-style: dashed; }
 .pill.queue { color: var(--warn); }
 .pill.arch { color: var(--muted); border-style: dotted; }
+.pill.lam { color: var(--m-metad); font-weight: 500; }
+.pill.lamc { color: var(--m-metad); border-style: dashed; }
 .badge { display: inline-block; align-self: flex-start; font-family: var(--mono); font-size: 0.66rem; line-height: 1.5; padding: 0 6px; border-radius: 3px; background: var(--sunken); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .badge.mixed { color: var(--warn); border-color: var(--warn); }
 .setlist { display: flex; flex-direction: column; gap: 8px; font-size: 0.875rem; margin-top: 14px; }
@@ -126,6 +128,11 @@ tr.group td { background: var(--sunken); font-family: var(--mono); font-size: 0.
 .bcard { border: 1px solid var(--line); background: var(--surface); padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bcard img { width: 100%; height: auto; display: block; border: 1px solid var(--line); background: #fff; }
 .bcard .ttl { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.bview { position: relative; width: 100%; aspect-ratio: 4 / 3; min-height: 320px; max-height: 70vh; border: 1px solid var(--line); background: var(--sunken); overflow: hidden; touch-action: none; }
+.bview .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; font-size: 0.85rem; color: var(--muted); }
+.bvbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: flex-end; }
+.bvbar .seg button .swatch { display: inline-block; margin-right: 6px; vertical-align: -1px; }
+.bcard .cardbtn { align-self: flex-start; font: inherit; font-size: 0.8rem; padding: 3px 9px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; border-radius: 3px; }
 #bdrift td.warn { color: var(--warn, #b45309); font-weight: 600; }
 .bhists { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
 .bhists .hbin:hover { fill: var(--fg); fill-opacity: 0.06; }
@@ -140,12 +147,20 @@ tr.group td { background: var(--sunken); font-family: var(--mono); font-size: 0.
 .key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8rem; }
 .key span { display: inline-flex; align-items: center; gap: 6px; }
 svg.chart { width: 100%; height: auto; display: block; }
+.margpair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 820px) { .margpair { grid-template-columns: 1fr; } }
 svg.chart text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
 svg.chart .grid { stroke: var(--line); stroke-width: 1; }
 svg.chart .ax { stroke: var(--muted); stroke-width: 1; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; font-size: 0.92rem; }
 .note.warn { border-left-color: var(--warn); }
+#config td.v, #config td.k { font-family: var(--mono); font-size: 0.76rem; overflow-wrap: anywhere; }
+#config td.k { color: var(--muted); white-space: nowrap; }
+#config td.v.unset { color: var(--muted); }
+#config td.v.odd { color: var(--warn); font-weight: 600; }
+#config .cls { font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+#cfgopes th, #cfgopes td { white-space: nowrap; }
 footer { border-top: 1px solid var(--line); padding-top: 18px; font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
 code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
 @media (max-width: 520px) { h1 { font-size: 1.7rem; } .wrap { padding-inline: 16px; } }
@@ -215,6 +230,48 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   <div class="key" id="matrixkey"></div>
 </section>
 
+<section id="lambda">
+  <h2>Offload to Lambda</h2>
+  <p class="prose muted small" id="lamnote"></p>
+  <h3>Hosts</h3>
+  <p class="prose muted small" id="lamhostnote"></p>
+  <div class="scroll"><table id="lamhosts"></table></div>
+  <h3>Cells</h3>
+  <div class="scroll"><table id="lamtable"></table></div>
+</section>
+
+<section id="config">
+  <h2>Run configuration</h2>
+  <p class="prose muted small">Settings of each cell, read from the campaign YAML its newest Slurm job was launched with (the <code>YAML=</code> line of the job log), plus the launch settings in that log: rounds, walkers per round, model. A cell with no job log is shown with the YAML the naming rule gives it, and is marked. Long lists are shown as a count and a range, and a list of entries, such as the replica ladder, as one row per field. Keys are grouped by how they vary within the cells in view: the same everywhere, fixed by the method, fixed by the target, or different from cell to cell.</p>
+  <div class="controls">
+    <div class="stack" style="gap:4px"><span class="seglabel">Cells</span><div class="seg" id="cfgscope"></div></div>
+    <div class="stack" style="gap:4px"><span class="seglabel">Settings</span><div class="seg" id="cfggroup"></div></div>
+    <label class="small"><input type="checkbox" id="cfgstarted"> started cells only</label>
+  </div>
+  <div class="note warn" id="cfgwarn" hidden></div>
+  <p class="small muted" id="cfgnote"></p>
+  <div class="stack">
+    <h3>OPES and ladder settings at a glance</h3>
+    <div class="scroll"><table id="cfgopes"></table></div>
+    <h3 id="cfgh-common">Same in every cell</h3>
+    <div class="scroll"><table id="cfgcommon"></table></div>
+    <h3 id="cfgh-method">Set by the method</h3>
+    <p class="small muted">The same for every target under a given method.</p>
+    <div class="scroll"><table id="cfgmethod"></table></div>
+    <h3 id="cfgh-target">Set by the target</h3>
+    <p class="small muted">The same for every method on a given target.</p>
+    <div class="scroll"><table id="cfgtarget"></table></div>
+    <h3 id="cfgh-cell">Different from cell to cell</h3>
+    <p class="small muted">Varies within a method and within a target. Pick a setting to see its value in every cell.</p>
+    <div class="controls"><select class="axsel" id="cfgcellkey" aria-label="Setting"></select></div>
+    <div class="scroll"><table id="cfgcell"></table></div>
+    <h3>One cell, every setting</h3>
+    <div class="controls"><select class="axsel" id="cfgone" aria-label="Cell"></select></div>
+    <p class="small muted" id="cfgonenote"></p>
+    <div class="scroll"><table id="cfgonetable"></table></div>
+  </div>
+</section>
+
 <section id="fes">
   <h2>Free-energy surfaces</h2>
   <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a target share axes and colour scale, so differences between methods are differences in the estimate.</p>
@@ -258,9 +315,18 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       <p class="small muted">A bin is resolved at k σ when k times its bootstrap standard error is at most 1 k<sub>B</sub>T and the bin holds at least k² effective samples. The error comes from a round-block bootstrap (10 blocks, 200 resamples) of the same weighted histogram, so it includes the spread of the importance weights and the correlation between rounds. The ceiling is the highest free energy among resolved bins. ESS is the effective number of samples of the whole cell.</p>
     </div>
     <div class="stack">
-      <h3 id="margtitle"></h3>
-      <svg class="chart" id="marg" viewBox="0 0 760 300" role="img" aria-label="One-dimensional free energy along the first CV, one line per method"></svg>
+      <div class="margpair">
+        <div class="stack">
+          <h3 id="margtitle"></h3>
+          <svg class="chart" id="marg" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy along the horizontal CV, one line per method"></svg>
+        </div>
+        <div class="stack">
+          <h3 id="margtitle2"></h3>
+          <svg class="chart" id="marg2" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy along the vertical CV, one line per method"></svg>
+        </div>
+      </div>
       <div class="key" id="margkey"></div>
+      <p class="small muted">Both lines are projections of the surface above onto one axis (F(x) = −kBT ln Σ<sub>y</sub> e<sup>−F(x,y)/kBT</sup>, and the same over x), so they follow whichever axes are chosen. The shaded band (2 standard errors) is drawn only on the horizontal projection.</p>
     </div>
   </div>
   <div class="prose stack small" id="compexplain">
@@ -289,8 +355,16 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         <div class="key" id="rgtkey"></div>
       </div>
       <div class="stack">
-        <h3 id="rgmargtitle">Free energy along the first variable, by rung</h3>
-        <svg class="chart" id="rgmarg" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung"></svg>
+        <div class="margpair">
+          <div class="stack">
+            <h3 id="rgmargtitle">Free energy along the first variable, by rung</h3>
+            <svg class="chart" id="rgmarg" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the horizontal CV"></svg>
+          </div>
+          <div class="stack">
+            <h3 id="rgmargtitle2">Free energy along the second variable, by rung</h3>
+            <svg class="chart" id="rgmarg2" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the vertical CV"></svg>
+          </div>
+        </div>
         <div class="key" id="rgmkey"></div>
       </div>
     </div>
@@ -324,6 +398,17 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         <div class="scroll"><table id="btable"></table></div>
       </div>
     </div>
+    <div class="stack" id="bviewbox" hidden>
+      <h3>Representative structures in 3-D</h3>
+      <div class="bvbar">
+        <div class="stack" style="gap:4px"><span class="seglabel">Basins shown</span><div class="seg" id="bvbasins"></div></div>
+        <div class="stack" style="gap:4px"><span class="seglabel">Colour</span><div class="seg" id="bvcolour"></div></div>
+        <div class="stack" style="gap:4px"><span class="seglabel">Backbone</span><div class="seg" id="bvstyle"></div></div>
+        <div class="stack" style="gap:4px"><span class="seglabel">View</span><div class="seg" id="bvactions"></div></div>
+      </div>
+      <div class="bview" id="bview3d" role="img" aria-label="Interactive 3-D view of the representative structure of each basin"><div class="msg">Loading the 3-D viewer…</div></div>
+      <p class="small muted" id="bvnote"></p>
+    </div>
     <div class="bcards" id="bcards"></div>
     <div class="stack">
       <h3>Are the walkers still flowing between the basins?</h3>
@@ -338,7 +423,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       <p class="small muted">Each curve is the weighted share of a basin's scored structures per bin; hover a bin for the values. Hydrogens are added and relaxed with every heavy atom held fixed, so the numbers describe the model's own geometry. Repulsive Lennard-Jones energy is the sum of the positive pair terms between atoms more than three bonds apart; a clashing atom is one whose Lennard-Jones energy exceeds 20 kJ/mol; strain is bond plus angle energy. All per-residue values are divided by the number of residues. Energies are in vacuum. A ligand is in the force field (GAFF 2.11, AM1-BCC charges): its Lennard-Jones energy with the protein is summed over all pairs (negative is favourable packing, positive a clash), its strain is its own bond plus angle energy, and its closest heavy-atom distance to the protein is given as a plain geometric check (below 2.2 Å is a clash). The per-residue protein terms do not include the ligand.</p>
     </div>
   </div>
-  <p class="prose small muted">How this is made: the basin map pools the normalised reweighted histograms of every cell of the target, weighted by effective sample size, on a 44 × 44 grid with one bin of Gaussian smoothing. The grid spans what the samplers visited, so a basin the biased cells reached is on the map even where the model's weight is tiny. Basins are the catchments of its minima below 12 k<sub>B</sub>T; a minimum less than 1 k<sub>B</sub>T below its saddle is merged into its neighbour, and 1.5 k<sub>B</sub>T for a minimum above 6 k<sub>B</sub>T, where it rests on few samples. A structure's weight is the importance weight of its CV sample; inside a basin the weights of each cell are normalised to that cell's number of structures. The representative is the saved structure nearest the basin minimum, from the i.i.d. cell when it has one there. Coloured residues are those whose Cα lies more than 2 Å from the first basin's representative after an outlier-rejecting superposition, which settles on the part of the protein that does not move; the first basin is drawn behind in grey.</p>
+  <p class="prose small muted">How this is made: the basin map pools the normalised reweighted histograms of every cell of the target, weighted by effective sample size, on a 44 × 44 grid with one bin of Gaussian smoothing. The grid spans what the samplers visited, so a basin the biased cells reached is on the map even where the model's weight is tiny. Basins are the catchments of its minima below 12 k<sub>B</sub>T; a minimum less than 1 k<sub>B</sub>T below its saddle is merged into its neighbour, and 1.5 k<sub>B</sub>T for a minimum above 6 k<sub>B</sub>T, where it rests on few samples. A structure's weight is the importance weight of its CV sample; inside a basin the weights of each cell are normalised to that cell's number of structures. The representative is the saved structure nearest the basin minimum, from the i.i.d. cell when it has one there. Coloured residues are those whose Cα lies more than 2 Å from the first basin's representative after an outlier-rejecting superposition, which settles on the part of the protein that does not move; the first basin is drawn behind in grey. The 3-D viewer draws the same superposed representatives from their saved coordinates (backbone atoms, the ligand and the residues within 4.5 Å of it, rounded to 0.01 Å); a target whose structure files are no longer on disk keeps its static renders.</p>
 </section>
 
 <section id="twosite">
@@ -497,11 +582,12 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <script>
 (function () {
   var D = JSON.parse(document.getElementById('data').textContent);
+  var LAM = {}; ((D.lambda || {}).cells || []).forEach(function (c) { if (c.set) LAM[c.set + ':' + c.target + '/' + c.method] = c; });
   var STORIES = D.stories || {};  // read here: section functions may declare a local D
   var METHODS = ['iid', 'opes_metad', 'opes_explore', 'composite_metad', 'composite_explore'];
   var MNAME = { iid: 'i.i.d.', opes_metad: 'OPES MetaD', opes_explore: 'OPES Explore', composite_metad: 'Composite MetaD', composite_explore: 'Composite Explore' };
   var MVAR = { iid: '--m-iid', opes_metad: '--m-metad', opes_explore: '--m-explore', composite_metad: '--m-cmetad', composite_explore: '--m-cexplore' };
-  var BOLTZ = ['chignolin', 'mek1', '1a9u', 'kinase', 'cryptic', 'p38_gg5', 'p38_sb2_gg5', 'p38_apo', 'cryptic_swing', 'cryptic_swing_s2'];
+  var BOLTZ = ['chignolin', 'mek1', '1a9u', 'kinase', 'cryptic', 'p38_gg5', 'p38_sb2_gg5', 'p38_apo'];
   var OF3P = ['PF0708', 'OCC_13226', 'TSIB_1728', 'TM_1701', 'mdfA', 'ptsG'];
   var RNP = ['rnp_8a3a_kyr', 'rnp_8c3u_t9c', 'rnp_8cjg_uv3'], RNPNAME = { rnp_8a3a_kyr: '8a3a / KYR', rnp_8c3u_t9c: '8c3u / T9C', rnp_8cjg_uv3: '8cjg / UV3' };
   var SETS = D.sets, SETBY = {};
@@ -514,6 +600,8 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   function $(id) { return document.getElementById(id); }
   // One run set: its selectors carry no choice, so they are not shown.
   if (SETS.filter(function (x) { return x.has_rnp; }).length < 2) { var r0 = $('rnpset'); if (r0 && r0.parentNode) r0.parentNode.style.display = 'none'; }
+  // No run set carries Runs N' Poses cells: Study 3 and its explorer targets stay out of the page.
+  if (!SETS.some(function (x) { return x.has_rnp; })) { var s3 = $('s3'); if (s3) s3.style.display = 'none'; var tg = $('tg-rnp'); if (tg && tg.parentNode) tg.parentNode.style.display = 'none'; }
   if (SETS.length < 2) ['matrixset', 'setsel'].forEach(function (id) { var e = $(id); if (e && e.parentNode) e.parentNode.style.display = 'none'; });
   function el(tag, attrs, text) {
     var e = document.createElement(tag);
@@ -570,7 +658,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   SETS.forEach(function (s) { if (s.key !== FOCUS) { fesArc += fesCount(s.key, BOLTZ); fesArcO += fesCount(s.key, OF3P); } });
 
   var stand = [
-    [String(runB + runO + D.rnp_running), 'cells running now', runB + ' Boltz-2, ' + runO + ' ConforNet, ' + D.rnp_running + " Runs N' Poses"],
+    [String(runB + runO + D.rnp_running), 'cells running now', runB + ' Boltz-2, ' + runO + ' ConforNet' + (D.rnp_running ? ', ' + D.rnp_running + " Runs N' Poses" : '')],
     [String(fesCur) + ' / ' + 5 * BOLTZ.length, 'Boltz-2 cells with a reweighted FES', setName(FOCUS)],
     [fesScopeN + ' / 18', 'ConforNet cells with a FES in scope', 'i.i.d. cells are at rounds ' + D.of3p_round_range],
     [D.days_to_figures + ' days', 'to the figure date, 6 Oct', 'paper deadline about 9 Oct 2026']
@@ -664,9 +752,16 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
           var label = s.label;
           if (s.cls === 'none' && OF3P.indexOf(tg) >= 0) label = (m.indexOf('composite') === 0 ? sl.of3p_composite : sl.of3p_other) || label;
           if (s.cls === 'none' && tg === 'chignolin' && sl.chignolin) label = sl.chignolin;
-          box.appendChild(el('span', { 'class': 'pill ' + s.cls }, label));
-          if (s.round !== null && s.round !== undefined) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + s.round));
+          var lamrunning = LAM[msel + ':' + tg + '/' + m] && LAM[msel + ':' + tg + '/' + m].running;
+          if (!lamrunning) {
+            box.appendChild(el('span', { 'class': 'pill ' + s.cls }, label));
+            if (s.round !== null && s.round !== undefined) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + s.round));
+          }
           var bd = samplerBadge(s.rec); if (bd) box.appendChild(bd);
+          var lc = LAM[msel + ':' + tg + '/' + m] || null;
+          if (lc && lc.running) box.appendChild(el('span', { 'class': 'pill run', title: lc.running.gpu + ' on Lambda (' + lc.running.host + '), ' + lc.running.mem_used_gib + ' of ' + lc.running.mem_total_gib + ' GiB, ' + lc.running.util + '% utilisation' }, 'running on Lambda \u00b7 ' + lc.running.gpu_short));
+          else if (lc) box.appendChild(el('span', { 'class': 'pill ' + (lc.wave === 1 ? 'lam' : 'lamc'), title: lc.wave === 1 ? 'Planned for Lambda: ' + lc.host : 'Candidate for Lambda if the credit lasts' }, lc.wave === 1 ? '→ Lambda' : 'Lambda if budget'));
+          if (lc && lc.running) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + (lc.running.live_round || 0) + (lc.running.rounds_per_h ? ' \u00b7 ' + lc.running.rounds_per_h + '/h' : '')));
           td.appendChild(box); tr.appendChild(td);
         });
         tb.appendChild(tr);
@@ -677,9 +772,202 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     t.appendChild(tb);
   }
   renderMatrix();
-  [['run', 'running', 'occupancy file updated in the last 30 min'], ['stop', 'stopped', 'occupancy file not updated for 30 min or more'], ['early', 'stopped early', 'ended before round 25'], ['done', 'done', 'all rounds finished'], ['arch', 'archived', 'frozen run set, kept for comparison'], ['queue', 'queued / stopped, requeued', 'a Slurm job for the cell is pending; "stopped, requeued" when the cell already has output it will resume from'], ['none', 'not started / planned / out of scope', 'no output directory']].forEach(function (k) {
+  [['run', 'running', 'occupancy file updated in the last 30 min'], ['stop', 'stopped', 'occupancy file not updated for 30 min or more'], ['early', 'stopped early', 'ended before round 25'], ['done', 'done', 'reached 5,000 rounds (or finished)'], ['arch', 'archived', 'frozen run set, kept for comparison'], ['queue', 'queued / stopped, requeued', 'a Slurm job for the cell is pending; "stopped, requeued" when the cell already has output it will resume from'], ['lam', '→ Lambda', 'never started, no checkpoint; planned for the first Lambda wave (a GPU is assigned)'], ['lamc', 'Lambda if budget', 'never started; moves to Lambda only if the credit allows'], ['none', 'not started / planned / out of scope', 'no output directory']].forEach(function (k) {
     var s = el('span'); s.appendChild(el('span', { 'class': 'pill ' + k[0] }, k[1])); s.appendChild(el('span', { 'class': 'muted' }, k[2])); $('matrixkey').appendChild(s);
   });
+
+  // ---------------------------------------------------------------- Lambda offload
+  (function () {
+    var L = D.lambda || {}, cells = (L.cells || []).slice(), sec = $('lambda');
+    if (!cells.length) { if (sec) sec.style.display = 'none'; return; }
+    cells.sort(function (a, b) { return a.wave - b.wave || (a.id < b.id ? -1 : 1); });
+    var w1 = cells.filter(function (c) { return c.wave === 1; }).length, nrun = cells.filter(function (c) { return c.running; }).length;
+    $('lamnote').textContent = cells.length + ' cells have never started and have no checkpoint, so they can move to Lambda without losing work: ' + w1 + ' are assigned to GPUs for the first wave (' + (L.fleet || '') + '), the other ' + (cells.length - w1) + ' follow only if the $2000 credit lasts. Running on Lambda now: ' + nrun + (L.running_updated ? ' (as of ' + L.running_updated + ')' : '') + '. Cells that already have checkpoints stay on Torch and resume there. GPU memory is the nvidia-smi reading of the running Torch cells of the same target; blank means not measured, so the cell is placed on an 80 GB card.';
+    if (nrun === 0 && L.running_updated) $('lamnote').textContent += ' The Lambda runs ended on 12 Oct 2026 when the $2000 credit was used up: every instance is terminated and every cell was stopped with a final checkpoint. Those checkpoints are on the Lambda filesystem and copied to Torch, and the rounds in the status matrix above are the final ones. The cells that stopped before 5,000 rounds can resume on Torch.';
+    var HS = L.hosts || [];
+    if (HS.length) {
+      $('lamhostnote').textContent = 'Instances in us-east-1, user ubuntu, SSH key "' + (L.key || '') + '". The persistent filesystem ' + (L.fs || '') + ' is attached to every instance and the cells write their outputs there (outputs/<run set>/<target>/<method>). A new instance is set up with scripts/lambda/bootstrap_instance.sh; the host and cell map is lambda/hosts.json and lambda/plan_live.json in the score-tempering-v2 worktree.';
+      var ht = $('lamhosts'); ht.textContent = '';
+      var hh = el('tr'); ['Host', 'GPU', 'SSH login', 'Running now'].forEach(function (x) { hh.appendChild(el('th', null, x)); });
+      var hth = el('thead'); hth.appendChild(hh); ht.appendChild(hth);
+      var hb = el('tbody');
+      HS.forEach(function (h) {
+        var tr = el('tr'); tr.appendChild(el('td', null, h.label)); tr.appendChild(el('td', null, h.gpu));
+        var cd = el('td'); cd.appendChild(el('code', null, h.ssh)); tr.appendChild(cd);
+        tr.appendChild(el('td', null, h.cell || '–')); hb.appendChild(tr);
+      });
+      ht.appendChild(hb);
+    }
+    var t = $('lamtable'); t.textContent = '';
+    var hr = el('tr'); ['Cell', 'Model', 'GPU memory', 'Wave', 'Host · GPU', 'Running now'].forEach(function (h, i) { hr.appendChild(el('th', i === 2 ? { 'class': 'n' } : null, h)); });
+    var th = el('thead'); th.appendChild(hr); t.appendChild(th);
+    var tb = el('tbody');
+    cells.forEach(function (c) {
+      var tr = el('tr'); tr.appendChild(el('td', null, c.target + ' · ' + (MNAME[c.method] || c.method)));
+      tr.appendChild(el('td', null, c.model));
+      tr.appendChild(el('td', { 'class': 'n' }, c.mem_gib ? c.mem_gib + ' GiB' : '–'));
+      var td = el('td'); td.appendChild(el('span', { 'class': 'pill ' + (c.wave === 1 ? 'lam' : 'lamc') }, c.wave === 1 ? '→ Lambda' : 'if budget')); tr.appendChild(td);
+      tr.appendChild(el('td', null, c.host || '\u2013'));
+      var rn = c.running, nowtd = el('td');
+      if (rn) { nowtd.appendChild(el('span', { 'class': 'pill run' }, rn.gpu)); nowtd.appendChild(el('span', { 'class': 'num small' }, ' ' + rn.host + ' \u00b7 ' + rn.mem_used_gib + '/' + rn.mem_total_gib + ' GiB \u00b7 ' + rn.util + '% \u00b7 ' + (rn.live_round ? 'round ' + rn.live_round + ' \u00b7 ' + (rn.rounds_per_h || '?') + '/h' : 'seeding') + (rn.round ? ' \u00b7 checkpoint ' + rn.round : ''))); }
+      else nowtd.textContent = '\u2013';
+      tr.appendChild(nowtd); tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+  })();
+
+  // ---------------------------------------------------------------- Run configuration
+  (function () {
+    var C = D.config || {}, cells = C.cells || [], K = C.keys || [], V = C.vals || [];
+    var sec = $('config');
+    if (!cells.length) { if (sec) sec.style.display = 'none'; return; }
+    function tname(t) { return RNPNAME[t] || t; }
+    function mname(m) { return MNAME[m] || m; }
+    var SCOPES = [
+      ['boltz', 'Boltz-2 matrix', function (c) { return c.set === 'af3' && ['chignolin', 'mek1', '1a9u', 'kinase', 'cryptic'].indexOf(c.target) >= 0; }],
+      ['of3p', 'ConforNet', function (c) { return c.set === 'af3' && OF3P.indexOf(c.target) >= 0; }],
+      ['extra', 'Added Boltz-2 targets', function (c) { return c.set === 'af3' && BOLTZ.indexOf(c.target) >= 5; }],
+      ['rnp', "Runs N' Poses", function (c) { return c.set === 'af3' && RNP.indexOf(c.target) >= 0; }],
+      ['vanilla', 'Vanilla OpenFold3', function (c) { return c.set === 'of3_vanilla'; }],
+      ['nofreeze', 'Freeze off', function (c) { return c.set === 'af3_nofreeze'; }],
+      ['cn1', 'ConforNet net 1', function (c) { return c.set === 'af3_cn1'; }],
+      ['all', 'All', function () { return true; }]
+    ].filter(function (s) { return cells.some(s[2]); });
+    var GROUPS = [
+      ['all', 'Everything', null],
+      ['opes', 'OPES bias', /^(bias\.|study\.occupancy_freeze|study\.opes_)/],
+      ['ladder', 'Replicas and ladder', /^(replicas\.|derived\.|adjoint_sde\.tempering)/],
+      ['sampler', 'Sampler', /^(rollout\.|adjoint_sde\.|study\.(pcn|move_schedule|shoot_|reshuffle|particle_gibbs|cv_be))/],
+      ['cvs', 'CVs and FES', /^study\.(fes|reference_states|xtal|sucos|amaro)/],
+      ['run', 'Run control', /^(launch\.|study\.(checkpoint|structure_dump|seed|collect_))/],
+      ['system', 'System and files', /^(system\.|name$|study\.(topo_npz|native_cache_dir|target_|model_id|of3p|num_recycles))/]
+    ];
+    var GLANCE = [['bias.method', 'bias'], ['bias.params.kernel_method', 'kernel'], ['bias.cvs', 'biased CVs'], ['bias.params.barrier', 'barrier'],
+      ['bias.params.biasfactor', 'biasfactor'], ['bias.kbt', 'kBT'], ['bias.pace', 'pace'], ['bias.params.sigma', 'σ'], ['bias.params.sigma_min', 'σ min'],
+      ['bias.params.max_bias_height_kbt', 'max height'], ['bias.params.deposit_weight_mode', 'deposit weight'], ['bias.params.update_until', 'update until'],
+      ['bias.params.observation_steps', 'observation'], ['bias.params.multithermal_start_replica', 'multithermal from'],
+      ['study.occupancy_freeze.enabled', 'freeze'], ['study.occupancy_freeze.r0_threshold', 'freeze r0'], ['replicas.mode', 'replicas'],
+      ['replicas.bias_sharing', 'bias sharing'], ['replicas.exchange_interval', 'exchange every'], ['derived.rungs', 'rungs'],
+      ['derived.walkers_total', 'walkers'], ['derived.walkers_rung0', 'rung 0'], ['derived.score_scale_span', 'score scale'],
+      ['adjoint_sde.tempering_direction', 'tilt'], ['launch.n_rounds', 'rounds'], ['launch.shoot_batch', 'batch'], ['launch.model_id', 'model']];
+    var KI = {}; K.forEach(function (k, i) { KI[k] = i; });
+    var cur = { scope: SCOPES[0][0], group: 'all', started: false };
+    function seg(id, items, key) {
+      var box = $(id); box.textContent = '';
+      items.forEach(function (it) {
+        var b = el('button', { type: 'button', 'aria-pressed': String(cur[key] === it[0]) }, it[1]);
+        b.addEventListener('click', function () { cur[key] = it[0]; seg(id, items, key); render(); });
+        box.appendChild(b);
+      });
+    }
+    function val(c, i) { var j = c.v[i]; return j === undefined || j < 0 ? null : V[j]; }
+    function td(v, cls) { return el('td', { 'class': 'v' + (v === null ? ' unset' : '') + (cls ? ' ' + cls : '') }, v === null ? 'unset' : v); }
+    function inGroup(k) { var g = GROUPS.filter(function (x) { return x[0] === cur.group; })[0]; return !g || !g[2] || g[2].test(k); }
+    function uniq(a) { var o = []; a.forEach(function (x) { if (o.indexOf(x) < 0) o.push(x); }); return o; }
+    function head(t, cols) { var tr = el('tr'); cols.forEach(function (h) { tr.appendChild(el('th', null, h)); }); var th = el('thead'); th.appendChild(tr); t.appendChild(th); }
+    function render() {
+      var sc = SCOPES.filter(function (s) { return s[0] === cur.scope; })[0];
+      var cs = cells.filter(sc[2]).filter(function (c) { return !cur.started || c.started; });
+      var meths = METHODS.filter(function (m) { return cs.some(function (c) { return c.method === m; }); });
+      cs.forEach(function (c) { if (meths.indexOf(c.method) < 0) meths.push(c.method); });
+      var tgts = uniq(cs.map(function (c) { return c.target; }));
+      var cls = {}, common = [], bym = [], byt = [], bycell = [];
+      K.forEach(function (k, i) {
+        var vs = cs.map(function (c) { return c.v[i]; });
+        if (vs.every(function (x) { return x === undefined || x < 0; })) return;
+        var c0 = cls[k] = uniq(vs).length === 1 ? 'shared' : null;
+        if (!c0) {
+          var okM = meths.every(function (m) { return uniq(cs.filter(function (c) { return c.method === m; }).map(function (c) { return c.v[i]; })).length <= 1; });
+          var okT = tgts.every(function (t) { return uniq(cs.filter(function (c) { return c.target === t; }).map(function (c) { return c.v[i]; })).length <= 1; });
+          cls[k] = okM ? 'method' : okT ? 'target' : 'cell';
+        }
+        if (!inGroup(k)) return;
+        ({ shared: common, method: bym, target: byt, cell: bycell })[cls[k]].push(k);
+      });
+      var nS = cs.filter(function (c) { return c.started; }).length, nR = cs.filter(function (c) { return c.source !== 'log'; }).length;
+      $('cfgnote').textContent = cs.length + ' cells in view (' + nS + ' started), ' + tgts.length + ' targets, ' + meths.length + ' methods. ' +
+        common.length + ' settings are the same everywhere, ' + bym.length + ' are set by the method, ' + byt.length + ' by the target and ' + bycell.length + ' differ cell by cell' +
+        (cur.group === 'all' ? '' : ' (in the selected group)') + '.' + (nR ? ' ' + nR + ' cells have no job log; their YAML comes from the naming rule.' : '');
+      var ed = cs.filter(function (c) { return c.edited_after_launch && c.started; });
+      var w = $('cfgwarn'); w.hidden = !ed.length;
+      w.textContent = ed.length ? ed.length + ' started cell' + (ed.length > 1 ? 's run' : ' runs') + ' a campaign file that changed after the cell was last launched; a resume picks up the new file: ' +
+        ed.map(function (c) { return tname(c.target) + ' · ' + mname(c.method) + ' (launched ' + c.launched + ', file changed ' + c.yaml_changed + ')'; }).join('; ') + '.' : '';
+      // at a glance
+      var t = $('cfgopes'); t.textContent = '';
+      var gl = GLANCE.filter(function (g) { return KI[g[0]] !== undefined && cs.some(function (c) { return val(c, KI[g[0]]) !== null; }); });
+      head(t, ['Cell'].concat(gl.map(function (g) { return g[1]; })));
+      var tb = el('tbody');
+      tgts.forEach(function (tg) {
+        meths.forEach(function (m) {
+          var c = cs.filter(function (x) { return x.target === tg && x.method === m; })[0]; if (!c) return;
+          var tr = el('tr'); tr.appendChild(el('td', null, tname(tg) + ' · ' + mname(m) + (c.started ? '' : ' (not started)')));
+          gl.forEach(function (g) { var i = KI[g[0]], v = val(c, i); tr.appendChild(td(v, cls[g[0]] === 'cell' ? 'odd' : '')); });
+          tb.appendChild(tr);
+        });
+      });
+      t.appendChild(tb);
+      // shared
+      t = $('cfgcommon'); t.textContent = ''; head(t, ['Setting', 'Value']); tb = el('tbody');
+      common.forEach(function (k) { var tr = el('tr'); tr.appendChild(el('td', { 'class': 'k' }, k)); tr.appendChild(td(val(cs[0], KI[k]))); tb.appendChild(tr); });
+      t.appendChild(tb);
+      function grid(id, keys, cols, pick, label) {
+        var t = $(id); t.textContent = ''; head(t, ['Setting'].concat(cols.map(label))); var tb = el('tbody');
+        keys.forEach(function (k) {
+          var tr = el('tr'); tr.appendChild(el('td', { 'class': 'k' }, k));
+          cols.forEach(function (x) { var c = cs.filter(function (c) { return pick(c, x); })[0]; tr.appendChild(td(c ? val(c, KI[k]) : null)); });
+          tb.appendChild(tr);
+        });
+        t.appendChild(tb);
+      }
+      grid('cfgmethod', bym, meths, function (c, m) { return c.method === m; }, mname);
+      grid('cfgtarget', byt, tgts, function (c, tg) { return c.target === tg; }, tname);
+      ['common', 'method', 'target', 'cell'].forEach(function (g, j) { var n = [common, bym, byt, bycell][j].length; $('cfgh-' + g).textContent = ['Same in every cell', 'Set by the method', 'Set by the target', 'Different from cell to cell'][j] + ' (' + n + ')'; });
+      // cell by cell
+      var sel = $('cfgcellkey'), keep = sel.value; sel.textContent = '';
+      bycell.forEach(function (k) {
+        var n = uniq(cs.map(function (c) { return c.v[KI[k]]; })).length;
+        sel.appendChild(el('option', { value: k }, k + ' (' + n + ' values)'));
+      });
+      if (bycell.indexOf(keep) >= 0) sel.value = keep;
+      sel.disabled = !bycell.length;
+      function cellGrid() {
+        var k = sel.value, t = $('cfgcell'); t.textContent = '';
+        if (!k) { t.appendChild(el('tbody')).appendChild(el('tr')).appendChild(el('td', { 'class': 'muted' }, 'Nothing differs cell by cell here.')); return; }
+        head(t, ['Target'].concat(meths.map(mname))); var tb = el('tbody');
+        tgts.forEach(function (tg) {
+          var tr = el('tr'); tr.appendChild(el('td', null, tname(tg)));
+          meths.forEach(function (m) { var c = cs.filter(function (x) { return x.target === tg && x.method === m; })[0]; tr.appendChild(td(c ? val(c, KI[k]) : null)); });
+          tb.appendChild(tr);
+        });
+        t.appendChild(tb);
+      }
+      sel.onchange = cellGrid; cellGrid();
+      // one cell
+      var one = $('cfgone'), keepc = one.value; one.textContent = '';
+      cs.forEach(function (c, j) { one.appendChild(el('option', { value: c.set + '/' + c.target + '/' + c.method }, tname(c.target) + ' · ' + mname(c.method) + (c.started ? '' : ' (not started)'))); });
+      if (keepc && cs.some(function (c) { return c.set + '/' + c.target + '/' + c.method === keepc; })) one.value = keepc;
+      function oneCell() {
+        var c = cs.filter(function (x) { return x.set + '/' + x.target + '/' + x.method === one.value; })[0], t = $('cfgonetable'); t.textContent = '';
+        if (!c) return;
+        var notes = (C.notes || {})[c.yaml] || [];
+        $('cfgonenote').textContent = c.yaml + ' — ' + (c.source === 'log' ? 'from job ' + c.job + (c.launched ? ', launched ' + c.launched : '') : 'no job log; YAML from the naming rule') +
+          '; file last changed ' + c.yaml_changed + (c.edited_after_launch ? ' (after the launch)' : '') + '.' + (notes.length ? ' ' + notes.join(' ') : '');
+        head(t, ['Setting', 'Value', 'Varies']); var tb = el('tbody');
+        K.forEach(function (k, i) {
+          var v = val(c, i); if (v === null || !inGroup(k)) return;
+          var tr = el('tr'); tr.appendChild(el('td', { 'class': 'k' }, k)); tr.appendChild(td(v));
+          tr.appendChild(el('td', { 'class': 'cls' }, { shared: 'same everywhere', method: 'by method', target: 'by target', cell: 'per cell' }[cls[k]] || ''));
+          tb.appendChild(tr);
+        });
+        t.appendChild(tb);
+      }
+      one.onchange = oneCell; oneCell();
+    }
+    seg('cfgscope', SCOPES, 'scope');
+    seg('cfggroup', GROUPS, 'group');
+    $('cfgstarted').addEventListener('change', function () { cur.started = this.checked; render(); });
+    render();
+  })();
 
   // ---------------------------------------------------------------- FES explorer
   var VIR = [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37]];
@@ -790,6 +1078,11 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     var px = [], mx = 0;
     for (var i = 0; i < nb; i++) { var t = 0; for (var j = 0; j < nb; j++) if (f[j][i] !== null) t += Math.exp(-f[j][i]); px.push(t); if (t > mx) mx = t; }
     return px.map(function (t) { return t > 0 && mx > 0 ? -Math.log(t / mx) : null; });
+  }
+  function margY(f, nb) {
+    var py = [], mx = 0;
+    for (var j = 0; j < nb; j++) { var t = 0; for (var i = 0; i < nb; i++) if (f[j][i] !== null) t += Math.exp(-f[j][i]); py.push(t); if (t > mx) mx = t; }
+    return py.map(function (t) { return t > 0 && mx > 0 ? -Math.log(t / mx) : null; });
   }
   function compCells(target, setKey) { return FC.set === setKey ? (FC.cells[target] || null) : null; }
   function rungStops(cc) {
@@ -996,7 +1289,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     if (!e) {
       $('fesnote').textContent = 'No reweighted surface exists yet for ' + cur.target + ' in any run set.';
       $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
-      $('marg').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('axisnames').textContent = '';
+      $('marg').textContent = ''; $('marg2').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('margtitle2').textContent = ''; $('axisnames').textContent = '';
       $('compctl').hidden = true; $('rungbox').hidden = true;
       return;
     }
@@ -1005,7 +1298,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     function clearFes(msg) {
       $('fesnote').textContent = msg;
       $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
-      $('marg').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = '';
+      $('marg').textContent = ''; $('marg2').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('margtitle2').textContent = '';
       $('compctl').hidden = true; $('rungbox').hidden = true;
     }
     if (isFull && FULL.state !== 'ok') {
@@ -1097,8 +1390,15 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     });
     var xs = []; for (var i = 0; i < NBv; i++) xs.push(V.x[0] + (i + 0.5) * (V.x[1] - V.x[0]) / NBv);
     var have = METHODS.filter(function (m) { return !!cells[m] && !!cells[m].f; });
-    $('margtitle').textContent = 'Free energy along ' + V.cv_x;
-    lineChart($('marg'), 760, 300, have.map(function (m) {
+    $('margtitle').textContent = 'Free energy along ' + V.cv_x + ' (horizontal)';
+    $('margtitle2').textContent = 'Free energy along ' + V.cv_y + ' (vertical)';
+    var ys = []; for (var iy = 0; iy < NBv; iy++) ys.push(V.y[0] + (iy + 0.5) * (V.y[1] - V.y[0]) / NBv);
+    lineChart($('marg2'), 560, 300, have.map(function (m) {
+      return { method: m, x: ys, y: margY(cells[m].f, NBv), lo: null, hi: null };
+    }), {
+      x: V.y, y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xticks: ticks(V.y[0], V.y[1], 5), xfmt: sig, xlabel: V.cv_y, ylabel: 'F / kBT'
+    });
+    lineChart($('marg'), 560, 300, have.map(function (m) {
       var c = cells[m], lo = null, hi = null;
       if (c.fx_s) {
         lo = c.fx.map(function (v, i) { return (v === null || c.fx_s[i] === null) ? null : v - 2 * c.fx_s[i]; });
@@ -1106,7 +1406,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       }
       return { method: m, x: xs, y: c.fx, lo: lo, hi: hi };
     }), {
-      x: V.x, y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xticks: ticks(V.x[0], V.x[1], 6), xfmt: sig, xlabel: V.cv_x, ylabel: 'F / kBT'
+      x: V.x, y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xticks: ticks(V.x[0], V.x[1], 5), xfmt: sig, xlabel: V.cv_x, ylabel: 'F / kBT'
     });
     keyFor($('margkey'), have, function (m) { return ' (round ' + cells[m].round + ')'; });
     // trust table for this target and run set
@@ -1271,6 +1571,16 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
             path(ms, xs, sfc.fx, A, col, k === st.k ? '3' : '1.2');
           });
           $('rgmargtitle').textContent = 'Free energy along ' + c.cv_x + ', by rung';
+          var ms2 = $('rgmarg2'), ys = [];
+          for (var iy = 0; iy < nb; iy++) ys.push(V.y[0] + (iy + 0.5) * (V.y[1] - V.y[0]) / nb);
+          var A2 = chartAxes(ms2, 560, 300, { l: 48, r: 12, t: 10, b: 40 }, V.y, [0, ymax], c.cv_y, 'F / kBT', ticks(V.y[0], V.y[1], 5), ticks(0, ymax, 5), sig, String);
+          stops.forEach(function (k) {
+            var sfc = (rec.surf || {})[String(k)]; if (!sfc) return;
+            var col = rgb(vir(stops.length > 1 ? stops.indexOf(k) / (stops.length - 1) : 0));
+            var ff = decode16(sfc.f, nb, 0.05); if (!ff) return;
+            path(ms2, ys, margY(ff, nb), A2, col, k === st.k ? '3' : '1.2');
+          });
+          $('rgmargtitle2').textContent = 'Free energy along ' + c.cv_y + ', by rung';
           key($('rgmkey'), [[rgb(vir(0)), 'rung 0'], [rgb(vir(1)), 'rung ' + stops[stops.length - 1] + ' (hottest)'], ['var(--fg)', 'thick line: chosen rung']]);
         }
       }
@@ -1396,6 +1706,179 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
       }
       box.appendChild(svg); host.appendChild(box);
     }
+    // ---- interactive 3-D viewer: 3Dmol.js from cdnjs, loaded when the panel first scrolls into view
+    var V3 = { viewer: null, lib: null, seen: false, target: null, shown: [0], colour: 'moved', style: 'cartoon', pocket: true, spin: false, models: [], view0: null, built: null };
+    var BBN = ['N', 'CA', 'C', 'O'];
+    function cssHex(v) {
+      var probe = document.createElement('span'); probe.style.color = v; document.body.appendChild(probe);
+      var col = getComputedStyle(probe).color; probe.remove();
+      var c = document.createElement('canvas'); c.width = c.height = 1; var g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 1, 1);
+      var d = g.getImageData(0, 0, 1, 1).data;
+      return '#' + [d[0], d[1], d[2]].map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    }
+    function load3d(cb) {
+      if (window.$3Dmol) return cb(null);
+      if (V3.lib) { V3.lib.push(cb); return; }
+      V3.lib = [cb];
+      var sc = document.createElement('script');
+      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.4.2/3Dmol-min.js';
+      sc.onload = function () { var q = V3.lib; V3.lib = null; q.forEach(function (f) { f(null); }); };
+      sc.onerror = function () { var q = V3.lib; V3.lib = null; q.forEach(function (f) { f('load'); }); };
+      document.head.appendChild(sc);
+    }
+    function decodeBB(b64) {
+      var bin = atob(b64), n = bin.length >> 1, out = new Int16Array(n), dv = new DataView(new ArrayBuffer(bin.length));
+      for (var i = 0; i < bin.length; i++) dv.setUint8(i, bin.charCodeAt(i));
+      for (var k = 0; k < n; k++) out[k] = dv.getInt16(2 * k, true);
+      return out;
+    }
+    function pad(x, n, left) { x = String(x); while (x.length < n) x = left ? ' ' + x : x + ' '; return x; }
+    function pdbLine(rec, serial, name, resn, chain, resi, x, y, z, elem) {
+      var nm = name.length >= 4 ? name : ' ' + pad(name, 3);
+      return rec + pad(serial, 5, true) + ' ' + nm + ' ' + pad(resn, 3, true) + ' ' + chain + pad(resi, 4, true) + '    '
+        + pad(x.toFixed(3), 8, true) + pad(y.toFixed(3), 8, true) + pad(z.toFixed(3), 8, true) + '  1.00  0.00          ' + pad(elem, 2, true);
+    }
+    // three models per basin (backbone, pocket side chains, ligand) so that each is styled by model
+    function basinPdbs(V, n) {
+      var b = V.basins[n], q = decodeBB(b.bb), bb = [], sc = [], lg = [], s = 1;
+      V.res.forEach(function (r, i) {
+        for (var k = 0; k < 4; k++) {
+          var o = (i * 4 + k) * 3; if (q[o] === -32768) continue;
+          bb.push(pdbLine('ATOM  ', s++, BBN[k], r[1], r[2].charAt(0) || 'A', r[0], q[o] / 100, q[o + 1] / 100, q[o + 2] / 100, BBN[k].charAt(0)));
+        }
+      });
+      b.pocket.forEach(function (a) { var r = V.res[a[0]]; sc.push(pdbLine('ATOM  ', s++, a[1], r[1], r[2].charAt(0) || 'A', r[0], a[3], a[4], a[5], a[2])); });
+      var li = 1, last = null;
+      b.lig.forEach(function (a) { if (last !== null && a[0] !== last) li++; last = a[0]; lg.push(pdbLine('HETATM', s++, a[1], a[0], 'Z', li, a[3], a[4], a[5], a[2])); });
+      return [bb.join('\n') + '\nEND\n', sc.join('\n') + '\nEND\n', lg.join('\n') + '\nEND\n'];
+    }
+    function movedSel(V, n) {
+      var by = {};
+      (V.moved[n] || []).forEach(function (i) { var r = V.res[i], c = r[2].charAt(0) || 'A'; (by[c] = by[c] || []).push(r[0]); });
+      return by;
+    }
+    function paint() {
+      var vw = V3.viewer; if (!vw || !V3.built) return;
+      var T = BT[V3.target], V = T.viewer, cols = V.basins.map(function (_, i) { return cssHex('var(--b' + (i + 1) + ')'); });
+      var grey = cssHex('var(--muted)'), bg = cssHex('var(--sunken)');
+      vw.setBackgroundColor(bg);
+      var others = V3.shown.some(function (n) { return n > 0; });
+      V.basins.forEach(function (_, n) {
+        var m = V3.models[n], on = V3.shown.indexOf(n) >= 0;
+        vw.setStyle({ model: m.bb }, {}); if (m.sc) vw.setStyle({ model: m.sc }, {}); if (m.lg) vw.setStyle({ model: m.lg }, {});
+        if (!on) return;
+        var cart = { style: V3.style === 'trace' ? 'trace' : 'rectangle', thickness: 0.3 };
+        if (V3.style === 'trace') cart = { style: 'trace', thickness: 0.4 };
+        if (n === 0) {
+          var whole = (!others) || V3.colour === 'whole';
+          cart.color = whole ? cols[0] : grey; cart.opacity = whole ? 1.0 : 0.35;
+          vw.setStyle({ model: m.bb }, { cartoon: cart });
+        } else if (V3.colour === 'whole') {
+          cart.color = cols[n]; cart.opacity = 0.9;
+          vw.setStyle({ model: m.bb }, { cartoon: cart });
+        } else {
+          cart.color = grey; cart.opacity = 0.6;
+          vw.setStyle({ model: m.bb }, { cartoon: cart });
+          var by = movedSel(V, n);
+          Object.keys(by).forEach(function (ch) {
+            var c2 = { style: cart.style, thickness: cart.thickness, color: cols[n], opacity: 1.0 };
+            vw.setStyle({ model: m.bb, chain: ch, resi: by[ch] }, { cartoon: c2 });
+          });
+        }
+        if (V3.pocket && m.sc) vw.setStyle({ model: m.sc }, { stick: { radius: 0.09, color: cols[n], opacity: 0.85 } });
+        var cmap = {}; var dc = window.$3Dmol.elementColors.defaultColors; Object.keys(dc).forEach(function (k) { cmap[k] = dc[k]; }); cmap.C = parseInt(cols[n].slice(1), 16);
+        if (m.lg) vw.setStyle({ model: m.lg }, { stick: { radius: 0.2, colorscheme: { prop: 'elem', map: cmap } } });
+      });
+      vw.render();
+    }
+    function buildViewerUi(T) {
+      var V = T.viewer, nb = V.basins.length;
+      function seg(host, items, isOn, onClick) {
+        host.textContent = '';
+        items.forEach(function (it) {
+          var b = el('button', { type: 'button', 'aria-pressed': String(isOn(it)) });
+          if (it.sw !== undefined) { var sp = el('span', { 'class': 'swatch' }); sp.style.background = BCOL[it.sw]; b.appendChild(sp); }
+          b.appendChild(document.createTextNode(it.label));
+          if (it.disabled) b.disabled = true;
+          b.addEventListener('click', function () { onClick(it); });
+          host.appendChild(b);
+        });
+      }
+      function ui() {
+        seg($('bvbasins'), V.basins.map(function (_, i) { return { label: 'Basin ' + (i + 1), sw: i, key: i }; }),
+          function (it) { return V3.shown.indexOf(it.key) >= 0; },
+          function (it) { var k = V3.shown.indexOf(it.key); if (k >= 0) { if (V3.shown.length > 1) V3.shown.splice(k, 1); } else V3.shown.push(it.key); V3.shown.sort(); ui(); paint(); });
+        seg($('bvcolour'), [{ label: 'Moved residues', key: 'moved', disabled: nb < 2 }, { label: 'Whole structure', key: 'whole' }],
+          function (it) { return V3.colour === it.key; }, function (it) { V3.colour = it.key; ui(); paint(); });
+        seg($('bvstyle'), [{ label: 'Cartoon', key: 'cartoon' }, { label: 'Trace', key: 'trace' }],
+          function (it) { return V3.style === it.key; }, function (it) { V3.style = it.key; ui(); paint(); });
+        var acts = [{ label: 'Reset view', key: 'reset' }, { label: V3.spin ? 'Stop spin' : 'Spin', key: 'spin' }];
+        if (V.has_ligand) acts.splice(1, 0, { label: 'Pocket', key: 'pocket' }, { label: V3.pocket ? 'Hide pocket residues' : 'Show pocket residues', key: 'pres' });
+        seg($('bvactions'), acts, function () { return false; }, function (it) {
+          var vw = V3.viewer; if (!vw || !V3.built) return;
+          if (it.key === 'reset') { if (V3.view0) vw.setView(V3.view0); vw.render(); }
+          else if (it.key === 'pocket') { var n0 = V3.shown[0], lm = V3.models[n0].lg; if (lm) { vw.zoomTo({ model: lm }, 600); vw.render(); } }
+          else if (it.key === 'pres') { V3.pocket = !V3.pocket; ui(); paint(); }
+          else if (it.key === 'spin') { V3.spin = !V3.spin; vw.spin(V3.spin ? 'y' : false, 0.6); ui(); }
+        });
+      }
+      ui();
+      V3.refreshUi = ui;
+      var note = 'Drag to rotate, scroll or pinch to zoom, right-drag or ctrl-drag to pan. Each basin is its saved representative structure (backbone N, Cα, C, O'
+        + (V.has_ligand ? ', the ligand and the residues within 4.5 Å of it' : '') + '), superposed on basin 1 with the outlier-rejecting fit described below. '
+        + (nb > 1 ? 'With “Moved residues” basin 1 is the grey reference and each other basin is coloured where its Cα lies more than ' + B.moved_A + ' Å from it.' : 'This target has a single basin.')
+        + ' Coordinates are rounded to 0.01 Å. The viewer is 3Dmol.js, loaded from cdnjs.cloudflare.com.';
+      $('bvnote').textContent = note;
+    }
+    function buildModels(T) {
+      var vw = V3.viewer, V = T.viewer;
+      vw.removeAllModels(); vw.spin(false); V3.spin = false; V3.models = [];
+      V.basins.forEach(function (_, n) {
+        var p = basinPdbs(V, n);
+        // an empty file gives 3Dmol a model without data (it later fails reading 'symmetries'), so only add models that have atoms
+        V3.models.push({ bb: vw.addModel(p[0], 'pdb'), sc: V.basins[n].pocket.length ? vw.addModel(p[1], 'pdb') : null, lg: V.basins[n].lig.length ? vw.addModel(p[2], 'pdb') : null });
+      });
+      V3.built = V3.target;
+      paint();
+      vw.zoomTo({ model: V3.models[0].bb }); vw.render(); V3.view0 = vw.getView();
+    }
+    function viewerFailed(T, why) {
+      var host = $('bview3d'); host.textContent = '';
+      host.appendChild(el('div', { 'class': 'msg' }, why + (T.basins.some(function (b) { return b.img && (b.img.full || b.img.pocket); }) ? ' The static renders are shown on the basin cards below.' : '')));
+      Array.prototype.slice.call($('bcards').children).forEach(function (c) { (c._imgs || []).forEach(function (im) { if (!im.parentNode) c.insertBefore(im, c.children[2] || null); }); });
+    }
+    function view3d(T) {
+      var box = $('bviewbox');
+      if (!T.viewer) { box.hidden = true; return; }
+      box.hidden = false; V3.target = bt; V3.built = null;
+      V3.shown = T.viewer.basins.length > 1 ? [0, 1] : [0];
+      if (T.viewer.basins.length < 2) V3.colour = 'whole'; else if (V3.colour === 'whole' && !V3.userColour) V3.colour = 'moved';
+      buildViewerUi(T);
+      var host = $('bview3d'), want = bt;
+      function go() {
+        load3d(function (err) {
+          if (want !== bt) return;
+          if (err) { viewerFailed(T, 'The 3-D viewer could not load 3Dmol.js from cdnjs.cloudflare.com (is the page offline?).'); return; }
+          if (!V3.viewer) {
+            host.textContent = '';
+            V3.viewer = window.$3Dmol.createViewer(host, { backgroundColor: cssHex('var(--sunken)') });
+            if (window.ResizeObserver) new ResizeObserver(function () { if (V3.viewer) { V3.viewer.resize(); V3.viewer.render(); } }).observe(host);
+            var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+            if (mq && mq.addEventListener) mq.addEventListener('change', paint);
+            new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+          }
+          try { buildModels(T); } catch (e2) { viewerFailed(T, 'The 3-D viewer failed (' + e2.message + ').'); }
+        });
+      }
+      if (V3.seen || !window.IntersectionObserver) { V3.seen = true; go(); return; }
+      var io = new IntersectionObserver(function (es) { if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); V3.seen = true; go(); } }, { rootMargin: '300px' });
+      io.observe(box);
+    }
+    function focusBasin(n) {
+      V3.shown = n === 0 ? [0] : [0, n]; if (V3.refreshUi) V3.refreshUi(); paint();
+      $('bviewbox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
     function render() {
       var T = BT[bt], host = $('btargets'); host.textContent = '';
       names.forEach(function (n) {
@@ -1478,8 +1961,11 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         var c = el('div', { 'class': 'bcard' }), ttl = el('div', { 'class': 'ttl' }); ttl.appendChild(swatch(bi));
         ttl.appendChild(document.createTextNode('Basin ' + (bi + 1) + ' · ' + (100 * b.pop).toFixed(b.pop < 0.01 ? 2 : 1) + '% of the model'));
         c.appendChild(ttl);
-        if (b.img.full) c.appendChild(el('img', { src: b.img.full, alt: 'Representative structure of basin ' + (bi + 1) + ' of ' + bt, loading: 'lazy' }));
-        if (b.img.pocket) c.appendChild(el('img', { src: b.img.pocket, alt: 'Ligand pocket of basin ' + (bi + 1) + ' of ' + bt, loading: 'lazy' }));
+        if (T.viewer) { var vb = el('button', { type: 'button', 'class': 'cardbtn' }, bi === 0 ? 'Show in 3-D' : 'Compare with basin 1 in 3-D'); vb.addEventListener('click', function () { focusBasin(bi); }); c.appendChild(vb); }
+        c._imgs = [];
+        if (b.img.full) c._imgs.push(el('img', { src: b.img.full, alt: 'Representative structure of basin ' + (bi + 1) + ' of ' + bt, loading: 'lazy' }));
+        if (b.img.pocket) c._imgs.push(el('img', { src: b.img.pocket, alt: 'Ligand pocket of basin ' + (bi + 1) + ' of ' + bt, loading: 'lazy' }));
+        if (!T.viewer) c._imgs.forEach(function (im) { c.appendChild(im); });
         var gq = b.geo || {}, s;
         if (bi === 0) s = 'Reference for the other basins.' + (gq.pocket_residues ? ' ' + gq.pocket_residues.length + ' residues within 4.5 Å of the ligand.' : '');
         else if (gq.core_atoms) {
@@ -1492,6 +1978,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         if (b.hot && b.hot.length) c.appendChild(el('p', { 'class': 'small muted' }, 'Residues most often among the two worst Lennard-Jones contacts: ' + b.hot.map(function (x) { return x[0] + ' (' + Math.round(100 * x[1]) + '%)'; }).join(', ') + '.'));
         cards.appendChild(c);
       });
+      try { view3d(T); } catch (err) { viewerFailed(T, 'The 3-D viewer failed (' + err.message + ').'); }
       // histograms
       var key = $('bkey'); key.textContent = '';
       T.basins.forEach(function (b, bi) { var sp = el('span'); sp.appendChild(swatch(bi)); sp.appendChild(document.createTextNode('Basin ' + (bi + 1))); key.appendChild(sp); });

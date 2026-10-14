@@ -8,6 +8,9 @@ Three stages, each reading the previous one's files under ``--work``:
               walker), one representative and a random subset per basin; writes
               ``selection.json`` and the job list for ``amber_energy.py``.
 ``render``    PyMOL images of the representatives (default env).
+``export3d``  aligned backbone, pocket and ligand coordinates of each basin's representative for the page's
+              interactive viewer (``structures3d.json``); assemble puts them in basins.json; the static images stay as the fallback.
+``merge3d``   the same data added to an existing basins.json (when only the viewer needs refreshing).
 ``assemble``  ``basins.json`` for the page: maps, images, reweighted energy samples.
 
 The energies come from ``amber_energy.py`` (``conformix`` env) run on ``jobs.json`` between
@@ -221,11 +224,24 @@ def _ca_index(npz: Path) -> tuple[np.ndarray, np.ndarray]:
 PROTEIN_RES = frozenset("ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL".split())
 
 
+#: Dumps rebuilt from each live cell's state.pt after the 12 Oct checkpoint prune removed the originals
+#: (<REGENERATED>/<target>/<method>/checkpoints/step_N/structures/, same layout and walker keys as the originals).
+REGENERATED = Path(__file__).resolve().parents[2] / "outputs/analysis/basin_structures/regenerated"
+
+
 def dumped_structures(cell_dir: Path) -> list[Path]:
     out = []
     for d in sorted((cell_dir / "checkpoints").glob("step_*/structures/all_walkers.npz")):
         if re.fullmatch(r"step_\d+", d.parent.parent.name):
             out.append(d)
+    # regenerated dumps stand in for pruned steps of a live cell (never for an archived one, whose own dumps are intact)
+    if not any(str(a) in str(cell_dir.resolve()) for a in ARCHIVE_ROOTS):
+        have = {d.parent.parent.name for d in out}
+        regen = REGENERATED / cell_dir.parent.name / cell_dir.name / "checkpoints"
+        for d in sorted(regen.glob("step_*/structures/all_walkers.npz")):
+            if re.fullmatch(r"step_\d+", d.parent.parent.name) and d.parent.parent.name not in have:
+                out.append(d)
+        out.sort(key=lambda p: p.parent.parent.name)
     return out
 
 
@@ -467,6 +483,173 @@ def stage_render(args: argparse.Namespace) -> None:
     (args.work / "geometry.json").write_text(json.dumps(old))
 
 
+
+# ----------------------------------------------------------------------------- interactive viewer data
+BB_ATOMS = ("N", "CA", "C", "O")
+POCKET_A = 4.5
+QUANT = 100.0  # coordinates are stored as int16 hundredths of an Å
+NODATA = -32768
+
+
+def _read_basin_structure(cif: str) -> dict[str, Any]:
+    """Backbone, pocket-candidate side chains and ligand heavy atoms of one saved structure (Å, file frame)."""
+    import gemmi
+
+    st = gemmi.read_structure(cif)
+    res_meta: list[tuple[int, str, str]] = []
+    atoms: list[dict[str, tuple[float, str, np.ndarray]]] = []
+    lig: list[tuple[str, str, str, np.ndarray]] = []
+    for ch in st[0]:
+        for r in ch:
+            if r.name in PROTEIN_RES:
+                res_meta.append((int(r.seqid.num), r.name, ch.name))
+                atoms.append({a.name: (0.0, a.element.name, np.array([a.pos.x, a.pos.y, a.pos.z])) for a in r if a.element.name != "H"})
+            elif r.name not in ("HOH", "WAT"):
+                for a in r:
+                    if a.element.name != "H":
+                        lig.append((r.name, a.name, a.element.name, np.array([a.pos.x, a.pos.y, a.pos.z])))
+    bb = np.full((len(atoms), 4, 3), np.nan)
+    for i, d in enumerate(atoms):
+        for k, n in enumerate(BB_ATOMS):
+            if n in d:
+                bb[i, k] = d[n][2]
+    return {"res": res_meta, "atoms": atoms, "bb": bb, "lig": lig}
+
+
+def _kabsch(mob: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    mc, rc = mob.mean(0), ref.mean(0)
+    u, _, vt = np.linalg.svd((mob - mc).T @ (ref - rc))
+    d = np.sign(np.linalg.det(vt.T @ u.T))
+    rot = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+    return rot, rc - rot @ mc
+
+
+def superpose_outlier_rejecting(mob: np.ndarray, ref: np.ndarray, cycles: int = 8, cutoff: float = 2.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Rotation and translation of ``mob`` onto ``ref`` that settle on the part that does not move (atoms farther than cutoff x RMS are dropped each cycle)."""
+    keep = np.isfinite(mob).all(1) & np.isfinite(ref).all(1)
+    rot, tr = _kabsch(mob[keep], ref[keep])
+    for _ in range(cycles):
+        d = np.linalg.norm(mob @ rot.T + tr - ref, axis=1)
+        rms = float(np.sqrt(np.mean(d[keep] ** 2)))
+        new = keep & (d < max(cutoff * rms, 1e-6))
+        if new.sum() < 3 or (new == keep).all():
+            break
+        keep = new
+        rot, tr = _kabsch(mob[keep], ref[keep])
+    return rot, tr, keep
+
+
+def _expand_segments(text: str) -> list[int]:
+    """'98–100, 113' -> [98, 99, 100, 113]."""
+    out: list[int] = []
+    for part in (text or "").replace("–", "-").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        a, _, b = part.partition("-")
+        out += list(range(int(a), int(b or a) + 1))
+    return out
+
+
+def export_target_3d(e: dict[str, Any], geo_t: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Aligned, centred, int16-quantised coordinates of every basin's representative, for the page's 3-D viewer."""
+    import base64
+
+    structs = []
+    for b in e["basins"]:
+        cif = b["rep"]["cif"]
+        if not Path(cif).is_file():
+            return None
+        structs.append(_read_basin_structure(cif))
+    ref = structs[0]
+    n_res = len(ref["res"])
+    if any(len(s["res"]) != n_res for s in structs):
+        return None
+    ca_ref = ref["bb"][:, 1, :]
+    centre = np.nanmean(ca_ref, axis=0)
+    basins = []
+    for n, s in enumerate(structs):
+        rot = np.eye(3)
+        tr = np.zeros(3)
+        if n > 0:
+            rot, tr, _ = superpose_outlier_rejecting(s["bb"][:, 1, :], ca_ref)
+
+        def put(x: np.ndarray) -> np.ndarray:
+            return (x @ rot.T + tr) - centre
+
+        bb = put(s["bb"].reshape(-1, 3)).reshape(-1, 4, 3)
+        q = np.where(np.isfinite(bb), np.rint(bb * QUANT), NODATA).astype(np.int16)
+        lig = [(rn, an, el, put(xyz)) for rn, an, el, xyz in s["lig"]]
+        lig_xyz = np.array([x for *_, x in lig]) if lig else np.zeros((0, 3))
+        pocket = []
+        pocket_idx: list[int] = []
+        if len(lig_xyz):
+            for i, d in enumerate(s["atoms"]):
+                xyz = put(np.array([v[2] for v in d.values()]))
+                if (np.linalg.norm(xyz[:, None, :] - lig_xyz[None, :, :], axis=2) < POCKET_A).any():
+                    pocket_idx.append(i)
+                    for (an, v), x in zip(d.items(), xyz):
+                        if an not in BB_ATOMS:
+                            pocket.append([i, an, v[1], round(float(x[0]), 2), round(float(x[1]), 2), round(float(x[2]), 2)])
+        basins.append({
+            "bb": base64.b64encode(q.astype("<i2").tobytes()).decode(),
+            "pocket": pocket,
+            "pocket_res": pocket_idx,
+            "lig": [[rn, an, el, round(float(x[0]), 2), round(float(x[1]), 2), round(float(x[2]), 2)] for rn, an, el, x in lig],
+        })
+    resnum_to_idx = {}
+    for i, (num, _name, ch) in enumerate(ref["res"]):
+        resnum_to_idx.setdefault(num, []).append(i)
+    moved = []
+    for n in range(len(structs)):
+        txt = ((geo_t or {}).get("basins") or [{}] * len(structs))[n].get("moved", "") if geo_t else ""
+        idx = sorted({i for num in _expand_segments(txt) for i in resnum_to_idx.get(num, [])})
+        moved.append(idx)
+    return {"res": [[num, name, ch] for num, name, ch in ref["res"]], "basins": basins, "moved": moved, "has_ligand": bool(ref["lig"])}
+
+
+def stage_merge3d(args: argparse.Namespace) -> None:
+    """Add structures3d.json to an existing basins.json (backup kept), for targets whose basins match; the static renders stay as the viewer's fallback."""
+    path = args.work / "basins.json"
+    page = json.loads(path.read_text())
+    s3d = json.loads((args.work / "structures3d.json").read_text())
+    backup = args.work / "basins_before3d.json"
+    if not backup.is_file():
+        backup.write_text(path.read_text())
+    for t, v3 in s3d.items():
+        e = page["targets"].get(t)
+        if e is None or len(e["basins"]) != len(v3["basins"]):
+            print(f"  {t}: basins differ from the page ({len(v3['basins'])} vs {len(e['basins']) if e else 'none'}), kept the images")
+            continue
+        e["viewer"] = v3
+        if args.drop_images:
+            for b in e["basins"]:
+                b["img"] = {}
+        print(f"  {t}: viewer added")
+    buf = json.dumps(page, separators=(",", ":"))
+    path.write_text(buf)
+    print(f"wrote {path} ({len(buf) / 1e6:.2f} MB)")
+
+
+def stage_export3d(args: argparse.Namespace) -> None:
+    sel = json.loads((args.selection or args.work / "selection.json").read_text())
+    geo = json.loads((args.geometry or args.work / "geometry.json").read_text()) if (args.geometry or (args.work / "geometry.json").is_file()) else {}
+    out: dict[str, Any] = {}
+    for t, e in sel.items():
+        if args.targets and t not in args.targets:
+            continue
+        got = export_target_3d(e, geo.get(t))
+        if got is None:
+            print(f"  {t}: structure files missing, no 3-D data")
+            continue
+        out[t] = got
+        nb = sum(len(b["bb"]) + len(json.dumps(b["pocket"])) + len(json.dumps(b["lig"])) for b in got["basins"])
+        print(f"  {t}: {len(got['basins'])} basins, {len(got['res'])} residues, {nb / 1e3:.0f} kB")
+    path = args.work / "structures3d.json"
+    path.write_text(json.dumps(out, separators=(",", ":")))
+    print(f"wrote {path} ({path.stat().st_size / 1e6:.2f} MB, {len(out)} targets)")
+
+
 # ----------------------------------------------------------------------------- assemble
 def stage_assemble(args: argparse.Namespace) -> None:
     sel = json.loads((args.work / "selection.json").read_text())
@@ -475,6 +658,8 @@ def stage_assemble(args: argparse.Namespace) -> None:
     geo = json.loads((args.work / "geometry.json").read_text()) if (args.work / "geometry.json").is_file() else {}
     energy = {r["id"]: r for r in json.loads((args.work / "energy.json").read_text())} if (args.work / "energy.json").is_file() else {}
     notes = json.loads(args.notes.read_text()) if args.notes and args.notes.is_file() else {}
+    s3d_path = args.work / "structures3d.json"
+    s3d = json.loads(s3d_path.read_text()) if s3d_path.is_file() else {}
     out: dict[str, Any] = {"targets": {}, "moved_A": MOVED_A, "n_energy": N_ENERGY}
     for t, e in sel.items():
         tb = []
@@ -517,6 +702,10 @@ def stage_assemble(args: argparse.Namespace) -> None:
             "drift": e.get("drift", {}), "archived": e.get("archived", []),
             "has_ligand": bool((geo.get(t) or {}).get("has_ligand")), "basins": tb, "note": notes.get(t, ""),
         }
+        v3 = s3d.get(t)
+        if v3 and len(v3["basins"]) == len(tb):
+            # the interactive viewer replaces the static renders on the page; they stay in the data as its fallback
+            out["targets"][t]["viewer"] = v3
     buf = io.StringIO()
     json.dump(out, buf, separators=(",", ":"))
     (args.work / "basins.json").write_text(buf.getvalue())
@@ -525,14 +714,17 @@ def stage_assemble(args: argparse.Namespace) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["select", "render", "drift", "assemble"])
+    ap.add_argument("stage", choices=["select", "render", "drift", "export3d", "merge3d", "assemble"])
     ap.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
     ap.add_argument("--work", type=Path, default=Path("outputs/analysis/basin_structures"))
     ap.add_argument("--set", default="af3", help="run-set key whose cells are read")
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--notes", type=Path, default=Path(__file__).with_name("basin_notes.json"))
+    ap.add_argument("--drop-images", action="store_true", help="merge3d: drop the static renders of targets that got a viewer (keeps the page under its size limit)")
+    ap.add_argument("--selection", type=Path, default=None, help="export3d: selection file other than <work>/selection.json")
+    ap.add_argument("--geometry", type=Path, default=None, help="export3d: geometry file other than <work>/geometry.json")
     args = ap.parse_args()
-    {"select": stage_select, "render": stage_render, "drift": stage_drift, "assemble": stage_assemble}[args.stage](args)
+    {"select": stage_select, "render": stage_render, "drift": stage_drift, "export3d": stage_export3d, "merge3d": stage_merge3d, "assemble": stage_assemble}[args.stage](args)
 
 
 if __name__ == "__main__":

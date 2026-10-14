@@ -260,6 +260,8 @@ def study_texts(
         )
 
     s3text: list[str] = []
+    if not st.get("rnp"):  # the set has no Runs N' Poses cells (no rnp_root): Study 3 is not written
+        return s2text, s3text, range_txt
     live = rnp.get(focus) or {}
     a, b = live.get("rnp_8a3a_kyr"), live.get("rnp_8c3u_t9c")
     rnp_state = st.get("rnp", {})
@@ -293,16 +295,17 @@ def study_texts(
     if cj.get("exists"):
         rnd = cj.get("round")
         s3text.append(
-            "8cjg / UV3 is 7-bromotryptophan in a flavoprotein, released on 14 Jun 2023, after the Boltz-2 cutoff. Its SuCOS-pocket similarity to the "
+            "8cjg / UV3 is 7-bromotryptophan in a flavoprotein, released on 14 Jun 2023, after the Boltz-2 cutoff. Its Runs N' Poses similarity to the "
             "training set is 0, no training system has a similar ligand, and Boltz-2's top-ranked pose is correct (ligand RMSD 1.09 Å, LDDT-PLI 0.81). "
-            "It runs on a wrap allocation, not Slurm: Composite MetaD with 148 walkers on a 137-rung tilt ladder (1.3 nat per rung to shift -0.2; "
+            "It runs Composite MetaD with 148 walkers on a 137-rung tilt ladder (1.3 nat per rung to shift -0.2; "
             "the 1 nat recipe would need 157 rungs, more than there are walkers), "
             + (f"at round {rnd}." if rnd is not None else "started.")
         )
         s3text.append(
-            "8cjg biases the position-blind SuCOS-pocket shape against RMSD. Its reference set is four FAD and NADP systems, and the protein-frame "
-            "similarity reads 0.000 on the crystal pose but 0.16 with the ligand moved onto the site of either FAD-bound reference, 25 to 26 Å away, "
-            "so that version only detects the cofactor site."
+            "8cjg biases the paper's headline score, pocket coverage times shape-aligned SuCOS, computed exactly on each walker's ligand, against RMSD. "
+            "Its reference set is four FAD and NADP systems: on the crystal pose the shape-aligned SuCOS to them is 0.41 to 0.42 and the pocket coverage "
+            "0 (FAD) or 0.18 (NADP), so the crystal pose itself scores at most 0.08 on this axis; a walker scores higher only by moving the ligand "
+            "toward the cofactor site."
         )
     return s2text, s3text, range_txt
 
@@ -327,6 +330,52 @@ def set_meta(rs: RunSet, st: dict[str, Any], conv_status: str) -> dict[str, Any]
         roots=list(rs.ablation_roots), rnp_root=rs.rnp_root, convergence=conv_status,
     )
     return meta
+
+
+def lambda_plan() -> dict[str, Any]:
+    """Cells planned for Lambda (lambda/manifest.json + plan.json, written by scripts/lambda/); empty if absent."""
+    root = Path(__file__).resolve().parents[2] / "lambda"
+    try:
+        manifest = json.loads((root / "manifest.json").read_text())["cells"]
+        plan = json.loads((root / "plan.json").read_text())
+    except (OSError, ValueError, KeyError):
+        return {}
+    placed = {c["id"]: (h["label"], c["gpu"]) for h in plan["hosts"] for c in h["cells"]}
+    cells = []
+    for c in manifest:
+        host = placed.get(c["id"])
+        cells.append({
+            "id": c["id"], "set": {"ablation_5x11_af3": "af3", "ablation_5x11_af3_nofreeze": "af3_nofreeze"}.get(c["id"].split("/")[0]),
+            "target": c["target"], "method": c["id"].rsplit("/", 1)[1], "model": c.get("model_id") or "boltz2",
+            "mem_gib": c.get("mem_gib"), "wave": 1 if host else 2,
+            "host": f"{host[0]} · GPU {host[1]}" if host else None,
+        })
+    # What is running on Lambda right now (scripts/lambda/fleet_status.py; host labels only, no addresses).
+    live: dict[str, dict[str, Any]] = {}
+    updated = None
+    try:
+        rj = json.loads((root / "running.json").read_text())
+        updated = rj.get("updated")
+        live = {c["id"]: c for c in rj.get("cells", []) if c.get("alive")}
+    except (OSError, ValueError):
+        pass
+    for c in cells:
+        r = live.get(c["id"])
+        if r:
+            c["running"] = {"host": r["host"], "gpu": r["gpu_name"].replace("NVIDIA ", ""), "gpu_short": r["gpu_short"],
+                            "mem_used_gib": round(r["mem_used_mib"] / 1024, 1), "mem_total_gib": round(r["mem_total_mib"] / 1024),
+                            "util": r["util"], "round": r["checkpoint_round"],
+                            "live_round": r.get("live_round"), "rounds_per_h": r.get("rounds_per_h")}
+    # Instances: label, GPU and the ssh login line (no keys), so a later session can find them again.
+    hosts = []
+    try:
+        for label, h in json.loads((root / "hosts.json").read_text()).items():
+            cur = next((cid for cid, r in live.items() if r["host"] == label), None)
+            hosts.append({"label": label, "gpu": h["gpu_short"], "ssh": f"ssh ubuntu@{h['ip']}", "cell": cur.split("/", 1)[1] if cur else None})
+    except (OSError, ValueError):
+        pass
+    return {"fleet": ", ".join(f"{h['label']} ({len(h['cells'])} cells)" for h in plan["hosts"]), "running_updated": updated, "cells": cells,
+            "hosts": hosts, "key": "Torch Compute (private key: ~/.ssh/id_ed25519_lambda on Torch)", "fs": "/lambda/nfs/tps-cofolding-project"}
 
 
 def build_data(
@@ -408,6 +457,7 @@ def build_data(
         "s2text": s2text,
         "s3text": s3text,
         "risks": RISKS,
+        "lambda": lambda_plan(),
     }
     return finite_tree(data)
 

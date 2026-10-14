@@ -71,17 +71,17 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
 def test_shipped_config_lists_run_set_3_only():
     """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["af3", "of3_vanilla"]
-    af3, vanilla = sets
-    # The vanilla OpenFold3 twins of the ConforNet cells: same targets, no ConforNet affine.
-    assert vanilla.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
-    assert vanilla.cell_job_pattern == "ab_{target}_{method}_vanilla" and vanilla.rnp_root is None
+    assert [s.key for s in sets] == ["af3", "af3_nofreeze", "af3_cn1"]
+    af3, _, cn1 = sets
+    # ConforNet network 1 (the pair's inward-facing steer) on the six ConforNet targets, queued as ab_{target}_{method}_cn1.
+    assert cn1.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+    assert cn1.cell_job_pattern == "ab_{target}_{method}_cn1" and cn1.rnp_root is None
     assert af3.targets == ()
     # Set 3 runs from the worktree until the branch lands, so its root is listed
     # both under the main checkout and as the worktree's absolute path.
     assert "outputs/ablation_5x11_af3" in af3.ablation_roots
     assert all(r.endswith("outputs/ablation_5x11_af3") for r in af3.ablation_roots)
-    assert af3.rnp_root.endswith("outputs/rnp_duality_af3")
+    assert af3.rnp_root.endswith("outputs/rnp_duality_af3_exact")  # the exact-score reruns (14 Oct 2026)
     assert af3.sampler
     archived = json.loads(DEFAULT_RUN_SETS.with_name("run_sets_archived.json").read_text())
     assert [s["key"] for s in archived["sets"]] == ["archive", "current"]
@@ -390,5 +390,26 @@ def test_added_boltz_target_follows_the_matrix_and_finds_its_campaigns():
     for t in EXTRA_BOLTZ_TARGETS:
         for m in METHODS:
             assert campaign_yaml_for(t, m).is_file(), (t, m)
-    assert set(EXTRA_BOLTZ_TARGETS) == {"p38_gg5", "p38_sb2_gg5", "p38_apo", "cryptic_swing", "cryptic_swing_s2"}
+    assert set(EXTRA_BOLTZ_TARGETS) == {"p38_gg5", "p38_sb2_gg5", "p38_apo"}
     assert campaign_yaml_for("mek1", "iid").name == "oneopes_mek1_fzc_iid.yaml"
+
+
+def test_campaign_config_flatten_and_derived():
+    from scripts.progress_report.campaign_config import derived, flatten
+
+    cfg = {
+        "bias": {"method": "opes_explore", "params": {"barrier": 40.0, "sigma_min": [0.03, 0.0007]}},
+        "study": {"fes": {"dump_grid_min": list(range(12))}},
+        "replicas": {"configs": [{"n_walkers": 37, "score_scale": 1.0}, {"n_walkers": 1, "score_scale": 0.99},
+                                 {"n_walkers": 1, "score_scale": 0.8, "multithermal_temp_max": 350.0}]},
+    }
+    flat = flatten(cfg)
+    assert flat["bias.method"] == "opes_explore" and flat["bias.params.barrier"] == "40"
+    assert flat["bias.params.sigma_min"] == "[0.03, 0.0007]"
+    assert flat["study.fes.dump_grid_min"] == "[12: 0 … 11]"
+    assert flat["replicas.configs[].count"] == "3"
+    assert flat["replicas.configs[].n_walkers"] == "1 … 37"
+    assert flat["replicas.configs[].multithermal_temp_max"] == "350 (2 unset)"
+    d = derived(cfg)
+    assert d == {"derived.rungs": "3", "derived.walkers_total": "39", "derived.walkers_rung0": "37",
+                 "derived.score_scale_span": "1 → 0.8"}

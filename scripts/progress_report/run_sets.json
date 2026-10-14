@@ -7,16 +7,15 @@
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
         "outputs/ablation_5x11_af3"
       ],
-      "rnp_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/rnp_duality_af3",
+      "rnp_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/rnp_duality_af3_exact",
       "sampler": "AF3 Algorithm 18 on both backends",
-      "note": "Every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3. The composite arms run tilt ladders (prefix_velocity, no gate, shift to -0.2, chosen by the pilot). Every RMSD is against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs). The badge of each cell in the status matrix shows the sampler its checkpoints record.",
+      "note": "Every arm on AF3 Algorithm 18, the same step on Boltz-2 and OpenFold3. The composite arms run tilt ladders (prefix_velocity, no gate, shift to -0.2, chosen by the pilot). Every RMSD is against the deposited structure with the proper superposition (ligand_rmsd_xtal; core-vs-segment state RMSDs). The badge of each cell in the status matrix shows the sampler its checkpoints record. The Runs N' Poses cells run on the paper's exact score (rdkit_exact, the RDKit calls of Runs N' Poses on each walker's ligand) since 14 Oct 2026; the earlier runs on the soft SuCOS approximation are kept on disk but not shown.",
       "log_dirs": [
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
       "job_name": "ablation_5x11_af3",
       "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
       "cell_job_pattern": "ab_{target}_{method}_tilt",
-      "rnp_job_pattern": "{name}_tilt",
       "cell_overrides": {
         "1a9u/opes_metad": {
           "dir": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
@@ -27,18 +26,42 @@
           "job_name": "ablation_5x11_af3_nofreeze"
         }
       },
-      "override_note": "1a9u OPES MetaD and OPES Explore are read from the nofreeze rerun (same 40 kJ/mol barrier, occupancy gate off): the run set's own cells froze their bias at rounds 35 and 33, their walkers left the i.i.d. basin for good, and their surfaces carry no weight in it (ESS 20 and 8)."
+      "override_note": "1a9u OPES MetaD and OPES Explore are read from the nofreeze rerun (same 40 kJ/mol barrier, occupancy gate off): the run set's own cells froze their bias at rounds 35 and 33, their walkers left the i.i.d. basin for good, and their surfaces carry no weight in it (ESS 20 and 8).",
+      "rnp_job_pattern": "{name}_exact"
     },
     {
-      "key": "of3_vanilla",
-      "label": "Vanilla OpenFold3 twins",
+      "key": "af3_nofreeze",
+      "label": "1a9u OPES without the occupancy freeze",
       "ablation_roots": [
-        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_of3_vanilla",
-        "outputs/ablation_5x11_af3_of3_vanilla"
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_nofreeze",
+        "outputs/ablation_5x11_af3_nofreeze"
       ],
       "rnp_root": null,
-      "sampler": "AF3 Algorithm 18",
-      "note": "The six ConforNet targets on vanilla OpenFold3 (model of3p, no ConforNet affine), from the same campaign files as the ConforNet cells: same CVs, reference states and tilt ladders. Submitted on 4 Oct. Compare each surface with the same target in run set 3.",
+      "sampler": "AF3 Algorithm 18 on Boltz-2",
+      "note": "The two 1a9u OPES cells of run set 3 (OPES MetaD and OPES Explore) restarted from scratch with the bias kept updating to the end: the occupancy gate froze their bias at rounds 35 and 33 and the frozen runs never crossed. Only these two arms are run here; the other three show as not started because they are not part of this set. OPES MetaD runs by hand in the wrap allocation (a continuation job waits behind it); OPES Explore is queued.",
+      "targets": [
+        "1a9u"
+      ],
+      "log_dirs": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
+      ],
+      "job_name": "ablation_5x11_af3_nofreeze",
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_nofreeze",
+      "log_heartbeats": {
+        "1a9u/opes_metad": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/rnp_8cjg/wrap_1a9u_nofreeze.log"
+      },
+      "composite": false
+    },
+    {
+      "key": "af3_cn1",
+      "label": "ConforNet network 1 (inward-facing steer)",
+      "ablation_roots": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/confornet_pair1_af3",
+        "outputs/confornet_pair1_af3"
+      ],
+      "rnp_root": null,
+      "sampler": "AF3 Algorithm 18 on OpenFold3, ConforNet network 1",
+      "note": "The second network of the PF0708 ConforNet pair (the inward-facing steer, of3p_confornet_pf0708_1) on the six ConforNet targets, sampled with 0 trunk recycles as the pair was trained. Same campaign layout as run set 3, whose cells use network 0 (the outward-facing steer). Only i.i.d. and OPES MetaD were submitted (lowest priority); the OPES Explore and composite arms are not part of this set yet.",
       "targets": [
         "PF0708",
         "OCC_13226",
@@ -47,12 +70,14 @@
         "mdfA",
         "ptsG"
       ],
-      "of3p_label": "vanilla OpenFold3",
       "log_dirs": [
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
-      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3_of3_vanilla",
-      "cell_job_pattern": "ab_{target}_{method}_vanilla"
+      "job_name": "",
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/confornet_pair1_af3",
+      "cell_job_pattern": "ab_{target}_{method}_cn1",
+      "of3p_label": "ConforNet network 1",
+      "composite": false
     }
   ]
 }

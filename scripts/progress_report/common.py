@@ -25,7 +25,7 @@ BOLTZ_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic")
 OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
 #: Boltz-2 targets added after the 5 x 11 matrix was laid out. They follow the matrix targets in TARGETS so the
 #: array indices of the matrix cells do not move; their campaigns live outside ``ablation_5x11``.
-EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5", "p38_apo", "cryptic_swing", "cryptic_swing_s2")
+EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5", "p38_apo")
 EXTRA_CAMPAIGNS = {
     **{t: f"data/campaigns/studies/twosite/oneopes_twosite_{t}_{{suffix}}.yaml" for t in ("p38_gg5", "p38_sb2_gg5", "p38_apo")},
     **{t: f"data/campaigns/studies/cryptic_swing/oneopes_{t}_{{suffix}}.yaml" for t in ("cryptic_swing", "cryptic_swing_s2")},
@@ -69,6 +69,11 @@ class RunSet:
     targets: tuple[str, ...] = ()
     #: Name of the OpenFold3 model in this set's status matrix (default "OpenFold3 ConforNet").
     of3p_label: str = ""
+    #: ``"target/method"`` -> a log with ``round N done`` lines, for cells that write no ``occupancy.json``
+    #: (OPES cells run without the occupancy gate); the last round and the log's age stand in for the heartbeat.
+    log_heartbeats: dict[str, str] = field(default_factory=dict)
+    #: False for a set with no composite arms: the composite estimators are computed for the last started set that has them.
+    composite: bool = True
     #: ``"target/method"`` -> ``{"dir": <cell directory, repo-relative or absolute>, "job_name": <launcher array name or None>}``:
     #: a cell read in place of the set's own (the page's counterpart of the paper's ``CELL_OVERRIDE``), e.g. the 1a9u
     #: OPES cells rerun without the occupancy freeze. ``override_note`` is shown with the surfaces of those targets.
@@ -128,6 +133,8 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 scope_labels=dict(item.get("scope_labels") or {}),
                 targets=tuple(str(t) for t in item.get("targets") or ()),
                 of3p_label=str(item.get("of3p_label", "")),
+                log_heartbeats=dict(item.get("log_heartbeats") or {}),
+                composite=bool(item.get("composite", True)),
                 cell_overrides=_cell_overrides(item.get("cell_overrides") or {}),
                 override_note=str(item.get("override_note", "")),
             )

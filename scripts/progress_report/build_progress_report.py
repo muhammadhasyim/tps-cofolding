@@ -251,7 +251,7 @@ def build(
         from scripts.progress_report import composite_fes
 
         comp = {}
-        focus = [rs for rs in run_sets if set_started(repo_root, rs)]
+        focus = [rs for rs in run_sets if rs.composite and set_started(repo_root, rs)]
         if focus and fes_raw:
             rs = focus[-1]
             comp = {"set": rs.key, "cells": composite_fes.compute(repo_root, rs, fes_raw, out_dir / "composite_cache", log=log)}
@@ -281,6 +281,11 @@ def build(
     data["twosite"] = _load_json(CODE_ROOT / "outputs/analysis/twosite/page.json", {"rows": []})
     # Why each target is in the study (shown above the basin notes).
     data["stories"] = _load_json(Path(__file__).with_name("target_stories.json"), {})
+    # Campaign settings of every cell, from the YAML its newest job was launched with.
+    log("== campaign configuration")
+    from scripts.progress_report import campaign_config
+
+    data["config"] = campaign_config.build(repo_root, run_sets, log=log)
     # Full-extent surfaces go to a file of their own, loaded by the page on demand (artifact size limit).
     full = assemble.split_full(data)
     (out_dir / assemble.FULL_PAGE_FILE).write_text(json.dumps(full, separators=(",", ":"), allow_nan=False))

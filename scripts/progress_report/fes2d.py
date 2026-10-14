@@ -160,6 +160,19 @@ def surface(cv: np.ndarray, w: np.ndarray, ex: np.ndarray, ey: np.ndarray, cap: 
 PAIR_NB = 64
 
 
+def _pair_rows(c: dict[str, Any], a: int, b: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Columns ``a`` and ``b`` and the weights of the rows where both exist.
+
+    A cell resumed with extra dump CVs reads NaN in those columns for the rounds before the resume (the CV was not
+    computed then), so a pair that includes one uses only the rounds after it.
+    """
+    x, y, w = c["cv_all"][:, a], c["cv_all"][:, b], c["w"]
+    ok = np.isfinite(x) & np.isfinite(y)
+    return (x, y, w) if ok.all() else (x[ok], y[ok], w[ok])
+
+
+
+
 def _pack16(a: np.ndarray, scale: float) -> str:
     """``a[y, x]`` -> zlib + base64 of little-endian uint16 (value / scale), 65535 = no value."""
     import base64
@@ -188,11 +201,19 @@ def pair_surfaces(in_set: dict[str, dict[str, Any]], names: list[str]) -> dict[s
             views: dict[str, Any] = {}
             for vname in ("basin", "full"):
                 if vname == "basin":
-                    lo = np.array([min(wquant(c["cv_all"][:, i], c["w"], 0.002) for c in cells.values()) for i in (a, b)])
-                    hi = np.array([max(wquant(c["cv_all"][:, i], c["w"], 0.998) for c in cells.values()) for i in (a, b)])
+                    rows = {m: _pair_rows(c, a, b) for m, c in cells.items()}
+                    rows = {m: r for m, r in rows.items() if len(r[2]) >= 50}
+                    if not rows:
+                        continue
+                    lo = np.array([min(wquant(r[j], r[2], 0.002) for r in rows.values()) for j in (0, 1)])
+                    hi = np.array([max(wquant(r[j], r[2], 0.998) for r in rows.values()) for j in (0, 1)])
                     pad = 0.08 * (hi - lo)
                 else:
-                    allcv = np.concatenate([c["cv_all"][:, [a, b]] for c in cells.values()])
+                    rows = {m: _pair_rows(c, a, b) for m, c in cells.items()}
+                    rows = {m: r for m, r in rows.items() if len(r[2]) >= 50}
+                    if not rows:
+                        continue
+                    allcv = np.concatenate([np.c_[r[0], r[1]] for r in rows.values()])
                     lo, hi = np.quantile(allcv, FULL_Q, axis=0), np.quantile(allcv, 1 - FULL_Q, axis=0)
                     pad = FULL_PAD * (hi - lo)
                 lo, hi = lo - pad, hi + pad
@@ -201,7 +222,9 @@ def pair_surfaces(in_set: dict[str, dict[str, Any]], names: list[str]) -> dict[s
                 ex, ey = np.linspace(lo[0], hi[0], PAIR_NB + 1), np.linspace(lo[1], hi[1], PAIR_NB + 1)
                 vc: dict[str, Any] = {}
                 for m, c in cells.items():
-                    x, y, w = c["cv_all"][:, a], c["cv_all"][:, b], c["w"]
+                    if m not in rows:
+                        continue
+                    x, y, w = rows[m]
                     h, _, _ = np.histogram2d(x, y, bins=[ex, ey], weights=w)
                     h2, _, _ = np.histogram2d(x, y, bins=[ex, ey], weights=w * w)
                     with np.errstate(divide="ignore", invalid="ignore"):
