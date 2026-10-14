@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import EXACT_SUCOS_NAMES as PAPER_SUCOS_CV_NAMES
 from tps_cofolding.backends.boltz.cv_geometric import (
     _residue_index_for_masked_points,
     native_contacts_q_from_coords,
@@ -85,6 +86,13 @@ SINGLE_CV_NAMES: list[str] = [
     "sucos_pocket_shape",
     "sucos_pocket_qcov",
     "sucos_pocket_ref",
+    # The paper's exact Runs N' Poses score (tps_cofolding.physics.cv.rdkit_exact), walker-level maxima.
+    "sucos_shape_pocket_qcov",
+    "sucos_protein_pocket_qcov",
+    "sucos_shape",
+    "sucos_protein",
+    "pocket_qcov",
+    "sucos_ref",
     "ligand_rmsd_xtal",
     "lddt_pli_xtal",
     "ligand_rmsd_site2_xtal",
@@ -569,7 +577,7 @@ def make_cv_function(
             f"CV {cv_type!r} was retired; use {RETIRED_CV_NAMES[cv_type]} with "
             "study.sucos.bundle (scripts/build_sucos_reference_bundle.py)",
         )
-    if cv_type.startswith(("amaro_", "sucos_pocket_")) or cv_type.endswith("_xtal"):
+    if cv_type.startswith(("amaro_", "sucos_pocket_")) or cv_type.endswith("_xtal") or cv_type in PAPER_SUCOS_CV_NAMES:
         raise ValueError(
             f"CV {cv_type!r} needs the sampler session's atom chemistry; it is "
             "built by tps_cofolding.physics.cv.session_cvs through the study CV "

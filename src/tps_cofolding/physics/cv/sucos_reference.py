@@ -51,13 +51,21 @@ __all__ = [
     "ccd_mol",
     "load_bundle",
     "ligand_features",
+    "rdkit_ligand_block",
     "read_system",
+    "reference_ligands",
+    "require_rdkit_blocks",
     "save_bundle",
     "structure_refined_alignment",
     "sucos_tensors_for_live_table",
+    "upgrade_bundle",
 ]
 
-BUNDLE_VERSION = 1
+#: 2 (14 Oct 2026): every ligand also carries an ``rdkit`` block (atom names and coordinates in
+#: CCD atom order plus :class:`~tps_cofolding.physics.cv.rdkit_exact.mol_prep.MolStatic`), which the
+#: exact Runs N' Poses score needs. Version-1 bundles still load for the soft CV; see :func:`upgrade_bundle`.
+BUNDLE_VERSION = 2
+_READABLE_VERSIONS = (1, 2)
 # Runs N' Poses PHARMACOPHORE_FEATURES (similarity_scoring.py L66-75).
 FEATURE_FAMILIES = (
     "Donor", "Acceptor", "NegIonizable", "PosIonizable",
@@ -473,7 +481,9 @@ def build_reference_entry(
         "release_date": release_date,
         "ligand_code": ligand.code,
         "ligand_elements": [ligand.elements[i] for i in heavy],
+        "ligand_atom_names": [ligand.names[i] for i in heavy],
         "ligand_xyz": ligand.xyz[heavy].tolist(),
+        "rdkit": rdkit_ligand_block(mol),
         "features": feat_pos,
         "covered_query_residues": covered,
         "frame_pairs": frame,
@@ -493,12 +503,113 @@ def query_ligand_definition(code: str) -> dict[str, Any]:
     AllChem.EmbedMolecule(embedded, randomSeed=0xF00D)
     embedded = Chem.RemoveHs(embedded)
     names = [a.GetProp("_Name") for a in mol.GetAtoms()]
+    from tps_cofolding.physics.cv.rdkit_exact.mol_prep import mol_static  # noqa: PLC0415
+
     return {
         "code": code.upper(),
         "atom_names": names,
         "elements": [a.GetSymbol().upper() for a in mol.GetAtoms()],
         "features": [[fam, atoms, w] for fam, atoms, w in ligand_features(embedded)],
+        # Inputs of the exact score (graph, Crippen, pharmacophores), in the same (CCD) atom order as ``atom_names``.
+        "molblock": Chem.MolToMolBlock(embedded),
+        "static": mol_static(embedded).to_json(),
     }
+
+
+def rdkit_ligand_block(mol: Any) -> dict[str, Any]:
+    """The exact-score inputs of a placed ligand: the molecule (mol block), CCD-ordered names and coordinates, its static data."""
+    from rdkit import Chem  # noqa: PLC0415
+
+    from tps_cofolding.physics.cv.rdkit_exact.mol_prep import mol_static  # noqa: PLC0415
+
+    return {
+        "atom_names": [a.GetProp("_Name") for a in mol.GetAtoms()],
+        "xyz": np.asarray(mol.GetConformer().GetPositions(), dtype=float).tolist(),
+        "molblock": Chem.MolToMolBlock(mol),
+        "static": mol_static(mol).to_json(),
+    }
+
+
+def mol_from_rdkit_block(block: dict[str, Any]) -> Any:
+    """The RDKit molecule of an ``rdkit`` block, atoms named and checked against the stored static data."""
+    from rdkit import Chem  # noqa: PLC0415
+
+    from tps_cofolding.physics.cv.rdkit_exact.mol_prep import MolStatic, mol_static  # noqa: PLC0415
+
+    from rdkit.Geometry import Point3D  # noqa: PLC0415
+
+    mol = Chem.MolFromMolBlock(block["molblock"], removeHs=False)
+    if mol is None or mol.GetNumAtoms() != len(block["atom_names"]):
+        raise ValueError("rdkit block: mol block does not parse to the stored atom list")
+    for atom, name in zip(mol.GetAtoms(), block["atom_names"], strict=True):
+        atom.SetProp("_Name", str(name))
+    if "xyz" in block:  # the mol block carries 4-decimal coordinates; the pose is the full-precision array
+        conf = mol.GetConformer()
+        for i, p in enumerate(np.asarray(block["xyz"], dtype=float)):
+            conf.SetAtomPosition(i, Point3D(float(p[0]), float(p[1]), float(p[2])))
+    want = MolStatic.from_json(block["static"])
+    got = mol_static(mol)
+    if (got.atomic_num != want.atomic_num).any() or not np.allclose(got.crippen_logp, want.crippen_logp) or got.pubchem_features != want.pubchem_features:
+        raise ValueError("rdkit block: the molecule rebuilt from the mol block differs from the stored static data")
+    return mol
+
+
+def reference_ligands(system_id: str) -> tuple[list[ProteinChain], list[Ligand]]:
+    """Chains and ligands of a PLINDER-style system id read from the cached RCSB entry."""
+    pdb, _biounit, rec, lig = rnp_system_parts(system_id)
+    return read_system(entry_path(pdb), receptor_subchains=rec, ligand_subchains=lig)
+
+
+def require_rdkit_blocks(bundle: dict[str, Any], path: str | Path | None = None) -> None:
+    """Raise unless every ligand of ``bundle`` carries its ``rdkit`` block (bundle version >= 2)."""
+    q = bundle.get("query_ligand", {})
+    ok = "static" in q and "molblock" in q and all("molblock" in r.get("rdkit", {}) for r in bundle.get("references", []))
+    if not ok:
+        where = f" ({path})" if path else ""
+        raise ValueError(
+            f"bundle{where} predates the exact Runs N' Poses score; rebuild it with "
+            "`scripts/build_sucos_reference_bundle.py --upgrade <bundle>`",
+        )
+
+
+def upgrade_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Bring a version-1 bundle to version 2 in place: adds the ``rdkit`` blocks and nothing else.
+
+    The reference set, pocket coverage and frame pairs are left exactly as built (the running
+    cells depend on them); each reference ligand is re-read from the cached entry and matched by
+    its stored coordinates.
+    """
+    from tps_cofolding.physics.cv.rdkit_exact.mol_prep import mol_static  # noqa: PLC0415
+
+    q = bundle["query_ligand"]
+    if "static" not in q or "molblock" not in q:
+        fresh = query_ligand_definition(q["code"])
+        if fresh["atom_names"] != q["atom_names"]:
+            raise ValueError(f"query ligand {q['code']}: CCD atom order changed since the bundle was built")
+        q["static"], q["molblock"] = fresh["static"], fresh["molblock"]
+    else:  # static data follows the current mol_prep (cheap; the molecule is unchanged)
+        q["static"] = mol_static(mol_from_rdkit_block({"molblock": q["molblock"], "atom_names": q["atom_names"], "static": q["static"]})).to_json()
+    ligands: dict[str, list[Ligand]] = {}
+    for ref in bundle["references"]:
+        if "rdkit" in ref and "molblock" in ref["rdkit"]:
+            ref["rdkit"]["static"] = mol_static(mol_from_rdkit_block(ref["rdkit"])).to_json()
+            continue
+        sid, code = ref["id"].rsplit(":", 1)
+        if sid not in ligands:
+            ligands[sid] = reference_ligands(sid)[1]
+        stored = np.asarray(ref["ligand_xyz"], dtype=float)
+        match = None
+        for lig in ligands[sid]:
+            heavy = [i for i, e in enumerate(lig.elements) if e not in {"H", "D"}]
+            if lig.code == code and lig.xyz[heavy].shape == stored.shape and np.allclose(lig.xyz[heavy], stored, atol=1e-5):
+                match, heavy_idx = lig, heavy
+                break
+        if match is None:
+            raise ValueError(f"{ref['id']}: no ligand in the cached entry matches the stored coordinates")
+        ref["ligand_atom_names"] = [match.names[i] for i in heavy_idx]
+        ref["rdkit"] = rdkit_ligand_block(mol_with_coords(ccd_mol(code), match.names, match.xyz))
+    bundle["version"] = BUNDLE_VERSION
+    return bundle
 
 
 def save_bundle(path: str | Path, bundle: dict[str, Any]) -> Path:
@@ -510,8 +621,8 @@ def save_bundle(path: str | Path, bundle: dict[str, Any]) -> Path:
 
 def load_bundle(path: str | Path) -> dict[str, Any]:
     data = json.loads(Path(path).read_text())
-    if int(data.get("version", 0)) != BUNDLE_VERSION:
-        raise ValueError(f"{path}: bundle version {data.get('version')} != {BUNDLE_VERSION}")
+    if int(data.get("version", 0)) not in _READABLE_VERSIONS:
+        raise ValueError(f"{path}: bundle version {data.get('version')} not in {_READABLE_VERSIONS}")
     return data
 
 

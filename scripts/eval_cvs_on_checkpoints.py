@@ -51,6 +51,11 @@ if str(REPO / "src") not in sys.path:
 from tps_cofolding.physics.cv import amaro_energy as ae  # noqa: E402
 from tps_cofolding.physics.cv import sucos_reference as sr  # noqa: E402
 from tps_cofolding.physics.cv.live_atoms import LiveAtomTable  # noqa: E402
+from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import (  # noqa: E402
+    EXACT_PAIR_NAMES,
+    EXACT_SUCOS_NAMES,
+    ExactSucosRDKit,
+)
 from tps_cofolding.physics.cv.sucos_pocket import (  # noqa: E402
     SUCOS_CV_NAMES,
     SucosPocketEvaluator,
@@ -83,9 +88,10 @@ def _snapshot_table(cell: Path) -> tuple[LiveAtomTable, int]:
     raise FileNotFoundError(f"{cell}: no checkpoint structure snapshot with mmCIFs")
 
 
-def _sources(cell: Path, max_samples: int | None, seed: int):
+def _sources(cell: Path, max_samples: int | None, seed: int, last: int | None = None):
     """Yield ``(name, coords, meta)`` for each structure source of a cell."""
-    for npz in sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz")):
+    snaps = sorted(cell.glob("checkpoints/step_*/structures/all_walkers.npz"))
+    for npz in snaps[-last:] if last else snaps:
         z = np.load(npz)
         meta = {k: z[k] for k in ("replica_idx", "walker_idx", "mc_step", "score_scale", "log_path_weight")}
         # Snapshots written before the thermal preset carry neither.
@@ -121,9 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("cells", nargs="+", type=Path, help="ablation cell directories")
     ap.add_argument(
         "--cvs", nargs="+", required=True,
-        choices=list(ae.AMARO_POSTHOC_NAMES) + list(SUCOS_CV_NAMES) + list(XTAL_CV_NAMES),
+        choices=list(ae.AMARO_POSTHOC_NAMES) + list(SUCOS_CV_NAMES) + list(EXACT_SUCOS_NAMES) + list(XTAL_CV_NAMES),
+        help="sucos_pocket_*: the soft GPU CV; sucos_shape_pocket_qcov etc.: the paper's exact score through RDKit on the CPU",
     )
-    ap.add_argument("--sucos-bundle", type=Path, help="bundle for sucos_* CVs")
+    ap.add_argument("--sucos-bundle", type=Path, help="bundle for sucos_* CVs (version >= 2 for the exact ones)")
+    ap.add_argument("--exact-workers", type=int, default=None, help="CPU processes for the exact score (default: all cores)")
     ap.add_argument(
         "--xtal-reference", type=Path,
         help="reference.npz from scripts/build_xtal_reference.py, for *_xtal CVs",
@@ -133,14 +141,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-samples", type=int, default=None, help="subsample terminal ensembles")
     ap.add_argument("--hutchinson-probes", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--last", type=int, default=None, help="only the newest K checkpoint snapshots of each cell")
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     dev = torch.device(args.device)
     amaro_names = [n for n in args.cvs if n in ae.AMARO_POSTHOC_NAMES]
     sucos_names = [n for n in args.cvs if n in SUCOS_CV_NAMES]
+    exact_names = [n for n in args.cvs if n in EXACT_SUCOS_NAMES]
     xtal_names = [n for n in args.cvs if n in XTAL_CV_NAMES]
-    if sucos_names and args.sucos_bundle is None:
+    if (sucos_names or exact_names) and args.sucos_bundle is None:
         raise SystemExit("sucos_* CVs need --sucos-bundle")
     if xtal_names and args.xtal_reference is None:
         raise SystemExit("*_xtal CVs need --xtal-reference")
@@ -166,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         if sucos_names:
             query, refs = sr.sucos_tensors_for_live_table(sr.load_bundle(args.sucos_bundle), table)
             evaluators["sucos"] = SucosPocketEvaluator(query, refs, device=dev)
+        if exact_names:
+            evaluators["exact"] = ExactSucosRDKit(sr.load_bundle(args.sucos_bundle), table, workers=args.exact_workers)
         if xtal_names:
             xtal_ref = load_xtal_reference(args.xtal_reference)
             if xtal_ref.n_live > table.n_live:
@@ -175,15 +187,24 @@ def main(argv: list[str] | None = None) -> int:
                 )
             evaluators["xtal"] = XtalPoseEvaluator(xtal_ref, device=dev)
         logger.info("%s: %d live slots, CVs %s", cell, n_live, args.cvs)
-        for name, coords, meta in _sources(cell, args.max_samples, args.seed):
+        for name, coords, meta in _sources(cell, args.max_samples, args.seed, args.last):
             dest = out_dir / f"{name}.npz"
             if dest.is_file() and not args.overwrite:
                 logger.info("  %s exists, skipping", dest)
                 continue
             rows = meta.pop("_rows", np.arange(coords.shape[0]))
             cols: dict[str, list[np.ndarray]] = {n: [] for n in args.cvs}
+            pair_cols: dict[str, list[np.ndarray]] = {f"exact_pair_{n}": [] for n in EXACT_PAIR_NAMES} if exact_names else {}
             t0 = time.perf_counter()
             for s in range(0, len(rows), args.batch):
+                if "exact" in evaluators:
+                    vals = evaluators["exact"].evaluate(np.asarray(coords[rows[s : s + args.batch]], dtype=np.float64), need=exact_names)
+                    for n in exact_names:
+                        cols[n].append(vals[n])
+                    for n in EXACT_PAIR_NAMES:
+                        pair_cols[f"exact_pair_{n}"].append(vals["pairs"][n])
+                if not (amaro_names or sucos_names or xtal_names):
+                    continue
                 x = torch.as_tensor(np.asarray(coords[rows[s : s + args.batch]], dtype=np.float32), device=dev)
                 if "amaro" in evaluators:
                     vals = evaluators["amaro"].evaluate(x, need=amaro_names)
@@ -200,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
             elapsed = time.perf_counter() - t0
             out_dir.mkdir(exist_ok=True)
             arrays = {n: np.concatenate(v) for n, v in cols.items()}
+            arrays.update({n: np.concatenate(v) for n, v in pair_cols.items()})
             np.savez_compressed(dest, **arrays, **{k: np.asarray(v) for k, v in meta.items()})
             logger.info("  %s: %d structures in %.1fs -> %s", name, len(rows), elapsed, dest)
         manifest = {
@@ -208,7 +230,9 @@ def main(argv: list[str] | None = None) -> int:
             "amaro_checkpoint": str(ae.default_amaro_checkpoint()) if amaro_names else None,
             "amaro_checkpoint_md5": _md5(ae.default_amaro_checkpoint()) if amaro_names else None,
             "amaro_energy": "raw model output, kJ/mol (offset arbitrary, identical per target)",
-            "sucos_bundle": str(args.sucos_bundle) if sucos_names else None,
+            "sucos_bundle": str(args.sucos_bundle) if (sucos_names or exact_names) else None,
+            "exact_sucos_references": list(evaluators["exact"].ids) if "exact" in evaluators else None,
+            "exact_sucos_iters": list(evaluators["exact"].iters) if "exact" in evaluators else None,
             "xtal_reference": str(args.xtal_reference) if xtal_names else None,
             "hutchinson_probes": args.hutchinson_probes,
             "max_samples": args.max_samples,

@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 """Build the memorised-pose bundle for the SuCOS-pocket CV.
 
+    python scripts/build_sucos_reference_bundle.py --upgrade cache/sucos_refs/*/*.json
+        # add the exact-score ``rdkit`` blocks (bundle version 2) to existing bundles, references untouched
+
 Runs on the login node (fetches from RCSB). For a Runs N' Poses target the
 memory set is the top-K training systems by ``sucos_shape_pocket_qcov``
 released before the model's training cutoff (the neighbour table comes from
@@ -74,11 +77,28 @@ def _rnp_candidates(path: Path, cutoff: str) -> list[dict[str, str]]:
 
 
 def _load_reference(system_id: str) -> tuple[list[sr.ProteinChain], list[sr.Ligand]]:
-    pdb, _biounit, rec, lig = sr.rnp_system_parts(system_id)
-    return sr.read_system(sr.entry_path(pdb), receptor_subchains=rec, ligand_subchains=lig)
+    return sr.reference_ligands(system_id)
+
+
+def _upgrade(paths: list[Path]) -> int:
+    """``--upgrade``: add the exact-score ``rdkit`` blocks to existing bundles; a ``.v1.json`` copy is kept."""
+    for path in paths:
+        bundle = sr.load_bundle(path)
+        old = int(bundle.get("version", 0))
+        bundle = sr.upgrade_bundle(bundle)
+        if old < sr.BUNDLE_VERSION:
+            path.with_suffix(f".v{old}.json").write_text(path.read_text())
+        sr.save_bundle(path, bundle)
+        logger.info("upgraded %s: version %d -> %d, %d references", path, old, bundle["version"], len(bundle["references"]))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["--upgrade"]:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+        return _upgrade([Path(p) for p in argv[1:]])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--query-cif", type=Path, required=True,
                     help="mmCIF of the sampled system in live numbering (e.g. a structure dump)")

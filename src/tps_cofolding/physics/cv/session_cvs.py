@@ -17,14 +17,17 @@ import numpy as np
 import torch
 
 from tps_cofolding.physics.cv.amaro_energy import AMARO_CV_NAMES
+from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import EXACT_SUCOS_NAMES as PAPER_SUCOS_CV_NAMES
 from tps_cofolding.physics.cv.sucos_pocket import SUCOS_CV_NAMES
 from tps_cofolding.physics.cv.xtal_pose import XTAL_CV_NAMES, XTAL_SITE2_CV_NAMES
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["SESSION_CV_NAMES", "prebuilt_cv_fns_for_session", "session_cv_names"]
+__all__ = ["PAPER_SUCOS_CV_NAMES", "SESSION_CV_NAMES", "prebuilt_cv_fns_for_session", "session_cv_names"]
 
-SESSION_CV_NAMES: tuple[str, ...] = AMARO_CV_NAMES + SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES
+SESSION_CV_NAMES: tuple[str, ...] = (
+    AMARO_CV_NAMES + SUCOS_CV_NAMES + PAPER_SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES
+)
 
 
 def session_cv_names(names: Sequence[str]) -> list[str]:
@@ -130,6 +133,9 @@ def prebuilt_cv_fns_for_session(
     sucos_names = [n for n in wanted if n in SUCOS_CV_NAMES]
     if sucos_names:
         out.update(_sucos_fns(sucos_names, table, campaign_cfg, dev))
+    paper_names = [n for n in wanted if n in PAPER_SUCOS_CV_NAMES]
+    if paper_names:
+        out.update(_paper_sucos_fns(paper_names, table, campaign_cfg, dev))
     xtal_names = [n for n in wanted if n in XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES]
     if xtal_names:
         out.update(_xtal_fns(xtal_names, table, campaign_cfg, dev))
@@ -204,6 +210,56 @@ def _xtal_fns_for(
         names, device, path, int(ref.lig_idx.size), int(ref.perms.shape[0]), int(ref.site_idx.size),
     )
     return make_xtal_cv_functions(evaluator, names)
+
+
+def _sucos_bundle_path(names: list[str], campaign_cfg: dict[str, Any] | None) -> tuple[Any, dict[str, Any]]:
+    """``(path, study.sucos config)`` of the reference bundle the SuCOS CVs ``names`` read."""
+    from pathlib import Path  # noqa: PLC0415
+
+    study = (campaign_cfg or {}).get("study") or {}
+    cfg = dict(study.get("sucos") or {})
+    bundle_path = cfg.get("bundle")
+    if not bundle_path:
+        raise ValueError(
+            f"CVs {names} need study.sucos.bundle: a reference bundle from "
+            "scripts/build_sucos_reference_bundle.py",
+        )
+    path = Path(str(bundle_path))
+    if not path.is_absolute():
+        from tps_cofolding.paths import repo_root  # noqa: PLC0415
+
+        path = repo_root() / path
+    return path, cfg
+
+
+def _paper_sucos_fns(
+    names: list[str],
+    table: Any,
+    campaign_cfg: dict[str, Any] | None,
+    device: torch.device,
+) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
+    """The paper's exact Runs N' Poses score (``study.sucos.backend``: ``torch`` ports or ``rdkit`` on the CPU)."""
+    from tps_cofolding.physics.cv.rdkit_exact.session import (  # noqa: PLC0415
+        PaperSucosEvaluator,
+        make_paper_sucos_cv_functions,
+    )
+    from tps_cofolding.physics.cv.sucos_reference import load_bundle  # noqa: PLC0415
+
+    path, cfg = _sucos_bundle_path(names, campaign_cfg)
+    bundle = load_bundle(path)
+    evaluator = PaperSucosEvaluator(
+        bundle,
+        table,
+        backend=str(cfg.get("backend", "torch")),
+        max_preiters=int(cfg.get("max_preiters", 100)),
+        max_postiters=int(cfg.get("max_postiters", 100)),
+        workers=cfg.get("workers"),
+    )
+    logger.info(
+        "Runs N' Poses exact CVs %s (backend %s) on %s: bundle %s (model %s, cutoff %s), %d references",
+        names, evaluator.backend, device, path, bundle.get("model"), bundle.get("cutoff"), len(evaluator.ids),
+    )
+    return make_paper_sucos_cv_functions(evaluator, names)
 
 
 def _sucos_fns(

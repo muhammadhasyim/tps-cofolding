@@ -482,7 +482,9 @@ def _warn_cpu_oversubscription(n_replicas: int, n_walkers: int) -> None:
 
 def _sucos_bias_bundle_sha256(bias_cvs: Any, study: dict[str, Any]) -> str | None:
     """Content hash of ``study.sucos.bundle`` when a bias CV reads it."""
-    if not any(str(c).startswith("sucos_pocket_") for c in (bias_cvs or ())):
+    from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import EXACT_SUCOS_NAMES  # noqa: PLC0415
+
+    if not any(str(c).startswith("sucos_pocket_") or str(c) in EXACT_SUCOS_NAMES for c in (bias_cvs or ())):
         return None
     return _study_file_sha256((study.get("sucos") or {}).get("bundle"))
 
