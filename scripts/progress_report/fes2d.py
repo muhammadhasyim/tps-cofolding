@@ -303,6 +303,7 @@ def compute(
             entry["cells"].setdefault(set_key, {})[method] = {
                 "round": c["round"], "n": c["n"], "ess": round(c["ess"], 4),
                 "root": c["root"], "mtime": c["mtime"],
+                "cell_dir": c.get("cell_dir"),  # fes2d_unc re-reads the dump from here (an override is not <root>/<target>/<method>)
                 **surface(c["cv"], c["w"], *bins[set_key], CAP),
                 "full": surface(c["cv"], c["w"], *bins_full[set_key], np.inf),
             }
