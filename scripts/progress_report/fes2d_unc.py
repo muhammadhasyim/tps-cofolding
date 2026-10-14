@@ -84,8 +84,9 @@ def compute(
             ex = np.linspace(view["x"][0], view["x"][1], nb + 1)
             ey = np.linspace(view["y"][0], view["y"][1], nb + 1)
             for method, meta in methods.items():
+                cell_dir = Path(meta["cell_dir"]) if meta.get("cell_dir") else repo_root / meta["root"] / target / method
                 try:
-                    got = base.load(repo_root / meta["root"] / target / method, target, method)
+                    got = base.load(cell_dir, target, method)
                 except Exception as exc:  # noqa: BLE001
                     log(f"skip {meta['root']}/{target}/{method}: {type(exc).__name__}: {exc}")
                     got = None

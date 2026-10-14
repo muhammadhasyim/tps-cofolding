@@ -247,6 +247,7 @@ def compute(
                         got = None
                     if got is not None and (best is None or got["round"] > best["round"]):
                         got["root"] = root
+                        got["cell_dir"] = str(cdir)  # the directory itself: an override is not <root>/<target>/<method>
                         best = got
                 if best is not None:
                     cells[(rs.key, method)] = best
