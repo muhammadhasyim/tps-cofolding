@@ -117,48 +117,6 @@ def bias_cv_string_needs_topo_early(bias_cv_raw: str, list_posebusters_cvs: bool
     return False
 
 
-_FKC_NON_DIFFERENTIABLE_CVS: frozenset[str] = frozenset(
-    {
-        # Hard boolean thresholds — zero gradient almost everywhere.
-        "ca_contact_count",
-        "contact_order",
-        "clash_count",
-        "ramachandran_outlier",
-        # Step-function scoring; technically zero-gradient; numerically unstable
-        # for FKC autograd.
-        "lddt",
-        # Step-function native Q contacts.
-        "native_contacts",
-        # OpenMM / external engine calls — not autograd-compatible.
-        "openmm",
-        "openmm_energy",
-        "ligand_hbonds",
-        "pocket_plddt",
-        # AMARO NNP diagnostics: dump-only, never a bias direction.
-        "amaro_energy",
-        "amaro_force_sq",
-        "amaro_laplacian",
-        # Index of the dominant memorised pose: piecewise constant.
-        "sucos_pocket_ref",
-        # Thresholded distance agreement: zero gradient almost everywhere.
-        "lddt_pli_xtal",
-        "lddt_pli_site2_xtal",
-    }
-)
-"""CV types that are NOT autograd-differentiable and must not be used as FKC
-bias CVs (where ``nabla_x V`` is required for the drift correction)."""
-
-
-def cv_names_require_differentiable_for_fkc(cv_names: list[str]) -> list[str]:
-    """Return the subset of *cv_names* that are not differentiable.
-
-    An empty list means all requested CVs are safe to use with FKC steering.
-    A non-empty list means those CV names would break ``evaluate_with_grad``
-    and should trigger a hard error before starting a FKC+OPES campaign.
-    """
-    return [n for n in cv_names if n in _FKC_NON_DIFFERENTIABLE_CVS]
-
-
 def cv_names_require_topo_npz(cv_names: list[str]) -> bool:
     static = {
         "openmm",

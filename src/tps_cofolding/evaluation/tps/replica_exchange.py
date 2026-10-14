@@ -15,14 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import numpy as np
 import torch
 
-from tps_cofolding.evaluation.tps.fkc_steer import (
-    frozen_steer_tail,
-    resolve_steer_bias,
-    steer_target_ndim,
-)
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
-from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
-from tps_cofolding.evaluation.tps.opes_steer_rn import make_steer_cv_fn, opes_steer_log_rn
 from tps_cofolding.evaluation.tps.particle_gibbs import (
     csmc_replica_chunk_size,
     csmc_suffix_update_batch,
@@ -246,24 +239,6 @@ class ScaledExploreBias:
                 _as_bias_value_tensor(self.inner.evaluate(cv[i]), device=cv.device) * scale
                 for i in range(int(cv.shape[0]))
             ],
-        )
-
-    def evaluate_with_grad(
-        self,
-        coords: torch.Tensor,
-        cv_fn: Callable[[torch.Tensor], torch.Tensor],
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Delegate ``∇_x V`` to the unscaled inner CV kernel."""
-        inner = self.inner
-        fn = getattr(inner, "evaluate_with_grad", None)
-        if callable(fn):
-            return fn(coords, cv_fn)
-        kernel = getattr(inner, "kernel", None)
-        nested = getattr(kernel, "evaluate_with_grad", None)
-        if callable(nested):
-            return nested(coords, cv_fn)
-        raise ValueError(
-            "opes_steer_lambda > 0 requires a torch OPES bias with evaluate_with_grad",
         )
 
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
@@ -2620,7 +2595,6 @@ def _generate_suffix_local(
     mc_step: int | None = None,
     master_seed: int | None = None,
     step_eps_override: Sequence[torch.Tensor] | None = None,
-    guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
     replay: dict[str, Any] | None = None,
 ) -> TPSPath:
     """Chunked ``generate_suffix`` without distributed wrappers.
@@ -2646,9 +2620,7 @@ def _generate_suffix_local(
         suffix_kwargs: dict[str, Any] = {}
         if step_eps_override is not None:
             suffix_kwargs["step_eps_override"] = list(step_eps_override)
-        if guide_fn is not None:
-            suffix_kwargs["guide_fn"] = guide_fn
-        elif replay:
+        if replay:
             suffix_kwargs.update(replay)
         with row_rng_chunk_context(master_seed, mc_step, 0):
             return kernel.generate_suffix(
@@ -2693,9 +2665,7 @@ def _generate_suffix_local(
             chunk_kwargs["step_eps_override"] = [
                 eps[start:end] for eps in step_eps_override
             ]
-        if guide_fn is not None:
-            chunk_kwargs["guide_fn"] = guide_fn
-        elif replay:
+        if replay:
             chunk_kwargs.update(slice_replay(replay, start, end))
         with row_rng_chunk_context(master_seed, mc_step, start):
             chunks.append(
@@ -2722,7 +2692,6 @@ def _generate_suffix_chunked(
     mc_step: int | None = None,
     master_seed: int | None = None,
     step_eps_override: Sequence[torch.Tensor] | None = None,
-    guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
     replay: dict[str, Any] | None = None,
 ) -> TPSPath:
     """``generate_suffix`` in chunks of :func:`cross_replica_shoot_batch_cap`."""
@@ -2744,7 +2713,6 @@ def _generate_suffix_chunked(
             mc_step=step,
             master_seed=seed,
             step_eps_override=step_eps_override,
-            guide_fn=guide_fn,
             replay=replay,
         )
 
@@ -2757,7 +2725,6 @@ def _generate_suffix_chunked(
         mc_step=mc_step,
         master_seed=master_seed,
         step_eps_override=step_eps_override,
-        guide_fn=guide_fn,
         replay=replay,
     )
 
@@ -2822,222 +2789,6 @@ def _batched_pcn_step_eps_overrides(
     return overrides
 
 
-def _frozen_steer_tail(rep: ReplicaState, *, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-    """Committed ``pocket_plddt`` (last CV component), or zero if missing."""
-    return frozen_steer_tail(rep.cv_committed, device=device, dtype=dtype)
-
-
-def _steer_target_ndim(bias: EnhancedSamplingBias | None) -> int | None:
-    return steer_target_ndim(bias)
-
-
-def _resolved_steer_biases(
-    shooting_biases: Sequence[EnhancedSamplingBias | None],
-) -> list[Any]:
-    return [resolve_steer_bias(bias)[0] for bias in shooting_biases]
-
-
-def _steer_cv_for_replica(
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-    cv_fn: Callable[[torch.Tensor], CVValue],
-    rep: ReplicaState,
-    *,
-    device: torch.device,
-    target_ndim: int | None = None,
-) -> Callable[[torch.Tensor], torch.Tensor]:
-    if steer_cv_fn is None:
-        return cv_fn
-    tail = _frozen_steer_tail(rep, device=device, dtype=torch.float64)
-    return make_steer_cv_fn(steer_cv_fn, tail, target_ndim=target_ndim)
-
-
-def _pcn_steer_guide_fn(
-    replicas: Sequence[ReplicaState],
-    shooting_biases: Sequence[EnhancedSamplingBias | None],
-    *,
-    cv_fn: Callable[[torch.Tensor], CVValue],
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-    lambda_t: float,
-    sigmas: torch.Tensor,
-) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
-    """One batched ``guide_fn``; per-row when replica biases are distinct."""
-    if float(lambda_t) <= 0.0:
-        return None
-    inners = _resolved_steer_biases(shooting_biases)
-    if not any(b is not None and hasattr(b, "evaluate_with_grad") for b in inners):
-        return None
-    device = replicas[0].path.trajectory.device
-    shared = all(b is inners[0] for b in inners) and inners[0] is not None
-    if shared:
-        used_cv: Callable[[torch.Tensor], torch.Tensor]
-        if steer_cv_fn is not None:
-            tails = torch.stack(
-                [
-                    _frozen_steer_tail(rep, device=device, dtype=torch.float64)
-                    for rep in replicas
-                ],
-            )
-            used_cv = make_steer_cv_fn(
-                steer_cv_fn,
-                tails,
-                target_ndim=_steer_target_ndim(inners[0]),
-            )
-        else:
-            used_cv = cv_fn
-        return make_opes_steer_guide_fn(
-            inners[0],
-            used_cv,
-            lambda_t=float(lambda_t),
-            sigmas=sigmas,
-            noise_scale=float(replicas[0].config.noise_scale),
-        )
-    row_guides: list[Callable[[torch.Tensor, int], torch.Tensor] | None] = []
-    for rep, bias in zip(replicas, inners, strict=True):
-        if bias is None or not hasattr(bias, "evaluate_with_grad"):
-            row_guides.append(None)
-            continue
-        row_guides.append(
-            make_opes_steer_guide_fn(
-                bias,
-                _steer_cv_for_replica(
-                    steer_cv_fn,
-                    cv_fn,
-                    rep,
-                    device=device,
-                    target_ndim=_steer_target_ndim(bias),
-                ),
-                lambda_t=float(lambda_t),
-                sigmas=sigmas,
-                noise_scale=float(rep.config.noise_scale),
-            ),
-        )
-
-    def _guide(x: torch.Tensor, step_idx: int) -> torch.Tensor:
-        if x.ndim == 2:
-            g0 = row_guides[0]
-            return torch.zeros_like(x) if g0 is None else g0(x, step_idx)
-        rows: list[torch.Tensor] = []
-        for i in range(int(x.shape[0])):
-            gi = row_guides[i] if i < len(row_guides) else None
-            rows.append(torch.zeros_like(x[i]) if gi is None else gi(x[i], step_idx))
-        return torch.stack(rows, dim=0)
-
-    return _guide
-
-
-def _pcn_steer_log_rn_delta(
-    *,
-    old_path: TPSPath,
-    candidate: TPSPath,
-    bias: EnhancedSamplingBias | None,
-    steer_fn: Callable[[torch.Tensor], torch.Tensor],
-    lambda_t: float,
-    shoot_index: int,
-    noise_scale: float,
-) -> float:
-    if bias is None or float(lambda_t) <= 0.0 or not hasattr(bias, "evaluate_with_grad"):
-        return 0.0
-    lam_new = opes_steer_log_rn(
-        candidate,
-        bias,
-        steer_fn,
-        lambda_t=float(lambda_t),
-        shoot_index=int(shoot_index),
-        noise_scale=float(noise_scale),
-    )
-    lam_old = opes_steer_log_rn(
-        old_path,
-        bias,
-        steer_fn,
-        lambda_t=float(lambda_t),
-        shoot_index=int(shoot_index),
-        noise_scale=float(noise_scale),
-    )
-    return max(min(float(lam_new - lam_old), 80.0), -80.0)
-
-
-def _pcn_steer_log_rn_delta_all(
-    *,
-    replicas: Sequence[ReplicaState],
-    candidates: Sequence[TPSPath],
-    shooting_biases: Sequence[EnhancedSamplingBias | None],
-    cv_fn: Callable[[torch.Tensor], CVValue],
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-    lambda_t: float,
-    shoot_index: int,
-    device: torch.device,
-) -> torch.Tensor:
-    """Per-replica ``Λ' - Λ``, batched when every replica shares one torch OPES."""
-    n = len(replicas)
-    zero = torch.zeros(n, dtype=torch.float64)
-    if n == 0 or float(lambda_t) <= 0.0:
-        return zero
-    inners = _resolved_steer_biases(shooting_biases)
-    noise = [float(rep.config.noise_scale) for rep in replicas]
-    shared = (
-        inners[0] is not None
-        and all(b is inners[0] for b in inners)
-        and hasattr(inners[0], "evaluate_with_grad")
-        and len(set(noise)) == 1
-    )
-    if shared:
-        old_batch = concat_paths_along_batch([rep.path for rep in replicas])
-        new_batch = concat_paths_along_batch(list(candidates))
-        if steer_cv_fn is not None:
-            tails = torch.stack(
-                [
-                    _frozen_steer_tail(rep, device=device, dtype=torch.float64)
-                    for rep in replicas
-                ],
-            )
-            steer_fn = make_steer_cv_fn(
-                steer_cv_fn,
-                tails,
-                target_ndim=_steer_target_ndim(inners[0]),
-            )
-        else:
-            steer_fn = cv_fn
-        lam_new = opes_steer_log_rn(
-            new_batch,
-            inners[0],
-            steer_fn,
-            lambda_t=float(lambda_t),
-            shoot_index=int(shoot_index),
-            noise_scale=noise[0],
-        )
-        lam_old = opes_steer_log_rn(
-            old_batch,
-            inners[0],
-            steer_fn,
-            lambda_t=float(lambda_t),
-            shoot_index=int(shoot_index),
-            noise_scale=noise[0],
-        )
-        delta = (lam_new - lam_old).reshape(-1).to(dtype=torch.float64)
-        return delta.clamp(-80.0, 80.0)
-    rows = [
-        _pcn_steer_log_rn_delta(
-            old_path=rep.path,
-            candidate=candidates[r_idx],
-            bias=bias,
-            steer_fn=_steer_cv_for_replica(
-                steer_cv_fn,
-                cv_fn,
-                rep,
-                device=device,
-                target_ndim=_steer_target_ndim(inners[r_idx]),
-            ),
-            lambda_t=float(lambda_t),
-            shoot_index=int(shoot_index),
-            noise_scale=float(rep.config.noise_scale),
-        )
-        for r_idx, (rep, bias) in enumerate(
-            zip(replicas, inners, strict=True),
-        )
-    ]
-    return torch.tensor(rows, dtype=torch.float64)
-
-
 def _pcn_replicas_cross_batched(
     state: OneOPESRunState,
     *,
@@ -3050,8 +2801,6 @@ def _pcn_replicas_cross_batched(
     shoot_index_config: ShootIndexConfig | None = None,
     pcn_config: Any | None = None,
     deposit_bias: bool = True,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> None:
     """Shared shoot index and one batched pCN suffix for all replicas."""
     replicas = state.replicas
@@ -3130,14 +2879,6 @@ def _pcn_replicas_cross_batched(
             cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
         cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
     cv_old = torch.stack(cv_old_list, dim=0)
-    guide_fn = _pcn_steer_guide_fn(
-        replicas,
-        shooting_biases,
-        cv_fn=cv_fn,
-        steer_cv_fn=steer_cv_fn,
-        lambda_t=float(opes_steer_lambda),
-        sigmas=replicas[0].path.sigmas,
-    )
     from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
 
     suffix = _generate_suffix_chunked(
@@ -3149,7 +2890,6 @@ def _pcn_replicas_cross_batched(
         mc_step=mc_step,
         master_seed=_master_seed,
         step_eps_override=step_eps_override,
-        guide_fn=guide_fn,
         replay=af3_replay_for_replicas(
             kernel, [rep.path for rep in replicas], k,
             score_scale=score_scale, noise_scale=noise_scale,
@@ -3185,20 +2925,6 @@ def _pcn_replicas_cross_batched(
             cv_new,
             leading_ndim=leading_ndim,
         )
-        if float(opes_steer_lambda) > 0.0:
-            rn_delta = _pcn_steer_log_rn_delta_all(
-                replicas=replicas,
-                candidates=candidates,
-                shooting_biases=shooting_biases,
-                cv_fn=cv_fn,
-                steer_cv_fn=steer_cv_fn,
-                lambda_t=float(opes_steer_lambda),
-                shoot_index=k,
-                device=x_k.device,
-            )
-            factors = factors * torch.exp(
-                rn_delta.to(device=factors.device, dtype=factors.dtype),
-            )
         metro, log_ratio_t = _metropolis_mask(factors, rng)
         accepted_t = metro
         record_host_read("shoot.metropolis", 2)
@@ -3310,8 +3036,6 @@ def _csmc_replicas_cross_batched(
     leading_ndim: int | None,
     shoot_index: int,
     deposit_bias: bool,
-    opes_steer_lambda: float,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
     particle_gibbs_n: int,
     particle_gibbs_resample: str,
     shooting_biases: Sequence[EnhancedSamplingBias | None],
@@ -3346,7 +3070,6 @@ def _csmc_replicas_cross_batched(
             chunk_r,
             min(chunk_r, n_r) * n_p,
         )
-    used_cv = steer_cv_fn if steer_cv_fn is not None else cv_fn
 
     cv_old_by_slot: dict[int, torch.Tensor] = {}
     for r_idx in slots:
@@ -3368,14 +3091,6 @@ def _csmc_replicas_cross_batched(
         chunk_slots = slots[start:end]
         chunk_reps = [replicas[i] for i in chunk_slots]
         chunk_biases = [shooting_biases[i] for i in chunk_slots]
-        chunk_guide = _pcn_steer_guide_fn(
-            chunk_reps,
-            chunk_biases,
-            cv_fn=cv_fn,
-            steer_cv_fn=steer_cv_fn,
-            lambda_t=float(opes_steer_lambda),
-            sigmas=replicas[0].path.sigmas,
-        )
         idx = torch.tensor(chunk_slots, device=score_scale.device, dtype=torch.long)
         chunk_drawn = csmc_suffix_update_batch(
             kernel,
@@ -3385,12 +3100,9 @@ def _csmc_replicas_cross_batched(
             resample=str(particle_gibbs_resample),
             opes_biases=chunk_biases,
             cv_fn=cv_fn,
-            steer_cv_fn=used_cv,
-            opes_steer_lambda=float(opes_steer_lambda),
             noise_scales=noise_scale[idx],
             score_scales=score_scale[idx],
             rng=rng,
-            guide_fn=chunk_guide,
             auxiliary_biases=[list(rep.auxiliary_biases) for rep in chunk_reps],
         )
         for slot, drawn in zip(chunk_slots, chunk_drawn, strict=True):
@@ -3459,8 +3171,6 @@ def _shoot_replicas_cross_batched(
     shoot_index_config: ShootIndexConfig | None = None,
     reshuffle: bool = False,
     deposit_bias: bool = True,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -3544,8 +3254,6 @@ def _shoot_replicas_cross_batched(
                     leading_ndim=leading_ndim,
                     shoot_index=k,
                     deposit_bias=False,
-                    opes_steer_lambda=opes_steer_lambda,
-                    steer_cv_fn=steer_cv_fn,
                     particle_gibbs_n=int(n_p),
                     particle_gibbs_resample=str(particle_gibbs_resample),
                     shooting_biases=shooting_biases,
@@ -3569,14 +3277,6 @@ def _shoot_replicas_cross_batched(
         x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
         score_scale = score_scale.to(device=x_k.device)
         noise_scale = noise_scale.to(device=x_k.device)
-        guide_fn = _pcn_steer_guide_fn(
-            replicas,
-            shooting_biases,
-            cv_fn=cv_fn,
-            steer_cv_fn=steer_cv_fn,
-            lambda_t=float(opes_steer_lambda),
-            sigmas=replicas[0].path.sigmas,
-        )
         from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
 
         suffix = _generate_suffix_chunked(
@@ -3587,7 +3287,6 @@ def _shoot_replicas_cross_batched(
             noise_scale=noise_scale,
             mc_step=mc_step,
             master_seed=_master_seed,
-            guide_fn=guide_fn,
             replay=af3_replay_for_replicas(
                 kernel, [rep.path for rep in replicas], k,
                 score_scale=score_scale, noise_scale=noise_scale,
@@ -3646,20 +3345,6 @@ def _shoot_replicas_cross_batched(
             cv_new,
             leading_ndim=leading_ndim,
         )
-        if float(opes_steer_lambda) > 0.0 and not reshuffle:
-            rn_delta = _pcn_steer_log_rn_delta_all(
-                replicas=replicas,
-                candidates=candidates,
-                shooting_biases=shooting_biases,
-                cv_fn=cv_fn,
-                steer_cv_fn=steer_cv_fn,
-                lambda_t=float(opes_steer_lambda),
-                shoot_index=k,
-                device=x_k.device,
-            )
-            factors = factors * torch.exp(
-                rn_delta.to(device=factors.device, dtype=factors.dtype),
-            )
         metro, log_ratio_t = _metropolis_mask(factors, rng)
         accepted_t = metro
         # Two reads for the whole ladder, independent of replica count.
@@ -4246,8 +3931,6 @@ def advance_oneopes_round(
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
     pcn_config: Any | None = None,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -4373,8 +4056,6 @@ def advance_oneopes_round(
                 do_cv_be=do_cv_be,
                 cv_be_dt=float(cv_be_dt),
                 pcn_config=pcn_config,
-                opes_steer_lambda=opes_steer_lambda,
-                steer_cv_fn=steer_cv_fn,
                 particle_gibbs_n=particle_gibbs_n,
                 particle_gibbs_n_r0=particle_gibbs_n_r0,
                 particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -4545,8 +4226,6 @@ def _advance_shoot_stage(
     do_cv_be: bool = False,
     cv_be_dt: float = 0.01,
     pcn_config: Any | None = None,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -4581,8 +4260,6 @@ def _advance_shoot_stage(
             shoot_index_config=shoot_index_config,
             pcn_config=pcn_config,
             deposit_bias=deposit_bias,
-            opes_steer_lambda=opes_steer_lambda,
-            steer_cv_fn=steer_cv_fn,
         )
         return "pcn"
     if (
@@ -4603,8 +4280,6 @@ def _advance_shoot_stage(
             shoot_index_config=shoot_index_config,
             reshuffle=True,
             deposit_bias=deposit_bias,
-            opes_steer_lambda=opes_steer_lambda,
-            steer_cv_fn=steer_cv_fn,
             pcn_config=pcn_config,
         )
         return "reshuffle"
@@ -4629,8 +4304,6 @@ def _advance_shoot_stage(
             shoot_min_frac=shoot_min_frac,
             shoot_index_config=shoot_index_config,
             deposit_bias=deposit_bias,
-            opes_steer_lambda=opes_steer_lambda,
-            steer_cv_fn=steer_cv_fn,
             particle_gibbs_n=particle_gibbs_n,
             particle_gibbs_n_r0=particle_gibbs_n_r0,
             particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -4669,8 +4342,6 @@ def _advance_shoot_stage(
                     cv_be=do_cv_be,
                     cv_be_dt=float(cv_be_dt),
                     pcn_config=pcn_config,
-                    opes_steer_lambda=opes_steer_lambda,
-                    steer_cv_fn=steer_cv_fn,
                     particle_gibbs_n=resolve_replica_particle_n(
                         replica,
                         n=int(particle_gibbs_n),
@@ -4840,8 +4511,6 @@ def _run_oneopes_rounds(
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
     pcn_config: Any | None = None,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -4891,8 +4560,6 @@ def _run_oneopes_rounds(
             cv_be_prob=cv_be_prob,
             cv_be_dt=cv_be_dt,
             pcn_config=pcn_config,
-            opes_steer_lambda=opes_steer_lambda,
-            steer_cv_fn=steer_cv_fn,
             particle_gibbs_n=particle_gibbs_n,
             particle_gibbs_n_r0=particle_gibbs_n_r0,
             particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -4961,8 +4628,6 @@ def run_oneopes(
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
     pcn_config: Any | None = None,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -5038,8 +4703,6 @@ def run_oneopes(
         cv_be_prob=cv_be_prob,
         cv_be_dt=cv_be_dt,
         pcn_config=pcn_config,
-        opes_steer_lambda=opes_steer_lambda,
-        steer_cv_fn=steer_cv_fn,
         particle_gibbs_n=particle_gibbs_n,
         particle_gibbs_n_r0=particle_gibbs_n_r0,
         particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -5089,8 +4752,6 @@ def run_oneopes_batched(
     cv_be_prob: float = 0.0,
     cv_be_dt: float = 0.01,
     pcn_config: Any | None = None,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_n_r0: int | None = None,
     particle_gibbs_n_hot: int | None = None,
@@ -5135,8 +4796,6 @@ def run_oneopes_batched(
             cv_be_prob=cv_be_prob,
             cv_be_dt=cv_be_dt,
             pcn_config=pcn_config,
-            opes_steer_lambda=opes_steer_lambda,
-            steer_cv_fn=steer_cv_fn,
             particle_gibbs_n=particle_gibbs_n,
             particle_gibbs_n_r0=particle_gibbs_n_r0,
             particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -5209,8 +4868,6 @@ def run_oneopes_batched(
         cv_be_prob=cv_be_prob,
         cv_be_dt=cv_be_dt,
         pcn_config=pcn_config,
-        opes_steer_lambda=opes_steer_lambda,
-        steer_cv_fn=steer_cv_fn,
         particle_gibbs_n=particle_gibbs_n,
         particle_gibbs_n_r0=particle_gibbs_n_r0,
         particle_gibbs_n_hot=particle_gibbs_n_hot,

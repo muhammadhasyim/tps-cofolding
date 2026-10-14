@@ -12,7 +12,6 @@ from boltz.model.layers.confidence_utils import compute_aggregated_metric
 from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
 from tps_cofolding.backends.boltz.cv_factory import (
     SINGLE_CV_NAMES,
-    cv_names_require_differentiable_for_fkc,
     cv_names_require_topo_npz,
 )
 from tps_cofolding.backends.boltz.cv_pose import build_pose_cv_indexer, make_pocket_plddt_cv
@@ -266,7 +265,6 @@ def test_pocket_plddt_oom_halves_chunk_size() -> None:
 def test_pocket_plddt_registered_as_factory_cv() -> None:
     assert "pocket_plddt" in SINGLE_CV_NAMES
     assert cv_names_require_topo_npz(["pocket_plddt"])
-    assert cv_names_require_differentiable_for_fkc(["pocket_plddt"]) == ["pocket_plddt"]
 
 
 @pytest.mark.parametrize("system", ["mek1", "1a9u"])

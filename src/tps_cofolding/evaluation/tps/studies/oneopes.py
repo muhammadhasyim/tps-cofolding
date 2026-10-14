@@ -82,11 +82,6 @@ from tps_cofolding.evaluation.tps.replica_config import (
     validate_noise_tempering_config,
     validate_score_tempering_config,
 )
-from tps_cofolding.evaluation.tps.opes_steer_rn import (
-    dedicated_steer_cv_names,
-    default_steer_cv_names,
-    validate_steer_cv_names,
-)
 from tps_cofolding.evaluation.tps.loop import parse_shoot_index_config
 from tps_cofolding.evaluation.tps.replica_exchange import (
     ScaledExploreBias,
@@ -1209,7 +1204,6 @@ def resolve_unbiased_round_moves(
     requested_reshuffle_prob: float | None,
     pcn_prob: float = 0.0,
     cv_be_prob: float = 0.0,
-    opes_steer_lambda: float = 0.0,
     particle_gibbs_n: int = 0,
     move_schedule: str = "composed",
 ) -> float:
@@ -1231,9 +1225,9 @@ def resolve_unbiased_round_moves(
     requested_reshuffle_prob
         Rate from ``study.reshuffle_prob`` or ``--reshuffle-prob``; ``None``
         when neither was given.
-    pcn_prob, cv_be_prob, opes_steer_lambda, particle_gibbs_n
-        The other local-move knobs. Each either reuses the old path or steers
-        the draw, so each is refused for the unbiased arm.
+    pcn_prob, cv_be_prob, particle_gibbs_n
+        The other local-move knobs. Each reuses part of the old path, so each
+        is refused for the unbiased arm.
     move_schedule
         ``composed`` or ``mixture``. Under ``mixture`` the reshuffle weight is
         scaled by ``1 - exchange_prob``, so even a rate of 1 would leave rounds
@@ -1259,13 +1253,12 @@ def resolve_unbiased_round_moves(
     for name, value in (
         ("pcn_prob", float(pcn_prob)),
         ("cv_be_prob", float(cv_be_prob)),
-        ("opes_steer_lambda", float(opes_steer_lambda)),
     ):
         if value > 0.0:
             raise ValueError(
                 f"bias.method: none cannot combine with study.{name}={value}: "
-                "that move keeps part of the previous path or steers the draw, "
-                "so the arm would no longer sample independently.",
+                "that move keeps part of the previous path, so the arm would "
+                "no longer sample independently.",
             )
     if int(particle_gibbs_n) > 0:
         raise ValueError(
@@ -1326,26 +1319,45 @@ def validate_particle_gibbs_campaign(
         )
 
 
-def validate_opes_steer_campaign(
-    *,
-    bias_method: str,
-    opes_steer_lambda: float,
-    integrator: str,
-) -> None:
-    """Coordinate FKC steer requires stochastic Heun; expanded PT is path-level only."""
-    if float(opes_steer_lambda) <= 0.0:
+#: ``study`` keys of the removed FKC/OPES coordinate-steering feature. Every
+#: campaign YAML written while the feature existed carries them with the
+#: value that meant "off"; anything else asked for the feature itself.
+REMOVED_STEER_STUDY_KEYS: tuple[str, ...] = ("opes_steer_lambda", "steer_cv_names")
+
+
+def reject_removed_steer_study_keys(study_block: Mapping[str, Any] | None) -> None:
+    """Accept inert leftovers of the removed OPES coordinate steering; refuse live ones.
+
+    ``opes_steer_lambda: 0.0`` and an empty ``steer_cv_names`` are what the
+    campaign files carried while the feature was off, so queued jobs that
+    load such a file keep working. A nonzero lambda or a non-empty CV list
+    would have switched the steering on, which the sampler can no longer do.
+
+    Raises
+    ------
+    ValueError
+        If either key holds a value other than its inert one.
+    """
+    if not study_block:
         return
-    name = str(integrator).strip().lower()
-    if name != "stochastic_heun":
+    lam = study_block.get("opes_steer_lambda")
+    if lam is not None:
+        try:
+            lam_f = float(lam)
+        except (TypeError, ValueError):
+            lam_f = float("nan")
+        if not lam_f == 0.0:
+            raise ValueError(
+                f"study.opes_steer_lambda={lam!r}: FKC/OPES coordinate steering "
+                "was removed from the sampler, so only the inert value 0.0 is "
+                "accepted; drop the key or set it to 0.0",
+            )
+    names = study_block.get("steer_cv_names")
+    if names is not None and len(list(names)) > 0:
         raise ValueError(
-            "opes_steer_lambda > 0 requires rollout.integrator: stochastic_heun "
-            f"(got {integrator!r})",
-        )
-    method = str(bias_method).strip().lower()
-    if method == "opes_expanded_score_pt":
-        logger.warning(
-            "opes_steer_lambda > 0 with opes_expanded_score_pt is path-level "
-            "FKC only (no coordinate steer drift)",
+            f"study.steer_cv_names={names!r}: FKC/OPES coordinate steering was "
+            "removed from the sampler, so the steer CV list must be absent or "
+            "empty",
         )
 
 
@@ -2107,7 +2119,7 @@ def run_oneopes_study(
     pcn_prob = float(study_block_early.get("pcn_prob", 0.0))
     cv_be_prob = float(study_block_early.get("cv_be_prob", 0.0))
     cv_be_dt = float(study_block_early.get("cv_be_dt", 0.01))
-    opes_steer_lambda = float(study_block_early.get("opes_steer_lambda", 0.0))
+    reject_removed_steer_study_keys(study_block_early)
     particle_gibbs_n = int(study_block_early.get("particle_gibbs_n", 0))
     _n_r0_raw = study_block_early.get("particle_gibbs_n_r0")
     _n_hot_raw = study_block_early.get("particle_gibbs_n_hot")
@@ -2121,23 +2133,10 @@ def run_oneopes_study(
         requested_reshuffle_prob=requested_reshuffle_prob,
         pcn_prob=pcn_prob,
         cv_be_prob=cv_be_prob,
-        opes_steer_lambda=opes_steer_lambda,
         particle_gibbs_n=particle_gibbs_n,
         move_schedule=str(study_block_early.get("move_schedule", "composed")),
     )
-    steer_cv_names_raw = study_block_early.get("steer_cv_names")
-    if steer_cv_names_raw is None:
-        steer_cv_names = default_steer_cv_names(tuple(bias_cfg.cvs))
-    else:
-        steer_cv_names = tuple(str(name) for name in steer_cv_names_raw)
-    if float(opes_steer_lambda) > 0.0:
-        validate_steer_cv_names(steer_cv_names)
-        if not steer_cv_names:
-            raise ValueError(
-                "opes_steer_lambda > 0 requires at least one differentiable steer CV",
-            )
     from tps_cofolding.evaluation.tps.pcn import (
-        forbid_guided_pcn,
         pcn_config_from_dict,
         reject_legacy_tube_keys,
     )
@@ -2157,7 +2156,6 @@ def run_oneopes_study(
 
         rho0 = 0.8 if pcn_config is None else float(pcn_config.rho)
         state.pcn_rho_controller = PCNRhoController(rho=rho0, enabled=True)
-    forbid_guided_pcn(pcn_prob, opes_steer_lambda)
     if float(reshuffle_prob) + pcn_prob + cv_be_prob > 1.0 + 1e-12:
         raise ValueError(
             "study.reshuffle_prob + study.pcn_prob + study.cv_be_prob must be <= 1; "
@@ -2279,11 +2277,6 @@ def run_oneopes_study(
         bias_method=str(bias_cfg.method),
         bias_params=explore_params,
     )
-    validate_opes_steer_campaign(
-        bias_method=str(bias_cfg.method),
-        opes_steer_lambda=float(opes_steer_lambda),
-        integrator=str(integrator),
-    )
     validate_particle_gibbs_campaign(
         particle_gibbs_n=int(particle_gibbs_n),
         particle_gibbs_n_r0=particle_gibbs_n_r0,
@@ -2395,27 +2388,6 @@ def run_oneopes_study(
         leading_ndim = len(bias_cfg.cvs)
         aux_names = aux_cvs
 
-    steer_cv_fn = None
-    steer_names = dedicated_steer_cv_names(
-        opes_steer_lambda=float(opes_steer_lambda),
-        steer_cv_names=steer_cv_names,
-        bias_cv_names=tuple(bias_cfg.cvs),
-    )
-    if steer_names is not None:
-        # Always a dedicated CV: the study ``cv_fn`` may include dump extras
-        # that are not on the OPES KDE, even when steer names equal bias CVs.
-        steer_cfg = replace(bias_cfg, cvs=steer_names)
-        steer_cv_fn = build_study_cv_fn_with_context(
-            campaign,
-            steer_cfg,
-            kernel_context=kernel_context,
-        )
-        logger.info(
-            "OPES FKC pCN steer: lambda=%s steer_cvs=%s frozen_tail=%s",
-            opes_steer_lambda,
-            list(steer_names),
-            [name for name in bias_cfg.cvs if name not in steer_names],
-        )
     if (
         int(particle_gibbs_n) >= 2
         or (particle_gibbs_n_r0 is not None and int(particle_gibbs_n_r0) >= 2)
@@ -2991,8 +2963,6 @@ def run_oneopes_study(
         pcn_config=pcn_config,
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_config=shoot_index_config,
-        opes_steer_lambda=float(opes_steer_lambda),
-        steer_cv_fn=steer_cv_fn,
         particle_gibbs_n=int(particle_gibbs_n),
         particle_gibbs_n_r0=particle_gibbs_n_r0,
         particle_gibbs_n_hot=particle_gibbs_n_hot,
@@ -3816,6 +3786,9 @@ def main(argv: list[str] | None = None) -> int:
             args.device = f"cuda:{os.environ.get('LOCAL_RANK', '0')}"
 
     campaign = load_campaign_yaml(args.yaml)
+    # Refuse a campaign that asks for the removed coordinate steering before
+    # the dry-run layout, so the Slurm validate-and-exit path catches it.
+    reject_removed_steer_study_keys(campaign.get("study"))
     # Inject CLI overrides into study before dry-run layout / kernel build.
     study_preview = dict(campaign.get("study") or {})
     if args.model_id is not None:

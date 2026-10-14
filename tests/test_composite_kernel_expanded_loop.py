@@ -31,15 +31,13 @@ class _SuffixKernel:
     def __init__(self, *, suffix_linear: float, suffix_quadratic: float) -> None:
         self._suffix_linear = suffix_linear
         self._suffix_quadratic = suffix_quadratic
-        self.last_guide_fn = None
 
     @property
     def device(self) -> torch.device:
         return torch.device("cpu")
 
     def generate_suffix(self, x_k, start_step, **kwargs):
-        del start_step
-        self.last_guide_fn = kwargs.get("guide_fn")
+        del start_step, kwargs
         n_atoms = int(x_k.shape[-2])
         batch = int(x_k.shape[0]) if x_k.ndim == 3 else 1
         traj = torch.cat([x_k.unsqueeze(0), x_k.unsqueeze(0).clone()], dim=0)
@@ -135,31 +133,5 @@ def test_tps_step_uses_cv_and_path_sums_for_composite() -> None:
     assert cv_committed is not None
     assert len(bias.kernel_calls) == 1
     assert len(bias.expanded_calls) == 1
-    assert len(bias.update_calls) == 1
-    assert bias.update_calls[0][1] == new_path.stat_sums()
-
-
-def test_tps_step_steers_composite_via_kernel_grad() -> None:
-    current = _score_tempered_path(linear=2.0, quadratic=4.0)
-    kernel = _SuffixKernel(suffix_linear=5.0, suffix_quadratic=6.0)
-    bias = _tracking_composite()
-    step_diag: dict = {}
-
-    new_path, _accepted, _log_ratio, cv_committed = tps_step(
-        kernel,
-        current,
-        bias,
-        _cv_fn,
-        shoot_index=1,
-        mc_step=1,
-        rng=random.Random(0),
-        opes_steer_lambda=0.5,
-        step_diag=step_diag,
-    )
-
-    assert cv_committed is not None
-    assert kernel.last_guide_fn is not None
-    assert "opes_steer_log_rn" in step_diag
-    assert len(bias.kernel_calls) == 1
     assert len(bias.update_calls) == 1
     assert bias.update_calls[0][1] == new_path.stat_sums()

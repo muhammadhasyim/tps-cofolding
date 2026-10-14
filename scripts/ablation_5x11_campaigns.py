@@ -767,7 +767,7 @@ def apply_ablation_overlays(
 
 
 def apply_pure_pcn_moves(doc: dict[str, Any]) -> dict[str, Any]:
-    """Force local moves to suffix pCN only (no reshuffle, no guided pCN).
+    """Force local moves to suffix pCN only (no reshuffle).
 
     Matches the local MEK1 composite pCN pair: ``pcn_prob=1``,
     ``reshuffle_prob=0``, ``rho=0.8``, ``full_seed=false``, with EDM shooting
@@ -778,7 +778,6 @@ def apply_pure_pcn_moves(doc: dict[str, Any]) -> dict[str, Any]:
     study = doc.setdefault("study", {})
     study["reshuffle_prob"] = 0.0
     study["pcn_prob"] = 1.0
-    study["opes_steer_lambda"] = 0.0
     study["move_schedule"] = "composed"
     study["shoot_index_mode"] = ABLATION_SHOOT_INDEX_MODE
     study["pcn"] = {"rho": ABLATION_PCN_RHO, "full_seed": False}
@@ -869,7 +868,6 @@ def apply_iid_arm(doc: dict[str, Any], *, n_walkers: int = ABLATION_N_WALKERS) -
     study["reshuffle_prob"] = 1.0
     study["move_schedule"] = "composed"
     study["pcn_prob"] = 0.0
-    study["opes_steer_lambda"] = 0.0
     study["cv_be_prob"] = 0.0
     study["particle_gibbs_n"] = 0
     return doc

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -212,18 +211,6 @@ class CompositeOpesBias(EnhancedSamplingBias):
 
     def evaluate_batch(self, cv: torch.Tensor) -> torch.Tensor:
         return self.kernel.evaluate_batch(cv[..., : self.main_ndim])
-
-    def evaluate_with_grad(
-        self,
-        coords: torch.Tensor,
-        cv_fn: Callable[[torch.Tensor], torch.Tensor],
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """``∇_x V`` of the CV kernel only (multithermal has no coordinate force).
-
-        Metropolis ``ΔV`` still uses :meth:`compute_acceptance_factor` (kernel
-        × optional path-weight expanded term).
-        """
-        return self.kernel.evaluate_with_grad(coords, cv_fn)
 
     def update(
         self,

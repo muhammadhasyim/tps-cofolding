@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Deprecated: do not use for the class-ladder panel.
-# The 10-job matrix is 5 systems × {unsteered, steer}, not 5 MEK1 seeds.
+# The class-ladder matrix is one cell per system, not 5 MEK1 seeds.
 # Use scripts/slurm/submit_shoot_edm_class_ladder.sh instead.
 #
 # This script remains as a MEK1 seed sweep only. YAML is pcn_prob=0,
 # reshuffle_prob=0, shoot_index_mode=edm, bias_sharing=per_group. The SLURM
-# wrapper defaults RESHUFFLE_PROB=0.35, so this script forces 0.
+# wrapper defaults RESHUFFLE_PROB=0.35, so this script forces 0. (The former
+# "steer" config used the removed FKC/OPES coordinate steering.)
 #
 # Usage:
 #   bash scripts/slurm/submit_mek1_shoot_edm.sh
 #   DRY_RUN=1 bash scripts/slurm/submit_mek1_shoot_edm.sh
-#   SEEDS="20260724 20260725" CONFIGS="unsteered" bash scripts/slurm/submit_mek1_shoot_edm.sh
+#   SEEDS="20260724 20260725" bash scripts/slurm/submit_mek1_shoot_edm.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -43,11 +44,10 @@ SHOOT_BATCH="${SHOOT_BATCH:-148}"
 # shellcheck disable=SC2206
 SEEDS=(${SEEDS:-20260724 20260725 20260726 20260727 20260728})
 # shellcheck disable=SC2206
-CONFIGS=(${CONFIGS:-unsteered steer})
+CONFIGS=(${CONFIGS:-unsteered})
 
 declare -A YAML_FOR=(
   [unsteered]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_shoot_edm_mw_geom.yaml"
-  [steer]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_shoot_edm_mw_geom_steer.yaml"
 )
 
 _submit() {
@@ -64,7 +64,7 @@ _cell_queued() {
   squeue -u "${SLURM_USER}" -h -n "${jname}" 2>/dev/null | grep -q .
 }
 
-echo "Submitting MEK1 shoot-EDM sampling (unsteered + steer, ${#SEEDS[@]} seeds)"
+echo "Submitting MEK1 shoot-EDM sampling (${#SEEDS[@]} seeds)"
 echo "  account=${ACCOUNT} partition=${PARTITION} gres=${GRES} qos=${QOS}"
 echo "  n_rounds=${N_ROUNDS} resume=${RESUME} integrator=${INTEGRATOR}"
 echo "  seeds=${SEEDS[*]}"

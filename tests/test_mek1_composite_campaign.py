@@ -12,12 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERATOR = ROOT / "scripts" / "generate_opes_composite_score_pt_yamls.py"
 EXPLORE_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_explore.yaml"
 METAD_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_metad.yaml"
-METAD_STEER_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_metad_steer.yaml"
-EXPLORE_STEER_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_explore_steer.yaml"
-METAD_PG_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg.yaml"
-EXPLORE_PG_YAML = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg.yaml"
-MULTICV_METAD = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg_multicv.yaml"
-MULTICV_EXPLORE = ROOT / "data" / "campaigns" / "studies" / "oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg_multicv.yaml"
 
 
 def _generate_mek1_yamls() -> None:
@@ -58,70 +52,6 @@ def test_mek1_composite_yaml_structure() -> None:
         assert float(configs[-1]["multithermal_temp_max"]) >= float(configs[start]["multithermal_temp_max"])
 
 
-def test_mek1_composite_metad_steer_yaml() -> None:
-    assert METAD_STEER_YAML.is_file()
-    with METAD_STEER_YAML.open() as fh:
-        doc = yaml.safe_load(fh)
-    assert doc["name"] == "oneopes_mek1_fzc_opes_composite_pt_metad_steer"
-    assert doc["bias"]["method"] == "opes_composite"
-    study = doc["study"]
-    assert float(study["opes_steer_lambda"]) == 0.1
-    assert study["pcn_prob"] == 0.0
-    assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
-    assert doc["rollout"]["integrator"] == "stochastic_heun"
-
-
-def test_mek1_composite_explore_steer_yaml() -> None:
-    assert EXPLORE_STEER_YAML.is_file()
-    with EXPLORE_STEER_YAML.open() as fh:
-        doc = yaml.safe_load(fh)
-    assert doc["name"] == "oneopes_mek1_fzc_opes_composite_pt_explore_steer"
-    assert doc["bias"]["method"] == "opes_composite"
-    assert doc["bias"]["params"]["kernel_method"] == "opes_explore"
-    study = doc["study"]
-    assert float(study["opes_steer_lambda"]) == 0.1
-    assert study["pcn_prob"] == 0.0
-    assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
-    assert doc["rollout"]["integrator"] == "stochastic_heun"
-
-
-def test_mek1_composite_metad_steer_pg_yaml() -> None:
-    assert METAD_PG_YAML.is_file()
-    with METAD_PG_YAML.open() as fh:
-        doc = yaml.safe_load(fh)
-    assert doc["name"] == "oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg"
-    assert doc["bias"]["method"] == "opes_composite"
-    study = doc["study"]
-    assert float(study["opes_steer_lambda"]) == 1.0
-    assert int(study["particle_gibbs_n"]) == 8
-    assert int(study["particle_gibbs_n_r0"]) == 8
-    assert int(study["particle_gibbs_n_hot"]) == 2
-    assert float(study["reshuffle_prob"]) == 0.0
-    assert study.get("particle_gibbs_resample", "systematic") == "systematic"
-    assert study["pcn_prob"] == 0.0
-    assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
-    assert doc["rollout"]["integrator"] == "stochastic_heun"
-
-
-def test_mek1_composite_explore_steer_pg_yaml() -> None:
-    assert EXPLORE_PG_YAML.is_file()
-    with EXPLORE_PG_YAML.open() as fh:
-        doc = yaml.safe_load(fh)
-    assert doc["name"] == "oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg"
-    assert doc["bias"]["method"] == "opes_composite"
-    assert doc["bias"]["params"]["kernel_method"] == "opes_explore"
-    study = doc["study"]
-    assert float(study["opes_steer_lambda"]) == 1.0
-    assert int(study["particle_gibbs_n"]) == 8
-    assert int(study["particle_gibbs_n_r0"]) == 8
-    assert int(study["particle_gibbs_n_hot"]) == 2
-    assert float(study["reshuffle_prob"]) == 0.0
-    assert study.get("particle_gibbs_resample", "systematic") == "systematic"
-    assert study["pcn_prob"] == 0.0
-    assert list(study["steer_cv_names"]) == ["ligand_rmsd", "ligand_pocket_dist"]
-    assert doc["rollout"]["integrator"] == "stochastic_heun"
-
-
 def test_shoot_batch_env_documented_in_launcher() -> None:
     launcher = ROOT / "scripts" / "run_mek1_opes_composite_local.sh"
     text = launcher.read_text()
@@ -131,37 +61,13 @@ def test_shoot_batch_env_documented_in_launcher() -> None:
     assert 'GPU_EXPLORE="${GPU_EXPLORE:-1}"' in text
     assert "_kill_gpu_burn" in text
     assert "stopping gpu_burn.py + monitor_gpu_burn.sh so util is OPES-only" in text
-    assert 'STEER="${STEER:-0}"' in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_metad_steer.yaml" in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_explore_steer.yaml" in text
-    assert 'GIBBS="${GIBBS:-0}"' in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg.yaml" in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg.yaml" in text
     assert "monitor_gpu_burn.sh" in text
-    assert "mek1_opes_composite_pt_pg_split_v1" in text
-    assert 'RESHUFFLE_PROB="${RESHUFFLE_PROB:-0}"' in text
-    assert 'MULTICV="${MULTICV:-0}"' in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg_multicv.yaml" in text
-    assert "oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg_multicv.yaml" in text
-    assert "mek1_opes_composite_pt_pg_multicv_v1" in text
-
-
-def test_mek1_composite_multicv_yaml() -> None:
-    for path, kernel in (
-        (MULTICV_METAD, "opes_metad"),
-        (MULTICV_EXPLORE, "opes_explore"),
-    ):
-        with path.open() as fh:
-            doc = yaml.safe_load(fh)
-        params = doc["bias"]["params"]
-        assert params["aux_cvs"] == [
-            "ligand_theta",
-            "ligand_phi",
-            "ligand_contacts",
-        ]
-        assert float(params["aux_barrier"]) == 3.0
-        assert list(params["aux_sigma"]) == [0.08, 0.25, 0.10]
-        assert params["kernel_method"] == kernel
-        assert doc["replicas"]["mode"] == "mw"
-        assert doc["study"]["opes_steer_lambda"] > 0.0
-        assert "ligand_theta" in doc["study"]["fes"]["dump_cvs"]
+    assert 'RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.5}"' in text
+    assert "oneopes_mek1_fzc_opes_composite_pt_metad.yaml" in text
+    assert "oneopes_mek1_fzc_opes_composite_pt_explore.yaml" in text
+    # The steered / Particle-Gibbs / MultiCV variants ran the removed
+    # coordinate steering; their YAMLs and launcher switches are gone.
+    assert "_steer" not in text
+    assert "STEER=" not in text
+    assert "GIBBS=" not in text
+    assert "MULTICV=" not in text

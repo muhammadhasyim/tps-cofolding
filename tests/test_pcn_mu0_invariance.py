@@ -11,7 +11,6 @@ import torch
 
 from tps_cofolding.evaluation.tps.pcn import (
     PCNConfig,
-    forbid_guided_pcn,
     pcn_refresh_suffix,
 )
 from tps_cofolding.evaluation.tps.kernel import TPSPath
@@ -155,19 +154,11 @@ def test_v0_pcn_leaves_mu0_invariant_with_guide() -> None:
             pcn_config=cfg,
             rng=rng,
             noise_scale=1.2,
-            opes_steer_lambda=0.0,
         )
         assert accepted is True
     assert path.step_eps is not None
     z = path.step_eps.reshape(-1) / math.sqrt(kernel.q)
     assert _ks_standard_normal(z) < 0.20
-
-
-def test_forbid_guided_pcn_at_config_time() -> None:
-    with pytest.raises(ValueError, match="opes_steer_lambda"):
-        forbid_guided_pcn(0.5, 1.0)
-    forbid_guided_pcn(0.0, 1.0)
-    forbid_guided_pcn(0.5, 0.0)
 
 
 def test_rho_zero_suffix_equals_independent_redraw() -> None:

@@ -13,9 +13,9 @@
 # Usage:
 #   bash scripts/run_mek1_opes_composite_local.sh
 #   GPU_METAD=0 GPU_EXPLORE=1 N_ROUNDS=100000 bash scripts/run_mek1_opes_composite_local.sh
-#   STEER=1 bash scripts/run_mek1_opes_composite_local.sh   # FKC λ=0.1, fresh root
-#   GIBBS=1 bash scripts/run_mek1_opes_composite_local.sh   # cSMC r0=8/hot=2, λ=1.0, no reshuffle
-#   MULTICV=1 bash scripts/run_mek1_opes_composite_local.sh # GIBBS + hot-rung MultiCV, fresh root
+#
+# The former STEER / GIBBS / MULTICV variants ran the FKC/OPES coordinate
+# steering, which has been removed together with their campaign YAMLs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,48 +29,14 @@ SEED_EXPLORE="${SEED_EXPLORE:-20260724}"
 GPU_METAD="${GPU_METAD:-0}"
 GPU_EXPLORE="${GPU_EXPLORE:-1}"
 RESUME="${RESUME:-never}"
-GIBBS="${GIBBS:-0}"
-STEER="${STEER:-0}"
-MULTICV="${MULTICV:-0}"
-if [[ "${MULTICV}" == "1" || "${MULTICV}" == "true" ]]; then
-  RESHUFFLE_PROB="${RESHUFFLE_PROB:-0}"
-  SHOOT_BATCH="${SHOOT_BATCH:-448}"
-  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/mek1_opes_composite_pt_pg_multicv_v1}"
-  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/mek1_opes_composite_pt_pg_multicv_v1}"
-  declare -A YAML_FOR=(
-    [metad]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg_multicv.yaml"
-    [explore]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg_multicv.yaml"
-  )
-elif [[ "${GIBBS}" == "1" || "${GIBBS}" == "true" ]]; then
-  # r0 n=8 + hot n=2 → 80+276 rows; 448 still covers each cohort in one launch.
-  # Default reshuffle off so a leftover RESHUFFLE_PROB=0.5 cannot restore MH.
-  RESHUFFLE_PROB="${RESHUFFLE_PROB:-0}"
-  SHOOT_BATCH="${SHOOT_BATCH:-448}"
-  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/mek1_opes_composite_pt_pg_split_v1}"
-  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/mek1_opes_composite_pt_pg_split_v1}"
-  declare -A YAML_FOR=(
-    [metad]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_metad_steer_pg.yaml"
-    [explore]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_explore_steer_pg.yaml"
-  )
-elif [[ "${STEER}" == "1" || "${STEER}" == "true" ]]; then
-  RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.5}"
-  SHOOT_BATCH="${SHOOT_BATCH:-148}"
-  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/mek1_opes_composite_pt_steer_v1}"
-  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/mek1_opes_composite_pt_steer_v1}"
-  declare -A YAML_FOR=(
-    [metad]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_metad_steer.yaml"
-    [explore]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_explore_steer.yaml"
-  )
-else
-  RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.5}"
-  SHOOT_BATCH="${SHOOT_BATCH:-148}"
-  OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/mek1_opes_composite_pt_v1}"
-  LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/mek1_opes_composite_pt_v1}"
-  declare -A YAML_FOR=(
-    [metad]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_metad.yaml"
-    [explore]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_explore.yaml"
-  )
-fi
+RESHUFFLE_PROB="${RESHUFFLE_PROB:-0.5}"
+SHOOT_BATCH="${SHOOT_BATCH:-148}"
+OUT_ROOT="${OUT_ROOT:-${ROOT}/outputs/mek1_opes_composite_pt_v1}"
+LOG_ROOT="${LOG_ROOT:-${ROOT}/logs/mek1_opes_composite_pt_v1}"
+declare -A YAML_FOR=(
+  [metad]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_metad.yaml"
+  [explore]="${ROOT}/data/campaigns/studies/oneopes_mek1_fzc_opes_composite_pt_explore.yaml"
+)
 declare -A GPU_FOR=(
   [metad]="${GPU_METAD}"
   [explore]="${GPU_EXPLORE}"
@@ -173,7 +139,7 @@ _launch_cell() {
   echo "  ${cell} PID=$(cat "${pid_file}") GPU=${gpu} log=${log_file}"
 }
 
-echo "MEK1 OneOPES composite local  host=$(hostname -s)  steer=${STEER} gibbs=${GIBBS} multicv=${MULTICV}"
+echo "MEK1 OneOPES composite local  host=$(hostname -s)"
 echo "  GPU${GPU_METAD}=metad  GPU${GPU_EXPLORE}=explore  shoot_batch=${SHOOT_BATCH}"
 echo "  out=${OUT_ROOT}"
 echo "  stopping gpu_burn.py + monitor_gpu_burn.sh so util is OPES-only"

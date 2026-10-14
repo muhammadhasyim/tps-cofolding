@@ -123,77 +123,37 @@ the acceptance ratio when \(V_i\) is fixed:
 **Adaptive OPES:** while \(V\) is updating, there is no single fixed \(\pi_i\).
 For production-quality reweighting, freeze the bias before accumulating path weights.
 
-### FKC-steered proposals (optional)
+### Removed: FKC-steered proposals
 
-Forward-shoot and tube suffixes may add an OPES steer drift
-\(a_j=\tfrac12 h_j\lambda\nabla_x b\) with \(b=-V_{\mathrm{kernel}}/k_BT\)
-(`study.opes_steer_lambda`, default 0; requires `stochastic_heun` and a
-differentiable CV kernel). Shared prefix implies
-\(Q(X'|X)=\widetilde K(\mathrm{suffix}'\mid x_k)\), so the Metropolis ratio
-for that round’s \(\pi_V\propto P\,e^{-V}\) is
+Earlier versions could add an OPES drift \(\tfrac12 h_j\lambda\nabla_x V_k\)
+to the shoot and pCN suffixes (`study.opes_steer_lambda`, `steer_cv_names`)
+and correct the Metropolis ratio by the latent Radon--Nikodym factor. That
+feature has been removed: the sampler draws every suffix from the base
+Brownian law and the CV enters only the Metropolis factor and the OPES
+deposits. Campaign files written while it existed still carry
+`opes_steer_lambda: 0.0` (and sometimes an empty `steer_cv_names`); the
+loader accepts exactly those inert values and refuses anything else, so a
+file that asked for the steering fails at load time instead of silently
+running unsteered. Journals written then carry two extra columns,
+`log_steer_rn` and `opes_steer_lambda`, which the reader ignores.
 
-\[
-\frac{\pi(X')}{\pi(X)}\frac{Q(X|X')}{Q(X'|X)}
-=e^{-\Delta V/k_BT}\frac{w(X')}{w(X)},
-\qquad
-\log w=\sum_j\Bigl(-\frac{a_j\cdot r_j}{h_j}+\frac{\|a_j\|^2}{2h_j}\Bigr).
-\]
+### Particle Gibbs (conditional SMC) vs paper FKC vs shoot+MH
 
-\(\Lambda=\log w\) is `opes_steer_log_rn` (same `log_rn_increment` as guided
-regrow). Replay \(\Lambda\) on both the proposed and committed suffixes with
-the **same committed \(V\)** (deposit after MH). Residual \(r_j\) is the
-stored unsteered `step_eps`. \(\lambda=0\) is bit-identical to unsteered
-shoot/tube.
-
-The guide closure holds the live bias object. Every SDE step calls
-`sync_steer_kernel_bank` then `evaluate_with_grad`, so after each MC
-deposit or merge the force is the current \(V_k\), not a snapshot from
-the first kernel.
-
-Steer force uses `resolve_steer_bias`: plain `TorchOPESBias`, the inner
-kernel of `ScaledExploreBias` (CV tempering), or `CompositeOpesBias.kernel`.
-Composite factorization is \(V=V_k+V_{\mathrm{mt}}\); drift is \(\nabla_x V_k\)
-only. Pure `opes_expanded_score_pt` has no coordinate gradient (path-level
-Girsanov only). Terminal MH still uses the full scheme-specific \(\Delta V\)
-(kernel × optional multithermal × optional `bias_scale`). Kernel deposits
-and journal SNIS stay on the committed CV; \(\Lambda\) is MH-only
-(`DepositRecord.log_steer_rn` is an audit field).
-
-Steer CVs must be FKC-differentiable (`steer_cv_names`). `pocket_plddt` is
-held as a detached tail via `make_steer_cv_fn`. `path_mh_log_ratio_fn`
-composes by multiplying the same Metropolis factor but disables cross-replica
-tube batching.
-
-### FKC steer and FES
-
-If MH is exact, accepted samples already target \(\pi\propto P\,e^{-V/k_BT}\).
-Live and journal SNIS weights remain
-
-\[
-\log w = a_i\,V/k_BT + V_{\mathrm{mt}}/k_BT + \log W_{\gamma,c}(\mathbf X).
-\]
-
-Do **not** add \(\Lambda\) to FES logits. Freeze the bias before production
-reweighting. Replica-exchange swaps use `replica_total_bias` plus path
-rescoring; they do not include steer RN.
-
-### Particle Gibbs (conditional SMC) vs paper FKC vs steer+MH
-
-Three different uses of particles / steer on a TPS suffix:
+Three different uses of particles on a TPS suffix:
 
 | Move | What it is | Exact $\pi_V$? | Extra MH? |
 |---|---|---|---|
-| **Steer+MH** (`opes_steer_lambda>0`, `particle_gibbs_n=0`) | One steered Heun suffix, Metropolis $e^{-\Delta V}e^{\Lambda_{\mathrm{new}}-\Lambda_{\mathrm{old}}}$ | Yes, if MH is accepted | Yes |
+| **Shoot+MH** (`particle_gibbs_n=0`) | One Heun suffix from the base law, Metropolis $e^{-\Delta V}$ | Yes, if MH is accepted | Yes |
 | **Particle Gibbs / cSMC** (`particle_gibbs_n>=2`) | Andrieu–Doucet–Holenstein conditional SMC: immortal reference + mid-path resample, draw from the genealogy | Yes — cSMC *is* the MCMC kernel | No |
 | **Paper FKC** (SI particle filter) | Unweighted / self-normalized cloud; no immortal reference | Consistent as $N_p\to\infty$, biased at finite $N_p$ | N/A (estimator, not a TPS move) |
 
-`N_p=1` is the identity kernel (always keep the reference). Leave the key unset or `0` to keep today's steer+MH path. Requires `stochastic_heun` and stored `path.step_eps`. Incremental weight is
+`N_p=1` is the identity kernel (always keep the reference). Leave the key unset or `0` to keep the shoot+MH path. Requires `stochastic_heun` and stored `path.step_eps`. Incremental weight is
 
 \[
-\log G_j=\Delta\log w_j^{\mathrm{Girsanov}}-\beta\bigl(V(s(x_{j+1}))-V(s(x_j))\bigr),
+\log G_j=-\beta\bigl(V(s(x_{j+1}))-V(s(x_j))\bigr),
 \]
 
-$V$ is the live steer kernel (composite `.kernel`). Tube and reshuffle stay on their current MH paths. Cross-replica shoot expands the Heun batch to $(R\cdot N_p)$ with reference rows at $r N_p$, chunked so `chunk * N_p <= TPS_CROSS_REPLICA_SHOOT_BATCH`.
+since the free particles share the reference's Brownian law (no proposal Radon--Nikodym term). $V$ is the live CV kernel (composite `.kernel`, resolved by `evaluation/tps/opes_kernel_sync.resolve_opes_cv_kernel`). pCN and reshuffle stay on their current MH paths. Cross-replica shoot expands the Heun batch to $(R\cdot N_p)$ with reference rows at $r N_p$, chunked so `chunk * N_p <= TPS_CROSS_REPLICA_SHOOT_BATCH`.
 
 Do **not** add cSMC genealogy weights to FES logits. The committed draw already targets $\pi_V$; SNIS stays $a_i V/k_BT+\log W_{\gamma,c}$.
 
@@ -1007,10 +967,8 @@ Post-hoc menu: `scripts/replay_composite_fes_from_checkpoint.py`
 (`--estimator state_replay|opes|mbar|composite|r0`).
 
 Do not resume old **global** score-PT composite checkpoints into these roots.
-`opes_steer_lambda > 0` is allowed on composite via the local CV kernel
-(`evaluate_with_grad` delegates to `.kernel`); standalone
-`opes_expanded_score_pt` stays path-level only. Physical OpenMM \(U\) as the
-multithermal coordinate remains out of scope while `energy_backend: none`.
+Physical OpenMM \(U\) as the multithermal coordinate remains out of scope
+while `energy_backend: none`.
 
 ### Checkpoint and non-goals
 
@@ -1019,8 +977,7 @@ multithermal coordinate remains out of scope while `energy_backend: none`.
 `physics/bias/checkpoint.py` alongside `TorchOPESBias` and `TorchOPESExpanded`.
 Standalone `opes_expanded_score_pt` still requires `bias_sharing: global`.
 The paper-faithful composite uses **per-group** local expanded objects
-instead. Coordinate FKC steer on a path-stat-only expanded object (no CV
-kernel sidecar) is out of scope. CV multi-umbrella augmentation (adding
+instead. CV multi-umbrella augmentation (adding
 \((s-s_{\mathrm{umb}})^2/2\sigma^2\) on a grid, PLUMED's `ECV_UMBRELLAS_LINE`
 analogue) is designed but deferred. `deposition_mode=opescom` /
 `batch_update` FKC deposition is a separate combined-target path and is
@@ -1058,5 +1015,4 @@ not wired into the TPS loop.
 | Expanded reference-FES writer | `evaluation/tps/deposit_journal.write_expanded_pt_reweight_fes` |
 | Expanded bias checkpoint node | `physics/bias/checkpoint.py` (`TorchOPESExpandedScorePT` node type) |
 | Config | `bias.method: opes_expanded_score_pt` with `replicas.bias_sharing: global` |
-| FKC steer resolution | `evaluation/tps/fkc_steer.resolve_steer_bias` |
-| FKC steer RN / guide | `evaluation/tps/opes_steer_rn`, `evaluation/tps/opes_steer` |
+| Live CV kernel inside the bias wrappers | `evaluation/tps/opes_kernel_sync.resolve_opes_cv_kernel` / `sync_opes_kernel_bank` |

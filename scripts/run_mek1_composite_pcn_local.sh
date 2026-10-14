@@ -51,7 +51,6 @@ campaign = yaml.safe_load(Path(src).read_text(encoding="utf-8"))
 study = dict(campaign.get("study") or {})
 study["reshuffle_prob"] = 0.0
 study["pcn_prob"] = 1.0
-study["opes_steer_lambda"] = 0.0
 study["pcn"] = {"rho": rho, "full_seed": False}
 campaign["study"] = study
 campaign["name"] = name

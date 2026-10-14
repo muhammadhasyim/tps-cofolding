@@ -1,7 +1,7 @@
 """Unified Level-C drift-tilt / Radon--Nikodym primitives.
 
-Every Level-C perturbation (score tempering, FKC/OPES steering, ConforMix
-twist) is a drift shift ``a_j`` on a shared Gaussian reverse-SDE kernel:
+Every Level-C perturbation (score tempering, ConforMix twist) is a drift
+shift ``a_j`` on a shared Gaussian reverse-SDE kernel:
 
     K_j = N(mu_j, h_j I),   tilde K_j = N(mu_j + a_j, c^2 h_j I)
 
@@ -66,7 +66,6 @@ import torch
 __all__ = [
     "CompositeTilt",
     "DriftTilt",
-    "OPESSteerTilt",
     "PathStatSums",
     "RMSDTwistTilt",
     "ScoreTemperingTilt",
@@ -533,34 +532,6 @@ class ScoreTemperingTilt:
             return torch.zeros_like(score)
         d = float(self.schedule_c) * float(h) * score
         return delta * d
-
-
-@dataclass(frozen=True)
-class OPESSteerTilt:
-    """FKC/OPES steering: ``a = 0.5 * h * lambda * grad_b`` with ``b = -V/kBT``."""
-
-    grad_b: torch.Tensor
-    lambda_t: float = 1.0
-    name: str = "opes_steer"
-
-    def drift_shift(
-        self,
-        *,
-        x: torch.Tensor,
-        mu_base: torch.Tensor,
-        score: torch.Tensor,
-        h: float,
-        sigma: float,
-        step_index: int,
-        n_steps: int,
-    ) -> torch.Tensor:
-        del x, mu_base, sigma, step_index, n_steps
-        return (
-            0.5
-            * float(h)
-            * float(self.lambda_t)
-            * self.grad_b.to(dtype=score.dtype, device=score.device)
-        )
 
 
 @dataclass

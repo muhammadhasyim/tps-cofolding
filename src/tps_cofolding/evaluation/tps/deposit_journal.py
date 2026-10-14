@@ -102,8 +102,6 @@ class DepositRecord:
     deposit_weight_branch: str | None = None
     kernel_bias_kbt: float | None = None
     multithermal_bias_kbt: float | None = None
-    log_steer_rn: float | None = None
-    opes_steer_lambda: float | None = None
     source: str = "raw"
 
     @property
@@ -125,7 +123,12 @@ def records_to_payload(records: Sequence[DepositRecord]) -> list[dict[str, Any]]
 
 
 def records_from_payload(payload: Sequence[Mapping[str, Any]]) -> list[DepositRecord]:
-    """Restore records from :func:`records_to_payload` or a JSONL line."""
+    """Restore records from :func:`records_to_payload` or a JSONL line.
+
+    Keyed by field name, so a row may carry columns this version does not
+    know (journals written before a field was dropped, e.g. the audit
+    columns of the removed OPES coordinate steering) and they are ignored.
+    """
     names = {item.name for item in fields(DepositRecord)}
     out: list[DepositRecord] = []
     for raw in payload:
@@ -147,8 +150,6 @@ def records_from_payload(payload: Sequence[Mapping[str, Any]]) -> list[DepositRe
             "path_noise_dof",
             "height_scale_live",
             "log_path_weight",
-            "log_steer_rn",
-            "opes_steer_lambda",
         ):
             val = data.get(key)
             data[key] = float(val) if val is not None else None
@@ -990,8 +991,6 @@ def append_deposit_records(
     leading_ndim: int | None,
     inner: Any,
     deposit_weight_branch: str | None = None,
-    log_steer_rn: Sequence[float | None] | None = None,
-    opes_steer_lambda: float | None = None,
 ) -> None:
     """Append one raw record per kept walker. ``journal is None`` is a no-op."""
     if journal is None:
@@ -1060,18 +1059,6 @@ def append_deposit_records(
                 deposit_weight_branch=deposit_weight_branch,
                 kernel_bias_kbt=float(explore_bias_kbt_values[i]),
                 multithermal_bias_kbt=mt_kbt,
-                log_steer_rn=(
-                    None
-                    if log_steer_rn is None or i >= len(log_steer_rn)
-                    else (
-                        None
-                        if log_steer_rn[i] is None
-                        else float(log_steer_rn[i])
-                    )
-                ),
-                opes_steer_lambda=(
-                    None if opes_steer_lambda is None else float(opes_steer_lambda)
-                ),
                 source="raw",
             ),
         )
@@ -1235,7 +1222,7 @@ def _equal_rung_heights(records: Sequence[DepositRecord]) -> np.ndarray:
 
 
 def _snis_logits(records: Sequence[DepositRecord]) -> np.ndarray:
-    """Path-Girsanov + scaled explore bias + V_mt. Steer RN is MH-only."""
+    """Path-Girsanov + scaled explore bias + V_mt."""
     return np.asarray(
         [
             _path_log_weight(rec)

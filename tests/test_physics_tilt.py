@@ -14,7 +14,6 @@ from tps_cofolding.backends.boltz.reverse_sde_sampler import (
 )
 from tps_cofolding.physics.tilt import (
     CompositeTilt,
-    OPESSteerTilt,
     RMSDTwistTilt,
     ScoreTemperingTilt,
     drift_shift_scale,
@@ -64,9 +63,9 @@ def test_composite_tilt_preserves_cross_term() -> None:
     mu = torch.zeros_like(score)
     r = torch.randn_like(score)
     t1 = ScoreTemperingTilt(score_scale=0.5, schedule_c=1.0)
-    # Fabricate a second tilt via OPES steer with constant grad_b
-    grad_b = torch.ones_like(score) * 0.4
-    t2 = OPESSteerTilt(grad_b=grad_b, lambda_t=1.0)
+    # Fabricate a second tilt via the RMSD twist with a constant gradient
+    grad_log_y = torch.ones_like(score) * 0.4
+    t2 = RMSDTwistTilt(grad_log_y=grad_log_y)
     comp = CompositeTilt(components=(t1, t2))
 
     a1 = t1.drift_shift(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1344,31 +1345,45 @@ def test_composite_reference_log_weights_match_hand_snis() -> None:
     assert log_w[0] == pytest.approx(expected)
 
 
-def test_log_steer_rn_roundtrip_and_snis_unchanged() -> None:
+def _legacy_steer_row(rec: DepositRecord) -> dict:
+    """A journal row as written before the OPES coordinate steering was removed.
+
+    Those journals carried two audit columns, ``log_steer_rn`` and
+    ``opes_steer_lambda``, that ``DepositRecord`` no longer has.
+    """
+    row = records_to_payload([rec])[0]
+    row["log_steer_rn"] = 2.25
+    row["opes_steer_lambda"] = 0.5
+    return row
+
+
+def test_records_from_payload_ignores_legacy_steer_columns() -> None:
     rec = _record(explore_bias_kbt=1.5)
-    steered = DepositRecord(
-        **{**rec.__dict__, "log_steer_rn": 2.25, "opes_steer_lambda": 0.5},
+    (restored,) = records_from_payload([_legacy_steer_row(rec)])
+    assert restored == rec
+    assert not hasattr(restored, "log_steer_rn")
+    assert not hasattr(restored, "opes_steer_lambda")
+    # The dropped columns never entered the SNIS logits.
+    np.testing.assert_allclose(
+        journal_height_scales([restored], "snis"),
+        journal_height_scales([rec], "snis"),
     )
-    payload = records_to_payload([steered])
-    restored = records_from_payload(payload)
-    assert restored[0].log_steer_rn == pytest.approx(2.25)
-    assert restored[0].opes_steer_lambda == pytest.approx(0.5)
-    legacy = records_from_payload([{k: v for k, v in payload[0].items() if k not in (
-        "log_steer_rn",
-        "opes_steer_lambda",
-    )}])
-    assert legacy[0].log_steer_rn is None
-    assert legacy[0].opes_steer_lambda is None
-    snis_plain = journal_height_scales([rec], "snis")
-    snis_steer = journal_height_scales([steered], "snis")
-    np.testing.assert_allclose(snis_plain, snis_steer)
 
 
-def test_checkpoint_payload_roundtrips_log_steer_rn() -> None:
-    rec = DepositRecord(
-        **{**_record().__dict__, "log_steer_rn": -0.4, "opes_steer_lambda": 1.0},
-    )
+def test_jsonl_journal_with_legacy_steer_columns_loads(tmp_path: Path) -> None:
+    rec = _record(mc_step=7)
+    path = tmp_path / "deposit_journal.jsonl"
+    path.write_text(json.dumps(_legacy_steer_row(rec)) + "\n", encoding="utf-8")
+    assert load_deposit_journal_jsonl(path) == [rec]
+    # A freshly written journal no longer carries the columns at all.
+    save_deposit_journal_jsonl(path, [rec])
+    assert "log_steer_rn" not in path.read_text(encoding="utf-8")
+    assert "opes_steer_lambda" not in path.read_text(encoding="utf-8")
+
+
+def test_checkpoint_payload_with_legacy_steer_columns_unpacks() -> None:
+    rec = _record()
     packed = pack_run_state_payload(_minimal_run_state(journal=[rec]))
+    packed["deposit_journal"] = [_legacy_steer_row(rec)]
     restored, _bias = unpack_run_state_payload(packed)
-    assert restored.deposit_journal[0].log_steer_rn == pytest.approx(-0.4)
-    assert restored.deposit_journal[0].opes_steer_lambda == pytest.approx(1.0)
+    assert restored.deposit_journal == [rec]

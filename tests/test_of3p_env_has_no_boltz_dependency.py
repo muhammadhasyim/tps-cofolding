@@ -8,11 +8,12 @@ runs entirely in that environment.
 
 Nothing enforced this, and a module-level
 ``from boltz.model.layers.confidence_utils import compute_aggregated_metric``
-in ``backends/boltz/cv_pose.py`` made the whole OF3p study path unimportable:
-``evaluation.tps.__init__`` -> ``loop`` -> ``opes_steer`` -> ``opes_steer_rn``
--> ``backends.boltz.cv_factory`` -> ``cv_pose`` -> ``boltz``. The failure mode
-is a hard ``ModuleNotFoundError`` at launch, so every ConforNet cell dies
-before round 1.
+in ``backends/boltz/cv_pose.py`` once made the whole OF3p study path
+unimportable through an import chain that reached
+``backends.boltz.cv_factory`` -> ``cv_pose`` -> ``boltz`` from
+``evaluation.tps.__init__``. The failure mode is a hard
+``ModuleNotFoundError`` at launch, so every ConforNet cell dies before
+round 1.
 
 These tests run in the default environment (where ``boltz`` *is* installed) by
 blocking the import in a subprocess, so the invariant is checked on every test

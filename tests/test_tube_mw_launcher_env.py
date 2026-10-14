@@ -13,7 +13,6 @@ TUBE_MW_YAMLS = {
     "1a9u": "oneopes_mdd_1a9u_pcn_mw_exchange_test.yaml",
     "mek1_pocket_plddt": "oneopes_mek1_fzc_pcn_mw_pocket_plddt.yaml",
     "1a9u_pocket_plddt": "oneopes_mdd_1a9u_pcn_mw_pocket_plddt.yaml",
-    "mek1_opes_steer": "oneopes_mek1_fzc_pcn_mw_opes_steer.yaml",
 }
 
 

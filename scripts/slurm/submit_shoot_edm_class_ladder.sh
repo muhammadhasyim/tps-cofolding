@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Submit shoot-only EDM-k cells for the class-ladder systems.
 #
-# 5 systems × {unsteered, steer} = 10 jobs. YAML is pcn_prob=0, reshuffle_prob=0,
+# 5 systems, one "shoot" cell each. YAML is pcn_prob=0, reshuffle_prob=0,
 # shoot_index_mode=edm, bias_sharing=per_group. OPES_FLAVOR=explore|metad selects
 # OPES EXPLORE vs OPES METAD YAMLs and a separate output root. The SLURM wrapper
-# defaults RESHUFFLE_PROB=0.35, so this script forces 0.
+# defaults RESHUFFLE_PROB=0.35, so this script forces 0. (The former "steer"
+# cells used the removed FKC/OPES coordinate steering; the cell label of the
+# plain cells stays "unsteered" so existing output roots keep resolving.)
 #
 # Usage:
 #   bash scripts/slurm/submit_shoot_edm_class_ladder.sh
 #   OPES_FLAVOR=metad bash scripts/slurm/submit_shoot_edm_class_ladder.sh
 #   DRY_RUN=1 bash scripts/slurm/submit_shoot_edm_class_ladder.sh
-#   SYSTEMS="cryptic mek1" CONFIGS="unsteered" bash scripts/slurm/submit_shoot_edm_class_ladder.sh
+#   SYSTEMS="cryptic mek1" bash scripts/slurm/submit_shoot_edm_class_ladder.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -50,7 +52,7 @@ JOB_PREFIX="${JOB_PREFIX:-${DEFAULT_PREFIX}}"
 # shellcheck disable=SC2206
 SYSTEMS=(${SYSTEMS:-chignolin mek1 cryptic 1a9u kinase})
 # shellcheck disable=SC2206
-CONFIGS=(${CONFIGS:-unsteered steer})
+CONFIGS=(${CONFIGS:-unsteered})
 
 declare -A YAML_UNSTEERED=(
   [chignolin]="oneopes_chignolin_shoot_edm_mw.yaml"
@@ -58,13 +60,6 @@ declare -A YAML_UNSTEERED=(
   [cryptic]="oneopes_cryptic_shoot_edm_mw.yaml"
   [1a9u]="oneopes_mdd_1a9u_shoot_edm_mw.yaml"
   [kinase]="oneopes_kinase_dfg_shoot_edm_mw.yaml"
-)
-declare -A YAML_STEER=(
-  [chignolin]="oneopes_chignolin_shoot_edm_mw_steer.yaml"
-  [mek1]="oneopes_mek1_fzc_shoot_edm_mw_geom_steer.yaml"
-  [cryptic]="oneopes_cryptic_shoot_edm_mw_steer.yaml"
-  [1a9u]="oneopes_mdd_1a9u_shoot_edm_mw_steer.yaml"
-  [kinase]="oneopes_kinase_dfg_shoot_edm_mw_steer.yaml"
 )
 
 declare -A SHOOT_BATCH_FOR=(
@@ -119,10 +114,12 @@ _cell_queued() {
 
 _yaml_for() {
   local sys="$1" cfg="$2" name=""
-  if [[ "${cfg}" == "steer" ]]; then
-    name="${YAML_STEER[${sys}]}"
-  else
-    name="${YAML_UNSTEERED[${sys}]}"
+  if [[ "${cfg}" != "unsteered" ]]; then
+    return 0
+  fi
+  name="${YAML_UNSTEERED[${sys}]:-}"
+  if [[ -z "${name}" ]]; then
+    return 0
   fi
   if [[ "${OPES_FLAVOR}" == "metad" ]]; then
     printf '%s\n' "${name%.yaml}_metad.yaml"
@@ -131,7 +128,7 @@ _yaml_for() {
   fi
 }
 
-echo "Submitting class-ladder shoot-EDM (unsteered + steer)"
+echo "Submitting class-ladder shoot-EDM"
 echo "  account=${ACCOUNT} partition=${PARTITION} gres=${GRES}"
 echo "  n_rounds=${N_ROUNDS} resume=${RESUME} seed=${SEED_EXPORT}"
 echo "  opes_flavor=${OPES_FLAVOR} job_prefix=${JOB_PREFIX}"

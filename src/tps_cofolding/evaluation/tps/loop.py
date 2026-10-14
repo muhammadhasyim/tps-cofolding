@@ -15,12 +15,6 @@ from typing import Any
 import torch
 
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
-from tps_cofolding.evaluation.tps.fkc_steer import (
-    require_evaluate_with_grad,
-    resolve_steer_bias,
-)
-from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
-from tps_cofolding.evaluation.tps.opes_steer_rn import opes_steer_log_rn
 from tps_cofolding.evaluation.tps.particle_gibbs import csmc_suffix_update
 from tps_cofolding.physics.bias import CVValue, EnhancedSamplingBias
 from tps_cofolding.physics.bias.introspection import (
@@ -757,8 +751,6 @@ def tps_step(
     path_mh_log_ratio_fn: Callable[[TPSPath, TPSPath, int], float] | None = None,
     noise_scale: float = 1.0,
     score_scale: float = 1.0,
-    opes_steer_lambda: float = 0.0,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
     particle_gibbs_n: int = 0,
     particle_gibbs_resample: str = "systematic",
     cv_be: bool = False,
@@ -790,25 +782,13 @@ def tps_step(
 
     When ``particle_gibbs_n >= 2`` and the move is a forward shoot (not pCN
     or reshuffle), the suffix is updated by conditional SMC and the draw is
-    committed without a Metropolis factor. ``0`` keeps steer+MH.
+    committed without a Metropolis factor. ``0`` keeps the Metropolis shoot.
     """
     L = current_path.n_steps
     rng = rng or random.Random()
 
     expanded = as_expanded_score_pt_bias(opes_bias) if opes_bias is not None else None
     composite = as_composite_kernel_expanded_bias(opes_bias) if opes_bias is not None else None
-    steer_bias, _steer_ndim, _full_bias = resolve_steer_bias(opes_bias)
-    if float(opes_steer_lambda) > 0.0:
-        if steer_bias is None:
-            if expanded is not None and composite is None:
-                logger.warning(
-                    "opes_steer_lambda > 0 ignored for OPES-Expanded score-PT "
-                    "(path-level FKC only; no coordinate steer)",
-                )
-            else:
-                require_evaluate_with_grad(steer_bias)
-        else:
-            require_evaluate_with_grad(steer_bias)
     use_bias = opes_bias is not None and (
         cv_fn is not None or (expanded is not None and composite is None) or composite is not None
     )
@@ -942,7 +922,6 @@ def tps_step(
                     "particle_gibbs_n >= 2 requires path.step_eps "
                     "(stochastic_heun residual replay)",
                 )
-            used_cv = steer_cv_fn if steer_cv_fn is not None else cv_fn
             drawn = csmc_suffix_update(
                 kernel,
                 current_path,
@@ -951,8 +930,6 @@ def tps_step(
                 resample=str(particle_gibbs_resample),
                 opes_bias=opes_bias,
                 cv_fn=cv_fn,
-                steer_cv_fn=used_cv,
-                opes_steer_lambda=float(opes_steer_lambda),
                 noise_scale=float(noise_scale),
                 score_scale=float(score_scale),
                 rng=rng,
@@ -1015,33 +992,17 @@ def tps_step(
                 "noise_scale": float(noise_scale),
                 "score_scale": float(score_scale),
             }
-            if (
-                float(opes_steer_lambda) > 0.0
-                and use_bias
-                and cv_fn is not None
-                and steer_bias is not None
-            ):
-                guide_fn = make_opes_steer_guide_fn(
-                    steer_bias,
-                    steer_cv_fn if steer_cv_fn is not None else cv_fn,
-                    lambda_t=float(opes_steer_lambda),
-                    sigmas=current_path.sigmas,
-                    noise_scale=float(noise_scale),
-                )
-                if guide_fn is not None:
-                    suffix_kwargs["guide_fn"] = guide_fn
             if step_eps_override is not None:
                 suffix_kwargs["step_eps_override"] = step_eps_override
-            if "guide_fn" not in suffix_kwargs:
-                from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_path
+            from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_path
 
-                suffix_kwargs.update(
-                    af3_replay_for_path(
-                        kernel, current_path, k,
-                        score_scale=float(score_scale), noise_scale=float(noise_scale),
-                        keep_augmentation=(pcn_config is None or pcn_config.augmentation == "keep"),
-                    ),
-                )
+            suffix_kwargs.update(
+                af3_replay_for_path(
+                    kernel, current_path, k,
+                    score_scale=float(score_scale), noise_scale=float(noise_scale),
+                    keep_augmentation=(pcn_config is None or pcn_config.augmentation == "keep"),
+                ),
+            )
             suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
             candidate = _splice_path(current_path, suffix, k)
             if current_sigmas is not None:
@@ -1109,31 +1070,6 @@ def tps_step(
             )
             if step_diag is not None:
                 step_diag["path_mh_log_ratio"] = path_log
-        if float(opes_steer_lambda) > 0.0 and steer_bias is not None:
-            steer_fn = steer_cv_fn if steer_cv_fn is not None else cv_fn
-            lam_new = opes_steer_log_rn(
-                candidate,
-                steer_bias,
-                steer_fn,
-                lambda_t=float(opes_steer_lambda),
-                shoot_index=shoot_k,
-                noise_scale=float(noise_scale),
-            )
-            lam_old = opes_steer_log_rn(
-                current_path,
-                steer_bias,
-                steer_fn,
-                lambda_t=float(opes_steer_lambda),
-                shoot_index=shoot_k,
-                noise_scale=float(noise_scale),
-            )
-            steer_log = float(lam_new - lam_old)
-            steer_log = max(min(steer_log, 80.0), -80.0)
-            opes_factor = opes_factor * torch.exp(
-                torch.tensor(steer_log, device=opes_factor.device, dtype=opes_factor.dtype),
-            )
-            if step_diag is not None:
-                step_diag["opes_steer_log_rn"] = steer_log
         accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
     elif not csmc_committed and path_mh_log_ratio_fn is not None:
         path_log = float(path_mh_log_ratio_fn(current_path, candidate, shoot_k))

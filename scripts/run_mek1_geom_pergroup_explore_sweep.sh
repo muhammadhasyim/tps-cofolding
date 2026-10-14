@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Phase C: launch exploration knobs after Phase B height cells exist.
-# Sequential: alpha=0, then steer, then mixed moves.
+# Sequential: alpha=0, then mixed moves. (The former "steer" cell used the
+# removed FKC/OPES coordinate steering.)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -91,7 +92,6 @@ done
 
 pairs=(
   "a0:${SCAN}/mek1_a0_pace1_geom_pergroup.yaml:${SCAN}/a0_pace1_geom_pergroup:${LOG_ROOT}/a0_pace1_geom_pergroup"
-  "steer:${SCAN}/mek1_a05_pace1_geom_pergroup_steer.yaml:${SCAN}/a05_pace1_geom_pergroup_steer:${LOG_ROOT}/a05_pace1_geom_pergroup_steer"
   "mixed:${SCAN}/mek1_a05_pace1_geom_pergroup_mixed.yaml:${SCAN}/a05_pace1_geom_pergroup_mixed:${LOG_ROOT}/a05_pace1_geom_pergroup_mixed"
 )
 

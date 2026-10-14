@@ -320,7 +320,6 @@ def generate_suffix_distributed(
     mc_step: int,
     master_seed: int,
     step_eps_override=None,
-    guide_fn=None,
     replay=None,
 ) -> "TPSPath":
     """Shard ``generate_suffix`` across ranks and merge on all ranks."""
@@ -341,7 +340,6 @@ def generate_suffix_distributed(
             mc_step=mc_step,
             master_seed=master_seed,
             step_eps_override=step_eps_override,
-            guide_fn=guide_fn,
             replay=replay,
         )
 
@@ -376,7 +374,6 @@ def generate_suffix_distributed(
             mc_step=step,
             master_seed=seed,
             step_eps_override=step_eps_override,
-            guide_fn=guide_fn,
             replay=slice_replay(replay, int(shard.indices[0]), int(shard.indices[-1]) + 1) if replay else None,
         )
     return gather_batched_path(local, n_replicas=n_replicas)

@@ -45,15 +45,13 @@ class _ScoreTemperedSuffixKernel:
     def __init__(self, *, suffix_linear: float, suffix_quadratic: float) -> None:
         self._suffix_linear = suffix_linear
         self._suffix_quadratic = suffix_quadratic
-        self.last_guide_fn = None
 
     @property
     def device(self) -> torch.device:
         return torch.device("cpu")
 
     def generate_suffix(self, x_k, start_step, **kwargs):
-        del start_step
-        self.last_guide_fn = kwargs.get("guide_fn")
+        del start_step, kwargs
         traj = torch.cat([x_k.unsqueeze(0), x_k.unsqueeze(0).clone()], dim=0)
         return TPSPath(
             trajectory=traj,
@@ -164,31 +162,6 @@ def test_tps_step_uses_path_sums_for_acceptance_and_deposit() -> None:
     sums_old, sums_new = bias.acceptance_calls[0]
     assert sums_old == current.stat_sums()
     assert sums_new != sums_old  # the candidate's rescored sums, not the current path's
-    assert bias.batch_calls == [[new_path.stat_sums()]]
-
-
-def test_tps_step_allows_steer_lambda_with_expanded_as_path_level_only() -> None:
-    current = _score_tempered_path(linear=2.0, quadratic=4.0)
-    kernel = _ScoreTemperedSuffixKernel(suffix_linear=5.0, suffix_quadratic=6.0)
-    bias = _tracking_bias()
-    step_diag: dict = {}
-
-    new_path, _accepted, _log_ratio, cv_committed = tps_step(
-        kernel,
-        current,
-        bias,
-        None,
-        shoot_index=1,
-        mc_step=1,
-        rng=random.Random(0),
-        opes_steer_lambda=0.5,
-        step_diag=step_diag,
-    )
-
-    assert cv_committed is None
-    assert kernel.last_guide_fn is None
-    assert "opes_steer_log_rn" not in step_diag
-    assert len(bias.acceptance_calls) == 1
     assert bias.batch_calls == [[new_path.stat_sums()]]
 
 

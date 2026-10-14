@@ -20,8 +20,8 @@ from tps_cofolding.evaluation.tps.doob_bridge import (
     local_feedback_noise_mean,
     make_local_feedback_guide_fn,
 )
-from tps_cofolding.evaluation.tps.fkc_steer import sync_steer_kernel_bank
 from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel, TPSPath
+from tps_cofolding.evaluation.tps.opes_kernel_sync import sync_opes_kernel_bank
 from tps_cofolding.evaluation.tps.terminal_langevin import (
     BackwardEulerCvKernel,
     state_fes_force,
@@ -211,7 +211,7 @@ def terminal_be_doob_step(
     s = _leading_cv(cv_fn, current_path.terminal, ndim)
     s_aux_old = _runtime_aux(current_path, s)
     if opes_bias is not None:
-        sync_steer_kernel_bank(opes_bias)
+        sync_opes_kernel_bank(opes_bias)
 
     def _g_fn(cv: torch.Tensor) -> torch.Tensor:
         if opes_bias is None:

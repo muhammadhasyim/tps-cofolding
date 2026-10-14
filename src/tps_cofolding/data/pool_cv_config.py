@@ -55,15 +55,6 @@ def fes_cv_names_for_pool(pool: str) -> tuple[str, ...]:
     return POOL_FES_CVS[key]  # type: ignore[return-value]
 
 
-def validate_fkc_differentiable(cv_names: tuple[str, ...] | list[str]) -> None:
-    """Raise if any CV name is incompatible with FKC steering (needs ``nabla_x V``)."""
-    from tps_cofolding.backends.boltz.cv_factory import cv_names_require_differentiable_for_fkc
-
-    bad = cv_names_require_differentiable_for_fkc(list(cv_names))
-    if bad:
-        raise ValueError(f"CV(s) not FKC-differentiable: {bad}")
-
-
 def cv_names_require_topo_for_eval(cv_names: tuple[str, ...] | list[str]) -> bool:
     """Whether sampler-eval CV computation needs a Boltz ``topo_npz``."""
     from tps_cofolding.backends.boltz.cv_factory import cv_names_require_topo_npz

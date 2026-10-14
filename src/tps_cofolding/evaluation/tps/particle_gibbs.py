@@ -1,13 +1,13 @@
 """Conditional SMC (Particle Gibbs) on a TPS suffix.
 
 Andrieu–Doucet–Holenstein cSMC: particle 0 is the immortal reference
-trajectory; other particles are steered (or free) Heun steps. Incremental
-weights are Girsanov plus a myopic ``V(s(x))`` telescope. The draw from the
-genealogy is an exact MCMC move on ``π_V`` — no extra Metropolis step.
+trajectory; other particles are free Heun steps. Incremental weights are a
+myopic ``V(s(x))`` telescope. The draw from the genealogy is an exact MCMC
+move on ``π_V`` — no extra Metropolis step.
 
 ``n_particles=1`` is the identity kernel (always keep the reference).
-Callers that want today's steer+MH path should leave ``particle_gibbs_n``
-at 0 rather than invoking this module.
+Callers that want the Metropolis shoot should leave ``particle_gibbs_n`` at
+0 rather than invoking this module.
 """
 
 from __future__ import annotations
@@ -19,11 +19,8 @@ from typing import Any
 
 import torch
 
-from tps_cofolding.evaluation.tps.fkc_steer import resolve_steer_bias
 from tps_cofolding.evaluation.tps.kernel import TPSPath
-from tps_cofolding.evaluation.tps.opes_steer import make_opes_steer_guide_fn
-from tps_cofolding.evaluation.tps.opes_steer_rn import _steer_shift, _step_variance
-from tps_cofolding.physics.tilt import log_rn_increment
+from tps_cofolding.evaluation.tps.opes_kernel_sync import resolve_opes_cv_kernel
 
 __all__ = [
     "csmc_replica_chunk_size",
@@ -172,9 +169,9 @@ def expand_guide_fn_across_particles(
 ) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
     """Remap a per-replica ``guide_fn`` so row ``i`` uses replica ``i // N_p``.
 
-    The incoming ``guide_fn`` is the existing cross-replica steer closure
-    (``_pcn_steer_guide_fn``), which indexes ``row_guides[row]``. After the
-    particle expand, replica ``r`` occupies rows ``[r N_p, (r+1) N_p)``.
+    The incoming ``guide_fn`` is a cross-replica closure that indexes its
+    guides by row. After the particle expand, replica ``r`` occupies rows
+    ``[r N_p, (r+1) N_p)``.
     """
     if guide_fn is None:
         return None
@@ -189,10 +186,10 @@ def expand_guide_fn_across_particles(
                 f"particle batch width {n_rows} is not divisible by n_particles={n_p}",
             )
         n_r = n_rows // n_p
-        # Evaluate replica r's force at every particle of that replica by
+        # Evaluate replica r's guide at every particle of that replica by
         # building a width-R batch whose row r holds the particle coords,
         # then taking row r of the guide output. N_p sequential R-batches
-        # is cheaper than R * N_p scalar calls when R is the steer width.
+        # is cheaper than R * N_p scalar calls when R is the batch width.
         out = torch.zeros_like(x)
         for p in range(n_p):
             packed = x[p::n_p]
@@ -272,8 +269,6 @@ def csmc_suffix_update(
     resample: str = "systematic",
     opes_bias: Any | None = None,
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    opes_steer_lambda: float = 0.0,
     noise_scale: float = 1.0,
     score_scale: float = 1.0,
     rng: random.Random | None = None,
@@ -290,8 +285,6 @@ def csmc_suffix_update(
         resample=resample,
         opes_biases=[opes_bias],
         cv_fn=cv_fn,
-        steer_cv_fn=steer_cv_fn,
-        opes_steer_lambda=float(opes_steer_lambda),
         noise_scales=torch.tensor([float(noise_scale)], dtype=torch.float64),
         score_scales=torch.tensor([float(score_scale)], dtype=torch.float64),
         rng=rng,
@@ -311,8 +304,6 @@ def csmc_suffix_update_batch(
     resample: str = "systematic",
     opes_biases: Sequence[Any | None] | None = None,
     cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None = None,
-    opes_steer_lambda: float = 0.0,
     noise_scales: torch.Tensor | float = 1.0,
     score_scales: torch.Tensor | float = 1.0,
     rng: random.Random | None = None,
@@ -373,21 +364,15 @@ def csmc_suffix_update_batch(
     suffix_logw = torch.zeros(n_suffix, n_rows, dtype=torch.float64, device=device)
     ancestors = torch.zeros((max(n_suffix - 1, 0), n_r, n_p), dtype=torch.int64)
 
-    used_guide = guide_fn
-    if used_guide is None and float(opes_steer_lambda) > 0.0:
-        used_guide = _batch_steer_guide(
-            paths,
-            biases,
-            cv_fn=steer_cv_fn if steer_cv_fn is not None else cv_fn,
-            lambda_t=float(opes_steer_lambda),
-            n_particles=n_p,
-        )
-    used_guide = expand_guide_fn_across_particles(used_guide, n_p)
+    used_guide = expand_guide_fn_across_particles(guide_fn, n_p)
 
     if n_suffix <= 0:
         return [paths[r] for r in range(n_r)]
 
     log_g = torch.zeros(n_r, n_p, dtype=torch.float64, device=device)
+    # Free Heun steps share the reference's Brownian law, so the proposal
+    # Radon-Nikodym term of the incremental weight is identically zero.
+    log_rn = torch.zeros(n_rows, dtype=torch.float64, device=device)
     for j in range(n_suffix):
         abs_step = k + j
         x_new, eps_new, meta = _one_segment_step(
@@ -435,17 +420,6 @@ def csmc_suffix_update_batch(
             cv_fn,
             n_particles=n_p,
             auxiliary_biases=aux_stacks,
-        )
-        log_rn = _girsanov_rows(
-            paths,
-            biases,
-            x_curr=x,
-            residual=eps_new,
-            step_idx=abs_step,
-            lambda_t=float(opes_steer_lambda),
-            noise_scales=ns,
-            n_particles=n_p,
-            steer_cv_fn=steer_cv_fn if steer_cv_fn is not None else cv_fn,
         )
         terminal = j == n_suffix - 1
         log_g = incremental_log_g(
@@ -614,10 +588,8 @@ def _evaluate_v_kbt(
     zero = torch.zeros(n, dtype=torch.float64, device=x.device)
     if bias is None:
         return zero
-    steer, ndim, full = resolve_steer_bias(bias)
-    kernel = steer if steer is not None else full
-    if kernel is None:
-        return zero
+    cv_kernel, ndim = resolve_opes_cv_kernel(bias)
+    kernel = cv_kernel if cv_kernel is not None else bias
     cv = cv_fn(x)
     cv_t = torch.as_tensor(cv, device=x.device)
     if cv_t.ndim == 0:
@@ -628,7 +600,7 @@ def _evaluate_v_kbt(
         else:
             cv_t = cv_t.reshape(1, -1).expand(n, -1)
     # Dump / MultiCV ``cv_fn`` is wider than the leading OPES bank.
-    # ``resolve_steer_bias`` unwraps CompositeOpesBias to that 2-D kernel.
+    # ``resolve_opes_cv_kernel`` unwraps CompositeOpesBias to that 2-D kernel.
     if ndim is not None and cv_t.ndim >= 1 and int(cv_t.shape[-1]) > int(ndim):
         cv_t = cv_t[..., : int(ndim)]
     kbt = float(getattr(kernel, "kbt", 1.0)) or 1.0
@@ -640,101 +612,6 @@ def _evaluate_v_kbt(
         v_i = kernel.evaluate(cv_t[i])
         vals.append(torch.as_tensor(v_i, dtype=torch.float64, device=x.device).reshape(()))
     return torch.stack(vals, dim=0) / kbt
-
-
-def _girsanov_rows(
-    paths: Sequence[TPSPath],
-    biases: Sequence[Any | None],
-    *,
-    x_curr: torch.Tensor,
-    residual: torch.Tensor,
-    step_idx: int,
-    lambda_t: float,
-    noise_scales: torch.Tensor,
-    n_particles: int,
-    steer_cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-) -> torch.Tensor:
-    n_p = int(n_particles)
-    n_r = len(paths)
-    device = x_curr.device
-    out = torch.zeros(n_r * n_p, dtype=torch.float64, device=device)
-    if float(lambda_t) <= 0.0 or steer_cv_fn is None:
-        return out
-    for r, (path, bias) in enumerate(zip(paths, biases, strict=True)):
-        steer, _ndim, _full = resolve_steer_bias(bias)
-        if steer is None or not hasattr(steer, "evaluate_with_grad"):
-            continue
-        sl = slice(r * n_p, (r + 1) * n_p)
-        h_j = _step_variance(path.sigmas, step_idx, noise_scale=float(noise_scales[r]))
-        if h_j <= 1e-30:
-            continue
-        a_j = _steer_shift(
-            coords=x_curr[sl],
-            opes_bias=steer,
-            cv_fn=steer_cv_fn,
-            lambda_t=float(lambda_t),
-            h_j=h_j,
-            sigma=float(path.sigmas[step_idx]),
-            step_idx=int(step_idx),
-        )
-        if a_j.ndim == 2:
-            a_j = a_j.unsqueeze(0).expand(n_p, -1, -1)
-        out[sl] = log_rn_increment(a_j, residual[sl], h_j).to(dtype=torch.float64)
-    return out
-
-
-def _batch_steer_guide(
-    paths: Sequence[TPSPath],
-    biases: Sequence[Any | None],
-    *,
-    cv_fn: Callable[[torch.Tensor], torch.Tensor] | None,
-    lambda_t: float,
-    n_particles: int,
-) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
-    del n_particles
-    if float(lambda_t) <= 0.0 or cv_fn is None:
-        return None
-    sigmas = paths[0].sigmas
-    inners: list[Any | None] = []
-    for bias in biases:
-        steer, _ndim, _full = resolve_steer_bias(bias)
-        inners.append(steer if steer is not None and hasattr(steer, "evaluate_with_grad") else None)
-    if not any(b is not None for b in inners):
-        return None
-    if all(b is inners[0] for b in inners) and inners[0] is not None:
-        return make_opes_steer_guide_fn(
-            inners[0],
-            cv_fn,
-            lambda_t=float(lambda_t),
-            sigmas=sigmas,
-            noise_scale=1.0,
-        )
-    row_guides: list[Callable[[torch.Tensor, int], torch.Tensor] | None] = []
-    for bias_inner in inners:
-        if bias_inner is None:
-            row_guides.append(None)
-            continue
-        row_guides.append(
-            make_opes_steer_guide_fn(
-                bias_inner,
-                cv_fn,
-                lambda_t=float(lambda_t),
-                sigmas=sigmas,
-                noise_scale=1.0,
-            ),
-        )
-
-    def _guide(x: torch.Tensor, step_idx: int) -> torch.Tensor:
-        if x.ndim == 2:
-            g0 = row_guides[0]
-            return torch.zeros_like(x) if g0 is None else g0(x, step_idx)
-        rows: list[torch.Tensor] = []
-        for i in range(int(x.shape[0])):
-            gi = row_guides[i] if i < len(row_guides) else None
-            rows.append(torch.zeros_like(x[i]) if gi is None else gi(x[i], step_idx))
-        return torch.stack(rows, dim=0)
-
-    return _guide
 
 
 def _draw_replica_suffix(

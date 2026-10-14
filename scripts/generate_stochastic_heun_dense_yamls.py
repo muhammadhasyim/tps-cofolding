@@ -283,9 +283,6 @@ def _derive_pcn_local_test_common(
     study["reshuffle_prob"] = 0.0
     study["pcn_prob"] = 1.0
     study["shoot_min_frac"] = 0.0
-    # Unsteered default. Opt-in FKC cells set study.opes_steer_lambda > 0
-    # in dedicated YAMLs (e.g. *_pcn_mw_opes_steer, *_metad_steer).
-    study["opes_steer_lambda"] = 0.0
     study["pcn"] = dict(DEFAULT_TUBE_REGROW_TEST["pcn"])
     checkpoint = dict(study.get("checkpoint") or {})
     checkpoint.setdefault("interval_rounds", 100)

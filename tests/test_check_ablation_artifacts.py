@@ -122,6 +122,8 @@ def _journal_row(
         "deposit_weight_branch": "path_weight",
         "kernel_bias_kbt": 0.75,
         "multithermal_bias_kbt": None,
+        # Audit columns of the removed OPES coordinate steering: journals on
+        # disk still carry them, and the reader must keep ignoring them.
         "log_steer_rn": None,
         "opes_steer_lambda": None,
         "source": source,

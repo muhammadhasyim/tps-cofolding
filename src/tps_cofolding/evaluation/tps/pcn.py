@@ -43,7 +43,6 @@ __all__ = [
     "PCN_MOVE_KINDS",
     "PCNConfig",
     "PCNRhoController",
-    "forbid_guided_pcn",
     "is_pcn_move",
     "normalize_noise_frame",
     "pcn_config_from_dict",
@@ -111,16 +110,6 @@ def reject_legacy_tube_keys(study_block: dict | None) -> None:
         "legacy tube config keys are rejected; use "
         + ", ".join(parts),
     )
-
-
-def forbid_guided_pcn(pcn_prob: float, opes_steer_lambda: float) -> None:
-    """Refuse the historically broken pCN+steer combination at config time."""
-    if float(pcn_prob) > 0.0 and float(opes_steer_lambda) > 0.0:
-        raise ValueError(
-            "study.pcn_prob > 0 with study.opes_steer_lambda > 0 is disabled "
-            "until stored step_eps is confirmed to be a guide-free base draw "
-            "and the kernel re-applies the guide mean on replay",
-        )
 
 
 #: What a suffix move does with the stored SE(3) augmentation of the steps it

@@ -82,7 +82,6 @@ def test_no_bias_rejects_a_partial_reshuffle_rate(requested: float) -> None:
     [
         ({"pcn_prob": 0.2}, "pcn_prob"),
         ({"cv_be_prob": 0.2}, "cv_be_prob"),
-        ({"opes_steer_lambda": 0.5}, "opes_steer_lambda"),
         ({"particle_gibbs_n": 4}, "particle_gibbs_n"),
         ({"move_schedule": "mixture"}, "move_schedule"),
     ],
@@ -104,7 +103,6 @@ def test_the_same_knobs_are_fine_on_a_biased_arm() -> None:
             requested_reshuffle_prob=0.1,
             pcn_prob=0.2,
             cv_be_prob=0.1,
-            opes_steer_lambda=0.5,
             particle_gibbs_n=4,
             move_schedule="mixture",
         )

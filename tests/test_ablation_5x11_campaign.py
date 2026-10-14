@@ -292,7 +292,8 @@ def test_single_rung_and_iid_builders_match_the_factory_schema() -> None:
     assert len(fat["replicas"]["configs"]) == 1
     assert float(opes["study"]["pcn_prob"]) == pytest.approx(1.0)
     assert float(opes["study"]["reshuffle_prob"]) == pytest.approx(0.0)
-    assert float(opes["study"]["opes_steer_lambda"]) == pytest.approx(0.0)
+    # The removed coordinate-steering knob is no longer stamped.
+    assert "opes_steer_lambda" not in opes["study"]
     assert float(opes["study"]["pcn"]["rho"]) == pytest.approx(0.8)
     assert opes["study"]["pcn"]["full_seed"] is False
 

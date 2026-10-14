@@ -10,19 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 STUDIES = ROOT / "data/campaigns/studies"
 SUBMIT = ROOT / "scripts/slurm/submit_shoot_edm_class_ladder.sh"
 
-EXPLORE_UNSTEERED = {
+EXPLORE = {
     "chignolin": "oneopes_chignolin_shoot_edm_mw.yaml",
     "mek1": "oneopes_mek1_fzc_shoot_edm_mw_geom.yaml",
     "cryptic": "oneopes_cryptic_shoot_edm_mw.yaml",
     "1a9u": "oneopes_mdd_1a9u_shoot_edm_mw.yaml",
     "kinase": "oneopes_kinase_dfg_shoot_edm_mw.yaml",
-}
-EXPLORE_STEER = {
-    "chignolin": "oneopes_chignolin_shoot_edm_mw_steer.yaml",
-    "mek1": "oneopes_mek1_fzc_shoot_edm_mw_geom_steer.yaml",
-    "cryptic": "oneopes_cryptic_shoot_edm_mw_steer.yaml",
-    "1a9u": "oneopes_mdd_1a9u_shoot_edm_mw_steer.yaml",
-    "kinase": "oneopes_kinase_dfg_shoot_edm_mw_steer.yaml",
 }
 
 
@@ -31,12 +24,7 @@ def _metad_name(explore_name: str) -> str:
 
 
 def _all_pairs() -> list[tuple[str, str, str]]:
-    pairs: list[tuple[str, str, str]] = []
-    for sys, name in EXPLORE_UNSTEERED.items():
-        pairs.append((sys, "unsteered", name))
-    for sys, name in EXPLORE_STEER.items():
-        pairs.append((sys, "steer", name))
-    return pairs
+    return [(sys, "shoot", name) for sys, name in EXPLORE.items()]
 
 
 def test_metad_yamls_exist_for_all_class_ladder_cells() -> None:
@@ -59,8 +47,8 @@ def test_metad_yamls_use_opes_metad_and_keep_shoot_edm_knobs() -> None:
         assert float(study["reshuffle_prob"]) == 0.0, f"{sys}/{cfg}"
         assert study["shoot_index_mode"] == "edm", f"{sys}/{cfg}"
         assert campaign["replicas"]["bias_sharing"] == "per_group", f"{sys}/{cfg}"
-        expected_lambda = 1.0 if cfg == "steer" else 0.0
-        assert float(study.get("opes_steer_lambda", 0.0)) == expected_lambda, f"{sys}/{cfg}"
+        # Leftover knob of the removed coordinate steering: inert value only.
+        assert float(study.get("opes_steer_lambda", 0.0)) == 0.0, f"{sys}/{cfg}"
 
 
 def test_metad_yamls_match_explore_siblings_except_method_and_name() -> None:
