@@ -1,0 +1,35 @@
+% New (13 Oct): run set 3 on Boltz-2, one sampler for every arm. Numbers are from the progress page,
+% MAP2K1 (mek1) cells, 2-sigma resolved range and basin free-energy difference (preliminary).
+% Reveal order: 1 title bullets, 2-6 one method row per click, 7 takeaway.
+\begin{frame}[t]{Results: Five Methods on Five Boltz-2 Targets}
+
+\Pbox{0.030}{0.165}{0.970}{0.330}{\pptpt{19}%
+  \begin{itemize}\setlength{\itemsep}{0.3em}
+    \item One sampler for every arm (AF3 Algorithm 18): differences are differences in the \textbf{estimator}
+    \item Five targets (chignolin, MAP2K1, p38$\alpha$, Src, EF-Tu) $\times$ five methods
+  \end{itemize}}
+
+% table: MAP2K1 + FZC, every method on the same two collective variables
+\Pbox{0.030}{0.385}{0.640}{0.445}[l]{\pptpt{16}\textbf{MAP2K1 + FZC (7XLP):} same basin free-energy difference, very different reach}
+\Pbox{0.030}{0.455}{0.640}{0.800}[l]{\pptpt{17}%
+  \renewcommand{\arraystretch}{1.25}%
+  \begin{tabular}{@{}l r r r@{}}
+    \textbf{Method} & $\Delta F$ ($k_BT$) & ESS & resolved to ($k_BT$) \\ \hline
+    \visible<2->{i.i.d.} & \visible<2->{$-2.46$} & \visible<2->{344\,k} & \visible<2->{5.8} \\
+    \visible<3->{OPES MetaD} & \visible<3->{$-2.52$} & \visible<3->{121\,k} & \visible<3->{14.5} \\
+    \visible<4->{OPES Explore} & \visible<4->{$-2.50$} & \visible<4->{14\,k} & \visible<4->{\textbf{26.8}} \\
+    \visible<5->{Composite MetaD} & \visible<5->{$-2.48$} & \visible<5->{13\,k} & \visible<5->{13.1} \\
+    \visible<6->{Composite Explore} & \visible<6->{$-2.44$} & \visible<6->{2.7\,k} & \visible<6->{17.9} \\
+  \end{tabular}}
+
+\Pbox<7->{0.665}{0.400}{0.970}{0.800}{\pptpt{19}%
+  \begin{itemize}\setlength{\itemsep}{0.6em}
+    \item All five methods agree on $\Delta F$ to $0.1\,k_BT$
+    \item Explore reaches \textbf{27\,$k_BT$} where i.i.d.\ resolves 6\,$k_BT$ (2$\sigma$)
+    \item Src kinase and p38$\alpha$: one basin, no DFG-out
+  \end{itemize}}
+
+\Pbox<2->{0.030}{0.860}{0.970}{0.920}[l]{\Pref ESS: effective sample size of the reweighted surface. Resolved: bins whose
+  bootstrap error is below $1\,k_BT$ at 2$\sigma$. Snapshot 13 Oct 2026; preliminary, most cells still running.}
+
+\end{frame}

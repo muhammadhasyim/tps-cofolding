@@ -1,0 +1,19 @@
+% New (13 Oct): the paper's Boltz-2 free-energy grid (fig_boltz_fes), one method column per click.
+\begin{frame}[t]{Results: Boltz-2 Free-Energy Surfaces, Method by Method}
+
+\Pimg<1>{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k00}
+\Pimg<2>{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k01}
+\Pimg<3>{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k02}
+\Pimg<4>{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k03}
+\Pimg<5>{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k04}
+\Pimg<6->{0.030}{0.140}{0.540}{0.930}{paper/reveal/boltz_fes_k05}
+
+\Pbox<2>{0.570}{0.200}{0.970}{0.800}{\pptpt{20}\textbf{i.i.d.} (plain sampling of the model): the reference surface; every other column is read against it}
+\Pbox<3>{0.570}{0.200}{0.970}{0.800}{\pptpt{20}\textbf{OPES MetaD:} the same MAP2K1 surface, resolved further up (to 14.5\,$k_BT$ against 5.8)}
+\Pbox<4>{0.570}{0.200}{0.970}{0.800}{\pptpt{20}\textbf{OPES Explore:} the widest reach, 27\,$k_BT$ on MAP2K1, at a lower effective sample size}
+\Pbox<5>{0.570}{0.200}{0.970}{0.800}{\pptpt{20}\textbf{Composite MetaD:} tempered ladder with a bias; fewer rounds so far}
+\Pbox<6->{0.570}{0.200}{0.970}{0.800}{\pptpt{20}\textbf{Composite Explore:} the same regions from tempered rungs; noisier at this snapshot (low ESS)}
+
+\Pbox<2->{0.570}{0.840}{0.970}{0.920}[l]{\Pref $F/k_BT$ from the reweighted histogram of each cell's newest dump; grey: above the 12\,$k_BT$ scale.}
+
+\end{frame}
