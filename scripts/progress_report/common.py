@@ -69,6 +69,18 @@ class RunSet:
     targets: tuple[str, ...] = ()
     #: Name of the OpenFold3 model in this set's status matrix (default "OpenFold3 ConforNet").
     of3p_label: str = ""
+    #: ``"target/method"`` -> ``{"dir": <cell directory, repo-relative or absolute>, "job_name": <launcher array name or None>}``:
+    #: a cell read in place of the set's own (the page's counterpart of the paper's ``CELL_OVERRIDE``), e.g. the 1a9u
+    #: OPES cells rerun without the occupancy freeze. ``override_note`` is shown with the surfaces of those targets.
+    cell_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    override_note: str = ""
+
+    def cell_dirs(self, repo_root: Path, target: str, method: str) -> list[tuple[Path, str]]:
+        """``(directory, root label)`` candidates of one cell: the override alone when there is one, else every root."""
+        ov = self.cell_overrides.get(f"{target}/{method}")
+        if ov:
+            return [(repo_root / ov["dir"], str(ov["dir"]))]
+        return [(repo_root / root / target / method, root) for root in self.ablation_roots]
 
     def public(self) -> dict[str, Any]:
         """The fields the page needs (roots are kept out of the page)."""
@@ -83,6 +95,8 @@ class RunSet:
             "has_rnp": self.rnp_root is not None,
             "targets": list(self.targets),
             "of3p_label": self.of3p_label,
+            "overrides": sorted(self.cell_overrides),
+            "override_note": self.override_note,
         }
 
 
@@ -114,6 +128,8 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
                 scope_labels=dict(item.get("scope_labels") or {}),
                 targets=tuple(str(t) for t in item.get("targets") or ()),
                 of3p_label=str(item.get("of3p_label", "")),
+                cell_overrides=_cell_overrides(item.get("cell_overrides") or {}),
+                override_note=str(item.get("override_note", "")),
             )
         )
     if only:
@@ -122,6 +138,18 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
             raise ValueError(f"unknown run-set key(s) {unknown}; configured: {sorted(seen)}")
         sets = [s for s in sets if s.key in only]
     return sets
+
+
+def _cell_overrides(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Normalise ``cell_overrides``: a bare directory string or ``{"dir", "job_name"}`` per ``target/method``."""
+    out: dict[str, dict[str, Any]] = {}
+    for key, val in raw.items():
+        if isinstance(val, str):
+            val = {"dir": val}
+        if not isinstance(val, dict) or not val.get("dir"):
+            raise ValueError(f"cell_overrides[{key!r}] needs a directory")
+        out[str(key)] = {"dir": str(val["dir"]), "job_name": val.get("job_name") or None}
+    return out
 
 
 def existing_roots(repo_root: Path, roots: tuple[str, ...] | list[str]) -> list[Path]:

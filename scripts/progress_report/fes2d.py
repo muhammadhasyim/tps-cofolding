@@ -239,9 +239,9 @@ def compute(
         for rs in run_sets:
             for method in METHODS:
                 best = None
-                for root in rs.ablation_roots:
+                for cdir, root in rs.cell_dirs(repo_root, target, method):
                     try:
-                        got = load(repo_root / root / target / method, target, method)
+                        got = load(cdir, target, method)
                     except Exception as exc:  # noqa: BLE001
                         log(f"skip {root}/{target}/{method}: {type(exc).__name__}: {exc}")
                         got = None

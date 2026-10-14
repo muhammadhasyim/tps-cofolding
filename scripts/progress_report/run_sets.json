@@ -16,7 +16,18 @@
       "job_name": "ablation_5x11_af3",
       "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/ablation_5x11_af3",
       "cell_job_pattern": "ab_{target}_{method}_tilt",
-      "rnp_job_pattern": "{name}_tilt"
+      "rnp_job_pattern": "{name}_tilt",
+      "cell_overrides": {
+        "1a9u/opes_metad": {
+          "dir": "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
+          "job_name": "ablation_5x11_af3_nofreeze"
+        },
+        "1a9u/opes_explore": {
+          "dir": "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_explore",
+          "job_name": "ablation_5x11_af3_nofreeze"
+        }
+      },
+      "override_note": "1a9u OPES MetaD and OPES Explore are read from the nofreeze rerun (same 40 kJ/mol barrier, occupancy gate off): the run set's own cells froze their bias at rounds 35 and 33, their walkers left the i.i.d. basin for good, and their surfaces carry no weight in it (ESS 20 and 8)."
     },
     {
       "key": "of3_vanilla",

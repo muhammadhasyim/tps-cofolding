@@ -1049,9 +1049,12 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     var other = {};
     SETS.forEach(function (o) { if (o.key !== cur.set) Object.keys((e.cells || {})[o.key] || {}).forEach(function (m) { other[m] = true; }); });
     var isO = OF3P.indexOf(cur.target) >= 0;
+    // Cells of this target read from a replacement run (run_sets.json cell_overrides), e.g. the nofreeze 1a9u OPES cells.
+    var ovCells = (S.overrides || []).filter(function (k) { return k.split('/')[0] === cur.target; });
+    var ovNote = ovCells.length ? ' ' + (S.override_note || ('Cells ' + ovCells.map(function (k) { return k.split('/')[1]; }).join(' and ') + ' are read from a replacement run.')) : '';
     $('fesnote').textContent = (RNP.indexOf(cur.target) >= 0
       ? 'Study 3 cell: Composite MetaD with a per-group bias, so the surface uses the untempered group only (1500 samples at round 250). Horizontal: similarity of the pocket to memorised training poses; vertical: ligand RMSD to the crystal pose in Å.'
-      : (isO && S.note_of3p ? S.note_of3p : S.note)) +
+      : (isO && S.note_of3p ? S.note_of3p : S.note)) + ovNote +
       (S.sampler ? ' Sampler: ' + S.sampler + '.' : '') + (S.started ? '' : ' This run set has not started.') +
       (isFull ? ' Full extent: the axes span where the samplers went (every sample of every cell of this run set, unweighted, 0.05% to 99.95%), not where the model\'s probability is, so the basin of the basin view is a small region of each panel. Raise the colour-scale maximum to read the high free energies.' : '') +
       (custom ? ' Axes other than the default pair: composite cells use their untempered rung, and these surfaces carry no bootstrap error, so the trust table and the error chart stay empty.' : '');

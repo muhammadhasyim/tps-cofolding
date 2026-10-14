@@ -59,12 +59,21 @@ def _load_json(path: Path, default: Any) -> Any:
 
 
 # ----------------------------------------------------------------------------- convergence
-def _merge_convergence(parts: list[Path], out: Path) -> None:
-    """Merge per-root convergence outputs into ``out``: per (target, method) the record that got furthest wins."""
+def _merge_convergence(parts: list[Path], out: Path, forced: dict[tuple[str, str], Path] | None = None) -> None:
+    """Merge per-root convergence outputs into ``out``: per (target, method) the record that got furthest wins.
+
+    ``forced`` names, per cell, the part that must win regardless of round: an overridden cell
+    (``RunSet.cell_overrides``) is read from its replacement run even when the set's own cell got further.
+    """
     best: dict[tuple[str, str], tuple[int, Path, dict[str, Any]]] = {}
+    forced = forced or {}
     for part in parts:
         for row in _load_json(part / "summary.json", []):
             key = (row["target"], row["method"])
+            if key in forced:
+                if part == forced[key]:
+                    best[key] = (row["round_now"], part, row)
+                continue
             if key not in best or row["round_now"] > best[key][0]:  # a tie keeps the earlier root
                 best[key] = (row["round_now"], part, row)
     rows = []
@@ -140,8 +149,21 @@ def run_convergence(repo_root: Path, rs: RunSet, out: Path) -> str:
                 continue
             argv = ["--target", t, "--run-root", str(root)] + (["--split", repr(splits[t])] if t in splits else [])
             call(argv, out / "roots" / f"{root.name}__{t}")
+    # Overridden cells: the replacement run, measured across the split of the set's own reference cell.
+    forced: dict[tuple[str, str], Path] = {}
+    for key, over in rs.cell_overrides.items():
+        t, m = key.split("/", 1)
+        cell = repo_root / over["dir"]
+        if not cell.is_dir():
+            log(f"[{rs.key}] override {key}: {cell} does not exist")
+            continue
+        part = out / "roots" / f"override__{t}__{m}"
+        argv = ["--target", t, "--method", m, "--run-root", str(cell.parent.parent)] + (["--split", repr(splits[t])] if t in splits else [])
+        log(f"[{rs.key}] convergence of override {key} from {cell.parent.parent.name}")
+        call(argv, part)
+        forced[(t, m)] = part
     out.mkdir(parents=True, exist_ok=True)
-    _merge_convergence(parts, out)
+    _merge_convergence(parts, out, forced)
     return status
 
 

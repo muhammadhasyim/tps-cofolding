@@ -157,18 +157,23 @@ def set_state(repo_root: Path, rs: RunSet, now: float | None = None) -> dict[str
     now = time.time() if now is None else now
     out: dict[str, Any] = {"started": set_started(repo_root, rs), "cells": {}, "rnp": {}}
     pending = _pending_array_tasks(rs.job_name) if rs.job_name else set()
+    # An overridden cell may be launched by another array (say the nofreeze rerun's); its pending tasks count for it.
+    pending_by_job = {jn: _pending_array_tasks(jn) for jn in {o["job_name"] for o in rs.cell_overrides.values() if o["job_name"]}}
     names = _pending_job_names() if (rs.cell_job_pattern or rs.rnp_job_pattern) else set()
     for t in rs.targets or TARGETS:
         for m in METHODS:
             recs = []
-            for root in rs.ablation_roots:
-                r = cell_record(repo_root / root / t / m, now)
+            for cdir, root in rs.cell_dirs(repo_root, t, m):
+                r = cell_record(cdir, now)
                 if r.get("exists"):
                     r["root"] = root
                 recs.append(r)
             best = _best(recs)
+            over = rs.cell_overrides.get(f"{t}/{m}")
+            if over:
+                best["override"] = over["dir"]
             best["state"] = classify(best, rs.frozen)
-            waiting = _array_index(t, m) in pending or (
+            waiting = _array_index(t, m) in (pending_by_job[over["job_name"]] if over and over["job_name"] else pending) or (
                 rs.cell_job_pattern is not None
                 and rs.cell_job_pattern.format(target=t, method=m) in names
             )
