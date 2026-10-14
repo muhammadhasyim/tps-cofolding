@@ -28,6 +28,7 @@ from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     CompatibilitySpec,
     OneOPESCheckpointManager,
     restore_or_replay_plumed,
+    align_run_state_cv_columns,
     restore_run_state_from_checkpoint,
     validate_resume_target,
 )
@@ -2842,6 +2843,30 @@ def run_oneopes_study(
             device=device,
             bias_engine=bias_cfg.engine,
         )
+        # dump_cv_names may differ from the checkpoint's (observational): match the stored CV columns by name.
+        _ckpt_compat = manifest.get("compatibility") or {}
+        if "dump_cv_names" in _ckpt_compat or "aux_cv_names" in _ckpt_compat:
+            _old_cv_names = stored_replica0_cv_names(
+                composite_cv_names_for_bias(bias_cfg),
+                tuple(_ckpt_compat.get("aux_cv_names") or ()),
+                tuple(_ckpt_compat.get("dump_cv_names") or ()),
+            )
+            _new_cv_names = stored_replica0_cv_names(composite_cv_names_for_bias(bias_cfg), aux_names, dump_cvs)
+            _first = (initial_state.all_replica_samples or initial_state.replica0_samples or [None])[0]
+            if _old_cv_names != _new_cv_names and _first is not None and len(_first.cv) == len(_old_cv_names):
+                initial_state, _pad = align_run_state_cv_columns(
+                    initial_state, old_names=_old_cv_names, new_names=_new_cv_names,
+                )
+                logger.info(
+                    "Resume: stored CV columns %s -> %s (NaN before the resume for %s; dropped %s); "
+                    "%d samples re-laid, %d with another width left as is",
+                    _old_cv_names, _new_cv_names, _pad["added"], _pad["dropped"], _pad["samples"], _pad["skipped"],
+                )
+            elif _old_cv_names != _new_cv_names and _first is not None and len(_first.cv) != len(_new_cv_names):
+                logger.warning(
+                    "Resume: stored samples have %d CV columns, neither the checkpoint's %s nor the current %s; not re-laid",
+                    len(_first.cv), _old_cv_names, _new_cv_names,
+                )
         _attach_pcn_controller(initial_state)
         validate_resume_target(
             completed_round=initial_state.completed_round,
