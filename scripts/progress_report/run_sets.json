@@ -100,6 +100,12 @@
         "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
       ],
       "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/eftu_switch_af3",
+      "log_heartbeats": {
+        "eftu_apo/iid": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/eftu_switch/wrap_eftu_apo_iid.log",
+        "eftu_gnp/iid": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/eftu_switch/wrap_eftu_gnp_iid.log",
+        "eftu_gdp/iid": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/eftu_switch/wrap_eftu_gdp_iid.log",
+        "eftu_aurodox/iid": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/eftu_switch/wrap_eftu_aurodox_iid.log"
+      },
       "cell_job_pattern": "ab_{target}_{method}"
     }
   ]

@@ -219,28 +219,28 @@ study:
     dump_grid_min:
     - 0.0
     - 0.0
-    - 0.06177365967399266
-    - 2.1135103421609496
+    - 0.0
+    - 0.0
     - 0.0
     - 0.0
     - 0.0
     - 0.0
     - 0.0
     dump_grid_max:
-    - 4.0
-    - 4.0
-    - 0.46910648639700697
-    - 2.178246263238314
+    - 5.0
+    - 5.0
+    - 1.0
+    - 1.5
     - 2.5
     - 2.5
     - 30.0
     - 60.0
     - 40.0
     dump_n_bins:
-    - 64
-    - 64
-    - 32
-    - 32
+    - 80
+    - 80
+    - 50
+    - 60
     - 64
     - 64
     - 60
@@ -249,15 +249,15 @@ study:
     dump_sigma:
     - 0.1
     - 0.1
-    - 0.08242668414272603
-    - 0.011444396458773725
+    - 0.04
+    - 0.05
     - 0.05
     - 0.05
     - 0.5
     - 1.0
     - 1.0
     grid_min: 0.0
-    grid_max: 4.0
+    grid_max: 5.0
     n_bins: 100
     burnin_fraction: 0.4
     model_fes:
@@ -266,24 +266,24 @@ study:
       profiles_1d:
       - cv: rmsd_to_gdp_form
         grid_min: 0.0
-        grid_max: 4.0
-        n_bins: 64
+        grid_max: 5.0
+        n_bins: 80
         sigma: 0.1
       - cv: rmsd_to_gtp_form
         grid_min: 0.0
-        grid_max: 4.0
-        n_bins: 64
+        grid_max: 5.0
+        n_bins: 80
         sigma: 0.1
       - cv: rmsd_to_apo
-        grid_min: 0.06177365967399266
-        grid_max: 0.46910648639700697
-        n_bins: 32
-        sigma: 0.08242668414272603
+        grid_min: 0.0
+        grid_max: 1.0
+        n_bins: 50
+        sigma: 0.04
       - cv: rmsd_to_holo
-        grid_min: 2.1135103421609496
-        grid_max: 2.178246263238314
-        n_bins: 32
-        sigma: 0.011444396458773725
+        grid_min: 0.0
+        grid_max: 1.5
+        n_bins: 60
+        sigma: 0.05
       profiles_2d:
       - cvs:
         - rmsd_to_gdp_form
@@ -292,11 +292,11 @@ study:
         - 0.0
         - 0.0
         grid_max:
-        - 4.0
-        - 4.0
+        - 5.0
+        - 5.0
         n_bins:
-        - 64
-        - 64
+        - 80
+        - 80
         sigma:
         - 0.1
         - 0.1

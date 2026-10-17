@@ -45,8 +45,13 @@ POCKET = ["rmsd_to_apo", "rmsd_to_holo"]
 SWITCH1 = ["rmsd_to_gtp_switch1", "rmsd_to_gdp_switch1"]
 #: switch I (effector region) in live numbering; superposed on domain I
 SWITCH1_RESIDUES = [[45, 61]]
-#: (grid min, max, bins, KDE sigma) of the recorded CVs; rmsd_to_* in nm, *_xtal in Angstrom
-GRIDS = {"rmsd_to_gdp_form": (0.0, 4.0, 64, 0.1), "rmsd_to_gtp_form": (0.0, 4.0, 64, 0.1),
+#: (grid min, max, bins, KDE sigma) of the recorded CVs; rmsd_to_* in nm, *_xtal in Angstrom. The two forms are
+#: 3.78 nm apart on the swing plane and single predictions reach 4.2 nm from the GDP form (aurodox), past the 4 nm
+#: of the cloned cryptic_swing grid. The pocket grids of the clone (rmsd_to_holo 2.11-2.18 nm) missed every sample
+#: of the 2-round smoke run (0.47-0.76 nm), so they are set here too.
+SWING_MAX = 5.0
+GRIDS = {"rmsd_to_gdp_form": (0.0, SWING_MAX, 80, 0.1), "rmsd_to_gtp_form": (0.0, SWING_MAX, 80, 0.1),
+         "rmsd_to_apo": (0.0, 1.0, 50, 0.04), "rmsd_to_holo": (0.0, 1.5, 60, 0.05),
          "rmsd_to_gtp_switch1": (0.0, 2.5, 64, 0.05), "rmsd_to_gdp_switch1": (0.0, 2.5, 64, 0.05),
          "pose": (0.0, 30.0, 60, 0.5), "trna_rmsd_xtal": (0.0, 60.0, 60, 1.0), "acceptor_rmsd_xtal": (0.0, 40.0, 40, 1.0)}
 TOTAL_SLOTS = {"eftu_ternary": 296}
@@ -101,19 +106,17 @@ def campaign(key: str, method: str) -> dict:
     else:
         st.pop("xtal", None)
     fes = st["fes"]
-    old = list(fes["dump_cvs"])
-    spec = {c: (fes["dump_grid_min"][old.index(c)], fes["dump_grid_max"][old.index(c)], fes["dump_n_bins"][old.index(c)],
-                fes["dump_sigma"][old.index(c)]) for c in POCKET}
     dump = dump_cvs(key)
-    for c in dump:
-        if c not in spec:
-            spec[c] = GRIDS[c] if c in GRIDS else GRIDS["pose"]
+    spec = {c: GRIDS[c] if c in GRIDS else GRIDS["pose"] for c in dump}
     fes.update(dump_cvs=dump, dump_grid_min=[spec[c][0] for c in dump], dump_grid_max=[spec[c][1] for c in dump],
                dump_n_bins=[spec[c][2] for c in dump], dump_sigma=[spec[c][3] for c in dump])
     mf = fes.get("model_fes") or {}
     mf["profiles_1d"] = [{"cv": c, "grid_min": spec[c][0], "grid_max": spec[c][1], "n_bins": spec[c][2],
                           "sigma": spec[c][3]} for c in dump[:4]]
+    for p in mf.get("profiles_2d") or []:
+        p.update(grid_max=[SWING_MAX, SWING_MAX], n_bins=[GRIDS[c][2] for c in p["cvs"]])
     fes["model_fes"] = mf
+    fes["grid_max"] = SWING_MAX
     st["occupancy_freeze"] = {**(st.get("occupancy_freeze") or {}), "enabled": False}
     atoms = int(systems[key]["atoms"])
     if method.startswith("composite"):
