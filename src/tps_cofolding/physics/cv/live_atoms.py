@@ -7,15 +7,32 @@ more than indices -- elements, residue names, bonded-hydrogen counts -- read
 them from a :class:`LiveAtomTable`, built once from whichever topology the
 session carries. Padding rows are present with ``real=False`` so indices into
 the table are indices into the live tensor.
+
+When the topology knows each atom's Boltz chain type (``mol_type``), atoms are
+classified by it: an RNA chain is nucleic acid rather than ligand, and a free
+amino acid entered as a CCD ligand is a ligand rather than protein. Without
+chain types the residue-name rules apply.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from tps_cofolding.backends.boltz.constants import (
+    DNA_MOL_TYPE,
+    NONPOLYMER_MOL_TYPE,
+    PROTEIN_MOL_TYPE,
+    RNA_MOL_TYPE,
+)
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "STANDARD_PROTEIN_RESIDUES",
@@ -65,6 +82,48 @@ def _element_symbol(z: int) -> str:
     return Chem.GetPeriodicTable().GetElementSymbol(int(z)).upper()
 
 
+def _chain_record_mol_type(chain: Any) -> int | None:
+    try:
+        return int(chain["mol_type"])
+    except (KeyError, ValueError, IndexError, TypeError):
+        return None
+
+
+def _chain_record_name(chain: Any) -> str:
+    """Chain name as the structure walk keys it (``io.all_atom_topology``)."""
+    name = chain["name"]
+    if isinstance(name, bytes):
+        name = name.decode()
+    return str(name).strip() or "A"
+
+
+def _structure_chain_mol_types(structure: Any) -> dict[str, int] | None:
+    """Chain name -> Boltz ``mol_type``; ``None`` when any chain lacks one."""
+    out: dict[str, int] = {}
+    for chain in structure.chains:
+        mt = _chain_record_mol_type(chain)
+        if mt is None:
+            return None
+        out[_chain_record_name(chain)] = mt
+    return out
+
+
+def _structure_slot_mol_types(structure: Any) -> list[int] | None:
+    """Per-slot chain ``mol_type`` in the structure walk's order (chain, residue, atom)."""
+    out: list[int] = []
+    for chain in structure.chains:
+        mt = _chain_record_mol_type(chain)
+        if mt is None:
+            return None
+        res_start = int(chain["res_idx"])
+        n_atoms = sum(
+            int(structure.residues[ri]["atom_num"])
+            for ri in range(res_start, res_start + int(chain["res_num"]))
+        )
+        out.extend([mt] * n_atoms)
+    return out
+
+
 @dataclass(frozen=True)
 class LiveAtomTable:
     """Parallel per-slot arrays over the live coordinate rows.
@@ -81,6 +140,11 @@ class LiveAtomTable:
     bonded_h
         Hydrogens bonded to each slot when the topology knows them (an
         explicit-H inventory), else ``None``.
+    mol_type
+        Boltz chain type of each slot's chain (``PROTEIN_MOL_TYPE`` ... in
+        :mod:`tps_cofolding.backends.boltz.constants`; ``-1`` on padding) when
+        the topology knows it, else ``None``. When present it, not the residue
+        name, decides protein / nucleic / ligand.
     """
 
     chain: np.ndarray
@@ -90,6 +154,7 @@ class LiveAtomTable:
     element: np.ndarray
     real: np.ndarray
     bonded_h: np.ndarray | None = None
+    mol_type: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         n = int(self.real.shape[0])
@@ -101,6 +166,11 @@ class LiveAtomTable:
                 )
         if self.bonded_h is not None and int(self.bonded_h.shape[0]) != n:
             raise ValueError("LiveAtomTable.bonded_h must match the slot count")
+        if self.mol_type is not None and int(self.mol_type.shape[0]) != n:
+            raise ValueError(
+                f"LiveAtomTable.mol_type has {self.mol_type.shape[0]} rows, "
+                f"expected {n}: it must match the slot count",
+            )
 
     @property
     def n_live(self) -> int:
@@ -112,15 +182,31 @@ class LiveAtomTable:
 
     @property
     def is_protein(self) -> np.ndarray:
+        """Heavy atoms of protein chains (by residue name when chain types are unknown)."""
+        if self.mol_type is not None:
+            return self.is_heavy & (self.mol_type == PROTEIN_MOL_TYPE)
         return self.is_heavy & np.isin(self.res_name, list(STANDARD_PROTEIN_RESIDUES))
 
     @property
+    def is_nucleic(self) -> np.ndarray:
+        """Heavy atoms of DNA and RNA chains (none when chain types are unknown)."""
+        if self.mol_type is None:
+            return np.zeros(self.n_live, dtype=bool)
+        return self.is_heavy & np.isin(self.mol_type, [DNA_MOL_TYPE, RNA_MOL_TYPE])
+
+    @property
     def is_ligand(self) -> np.ndarray:
-        """Heavy atoms of non-standard, non-water residues (ligands, ions, cofactors)."""
+        """Heavy non-water atoms of non-polymer chains (ligands, ions, cofactors).
+
+        Without chain types: heavy atoms of non-standard, non-water residues.
+        """
+        not_water = ~np.isin(self.res_name, list(_WATER))
+        if self.mol_type is not None:
+            return self.is_heavy & (self.mol_type == NONPOLYMER_MOL_TYPE) & not_water
         return (
             self.is_heavy
             & ~np.isin(self.res_name, list(STANDARD_PROTEIN_RESIDUES))
-            & ~np.isin(self.res_name, list(_WATER))
+            & not_water
         )
 
     def residue_ids(self) -> np.ndarray:
@@ -154,7 +240,22 @@ class LiveAtomTable:
             element=_ext(self.element, ""),
             real=_ext(self.real, False),
             bonded_h=None if self.bonded_h is None else _ext(self.bonded_h, 0),
+            mol_type=None if self.mol_type is None else _ext(self.mol_type, -1),
         )
+
+    def with_chain_mol_types(self, mol_type_by_chain: Mapping[str, int]) -> LiveAtomTable:
+        """Attach ``mol_type`` per slot from a chain-name map (padding gets ``-1``).
+
+        Returns the table unchanged when a real slot's chain is not in the map:
+        a partial labelling would silently mix the two classification rules.
+        """
+        out = np.full(self.n_live, -1, dtype=np.int64)
+        for i in np.flatnonzero(self.real):
+            mt = mol_type_by_chain.get(str(self.chain[i]))
+            if mt is None:
+                return self
+            out[i] = int(mt)
+        return dataclasses.replace(self, mol_type=out)
 
     # ---- constructors -------------------------------------------------------
 
@@ -166,6 +267,7 @@ class LiveAtomTable:
         res_names: Any,
         elements: Any,
         bonded_h: Any | None = None,
+        mol_type: Any | None = None,
     ) -> LiveAtomTable:
         keys = list(atom_keys)
         res = [str(r).strip().upper() for r in res_names]
@@ -181,6 +283,7 @@ class LiveAtomTable:
             element=np.asarray(elem, dtype=object),
             real=np.ones(len(keys), dtype=bool),
             bonded_h=None if bonded_h is None else np.asarray(bonded_h, dtype=np.int64),
+            mol_type=None if mol_type is None else np.asarray(mol_type, dtype=np.int64),
         )
 
     @classmethod
@@ -212,7 +315,10 @@ class LiveAtomTable:
 
     @classmethod
     def from_boltz_structure(cls, structure: Any) -> LiveAtomTable:
-        """Boltz ``StructureV2`` walked in the sampler's heavy-atom order."""
+        """Boltz ``StructureV2`` walked in the sampler's heavy-atom order.
+
+        Each slot's ``mol_type`` is its chain's, when the chain records carry one.
+        """
         from tps_cofolding.io.all_atom_topology import (  # noqa: PLC0415
             _residue_name_by_chain_resseq,
             boltz_atom_keys_from_structure,
@@ -223,8 +329,12 @@ class LiveAtomTable:
         z = boltz_atom_z_from_structure(structure)
         res_lookup = _residue_name_by_chain_resseq(structure)
         res_names = [res_lookup.get((str(k[0]), int(k[1])), "UNK") for k in keys]
+        mol_type = _structure_slot_mol_types(structure)
+        if mol_type is not None and len(mol_type) != len(keys):
+            mol_type = None
         return cls.from_keys(
             keys, res_names=res_names, elements=[_element_symbol(int(v)) for v in z],
+            mol_type=mol_type,
         )
 
     @classmethod
@@ -309,11 +419,22 @@ def live_atom_table_from_session(
     Order of preference matches the structure dump (``oneopes._resolve_structure_dump_topology``):
     the Boltz bundle's ``all_atom_topology``, then the backend's
     ``backend_all_atom_topology``, then the Boltz structure in ``topo_npz``.
+    An ``all_atom_topology`` stores no chain types; they are read by chain
+    name from the Boltz structure in ``topo_npz`` when it is available.
     """
     bundle = getattr(session, "bundle", session)
     topo = getattr(bundle, "all_atom_topology", None)
     if topo is not None:
         table = LiveAtomTable.from_all_atom_topology(topo)
+        by_chain = _chain_mol_types_from_npz(topo_npz or getattr(bundle, "topo_npz", None))
+        if by_chain is not None:
+            table = table.with_chain_mol_types(by_chain)
+            if table.mol_type is None:
+                logger.warning(
+                    "all_atom_topology chains %s are not all in the topo_npz chains %s; "
+                    "classifying atoms by residue name",
+                    sorted({str(c) for c in table.chain[table.real]}), sorted(by_chain),
+                )
     else:
         topo = getattr(session, "backend_all_atom_topology", None)
         if topo is not None:
@@ -330,3 +451,17 @@ def live_atom_table_from_session(
             structure, _ = load_topo(Path(npz))
             table = LiveAtomTable.from_boltz_structure(structure)
     return table if n_live is None else table.padded_to(int(n_live))
+
+
+def _chain_mol_types_from_npz(npz: str | Path | None) -> dict[str, int] | None:
+    """Chain name -> ``mol_type`` from a Boltz structure NPZ; ``None`` if unavailable."""
+    if npz is None or not Path(npz).is_file():
+        return None
+    from tps_cofolding.io.boltz_npz_export import load_topo  # noqa: PLC0415
+
+    try:
+        structure, _ = load_topo(Path(npz))
+    except (ImportError, OSError, TypeError, ValueError, KeyError) as exc:
+        logger.warning("could not read chain types from %s (%s); classifying by residue name", npz, exc)
+        return None
+    return _structure_chain_mol_types(structure)
