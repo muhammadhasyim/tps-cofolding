@@ -53,7 +53,9 @@ SWING_MAX = 5.0
 GRIDS = {"rmsd_to_gdp_form": (0.0, SWING_MAX, 80, 0.1), "rmsd_to_gtp_form": (0.0, SWING_MAX, 80, 0.1),
          "rmsd_to_apo": (0.0, 1.0, 50, 0.04), "rmsd_to_holo": (0.0, 1.5, 60, 0.05),
          "rmsd_to_gtp_switch1": (0.0, 2.5, 64, 0.05), "rmsd_to_gdp_switch1": (0.0, 2.5, 64, 0.05),
-         "pose": (0.0, 30.0, 60, 0.5), "trna_rmsd_xtal": (0.0, 60.0, 60, 1.0), "acceptor_rmsd_xtal": (0.0, 40.0, 40, 1.0)}
+         "pose": (0.0, 30.0, 60, 0.5),
+         # aurodox is mostly misplaced: 1-35 A in the smoke run
+         "ligand_rmsd_mau_xtal": (0.0, 40.0, 80, 0.5), "trna_rmsd_xtal": (0.0, 60.0, 60, 1.0), "acceptor_rmsd_xtal": (0.0, 40.0, 40, 1.0)}
 TOTAL_SLOTS = {"eftu_ternary": 296}
 DEFAULT_SLOTS = 148
 
