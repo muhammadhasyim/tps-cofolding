@@ -25,7 +25,10 @@ DONE_ROUNDS = 5000
 
 
 def _array_index(target: str, method: str) -> int:
-    """Index of a cell in the ablation launcher array (``scripts/ablation_matrix.decode_cell``)."""
+    """Index of a cell in the ablation launcher array (``scripts/ablation_matrix.decode_cell``); -1 for a target
+    of a separate study block (e.g. the EF-Tu switch study), whose cells run as named jobs, not array tasks."""
+    if target not in TARGETS:
+        return -1
     return TARGETS.index(target) * len(METHODS) + METHODS.index(method)
 
 

@@ -26,9 +26,13 @@ OF3P_TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
 #: Boltz-2 targets added after the 5 x 11 matrix was laid out. They follow the matrix targets in TARGETS so the
 #: array indices of the matrix cells do not move; their campaigns live outside ``ablation_5x11``.
 EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5", "p38_apo")
+#: The EF-Tu switch study (scripts/generate_eftu_switch_campaigns.py): EF-Tu alone and with GppNHp, GDP,
+#: Phe-tRNA or aurodox, all on the domain-swing plane; read through the ``eftu_switch`` run set.
+EFTU_SWITCH_TARGETS = ("eftu_apo", "eftu_gnp", "eftu_gdp", "eftu_ternary", "eftu_aurodox")
 EXTRA_CAMPAIGNS = {
     **{t: f"data/campaigns/studies/twosite/oneopes_twosite_{t}_{{suffix}}.yaml" for t in ("p38_gg5", "p38_sb2_gg5", "p38_apo")},
     **{t: f"data/campaigns/studies/cryptic_swing/oneopes_{t}_{{suffix}}.yaml" for t in ("cryptic_swing", "cryptic_swing_s2")},
+    **{t: f"data/campaigns/studies/eftu_switch/oneopes_{t}_{{suffix}}.yaml" for t in EFTU_SWITCH_TARGETS},
 }
 TARGETS = BOLTZ_TARGETS + OF3P_TARGETS + EXTRA_BOLTZ_TARGETS
 RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3")

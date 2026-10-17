@@ -134,7 +134,8 @@ def campaign(key: str, method: str) -> dict:
 
 
 def path_for(key: str, method: str) -> Path:
-    return OUT / f"oneopes_eftu_{key.removeprefix('eftu_')}_{method}.yaml"
+    """File of a cell, with the method suffix the progress pipeline looks up (``METHOD_YAML_SUFFIX``)."""
+    return OUT / f"oneopes_eftu_{key.removeprefix('eftu_')}_{SRC[method]}.yaml"
 
 
 def main() -> None:

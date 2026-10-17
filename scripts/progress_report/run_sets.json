@@ -78,6 +78,29 @@
       "cell_job_pattern": "ab_{target}_{method}_cn1",
       "of3p_label": "ConforNet network 1",
       "composite": false
+    },
+    {
+      "key": "eftu_switch",
+      "label": "EF-Tu switch study",
+      "ablation_roots": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/eftu_switch_af3",
+        "outputs/eftu_switch_af3"
+      ],
+      "rnp_root": null,
+      "sampler": "AF3 Algorithm 18 on Boltz-2",
+      "note": "EF-Tu alone and with GppNHp, GDP, Phe-tRNA (ternary complex) or GDP + aurodox, every cell biased on the domain swing (domain I RMSD to the GTP form 1EXM and the GDP form 1TUI), occupancy freeze off. Cloned from the cryptic_swing cells; campaigns from scripts/generate_eftu_switch_campaigns.py.",
+      "targets": [
+        "eftu_apo",
+        "eftu_gnp",
+        "eftu_gdp",
+        "eftu_ternary",
+        "eftu_aurodox"
+      ],
+      "log_dirs": [
+        "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/slurm"
+      ],
+      "log_root": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/outputs/eftu_switch_af3",
+      "cell_job_pattern": "ab_{target}_{method}"
     }
   ]
 }

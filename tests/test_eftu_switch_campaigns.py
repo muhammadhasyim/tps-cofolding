@@ -12,13 +12,25 @@ CONDITIONS = ("apo", "gnp", "gdp", "ternary", "aurodox")
 METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore")
 
 
+SUFFIX = {"iid": "iid", "opes_metad": "opes_metad", "opes_explore": "opes_explore",
+          "composite_metad": "opes_composite_pt_metad", "composite_explore": "opes_composite_pt_explore"}
+
+
 def _cell(cond: str, method: str) -> dict:
-    return yaml.safe_load((OUT / f"oneopes_eftu_{cond}_{method}.yaml").read_text())
+    return yaml.safe_load((OUT / f"oneopes_eftu_{cond}_{SUFFIX[method]}.yaml").read_text())
 
 
 def test_every_cell_exists() -> None:
     assert sorted(p.name for p in OUT.glob("oneopes_eftu_*.yaml")) == sorted(
-        f"oneopes_eftu_{c}_{m}.yaml" for c in CONDITIONS for m in METHODS)
+        f"oneopes_eftu_{c}_{SUFFIX[m]}.yaml" for c in CONDITIONS for m in METHODS)
+
+
+def test_the_progress_pipeline_finds_every_cell() -> None:
+    from scripts.progress_report.fes2d import campaign_yaml_for
+
+    for c in CONDITIONS:
+        for m in METHODS:
+            assert campaign_yaml_for(f"eftu_{c}", m).is_file(), (c, m)
 
 
 @pytest.mark.parametrize("cond", CONDITIONS)
