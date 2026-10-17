@@ -40,9 +40,11 @@ for cell in ${CELLS}; do
   esac
   yaml="${ROOT}/data/campaigns/studies/eftu_switch/oneopes_${cond}_${suffix}.yaml"
   [[ -f "${yaml}" ]] || { echo "missing ${yaml}" >&2; exit 1; }
-  part="${PARTITION}"
-  [[ "${cond}" == "eftu_ternary" ]] && part="${BIG_PARTITION}"
-  export_vars="ALL,RUN_ROOT=${ROOT},CODE_ROOT=${ROOT},YAML=${yaml},OUTPUT=${OUT_ROOT}/${cond}/${method},N_ROUNDS=10000,RESUME=auto,SHOOT_BATCH=148,MODEL_ID=boltz2,PIXI_ENV=default,CHECKPOINT_KEEP_LAST=1"
+  part="${PARTITION}"; batch=148
+  # ternary: 86 walkers x ~4,800 atoms per batch is the atom budget of 148 x 2,784 (the walker-count rule); its
+  # 296-walker composites at 148 per batch would need ~1.7x that, marginal on an 80 GB A100
+  [[ "${cond}" == "eftu_ternary" ]] && { part="${BIG_PARTITION}"; batch=86; }
+  export_vars="ALL,RUN_ROOT=${ROOT},CODE_ROOT=${ROOT},YAML=${yaml},OUTPUT=${OUT_ROOT}/${cond}/${method},N_ROUNDS=10000,RESUME=auto,SHOOT_BATCH=${batch},MODEL_ID=boltz2,PIXI_ENV=default,CHECKPOINT_KEEP_LAST=1"
   [[ -n "${EXTRA}" ]] && export_vars="${export_vars},${EXTRA}"
   cmd=(sbatch --parsable --job-name="ab_${cond}_${method}"
     --partition="${part}" --qos="${QOS}" --time="${TIME_LIMIT}"
