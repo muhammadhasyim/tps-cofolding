@@ -286,6 +286,7 @@ def validate_dump_cvs_known(
     """
     from tps_cofolding.backends.boltz.cv_factory import SINGLE_CV_NAMES
     from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
+    from tps_cofolding.physics.cv.xtal_pose import coded_xtal_code
 
     known = {str(c) for c in bias_cvs} | {str(c) for c in aux_names}
     known.update(str(c) for c in SINGLE_CV_NAMES)
@@ -302,7 +303,7 @@ def validate_dump_cvs_known(
     unknown = [
         c
         for c in dump_cvs
-        if str(c) not in known and not is_rmsd_to_state_cv_name(str(c))
+        if str(c) not in known and not is_rmsd_to_state_cv_name(str(c)) and coded_xtal_code(str(c)) is None
     ]
     if unknown:
         raise ValueError(

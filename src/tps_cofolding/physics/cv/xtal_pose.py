@@ -15,6 +15,10 @@ over ligand symmetries. This module evaluates both per walker:
     LDDT-PLI in [0, 1], including contacts the model makes that the crystal
     does not (OpenStructure's ``add_mdl_contacts``), maximised over ligand
     symmetries. Dump only.
+``ligand_rmsd_<code>_xtal``
+    ``ligand_rmsd_xtal`` of one ligand of a complex with several, against its own
+    reference ``study.xtal.references[<code>]`` (``<code>`` the lower-case CCD code,
+    e.g. ``ligand_rmsd_gnp_xtal`` for the GTP analogue of EF-Tu).
 
 The reference is built once from the crystal structure mapped onto the live
 atom slots (:func:`build_xtal_reference`); unresolved atoms are left out of
@@ -24,6 +28,7 @@ synchronisation.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +45,7 @@ __all__ = [
     "XtalPoseEvaluator",
     "XtalReference",
     "build_xtal_reference",
+    "coded_xtal_code",
     "load_xtal_reference",
     "make_xtal_cv_functions",
     "save_xtal_reference",
@@ -48,7 +54,15 @@ __all__ = [
 XTAL_CV_NAMES = ("ligand_rmsd_xtal", "lddt_pli_xtal")
 #: The same two scores against a second crystal site of the ligand (``study.xtal.reference_site2``).
 XTAL_SITE2_CV_NAMES = ("ligand_rmsd_site2_xtal", "lddt_pli_site2_xtal")
+_CODED_XTAL = re.compile(r"^ligand_rmsd_([a-z0-9]{1,3})_xtal$")
 LDDT_THRESHOLDS = (0.5, 1.0, 2.0, 4.0)
+
+
+def coded_xtal_code(name: str) -> str | None:
+    """The CCD code of a per-ligand pose CV ``ligand_rmsd_<code>_xtal`` (lower case), else None."""
+    m = _CODED_XTAL.match(str(name))
+    return None if m is None or m.group(1) == "site2" else m.group(1)
+
 LDDT_PLI_RADIUS = 6.0
 BINDING_SITE_RADIUS = 4.0
 _BACKBONE = ("N", "CA", "C", "O")

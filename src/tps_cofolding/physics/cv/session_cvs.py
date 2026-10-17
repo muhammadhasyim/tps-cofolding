@@ -19,20 +19,21 @@ import torch
 from tps_cofolding.physics.cv.amaro_energy import AMARO_CV_NAMES
 from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import EXACT_SUCOS_NAMES as PAPER_SUCOS_CV_NAMES
 from tps_cofolding.physics.cv.sucos_pocket import SUCOS_CV_NAMES
-from tps_cofolding.physics.cv.xtal_pose import XTAL_CV_NAMES, XTAL_SITE2_CV_NAMES
+from tps_cofolding.physics.cv.trna_pose import TRNA_CV_NAMES
+from tps_cofolding.physics.cv.xtal_pose import XTAL_CV_NAMES, XTAL_SITE2_CV_NAMES, coded_xtal_code
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["PAPER_SUCOS_CV_NAMES", "SESSION_CV_NAMES", "prebuilt_cv_fns_for_session", "session_cv_names"]
 
 SESSION_CV_NAMES: tuple[str, ...] = (
-    AMARO_CV_NAMES + SUCOS_CV_NAMES + PAPER_SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES
+    AMARO_CV_NAMES + SUCOS_CV_NAMES + PAPER_SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES + TRNA_CV_NAMES
 )
 
 
 def session_cv_names(names: Sequence[str]) -> list[str]:
-    """The subset of ``names`` this module builds."""
-    return [str(n) for n in names if str(n) in SESSION_CV_NAMES]
+    """The subset of ``names`` this module builds (the fixed names, plus ``ligand_rmsd_<code>_xtal``)."""
+    return [str(n) for n in names if str(n) in SESSION_CV_NAMES or coded_xtal_code(str(n)) is not None]
 
 
 def _device_for(session: Any, campaign_cfg: dict[str, Any] | None) -> torch.device:
@@ -136,9 +137,12 @@ def prebuilt_cv_fns_for_session(
     paper_names = [n for n in wanted if n in PAPER_SUCOS_CV_NAMES]
     if paper_names:
         out.update(_paper_sucos_fns(paper_names, table, campaign_cfg, dev))
-    xtal_names = [n for n in wanted if n in XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES]
+    xtal_names = [n for n in wanted if n in XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES or coded_xtal_code(n) is not None]
     if xtal_names:
         out.update(_xtal_fns(xtal_names, table, campaign_cfg, dev))
+    trna_names = [n for n in wanted if n in TRNA_CV_NAMES]
+    if trna_names:
+        out.update(_trna_fns(trna_names, table, campaign_cfg, dev))
     return out
 
 
@@ -162,8 +166,17 @@ def _xtal_fns(
     """Crystal-pose CVs from ``study.xtal.reference`` (see build_xtal_reference.py).
 
     ``*_site2_xtal`` names are the same scores against ``study.xtal.reference_site2``,
-    for a ligand the crystal shows at two sites.
+    for a ligand the crystal shows at two sites; ``ligand_rmsd_<code>_xtal`` is the ligand RMSD of one
+    ligand of several, against ``study.xtal.references[<code>]``.
     """
+    coded = [n for n in names if coded_xtal_code(n) is not None]
+    if coded:
+        rest = [n for n in names if n not in coded]
+        out = _xtal_fns(rest, table, campaign_cfg, device) if rest else {}
+        for n in coded:
+            fns = _xtal_fns_for(["ligand_rmsd_xtal"], table, campaign_cfg, device, key=f"references.{coded_xtal_code(n)}")
+            out[n] = fns["ligand_rmsd_xtal"]
+        return out
     site2 = [n for n in names if n in XTAL_SITE2_CV_NAMES]
     if site2:
         out = _xtal_fns([n for n in names if n not in site2], table, campaign_cfg, device) if len(site2) < len(names) else {}
@@ -189,12 +202,15 @@ def _xtal_fns_for(
 
     study = (campaign_cfg or {}).get("study") or {}
     cfg = dict(study.get("xtal") or {})
-    if not cfg.get(key):
+    raw = cfg
+    for part in key.split("."):  # "references.gnp" -> study.xtal.references.gnp
+        raw = raw.get(part) if isinstance(raw, dict) else None
+    if not raw:
         raise ValueError(
             f"CVs {names} need study.xtal.{key}: a crystal reference from "
             "scripts/build_xtal_reference.py",
         )
-    path = _resolve_repo_path(cfg[key])
+    path = _resolve_repo_path(raw)
     ref = load_xtal_reference(path)
     if ref.n_live > table.n_live:
         raise ValueError(
@@ -210,6 +226,32 @@ def _xtal_fns_for(
         names, device, path, int(ref.lig_idx.size), int(ref.perms.shape[0]), int(ref.site_idx.size),
     )
     return make_xtal_cv_functions(evaluator, names)
+
+
+def _trna_fns(
+    names: list[str],
+    table: Any,
+    campaign_cfg: dict[str, Any] | None,
+    device: torch.device,
+) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
+    """tRNA-pose CVs from ``study.xtal.trna_reference`` (see ``scripts/prep_eftu_switch.py refs``)."""
+    from tps_cofolding.physics.cv.trna_pose import (  # noqa: PLC0415
+        TrnaPoseEvaluator,
+        load_trna_reference,
+        make_trna_cv_functions,
+    )
+
+    study = (campaign_cfg or {}).get("study") or {}
+    raw = (study.get("xtal") or {}).get("trna_reference")
+    if not raw:
+        raise ValueError(f"CVs {names} need study.xtal.trna_reference (scripts/prep_eftu_switch.py refs)")
+    path = _resolve_repo_path(raw)
+    ref = load_trna_reference(path)
+    if ref.n_live > table.n_live:
+        raise ValueError(f"{path} indexes {ref.n_live} live slots but the session has {table.n_live}")
+    logger.info("tRNA-pose CVs %s on %s: %s (%d align, %d P, %d acceptor atoms)", names, device, path,
+                int(ref.align_idx.size), int(ref.trna_idx.size), int(ref.acc_idx.size))
+    return make_trna_cv_functions(TrnaPoseEvaluator(ref, device=device), names)
 
 
 def _sucos_bundle_path(names: list[str], campaign_cfg: dict[str, Any] | None) -> tuple[Any, dict[str, Any]]:

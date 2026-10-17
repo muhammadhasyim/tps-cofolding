@@ -97,6 +97,9 @@ SINGLE_CV_NAMES: list[str] = [
     "lddt_pli_xtal",
     "ligand_rmsd_site2_xtal",
     "lddt_pli_site2_xtal",
+    # tRNA pose against a crystal ternary complex (physics/cv/trna_pose.py)
+    "trna_rmsd_xtal",
+    "acceptor_rmsd_xtal",
 ]
 
 # Replaced by the GPU SuCOS-pocket CVs (tps_cofolding.physics.cv.sucos_pocket);
