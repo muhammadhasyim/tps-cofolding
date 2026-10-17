@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 import torch
 
+from tps_cofolding.backends.boltz.constants import (
+    NONPOLYMER_MOL_TYPE,
+    PROTEIN_MOL_TYPE,
+    RNA_MOL_TYPE,
+)
 from tps_cofolding.evaluation.tps.oneopes_checkpoint import (
     CheckpointError,
     CompatibilitySpec,
@@ -33,8 +39,13 @@ from tps_cofolding.evaluation.tps.structure_dump import (
     StructureDumpRuntime,
     StructureDumpSettings,
     structure_v2_from_all_atom_topology,
+    write_all_walker_snapshot,
 )
-from tps_cofolding.io.all_atom_topology import AllAtomTopology
+from tps_cofolding.io.all_atom_topology import (
+    AllAtomTopology,
+    chain_mol_types_from_structure,
+    ensure_chain_mol_types,
+)
 from tps_cofolding.io.boltz_npz_export import load_topo
 from tps_cofolding.physics.openmm.boltz_pdb import boltz_coords_to_mmcif_string
 
@@ -594,3 +605,96 @@ def test_capped_snapshot_names_atoms_once_and_keeps_every_coordinate(tmp_path: P
     snap = tmp_path / "checkpoints" / "step_000000000001" / "structures"
     assert np.load(snap / "all_walkers.npz")["coords"].shape[0] == 5
     assert sorted(p.name for p in snap.glob("*.cif")) == ["r000_w000.cif", "r000_w001.cif"]
+
+
+# --- chain types: the all-atom branch writes each chain as Boltz typed it ------
+
+#: Protein chain A, an RNA chain B (two nucleotides) and a lone PHE ligand E, as in
+#: the EF-Tu ternary complex: residue names alone call B a ligand and E a protein.
+#: Two residues per polymer: ihm writes any one-residue entity as a non-polymer.
+_MIXED_KEYS = (
+    ("A", 1, "N"), ("A", 1, "CA"), ("A", 1, "C"), ("A", 2, "N"), ("A", 2, "CA"), ("A", 2, "C"),
+    ("B", 1, "P"), ("B", 1, "C1'"), ("B", 2, "P"), ("B", 2, "C1'"),
+    ("E", 1, "N"), ("E", 1, "CA"), ("E", 1, "C"),
+)
+_MIXED_NAMES = {("A", 1): "ALA", ("A", 2): "GLY", ("B", 1): "A", ("B", 2): "G", ("E", 1): "PHE"}
+_MIXED_TYPES = {"A": PROTEIN_MOL_TYPE, "B": RNA_MOL_TYPE, "E": NONPOLYMER_MOL_TYPE}
+
+
+def _mixed_topology(chain_mol_types: dict[str, int] | None) -> AllAtomTopology:
+    n = len(_MIXED_KEYS)
+    return AllAtomTopology(
+        atom_keys=_MIXED_KEYS,
+        atomic_numbers=np.array([7, 6, 6, 7, 6, 6, 15, 6, 15, 6, 7, 6, 6], dtype=np.int64),
+        heavy_atom_mask=np.ones(n, dtype=bool),
+        parent_heavy_index=np.arange(n, dtype=np.int64),
+        heavy_to_all_index=np.arange(n, dtype=np.int64),
+        residue_names=dict(_MIXED_NAMES),
+        chain_mol_types=chain_mol_types,
+    )
+
+
+def test_all_atom_structure_takes_the_boltz_chain_types() -> None:
+    structure = structure_v2_from_all_atom_topology(
+        _mixed_topology(dict(_MIXED_TYPES)), np.zeros((len(_MIXED_KEYS), 3)),
+    )
+    assert [str(c["name"]) for c in structure.chains] == ["A", "B", "E"]
+    assert structure.chains["mol_type"].tolist() == [PROTEIN_MOL_TYPE, RNA_MOL_TYPE, NONPOLYMER_MOL_TYPE]
+    # standard monomers of their own chain type; the PHE ligand is no polymer residue
+    assert structure.residues["is_standard"].tolist() == [True, True, True, True, False]
+
+
+def test_all_atom_structure_without_chain_types_keeps_the_residue_name_rule() -> None:
+    """Inventories pickled before ``chain_mol_types`` fall back to the old guess."""
+    structure = structure_v2_from_all_atom_topology(
+        _mixed_topology(None), np.zeros((len(_MIXED_KEYS), 3)),
+    )
+    assert structure.chains["mol_type"].tolist() == [PROTEIN_MOL_TYPE, NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE]
+
+
+def test_dumped_mmcif_writes_rna_as_a_polymer_and_the_ligand_as_hetero(tmp_path: Path) -> None:
+    gemmi = pytest.importorskip("gemmi")
+    n = len(_MIXED_KEYS)
+    write_all_walker_snapshot(
+        tmp_path,
+        coords=np.arange(n * 3, dtype=np.float64).reshape(1, n, 3),
+        replica_idx=np.array([0]),
+        walker_idx=np.array([0]),
+        mc_step=np.array([1]),
+        score_scale=np.array([1.0]),
+        log_path_weight=np.array([0.0]),
+        formats=("mmcif",),
+        topology=_mixed_topology(dict(_MIXED_TYPES)),
+        n_struct=n,
+    )
+    st = gemmi.read_structure(str(tmp_path / "r000_w000.cif"))
+    st.setup_entities()
+    entity_of = {sub: ent for ent in st.entities for sub in ent.subchains}
+    seen = {}
+    for chain in st[0]:
+        ent = entity_of[chain[0].subchain]
+        seen[chain.name] = (ent.entity_type, ent.polymer_type, {res.het_flag for res in chain})
+    assert seen["A"][:2] == (gemmi.EntityType.Polymer, gemmi.PolymerType.PeptideL)
+    assert seen["B"] == (gemmi.EntityType.Polymer, gemmi.PolymerType.Rna, {"A"})
+    assert seen["E"][0] == gemmi.EntityType.NonPolymer and seen["E"][2] == {"H"}
+
+
+def test_chain_types_come_from_the_structure_and_reach_an_old_inventory() -> None:
+    from boltz.data.types import Chain  # noqa: PLC0415
+
+    chains = np.zeros(3, dtype=Chain)
+    for i, (name, mt) in enumerate(_MIXED_TYPES.items()):
+        chains[i]["name"] = name
+        chains[i]["mol_type"] = mt
+    structure = SimpleNamespace(chains=chains)
+    assert chain_mol_types_from_structure(structure) == _MIXED_TYPES
+
+    # an inventory pickled before the field existed: its __dict__ has no entry for it
+    old = object.__new__(AllAtomTopology)
+    state = dict(_mixed_topology(None).__dict__)
+    del state["chain_mol_types"]
+    old.__dict__.update(state)
+    assert old.chain_mol_types is None
+    assert ensure_chain_mol_types(old, structure).chain_mol_types == _MIXED_TYPES
+    present = _mixed_topology({"A": PROTEIN_MOL_TYPE})
+    assert ensure_chain_mol_types(present, structure) is present

@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +93,11 @@ class AllAtomTopology:
         default_factory=lambda: np.empty((0, 2), dtype=np.int64),
     )
     residue_names: dict[tuple[str, int], str] = field(default_factory=dict)
+    #: Boltz chain type (``chains["mol_type"]``) by chain name, so writers need not guess
+    #: it from residue names (an RNA chain is no ligand, a lone PHE ligand no protein).
+    #: ``None`` on inventories pickled before the field existed: a plain default, not a
+    #: factory, so the class attribute stands in when such a pickle is loaded.
+    chain_mol_types: dict[str, int] | None = None
 
     @property
     def n_all(self) -> int:
@@ -319,6 +324,41 @@ def _residue_name_by_chain_resseq(structure: Any) -> dict[tuple[str, int], str]:
             resseq = int(residue["res_idx"]) + 1
             out[(chain_name, resseq)] = _decode_residue_name(residue["name"])
     return out
+
+
+def chain_mol_types_from_structure(structure: Any) -> dict[str, int] | None:
+    """Map chain name (as ``atom_keys`` name it) -> Boltz ``mol_type`` of a StructureV2.
+
+    ``None`` when the structure has no chain table or a chain record carries no
+    ``mol_type``.
+    """
+    chains = getattr(structure, "chains", None)
+    if chains is None:
+        return None
+    out: dict[str, int] = {}
+    for chain in chains:
+        try:
+            mol_type = int(chain["mol_type"])
+        except (KeyError, ValueError, IndexError, TypeError):
+            return None
+        chain_name = chain["name"]
+        if isinstance(chain_name, bytes):
+            chain_name = chain_name.decode()
+        out[str(chain_name).strip() or "A"] = mol_type
+    return out
+
+
+def ensure_chain_mol_types(topo: AllAtomTopology, structure: Any) -> AllAtomTopology:
+    """Return ``topo`` with ``chain_mol_types`` from ``structure`` when it has none.
+
+    Inventories pickled before the field existed load with ``None``; the Boltz
+    structure they were built from supplies it. An inventory that has it is
+    returned unchanged (same object).
+    """
+    if getattr(topo, "chain_mol_types", None) is not None:
+        return topo
+    by_chain = chain_mol_types_from_structure(structure)
+    return topo if by_chain is None else replace(topo, chain_mol_types=by_chain)
 
 
 def _iter_structure_heavy_atoms(structure: Any):
@@ -816,6 +856,7 @@ def build_all_atom_topology(
         openmm_atom_order=openmm_order,
         bonds=bonds,
         residue_names=dict(residue_names),
+        chain_mol_types=chain_mol_types_from_structure(structure),
     )
     if batch is not None:
         validate_heavy_inventory(structure, batch, topo)
@@ -923,6 +964,8 @@ __all__ = [
     "boltz_atom_keys_from_topo_npz",
     "boltz_atom_z_from_structure",
     "build_all_atom_topology",
+    "chain_mol_types_from_structure",
+    "ensure_chain_mol_types",
     "h_inventory_fingerprint",
     "validate_heavy_inventory",
 ]

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from tps_cofolding.backends.boltz.all_atom_batch import _ceil_to_window
 from tps_cofolding.backends.boltz.boltz_prep_validation import load_all_atom_inventory
-from tps_cofolding.io.all_atom_topology import AllAtomTopology
+from tps_cofolding.io.all_atom_topology import AllAtomTopology, ensure_chain_mol_types
+from tps_cofolding.io.boltz_npz_export import load_topo
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,13 @@ def load_cache_topology_bundle(
     n_real = int(aa_topo.n_all)
     n_padded = _ceil_to_window(n_real)
     topo_npz = _resolve_topo_npz(processed_dir)
+    # an inventory pickled before chain_mol_types existed takes them from the structure;
+    # without a readable structure, writers fall back to residue names
+    if getattr(aa_topo, "chain_mol_types", None) is None:
+        try:
+            aa_topo = ensure_chain_mol_types(aa_topo, load_topo(topo_npz)[0])
+        except (OSError, ValueError, EOFError, KeyError) as exc:
+            logger.warning("chain types not attached to %s's inventory: %s", target_name, exc)
     return CacheTopologyBundle(
         target_name=str(target_name),
         all_atom_topology=aa_topo,

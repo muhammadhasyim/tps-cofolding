@@ -8,7 +8,12 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from tps_cofolding.backends.boltz.constants import NONPOLYMER_MOL_TYPE, PROTEIN_MOL_TYPE
+from tps_cofolding.backends.boltz.constants import (
+    DNA_MOL_TYPE,
+    NONPOLYMER_MOL_TYPE,
+    PROTEIN_MOL_TYPE,
+    RNA_MOL_TYPE,
+)
 from tps_cofolding.io.atom_key_topology import (
     AtomKeyTopology,
     atom_key_coords_to_mmcif_string,
@@ -35,6 +40,12 @@ KNOWN_STRUCTURE_DUMP_FORMATS = frozenset({"npz", "mmcif"})
 _DEFAULT_INTERVAL_ROUNDS = 250
 _DEFAULT_SCOPE = "all_walkers"
 _DEFAULT_FORMATS = ("npz", "mmcif")
+
+#: Standard monomers of the nucleic-acid chain types (``Residue.is_standard``).
+_STANDARD_NUCLEOTIDES = {
+    RNA_MOL_TYPE: frozenset({"A", "C", "G", "U"}),
+    DNA_MOL_TYPE: frozenset({"DA", "DC", "DG", "DT"}),
+}
 
 
 @dataclass(frozen=True)
@@ -285,6 +296,10 @@ def structure_v2_from_all_atom_topology(
 
     Atoms are written in residue-contiguous order so ``to_mmcif``'s
     ``atom_idx:atom_idx+atom_num`` slices stay valid on a CCD block inventory.
+    Each chain keeps the Boltz type in ``chain_mol_types`` (an RNA chain is
+    written as a polymer, a lone amino-acid ligand as hetero); inventories
+    without it fall back to residue names: a chain of standard amino acids is
+    protein, anything else non-polymer.
 
     Parameters
     ----------
@@ -348,15 +363,25 @@ def structure_v2_from_all_atom_topology(
         resname = str(residue_names.get(current, "UNK"))[:5] or "UNK"
         residue_rows.append((current[0], current[1], start, n_write - start, resname))
 
+    chain_types = dict(getattr(all_atom_topology, "chain_mol_types", None) or {})
+
+    def _is_standard(chain: str, resname: str) -> bool:
+        mol_type = chain_types.get(chain)
+        if mol_type in _STANDARD_NUCLEOTIDES:
+            return resname in _STANDARD_NUCLEOTIDES[mol_type]
+        if mol_type == NONPOLYMER_MOL_TYPE:
+            return False
+        return resname in _STANDARD_PROTEIN_RESIDUES
+
     residues = np.zeros(len(residue_rows), dtype=Residue)
-    for r_i, (_chain, resseq, atom_start, atom_num, resname) in enumerate(residue_rows):
+    for r_i, (chain, resseq, atom_start, atom_num, resname) in enumerate(residue_rows):
         residues[r_i]["name"] = resname
         residues[r_i]["res_idx"] = int(resseq) - 1
         residues[r_i]["atom_idx"] = int(atom_start)
         residues[r_i]["atom_num"] = int(atom_num)
         residues[r_i]["atom_center"] = int(atom_start)
         residues[r_i]["atom_disto"] = int(atom_start)
-        residues[r_i]["is_standard"] = resname in _STANDARD_PROTEIN_RESIDUES
+        residues[r_i]["is_standard"] = _is_standard(chain, resname)
         residues[r_i]["is_present"] = True
 
     chain_rows: list[tuple[str, int, int, bool]] = []
@@ -387,7 +412,9 @@ def structure_v2_from_all_atom_topology(
         last = res_start + res_num - 1
         atom_end = int(residues[last]["atom_idx"]) + int(residues[last]["atom_num"])
         chains[c_i]["name"] = str(name)[:5]
-        chains[c_i]["mol_type"] = PROTEIN_MOL_TYPE if is_protein else NONPOLYMER_MOL_TYPE
+        chains[c_i]["mol_type"] = chain_types.get(
+            name, PROTEIN_MOL_TYPE if is_protein else NONPOLYMER_MOL_TYPE,
+        )
         chains[c_i]["entity_id"] = c_i
         chains[c_i]["sym_id"] = 0
         chains[c_i]["asym_id"] = c_i

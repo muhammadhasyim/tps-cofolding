@@ -572,7 +572,11 @@ def apply_all_atom_extension(
     from tps_cofolding.backends.boltz.boltz2_trunk import (
         recompute_diffusion_conditioning_for_all_atom,
     )
-    from tps_cofolding.io.all_atom_topology import build_all_atom_topology, validate_heavy_inventory
+    from tps_cofolding.io.all_atom_topology import (
+        build_all_atom_topology,
+        ensure_chain_mol_types,
+        validate_heavy_inventory,
+    )
     from tps_cofolding.io.boltz_npz_export import load_topo
 
     if bundle.topo_npz is None:
@@ -638,6 +642,9 @@ def apply_all_atom_extension(
                 ref_coords,
                 pH=pH,
             )
+
+    # an inventory pickled before chain_mol_types existed takes them from the structure
+    aa_topo = ensure_chain_mol_types(aa_topo, structure)
 
     from tps_cofolding.io.all_atom_topology import _resolve_reference_coords_for_inventory
 

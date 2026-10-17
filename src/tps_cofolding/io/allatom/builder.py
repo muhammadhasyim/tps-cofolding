@@ -19,6 +19,7 @@ from tps_cofolding.io.all_atom_topology import (
     _residue_name_by_chain_resseq,
     boltz_atom_keys_from_structure,
     boltz_atom_z_from_structure,
+    chain_mol_types_from_structure,
     validate_heavy_inventory,
 )
 from tps_cofolding.io.allatom.ccd_templates import (
@@ -410,6 +411,7 @@ def build_all_atom_topology_ccd(
         openmm_atom_order=openmm_order,
         bonds=bonds,
         residue_names=dict(residue_names),
+        chain_mol_types=chain_mol_types_from_structure(structure),
     )
     if batch is not None:
         validate_heavy_inventory(structure, batch, topo)
