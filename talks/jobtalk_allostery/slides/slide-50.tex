@@ -1,0 +1,19 @@
+% New (13 Oct): MAP2K1 + FZC, the free energy along each plot CV for every method (tools/make_mek1_marginals.py,
+% from the full-extent surfaces of fes_full.json, 13 Oct snapshot). a: ligand RMSD to the crystal, a clean double well;
+% b: ligand-pocket distance, a less clean one. Reveal order: 1 i.i.d., 2 OPES MetaD, 3 OPES Explore, 4 Composite MetaD,
+% 5 Composite Explore.
+\begin{frame}[t]{Results: MAP2K1, Free Energy Along Each Axis for Five Methods}
+
+\Pimg<1>{0.030}{0.130}{0.970}{0.690}{paper/mek1_marginals/marg_k01}
+\Pimg<2>{0.030}{0.130}{0.970}{0.690}{paper/mek1_marginals/marg_k02}
+\Pimg<3>{0.030}{0.130}{0.970}{0.690}{paper/mek1_marginals/marg_k03}
+\Pimg<4>{0.030}{0.130}{0.970}{0.690}{paper/mek1_marginals/marg_k04}
+\Pimg<5->{0.030}{0.130}{0.970}{0.690}{paper/mek1_marginals/marg_k05}
+
+\Pbox<1>{0.050}{0.725}{0.950}{0.880}[c]{\pptpt{19}\textbf{i.i.d.} (3878 rounds) resolves both wells, then runs out: past 1.25\,\AA\ (RMSD) and 0.95\,\AA\ (pocket distance) it holds only a few scattered points near 10\,$k_BT$}
+\Pbox<2>{0.050}{0.725}{0.950}{0.880}[c]{\pptpt{19}\textbf{OPES MetaD} (3071 rounds): the same two wells, within 0.1\,$k_BT$ of i.i.d.}
+\Pbox<3>{0.050}{0.725}{0.950}{0.880}[c]{\pptpt{19}\textbf{OPES Explore} (5487 rounds): the same wells, and a rising wall beyond 1.25\,\AA\ where i.i.d.\ holds only scattered points; noisy above 15\,$k_BT$}
+\Pbox<4>{0.050}{0.725}{0.950}{0.880}[c]{\pptpt{19}\textbf{Composite MetaD} (887 rounds, still early): the same wells; a short tail}
+\Pbox<5->{0.050}{0.725}{0.950}{0.880}[c]{\pptpt{19}\textbf{Composite Explore} (2000 rounds) reaches 25\,$k_BT$, out to 2\,\AA\ and 1.3\,\AA\ pocket distance: far past where i.i.d.\ sampling stops}
+
+\end{frame}

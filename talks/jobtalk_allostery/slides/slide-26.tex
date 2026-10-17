@@ -3,24 +3,20 @@
 % Cofolding Models picture pair kept on the left; no clicks.
 \begin{frame}[t]{In Summary .\ .\ .}
 
-% Cofolding Models pictures from the outline column, scaled 1.35x (labels too)
-\Pimg{0.030}{0.175}{0.291}{0.522}{s16_5_fixed}
-\Pbox{0.072}{0.378}{0.111}{0.429}[c]{\pptpt{15}\textcolor{white}{B0}}
-\Pbox{0.085}{0.298}{0.127}{0.349}[c]{\pptpt{15}\textcolor{white}{B1}}
-\Pbox{0.114}{0.365}{0.161}{0.417}[c]{\pptpt{15}\textcolor{white}{B2}}
-\Pbox{0.141}{0.225}{0.187}{0.276}[c]{\pptpt{15}\textcolor{white}{B3}}
-\Pimg{0.030}{0.520}{0.273}{0.905}{s26_8}
+% MAP2K1 basin map as drawn in the paper's target page (tools/make_summary_map.py); the old B0-B3 picture is gone
+\Pimg{0.025}{0.150}{0.345}{0.540}{results/summary_mek1_map}
+\Pimg{0.025}{0.565}{0.345}{0.895}{results/summary_mek1_inset}
 
-\Pbox{0.370}{0.190}{0.960}{0.880}{\pptpt{20}%
-  \begin{itemize}\setlength{\itemsep}{0.55em}
+\Pbox{0.370}{0.170}{0.960}{0.880}{\pptpt{18}%
+  \begin{itemize}\setlength{\itemsep}{0.40em}
     \item \textbf{Transition path sampling} turns a cofolding model into an MCMC
       simulation, so existing enhanced-sampling tools (OPES, replica exchange) apply unchanged
-    \item \textbf{Ubiquitin:} Boltz-2's folded basin agrees with MD, but details of the
-      free-energy surface are missed
-    \item \textbf{MAP2K1 + FZC:} metastable ligand poses (functional-group twists)
-      without a conformational change in the protein
-    \item \textbf{TPS-OPES-PT:} score-tempered replica exchange explores well beyond
-      i.i.d.\ sampling (EF-Tu)
+    \item \textbf{MAP2K1 + FZC:} two ligand poses; a terminal ring turns $61^\circ$ about its
+      ether bond ($\Delta F=2.5\,k_BT$), with no change in the protein
+    \item \textbf{Biased sampling explores more} (OPES Explore covers 46\% of the support
+      against 15\% for i.i.d.) \textbf{and converges more slowly}
+    \item \textbf{EF-Tu:} three basins along the GTP-to-GDP switch: the effector region
+      refolds first, then the G domain swings away (1.5\,\AA\ from 1TUI)
     % \item \textbf{OF3p-ConforNet:} the same machinery transfers unchanged
     %   (PF0708 membrane transporter)
   \end{itemize}

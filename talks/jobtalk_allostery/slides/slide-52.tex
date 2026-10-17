@@ -1,0 +1,27 @@
+% New (13 Oct): introduction to replica exchange, same style as slide 51. Figure: tools/make_intro_figures.py, a real
+% Metropolis run on the same double well, four rungs T_i = T_0/beta_i, even/odd neighbour swaps every 20 steps; the
+% window shown is 4000 rounds. Swap rule: parallel tempering, accept with min(1, exp[(beta_i - beta_j)(E_i - E_j)]).
+% Reveal order: 1 the base rung alone, 2 the ladder, 3 swaps, 4 takeaway.
+\providecolor{eqCrimson}{RGB}{191,0,64}
+\begin{frame}[t]{Replica Exchange: Hot Replicas Cross Barriers}
+
+\Pimg<1>{0.020}{0.135}{0.590}{0.545}{intro/pt_k00}
+\Pimg<2>{0.020}{0.135}{0.590}{0.545}{intro/pt_k01}
+\Pimg<3>{0.020}{0.135}{0.590}{0.545}{intro/pt_k02}
+\Pimg<4->{0.020}{0.135}{0.590}{0.545}{intro/pt_k03}
+\Pbox<4->{0.020}{0.548}{0.590}{0.595}[c]{\pptpt{13}Toy run: four rungs, 4\,000 rounds; 45 crossings at the base rung, none without swaps}
+
+\Pbox<1->{0.620}{0.150}{0.975}{0.560}{\pptpt{18}%
+  \begin{itemize}\setlength{\itemsep}{0.45em}
+    \item<1-> \textbf{The trap:} OPES fills the wells it sees along its CVs; a slow coordinate it misses still traps the walkers
+    \item<2-> \textbf{Ladder:} copies at $T_i=T_0/\beta_i$; the hotter the rung, the lower the barrier $F/k_BT_i$
+    \item<3-> \textbf{Exchange:} neighbours swap configurations
+  \end{itemize}}
+
+\Pbox<3->{0.050}{0.620}{0.950}{0.710}[c]{\pptpt{22}\textcolor{eqCrimson}{$a=\min\bigl\{1,\ e^{(\beta_i-\beta_j)(E_i-E_j)}\bigr\}$}}
+\Pbox<3->{0.050}{0.725}{0.950}{0.800}[c]{\pptpt{18}A walker that crosses on a hot rung is handed down to the base rung, which then samples both wells}
+
+\Prect<4->{0.150}{0.805}{0.850}{0.940}[pptcallout]
+\Pbox<4->{0.160}{0.815}{0.840}{0.935}[c]{\pptpt{17}\underline{\textbf{Key Takeaway}}\par\vspace{0.4ex}\pptpt{16}Exchange moves the work of crossing a barrier to the rung where it is cheap}
+
+\end{frame}

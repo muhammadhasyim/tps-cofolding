@@ -79,7 +79,11 @@ def build_slide(n: int, dpi: int) -> bool:
         old.unlink()
     subprocess.run([str(PDFTOPPM), "-r", str(dpi), "-png", str(final), str(BUILD / f"slide-{n:02d}-p")], check=True)
     pages = sorted(BUILD.glob(f"slide-{n:02d}-p-*.png"))
-    spec = json.loads((SPEC / f"slide-{n:02d}.json").read_text())
+    spec_file = SPEC / f"slide-{n:02d}.json"
+    if not spec_file.exists():  # a slide made for this talk (no pptx original): nothing to compare with
+        print(f"slide {n}: {len(pages)} pages (no pptx reference)  -> build/slide-{n:02d}-p-*.png")
+        return True
+    spec = json.loads(spec_file.read_text())
     want = spec["visibility"]["n_clicks"] + 1
     sheet = compare_sheet(n, pages)
     warn = [l for l in res.stderr.splitlines() if "Overfull" in l or "warning: " in l.lower()][:5]

@@ -1,0 +1,14 @@
+% New (13 Oct): the paper's Figure 2 (fig_agnostic): exploration against convergence on Boltz-2, pooled over the eight
+% targets, 11 Oct numbers. Panels appear one at a time (tools/make_agnostic_reveal.py).
+% Reveal order: 1 panel a, 2 panel b, 3 panel c.
+\begin{frame}[t]{Results: Biased Sampling Explores More, Converges More Slowly}
+
+\Pimg<1>{0.030}{0.130}{0.970}{0.560}{paper/agnostic/agnostic_k00}
+\Pimg<2>{0.030}{0.130}{0.970}{0.560}{paper/agnostic/agnostic_k01}
+\Pimg<3->{0.030}{0.130}{0.970}{0.560}{paper/agnostic/agnostic_k02}
+
+\Pbox<1>{0.050}{0.620}{0.950}{0.900}[c]{\pptpt{19}\textbf{(a) Coverage of the support.} At 300 i.i.d.-round equivalents the median i.i.d.\ cell has visited 15\% of its target's support; Composite MetaD 24\%, OPES MetaD 33\%, Composite Explore 35\%, OPES Explore 46\%}
+\Pbox<2>{0.050}{0.620}{0.950}{0.900}[c]{\pptpt{19}\textbf{(b) Free-energy error} against the i.i.d.\ reference falls for every method, fastest for i.i.d.: at 300 equivalents 0.04 (i.i.d.), 0.06 (OPES MetaD), 0.10, 0.12 and 0.18\,$k_BT$}
+\Pbox<3->{0.050}{0.620}{0.950}{0.900}[c]{\pptpt{19}\textbf{(c) The trade-off} at 250 equivalents, against each target's i.i.d.\ cell: OPES MetaD gains 0.18 in coverage at 0.74 of the i.i.d.\ accuracy; OPES Explore gains 0.27 at 0.30; the composite methods lie inside the front}
+
+\end{frame}
