@@ -44,6 +44,9 @@ source "${ROOT}/scripts/slurm/lib/pixi_env.sh"
 # shellcheck source=scripts/slurm/lib/offload_guard.sh
 source "${ROOT}/scripts/slurm/lib/offload_guard.sh"
 offload_guard "${OUTPUT}"
+# shellcheck source=scripts/slurm/lib/quota_guard.sh
+source "${ROOT}/scripts/slurm/lib/quota_guard.sh"
+quota_guard "${OUTPUT}"
 N_ROUNDS="${N_ROUNDS:-10000}"
 RESUME="${RESUME:-auto}"
 SHOOT_BATCH="${SHOOT_BATCH:-148}"
