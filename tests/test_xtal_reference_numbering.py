@@ -121,6 +121,26 @@ def test_crystal_residues_are_matched_to_the_live_sequence(tmp_path: Path, offse
     assert float(out["lddt_pli_xtal"][0]) == pytest.approx(1.0)
 
 
+def test_explicit_residue_map_replaces_the_offset_match(tmp_path: Path) -> None:
+    """A homolog crystal is paired residue by residue from an alignment map, not by a constant offset; a map
+    onto residues of another name keeps their backbone atoms (all atoms here are backbone)."""
+    n_res = len(RESIDUES)
+    prot, lig = _coords(np.random.default_rng(2), n_res)
+    cif = tmp_path / "homolog.cif"
+    _write_cif(cif, prot, lig, n_res, 0)
+    table = _live_table(n_res)
+    identity = {("A", r): ("A", r) for r in range(1, n_res + 1)}
+    ref, summary = xtal_pose.build_xtal_reference(table, cif, ligand_code="LIG", residue_map=identity)
+    assert summary["residue_offset"] == {"A": "map"}
+    assert summary["protein_heavy_resolved"] == n_res * len(BACKBONE)
+    np.testing.assert_allclose(ref.prot_ref, prot[ref.prot_idx], atol=1e-6)
+    # one residue unmapped (a gap in the alignment), every other paired one residue on
+    shifted = {("A", r): ("A", r + 1) for r in range(1, n_res)}
+    ref2, summary2 = xtal_pose.build_xtal_reference(table, cif, ligand_code="LIG", residue_map=shifted)
+    assert summary2["protein_heavy_resolved"] == (n_res - 1) * len(BACKBONE)
+    np.testing.assert_allclose(ref2.prot_ref[:4], prot[4:8], atol=1e-6)
+
+
 def test_a_numbering_that_matches_nothing_is_refused(tmp_path: Path) -> None:
     n_res = len(RESIDUES)
     prot, lig = _coords(np.random.default_rng(2), n_res)

@@ -196,6 +196,7 @@ def build_xtal_reference(
     receptor_subchains: Sequence[str] | None = None,
     ligand_subchains: Sequence[str] | None = None,
     max_perms: int = 64,
+    residue_map: dict[tuple[str, int], tuple[str, int]] | None = None,
 ) -> tuple[XtalReference, dict[str, Any]]:
     """Map a crystal complex onto the live slots of ``table``.
 
@@ -203,6 +204,10 @@ def build_xtal_reference(
     the residue index in the entity sequence -- the numbering Boltz and OF3p
     give sampled chains when the input sequence is the full entity sequence --
     and atoms by name; the ligand by CCD atom name.
+
+    ``residue_map`` (live ``(chain, resseq)`` -> crystal ``(chain, label_seq)``, e.g. from a sequence
+    alignment to a homolog) replaces the constant-offset match; a mapped residue whose name differs keeps
+    its backbone atoms only.
 
     Returns
     -------
@@ -247,14 +252,26 @@ def build_xtal_reference(
     live_chains: dict[str, dict[int, str]] = {}
     for i in np.flatnonzero(table.is_protein):
         live_chains.setdefault(str(table.chain[i]), {})[int(table.resseq[i])] = str(table.res_name[i]).upper()
-    residue_offset: dict[str, int] = {}
+    residue_offset: dict[str, int | str] = {}
     prot_xyz: dict[tuple[str, int, str], np.ndarray] = {}
-    for live_chain, live_res in live_chains.items():
-        chain_name, offset = _match_chain_numbering(live_chain, live_res, xtal_chains, crystal_cif)
-        residue_offset[live_chain] = offset
-        for label_seq, (_name, atoms) in xtal_chains[chain_name].items():
-            for aname, xyz in atoms.items():
-                prot_xyz[(live_chain, label_seq - offset, aname)] = xyz
+    if residue_map is not None:
+        for live_chain, live_res in live_chains.items():
+            residue_offset[live_chain] = "map"
+            for resseq, live_name in live_res.items():
+                hit = residue_map.get((live_chain, resseq))
+                if hit is None or hit[0] not in xtal_chains or hit[1] not in xtal_chains[hit[0]]:
+                    continue
+                xname, atoms = xtal_chains[hit[0]][hit[1]]
+                for aname, xyz in atoms.items():
+                    if xname == live_name or aname in _BACKBONE:
+                        prot_xyz[(live_chain, resseq, aname)] = xyz
+    else:
+        for live_chain, live_res in live_chains.items():
+            chain_name, offset = _match_chain_numbering(live_chain, live_res, xtal_chains, crystal_cif)
+            residue_offset[live_chain] = offset
+            for label_seq, (_name, atoms) in xtal_chains[chain_name].items():
+                for aname, xyz in atoms.items():
+                    prot_xyz[(live_chain, label_seq - offset, aname)] = xyz
 
     lig_slots = [
         int(i) for i in np.flatnonzero(table.is_ligand & (table.res_name == ligand_code.upper()))
