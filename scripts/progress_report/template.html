@@ -582,6 +582,7 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <script>
 (function () {
   var D = JSON.parse(document.getElementById('data').textContent);
+  function start() {
   var LAM = {}; ((D.lambda || {}).cells || []).forEach(function (c) { if (c.set) LAM[c.set + ':' + c.target + '/' + c.method] = c; });
   var STORIES = D.stories || {};  // read here: section functions may declare a local D
   var METHODS = ['iid', 'opes_metad', 'opes_explore', 'composite_metad', 'composite_explore'];
@@ -2156,5 +2157,15 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     D.risks.forEach(function (r) { var tr = el('tr'); r.forEach(function (c) { tr.appendChild(el('td', null, c)); }); tb.appendChild(tr); });
     t.appendChild(tb);
   })();
+  }
+  var ext = D.fes_external;
+  if (!ext) { start(); return; }
+  fetch(ext).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (p) { D.fes = p.fes || {}; D.fes_comp = p.fes_comp || {}; start(); }, function (err) {
+      D.fes = {}; D.fes_comp = {};
+      var n = document.createElement('p'); n.className = 'small muted';
+      n.textContent = 'The surface data (' + ext + ') could not be loaded (' + err + '); the surfaces are missing from this copy of the page.';
+      document.body.insertBefore(n, document.body.firstChild); start();
+    });
 })();
 </script>

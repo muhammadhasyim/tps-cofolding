@@ -291,6 +291,11 @@ def build(
     (out_dir / assemble.FULL_PAGE_FILE).write_text(json.dumps(full, separators=(",", ":"), allow_nan=False))
     log(f"wrote {out_dir / assemble.FULL_PAGE_FILE} ({(out_dir / assemble.FULL_PAGE_FILE).stat().st_size} bytes)")
     (out_dir / "data.json").write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
+    # The per-cell surface grids leave the page (artifact size limit); the page fetches them at load.
+    cells = {"fes": data.pop("fes", {}), "fes_comp": data.pop("fes_comp", {})}
+    (out_dir / assemble.CELLS_PAGE_FILE).write_text(json.dumps(cells, separators=(",", ":"), allow_nan=False))
+    log(f"wrote {out_dir / assemble.CELLS_PAGE_FILE} ({(out_dir / assemble.CELLS_PAGE_FILE).stat().st_size} bytes)")
+    data["fes_external"] = assemble.CELLS_PAGE_FILE
     page = out_dir / PAGE_NAME
     page.write_text(assemble.render_html(data), encoding="utf-8")
     log(f"wrote {page} ({page.stat().st_size} bytes)")

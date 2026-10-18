@@ -471,6 +471,8 @@ def render_html(data: dict[str, Any], template: Path = TEMPLATE) -> str:
 FULL_PAGE_FILE = "fes_full.json"
 PAIRS_PAGE_FILE = "fes_pairs.json"
 RUNGS_PAGE_FILE = "fes_rungs.json"  # per-rung surfaces of the composite cells (rung_fes.py)  # written by the FES pass (fes2d.pair_surfaces); --skip-fes keeps the last one
+#: Per-cell surface grids of the page (fes) and of the composite cells (fes_comp): fetched when the page loads.
+CELLS_PAGE_FILE = "fes_cells.json"
 
 
 def _pack16(rows: list[list[Any]], scale: float) -> str:
