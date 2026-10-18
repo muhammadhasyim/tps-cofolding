@@ -123,7 +123,7 @@ def load_run_sets(path: Path | str = DEFAULT_RUN_SETS, only: list[str] | None = 
             RunSet(
                 key=key,
                 label=str(item.get("label", key)),
-                ablation_roots=tuple(str(r) for r in item.get("ablation_roots") or ()),
+                ablation_roots=distinct_roots([str(r) for r in item.get("ablation_roots") or ()]),
                 rnp_root=item.get("rnp_root") or None,
                 log_root=item.get("log_root") or None,
                 log_dirs=tuple(str(d) for d in item.get("log_dirs") or ()),
@@ -163,8 +163,29 @@ def _cell_overrides(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def distinct_roots(roots: tuple[str, ...] | list[str], repo_root: Path | None = None) -> tuple[str, ...]:
+    """``roots`` without the ones that reach a directory an earlier root already reaches.
+
+    A tree moved into the main checkout keeps an alias at its old (worktree) path, so a set
+    that lists both spellings would read every cell twice. The first spelling is kept; a root
+    that does not exist (yet) is kept as it is.
+    """
+    base = DEFAULT_REPO_ROOT if repo_root is None else repo_root
+    out: list[str] = []
+    seen: set[Path] = set()
+    for root in roots:
+        path = base / root
+        if path.is_dir():
+            real = path.resolve()
+            if real in seen:
+                continue
+            seen.add(real)
+        out.append(root)
+    return tuple(out)
+
+
 def existing_roots(repo_root: Path, roots: tuple[str, ...] | list[str]) -> list[Path]:
-    return [repo_root / r for r in roots if (repo_root / r).is_dir()]
+    return [repo_root / r for r in distinct_roots(roots, repo_root) if (repo_root / r).is_dir()]
 
 
 def set_started(repo_root: Path, rs: RunSet) -> bool:

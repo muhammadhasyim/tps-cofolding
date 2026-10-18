@@ -71,15 +71,20 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
 def test_shipped_config_lists_run_set_3_only():
     """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["af3", "af3_nofreeze", "af3_cn1"]
-    af3, _, cn1 = sets
+    assert [s.key for s in sets] == ["af3", "af3_nofreeze", "af3_cn1", "eftu_switch"]
+    af3, _, cn1, eftu = sets
+    # the EF-Tu switch study (17 Oct 2026): five conditions, cells queued as ab_{target}_{method}
+    assert eftu.targets == ("eftu_apo", "eftu_gnp", "eftu_gdp", "eftu_ternary", "eftu_aurodox")
+    assert eftu.cell_job_pattern == "ab_{target}_{method}"
     # ConforNet network 1 (the pair's inward-facing steer) on the six ConforNet targets, queued as ab_{target}_{method}_cn1.
     assert cn1.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
     assert cn1.cell_job_pattern == "ab_{target}_{method}_cn1" and cn1.rnp_root is None
     assert af3.targets == ()
-    # Set 3 runs from the worktree until the branch lands, so its root is listed
-    # both under the main checkout and as the worktree's absolute path.
-    assert "outputs/ablation_5x11_af3" in af3.ablation_roots
+    # Set 3 runs from the worktree until the branch lands, so the file lists its root both
+    # under the main checkout and as the worktree's absolute path. Once the tree has moved
+    # and the worktree path is an alias, load_run_sets keeps one spelling (distinct_roots).
+    raw = {s["key"]: s for s in json.loads(DEFAULT_RUN_SETS.read_text())["sets"]}
+    assert "outputs/ablation_5x11_af3" in raw["af3"]["ablation_roots"]
     assert all(r.endswith("outputs/ablation_5x11_af3") for r in af3.ablation_roots)
     assert af3.rnp_root.endswith("outputs/rnp_duality_af3_exact")  # the exact-score reruns (14 Oct 2026)
     assert af3.sampler
@@ -295,6 +300,8 @@ def test_pending_jobs_named_per_cell_show_as_queued(tmp_path, monkeypatch):
         cell_state, "_pending_job_names",
         lambda: {"ab_1a9u_composite_metad_tilt", "ab_kinase_composite_explore_tilt", "rnp_8c3u_t9c_tilt"},
     )
+    # the live queue may hold real jobs with these names (ab_kinase_composite_metad_tilt runs on 18 Oct)
+    monkeypatch.setattr(cell_state, "_running_job_names", lambda: set())
     st = cell_state.set_state(tmp_path, rs)
     assert st["cells"]["1a9u/composite_metad"]["state"] == "requeue"  # it has output from a first attempt
     assert st["cells"]["kinase/composite_explore"]["state"] == "queue"
