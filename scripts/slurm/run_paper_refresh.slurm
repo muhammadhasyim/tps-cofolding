@@ -43,11 +43,16 @@ for f in basin_structures/selection.json basin_structures/geometry.json; do
   [ -f "${A}/${f}" ] && cp -f "${A}/${f}" "${A}/_prev_${STAMP}/$(basename "${f}")"
 done
 for d in basin_fes confornet_accuracy convergence_basins convergence_agnostic; do
-  [ -d "${A}/${d}" ] && cp -a "${A}/${d}" "${A}/_prev_${STAMP}/${d}"
+  # the trees can be alias symlinks (the worktree's outputs moved into the main checkout, 18 Oct 2026):
+  # copy what they point to, not the link, or the "backup" follows the files this job overwrites
+  [ -d "${A}/${d}" ] && cp -a "$(readlink -f "${A}/${d}")" "${A}/_prev_${STAMP}/${d}"
 done
 
 echo "== select $(date +%T)"
 mod basin_structures select --work "${A}/basin_structures" --set "${SET}"
+# a full select keeps the Boltz-2 and ConforNet targets only; the p38 maps (Figure 2, convergence_agnostic) are
+# merged in by a targeted select
+mod basin_structures select --work "${A}/basin_structures" --set "${SET}" --targets p38_gg5 p38_sb2_gg5 p38_apo
 "${PY}" - <<EOF
 import json
 old = json.load(open("${A}/_prev_${STAMP}/selection.json"))
