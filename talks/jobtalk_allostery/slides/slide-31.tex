@@ -1,0 +1,15 @@
+% New (13 Oct): MAP2K1 + FZC basins, the paper's fig_basins row 1 (tools/make_paper_reveals.py): the basin map,
+% then each basin's pocket render in turn. Basin 1 blue, basin 2 amber, basin 3 red (paper colours).
+% Reveal order: 1 map, 2 basin 1, 3 basin 2, 4 basin 3.
+\begin{frame}[t]{Results: MAP2K1 with FZC, Three Ligand Basins}
+
+\Pimg<1>{0.030}{0.150}{0.970}{0.620}{paper/reveal/basins_mek1_k00}
+\Pimg<2>{0.030}{0.150}{0.970}{0.620}{paper/reveal/basins_mek1_k01}
+\Pimg<3>{0.030}{0.150}{0.970}{0.620}{paper/reveal/basins_mek1_k02}
+\Pimg<4->{0.030}{0.150}{0.970}{0.620}{paper/reveal/basins_mek1_k03}
+
+\Pbox<2>{0.050}{0.680}{0.950}{0.900}[c]{\pptpt{20}\textcolor{blue!45!black}{\textbf{Basin 1, the crystal pose}}: 93\% of the weight, 1350 structures. Ligand and pocket side chains in blue}
+\Pbox<3>{0.050}{0.680}{0.950}{0.900}[c]{\pptpt{20}\textcolor{orange!70!black}{\textbf{Basin 2, one terminal ring flipped}}: 7\%. The ring carrying N24 moves 1--3\,\AA, the rest under 0.2\,\AA\ (ligand RMSD 0.8\,\AA)}
+\Pbox<4->{0.050}{0.680}{0.950}{0.900}[c]{\pptpt{20}\textcolor{red!60!black}{\textbf{Basin 3, a rare second pose}}: $<$0.01\%, found by OPES Explore. 1.9\,\AA\ from the crystal, loop 257--259 shifted 2.4\,\AA}
+
+\end{frame}

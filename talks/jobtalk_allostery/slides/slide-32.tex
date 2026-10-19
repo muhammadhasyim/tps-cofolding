@@ -1,0 +1,24 @@
+% New (13 Oct): EF-Tu, the cryptic-pocket target. Boltz-2 samples a second basin that matches the open
+% GDP-bound crystal (1TUI) to 1.6 A over 397 C-alpha. Domain III is the frame (0.3 A), so the opening is
+% read off as what leaves it: domain II, then the G domain. Renders: tools/render_states.py (PyMOL) from the
+% basin representatives (structures3d.json); colours as in the paper's fig_basins (basin 1 blue, basin 2 amber).
+% Reveal order: 1 basin 1 (and its map), 2 domain III of basin 2 lands on it, 3 + domain II, 4 + G domain,
+% 5 the open form alone (and its map).
+\begin{frame}[t]{Results: EF-Tu, From the GTP-Like to the Open GDP-Like Form}
+
+\Pimg<1-4>{0.020}{0.165}{0.330}{0.760}{results/states/map_cryptic_1}
+\Pimg<5->{0.020}{0.165}{0.330}{0.760}{results/states/map_cryptic_2}
+
+\Pimg<1>{0.350}{0.150}{0.975}{0.790}{results/states/eftu_s00c}
+\Pimg<2>{0.350}{0.150}{0.975}{0.790}{results/states/eftu_s01c}
+\Pimg<3>{0.350}{0.150}{0.975}{0.790}{results/states/eftu_s02c}
+\Pimg<4>{0.350}{0.150}{0.975}{0.790}{results/states/eftu_s03c}
+\Pimg<5->{0.350}{0.150}{0.975}{0.790}{results/states/eftu_s04c}
+
+\Pbox<1>{0.030}{0.820}{0.970}{0.905}[c]{\pptpt{19}\textcolor{blue!45!black}{\textbf{Basin 1}}: compact, GTP-like (3.0\,\AA\ to the 1EXM structure); grey ghost = basin 1 from here on}
+\Pbox<2>{0.030}{0.820}{0.970}{0.905}[c]{\pptpt{19}\textcolor{orange!70!black}{\textbf{Basin 2}}: domain III is the frame of reference (superposed to 0.3\,\AA)}
+\Pbox<3>{0.030}{0.820}{0.970}{0.905}[c]{\pptpt{19}\textcolor{orange!70!black}{\textbf{Basin 2}}: domain II swings away from domain III}
+\Pbox<4>{0.030}{0.820}{0.970}{0.905}[c]{\pptpt{19}\textcolor{orange!70!black}{\textbf{Basin 2}}: the G domain follows; domains I and II separate by 12\,\AA\ (28 $\to$ 38\,\AA)}
+\Pbox<5->{0.030}{0.820}{0.970}{0.905}[c]{\pptpt{19}\textcolor{orange!70!black}{\textbf{Basin 2 = open GDP form}}: 1.6\,\AA\ to 1TUI (397 C$\alpha$), $R_g$ 21.1 $\to$ 23.0\,\AA. Rare ($<$0.01\%, weight not yet reliable); no nucleotide in the input}
+
+\end{frame}
