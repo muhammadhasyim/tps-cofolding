@@ -1241,9 +1241,10 @@ def figure_numbers(pages: dict) -> None:
     """Write NUMBERS: per page and target, the surface drawn (method, rounds, i.i.d. draws and their burn-in, colour
     cap), each mark (basin or region, its point, i.i.d. population and samples, Delta F against mark 1 where the
     i.i.d. cell holds MIN_IID samples), each inset (caption as printed, the population printed, the values behind
-    the caption from its notes), the Src tour stops, and the conventions."""
+    the caption from its notes), the Src tour stops, and the conventions. A page not rebuilt keeps its entry."""
     import datetime
 
+    kept = json.loads(NUMBERS.read_text()).get("pages", {}) if NUMBERS.is_file() else {}
     out = {"written": datetime.datetime.now().isoformat(timespec="seconds"),
            "conventions": {
                "populations": f"i.i.d. cell; quoted where it holds at least {MIN_IID} samples of the basin or region, "
@@ -1253,9 +1254,11 @@ def figure_numbers(pages: dict) -> None:
                "dF": "-ln(p_k / p_1), p from the i.i.d. cell, mark 1 the reference",
                "numbering": "UniProt (MAP2K1 model + 35, p38alpha model + 3); Src chicken c-Src (model + 81); EF-Tu "
                             "Thermus crystals (model + 2)"},
-           "pages": {}}
+           "pages": dict(kept)}
     for page_key, rows in pages.items():
-        pg = out["pages"].setdefault({"boltz": "fig_targets_boltz", "p38": "fig_targets_p38"}[page_key], {})
+        name = {"boltz": "fig_targets_boltz", "p38": "fig_targets_p38"}[page_key]
+        out["pages"][name] = {}
+        pg = out["pages"][name]
         for t, inf in rows.items():
             B = json.loads((BFES / f"{t}.json").read_text())
             iid = B["cells"]["iid"]
