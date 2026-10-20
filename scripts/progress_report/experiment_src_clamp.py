@@ -60,6 +60,8 @@ def main() -> None:
            "elements": {}, "displaced": {}}
     for k, v in rmsd.items():
         out["elements"][k] = {"rmsd_A_q01_50_99_max": [float(x) for x in np.percentile(v, [1, 50, 99, 100])]}
+    for k in ("SH3", "SH2"):  # each clamp half alone (the SH3 half is what the peptide-activation cycle measures)
+        out["elements"][k]["displaced"] = {f">{thr:g}A": int((rmsd[k] > thr).sum()) for thr in THRESHOLDS_A}
     either = np.maximum(rmsd["SH3"], rmsd["SH2"])
     for thr in THRESHOLDS_A:
         k = int((either > thr).sum())

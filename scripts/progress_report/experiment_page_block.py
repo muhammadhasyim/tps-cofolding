@@ -131,6 +131,11 @@ def fragment(jobs: list[str]) -> str:
     c10 = clamp.get("displaced", {}).get(">10A", {})
     n_src = clamp.get("n_structures", 0)
     dg_chig = (20.6 - 300 * 0.0669) / 2.494
+    sh3_n = clamp.get("elements", {}).get("SH3", {}).get("displaced", {}).get(">5A")
+    sh3_df = f"{math.log((n_src - sh3_n) / sh3_n):.1f}" if sh3_n else "–"
+    dfg = jload(EC / "p38_dfg.json").get("targets", {}).get("p38_apo", {})
+    dfg_n, dfg_tot = dfg.get("n_dfg_out", "–"), f"{dfg.get('n', 0):,}"
+    dfg_df = f"{dfg['dF_kT']:.1f}" if dfg.get("dF_kT") else "–"
     thermo = table(
         ["Equilibrium", "Experiment", "Model", "Source"],
         [["Chignolin unfolding", f"+{dg_chig:.1f} k<sub>B</sub>T at 300 K (melts near 308 K)",
@@ -139,7 +144,15 @@ def fragment(jobs: list[str]) -> str:
          ["SH3–SH2 clamp release, Src family", "≈ 1.5 k<sub>B</sub>T (Hck assembled ≈ 82%, Tyr527 unphosphorylated, 10 °C)",
           f"{c5.get('dF_kT', float('nan')):.1f} k<sub>B</sub>T: SH3 or SH2 > 5 Å from 2SRC in {c5.get('n', '–')} of "
           f"{n_src:,} i.i.d. Src structures; > 10 Å in {c10.get('n', '–')}",
-          'SAXS fitted with simulated states (<a href="https://doi.org/10.1073/pnas.1004569107">Yang et al. 2010</a>)']])
+          'SAXS fitted with simulated states (<a href="https://doi.org/10.1073/pnas.1004569107">Yang et al. 2010</a>)'],
+         ["SH3 release, Src", "≤ 1.7 k<sub>B</sub>T (engaged 85% with the high-affinity pYEEI tail; weaker without it)",
+          f"{sh3_df} k<sub>B</sub>T: SH3 > 5 Å from 2SRC in {sh3_n} of {n_src:,} i.i.d. structures",
+          'peptide activation: K<sub>act</sub> 22.4 µM, isolated SH3 K<sub>D</sub> 3.42 µM, cycle K = 5.6 '
+          '(<a href="https://doi.org/10.1371/journal.pone.0105629">Moroco et al. 2014</a>)'],
+         ["DFG-out, ligand-free p38α", "≳ 3.4 k<sub>B</sub>T (DFG-out below 3%)",
+          f"{dfg_df} k<sub>B</sub>T: DFG-out-like in {dfg_n} of {dfg_tot} i.i.d. structures (consistent)",
+          'type II binders associate > 30-fold more slowly (<a href="https://doi.org/10.1021/bi051714v">Sullivan et al. 2005</a>, '
+          'abstract); a bound under conformational selection']])
     bt = jload(EC / "basin_table.json")
 
     def rare(target, lab):
@@ -190,8 +203,8 @@ def fragment(jobs: list[str]) -> str:
   target's own entry left out.</p>
   {memo}
   <h3>Measured free energies</h3>
-  <p class="prose small">Only two measured equilibria map onto the model's states, and both show the model holding the
-  crystal-like state 6–10 k<sub>B</sub>T more firmly than experiment. No measured population was found for the apo
+  <p class="prose small">The measured equilibria that map onto the model's states show the model holding the
+  crystal-like state 6–11 k<sub>B</sub>T more firmly than experiment; for the DFG flip of p38α only a kinetic bound exists, and the model is consistent with it. No measured population was found for the
   p38α DFG flip, the Tyr35 gate, Src's open and closed forms, or EF-Tu's open and closed forms, nor an affinity of 4-FPP
   for the lipid pocket; in 182 p38α crystal structures Tyr35 is never modelled in two conformations, and Phe169 only
   once in both DFG states (6ANL, inhibitor-bound, 50/50).</p>
