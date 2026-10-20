@@ -80,7 +80,7 @@ def load(cell_dir: Path, target: str, method: str, estimator: str = "snis",
 
     ``estimator`` (``snis`` | ``mbar``) and ``normalization`` (``pooled`` |
     ``per_walker``) are described in :mod:`scripts.progress_report.mbar_weights`;
-    the defaults are today's weights, computed by today's code. Any other
+    ``snis`` / ``pooled`` with ``bias_timing="post"`` goes through the original code. Any other
     choice adds ``estimator_used``, ``normalization_used``, ``estimator_info``
     and ``f_se_fn`` (``(ex, ey) -> per-bin standard errors``) to the result. ``bias_timing`` (``post`` |
     ``pre``, default ``mbar_weights.DEFAULT_BIAS_TIMING``) picks the bias a sample is reweighted with: the

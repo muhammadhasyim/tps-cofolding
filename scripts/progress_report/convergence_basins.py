@@ -156,8 +156,9 @@ def load_rows(target: str, method: str, cell: Path, estimator: str = "snis",
               normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, Any] | None:
     """A cell's samples with their log weights before burn-in (``raw``), or None.
 
-    ``estimator`` / ``normalization``: see :mod:`scripts.progress_report.mbar_weights`; the defaults are today's
-    weights through today's code. Otherwise ``raw`` holds the weights at the final round after each rung's
+    ``estimator`` / ``normalization`` / ``bias_timing``: see :mod:`scripts.progress_report.mbar_weights`;
+    ``snis`` / ``pooled`` / ``post`` goes through the original code (``bias_timing`` defaults to
+    ``mbar_weights.DEFAULT_BIAS_TIMING``). Otherwise ``raw`` holds the weights at the final round after each rung's
     burn-in (``-inf`` before it, so ``burnin_mask(...) & isfinite(raw)`` at the final round still selects the
     estimate), and the dict adds ``estimator_used``, ``normalization_used``, ``estimator_info``, ``valid`` (rows
     with a weight), ``reweight_at(mask) -> log weights of the rows in mask`` (MBAR re-solved for that selection),

@@ -1,9 +1,10 @@
 """Estimator and normalisation switches of the progress-report loaders.
 
 ``fes2d.load`` and ``convergence_basins.load_rows`` weight a cell's CV samples
-towards the unbiased base state. Two keywords (CLI ``--estimator`` and
-``--normalization`` in the scripts that call them) choose how; the defaults
-reproduce today's weights exactly, through today's code.
+towards the unbiased base state. Three keywords (CLI ``--estimator``,
+``--normalization`` and ``--bias-timing`` in the scripts that call them) choose
+how. ``snis`` / ``pooled`` / ``post`` is the weighting of before 20 Oct 2026,
+served by the original code; the default bias timing is now ``pre``.
 
 ``estimator``
     ``snis`` (default)  self-normalised importance sampling with the recorded
@@ -37,8 +38,12 @@ reproduce today's weights exactly, through today's code.
                           multithermal bias plus its path weight
                           (``composite_fes.rung_reduced_potentials``, the code the
                           page's ``mbar_rw`` surfaces use), all rungs pooled.
-                          The banks' history is not resolved: early samples are
-                          credited to the final banks, which burn-in mitigates.
+                          The banks' history is not resolved: every kept sample
+                          is credited to the final banks. That is exact only
+                          after a freeze; on a cell that never froze it is
+                          biased (OCC_13226 composite_explore: rung 0 alone with
+                          its final bank gives dF2 = 0.54 against 0.86 from SNIS
+                          with the recorded bias; all 125 rungs 0.53).
 
 ``normalization``
     ``pooled`` (default) one normalisation over all samples.
@@ -55,6 +60,15 @@ reproduce today's weights exactly, through today's code.
                          so a composite cell falls back to ``pooled`` with
                          ``normalization_used = "pooled"`` and the missing fields
                          named in ``normalization_note``.
+
+``bias_timing``
+    ``pre`` (default)    each sample carries the bias it was drawn under, the
+                         pre-deposit bank of its round, from the deposit journal
+                         (:func:`pre_deposit_rows`); frozen rows are untouched.
+    ``post``             the CV dump's value, recorded after the round's deposit.
+                         The two differ by the round's own deposit: up to 17 kT
+                         in a cell's first rounds, 1e-4 kT on PF0708 opes_metad's
+                         dF after burn-in, nothing on a cell frozen before it.
 
 Burn-in is each rung's own ``mc_step``-ordered cut (``_post_burnin_indices``,
 ``convergence_basins.burnin_mask``), the same for every rung as for rung 0.
@@ -82,8 +96,11 @@ NORMALIZATIONS = ("pooled", "per_walker")
 DEFAULT_ESTIMATOR = "snis"
 DEFAULT_NORMALIZATION = "pooled"
 BIAS_TIMINGS = ("post", "pre")
-#: ``post``: the CV dump's recorded bias (after the round's deposit), today's weights.
-DEFAULT_BIAS_TIMING = "post"
+#: ``pre``: the bank each sample was drawn under, from the deposit journal (``pre_deposit_rows``). It leaves every
+#: frozen row alone, so a cell whose kept samples all follow its freeze gets exactly its old weights (checked on
+#: mek1 ``opes_explore``: max |d log w| = 0 after burn-in); ``post`` (the CV dump's value, after the round's
+#: deposit) reproduces the weights of before 20 Oct 2026 through the original code.
+DEFAULT_BIAS_TIMING = "pre"
 COMPOSITE = frozenset({"composite_metad", "composite_explore"})
 
 #: Epochs of an OPES cell's depositing phase (``TPS_MBAR_EPOCHS`` overrides).
