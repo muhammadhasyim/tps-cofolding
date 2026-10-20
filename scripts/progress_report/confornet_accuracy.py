@@ -94,13 +94,12 @@ def cell_stats(t: str, m: str, **est_kw: str) -> dict | None:
 def main() -> None:
     import argparse
 
-    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+    from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_estimator_args(ap)
     args = ap.parse_args()
-    est_kw = {} if is_default(args.estimator, args.normalization) else {
-        "estimator": args.estimator, "normalization": args.normalization}
+    est_kw = estimator_kwargs(args)
     sel = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     out = {"tau_nm": TAU, "targets": {}}

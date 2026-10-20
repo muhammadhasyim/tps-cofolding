@@ -175,14 +175,15 @@ def walker_drift(cells: dict[str, dict[str, Any]], lab: np.ndarray, ex: np.ndarr
 
 
 def load_cells(repo: Path, roots: list[str], target: str, log=print, estimator: str = "snis",
-               normalization: str = "pooled") -> dict[str, dict[str, Any]]:
+               normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, dict[str, Any]]:
     """The newest dump of each method across ``roots`` (weights: ``fes2d.load`` under ``estimator`` / ``normalization``)."""
     cells: dict[str, dict[str, Any]] = {}
     for m in METHODS:
         for root in roots:
             cdir = repo / root / target / m
             try:
-                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization)
+                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization,
+                                 bias_timing=bias_timing)
             except Exception as exc:  # noqa: BLE001
                 log(f"  skip {target}/{m}: {type(exc).__name__}: {exc}")
                 got = None
@@ -201,7 +202,7 @@ def stage_drift(args: argparse.Namespace) -> None:
         if args.targets and t not in args.targets:
             continue
         cells = load_cells(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, log=lambda *_: None,
-                           estimator=args.estimator, normalization=args.normalization)
+                           estimator=args.estimator, normalization=args.normalization, bias_timing=args.bias_timing)
         nb = int(e["nb"])
         ex, ey = np.linspace(e["x"][0], e["x"][1], nb + 1), np.linspace(e["y"][0], e["y"][1], nb + 1)
         e["drift"] = walker_drift(cells, np.array(e["labels"]), ex, ey, len(e["basins"]))
@@ -248,13 +249,14 @@ def dumped_structures(cell_dir: Path) -> list[Path]:
 
 
 def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Generator, log=print, estimator: str = "snis",
-                  normalization: str = "pooled") -> dict[str, Any] | None:
+                  normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, Any] | None:
     cells: dict[str, dict[str, Any]] = {}
     for m in METHODS:
         for root in roots:
             cdir = repo / root / target / m
             try:
-                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization)
+                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization,
+                                 bias_timing=bias_timing)
             except Exception as exc:  # noqa: BLE001
                 log(f"  skip {target}/{m}: {type(exc).__name__}: {exc}")
                 got = None
@@ -351,7 +353,7 @@ def stage_select(args: argparse.Namespace) -> None:
         print(f"== {t}", flush=True)
         rng = np.random.default_rng([SEED, zlib.crc32(t.encode())])
         got = select_target(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, rng,
-                            estimator=args.estimator, normalization=args.normalization)
+                            estimator=args.estimator, normalization=args.normalization, bias_timing=args.bias_timing)
         if got is None:
             print("  no surface or no dumped structure in a basin")
             continue

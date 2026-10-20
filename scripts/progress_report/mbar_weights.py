@@ -66,6 +66,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +81,9 @@ ESTIMATORS = ("snis", "mbar")
 NORMALIZATIONS = ("pooled", "per_walker")
 DEFAULT_ESTIMATOR = "snis"
 DEFAULT_NORMALIZATION = "pooled"
+BIAS_TIMINGS = ("post", "pre")
+#: ``post``: the CV dump's recorded bias (after the round's deposit), today's weights.
+DEFAULT_BIAS_TIMING = "post"
 COMPOSITE = frozenset({"composite_metad", "composite_explore"})
 
 #: Epochs of an OPES cell's depositing phase (``TPS_MBAR_EPOCHS`` overrides).
@@ -100,11 +104,34 @@ LINEAGE_MISSING = (
 
 
 def add_estimator_args(ap: Any) -> None:
-    """``--estimator`` and ``--normalization`` on an ``argparse`` parser (defaults: today's weights)."""
+    """``--estimator``, ``--normalization`` and ``--bias-timing`` on an ``argparse`` parser."""
     ap.add_argument("--estimator", choices=ESTIMATORS, default=DEFAULT_ESTIMATOR,
                     help="sample weights: snis (recorded biases, default) or mbar (epoch / rung states)")
     ap.add_argument("--normalization", choices=NORMALIZATIONS, default=DEFAULT_NORMALIZATION,
                     help="pooled (default) or per_walker (each seed lineage normalised alone, equal weights)")
+    ap.add_argument("--bias-timing", dest="bias_timing", choices=BIAS_TIMINGS, default=DEFAULT_BIAS_TIMING,
+                    help="bias a sample is reweighted with: pre (the bank it was drawn under, from the deposit "
+                         "journal) or post (the CV dump's value, after its round's deposit); default "
+                         f"{DEFAULT_BIAS_TIMING}")
+
+
+def estimator_kwargs(args: Any) -> dict[str, str]:
+    """The loader keywords an ``add_estimator_args`` namespace asks for, minus those at their defaults."""
+    out = {}
+    for key, default in (("estimator", DEFAULT_ESTIMATOR), ("normalization", DEFAULT_NORMALIZATION),
+                         ("bias_timing", DEFAULT_BIAS_TIMING)):
+        value = getattr(args, key, default)
+        if value != default:
+            out[key] = value
+    return out
+
+
+def uses_todays_code(estimator: str, normalization: str, bias_timing: str) -> bool:
+    """True for the one combination the loaders still serve through their original code path."""
+    check_choice(estimator, normalization)
+    if bias_timing not in BIAS_TIMINGS:
+        raise ValueError(f"bias_timing must be one of {BIAS_TIMINGS}; got {bias_timing!r}")
+    return (estimator, normalization, bias_timing) == ("snis", "pooled", "post")
 
 
 def check_choice(estimator: str, normalization: str) -> None:
@@ -124,6 +151,89 @@ def cell_kind(method: str) -> str:
     if method in COMPOSITE:
         return "composite"
     return "iid" if method == "iid" else "opes"
+
+
+# ------------------------------------------------------------------------------------- bias timing
+_STEP_RE = re.compile(r'"mc_step":\s*(-?\d+)')
+
+
+def pre_deposit_rows(rows: Sequence[Any], dump_path: Path | None) -> tuple[list[Any], dict[str, Any]]:
+    """Rows carrying the bias they were drawn under: the pre-deposit bank of their round.
+
+    A CV dump records each sample's ``explore_bias_kbt`` (and ``multithermal_bias_kbt``) *after* its round's
+    deposit; the deposit journal (``<checkpoint>/rank_000/deposit_journal.jsonl``) records, for the same
+    ``(round, rung, walker)``, the values *before* it, which is the bank the walker's move was made under. In
+    order of preference:
+
+    (a) a row whose journal row carries the same CV takes the journal's values;
+    (b) subtracting the sample's own kernel is not possible from stored data: the round's other deposits and
+        merges, the normalisation ``Z`` and the KDE norm all move with it, so only the bank history (the journal
+        replay) gives the pre-deposit value, and that is (a);
+    (c) every other row keeps its recorded value and is counted: no journal, no journal row, or a journal row
+        with another CV (the slot's path was swapped in by an exchange after the deposit, so the last move it
+        went through, that exchange, used the post-deposit bias).
+
+    Rows that already carry a frozen bias (``frozen_bias_kbt`` / ``frozen_total_bias_kbt``) are left untouched:
+    after a freeze the bank no longer moves, so pre and post coincide, and leaving them makes the change exactly
+    zero there. Returns the rows (new objects only where replaced) and a report.
+    """
+    from dataclasses import replace
+
+    rows = list(rows)
+    info: dict[str, Any] = {"bias_timing_requested": "pre", "n_rows": len(rows)}
+    need: dict[tuple[int, int, int], int] = {}
+    for i, r in enumerate(rows):
+        if r.frozen_bias_kbt is None and r.frozen_total_bias_kbt is None:
+            need[(int(r.mc_step), int(r.replica_idx), int(r.walker_idx))] = i
+    info["n_frozen_kept"] = len(rows) - len(need)
+    journal = None if dump_path is None else Path(dump_path).parent / "rank_000" / "deposit_journal.jsonl"
+    if not need:
+        info.update(bias_timing_used="pre", n_replaced=0, note="every row carries a frozen bias (pre = post)")
+        return rows, info
+    if journal is None or not journal.is_file():
+        info.update(bias_timing_used="post", n_replaced=0, n_no_journal=len(need),
+                    note="no deposit journal: the recorded (post-deposit) bias is kept")
+        logger.warning("bias timing pre unavailable (no deposit journal next to %s); keeping the recorded bias", dump_path)
+        return rows, info
+    max_step = max(k[0] for k in need)
+    out = list(rows)
+    n_rep = n_swapped = 0
+    found: set[tuple[int, int, int]] = set()
+    changes = []
+    with journal.open(encoding="utf-8") as fh:
+        for line in fh:
+            m = _STEP_RE.search(line)
+            if m is None or int(m.group(1)) > max_step:
+                continue
+            d = json.loads(line)
+            key = (int(d["mc_step"]), int(d.get("replica_idx", 0)), int(d.get("walker_idx", 0)))
+            i = need.get(key)
+            if i is None or key in found:
+                continue
+            found.add(key)
+            r = rows[i]
+            jcv = tuple(float(v) for v in d.get("cv") or ())
+            if not jcv or tuple(float(v) for v in r.cv[: len(jcv)]) != jcv:
+                n_swapped += 1
+                continue
+            pre = float(d["explore_bias_kbt"])
+            mt = r.multithermal_bias_kbt
+            if mt is not None and d.get("multithermal_bias_kbt") is not None:
+                mt = float(d["multithermal_bias_kbt"])
+            changes.append(float(r.explore_bias_kbt) - pre)
+            out[i] = replace(r, explore_bias_kbt=pre, multithermal_bias_kbt=mt)
+            n_rep += 1
+    no_row = len(need) - len(found)
+    ch = np.asarray(changes)
+    info.update(
+        bias_timing_used="pre" if n_rep == len(need) else ("mixed" if n_rep else "post"),
+        n_replaced=n_rep, n_swapped_kept_post=n_swapped, n_no_journal_row=no_row, journal=str(journal),
+        post_minus_pre_kbt=({"mean": float(ch.mean()), "median": float(np.median(ch)), "max": float(ch.max()),
+                             "min": float(ch.min())} if ch.size else None),
+    )
+    if no_row:
+        logger.warning("bias timing pre: %d rows of %s have no journal row; keeping their recorded bias", no_row, dump_path)
+    return out, info
 
 
 # ------------------------------------------------------------------------------------------ lineage

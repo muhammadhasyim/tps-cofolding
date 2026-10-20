@@ -177,6 +177,7 @@ def build(
     skip_composite: bool = False,
     estimator: str = "snis",
     normalization: str = "pooled",
+    bias_timing: str | None = None,
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     started = {rs.key: set_started(repo_root, rs) for rs in run_sets}
@@ -229,6 +230,8 @@ def build(
         from scripts.progress_report.mbar_weights import is_default
 
         est_kw = {} if is_default(estimator, normalization) else {"estimator": estimator, "normalization": normalization}
+        if bias_timing is not None:
+            est_kw["bias_timing"] = bias_timing
         fes_raw = fes2d.compute(repo_root, run_sets, log, pairs_out=pairs, **est_kw)
         fes_path.write_text(json.dumps(fes_raw, separators=(",", ":")))
         pairs_path.write_text(json.dumps(pairs, separators=(",", ":"), allow_nan=False))
@@ -333,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
     run_sets = load_run_sets(args.run_sets, only)
     t0 = time.time()
     build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite,
-          estimator=args.estimator, normalization=args.normalization)
+          estimator=args.estimator, normalization=args.normalization, bias_timing=args.bias_timing)
     log(f"done in {time.time() - t0:.0f} s; code from {CODE_ROOT}")
     return 0
 

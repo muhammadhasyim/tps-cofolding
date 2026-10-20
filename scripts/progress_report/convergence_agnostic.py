@@ -80,12 +80,11 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=list(TARGETS))
-    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+    from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
 
     add_estimator_args(ap)
     args = ap.parse_args()
-    est_kw = {} if is_default(args.estimator, args.normalization) else {
-        "estimator": args.estimator, "normalization": args.normalization}
+    est_kw = estimator_kwargs(args)
     S = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     index = cb._log_index()

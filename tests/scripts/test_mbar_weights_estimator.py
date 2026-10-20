@@ -240,6 +240,62 @@ def test_opes_without_a_journal_falls_back_to_snis(tmp_path, caplog) -> None:
     np.testing.assert_array_equal(cw.log_w[keep], raw[keep])
 
 
+# ------------------------------------------------------------------------------------- bias timing
+def test_bias_timing_switches_and_kwargs() -> None:
+    import argparse
+
+    assert mw.uses_todays_code("snis", "pooled", "post")
+    assert not mw.uses_todays_code("snis", "pooled", "pre")
+    with pytest.raises(ValueError):
+        mw.uses_todays_code("snis", "pooled", "later")
+    ap = argparse.ArgumentParser()
+    mw.add_estimator_args(ap)
+    assert mw.estimator_kwargs(ap.parse_args([])) == {}
+    other = "pre" if mw.DEFAULT_BIAS_TIMING == "post" else "post"
+    assert mw.estimator_kwargs(ap.parse_args(["--bias-timing", other, "--estimator", "mbar"])) == {
+        "estimator": "mbar", "bias_timing": other}
+
+
+def test_pre_deposit_rows_take_the_journal_bias_before_the_freeze(tmp_path) -> None:
+    ck = tmp_path / "cell" / "checkpoints" / "step_50"
+    rows = _simulate_cell(ck)  # dump rows carry the post-deposit bias, the journal the pre-deposit one
+    from tps_cofolding.evaluation.tps.deposit_journal import load_deposit_journal_jsonl
+
+    journal = {(r.mc_step, r.replica_idx, r.walker_idx): r.explore_bias_kbt
+               for r in load_deposit_journal_jsonl(ck / "rank_000" / "deposit_journal.jsonl")}
+    out, info = mw.pre_deposit_rows(rows, ck / "all_replicas_cv_dump.json")
+    pre_freeze = [i for i, r in enumerate(rows) if r.mc_step <= 20]
+    assert info["n_replaced"] == len(pre_freeze) == 4 * 20 and info["bias_timing_used"] == "pre"
+    assert info["n_frozen_kept"] == 4 * 30
+    for i in pre_freeze:
+        r = rows[i]
+        assert out[i].explore_bias_kbt == journal[(r.mc_step, 0, r.walker_idx)]
+    moved = [abs(rows[i].explore_bias_kbt - out[i].explore_bias_kbt) for i in pre_freeze if rows[i].mc_step > 1]
+    assert max(moved) > 1e-3  # the round's own deposit is gone
+    for i, r in enumerate(rows):
+        if r.mc_step > 20:
+            assert out[i] is r  # frozen rows untouched: pre and post coincide
+    # after the burn-in every kept row is frozen: the weights do not change at all
+    keep = _keep(rows, 0.5)
+    np.testing.assert_array_equal(_snis(out)[keep], _snis(rows)[keep])
+
+
+def test_pre_deposit_rows_keep_swapped_paths_and_flag_missing_journals(tmp_path) -> None:
+    from dataclasses import replace
+
+    ck = tmp_path / "cell" / "checkpoints" / "step_50"
+    rows = _simulate_cell(ck)
+    swapped = 7  # round 2, walker 3: another path arrived in the slot after the deposit
+    rows[swapped] = replace(rows[swapped], cv=(rows[swapped].cv[0] + 0.5,) + tuple(rows[swapped].cv[1:]))
+    out, info = mw.pre_deposit_rows(rows, ck / "all_replicas_cv_dump.json")
+    assert out[swapped] is rows[swapped] and info["n_swapped_kept_post"] == 1
+    assert info["bias_timing_used"] == "mixed"
+    (ck / "rank_000" / "deposit_journal.jsonl").unlink()
+    out, info = mw.pre_deposit_rows(rows, ck / "all_replicas_cv_dump.json")
+    assert info["bias_timing_used"] == "post" and info["n_no_journal"] == 4 * 20
+    assert all(a is b for a, b in zip(out, rows))
+
+
 # ------------------------------------------------------------------------------- walker errors
 def test_walker_cluster_errors_match_the_spread_over_repeats() -> None:
     m, n, nb = 30, 80, 4

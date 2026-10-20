@@ -75,19 +75,22 @@ def _campaign_cv_names(yaml_path: Path) -> list[str]:
 
 
 def load(cell_dir: Path, target: str, method: str, estimator: str = "snis",
-         normalization: str = "pooled") -> dict[str, Any] | None:
+         normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, Any] | None:
     """Weighted CV samples of a cell from its newest CV dump, or None when it has no usable dump.
 
     ``estimator`` (``snis`` | ``mbar``) and ``normalization`` (``pooled`` |
     ``per_walker``) are described in :mod:`scripts.progress_report.mbar_weights`;
     the defaults are today's weights, computed by today's code. Any other
     choice adds ``estimator_used``, ``normalization_used``, ``estimator_info``
-    and ``f_se_fn`` (``(ex, ey) -> per-bin standard errors``) to the result.
+    and ``f_se_fn`` (``(ex, ey) -> per-bin standard errors``) to the result. ``bias_timing`` (``post`` |
+    ``pre``, default ``mbar_weights.DEFAULT_BIAS_TIMING``) picks the bias a sample is reweighted with: the
+    dump's (after its round's deposit) or the one it was drawn under (``mbar_weights.pre_deposit_rows``).
     """
     from scripts.progress_report import mbar_weights
 
-    if not mbar_weights.is_default(estimator, normalization):
-        return _load_alt(cell_dir, target, method, estimator, normalization)
+    timing = mbar_weights.DEFAULT_BIAS_TIMING if bias_timing is None else bias_timing
+    if not mbar_weights.uses_todays_code(estimator, normalization, timing):
+        return _load_alt(cell_dir, target, method, estimator, normalization, timing)
     dump_path = _newest_cv_dump_json(cell_dir) if cell_dir.is_dir() else None
     if dump_path is None:
         return None
@@ -150,7 +153,8 @@ def _hist_bin(x: np.ndarray, edges: np.ndarray) -> np.ndarray:
     return i
 
 
-def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normalization: str) -> dict[str, Any] | None:
+def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normalization: str,
+              bias_timing: str = "post") -> dict[str, Any] | None:
     """``load`` under a non-default estimator or normalisation (``mbar_weights.alt_weights``)."""
     from scripts.progress_report import mbar_weights
     from tps_cofolding.evaluation.tps.oneopes_fes import _post_burnin_indices
@@ -174,10 +178,13 @@ def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normaliz
     if not rows:
         return None
     scales = p4.bias_scale_by_replica(dump) or None
+    rows_w, timing = (mbar_weights.pre_deposit_rows(rows, dump_path) if bias_timing == "pre"
+                      else (rows, {"bias_timing_used": "post"}))
     raw = reweight_log_weights_pooled(
-        rows, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+        rows_w, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
         tempering_mode=dump.get("tempering_mode"), bias_scale_by_replica=scales,
     )
+    del rows_w
     cv_all = np.array([r.cv for r in rows], dtype=np.float64)
     cv = cv_all[:, [ix, iy]]
     keep = np.zeros(len(rows), dtype=bool)
@@ -188,6 +195,7 @@ def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normaliz
         estimator=estimator, normalization=normalization, bias_scale_by_replica=scales,
         log=lambda s: print(s, flush=True),
     )
+    cw.info["bias_timing"] = timing
     logw = cw.log_w
     step = np.array([r.mc_step for r in rows], dtype=np.int64)
     ok = np.isfinite(logw) & np.isfinite(cv).all(1)
@@ -233,6 +241,7 @@ def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normaliz
         "f_se_fn": f_se_fn,
         "weights": cw,  # the CellWeights behind w (rows: the dump's samples, selection: ok)
         "ok": ok,
+        "bias_timing_used": timing.get("bias_timing_used"),
     }
 
 
@@ -359,6 +368,7 @@ def compute(
     pairs_out: dict[str, Any] | None = None,
     estimator: str = "snis",
     normalization: str = "pooled",
+    bias_timing: str | None = None,
 ) -> dict[str, Any]:
     """Per target: the shared and full-extent views and each cell's surfaces.
 
@@ -369,7 +379,9 @@ def compute(
     from scripts.progress_report import mbar_weights
 
     alt = not mbar_weights.is_default(estimator, normalization)
-    load_kw = {"estimator": estimator, "normalization": normalization} if alt else {}
+    load_kw: dict[str, Any] = {"estimator": estimator, "normalization": normalization} if alt else {}
+    if bias_timing is not None:
+        load_kw["bias_timing"] = bias_timing
     result: dict[str, Any] = {}
     for target in TARGETS:
         cells: dict = {}
@@ -429,8 +441,8 @@ def compute(
                     cell_entry.update(c["f_se_fn"](*bins[set_key]))
                 except Exception as exc:  # noqa: BLE001 - an error bar must not cost the surface
                     log(f"no f_se for {set_key}/{target}/{method}: {type(exc).__name__}: {exc}")
-                for heavy in ("f_se_fn", "weights"):  # the state tables are large; the surfaces are done
-                    c.pop(heavy, None)
+            for heavy in ("f_se_fn", "weights"):  # the state tables are large; the surfaces are done
+                c.pop(heavy, None)
         result[target] = entry
         if pairs_out is not None:
             for rs in run_sets:

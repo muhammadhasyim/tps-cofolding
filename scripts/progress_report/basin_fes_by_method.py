@@ -91,18 +91,17 @@ def surface(t: str, m: str, T: dict, archived: list[str], **est_kw: str) -> dict
             # non-default estimator: which one ran, and dF_k = -log(p_k / p_1) with analytic / between-walker errors
             **({"estimator_used": d["estimator_used"], "normalization_used": d["normalization_used"],
                 "dF_err": basin_free_energy_errors(d, keep, basin_of(d["cv"], d["names"], T)[0], nbas)}
-               if "bin_errors" in d else {})}
+               if d.get("alt_estimator") else {})}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=None)
-    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+    from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
 
     add_estimator_args(ap)
     args = ap.parse_args()
-    est_kw = {} if is_default(args.estimator, args.normalization) else {
-        "estimator": args.estimator, "normalization": args.normalization}
+    est_kw = estimator_kwargs(args)
     sel = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     for t, T in sel.items():

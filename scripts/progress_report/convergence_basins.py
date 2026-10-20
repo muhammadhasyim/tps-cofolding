@@ -153,7 +153,7 @@ def gpu_hours(times: dict[int, float], rounds: np.ndarray) -> tuple[np.ndarray, 
 
 # -------------------------------------------------------------------------------------------- cells
 def load_rows(target: str, method: str, cell: Path, estimator: str = "snis",
-              normalization: str = "pooled") -> dict[str, Any] | None:
+              normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, Any] | None:
     """A cell's samples with their log weights before burn-in (``raw``), or None.
 
     ``estimator`` / ``normalization``: see :mod:`scripts.progress_report.mbar_weights`; the defaults are today's
@@ -165,8 +165,9 @@ def load_rows(target: str, method: str, cell: Path, estimator: str = "snis",
     """
     from scripts.progress_report import mbar_weights
 
-    if not mbar_weights.is_default(estimator, normalization):
-        return _load_rows_alt(target, method, cell, estimator, normalization)
+    timing = mbar_weights.DEFAULT_BIAS_TIMING if bias_timing is None else bias_timing
+    if not mbar_weights.uses_todays_code(estimator, normalization, timing):
+        return _load_rows_alt(target, method, cell, estimator, normalization, timing)
     from scripts.plot_ablation_5x11_system_fes import COMPOSITE_METHODS, DEFAULT_COMPOSITE_REPLICA_IDX_MAX, _newest_cv_dump_json, _shoot_fes
     from scripts.progress_report.fes2d import campaign_yaml_for, fes_spec_from_campaign
     from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples, reweight_log_weights_pooled
@@ -193,8 +194,9 @@ def load_rows(target: str, method: str, cell: Path, estimator: str = "snis",
             "cv": np.array([r.cv for r in rows], dtype=np.float64), "raw": np.asarray(raw, dtype=np.float64)}
 
 
-def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normalization: str) -> dict[str, Any] | None:
-    """``load_rows`` under a non-default estimator or normalisation."""
+def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normalization: str,
+                   bias_timing: str = "post") -> dict[str, Any] | None:
+    """``load_rows`` under another estimator, normalisation or bias timing (``mbar_weights``)."""
     from scripts.plot_ablation_5x11_system_fes import COMPOSITE_METHODS, DEFAULT_COMPOSITE_REPLICA_IDX_MAX, _newest_cv_dump_json, _shoot_fes
     from scripts.progress_report import mbar_weights
     from scripts.progress_report.fes2d import campaign_yaml_for, fes_spec_from_campaign
@@ -214,7 +216,9 @@ def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normali
     if len(rows) < 50:
         return None
     scales = p4.bias_scale_by_replica(dump) or None
-    raw = np.asarray(reweight_log_weights_pooled(rows, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+    rows_w, timing = (mbar_weights.pre_deposit_rows(rows, dump_path) if bias_timing == "pre"
+                      else (rows, {"bias_timing_used": "post"}))
+    raw = np.asarray(reweight_log_weights_pooled(rows_w, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
                                                  tempering_mode=dump.get("tempering_mode"),
                                                  bias_scale_by_replica=scales), dtype=np.float64)
     step = np.array([r.mc_step for r in rows], dtype=np.int64)
@@ -224,11 +228,15 @@ def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normali
     cw = mbar_weights.alt_weights(rows, method=method, dump=dump, dump_path=dump_path, cell_dir=cell, keep=keep,
                                   snis_raw=raw, estimator=estimator, normalization=normalization,
                                   bias_scale_by_replica=scales, log=lambda s: print(s, flush=True))
+    cw.info["bias_timing"] = timing
+    del rows_w
     return {"dump": dump_path, "names": names, "burnin": burnin, "step": step, "ridx": ridx,
             "cv": np.array([r.cv for r in rows], dtype=np.float64), "raw": cw.log_w,
             "estimator_used": cw.estimator_used, "normalization_used": cw.normalization_used,
             "estimator_info": cw.info, "valid": cw.valid, "reweight_at": cw.reweight_at,
-            "bin_errors": cw.bin_errors, "lineage": cw.walker}
+            "bin_errors": cw.bin_errors, "lineage": cw.walker,
+            "alt_estimator": not mbar_weights.is_default(estimator, normalization),
+            "bias_timing_used": timing.get("bias_timing_used")}
 
 
 def _cut_weights(d: dict[str, Any], m: np.ndarray) -> np.ndarray:
@@ -294,11 +302,14 @@ def block_boot(w: np.ndarray, lab: np.ndarray, step: np.ndarray, nbas: int, seed
 
 
 def analyse(target: str, method: str, cell: Path, T: dict, index, until: float | None,
-            estimator: str = "snis", normalization: str = "pooled") -> dict[str, Any] | None:
+            estimator: str = "snis", normalization: str = "pooled",
+            bias_timing: str | None = None) -> dict[str, Any] | None:
     from scripts.progress_report import mbar_weights
 
-    alt = not mbar_weights.is_default(estimator, normalization)
-    d = load_rows(target, method, cell, estimator, normalization) if alt else load_rows(target, method, cell)
+    timing = mbar_weights.DEFAULT_BIAS_TIMING if bias_timing is None else bias_timing
+    alt = not mbar_weights.uses_todays_code(estimator, normalization, timing)
+    report_alt = not mbar_weights.is_default(estimator, normalization)
+    d = load_rows(target, method, cell, estimator, normalization, timing) if alt else load_rows(target, method, cell)
     if d is None:
         return None
     usable = d["valid"] if alt else np.isfinite(d["raw"])
@@ -354,8 +365,10 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
     n_eff = [float(p * (1 - p) / v) if v > 0 and min(p, 1 - p) > 1e-4 and nb_k >= 10 else None
              for p, v, nb_k in zip(p_now, var, n_basin)]
     extra: dict[str, Any] = {}
-    if alt:  # the estimator behind the weights, and the final-round dF_k with analytic / between-walker errors
-        extra = {"estimator": estimator, "normalization": normalization, "estimator_used": d["estimator_used"],
+    if alt:
+        extra["bias_timing"] = d["bias_timing_used"]
+    if report_alt:  # the estimator behind the weights, and the final-round dF_k with analytic / between-walker errors
+        extra = {**extra, "estimator": estimator, "normalization": normalization, "estimator_used": d["estimator_used"],
                  "normalization_used": d["normalization_used"], "estimator_info": d["estimator_info"],
                  "dF_err": basin_free_energy_errors(d, m, lab, nbas)}
     return {**extra, **{
@@ -388,12 +401,11 @@ def main() -> None:
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--set", default="af3")
     ap.add_argument("--selection", type=Path, default=SEL)
-    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+    from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
 
     add_estimator_args(ap)
     args = ap.parse_args()
-    est_kw = {} if is_default(args.estimator, args.normalization) else {
-        "estimator": args.estimator, "normalization": args.normalization}
+    est_kw = estimator_kwargs(args)
     sel = json.loads(args.selection.read_text())
     rs = [r for r in load_run_sets() if r.key == args.set][0]
     roots = [Path(r) if Path(r).is_absolute() else _REPO / r for r in rs.ablation_roots] + [Path(a) for a in ARCHIVE_ROOTS]
