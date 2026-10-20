@@ -239,6 +239,48 @@ def splice(page: str, block: str) -> str:
     return page
 
 
+MATRIX_MARK = "/* matrix-own-targets */"
+MATRIX_ANCHOR = """    group('Study 2 · ' + (S.of3p_label || 'OpenFold3 ConforNet') + ' · 119 walkers', OF3P);
+    t.appendChild(tb);"""
+MATRIX_PATCH = """    group('Study 2 · ' + (S.of3p_label || 'OpenFold3 ConforNet') + ' · 119 walkers', OF3P);
+    """ + MATRIX_MARK + """
+    // A run set whose targets are in neither list (EF-Tu switch, antibody studies) lists its own targets, so its
+    // cells show as running, stopped or not started instead of an empty table.
+    var known = BOLTZ.concat(OF3P, RNP);
+    var own = (S.targets || []).filter(function (tg) { return known.indexOf(tg) < 0; });
+    if (own.length) group(S.label, own);
+    // Runs N' Poses: one Composite MetaD cell per complex, read from the run set's rnp_state.
+    var rs = (D.rnp_state || {})[msel] || {};
+    var rnpRows = RNP.filter(function (tg) { return rs[tg]; });
+    if (rnpRows.length) {
+      var rg = el('tr', { 'class': 'group' }); rg.appendChild(el('td', { colspan: '6' }, "Runs N' Poses · exact SuCOS score · Composite MetaD only")); tb.appendChild(rg);
+      rnpRows.forEach(function (tg) {
+        var tr = el('tr'); tr.appendChild(el('td', null, RNPNAME[tg] || tg));
+        var c = rs[tg], u = (c.exists || c.state === 'queue') ? (STATE_UI[c.state] || STATE_UI.stopped) : ['none', 'not started'];
+        METHODS.forEach(function (m) {
+          var td = el('td'), box = el('div', { 'class': 'cellstate' });
+          if (m === 'composite_metad') {
+            box.appendChild(el('span', { 'class': 'pill ' + u[0] }, u[1]));
+            if (c.round !== null && c.round !== undefined) box.appendChild(el('span', { 'class': 'num small' }, 'round ' + c.round));
+            var bd = samplerBadge(c); if (bd) box.appendChild(bd);
+          } else box.appendChild(el('span', { 'class': 'pill none' }, 'not in this study'));
+          td.appendChild(box); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+    }
+    t.appendChild(tb);"""
+
+
+def patch_matrix(page: str) -> str:
+    """The run-status table of the template draws only the Boltz-2 and ConforNet target lists, so run sets with other
+    targets (EF-Tu switch, antibody) come out empty and the Runs N' Poses cells are never drawn. Until the template in
+    the main checkout carries the same change, patch the built page."""
+    if MATRIX_MARK in page or MATRIX_ANCHOR not in page:
+        return page
+    return page.replace(MATRIX_ANCHOR, MATRIX_PATCH, 1)
+
+
 def strip_skeleton(page: str) -> str:
     """A page read back from the artifact service carries the publish skeleton (doctype, head, body); the publish
     adds it again, so keep only what lies inside <body>."""
@@ -257,7 +299,8 @@ def main() -> None:
     ap.add_argument("--jobs", nargs="*", default=["20441710", "20441713"])
     a = ap.parse_args()
     page = strip_skeleton(a.page.read_text())
-    out = splice(page, fragment(a.jobs))
+    out = patch_matrix(splice(page, fragment(a.jobs)))
+    print("run-status table patched" if MATRIX_MARK in out else "run-status table: anchor not found, left as built")
     a.out.write_text(out)
     print(f"wrote {a.out} ({len(out):,} bytes; page was {len(page):,})")
 
