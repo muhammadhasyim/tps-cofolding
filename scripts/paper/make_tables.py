@@ -25,26 +25,24 @@ sys.path.insert(0, str(REPO / "scripts"))
 from ablation_5x11_campaigns import GROUND_TRUTH_CVS  # noqa: E402
 
 TILT = REPO / "data/campaigns/studies/ablation_5x11_tilt"
-RNP = REPO / "data/campaigns/studies/rnp_duality_tilt"
 PLAN = REPO / "data/campaigns/studies/thermal_ladder_tilt/ladder_plan_by_dof.json"
 PILOT_PLAN = REPO / "data/campaigns/studies/thermal_ladder_tilt/ladder_plan.json"
 PAPER = REPO / "third_party/boltz-tps-paper"
 
-#: (label in the paper, composite MetaD YAML, composite Explore YAML or None, plan key)
+TWOSITE = REPO / "data/campaigns/studies/twosite"
+P38_1A9U = "p38$\\alpha$--SB203580 (1a9u)"
+
+#: (label in the paper, composite MetaD YAML, plan key): the Boltz-2 targets of the paper. The three p38alpha systems
+#: of the two-site study reuse the 1a9u ladder (same protein), so their plan key is 1a9u.
 ROWS = [
     ("Chignolin", TILT / "oneopes_chignolin_opes_composite_pt_metad_tilt.yaml", "chignolin"),
     ("MAP2K1--FZC", TILT / "oneopes_mek1_fzc_opes_composite_pt_metad_tilt.yaml", "mek1_fzc"),
-    ("MDD 1a9u", TILT / "oneopes_mdd_1a9u_opes_composite_pt_metad_tilt.yaml", "1a9u"),
+    (P38_1A9U, TILT / "oneopes_mdd_1a9u_opes_composite_pt_metad_tilt.yaml", "1a9u"),
     ("Src kinase", TILT / "oneopes_kinase_dfg_opes_composite_pt_metad_tilt.yaml", "kinase"),
     ("EF-Tu", TILT / "oneopes_cryptic_opes_composite_pt_metad_tilt.yaml", "cryptic"),
-    ("PF0708", TILT / "oneopes_confornets_PF0708_opes_composite_pt_metad_tilt.yaml", "PF0708"),
-    ("OCC\\_13226", TILT / "oneopes_confornets_OCC_13226_opes_composite_pt_metad_tilt.yaml", "OCC_13226"),
-    ("TSIB\\_1728", TILT / "oneopes_confornets_TSIB_1728_opes_composite_pt_metad_tilt.yaml", "TSIB_1728"),
-    ("TM\\_1701", TILT / "oneopes_confornets_TM_1701_opes_composite_pt_metad_tilt.yaml", "TM_1701"),
-    ("mdfA", TILT / "oneopes_confornets_mdfA_opes_composite_pt_metad_tilt.yaml", "mdfA"),
-    ("ptsG", TILT / "oneopes_confornets_ptsG_opes_composite_pt_metad_tilt.yaml", "ptsG"),
-    ("8A3A--KYR", RNP / "oneopes_rnp_8a3a_kyr_composite_metad.yaml", "rnp_8a3a_kyr"),
-    ("8C3U--T9C", RNP / "oneopes_rnp_8c3u_t9c_composite_metad.yaml", "rnp_8c3u_t9c"),
+    ("p38$\\alpha$ + 4-FPP", TWOSITE / "oneopes_twosite_p38_gg5_opes_composite_pt_metad.yaml", "1a9u"),
+    ("p38$\\alpha$ + SB203580 + 4-FPP", TWOSITE / "oneopes_twosite_p38_sb2_gg5_opes_composite_pt_metad.yaml", "1a9u"),
+    ("p38$\\alpha$, no ligand", TWOSITE / "oneopes_twosite_p38_apo_opes_composite_pt_metad.yaml", "1a9u"),
 ]
 
 
@@ -117,7 +115,7 @@ def cvs_tex() -> str:
         "Target & Reference & Superposed on ($\\mathcal A$) & Read on ($\\mathcal M$) \\\\",
         "\\midrule",
     ]
-    names = {"mek1": ("MAP2K1--FZC", "7XLP"), "1a9u": ("MDD 1a9u", "1A9U")}
+    names = {"mek1": ("MAP2K1--FZC", "7XLP"), "1a9u": (P38_1A9U, "1A9U")}
     for key, (label, pdb) in names.items():
         assert "xtal_reference" in GROUND_TRUTH_CVS[key]
         lines.append(
