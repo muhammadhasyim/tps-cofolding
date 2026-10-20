@@ -9,9 +9,14 @@ cell that visits the most basins of the map (at least 3 samples in each); among 
 the largest Kish effective sample size.
 
 Writes ``outputs/analysis/basin_fes/<target>.json``: grid, pooled labels and basins, and per method the surface
-``f`` (kBT, NaN where empty), ESS, samples, the reweighted population of each basin and the samples in it.
+``f`` (kBT, NaN where empty), ESS, samples, the reweighted population of each basin and the samples in it, and for
+the targets of REGIONS the same for each CV window (with the median and span of its samples).
 
-    pixi run python -m scripts.progress_report.basin_fes_by_method [--targets mek1 cryptic ...]
+    pixi run python -m scripts.progress_report.basin_fes_by_method [--targets mek1 cryptic ...] [--iid-burnin 0]
+
+``--iid-burnin 0`` keeps every draw of the i.i.d. cell (independent draws need no burn-in; the paper's i.i.d. counts
+are over all draws); without it the i.i.d. cell drops the campaign's burn-in like every other cell. The options a file
+was built with are stored under ``options``, and each cell's burn-in under ``burnin``.
 """
 from __future__ import annotations
 
@@ -39,6 +44,29 @@ HI_NB = 120
 HI_SIGMA = 2.0
 HI_FMAX = 120.0
 OF3P = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
+#: Regions of a target's CV plane counted directly in every cell, beside the map's basins: windows on the map's two
+#: CVs (map units, ``[lo, hi)``; None = unbounded), for states the pooled map does not separate. EF-Tu: the domain-I
+#: swing read on the pocket RMSD, compact below 0.6 nm, half-open 0.6-1.0 nm (the map merged it into the compact
+#: basin), open 1.3-1.6 nm with Rg 2.31-2.39 nm (the GDP form; the three draws beyond 3 nm are excluded). p38alpha
+#: with SB203580 and 4-FPP: 4-FPP within 3 A of its ATP-site crystal pose is the swap (SB203580 in the lipid
+#: pocket), which has too few samples for a basin of the pooled map.
+REGIONS = {
+    "cryptic": {"compact": {"x": [None, 0.6]}, "half_open": {"x": [0.6, 1.0]},
+                "open": {"x": [1.3, 1.6], "y": [2.31, 2.39]}},
+    "p38_sb2_gg5": {"swap": {"x": [None, 3.0]}},
+}
+
+
+def in_region(cv: np.ndarray, r: dict) -> np.ndarray:
+    """Rows of ``cv`` (n, 2: the map's x and y) inside region ``r``."""
+    m = np.isfinite(cv).all(1)
+    for j, ax in enumerate("xy"):
+        lo, hi = (r.get(ax) or [None, None])
+        if lo is not None:
+            m &= cv[:, j] >= lo
+        if hi is not None:
+            m &= cv[:, j] < hi
+    return m
 
 
 def _rounds(cell: Path) -> int:
@@ -55,14 +83,17 @@ def cell_dir(t: str, m: str, archived: list[str]) -> Path:
     return LIVE / t / m
 
 
-def surface(t: str, m: str, T: dict, archived: list[str], **est_kw: str) -> dict | None:
+def surface(t: str, m: str, T: dict, archived: list[str], iid_burnin: float | None = None, **est_kw: str) -> dict | None:
+    """``iid_burnin``: the burn-in fraction of the i.i.d. cell instead of the campaign's (its draws are independent,
+    so 0 keeps every draw); every other cell keeps its campaign burn-in."""
     from scripts.progress_report.convergence_basins import basin_free_energy_errors, basin_of, burnin_mask, load_rows
 
     d = load_rows(t, m, cell_dir(t, m, archived), **est_kw)
     if d is None:
         return None
     nb, nbas = int(T["nb"]), len(T["basins"])
-    keep = burnin_mask(d["step"], d["ridx"], int(d["step"].max()), d["burnin"]) & np.isfinite(d["raw"])
+    burnin = d["burnin"] if m != "iid" or iid_burnin is None else float(iid_burnin)
+    keep = burnin_mask(d["step"], d["ridx"], int(d["step"].max()), burnin) & np.isfinite(d["raw"])
     raw, cv = d["raw"][keep], d["cv"][keep]
     w = np.exp(raw - raw.max())
     lab, flat = basin_of(cv, d["names"], T)
@@ -82,8 +113,16 @@ def surface(t: str, m: str, T: dict, archived: list[str], **est_kw: str) -> dict
     with np.errstate(divide="ignore", invalid="ignore"):
         fh = -np.log(ph / ph.max())
     fh[ph < ph.max() * np.exp(-HI_FMAX)] = np.nan
+    regions = {}
+    for name, r in REGIONS.get(t, {}).items():  # samples, reweighted population and median point of each region
+        inr = in_region(cv[:, [ix, iy]], r)
+        regions[name] = {"n": int(inr.sum()), "pop": float(w[inr].sum() / w.sum()),
+                         "median": [float(np.median(cv[inr, ix])), float(np.median(cv[inr, iy]))] if inr.any() else None,
+                         "range": [[float(cv[inr, ix].min()), float(cv[inr, ix].max())],
+                                   [float(cv[inr, iy].min()), float(cv[inr, iy].max())]] if inr.any() else None}
     return {"round": int(d["step"].max()), "n": int(keep.sum()), "ess": float(w.sum() ** 2 / (w @ w)),
-            "cell": str(cell_dir(t, m, archived)),
+            **({"regions": regions} if regions else {}),
+            "cell": str(cell_dir(t, m, archived)), "burnin": burnin,
             "f_hi": [[None if not math.isfinite(v) else round(float(v), 2) for v in row] for row in fh.T],  # [iy][ix]
             "in_map": float(w[ok].sum() / w.sum()),
             "f": [[None if not math.isfinite(v) else round(float(v), 3) for v in row] for row in f.T],  # [iy][ix]
@@ -97,6 +136,9 @@ def surface(t: str, m: str, T: dict, archived: list[str], **est_kw: str) -> dict
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=None)
+    ap.add_argument("--iid-burnin", type=float, default=None,
+                    help="burn-in fraction of the i.i.d. cell (default: the campaign's, as every other cell); 0 keeps "
+                         "every i.i.d. draw, which are independent (the paper's i.i.d. counts)")
     from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
 
     add_estimator_args(ap)
@@ -109,7 +151,7 @@ def main() -> None:
             continue
         cells = {}
         for m in METHODS:
-            s = surface(t, m, T, T.get("archived") or [], **est_kw)
+            s = surface(t, m, T, T.get("archived") or [], iid_burnin=args.iid_burnin, **est_kw)
             if s is not None:
                 cells[m] = s
         visited = {m: sum(1 for n in c["n_basin"] if n >= 3) for m, c in cells.items()}
@@ -118,7 +160,9 @@ def main() -> None:
                "labels": T["labels"], "pooled_f": T["f"],
                "basins": [{"pop": b["pop"], "fmin": b["fmin"], "centre": b["centre"], "n_structures": b["n_structures"]}
                           for b in T["basins"]],
-               "cells": cells, "visited": visited, "best": best}
+               "cells": cells, "visited": visited, "best": best, **({"regions": REGIONS[t]} if t in REGIONS else {}),
+               "options": {"iid_burnin": args.iid_burnin, "estimator": args.estimator,
+                           "normalization": args.normalization, "bias_timing": args.bias_timing}}
         (OUT / f"{t}.json").write_text(json.dumps(doc))
         print(f"{t:14s} best {best}: " + "  ".join(f"{m} R{c['round']} ESS {c['ess']:.0f} basins {visited[m]} pop {np.round(c['pop'], 5).tolist()}"
                                                      for m, c in cells.items()), flush=True)
