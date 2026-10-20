@@ -250,12 +250,18 @@ def build(
     else:
         from scripts.progress_report import composite_fes
 
-        comp = {}
+        # The page's composite explorer holds one run set. Take the first (the main matrix) that has surfaces, and keep the
+        # last result when none does: a started set without composite output yet (the EF-Tu switch study) must not replace
+        # the matrix's estimators with an empty set, as the last-set rule did on 20 Oct 2026.
+        comp = _load_json(comp_path, {})
         focus = [rs for rs in run_sets if rs.composite and set_started(repo_root, rs)]
         if focus and fes_raw:
-            rs = focus[-1]
-            comp = {"set": rs.key, "cells": composite_fes.compute(repo_root, rs, fes_raw, out_dir / "composite_cache", log=log)}
-            comp_path.write_text(json.dumps(comp, separators=(",", ":")))
+            for rs in focus:
+                cells = composite_fes.compute(repo_root, rs, fes_raw, out_dir / "composite_cache", log=log)
+                if cells:
+                    comp = {"set": rs.key, "cells": cells}
+                    comp_path.write_text(json.dumps(comp, separators=(",", ":")))
+                    break
 
     log("== Runs N' Poses walker histograms")
     from scripts.progress_report import rnp_live
