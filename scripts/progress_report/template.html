@@ -344,7 +344,7 @@ td.miss { color: var(--muted); }
 <summary><h2>1 · Accuracy against convergence</h2><span class="hint">Pareto front</span></summary>
 <div class="secbody">
 
-<p class="prose">Does biasing the sampler recover the same free energies as plain sampling, and for how much compute? Every cell of the Boltz-2 matrix is placed on two scales that do not depend on the system. <strong>Coverage</strong> is the share of the target's support, the bins that any cell of that target visited, that the cell has visited. <strong>Error</strong> is the free-energy error against the i.i.d. cell of the same target. <strong>Compute</strong> is in i.i.d.-round equivalents, so that cells of different targets can be pooled: each line is the median over targets and each band the interquartile range, drawn only where every target has run that far.</p>
+<p class="prose">Does biasing the sampler recover the same free energies as plain sampling, and for how much compute? Every cell of the Boltz-2 matrix is placed on two scales that do not depend on the system. <strong>Coverage</strong> is the share of the target's support, the bins that any cell of that target visited, that the cell has visited. <strong>Error</strong> is the free-energy error against the i.i.d. cell of the same target. <strong>Compute</strong> is in i.i.d.-round equivalents, so that cells of different targets can be pooled: each line is the median over targets and each band the interquartile range. A solid line is drawn where every target of the method has run that far; the dotted continuation is the median over the five or more targets that have run further, so its set of targets is smaller and it can step where a target drops out.</p>
 <div id="agn-missing" class="note warn" hidden>This copy of the page was built without the pooled coverage and error data (<code>outputs/analysis/convergence_agnostic</code> has no summaries).</div>
 <div class="figure" id="agn-body">
   <div class="agnpanels">
@@ -353,7 +353,7 @@ td.miss { color: var(--muted); }
     <div class="panel"><div class="ttl">c · Coverage against accuracy, with the Pareto front</div><svg class="chart" id="agn-par" viewBox="0 0 360 270" role="img" aria-label="Coverage gain over i.i.d. against accuracy relative to i.i.d. at one compute budget, with the Pareto front of the medians"></svg></div>
   </div>
   <div class="key" id="agn-key"></div>
-  <p class="small muted">Panels a and b: median over targets (line) and interquartile range (band); the dashed vertical line is the compute budget of panel c. Panel c: every cell at that budget against the i.i.d. cell of its own target, so that the spread between targets, which is shared by every method, drops out. The horizontal axis is the coverage gain over i.i.d.; the vertical axis is the accuracy, the i.i.d. error divided by the cell's, so 1 is as accurate as i.i.d. and better is up and to the right. Dots are single targets; diamonds are medians, with 25 to 75% (thick) and 10 to 90% (thin) ranges of the targets. The staircase through the medians that no other method beats on both axes is the Pareto front, and the shaded region is what it dominates. Hover a dot for its target.</p>
+  <p class="small muted">Panels a and b: median over targets (line) and interquartile range (band), solid where every target has run that far and dotted beyond; the dashed vertical line is the compute budget of panel c. Panel c: every cell at that budget against the i.i.d. cell of its own target, so that the spread between targets, which is shared by every method, drops out. The horizontal axis is the coverage gain over i.i.d.; the vertical axis is the accuracy, the i.i.d. error divided by the cell's, so 1 is as accurate as i.i.d. and better is up and to the right. Dots are single targets; diamonds are medians, with 25 to 75% (thick) and 10 to 90% (thin) ranges of the targets. The staircase through the medians that no other method beats on both axes is the Pareto front, and the shaded region is what it dominates. Hover a dot for its target.</p>
   <ul class="prose" id="agn-read"></ul>
   <p class="small muted" id="agn-prov"></p>
 </div>
@@ -2352,9 +2352,9 @@ td.miss { color: var(--muted); }
     var A = D.agnostic;
     if (!A || !A.curves || !A.curves.coverage) { $('agn-body').hidden = true; $('agn-missing').hidden = false; return; }
     var tlabel = {}; (A.targets || []).forEach(function (t) { tlabel[t.key] = t.label; });
-    var W = 360, H = 270, m = { l: 48, r: 10, t: 10, b: 38 }, XLO = 3, XHI = 2000;
+    var W = 360, H = 270, m = { l: 48, r: 10, t: 10, b: 38 }, XLO = 3, XHI = 6500;
     function lx(v) { return m.l + (Math.log(v) - Math.log(XLO)) / (Math.log(XHI) - Math.log(XLO)) * (W - m.l - m.r); }
-    var xt = [10, 30, 100, 300, 1000].map(function (v) { return [lx(v), String(v)]; });
+    var xt = [10, 30, 100, 300, 1000, 3000].map(function (v) { return [lx(v), String(v)]; });
     function curvePanel(svg, key, ylo, yhi, isLog, yticks, ylabel) {
       svg.textContent = '';
       function ly(v) {
@@ -2365,16 +2365,29 @@ td.miss { color: var(--muted); }
       svg.appendChild(sv('line', { x1: lx(A.budget), x2: lx(A.budget), y1: m.t, y2: H - m.b, stroke: 'var(--muted)', 'stroke-dasharray': '3 3', 'stroke-width': '1' }));
       METHODS.forEach(function (mm) {
         var c = (A.curves[key] || {})[mm]; if (!c || !c.x.length) return;
-        var col = 'var(' + MVAR[mm] + ')', up = [], dn = [], d = '';
-        c.x.forEach(function (xv, i) {
-          var X = lx(xv).toFixed(1);
-          up.push(X + ',' + ly(c.q3[i]).toFixed(1)); dn.unshift(X + ',' + ly(c.q1[i]).toFixed(1));
-          d += (i ? 'L' : 'M') + X + ' ' + ly(c.med[i]).toFixed(1) + ' ';
-        });
-        svg.appendChild(sv('polygon', { points: up.concat(dn).join(' '), fill: col, 'fill-opacity': '0.13', stroke: 'none' }));
-        var p = sv('path', { d: d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' });
-        if (mm === 'iid') p.setAttribute('stroke-dasharray', '6 4');
-        svg.appendChild(p);
+        var col = 'var(' + MVAR[mm] + ')', nf = 0;
+        while (nf < c.x.length && (c.full ? c.full[nf] : true)) nf++;  // points where every target of the method has run
+        function seg(a, b) {  // indices a..b-1: band polygon, and the median as a path
+          var up = [], dn = [], d = '';
+          for (var i = a; i < b; i++) {
+            var X = lx(c.x[i]).toFixed(1);
+            up.push(X + ',' + ly(c.q3[i]).toFixed(1)); dn.unshift(X + ',' + ly(c.q1[i]).toFixed(1));
+            d += (i === a ? 'M' : 'L') + X + ' ' + ly(c.med[i]).toFixed(1) + ' ';
+          }
+          return { poly: up.concat(dn).join(' '), d: d };
+        }
+        if (nf > 1) {
+          var f = seg(0, nf);
+          svg.appendChild(sv('polygon', { points: f.poly, fill: col, 'fill-opacity': '0.13', stroke: 'none' }));
+          var p = sv('path', { d: f.d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' });
+          if (mm === 'iid') p.setAttribute('stroke-dasharray', '6 4');
+          svg.appendChild(p);
+        }
+        if (nf < c.x.length) {  // fewer targets have run this far: dotted, from the last full point
+          var q = seg(Math.max(0, nf - 1), c.x.length);
+          svg.appendChild(sv('polygon', { points: q.poly, fill: col, 'fill-opacity': '0.06', stroke: 'none' }));
+          svg.appendChild(sv('path', { d: q.d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-opacity': '0.8', 'stroke-dasharray': '1.5 3', 'stroke-linecap': 'round' }));
+        }
       });
     }
     curvePanel($('agn-cov'), 'coverage', 0, 1, false, [0, 0.25, 0.5, 0.75, 1], 'coverage of the support');
@@ -2436,10 +2449,13 @@ td.miss { color: var(--muted); }
       rd.appendChild(el('li', null, nameOf(mm) + ': median coverage gain ' + (g.gain >= 0 ? '+' : '') + fmt(g.gain, 2) + ' over i.i.d. at ' + sig(g.acc) + ' of its accuracy, across ' + g.n + ' targets; '
         + ((A.front || []).indexOf(mm) >= 0 ? 'on the front.' : 'another method beats it on both axes.')));
     });
-    var names = (A.targets || []).map(function (t) { return t.label + (t.stale ? ' (' + t.updated + ')' : ''); });
-    var stale = (A.targets || []).filter(function (t) { return t.stale; });
+    var names = (A.targets || []).map(function (t) {
+      return t.label + (t.stale ? ' (' + t.updated + ')' : '') + (t.missing && t.missing.length ? ' (no ' + t.missing.map(function (k) { return MNAME[k]; }).join(' or ') + ')' : '');
+    });
+    var stale = (A.targets || []).filter(function (t) { return t.stale; }), miss = (A.targets || []).filter(function (t) { return t.missing && t.missing.length; });
     $('agn-prov').textContent = 'Targets pooled: ' + names.join(', ') + '. Summaries from outputs/analysis/convergence_agnostic'
-      + (stale.length ? '; the ' + stale.length + ' dated above are older than the rest and will be replaced when the paper-refresh job has run.' : '.');
+      + (stale.length ? '; the ' + stale.length + ' dated above are older than the rest.' : '.')
+      + (miss.length ? ' A target listed without an arm has no CV dump left for it, so that arm pools over fewer targets.' : '');
   }
   renderAgn();
 

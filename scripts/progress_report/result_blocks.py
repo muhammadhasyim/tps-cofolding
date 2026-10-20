@@ -30,7 +30,10 @@ TARGET_LABEL = {
     "p38_gg5": "p38α + 4-FPP", "p38_sb2_gg5": "p38α + SB203580 + 4-FPP", "p38_apo": "p38α, no ligand",
 }
 #: Compute grid of the curves: log-spaced, in i.i.d.-round equivalents.
-GRID = np.geomspace(3, 2000, 64)
+GRID = np.geomspace(3, 6500, 80)
+#: A curve is drawn where every target of the method has run that far (solid) and, beyond that, where at least this many
+#: have (dotted, the set of targets behind it shrinking): the shortest cell would otherwise cap every curve.
+MIN_PARTIAL = 5
 
 
 def _num(v: float, digits: int = 4) -> float | None:
@@ -51,8 +54,8 @@ def agnostic(agn_dir: Path | None = None, budget: float | None = None) -> dict:
     newest = max(_day(f) for f in files.values())
     out: dict = {
         "budget": budget,
-        "targets": [{"key": t, "label": TARGET_LABEL.get(t, t), "updated": _day(files[t]), "stale": _day(files[t]) < newest}
-                    for t in docs],
+        "targets": [{"key": t, "label": TARGET_LABEL.get(t, t), "updated": _day(files[t]), "stale": _day(files[t]) < newest,
+                     "missing": [m for m in pr.METHODS if m not in docs[t]["cells"]]} for t in docs],
         "curves": {}, "gain": {}, "front": [],
     }
     for key, log in (("coverage", False), ("err", True)):
@@ -61,14 +64,16 @@ def agnostic(agn_dir: Path | None = None, budget: float | None = None) -> dict:
             Y = np.array([pr._agn_at(d["cells"][m], key, GRID, log) for d in docs.values() if m in d["cells"]])
             if not len(Y):
                 continue
-            ok = np.isfinite(Y).all(0)
+            cnt = np.isfinite(Y).sum(0)
+            ok = cnt >= min(MIN_PARTIAL, len(Y))
             if not ok.any():
                 continue
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
                 q1, med, q3 = (np.nanpercentile(Y, q, axis=0) for q in (25, 50, 75))
             out["curves"][key][m] = {"n": int(len(Y)), "x": [_num(v) for v in GRID[ok]], "q1": [_num(v) for v in q1[ok]],
-                                     "med": [_num(v) for v in med[ok]], "q3": [_num(v) for v in q3[ok]]}
+                                     "med": [_num(v) for v in med[ok]], "q3": [_num(v) for v in q3[ok]],
+                                     "cnt": [int(c) for c in cnt[ok]], "full": [bool(c == len(Y)) for c in cnt[ok]]}
     at = np.array([budget])
     cells: dict[str, dict[str, tuple[float, float]]] = {}
     for m in pr.METHODS:
