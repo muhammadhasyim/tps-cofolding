@@ -967,8 +967,6 @@ CN_NATIVE = _REPO / "cache/bm_targets/confornets"
 #: Names of the static core and the moving part, by fold (MATE: PF0708 and its three homologs).
 CN_PARTS = {"mdfA": ("C-domain", "N-domain"), "ptsG": ("scaffold", "transport domain")}
 CN_PARTS_DEFAULT = ("N-lobe", "C-lobe")
-#: Basins drawn per target (default: every basin, at most two).
-CN_SHOW = {"mdfA": (1, 3)}
 #: A residue belongs to the moving part when its Cα moves more than this after the core fit (Å), smoothed over
 #: a window of CN_WIN residues; the core is refit on the residues that move less than CN_CORE.
 CN_MOVE, CN_WIN, CN_CORE = 5.0, 15, 2.0
@@ -1075,7 +1073,9 @@ def confornet(S: dict) -> None:
     in gold over a ghost of the outward-facing state; then each basin's representative over a ghost of the reference
     it is nearer to. The membrane normal (mean axis of the long helices) is vertical; arrows follow the centroids of
     the upper and lower halves of the moving part, so a rocker switch shows two opposed arrows and an elevator two
-    parallel ones."""
+    parallel ones. The basins drawn are those the figure shows (``paper_target_panels.cn_shown``)."""
+    from scripts.progress_report.paper_target_panels import cn_shown
+
     for t in CN_TARGETS:
         if t not in S:
             continue
@@ -1089,7 +1089,8 @@ def confornet(S: dict) -> None:
         # transmembrane helices as cylinders (drawable from Cα alone, so references and models look alike)
         cmd.set("cartoon_cylindrical_helices", 1)
         cmd.set("cartoon_helix_radius", 1.9)
-        show = CN_SHOW.get(t, tuple(range(1, min(2, len(T["basins"])) + 1)))
+        show = cn_shown(t)
+        assert len(T["basins"]) >= max(show), (t, show, len(T["basins"]))
         for k in show:
             load(rep_cif(S, t, k), f"b{k}")
         n_ca = cmd.count_atoms(f"b{show[0]} and name CA")
@@ -1217,7 +1218,9 @@ def confornet(S: dict) -> None:
                 if shifts[s] > 1.0:
                     ins.arrow(hr[s], hb[s], scale=CN_ARROW)
             ins.notes = {**notes, "basin": k, "pop_map": b["pop"], "centre_A": [d_if, d_of],
+                         "rep_A": [10 * b["rep"]["cv"][0], 10 * b["rep"]["cv"][1]],
                          "nearer": "IF" if ref == "if1" else "OF", "shift_halves_A": shifts, "fraction_toward_other": way,
+                         "lobe_gap_ref_A": notes["lobe_gap_A"],
                          "lobe_gap_A": dict(zip(("periplasmic", "cytoplasmic"),
                                                 (float(np.linalg.norm(a - b)) for a, b in
                                                  zip(part_halves(f"b{k}", static), part_halves(f"b{k}", mov))))),

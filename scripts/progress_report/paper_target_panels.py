@@ -10,8 +10,10 @@ residues (UniProt numbering), domains and ligands.
     pixi run python -m scripts.progress_report.paper_target_panels --out <paper>/figures [--preview]
 
 Writes ``fig_targets_boltz.pdf`` (chignolin, MAP2K1–FZC, Src kinase, EF-Tu), ``fig_targets_p38.pdf``
-(p38α with SB203580, with 4-FPP, with both, without ligand) and ``fig_targets_confornet.pdf`` (the six
-transporters of the ConforNet ladder, each on its inward/outward-facing plane with both references marked).
+(p38α with SB203580, with 4-FPP, with both, without ligand), and ``fig_targets_confornet.pdf`` (PF0708, OCC_13226,
+TSIB_1728) and ``fig_targets_confornet2.pdf`` (TM_1701, mdfA, bcMalT/ptsG): the transporters of the ConforNet ladder,
+each on its inward/outward-facing plane with both references marked, drawn from the i.i.d. cell, with an inset for
+every basin holding at least CN_MIN_IID i.i.d. samples and its state read from the lobe gaps (``cn_state``).
 """
 from __future__ import annotations
 
@@ -149,44 +151,97 @@ PANELS = {
         "b1": dict(stem="p38_apo_b1", at=("basin", 1), caption="Tyr35 folded over the ATP site", labels={"ligand_site": "ATP site"}),
         "b2": dict(stem="p38_apo_b2", at=("basin", 2), caption="Tyr35 swung out, site open", labels={"ligand_site": "ATP site"})}),
 }
-#: The ConforNet transporters: sequence identity to PF0708 (Needleman–Wunsch), fold, and the basins drawn.
-CN_ROWS = {"PF0708": ("PF0708 (PfMATE)", 1.000, "MATE", "opes_explore", (1, 2)),
-           "OCC_13226": ("OCC_13226", 0.961, "MATE", "opes_metad", (1, 2)),
-           "TSIB_1728": ("TSIB_1728", 0.859, "MATE", "opes_metad", (1,)),
-           "TM_1701": ("TM_1701", 0.581, "MATE", "opes_metad", (1, 2)),
-           "mdfA": ("mdfA", 0.314, "MFS", "opes_metad", (1, 3)),
-           "ptsG": ("ptsG", 0.313, "EIIC", "opes_metad", (1,))}
-
+#: The ConforNet transporters: name on the figure and fold. Sequence identity to PF0708 (Needleman–Wunsch) and the
+#: structural distance d_TM from PF0708 come from ``confornet_dtm.py`` (``DTM``).
+CN_ROWS = {"PF0708": ("PF0708 (PfMATE)", "MATE"), "OCC_13226": ("OCC_13226", "MATE"),
+           "TSIB_1728": ("TSIB_1728", "MATE"), "TM_1701": ("TM_1701", "MATE"), "mdfA": ("mdfA", "MFS"),
+           "ptsG": ("bcMalT (ptsG)", "EIIC")}
+DTM = _REPO / "outputs/analysis/confornet_dtm/dtm.json"
+#: Every ConforNet surface is the i.i.d. cell's, so that populations are exact (pop_text gives a count below 20).
+CN_METHOD = "iid"
+#: A basin is shown (an inset, joined to the surface) when the i.i.d. cell holds at least this many of its samples.
+CN_MIN_IID = 20
 
 #: Static core and moving part, by fold (as in render_paper_insets.CN_PARTS).
 CN_PARTS = {"MATE": ("N-lobe", "C-lobe"), "MFS": ("C-domain", "N-domain"), "EIIC": ("scaffold", "transport domain")}
 
+#: What a basin is, from its representative's lobe gaps (render_paper_insets notes ``lobe_gap_A``: the distance between
+#: the centroids of the static and the moving part on the periplasmic and on the cytoplasmic half of the protein).
+#: On each side s the openness is o_s = (gap_s - closed_s) / (open_s - closed_s), where open_s is the gap of the
+#: reference that is open on that side (OF on the periplasmic side, IF on the cytoplasmic side) and closed_s that of the
+#: other reference: 0 is as closed as the closed reference, 1 as open as the open one. Thresholds:
+#:   a side is closed      when o_s <= CN_CLOSED = 0.25 (its gap is below the open reference's by at least three
+#:                         quarters of the closed-to-open span), else open, and "partly closed" while o_s < CN_WIDE = 0.75;
+#:   off the IF-OF path    when a half of the moving part has moved away from the other reference by more than
+#:                         CN_OFFPATH = 0.25 of the distance between the references (``fraction_toward_other`` < -0.25).
+#: outward-facing: periplasm open, cytoplasm closed; inward-facing: the reverse; occluded: closed on both sides;
+#: neither: off the path, or open on both sides. Off the path is tested first.
+CN_CLOSED, CN_WIDE, CN_OFFPATH = 0.25, 0.75, -0.25
+SIDES = ("periplasmic", "cytoplasmic")
 
-#: What each basin is, read from the lobe gaps and the shift of each half of the moving part toward the other
-#: reference (render_paper_insets notes ``lobe_gap_A``, ``fraction_toward_other``; 0-recycle runs of 12 Oct 2026).
-CN_STATE = {("PF0708", 1): "outward-facing, periplasm partly closed", ("PF0708", 2): "occluded",
-            ("OCC_13226", 1): "occluded", ("OCC_13226", 2): "outward-facing, periplasm partly closed",
-            ("TSIB_1728", 1): "outward-facing, periplasm half closed",
-            ("TM_1701", 1): "occluded", ("TM_1701", 2): "outward-facing, periplasm partly closed",
-            ("mdfA", 1): "inward-facing, cytoplasm partly closed", ("mdfA", 3): "outward-facing",
-            ("ptsG", 1): "neither state"}
+
+def cn_shown(t: str) -> tuple[int, ...]:
+    """Basins of ConforNet target ``t`` that get an inset: every basin of the map holding at least CN_MIN_IID i.i.d.
+    samples (a map with one basin: that one; none reaching it: the most-sampled one). Shared with the renderer."""
+    n = json.loads((BFES / f"{t}.json").read_text())["cells"][CN_METHOD]["n_basin"]
+    return tuple(k + 1 for k, v in enumerate(n) if v >= CN_MIN_IID) or (int(np.argmax(n)) + 1,)
 
 
-def _cn_caption(t: str, k: int) -> str:
+def cn_state(t: str, k: int) -> dict:
+    """The state of basin ``k`` of ``t`` from its inset notes (see CN_CLOSED), with the numbers behind it."""
     n = json.loads((INS / f"cn_{t}_b{k}.json").read_text())["notes"]
-    d_if, d_of = n["centre_A"]
-    return f"{CN_STATE[(t, k)]} · {d_if:.1f} / {d_of:.1f} Å from IF / OF"
+    ref = n.get("lobe_gap_ref_A") or json.loads((INS / f"cn_{t}_refs.json").read_text())["notes"]["lobe_gap_A"]
+    opened = {"periplasmic": ref["OF"]["periplasmic"], "cytoplasmic": ref["IF"]["cytoplasmic"]}
+    closed = {"periplasmic": ref["IF"]["periplasmic"], "cytoplasmic": ref["OF"]["cytoplasmic"]}
+    gap = n["lobe_gap_A"]
+    o = {s: (gap[s] - closed[s]) / (opened[s] - closed[s]) for s in SIDES}
+    way = n["fraction_toward_other"]
+    peri, cyto = (o[s] > CN_CLOSED for s in SIDES)
+    other = "IF" if n["nearer"] == "OF" else "OF"
+    if min(way.values()) < CN_OFFPATH:
+        cls, text = "neither", f"neither state: beyond {n['nearer']}, away from {other}"
+    elif peri and not cyto:
+        cls, text = "outward-facing", "outward-facing" + (", periplasm partly closed" if o["periplasmic"] < CN_WIDE else "")
+    elif cyto and not peri:
+        cls, text = "inward-facing", "inward-facing" + (", cytoplasm partly closed" if o["cytoplasmic"] < CN_WIDE else "")
+    elif not peri and not cyto:
+        cls, text = "occluded", "occluded"
+    else:
+        cls, text = "neither", "neither state: open on both sides"
+    rep = n.get("rep_A", n["centre_A"])
+    return {"class": cls, "text": text, "rep_rmsd_A": {"IF": rep[0], "OF": rep[1]},
+            "centre_rmsd_A": {"IF": n["centre_A"][0], "OF": n["centre_A"][1]}, "nearer": n["nearer"],
+            "lobe_gap_A": gap, "ref_lobe_gap_A": ref, "openness": o, "fraction_toward_other": way,
+            "rep": n.get("rep"), "thresholds": {"closed": CN_CLOSED, "wide": CN_WIDE, "off_path": CN_OFFPATH}}
 
 
-for _t, (_title, _ident, _fold, _m, _show) in CN_ROWS.items():
-    PANELS[_t] = dict(
-        title=f"{_title} · {_fold} · identity {_ident:.3f}", method=_m, pop_method=True, refs=True,
-        order=["refs", "FES"] + [f"b{k}" for k in _show],
-        insets={"refs": dict(stem=f"cn_{_t}_refs", at=("ref", "IF"), nobadge=True,
-                             caption="references: IF (colour) over OF (grey)", no_scale_note=True,
-                             labels=dict(zip(("static", "moving"), CN_PARTS[_fold]))),
-                **{f"b{k}": dict(stem=f"cn_{_t}_b{k}", at=("basin", k), caption=None, no_scale_note=True,
-                                 labels=dict(zip(("static", "moving"), CN_PARTS[_fold]))) for k in _show}})
+def _cn_caption(t: str, k: int) -> list[str]:
+    """The caption of a basin inset as lines: the state (split after its first comma or colon) and the RMSD of the
+    representative to each reference; draw_inset puts the population in front."""
+    s = cn_state(t, k)
+    cut = min((i for i in (s["text"].find(", "), s["text"].find(": ")) if i >= 0), default=-1)
+    head = [s["text"]] if cut < 0 else [s["text"][:cut + 1], s["text"][cut + 2:]]
+    return head + [f"{s['rep_rmsd_A']['IF']:.1f} / {s['rep_rmsd_A']['OF']:.1f} Å from IF / OF"]
+
+
+def cn_panel(t: str) -> dict:
+    """The panel of ConforNet target ``t``: the i.i.d. surface, the references inset on the left, and the shown basins
+    on the right, ordered by decreasing RMSD to IF of their centres so that the leaders (up from each basin, along the
+    top, down into its inset) nest without crossing."""
+    name, fold = CN_ROWS[t]
+    D = json.loads(DTM.read_text())[t]
+    B = json.loads((BFES / f"{t}.json").read_text())
+    show = sorted(cn_shown(t), key=lambda k: -B["basins"][k - 1]["centre"][0])
+    parts = dict(zip(("moving", "static"), CN_PARTS[fold][::-1]))  # the moving part labelled first
+    return dict(title=f"{name} · {fold} · id. {D['seq_identity']:.3f} · $d_{{\\mathrm{{TM}}}}$ {D['d_tm']:.3f}",
+                method=CN_METHOD, refs=True, cn=True, order=["refs", "FES"] + [f"b{k}" for k in show],
+                identity=D["seq_identity"], d_tm=D["d_tm"],
+                insets={"refs": dict(stem=f"cn_{t}_refs", at=("ref", "IF"), nobadge=True, fit_labels=True,
+                                     caption="references: IF (colour) over OF (grey)", no_scale_note=True, labels=parts),
+                        **{f"b{k}": dict(stem=f"cn_{t}_b{k}", at=("basin", k), caption=None, no_scale_note=True,
+                                         fit_labels=True, labels=parts) for k in show}})
+
+
 ARROW_TEXT = {"GG5": "", "SB2": "", "domain I swing": "", "pose spread": "", "SH2 βD": "", "SH2 loop": "",
               "A-loop tip": "", "Gly-rich loop": "", "strand 2 peels off": "",
               "amine swings": "", "Tyr35 swings": "", "αC": "", "A-loop (N)": "", "A-loop (C)": ""}
@@ -207,9 +262,10 @@ def place(fig, x0: float, y0: float, box: tuple[float, float, float, float], asp
     return fig.add_axes([(x0 + x) / FW, (y0 + y) / FH, w / FW, h / FH])
 
 
-def draw_fes(ax, t: str, method: str, cap: float = CAP) -> tuple[dict, dict]:
+def draw_fes(ax, t: str, method: str, cap: float = CAP, label: bool = True) -> tuple[dict, dict]:
     """The cell's smoothed fine-grid surface as filled contours, grey above ``cap``, thin isolines, and the pooled
-    basins as soft dashed outlines."""
+    basins as soft dashed outlines. Without ``label`` the method label is left to the caller (``_cn_labels``), and the
+    surface's cell centres and mask are kept in ``B["_surface"]``."""
     from scipy.ndimage import gaussian_filter, zoom
 
     B = json.loads((BFES / f"{t}.json").read_text())
@@ -229,9 +285,11 @@ def draw_fes(ax, t: str, method: str, cap: float = CAP) -> tuple[dict, dict]:
     nb = int(B["nb"])
     lab = np.array(B["labels"]).T  # [iy][ix] on the coarse grid
     xb = np.linspace(ext[0], ext[1], nb + 1); yb = np.linspace(ext[2], ext[3], nb + 1)
+    outlines = []
     for k in range(1, len(B["basins"]) + 1):
         m = gaussian_filter(zoom((lab == k).astype(float), nh / nb, order=1), 1.5)
-        ax.contour(xc, yc, m, levels=[0.5], colors=[INK], linewidths=0.5, linestyles=[(0, (3, 1.5))], zorder=3)
+        cs = ax.contour(xc, yc, m, levels=[0.5], colors=[INK], linewidths=0.5, linestyles=[(0, (3, 1.5))], zorder=3)
+        outlines += [pth.vertices for pth in cs.get_paths()]
     jj, ii = np.nonzero(fin | (zoom((lab > 0).astype(float), nh / nb, order=0) > 0.5))
     x0, x1 = xs[max(ii.min() - 4, 0)], xs[min(ii.max() + 5, nh)]
     y0, y1 = ys[max(jj.min() - 4, 0)], ys[min(jj.max() + 5, nh)]
@@ -240,6 +298,10 @@ def draw_fes(ax, t: str, method: str, cap: float = CAP) -> tuple[dict, dict]:
     ax.set_ylabel(CV_LABEL.get(B["cv_y"], B["cv_y"]), fontsize=5.2, labelpad=1)
     ax.tick_params(labelsize=4.6, length=1.5, pad=1)
     pts = {k + 1: (b["centre"][0] * sx, b["centre"][1] * sy) for k, b in enumerate(B["basins"])}
+    if not label:
+        B["_surface"] = (xc, yc, fin & (f <= cap))
+        B["_outlines"] = outlines
+        return B, pts
     # the method label goes in the emptiest corner: no basin near it, least surface under it
     fx_ = (xc - x0) / (x1 - x0)
     fy_ = (yc - y0) / (y1 - y0)
@@ -327,18 +389,41 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
     for key in d["anchors"]:
         if key.startswith("res:"):
             lab[key] = key[4:]
+    if spec.get("fit_labels"):  # labels kept inside the image and off the arrows (and each other)
+        from matplotlib.transforms import Bbox
+
+        renderer, px = fig.canvas.get_renderer(), fig.dpi / 72
+        hard = []
+        for a in d["arrows"]:
+            p0, p1 = ax.transData.transform(a["from"]), ax.transData.transform(a["to"])
+            for u in np.linspace(0, 1, 50):
+                c, r = p0 + u * (p1 - p0), (2.6 if u > 0.8 else 1.2) * px  # shaft, then the head
+                hard.append(Bbox.from_extents(c[0] - r, c[1] - r, c[0] + r, c[1] + r))
     for key, text in lab.items():
         if key not in d["anchors"] or not text:
             continue
         x, y = d["anchors"][key]
         big = spec.get("big_labels") and key.startswith("dom")
         edge = x > 0.78 * w  # near the right edge: the label goes to the left of its point
+        style = dict(fontsize=6.5 if big else 4.4, fontweight="bold" if big else "normal", color=INK, zorder=7,
+                     bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.72))
+        if spec.get("fit_labels") and not big:
+            # the usual place first, then centred over or under the point (the label stays on its part), then the
+            # other side
+            side = (-1 if edge else 1)
+            cands = [(2.5 * side, 2.5, "right" if edge else "left", "bottom"), (0, 4, "center", "bottom"),
+                     (0, -4, "center", "top"), (2.5 * side, -2.5, "right" if edge else "left", "top"),
+                     (-2.5 * side, 2.5, "left" if edge else "right", "bottom"),
+                     (-2.5 * side, -2.5, "left" if edge else "right", "top")]
+            _a, bb, _c = _place(ax, renderer, lambda c, x=x, y=y, text=text: ax.annotate(
+                text, (x, y), xytext=c[:2], textcoords="offset points", ha=c[2], va=c[3], **style), cands, hard,
+                0.12 * 4.4 + 0.3)
+            hard.append(bb)
+            continue
         ax.annotate(text, (x, y), xytext=(0, 0) if big else ((-2.5 if edge else 2.5), 2.5), textcoords="offset points",
-                    ha="center" if big else ("right" if edge else "left"), va="center" if big else "bottom",
-                    fontsize=6.5 if big else 4.4, fontweight="bold" if big else "normal", color=INK, zorder=7,
-                    bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.72))
+                    ha="center" if big else ("right" if edge else "left"), va="center" if big else "bottom", **style)
     # caption above the image, the basin number in a circle as on the surface
-    pop = "" if spec.get("nobadge") or not isinstance(k, int) else f" · {pop_text(B, k, spec.get('pop_method'))}"
+    pop = "" if spec.get("nobadge") or not isinstance(k, int) else pop_text(B, k, spec.get("pop_method"))
     if spec.get("caption") is None and spec["stem"].startswith("cn_"):
         spec = {**spec, "caption": _cn_caption(spec["stem"][3:spec["stem"].rindex("_b")], k)}
     pos = ax.get_position()
@@ -352,8 +437,11 @@ def draw_inset(fig, x0, y0, spec: dict, B: dict, k, box):
 
     scales = sorted({a["scale"] for a in d["arrows"] if a.get("scale", 1.0) != 1.0})
     note = f" (arrows ×{scales[0]:g})" if scales and not spec.get("no_scale_note") else ""
-    body = f"{pop[3:]} · {spec['caption']}{note}" if (spec.get("pop_method") and pop) else f"{spec['caption']}{pop}{note}"
-    text = "\n".join(textwrap.wrap(body, max(18, int(32 * (pos.x1 - pos.x0) * FW / 1.45))))
+    if isinstance(spec["caption"], list):  # explicit lines (ConforNet): the population leads the first
+        text = "\n".join([f"{pop} · {spec['caption'][0]}" if pop else spec["caption"][0]] + spec["caption"][1:])
+    else:
+        body = f"{spec['caption']}{' · ' + pop if pop else ''}{note}"
+        text = "\n".join(textwrap.wrap(body, max(18, int(32 * (pos.x1 - pos.x0) * FW / 1.45))))
     fig.text(tx, pos.y0 - 0.006, text, fontsize=4.9, ha="left", va="top", linespacing=1.15)
     return ax
 
@@ -369,8 +457,235 @@ def _fig_pt(fig, ax, xy):
     return fig.transFigure.inverted().transform(ax.transData.transform(xy))
 
 
+#: A ConforNet row keeps a band above its insets for the leader rails: the title band, then up to three nested rails
+#: CN_RAIL_DY apart (mdfA has three basins on the right), with a margin above the insets and below the title.
+CN_RAIL_DY = 0.035
+CN_TOP = 0.13 + 0.07 + 2 * CN_RAIL_DY
+MARK_MS, SQ_MS = 6.5, 4.2  # basin marker and reference square sizes (pt)
+
+
+def _pad(bb, px: float):
+    from matplotlib.transforms import Bbox
+
+    return Bbox.from_extents(bb.x0 - px, bb.y0 - px, bb.x1 + px, bb.y1 + px)
+
+
+def _overlap(bb, obstacles) -> float:
+    return sum(max(0.0, min(bb.x1, o.x1) - max(bb.x0, o.x0)) * max(0.0, min(bb.y1, o.y1) - max(bb.y0, o.y0))
+               for o in obstacles)
+
+
+def _place(ax, renderer, make, cands, hard, pad_pt: float, soft=(), density=None, near=None, tier=None):
+    """Draw ``make(cand)`` for each candidate and keep the best: inside ``ax`` (and, with ``near`` = (own point, other
+    points) in display coordinates, nearer its own point than any other), then the least overlap with the ``hard``
+    obstacles (display boxes: markers, leaders, lines, labels), then with the ``soft`` ones (basin outlines), then the
+    least ``density(box)`` (surface under it), then the earliest candidate; ``tier(cand)``, if given, ranks before the
+    soft overlap (a label close to its point over an outline beats one clear of it but farther). Returns (artist,
+    padded box, cost)."""
+    px = pad_pt * ax.figure.dpi / 72
+    inner = ax.get_window_extent(renderer)
+    best = None
+    for i, cand in enumerate(cands):
+        a = make(cand)
+        bb = _pad(a.get_window_extent(renderer), px)
+        bad = bb.x0 < inner.x0 or bb.x1 > inner.x1 or bb.y0 < inner.y0 or bb.y1 > inner.y1
+        if near is not None:
+            own, others = near
+            dist = lambda q: math.hypot(max(bb.x0 - q[0], 0, q[0] - bb.x1), max(bb.y0 - q[1], 0, q[1] - bb.y1))  # noqa: E731
+            bad = bad or any(dist(q) < 1.5 * dist(own) for q in others)  # clearly this point's label
+        cost = (int(bad), _overlap(bb, hard), tier(cand) if tier else 0, _overlap(bb, soft),
+                density(bb) if density else 0.0, i)
+        if best is None or cost < best[0]:
+            if best is not None:
+                best[1].remove()
+            best = (cost, a, bb)
+        else:
+            a.remove()
+    return best[1], best[2], best[0]
+
+
+def _ring(pref: float, radii) -> list[tuple]:
+    """Label places around a point: offsets (points) on circles of ``radii`` every 30 degrees, nearest circle first and
+    on each the angles nearest ``pref`` first, with the alignment that keeps the label off the point."""
+    out = []
+    for r in radii:
+        for ang in sorted(range(0, 360, 30), key=lambda a: abs((a - pref + 180) % 360 - 180)):
+            cx, cy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+            out.append((r * cx, r * cy, "left" if cx > 0.35 else ("right" if cx < -0.35 else "center"),
+                        "bottom" if cy > 0.35 else ("top" if cy < -0.35 else "center")))
+    return out
+
+
+def cn_row(fig, y0: float, t: str, P: dict) -> dict:
+    """A ConforNet target: the references inset left of the i.i.d. surface, the shown basins right of it.
+
+    Every leader leaves its point upward, runs along a rail above the insets and drops into the top of its inset (the
+    references' from the IF square), so no leader crosses an axis label, the colour bar or another leader: the basins
+    are ordered by decreasing RMSD to IF (``cn_panel``) and the nearest inset takes the lowest rail. The reference
+    labels, the method label (a corner, on one line or two, the least surface under it) and the ΔF labels (nearer their
+    basin than any other) each take the first place clear of every marker, leader, the IF-OF line and the labels
+    placed before them, and of the basin outlines where they can."""
+    from matplotlib.transforms import Bbox
+
+    FW, FH = fig.get_size_inches()
+    order = P["order"]
+    i_fes = order.index("FES")
+    hs = ROW_H - CAP_H - CN_TOP
+    dims = {}
+    for key in order:
+        if key != "FES":
+            w, h = json.loads((INS / f"{P['insets'][key]['stem']}.json").read_text())["size"]
+            dims[key] = min(hs * w / h, 2.2)
+    shrink = min(1.0, (PAGE_W - 0.1 - BLOCK_W - 0.06 * (len(order) - 1)) / sum(dims.values()))
+    widths = [BLOCK_W if k == "FES" else dims[k] * shrink for k in order]
+    xs, x = [], (PAGE_W - sum(widths) - 0.06 * (len(order) - 1)) / 2
+    for wdt in widths:
+        xs.append(x)
+        x += wdt + 0.06
+    fx, fy = xs[i_fes] + 0.42, 0.27
+    fes_ax = place(fig, 0, y0, (fx, fy, FES_W, FES_W))
+    B, pts = draw_fes(fes_ax, t, P["method"], CAP, label=False)
+    d = json.loads((INS / f"{P['insets']['refs']['stem']}.json").read_text())["notes"]["rmsd_if_of_A"]
+    refpts = {"IF": (0.0, d), "OF": (d, 0.0)}  # both references on the plane, d their RMSD
+    (_a0, a1), (_b0, b1) = fes_ax.get_xlim(), fes_ax.get_ylim()
+    hi = max(a1, b1, d) * 1.06
+    fes_ax.set_xlim(-0.04 * hi, hi); fes_ax.set_ylim(-0.04 * hi, hi)
+    fes_ax.plot([0, d], [d, 0], ls=(0, (2, 1.5)), lw=0.6, color=SLATE, zorder=4)
+    for q in refpts.values():
+        fes_ax.plot(*q, marker="s", ms=SQ_MS, mfc=SLATE, mec="white", mew=0.5, zorder=8, clip_on=False)
+    for k, q in pts.items():
+        fes_ax.plot(*q, marker="o", ms=MARK_MS, mfc="white", mec=INK, mew=0.6, zorder=8)
+        fes_ax.text(*q, str(k), fontsize=4.6, ha="center", va="center", zorder=9, fontweight="bold")
+    cax = place(fig, 0, y0, (fx + FES_W + 0.05, fy, 0.05, FES_W * 0.55))
+    cb = fig.colorbar(plt.cm.ScalarMappable(cmap=FES_CMAP, norm=plt.Normalize(0, CAP)), cax=cax)
+    cb.ax.tick_params(labelsize=4.0, length=1.1, pad=0.6)
+    cb.outline.set_linewidth(0.3)
+    cb.set_ticks([0, CAP / 2, CAP])
+    cax.set_title(r"$F/k_BT$", fontsize=4.2, pad=3.2)  # clear of the top tick label
+    fig.text(0.04 / FW, (y0 + ROW_H - 0.01) / FH, P["title"], fontsize=7.2, fontweight="bold", ha="left", va="top")
+    info = {"method": P["method"], "round": B["cells"][P["method"]]["round"], "identity": P["identity"],
+            "d_tm": P["d_tm"], "insets": [], "basins": {}}
+    axes = {}
+    for j, key in enumerate(order):
+        if key == "FES":
+            continue
+        spec = P["insets"][key]
+        k = spec["at"][1] if spec["at"][0] == "basin" else None
+        axes[key] = draw_inset(fig, 0, y0, spec, B, k, (xs[j], CAP_H, widths[j], hs))
+        info["insets"].append({"stem": spec["stem"], "at": str(spec["at"])})
+    # leaders: up from the point, along a rail above the insets (and the surface), down into the inset's top
+    r_mk, r_sq = (MARK_MS / 2 + 0.3) / 72 / FH, (SQ_MS / 2 + 0.25) / 72 / FH
+    top = max(max(a.get_position().y1 for a in axes.values()), fes_ax.get_position().y1 + 0.04 / FH)
+    base = top + 0.03 / FH
+    verticals = []  # (x, y from, in figure fractions) of each leader inside the plane
+    for j, key in enumerate(order):
+        if key == "FES":
+            continue
+        spec, bpos = P["insets"][key], axes[key].get_position()
+        qx = (bpos.x0 + bpos.x1) / 2
+        if key == "refs":
+            p = _fig_pt(fig, fes_ax, refpts["IF"])
+            path = [(qx, bpos.y1), (qx, base), (p[0], base), (p[0], p[1] + r_sq)]
+            verticals.append((p[0], p[1] + r_sq, "IF"))
+        else:
+            p = _fig_pt(fig, fes_ax, pts[spec["at"][1]])
+            rail = base + (j - i_fes - 1) * CN_RAIL_DY / FH
+            path = [(p[0], p[1] + r_mk), (p[0], rail), (qx, rail), (qx, bpos.y1)]
+            verticals.append((p[0], p[1] + r_mk, spec["at"][1]))
+        fig.add_artist(Line2D([q[0] for q in path], [q[1] for q in path], transform=fig.transFigure, lw=0.45,
+                              color=INK, alpha=0.7, zorder=3))
+    # what a label must not touch, in display coordinates
+    renderer = fig.canvas.get_renderer()
+    to_disp = fes_ax.transData.transform
+    ftd = fig.transFigure.transform
+    ax_top = fes_ax.get_window_extent(renderer).y1
+    px = fig.dpi / 72
+    obstacles = []
+    for q in pts.values():
+        c = to_disp(q)
+        obstacles.append(Bbox.from_extents(*(c - (MARK_MS / 2 + 0.5) * px), *(c + (MARK_MS / 2 + 0.5) * px)))
+    for q in refpts.values():
+        c = to_disp(q)
+        obstacles.append(Bbox.from_extents(*(c - (SQ_MS / 2 + 0.5) * px), *(c + (SQ_MS / 2 + 0.5) * px)))
+    for vx, vy, _o in verticals:
+        c = ftd((vx, vy))
+        obstacles.append(Bbox.from_extents(c[0] - 0.8 * px, c[1], c[0] + 0.8 * px, ax_top))
+    for u in np.linspace(0, 1, 120):  # the IF-OF line
+        c = to_disp((u * d, (1 - u) * d))
+        obstacles.append(Bbox.from_extents(*(c - 0.8 * px), *(c + 0.8 * px)))
+    soft = []
+    for v in B.pop("_outlines"):  # the basin outlines (every other vertex of the dashed contours)
+        for c in to_disp(v[::2]):
+            soft.append(Bbox.from_extents(*(c - 0.6 * px), *(c + 0.6 * px)))
+    # a leader must not cross another basin's marker on its way up
+    info["leader_hits"] = [(owner, k) for vx, vy, owner in verticals for k, q in pts.items() if k != owner
+                           and abs(to_disp(q)[0] - ftd((vx, vy))[0]) < (MARK_MS / 2 + 0.6) * px
+                           and to_disp(q)[1] > ftd((vx, vy))[1]]
+    cost_of = info.setdefault("label_cost", {})
+    lab = dict(fontsize=4.8, color=SLATE, fontweight="bold", zorder=9,
+               bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.8))
+    for name, q in refpts.items():
+        _a, bb, cost = _place(fes_ax, renderer, lambda c, n=name, q=q: fes_ax.annotate(
+            n, q, xytext=c[:2], textcoords="offset points", ha=c[2], va=c[3], **lab),
+            _ring(30 if name == "IF" else 60, (4.5, 7.0, 10.0)), obstacles, 0.1 * 4.8 + 0.3, soft=soft)
+        obstacles.append(bb)
+        cost_of[name] = cost[:4]
+    # the method label: a corner, on one line or two, clear of everything, with the least surface under it
+    xc, yc, mask = B.pop("_surface")
+    grid = to_disp(np.stack(np.meshgrid(xc, yc), -1).reshape(-1, 2)).reshape(len(yc), len(xc), 2)
+
+    def density(bb) -> float:
+        inside = (grid[..., 0] >= bb.x0) & (grid[..., 0] <= bb.x1) & (grid[..., 1] >= bb.y0) & (grid[..., 1] <= bb.y1)
+        return float(mask[inside].mean()) if inside.any() else 0.0
+
+    c_ = B["cells"][P["method"]]
+    corners = [(0.97, 0.03, "right", "bottom"), (0.03, 0.97, "left", "top"), (0.97, 0.97, "right", "top"),
+               (0.03, 0.03, "left", "bottom")]
+    corners = [c + (f"{METHOD[P['method']]} · {c_['round']:,} rounds",) for c in corners] + \
+              [c + (f"{METHOD[P['method']]}\n{c_['round']:,} rounds",) for c in corners]
+    _a, bb, cost = _place(fes_ax, renderer, lambda c: fes_ax.text(
+        c[0], c[1], c[4], transform=fes_ax.transAxes, fontsize=4.4, ha=c[2], va=c[3], zorder=10, linespacing=1.1,
+        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85)), corners, obstacles, 0.15 * 4.4 + 0.3,
+        soft=soft, density=density)
+    obstacles.append(bb)
+    cost_of["method"] = cost[:5]
+    iid = B["cells"].get("iid")
+    lims = fes_ax.get_xlim(), fes_ax.get_ylim()
+    for k, q in pts.items():
+        # ΔF = -ln(p_k/p_1) from the i.i.d. cell where it is a population (CN_MIN_IID samples or more, as pop_text);
+        # below that, the number of i.i.d. samples in the basin (none: no label)
+        n = iid["n_basin"][k - 1] if iid else 0
+        if k == 1 or n == 0:
+            continue
+        if n >= CN_MIN_IID:
+            dF = -math.log(iid["pop"][k - 1] / iid["pop"][0])
+            txt = rf"$\Delta F={dF:.1f}$"
+            info.setdefault("dF_iid", {})[k] = dF
+        else:
+            txt = f"$n={n}$"
+            info.setdefault("n_iid_rare", {})[k] = n
+        right = (q[0] - lims[0][0]) / (lims[0][1] - lims[0][0]) < 0.62
+        low = (q[1] - lims[1][0]) / (lims[1][1] - lims[1][0]) < 0.25
+        # around the point, nearest first, starting from the side row() would use; clearly nearer this basin
+        cands = _ring((0 if right else 180) + (15 if low == right else -15), (7.0, 10.0, 13.0))
+        _a, bb, cost = _place(fes_ax, renderer, lambda c, q=q, txt=txt: fes_ax.annotate(
+            txt, q, xytext=c[:2], textcoords="offset points", fontsize=4.3, ha=c[2], va=c[3], zorder=9,
+            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.8)), cands, obstacles, 0.15 * 4.3 + 0.3,
+            soft=soft, near=(to_disp(q), [to_disp(qq) for kk, qq in pts.items() if kk != k]),
+            tier=lambda c: round(math.hypot(c[0], c[1])))
+        obstacles.append(bb)
+        cost_of[f"dF{k}"] = cost[:4]
+    for key in order:
+        if key.startswith("b"):
+            k = int(key[1:])
+            info["basins"][k] = {"state": cn_state(t, k), "pop_iid": iid["pop"][k - 1], "n_iid": iid["n_basin"][k - 1]}
+    return info
+
+
 def row(fig, y0: float, t: str) -> dict:
     """One target: insets left and right of the surface, sized to the row height, leader lines to each."""
+    if t in CN_ROWS:
+        return cn_row(fig, y0, t, cn_panel(t))
     P = PANELS[t]
     FW, FH = fig.get_size_inches()
     order = P["order"]

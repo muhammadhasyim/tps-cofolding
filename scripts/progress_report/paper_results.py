@@ -21,11 +21,12 @@ Writes:
 ``fig_boltz_targets.pdf``    the five matrix targets: best single surface on the basin map, and every basin's
                              representative structure
 ``fig_p38.pdf``              p38α with 4-FPP, with SB203580 in the ATP site, and without ligand
-``fig_cn_accuracy.pdf``      ConforNet: RMSD of the basins to each reference state against sequence distance, and the
-                             population of the basin nearest each state
+``fig_cn_accuracy.pdf``      ConforNet: RMSD of the basins to each reference state against the structural distance
+                             d_TM from PF0708 (``confornet_dtm.py``), and the i.i.d. population of the basin nearest
+                             each state; its numbers, with the target pages', go to confornet_dtm/cn_figure_numbers.json
 ``fig_cn_structures.pdf``    ConforNet: map with both references, the references superposed, and every basin on the
                              reference it is nearer to
-``tab_cn_basins.tex``        per target and basin: population, RMSD to each state, nearest saved structure
+``tab_cn_basins.tex``        per target and basin: d_TM, i.i.d. population and samples, RMSD to each state
 ``results_numbers.json``     every number quoted in the Results text
 """
 from __future__ import annotations
@@ -528,17 +529,53 @@ def fig_targets(targets: tuple[str, ...], name: str, out: Path, pocket_targets: 
 
 
 # ------------------------------------------------------------------------------------------- ConforNet
+DTM = _REPO / "outputs/analysis/confornet_dtm/dtm.json"
+CN_NUMBERS = _REPO / "outputs/analysis/confornet_dtm/cn_figure_numbers.json"
+#: ConforNet names on the figures and in the table ("ptsG" is bcMalT, the Bacillus cereus maltose EIIC).
+CN_NAME = {"PF0708": "PF0708", "OCC_13226": "OCC_13226", "TSIB_1728": "TSIB_1728", "TM_1701": "TM_1701",
+           "mdfA": "mdfA", "ptsG": "bcMalT (ptsG)"}
+#: d_TM falls in two clusters (MATE orthologs <= 0.02; mdfA 0.55, bcMalT 0.65), so the axis of fig_cn_accuracy is
+#: broken between these two segments; OCC_13226 and TSIB_1728 (0.006 and 0.005, within the seed-to-seed spread of
+#: either) are drawn CN_DODGE apart about their own d_TM so that their markers do not overlap (each label gives d_TM).
+CN_SEGMENTS = ((-0.0035, 0.0235), (0.52, 0.68))
+CN_DODGE = {"TSIB_1728": -0.0018, "OCC_13226": 0.0018}
+CN_MIN_IID = 20  # an i.i.d. population is quoted when its basin holds at least this many samples (else the count)
+
+
+def _cn_iid(t: str, A_t: dict) -> dict:
+    """The i.i.d. cell of ``t`` on the basin map, checked to be the map of accuracy.json (same basins)."""
+    B = json.loads((BFES / f"{t}.json").read_text())
+    assert len(B["basins"]) == len(A_t["basins"]) and all(
+        abs(b["pop"] - a["pop"]) < 1e-3 for b, a in zip(B["basins"], A_t["basins"])), f"{t}: basin maps differ"
+    return B
+
+
 def fig_cn_accuracy(out: Path) -> dict:
+    """RMSD of the nearest basin representative and of the closest sample to each reference state, and the i.i.d.
+    population of that basin, against the structural distance d_TM of the target from PF0708 (broken axis)."""
+    from matplotlib.lines import Line2D
+
     A = json.loads((CNACC / "accuracy.json").read_text())["targets"]
+    D = json.loads(DTM.read_text())
     tau = 2.5
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(3.3, 4.1), sharex=True, gridspec_kw={"hspace": 0.12})
-    off = {"mdfA": -0.012, "ptsG": 0.012}
+    fig = plt.figure(figsize=(3.3, 3.9))
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.55, 1.0], height_ratios=[1.0, 1.0], wspace=0.06, hspace=0.1,
+                          left=0.16, right=0.975, top=0.885, bottom=0.115)
+    ax = [[fig.add_subplot(gs[i, j]) for j in range(2)] for i in range(2)]
+    seg = lambda x: 0 if x < 0.3 else 1  # noqa: E731
     info = {}
     for t, T in A.items():
-        x = T["d"] + off.get(t, 0.0)
+        d_tm = D[t]["d_tm"]
+        j = seg(d_tm)
+        x = d_tm + CN_DODGE.get(t, 0.0)
+        w = CN_SEGMENTS[j][1] - CN_SEGMENTS[j][0]
         filled = not T["templated"]
-        info[t] = {"d": T["d"], "templated": T["templated"], "sep": 10 * T["refs"]["separation"]}
-        for s, dx in ((1, -0.006), (2, 0.006)):
+        B = _cn_iid(t, T)
+        iid = B["cells"]["iid"]
+        info[t] = {"d_tm": d_tm, "x_drawn": x, "identity": D[t]["seq_identity"], "templated": T["templated"],
+                   "sep": 10 * T["refs"]["separation"], "iid_round": iid["round"], "iid_n": iid["n"]}
+        a1, a2 = ax[0][j], ax[1][j]
+        for s, dx in ((1, -0.04 * w), (2, 0.04 * w)):
             col = STATE_COL[s]
             bb = T["best"][f"state{s}"]
             br = 10 * bb["basin_rmsd"]
@@ -546,34 +583,54 @@ def fig_cn_accuracy(out: Path) -> dict:
             a1.plot([x + dx, x + dx], [sr, br], color=col, lw=0.6, alpha=0.6)
             a1.scatter([x + dx], [br], s=22, marker="o", color=col if filled else "white", edgecolors=col, lw=0.8, zorder=3)
             a1.scatter([x + dx], [sr], s=9, marker="_", color=col, lw=0.9, zorder=3)
-            near = T["basins"][bb["basin"] - 1]
-            pop = near["pop"]
+            k = bb["basin"]
+            pop, n = iid["pop"][k - 1], iid["n_basin"][k - 1]
             hit = br <= tau
             a2.scatter([x + dx], [pop], s=22, marker="o" if hit else "X", color=col if (filled or not hit) else "white",
                        edgecolors=col, lw=0.8, zorder=3)
-            info[t][f"state{s}"] = {"basin": bb["basin"], "basin_rmsd": br, "closest_sample": sr,
-                                    "saved_structure_rmsd": 10 * bb["structure_rmsd"], "basin_pop": pop, "hit": hit,
+            if n < CN_MIN_IID:  # a count, not a population
+                a2.annotate(f"{n} i.i.d. sample{'s' if n != 1 else ''}", (x + dx, pop), xytext=(-4, 0),
+                            textcoords="offset points", ha="right", va="center", fontsize=4.6, color=col)
+            info[t][f"state{s}"] = {"basin": k, "basin_rmsd": br, "closest_sample": sr,
+                                    "saved_structure_rmsd": 10 * bb["structure_rmsd"], "basin_pop_iid": pop,
+                                    "basin_n_iid": n, "basin_pop_map": T["basins"][k - 1]["pop"], "hit": hit,
                                     "min_sample_rmsd": {m: 10 * c[f"min_rmsd{s}"] for m, c in T["cells"].items()},
                                     "f": {m: c[f"f{s}"] for m, c in T["cells"].items()}}
-        a1.text(x, 10.8, t, rotation=90, fontsize=4.8, ha="center", va="top", color="0.3")
-    a1.axhspan(0, tau, color="0.9", lw=0, zorder=0)
-    a1.axhline(tau, color="0.4", lw=0.6, ls="--")
-    a1.set_ylim(0, 11); a1.set_ylabel("RMSD to reference state (Å)", fontsize=6)
-    a1.text(0.99, 0.03, r"$\tau=2.5$ Å", transform=a1.transAxes, ha="right", fontsize=5)
-    a2.set_yscale("log"); a2.set_ylim(5e-6, 2.0)
-    a2.set_ylabel("population of that basin", fontsize=6)
-    a2.set_xlabel(r"sequence distance to PF0708, $d=1-$identity", fontsize=6)
-    for a in (a1, a2):
-        a.tick_params(labelsize=5.2, length=1.5)
-    a2.set_xlim(-0.04, 0.74)
-    from matplotlib.lines import Line2D
+        a1.text(x, 10.8, f"{CN_NAME[t]} ({d_tm:.3f})", rotation=90, fontsize=4.8, ha="center", va="top", color="0.3")
+    for j in range(2):
+        a1, a2 = ax[0][j], ax[1][j]
+        a1.axhspan(0, tau, color="0.9", lw=0, zorder=0)
+        a1.axhline(tau, color="0.4", lw=0.6, ls="--")
+        a1.set_ylim(0, 11)
+        a2.set_yscale("log"); a2.set_ylim(1e-5, 3.0)
+        for a in (a1, a2):
+            a.set_xlim(*CN_SEGMENTS[j])
+            a.tick_params(labelsize=5.2, length=1.5)
+        a1.tick_params(labelbottom=False)
+        a1.xaxis.set_major_locator(plt.MultipleLocator(0.01 if j == 0 else 0.05))
+        a2.xaxis.set_major_locator(plt.MultipleLocator(0.01 if j == 0 else 0.05))
+        if j == 1:
+            for a in (a1, a2):
+                a.tick_params(labelleft=False)
+    ax[0][1].text(0.96, 0.03, r"$\tau=2.5$ Å", transform=ax[0][1].transAxes, ha="right", va="bottom", fontsize=5)
+    ax[0][0].set_ylabel("RMSD to reference state (Å)", fontsize=6)
+    ax[1][0].set_ylabel("i.i.d. population of that basin", fontsize=6)
+    for i in range(2):  # the break: inner spines hidden, slashes on the outer ones
+        ax[i][0].spines["right"].set_visible(False)
+        ax[i][1].spines["left"].set_visible(False)
+        ax[i][1].tick_params(axis="y", which="both", left=False, labelleft=False)
+        for j, xs_ in ((0, 1.0), (1, 0.0)):
+            for ys_ in (0.0, 1.0):
+                ax[i][j].plot([xs_ - 0.012 * (1.55 if j else 1.0), xs_ + 0.012 * (1.55 if j else 1.0)],
+                              [ys_ - 0.025, ys_ + 0.025], transform=ax[i][j].transAxes, color="k", lw=0.5, clip_on=False)
+    fig.text((0.16 + 0.975) / 2, 0.045, r"structural distance to PF0708, $d_{\mathrm{TM}}$", ha="center", fontsize=6)
     h = [Line2D([], [], marker="o", ls="", color=STATE_COL[1], ms=4, label="inward-facing (state 1)"),
          Line2D([], [], marker="o", ls="", color=STATE_COL[2], ms=4, label="outward-facing (state 2)"),
          Line2D([], [], marker="o", ls="", mfc="white", mec="0.3", ms=4, label="templated reference"),
          Line2D([], [], marker="_", ls="", color="0.3", ms=6, label="closest sample, any cell"),
          Line2D([], [], marker="X", ls="", color="0.3", ms=4, label="no basin within τ")]
-    a1.legend(handles=h, fontsize=4.8, frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.27), ncol=2)
-    fig.subplots_adjust(left=0.17, right=0.97, top=0.86, bottom=0.1)
+    fig.legend(handles=h, fontsize=4.8, frameon=False, loc="upper center", bbox_to_anchor=(0.56, 1.005), ncol=2,
+               handletextpad=0.3, columnspacing=1.2)
     fig.savefig(out / "fig_cn_accuracy.pdf"); plt.close(fig)
     return info
 
@@ -703,23 +760,68 @@ def tab_convergence(out: Path) -> None:
 
 
 def tab_cn_basins(out: Path) -> None:
-    """Per ConforNet target and basin: population, saved structures, and the RMSD of its representative to each state."""
+    """Per ConforNet target and basin: d_TM from PF0708, the i.i.d. population and sample count (a basin with fewer
+    than CN_MIN_IID i.i.d. samples gets its count only, ``--`` as population), and the RMSD of the representative to
+    each state (bold within tau = 2.5 A). References templated on PF0708 marked with a dagger."""
     A = json.loads((CNACC / "accuracy.json").read_text())["targets"]
+    D = json.loads(DTM.read_text())
     lines = [r"\begin{tabular}{@{}lcrrrrr@{}}", r"\toprule",
-             r"Target & $d$ & Basin & Population & Structures & IF (\AA) & OF (\AA) \\", r"\midrule"]
+             r"Target & $d_{\mathrm{TM}}$ & Basin & i.i.d.\ population & i.i.d.\ samples & IF (\AA) & OF (\AA) \\",
+             r"\midrule"]
     for t, T in A.items():
+        iid = _cn_iid(t, T)["cells"]["iid"]
         for j, b in enumerate(T["basins"]):
-            nm = (t.replace("_", r"\_") + (r"$^\dagger$" if T["templated"] else "")) if j == 0 else ""
-            dd = f"{T['d']:.3f}" if j == 0 else ""
-            p = b["pop"]
-            ptxt = f"{100 * p:.2f}\\%" if p >= 1e-4 else r"$<0.01$\%"
+            nm = (CN_NAME[t].replace("_", r"\_") + (r"$^\dagger$" if T["templated"] else "")) if j == 0 else ""
+            dd = f"{D[t]['d_tm']:.3f}" if j == 0 else ""
+            p, n = iid["pop"][b["k"] - 1], iid["n_basin"][b["k"] - 1]
+            ptxt = "--" if n < CN_MIN_IID else (f"{100 * p:.2f}\\%" if p >= 1e-3 else f"{100 * p:.3f}\\%")
             r1, r2 = 10 * b["rep_cv"][0], 10 * b["rep_cv"][1]
             c1 = rf"\textbf{{{r1:.1f}}}" if r1 <= 2.5 else f"{r1:.1f}"
             c2 = rf"\textbf{{{r2:.1f}}}" if r2 <= 2.5 else f"{r2:.1f}"
-            lines.append(f"{nm} & {dd} & {b['k']} & {ptxt} & {b['n']:,} & {c1} & {c2} \\\\")
+            lines.append(f"{nm} & {dd} & {b['k']} & {ptxt} & {n:,} & {c1} & {c2} \\\\")
         lines.append(r"\addlinespace[2pt]")
     lines[-1:] = [r"\bottomrule", r"\end{tabular}"]
     (out / "tab_cn_basins.tex").write_text("\n".join(lines) + "\n")
+
+
+def cn_figure_numbers(acc: dict) -> dict:
+    """Every number behind the ConforNet pages, the accuracy figure and the table, into ``CN_NUMBERS``: per target the
+    identity and d_TM, per shown basin its populations (i.i.d., OPES MetaD, OPES Explore), the representative's RMSD to
+    IF and OF, its state and the lobe gaps behind it (``paper_target_panels.cn_state``), and per reference state the
+    accuracy figure's nearest-basin and closest-sample RMSD (``acc``, from fig_cn_accuracy)."""
+    import datetime
+
+    from scripts.progress_report.paper_target_panels import CN_ROWS, cn_shown, cn_state
+
+    A = json.loads((CNACC / "accuracy.json").read_text())["targets"]
+    D = json.loads(DTM.read_text())
+    res: dict = {"written": datetime.datetime.now().isoformat(timespec="minutes"),
+                 "sources": {"basin_fes": str(BFES), "accuracy": str(CNACC / "accuracy.json"), "dtm": str(DTM)},
+                 "tau_A": 2.5, "min_iid_samples": CN_MIN_IID, "targets": {}}
+    for t in OF3P_T:
+        T = A[t]
+        B = _cn_iid(t, T)
+        cells = B["cells"]
+        basins = {}
+        for k in range(1, len(B["basins"]) + 1):
+            b = T["basins"][k - 1]
+            row = {"shown": k in cn_shown(t), "rep_rmsd_A": {"IF": 10 * b["rep_cv"][0], "OF": 10 * b["rep_cv"][1]},
+                   "centre_rmsd_A": {"IF": 10 * B["basins"][k - 1]["centre"][0], "OF": 10 * B["basins"][k - 1]["centre"][1]},
+                   "pop_map": B["basins"][k - 1]["pop"]}
+            for m, c in cells.items():
+                row[m] = {"pop": c["pop"][k - 1], "n": c["n_basin"][k - 1], "round": c["round"], "ess": c["ess"]}
+            if row["shown"]:
+                st = cn_state(t, k)
+                row.update({kk: st[kk] for kk in ("class", "text", "nearer", "lobe_gap_A", "ref_lobe_gap_A", "openness",
+                                                  "fraction_toward_other", "rep")})
+                assert abs(st["rep_rmsd_A"]["IF"] - row["rep_rmsd_A"]["IF"]) < 0.05, (t, k, "inset is not this rep")
+            basins[str(k)] = row
+        res["targets"][t] = {"name": CN_NAME[t], "fold": CN_ROWS[t][1], "identity": D[t]["seq_identity"],
+                             "d_tm": D[t]["d_tm"], "d_tm_seed_mean": D[t]["d_tm_seeds"]["mean"],
+                             "d_tm_seed_sd": D[t]["d_tm_seeds"]["sd"], "templated": T["templated"],
+                             "refs": T["refs"], "basins": basins, "accuracy": acc.get(t)}
+    CN_NUMBERS.write_text(json.dumps(res, indent=1, default=str))
+    return {"written": str(CN_NUMBERS)}
 
 
 def main() -> None:
@@ -756,6 +858,8 @@ def main() -> None:
         if a.only and k not in a.only:
             continue
         nums[k] = fn()
+        if k == "cn_accuracy":
+            cn_figure_numbers(nums[k])
         print("done", k, flush=True)
     tab_cn_basins(a.out)
     tab_convergence(a.out)
