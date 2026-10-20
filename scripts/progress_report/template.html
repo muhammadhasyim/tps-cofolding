@@ -164,6 +164,26 @@ svg.chart .ax { stroke: var(--muted); stroke-width: 1; }
 footer { border-top: 1px solid var(--line); padding-top: 18px; font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
 code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
 @media (max-width: 520px) { h1 { font-size: 1.7rem; } .wrap { padding-inline: 16px; } }
+
+/* Collapsible sections: every section is a <details>; run status and the free-energy surfaces start open. */
+details.sec { border-top: 1px solid var(--line); padding-top: 14px; }
+details.sec > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary::before { content: "▸"; font-family: var(--mono); color: var(--muted); display: inline-block; width: 1em; }
+details.sec[open] > summary::before { content: "▾"; }
+details.sec > summary h2, details.sec > summary h3 { display: inline; margin: 0; }
+details.sec > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+details.sec > summary .hint { font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.04em; color: var(--muted); }
+details.sec .secbody { display: flex; flex-direction: column; gap: 18px; min-width: 0; margin-top: 18px; }
+details.sec.sub { border: 1px solid var(--line); background: var(--surface); padding: 14px 16px; }
+details.sec.sub > summary h3 { font-size: 1.05rem; }
+.partlabel { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: -22px; }
+.study a.jump { font-size: 0.85rem; margin-top: auto; }
+.agnpanels, .cnpanels { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+.cnpanels { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.panel .ttl { font-weight: 600; font-size: 0.9rem; }
+td.hit { color: var(--good); font-weight: 600; }
+td.miss { color: var(--muted); }
 </style>
 
 <div class="wrap">
@@ -171,33 +191,44 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
 <header class="top">
   <div class="eyebrow">Progress report · snapshot <span id="snap"></span></div>
   <h1>Enhanced sampling of co-folding models: where the study stands</h1>
-  <p class="prose muted">Three studies feed the results section of the paper. This page lists what each one has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p>
+  <p class="prose muted">The results of the paper come in four parts: accuracy against convergence, case studies with Boltz-2, the transferability of ConforNet, and a two-axis reading of Runs N' Poses. This page lists what each part has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p>
 </header>
-
 <section>
   <div class="stand" id="stand"></div>
   <div class="setlist" id="setlist"></div>
 </section>
 
+
 <section id="studies">
-  <h2>The three studies</h2>
+  <div class="eyebrow">How this page is organised</div>
+  <p class="prose small muted">Run status and the free-energy surfaces come first and are open. The results follow in four parts, each closed until opened; the method notes and bookkeeping come last. Every section can be folded, and the buttons below open or close them all.</p>
+  <div class="controls"><div class="seg"><button type="button" id="expandall">Open all sections</button><button type="button" id="collapseall">Close all sections</button></div></div>
   <div class="studies">
     <div class="study">
-      <div class="eyebrow">Study 1</div>
-      <h3>Method ablation on Boltz-2</h3>
-      <p class="small">Does biasing the sampler recover the same free energies as plain sampling, for less compute? Five methods on five targets, compared at matched GPU-hours.</p>
+      <div class="eyebrow">Part 1</div>
+      <h3>Accuracy against convergence</h3>
+      <p class="small">Does biasing the sampler recover the same free energies as plain sampling, for how much compute? Coverage and free-energy error of five methods on the Boltz-2 targets, pooled in units that do not depend on the system, with the Pareto front.</p>
       <dl>
         <dt>Methods</dt><dd>i.i.d., OPES MetaD, OPES Explore, Composite MetaD, Composite Explore</dd>
-        <dt>Targets</dt><dd>chignolin, mek1, 1a9u, kinase (DFG), cryptic pocket</dd>
         <dt>State</dt><dd id="s1state"></dd>
         <dt>Samplers</dt><dd id="s1samplers"></dd>
         <dt>FES</dt><dd id="s1fes"></dd>
       </dl>
+      <a class="jump" href="#acc">Go to part 1</a>
     </div>
     <div class="study">
-      <div class="eyebrow">Study 2</div>
-      <h3>ConforNet transfer on OpenFold3</h3>
-      <p class="small">Does a ConforNet steer still produce both conformational states on other membrane proteins, and does enhanced sampling widen what it reaches? Six targets on the plane of RMSD to the two reference states.</p>
+      <div class="eyebrow">Part 2</div>
+      <h3>Case studies with Boltz-2</h3>
+      <p class="small">Every Boltz-2 target is a biophysical question: does the model's ensemble contain a state we know exists, and does the bias find it? Chignolin, MAP2K1, p38α, Src, EF-Tu, and a ligand in two pockets.</p>
+      <dl>
+        <dt>Targets</dt><dd>chignolin, mek1, 1a9u, Src kinase, EF-Tu (with its nucleotide and ligand switch study), p38α with 4-FPP</dd>
+      </dl>
+      <a class="jump" href="#cases">Go to part 2</a>
+    </div>
+    <div class="study">
+      <div class="eyebrow">Part 3</div>
+      <h3>Transferability of ConforNet</h3>
+      <p class="small">Does a steer trained on one transporter still give both conformational states on others, and does the loss follow homology? Six targets ordered by sequence distance to PF0708.</p>
       <dl>
         <dt>Methods</dt><dd>i.i.d., Composite Explore, Composite MetaD (18 cells)</dd>
         <dt>Targets</dt><dd>PF0708, OCC_13226, TSIB_1728, TM_1701, mdfA, ptsG</dd>
@@ -205,75 +236,38 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
         <dt>Samplers</dt><dd id="s2samplers"></dd>
         <dt>FES</dt><dd id="s2fes"></dd>
       </dl>
+      <a class="jump" href="#s2">Go to part 3</a>
     </div>
     <div class="study">
-      <div class="eyebrow">Study 3</div>
-      <h3>Boltz-2 on Runs N' Poses</h3>
-      <p class="small">What does the model's own landscape look like for a complex it predicts well and for one it fails on? Three complexes released after the training cutoff, biased on similarity to training poses and on RMSD to the crystal pose. The third, 8cjg, is a correct prediction in a pocket with no training neighbour.</p>
+      <div class="eyebrow">Part 4</div>
+      <h3>Beyond Runs N' Poses</h3>
+      <p class="small">A two-axis reading of a co-folding model's landscape, similarity to training poses against ligand RMSD, to diagnose why a complex fails or succeeds. Three complexes released after the training cutoff.</p>
       <dl>
-        <dt>Method</dt><dd>Composite MetaD, 148 walkers, 2-D bias (SuCOS-pocket × ligand RMSD; 8cjg uses the position-blind SuCOS-pocket shape)</dd>
         <dt>Targets</dt><dd>8a3a / KYR (every model succeeds), 8c3u / T9C (every model fails), 8cjg / UV3 (correct pose, no training neighbour)</dd>
         <dt>State</dt><dd id="s3state"></dd>
         <dt>Samplers</dt><dd id="s3samplers"></dd>
-        <dt>FES</dt><dd>8a3a: first surface at round 250, nothing resolved at 2σ yet. 8c3u: none before its round-250 checkpoint. 8cjg: none yet.</dd>
       </dl>
+      <a class="jump" href="#s3">Go to part 4</a>
     </div>
   </div>
 </section>
 
-<section id="matrix">
-  <h2>Run status, cell by cell</h2>
+<div class="partlabel">Status</div>
+
+<details class="sec" id="matrix" open data-start="open">
+<summary><h2>Run status, cell by cell</h2><span class="hint">open</span></summary>
+<div class="secbody">
   <p class="prose muted small">Round reached by each cell. A cell counts as running when its occupancy file changed in the last 30 minutes. Reweighted results exist only up to the last checkpoint, which is written every 250 rounds. The badge under the round is the sampler recorded in the newest checkpoint manifest of the cell (the integrator, with align and η when the manifest has them); an amber badge means the cell's checkpoints disagree.</p>
   <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="matrixset"></div></div></div>
   <p class="small muted" id="matrixnote"></p>
   <div class="scroll"><table id="matrixtable"></table></div>
   <div class="key" id="matrixkey"></div>
-</section>
+</div>
+</details>
 
-<section id="lambda">
-  <h2>Offload to Lambda</h2>
-  <p class="prose muted small" id="lamnote"></p>
-  <h3>Hosts</h3>
-  <p class="prose muted small" id="lamhostnote"></p>
-  <div class="scroll"><table id="lamhosts"></table></div>
-  <h3>Cells</h3>
-  <div class="scroll"><table id="lamtable"></table></div>
-</section>
-
-<section id="config">
-  <h2>Run configuration</h2>
-  <p class="prose muted small">Settings of each cell, read from the campaign YAML its newest Slurm job was launched with (the <code>YAML=</code> line of the job log), plus the launch settings in that log: rounds, walkers per round, model. A cell with no job log is shown with the YAML the naming rule gives it, and is marked. Long lists are shown as a count and a range, and a list of entries, such as the replica ladder, as one row per field. Keys are grouped by how they vary within the cells in view: the same everywhere, fixed by the method, fixed by the target, or different from cell to cell.</p>
-  <div class="controls">
-    <div class="stack" style="gap:4px"><span class="seglabel">Cells</span><div class="seg" id="cfgscope"></div></div>
-    <div class="stack" style="gap:4px"><span class="seglabel">Settings</span><div class="seg" id="cfggroup"></div></div>
-    <label class="small"><input type="checkbox" id="cfgstarted"> started cells only</label>
-  </div>
-  <div class="note warn" id="cfgwarn" hidden></div>
-  <p class="small muted" id="cfgnote"></p>
-  <div class="stack">
-    <h3>OPES and ladder settings at a glance</h3>
-    <div class="scroll"><table id="cfgopes"></table></div>
-    <h3 id="cfgh-common">Same in every cell</h3>
-    <div class="scroll"><table id="cfgcommon"></table></div>
-    <h3 id="cfgh-method">Set by the method</h3>
-    <p class="small muted">The same for every target under a given method.</p>
-    <div class="scroll"><table id="cfgmethod"></table></div>
-    <h3 id="cfgh-target">Set by the target</h3>
-    <p class="small muted">The same for every method on a given target.</p>
-    <div class="scroll"><table id="cfgtarget"></table></div>
-    <h3 id="cfgh-cell">Different from cell to cell</h3>
-    <p class="small muted">Varies within a method and within a target. Pick a setting to see its value in every cell.</p>
-    <div class="controls"><select class="axsel" id="cfgcellkey" aria-label="Setting"></select></div>
-    <div class="scroll"><table id="cfgcell"></table></div>
-    <h3>One cell, every setting</h3>
-    <div class="controls"><select class="axsel" id="cfgone" aria-label="Cell"></select></div>
-    <p class="small muted" id="cfgonenote"></p>
-    <div class="scroll"><table id="cfgonetable"></table></div>
-  </div>
-</section>
-
-<section id="fes">
-  <h2>Free-energy surfaces</h2>
+<details class="sec" id="fes" open data-start="open">
+<summary><h2>Free-energy surfaces</h2><span class="hint">open</span></summary>
+<div class="secbody">
   <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a target share axes and colour scale, so differences between methods are differences in the estimate.</p>
   <div class="figure">
     <div class="controls">
@@ -334,52 +328,70 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     <p>A composite cell runs a ladder of tilted rungs (r0 untempered; 112 to 128 rungs on the proteins, 20 on chignolin), each with its own bias. The default panel uses r0 alone. The selector pools rungs 0 to K, chosen with the slider, four ways. <strong>SNIS reweight</strong>: each sample weighted by its rung's bias as the sampler recorded it plus the path weight log W<sub>r</sub> back to γ = 1, weighted histogram; at K = 0 it is the default. <strong>MBAR reweight</strong>: MBAR over the rung states 0..K, every state's reduced potential log W<sub>k</sub> + a<sub>k</sub>βV<sub>k</sub> evaluated with that rung's own checkpointed kernels at every sample, weights to the γ = 1 base state. <strong>SNIS state</strong> and <strong>MBAR state</strong>: the deposit journal as a Gaussian mixture (one kernel per deposit, its own σ, integrated over each bin), heights the SNIS weights replayed against the checkpointed biases or the MBAR weights. The ESS/N chart shows why pooling more rungs can make an estimate worse: SNIS weights from hotter rungs span many orders of magnitude, while MBAR uses the overlap between neighbouring rungs. Surfaces come from each cell's newest checkpoint (every 250 rounds), with the campaign's burn-in per rung.</p>
   </div>
   <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on an 88 × 88 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only; the composite estimator selector replaces that default with an all-rung estimate (below). The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
-</section>
+</div>
+</details>
 
-<section id="rungs">
-  <h2>Tempered rungs: free energy and temperature</h2>
-  <p class="prose">A composite cell runs a ladder of rungs at rising temperature, with the untempered rung 0 at the bottom. The free-energy section carries every rung back to rung 0. Here each rung is shown as itself: its samples weighted by that rung's own bias only, so the surface is the distribution the model gives at that rung's temperature. Temperatures are relative to rung 0 and come from the thermometer, which reads each rung's noise statistics from the cell's checkpoint. Where AMARO energies exist, the configurational temperature ⟨|∇U|²⟩ / ⟨∇²U⟩ gives an absolute reading under that force field.</p>
-  <div class="figure">
-    <div class="controls">
-      <div class="stack" style="gap:4px"><span class="seglabel">Target</span><div class="seg" id="rg-targets"></div></div>
-      <div class="stack" style="gap:4px"><span class="seglabel">Cell</span><div class="seg" id="rg-method"></div></div>
-      <div class="stack" style="gap:4px;min-width:260px"><label for="rgk" class="seglabel">Rung</label><div class="rungrow"><input type="range" id="rgk" min="0" max="0" step="1" value="0"><span class="num" id="rgkval"></span></div></div>
-    </div>
-    <p class="small muted" id="rgnote"></p>
-    <div class="panels" id="rgpanels"></div>
-    <div class="legendbar"><div class="cbar"><span>0</span><i id="rgcbar"></i><span id="rgcbarhi">12 k<sub>B</sub>T</span></div><span>Colour scale and its maximum as in the free-energy section; grey bins lie above it.</span></div>
-    <div class="two">
-      <div class="stack">
-        <h3>Temperature of each rung</h3>
-        <svg class="chart" id="rgtchart" viewBox="0 0 560 300" role="img" aria-label="Temperature of each rung relative to rung 0"></svg>
-        <div class="key" id="rgtkey"></div>
-      </div>
-      <div class="stack">
-        <div class="margpair">
-          <div class="stack">
-            <h3 id="rgmargtitle">Free energy along the first variable, by rung</h3>
-            <svg class="chart" id="rgmarg" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the horizontal CV"></svg>
-          </div>
-          <div class="stack">
-            <h3 id="rgmargtitle2">Free energy along the second variable, by rung</h3>
-            <svg class="chart" id="rgmarg2" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the vertical CV"></svg>
-          </div>
-        </div>
-        <div class="key" id="rgmkey"></div>
-      </div>
+<div class="partlabel">Results</div>
+
+<details class="sec" id="acc" open data-start="closed">
+<summary><h2>1 · Accuracy against convergence</h2><span class="hint">Pareto front</span></summary>
+<div class="secbody">
+
+<p class="prose">Does biasing the sampler recover the same free energies as plain sampling, and for how much compute? Every cell of the Boltz-2 matrix is placed on two scales that do not depend on the system. <strong>Coverage</strong> is the share of the target's support, the bins that any cell of that target visited, that the cell has visited. <strong>Error</strong> is the free-energy error against the i.i.d. cell of the same target. <strong>Compute</strong> is in i.i.d.-round equivalents, so that cells of different targets can be pooled: each line is the median over targets and each band the interquartile range, drawn only where every target has run that far.</p>
+<div id="agn-missing" class="note warn" hidden>This copy of the page was built without the pooled coverage and error data (<code>outputs/analysis/convergence_agnostic</code> has no summaries).</div>
+<div class="figure" id="agn-body">
+  <div class="agnpanels">
+    <div class="panel"><div class="ttl">a · Coverage of the support</div><svg class="chart" id="agn-cov" viewBox="0 0 360 270" role="img" aria-label="Coverage of the support against compute, one line per method"></svg></div>
+    <div class="panel"><div class="ttl">b · Free-energy error</div><svg class="chart" id="agn-err" viewBox="0 0 360 270" role="img" aria-label="Free-energy error against compute, one line per method"></svg></div>
+    <div class="panel"><div class="ttl">c · Coverage against accuracy, with the Pareto front</div><svg class="chart" id="agn-par" viewBox="0 0 360 270" role="img" aria-label="Coverage gain over i.i.d. against accuracy relative to i.i.d. at one compute budget, with the Pareto front of the medians"></svg></div>
+  </div>
+  <div class="key" id="agn-key"></div>
+  <p class="small muted">Panels a and b: median over targets (line) and interquartile range (band); the dashed vertical line is the compute budget of panel c. Panel c: every cell at that budget against the i.i.d. cell of its own target, so that the spread between targets, which is shared by every method, drops out. The horizontal axis is the coverage gain over i.i.d.; the vertical axis is the accuracy, the i.i.d. error divided by the cell's, so 1 is as accurate as i.i.d. and better is up and to the right. Dots are single targets; diamonds are medians, with 25 to 75% (thick) and 10 to 90% (thin) ranges of the targets. The staircase through the medians that no other method beats on both axes is the Pareto front, and the shaded region is what it dominates. Hover a dot for its target.</p>
+  <ul class="prose" id="agn-read"></ul>
+  <p class="small muted" id="agn-prov"></p>
+</div>
+
+<details class="sec sub" id="s1" open data-start="open">
+<summary><h3>Detail: MAP2K1 free-energy difference and the convergence table of every cell</h3></summary>
+<div class="secbody">
+  <div class="two">
+    <div class="figure">
+      <h3>mek1: basin free-energy difference against compute</h3>
+      <div class="controls"><div class="seg" id="dfset"></div></div>
+      <p class="small muted" id="dfstatus"></p>
+      <svg class="chart" id="dfchart" viewBox="0 0 560 330" role="img" aria-label="Basin free-energy difference of mek1 against GPU-hours, one line per method"></svg>
+      <div class="key" id="dfkey"></div>
+      <p class="small muted">ΔF between the two basins of the ligand RMSD, split at the barrier. Bands are 68% round-block bootstrap intervals; they understate correlated error.</p>
     </div>
     <div class="stack">
-      <h3>AMARO configurational temperature by band of rungs</h3>
-      <svg class="chart" id="rgachart" viewBox="0 0 760 300" role="img" aria-label="Bootstrap distribution of the configurational temperature of each band of rungs"></svg>
-      <div class="key" id="rgakey"></div>
-      <p class="small muted" id="rganote"></p>
+      <h3>Findings</h3>
+      <ul class="prose" id="findings"></ul>
     </div>
   </div>
-  <p class="prose small muted">How this is made: each rung's samples after burn-in (40%), weighted by the rung's own recorded bias (scaled as the rung applied it), without the path weight that would carry them to rung 0; weighted histogram on the target's full-extent axes, F = −ln(p / p<sub>max</sub>). Thermometer: target temperature 1/β of the rung, the noise-shell temperature measured from the paths, and the harmonic theory for a soft (10 Å²) and a stiff (0.01 Å²) mode; under the tilt knob these differ because the tilt heats soft modes more. AMARO: coarse-grained protein potential (heavy atoms, ligands left out); the configurational temperature uses its force and a one-probe Hutchinson estimate of its Laplacian, pooled over bands of rungs since hot rungs hold one walker each; bootstrap over blocks of rounds.</p>
-</section>
+  <div class="stack">
+    <h3>Convergence table</h3>
+    <p class="prose small muted">ΔF is the basin difference on the first CV. Only mek1 has two basins. For the other targets the split is the weighted median of the reference method, so ΔF measures the departure from that reference and 0 means agreement. A cell is marked converged when ΔF drifts by less than 0.5 k<sub>B</sub>T over the last quarter of its rounds and the 1-D FES changes by less than 0.5 k<sub>B</sub>T RMS.</p>
+    <div class="controls"><div class="seg" id="tabset"></div></div>
+    <p class="small muted" id="tabstatus"></p>
+    <div class="scroll"><table id="convtable"></table></div>
+  </div>
+</div>
+</details>
 
-<section id="basins">
-  <h2>Structures behind the basins</h2>
+</div>
+</details>
+
+<details class="sec" id="cases" open data-start="closed">
+<summary><h2>2 · Case studies with Boltz-2</h2><span class="hint">six questions</span></summary>
+<div class="secbody">
+
+<p class="prose">Every target we probe with Boltz-2 is a case study in the sense of a biophysical question: does the model's ensemble contain a state that we know exists, and does the bias we chose reach it? A benchmark entry is a case only when a reference state or a mechanism gives the answer something to be measured against. EF-Tu belongs here with the rest: it is the cryptic-pocket and GTP-to-GDP switch case, and its nucleotide and ligand conditions are a case study of their own.</p>
+<div class="scroll"><table id="casetable"></table></div>
+<p class="small muted" id="casenote"></p>
+
+<details class="sec sub" id="basins" open data-start="open">
+<summary><h3>Structures behind the basins, target by target</h3></summary>
+<div class="secbody">
   <p class="prose">For each target, the basins of the pooled reweighted surface and the structures the samplers actually wrote there. Every checkpoint (250 rounds) saves the heavy atoms of all walkers; each saved structure is matched to its CV sample and placed in a basin. One representative per basin is drawn, and a random subset is scored with the AMBER ff14SB force field to show whether the model's structures are physically reasonable or clash.</p>
   <div class="figure">
     <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Target</span><div class="seg" id="btargets"></div></div></div>
@@ -424,10 +436,11 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     </div>
   </div>
   <p class="prose small muted">How this is made: the basin map pools the normalised reweighted histograms of every cell of the target, weighted by effective sample size, on a 44 × 44 grid with one bin of Gaussian smoothing. The grid spans what the samplers visited, so a basin the biased cells reached is on the map even where the model's weight is tiny. Basins are the catchments of its minima below 12 k<sub>B</sub>T; a minimum less than 1 k<sub>B</sub>T below its saddle is merged into its neighbour, and 1.5 k<sub>B</sub>T for a minimum above 6 k<sub>B</sub>T, where it rests on few samples. A structure's weight is the importance weight of its CV sample; inside a basin the weights of each cell are normalised to that cell's number of structures. The representative is the saved structure nearest the basin minimum, from the i.i.d. cell when it has one there. Coloured residues are those whose Cα lies more than 2 Å from the first basin's representative after an outlier-rejecting superposition, which settles on the part of the protein that does not move; the first basin is drawn behind in grey. The 3-D viewer draws the same superposed representatives from their saved coordinates (backbone atoms, the ligand and the residues within 4.5 Å of it, rounded to 0.01 Å); a target whose structure files are no longer on disk keeps its static renders.</p>
-</section>
-
-<section id="twosite">
-  <h2>Two pockets for one ligand: p38α with 4-FPP</h2>
+</div>
+</details>
+<details class="sec sub" id="twosite" open data-start="open">
+<summary><h3>Case: two pockets for one ligand, p38α with 4-FPP</h3></summary>
+<div class="secbody">
   <p class="prose">A test of whether the model can place one ligand in two well-separated pockets. The crystal structure 2P5A shows 4-FPP at the ATP site of p38α and at the lipid pocket of its C-lobe, 33 Å apart. Each run below counts where the model puts the ligand: within 3 Å RMSD of the ATP-site crystal pose, within 3 Å of the lipid-pocket crystal pose, or anywhere else.</p>
   <div class="figure">
     <div class="scroll"><table id="tstable"></table></div>
@@ -440,66 +453,119 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     </div>
   </div>
   <div class="prose stack" id="tsnotes"></div>
-</section>
+</div>
+</details>
 
-<section id="s1">
-  <h2>Study 1: what the numbers say so far</h2>
-  <div class="two">
-    <div class="figure">
-      <h3>mek1: basin free-energy difference against compute</h3>
-      <div class="controls"><div class="seg" id="dfset"></div></div>
-      <p class="small muted" id="dfstatus"></p>
-      <svg class="chart" id="dfchart" viewBox="0 0 560 330" role="img" aria-label="Basin free-energy difference of mek1 against GPU-hours, one line per method"></svg>
-      <div class="key" id="dfkey"></div>
-      <p class="small muted">ΔF between the two basins of the ligand RMSD, split at the barrier. Bands are 68% round-block bootstrap intervals; they understate correlated error.</p>
-    </div>
-    <div class="stack">
-      <h3>Findings</h3>
-      <ul class="prose" id="findings"></ul>
-    </div>
+</div>
+</details>
+
+<details class="sec" id="s2" open data-start="closed">
+<summary><h2>3 · Transferability of ConforNet</h2><span class="hint">homology distance</span></summary>
+<div class="secbody">
+
+<p class="prose"><strong>Hypothesis.</strong> A ConforNet steer is trained on one protein, PF0708, a DinF/MATE transporter. We test whether it transfers to other transporters in proportion to their homology to it: with the sequence distance <em>d</em> = 1 − identity to PF0708, the two-state occupancy should decay as <em>d</em> grows. The ladder runs from OCC_13226 (<em>d</em> = 0.04) and TSIB_1728 (0.14) to TM_1701 (0.42) on the trained fold, and on to mdfA and ptsG (<em>d</em> ≈ 0.69) on two other folds. For each reference state we ask whether a basin of the sampled surface lies within τ = 2.5 Å of it. The three DinF/MATE orthologs are scored against references templated on PF0708's own two states, so for them the test is agreement with PF0708's states; mdfA and ptsG have experimental crystal pairs.</p>
+<div id="cn-missing" class="note warn" hidden>This copy of the page was built without the ConforNet accuracy summary (<code>outputs/analysis/confornet_accuracy/accuracy.json</code>).</div>
+<div class="figure" id="cn-body">
+  <div class="cnpanels">
+    <div class="panel"><div class="ttl">a · RMSD of the nearest basin to each reference state</div><svg class="chart" id="cn-rmsd" viewBox="0 0 520 290" role="img" aria-label="RMSD of the basin nearest each reference state against sequence distance to PF0708"></svg></div>
+    <div class="panel"><div class="ttl">b · Population of that basin</div><svg class="chart" id="cn-pop" viewBox="0 0 520 290" role="img" aria-label="Population of the basin nearest each reference state against sequence distance to PF0708"></svg></div>
   </div>
-  <div class="stack">
-    <h3>Convergence table</h3>
-    <p class="prose small muted">ΔF is the basin difference on the first CV. Only mek1 has two basins. For the other targets the split is the weighted median of the reference method, so ΔF measures the departure from that reference and 0 means agreement. A cell is marked converged when ΔF drifts by less than 0.5 k<sub>B</sub>T over the last quarter of its rounds and the 1-D FES changes by less than 0.5 k<sub>B</sub>T RMS.</p>
-    <div class="controls"><div class="seg" id="tabset"></div></div>
-    <p class="small muted" id="tabstatus"></p>
-    <div class="scroll"><table id="convtable"></table></div>
-  </div>
-</section>
+  <div class="key" id="cn-key"></div>
+  <p class="small muted">Colour is the reference state, inward-facing (state 1) or outward-facing (state 2). A filled marker has an experimental reference and an open marker a templated one. A dash marks the closest sample of any cell. In panel b a cross means no basin lies within τ of that state. Sequence distance is 1 minus the identity to PF0708.</p>
+  <ul class="prose" id="cn-read"></ul>
+  <div class="scroll"><table id="cn-table"></table></div>
+  <p class="small muted" id="cn-prov"></p>
+</div>
+<div class="prose stack" id="s2text"></div>
 
-<section id="s2">
-  <h2>Study 2: ConforNet transfer</h2>
-  <div class="prose stack" id="s2text"></div>
-</section>
+</div>
+</details>
 
-<section id="s3">
-  <h2>Study 3: Runs N' Poses</h2>
+<details class="sec" id="s3" open data-start="closed">
+<summary><h2>4 · Beyond Runs N' Poses</h2><span class="hint">two-axis diagnosis</span></summary>
+<div class="secbody">
+
+<p class="prose"><strong>What Runs N' Poses leaves open.</strong> The benchmark scores a prediction by one number, the RMSD of the top-ranked pose to the crystal ligand, grouped by how similar the ligand and its pocket are to the training set. That says whether a model failed, not why. Here the benchmark is extended with the model's own landscape, read on two axes at once: the <em>similarity of a sampled pose to the training poses</em> (SuCOS-pocket, pocket coverage times shape-aligned SuCOS) and its <em>RMSD to the crystal pose</em>.</p>
+<p class="prose"><strong>A two-axis evaluation.</strong> On the plane of these two coordinates the reweighted landscape of a complex is a map of where the model puts probability. The crystal pose is a point on it: low RMSD, with a similarity that is whatever the training set gives it. Reading the map separates cases that one number cannot. If the crystal pose is a well, the model represents it, and a failure is a matter of ranking or sampling. If it is absent, the model does not express it. If the well sits at high similarity, the model may be reproducing a training neighbour; if it sits at low similarity, it is not. The three complexes below occupy different parts of this plane by construction: 8a3a, where every model succeeds; 8c3u, where every model fails; and 8cjg, a correct prediction in a pocket with no training neighbour.</p>
+
   <div class="prose stack" id="s3text"></div>
   <div class="controls"><div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="rnpset"></div></div></div>
   <p class="small muted" id="rnpstatus"></p>
   <div class="two" id="rnpfigs"></div>
   <p class="prose small muted">These histograms count walkers as logged every ten rounds. They are drawn under the bias and are not reweighted, so they show where the sampler has been, not the model's probabilities.</p>
-</section>
+</div>
+</details>
 
-<section id="temper">
-  <h2>One sampler for every arm</h2>
+<div class="partlabel">Methods and notes</div>
+
+<details class="sec" id="rungs" open data-start="closed">
+<summary><h2>Tempered rungs: free energy and temperature</h2></summary>
+<div class="secbody">
+  <p class="prose">A composite cell runs a ladder of rungs at rising temperature, with the untempered rung 0 at the bottom. The free-energy section carries every rung back to rung 0. Here each rung is shown as itself: its samples weighted by that rung's own bias only, so the surface is the distribution the model gives at that rung's temperature. Temperatures are relative to rung 0 and come from the thermometer, which reads each rung's noise statistics from the cell's checkpoint. Where AMARO energies exist, the configurational temperature ⟨|∇U|²⟩ / ⟨∇²U⟩ gives an absolute reading under that force field.</p>
+  <div class="figure">
+    <div class="controls">
+      <div class="stack" style="gap:4px"><span class="seglabel">Target</span><div class="seg" id="rg-targets"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">Cell</span><div class="seg" id="rg-method"></div></div>
+      <div class="stack" style="gap:4px;min-width:260px"><label for="rgk" class="seglabel">Rung</label><div class="rungrow"><input type="range" id="rgk" min="0" max="0" step="1" value="0"><span class="num" id="rgkval"></span></div></div>
+    </div>
+    <p class="small muted" id="rgnote"></p>
+    <div class="panels" id="rgpanels"></div>
+    <div class="legendbar"><div class="cbar"><span>0</span><i id="rgcbar"></i><span id="rgcbarhi">12 k<sub>B</sub>T</span></div><span>Colour scale and its maximum as in the free-energy section; grey bins lie above it.</span></div>
+    <div class="two">
+      <div class="stack">
+        <h3>Temperature of each rung</h3>
+        <svg class="chart" id="rgtchart" viewBox="0 0 560 300" role="img" aria-label="Temperature of each rung relative to rung 0"></svg>
+        <div class="key" id="rgtkey"></div>
+      </div>
+      <div class="stack">
+        <div class="margpair">
+          <div class="stack">
+            <h3 id="rgmargtitle">Free energy along the first variable, by rung</h3>
+            <svg class="chart" id="rgmarg" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the horizontal CV"></svg>
+          </div>
+          <div class="stack">
+            <h3 id="rgmargtitle2">Free energy along the second variable, by rung</h3>
+            <svg class="chart" id="rgmarg2" viewBox="0 0 560 300" role="img" aria-label="One-dimensional free energy of each shown rung along the vertical CV"></svg>
+          </div>
+        </div>
+        <div class="key" id="rgmkey"></div>
+      </div>
+    </div>
+    <div class="stack">
+      <h3>AMARO configurational temperature by band of rungs</h3>
+      <svg class="chart" id="rgachart" viewBox="0 0 760 300" role="img" aria-label="Bootstrap distribution of the configurational temperature of each band of rungs"></svg>
+      <div class="key" id="rgakey"></div>
+      <p class="small muted" id="rganote"></p>
+    </div>
+  </div>
+  <p class="prose small muted">How this is made: each rung's samples after burn-in (40%), weighted by the rung's own recorded bias (scaled as the rung applied it), without the path weight that would carry them to rung 0; weighted histogram on the target's full-extent axes, F = −ln(p / p<sub>max</sub>). Thermometer: target temperature 1/β of the rung, the noise-shell temperature measured from the paths, and the harmonic theory for a soft (10 Å²) and a stiff (0.01 Å²) mode; under the tilt knob these differ because the tilt heats soft modes more. AMARO: coarse-grained protein potential (heavy atoms, ligands left out); the configurational temperature uses its force and a one-probe Hutchinson estimate of its Laplacian, pooled over bands of rungs since hot rungs hold one walker each; bootstrap over blocks of rounds.</p>
+</div>
+</details>
+
+<details class="sec" id="temper" open data-start="closed">
+<summary><h2>One sampler for every arm</h2></summary>
+<div class="secbody">
   <div class="prose stack">
     <p>Every arm of both backends samples with AF3 Algorithm 18 (η = 1.5), the sampler shipped with Boltz-2 and OpenFold3, so the i.i.d. control and every biased or tempered arm draw from the same model distribution. Tempering by the step scale is impossible: η sits inside the update map and the last 46 steps inject no noise.</p>
     <p>A rung is tempered through the law of the injected noise only: either the noise scale (<code>beta_scale</code>, every harmonic mode at 1/β of the native variance) or a mean tilt along a direction that depends on the path prefix alone. The pilot chose <span class="num" id="pilotcount"></span>. Ladders are planned from the measured path quadratic, about 73 per coordinate.</p>
     <p class="small">Mathematics of the reverse-SDE tempering: <a href="https://claude.ai/artifact/HLMUQPBdHuXtRyDEH7Vsh6">Thermal Score Tempering</a>; the Algorithm 18 analysis: <a href="https://claude.ai/artifact/2jKzLKpQ5rE9f5PeXCFh3J">Step Scale and Path Weights</a>.</p>
   </div>
-</section>
+</div>
+</details>
 
-<section id="rmsd">
-  <h2>RMSD against the deposited structure</h2>
+<details class="sec" id="rmsd" open data-start="closed">
+<summary><h2>RMSD against the deposited structure</h2></summary>
+<div class="secbody">
   <div class="prose stack">
     <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. Output made with those definitions is not shown on this page; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
     <p>Every cell on this page (resubmitted at 15:08 on 30 Sep or later) reads every RMSD against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
   </div>
-</section>
+</div>
+</details>
 
-<section id="cvmaths">
-  <h2>The collective variables, as computed</h2>
+<details class="sec" id="cvmaths" open data-start="closed">
+<summary><h2>The collective variables, as computed</h2></summary>
+<div class="secbody">
   <div class="prose stack">
     <p>Every quantity below is evaluated on the sampler's own atom rows, batched over walkers on the GPU. Coordinates are in Å; the study stores distances and RMSDs in nm except the crystal-pose CVs, which stay in Å. A subscript set names the atoms a sum runs over.</p>
 
@@ -565,12 +631,63 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     <p><strong>Wrong pairing.</strong> The crystal builder paired receptor atoms by <code>label_seq_id</code> = live residue index. 1A9U's entity starts three residues before the sampled construct, so atom \(i\) was compared with atom \(i+3\) of the same chain; the sum ran over 66 % of the receptor (the rest unmatched) and read 22 Å of Cα RMSD for the crystal fold, and the 1a9u ligand reference built by the older holo path did not match the deposited SB2 atom names at all (5.6 Å between the two after a rigid fit). The fix chooses \(k\) per chain by residue-name agreement and refuses a chain nothing reproduces; all 2833 receptor atoms now resolve and the samples read 1.1 Å.</p>
     <p><strong>Whole-protein RMSD as a state coordinate.</strong> With \(M = A =\) everything, a segment of \(n\) atoms displaced by \(\Delta\) contributes at most \((n/N)\Delta^2\) to the mean square and also pulls the fit, so the reading is dominated by whatever moves most atoms — for Src, the SH3–SH2–kinase arrangement (22 Å between 2SRC and 1Y57), not the activation segment. Superposing on the rigid core and reading the moving element makes the CV \(\mathrm{RMSD}_{M\mid A}\) with \(A \cap M = \varnothing\): 7.9 Å between the two Src references on the segment, 0.6 Å and 7.8 Å for the i.i.d. samples, which now sit in the 2SRC state.</p>
   </div>
-</section>
+</div>
+</details>
 
-<section id="next">
-  <h2>What is missing, in order of risk</h2>
+<div class="partlabel">Bookkeeping</div>
+
+<details class="sec" id="config" open data-start="closed">
+<summary><h2>Run configuration</h2></summary>
+<div class="secbody">
+  <p class="prose muted small">Settings of each cell, read from the campaign YAML its newest Slurm job was launched with (the <code>YAML=</code> line of the job log), plus the launch settings in that log: rounds, walkers per round, model. A cell with no job log is shown with the YAML the naming rule gives it, and is marked. Long lists are shown as a count and a range, and a list of entries, such as the replica ladder, as one row per field. Keys are grouped by how they vary within the cells in view: the same everywhere, fixed by the method, fixed by the target, or different from cell to cell.</p>
+  <div class="controls">
+    <div class="stack" style="gap:4px"><span class="seglabel">Cells</span><div class="seg" id="cfgscope"></div></div>
+    <div class="stack" style="gap:4px"><span class="seglabel">Settings</span><div class="seg" id="cfggroup"></div></div>
+    <label class="small"><input type="checkbox" id="cfgstarted"> started cells only</label>
+  </div>
+  <div class="note warn" id="cfgwarn" hidden></div>
+  <p class="small muted" id="cfgnote"></p>
+  <div class="stack">
+    <h3>OPES and ladder settings at a glance</h3>
+    <div class="scroll"><table id="cfgopes"></table></div>
+    <h3 id="cfgh-common">Same in every cell</h3>
+    <div class="scroll"><table id="cfgcommon"></table></div>
+    <h3 id="cfgh-method">Set by the method</h3>
+    <p class="small muted">The same for every target under a given method.</p>
+    <div class="scroll"><table id="cfgmethod"></table></div>
+    <h3 id="cfgh-target">Set by the target</h3>
+    <p class="small muted">The same for every method on a given target.</p>
+    <div class="scroll"><table id="cfgtarget"></table></div>
+    <h3 id="cfgh-cell">Different from cell to cell</h3>
+    <p class="small muted">Varies within a method and within a target. Pick a setting to see its value in every cell.</p>
+    <div class="controls"><select class="axsel" id="cfgcellkey" aria-label="Setting"></select></div>
+    <div class="scroll"><table id="cfgcell"></table></div>
+    <h3>One cell, every setting</h3>
+    <div class="controls"><select class="axsel" id="cfgone" aria-label="Cell"></select></div>
+    <p class="small muted" id="cfgonenote"></p>
+    <div class="scroll"><table id="cfgonetable"></table></div>
+  </div>
+</div>
+</details>
+
+<details class="sec" id="lambda" open data-start="closed">
+<summary><h2>Offload to Lambda</h2></summary>
+<div class="secbody">
+  <p class="prose muted small" id="lamnote"></p>
+  <h3>Hosts</h3>
+  <p class="prose muted small" id="lamhostnote"></p>
+  <div class="scroll"><table id="lamhosts"></table></div>
+  <h3>Cells</h3>
+  <div class="scroll"><table id="lamtable"></table></div>
+</div>
+</details>
+
+<details class="sec" id="next" open data-start="closed">
+<summary><h2>What is missing, in order of risk</h2></summary>
+<div class="secbody">
   <div class="scroll"><table id="risktable"></table></div>
-</section>
+</div>
+</details>
 
 <footer>
   <div id="sources"></div>
@@ -2085,6 +2202,240 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
   }
   renderTab();
 
+  // ---------------------------------------------------------------- shared frame for the results figures
+  function axisFrame(svg, W, H, m, yticks, xticks, xlabel, ylabel) {
+    yticks.forEach(function (t) {
+      svg.appendChild(sv('line', { 'class': 'grid', x1: m.l, x2: W - m.r, y1: t[0], y2: t[0] }));
+      svg.appendChild(sv('text', { x: m.l - 6, y: t[0] + 4, 'text-anchor': 'end' }, t[1]));
+    });
+    xticks.forEach(function (t) {
+      svg.appendChild(sv('line', { 'class': 'ax', x1: t[0], x2: t[0], y1: H - m.b, y2: H - m.b + 4 }));
+      svg.appendChild(sv('text', { x: t[0], y: H - m.b + 16, 'text-anchor': 'middle' }, t[1]));
+    });
+    svg.appendChild(sv('line', { 'class': 'ax', x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b }));
+    svg.appendChild(sv('line', { 'class': 'ax', x1: m.l, x2: m.l, y1: m.t, y2: H - m.b }));
+    svg.appendChild(sv('text', { x: (m.l + W - m.r) / 2, y: H - 5, 'text-anchor': 'middle' }, xlabel));
+    var cy = (m.t + H - m.b) / 2;
+    svg.appendChild(sv('text', { x: 12, y: cy, 'text-anchor': 'middle', transform: 'rotate(-90 12 ' + cy + ')' }, ylabel));
+  }
+
+  // ---------------------------------------------------------------- part 1: coverage and accuracy, pooled over targets
+  function renderAgn() {
+    var A = D.agnostic;
+    if (!A || !A.curves || !A.curves.coverage) { $('agn-body').hidden = true; $('agn-missing').hidden = false; return; }
+    var tlabel = {}; (A.targets || []).forEach(function (t) { tlabel[t.key] = t.label; });
+    var W = 360, H = 270, m = { l: 48, r: 10, t: 10, b: 38 }, XLO = 3, XHI = 2000;
+    function lx(v) { return m.l + (Math.log(v) - Math.log(XLO)) / (Math.log(XHI) - Math.log(XLO)) * (W - m.l - m.r); }
+    var xt = [10, 30, 100, 300, 1000].map(function (v) { return [lx(v), String(v)]; });
+    function curvePanel(svg, key, ylo, yhi, isLog, yticks, ylabel) {
+      svg.textContent = '';
+      function ly(v) {
+        var a = isLog ? Math.log10(ylo) : ylo, b = isLog ? Math.log10(yhi) : yhi, c = isLog ? Math.log10(Math.min(yhi, Math.max(v, ylo))) : Math.min(yhi, Math.max(v, ylo));
+        return H - m.b - (c - a) / (b - a) * (H - m.t - m.b);
+      }
+      axisFrame(svg, W, H, m, yticks.map(function (v) { return [ly(v), String(v)]; }), xt, 'compute (i.i.d.-round equivalents)', ylabel);
+      svg.appendChild(sv('line', { x1: lx(A.budget), x2: lx(A.budget), y1: m.t, y2: H - m.b, stroke: 'var(--muted)', 'stroke-dasharray': '3 3', 'stroke-width': '1' }));
+      METHODS.forEach(function (mm) {
+        var c = (A.curves[key] || {})[mm]; if (!c || !c.x.length) return;
+        var col = 'var(' + MVAR[mm] + ')', up = [], dn = [], d = '';
+        c.x.forEach(function (xv, i) {
+          var X = lx(xv).toFixed(1);
+          up.push(X + ',' + ly(c.q3[i]).toFixed(1)); dn.unshift(X + ',' + ly(c.q1[i]).toFixed(1));
+          d += (i ? 'L' : 'M') + X + ' ' + ly(c.med[i]).toFixed(1) + ' ';
+        });
+        svg.appendChild(sv('polygon', { points: up.concat(dn).join(' '), fill: col, 'fill-opacity': '0.13', stroke: 'none' }));
+        var p = sv('path', { d: d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' });
+        if (mm === 'iid') p.setAttribute('stroke-dasharray', '6 4');
+        svg.appendChild(p);
+      });
+    }
+    curvePanel($('agn-cov'), 'coverage', 0, 1, false, [0, 0.25, 0.5, 0.75, 1], 'coverage of the support');
+    curvePanel($('agn-err'), 'err', 0.003, 8, true, [0.01, 0.1, 1], 'free-energy error (kBT)');
+
+    // c: every cell at the budget against the i.i.d. cell of its target; the front of the medians
+    var G = A.gain || {}, svg = $('agn-par'); svg.textContent = '';
+    var XL = -0.12, XH = 0.62, YLO = 0.015, YHI = 3.0;
+    function gx(v) { return m.l + (v - XL) / (XH - XL) * (W - m.l - m.r); }
+    function gy(v) { return H - m.b - (Math.log10(Math.min(YHI, Math.max(v, YLO))) - Math.log10(YLO)) / (Math.log10(YHI) - Math.log10(YLO)) * (H - m.t - m.b); }
+    axisFrame(svg, W, H, m, [0.03, 0.1, 0.3, 1, 3].map(function (v) { return [gy(v), String(v)]; }),
+      [0, 0.2, 0.4, 0.6].map(function (v) { return [gx(v), String(v)]; }), 'coverage gain over i.i.d.', 'accuracy vs i.i.d.');
+    svg.appendChild(sv('line', { x1: m.l, x2: W - m.r, y1: gy(1), y2: gy(1), stroke: 'var(--line)', 'stroke-dasharray': '2 3' }));
+    svg.appendChild(sv('line', { x1: gx(0), x2: gx(0), y1: m.t, y2: H - m.b, stroke: 'var(--line)', 'stroke-dasharray': '2 3' }));
+    var fr = (A.front || []).filter(function (k) { return G[k]; }).map(function (k) { return { g: G[k].gain, a: G[k].acc }; })
+      .sort(function (p, q) { return p.g - q.g; });
+    if (fr.length) {
+      var px = [XL], py = [fr[0].a];
+      fr.forEach(function (p, i) { px.push(p.g, p.g); py.push(p.a, i + 1 < fr.length ? fr[i + 1].a : YLO); });
+      var pts = px.map(function (v, i) { return gx(v).toFixed(1) + ',' + gy(py[i]).toFixed(1); });
+      svg.appendChild(sv('polygon', { points: pts.join(' ') + ' ' + gx(XL).toFixed(1) + ',' + gy(YLO).toFixed(1), fill: 'var(--muted)', 'fill-opacity': '0.10', stroke: 'none' }));
+      svg.appendChild(sv('polyline', { points: pts.join(' '), fill: 'none', stroke: 'var(--fg)', 'stroke-width': '1.4' }));
+    }
+    METHODS.forEach(function (mm) {
+      var g = G[mm]; if (!g) return;
+      var col = 'var(' + MVAR[mm] + ')';
+      (g.points || []).forEach(function (p) {
+        var c = sv('circle', { cx: gx(p[1]).toFixed(1), cy: gy(p[2]).toFixed(1), r: 2.6, fill: col, 'fill-opacity': '0.45' });
+        c.appendChild(sv('title', {}, MNAME[mm] + ', ' + (tlabel[p[0]] || p[0]) + ': coverage gain ' + fmt(p[1], 2) + ', accuracy ' + sig(p[2])));
+        svg.appendChild(c);
+      });
+      if (g.gq && g.aq) {
+        [[g.gq[0], g.gq[3], 1], [g.gq[1], g.gq[2], 3]].forEach(function (r) {
+          svg.appendChild(sv('line', { x1: gx(r[0]).toFixed(1), x2: gx(r[1]).toFixed(1), y1: gy(g.acc).toFixed(1), y2: gy(g.acc).toFixed(1), stroke: col, 'stroke-width': r[2] }));
+        });
+        [[g.aq[0], g.aq[3], 1], [g.aq[1], g.aq[2], 3]].forEach(function (r) {
+          svg.appendChild(sv('line', { x1: gx(g.gain).toFixed(1), x2: gx(g.gain).toFixed(1), y1: gy(r[0]).toFixed(1), y2: gy(r[1]).toFixed(1), stroke: col, 'stroke-width': r[2] }));
+        });
+      }
+      var cx = gx(g.gain), cy = gy(g.acc), dm = sv('polygon', {
+        points: [[cx, cy - 6], [cx + 6, cy], [cx, cy + 6], [cx - 6, cy]].map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' '),
+        fill: col, stroke: 'var(--fg)', 'stroke-width': '1'
+      });
+      dm.appendChild(sv('title', {}, MNAME[mm] + ': median over ' + g.n + ' targets, coverage gain ' + fmt(g.gain, 2) + ', accuracy ' + sig(g.acc)));
+      svg.appendChild(dm);
+    });
+    svg.appendChild(sv('text', { x: W - m.r - 2, y: m.t + 12, 'text-anchor': 'end' }, 'better ↗'));
+
+    keyFor($('agn-key'), METHODS);
+    var fk = el('span'), fl = sv('svg', { width: 22, height: 10, viewBox: '0 0 22 10' });
+    fl.appendChild(sv('polyline', { points: '0,8 11,8 11,2 22,2', fill: 'none', stroke: 'var(--fg)', 'stroke-width': '1.4' }));
+    fk.appendChild(fl); fk.appendChild(document.createTextNode('Pareto front of the medians')); $('agn-key').appendChild(fk);
+
+    var rd = $('agn-read'); rd.textContent = '';
+    var nameOf = function (k) { return MNAME[k] || k; };
+    rd.appendChild(el('li', null, 'At ' + A.budget + ' i.i.d.-round equivalents the Pareto front of the medians is ' + (A.front || []).map(nameOf).join(', ') + '.'));
+    METHODS.forEach(function (mm) {
+      var g = G[mm]; if (!g || mm === 'iid') return;
+      rd.appendChild(el('li', null, nameOf(mm) + ': median coverage gain ' + (g.gain >= 0 ? '+' : '') + fmt(g.gain, 2) + ' over i.i.d. at ' + sig(g.acc) + ' of its accuracy, across ' + g.n + ' targets; '
+        + ((A.front || []).indexOf(mm) >= 0 ? 'on the front.' : 'another method beats it on both axes.')));
+    });
+    var names = (A.targets || []).map(function (t) { return t.label + (t.stale ? ' (' + t.updated + ')' : ''); });
+    var stale = (A.targets || []).filter(function (t) { return t.stale; });
+    $('agn-prov').textContent = 'Targets pooled: ' + names.join(', ') + '. Summaries from outputs/analysis/convergence_agnostic'
+      + (stale.length ? '; the ' + stale.length + ' dated above are older than the rest and will be replaced when the paper-refresh job has run.' : '.');
+  }
+  renderAgn();
+
+  // ---------------------------------------------------------------- part 2: the case table
+  var CASES = [
+    { t: 'chignolin', name: 'Chignolin', ref: 'folded and unfolded hairpin, from molecular dynamics',
+      q: 'Does every enhanced-sampling estimator agree with plain sampling where plain sampling can converge? This is the control: a disagreement here is a fault of the estimator, not of the model.' },
+    { t: 'mek1', name: 'MAP2K1 with FZC', ref: 'crystal pose, PDB 7XLP',
+      q: "Is the model's ensemble one memorised pose or a landscape? Which alternative ligand poses exist around the crystal pose, and do the methods agree on their free energy?" },
+    { t: '1a9u', name: 'p38α with SB203580', ref: 'three wells in ligand RMSD in the molecular-dynamics reference',
+      q: "Does the model's own landscape keep the multimodality that molecular dynamics sees, or does it collapse onto one pose?" },
+    { t: 'kinase', name: 'Src kinase', ref: 'DFG-in 2SRC and DFG-out 1Y57, 7.9 Å apart on the αC helix and activation segment',
+      q: 'Does the model represent conformational selection between two catalytically distinct states, or only one of them?' },
+    { t: 'cryptic', name: 'EF-Tu', extra: 'eftu_switch',
+      now: 'On the full-extent surfaces (19 Oct, Free-energy surfaces with Range set to Full extent) every method shows three regions along the RMSD to apo: the compact form near 0.17 nm, a half-open region near 0.6 to 0.7 nm at 8 to 12 kBT, and the open form beyond 1.1 nm (10 kBT in the i.i.d. cell, 18 to 27 kBT in the biased cells). The pooled basin map in the explorer below lists two basins today.',
+ ref: 'compact GTP-like form 1EXM, open GDP form 1TUI, aurodox-bound 1HA3',
+      q: 'Does the model open the cryptic aurodox pocket and follow the GTP-to-GDP switch, from the compact form through a half-open form to the open one? In the nucleotide and ligand conditions (apo, GNP, GDP, ternary with tRNA, aurodox), does its distribution respond to the ligand in the physical direction?' },
+    { t: 'p38_gg5', name: 'p38α with 4-FPP', ref: 'two sites of one protein, PDB 2P5A, 33 Å apart',
+      q: 'Can the model hold one ligand in two well-separated pockets, and what decides which one it takes?' }
+  ];
+  function tallyLabels(labels) {
+    var n = {}; labels.forEach(function (l) { n[l] = (n[l] || 0) + 1; });
+    return Object.keys(n).map(function (k) { return n[k] + ' ' + k; }).join('; ');
+  }
+  function renderCases() {
+    var t = $('casetable'); if (!t) return; t.textContent = '';
+    var hr = el('tr'); ['Case', 'Reference states', 'Biophysical question', 'Cells'].forEach(function (h) { hr.appendChild(el('th', null, h)); });
+    var th = el('thead'); th.appendChild(hr); t.appendChild(th);
+    var tb = el('tbody');
+    CASES.forEach(function (c) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, c.name)); tr.appendChild(el('td', null, c.ref));
+      var qd = el('td'); qd.appendChild(el('div', null, c.q)); if (c.now) qd.appendChild(el('div', { 'class': 'small muted' }, c.now)); tr.appendChild(qd);
+      var st = METHODS.map(function (m) { return stateOf(c.t + '/' + m, FOCUS).label; });
+      var cell = el('td'); cell.appendChild(el('div', null, tallyLabels(st)));
+      if (c.extra && D.cells[c.extra]) {
+        var u = D.cells[c.extra], L = { running: 'running', queue: 'queued', requeue: 'requeued', done: 'done', early: 'stopped early', stopped: 'stopped', none: 'not started' };
+        var ls = Object.keys(u).map(function (k) { return L[u[k].state] || (u[k].exists ? 'started' : 'not started'); });
+        cell.appendChild(el('div', { 'class': 'small muted' }, 'Switch study, ' + ls.length + ' cells: ' + tallyLabels(ls)));
+      }
+      tr.appendChild(cell); tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    $('casenote').textContent = 'Cells are those of the matrix in the main run set; the p38α row counts the 4-FPP cells where they exist. Open a target in the explorer below for its basins, structures and notes, and the reason it is in the study.';
+  }
+  renderCases();
+
+  // ---------------------------------------------------------------- part 3: ConforNet transfer against sequence distance
+  function renderCn() {
+    var C = D.cn_transfer;
+    if (!C || !C.targets || !C.targets.length) { $('cn-body').hidden = true; $('cn-missing').hidden = false; return; }
+    var T = C.targets, W = 520, H = 290, COL = { 1: 'var(--b2)', 2: 'var(--b1)' };
+    var OFF = { mdfA: -0.012, ptsG: 0.012 };
+    var m = { l: 52, r: 12, t: 62, b: 40 };
+    function X(d) { return m.l + (d + 0.04) / 0.78 * (W - m.l - m.r); }
+    var xt = [0, 0.2, 0.4, 0.6].map(function (v) { return [X(v), String(v)]; });
+    var s1 = $('cn-rmsd'); s1.textContent = '';
+    function Y(v) { return H - m.b - Math.min(v, 11) / 11 * (H - m.t - m.b); }
+    s1.appendChild(sv('rect', { x: m.l, y: Y(C.tau_A), width: W - m.l - m.r, height: (H - m.b) - Y(C.tau_A), fill: 'var(--accent-soft)', 'fill-opacity': '0.7', stroke: 'none' }));
+    axisFrame(s1, W, H, m, [0, 2, 4, 6, 8, 10].map(function (v) { return [Y(v), String(v)]; }), xt, 'sequence distance to PF0708, d = 1 − identity', 'RMSD to reference state (Å)');
+    s1.appendChild(sv('line', { x1: m.l, x2: W - m.r, y1: Y(C.tau_A), y2: Y(C.tau_A), stroke: 'var(--accent)', 'stroke-dasharray': '5 3', 'stroke-width': '1' }));
+    s1.appendChild(sv('text', { x: W - m.r - 2, y: Y(C.tau_A) - 4, 'text-anchor': 'end' }, 'τ = ' + C.tau_A + ' Å'));
+    var s2 = $('cn-pop'); s2.textContent = '';
+    var PLO = 5e-6, PHI = 2;
+    function P(v) { return H - m.b - (Math.log10(Math.max(v, PLO)) - Math.log10(PLO)) / (Math.log10(PHI) - Math.log10(PLO)) * (H - m.t - m.b); }
+    var PT = [[1e-5, '10⁻⁵'], [1e-4, '10⁻⁴'], [1e-3, '10⁻³'], [1e-2, '10⁻²'], [1e-1, '10⁻¹'], [1, '1']];
+    axisFrame(s2, W, H, m, PT.map(function (q) { return [P(q[0]), q[1]]; }),
+      xt, 'sequence distance to PF0708, d = 1 − identity', 'population of that basin');
+    T.forEach(function (t) {
+      var x0 = X(t.d + (OFF[t.key] || 0));
+      var lab = sv('text', { x: x0 + 4, y: m.t - 6, transform: 'rotate(-90 ' + (x0 + 4) + ' ' + (m.t - 6) + ')', 'text-anchor': 'start' }, t.key);
+      s1.appendChild(lab); s2.appendChild(sv('text', { x: x0 + 4, y: m.t - 6, transform: 'rotate(-90 ' + (x0 + 4) + ' ' + (m.t - 6) + ')', 'text-anchor': 'start' }, t.key));
+      ['1', '2'].forEach(function (s) {
+        var r = t.states[s], x = x0 + (s === '1' ? -5 : 5), col = COL[s];
+        s1.appendChild(sv('line', { x1: x, x2: x, y1: Y(r.closest_sample_A), y2: Y(r.basin_A), stroke: col, 'stroke-opacity': '0.6', 'stroke-width': '1' }));
+        s1.appendChild(sv('line', { x1: x - 3, x2: x + 3, y1: Y(r.closest_sample_A), y2: Y(r.closest_sample_A), stroke: col, 'stroke-width': '1.5' }));
+        var c = sv('circle', { cx: x, cy: Y(r.basin_A), r: 4.2, fill: t.templated ? 'var(--surface)' : col, stroke: col, 'stroke-width': '1.5' });
+        c.appendChild(sv('title', {}, t.key + ', state ' + s + ': nearest basin ' + fmt(r.basin_A, 1) + ' Å, closest sample ' + fmt(r.closest_sample_A, 1) + ' Å'));
+        s1.appendChild(c);
+        if (r.hit) {
+          var c2 = sv('circle', { cx: x, cy: P(r.pop), r: 4.2, fill: t.templated ? 'var(--surface)' : col, stroke: col, 'stroke-width': '1.5' });
+          c2.appendChild(sv('title', {}, t.key + ', state ' + s + ': basin population ' + r.pop.toPrecision(2)));
+          s2.appendChild(c2);
+        } else {
+          var yy = P(r.pop), g = sv('g', {});
+          g.appendChild(sv('line', { x1: x - 3.5, x2: x + 3.5, y1: yy - 3.5, y2: yy + 3.5, stroke: col, 'stroke-width': '1.6' }));
+          g.appendChild(sv('line', { x1: x - 3.5, x2: x + 3.5, y1: yy + 3.5, y2: yy - 3.5, stroke: col, 'stroke-width': '1.6' }));
+          g.appendChild(sv('title', {}, t.key + ', state ' + s + ': no basin within τ; nearest basin population ' + r.pop.toPrecision(2)));
+          s2.appendChild(g);
+        }
+      });
+    });
+    var key = $('cn-key'); key.textContent = '';
+    [['var(--b2)', 'state 1, inward-facing'], ['var(--b1)', 'state 2, outward-facing']].forEach(function (q) {
+      var s = el('span'), sw = el('span', { 'class': 'swatch' }); sw.style.background = q[0]; s.appendChild(sw); s.appendChild(document.createTextNode(q[1])); key.appendChild(s);
+    });
+    [['filled marker: experimental reference'], ['open marker: reference templated on PF0708'], ['dash: closest sample of any cell']].forEach(function (q) { key.appendChild(el('span', null, q[0])); });
+
+    var rd = $('cn-read'); rd.textContent = '';
+    function hits(s) { return T.filter(function (t) { return t.states[s].hit; }).map(function (t) { return t.key + ' (d = ' + fmt(t.d, 2) + ')'; }); }
+    [['1', 'inward-facing (state 1)'], ['2', 'outward-facing (state 2)']].forEach(function (q) {
+      var h = hits(q[0]);
+      rd.appendChild(el('li', null, 'A basin within τ of the ' + q[1] + ' reference: ' + (h.length ? h.join(', ') : 'none') + '.'));
+    });
+    var tb = $('cn-table'); tb.textContent = '';
+    var hr = el('tr'); ['Target', 'Identity', 'd', 'References', 'State 1: basin / closest sample (Å)', 'State 2: basin / closest sample (Å)', 'i.i.d. round'].forEach(function (h, i) { hr.appendChild(el('th', i === 1 || i === 2 || i === 6 ? { 'class': 'n' } : null, h)); });
+    var th = el('thead'); th.appendChild(hr); tb.appendChild(th);
+    var body = el('tbody');
+    T.forEach(function (t) {
+      var tr = el('tr');
+      tr.appendChild(el('td', null, t.key)); tr.appendChild(el('td', { 'class': 'n' }, (100 * t.identity).toFixed(1) + '%')); tr.appendChild(el('td', { 'class': 'n' }, fmt(t.d, 3)));
+      tr.appendChild(el('td', null, t.refs.join(' / ') + (t.templated ? ' (templated)' : '')));
+      ['1', '2'].forEach(function (s) {
+        var r = t.states[s];
+        tr.appendChild(el('td', { 'class': 'n ' + (r.hit ? 'hit' : 'miss') }, fmt(r.basin_A, 1) + ' / ' + fmt(r.closest_sample_A, 1) + (r.hit ? ' · within τ' : '')));
+      });
+      tr.appendChild(el('td', { 'class': 'n' }, t.iid_round === null ? '–' : String(t.iid_round)));
+      body.appendChild(tr);
+    });
+    tb.appendChild(body);
+    $('cn-prov').textContent = 'From outputs/analysis/confornet_accuracy/accuracy.json, last computed ' + C.updated + '; refreshed by the paper-refresh job. The nearest basin is the basin of the pooled map closest to each reference state.';
+  }
+  renderCn();
+
   // ---------------------------------------------------------------- study 2 / 3 text
   D.s2text.forEach(function (p) { $('s2text').appendChild(el('p', null, p)); });
   D.s3text.forEach(function (p) { $('s3text').appendChild(el('p', null, p)); });
@@ -2157,6 +2508,40 @@ code { font-family: var(--mono); font-size: 0.85em; background: var(--sunken); p
     D.risks.forEach(function (r) { var tr = el('tr'); r.forEach(function (c) { tr.appendChild(el('td', null, c)); }); tb.appendChild(tr); });
     t.appendChild(tb);
   })();
+  // ---------------------------------------------------------------- collapsible sections
+  // Every section is a <details>. All of them were open while the figures above were drawn (a closed one has no layout, so
+  // anything sized from the DOM would come out empty); now the ones marked data-start="closed" are folded.
+  (function () {
+    var secs = Array.prototype.slice.call(document.querySelectorAll('details.sec'));
+    function openUp(node) {
+      for (var n = node; n && n !== document.body; n = n.parentNode) {
+        if (n.tagName && String(n.tagName).toLowerCase() === 'details' && !n.open) n.open = true;
+      }
+    }
+    function reveal(hash) {
+      var id = String(hash || '').replace(/^#/, ''); if (!id) return;
+      var t = $(id); if (!t) return;
+      openUp(t); if (t.scrollIntoView) t.scrollIntoView();
+    }
+    secs.forEach(function (d) {
+      d.addEventListener('toggle', function () {
+        if (d.open) { try { window.dispatchEvent(new Event('resize')); } catch (e) { /* no resize listeners to wake */ } }
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('a.jump'), function (a) {
+      a.addEventListener('click', function (ev) {
+        ev.preventDefault(); var id = a.getAttribute('href'); reveal(id);
+        try { history.replaceState(null, '', id); } catch (e) { /* a sandboxed frame may refuse */ }
+      });
+    });
+    var ea = $('expandall'), ca = $('collapseall');
+    if (ea) ea.addEventListener('click', function () { secs.forEach(function (d) { d.open = true; }); });
+    if (ca) ca.addEventListener('click', function () { secs.forEach(function (d) { d.open = false; }); });
+    secs.forEach(function (d) { if (d.getAttribute('data-start') === 'closed') d.open = false; });
+    if (typeof location !== 'undefined' && location.hash) reveal(location.hash);
+    if (typeof window.addEventListener === 'function') window.addEventListener('hashchange', function () { reveal(location.hash); });
+  })();
+
   }
   var ext = D.fes_external;
   if (!ext) { start(); return; }

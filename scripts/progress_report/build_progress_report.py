@@ -279,6 +279,15 @@ def build(
     data["basins"] = _load_json(basins_path, {"targets": {}})
     # Two-site test (p38α with 4-FPP): built separately (twosite_page.py), included when present.
     data["twosite"] = _load_json(CODE_ROOT / "outputs/analysis/twosite/page.json", {"rows": []})
+    # Results parts 1 and 3: pooled coverage and accuracy of the Boltz-2 cells, and ConforNet transfer against sequence
+    # distance. Both read analysis outputs; a failure here leaves the part out of the page, it does not stop the build.
+    try:
+        from scripts.progress_report import result_blocks
+
+        data["agnostic"] = result_blocks.agnostic()
+        data["cn_transfer"] = result_blocks.cn_transfer()
+    except Exception as exc:  # noqa: BLE001
+        log(f"results blocks skipped: {exc!r}")
     # Why each target is in the study (shown above the basin notes).
     data["stories"] = _load_json(Path(__file__).with_name("target_stories.json"), {})
     # Campaign settings of every cell, from the YAML its newest job was launched with.
