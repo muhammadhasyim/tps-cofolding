@@ -88,6 +88,11 @@ def surface(t: str, m: str, T: dict, archived: list[str], iid_burnin: float | No
     so 0 keeps every draw); every other cell keeps its campaign burn-in."""
     from scripts.progress_report.convergence_basins import basin_free_energy_errors, basin_of, burnin_mask, load_rows
 
+    if m == "iid":
+        # No bias, so every estimator, normalisation and bias timing gives it the same uniform weights. Load it through
+        # the original path: the alternative one (any non-default option, bias timing pre included) returns weights
+        # already cut at the campaign's burn-in (-inf before it), which ``iid_burnin`` could not undo.
+        est_kw = {"estimator": "snis", "normalization": "pooled", "bias_timing": "post"}
     d = load_rows(t, m, cell_dir(t, m, archived), **est_kw)
     if d is None:
         return None
