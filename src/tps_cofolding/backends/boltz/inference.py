@@ -13,6 +13,8 @@ from typing import Any
 
 import torch
 
+from tps_cofolding.backends.boltz.glycans import install_glycan_parsing
+
 
 def _move_container_tensors_to_cpu(obj: Any) -> None:
     """Recursively replace CUDA tensors in mutable containers with CPU copies.
@@ -177,6 +179,7 @@ def run_boltz_prep_for_yaml(
     if not ready:
         if boltz_all_atom:
             _ensure_boltz_all_atom_env()
+        install_glycan_parsing()
         data_list = check_inputs(yaml_path)
         process_inputs(
             data=data_list,
@@ -399,6 +402,7 @@ def build_boltz_inference_session(
     if rank == 0 and need_preprocess:
         if boltz_all_atom:
             _ensure_boltz_all_atom_env()
+        install_glycan_parsing()
         data_list = check_inputs(yaml_path)
         if use_msa_server:
             import logging as _logging  # noqa: PLC0415
@@ -793,6 +797,7 @@ def build_boltz_inference_bundle_given_model(
     if rank == 0 and need_preprocess:
         if boltz_all_atom:
             _ensure_boltz_all_atom_env()
+        install_glycan_parsing()
         data_list = check_inputs(yaml_path)
         if use_msa_server:
             import logging as _logging  # noqa: PLC0415

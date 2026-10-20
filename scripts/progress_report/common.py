@@ -29,10 +29,16 @@ EXTRA_BOLTZ_TARGETS = ("p38_gg5", "p38_sb2_gg5", "p38_apo")
 #: The EF-Tu switch study (scripts/generate_eftu_switch_campaigns.py): EF-Tu alone and with GppNHp, GDP,
 #: Phe-tRNA or aurodox, all on the domain-swing plane; read through the ``eftu_switch`` run set.
 EFTU_SWITCH_TARGETS = ("eftu_apo", "eftu_gnp", "eftu_gdp", "eftu_ternary", "eftu_aurodox")
+#: The antibody studies (scripts/generate_antibody_campaigns.py): the rituximab Fv on its CDR-H3 states, the
+#: intact glycosylated IgG1 on the Fab-Fab-Fc hinge, and the NISTmAb Fv as a rigid-H3 control; read through the
+#: ``antibody`` run set. Only i.i.d., OPES Explore and composite Explore are run, and the IgG has no composite
+#: cell (its tilt ladder does not fit its walker count).
+ANTIBODY_TARGETS = ("rituximab_fv", "nistmab_fv", "rituximab_igg1")
 EXTRA_CAMPAIGNS = {
     **{t: f"data/campaigns/studies/twosite/oneopes_twosite_{t}_{{suffix}}.yaml" for t in ("p38_gg5", "p38_sb2_gg5", "p38_apo")},
     **{t: f"data/campaigns/studies/cryptic_swing/oneopes_{t}_{{suffix}}.yaml" for t in ("cryptic_swing", "cryptic_swing_s2")},
     **{t: f"data/campaigns/studies/eftu_switch/oneopes_{t}_{{suffix}}.yaml" for t in EFTU_SWITCH_TARGETS},
+    **{t: f"data/campaigns/studies/antibody/oneopes_{t}_{{suffix}}.yaml" for t in ANTIBODY_TARGETS},
 }
 TARGETS = BOLTZ_TARGETS + OF3P_TARGETS + EXTRA_BOLTZ_TARGETS
 RNP_CELLS = ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3")

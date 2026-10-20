@@ -18,6 +18,7 @@ from tps_cofolding.evaluation.tps.kernel import TPSForwardKernel
 from tps_cofolding.physics.bias.factory import BiasConfig, composite_cv_names_for_bias
 from tps_cofolding.physics.bias.cv_registry import (
     ReferenceStateTensors,
+    domain_cv_parts,
     is_rmsd_to_state_cv_name,
     make_gpu_cv_fn_from_specs,
     rmsd_to_state_from_cv_name,
@@ -1800,6 +1801,7 @@ def build_study_cv_fn_with_context(
             for state, spec in selection_specs.items()
         }
     funnel_kwargs = _funnel_factory_kwargs(study)
+    domain_kwargs = _domain_factory_kwargs(campaign_cfg, name_list, session)
     all_atom_topology = None
     if session is not None:
         bundle = getattr(session, "bundle", session)
@@ -1822,10 +1824,60 @@ def build_study_cv_fn_with_context(
         reference_state_atom_indices=reference_atom_indices,
         reference_state_selections=reference_state_selections,
         **funnel_kwargs,
+        **domain_kwargs,
         **pocket_plddt_kwargs,
         **session_cv_kwargs,
     )
     return cv_fn
+
+
+def domain_atom_indices_from_keys(
+    domains: Mapping[str, Any],
+    names: Sequence[str],
+    atom_keys: Sequence[tuple[str, int, str]],
+) -> dict[str, torch.Tensor]:
+    """Cα rows of each named domain; a domain is a list of ``{chain, residues: [first, last]}`` parts."""
+    out: dict[str, torch.Tensor] = {}
+    for name in names:
+        parts = domains.get(name) if isinstance(domains, Mapping) else None
+        if not parts:
+            raise ValueError(f"study.domains has no domain {name!r} (needed by a domain_* CV)")
+        rows = [
+            i
+            for i, (chain, resseq, atom) in enumerate(atom_keys)
+            if str(atom).upper() == "CA"
+            and any(
+                str(chain) == str(p["chain"]) and int(p["residues"][0]) <= int(resseq) <= int(p["residues"][1])
+                for p in parts
+            )
+        ]
+        if len(rows) < 3:
+            raise ValueError(f"study.domains[{name!r}] selects {len(rows)} Cα atoms of the live topology")
+        out[name] = torch.as_tensor(rows, dtype=torch.long)
+    return out
+
+
+def _domain_factory_kwargs(
+    campaign_cfg: dict[str, Any],
+    name_list: Sequence[str],
+    session: Any,
+) -> dict[str, Any]:
+    """``domain_atom_indices`` for ``domain_distance_*`` / ``domain_angle_*`` CVs, from ``study.domains``::
+
+        domains:
+          fab1: [{chain: A, residues: [1, 219]}, {chain: C, residues: [1, 213]}]
+          fc:   [{chain: A, residues: [241, 451]}, {chain: B, residues: [241, 451]}]
+
+    Residue numbers are live (per-chain resseq). Empty when the study names no domain CV.
+    """
+    names = sorted({d for n in name_list if (p := domain_cv_parts(str(n))) is not None for d in p[1]})
+    if not names:
+        return {}
+    if session is None:
+        raise ValueError("domain_* CVs need the kernel session's atom keys")
+    atom_keys = _atom_keys_from_kernel_session(session, campaign_cfg)
+    domains = _study_block(campaign_cfg).get("domains") or {}
+    return {"domain_atom_indices": domain_atom_indices_from_keys(domains, names, atom_keys)}
 
 
 def _session_cv_factory_kwargs(

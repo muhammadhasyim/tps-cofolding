@@ -18,6 +18,7 @@ _REPO = Path(__file__).resolve().parents[2]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
+from scripts.progress_report import assemble  # noqa: E402
 from scripts.progress_report import build_progress_report as bpr  # noqa: E402
 from scripts.progress_report import cell_state  # noqa: E402
 from scripts.progress_report.check_page import check  # noqa: E402
@@ -71,11 +72,14 @@ def _config(tmp_path: Path, extra_sets: list[dict] | None = None) -> Path:
 def test_shipped_config_lists_run_set_3_only():
     """The page reports run set 3 alone (user, 3 Oct); the earlier sets stay on disk and in run_sets_archived.json."""
     sets = load_run_sets(DEFAULT_RUN_SETS)
-    assert [s.key for s in sets] == ["af3", "af3_nofreeze", "af3_cn1", "eftu_switch"]
-    af3, _, cn1, eftu = sets
+    assert [s.key for s in sets] == ["af3", "af3_nofreeze", "af3_cn1", "eftu_switch", "antibody"]
+    af3, _, cn1, eftu, antibody = sets
     # the EF-Tu switch study (17 Oct 2026): five conditions, cells queued as ab_{target}_{method}
     assert eftu.targets == ("eftu_apo", "eftu_gnp", "eftu_gdp", "eftu_ternary", "eftu_aurodox")
     assert eftu.cell_job_pattern == "ab_{target}_{method}"
+    # the antibody studies (19 Oct 2026): the rituximab Fv and IgG1 plus the NISTmAb rigid-H3 control
+    assert antibody.targets == ("rituximab_fv", "nistmab_fv", "rituximab_igg1")
+    assert antibody.cell_job_pattern == "ab_{target}_{method}"
     # ConforNet network 1 (the pair's inward-facing steer) on the six ConforNet targets, queued as ab_{target}_{method}_cn1.
     assert cn1.targets == ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
     assert cn1.cell_job_pattern == "ab_{target}_{method}_cn1" and cn1.rnp_root is None
@@ -206,7 +210,12 @@ def test_build_page_with_fixture_and_not_started_sets(tmp_path):
     assert fix_cells["kinase/iid"]["state"] == "none"
     assert all(c["state"] == "none" for c in data["cells"]["later"].values())
     assert data["conv_status"] == {"fix": "skipped", "later": "not started"}
-    assert data["fes"] == {} and data["rnp"] == {}
+    # the per-cell surfaces live in a file the page fetches at load, not in the page itself
+    assert data["fes_external"] == assemble.CELLS_PAGE_FILE
+    cells = json.loads((out / assemble.CELLS_PAGE_FILE).read_text())
+    assert sorted(cells) == ["fes", "fes_comp"]
+    assert cells["fes"] == {} and not cells["fes_comp"].get("cells")
+    assert "fes" not in data and data["rnp"] == {}
     assert data["df_series"]["later"] == [] and data["summary"]["later"] == []
     # nothing quoting the missing sets survives
     assert data["findings"] == [] or all("current run" not in f for f in data["findings"])

@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 import torch
 
+from tps_cofolding.backends.boltz.glycans import install_glycan_parsing
+
 __all__ = [
     "DEFAULT_BOLTZ_CKPT_NAME",
     "DEFAULT_MSA_SERVER_URL",
@@ -124,6 +126,7 @@ def build_boltz_session(
 
     boltz_run_dir.mkdir(parents=True, exist_ok=True)
 
+    install_glycan_parsing()
     data_list = check_inputs(yaml_path)
     process_inputs(
         data=data_list,

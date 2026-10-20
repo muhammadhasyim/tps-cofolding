@@ -285,7 +285,7 @@ def validate_dump_cvs_known(
     study builder can evaluate (diagnostic only; not used for OPES bias).
     """
     from tps_cofolding.backends.boltz.cv_factory import SINGLE_CV_NAMES
-    from tps_cofolding.physics.bias.cv_registry import is_rmsd_to_state_cv_name
+    from tps_cofolding.physics.bias.cv_registry import is_domain_cv_name, is_rmsd_to_state_cv_name
     from tps_cofolding.physics.cv.xtal_pose import coded_xtal_code
 
     known = {str(c) for c in bias_cvs} | {str(c) for c in aux_names}
@@ -303,12 +303,15 @@ def validate_dump_cvs_known(
     unknown = [
         c
         for c in dump_cvs
-        if str(c) not in known and not is_rmsd_to_state_cv_name(str(c)) and coded_xtal_code(str(c)) is None
+        if str(c) not in known
+        and not is_rmsd_to_state_cv_name(str(c))
+        and not is_domain_cv_name(str(c))
+        and coded_xtal_code(str(c)) is None
     ]
     if unknown:
         raise ValueError(
             f"study.fes.dump_cvs has unknown CV name(s) {unknown}; "
-            f"known for this study: {sorted(known)} (plus rmsd_to_* )",
+            f"known for this study: {sorted(known)} (plus rmsd_to_* and domain_* )",
         )
 
 

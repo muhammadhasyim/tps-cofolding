@@ -104,6 +104,27 @@
         "eftu_gnp/iid": "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/logs/local/eftu_switch/wrap_eftu_gnp_iid.log"
       },
       "cell_job_pattern": "ab_{target}_{method}"
+    },
+    {
+      "key": "antibody",
+      "label": "Antibody studies (rituximab)",
+      "ablation_roots": [
+        "/scratch/mh7373/tps-cofolding/outputs/antibody_af3",
+        "outputs/antibody_af3"
+      ],
+      "rnp_root": null,
+      "sampler": "AF3 Algorithm 18 on Boltz-2",
+      "note": "Two studies on one antibody, each checked against published experiment. The rituximab Fv is biased on its CDR-H3 states (apo 4KAQ, CD20 peptide 2OSL, CD20 8VGN; the deposited states lie 1.9-2.6 A apart in H3 Ca RMSD). The intact glycosylated IgG1 is biased on the Fab-Fab distance and the Fab1-Fc-Fab2 angle, read against the single-molecule tomography distribution of an IgG1 (EMD-6099: angle peak 56.6 deg, over 90% between 40 and 72 deg) and the deposited solution SAXS curve of rituximab itself (SASDMX3). The NISTmAb Fv is the rigid-H3 control: its H3 is within 0.9 A across six deposited structures, so a sampler that invents loop flexibility shows up there. 4KAQ, 2OSL and the 2020 CD20 complexes predate Boltz-2's training cutoff, so the CDR-H3 study tests recovery and relative populations, not blind prediction; the solution data are not structural training data. Campaigns from scripts/generate_antibody_campaigns.py; the IgG has no composite cell (its tilt ladder does not fit its walker count).",
+      "targets": [
+        "rituximab_fv",
+        "nistmab_fv",
+        "rituximab_igg1"
+      ],
+      "log_dirs": [
+        "/scratch/mh7373/tps-cofolding/logs/slurm"
+      ],
+      "log_root": "/scratch/mh7373/tps-cofolding/outputs/antibody_af3",
+      "cell_job_pattern": "ab_{target}_{method}"
     }
   ]
 }

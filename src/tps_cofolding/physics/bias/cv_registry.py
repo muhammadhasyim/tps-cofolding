@@ -45,6 +45,11 @@ PARAMETERIZED_CV_TYPES: tuple[str, ...] = (
 )
 
 _RMSD_TO_STATE_PREFIX = "rmsd_to_"
+#: ``domain_distance_<a>_<b>`` / ``domain_angle_<a>_<b>_<c>``: prefix -> (CV type, number of domains).
+_DOMAIN_CV_PREFIXES: dict[str, tuple[str, int]] = {
+    "domain_distance_": ("domain_distance", 2),
+    "domain_angle_": ("domain_angle", 3),
+}
 _ANGSTROM_TO_NM = 0.1
 _NM_DISTANCE_CV_TYPES: frozenset[str] = frozenset(
     {
@@ -58,6 +63,7 @@ _NM_DISTANCE_CV_TYPES: frozenset[str] = frozenset(
         "ligand_rho",
         "end_to_end",
         "distance",
+        "domain_distance",
     },
 )
 
@@ -76,10 +82,31 @@ def rmsd_to_state_from_cv_name(name: str) -> str:
     return name[len(_RMSD_TO_STATE_PREFIX) :]
 
 
+def domain_cv_parts(name: str) -> tuple[str, tuple[str, ...]] | None:
+    """``("domain_distance", (a, b))`` or ``("domain_angle", (a, b, c))`` for a domain CV name, else None.
+
+    The domains are named in ``study.domains``; their names carry no underscore.
+    """
+    for prefix, (cv_type, n_domains) in _DOMAIN_CV_PREFIXES.items():
+        if name.startswith(prefix):
+            parts = tuple(name[len(prefix) :].split("_"))
+            if len(parts) == n_domains and all(parts):
+                return cv_type, parts
+    return None
+
+
+def is_domain_cv_name(name: str) -> bool:
+    """True for ``domain_distance_<a>_<b>`` and ``domain_angle_<a>_<b>_<c>``."""
+    return domain_cv_parts(name) is not None
+
+
 def _spec_type(spec: CVSpec) -> str:
     if isinstance(spec, str):
         if is_rmsd_to_state_cv_name(spec):
             return "rmsd_to_state"
+        parts = domain_cv_parts(spec)
+        if parts is not None:
+            return parts[0]
         return spec
     return str(spec["type"])
 
@@ -323,12 +350,45 @@ def build_cv(spec: CVSpec, **factory_kwargs: Any) -> Callable[[torch.Tensor], to
 
         return _rmsd_to_state
 
+    if cv_type in ("domain_distance", "domain_angle"):
+        # Cα centroids of named domains (``domain_atom_indices`` from ``study.domains``): the distance between
+        # two centroids (Å; nm after scaling), or the angle a-b-c at the middle centroid (degrees).
+        domains = domain_cv_parts(spec) if isinstance(spec, str) else (cv_type, tuple(spec["domains"]))
+        assert domains is not None
+        groups: Mapping[str, Any] = factory_kwargs.get("domain_atom_indices") or {}
+        missing = [d for d in domains[1] if d not in groups]
+        if missing:
+            raise ValueError(f"{spec_name(spec)}: study.domains defines no domain {missing}")
+        index = [torch.as_tensor(groups[d], dtype=torch.long).reshape(-1) for d in domains[1]]
+
+        def _centroids(coords: torch.Tensor) -> list[torch.Tensor]:
+            x = _coords_batch_3d(coords)
+            return [x[:, i.to(device=x.device), :].mean(dim=1) for i in index]
+
+        if cv_type == "domain_distance":
+
+            def _domain_distance(coords: torch.Tensor) -> torch.Tensor:
+                a, b = _centroids(coords)
+                return _maybe_squeeze_cv(torch.linalg.norm(a - b, dim=-1), coords)
+
+            return _domain_distance
+
+        def _domain_angle(coords: torch.Tensor) -> torch.Tensor:
+            a, b, c = _centroids(coords)
+            u, v = a - b, c - b
+            cos = (u * v).sum(dim=-1) / (torch.linalg.norm(u, dim=-1) * torch.linalg.norm(v, dim=-1)).clamp(min=1e-12)
+            return _maybe_squeeze_cv(torch.rad2deg(torch.arccos(cos.clamp(-1.0, 1.0))), coords)
+
+        return _domain_angle
+
     from tps_cofolding.backends.boltz.cv_factory import make_cv_function  # noqa: PLC0415
 
     cv_kwargs = {
         k: v
         for k, v in factory_kwargs.items()
-        if k not in {"reference_states", "reference_state_atom_indices", "reference_state_selections"}
+        if k not in {
+            "reference_states", "reference_state_atom_indices", "reference_state_selections", "domain_atom_indices",
+        }
     }
     return make_cv_function(cv_type, **cv_kwargs)
 
@@ -519,6 +579,8 @@ __all__ = [
     "build_cv",
     "build_multi_cv",
     "cv_names",
+    "domain_cv_parts",
+    "is_domain_cv_name",
     "is_rmsd_to_state_cv_name",
     "make_gpu_cv_fn_from_specs",
     "rmsd_to_state_from_cv_name",
