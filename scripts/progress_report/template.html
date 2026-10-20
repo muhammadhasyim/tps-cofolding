@@ -1,4 +1,4 @@
-<title>Co-folding Sampling Progress</title>
+<!--for:full,boltz--><title>Co-folding Sampling Progress</title><!--/for--><!--for:confornet--><title>ConforNet Transfer Progress</title><!--/for-->
 <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, chtml: { scale: 0.95 } };</script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-chtml.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
@@ -195,8 +195,9 @@ td.miss { color: var(--muted); }
 
 <header class="top">
   <div class="eyebrow">Progress report · snapshot <span id="snap"></span></div>
-  <h1>Enhanced sampling of co-folding models: where the study stands</h1>
-  <p class="prose muted">The results of the paper come in four parts: accuracy against convergence, case studies with Boltz-2, the transferability of ConforNet, and a two-axis reading of Runs N' Poses. This page lists what each part has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p>
+  <!--for:full--><h1>Enhanced sampling of co-folding models: where the study stands</h1><p class="prose muted">The results of the paper come in four parts: accuracy against convergence, case studies with Boltz-2, the transferability of ConforNet, and a two-axis reading of Runs N' Poses. This page lists what each part has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p><!--/for-->
+  <!--for:boltz--><h1>Enhanced sampling of co-folding models: where the study stands</h1><p class="prose muted">The results of the paper come in three parts: accuracy against convergence, case studies with Boltz-2, and a two-axis reading of Runs N' Poses. This page lists what each part has produced so far, shows the free-energy surfaces that exist today, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p><!--/for-->
+  <!--for:confornet--><h1>ConforNet transfer: where the study stands</h1><p class="prose muted">This page follows one question: does a ConforNet steer trained on one transporter, PF0708, give both conformational states of other transporters, and does the loss follow homology? It lists what the ConforNet cells have produced so far, shows their free-energy surfaces and the structures behind the basins, and says what is still missing. All numbers are preliminary: most cells are still running. Every cell shown here samples with AF3 Algorithm 18, and the status matrix shows the sampler each cell's checkpoints record. Runs made before 30 Sep with other samplers are not shown.</p><!--/for-->
 </header>
 <section>
   <div class="stand" id="stand"></div>
@@ -204,9 +205,9 @@ td.miss { color: var(--muted); }
 </section>
 
 
-<section id="studies">
+<!--for:full,boltz--><section id="studies">
   <div class="eyebrow">How this page is organised</div>
-  <p class="prose small muted">Run status and the free-energy surfaces come first and are open. The results follow in four parts, each closed until opened; the method notes and bookkeeping come last. Every section can be folded, and the buttons below open or close them all.</p>
+  <p class="prose small muted">Run status and the free-energy surfaces come first and are open. The results follow in <!--for:full-->four<!--/for--><!--for:boltz-->three<!--/for--> parts, each closed until opened; the method notes and bookkeeping come last. Every section can be folded, and the buttons below open or close them all.</p>
   <div class="controls"><div class="seg"><button type="button" id="expandall">Open all sections</button><button type="button" id="collapseall">Close all sections</button></div></div>
   <div class="studies">
     <div class="study">
@@ -230,7 +231,7 @@ td.miss { color: var(--muted); }
       </dl>
       <a class="jump" href="#cases">Go to part 2</a>
     </div>
-    <div class="study">
+<!--for:full-->    <div class="study">
       <div class="eyebrow">Part 3</div>
       <h3>Transferability of ConforNet</h3>
       <p class="small">Does a steer trained on one transporter still give both conformational states on others, and does the loss follow homology? Six targets ordered by sequence distance to PF0708.</p>
@@ -243,8 +244,8 @@ td.miss { color: var(--muted); }
       </dl>
       <a class="jump" href="#s2">Go to part 3</a>
     </div>
-    <div class="study">
-      <div class="eyebrow">Part 4</div>
+<!--/for-->    <div class="study">
+      <div class="eyebrow"><!--for:full-->Part 4<!--/for--><!--for:boltz-->Part 3<!--/for--></div>
       <h3>Beyond Runs N' Poses</h3>
       <p class="small">A two-axis reading of a co-folding model's landscape, similarity to training poses against ligand RMSD, to diagnose why a complex fails or succeeds. Three complexes released after the training cutoff.</p>
       <dl>
@@ -252,10 +253,14 @@ td.miss { color: var(--muted); }
         <dt>State</dt><dd id="s3state"></dd>
         <dt>Samplers</dt><dd id="s3samplers"></dd>
       </dl>
-      <a class="jump" href="#s3">Go to part 4</a>
+      <a class="jump" href="#s3">Go to part <!--for:full-->4<!--/for--><!--for:boltz-->3<!--/for--></a>
     </div>
   </div>
-</section>
+</section><!--/for-->
+<!--for:confornet--><section id="studies">
+  <p class="prose small muted">Run status and the free-energy surfaces come first and are open, then the transfer result and the structures behind the basins, then the method notes and bookkeeping. Every section can be folded, and the buttons below open or close them all.</p>
+  <div class="controls"><div class="seg"><button type="button" id="expandall">Open all sections</button><button type="button" id="collapseall">Close all sections</button></div></div>
+</section><!--/for-->
 
 <div class="partlabel">Status</div>
 
@@ -273,13 +278,13 @@ td.miss { color: var(--muted); }
 <details class="sec" id="fes" open data-start="open">
 <summary><h2>Free-energy surfaces</h2><span class="hint">open</span></summary>
 <div class="secbody">
-  <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a case share the colour scale, so differences between methods are differences in the estimate. A case is one chip; a case that needs several kinds of system, p38α with or without a ligand and EF-Tu with its nucleotide and ligand conditions, lists them as systems and can be compared on one method. A ConforNet target shows both networks of the steer, on one frame whose axes reach the two reference states.</p>
+  <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a case share the colour scale, so differences between methods are differences in the estimate. A case is one chip.<!--for:full,boltz--> A case that needs several kinds of system, p38α with or without a ligand and EF-Tu with its nucleotide and ligand conditions, lists them as systems and can be compared on one method.<!--/for--><!--for:full,confornet--> A ConforNet target shows both networks of the steer, network 0 (outward-facing) and network 1 (inward-facing), on one frame whose axes reach the two reference states.<!--/for--></p>
   <div class="figure">
     <div class="controls">
-      <div class="stack" style="gap:4px"><span class="seglabel">Boltz-2 cases</span><div class="seg" id="tg-boltz"></div></div>
-      <div class="stack" style="gap:4px"><span class="seglabel">OpenFold3 ConforNet cases</span><div class="seg" id="tg-of3p"></div></div>
-      <div class="stack" style="gap:4px"><span class="seglabel">Runs N' Poses</span><div class="seg" id="tg-rnp"></div></div>
-      <div class="stack" style="gap:4px" id="sysctl" hidden><span class="seglabel">System</span><div class="seg" id="syssel"></div></div>
+<!--for:full,boltz-->      <div class="stack" style="gap:4px"><span class="seglabel">Boltz-2 cases</span><div class="seg" id="tg-boltz"></div></div>
+<!--/for--><!--for:full,confornet-->      <div class="stack" style="gap:4px"><span class="seglabel">OpenFold3 ConforNet cases</span><div class="seg" id="tg-of3p"></div></div>
+<!--/for--><!--for:full,boltz-->      <div class="stack" style="gap:4px"><span class="seglabel">Runs N' Poses</span><div class="seg" id="tg-rnp"></div></div>
+<!--/for-->      <div class="stack" style="gap:4px" id="sysctl" hidden><span class="seglabel">System</span><div class="seg" id="syssel"></div></div>
       <div class="stack" style="gap:4px" id="cmpctl" hidden><span class="seglabel">View</span><div class="seg" id="viewsel"></div></div>
       <div class="stack" style="gap:4px" id="cmpmctl" hidden><span class="seglabel">Method compared</span><div class="seg" id="cmpmethod"></div></div>
       <div class="stack" style="gap:4px;min-width:240px"><label for="fmax" class="seglabel">Colour scale maximum</label><div class="rungrow"><input type="range" id="fmax" min="12" max="110" step="1" value="12"><span class="num" id="fmaxval">12 kBT</span></div></div>
@@ -332,7 +337,7 @@ td.miss { color: var(--muted); }
   </div>
   <div class="prose stack small" id="compexplain">
     <h3>Composite cells: the MBAR estimate and the rung cut</h3>
-    <p>A composite cell runs a ladder of tilted rungs (r0 untempered; 112 to 128 rungs on the proteins, 20 on chignolin), each with its own bias. The two estimators pool rungs 0 to K, chosen with the slider, and carry every sample back to the untempered state γ = 1. <strong>MBAR reweight</strong>: MBAR over the rung states 0..K, every state's reduced potential log W<sub>k</sub> + a<sub>k</sub>βV<sub>k</sub> evaluated with that rung's own checkpointed kernels at every sample, weights to the γ = 1 base state, then a weighted histogram. <strong>MBAR state</strong>: the deposit journal as a Gaussian mixture (one kernel per deposit, its own σ, integrated over each bin), with the MBAR weights as heights. The ESS/N chart shows why pooling more rungs can make an estimate worse, and why MBAR is used: it works from the overlap between neighbouring rungs, where simple self-normalised weights from hotter rungs span many orders of magnitude. Surfaces come from each cell's newest checkpoint (every 250 rounds), with the campaign's burn-in per rung.</p>
+    <p>A composite cell runs a ladder of tilted rungs (r0 untempered<!--for:full,boltz-->; 112 to 128 rungs on the proteins, 20 on chignolin<!--/for-->), each with its own bias. The two estimators pool rungs 0 to K, chosen with the slider, and carry every sample back to the untempered state γ = 1. <strong>MBAR reweight</strong>: MBAR over the rung states 0..K, every state's reduced potential log W<sub>k</sub> + a<sub>k</sub>βV<sub>k</sub> evaluated with that rung's own checkpointed kernels at every sample, weights to the γ = 1 base state, then a weighted histogram. <strong>MBAR state</strong>: the deposit journal as a Gaussian mixture (one kernel per deposit, its own σ, integrated over each bin), with the MBAR weights as heights. The ESS/N chart shows why pooling more rungs can make an estimate worse, and why MBAR is used: it works from the overlap between neighbouring rungs, where simple self-normalised weights from hotter rungs span many orders of magnitude. Surfaces come from each cell's newest checkpoint (every 250 rounds), with the campaign's burn-in per rung.</p>
   </div>
   <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on an 88 × 88 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only; the composite cells of the matrix are drawn with the all-rung MBAR estimate chosen by the estimator selector (below). The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
 </div>
@@ -340,63 +345,7 @@ td.miss { color: var(--muted); }
 
 <div class="partlabel">Results</div>
 
-<details class="sec" id="acc" open data-start="closed">
-<summary><h2>1 · Accuracy against convergence</h2><span class="hint">Pareto front</span></summary>
-<div class="secbody">
-
-<p class="prose">Does biasing the sampler recover the same free energies as plain sampling, and for how much compute? Every cell of the Boltz-2 matrix is placed on two scales that do not depend on the system. <strong>Coverage</strong> is the share of the target's support, the bins that any cell of that target visited, that the cell has visited. <strong>Error</strong> is the free-energy error against the i.i.d. cell of the same target. <strong>Compute</strong> is in i.i.d.-round equivalents, so that cells of different targets can be pooled: each line is the median over targets and each band the interquartile range. A solid line is drawn where every target of the method has run that far; the dotted continuation is the median over the five or more targets that have run further, so its set of targets is smaller and it can step where a target drops out.</p>
-<div id="agn-missing" class="note warn" hidden>This copy of the page was built without the pooled coverage and error data (<code>outputs/analysis/convergence_agnostic</code> has no summaries).</div>
-<div class="figure" id="agn-body">
-  <div class="agnpanels">
-    <div class="panel"><div class="ttl">a · Coverage of the support</div><svg class="chart" id="agn-cov" viewBox="0 0 360 270" role="img" aria-label="Coverage of the support against compute, one line per method"></svg></div>
-    <div class="panel"><div class="ttl">b · Free-energy error</div><svg class="chart" id="agn-err" viewBox="0 0 360 270" role="img" aria-label="Free-energy error against compute, one line per method"></svg></div>
-    <div class="panel"><div class="ttl">c · Coverage against accuracy, with the Pareto front</div><svg class="chart" id="agn-par" viewBox="0 0 360 270" role="img" aria-label="Coverage gain over i.i.d. against accuracy relative to i.i.d. at one compute budget, with the Pareto front of the medians"></svg></div>
-  </div>
-  <div class="key" id="agn-key"></div>
-  <p class="small muted">Panels a and b: median over targets (line) and interquartile range (band), solid where every target has run that far and dotted beyond; the dashed vertical line is the compute budget of panel c. Panel c: every cell at that budget against the i.i.d. cell of its own target, so that the spread between targets, which is shared by every method, drops out. The horizontal axis is the coverage gain over i.i.d.; the vertical axis is the accuracy, the i.i.d. error divided by the cell's, so 1 is as accurate as i.i.d. and better is up and to the right. Dots are single targets; diamonds are medians, with 25 to 75% (thick) and 10 to 90% (thin) ranges of the targets. The staircase through the medians that no other method beats on both axes is the Pareto front, and the shaded region is what it dominates. Hover a dot for its target.</p>
-  <ul class="prose" id="agn-read"></ul>
-  <p class="small muted" id="agn-prov"></p>
-</div>
-
-<details class="sec sub" id="s1" open data-start="open">
-<summary><h3>Detail: MAP2K1 free-energy difference and the convergence table of every cell</h3></summary>
-<div class="secbody">
-  <div class="two">
-    <div class="figure">
-      <h3>mek1: basin free-energy difference against compute</h3>
-      <div class="controls"><div class="seg" id="dfset"></div></div>
-      <p class="small muted" id="dfstatus"></p>
-      <svg class="chart" id="dfchart" viewBox="0 0 560 330" role="img" aria-label="Basin free-energy difference of mek1 against GPU-hours, one line per method"></svg>
-      <div class="key" id="dfkey"></div>
-      <p class="small muted">ΔF between the two basins of the ligand RMSD, split at the barrier. Bands are 68% round-block bootstrap intervals; they understate correlated error.</p>
-    </div>
-    <div class="stack">
-      <h3>Findings</h3>
-      <ul class="prose" id="findings"></ul>
-    </div>
-  </div>
-  <div class="stack">
-    <h3>Convergence table</h3>
-    <p class="prose small muted">ΔF is the basin difference on the first CV. Only mek1 has two basins. For the other targets the split is the weighted median of the reference method, so ΔF measures the departure from that reference and 0 means agreement. A cell is marked converged when ΔF drifts by less than 0.5 k<sub>B</sub>T over the last quarter of its rounds and the 1-D FES changes by less than 0.5 k<sub>B</sub>T RMS.</p>
-    <div class="controls"><div class="seg" id="tabset"></div></div>
-    <p class="small muted" id="tabstatus"></p>
-    <div class="scroll"><table id="convtable"></table></div>
-  </div>
-</div>
-</details>
-
-</div>
-</details>
-
-<details class="sec" id="cases" open data-start="closed">
-<summary><h2>2 · Case studies with Boltz-2</h2><span class="hint">six questions</span></summary>
-<div class="secbody">
-
-<p class="prose">Every target we probe with Boltz-2 is a case study in the sense of a biophysical question: does the model's ensemble contain a state that we know exists, and does the bias we chose reach it? A benchmark entry is a case only when a reference state or a mechanism gives the answer something to be measured against. EF-Tu belongs here with the rest: it is the cryptic-pocket and GTP-to-GDP switch case, and its nucleotide and ligand conditions are a case study of their own.</p>
-<div class="scroll"><table id="casetable"></table></div>
-<p class="small muted" id="casenote"></p>
-
-<details class="sec sub" id="basins" open data-start="open">
+<!--block:basins--><details class="sec sub" id="basins" open data-start="open">
 <summary><h3>Structures behind the basins, target by target</h3></summary>
 <div class="secbody">
   <p class="prose">For each target, the basins of the pooled reweighted surface and the structures the samplers actually wrote there. Every checkpoint (250 rounds) saves the heavy atoms of all walkers; each saved structure is matched to its CV sample and placed in a basin. One representative per basin is drawn, and a random subset is scored with the AMBER ff14SB force field to show whether the model's structures are physically reasonable or clash.</p>
@@ -444,7 +393,64 @@ td.miss { color: var(--muted); }
   </div>
   <p class="prose small muted">How this is made: the basin map pools the normalised reweighted histograms of every cell of the target, weighted by effective sample size, on a 44 × 44 grid with one bin of Gaussian smoothing. The grid spans what the samplers visited, so a basin the biased cells reached is on the map even where the model's weight is tiny. Basins are the catchments of its minima below 12 k<sub>B</sub>T; a minimum less than 1 k<sub>B</sub>T below its saddle is merged into its neighbour, and 1.5 k<sub>B</sub>T for a minimum above 6 k<sub>B</sub>T, where it rests on few samples. A structure's weight is the importance weight of its CV sample; inside a basin the weights of each cell are normalised to that cell's number of structures. The representative is the saved structure nearest the basin minimum, from the i.i.d. cell when it has one there. Coloured residues are those whose Cα lies more than 2 Å from the first basin's representative after an outlier-rejecting superposition, which settles on the part of the protein that does not move; the first basin is drawn behind in grey. The 3-D viewer draws the same superposed representatives from their saved coordinates (backbone atoms, the ligand and the residues within 4.5 Å of it, rounded to 0.01 Å); a target whose structure files are no longer on disk keeps its static renders.</p>
 </div>
+</details><!--/block:basins-->
+<!--for:full,boltz--><details class="sec" id="acc" open data-start="closed">
+<summary><h2>1 · Accuracy against convergence</h2><span class="hint">Pareto front</span></summary>
+<div class="secbody">
+
+<p class="prose">Does biasing the sampler recover the same free energies as plain sampling, and for how much compute? Every cell of the Boltz-2 matrix is placed on two scales that do not depend on the system. <strong>Coverage</strong> is the share of the target's support, the bins that any cell of that target visited, that the cell has visited. <strong>Error</strong> is the free-energy error against the i.i.d. cell of the same target. <strong>Compute</strong> is in i.i.d.-round equivalents, so that cells of different targets can be pooled: each line is the median over targets and each band the interquartile range. A solid line is drawn where every target of the method has run that far; the dotted continuation is the median over the five or more targets that have run further, so its set of targets is smaller and it can step where a target drops out.</p>
+<div id="agn-missing" class="note warn" hidden>This copy of the page was built without the pooled coverage and error data (<code>outputs/analysis/convergence_agnostic</code> has no summaries).</div>
+<div class="figure" id="agn-body">
+  <div class="agnpanels">
+    <div class="panel"><div class="ttl">a · Coverage of the support</div><svg class="chart" id="agn-cov" viewBox="0 0 360 270" role="img" aria-label="Coverage of the support against compute, one line per method"></svg></div>
+    <div class="panel"><div class="ttl">b · Free-energy error</div><svg class="chart" id="agn-err" viewBox="0 0 360 270" role="img" aria-label="Free-energy error against compute, one line per method"></svg></div>
+    <div class="panel"><div class="ttl">c · Coverage against accuracy, with the Pareto front</div><svg class="chart" id="agn-par" viewBox="0 0 360 270" role="img" aria-label="Coverage gain over i.i.d. against accuracy relative to i.i.d. at one compute budget, with the Pareto front of the medians"></svg></div>
+  </div>
+  <div class="key" id="agn-key"></div>
+  <p class="small muted">Panels a and b: median over targets (line) and interquartile range (band), solid where every target has run that far and dotted beyond; the dashed vertical line is the compute budget of panel c. Panel c: every cell at that budget against the i.i.d. cell of its own target, so that the spread between targets, which is shared by every method, drops out. The horizontal axis is the coverage gain over i.i.d.; the vertical axis is the accuracy, the i.i.d. error divided by the cell's, so 1 is as accurate as i.i.d. and better is up and to the right. Dots are single targets; diamonds are medians, with 25 to 75% (thick) and 10 to 90% (thin) ranges of the targets. The staircase through the medians that no other method beats on both axes is the Pareto front, and the shaded region is what it dominates. Hover a dot for its target.</p>
+  <ul class="prose" id="agn-read"></ul>
+  <p class="small muted" id="agn-prov"></p>
+</div>
+
+<details class="sec sub" id="s1" open data-start="open">
+<summary><h3>Detail: MAP2K1 free-energy difference and the convergence table of every cell</h3></summary>
+<div class="secbody">
+  <div class="two">
+    <div class="figure">
+      <h3>mek1: basin free-energy difference against compute</h3>
+      <div class="controls"><div class="seg" id="dfset"></div></div>
+      <p class="small muted" id="dfstatus"></p>
+      <svg class="chart" id="dfchart" viewBox="0 0 560 330" role="img" aria-label="Basin free-energy difference of mek1 against GPU-hours, one line per method"></svg>
+      <div class="key" id="dfkey"></div>
+      <p class="small muted">ΔF between the two basins of the ligand RMSD, split at the barrier. Bands are 68% round-block bootstrap intervals; they understate correlated error.</p>
+    </div>
+    <div class="stack">
+      <h3>Findings</h3>
+      <ul class="prose" id="findings"></ul>
+    </div>
+  </div>
+  <div class="stack">
+    <h3>Convergence table</h3>
+    <p class="prose small muted">ΔF is the basin difference on the first CV. Only mek1 has two basins. For the other targets the split is the weighted median of the reference method, so ΔF measures the departure from that reference and 0 means agreement. A cell is marked converged when ΔF drifts by less than 0.5 k<sub>B</sub>T over the last quarter of its rounds and the 1-D FES changes by less than 0.5 k<sub>B</sub>T RMS.</p>
+    <div class="controls"><div class="seg" id="tabset"></div></div>
+    <p class="small muted" id="tabstatus"></p>
+    <div class="scroll"><table id="convtable"></table></div>
+  </div>
+</div>
 </details>
+
+</div>
+</details><!--/for-->
+
+<!--for:full,boltz--><details class="sec" id="cases" open data-start="closed">
+<summary><h2>2 · Case studies with Boltz-2</h2><span class="hint">six questions</span></summary>
+<div class="secbody">
+
+<p class="prose">Every target we probe with Boltz-2 is a case study in the sense of a biophysical question: does the model's ensemble contain a state that we know exists, and does the bias we chose reach it? A benchmark entry is a case only when a reference state or a mechanism gives the answer something to be measured against. EF-Tu belongs here with the rest: it is the cryptic-pocket and GTP-to-GDP switch case, and its nucleotide and ligand conditions are a case study of their own.</p>
+<div class="scroll"><table id="casetable"></table></div>
+<p class="small muted" id="casenote"></p>
+
+<!--slot:basins:full,boltz-->
 <details class="sec sub" id="twosite" open data-start="open">
 <summary><h3>Case: two pockets for one ligand, p38α with 4-FPP</h3></summary>
 <div class="secbody">
@@ -464,10 +470,10 @@ td.miss { color: var(--muted); }
 </details>
 
 </div>
-</details>
+</details><!--/for-->
 
-<details class="sec" id="s2" open data-start="closed">
-<summary><h2>3 · Transferability of ConforNet</h2><span class="hint">homology distance</span></summary>
+<!--for:full,confornet--><details class="sec" id="s2" open data-start="<!--for:confornet-->open<!--/for--><!--for:full,boltz-->closed<!--/for-->">
+<summary><h2><!--for:full-->3 · <!--/for-->Transferability of ConforNet</h2><span class="hint">homology distance</span></summary>
 <div class="secbody">
 
 <p class="prose"><strong>Hypothesis.</strong> A ConforNet steer is trained on one protein, PF0708, a DinF/MATE transporter. We test whether it transfers to other transporters in proportion to their homology to it: with the sequence distance <em>d</em> = 1 − identity to PF0708, the two-state occupancy should decay as <em>d</em> grows. The ladder runs from OCC_13226 (<em>d</em> = 0.04) and TSIB_1728 (0.14) to TM_1701 (0.42) on the trained fold, and on to mdfA and ptsG (<em>d</em> ≈ 0.69) on two other folds. For each reference state we ask whether a basin of the sampled surface lies within τ = 2.5 Å of it. The three DinF/MATE orthologs are scored against references templated on PF0708's own two states, so for them the test is agreement with PF0708's states; mdfA and ptsG have experimental crystal pairs.</p>
@@ -483,13 +489,13 @@ td.miss { color: var(--muted); }
   <div class="scroll"><table id="cn-table"></table></div>
   <p class="small muted" id="cn-prov"></p>
 </div>
-<div class="prose stack" id="s2text"></div>
+<!--slot:basins:confornet--><div class="prose stack" id="s2text"></div>
 
 </div>
-</details>
+</details><!--/for-->
 
-<details class="sec" id="s3" open data-start="closed">
-<summary><h2>4 · Beyond Runs N' Poses</h2><span class="hint">two-axis diagnosis</span></summary>
+<!--for:full,boltz--><details class="sec" id="s3" open data-start="closed">
+<summary><h2><!--for:full-->4<!--/for--><!--for:boltz-->3<!--/for--> · Beyond Runs N' Poses</h2><span class="hint">two-axis diagnosis</span></summary>
 <div class="secbody">
 
 <p class="prose"><strong>What Runs N' Poses leaves open.</strong> The benchmark scores a prediction by one number, the RMSD of the top-ranked pose to the crystal ligand, grouped by how similar the ligand and its pocket are to the training set. That says whether a model failed, not why. Here the benchmark is extended with the model's own landscape, read on two axes at once: the <em>similarity of a sampled pose to the training poses</em> (SuCOS-pocket, pocket coverage times shape-aligned SuCOS) and its <em>RMSD to the crystal pose</em>.</p>
@@ -501,7 +507,7 @@ td.miss { color: var(--muted); }
   <div class="two" id="rnpfigs"></div>
   <p class="prose small muted">These histograms count walkers as logged every ten rounds. They are drawn under the bias and are not reweighted, so they show where the sampler has been, not the model's probabilities.</p>
 </div>
-</details>
+</details><!--/for-->
 
 <div class="partlabel">Methods and notes</div>
 
@@ -560,17 +566,17 @@ td.miss { color: var(--muted); }
 </div>
 </details>
 
-<details class="sec" id="rmsd" open data-start="closed">
+<!--for:full,boltz--><details class="sec" id="rmsd" open data-start="closed">
 <summary><h2>RMSD against the deposited structure</h2></summary>
 <div class="secbody">
   <div class="prose stack">
-    <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. Output made with those definitions is not shown on this page; chignolin, the six ConforNet targets and Runs N' Poses were unaffected.</p>
+    <p>An audit on 30 Sep found that the RMSD CVs of four Boltz-2 targets did not measure error to the crystal. <code>ligand_rmsd</code> superposed on every protein Cα including the residues the deposition does not resolve, which sit at the origin of the reference: on mek1 (36 of 348 Cα) this put the pocket 6.5 Å off and read 5.6 Å for a ligand that sits 0.5 Å from the crystal pose. <code>rmsd_to_&lt;state&gt;</code> masked such rows only above 5 % of the structure, so the kinase (31 rows) and cryptic-holo (92 rows) references kept them: 9.2 Å where the resolved atoms give 4.3 Å, 6.3 Å where they give 2.9 Å. The 1a9u ligand reference did not match the deposited SB2 by atom name. Output made with those definitions is not shown on this page; <!--for:full-->chignolin, the six ConforNet targets and Runs N' Poses were unaffected.<!--/for--><!--for:boltz-->chignolin and Runs N' Poses were unaffected.<!--/for--><!--for:confornet-->the six ConforNet targets were unaffected.<!--/for--></p>
     <p>Every cell on this page (resubmitted at 15:08 on 30 Sep or later) reads every RMSD against the deposited structure, superposed on the part that does not move: mek1 and 1a9u bias <code>ligand_rmsd_xtal</code> (binding-site backbone superposition, symmetry-corrected, the same definition as Runs N' Poses; i.i.d. samples read 0.55 Å and 1.1 Å), kinase superposes on the kinase-domain core and reads the αC helix and the DFG..APE activation segment (2SRC and 1Y57 differ by 7.9 Å there), cryptic superposes on the G domain and reads the Cα of the residues that line the aurodox site in 1HA3 (apo and holo differ by 5.2 Å; i.i.d. samples read 2.0 Å to apo and 6.0 Å to holo). Unresolved reference atoms never enter a superposition or a reading.</p>
   </div>
 </div>
-</details>
+</details><!--/for-->
 
-<details class="sec" id="cvmaths" open data-start="closed">
+<!--for:full,boltz--><details class="sec" id="cvmaths" open data-start="closed">
 <summary><h2>The collective variables, as computed</h2></summary>
 <div class="secbody">
   <div class="prose stack">
@@ -610,8 +616,8 @@ td.miss { color: var(--muted); }
     <ul class="small">
       <li><strong>kinase</strong> (Src; references 2SRC as <code>dfg_in</code>, 1Y57 as <code>dfg_out</code>): \(A\) = kinase-domain Cα of live residues 186–220, 241–320, 354–440 (the domain without the αC helix, the activation segment and the C-tail); \(M\) = Cα of 221–240 (αC) and 321–353 (DFG…APE). The two references differ by 7.9 Å on \(M\) and 1.5 Å on \(A\).</li>
       <li><strong>cryptic</strong> (EF-Tu; 1EXM apo, 1HA3 holo): \(A\) = G-domain Cα (live 6–198); \(M\) = Cα of the 30 residues with an atom within 5 Å of aurodox in 1HA3 chain B. Apo and holo differ by 5.2 Å on \(M\).</li>
-      <li><strong>ConforNet targets</strong> (<code>rmsd_to_state1/2</code>): plain Kabsch RMSD over the resolved atoms of each state's deposition; the transition is a whole-protein rearrangement, and the caches mask unresolved atoms.</li>
-      <li><strong>mek1</strong> <code>rmsd_to_bound</code> (dump): plain Kabsch RMSD of the whole complex against the 7XLP overlay, resolved atoms only.</li>
+<!--for:full,confornet-->      <li><strong>ConforNet targets</strong> (<code>rmsd_to_state1/2</code>): plain Kabsch RMSD over the resolved atoms of each state's deposition; the transition is a whole-protein rearrangement, and the caches mask unresolved atoms.</li>
+<!--/for-->      <li><strong>mek1</strong> <code>rmsd_to_bound</code> (dump): plain Kabsch RMSD of the whole complex against the 7XLP overlay, resolved atoms only.</li>
     </ul>
 
     <h3>Geometric CVs</h3>
@@ -639,7 +645,18 @@ td.miss { color: var(--muted); }
     <p><strong>Whole-protein RMSD as a state coordinate.</strong> With \(M = A =\) everything, a segment of \(n\) atoms displaced by \(\Delta\) contributes at most \((n/N)\Delta^2\) to the mean square and also pulls the fit, so the reading is dominated by whatever moves most atoms — for Src, the SH3–SH2–kinase arrangement (22 Å between 2SRC and 1Y57), not the activation segment. Superposing on the rigid core and reading the moving element makes the CV \(\mathrm{RMSD}_{M\mid A}\) with \(A \cap M = \varnothing\): 7.9 Å between the two Src references on the segment, 0.6 Å and 7.8 Å for the i.i.d. samples, which now sit in the 2SRC state.</p>
   </div>
 </div>
-</details>
+</details><!--/for-->
+<!--for:confornet--><details class="sec" id="cvmaths" open data-start="closed">
+<summary><h2>The collective variables, as computed</h2></summary>
+<div class="secbody">
+  <div class="prose stack">
+    <p>Both axes of every surface are RMSDs to the two deposited states, in nm: <code>rmsd_to_state1</code> to the inward-facing reference and <code>rmsd_to_state2</code> to the outward-facing reference. Each is the plain Kabsch RMSD over the heavy atoms that the deposition resolves, after superposing on those atoms; the caches mask unresolved atoms, because the two states differ by a whole-protein rearrangement. State 1 therefore sits at (0, <em>d</em>) and state 2 at (<em>d</em>, 0) on the plane, <em>d</em> being the RMSD between the two references (about 5.4 Å for PF0708).</p>
+    <p>PF0708 uses its own crystal pair (6FHZ and 3VVS). OCC_13226, TSIB_1728 and TM_1701 are scored against PF0708's coordinates threaded onto their sequences (templated references, open markers in the transfer figure). mdfA (6VS1 and 6GV1) and ptsG (6BVG and 5IWS) have experimental crystal pairs.</p>
+    <p>Sequence distance is <em>d</em> = 1 − identity to PF0708, the Needleman–Wunsch global identity. A state counts as reached when a basin of the pooled map lies within τ = 2.5 Å of it.</p>
+  </div>
+</div>
+</details><!--/for-->
+
 
 <div class="partlabel">Bookkeeping</div>
 
@@ -715,6 +732,9 @@ td.miss { color: var(--muted); }
   var BOLTZ = ['chignolin', 'mek1', '1a9u', 'kinase', 'cryptic', 'p38_gg5', 'p38_sb2_gg5', 'p38_apo'];
   var OF3P = ['PF0708', 'OCC_13226', 'TSIB_1728', 'TM_1701', 'mdfA', 'ptsG'];
   var RNP = ['rnp_8a3a_kyr', 'rnp_8c3u_t9c', 'rnp_8cjg_uv3'], RNPNAME = { rnp_8a3a_kyr: '8a3a / KYR', rnp_8c3u_t9c: '8c3u / T9C', rnp_8cjg_uv3: '8cjg / UV3' };
+  var KIND = (D.page || {}).kind || 'full';  // full, boltz or confornet (page_scope.py); the data already holds only this page's targets
+  if (KIND === 'boltz') OF3P = [];
+  if (KIND === 'confornet') { BOLTZ = []; RNP = []; }
   var SETS = D.sets, SETBY = {};
   SETS.forEach(function (s) { SETBY[s.key] = s; });
   function setName(k) { return SETBY[k] ? SETBY[k].label : k; }
@@ -722,7 +742,7 @@ td.miss { color: var(--muted); }
   var FOCUS = (STARTED[0] || SETS[0] || { key: 'af3' }).key;  // the set the headline tiles describe
   var LATEST = FOCUS;  // default selection of the set selectors: the main run set, not a twin set
   var NS = 'http://www.w3.org/2000/svg';
-  function $(id) { return document.getElementById(id); }
+  function $(id) { return document.getElementById(id) || document.createElement('div'); }  // an id of a block this page does not carry gives a detached element
   // One run set: its selectors carry no choice, so they are not shown.
   if (SETS.filter(function (x) { return x.has_rnp; }).length < 2) { var r0 = $('rnpset'); if (r0 && r0.parentNode) r0.parentNode.style.display = 'none'; }
   // No run set carries Runs N' Poses cells: Study 3 and its explorer targets stay out of the page.
@@ -783,11 +803,15 @@ td.miss { color: var(--muted); }
   SETS.forEach(function (s) { if (s.key !== FOCUS) { fesArc += fesCount(s.key, BOLTZ); fesArcO += fesCount(s.key, OF3P); } });
 
   var stand = [
-    [String(runB + runO + D.rnp_running), 'cells running now', runB + ' Boltz-2, ' + runO + ' ConforNet' + (D.rnp_running ? ', ' + D.rnp_running + " Runs N' Poses" : '')],
+    [String(runB + runO + D.rnp_running), 'cells running now', (runB ? runB + ' Boltz-2' : '') + (runB && runO ? ', ' : '') + (runO ? runO + ' ConforNet' : '') + (D.rnp_running ? (runB || runO ? ', ' : '') + D.rnp_running + " Runs N' Poses" : '') || 'none running'],
     [String(fesCur) + ' / ' + 5 * BOLTZ.length, 'Boltz-2 cells with a reweighted FES', setName(FOCUS)],
     [fesScopeN + ' / 18', 'ConforNet cells with a FES in scope', 'i.i.d. cells are at rounds ' + D.of3p_round_range],
     [D.days_to_figures + ' days', 'to the figure date, 6 Oct', 'paper deadline about 9 Oct 2026']
-  ];
+  ].filter(function (s, i) { return KIND === 'full' || (KIND === 'boltz' ? (i === 0 || i === 1) : (i === 0 || i === 2)); });
+  if (KIND === 'confornet') {
+    var nets = SETS.filter(function (x) { return x.key === 'af3' || x.key === 'af3_cn1'; });
+    stand.push([String(nets.filter(function (x) { return x.started; }).length) + ' / 2', 'networks of the steer started', 'network 0 outward-facing, network 1 inward-facing']);
+  }
   stand.forEach(function (s) {
     var d = el('div');
     d.appendChild(el('span', { 'class': 'k' }, s[0]));
@@ -1116,7 +1140,7 @@ td.miss { color: var(--muted); }
   };
   OF3P.forEach(function (t) { CATS[t] = { label: t, systems: [{ t: t, label: t }] }; });
   RNP.forEach(function (t) { CATS[t] = { label: RNPNAME[t], systems: [{ t: t, label: RNPNAME[t] }] }; });
-  var CATLIST = { boltz: ['chignolin', 'mek1', 'p38', 'kinase', 'eftu'], of3p: OF3P, rnp: RNP };
+  var CATLIST = { boltz: KIND === 'confornet' ? [] : ['chignolin', 'mek1', 'p38', 'kinase', 'eftu'], of3p: OF3P, rnp: RNP };
   var cur = { cat: 'mek1', target: 'mek1', view: 'one', cmpm: 'iid', k: 2 };
   cur.cat = ['mek1'].concat(CATLIST.boltz, CATLIST.of3p, CATLIST.rnp).filter(function (c) { return CATS[c].systems.some(function (s) { return !!D.fes[s.t]; }); })[0] || 'mek1';
   cur.target = (CATS[cur.cat].systems.filter(function (s) { return !!D.fes[s.t]; })[0] || CATS[cur.cat].systems[0]).t;

@@ -175,6 +175,7 @@ def build(
     skip_convergence: bool = False,
     skip_fes: bool = False,
     skip_composite: bool = False,
+    page_kind: str = "full",
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     started = {rs.key: set_started(repo_root, rs) for rs in run_sets}
@@ -302,6 +303,14 @@ def build(
 
     data["config"] = campaign_config.build(repo_root, run_sets, log=log)
     # Full-extent surfaces go to a file of their own, loaded by the page on demand (artifact size limit).
+    # One build directory per page: a page of kind boltz or confornet keeps only its own targets and run sets in the page
+    # data and in the files published with it (fes_pairs.json, fes_rungs.json), so it must run on a copy of the caches.
+    from scripts.progress_report import page_scope
+
+    page_scope.scope(data, page_kind)
+    if page_kind != "full":
+        page_scope.scope_file(pairs_path, page_kind)
+        page_scope.scope_file(rungs_path, page_kind, nested="cells")
     full = assemble.split_full(data)
     (out_dir / assemble.FULL_PAGE_FILE).write_text(json.dumps(full, separators=(",", ":"), allow_nan=False))
     log(f"wrote {out_dir / assemble.FULL_PAGE_FILE} ({(out_dir / assemble.FULL_PAGE_FILE).stat().st_size} bytes)")
@@ -335,11 +344,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-composite", action="store_true",
                     help="reuse composite_fes.json (all-rung composite estimators by rung cut) from the out-dir")
     ap.add_argument("--sets", default=None, help="comma-separated run-set keys to build (default: all configured)")
+    ap.add_argument("--page", choices=["full", "boltz", "confornet"], default="full",
+                    help="page to build: everything (default), the Boltz-2 / Runs N' Poses page, or the ConforNet page. A scoped page "
+                         "filters the cache files of --out-dir in place, so --out-dir must be a copy that holds a .page_copy marker file")
     args = ap.parse_args(argv)
     only = [k for k in (args.sets or "").split(",") if k] or None
     run_sets = load_run_sets(args.run_sets, only)
+    if args.page != "full" and not (args.out_dir / ".page_copy").exists():
+        log(f"--page {args.page} filters the caches of --out-dir in place; copy them to a fresh directory, touch {args.out_dir}/.page_copy, and use that")
+        return 2
     t0 = time.time()
-    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite)
+    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite, args.page)
     log(f"done in {time.time() - t0:.0f} s; code from {CODE_ROOT}")
     return 0
 

@@ -25,6 +25,10 @@ def check(html_path: Path) -> list[str]:
         return problems + ["no page script"]
     js = scripts[-1]
     ids = set(re.findall(r'id="([^"]+)"', html))
+    # ids of blocks the template drops on this page (the other page's sections) are looked up by `$()` and tolerated
+    from scripts.progress_report.assemble import TEMPLATE
+
+    ids |= set(re.findall(r'id="([^"]+)"', Path(TEMPLATE).read_text(encoding="utf-8")))
     used = set(re.findall(r"\$\('([^']+)'\)", js))
     missing = sorted(used - ids)
     if missing:

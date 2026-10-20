@@ -462,9 +462,35 @@ def build_data(
     return finite_tree(data)
 
 
-def render_html(data: dict[str, Any], template: Path = TEMPLATE) -> str:
+def resolve_kind_blocks(text: str, kind: str) -> str:
+    """Resolve the template's per-page markers for ``kind`` (full, boltz or confornet; see page_scope.py).
+
+    ``<!--block:NAME-->...<!--/block:NAME-->`` defines a block and removes it from its place;
+    ``<!--slot:NAME:k1,k2-->`` puts that block there on the pages k1, k2 and nothing elsewhere;
+    ``<!--for:k1,k2-->...<!--/for-->`` keeps its content on those pages only (blocks may nest).
+    """
+    import re
+
+    blocks: dict[str, str] = {}
+
+    def grab(m: re.Match) -> str:
+        blocks[m.group(1)] = m.group(2)
+        return ""
+
+    text = re.sub(r"<!--block:(\w+)-->(.*?)<!--/block:\1-->", grab, text, flags=re.S)
+    text = re.sub(r"<!--slot:(\w+):([\w,]+)-->", lambda m: blocks.get(m.group(1), "") if kind in m.group(2).split(",") else "", text)
+    # innermost blocks first: a block that contains no further opening marker, repeated until none is left
+    inner = re.compile(r"<!--for:([\w,]+)-->((?:(?!<!--for:).)*?)<!--/for-->", re.S)
+    while True:
+        text, n = inner.subn(lambda m: m.group(2) if kind in m.group(1).split(",") else "", text)
+        if not n:
+            return text
+
+
+def render_html(data: dict[str, Any], template: Path = TEMPLATE, kind: str | None = None) -> str:
+    kind = kind or (data.get("page") or {}).get("kind") or "full"
     blob = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
-    return template.read_text(encoding="utf-8").replace("/*DATA*/", blob)
+    return resolve_kind_blocks(template.read_text(encoding="utf-8"), kind).replace("/*DATA*/", blob)
 
 
 # ---------------------------------------------------------------------------- full-extent view
