@@ -298,9 +298,12 @@ def check_replay(
       ``frozen_opes_bias.json`` or the checkpointed bank) at ``live_cv``;
     * the final bank against ``recorded_kbt`` at ``recorded_cv`` (the stored
       samples' ``frozen_bias_kbt`` after a freeze);
-    * each snapshot bank against the recorded bias of the stored samples of
-      its own round, ``snapshot_samples[round] = (cv, explore_bias_kbt)``,
-      which also proves the stored CV columns feed the bias in the right order.
+    * each snapshot bank against stored samples recorded with it,
+      ``snapshot_samples[round] = (cv, explore_bias_kbt)``, which also proves
+      the stored CV columns feed the bias in the right order. A CV dump
+      records a sample's bias *after* its round's deposit (the journal row:
+      before), so the samples recorded with the bank round ``r`` saw are those
+      of round ``r - 1``.
 
     Returns the measured errors.
     """

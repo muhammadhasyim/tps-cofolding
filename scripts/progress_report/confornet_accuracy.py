@@ -71,11 +71,11 @@ def ref_separation(t: str) -> float | None:
     return kabsch_rmsd(x1[m], x2[m]) / 10.0  # Å -> nm, the CV unit
 
 
-def cell_stats(t: str, m: str) -> dict | None:
+def cell_stats(t: str, m: str, **est_kw: str) -> dict | None:
     from scripts.progress_report.convergence_basins import burnin_mask, load_rows
 
     cell = LIVE / t / m  # the 0-recycle restarts of 9 Oct 2026; PACE50 holds the 3-recycle runs
-    d = load_rows(t, m, cell)
+    d = load_rows(t, m, cell, **est_kw)
     if d is None:
         return None
     i1, i2 = d["names"].index("rmsd_to_state1"), d["names"].index("rmsd_to_state2")
@@ -92,6 +92,15 @@ def cell_stats(t: str, m: str) -> dict | None:
 
 
 def main() -> None:
+    import argparse
+
+    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_estimator_args(ap)
+    args = ap.parse_args()
+    est_kw = {} if is_default(args.estimator, args.normalization) else {
+        "estimator": args.estimator, "normalization": args.normalization}
     sel = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     out = {"tau_nm": TAU, "targets": {}}
@@ -110,7 +119,7 @@ def main() -> None:
                               "structure_rmsd": float(allm[:, s - 1].min())} for s in (1, 2)}
         cells = {}
         for m in METHODS:
-            st = cell_stats(t, m)
+            st = cell_stats(t, m, **est_kw)
             if st is not None:
                 cells[m] = st
         out["targets"][t] = {"identity": IDENTITY[t], "d": 1 - IDENTITY[t], "templated": t in TEMPLATED,

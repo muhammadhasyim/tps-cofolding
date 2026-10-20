@@ -80,7 +80,12 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=list(TARGETS))
+    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+
+    add_estimator_args(ap)
     args = ap.parse_args()
+    est_kw = {} if is_default(args.estimator, args.normalization) else {
+        "estimator": args.estimator, "normalization": args.normalization}
     S = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     index = cb._log_index()
@@ -92,7 +97,7 @@ def main() -> None:
         rows, secs = {}, {}
         for m in METHODS:
             cell = CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])
-            d = cb.load_rows(t, m, cell)
+            d = cb.load_rows(t, m, cell, **est_kw)
             if d is None:
                 continue
             _lab, flat = cb.basin_of(d["cv"], d["names"], T)
@@ -135,10 +140,11 @@ def main() -> None:
         # cost of one i.i.d. round (all walkers), A100-equivalent hours
         it = secs["iid"]
         u = float(np.median(list(it.values()))) / 3600.0 if it else float("nan")
-        doc = {"target": t, "n_support": n_support, "n_resolved": int(omega.sum()), "iid_round_gpu_h": u, "cells": {}}
+        doc = {"target": t, "n_support": n_support, "n_resolved": int(omega.sum()), "iid_round_gpu_h": u, "cells": {}, **est_kw}
         for m, d in rows.items():
             sel = np.ones(len(d["step"]), dtype=bool) if m != "iid" else ~even
             step, ridx, raw, flat, fine = d["step"][sel], d["ridx"][sel], d["raw"][sel], d["flat"][sel], d["fine"][sel]
+            usable = (d["valid"] if "reweight_at" in d else np.isfinite(d["raw"]))[sel]
             r_max = int(step.max())
             rounds = np.unique(np.geomspace(3, r_max, N_POINTS).astype(int))
             first = np.full(nb * nb, np.iinfo(np.int64).max)
@@ -150,12 +156,18 @@ def main() -> None:
             cov, js, err = [], [], []
             for r in rounds:
                 cov.append(float((first[support] <= r).mean()))
-                keep = cb.burnin_mask(step, ridx, int(r), d["burnin"]) & np.isfinite(raw)
+                keep = cb.burnin_mask(step, ridx, int(r), d["burnin"]) & usable
                 if keep.sum() < 50:
                     js.append(None)
                     err.append(None)
                     continue
-                w = np.exp(raw[keep] - raw[keep].max())
+                if "reweight_at" in d:  # non-default estimator: the weights of this selection (MBAR re-solved)
+                    full = np.zeros(len(d["step"]), dtype=bool)
+                    full[np.flatnonzero(sel)[keep]] = True
+                    lw = d["reweight_at"](full)
+                    w = np.exp(lw - lw.max())
+                else:
+                    w = np.exp(raw[keep] - raw[keep].max())
                 fk = flat[keep]
                 h = np.bincount(fk[fk >= 0], weights=w[fk >= 0], minlength=nb * nb).reshape(nb, nb)
                 js.append(js_bits(smooth(h), p_ref))

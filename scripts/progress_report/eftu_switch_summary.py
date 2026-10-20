@@ -86,7 +86,7 @@ def switch(c: dict, rng: np.random.Generator) -> dict:
             "P_gdp": float(w[in_gdp].sum()), "ess": round(ess, 1), "n": int(c["n"]), "round": int(c["round"])}
 
 
-def load_all(roots: list[str] | None = None) -> dict[str, dict[str, dict]]:
+def load_all(roots: list[str] | None = None, estimator: str = "snis", normalization: str = "pooled") -> dict[str, dict[str, dict]]:
     roots = roots or list([r for r in load_run_sets() if r.key == "eftu_switch"][0].ablation_roots)
     out: dict[str, dict[str, dict]] = {}
     for t in EFTU_SWITCH_TARGETS:
@@ -95,7 +95,7 @@ def load_all(roots: list[str] | None = None) -> dict[str, dict[str, dict]]:
             for root in roots:
                 cdir = (REPO / root / t / m) if not Path(root).is_absolute() else Path(root) / t / m
                 try:
-                    got = fes2d.load(cdir, t, m)
+                    got = fes2d.load(cdir, t, m, estimator=estimator, normalization=normalization)
                 except Exception as exc:  # noqa: BLE001
                     print(f"  skip {t}/{m}: {type(exc).__name__}: {exc}")
                     got = None
@@ -200,10 +200,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, default=REPO / "outputs/analysis/eftu_switch")
     ap.add_argument("--roots", nargs="*", help="cell roots (default: the eftu_switch run set's)")
+    from scripts.progress_report.mbar_weights import add_estimator_args
+
+    add_estimator_args(ap)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(20261017)
-    cells = load_all(args.roots)
+    cells = load_all(args.roots, estimator=args.estimator, normalization=args.normalization)
     res = {t: {m: switch(c, rng) for m, c in ms.items()} for t, ms in cells.items()}
     for t, ms in res.items():
         for m, r in ms.items():

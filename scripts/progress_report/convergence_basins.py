@@ -152,7 +152,21 @@ def gpu_hours(times: dict[int, float], rounds: np.ndarray) -> tuple[np.ndarray, 
 
 
 # -------------------------------------------------------------------------------------------- cells
-def load_rows(target: str, method: str, cell: Path) -> dict[str, Any] | None:
+def load_rows(target: str, method: str, cell: Path, estimator: str = "snis",
+              normalization: str = "pooled") -> dict[str, Any] | None:
+    """A cell's samples with their log weights before burn-in (``raw``), or None.
+
+    ``estimator`` / ``normalization``: see :mod:`scripts.progress_report.mbar_weights`; the defaults are today's
+    weights through today's code. Otherwise ``raw`` holds the weights at the final round after each rung's
+    burn-in (``-inf`` before it, so ``burnin_mask(...) & isfinite(raw)`` at the final round still selects the
+    estimate), and the dict adds ``estimator_used``, ``normalization_used``, ``estimator_info``, ``valid`` (rows
+    with a weight), ``reweight_at(mask) -> log weights of the rows in mask`` (MBAR re-solved for that selection),
+    ``bin_errors(mask, bin_index, n_bins, reference)`` and ``lineage`` (seed lineage per row, or None).
+    """
+    from scripts.progress_report import mbar_weights
+
+    if not mbar_weights.is_default(estimator, normalization):
+        return _load_rows_alt(target, method, cell, estimator, normalization)
     from scripts.plot_ablation_5x11_system_fes import COMPOSITE_METHODS, DEFAULT_COMPOSITE_REPLICA_IDX_MAX, _newest_cv_dump_json, _shoot_fes
     from scripts.progress_report.fes2d import campaign_yaml_for, fes_spec_from_campaign
     from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples, reweight_log_weights_pooled
@@ -177,6 +191,66 @@ def load_rows(target: str, method: str, cell: Path) -> dict[str, Any] | None:
             "step": np.array([r.mc_step for r in rows], dtype=np.int64),
             "ridx": np.array([r.replica_idx for r in rows], dtype=np.int64),
             "cv": np.array([r.cv for r in rows], dtype=np.float64), "raw": np.asarray(raw, dtype=np.float64)}
+
+
+def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normalization: str) -> dict[str, Any] | None:
+    """``load_rows`` under a non-default estimator or normalisation."""
+    from scripts.plot_ablation_5x11_system_fes import COMPOSITE_METHODS, DEFAULT_COMPOSITE_REPLICA_IDX_MAX, _newest_cv_dump_json, _shoot_fes
+    from scripts.progress_report import mbar_weights
+    from scripts.progress_report.fes2d import campaign_yaml_for, fes_spec_from_campaign
+    from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples, reweight_log_weights_pooled
+
+    dump_path = _newest_cv_dump_json(cell) if cell.is_dir() else None
+    if dump_path is None:
+        return None
+    p4 = _shoot_fes()
+    spec = fes_spec_from_campaign(campaign_yaml_for(target, method))
+    dump = json.loads(dump_path.read_text(encoding="utf-8"))
+    names = [str(n) for n in (dump.get("stored_cv_names") or dump.get("dump_cvs") or [])]
+    rows = filter_replica_samples(dump.get("samples") or [])
+    if method in COMPOSITE_METHODS and estimator == "snis":  # MBAR pools every rung
+        per_group = str(dump.get("bias_sharing", "")).lower() == "per_group"
+        rows = p4.keep_replicas_upto(rows, max_idx=0 if per_group else DEFAULT_COMPOSITE_REPLICA_IDX_MAX)
+    if len(rows) < 50:
+        return None
+    scales = p4.bias_scale_by_replica(dump) or None
+    raw = np.asarray(reweight_log_weights_pooled(rows, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+                                                 tempering_mode=dump.get("tempering_mode"),
+                                                 bias_scale_by_replica=scales), dtype=np.float64)
+    step = np.array([r.mc_step for r in rows], dtype=np.int64)
+    ridx = np.array([r.replica_idx for r in rows], dtype=np.int64)
+    burnin = float(spec.burnin)
+    keep = burnin_mask(step, ridx, int(step.max()), burnin)
+    cw = mbar_weights.alt_weights(rows, method=method, dump=dump, dump_path=dump_path, cell_dir=cell, keep=keep,
+                                  snis_raw=raw, estimator=estimator, normalization=normalization,
+                                  bias_scale_by_replica=scales, log=lambda s: print(s, flush=True))
+    return {"dump": dump_path, "names": names, "burnin": burnin, "step": step, "ridx": ridx,
+            "cv": np.array([r.cv for r in rows], dtype=np.float64), "raw": cw.log_w,
+            "estimator_used": cw.estimator_used, "normalization_used": cw.normalization_used,
+            "estimator_info": cw.info, "valid": cw.valid, "reweight_at": cw.reweight_at,
+            "bin_errors": cw.bin_errors, "lineage": cw.walker}
+
+
+def _cut_weights(d: dict[str, Any], m: np.ndarray) -> np.ndarray:
+    """Linear weights of the rows in ``m``, shifted to a maximum of one."""
+    lw = d["reweight_at"](m) if "reweight_at" in d else d["raw"][m]
+    return np.exp(lw - lw.max())
+
+
+def basin_free_energy_errors(d: dict[str, Any], m: np.ndarray, lab: np.ndarray, nbas: int) -> dict[str, Any] | None:
+    """``dF_k = -log(p_k / p_1)`` of the rows in ``m`` with their analytic and between-walker errors.
+
+    Only for a ``load_rows`` result under a non-default estimator or normalisation (``bin_errors``); basins are the
+    bins (label ``k`` -> bin ``k - 1``), basin 1 the reference.
+    """
+    if "bin_errors" not in d:
+        return None
+    e = d["bin_errors"](m, lab[m] - 1, nbas, reference=0)
+    out: dict[str, Any] = {"p": [float(v) for v in e["p"]]}
+    for key in ("f_rel", "se_rel_analytic", "se_rel_walker"):
+        if key in e:
+            out[key] = [None if not np.isfinite(v) else float(v) for v in e[key][1:]]
+    return out
 
 
 def burnin_mask(step: np.ndarray, ridx: np.ndarray, r_cut: int, frac: float) -> np.ndarray:
@@ -219,10 +293,15 @@ def block_boot(w: np.ndarray, lab: np.ndarray, step: np.ndarray, nbas: int, seed
     return np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)
 
 
-def analyse(target: str, method: str, cell: Path, T: dict, index, until: float | None) -> dict[str, Any] | None:
-    d = load_rows(target, method, cell)
+def analyse(target: str, method: str, cell: Path, T: dict, index, until: float | None,
+            estimator: str = "snis", normalization: str = "pooled") -> dict[str, Any] | None:
+    from scripts.progress_report import mbar_weights
+
+    alt = not mbar_weights.is_default(estimator, normalization)
+    d = load_rows(target, method, cell, estimator, normalization) if alt else load_rows(target, method, cell)
     if d is None:
         return None
+    usable = d["valid"] if alt else np.isfinite(d["raw"])
     nbas = len(T["basins"])
     step, ridx, raw = d["step"], d["ridx"], d["raw"]
     lab, flat = basin_of(d["cv"], d["names"], T)
@@ -245,12 +324,12 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
     lo = {k: [] for k in range(2, nbas + 1)}
     hi = {k: [] for k in range(2, nbas + 1)}
     for r in rounds:
-        m = burnin_mask(step, ridx, int(r), d["burnin"]) & np.isfinite(raw)
+        m = burnin_mask(step, ridx, int(r), d["burnin"]) & usable
         if m.sum() < 20:
             for k in dF:
                 dF[k].append(None); lo[k].append(None); hi[k].append(None)
             continue
-        w = np.exp(raw[m] - raw[m].max())
+        w = _cut_weights(d, m)
         p = populations(w, lab[m], nbas)
         bs = block_boot(w, lab[m], step[m], nbas, int(r))
         for k in dF:
@@ -265,8 +344,8 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
             else:
                 dF[k].append(None); lo[k].append(None); hi[k].append(None)
     # effective independent samples behind each population at the final round
-    m = burnin_mask(step, ridx, r_now, d["burnin"]) & np.isfinite(raw)
-    w = np.exp(raw[m] - raw[m].max())
+    m = burnin_mask(step, ridx, r_now, d["burnin"]) & usable
+    w = _cut_weights(d, m)
     p_now = populations(w, lab[m], nbas) / w.sum()
     var = np.nanvar(block_boot(w, lab[m], step[m], nbas, 7), axis=0)
     n_basin = [int((lab[m] == k).sum()) for k in range(1, nbas + 1)]
@@ -274,7 +353,12 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
     # ... and a weight: a basin holding samples but ~0 reweighted population (p ~ 1e-10) has var ~ 0 as well
     n_eff = [float(p * (1 - p) / v) if v > 0 and min(p, 1 - p) > 1e-4 and nb_k >= 10 else None
              for p, v, nb_k in zip(p_now, var, n_basin)]
-    return {
+    extra: dict[str, Any] = {}
+    if alt:  # the estimator behind the weights, and the final-round dF_k with analytic / between-walker errors
+        extra = {"estimator": estimator, "normalization": normalization, "estimator_used": d["estimator_used"],
+                 "normalization_used": d["normalization_used"], "estimator_info": d["estimator_info"],
+                 "dF_err": basin_free_energy_errors(d, m, lab, nbas)}
+    return {**extra, **{
         "target": target, "method": method, "cell": str(cell), "dump": str(d["dump"]), "round_now": r_now,
         "n_logged_rounds": len(times), "median_round_s": med_s, "gpu_hours_now": float(gh[-1]) if gh.size else None,
         "rounds": rounds.tolist(), "gpu_hours": gh.tolist(), "coverage": cov, "basins_found": found,
@@ -285,7 +369,7 @@ def analyse(target: str, method: str, cell: Path, T: dict, index, until: float |
         "p_now": p_now.tolist(), "p_var": [float(v) for v in var], "n_basin_samples": n_basin, "n_samples": int(m.sum()),
         "n_eff": n_eff,
         "ess_over_n": float(w.sum() ** 2 / (w @ w) / w.size),
-    }
+    }}
 
 
 def convergence_time(gh: list[float], series: list, ref: float, tol: float) -> float | None:
@@ -304,7 +388,12 @@ def main() -> None:
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--set", default="af3")
     ap.add_argument("--selection", type=Path, default=SEL)
+    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+
+    add_estimator_args(ap)
     args = ap.parse_args()
+    est_kw = {} if is_default(args.estimator, args.normalization) else {
+        "estimator": args.estimator, "normalization": args.normalization}
     sel = json.loads(args.selection.read_text())
     rs = [r for r in load_run_sets() if r.key == args.set][0]
     roots = [Path(r) if Path(r).is_absolute() else _REPO / r for r in rs.ablation_roots] + [Path(a) for a in ARCHIVE_ROOTS]
@@ -330,7 +419,7 @@ def main() -> None:
             if best is None:
                 continue
             until = (best[0] / "occupancy.json").stat().st_mtime + 3600 if best[2] else None
-            res = analyse(t, m, best[0], T, index, until)
+            res = analyse(t, m, best[0], T, index, until, **est_kw)
             if res is not None:
                 res["archived"] = best[2]
                 cells[m] = res
@@ -347,7 +436,7 @@ def main() -> None:
             c["t_conv"] = {k: convergence_time(c["gpu_hours"], c["dF"][k], r["dF"], TOL) for k, r in ref.items()}
             c["n_eff_per_gpu_h"] = [None if (v is None or not c["gpu_hours_now"]) else v / c["gpu_hours_now"] for v in c["n_eff"]]
         doc = {"target": t, "cv_x": T["cv_x"], "cv_y": T["cv_y"], "n_basins": len(T["basins"]),
-               "pop": [b["pop"] for b in T["basins"]], "ref": ref, "tol": TOL, "cells": cells}
+               "pop": [b["pop"] for b in T["basins"]], "ref": ref, "tol": TOL, "cells": cells, **est_kw}
         (OUT / f"{t}.json").write_text(json.dumps(doc))
         summary[t] = {"ref": ref, "cells": {m: {k: c[k] for k in ("round_now", "gpu_hours_now", "coverage", "basins_found",
                                                                     "first_basin_gpu_h", "t_conv", "n_eff", "n_eff_per_gpu_h", "p_now", "archived")}

@@ -175,6 +175,8 @@ def build(
     skip_convergence: bool = False,
     skip_fes: bool = False,
     skip_composite: bool = False,
+    estimator: str = "snis",
+    normalization: str = "pooled",
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     started = {rs.key: set_started(repo_root, rs) for rs in run_sets}
@@ -224,7 +226,10 @@ def build(
 
         log("== FES 2-D")
         pairs: dict[str, Any] = {}
-        fes_raw = fes2d.compute(repo_root, run_sets, log, pairs_out=pairs)
+        from scripts.progress_report.mbar_weights import is_default
+
+        est_kw = {} if is_default(estimator, normalization) else {"estimator": estimator, "normalization": normalization}
+        fes_raw = fes2d.compute(repo_root, run_sets, log, pairs_out=pairs, **est_kw)
         fes_path.write_text(json.dumps(fes_raw, separators=(",", ":")))
         pairs_path.write_text(json.dumps(pairs, separators=(",", ":"), allow_nan=False))
         log(f"wrote {pairs_path} ({pairs_path.stat().st_size} bytes)")
@@ -320,11 +325,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skip-composite", action="store_true",
                     help="reuse composite_fes.json (all-rung composite estimators by rung cut) from the out-dir")
     ap.add_argument("--sets", default=None, help="comma-separated run-set keys to build (default: all configured)")
+    from scripts.progress_report.mbar_weights import add_estimator_args
+
+    add_estimator_args(ap)  # the 2-D FES pass (fes2d.json)
     args = ap.parse_args(argv)
     only = [k for k in (args.sets or "").split(",") if k] or None
     run_sets = load_run_sets(args.run_sets, only)
     t0 = time.time()
-    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite)
+    build(args.repo_root.resolve(), run_sets, args.out_dir, args.skip_convergence, args.skip_fes, args.skip_composite,
+          estimator=args.estimator, normalization=args.normalization)
     log(f"done in {time.time() - t0:.0f} s; code from {CODE_ROOT}")
     return 0
 

@@ -35,6 +35,8 @@ SEL = _REPO / "outputs/analysis/basin_structures/selection.json"
 OUT = _REPO / "outputs/analysis/paper_insets"
 TMP = OUT / "layers"
 cmd = None  # pymol.cmd, set in main()
+#: fes2d.load weights for the structures placed on the maps (--estimator / --normalization), set in main()
+LOAD_KW: dict = {}
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -862,7 +864,7 @@ def structures_on_map(S: dict, t: str) -> list[dict]:
         best = None
         for root in (_REPO / "outputs/ablation_5x11_af3", Path(ARCHIVE_ROOTS[0])):
             try:
-                got = fes2d.load(root / t / m, t, m)
+                got = fes2d.load(root / t / m, t, m, **LOAD_KW)
             except Exception:  # noqa: BLE001
                 got = None
             if got is not None and (best is None or got["round"] > best["round"]):
@@ -1231,7 +1233,11 @@ def main() -> None:
     global cmd
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=None)
+    from scripts.progress_report.mbar_weights import add_estimator_args
+
+    add_estimator_args(ap)
     args = ap.parse_args()
+    LOAD_KW.update(estimator=args.estimator, normalization=args.normalization)
     import pymol
     from pymol import cmd as _cmd
 

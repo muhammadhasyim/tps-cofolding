@@ -55,10 +55,10 @@ def cell_dir(t: str, m: str, archived: list[str]) -> Path:
     return LIVE / t / m
 
 
-def surface(t: str, m: str, T: dict, archived: list[str]) -> dict | None:
-    from scripts.progress_report.convergence_basins import basin_of, burnin_mask, load_rows
+def surface(t: str, m: str, T: dict, archived: list[str], **est_kw: str) -> dict | None:
+    from scripts.progress_report.convergence_basins import basin_free_energy_errors, basin_of, burnin_mask, load_rows
 
-    d = load_rows(t, m, cell_dir(t, m, archived))
+    d = load_rows(t, m, cell_dir(t, m, archived), **est_kw)
     if d is None:
         return None
     nb, nbas = int(T["nb"]), len(T["basins"])
@@ -87,13 +87,22 @@ def surface(t: str, m: str, T: dict, archived: list[str]) -> dict | None:
             "f_hi": [[None if not math.isfinite(v) else round(float(v), 2) for v in row] for row in fh.T],  # [iy][ix]
             "in_map": float(w[ok].sum() / w.sum()),
             "f": [[None if not math.isfinite(v) else round(float(v), 3) for v in row] for row in f.T],  # [iy][ix]
-            "pop": pops, "n_basin": [int((lab == k).sum()) for k in range(1, nbas + 1)]}
+            "pop": pops, "n_basin": [int((lab == k).sum()) for k in range(1, nbas + 1)],
+            # non-default estimator: which one ran, and dF_k = -log(p_k / p_1) with analytic / between-walker errors
+            **({"estimator_used": d["estimator_used"], "normalization_used": d["normalization_used"],
+                "dF_err": basin_free_energy_errors(d, keep, basin_of(d["cv"], d["names"], T)[0], nbas)}
+               if "bin_errors" in d else {})}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=None)
+    from scripts.progress_report.mbar_weights import add_estimator_args, is_default
+
+    add_estimator_args(ap)
     args = ap.parse_args()
+    est_kw = {} if is_default(args.estimator, args.normalization) else {
+        "estimator": args.estimator, "normalization": args.normalization}
     sel = json.loads(SEL.read_text())
     OUT.mkdir(parents=True, exist_ok=True)
     for t, T in sel.items():
@@ -101,7 +110,7 @@ def main() -> None:
             continue
         cells = {}
         for m in METHODS:
-            s = surface(t, m, T, T.get("archived") or [])
+            s = surface(t, m, T, T.get("archived") or [], **est_kw)
             if s is not None:
                 cells[m] = s
         visited = {m: sum(1 for n in c["n_basin"] if n >= 3) for m, c in cells.items()}

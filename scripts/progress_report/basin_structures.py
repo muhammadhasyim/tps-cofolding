@@ -174,14 +174,15 @@ def walker_drift(cells: dict[str, dict[str, Any]], lab: np.ndarray, ex: np.ndarr
     return out
 
 
-def load_cells(repo: Path, roots: list[str], target: str, log=print) -> dict[str, dict[str, Any]]:
-    """The newest dump of each method across ``roots``."""
+def load_cells(repo: Path, roots: list[str], target: str, log=print, estimator: str = "snis",
+               normalization: str = "pooled") -> dict[str, dict[str, Any]]:
+    """The newest dump of each method across ``roots`` (weights: ``fes2d.load`` under ``estimator`` / ``normalization``)."""
     cells: dict[str, dict[str, Any]] = {}
     for m in METHODS:
         for root in roots:
             cdir = repo / root / target / m
             try:
-                got = fes2d.load(cdir, target, m)
+                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization)
             except Exception as exc:  # noqa: BLE001
                 log(f"  skip {target}/{m}: {type(exc).__name__}: {exc}")
                 got = None
@@ -199,7 +200,8 @@ def stage_drift(args: argparse.Namespace) -> None:
     for t, e in sel.items():
         if args.targets and t not in args.targets:
             continue
-        cells = load_cells(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, log=lambda *_: None)
+        cells = load_cells(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, log=lambda *_: None,
+                           estimator=args.estimator, normalization=args.normalization)
         nb = int(e["nb"])
         ex, ey = np.linspace(e["x"][0], e["x"][1], nb + 1), np.linspace(e["y"][0], e["y"][1], nb + 1)
         e["drift"] = walker_drift(cells, np.array(e["labels"]), ex, ey, len(e["basins"]))
@@ -245,13 +247,14 @@ def dumped_structures(cell_dir: Path) -> list[Path]:
     return out
 
 
-def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Generator, log=print) -> dict[str, Any] | None:
+def select_target(repo: Path, roots: list[str], target: str, rng: np.random.Generator, log=print, estimator: str = "snis",
+                  normalization: str = "pooled") -> dict[str, Any] | None:
     cells: dict[str, dict[str, Any]] = {}
     for m in METHODS:
         for root in roots:
             cdir = repo / root / target / m
             try:
-                got = fes2d.load(cdir, target, m)
+                got = fes2d.load(cdir, target, m, estimator=estimator, normalization=normalization)
             except Exception as exc:  # noqa: BLE001
                 log(f"  skip {target}/{m}: {type(exc).__name__}: {exc}")
                 got = None
@@ -347,7 +350,8 @@ def stage_select(args: argparse.Namespace) -> None:
     for t in args.targets or (BOLTZ_TARGETS + OF3P_TARGETS):
         print(f"== {t}", flush=True)
         rng = np.random.default_rng([SEED, zlib.crc32(t.encode())])
-        got = select_target(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, rng)
+        got = select_target(args.repo_root, list(rs.ablation_roots) + list(ARCHIVE_ROOTS), t, rng,
+                            estimator=args.estimator, normalization=args.normalization)
         if got is None:
             print("  no surface or no dumped structure in a basin")
             continue
@@ -723,6 +727,9 @@ def main() -> None:
     ap.add_argument("--drop-images", action="store_true", help="merge3d: drop the static renders of targets that got a viewer (keeps the page under its size limit)")
     ap.add_argument("--selection", type=Path, default=None, help="export3d: selection file other than <work>/selection.json")
     ap.add_argument("--geometry", type=Path, default=None, help="export3d: geometry file other than <work>/geometry.json")
+    from scripts.progress_report.mbar_weights import add_estimator_args
+
+    add_estimator_args(ap)  # select / drift: the sample weights behind the maps
     args = ap.parse_args()
     {"select": stage_select, "render": stage_render, "drift": stage_drift, "export3d": stage_export3d, "merge3d": stage_merge3d, "assemble": stage_assemble}[args.stage](args)
 
