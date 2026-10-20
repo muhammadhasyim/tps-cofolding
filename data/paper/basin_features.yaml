@@ -77,7 +77,8 @@ targets:
     offset: 0
     numbering: model (residues 1-10)
     features:
-      hb_asp3n_gly7o:   {kind: hbond, sel: ["3:N", "7:O"], note: "turn hydrogen bond (CV d_asp3n_gly7o)"}
+      hb_asp3o_gly7n:   {kind: hbond, sel: ["3:O", "7:N"], note: "turn hydrogen bond (2.75 A in the model; 2.84 A in 5AWL)"}
+      hb_asp3n_gly7o:   {kind: hbond, sel: ["3:N", "7:O"], note: "the CV d_asp3n_gly7o; not a hydrogen bond in the fold (about 6.4 A)"}
       hb_asp3n_thr8o:   {kind: hbond, sel: ["3:N", "8:O"], note: "cross-strand hydrogen bond (CV d_asp3n_thr8o)"}
       d_asp3n_gly7o:    {kind: mindist, sel: ["3:N", "7:O"]}
       d_asp3n_thr8o:    {kind: mindist, sel: ["3:N", "8:O"]}
