@@ -1,0 +1,208 @@
+# Named per-target features for scripts/progress_report/basin_contacts.py: the distances, dihedrals and contacts
+# that the paper's mechanism statements about each basin are made of. The script also finds every protein-ligand
+# hydrogen bond, contact and salt bridge, and every intra-protein one that switches between basins, on its own;
+# these named ones are always reported.
+#
+# offset      model residue number + offset = the number used in every selection and label below (UniProt
+#             unless the comment says otherwise). Ligand atom names are the CCD names in the dumps.
+# Selections  "<resi>:<atoms>"  protein residues by number, e.g. "144:O", "31-36:CA", "31-36+40:sc", "71:OE*"
+#             "<RESN>:<atoms>"  every residue of that name, e.g. a ligand: "FZC:N24", "SB2:*", "MG:*"
+#             "LIGAND:<atoms>"  every ligand residue (not ions), for templates shared by several ligands
+#             optional chain prefix "A/"; <atoms> is a comma list of shell patterns, or "*" (all heavy atoms),
+#             "sc" (side-chain heavy atoms), "bb" (N, CA, C, O), "ring" (aromatic ring of Phe/Tyr/Trp/His)
+# Kinds       distance  centroid-centroid distance of two selections (A)
+#             mindist   closest atom pair of two selections (A)
+#             angle     angle at the middle of three centroids (deg)
+#             dihedral  dihedral of four centroids (deg; circular statistics)
+#             hbond     1 if the closest pair is within `cutoff` (default 3.5 A; donor/acceptor chosen by the user)
+#             contact   1 if the closest pair is within `cutoff` (default 4.0 A)
+#             saltbridge  as contact, default 4.0 A, for charged groups
+#             helix     fraction of i -> i+4 backbone O-N pairs within 3.5 A over `range: [first, last]`
+# A selection that matches nothing (a ligand absent from that condition) skips the feature; the output lists it
+# under "skipped". "# check" marks a residue number, atom name or definition not yet confirmed against the
+# literature and the structures.
+
+templates:
+  p38:
+    # p38alpha (MAPK14, UniProt Q16539): model 1 = Glu4, so UniProt = model + 3 (render_paper_insets UNIPROT_OFFSET).
+    # Checked against the model sequence: Gly31 Gly33 Tyr35 Gly36 Lys53 Glu71 Leu104 Val105 Thr106 His107 Leu108
+    # Met109 Gly110 Asp168 Phe169 Gly170 Trp197.
+    offset: 3
+    numbering: UniProt Q16539 (p38alpha), model + 3
+    features:
+      lys53_glu71:          {kind: mindist, sel: ["53:NZ", "71:OE*"], note: "beta3 Lys53 to alphaC Glu71 (salt bridge, alphaC in, when <= 4 A)"}
+      lys53_glu71_sb:       {kind: saltbridge, sel: ["53:NZ", "71:OE*"]}
+      glyloop_dfg:          {kind: distance, sel: ["31-36:CA", "168-170:CA"], note: "Gly-rich loop lift: loop to DFG, CA centroids"}  # check: choice of reference
+      glyloop_hinge:        {kind: distance, sel: ["31-36:CA", "107-110:CA"], note: "Gly-rich loop to the hinge, CA centroids"}  # check
+      tyr35_oh_lys53_nz:    {kind: distance, sel: ["35:OH", "53:NZ"], note: "Tyr35 gate (render_paper_insets OH_to_Lys50_NZ, model numbering)"}
+      tyr35_chi1:           {kind: dihedral, sel: ["35:N", "35:CA", "35:CB", "35:CG"]}
+      tyr35_ring_ligand:    {kind: mindist, sel: ["35:ring", "LIGAND:*"], note: "Tyr35 ring to any ligand"}
+      hinge_met109n_ligand: {kind: mindist, sel: ["109:N", "LIGAND:N*,O*"], note: "hinge Met109 NH to the nearest ligand N/O"}
+      gatekeeper_thr106_ligand: {kind: mindist, sel: ["106:sc", "LIGAND:*"]}
+      dfg_asp168_lys53:     {kind: mindist, sel: ["168:OD*", "53:NZ"]}
+      dfg_phe169_glu71:     {kind: distance, sel: ["169:ring", "71:CD"], note: "DFG Phe169 ring to alphaC Glu71 (small = DFG-in packing)"}  # check
+      dfg_phe169_chi1:      {kind: dihedral, sel: ["169:N", "169:CA", "169:CB", "169:CG"]}
+      lipid_trp197_ligand:  {kind: mindist, sel: ["197:sc", "LIGAND:*"], note: "lipid-binding pocket of the C-terminal cap (Trp197)"}
+
+  eftu:
+    # EF-Tu, Thermus (403-residue chain of the cryptic cells; prep_eftu_switch.py says T. thermophilus, the model
+    # sequence also matches T. aquaticus): model 1 = Gly4 of the UniProt sequence, so UniProt = model + 3.
+    # The Thermus literature numbers without Met1 (UniProt - 1 = model + 2): Lys24, Thr25 (P loop), Thr62 (switch I),
+    # Asp81, Gly84, His85 (switch II). Checked in the model: Lys25 Thr26 Thr63 Asp82 Gly85 His86 (UniProt).
+    # The paper numbers EF-Tu residues by the model ("residues 45-56 of the model" = UniProt 48-59).  # check which the paper keeps
+    offset: 3
+    numbering: UniProt (Thermus EF-Tu), model + 3; literature numbering = UniProt - 1
+    features:
+      switchI_thr63_ploop_thr26: {kind: distance, sel: ["63:OG1", "26:OG1"], note: "both coordinate Mg2+ in the GTP form (lit. Thr62, Thr25)"}  # check
+      switchI_ploop_ca:     {kind: distance, sel: ["63:CA", "25:CA"], note: "switch I Thr63 to P-loop Lys25, CA"}
+      switchI_switchII:     {kind: distance, sel: ["63:CA", "85:CA"], note: "switch I Thr63 to switch II Gly85 (lit. Thr62-Gly84), CA"}  # check
+      switchII_ploop:       {kind: distance, sel: ["85:CA", "25:CA"], note: "switch II Gly85 to P-loop Lys25, CA (lit. Gly84-Lys24)"}  # check
+      his86_ploop:          {kind: mindist, sel: ["86:sc", "25:NZ"], note: "catalytic His86 (lit. His85) to Lys25"}  # check
+      # the basin-1 representative of `cryptic` has i->i+4 bonds at model 44-45 and 50-54 (UniProt 47-48, 53-57): partly helical
+      effector_helix:       {kind: helix, range: [48, 59], note: "effector-region helix of the GTP form (model 45-56, paper sec. results)"}
+      effector_hairpin_end: {kind: distance, sel: ["57:CA", "64:CA"], note: "ends of the GDP-form beta-hairpin (model 54-61)"}  # check
+      domI_domII:           {kind: distance, sel: ["4-213:CA", "214-303:CA"], note: "domain centroids (render_paper_insets: model 1-210 / 211-300)"}
+      domI_domIII:          {kind: distance, sel: ["4-213:CA", "304-406:CA"], note: "domain centroids (model 1-210 / 301-403)"}
+      domI_domIII_min:      {kind: mindist, sel: ["4-213:CA", "304-406:CA"], note: "closest CA pair across the domain I-III interface"}
+      # nucleotide and Mg2+ (eftu_gnp, eftu_gdp, eftu_ternary, eftu_aurodox; skipped where absent)
+      mg_thr26:             {kind: mindist, sel: ["MG:*", "26:OG1"]}
+      mg_thr63:             {kind: mindist, sel: ["MG:*", "63:OG1"]}
+      gnp_gamma_gly85n:     {kind: mindist, sel: ["GNP:O1G,O2G,O3G", "85:N"], note: "gamma-phosphate to switch II Gly85 NH (GTP form)"}  # check
+      gnp_gamma_thr63:      {kind: mindist, sel: ["GNP:O1G,O2G,O3G", "63:OG1,N"], note: "gamma-phosphate to switch I Thr63"}  # check
+      nucleotide_lys25:     {kind: mindist, sel: ["LIGAND:O1B,O2B,O3B", "25:NZ"], note: "beta-phosphate to P-loop Lys25"}  # check
+
+targets:
+  chignolin:
+    label: Chignolin GYDPETGTWG (model numbering)
+    offset: 0
+    numbering: model (residues 1-10)
+    features:
+      hb_asp3n_gly7o:   {kind: hbond, sel: ["3:N", "7:O"], note: "turn hydrogen bond (CV d_asp3n_gly7o)"}
+      hb_asp3n_thr8o:   {kind: hbond, sel: ["3:N", "8:O"], note: "cross-strand hydrogen bond (CV d_asp3n_thr8o)"}
+      d_asp3n_gly7o:    {kind: mindist, sel: ["3:N", "7:O"]}
+      d_asp3n_thr8o:    {kind: mindist, sel: ["3:N", "8:O"]}
+      hb_asp3o_thr8n:   {kind: hbond, sel: ["3:O", "8:N"], note: "second hydrogen bond of the Asp3-Thr8 pair"}  # check: register
+      hb_gly1o_gly10n:  {kind: hbond, sel: ["1:O", "10:N"]}  # check: register
+      asp3_thr6:        {kind: mindist, sel: ["3:OD*", "6:N,OG1"], note: "Asp3 side chain caps the turn"}  # check
+      end_to_end:       {kind: distance, sel: ["1:CA", "10:CA"]}
+      tyr2_trp9_rings:  {kind: distance, sel: ["2:ring", "9:ring"], note: "Tyr2/Trp9 cross-strand packing"}
+      hairpin_rg_proxy: {kind: distance, sel: ["1-3:CA", "8-10:CA"], note: "strand-strand CA centroids"}
+
+  mek1:
+    label: MAP2K1 (MEK1) with FZC (DS03090629), 7XLP
+    # model 1 = Gly36, UniProt Q02750 = model + 35 (render_paper_insets UNIPROT_OFFSET); checked: Lys97 Glu114 Met143
+    # Glu144 Met146 Ser150 Asp152 Asp190 Ser194 Asn195 Asp208 Phe209 Gly210 Ser218 Ser222.
+    offset: 35
+    numbering: UniProt Q02750 (MEK1), model + 35
+    features:
+      # the hinge contacts (paper: Glu144 carbonyl, Met146 amide, 2.8-2.9 A)
+      hinge_glu144o_n30:  {kind: hbond, sel: ["144:O", "FZC:N30"], note: "indazole N30-H to the Glu144 carbonyl"}
+      hinge_met146n_n29:  {kind: hbond, sel: ["146:N", "FZC:N29"], note: "Met146 NH to indazole N29"}
+      d_glu144o_n30:      {kind: mindist, sel: ["144:O", "FZC:N30"]}
+      d_met146n_n29:      {kind: mindist, sel: ["146:N", "FZC:N29"]}
+      # the amine's partners: Ser194 O / Asn195 OD1 (catalytic loop) in basin 1, Ser150 OG / Asp152 OD (after the hinge) in basin 2
+      amine_ser194o:      {kind: hbond, sel: ["194:O", "FZC:N24"]}
+      amine_asn195od1:    {kind: hbond, sel: ["195:OD1", "FZC:N24"]}
+      amine_ser150og:     {kind: hbond, sel: ["150:OG", "FZC:N24"]}
+      amine_asp152od:     {kind: hbond, sel: ["152:OD*", "FZC:N24"]}
+      d_amine_ser194o:    {kind: mindist, sel: ["194:O", "FZC:N24"]}
+      d_amine_asn195od1:  {kind: mindist, sel: ["195:OD1", "FZC:N24"]}
+      d_amine_ser150og:   {kind: mindist, sel: ["150:OG", "FZC:N24"]}
+      d_amine_asp152od:   {kind: mindist, sel: ["152:OD*", "FZC:N24"]}
+      # the terminal 3-aminocyclohexyl ring turns about the ether O18-C19 bond (paper: 167 deg basin 1, 114 deg basin 2)
+      ring_torsion_c17_o18_c19_c20: {kind: dihedral, sel: ["FZC:C17", "FZC:O18", "FZC:C19", "FZC:C20"]}
+      indazole_o_torsion: {kind: dihedral, sel: ["FZC:C16", "FZC:C17", "FZC:O18", "FZC:C19"], note: "paper: does not change (-4 vs -6 deg)"}  # check: atoms the paper used
+      ring_centroid_ser150: {kind: distance, sel: ["FZC:C19,C20,C21,C22,C23,C25", "150:CA"]}
+      # rest of the site
+      dfg_asp208n_n33:    {kind: mindist, sel: ["208:N", "FZC:N33"], note: "DFG Asp208 NH to the pyrimidine N33"}
+      lys97_n33:          {kind: mindist, sel: ["97:NZ", "FZC:N33,N05"], note: "catalytic Lys97 to the pyrimidine"}
+      lys97_glu114:       {kind: mindist, sel: ["97:NZ", "114:OE*"], note: "beta3 Lys97 to alphaC Glu114"}  # check: alphaC Glu of MEK1
+      gatekeeper_met143:  {kind: mindist, sel: ["143:sc", "FZC:*"]}
+      glyloop_hinge:      {kind: distance, sel: ["75-81:CA", "143-146:CA"], note: "Gly-rich loop to the hinge, CA centroids"}  # check: loop range (Gly77 Gly79 Gly80)
+
+  1a9u:
+    extends: p38
+    label: p38alpha (MAPK14) with SB203580, 1A9U
+    features:
+      hinge_met109n_nb1:  {kind: hbond, sel: ["109:N", "SB2:NB1"], note: "pyridine N accepts the hinge Met109 NH (paper: 3.3 A)"}
+      d_met109n_nb1:      {kind: mindist, sel: ["109:N", "SB2:NB1"]}
+      imidazole_nc3_lys53: {kind: mindist, sel: ["SB2:NC3", "53:NZ"]}
+      fluorophenyl_thr106: {kind: mindist, sel: ["SB2:CD*,FD3", "106:sc"], note: "4-fluorophenyl in the pocket behind the gatekeeper"}
+      fluorophenyl_leu104: {kind: mindist, sel: ["SB2:CD*,FD3", "104:sc"]}
+      sulfinyl_tyr35:     {kind: mindist, sel: ["SB2:O2,S1,C1", "35:ring"], note: "methylsulfinyl end towards Tyr35 of the Gly-rich loop"}
+      sulfinyl_o2_glyloop: {kind: mindist, sel: ["SB2:O2", "31-36:*"]}
+
+  p38_gg5:
+    extends: p38
+    label: p38alpha with 4-FPP (GG5) alone, 2P5A/3HVC
+    features:
+      hinge_met109n_n2:   {kind: hbond, sel: ["109:N", "GG5:N2"], note: "pyridine N2 to the hinge"}  # check: N2 is the pyridine N (CCD: aromatic, 0 H)
+      d_met109n_n2:       {kind: mindist, sel: ["109:N", "GG5:N2"]}
+      gg5_trp197:         {kind: mindist, sel: ["GG5:*", "197:sc"], note: "lipid pocket"}
+      gg5_atp_site:       {kind: mindist, sel: ["GG5:*", "106-109:*"], note: "ATP site (gatekeeper-hinge)"}
+
+  p38_sb2_gg5:
+    extends: p38
+    label: p38alpha with SB203580 and 4-FPP, 2P5A/3HVC
+    features:
+      sb2_hinge:          {kind: mindist, sel: ["SB2:NB1", "109:N"]}
+      gg5_hinge:          {kind: mindist, sel: ["GG5:N2", "109:N"]}  # check: N2
+      sb2_trp197:         {kind: mindist, sel: ["SB2:*", "197:sc"]}
+      gg5_trp197:         {kind: mindist, sel: ["GG5:*", "197:sc"]}
+      sb2_atp_site:       {kind: mindist, sel: ["SB2:*", "106-109:*"]}
+      gg5_atp_site:       {kind: mindist, sel: ["GG5:*", "106-109:*"]}
+
+  p38_apo:
+    extends: p38
+    label: p38alpha without ligand
+    features: {}
+
+  kinase:
+    label: c-Src kinase (2SRC inactive / 1Y57 active-like)
+    # The construct is human SRC; residues are numbered as chicken c-Src (the Src literature and the paper: Lys295,
+    # Glu310, DFG Asp404-Phe405-Gly406, Arg409, Tyr416, Tyr527): model + 81, from DFG at model 323. Checked: Lys295
+    # Glu310 Asp404 Phe405 Gly406 Arg409 Tyr416 Tyr527 Arg175 His384 Asp386.
+    offset: 81
+    numbering: chicken c-Src (model + 81)
+    features:
+      lys295_glu310:      {kind: mindist, sel: ["295:NZ", "310:OE*"], note: "beta3 Lys295 to alphaC Glu310 (salt bridge in the active state)"}
+      lys295_glu310_sb:   {kind: saltbridge, sel: ["295:NZ", "310:OE*"]}
+      glu310_arg409:      {kind: mindist, sel: ["310:OE*", "409:NE,NH*"], note: "inactive Src: Glu310 pairs with Arg409 of the activation loop"}  # check
+      alphaC_lys295_ca:   {kind: distance, sel: ["310:CA", "295:CA"], note: "alphaC position, Glu310 to Lys295 CA"}
+      dfg_asp404_lys295:  {kind: mindist, sel: ["404:OD*", "295:NZ"]}
+      dfg_phe405_glu310:  {kind: distance, sel: ["405:ring", "310:CA"]}  # check
+      dfg_phe405_chi1:    {kind: dihedral, sel: ["405:N", "405:CA", "405:CB", "405:CG"]}
+      aloop_helix:        {kind: helix, range: [411, 420], note: "the short activation-loop helix of inactive Src (basin-1 representative: i->i+4 bonds at 413-415)"}
+      tyr416_glu310:      {kind: distance, sel: ["416:OH", "310:CA"]}  # check
+      aloop_tip_alphaC:   {kind: distance, sel: ["413-418:CA", "302-321:CA"], note: "activation-loop stretch Asp413-Ala418 to alphaC (paper tour)"}
+      loop_297_300_alphaC: {kind: distance, sel: ["297-300:CA", "302-321:CA"], note: "loop before alphaC (paper tour: Leu297-Gly300)"}  # check: alphaC range
+      # numbering checked (Arg175 is the FLVRES Arg, Tyr527 model 446); in the representatives the unphosphorylated
+      # tail sits ~24 A from the pocket, so this reads whether it ever docks
+      tail_tyr527_sh2_arg175: {kind: mindist, sel: ["527:OH", "175:NE,NH*"], note: "C-terminal Tyr527 at the SH2 pTyr pocket (unphosphorylated in the model)"}
+
+  cryptic:
+    extends: eftu
+    label: EF-Tu without nucleotide (cryptic-pocket cells; 1EXM GTP-like / 1TUI GDP / 1HA3 aurodox)
+
+  cryptic_swing:
+    extends: eftu
+    label: EF-Tu, cells biased on the domain swing
+  cryptic_swing_s2:
+    extends: eftu
+    label: EF-Tu, cells biased on the domain swing (second set)
+
+  eftu_apo:
+    extends: eftu
+    label: EF-Tu switch study, protein alone
+  eftu_gnp:
+    extends: eftu
+    label: EF-Tu switch study, + GppNHp + Mg2+ (1EXM)
+  eftu_gdp:
+    extends: eftu
+    label: EF-Tu switch study, + GDP + Mg2+ (1TUI)
+  eftu_ternary:
+    extends: eftu
+    label: EF-Tu switch study, + GppNHp + Mg2+ + Phe-tRNA(Phe) (1TTT)
+  eftu_aurodox:
+    extends: eftu
+    label: EF-Tu switch study, + GDP + Mg2+ + aurodox (1HA3)
