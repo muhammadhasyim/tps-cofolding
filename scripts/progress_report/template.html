@@ -184,6 +184,11 @@ details.sec.sub > summary h3 { font-size: 1.05rem; }
 .panel .ttl { font-weight: 600; font-size: 0.9rem; }
 td.hit { color: var(--good); font-weight: 600; }
 td.miss { color: var(--muted); }
+
+.panels .rowhead { grid-column: 1 / -1; font-weight: 600; font-size: 0.9rem; border-top: 1px solid var(--line); padding-top: 10px; }
+.panels .rowhead:first-child { border-top: 0; padding-top: 0; }
+.panels .rownote { grid-column: 1 / -1; }
+.panel .ttl .sub { font-weight: 400; color: var(--muted); font-size: 0.78rem; }
 </style>
 
 <div class="wrap">
@@ -268,13 +273,15 @@ td.miss { color: var(--muted); }
 <details class="sec" id="fes" open data-start="open">
 <summary><h2>Free-energy surfaces</h2><span class="hint">open</span></summary>
 <div class="secbody">
-  <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a target share axes and colour scale, so differences between methods are differences in the estimate.</p>
+  <p class="prose">Each panel is the reweighted free energy on the two plot CVs of the target, from the newest CV dump of that cell. All panels of a case share the colour scale, so differences between methods are differences in the estimate. A case is one chip; a case that needs several kinds of system, p38α with or without a ligand and EF-Tu with its nucleotide and ligand conditions, lists them as systems and can be compared on one method. A ConforNet target shows both networks of the steer, on one frame whose axes reach the two reference states.</p>
   <div class="figure">
     <div class="controls">
-      <div class="stack" style="gap:4px"><span class="seglabel">Boltz-2 targets</span><div class="seg" id="tg-boltz"></div></div>
-      <div class="stack" style="gap:4px"><span class="seglabel">OpenFold3 ConforNet targets</span><div class="seg" id="tg-of3p"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">Boltz-2 cases</span><div class="seg" id="tg-boltz"></div></div>
+      <div class="stack" style="gap:4px"><span class="seglabel">OpenFold3 ConforNet cases</span><div class="seg" id="tg-of3p"></div></div>
       <div class="stack" style="gap:4px"><span class="seglabel">Runs N' Poses</span><div class="seg" id="tg-rnp"></div></div>
-      <div class="stack" style="gap:4px"><span class="seglabel">Run set</span><div class="seg" id="setsel"></div></div>
+      <div class="stack" style="gap:4px" id="sysctl" hidden><span class="seglabel">System</span><div class="seg" id="syssel"></div></div>
+      <div class="stack" style="gap:4px" id="cmpctl" hidden><span class="seglabel">View</span><div class="seg" id="viewsel"></div></div>
+      <div class="stack" style="gap:4px" id="cmpmctl" hidden><span class="seglabel">Method compared</span><div class="seg" id="cmpmethod"></div></div>
       <div class="stack" style="gap:4px;min-width:240px"><label for="fmax" class="seglabel">Colour scale maximum</label><div class="rungrow"><input type="range" id="fmax" min="12" max="110" step="1" value="12"><span class="num" id="fmaxval">12 kBT</span></div></div>
       <div class="stack" style="gap:4px"><span class="seglabel">Range</span><div class="seg" id="rangesel"></div></div>
       <div class="stack" style="gap:4px"><span class="seglabel">Axes (any recorded variable)</span><div class="rungrow"><label class="small">x <select class="axsel" id="axx" aria-label="Horizontal variable"></select></label><label class="small">y <select class="axsel" id="axy" aria-label="Vertical variable"></select></label></div></div>
@@ -324,10 +331,10 @@ td.miss { color: var(--muted); }
     </div>
   </div>
   <div class="prose stack small" id="compexplain">
-    <h3>Composite cells: estimators and rung cut</h3>
-    <p>A composite cell runs a ladder of tilted rungs (r0 untempered; 112 to 128 rungs on the proteins, 20 on chignolin), each with its own bias. The default panel uses r0 alone. The selector pools rungs 0 to K, chosen with the slider, four ways. <strong>SNIS reweight</strong>: each sample weighted by its rung's bias as the sampler recorded it plus the path weight log W<sub>r</sub> back to γ = 1, weighted histogram; at K = 0 it is the default. <strong>MBAR reweight</strong>: MBAR over the rung states 0..K, every state's reduced potential log W<sub>k</sub> + a<sub>k</sub>βV<sub>k</sub> evaluated with that rung's own checkpointed kernels at every sample, weights to the γ = 1 base state. <strong>SNIS state</strong> and <strong>MBAR state</strong>: the deposit journal as a Gaussian mixture (one kernel per deposit, its own σ, integrated over each bin), heights the SNIS weights replayed against the checkpointed biases or the MBAR weights. The ESS/N chart shows why pooling more rungs can make an estimate worse: SNIS weights from hotter rungs span many orders of magnitude, while MBAR uses the overlap between neighbouring rungs. Surfaces come from each cell's newest checkpoint (every 250 rounds), with the campaign's burn-in per rung.</p>
+    <h3>Composite cells: the MBAR estimate and the rung cut</h3>
+    <p>A composite cell runs a ladder of tilted rungs (r0 untempered; 112 to 128 rungs on the proteins, 20 on chignolin), each with its own bias. The two estimators pool rungs 0 to K, chosen with the slider, and carry every sample back to the untempered state γ = 1. <strong>MBAR reweight</strong>: MBAR over the rung states 0..K, every state's reduced potential log W<sub>k</sub> + a<sub>k</sub>βV<sub>k</sub> evaluated with that rung's own checkpointed kernels at every sample, weights to the γ = 1 base state, then a weighted histogram. <strong>MBAR state</strong>: the deposit journal as a Gaussian mixture (one kernel per deposit, its own σ, integrated over each bin), with the MBAR weights as heights. The ESS/N chart shows why pooling more rungs can make an estimate worse, and why MBAR is used: it works from the overlap between neighbouring rungs, where simple self-normalised weights from hotter rungs span many orders of magnitude. Surfaces come from each cell's newest checkpoint (every 250 rounds), with the campaign's burn-in per rung.</p>
   </div>
-  <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on an 88 × 88 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only; the composite estimator selector replaces that default with an all-rung estimate (below). The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
+  <p class="prose small muted">How the panels are made: samples after each rung's burn-in (40%), self-normalised importance weights as in the paper board, weighted histogram on an 88 × 88 grid without smoothing, F = −ln(p / p<sub>max</sub>). Composite cells with a per-group bias use the untempered group only; the composite cells of the matrix are drawn with the all-rung MBAR estimate chosen by the estimator selector (below). The 1-D curve is the marginal on the first CV with its ±2σ band. Axis values are in the units the campaign dumps.</p>
 </div>
 </details>
 
@@ -1095,7 +1102,24 @@ td.miss { color: var(--muted); }
     return [Math.round(a[0] + f * (b[0] - a[0])), Math.round(a[1] + f * (b[1] - a[1])), Math.round(a[2] + f * (b[2] - a[2]))];
   }
   $('cbar').style.background = 'linear-gradient(90deg,' + VIR.map(function (c) { return 'rgb(' + c.join(',') + ')'; }).join(',') + ')';
-  var CAP = 12, cur = { target: (['mek1'].concat(BOLTZ, OF3P, RNP).filter(function (t) { return !!D.fes[t]; })[0] || 'mek1'), set: LATEST, k: 2 };
+  var CAP = 12;
+  // One chip per case; a case with several systems lists them (the explorer shows one system, or one method across them).
+  var CATS = {
+    chignolin: { label: 'Chignolin', systems: [{ t: 'chignolin', label: 'Chignolin' }] },
+    mek1: { label: 'MAP2K1–FZC', systems: [{ t: 'mek1', label: 'MAP2K1–FZC' }] },
+    p38: { label: 'p38α', systems: [
+      { t: '1a9u', label: '+ SB203580' }, { t: 'p38_apo', label: 'no ligand' }, { t: 'p38_gg5', label: '+ 4-FPP' }, { t: 'p38_sb2_gg5', label: '+ SB203580 + 4-FPP' }] },
+    kinase: { label: 'Src kinase', systems: [{ t: 'kinase', label: 'Src kinase' }] },
+    eftu: { label: 'EF-Tu', systems: [
+      { t: 'cryptic', label: 'apo, matrix (RMSD to apo, Rg)' }, { t: 'eftu_apo', label: 'apo, swing plane' }, { t: 'eftu_gnp', label: '+ GNP' },
+      { t: 'eftu_gdp', label: '+ GDP' }, { t: 'eftu_ternary', label: '+ GNP, tRNA, Phe' }, { t: 'eftu_aurodox', label: '+ GDP, aurodox' }] }
+  };
+  OF3P.forEach(function (t) { CATS[t] = { label: t, systems: [{ t: t, label: t }] }; });
+  RNP.forEach(function (t) { CATS[t] = { label: RNPNAME[t], systems: [{ t: t, label: RNPNAME[t] }] }; });
+  var CATLIST = { boltz: ['chignolin', 'mek1', 'p38', 'kinase', 'eftu'], of3p: OF3P, rnp: RNP };
+  var cur = { cat: 'mek1', target: 'mek1', view: 'one', cmpm: 'iid', k: 2 };
+  cur.cat = ['mek1'].concat(CATLIST.boltz, CATLIST.of3p, CATLIST.rnp).filter(function (c) { return CATS[c].systems.some(function (s) { return !!D.fes[s.t]; }); })[0] || 'mek1';
+  cur.target = (CATS[cur.cat].systems.filter(function (s) { return !!D.fes[s.t]; })[0] || CATS[cur.cat].systems[0]).t;
   var MODENAME = { 0: 'Estimate to 12 kBT', 2: 'Resolved at 2σ', 3: 'Resolved at 3σ' };
   // Colour scale of the FES explorer: 12 kBT in the basin view; in the full-extent view, the highest
   // free energy resolved at 2σ in any panel of the target, rounded up to 10 kBT.
@@ -1179,9 +1203,9 @@ td.miss { color: var(--muted); }
   // Composite cells: all-rung estimators at a chosen rung cut (D.fes_comp, from composite_fes.py).
   var FC = D.fes_comp || { set: null, cells: {} };
   var COMPM = ['composite_metad', 'composite_explore'];
-  var CEST = ['default', 'snis_rw', 'mbar_rw', 'snis_st', 'mbar_st'];
-  var CESTNAME = { 'default': 'Default (rung 0)', snis_rw: 'SNIS reweight', mbar_rw: 'MBAR reweight', snis_st: 'SNIS state', mbar_st: 'MBAR state' };
-  cur.est = 'default'; cur.kval = Infinity;  // highest rung pooled; kept as a rung number across targets
+  var CEST = ['mbar_rw', 'mbar_st'];
+  var CESTNAME = { mbar_rw: 'MBAR reweight', mbar_st: 'MBAR state' };
+  cur.est = 'mbar_rw'; cur.kval = Infinity;  // highest rung pooled; kept as a rung number across targets
   var SURF = {};
   function decodeSurf(b64, nb) {
     if (SURF[b64]) return SURF[b64];
@@ -1215,7 +1239,7 @@ td.miss { color: var(--muted); }
     var nmax = 1, lo = 0;
     COMPM.forEach(function (mm) {
       var r = cc[mm]; if (!r) return; nmax = Math.max(nmax, r.n_rungs);
-      r.ess_snis_rw.concat(r.ess_snis_st, r.mbar.map(function (p) { return p.ess; })).forEach(function (v) { if (v && v > 0) lo = Math.min(lo, Math.floor(Math.log10(v))); });
+      r.mbar.map(function (p) { return p.ess; }).forEach(function (v) { if (v && v > 0) lo = Math.min(lo, Math.floor(Math.log10(v))); });
     });
     lo = Math.max(lo, -8);
     function X(v) { return m.l + v / Math.max(1, nmax - 1) * (W - m.l - m.r); }
@@ -1240,10 +1264,8 @@ td.miss { color: var(--muted); }
     }
     COMPM.forEach(function (mm) {
       var r = cc[mm]; if (!r) return;
-      var col = 'var(' + MVAR[mm] + ')', xs = r.ess_snis_rw.map(function (_, i) { return i; });
-      line(xs, r.ess_snis_rw, col, null, cur.est === 'snis_rw' ? '2.5' : '1.5');
-      line(xs, r.ess_snis_st, col, '2 3', cur.est === 'snis_st' ? '2.5' : '1.5');
-      line(r.mbar.map(function (p) { return p.k; }), r.mbar.map(function (p) { return p.ess; }), col, '7 4', cur.est.indexOf('mbar') === 0 ? '2.5' : '1.5');
+      var col = 'var(' + MVAR[mm] + ')';
+      line(r.mbar.map(function (p) { return p.k; }), r.mbar.map(function (p) { return p.ess; }), col, '7 4', '2.5');
       r.mbar.forEach(function (p) { if (p.ess > 0) svg.appendChild(sv('circle', { cx: X(p.k), cy: Y(p.ess), r: 3, fill: col })); });
     });
     svg.appendChild(sv('line', { x1: X(K), x2: X(K), y1: m.t, y2: H - m.b, stroke: 'var(--fg)', 'stroke-width': '1.5', 'stroke-dasharray': '3 3' }));
@@ -1252,13 +1274,13 @@ td.miss { color: var(--muted); }
     // Controls, ESS readout and chart for the composite estimators of the current target.
     var show = !!cc && COMPM.some(function (m) { return !!cc[m]; });
     $('compctl').hidden = !show;
-    if (!show) { cur.est = 'default'; $('rungbox').hidden = true; return null; }
+    if (!show) { cur.est = 'mbar_rw'; $('rungbox').hidden = true; return null; }
     buildButtons($('compest'), CEST, function () { return cur.est; }, function (v) { cur.est = v; }, function (v) { return CESTNAME[v]; }, function () { return true; });
     var stops = rungStops(cc), kidx = 0;
     stops.forEach(function (k, i) { if (k <= cur.kval) kidx = i; });
     var K = stops[kidx], sl = $('rungk');
     sl.max = String(stops.length - 1); sl.value = String(kidx); sl._stops = stops;
-    $('rungbox').hidden = cur.est === 'default';
+    $('rungbox').hidden = false;
     var nr = Math.max.apply(null, COMPM.filter(function (m) { return !!cc[m]; }).map(function (m) { return cc[m].n_rungs; }));
     $('rungval').textContent = 'r0 to r' + K + ' (' + (K + 1) + ' of ' + nr + ' rungs)';
     var parts = [];
@@ -1266,15 +1288,15 @@ td.miss { color: var(--muted); }
       var r = cc[m]; if (!r) return;
       var si = stopIndex(r, K), kk = r.stops[si], g = r.gammas[kk];
       parts.push(MNAME[m] + ', rungs 0 to ' + kk + ' (γ down to ' + (g === undefined ? '–' : g.toFixed(3)) + ', ' + r.n_by_k[kk].toLocaleString('en-US') + ' samples after burn-in): ESS/N ' +
-        'SNIS reweight ' + fmtE(r.ess_snis_rw[kk]) + ', SNIS state ' + fmtE(r.ess_snis_st[kk]) + ', MBAR ' + fmtE(r.mbar[si].ess) + (r.mbar[si].converged ? '' : ' (solver not converged)') + '.');
+        'MBAR ' + fmtE(r.mbar[si].ess) + (r.mbar[si].converged ? '' : ' (solver not converged)') + '.');
     });
     $('rungess').textContent = parts.join(' ');
     essChart($('esschart'), cc, K);
     var ek = $('esskey'); ek.textContent = '';
     COMPM.forEach(function (m) { if (!cc[m]) return; var s = el('span'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')'; s.appendChild(sw); s.appendChild(document.createTextNode(MNAME[m])); ek.appendChild(s); });
-    ek.appendChild(el('span', null, 'solid: SNIS reweight · dotted: SNIS state · dashed with dots: MBAR (computed at the marked cuts) · vertical line: current cut'));
+    ek.appendChild(el('span', null, 'dashed with dots: MBAR ESS/N, computed at the marked cuts · vertical line: current cut'));
     var bad = COMPM.filter(function (m) { return cc[m] && !cc[m].sigma_ok; });
-    $('rungnote').textContent = 'The slider moves through the rung cuts where surfaces were computed; each cell uses its largest cut at or below K. Reweighted surfaces carry no bootstrap error yet, so the statistical limit does not apply to them.' +
+    $('rungnote').textContent = 'The slider moves through the rung cuts where MBAR surfaces were computed; each cell uses its largest cut at or below K. Reweighted surfaces carry no bootstrap error yet, so the statistical limit does not apply to them.' +
       (bad.length ? ' ' + bad.map(function (m) { return MNAME[m]; }).join(' and ') + ': the deposit kernels live in other CVs than the plotted ones, so the state surfaces use half-bin kernels.' : '');
     return K;
   }
@@ -1319,7 +1341,9 @@ td.miss { color: var(--muted); }
     });
   }
   function trusted(s, ne, k) { return s !== null && s !== undefined && k * s <= 1.0 && (ne === undefined || ne >= k * k); }
-  function drawHeat(canvas, f, s, ne, k, nb) {
+  // fr: where the grid sits inside a larger frame (fractions of the canvas), when the axes reach beyond what was sampled;
+  // marks: points of the frame to ring (fractions), e.g. the reference states.
+  function drawHeat(canvas, f, s, ne, k, nb, fr, marks) {
     var off = document.createElement('canvas'); off.width = nb; off.height = nb;
     var g = off.getContext('2d'), img = g.createImageData(nb, nb);
     for (var j = 0; j < nb; j++) for (var i = 0; i < nb; i++) {
@@ -1336,7 +1360,15 @@ td.miss { color: var(--muted); }
     g.putImageData(img, 0, 0);
     canvas.width = 352; canvas.height = 352;
     var ctx = canvas.getContext('2d'); ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, 352, 352);
-    ctx.drawImage(off, 0, 0, 352, 352);
+    if (fr) ctx.drawImage(off, fr.gx0 * 352, (1 - fr.gy1) * 352, (fr.gx1 - fr.gx0) * 352, (fr.gy1 - fr.gy0) * 352);
+    else ctx.drawImage(off, 0, 0, 352, 352);
+    (marks || []).forEach(function (q) {
+      var x = Math.min(344, Math.max(8, q.fx * 352)), y = Math.min(344, Math.max(8, (1 - q.fy) * 352));
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#111111'; ctx.stroke();
+      ctx.font = '600 13px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = x < 176 ? 'left' : 'right';
+      var tx = x < 176 ? x + 10 : x - 10;
+      ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeText(q.label, tx, y); ctx.fillStyle = '#111111'; ctx.fillText(q.label, tx, y);
+    });
   }
   function lineChart(svg, W, H, series, opts) {
     svg.textContent = '';
@@ -1373,7 +1405,7 @@ td.miss { color: var(--muted); }
         d += (pen ? 'L' : 'M') + X(xv).toFixed(1) + ' ' + Y(yv).toFixed(1) + ' '; pen = true;
       });
       var path = sv('path', { d: d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' });
-      if (s.method === 'iid') path.setAttribute('stroke-dasharray', '6 4');
+      if (s.dash) path.setAttribute('stroke-dasharray', '2 3'); else if (s.method === 'iid') path.setAttribute('stroke-dasharray', '6 4');
       svg.appendChild(path);
     });
   }
@@ -1391,54 +1423,145 @@ td.miss { color: var(--muted); }
     for (; v <= b + 1e-9; v += step) out.push(Number(v.toPrecision(10)));
     return out;
   }
+  // ---------------------------------------------------------------- explorer helpers
+  // A case is one chip. A case with several systems (p38α with or without a ligand, EF-Tu with its nucleotide and ligand
+  // conditions) lists them as systems; a ConforNet target has two networks, drawn as two rows of the same view.
+  var NETS = [['af3', 'network 0', 'outward-facing steer'], ['af3_cn1', 'network 1', 'inward-facing steer']];
+  function catSystems(c) { return (CATS[c] || { systems: [] }).systems; }
+  function catHas(c) { return catSystems(c).some(function (s) { return !!D.fes[s.t]; }); }
+  function firstSys(c) { var ss = catSystems(c); return (ss.filter(function (s) { return !!D.fes[s.t]; })[0] || ss[0]).t; }
+  function sysLabel(t) { var l = ''; catSystems(cur.cat).forEach(function (s) { if (s.t === t) l = s.label; }); return l || t; }
+  function rowsFor(t) {
+    if (OF3P.indexOf(t) >= 0) {
+      return NETS.filter(function (n) { return !!SETBY[n[0]]; }).map(function (n) { return { set: n[0], short: n[1], label: n[1] + ', ' + n[2] }; });
+    }
+    return [{ set: t.indexOf('eftu_') === 0 ? 'eftu_switch' : 'af3', short: '', label: '' }];
+  }
+  function refSep(t) {  // nm between the two reference states of a ConforNet target
+    var C = D.cn_transfer, r = C && C.targets ? C.targets.filter(function (q) { return q.key === t; })[0] : null;
+    return r ? r.separation_A / 10 : null;
+  }
+  function clearFes(msg) {
+    $('fesnote').textContent = msg;
+    $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
+    $('marg').textContent = ''; $('marg2').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('margtitle2').textContent = '';
+    $('axisnames').textContent = '';
+    $('compctl').hidden = true; $('rungbox').hidden = true;
+  }
+  function buildPanel(host, o) {
+    var m = o.m, c = o.c, V = o.V, NBv = o.nb, t = o.t, S = o.S || { started: true }, set = o.set, fr = o.fr || null;
+    var p = el('div', { 'class': 'panel' });
+    var ti = el('div', { 'class': 'ttl' }), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')';
+    ti.appendChild(sw); ti.appendChild(document.createTextNode(MNAME[m]));
+    if (o.sub) ti.appendChild(el('span', { 'class': 'sub' }, ' ' + o.sub));
+    p.appendChild(ti);
+    var h = el('div', { 'class': 'heat' });
+    if (c && c.variant && c.empty) {
+      h.appendChild(el('div', { 'class': 'empty' }, c.empty));
+      p.appendChild(el('div', { 'class': 'meta' }, CESTNAME[cur.est] + ' · round ' + c.round));
+    } else if (c && c.variant) {
+      var cvv = el('canvas', { role: 'img', 'aria-label': 'Free energy of ' + t + ', ' + MNAME[m] + ', ' + CESTNAME[cur.est] + ', rungs 0 to ' + c.k });
+      h.appendChild(cvv); drawHeat(cvv, c.f, null, null, 0, NBv, fr, o.marks);
+      p.appendChild(el('div', { 'class': 'meta' }, CESTNAME[cur.est] + ' · rungs 0–' + c.k + ' of ' + c.n_rungs + ' · ESS/N ' + fmtE(c.ess) + ' · round ' + c.round +
+        (c.inside !== null && c.inside < 0.99 ? ' · ' + Math.round(100 * (1 - c.inside)) + '% of the mass outside the view' : '')));
+    } else if (c) {
+      var cv = el('canvas', { role: 'img', 'aria-label': 'Free energy of ' + t + ', ' + MNAME[m] });
+      h.appendChild(cv); drawHeat(cv, c.f, c.s, c.ne, cur.k, NBv, fr, o.marks);
+      var ts = cur.k ? trustStats(c, cur.k) : null;
+      p.appendChild(el('div', { 'class': 'meta' }, 'round ' + c.round + ' · ESS/N ' + (c.ess < 0.001 ? '<0.001' : c.ess.toFixed(3)) +
+        (ts ? ' · resolved ' + ts.n + ' bins, to ' + (ts.fmax === null ? '–' : ts.fmax.toFixed(1)) + ' kBT' : '')));
+      var cb = samplerBadge(cellRec(t, m, set)); if (cb) p.appendChild(cb);
+    } else {
+      var s = stateOf(t + '/' + m, set), why = 'No CV dump yet.';
+      if (!S.started) why = 'This run set has not started.';
+      else if (RNP.indexOf(t) >= 0) why = 'Not part of Study 3, which runs Composite MetaD only.';
+      else if (s.cls === 'none') why = 'Not started.';
+      else if (!S.frozen) why = (s.round === null || s.round === undefined) ? 'No CV dump yet: waiting in the queue; first dump at round 250.' : 'No CV dump yet: at round ' + s.round + ', first dump at round 250.';
+      h.appendChild(el('div', { 'class': 'empty' }, why));
+      p.appendChild(el('div', { 'class': 'meta' }, '–'));
+    }
+    p.appendChild(h);
+    var X0 = fr ? fr.x[0] : V.x[0], X1 = fr ? fr.x[1] : V.x[1], Y0 = fr ? fr.y[0] : V.y[0], Y1 = fr ? fr.y[1] : V.y[1];
+    var ax = el('div', { 'class': 'axis' }); ax.appendChild(el('span', null, sig(X0))); ax.appendChild(el('span', null, V.cv_x)); ax.appendChild(el('span', null, sig(X1))); p.appendChild(ax);
+    var ay = el('div', { 'class': 'axis' }); ay.appendChild(el('span', null, V.cv_y + ': ' + sig(Y0) + ' (bottom) to ' + sig(Y1) + ' (top)')); p.appendChild(ay);
+    host.appendChild(p);
+  }
+  // One row of the view: the cells of one run set of a system, on the chosen range and axes.
+  function rowData(t, row, e, isFull, custom, ax, Kcut) {
+    var rd = { row: row, S: SETBY[row.set] || { label: row.set, started: true }, cells: {}, V: null, nb: e.nb, msg: '' };
+    if (!hasSet(t, row.set)) { rd.msg = rd.S.started ? 'No CV dump yet.' : 'This run set has not started yet' + (row.short ? ' (' + (rd.S.label || '') + ').' : '.'); return rd; }
+    var cells = (e.cells || {})[row.set] || {}, V = (e.views && e.views[row.set]) || e;
+    if (custom) {
+      var pv = pairView(t, row.set, ax, cur.range === 'full' ? 'full' : 'basin', cells);
+      if (!pv) { rd.msg = 'No surface for ' + ax[0] + ' against ' + ax[1] + ' yet.'; return rd; }
+      rd.cells = pv.cells; rd.V = pv.V; rd.nb = pv.nb; return rd;
+    }
+    if (cur.range === 'full') {
+      cells = fullCells(t, row.set, e.nb, cells);
+      V = ((((FULL.data || {}).fes || {})[t] || {}).views || {})[row.set];
+      if (!V) { rd.msg = 'No full-extent surface yet; it appears after the next page build that recomputes the surfaces.'; return rd; }
+    }
+    var cc = compCells(t, row.set);
+    if (cc) { cells = Object.assign({}, cells); COMPM.forEach(function (m) { if (cc[m]) cells[m] = variantCell(cc[m], cur.est, Kcut, e.nb, t, m); }); }
+    rd.cells = cells; rd.V = V; return rd;
+  }
+  function notesFor(t, rows, isFull, custom) {
+    var isO = OF3P.indexOf(t) >= 0, seen = {}, parts = [];
+    rows.forEach(function (row) {
+      var S = SETBY[row.set]; if (!S || seen[row.set]) return; seen[row.set] = true;
+      var ov = (S.overrides || []).filter(function (k) { return k.split('/')[0] === t; });
+      parts.push((isO && S.note_of3p ? S.note_of3p : S.note) + (ov.length ? ' ' + (S.override_note || ('Cells ' + ov.map(function (k) { return k.split('/')[1]; }).join(' and ') + ' are read from a replacement run.')) : '') +
+        (S.sampler ? ' Sampler: ' + S.sampler + '.' : '') + (S.started ? '' : ' This run set has not started.'));
+    });
+    var txt = RNP.indexOf(t) >= 0
+      ? 'Study 3 cell: Composite MetaD with a per-group bias, so the surface uses the untempered group only (1500 samples at round 250). Horizontal: similarity of the pocket to memorised training poses; vertical: ligand RMSD to the crystal pose in Å.'
+      : parts.join(' ');
+    return txt + (isFull ? ' Full extent: the axes span where the samplers went (every sample of every cell of this run set, unweighted, 0.05% to 99.95%), not where the model\'s probability is, so the basin of the basin view is a small region of each panel. Raise the colour-scale maximum to read the high free energies.' : '') +
+      (custom ? ' Axes other than the default pair: composite cells use their untempered rung, and these surfaces carry no bootstrap error, so the trust table and the error chart stay empty.' : '');
+  }
+  function vmark(svg, W, H, x0, x1, v, label) {  // a dotted vertical line at x = v on a lineChart frame
+    var m = { l: 52, r: 14, t: 12, b: 40 }, X = m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r);
+    if (!(X >= m.l && X <= W - m.r)) return;
+    svg.appendChild(sv('line', { x1: X, x2: X, y1: m.t, y2: H - m.b, stroke: 'var(--muted)', 'stroke-dasharray': '2 3', 'stroke-width': '1' }));
+    svg.appendChild(sv('text', { x: X + 3, y: m.t + 10, 'text-anchor': 'start' }, label));
+  }
   function renderFes() {
-    var curSet = SETBY[cur.set];
-    if (!hasSet(cur.target, cur.set) && !(curSet && !curSet.started)) {
-      var alt = SETS.filter(function (s) { return hasSet(cur.target, s.key); });
-      if (alt.length) cur.set = (alt.filter(function (s) { return s.key === LATEST; })[0] || alt[alt.length - 1]).key;
+    var lab = function (c) { return CATS[c].label; };
+    function setCat(c) { cur.cat = c; cur.target = firstSys(c); }
+    if (catSystems(cur.cat).every(function (s) { return s.t !== cur.target; })) cur.target = firstSys(cur.cat);
+    [['tg-boltz', 'boltz'], ['tg-of3p', 'of3p'], ['tg-rnp', 'rnp']].forEach(function (q) {
+      buildButtons($(q[0]), CATLIST[q[1]], function () { return cur.cat; }, setCat, lab, catHas);
+    });
+    var systems = catSystems(cur.cat), multi = systems.length > 1;
+    $('sysctl').hidden = !multi; $('cmpctl').hidden = !multi;
+    if (!multi) cur.view = 'one';
+    if (multi) {
+      buildButtons($('syssel'), systems.map(function (s) { return s.t; }), function () { return cur.target; }, function (t) { cur.target = t; }, sysLabel, function (t) { return !!D.fes[t]; });
+      buildButtons($('viewsel'), ['one', 'compare'], function () { return cur.view; }, function (v) { cur.view = v; },
+        function (v) { return v === 'one' ? 'One system, every method' : 'Compare systems, one method'; }, function () { return true; });
     }
-    var lab = function (t) { return t; };
-    buildButtons($('tg-boltz'), BOLTZ, function () { return cur.target; }, function (t) { cur.target = t; }, lab, function (t) { return !!D.fes[t]; });
-    buildButtons($('tg-of3p'), OF3P, function () { return cur.target; }, function (t) { cur.target = t; }, lab, function (t) { return !!D.fes[t]; });
-    buildButtons($('tg-rnp'), RNP, function () { return cur.target; }, function (t) { cur.target = t; }, function (t) { return RNPNAME[t]; }, function (t) { return !!D.fes[t]; });
-    buildButtons($('setsel'), SETS.map(function (s) { return s.key; }), function () { return cur.set; }, function (s) { cur.set = s; },
-      function (s) { return setName(s) + (SETBY[s].started ? '' : ' · not started'); }, function (s) { return hasSet(cur.target, s) || !SETBY[s].started; });
-    var e = D.fes[cur.target];
-    if (!e) {
-      $('fesnote').textContent = 'No reweighted surface exists yet for ' + cur.target + ' in any run set.';
-      $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
-      $('marg').textContent = ''; $('marg2').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('margtitle2').textContent = ''; $('axisnames').textContent = '';
-      $('compctl').hidden = true; $('rungbox').hidden = true;
-      return;
-    }
+    var compare = multi && cur.view === 'compare';
+    $('cmpmctl').hidden = !compare;
+    if (compare) buildButtons($('cmpmethod'), METHODS, function () { return cur.cmpm; }, function (v) { cur.cmpm = v; }, function (v) { return MNAME[v]; }, function () { return true; });
     buildButtons($('rangesel'), ['basin', 'full'], function () { return cur.range; }, function (r) { cur.range = r; }, function (r) { return RANGENAME[r]; }, function () { return true; });
     var isFull = cur.range === 'full';
-    function clearFes(msg) {
-      $('fesnote').textContent = msg;
-      $('panels').textContent = ''; $('trusttable').textContent = ''; $('errchart').textContent = ''; $('errkey').textContent = '';
-      $('marg').textContent = ''; $('marg2').textContent = ''; $('margkey').textContent = ''; $('margtitle').textContent = ''; $('margtitle2').textContent = '';
-      $('compctl').hidden = true; $('rungbox').hidden = true;
-    }
+    SCALE = cur.scale;
+    $('cbarhi').innerHTML = SCALE + ' k<sub>B</sub>T';
+    $('fmaxval').textContent = SCALE + ' kBT';
+    $('trustlegend').textContent = 'Grey bins: an estimate above the ' + SCALE + ' kBT maximum of the colour scale.';
     if (isFull && FULL.state !== 'ok') {
       if (FULL.state === 'idle') loadFull();
       clearFes(FULL.state === 'error' ? 'The full-extent surfaces could not be loaded (' + FULL.err + '); they are published as fes_full.json next to this page.' : 'Loading the full-extent surfaces…');
       return;
     }
-    var S = SETBY[cur.set] || { label: cur.set, sampler: '', note: '', note_of3p: '', started: true }, cells = (e.cells || {})[cur.set] || {};
-    if (isFull) cells = fullCells(cur.target, cur.set, e.nb, cells);
-    var cc = compCells(cur.target, cur.set), Kcut = renderComp(cc, e);
-    if (cc && cur.est !== 'default') {
-      cells = Object.assign({}, cells);
-      COMPM.forEach(function (m) { if (cc[m]) cells[m] = variantCell(cc[m], cur.est, Kcut, e.nb, cur.target, m); });
+    if (compare) { renderCompare(systems, isFull); return; }
+    var t = cur.target, e = D.fes[t];
+    if (!e) {
+      clearFes('No reweighted surface exists yet for ' + sysLabel(t) + '.' + (t.indexOf('eftu_') === 0 ? ' Its cells are queued; the first surface appears at their round-250 checkpoint.' : ''));
+      return;
     }
-    var V = (e.views && e.views[cur.set]) || e;  // this set's axes: sets with other CV definitions do not share them
-    if (isFull) {
-      V = ((((FULL.data || {}).fes || {})[cur.target] || {}).views || {})[cur.set];
-      if (!V) { clearFes('No full-extent surface for ' + cur.target + ' in this run set yet; it appears after the next page build that recomputes the surfaces.'); return; }
-    }
-    // Axes other than the plotted pair: surfaces from fes_pairs.json, untempered rung only, no bootstrap.
-    var NBv = e.nb, ax = axesOf(cur.target), dflt = ((D.fes_cvs || {})[cur.target] || {})['default'];
-    fillAxes(cur.target);
+    var rows = rowsFor(t), ax = axesOf(t), dflt = ((D.fes_cvs || {})[t] || {})['default'];
+    fillAxes(t);
     var custom = !!(ax && dflt && (ax[0] !== dflt[0] || ax[1] !== dflt[1]));
     if (custom) {
       if (ax[0] === ax[1]) { clearFes('Choose two different variables for the axes.'); return; }
@@ -1447,96 +1570,78 @@ td.miss { color: var(--muted); }
         clearFes(PAIRS.state === 'error' ? 'The surfaces for other axes could not be loaded (' + PAIRS.err + '); they are published as fes_pairs.json next to this page.' : 'Loading the surfaces for other axes…');
         return;
       }
-      var pv = pairView(cur.target, cur.set, ax, isFull ? 'full' : 'basin', (e.cells || {})[cur.set] || {});
-      if (!pv) { clearFes('No surface for ' + ax[0] + ' against ' + ax[1] + ' in this run set yet.'); return; }
-      cells = pv.cells; V = pv.V; NBv = pv.nb;
-      $('compctl').hidden = true; $('rungbox').hidden = true;
     }
-    // Colour scale: 0 to the slider's maximum (12 to 110 kBT), in both views.
-    SCALE = cur.scale;
-    $('cbarhi').innerHTML = SCALE + ' k<sub>B</sub>T';
-    $('fmaxval').textContent = SCALE + ' kBT';
-    $('trustlegend').textContent = 'Grey bins: an estimate above the ' + SCALE + ' kBT maximum of the colour scale.';
-    var other = {};
-    SETS.forEach(function (o) { if (o.key !== cur.set) Object.keys((e.cells || {})[o.key] || {}).forEach(function (m) { other[m] = true; }); });
-    var isO = OF3P.indexOf(cur.target) >= 0;
-    // Cells of this target read from a replacement run (run_sets.json cell_overrides), e.g. the nofreeze 1a9u OPES cells.
-    var ovCells = (S.overrides || []).filter(function (k) { return k.split('/')[0] === cur.target; });
-    var ovNote = ovCells.length ? ' ' + (S.override_note || ('Cells ' + ovCells.map(function (k) { return k.split('/')[1]; }).join(' and ') + ' are read from a replacement run.')) : '';
-    $('fesnote').textContent = (RNP.indexOf(cur.target) >= 0
-      ? 'Study 3 cell: Composite MetaD with a per-group bias, so the surface uses the untempered group only (1500 samples at round 250). Horizontal: similarity of the pocket to memorised training poses; vertical: ligand RMSD to the crystal pose in Å.'
-      : (isO && S.note_of3p ? S.note_of3p : S.note)) + ovNote +
-      (S.sampler ? ' Sampler: ' + S.sampler + '.' : '') + (S.started ? '' : ' This run set has not started.') +
-      (isFull ? ' Full extent: the axes span where the samplers went (every sample of every cell of this run set, unweighted, 0.05% to 99.95%), not where the model\'s probability is, so the basin of the basin view is a small region of each panel. Raise the colour-scale maximum to read the high free energies.' : '') +
-      (custom ? ' Axes other than the default pair: composite cells use their untempered rung, and these surfaces carry no bootstrap error, so the trust table and the error chart stay empty.' : '');
-    $('axisnames').textContent = 'Horizontal: ' + V.cv_x + '. Vertical: ' + V.cv_y + '.';
+    var ccRow = rows.map(function (r) { return compCells(t, r.set); }).filter(Boolean)[0] || null;
+    var Kcut = custom ? 0 : renderComp(ccRow, e);
+    if (custom) { $('compctl').hidden = true; $('rungbox').hidden = true; }
+    var out = rows.map(function (row) { return rowData(t, row, e, isFull, custom, ax, Kcut); });
+    var live = out.filter(function (rd) { return !!rd.V; });
+    if (!live.length) { clearFes(out.map(function (rd) { return rd.msg; }).filter(Boolean).join(' ') || 'No surface yet.'); return; }
+    var V0 = live[0].V;
+    // ConforNet targets: one frame for both networks whose axes reach the ground truth, the two reference states. State 1
+    // sits at (0, d) and state 2 at (d, 0) in (RMSD to state 1, RMSD to state 2), d being the RMSD between the references.
+    var sep = refSep(t), gt = !custom && sep && V0.cv_x === 'rmsd_to_state1' && V0.cv_y === 'rmsd_to_state2', FR = null, marks = null;
+    if (gt) {
+      var hx = 0; live.forEach(function (rd) { hx = Math.max(hx, rd.V.x[1], rd.V.y[1]); });
+      hx = Math.ceil(Math.max(hx, 1.12 * sep) / 0.05 - 1e-9) * 0.05;
+      FR = { x: [0, hx], y: [0, hx] };
+      marks = [{ fx: 0, fy: sep / hx, label: 'ref 1' }, { fx: sep / hx, fy: 0, label: 'ref 2' }];
+    }
     var host = $('panels'); host.textContent = '';
-    METHODS.forEach(function (m) {
-      var c = cells[m], p = el('div', { 'class': 'panel' });
-      var t = el('div', { 'class': 'ttl' }), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')';
-      t.appendChild(sw); t.appendChild(document.createTextNode(MNAME[m])); p.appendChild(t);
-      var h = el('div', { 'class': 'heat' });
-      if (c && c.variant && c.empty) {
-        h.appendChild(el('div', { 'class': 'empty' }, c.empty));
-        p.appendChild(el('div', { 'class': 'meta' }, CESTNAME[cur.est] + ' · round ' + c.round));
-      } else if (c && c.variant) {
-        var cvv = el('canvas', { role: 'img', 'aria-label': 'Free energy of ' + cur.target + ', ' + MNAME[m] + ', ' + CESTNAME[cur.est] + ', rungs 0 to ' + c.k });
-        h.appendChild(cvv); drawHeat(cvv, c.f, null, null, 0, NBv);
-        p.appendChild(el('div', { 'class': 'meta' }, CESTNAME[cur.est] + ' · rungs 0–' + c.k + ' of ' + c.n_rungs + ' · ESS/N ' + fmtE(c.ess) + ' · round ' + c.round +
-          (c.inside !== null && c.inside < 0.99 ? ' · ' + Math.round(100 * (1 - c.inside)) + '% of the mass outside the view' : '')));
-      } else if (c) {
-        var cv = el('canvas', { role: 'img', 'aria-label': 'Free energy of ' + cur.target + ', ' + MNAME[m] });
-        h.appendChild(cv); drawHeat(cv, c.f, c.s, c.ne, cur.k, NBv);
-        var ts = cur.k ? trustStats(c, cur.k) : null;
-        p.appendChild(el('div', { 'class': 'meta' }, 'round ' + c.round + ' · ESS/N ' + (c.ess < 0.001 ? '<0.001' : c.ess.toFixed(3)) +
-          (ts ? ' · resolved ' + ts.n + ' bins, to ' + (ts.fmax === null ? '–' : ts.fmax.toFixed(1)) + ' kBT' : '')));
-        var cb = samplerBadge(cellRec(cur.target, m, cur.set)); if (cb) p.appendChild(cb);
-      } else {
-        var s = stateOf(cur.target + '/' + m, cur.set), why = 'No CV dump in this run set.';
-        if (!S.started) why = 'This run set has not started.';
-        else if (RNP.indexOf(cur.target) >= 0) why = 'Not part of Study 3, which runs Composite MetaD only.';
-        else if (s.cls === 'none') why = 'Not started in this run set.';
-        else if (!S.frozen) why = (s.round === null || s.round === undefined) ? 'No CV dump yet: waiting in the queue; first dump at round 250.' : 'No CV dump yet: at round ' + s.round + ', first dump at round 250.';
-        if (other[m]) why += ' Another run set has one.';
-        h.appendChild(el('div', { 'class': 'empty' }, why));
-        p.appendChild(el('div', { 'class': 'meta' }, '–'));
-      }
-      p.appendChild(h);
-      var ax = el('div', { 'class': 'axis' }); ax.appendChild(el('span', null, sig(V.x[0]))); ax.appendChild(el('span', null, V.cv_x)); ax.appendChild(el('span', null, sig(V.x[1]))); p.appendChild(ax);
-      var ay = el('div', { 'class': 'axis' }); ay.appendChild(el('span', null, V.cv_y + ': ' + sig(V.y[0]) + ' (bottom) to ' + sig(V.y[1]) + ' (top)')); p.appendChild(ay);
-      host.appendChild(p);
+    out.forEach(function (rd) {
+      if (out.length > 1) host.appendChild(el('div', { 'class': 'rowhead' }, rd.row.label));
+      if (!rd.V) { host.appendChild(el('div', { 'class': 'rownote small muted' }, rd.msg)); return; }
+      var fr = FR ? { x: FR.x, y: FR.y, gx0: (rd.V.x[0] - FR.x[0]) / (FR.x[1] - FR.x[0]), gx1: (rd.V.x[1] - FR.x[0]) / (FR.x[1] - FR.x[0]),
+                      gy0: (rd.V.y[0] - FR.y[0]) / (FR.y[1] - FR.y[0]), gy1: (rd.V.y[1] - FR.y[0]) / (FR.y[1] - FR.y[0]) } : null;
+      METHODS.forEach(function (m) {
+        buildPanel(host, { m: m, c: rd.cells[m], V: rd.V, nb: rd.nb, t: t, S: rd.S, set: rd.row.set, fr: fr, marks: marks });
+      });
     });
-    var xs = []; for (var i = 0; i < NBv; i++) xs.push(V.x[0] + (i + 0.5) * (V.x[1] - V.x[0]) / NBv);
-    var have = METHODS.filter(function (m) { return !!cells[m] && !!cells[m].f; });
-    $('margtitle').textContent = 'Free energy along ' + V.cv_x + ' (horizontal)';
-    $('margtitle2').textContent = 'Free energy along ' + V.cv_y + ' (vertical)';
-    var ys = []; for (var iy = 0; iy < NBv; iy++) ys.push(V.y[0] + (iy + 0.5) * (V.y[1] - V.y[0]) / NBv);
-    lineChart($('marg2'), 560, 300, have.map(function (m) {
-      return { method: m, x: ys, y: margY(cells[m].f, NBv), lo: null, hi: null };
-    }), {
-      x: V.y, y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xticks: ticks(V.y[0], V.y[1], 5), xfmt: sig, xlabel: V.cv_y, ylabel: 'F / kBT'
+    $('fesnote').textContent = notesFor(t, rows, isFull, custom) + (gt ? ' The frame of every panel runs from 0 and includes the two reference states (rings, ' + fmt(10 * sep, 1) + ' Å apart): state 1 sits at zero RMSD to state 1, state 2 at zero RMSD to state 2. The coloured region is where the samplers went.' : '')
+      + (t === 'cryptic' || t.indexOf('eftu_') === 0 ? ' EF-Tu systems with a nucleotide or ligand are sampled on the domain-swing plane (RMSD to the GDP form and to the GTP form); the apo matrix cells use RMSD to apo and the radius of gyration, so the two are compared by their basins, not on one frame.' : '');
+    $('axisnames').textContent = 'Horizontal: ' + V0.cv_x + '. Vertical: ' + V0.cv_y + '.';
+
+    // charts and tables below: every (row, method) with a surface
+    var series = [];
+    live.forEach(function (rd, ri) {
+      METHODS.forEach(function (m) { var c = rd.cells[m]; if (c && c.f) series.push({ m: m, c: c, rd: rd, ri: out.indexOf(rd) }); });
     });
-    lineChart($('marg'), 560, 300, have.map(function (m) {
-      var c = cells[m], lo = null, hi = null;
+    var multiRow = out.length > 1, rl = function (s) { return multiRow ? ' · ' + s.rd.row.short : ''; };
+    var xr = FR ? FR.x : [Math.min.apply(null, live.map(function (rd) { return rd.V.x[0]; })), Math.max.apply(null, live.map(function (rd) { return rd.V.x[1]; }))];
+    var yr = FR ? FR.y : [Math.min.apply(null, live.map(function (rd) { return rd.V.y[0]; })), Math.max.apply(null, live.map(function (rd) { return rd.V.y[1]; }))];
+    $('margtitle').textContent = 'Free energy along ' + V0.cv_x + ' (horizontal)';
+    $('margtitle2').textContent = 'Free energy along ' + V0.cv_y + ' (vertical)';
+    function axisPts(rd, which) { var lo = rd.V[which][0], hi = rd.V[which][1], r = []; for (var i = 0; i < rd.nb; i++) r.push(lo + (i + 0.5) * (hi - lo) / rd.nb); return r; }
+    var yopts = { y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xfmt: sig, ylabel: 'F / kBT' };
+    lineChart($('marg2'), 560, 300, series.map(function (s) {
+      return { method: s.m, dash: s.ri > 0, x: axisPts(s.rd, 'y'), y: margY(s.c.f, s.rd.nb), lo: null, hi: null };
+    }), Object.assign({ x: yr, xticks: ticks(yr[0], yr[1], 5), xlabel: V0.cv_y }, yopts));
+    lineChart($('marg'), 560, 300, series.map(function (s) {
+      var c = s.c, lo = null, hi = null;
       if (c.fx_s) {
         lo = c.fx.map(function (v, i) { return (v === null || c.fx_s[i] === null) ? null : v - 2 * c.fx_s[i]; });
         hi = c.fx.map(function (v, i) { return (v === null || c.fx_s[i] === null) ? null : v + 2 * c.fx_s[i]; });
       }
-      return { method: m, x: xs, y: c.fx, lo: lo, hi: hi };
-    }), {
-      x: V.x, y: [0, Math.max(20, SCALE)], yticks: SCALE > 20 ? ticks(0, SCALE, 5) : [0, 4, 8, 12, 16, 20], xticks: ticks(V.x[0], V.x[1], 5), xfmt: sig, xlabel: V.cv_x, ylabel: 'F / kBT'
+      return { method: s.m, dash: s.ri > 0, x: axisPts(s.rd, 'x'), y: c.fx, lo: lo, hi: hi };
+    }), Object.assign({ x: xr, xticks: ticks(xr[0], xr[1], 5), xlabel: V0.cv_x }, yopts));
+    if (gt) {
+      vmark($('marg'), 560, 300, xr[0], xr[1], 0, 'ref 1'); vmark($('marg'), 560, 300, xr[0], xr[1], sep, 'ref 2');
+      vmark($('marg2'), 560, 300, yr[0], yr[1], 0, 'ref 2'); vmark($('marg2'), 560, 300, yr[0], yr[1], sep, 'ref 1');
+    }
+    var mk = $('margkey'); mk.textContent = '';
+    series.forEach(function (s) {
+      var sp = el('span'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[s.m] + ')'; if (s.ri > 0) sw.style.opacity = '0.55';
+      sp.appendChild(sw); sp.appendChild(document.createTextNode(MNAME[s.m] + rl(s) + ' (round ' + s.c.round + ')' + (s.ri > 0 ? ', dashed' : ''))); mk.appendChild(sp);
     });
-    keyFor($('margkey'), have, function (m) { return ' (round ' + cells[m].round + ')'; });
-    // trust table for this target and run set
     var tt = $('trusttable'); tt.textContent = '';
     var hr = el('tr');
     [['Method', 0], ['Rounds', 1], ['ESS', 1], ['Bins ≤ ' + SCALE + ' kBT', 1], ['Bins with any estimate', 1], ['Resolved at 2σ', 1], ['Ceiling at 2σ', 1], ['Resolved at 3σ', 1], ['Ceiling at 3σ', 1]].forEach(function (h) { hr.appendChild(el('th', h[1] ? { 'class': 'n' } : null, h[0])); });
     var th = el('thead'); th.appendChild(hr); tt.appendChild(th);
     var tb = el('tbody');
-    have.forEach(function (m) {
-      var c = cells[m], t2 = trustStats(c, 2), t3 = trustStats(c, 3), tr = el('tr');
-      var md = el('td'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[m] + ')'; sw.style.display = 'inline-block'; sw.style.marginRight = '6px';
-      md.appendChild(sw); md.appendChild(document.createTextNode(MNAME[m])); tr.appendChild(md);
+    series.forEach(function (s) {
+      var c = s.c, t2 = trustStats(c, 2), t3 = trustStats(c, 3), tr = el('tr');
+      var md = el('td'), sw = el('span', { 'class': 'swatch' }); sw.style.background = 'var(' + MVAR[s.m] + ')'; sw.style.display = 'inline-block'; sw.style.marginRight = '6px';
+      md.appendChild(sw); md.appendChild(document.createTextNode(MNAME[s.m] + rl(s))); tr.appendChild(md);
       tr.appendChild(el('td', { 'class': 'n' }, String(c.round)));
       tr.appendChild(el('td', { 'class': 'n' }, c.ess_total === undefined ? '–' : Math.round(c.ess_total).toLocaleString('en-US')));
       tr.appendChild(el('td', { 'class': 'n' }, t2 ? String(t2.n12) : '–'));
@@ -1548,11 +1653,10 @@ td.miss { color: var(--muted); }
       tb.appendChild(tr);
     });
     tt.appendChild(tb);
-    // median error by free-energy band
     var BANDS = [[0, 2], [2, 4], [4, 6], [6, 8], [8, 12]];
     if (SCALE > 12) BANDS = BANDS.concat([[12, 20], [20, 30], [30, 40], [40, 60], [60, 80], [80, 120], [120, 160]].filter(function (b) { return b[0] < SCALE; }));
-    var errSeries = have.filter(function (m) { return !!cells[m].s; }).map(function (m) {
-      var c = cells[m], ys = BANDS.map(function (b) {
+    var errSeries = series.filter(function (s) { return !!s.c.s; }).map(function (s) {
+      var c = s.c, ys = BANDS.map(function (b) {
         var vals = [];
         for (var j = 0; j < c.f.length; j++) for (var i = 0; i < c.f[j].length; i++) {
           var v = c.f[j][i], sg = c.s[j][i];
@@ -1563,13 +1667,37 @@ td.miss { color: var(--muted); }
         vals.sort(function (a, b2) { return a - b2; });
         return vals[Math.floor(vals.length / 2)];
       });
-      return { method: m, x: BANDS.map(function (b) { return (b[0] + b[1]) / 2; }), y: ys };
+      return { method: s.m, dash: s.ri > 0, x: BANDS.map(function (b) { return (b[0] + b[1]) / 2; }), y: ys };
     });
     lineChart($('errchart'), 560, 300, errSeries, {
       x: [0, SCALE], y: [0, 1.5], yticks: [0, 0.5, 1, 1.5], xticks: SCALE > 12 ? ticks(0, SCALE, 6) : [0, 2, 4, 6, 8, 10, 12], xfmt: function (v) { return String(v); },
       xlabel: 'free energy of the bin, kBT', ylabel: 'median σF, kBT'
     });
-    keyFor($('errkey'), errSeries.map(function (s) { return s.method; }));
+    keyFor($('errkey'), errSeries.map(function (s) { return s.method; }).filter(function (v, i, arr) { return arr.indexOf(v) === i; }));
+  }
+  // Compare systems: one method, one panel per system of the case, each on its own axes.
+  function renderCompare(systems, isFull) {
+    clearFes('');
+    var m = cur.cmpm, host = $('panels'), cmp = COMPM.indexOf(m) >= 0;
+    if (cmp) {
+      // the estimator buttons apply; every rung is pooled
+      var cc0 = systems.map(function (s) { return compCells(s.t, 'af3'); }).filter(Boolean)[0] || null;
+      if (cc0) { buildButtons($('compest'), CEST, function () { return cur.est; }, function (v) { cur.est = v; }, function (v) { return CESTNAME[v]; }, function () { return true; }); $('compctl').hidden = false; }
+    }
+    var n = 0;
+    systems.forEach(function (s) {
+      var t = s.t, e = D.fes[t], row = rowsFor(t)[0], cell = null, rd = null;
+      if (e) {
+        rd = rowData(t, row, e, isFull, false, null, Infinity);
+        cell = rd.cells[m] || null;
+      }
+      var V = rd && rd.V ? rd.V : { cv_x: '–', cv_y: '–', x: [0, 1], y: [0, 1] };
+      if (cell) n++;
+      buildPanel(host, { m: m, c: cell, V: V, nb: rd ? rd.nb : 88, t: t, S: rd ? rd.S : SETBY[row.set], set: row.set, sub: '· ' + s.label });
+    });
+    $('fesnote').textContent = MNAME[m] + ' on each system of ' + CATS[cur.cat].label + ', one panel per system. Each panel is drawn on its own axes (printed under it), and systems that share a collective-variable plane can be read against each other by position; the colour scale is common. ' +
+      (n ? '' : 'No system of this case has a surface for this method yet. ') + 'The marginals, the trust table and the error chart are in the one-system view.';
+    $('axisnames').textContent = '';
   }
   ['axx', 'axy'].forEach(function (id, k) {
     $(id).addEventListener('change', function () {
