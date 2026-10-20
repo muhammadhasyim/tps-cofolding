@@ -319,3 +319,15 @@ def test_walker_cluster_errors_match_the_spread_over_repeats() -> None:
             assert s_rel[1] == 0.0
     assert np.std(est_pooled, ddof=1) == pytest.approx(np.mean(se_pooled), rel=0.15)
     assert np.std(est_pw, ddof=1) == pytest.approx(np.mean(se_pw), rel=0.15)
+
+
+def test_final_bank_status_counts_samples_drawn_before_the_freeze(tmp_path) -> None:
+    steps = np.arange(1, 101)
+    (tmp_path / "occupancy.json").write_text(json.dumps({"frozen": True, "update_until": 40}))
+    s = mw.final_bank_status(tmp_path, steps[steps > 20])
+    assert s["banks_frozen"] and s["update_until"] == 40
+    assert s["share_kept_before_freeze"] == pytest.approx(20 / 80)
+    assert mw.final_bank_status(tmp_path, steps[steps > 40])["share_kept_before_freeze"] == 0.0
+    (tmp_path / "occupancy.json").write_text(json.dumps({"frozen": False, "update_until": None}))
+    assert mw.final_bank_status(tmp_path, steps)["share_kept_before_freeze"] == 1.0
+    assert mw.final_bank_status(tmp_path / "missing", steps)["occupancy_found"] is False

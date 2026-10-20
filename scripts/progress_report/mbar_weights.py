@@ -451,6 +451,28 @@ def opes_epoch_table(
     ), None
 
 
+def final_bank_status(cell_dir: Path | None, steps_kept: np.ndarray) -> dict[str, Any]:
+    """How much of a selection the final banks describe exactly: only samples drawn after the freeze.
+
+    ``occupancy.json`` of the cell gives ``frozen`` and ``update_until``. Without a freeze every sample was drawn
+    while the banks still moved (share 1). On OCC_13226 composite_explore (never frozen) the final-bank reading of
+    rung 0 gives dF2 = 0.54 against 0.86 from its recorded bias over rounds 301..3000, and the gap closes as the
+    window approaches the end (0.05 kT over the last 300 rounds).
+    """
+    occ: dict[str, Any] = {}
+    if cell_dir is not None and (Path(cell_dir) / "occupancy.json").is_file():
+        occ = json.loads((Path(cell_dir) / "occupancy.json").read_text())
+    frozen = bool(occ.get("frozen"))
+    uu = occ.get("update_until") if frozen else None
+    steps = np.asarray(steps_kept, dtype=np.int64)
+    if uu is None:
+        share = 1.0 if steps.size else 0.0
+    else:
+        share = float(np.mean(steps <= int(uu))) if steps.size else 0.0
+    return {"banks_frozen": frozen, "update_until": None if uu is None else int(uu),
+            "share_kept_before_freeze": share, "occupancy_found": bool(occ)}
+
+
 def composite_rung_table(
     rows: Sequence[Any],
     *,
@@ -668,6 +690,16 @@ def alt_weights(
                                           n_epochs=n_epochs, log=log)
         else:
             table, why = composite_rung_table(rows, dump=dump, dump_path=Path(dump_path), log=log)
+            if table is not None:
+                steps = np.fromiter((int(r.mc_step) for r in rows), dtype=np.int64, count=len(rows))
+                status = final_bank_status(cell_dir, steps[keep])
+                table.info["final_banks"] = status
+                if status["share_kept_before_freeze"] > 0.0:
+                    logger.warning(
+                        "composite MBAR for %s credits %.0f%% of the kept samples to final banks they were not drawn "
+                        "under (banks frozen: %s): biased unless the banks had stopped moving",
+                        method, 100.0 * status["share_kept_before_freeze"], status["banks_frozen"],
+                    )
         if table is None:
             logger.warning("MBAR unavailable for %s (%s); falling back to SNIS", method, why)
             info["estimator_note"] = why
