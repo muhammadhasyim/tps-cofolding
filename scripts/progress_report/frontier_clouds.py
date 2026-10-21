@@ -4,7 +4,7 @@
 Axes as the paper's overview panel (c): coverage gained over i.i.d. sampling against accuracy (the i.i.d. error over
 the cell's error, log), better up and to the right, against the median i.i.d. cell over the targets at each threshold
 (so the i.i.d. targets keep their spread). For every method the targets at all three thresholds are faded points; its
-cloud is the highest-density region holding half of them (a Gaussian kernel density estimate in coverage and log
+clouds are nested highest-density regions holding 25, 50 and 75% of them, inside an outer one that closes around all of them (a Gaussian kernel density estimate in coverage and log
 accuracy), its centre the median of the points, and a short track joins its medians at the three thresholds. The
 median Pareto front is drawn once per threshold, light to dark from the tightest support to the widest, so the front
 is seen to move as the support grows. Reads ``frontier_thresholds.json``.
@@ -66,7 +66,7 @@ def main() -> None:
         fronts.append((thr, front))
 
     fig, ax = plt.subplots(figsize=(4.6, 3.0))
-    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 240), np.linspace(-1.6, 1.6, 240))
+    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 240), np.linspace(-1.6, 2.0, 260))
     for m in MNAME:
         if not pts[m]:
             continue
@@ -75,9 +75,12 @@ def main() -> None:
         ax.scatter(P[:, 0], 10 ** P[:, 1], s=5, color=col, alpha=0.28, lw=0, zorder=2)
         kde = gaussian_kde(P.T, bw_method=0.9)
         z = kde(np.vstack([xg.ravel(), yg.ravel()])).reshape(xg.shape)
-        lev = hdr_level(kde, P, MASS)
-        ax.contourf(xg, 10 ** yg, z, levels=[lev, z.max() + 1], colors=[col], alpha=0.16, zorder=1)
-        ax.contour(xg, 10 ** yg, z, levels=[lev], colors=[col], linewidths=0.6, zorder=3)
+        # nested clouds holding 25, 50 and 75% of the points, and an outer one through the least dense point,
+        # which closes around all of them
+        levs = [0.97 * float(kde(P.T).min())] + [hdr_level(kde, P, q) for q in (0.75, 0.5, 0.25)]
+        for lev, al_ in zip(levs, (0.07, 0.09, 0.11, 0.14)):
+            ax.contourf(xg, 10 ** yg, z, levels=[lev, z.max() + 1], colors=[col], alpha=al_, zorder=1)
+        ax.contour(xg, 10 ** yg, z, levels=levs, colors=[col], linewidths=[0.4, 0.4, 0.5, 0.6], alpha=0.85, zorder=3)
         tr = np.array(meds[m])
         ax.plot(tr[:, 0], 10 ** tr[:, 1], color=col, lw=0.6, zorder=4)
         ax.scatter(tr[:, 0], 10 ** tr[:, 1], s=6, color=col, edgecolor="white", lw=0.3, zorder=5)
@@ -106,7 +109,7 @@ def main() -> None:
     ax.axvline(0, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
     ax.set_yscale("log")
     ax.set_xlim(-0.7, 0.85)
-    ax.set_ylim(10 ** -1.6, 10 ** 1.6)
+    ax.set_ylim(10 ** -1.6, 10 ** 2.0)
     ax.set_xlabel("coverage gained over i.i.d.")
     ax.set_ylabel("accuracy (i.i.d. error / error)")
     for sp in ("top", "right"):
