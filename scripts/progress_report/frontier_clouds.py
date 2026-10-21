@@ -20,7 +20,8 @@ import numpy as np
 
 _REPO = Path(__file__).resolve().parents[2]
 OUT = _REPO / "outputs/analysis/convergence_agnostic"
-MASS = 0.6  # share of the points inside each cloud
+MASS = 0.5  # share of the points inside the filled core of each cloud
+THRESHOLD = "25.0"  # support: bins within this of the minimum of -ln p
 
 
 def hdr_level(kde, pts: np.ndarray, mass: float) -> float:
@@ -43,85 +44,63 @@ def main() -> None:
         font_manager.fontManager.addfont(str(f_))
     plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm",
                          "axes.formatter.use_mathtext": True, "font.size": 7})
-    R = json.loads((OUT / "frontier_thresholds.json").read_text())
-    thrs = list(R["thresholds"])
-    pts: dict[str, list] = {m: [] for m in MNAME}
-    meds: dict[str, list] = {m: [] for m in MNAME}
-    fronts = []
-    for thr in thrs:
-        meth = R["thresholds"][thr]["methods"]
-        iid = np.array(list(meth["iid"]["targets"].values()))
-        c0, e0 = float(np.median(iid[:, 0])), float(np.median(iid[:, 1]))
-        med = {}
-        for m in MNAME:
-            if m not in meth:
-                continue
-            v = np.array(list(meth[m]["targets"].values()))
-            gx, gy = v[:, 0] - c0, np.log10(e0 / v[:, 1])
-            pts[m].append(np.column_stack([gx, gy]))
-            med[m] = (float(np.median(gx)), float(np.median(gy)))
-            meds[m].append(med[m])
-        front = sorted((p for m, p in med.items() if not any(q[0] >= p[0] and q[1] >= p[1] and q != p
-                                                            for k, q in med.items() if k != m)), key=lambda p: p[0])
-        fronts.append((thr, front))
-
-    fig, ax = plt.subplots(figsize=(4.6, 3.0))
-    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 240), np.linspace(-1.6, 2.0, 260))
-    for m in MNAME:
-        if not pts[m]:
-            continue
-        P = np.vstack(pts[m])
-        col = MCOL[m]
-        ax.scatter(P[:, 0], 10 ** P[:, 1], s=5, color=col, alpha=0.28, lw=0, zorder=2)
-        kde = gaussian_kde(P.T, bw_method=0.9)
-        z = kde(np.vstack([xg.ravel(), yg.ravel()])).reshape(xg.shape)
-        # nested clouds holding 25, 50 and 75% of the points, and an outer one through the least dense point,
-        # which closes around all of them
-        levs = [0.97 * float(kde(P.T).min())] + [hdr_level(kde, P, q) for q in (0.75, 0.5, 0.25)]
-        for lev, al_ in zip(levs, (0.07, 0.09, 0.11, 0.14)):
-            ax.contourf(xg, 10 ** yg, z, levels=[lev, z.max() + 1], colors=[col], alpha=al_, zorder=1)
-        ax.contour(xg, 10 ** yg, z, levels=levs, colors=[col], linewidths=[0.4, 0.4, 0.5, 0.6], alpha=0.85, zorder=3)
-        tr = np.array(meds[m])
-        ax.plot(tr[:, 0], 10 ** tr[:, 1], color=col, lw=0.6, zorder=4)
-        ax.scatter(tr[:, 0], 10 ** tr[:, 1], s=6, color=col, edgecolor="white", lw=0.3, zorder=5)
-        cx, cy = float(np.median(P[:, 0])), float(np.median(P[:, 1]))
-        ax.scatter([cx], [10 ** cy], s=34, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
-    shades = ["#c3c7bf", "#878d84", "#26332a"]
     from scipy.interpolate import PchipInterpolator
 
-    for (thr, front), sh in zip(fronts, shades):
-        # a smooth front: a monotone curve (x rising, log accuracy falling) through the front medians, flat on the
-        # left of the first and turning down to the axis after the last; the exact front is the staircase they span
-        x_ = [front[0][0] - 0.5] + [p[0] for p in front] + [front[-1][0] + 0.1]
-        y_ = [front[0][1] + 1e-3] + [p[1] for p in front] + [-1.6]
-        t = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x_), np.diff(y_)))])
-        tt = np.linspace(0.0, t[-1], 400)
-        xs, ys = PchipInterpolator(t, x_)(tt), PchipInterpolator(t, y_)(tt)
-        ax.plot(xs, 10 ** ys, color=sh, lw=1.0, ls=(0, (3, 1.5)), zorder=4.5)
-    ax.text(0.03, 0.25, "median front, support within", transform=ax.transAxes, fontsize=5.6, color="#6b7169",
-            va="center")
-    for i, ((thr, _f), sh) in enumerate(zip(fronts, shades)):
-        y_ = 0.19 - 0.06 * i
-        ax.plot([0.03, 0.1], [y_, y_], transform=ax.transAxes, color=sh, lw=0.9, ls=(0, (3, 1.5)))
-        ax.text(0.12, y_, f"{float(thr):.0f} of the minimum of $-\\ln p$", transform=ax.transAxes, fontsize=5.6,
-                color=sh, va="center")
+    R = json.loads((OUT / "frontier_thresholds.json").read_text())
+    meth = R["thresholds"][THRESHOLD]["methods"]
+    iid = np.array(list(meth["iid"]["targets"].values()))
+    c0, e0 = float(np.median(iid[:, 0])), float(np.median(iid[:, 1]))
+    pts, med = {}, {}
+    for m in MNAME:
+        if m in meth:
+            v = np.array(list(meth[m]["targets"].values()))
+            pts[m] = np.column_stack([v[:, 0] - c0, np.log10(e0 / v[:, 1])])
+            med[m] = (float(np.median(pts[m][:, 0])), float(np.median(pts[m][:, 1])))
+    front = sorted((p for m, p in med.items() if not any(q[0] >= p[0] and q[1] >= p[1] and q != p
+                                                        for k, q in med.items() if k != m)), key=lambda p: p[0])
+
+    fig, ax = plt.subplots(figsize=(4.2, 3.0))
+    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 240), np.linspace(-1.6, 2.0, 260))
+    for m, P in pts.items():
+        col = MCOL[m]
+        kde = gaussian_kde(P.T, bw_method=0.9)
+        z = kde(np.vstack([xg.ravel(), yg.ravel()])).reshape(xg.shape)
+        core = hdr_level(kde, P, MASS)
+        outer = 0.97 * float(kde(P.T).min())  # closes around every point of the method
+        ax.contourf(xg, 10 ** yg, z, levels=[core, z.max() + 1], colors=[col], alpha=0.16, zorder=1)
+        ax.contour(xg, 10 ** yg, z, levels=[core], colors=[col], linewidths=0.6, zorder=3)
+        ax.contour(xg, 10 ** yg, z, levels=[outer], colors=[col], linewidths=0.45, linestyles=[(0, (1.5, 1.5))],
+                   alpha=0.8, zorder=3)
+        ax.scatter(P[:, 0], 10 ** P[:, 1], s=7, color=col, alpha=0.4, lw=0, zorder=2)
+        ax.scatter([med[m][0]], [10 ** med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5,
+                   zorder=6)
+    # the median front: a smooth monotone curve through the front medians, flat to the left of the first and
+    # turning down to the axis after the last (the exact front is the staircase these medians span)
+    x_ = [front[0][0] - 0.5] + [p[0] for p in front] + [front[-1][0] + 0.1]
+    y_ = [front[0][1] + 1e-3] + [p[1] for p in front] + [-1.6]
+    t = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x_), np.diff(y_)))])
+    tt = np.linspace(0.0, t[-1], 400)
+    ax.plot(PchipInterpolator(t, x_)(tt), 10 ** PchipInterpolator(t, y_)(tt), color="#26332a", lw=1.0,
+            ls=(0, (3, 1.5)), zorder=4.5)
+    ax.text(0.02, 0.98, f"support: within {float(THRESHOLD):.0f} of the minimum of $-\\ln p$\ndashed: median front",
+            transform=ax.transAxes, fontsize=5.6, color="#6b7169", va="top", linespacing=1.2)
     ax.axhline(1, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
     ax.axvline(0, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
     ax.set_yscale("log")
     ax.set_xlim(-0.7, 0.85)
-    ax.set_ylim(10 ** -1.6, 10 ** 2.0)
+    ax.set_ylim(10 ** -1.4, 10 ** 1.8)
     ax.set_xlabel("coverage gained over i.i.d.")
     ax.set_ylabel("accuracy (i.i.d. error / error)")
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
     ax.tick_params(labelsize=6, length=2, width=0.4)
     for i, m in enumerate(MNAME):
-        ax.text(0.98, 0.97 - 0.07 * i, MNAME[m], transform=ax.transAxes, color=MCOL[m], fontsize=6.2, va="top",
-                ha="right")
+        ax.text(0.02, 0.84 - 0.065 * i, MNAME[m], transform=ax.transAxes, color=MCOL[m], fontsize=6.2, va="top",
+                ha="left")
     fig.tight_layout()
     fig.savefig(OUT / "frontier_clouds.png", dpi=240)
     fig.savefig(OUT / "frontier_clouds.pdf")
-    print("medians per threshold:", {m: [(round(a, 3), round(10 ** b, 3)) for a, b in v] for m, v in meds.items()})
+    print("medians:", {m: (round(a, 3), round(10 ** b, 3)) for m, (a, b) in med.items()})
 
 
 if __name__ == "__main__":
