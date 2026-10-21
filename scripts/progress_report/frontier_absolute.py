@@ -236,19 +236,15 @@ def plot(docs: dict, x0: float = X0) -> dict:
             ax.contour(xg, yg, lz, levels=levs, colors=tint, linewidths=0.45, linestyles="solid", alpha=0.9, zorder=3)
         ax.scatter(P[:, 0], P[:, 1], s=7, color=col, alpha=0.45, lw=0, zorder=2)
         ax.scatter([med[m][0]], [med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
-    # the median front as a rounded trade-off curve without kinks: in coverage and log error scaled to the span of
-    # the front, v = u**k from the most accurate median (u = v = 0) to the widest one (u = v = 1), with k fitted to
-    # the medians in between (a guide to where the front lies, not an interpolation through every median)
+    # the median front as a rounded envelope bulging toward the ideal corner (more coverage, less error): a
+    # quarter-ellipse in coverage and log error from the most accurate median to the widest one; the medians
+    # between lie behind it (a guide to the trade-off, anchored on the two extremes of the front)
     fxs = np.array([p[0] for p in front])
     fys = np.array([p[1] for p in front])
     if len(front) >= 2:
-        u_ = (fxs - fxs[0]) / (fxs[-1] - fxs[0])
-        v_ = (fys - fys[0]) / (fys[-1] - fys[0])
-        mid = (u_ > 0) & (u_ < 1) & (v_ > 0) & (v_ < 1)
-        k = float(np.exp(np.mean(np.log(np.log(v_[mid]) / np.log(u_[mid]))))) if mid.any() else 1.0
-        uu = np.linspace(0.0, 1.0, 300)
-        ax.plot(fxs[0] + uu * (fxs[-1] - fxs[0]), fys[0] + uu ** k * (fys[-1] - fys[0]), color="#26332a", lw=1.0,
-                ls=(0, (3, 1.5)), zorder=4.5)
+        th = np.linspace(0.0, np.pi / 2, 300)
+        ax.plot(fxs[0] + (fxs[-1] - fxs[0]) * np.sin(th), fys[-1] - (fys[-1] - fys[0]) * np.cos(th),
+                color="#26332a", lw=1.0, ls=(0, (3, 1.5)), zorder=4.5)
     ax.set_xlim(X0_, X1_)
     ax.set_ylim(Y1_, Y0_)  # error falls upward, so better is up and to the right
     lo, hi = int(np.floor(Y0_)), int(np.ceil(Y1_))
