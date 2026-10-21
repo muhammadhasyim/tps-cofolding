@@ -597,8 +597,8 @@ def plot(out: Path) -> None:
         ref = old[-1]
         moves = [("middle", "accept"), ("early", "reject")]  # the later shoot first, so no branch crosses a frame
         cols = [0, int(Z["early_k"]), int(Z["middle_k"]), int(np.argmin(np.abs(Z["sigma"] - 6.0))), len(old) - 1]
-        cx0, cw_, rh = 0.2, 0.29, 0.32
-        rows_y = [R1 - 0.66, R1 - 1.08, R1 - 1.5]
+        cx0, cw_, rh = 0.2, 0.35, 0.36
+        rows_y = [R1 - 0.62, R1 - 1.08, R1 - 1.54]
         bA = basis_of(ref)
 
         def frame(ax_, xyz, k, tag="path"):
@@ -607,7 +607,7 @@ def plot(out: Path) -> None:
             xyz = kabsch_onto(xyz, ref, np.arange(len(xyz)))
             draw_ca(ax_, xyz, dom_s, bA, xyz.mean(0), line=(k == cols[-1]), size=0.3 if k < 100 else 0.45)
 
-        bw = cw_ - 0.09  # frame width; the gap carries the step arrow
+        bw = cw_ - 0.075  # frame width; the gap carries the step arrow
 
         def box(col, row):
             return ax_at(cx0 + col * cw_, rows_y[row], bw, rh)
@@ -657,14 +657,9 @@ def plot(out: Path) -> None:
             dv = float(Z[f"{name}_V_new_kT"] - Z[f"{name}_V_old_kT"])
             acc = float(Z[f"{name}_acceptance"])
             col_ = "#1f9d63" if verdict == "accept" else "#b8452c"
-            fig.text((cx0 + len(cols) * cw_ + 0.02) / FW, yb_ / FH,
-                     f"$\\Delta V$ = {dv:+.1f}".replace("-", "−") + f"\n$p$ = {acc:.2f}\n{verdict}", fontsize=4.6,
-                     color=col_, va="center",
-                     linespacing=0.95)
-        fig.text(0.06 / FW, (R1 - 1.6) / FH,
-                 r"$\boldsymbol{\epsilon}'_j=\rho\,\boldsymbol{\epsilon}_j+\sqrt{1-\rho^2}\,\boldsymbol{\xi}_j$"
-                 rf", $j\geq k$, $\rho$ = {float(Z['early_rho']):.1f};  accept: $\min\{{1,e^{{-\Delta V}}\}}$",
-                 fontsize=4.6, color=ink, va="top")
+            fig.text((cx0 + (len(cols) - 1) * cw_ + bw / 2) / FW, (rows_y[r] - 0.005) / FH,
+                     f"$\\Delta V$ = {dv:+.1f}".replace("-", "−") + f", {verdict}", fontsize=4.6, color=col_,
+                     ha="center", va="top")
 
     # ---- B  path sampling with OPES
     xB = 2.06
