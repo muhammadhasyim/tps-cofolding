@@ -22,7 +22,9 @@ _REPO = Path(__file__).resolve().parents[2]
 OUT = _REPO / "outputs/analysis/convergence_agnostic"
 MASS = 0.5  # share of the points inside the filled core of each cloud
 THRESHOLD = "25.0"
-N_LEVELS = 6  # filled log-density bands per cloud, from the outline around all points to the peak  # support: bins within this of the minimum of -ln p
+N_LEVELS = 6  # contour lines per cloud, from the outline around all points to the peak
+CLOUD_ALPHA = 0.8  # opacity at the peak of a cloud
+FADE = 0.5  # how far below the outline (in units of the cloud's log-density range) the colour fades out  # support: bins within this of the minimum of -ln p
 
 
 def hdr_level(kde, pts: np.ndarray, mass: float) -> float:
@@ -61,48 +63,53 @@ def main() -> None:
                                                         for k, q in med.items() if k != m)), key=lambda p: p[0])
 
     fig, ax = plt.subplots(figsize=(4.2, 3.0))
-    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 300), np.linspace(-1.6, 2.0, 320))
+    # drawn in log10 accuracy on a linear axis (ticks relabelled as powers of ten) so each cloud can be a smoothly
+    # interpolated image
+    X0, X1, Y0, Y1 = -0.7, 0.85, -1.4, 1.8
+    xg, yg = np.meshgrid(np.linspace(X0, X1, 360), np.linspace(Y0, Y1, 360))
     for m, P in pts.items():
         col = MCOL[m]
         kde = gaussian_kde(P.T, bw_method=0.9)
-        z = kde(np.vstack([xg.ravel(), yg.ravel()])).reshape(xg.shape)
-        core = hdr_level(kde, P, MASS)
-        outer = 0.97 * float(kde(P.T).min())  # closes around every point of the method
-        # the cloud fades from the method's colour at its densest to transparent at the outline that closes around
-        # every point: stacked fills between log-spaced density levels, each adding a little opacity
-        # filled contours of log density, from a pale tint of the method's colour at the outline that closes around
-        # every point to the full colour at the densest point, with the contour lines drawn as they are
-        lz = np.log(np.maximum(z, 1e-300))
-        levs = np.linspace(np.log(outer), lz.max(), N_LEVELS + 1)
-        cmap = matplotlib.colors.LinearSegmentedColormap.from_list(m, ["#ffffff", col])
-        ax.contourf(xg, 10 ** yg, lz, levels=levs, cmap=cmap, vmin=levs[0] - 0.35 * (levs[-1] - levs[0]),
-                    vmax=levs[-1], alpha=0.55, zorder=1)
-        ax.contour(xg, 10 ** yg, lz, levels=levs[:-1], colors=[col], linewidths=0.35, linestyles="solid", alpha=0.8,
-                   zorder=3)
-        del core
-        ax.scatter(P[:, 0], 10 ** P[:, 1], s=7, color=col, alpha=0.4, lw=0, zorder=2)
-        ax.scatter([med[m][0]], [10 ** med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5,
-                   zorder=6)
+        lz = np.log(np.maximum(kde(np.vstack([xg.ravel(), yg.ravel()])).reshape(xg.shape), 1e-300))
+        lout = float(np.log(kde(P.T).min()))  # the level that closes around every point of the method
+        lmax = float(lz.max())
+        # colour follows log density, from a pale tint at the outline to the full colour at the peak; opacity rises
+        # smoothly from zero a little outside the outline, so the cloud fades out instead of ending at a line
+        u = np.clip((lz - lout) / (lmax - lout), 0.0, 1.0)
+        fade = np.clip((lz - (lout - FADE * (lmax - lout))) / ((1 + FADE) * (lmax - lout)), 0.0, 1.0)
+        rgb = np.array(matplotlib.colors.to_rgb(col))
+        rgba = np.zeros(lz.shape + (4,))
+        rgba[..., :3] = (1 - (0.35 + 0.65 * u))[..., None] * 1.0 + (0.35 + 0.65 * u)[..., None] * rgb
+        rgba[..., 3] = CLOUD_ALPHA * fade ** 1.2
+        ax.imshow(rgba, extent=(X0, X1, Y0, Y1), origin="lower", aspect="auto", interpolation="bilinear", zorder=1)
+        levs = np.linspace(lout, lmax, N_LEVELS + 1)[:-1]
+        ax.contour(xg, yg, lz, levels=levs, colors=[col], linewidths=0.35, linestyles="solid", alpha=0.7, zorder=3)
+        ax.scatter(P[:, 0], P[:, 1], s=7, color=col, alpha=0.45, lw=0, zorder=2)
+        ax.scatter([med[m][0]], [med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
     # the median front: a smooth monotone curve through the front medians, flat to the left of the first and
     # turning down to the axis after the last (the exact front is the staircase these medians span)
     x_ = [front[0][0] - 0.5] + [p[0] for p in front] + [front[-1][0] + 0.1]
-    y_ = [front[0][1] + 1e-3] + [p[1] for p in front] + [-1.6]
+    y_ = [front[0][1] + 1e-3] + [p[1] for p in front] + [Y0]
     t = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x_), np.diff(y_)))])
     tt = np.linspace(0.0, t[-1], 400)
-    ax.plot(PchipInterpolator(t, x_)(tt), 10 ** PchipInterpolator(t, y_)(tt), color="#26332a", lw=1.0,
+    ax.plot(PchipInterpolator(t, x_)(tt), PchipInterpolator(t, y_)(tt), color="#26332a", lw=1.0,
             ls=(0, (3, 1.5)), zorder=4.5)
     ax.text(0.02, 0.98, f"support: within {float(THRESHOLD):.0f} of the minimum of $-\\ln p$\ndashed: median front",
             transform=ax.transAxes, fontsize=5.6, color="#6b7169", va="top", linespacing=1.2)
-    ax.axhline(1, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
+    ax.axhline(0, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
     ax.axvline(0, color="#a3a8a0", lw=0.4, ls=(0, (1, 1.5)), zorder=0)
-    ax.set_yscale("log")
-    ax.set_xlim(-0.7, 0.85)
-    ax.set_ylim(10 ** -1.4, 10 ** 1.8)
+    ax.set_xlim(X0, X1)
+    ax.set_ylim(Y0, Y1)
+    ax.set_yticks([-1, 0, 1])
+    ax.set_yticklabels([r"$10^{-1}$", r"$10^{0}$", r"$10^{1}$"])
+    ax.set_yticks([np.log10(k * 10.0 ** d) for d in (-2, -1, 0, 1) for k in range(2, 10)
+                   if Y0 <= np.log10(k * 10.0 ** d) <= Y1], minor=True)
     ax.set_xlabel("coverage gained over i.i.d.")
     ax.set_ylabel("accuracy (i.i.d. error / error)")
     for sp in ("top", "right"):
         ax.spines[sp].set_visible(False)
     ax.tick_params(labelsize=6, length=2, width=0.4)
+    ax.tick_params(which="minor", length=1.2, width=0.3)
     for i, m in enumerate(MNAME):
         ax.text(0.02, 0.84 - 0.065 * i, MNAME[m], transform=ax.transAxes, color=MCOL[m], fontsize=6.2, va="top",
                 ha="left")
