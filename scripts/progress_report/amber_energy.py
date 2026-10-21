@@ -147,8 +147,15 @@ def _ff() -> app.ForceField:
     return _FF
 
 
-def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand: str | None = None) -> dict:
-    """Energy terms (kJ/mol) and clash measures of one structure; ``coords`` in Å in the dump's atom order."""
+def _platform(name: str):
+    """OpenMM platform and its properties: one CPU thread, or one GPU in mixed precision."""
+    if name == "CUDA":
+        return mm.Platform.getPlatformByName("CUDA"), {"Precision": "mixed"}
+    return mm.Platform.getPlatformByName("CPU"), {"Threads": "1"}
+
+
+def _relaxed(cif: str, coords: np.ndarray, with_ligand: bool, scored_ligand: str | None, platform: str) -> dict:
+    """The structure with hydrogens added and relaxed (every heavy atom fixed), in an OpenMM context."""
     top, prot, lig, resnames = _template(cif)
     if scored_ligand is not None:
         lig = lig[resnames[lig] == scored_ligand]
@@ -161,6 +168,7 @@ def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
     model.addHydrogens(_ff())
     lig_in_ff = False
     lig_error = None
+    n_prot_atoms = None
     if lig.size and with_ligand:
         try:
             mols = _ligands(top, xyz, scored_ligand)
@@ -186,7 +194,8 @@ def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
     for i in heavy:  # massless particles stay where the model put them
         system.setParticleMass(i, 0.0)
     integ = mm.VerletIntegrator(0.001)
-    ctx = mm.Context(system, integ, mm.Platform.getPlatformByName("CPU"), {"Threads": "1"})
+    plat, props = _platform(platform)
+    ctx = mm.Context(system, integ, plat, props)
     start = np.array(model.positions.value_in_unit(unit.nanometer))
     is_h = np.array([a.element.symbol == "H" for a in model.topology.atoms()])
     rng = np.random.default_rng(0)
@@ -201,6 +210,20 @@ def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
         except mm.OpenMMException:
             if attempt == 3:
                 raise
+    return {"prot": prot, "lig": lig, "xyz": xyz, "model": model, "system": system, "nb": nb, "ctx": ctx,
+            "integ": integ, "heavy": np.array(heavy), "n_prot_atoms": n_prot_atoms, "lig_in_ff": lig_in_ff,
+            "lig_error": lig_error}
+
+
+def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand: str | None = None,
+          platform: str = "CPU") -> dict:
+    """Energy terms (kJ/mol) and clash measures of one structure; ``coords`` in Å in the dump's atom order.
+
+    ``platform``: "CPU" (one thread, the default) or "CUDA" (mixed precision; the hydrogen relaxation and the energy
+    terms run on the GPU, the pair analysis stays on the host)."""
+    s = _relaxed(cif, coords, with_ligand, scored_ligand, platform)
+    prot, lig, xyz, model, system, nb, ctx = (s[k] for k in ("prot", "lig", "xyz", "model", "system", "nb", "ctx"))
+    n_prot_atoms, lig_in_ff, lig_error = s["n_prot_atoms"], s["lig_in_ff"], s["lig_error"]
     e = {k: ctx.getState(getEnergy=True, groups={g}).getPotentialEnergy().value_in_unit(KJ) for k, g in
          (("bond", 1), ("angle", 2), ("torsion", 3), ("nonbonded", 4))}
     pos_min = ctx.getState(getPositions=True).getPositions(asNumpy=True)
@@ -281,6 +304,45 @@ def score(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
         out["lig_clashes"] = int((d < LIGAND_CLASH_A).sum())
         out["lig_contacts_4A"] = int((d.min(axis=0) < 4.0).sum())
     return out
+
+
+def tconf(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand: str | None = None,
+          platform: str = "CUDA", probes: int = 4, step_A: float = 0.01, seed: int = 0) -> dict:
+    """Ingredients of the configurational temperature on the hydrogen-relaxed surface of the heavy atoms.
+
+    U(x) = min over the hydrogens of the all-atom energy, at fixed heavy atoms x. Its gradient is the heavy-atom
+    force at the relaxed hydrogens (envelope theorem), and v.Hv along a Rademacher probe v comes from central
+    differences of that force at x +- h v, re-relaxing the hydrogens from the relaxed positions at each displaced x.
+    Returns |grad U|^2 in (kJ/mol/nm)^2 and the Hutchinson mean of v.Hv in kJ/mol/nm^2 over ``probes`` probes, so
+    kT_conf = <|grad U|^2> / <lap U> in kJ/mol."""
+    s = _relaxed(cif, coords, with_ligand, scored_ligand, platform)
+    ctx, heavy = s["ctx"], s["heavy"]
+
+    def forces() -> np.ndarray:
+        return ctx.getState(getForces=True).getForces(asNumpy=True).value_in_unit(KJ / unit.nanometer)[heavy]
+
+    def relax() -> None:
+        mm.LocalEnergyMinimizer.minimize(ctx, 0.1, 2000)
+
+    relax()
+    pos0 = ctx.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    f0 = forces()
+    h = step_A * 0.1
+    rng = np.random.default_rng(seed)
+    vhv = []
+    for _ in range(probes):
+        v = rng.choice([-1.0, 1.0], size=f0.shape)
+        fpm = []
+        for sign in (1.0, -1.0):
+            pos = pos0.copy()
+            pos[heavy] += sign * h * v
+            ctx.setPositions(pos * unit.nanometer)
+            relax()
+            fpm.append(forces())
+        # H v = -(F(x + h v) - F(x - h v)) / (2 h)
+        vhv.append(float(-(v * (fpm[0] - fpm[1])).sum() / (2.0 * h)))
+    return {"force_sq": float((f0 * f0).sum()), "laplacian": float(np.mean(vhv)), "laplacian_probes": vhv,
+            "n_heavy": int(heavy.size), "ligand_in_ff": s["lig_in_ff"], "step_A": step_A}
 
 
 def _one(job: dict) -> dict:

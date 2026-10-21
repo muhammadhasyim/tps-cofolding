@@ -106,8 +106,10 @@ def apply(X: np.ndarray, R: np.ndarray, cp: np.ndarray, cq: np.ndarray) -> np.nd
     return np.einsum("nij,naj->nai", R, X - cp[:, None]) + cq
 
 
-def load_cell(target: str, method: str, mbar_unfrozen: bool) -> dict:
-    """Kept replica-0 rows of a cell with the paper's weights (log), their round, walker and CVs."""
+def load_cell(target: str, method: str, mbar_unfrozen: bool, cell: Path | None = None) -> dict:
+    """Kept replica-0 rows of a cell with the paper's weights (log), their round, walker and CVs.
+
+    ``cell`` overrides the matrix cell (e.g. the 1a9u OPES runs without the occupancy freeze)."""
     from scripts.plot_ablation_5x11_system_fes import COMPOSITE_METHODS, _newest_cv_dump_json, _shoot_fes
     from scripts.progress_report import mbar_weights
     from scripts.progress_report.basin_fes_by_method import SEL, cell_dir
@@ -116,7 +118,7 @@ def load_cell(target: str, method: str, mbar_unfrozen: bool) -> dict:
     from tps_cofolding.evaluation.tps.oneopes_fes import filter_replica_samples, reweight_log_weights_pooled
 
     T = json.loads(SEL.read_text())[target]
-    cell = cell_dir(target, method, T.get("archived") or [])
+    cell = Path(cell) if cell is not None else cell_dir(target, method, T.get("archived") or [])
     dump_path = _newest_cv_dump_json(cell)
     p4 = _shoot_fes()
     spec = fes_spec_from_campaign(campaign_yaml_for(target, method))
