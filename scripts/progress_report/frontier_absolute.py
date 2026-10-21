@@ -236,15 +236,15 @@ def plot(docs: dict, x0: float = X0) -> dict:
             ax.contour(xg, yg, lz, levels=levs, colors=tint, linewidths=0.45, linestyles="solid", alpha=0.9, zorder=3)
         ax.scatter(P[:, 0], P[:, 1], s=7, color=col, alpha=0.45, lw=0, zorder=2)
         ax.scatter([med[m][0]], [med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
-    # the median front as a rounded envelope bulging toward the ideal corner (more coverage, less error): a
-    # quarter-ellipse in coverage and log error from the most accurate median to the widest one; the medians
-    # between lie behind it (a guide to the trade-off, anchored on the two extremes of the front)
-    fxs = np.array([p[0] for p in front])
-    fys = np.array([p[1] for p in front])
-    if len(front) >= 2:
-        th = np.linspace(0.0, np.pi / 2, 300)
-        ax.plot(fxs[0] + (fxs[-1] - fxs[0]) * np.sin(th), fys[-1] - (fys[-1] - fys[0]) * np.cos(th),
-                color="#26332a", lw=1.0, ls=(0, (3, 1.5)), zorder=4.5)
+    # the median front as the paper draws it: the staircase bounding what the front medians dominate (less
+    # coverage and more error than some median), from the left edge at the most accurate median to the bottom edge
+    # below the widest one, the dominated region shaded
+    xs, ys = [X0_], [front[0][1]]
+    for i, (fx, fy) in enumerate(front):
+        xs += [fx, fx]
+        ys += [ys[-1], front[i + 1][1] if i + 1 < len(front) else Y1_]
+    ax.fill_between(xs, ys, Y1_, color="#e9ebe6", lw=0, zorder=0)
+    ax.plot(xs, ys, color="#26332a", lw=0.9, ls=(0, (3, 1.5)), zorder=4.5)
     ax.set_xlim(X0_, X1_)
     ax.set_ylim(Y1_, Y0_)  # error falls upward, so better is up and to the right
     lo, hi = int(np.floor(Y0_)), int(np.ceil(Y1_))
