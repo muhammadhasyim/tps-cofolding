@@ -21,7 +21,8 @@ import numpy as np
 _REPO = Path(__file__).resolve().parents[2]
 OUT = _REPO / "outputs/analysis/convergence_agnostic"
 MASS = 0.5  # share of the points inside the filled core of each cloud
-THRESHOLD = "25.0"  # support: bins within this of the minimum of -ln p
+THRESHOLD = "25.0"
+N_LEVELS = 6  # filled log-density bands per cloud, from the outline around all points to the peak  # support: bins within this of the minimum of -ln p
 
 
 def hdr_level(kde, pts: np.ndarray, mass: float) -> float:
@@ -60,7 +61,7 @@ def main() -> None:
                                                         for k, q in med.items() if k != m)), key=lambda p: p[0])
 
     fig, ax = plt.subplots(figsize=(4.2, 3.0))
-    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 240), np.linspace(-1.6, 2.0, 260))
+    xg, yg = np.meshgrid(np.linspace(-0.7, 1.0, 300), np.linspace(-1.6, 2.0, 320))
     for m, P in pts.items():
         col = MCOL[m]
         kde = gaussian_kde(P.T, bw_method=0.9)
@@ -69,11 +70,15 @@ def main() -> None:
         outer = 0.97 * float(kde(P.T).min())  # closes around every point of the method
         # the cloud fades from the method's colour at its densest to transparent at the outline that closes around
         # every point: stacked fills between log-spaced density levels, each adding a little opacity
-        levels = np.geomspace(outer, z.max(), 28)[:-1]
-        for lev in levels:
-            ax.contourf(xg, 10 ** yg, z, levels=[lev, z.max() + 1], colors=[col], alpha=0.028, zorder=1,
-                        antialiased=True)
-        ax.contour(xg, 10 ** yg, z, levels=[outer], colors=[col], linewidths=0.4, alpha=0.45, zorder=3)
+        # filled contours of log density, from a pale tint of the method's colour at the outline that closes around
+        # every point to the full colour at the densest point, with the contour lines drawn as they are
+        lz = np.log(np.maximum(z, 1e-300))
+        levs = np.linspace(np.log(outer), lz.max(), N_LEVELS + 1)
+        cmap = matplotlib.colors.LinearSegmentedColormap.from_list(m, ["#ffffff", col])
+        ax.contourf(xg, 10 ** yg, lz, levels=levs, cmap=cmap, vmin=levs[0] - 0.35 * (levs[-1] - levs[0]),
+                    vmax=levs[-1], alpha=0.55, zorder=1)
+        ax.contour(xg, 10 ** yg, lz, levels=levs[:-1], colors=[col], linewidths=0.35, linestyles="solid", alpha=0.8,
+                   zorder=3)
         del core
         ax.scatter(P[:, 0], 10 ** P[:, 1], s=7, color=col, alpha=0.4, lw=0, zorder=2)
         ax.scatter([med[m][0]], [10 ** med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5,
