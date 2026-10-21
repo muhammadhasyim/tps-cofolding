@@ -250,7 +250,7 @@ def stage_bias() -> dict:
 
 
 def stage_ladder() -> dict:
-    """C: per-rung CV distributions and neighbour swap acceptance of the Composite Explore ladder."""
+    """C: per-replica CV distributions and neighbour swap acceptance of the Composite Explore ladder."""
     dump = read_dump(LADDER_CELL)
     s = load_state(LADDER_CELL)
     lad = s["replica_ladder"]
@@ -317,7 +317,7 @@ def stage_fes() -> dict:
 
 
 def stage_fes_ladder() -> dict:
-    """C: the free energy recovered from the replica-exchange ladder (MBAR over the rungs, final banks)."""
+    """C: the free energy recovered from the replica-exchange ladder (MBAR over the replicas, final banks)."""
     from scripts.progress_report import fes2d
 
     gx, gy, _ = _grid()
@@ -483,6 +483,13 @@ CASES = [
     ("cryptic", "EF-Tu", "half", ("pocket RMSD (Å)", "$R_g$ (Å)")),
     ("p38_gg5", "p38α + 4-FPP", "b2", ("ligand RMSD (Å)", "lipid-pose RMSD (Å)")),
 ]
+#: The basin each case starts from, then the states it moves through (mark keys of the paper's panels, or points
+#: on the surface in its axes' units); the arrows on each case surface follow this path.
+CASE_PATH = {"chignolin": ["b1", "frayed"], "mek1": ["b1", "b2"], "kinase": ["A", "B", "C"],
+             "cryptic": ["b1", "half", "open"], "p38_gg5": ["b1", (32.6, 24.0), "b2"]}
+#: Surfaces other than the paper panel's own: p38α + 4-FPP from Composite MetaD, which samples the intermediate
+#: ligand positions between the ATP site and the lipid pocket.
+CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0)}
 #: Measured against modelled free energies (kT; Appendix F of the paper): (label, measured, model, bound)
 THERMO = [
     ("chignolin unfolding", 0.21, 10.3, None),
@@ -499,6 +506,7 @@ def plot(out: Path) -> None:
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.lines import Line2D
+    from matplotlib.patches import FancyArrowPatch
 
     from scripts.progress_report import paper_target_panels as ptp  # the paper's rcParams, palette and surfaces
     from scripts.progress_report.paper_figures import MCOL, MNAME
@@ -560,7 +568,7 @@ def plot(out: Path) -> None:
         dom_s = Z["ca_domain"]
         old = Z["old_ca_traj"].astype(float)
         ref = old[-1]
-        moves = [("early", "reject"), ("middle", "accept")]
+        moves = [("middle", "accept"), ("early", "reject")]  # the later shoot first, so no branch crosses a frame
         cols = [0, int(Z["early_k"]), int(Z["middle_k"]), int(np.argmin(np.abs(Z["sigma"] - 6.0))), len(old) - 1]
         cx0, cw_, rh = 0.22, 0.32, 0.34
         rows_y = [R1 - 0.68, R1 - 1.1, R1 - 1.52]
@@ -570,13 +578,39 @@ def plot(out: Path) -> None:
             xyz = kabsch_onto(xyz, ref, np.arange(len(xyz)))
             draw_ca(ax_, xyz, dom_s, bA, xyz.mean(0), line=(k == cols[-1]), size=0.3 if k < 100 else 0.45)
 
+        bw = cw_ - 0.1  # frame width; the gap carries the step arrow
+
         def box(col, row):
-            return ax_at(cx0 + col * cw_, rows_y[row], cw_ - 0.04, rh)
+            return ax_at(cx0 + col * cw_, rows_y[row], bw, rh)
+
+        def squiggle(pts, col, amp=0.007, wl=0.02, lw=0.45):
+            """A wavy ('photon') arrow along the polyline ``pts`` (inches), with a small head at the end."""
+            pts = np.asarray(pts, float)
+            seg = np.diff(pts, axis=0)
+            lens = np.hypot(*seg.T)
+            s_ = np.linspace(0.0, lens.sum() - 0.022, max(int(lens.sum() / 0.002), 20))
+            cum = np.concatenate([[0], np.cumsum(lens)])
+            i = np.clip(np.searchsorted(cum, s_, side="right") - 1, 0, len(seg) - 1)
+            u = seg[i] / lens[i, None]
+            base = pts[i] + u * (s_ - cum[i])[:, None]
+            off = amp * np.sin(2 * np.pi * s_ / wl) * np.minimum(1.0, np.minimum(s_, s_[-1] - s_) / wl)
+            xy = base + np.stack([-u[:, 1], u[:, 0]], 1) * off[:, None]
+            fig.add_artist(Line2D(xy[:, 0] / FW, xy[:, 1] / FH, color=col, lw=lw, solid_capstyle="round"))
+            tip, ue = pts[-1], seg[-1] / lens[-1]
+            nrm = np.array([-ue[1], ue[0]])
+            head = np.array([tip, tip - 0.026 * ue + 0.011 * nrm, tip - 0.026 * ue - 0.011 * nrm])
+            fig.add_artist(plt.Polygon(head / [FW, FH], closed=True, color=col, lw=0, transform=fig.transFigure))
+
+        def step_arrows(row, c_from):
+            y = rows_y[row] + rh / 2
+            for c in range(c_from, len(cols) - 1):
+                squiggle([(cx0 + c * cw_ + bw + 0.008, y), (cx0 + (c + 1) * cw_ - 0.006, y)], muted)
 
         for c, k in enumerate(cols):
             frame(box(c, 0), old[k], k)
             lab = (r"$\mathbf{x}_0$" if k == 0 else (r"$\mathbf{x}_L$" if k == cols[-1] else rf"$\mathbf{{x}}_{{{k}}}$"))
-            fig.text((cx0 + c * cw_ + (cw_ - 0.04) / 2) / FW, (R1 - 0.2) / FH, lab, fontsize=ft, ha="center", va="top")
+            fig.text((cx0 + c * cw_ + bw / 2) / FW, (R1 - 0.2) / FH, lab, fontsize=ft, ha="center", va="top")
+        step_arrows(0, 0)
         fig.text(0.02 / FW, (rows_y[0] + rh / 2) / FH, "path", fontsize=4.8, color=ink, va="center", rotation=90)
         for r, (name, verdict) in enumerate(moves, start=1):
             k = int(Z[f"{name}_k"])
@@ -584,11 +618,12 @@ def plot(out: Path) -> None:
             new = Z[f"{name}_new_ca_traj"].astype(float)
             for c in range(c0 + 1, len(cols)):
                 frame(box(c, r), new[cols[c]], cols[c])
-            xa_ = cx0 + c0 * cw_ + (cw_ - 0.04) / 2
-            ya_ = rows_y[0] - 0.02
+            xa_ = cx0 + c0 * cw_ + bw / 2
+            ya_ = rows_y[0] - 0.01
             yb_ = rows_y[r] + rh / 2
-            xb_ = cx0 + (c0 + 1) * cw_ + 0.02
-            fig.add_artist(Line2D([xa_ / FW, xa_ / FW, xb_ / FW], [ya_ / FH, yb_ / FH, yb_ / FH], color=DOM_I, lw=0.7))
+            xb_ = cx0 + (c0 + 1) * cw_ - 0.006
+            squiggle([(xa_, ya_), (xa_, yb_), (xb_, yb_)], DOM_I, lw=0.55)
+            step_arrows(r, c0 + 1)
             fig.text(0.02 / FW, yb_ / FH, f"shoot\nk = {k}", fontsize=4.4, color=DOM_I, va="center", linespacing=0.9)
             dv = float(Z[f"{name}_V_new_kT"] - Z[f"{name}_V_old_kT"])
             acc = float(Z[f"{name}_acceptance"])
@@ -677,7 +712,7 @@ def plot(out: Path) -> None:
     al.text(0.1, 0, "γ = 1", fontsize=4.6, color=ink, ha="right", va="center")
     al.text(0.1, 5, f"{gam[-1]:.1f}", fontsize=4.6, color=ink, ha="right", va="center")
     al.text(0.37, -0.6, "the model", fontsize=4.6, color=muted, ha="center", va="center")
-    al.text(0.37, 5.45, f"{len(gam)} rungs", fontsize=4.6, color=muted, ha="center", va="center")
+    al.text(0.37, 5.45, f"{len(gam)} replicas", fontsize=4.6, color=muted, ha="center", va="center")
     al.text(0.79, 1.0, f"swap\n{np.median(sacc):.2f}", fontsize=4.6, color=DOM_REST, va="center", linespacing=0.9)
     V = np.load(DATA / "visits.npz")
     exv = V["ex"] * 10
@@ -759,18 +794,36 @@ def plot(out: Path) -> None:
     xE = 2.24
     head(xE, R2, "E", "Case studies")
     cw = (FW - xE - 0.1) / len(CASES)
+    def mark_xy(P_, B, key):
+        if not isinstance(key, str):
+            return tuple(key)
+        at = next(m for m in P_["marks"] if m["key"] == key)["at"]
+        sx, sy = ptp.sc(B["cv_x"]), ptp.sc(B["cv_y"])
+        if at[0] == "basin":
+            c = B["basins"][at[1] - 1]["centre"]
+            return (c[0] * sx, c[1] * sy)
+        if at[0] == "region":
+            c = B["cells"]["iid"]["regions"][at[1]]["median"]
+            return (c[0] * sx, c[1] * sy)
+        if at[0] == "stop":
+            return tuple(ptp.notes(at[1])["stops"][at[2]]["map_point_A"])
+        nn = ptp.notes(at[1])
+        return (nn[at[2]], nn[at[3]])
+
     for j, (t, title, key, (xl, yl)) in enumerate(CASES):
         P_ = ptp.PANELS[t]
         x = xE + j * cw
         fig.text((x + cw / 2 + 0.06) / FW, (R2 - 0.24) / FH, title, fontsize=ft, ha="center", va="top", color=ink)
         spec = P_["insets"][key]
-        ai = ax_at(x + 0.12, R2 - 0.84, cw - 0.12, 0.56)
-        ai.imshow(plt.imread(INSETS / f"{spec['stem']}.png"))
-        ai.axis("off")
-        ax = ax_at(x + 0.32, R2 - 1.42, cw - 0.4, 0.52)
         B = json.loads((ptp.BFES / f"{t}.json").read_text())
-        cap = P_.get("cap", ptp.CAP)
-        f2 = ptp.arr(B["cells"][P_["method"]]["f_hi"])
+        ai = ptp.draw_inset(fig, 0.0, 0.0, {**spec, "caption": "", "pop": "", "nobadge": True, "big_labels": False,
+                                            "no_scale_note": True}, B, None, (x + 0.12, R2 - 0.84, cw - 0.12, 0.56))
+        for txt in list(ai.texts):  # keep the motion arrows and their labels, drop the residue and domain names
+            if txt.get_fontstyle() == "normal" and txt.get_fontweight() in ("normal", 400):
+                txt.remove()
+        ax = ax_at(x + 0.32, R2 - 1.42, cw - 0.4, 0.52)
+        method, cap = CASE_SURFACE.get(t, (P_["method"], P_.get("cap", ptp.CAP)))
+        f2 = ptp.arr(B["cells"][method]["f_hi"])
         bx, by = ptp.sc(B["cv_x"]), ptp.sc(B["cv_y"])
         nh = f2.shape[0]
         gxs = np.linspace(B["x"][0] * bx, B["x"][1] * bx, nh + 1)
@@ -779,30 +832,23 @@ def plot(out: Path) -> None:
         ax.set_xlabel(xl, fontsize=4.8, labelpad=0.6)
         ax.set_ylabel(yl, fontsize=4.8, labelpad=0.6)
         ax.tick_params(labelsize=4.4, length=1.1, pad=0.5, width=0.3)
-        mark = next(m for m in P_["marks"] if m["key"] == spec["mark"])
-        sx, sy = ptp.sc(B["cv_x"]), ptp.sc(B["cv_y"])
-        at = mark["at"]
-        if at[0] == "basin":
-            c = B["basins"][at[1] - 1]["centre"]
-            q = (c[0] * sx, c[1] * sy)
-        elif at[0] == "region":
-            c = B["cells"]["iid"]["regions"][at[1]]["median"]
-            q = (c[0] * sx, c[1] * sy)
-        elif at[0] == "stop":
-            q = tuple(ptp.notes(at[1])["stops"][at[2]]["map_point_A"])
-        else:
-            nn = ptp.notes(at[1])
-            q = (nn[at[2]], nn[at[3]])
+        pts = [mark_xy(P_, B, k_) for k_ in CASE_PATH[t]]
+        q = mark_xy(P_, B, spec["mark"])
         low = np.isfinite(f2) & (f2 <= cap)
         ax.contourf(gxc, gyc, np.where(low, f2, np.nan), levels=np.linspace(0, cap, 25), cmap=ptp.FES_CMAP, zorder=1)
-        ax.contour(gxc, gyc, np.where(low, f2, np.nan), levels=np.arange(2.0, cap + 1e-6, 2.0), colors=[ink],
-                   linewidths=0.25, alpha=0.45, zorder=2)
+        ax.contour(gxc, gyc, np.where(low, f2, np.nan), levels=np.arange(2.0, cap + 1e-6, 2.0 if cap <= 16 else 4.0),
+                   colors=[ink], linewidths=0.25, alpha=0.45, zorder=2)
         jj, ii = np.nonzero(low)
-        xlo, xhi = min(gxc[ii].min(), q[0]), max(gxc[ii].max(), q[0])
-        ylo, yhi = min(gyc[jj].min(), q[1]), max(gyc[jj].max(), q[1])
-        mx, my = 0.08 * (xhi - xlo), 0.08 * (yhi - ylo)
-        ax.set_xlim(xlo - mx, xhi + mx)
-        ax.set_ylim(ylo - my, yhi + my)
+        allx = [gxc[ii].min(), gxc[ii].max()] + [p_[0] for p_ in pts]
+        ally = [gyc[jj].min(), gyc[jj].max()] + [p_[1] for p_ in pts]
+        mx, my = 0.08 * (max(allx) - min(allx)), 0.08 * (max(ally) - min(ally))
+        ax.set_xlim(min(allx) - mx, max(allx) + mx)
+        ax.set_ylim(min(ally) - my, max(ally) + my)
+        for p0, p1 in zip(pts[:-1], pts[1:]):
+            ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=2.6,head_width=1.4",
+                                         connectionstyle="arc3,rad=0.25", lw=0.7, color=ptp.ARROW, shrinkA=2.5,
+                                         shrinkB=3.0, zorder=7))
+        ax.scatter([pts[0][0]], [pts[0][1]], s=7, color=ink, lw=0, zorder=8)
         ax.scatter([q[0]], [q[1]], s=10, facecolor="white", edgecolor=ptp.ARROW, lw=0.6, zorder=8, clip_on=False)
         leader(ax, q, x + 0.06 + cw / 2, R2 - 0.84, ptp.ARROW)
 
