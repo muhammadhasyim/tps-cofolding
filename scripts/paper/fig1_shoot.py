@@ -473,11 +473,14 @@ def main() -> None:
             p + "V_old_kT": np.array(v_old), p + "V_new_kT": np.array(v_new),
             p + "acceptance": np.array(acc), p + "bank_acceptance_factor": np.array(f_bank),
             p + "wall_s": np.array(dt),
+            p + "new_full_terminal": new[-1].astype(np.float32),
         })
         names.append(name)
         rows.append((name, k, sig[k], rho, rmsd_t, cv_committed[0], cv_new[0], cv_committed[1], cv_new[1],
                      v_old, v_new, acc))
     out["proposals"] = np.array(names)
+    out["old_full_terminal"] = old_traj[-1].astype(np.float32)  # all live atoms, for ribbon renders
+    out["atom_name"], out["atom_resseq"] = atoms["name"], atoms["resseq"]
     peak = torch.cuda.max_memory_allocated() / 2**30
     out["peak_gpu_mem_GiB"] = np.array(peak)
     out["wall_total_s"] = np.array(time.time() - t_start)

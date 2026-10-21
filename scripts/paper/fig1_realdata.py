@@ -46,6 +46,7 @@ TOPO = REPO / "cache/boltz_prep/pilot/boltz_prep_eftu_cryptic/processed/structur
 DOMAINS = REPO / "cache/bm_targets/pilot/cryptic_domain_swing.json"
 CONV = REPO / "outputs/analysis/convergence_agnostic" / f"{TARGET}.json"
 BFES = REPO / "outputs/analysis/basin_fes" / f"{TARGET}.json"
+RENDERS = REPO / "outputs/analysis/fig1_realdata/renders"
 INSETS = REPO / "outputs/analysis/paper_insets"
 #: The plane the EF-Tu cells bias and the paper draws: pocket RMSD to 1EXM and Rg, both in nm in the runs.
 CV_X, CV_Y = 0, 1
@@ -189,6 +190,7 @@ def stage_chain() -> dict:
     out = {
         "walker": np.array(w), "steps": steps, "cv": cv, "rounds": np.array(rounds),
         "ca": np.stack([c[ca] for c in coords]).astype(np.float32), "domain": atoms["domain"][ca],
+        "full": np.stack(coords).astype(np.float32), "atom_name": atoms["name"], "atom_resseq": atoms["resseq"],
         "accepted_walker": acc[mine], "acceptance": np.array(acc.mean()), "n_moves": np.array(acc.size),
         "log_ratio_hist": np.histogram(np.clip(lr[np.isfinite(lr)], -10, 5), bins=60, range=(-10, 5))[0],
         "rg_check": np.array(checks, dtype=np.float64),
@@ -517,6 +519,14 @@ def plot(out: Path) -> None:
     from scripts.progress_report import paper_target_panels as ptp  # the paper's rcParams, palette and surfaces
     from scripts.progress_report.paper_figures import MCOL, MNAME
 
+    # Computer Modern throughout (CMU, the Unicode Computer Modern, so Å, Greek letters and arrows have glyphs)
+    from matplotlib import font_manager
+
+    for f_ in sorted(Path.home().joinpath(".local/share/fonts/cmu").glob("cmun*.otf")):
+        font_manager.fontManager.addfont(str(f_))
+    plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm",
+                         "axes.formatter.use_mathtext": True})
+    BOLD = font_manager.FontProperties(fname=str(Path.home() / ".local/share/fonts/cmu/cmunbx.otf"), size=10)
     ink, grey, muted = ptp.INK, "#a3a8a0", "#6b7169"
     fig = plt.figure(figsize=(FW, FH))
     fs, fl, ft = 5.0, 5.5, 6.0  # tick, axis-label and subplot-title sizes
@@ -525,7 +535,7 @@ def plot(out: Path) -> None:
         return fig.add_axes([x / FW, y / FH, w / FW, h / FH])
 
     def head(x, y, letter, title):
-        fig.text(x / FW, y / FH, letter, fontsize=10, fontweight="bold", family="sans-serif", va="top")
+        fig.text(x / FW, y / FH, letter, fontsize=10, va="top", fontproperties=BOLD)
         fig.text((x + 0.2) / FW, (y - 0.03) / FH, title, fontsize=7.0, va="top", color=ink)
 
     def tidy(ax, xl="", yl="", size=fs):
@@ -557,6 +567,16 @@ def plot(out: Path) -> None:
         a = fig.transFigure.inverted().transform(ax_from.transData.transform(xy))
         fig.add_artist(Line2D([a[0], x_to / FW], [a[1], y_to / FH], color=col, lw=0.35, ls=(0, (2, 1.2))))
 
+    def show_render(ax_, name):
+        """A PyMOL render from ``fig1_renders.py`` (case-study style), fitted into the axes; False if absent."""
+        f = RENDERS / f"{name}.png"
+        if not f.is_file():
+            return False
+        ax_.imshow(plt.imread(f))
+        ax_.set_aspect("equal", adjustable="box")
+        ax_.axis("off")
+        return True
+
     def colorbar(x, y, h, cmap, lo, hi, label):
         cb = fig.add_axes([x / FW, y / FH, 0.03 / FW, h / FH])
         fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(lo, hi)), cax=cb)
@@ -581,7 +601,9 @@ def plot(out: Path) -> None:
         rows_y = [R1 - 0.66, R1 - 1.08, R1 - 1.5]
         bA = basis_of(ref)
 
-        def frame(ax_, xyz, k):
+        def frame(ax_, xyz, k, tag="path"):
+            if show_render(ax_, f"A_{tag}_{k}"):
+                return
             xyz = kabsch_onto(xyz, ref, np.arange(len(xyz)))
             draw_ca(ax_, xyz, dom_s, bA, xyz.mean(0), line=(k == cols[-1]), size=0.3 if k < 100 else 0.45)
 
@@ -624,7 +646,7 @@ def plot(out: Path) -> None:
             c0 = cols.index(k)
             new = Z[f"{name}_new_ca_traj"].astype(float)
             for c in range(c0 + 1, len(cols)):
-                frame(box(c, r), new[cols[c]], cols[c])
+                frame(box(c, r), new[cols[c]], cols[c], tag=name)
             xa_ = cx0 + c0 * cw_ + bw / 2
             ya_ = rows_y[0] - 0.01
             yb_ = rows_y[r] + rh / 2
@@ -669,7 +691,8 @@ def plot(out: Path) -> None:
     for i, (r, yv) in enumerate(pts):
         cx = tx + tw * (0.13 + 0.37 * i)
         a2 = ax_at(cx - 0.17, R1 - 0.55, 0.34, 0.29)
-        draw_ca(a2, al[i], sdom, b2, sca[0].mean(0), line=True)
+        if not show_render(a2, f"B_state_{i}"):
+            draw_ca(a2, al[i], sdom, b2, sca[0].mean(0), line=True)
         leader(ax, (r, yv), cx, R1 - 0.55, DOM_I)
     if (DATA / "buildup.npz").is_file():
         U = np.load(DATA / "buildup.npz")
@@ -689,7 +712,8 @@ def plot(out: Path) -> None:
                 color=tcm(0.75), va="center", ha="right", linespacing=0.9)
         at = int(np.argmin(np.abs(x - 11.5)))
         ax.text(x[at], fv[at] - 2.5, "$F$", fontsize=fl + 0.5, color=ink, va="top", ha="left")
-        ax.text(x[at], (fv + vv[show[-1]])[at] + 1.5, "$F+V_t$", fontsize=fl + 0.5, color=tcm(1.0), va="bottom")
+        a2_ = int(np.argmin(np.abs(x - 6.0)))
+        ax.text(x[a2_], (fv + vv[show[-1]])[a2_] + 1.0, "$F+V_t$", fontsize=fl + 0.5, color=tcm(1.0), va="bottom")
         ax.text(0.99, 0.05, f"{int(rr[show[0]])} → {int(rr[show[-1]]):,}", transform=ax.transAxes,
                 fontsize=4.6, color=tcm(0.55), ha="right", va="bottom")
         ax.set_xlim(0, 16.5)
@@ -732,9 +756,12 @@ def plot(out: Path) -> None:
     for m, ls_ in (("iid", "-"), ("opes_explore", (0, (2.2, 1.4))), ("composite_explore", "-")):
         h = V[f"h_{m}"] / float(V[f"n_{m}"])
         ax.semilogy(xcv, np.where(h > 0, h, np.nan), color=MCOL[m], lw=0.8, ls=ls_)
-    ax.text(16.2, 2.5e-6, "OPES only", fontsize=4.6, color=MCOL["opes_explore"], ha="right", va="center")
-    ax.text(9.0, 0.25, "replica exch.", fontsize=4.6, color=MCOL["composite_explore"], ha="center", va="top")
-    ax.text(2.6, 1e-4, "i.i.d.", fontsize=4.6, color=MCOL["iid"], ha="center", va="center")
+
+    for i_, (lab_, m_) in enumerate((("i.i.d.", "iid"), ("replica exch.", "composite_explore"),
+                                      ("OPES only", "opes_explore"))):
+        fig.text((px + [0.0, 0.3, 0.3][i_]) / FW, (R1 - [0.26, 0.26, 0.33][i_]) / FH,
+                 ("– – " if m_ == "opes_explore" else "— ") + lab_, fontsize=4.4, color=MCOL[m_], va="bottom")
+
     ax.set_xlim(0, 16.5)
     ax.set_ylim(1e-6, 0.3)
     ax.set_yticks([1e-5, 1e-3, 1e-1])
@@ -909,11 +936,12 @@ def plot(out: Path) -> None:
     for j, (ka, kb, lab) in enumerate((("crystal_a", "crystal_b", "crystal"),
                                          ("model_a", "model_b", "model"))):
         a_ = ax_at(xF + 0.02, fy0 + 0.54 - 0.5 * j, 0.5, 0.36)
-        trace(a_, S[ka], okS & ~domI, DOM_REST)
-        trace(a_, S[ka], okS & domI, "#e2c98f")
-        trace(a_, S[kb], okS & domI, DOM_I, lw=0.6)
-        a_.set_aspect("equal", adjustable="datalim")
-        a_.axis("off")
+        if not show_render(a_, f"F_{ka.split('_')[0]}"):
+            trace(a_, S[ka], okS & ~domI, DOM_REST)
+            trace(a_, S[ka], okS & domI, "#e2c98f")
+            trace(a_, S[kb], okS & domI, DOM_I, lw=0.6)
+            a_.set_aspect("equal", adjustable="datalim")
+            a_.axis("off")
         a_.text(0.5, -0.04, lab, transform=a_.transAxes, fontsize=4.8, color=ink, ha="center", va="top")
     sub(xF, 1.62, "domain motion")
     ax = ax_at(xF + 0.8, fy0, 0.82, fh)
@@ -927,8 +955,8 @@ def plot(out: Path) -> None:
     ax.text(3, 60, rf"$\rho$ = {float(M['spearman_moving']):.3f}", fontsize=fl, color=DOM_I, va="top")
     tidy(ax, "crystal shift (Å)", "model shift (Å)")
     E = json.loads((REPO / "outputs/analysis/experiment_check/fig_experiment.json").read_text())
-    short = {"EF-Tu compact": ("compact", DOM_REST, (4, 2)), "EF-Tu half-open": ("half-open\n(new)", ptp.ARROW, (-4, -12)),
-             "EF-Tu open": ("open", "#5b2a86", (4, -7))}
+    short = {"EF-Tu compact": ("compact\n(GTP)", DOM_REST, (4, 1)), "EF-Tu half-open": ("half-open\n(new)", ptp.ARROW, (-4, -12)),
+             "EF-Tu open": ("open (GDP)", "#5b2a86", (4, -7))}
     ax = ax_at(4.52, fy0, 0.82, fh)
     sub(4.3, 1.04, "distance to the training set")
     ax.axvspan(0.8, 3.0, color="#f1f2ee", lw=0, zorder=0)
@@ -970,6 +998,7 @@ def plot(out: Path) -> None:
         ax.annotate(tg, (meas, model), xytext=off, textcoords="offset points", fontsize=4.8, color=ink, ha=ha_)
     ax.set_xlim(0, 7)
     ax.set_ylim(0, 17.5)
+    ax.set_yticks([0, 5, 10, 15])
     tidy(ax, r"measured $\Delta F$ ($k_BT$)", r"model $\Delta F$ ($k_BT$)")
 
     out.mkdir(parents=True, exist_ok=True)
