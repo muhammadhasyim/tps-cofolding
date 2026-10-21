@@ -489,7 +489,10 @@ CASE_PATH = {"chignolin": ["b1", "frayed"], "mek1": ["b1", "b2"], "kinase": ["A"
              "cryptic": ["b1", "half", "open"], "p38_gg5": ["b1", (32.6, 24.0), "b2"]}
 #: Surfaces other than the paper panel's own: p38α + 4-FPP from Composite MetaD, which samples the intermediate
 #: ligand positions between the ATP site and the lipid pocket.
-CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0)}
+#: Chignolin's frayed hairpin lies at 14.7 kT on the i.i.d. surface, so its colour scale runs to 16 kT.
+CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0), "chignolin": ("iid", 16.0)}
+#: Axis limits where isolated low patches far from the path would otherwise widen the view (Å).
+CASE_LIMITS = {"chignolin": ((4.0, 8.4), (1.5, 9.0))}
 #: Measured against modelled free energies (kT; Appendix F of the paper): (label, measured, model, bound)
 THERMO = [
     ("chignolin unfolding", 0.21, 10.3, None),
@@ -844,6 +847,9 @@ def plot(out: Path) -> None:
         mx, my = 0.08 * (max(allx) - min(allx)), 0.08 * (max(ally) - min(ally))
         ax.set_xlim(min(allx) - mx, max(allx) + mx)
         ax.set_ylim(min(ally) - my, max(ally) + my)
+        if t in CASE_LIMITS:
+            ax.set_xlim(*CASE_LIMITS[t][0])
+            ax.set_ylim(*CASE_LIMITS[t][1])
         for p0, p1 in zip(pts[:-1], pts[1:]):
             ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=2.6,head_width=1.4",
                                          connectionstyle="arc3,rad=0.25", lw=0.7, color=ptp.ARROW, shrinkA=2.5,
