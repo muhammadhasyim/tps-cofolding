@@ -819,11 +819,26 @@ def plot(out: Path) -> None:
         fig.text((x + cw / 2 + 0.06) / FW, (R2 - 0.24) / FH, title, fontsize=ft, ha="center", va="top", color=ink)
         spec = P_["insets"][key]
         B = json.loads((ptp.BFES / f"{t}.json").read_text())
-        ai = ptp.draw_inset(fig, 0.0, 0.0, {**spec, "caption": "", "pop": "", "nobadge": True, "big_labels": False,
-                                            "no_scale_note": True}, B, None, (x + 0.12, R2 - 0.84, cw - 0.12, 0.56))
-        for txt in list(ai.texts):  # keep the motion arrows and their labels, drop the residue and domain names
-            if txt.get_fontstyle() == "normal" and txt.get_fontweight() in ("normal", 400):
-                txt.remove()
+        d_ins = json.loads((INSETS / f"{spec['stem']}.json").read_text())
+        img = plt.imread(INSETS / d_ins["png"])
+        ih, iw = img.shape[:2]
+        ai = ax_at(x + 0.12, R2 - 0.84, cw - 0.12, 0.56)
+        ai.imshow(img)
+        ai.set_xlim(0, iw)
+        ai.set_ylim(ih, 0)
+        ai.axis("off")
+        for arw in d_ins["arrows"]:  # the paper inset's motion, drawn thin: one arrow per moving part
+            f0, f1 = np.array(arw["from"]), np.array(arw["to"])
+            if arw.get("kind") == "spin":  # a rotation about an axis: a short curved arrow around its far end
+                c_ = f0 + 0.75 * (f1 - f0)
+                n_ = np.array([-(f1 - f0)[1], (f1 - f0)[0]]) / np.linalg.norm(f1 - f0)
+                f0, f1 = c_ - 0.09 * iw * n_, c_ + 0.09 * iw * n_
+                rad = 0.9
+            else:
+                rad = float(arw.get("rad", 0.0))
+            ai.add_patch(FancyArrowPatch(tuple(f0), tuple(f1), arrowstyle="-|>,head_length=2.4,head_width=1.3",
+                                         connectionstyle=f"arc3,rad={rad}", lw=0.75, color=ptp.ARROW, shrinkA=0,
+                                         shrinkB=0, zorder=5))
         ax = ax_at(x + 0.32, R2 - 1.42, cw - 0.4, 0.52)
         method, cap = CASE_SURFACE.get(t, (P_["method"], P_.get("cap", ptp.CAP)))
         f2 = ptp.arr(B["cells"][method]["f_hi"])
