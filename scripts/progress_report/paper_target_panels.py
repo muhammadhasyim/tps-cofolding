@@ -63,7 +63,8 @@ CV_LABEL = {
     "rmsd_to_dfg_in": "RMSD to inactive 2SRC (Å)", "rmsd_to_dfg_out": "RMSD to active-like 1Y57 (Å)",
     "rmsd_to_apo": "pocket RMSD to 1EXM (Å)", "rg": r"$R_g$ (Å)",
     "ligand_rmsd_site2_xtal": "RMSD to lipid-pocket pose (Å)",
-    "rmsd_to_lipid_open": "lipid pocket, RMSD to 2P5A (Å)", "rmsd_to_atp_holo": "ATP site, RMSD to 2P5A (Å)",
+    "rmsd_to_lipid_open": "lipid pocket, RMSD to holo (Å)",
+    "rmsd_to_atp_holo": "ATP site, RMSD to holo (Å)",
     "rmsd_to_state1": "RMSD to inward-facing (Å)", "rmsd_to_state2": "RMSD to outward-facing (Å)",
 }
 METHOD = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore",
@@ -1176,11 +1177,14 @@ def page(targets: list[str], out: Path, name: str) -> dict:
 
 
 def main() -> None:
+    global NUMBERS
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--only", nargs="*", default=None, help="pages to build: boltz, p38, confornet")
+    ap.add_argument("--numbers", type=Path, default=None, help=f"where figure_numbers writes (default {NUMBERS})")
     a = ap.parse_args()
+    NUMBERS = a.numbers or NUMBERS
     if a.preview:
         from matplotlib.figure import Figure
 

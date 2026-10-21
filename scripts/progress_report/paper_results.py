@@ -69,7 +69,8 @@ CV_LABEL = {
     "rmsd_to_dfg_in": "RMSD to 2SRC, inactive (Å)", "rmsd_to_dfg_out": "RMSD to 1Y57, active-like (Å)",
     "rmsd_to_apo": "RMSD to apo 1EFC (Å)", "rg": r"$R_g$ (Å)",
     "ligand_rmsd_site2_xtal": "ligand RMSD to lipid-pocket pose (Å)",
-    "rmsd_to_lipid_open": "lipid pocket: RMSD to 2P5A (Å)", "rmsd_to_atp_holo": "ATP site: RMSD to 2P5A (Å)",
+    "rmsd_to_lipid_open": "lipid pocket: RMSD to holo (Å)",
+    "rmsd_to_atp_holo": "ATP site: RMSD to holo (Å)",
     "rmsd_to_gdp_form": "RMSD to EF-Tu·GDP 1TUI (Å)", "rmsd_to_gtp_form": "RMSD to EF-Tu·GppNHp 1EXM (Å)",
     "rmsd_to_state1": "RMSD to inward-facing (Å)", "rmsd_to_state2": "RMSD to outward-facing (Å)",
 }
