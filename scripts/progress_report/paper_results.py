@@ -739,7 +739,7 @@ def tab_convergence(out: Path) -> None:
     conv = load_conv()
     fmt = lambda v, d=1: "--" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:,.{d}f}"  # noqa: E731
     lines = [r"\begin{tabular}{@{}llrrrrrr@{}}", r"\toprule",
-             r"Target & Method & Rounds & GPU-h & Coverage & Basins & $\Delta F_2$ ($k_BT$) & In basin 2 \\", r"\midrule"]
+             r"Target & Method & Rounds & GPU-h & Coverage & Basins & $\Delta(-\ln p)_2$ & In basin 2 \\", r"\midrule"]
     for t in ("mek1", "p38_apo", "cryptic", "p38_gg5", "p38_sb2_gg5", "kinase", "cryptic_swing"):
         D = conv.get(t)
         if not D:

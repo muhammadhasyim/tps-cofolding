@@ -436,7 +436,7 @@ def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> di
 
 def tab_temperature(meta: dict, out: Path) -> None:
     lines = [r"\begin{tabular}{@{}lrrrr@{}}", r"\toprule",
-             r"Cell & $T/T_0$ hottest (target / meas.) & AMARO, rung 0 (K) & AMARO, hottest band (K) \\", r"\midrule"]
+             r"Cell & $T/T_0$ hottest (target / meas.) & AMARO, replica 0 (K) & AMARO, hottest band (K) \\", r"\midrule"]
     lines[0] = r"\begin{tabular}{@{}lccc@{}}"
     for r in meta["rows"]:
         tt = "--" if r["T_hot_target"] is None else f"{r['T_hot_target']:.2f} / {r['T_hot_shell']:.2f}"
@@ -475,7 +475,7 @@ def tab_composite(rows: dict, out: Path) -> None:
         m, x = f"{v:.1e}".split("e")
         return f"${m}\\times10^{{{int(x)}}}$"
     lines = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
-             r"Target & Cell & Rungs & Round & r0 & SNIS, all & MBAR, all \\", r"\midrule"]
+             r"Target & Cell & Replicas & Round & r0 & SNIS, all & MBAR, all \\", r"\midrule"]
     for key, r in rows.items():
         t, m = key.split("/")
         lines.append(f"{TNAME[t]} & {MNAME[m].replace('Composite ', '')} & {r['n_rungs']} & {r['round']:,} & "
