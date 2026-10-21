@@ -144,19 +144,34 @@ def main() -> None:
     ap.add_argument("--iid-burnin", type=float, default=None,
                     help="burn-in fraction of the i.i.d. cell (default: the campaign's, as every other cell); 0 keeps "
                          "every i.i.d. draw, which are independent (the paper's i.i.d. counts)")
+    ap.add_argument("--out", type=Path, default=OUT, help=f"output directory (default {OUT})")
+    ap.add_argument("--selection", type=Path, default=SEL, help=f"basin maps (default {SEL})")
+    ap.add_argument("--mbar-opes", action="store_true",
+                    help="epoch MBAR for OPES cells whose bias moved after burn-in (the paper's estimator)")
+    from scripts.progress_report.convergence_basins import paper_estimator
     from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
+    from tps_cofolding.evaluation.tps.epoch_mbar import ReplayMismatchError
 
     add_estimator_args(ap)
     args = ap.parse_args()
     est_kw = estimator_kwargs(args)
-    sel = json.loads(SEL.read_text())
-    OUT.mkdir(parents=True, exist_ok=True)
+    sel = json.loads(args.selection.read_text())
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
     for t, T in sel.items():
         if args.targets and t not in args.targets:
             continue
         cells = {}
         for m in METHODS:
-            s = surface(t, m, T, T.get("archived") or [], iid_burnin=args.iid_burnin, **est_kw)
+            archived = T.get("archived") or []
+            kw = paper_estimator(t, m, cell_dir(t, m, archived), est_kw, args.mbar_opes)
+            try:
+                s = surface(t, m, T, archived, iid_burnin=args.iid_burnin, **kw)
+            except ReplayMismatchError as e:
+                print(f"{t:14s} {m}: epoch replay failed ({e}); SNIS with the bias before each draw", flush=True)
+                s = surface(t, m, T, archived, iid_burnin=args.iid_burnin, **est_kw)
+                if s is not None:
+                    s["replay_failed"] = str(e)
             if s is not None:
                 cells[m] = s
         visited = {m: sum(1 for n in c["n_basin"] if n >= 3) for m, c in cells.items()}
@@ -167,8 +182,9 @@ def main() -> None:
                           for b in T["basins"]],
                "cells": cells, "visited": visited, "best": best, **({"regions": REGIONS[t]} if t in REGIONS else {}),
                "options": {"iid_burnin": args.iid_burnin, "estimator": args.estimator,
-                           "normalization": args.normalization, "bias_timing": args.bias_timing}}
-        (OUT / f"{t}.json").write_text(json.dumps(doc))
+                           "normalization": args.normalization, "bias_timing": args.bias_timing,
+                           "mbar_opes": bool(args.mbar_opes)}}
+        (out / f"{t}.json").write_text(json.dumps(doc))
         print(f"{t:14s} best {best}: " + "  ".join(f"{m} R{c['round']} ESS {c['ess']:.0f} basins {visited[m]} pop {np.round(c['pop'], 5).tolist()}"
                                                      for m, c in cells.items()), flush=True)
 

@@ -46,6 +46,8 @@ from scripts.progress_report.common import METHODS, load_run_sets  # noqa: E402
 SEL = _REPO / "outputs/analysis/basin_structures/selection.json"
 OUT = _REPO / "outputs/analysis/convergence_basins"
 LOG_DIR = _REPO / "logs/slurm"
+#: Directories searched for Slurm logs (``--log-dirs``); a file name found in two of them is read once.
+LOG_DIRS: list[Path] = [LOG_DIR]
 MIN_REF = 20
 TOL = 0.5  # kBT
 N_POINTS = 60
@@ -65,7 +67,11 @@ def _log_index() -> list[dict[str, Any]]:
     import subprocess
 
     out = []
-    for f in list(LOG_DIR.glob("ablation_*.out")) + list(LOG_DIR.glob("campaign_*.out")):
+    files: dict[str, Path] = {}
+    for d in LOG_DIRS:
+        for f in list(Path(d).glob("ablation_*.out")) + list(Path(d).glob("campaign_*.out")):
+            files.setdefault(f.name, f)
+    for f in files.values():
         try:
             head = f.read_text(errors="replace")[:6000]
         except OSError:
@@ -240,6 +246,27 @@ def _load_rows_alt(target: str, method: str, cell: Path, estimator: str, normali
             "bias_timing_used": timing.get("bias_timing_used")}
 
 
+def bias_frozen_before_burnin(target: str, method: str, cell: Path) -> bool:
+    """True when an OPES cell's bias froze before the burn-in cut of its last round, so SNIS is the MBAR estimate."""
+    from scripts.progress_report.fes2d import campaign_yaml_for, fes_spec_from_campaign
+
+    occ = cell / "occupancy.json"
+    if not occ.is_file():
+        return False
+    o = json.loads(occ.read_text())
+    if not o.get("frozen") or o.get("update_until") is None:
+        return False
+    burnin = float(fes_spec_from_campaign(campaign_yaml_for(target, method)).burnin)
+    return int(o["update_until"]) <= burnin * int(o.get("completed_round") or 0)
+
+
+def paper_estimator(target: str, method: str, cell: Path, est_kw: dict[str, str], mbar_opes: bool) -> dict[str, str]:
+    """Loader keywords of the paper's estimator: epoch MBAR for an OPES cell whose bias still moved after burn-in."""
+    if mbar_opes and method.startswith("opes") and not bias_frozen_before_burnin(target, method, cell):
+        return {**est_kw, "estimator": "mbar"}
+    return est_kw
+
+
 def _cut_weights(d: dict[str, Any], m: np.ndarray) -> np.ndarray:
     """Linear weights of the rows in ``m``, shifted to a maximum of one."""
     lw = d["reweight_at"](m) if "reweight_at" in d else d["raw"][m]
@@ -402,17 +429,25 @@ def main() -> None:
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--set", default="af3")
     ap.add_argument("--selection", type=Path, default=SEL)
+    ap.add_argument("--out", type=Path, default=OUT, help=f"output directory (default {OUT})")
+    ap.add_argument("--mbar-opes", action="store_true",
+                    help="epoch MBAR for OPES cells whose bias moved after burn-in (the paper's estimator)")
+    ap.add_argument("--log-dirs", nargs="*", type=Path, default=None, help=f"Slurm log directories (default {LOG_DIR})")
     from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
+    from tps_cofolding.evaluation.tps.epoch_mbar import ReplayMismatchError
 
     add_estimator_args(ap)
     args = ap.parse_args()
+    if args.log_dirs:
+        LOG_DIRS[:] = args.log_dirs
     est_kw = estimator_kwargs(args)
     sel = json.loads(args.selection.read_text())
     rs = [r for r in load_run_sets() if r.key == args.set][0]
     roots = [Path(r) if Path(r).is_absolute() else _REPO / r for r in rs.ablation_roots] + [Path(a) for a in ARCHIVE_ROOTS]
     index = _log_index()
     FACTORS.update(gpu_factors(index))
-    OUT.mkdir(parents=True, exist_ok=True)
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
     summary = {}
     for t, T in sel.items():
         if len(T["basins"]) < 2 or (args.targets and t not in args.targets):
@@ -432,7 +467,14 @@ def main() -> None:
             if best is None:
                 continue
             until = (best[0] / "occupancy.json").stat().st_mtime + 3600 if best[2] else None
-            res = analyse(t, m, best[0], T, index, until, **est_kw)
+            kw = paper_estimator(t, m, best[0], est_kw, args.mbar_opes)
+            try:
+                res = analyse(t, m, best[0], T, index, until, **kw)
+            except ReplayMismatchError as e:
+                print(f"   {m}: epoch replay failed ({e}); SNIS with the bias before each draw", flush=True)
+                res = analyse(t, m, best[0], T, index, until, **est_kw)
+                if res is not None:
+                    res["replay_failed"] = str(e)
             if res is not None:
                 res["archived"] = best[2]
                 cells[m] = res
@@ -450,7 +492,7 @@ def main() -> None:
             c["n_eff_per_gpu_h"] = [None if (v is None or not c["gpu_hours_now"]) else v / c["gpu_hours_now"] for v in c["n_eff"]]
         doc = {"target": t, "cv_x": T["cv_x"], "cv_y": T["cv_y"], "n_basins": len(T["basins"]),
                "pop": [b["pop"] for b in T["basins"]], "ref": ref, "tol": TOL, "cells": cells, **est_kw}
-        (OUT / f"{t}.json").write_text(json.dumps(doc))
+        (out / f"{t}.json").write_text(json.dumps(doc))
         summary[t] = {"ref": ref, "cells": {m: {k: c[k] for k in ("round_now", "gpu_hours_now", "coverage", "basins_found",
                                                                     "first_basin_gpu_h", "t_conv", "n_eff", "n_eff_per_gpu_h", "p_now", "archived")}
                                             for m, c in cells.items()}}
@@ -461,8 +503,8 @@ def main() -> None:
         for c in s["cells"].values():
             c["coverage"] = c["coverage"][-1]
             c["basins_found"] = c["basins_found"][-1]
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=1))
-    print("wrote", OUT)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    print("wrote", out)
 
 
 if __name__ == "__main__":

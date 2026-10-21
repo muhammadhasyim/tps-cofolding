@@ -825,12 +825,19 @@ def cn_figure_numbers(acc: dict) -> dict:
 
 
 def main() -> None:
+    global AGN, CONV, BFES
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--build", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--preview", action="store_true")
     ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--agnostic-dir", type=Path, default=None, help=f"convergence_agnostic output (default {AGN})")
+    ap.add_argument("--convergence-dir", type=Path, default=None, help=f"convergence_basins output (default {CONV})")
+    ap.add_argument("--bfes-dir", type=Path, default=None, help=f"basin_fes_by_method output (default {BFES})")
     a = ap.parse_args()
+    AGN = a.agnostic_dir or AGN
+    CONV = a.convergence_dir or CONV
+    BFES = a.bfes_dir or BFES
     if a.preview:
         from matplotlib.figure import Figure
 
