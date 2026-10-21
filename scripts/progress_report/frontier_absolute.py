@@ -182,13 +182,12 @@ def at(cell: dict, key: str, x0: float) -> float | None:
     return float(np.interp(x0, x[ok], y[ok]))
 
 
-def plot(docs: dict) -> None:
+def plot(docs: dict, x0: float = X0) -> dict:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib import font_manager
-    from scipy.interpolate import PchipInterpolator
     from scipy.stats import gaussian_kde
 
     from scripts.progress_report.paper_figures import MCOL, MNAME
@@ -204,7 +203,7 @@ def plot(docs: dict) -> None:
             c = d["cells"].get(m)
             if c is None:
                 continue
-            cv, er = at(c, "coverage", X0), at(c, "error", X0)
+            cv, er = at(c, "coverage", x0), at(c, "error", x0)
             if cv is not None and er is not None and er > 0:
                 rows.append((cv, np.log10(er)))
         if rows:
@@ -237,13 +236,19 @@ def plot(docs: dict) -> None:
             ax.contour(xg, yg, lz, levels=levs, colors=tint, linewidths=0.45, linestyles="solid", alpha=0.9, zorder=3)
         ax.scatter(P[:, 0], P[:, 1], s=7, color=col, alpha=0.45, lw=0, zorder=2)
         ax.scatter([med[m][0]], [med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
-    # the median front, smooth and monotone: from the best-error median rising in coverage to the best-coverage one
-    x_ = [front[0][0] - 0.3] + [p[0] for p in front] + [front[-1][0] + 0.08]
-    y_ = [front[0][1] - 1e-3] + [p[1] for p in front] + [Y1_]
-    t = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x_), np.diff(y_)))])
-    tt = np.linspace(0.0, t[-1], 400)
-    ax.plot(PchipInterpolator(t, x_)(tt), PchipInterpolator(t, y_)(tt), color="#26332a", lw=1.0, ls=(0, (3, 1.5)),
-            zorder=4.5)
+    # the median front as a rounded trade-off curve without kinks: in coverage and log error scaled to the span of
+    # the front, v = u**k from the most accurate median (u = v = 0) to the widest one (u = v = 1), with k fitted to
+    # the medians in between (a guide to where the front lies, not an interpolation through every median)
+    fxs = np.array([p[0] for p in front])
+    fys = np.array([p[1] for p in front])
+    if len(front) >= 2:
+        u_ = (fxs - fxs[0]) / (fxs[-1] - fxs[0])
+        v_ = (fys - fys[0]) / (fys[-1] - fys[0])
+        mid = (u_ > 0) & (u_ < 1) & (v_ > 0) & (v_ < 1)
+        k = float(np.exp(np.mean(np.log(np.log(v_[mid]) / np.log(u_[mid]))))) if mid.any() else 1.0
+        uu = np.linspace(0.0, 1.0, 300)
+        ax.plot(fxs[0] + uu * (fxs[-1] - fxs[0]), fys[0] + uu ** k * (fys[-1] - fys[0]), color="#26332a", lw=1.0,
+                ls=(0, (3, 1.5)), zorder=4.5)
     ax.set_xlim(X0_, X1_)
     ax.set_ylim(Y1_, Y0_)  # error falls upward, so better is up and to the right
     lo, hi = int(np.floor(Y0_)), int(np.ceil(Y1_))
@@ -261,16 +266,20 @@ def plot(docs: dict) -> None:
     for i, m in enumerate(MNAME):
         ax.text(0.98, 0.97 - 0.065 * i, MNAME[m], transform=ax.transAxes, color=MCOL[m], fontsize=6.2, va="top",
                 ha="right")
-    ax.text(0.98, 0.6, f"at {X0:.0f} i.i.d.-round equivalents\ndashed: median front", transform=ax.transAxes,
+    ax.text(0.98, 0.6, f"at {x0:.0f} i.i.d.-round equivalents\ndashed: median front", transform=ax.transAxes,
             fontsize=5.6, color="#6b7169", ha="right", va="top", linespacing=1.2)
     fig.tight_layout()
-    fig.savefig(OUT / "frontier_absolute.png", dpi=240)
-    fig.savefig(OUT / "frontier_absolute.pdf")
+    tag = "" if x0 == X0 else f"_{x0:.0f}"
+    fig.savefig(OUT / f"frontier_absolute{tag}.png", dpi=240)
+    fig.savefig(OUT / f"frontier_absolute{tag}.pdf")
+    plt.close(fig)
     summary = {m: {"coverage": med[m][0], "error": 10 ** med[m][1], "n": int(len(pts[m]))} for m in med}
-    (OUT / "frontier_absolute.json").write_text(json.dumps({"x0": X0, "threshold": THRESHOLD, "medians": summary,
-                                                            "front": [m for m in med if med[m] in front]}, indent=1))
+    res = {"x0": x0, "threshold": THRESHOLD, "medians": summary, "front": [m for m in med if med[m] in front]}
+    (OUT / f"frontier_absolute{tag}.json").write_text(json.dumps(res, indent=1))
+    print(f"at {x0:.0f}: front {res['front']}")
     for m, v in summary.items():
-        print(f"{m:18s} n={v['n']} coverage {v['coverage']:.3f} error {v['error']:.3f}")
+        print(f"  {m:18s} n={v['n']} coverage {v['coverage']:.3f} error {v['error']:.3f}")
+    return res
 
 
 def main() -> None:
@@ -279,6 +288,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=list(TARGETS))
     ap.add_argument("--plot-only", action="store_true")
+    ap.add_argument("--x0", type=float, nargs="+", default=[X0], help="compute(s) at which to read the frontier")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if not args.plot_only:
@@ -290,8 +300,8 @@ def main() -> None:
             if doc is not None:
                 (OUT / f"{t}.json").write_text(json.dumps(doc))
     docs = {p.stem: json.loads(p.read_text()) for p in sorted(OUT.glob("*.json")) if p.stem in TARGETS}
-    if docs:
-        plot(docs)
+    for x0 in args.x0 if docs else []:
+        plot(docs, x0)
 
 
 if __name__ == "__main__":
