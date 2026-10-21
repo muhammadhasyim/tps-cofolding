@@ -51,10 +51,10 @@ CONV = _REPO / "outputs/analysis/convergence_basins"
 BFES = _REPO / "outputs/analysis/basin_fes"
 BSTR = _REPO / "outputs/analysis/basin_structures"
 CNACC = _REPO / "outputs/analysis/confornet_accuracy"
-AGN = _REPO / "outputs/analysis/convergence_agnostic"
+AGN = _REPO / "outputs/analysis/frontier_absolute"
 #: Targets pooled in fig_agnostic, and the compute (i.i.d.-round equivalents) at which its last panel is read.
 AGN_TARGETS = ("chignolin", "mek1", "1a9u", "kinase", "cryptic", "p38_gg5", "p38_sb2_gg5", "p38_apo")
-AGN_BUDGET = 250.0
+AGN_BUDGET = 1000.0
 
 plt.rcParams.update({"font.size": 7, "font.family": "serif", "axes.linewidth": 0.5,
                      "xtick.major.width": 0.5, "ytick.major.width": 0.5, "pdf.fonttype": 42})
@@ -287,21 +287,25 @@ def _agn_at(c: dict, key: str, grid: np.ndarray, log: bool = False) -> np.ndarra
 
 
 def fig_agnostic(out: Path) -> dict:
-    """Coverage and convergence of every Boltz-2 cell in system-independent units (``convergence_agnostic.py``).
+    """Exploration and exploitation of every Boltz-2 cell, both on one support (``frontier_absolute.py``).
 
-    (a) coverage of the target's support and (b) free-energy error against the i.i.d. reference, both against compute
-    in i.i.d.-round equivalents: per method the median over targets (line) and the interquartile range (band), drawn
-    where every target has run that far, so that the set of targets behind a curve does not change along it. (c) every
-    cell at one compute budget against the i.i.d. cell of its own target: coverage gain and accuracy (the i.i.d. error
-    over the cell's), so that better is up and to the right and the spread between targets drops out. Per method the
-    median (diamond) and asymmetric quantile crosshairs (25-75% and 10-90% of the targets); the staircase through the
-    medians that no other method beats on both is the front, and the region it dominates is shaded.
+    The support of a target is the bins within 25 of the minimum of its pooled landscape -ln p. (a) the exploration
+    curve, the share of the support a cell has visited, and (b) the exploitation curve, the RMS difference in -ln p
+    against a reference pooled bin by bin from every other cell of the target (so no method, i.i.d. included, is scored
+    against its own samples), on a domain shared by the methods and fixed over compute (the support bins every cell of
+    the target holds at its frozen round), so the curve measures convergence on territory all methods have explored;
+    both against compute in i.i.d.-round equivalents: per method the
+    median over targets (line) and the interquartile range (band), drawn where every target has run that far. (c) every
+    cell at one compute budget on the same two axes: targets (faded), per method a cloud coloured by log density with
+    its contours and its median (diamond), and the staircase median front over the region it dominates.
     """
+    from scripts.progress_report.frontier_absolute import THRESHOLD, draw_frontier
+
     D = {t: json.loads((AGN / f"{t}.json").read_text()) for t in AGN_TARGETS if (AGN / f"{t}.json").is_file()}
     grid = np.geomspace(1, 3000, 100)
     fig, axs = plt.subplots(1, 3, figsize=(6.9, 2.15), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
-    info: dict = {"budget": AGN_BUDGET, "targets": list(D), "curves": {}, "cells": {}, "medians": {}}
-    for key, ax, log in (("coverage", axs[0], False), ("err", axs[1], True)):
+    info: dict = {"budget": AGN_BUDGET, "threshold": THRESHOLD, "targets": list(D), "curves": {}}
+    for key, ax, log in (("coverage", axs[0], False), ("error", axs[1], True)):
         for m in METHODS:
             Y = np.array([_agn_at(d["cells"][m], key, grid, log) for d in D.values() if m in d["cells"]])
             ok = np.isfinite(Y).all(0)
@@ -320,75 +324,27 @@ def fig_agnostic(out: Path) -> dict:
         ax.axvline(AGN_BUDGET, color="0.55", lw=0.5, ls=(0, (3, 2)), zorder=0)
     axs[0].set_ylim(0, 1)
     axs[0].set_ylabel("coverage of the support", fontsize=6.6)
+    axs[0].set_title("exploration", fontsize=6.6, pad=2)
+    axs[1].set_title("exploitation", fontsize=6.6, pad=2)
+    axs[2].set_title("trade-off", fontsize=6.6, pad=2)
     axs[1].set_yscale("log")
     axs[1].set_ylim(0.003, 8)
-    axs[1].set_ylabel(r"free-energy error ($k_{\mathrm{B}}T$)", fontsize=6.6)
-    # (c) every cell at the budget, paired with the i.i.d. cell of its target: the spread between targets (how much
-    # of a support is reachable at all, how small any error can get) is shared by every method and drops out
+    axs[1].set_ylabel(r"exploitation error (in $-\ln p$)", fontsize=6.6)
+    # (c) every cell at the budget on the same two axes, better up and to the right
     ax = axs[2]
-    at = np.array([AGN_BUDGET])
-    for m in METHODS:
-        for t, d in D.items():
-            c = d["cells"].get(m)
-            if c is None:
-                continue
-            cov, err = _agn_at(c, "coverage", at)[0], _agn_at(c, "err", at, log=True)[0]
-            if np.isfinite(cov) and np.isfinite(err):
-                info["cells"].setdefault(m, {})[t] = {"coverage": float(cov), "err": float(err)}
-    base = info["cells"].get("iid", {})
-    meds = [(0.0, 0.0, "iid")]
-    info["medians"]["iid"] = {"n": len(base), "gain": 0.0, "accuracy": 1.0}
-    for m in METHODS:
-        if m == "iid":
-            continue
-        rows = [(t, v["coverage"] - base[t]["coverage"], np.log10(base[t]["err"] / v["err"]))
-                for t, v in info["cells"].get(m, {}).items() if t in base]
-        if not rows:
-            continue
-        g = np.array([r[1] for r in rows]); la = np.array([r[2] for r in rows])
-        mg, ma = float(np.median(g)), float(np.median(la))
-        ax.scatter(g, 10 ** la, s=8, color=MCOL[m], lw=0, alpha=0.45, zorder=3)
-        # asymmetric quantile crosshairs: 25-75% of the targets thick, 10-90% thin, each side as far as the data go
-        for lo, hi, lw in ((10, 90, 0.6), (25, 75, 2.0)):
-            gl, gh = np.percentile(g, [lo, hi]); al, ah = np.percentile(la, [lo, hi])
-            ax.plot([gl, gh], [10 ** ma] * 2, color=MCOL[m], lw=lw, solid_capstyle="butt", zorder=2)
-            ax.plot([mg] * 2, [10 ** al, 10 ** ah], color=MCOL[m], lw=lw, solid_capstyle="butt", zorder=2)
-        ax.scatter([mg], [10 ** ma], s=30, marker="D", color=MCOL[m], edgecolors="k", lw=0.5, zorder=5)
-        meds.append((mg, ma, m))
-        info["medians"][m] = {"n": len(rows), "gain": mg, "accuracy": 10 ** ma,
-                              "gain_q": [float(v) for v in np.percentile(g, [10, 25, 75, 90])],
-                              "accuracy_q": [float(10 ** v) for v in np.percentile(la, [10, 25, 75, 90])],
-                              "points": [(t, float(x), float(10 ** y)) for t, x, y in rows]}
-    ax.scatter([0], [1], s=30, marker="D", color=MCOL["iid"], edgecolors="k", lw=0.5, zorder=5)
-    front = _pareto(meds)
-    # better is up and to the right; the staircase through the medians that no other method beats on both is the front,
-    # and the shaded region below and left of it is what the front dominates
-    XL, XH, YLO, YHI = -0.12, 0.62, 0.015, 3.0
-    if front:
-        gs_, as_ = [a[0] for a in front], [10 ** a[1] for a in front]
-        sx, sy = [XL], [as_[0]]
-        for i in range(len(gs_)):
-            sx += [gs_[i], gs_[i]]
-            sy += [as_[i], as_[i + 1] if i + 1 < len(gs_) else YLO]
-        ax.fill_between(sx, YLO, sy, color="0.5", alpha=0.08, lw=0, zorder=0)
-        ax.plot(sx, sy, color="0.25", lw=0.8, zorder=4)
-    info["front"] = [a[2] for a in front]
-    ax.axhline(1, color="0.7", lw=0.5, ls=":", zorder=0)
-    ax.axvline(0, color="0.7", lw=0.5, ls=":", zorder=0)
-    ax.set_yscale("log")
-    ax.set_xlim(XL, XH)
-    ax.set_ylim(YLO, YHI)
-    ax.set_xlabel(f"coverage gain over i.i.d. at {AGN_BUDGET:.0f}", fontsize=6.4, labelpad=1.5)
-    ax.set_ylabel(r"accuracy vs i.i.d. ($\varepsilon_{\mathrm{iid}}/\varepsilon$)", fontsize=6.6)
-    ax.tick_params(labelsize=5.8, length=2)
-    ax.annotate("better", xy=(0.98, 0.70), xytext=(0.84, 0.55), xycoords="axes fraction", fontsize=5.8, color="0.35",
+    res = draw_frontier(ax, D, AGN_BUDGET, labels=False, fs=6.0)
+    info["frontier"] = res
+    info["front"] = res["front"]
+    ax.set_xlabel(f"coverage of the support at {AGN_BUDGET:.0f}", fontsize=6.4, labelpad=1.5)
+    ax.set_ylabel(r"exploitation error (in $-\ln p$)", fontsize=6.6)
+    ax.annotate("better", xy=(0.98, 0.97), xytext=(0.8, 0.82), xycoords="axes fraction", fontsize=5.8, color="0.35",
                 ha="center", va="center", arrowprops=dict(arrowstyle="-|>", color="0.45", lw=0.7))
     for a, l in zip(axs, "abc"):
         a.text(-0.2, 1.04, l, transform=a.transAxes, fontsize=9, fontweight="bold", va="bottom")
         for sp in ("top", "right"):
             a.spines[sp].set_visible(False)
     handles = [plt.Line2D([], [], color=MCOL[m], lw=1.4, label=MNAME[m]) for m in METHODS]
-    handles.append(plt.Line2D([], [], color="0.25", lw=0.8, label="Pareto front (medians)"))
+    handles.append(plt.Line2D([], [], color="#26332a", lw=0.9, ls=(0, (3, 1.5)), label="Pareto front (medians)"))
     fig.legend(handles=handles, loc="upper center", ncol=6, fontsize=6.0, frameon=False, bbox_to_anchor=(0.5, 1.02),
                handlelength=1.6, columnspacing=1.2)
     fig.subplots_adjust(left=0.065, right=0.99, top=0.86, bottom=0.17)
