@@ -84,16 +84,17 @@ def main() -> None:
         cx, cy = float(np.median(P[:, 0])), float(np.median(P[:, 1]))
         ax.scatter([cx], [10 ** cy], s=34, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
     shades = ["#c3c7bf", "#878d84", "#26332a"]
+    from scipy.interpolate import PchipInterpolator
+
     for (thr, front), sh in zip(fronts, shades):
-        fx = [-0.7] + [p[0] for p in front]
-        fy = [front[0][1]] + [p[1] for p in front]
-        xs, ys = [fx[0]], [fy[0]]
-        for i in range(1, len(fx)):  # staircase down to the right through the front medians
-            xs += [fx[i], fx[i]]
-            ys += [ys[-1], fy[i]]
-        xs.append(fx[-1])
-        ys.append(-1.6)
-        ax.plot(xs, 10 ** np.array(ys), color=sh, lw=0.9, ls=(0, (3, 1.5)), zorder=4.5)
+        # a smooth front: a monotone curve (x rising, log accuracy falling) through the front medians, flat on the
+        # left of the first and turning down to the axis after the last; the exact front is the staircase they span
+        x_ = [front[0][0] - 0.5] + [p[0] for p in front] + [front[-1][0] + 0.1]
+        y_ = [front[0][1] + 1e-3] + [p[1] for p in front] + [-1.6]
+        t = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x_), np.diff(y_)))])
+        tt = np.linspace(0.0, t[-1], 400)
+        xs, ys = PchipInterpolator(t, x_)(tt), PchipInterpolator(t, y_)(tt)
+        ax.plot(xs, 10 ** ys, color=sh, lw=1.0, ls=(0, (3, 1.5)), zorder=4.5)
     ax.text(0.03, 0.25, "median front, support within", transform=ax.transAxes, fontsize=5.6, color="#6b7169",
             va="center")
     for i, ((thr, _f), sh) in enumerate(zip(fronts, shades)):
