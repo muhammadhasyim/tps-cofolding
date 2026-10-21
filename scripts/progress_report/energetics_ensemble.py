@@ -326,6 +326,77 @@ def report(target: str, method: str) -> dict:
     return out
 
 
+TARGETS = ("chignolin", "kinase", "cryptic", "p38_apo", "mek1", "1a9u", "p38_gg5", "p38_sb2_gg5")
+METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore", "opes_metad_nofreeze",
+           "opes_explore_nofreeze")
+
+
+def _means(o: Path):
+    """Weighted means of |grad U|^2 and laplacian U over a cell's rows that have both (weights renormalised), or None."""
+    if not ((o / "amaro.npz").is_file() and (o / "selection.npz").is_file()):
+        return None
+    a, w = np.load(o / "amaro.npz"), np.load(o / "selection.npz")["w_est"]
+    ok = np.isfinite(a["amaro_force_sq"]) & np.isfinite(a["amaro_laplacian"])
+    if ok.sum() < 20:
+        return None
+    w = w[ok] / w[ok].sum()
+    return float(w @ a["amaro_force_sq"][ok]), float(w @ a["amaro_laplacian"][ok])
+
+
+def _fmt(d) -> str:
+    if d and np.isfinite(d.get("t_conf_K", np.nan)):
+        return f"{d['t_conf_K']:.0f} [{d['lo']:.0f}-{d['hi']:.0f}]"
+    return "-"
+
+
+def summary() -> None:
+    """Everything that exists so far, whatever the gaps: per cell kT_conf (AMARO, protein part) and AMBER clash
+    fractions; per target the kT_conf pooled over the available methods (each cell's weights renormalised, ratio of
+    the summed means) with the range when each method is left out, and the list of missing cells."""
+    from scripts.amaro_boltzmann_report import KB_KJ_PER_MOL_K as kb
+
+    rows, per_target = [], {}
+    for t in TARGETS:
+        have, missing = {}, []
+        for m in METHODS:
+            o = out_dir(t, m)
+            if not (o / "selection.npz").is_file():
+                if not m.endswith("nofreeze") or t == "1a9u":
+                    missing.append(m)
+                continue
+            has = (o / "amaro.npz").is_file() or (o / "amber.npz").is_file()
+            rows.append(report(t, m) if has else {"target": t, "method": m})
+            mu = _means(o)
+            if mu:
+                have[m] = mu
+        pooled = None
+        if have:
+
+            def pool(ms):
+                return sum(have[m][0] for m in ms) / sum(have[m][1] for m in ms) / kb
+
+            loo = [pool([x for x in have if x != m]) for m in have] if len(have) > 1 else []
+            pooled = {"methods": sorted(have), "t_conf_K": pool(list(have)),
+                      "leave_one_method_out_K": [min(loo), max(loo)] if loo else None}
+        per_target[t] = {"pooled_amaro": pooled, "missing_selection": missing}
+    (OUT / "energetics_summary.json").write_text(json.dumps({"cells": rows, "targets": per_target}, indent=1))
+    print(f"{'target':14s}{'method':22s}{'AMARO kT_conf (K)':22s}{'no tail':16s}{'E q10..q90 (kJ/mol)':22s}"
+          f"{'AMBER clash frac':20s}{'AMBER kT_conf':14s}")
+    for r in rows:
+        a, b = r.get("amaro", {}), r.get("amber", {})
+        eq = a.get("energy_q")
+        e_txt = f"{eq['q10']:.0f}..{eq['q90']:.0f}" if eq else "-"
+        c_txt = f"{b['frac_with_clash']:.2f} (n={b['n']})" if b else "-"
+        print(f"{r['target']:14s}{r['method']:22s}{_fmt(a.get('t_conf')):22s}{_fmt(a.get('t_conf_without_tail')):16s}"
+              f"{e_txt:22s}{c_txt:20s}{_fmt(b.get('t_conf_allatom')):14s}")
+    for t, d in per_target.items():
+        p = d["pooled_amaro"]
+        txt = (f"{p['t_conf_K']:.0f} K over {p['methods']}, leave-one-method-out {p['leave_one_method_out_K']}"
+               if p else "none yet")
+        miss = f"; no selection yet for {d['missing_selection']}" if d["missing_selection"] else ""
+        print(f"{t}: pooled AMARO kT_conf {txt}{miss}")
+
+
 def figure(targets: list[str]) -> None:
     """One row per target: weighted AMARO energy histograms by method (relative to the i.i.d. median) and kT_conf by
     method with its block-bootstrap range."""
@@ -383,7 +454,7 @@ def figure(targets: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["select", "amaro", "amber", "report", "figure"])
+    ap.add_argument("stage", choices=["select", "amaro", "amber", "report", "figure", "summary"])
     ap.add_argument("--amber-n", type=int, default=400)
     ap.add_argument("--tconf-n", type=int, default=50)
     ap.add_argument("--platform", default="CUDA")
@@ -400,6 +471,9 @@ def main() -> None:
     ap.add_argument("--probes", type=int, default=1)
     ap.add_argument("--lap-n", type=int, default=3000, help="drawn rows that also get the Laplacian (kT_conf)")
     a = ap.parse_args()
+    if a.stage == "summary":
+        summary()
+        return
     if a.stage == "figure":
         figure([c for c in (a.cells or [a.target]) if c])
         return
