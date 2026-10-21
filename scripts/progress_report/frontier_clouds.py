@@ -83,7 +83,9 @@ def main() -> None:
         rgba[..., 3] = CLOUD_ALPHA * fade ** 1.2
         ax.imshow(rgba, extent=(X0, X1, Y0, Y1), origin="lower", aspect="auto", interpolation="bilinear", zorder=1)
         levs = np.linspace(lout, lmax, N_LEVELS + 1)[:-1]
-        ax.contour(xg, yg, lz, levels=levs, colors=[col], linewidths=0.35, linestyles="solid", alpha=0.7, zorder=3)
+        # the contour lines take the cloud's colour at their level: pale at the outline, full colour inside
+        tint = [tuple((1 - w) * 1.0 + w * rgb) for w in 0.35 + 0.65 * (levs - lout) / (lmax - lout)]
+        ax.contour(xg, yg, lz, levels=levs, colors=tint, linewidths=0.45, linestyles="solid", alpha=0.9, zorder=3)
         ax.scatter(P[:, 0], P[:, 1], s=7, color=col, alpha=0.45, lw=0, zorder=2)
         ax.scatter([med[m][0]], [med[m][1]], s=36, marker="D", color=col, edgecolor="#26332a", lw=0.5, zorder=6)
     # the median front: a smooth monotone curve through the front medians, flat to the left of the first and
