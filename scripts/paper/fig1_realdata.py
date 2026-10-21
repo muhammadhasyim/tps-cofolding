@@ -706,16 +706,16 @@ def plot(out: Path) -> None:
         ax.text(x[i0] - 0.4, 0.55 * (fv[i0] + (fv + vv[show[-1]])[i0]), "deposit\n$V_t$", fontsize=4.6,
                 color=tcm(0.75), va="center", ha="right", linespacing=0.9)
         at = int(np.argmin(np.abs(x - 11.5)))
-        ax.text(x[at], fv[at] - 2.5, "$F$", fontsize=fl + 0.5, color=ink, va="top", ha="left")
+        ax.text(x[at], fv[at] - 2.5, r"$-\ln p$", fontsize=fl, color=ink, va="top", ha="left")
         a2_ = int(np.argmin(np.abs(x - 6.0)))
-        ax.text(x[a2_], (fv + vv[show[-1]])[a2_] + 1.0, "$F+V_t$", fontsize=fl + 0.5, color=tcm(1.0), va="bottom")
+        ax.text(x[a2_], (fv + vv[show[-1]])[a2_] + 1.0, r"$-\ln p+V_t$", fontsize=fl, color=tcm(1.0), va="bottom")
         ax.text(0.99, 0.05, f"{int(rr[show[0]])} → {int(rr[show[-1]]):,}", transform=ax.transAxes,
                 fontsize=4.6, color=tcm(0.55), ha="right", va="bottom")
         ax.set_xlim(0, 16.5)
         ax.set_ylim(0, 31)
         ax.set_xticks([0, 8, 16])
         ax.set_yticks([0, 10, 20, 30])
-        tidy(ax, "", "$k_BT$")
+        tidy(ax)
         ax.set_xlabel("pocket RMSD (Å)", fontsize=fl, labelpad=-1, loc="right")
 
     # ---- C  replica exchange against i.i.d., and the free energy it returns
@@ -786,7 +786,7 @@ def plot(out: Path) -> None:
     ax.set_ylim(0, 27)
     ax.set_xticks([0, 8, 16])
     ax.set_yticks([0, 10, 20])
-    tidy(ax, "", r"$F$ ($k_BT$)", size=4.6)
+    tidy(ax, "", r"$-\ln p$", size=4.6)
     ax.set_xlabel("pocket RMSD (Å)", fontsize=fl, labelpad=0.5)
 
     # ---- D  exploration against convergence (schematic; the measured frontier is a later figure)
