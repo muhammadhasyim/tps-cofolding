@@ -236,13 +236,17 @@ def consensus(t: str) -> dict:
                  "ts": cls["transition_states"], "inter": [x for x in cls["intermediates"] if x["is_2d_minimum"]],
                  "plateaus": cls["plateaus"], "Fa": float(fld.f(Ha["u"])), "Fb": float(fld.f(Hb["u"]))})
     strict_iid_ts = [ts for e in reads.get(REF, {}).get("edges", []) for ts in e.get("transition_states", [])] if REF else []
+    # transition states are clustered across all pairs: a method that does not resolve a state crosses the same saddle
+    # on a string between other states (EF-Tu: OPES MetaD runs compact -> open through the half-open region)
+    tsc_all = _cluster([(r["m"], {**ts, "_pair": pair}) for pair, lst in per_pair.items() for r in lst for ts in r["ts"]],
+                       seed_first=REF or "iid")
     edges = []
     for (A_, B_), lst in sorted(per_pair.items()):
         def acc_feature(c, strict):
             ms = set(c["by"])
             return len(ms) >= 2 or (REF in ms and any(_dist(x["u"], c["by"][REF]["u"]) <= R_C for x in strict))
 
-        tsc = _cluster([(r["m"], ts) for r in lst for ts in r["ts"]])
+        tsc = [c for c in tsc_all if any(r["_pair"] == (A_, B_) for r in c["by"].values())]
         ts_ok = [c for c in tsc if acc_feature(c, strict_iid_ts)]
         strict_inter = [x for e in reads.get(REF, {}).get("edges", []) for x in e.get("intermediates", [])
                         if x.get("is_2d_minimum") and (x.get("persistence") or 0) >= A.PERSIST]
@@ -273,6 +277,8 @@ def consensus(t: str) -> dict:
         tss = []
         for c in ts_ok:
             ref, k, Fs, hA, hB, pick = place(c)
+            if _dist(Pu[k], ref["u"]) > R_C:  # a saddle reproduced elsewhere, not on this pair's string
+                continue
             tss.append({"xy": _xy(pooled, ref["u"]), "u": ref["u"], "k": k, "s": float(s_arc[k]),
                         "F": Fs.get("iid", float(np.median(list(Fs.values())))), "F_string": float(r0["F"][k]),
                         "F_by_method": Fs, "F_range": [min(Fs.values()), max(Fs.values())], "methods": sorted(Fs),

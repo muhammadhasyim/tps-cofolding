@@ -462,7 +462,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         kind, gtext, value = mark_info(D, k)
         fs = FS["head"]
         if cw < 1.25:  # a narrow cell: the value on two lines beside its mark (heights or population on the second)
-            value, fs = value.replace(" (", "\n(", 1).replace(", ", "\n", 1), FS["head"] - 0.5
+            value, fs = value.replace(" (", "\n(", 1).replace(", ", "\n", 1), FS["head"] - 1.0
         # the mark and its value on the grid's outer edge (top of the top row, bottom of the bottom row), at the left;
         # the leader enters at the right (``ENTRY``), over the structure with a white halo
         outer_top = not (rows == 2 and r == 1)
