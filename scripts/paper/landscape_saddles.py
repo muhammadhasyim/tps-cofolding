@@ -43,7 +43,8 @@ OUT = REPO / "outputs/analysis/landscape_saddles"
 #: walkers' last excursion, which lies on the slope of the left minimum): the fold, the frayed minimum at
 #: (Asp3 N-Gly7 O, Asp3 N-Thr8 O) = (4.5, 6.9) A and the extended chain at (15.2, 17.6) A.
 CASE_PATH = {"chignolin": ["b1", ("frayed", (4.5, 6.9)), ("extended", (15.2, 17.6))], "mek1": ["b1", "b2", "b3"], "cryptic": ["b1", "half", "open"],
-             "kinase": ["A", "B", "C"], "p38_gg5": ["b1", "b2"]}
+             "kinase": ["A", "B", "C"], "p38_gg5": ["b1", "b2"], "p38_sb2_gg5": ["b1", "swap", "b2"],
+             "1a9u": ["b1", "b2", "b3"], "p38_apo": ["b1", "b2"]}
 SNAP = 6  # bins: a state is moved to the lowest bin this close, so the path starts at its minimum
 SLACK = 0.5  # the path may use bins up to this much above the bottleneck level
 TAU = 1.0  # valley weighting of the path, exp(F / TAU) per unit length

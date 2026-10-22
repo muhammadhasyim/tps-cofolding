@@ -15,7 +15,9 @@ Descriptors (model numbering):
 * MAP2K1-FZC: the ligand's ring torsion C17-O18-C19-C20 and the amine N24 to its partners of basin 1 (Ser194 O,
   Asn195 OD1) and basin 2 (Ser150 OG, Asp152 OD1/OD2) (UniProt names; model = UniProt - 35);
 * EF-Tu: the rotation of domain I against 1EXM after superposing domains II-III, the domain I-II centroid distance,
-  the Ca RMSD to 1TUI (open, GDP) and the switch-I hairpin hydrogen bonds.
+  the Ca RMSD to 1TUI (open, GDP) and the switch-I hairpin hydrogen bonds;
+* p38alpha without ligand: the Tyr35 gate (model 32): chi1 (with the share of draws in each chi1 range, since the
+  angle wraps), chi2, and its hydroxyl and C-alpha to the C-alpha of Lys53 (model 50).
 
 Writes ``outputs/analysis/landscape_saddles/{target}_mechanism.json``.
 
@@ -32,7 +34,7 @@ from scripts.paper.landscape_saddles import OUT
 
 METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore")
 #: The surface whose path is followed (the one that joins every state of the case).
-PATH_METHOD = {"chignolin": "iid", "mek1": "opes_metad", "cryptic": "composite_metad"}
+PATH_METHOD = {"chignolin": "iid", "mek1": "opes_metad", "cryptic": "composite_metad", "p38_apo": "iid"}
 N_POINTS = 9
 RADIUS = 1.5  # bins of the 120 x 120 map
 MAX_PER_POINT = 80
@@ -71,6 +73,17 @@ def mek1_desc(X: np.ndarray, idx: dict) -> dict:
     return {"ring torsion |C17–O18–C19–C20| (°)": tors, "N24–Ser194 O": amine(159, ("O",)),
             "N24–Asn195 OD1": amine(160, ("OD1",)), "N24–Ser150 OG": amine(115, ("OG",)),
             "N24–Asp152 OD": amine(117, ("OD1", "OD2"))}
+
+
+def p38_apo_desc(X: np.ndarray, idx: dict) -> dict:
+    """Tyr35 (model 32) chi1 in [0, 360) and chi2, its hydroxyl and its C-alpha to the C-alpha of the catalytic Lys53
+    (model 50), which places the gate and the glycine-rich loop's backbone."""
+    r = {(k[1], k[2]): v for k, v in idx.items() if k[0] == "A"}
+    a = {n: X[:, r[(32, n)]] for n in ("N", "CA", "CB", "CG", "CD1", "OH")}
+    return {"Tyr35 χ1 (°)": np.mod(_dihedral(a["N"], a["CA"], a["CB"], a["CG"]), 360.0),
+            "Tyr35 χ2 (°)": _dihedral(a["CA"], a["CB"], a["CG"], a["CD1"]),
+            "Tyr35 OH–Lys53 Cα (Å)": np.linalg.norm(a["OH"] - X[:, r[(50, "CA")]], axis=1),
+            "Tyr35 Cα–Lys53 Cα (Å)": np.linalg.norm(a["CA"] - X[:, r[(50, "CA")]], axis=1)}
 
 
 def _kabsch(P, Q):
@@ -156,13 +169,19 @@ def run(t: str) -> dict:
                 X = tm.coords(ii)
                 idx = tm.atom_index()
                 f = (chignolin_desc(X, idx) if t == "chignolin" else mek1_desc(X, idx) if t == "mek1"
-                     else cryptic_desc(X, idx, refs))
+                     else p38_apo_desc(X, idx) if t == "p38_apo" else cryptic_desc(X, idx, refs))
                 for k, v in f.items():
                     desc.setdefault(k, []).extend(v.tolist())
                 ids += [(m, int(i)) for i in ii]
             pt = {"s": float(s), "xy": xy.tolist(), "f": float(np.interp(s, s_, st["f"])), "n": len(ids),
                   "by_method": {m: sum(1 for r in rows if r[1] == m) for m in terms},
                   "desc": {k: [float(np.percentile(v, q)) for q in (25, 50, 75)] for k, v in desc.items()}}
+            if "Tyr35 χ1 (°)" in desc:  # chi1 wraps: the share of draws in each range says which way the ring turns
+                c1 = np.asarray(desc["Tyr35 χ1 (°)"])
+                pt["chi1_share"] = {"near 0 (eclipsed, -30..30)": float(np.mean((c1 < 30) | (c1 > 330))),
+                                    "g+ (30..120)": float(np.mean((c1 >= 30) & (c1 < 120))),
+                                    "trans (120..240)": float(np.mean((c1 >= 120) & (c1 < 240))),
+                                    "g- (240..330)": float(np.mean((c1 >= 240) & (c1 <= 330)))}
             pt["saddle"] = bool(abs(s - st["saddle"]["s"]) < 1e-9)
             if ids:
                 # the point's representative: the draw nearest the descriptor medians, each over its IQR
