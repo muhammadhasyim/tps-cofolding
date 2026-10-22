@@ -9,7 +9,9 @@ superposed on the case's rigid core and seen from one view, with the first frame
   where under 3.5 A, Tyr2 and Trp9 as sticks, residues whose Ca moved more than 2 A from the first frame in gold;
 * MAP2K1-FZC: the pocket (residues within 6 A of FZC in the first frame); FZC and the amine's four partners as sticks,
   the amine's hydrogen bonds (N24 to a partner under 3.5 A) dashed;
-* EF-Tu: domains II-III (Ca); domain I, which swings, in gold.
+* EF-Tu: domains II-III (Ca); domain I, which swings, in gold;
+* p38alpha without ligand: the N-lobe (model 40-100, Ca); Tyr35 (model 32) in gold over a grey copy of the closed
+  rotamer, the catalytic Lys53 (model 50) in slate.
 Writes ``outputs/analysis/landscape_saddles/renders/{target}_{k}.png`` and ``renders.json`` (frame labels, sources).
 
     PYTHONPATH=src:. python -m scripts.paper.render_saddles
@@ -34,6 +36,8 @@ FRAMES = {
     "mek1": [("b1", "b2", "start", "basin 1"), ("b1", "b2", "saddle", "‡"), ("b1", "b2", "end", "basin 2")],
     "cryptic": [("b1", "half", "start", "compact"), ("b1", "half", 0.375, "switch-I hairpin formed"),
                 ("b1", "half", "end", "half-open"), ("half", "open", "end", "open")],
+    # the gate's saddle holds a mixture of the two rotamers, not an intermediate, so only the two states are drawn
+    "p38_apo": [("b1", "b2", "start", "closed (g+)"), ("b1", "b2", "end", "open (g−)")],
 }
 MEK_PARTNERS = {"Ser194": (159, "O"), "Asn195": (160, "OD1"), "Ser150": (115, "OG"), "Asp152": (117, "OD1+OD2")}
 
@@ -70,6 +74,8 @@ def draw(t: str, F: list[dict]) -> None:
         core = "resi 1-4 and name CA"
     elif t == "mek1":
         core = f"polymer and {rpi.pocket_resi('o0')} and name CA"
+    elif t == "p38_apo":
+        core = "resi 40-100 and name CA"  # the N-lobe without the glycine-rich loop (model = UniProt - 3)
     else:
         core = "resi 211-403 and name CA"
     for o in objs[1:]:
@@ -83,6 +89,10 @@ def draw(t: str, F: list[dict]) -> None:
         rpi.in_plane(rpi.centroid("o0 and not polymer and name N24"), rpi.centroid(f"{objs[-1]} and not polymer and name N24"))
         part = "+".join(str(r) for r, _a in MEK_PARTNERS.values())
         cmd.zoom(f"(o0 or {objs[-1]}) and (not polymer or resi {part})", 3)
+    elif t == "p38_apo":
+        cmd.orient("o0 and resi 25-52")
+        rpi.in_plane(rpi.centroid("o0 and resi 32 and name OH"), rpi.centroid(f"{objs[-1]} and resi 32 and name OH"))
+        cmd.zoom(f"(o0 or {objs[-1]}) and resi 28-36+50", 5)
     else:
         cmd.orient("o0 and polymer")
         cmd.zoom(" or ".join(objs), 2)
@@ -132,6 +142,13 @@ def draw(t: str, F: list[dict]) -> None:
                     extra.append(rpi.hbond(f"hb_{name}{k}", n24, f"{o} and resi {r} and name {best.name}"))
             if k:
                 ghost = [("o0 and not polymer", "sticks", "ghost")]
+        elif t == "p38_apo":
+            cmd.create(f"srf{k}", f"{o} and resi 15-115")
+            halo = [f"srf{k}"]
+            top = [(f"{o} and resi 15-115", "cartoon", "sage"), (f"{o} and resi 50 and not name N+C+O", "sticks", "slate"),
+                   (f"{o} and resi 32 and not name N+C+O", "sticks", "gold")]
+            if k:
+                ghost = [("o0 and resi 32 and not name N+C+O", "sticks", "ghost")]
         else:
             cmd.create(f"srf{k}", f"{o} and polymer")
             halo = [f"srf{k}"]

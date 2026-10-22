@@ -19,7 +19,9 @@ Descriptors (model numbering):
 * p38alpha without ligand: the Tyr35 gate (model 32): chi1 (with the share of draws in each chi1 range, since the
   angle wraps), chi2, and its hydroxyl and C-alpha to the C-alpha of Lys53 (model 50).
 
-Writes ``outputs/analysis/landscape_saddles/{target}_mechanism.json``.
+Each saddle is also tested structurally (``between``, MIN_BETWEEN): its draws must form one population between the
+two states, not a mixture of them; the verdict is written into the consensus of ``{target}.json``, whose ``clear``
+then requires both the -ln p test and this one. Writes ``outputs/analysis/landscape_saddles/{target}_mechanism.json``.
 
     python -m scripts.paper.saddle_structures [--targets chignolin mek1 cryptic]
 """
@@ -37,6 +39,11 @@ METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_ex
 PATH_METHOD = {"chignolin": "iid", "mek1": "opes_metad", "cryptic": "composite_metad", "p38_apo": "iid"}
 N_POINTS = 9
 RADIUS = 1.5  # bins of the 120 x 120 map
+#: A saddle is a *transition structure* only if its draws form one population between the two states: on the
+#: descriptor that best separates the states (largest change between the end points over their spread), at
+#: least MIN_BETWEEN of the saddle's draws lie between the two end points' interquartile ranges (outside both).
+#: A saddle whose draws are a mixture of the two end states is a barrier on the plane with no structure across it.
+MIN_BETWEEN = 0.5
 MAX_PER_POINT = 80
 
 
@@ -128,6 +135,31 @@ def cryptic_desc(X: np.ndarray, idx: dict, refs: dict) -> dict:
     return {k: np.asarray(v, dtype=float) for k, v in out.items()}
 
 
+def between(pts: list[dict], raw: dict | None) -> dict:
+    """The structural test of a saddle (MIN_BETWEEN): on the descriptor that best separates the end points (largest
+    |change of median| over the mean IQR, among those whose end-point IQRs do not overlap), the share of the
+    saddle's draws strictly between the two IQRs."""
+    if not raw:
+        return {"ok": False, "why": "no draws at the saddle"}
+    a, b = pts[0]["desc"], pts[-1]["desc"]
+    best = None
+    for k, v in raw.items():
+        (a1, am, a3), (b1, bm, b3) = a[k], b[k]
+        lo, hi = (a3, b1) if am < bm else (b3, a1)
+        if not lo < hi:
+            continue  # the end states overlap on this descriptor
+        score = abs(bm - am) / max(0.5 * ((a3 - a1) + (b3 - b1)), 1e-6)
+        if best is None or score > best[0]:
+            best = (score, k, lo, hi)
+    if best is None:
+        return {"ok": False, "why": "no descriptor separates the end states"}
+    _sc, k, lo, hi = best
+    share = float(np.mean((raw[k] > lo) & (raw[k] < hi)))
+    return {"ok": share >= MIN_BETWEEN, "descriptor": k, "between": [float(lo), float(hi)], "share_between": share,
+            "share_like_start": float(np.mean(raw[k] <= lo) if a[k][1] < b[k][1] else np.mean(raw[k] >= hi)),
+            "share_like_end": float(np.mean(raw[k] >= hi) if a[k][1] < b[k][1] else np.mean(raw[k] <= lo))}
+
+
 def run(t: str) -> dict:
     from scripts.progress_report import paper_target_panels as ptp
     from scripts.progress_report.basin_fes_by_method import SEL, cell_dir
@@ -153,6 +185,7 @@ def run(t: str) -> dict:
         P, s_ = np.array(st["path"]), np.array(st["s"])
         ss = np.unique(np.concatenate([np.linspace(0, 1, N_POINTS), [st["saddle"]["s"]]]))
         pts = []
+        raw_saddle = None  # the saddle's draws, for the structural test of the step
         for s in ss:
             xy = np.array([np.interp(s, s_, P[:, 0]), np.interp(s, s_, P[:, 1])])
             rows = []
@@ -183,6 +216,8 @@ def run(t: str) -> dict:
                                     "trans (120..240)": float(np.mean((c1 >= 120) & (c1 < 240))),
                                     "g- (240..330)": float(np.mean((c1 >= 240) & (c1 <= 330)))}
             pt["saddle"] = bool(abs(s - st["saddle"]["s"]) < 1e-9)
+            if pt["saddle"]:
+                raw_saddle = {k: np.asarray(v, dtype=float) for k, v in desc.items()}
             if ids:
                 # the point's representative: the draw nearest the descriptor medians, each over its IQR
                 A = np.column_stack([np.asarray(v) for v in desc.values()])
@@ -197,8 +232,21 @@ def run(t: str) -> dict:
             pts.append(pt)
             print(f"{t} {st['from']}->{st['to']} s={s:.2f} -ln p {pt['f']:.2f} n={pt['n']} "
                   + " ".join(f"{k.split(' (')[0]}={v[1]:.1f}" for k, v in pt["desc"].items()), flush=True)
-        doc["steps"].append({"from": st["from"], "to": st["to"], "saddle": st["saddle"], "points": pts})
+        doc["steps"].append({"from": st["from"], "to": st["to"], "saddle": st["saddle"], "points": pts,
+                             "transition_structure": between(pts, raw_saddle)})
+        ts = doc["steps"][-1]["transition_structure"]
+        print(f"{t} {st['from']}->{st['to']}: saddle draws between the states on {ts.get('descriptor')}: "
+              f"{ts.get('share_between', float('nan')):.2f} -> {'transition structure' if ts.get('ok') else 'no'}",
+              flush=True)
     (OUT / f"{t}_mechanism.json").write_text(json.dumps(doc))
+    # a saddle is clear only if it is also a transition structure (landscape_saddles.consensus holds the -ln p test)
+    S["consensus"] = [{**c, "clear_lnp": c.get("clear_lnp", c["clear"]),
+                       "transition_structure": next((d["transition_structure"] for d in doc["steps"]
+                                                     if (d["from"], d["to"]) == (c["from"], c["to"])), None)}
+                      for c in S["consensus"]]
+    for c in S["consensus"]:
+        c["clear"] = bool(c["clear_lnp"] and (c["transition_structure"] or {}).get("ok", False))
+    (OUT / f"{t}.json").write_text(json.dumps(S))
     return doc
 
 

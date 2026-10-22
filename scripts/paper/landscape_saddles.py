@@ -17,7 +17,9 @@ path of the landscape:
 ``saddle``  the highest point of the string; its height above the start and above the end are the two barriers of the
             step, in -ln p. It is marked (a double dagger in the figures) only where it is clear (``consensus``):
             inside the path and at least MIN_BARRIER above both basins on every method's surface that joins them,
-            at one position (within MAX_SHIFT bins) across those surfaces.
+            at one position (within MAX_SHIFT bins) across those surfaces (``clear_lnp``), and, once
+            ``saddle_structures.py`` has run, a transition structure: its draws one population between the two
+            states rather than a mixture of them (``clear`` then requires both).
 
 A saddle of the model's landscape is the least improbable crossing between two states on the CV plane: structures the
 model generates rarely, between two it generates often. It is not a dynamical transition state (the generative model
@@ -243,7 +245,7 @@ def consensus(doc: dict, bw: np.ndarray) -> list[dict]:
             why.append(f"lowest barrier {low:.2f} < {MIN_BARRIER}")
         if shift.max() > MAX_SHIFT:
             why.append(f"saddles {shift.max():.1f} bins apart")
-        out.append({"from": st0["from"], "to": st0["to"], "clear": not why, "why": "; ".join(why),
+        out.append({"from": st0["from"], "to": st0["to"], "clear": not why, "clear_lnp": not why, "why": "; ".join(why),
                     "n_methods": len(rows), "lowest_barrier": low, "max_shift_bins": float(shift.max()),
                     "saddle_f": [min(s["saddle"]["f"] for _m, s in rows), max(s["saddle"]["f"] for _m, s in rows)],
                     "barrier_forward": [min(s["barrier_forward"] for _m, s in rows),
