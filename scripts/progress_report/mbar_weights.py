@@ -333,11 +333,15 @@ def _live_bank(ck: Path, cell_dir: Path | None) -> tuple[Any, str] | tuple[None,
         epochs = discover_bias_epochs(cell_dir)
         if epochs:
             return load_live_bank(epochs[-1].path), f"bias_epochs/{epochs[-1].path.name} (hyperparameters only)"
+    # the same bank exported from state.pt (scripts/repro/export_opes_banks.py), for copies without state.pt
+    exported = ck / "live_opes_bank.json"
+    if exported.is_file():
+        return load_live_bank(exported), "live_opes_bank.json"
     state = ck / "rank_000" / "state.pt"
     if state.is_file():
         logger.warning("MBAR: reading the OPES bank from %s (memory-mapped; slow on a large checkpoint)", state)
         return live_bank_from_state_pt(state), "state.pt"
-    return None, "no frozen_opes_bias.json, bias_epochs/ snapshot or state.pt to take the bank from"
+    return None, "no frozen_opes_bias.json, bias_epochs/ snapshot, live_opes_bank.json or state.pt to take the bank from"
 
 
 def _cache_key(journal: Path, live_source: str, n_epochs: int, extra: str) -> str:
@@ -429,7 +433,7 @@ def opes_epoch_table(
         at = np.flatnonzero(steps == int(r) - 1)
         if at.size:
             snap[int(r)] = (cv[at], np.array([rows[i].explore_bias_kbt for i in at], dtype=np.float64))
-    final_is_live = source in ("frozen_opes_bias.json", "state.pt")
+    final_is_live = source in ("frozen_opes_bias.json", "live_opes_bank.json", "state.pt")
     report = check_replay(
         replay,
         live=live if final_is_live else None,

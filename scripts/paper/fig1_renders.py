@@ -29,7 +29,9 @@ from scripts.progress_report import inset_style as st  # noqa: E402
 DATA = REPO / "outputs/analysis/fig1_realdata/data"
 OUT = REPO / "outputs/analysis/fig1_realdata/renders"
 STRUCT = REPO / "outputs/analysis/paper_insets/structures"
-CRYSTALS = {"1EXM": REPO / "data/external/pilot/1EXM.pdb", "1TUI": Path("/scratch/mh7373/tps-cofolding/cache/rcsb/1TUI.cif")}
+CRYSTALS = {"1EXM": REPO / "data/external/pilot/1EXM.pdb",
+            "1TUI": next((q for q in (REPO / "cache/rcsb/1TUI.cif", Path("/scratch/mh7373/tps-cofolding/cache/rcsb/1TUI.cif"))
+                          if q.is_file()), REPO / "cache/rcsb/1TUI.cif")}
 DOMAIN_I = (1, 210)  # model residue numbers of EF-Tu domain I (the G domain)
 SIZE = (900, 760)
 cmd = None

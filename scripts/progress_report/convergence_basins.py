@@ -56,6 +56,7 @@ N_BOOT = 300
 FACTORS: dict[str, dict[str, float]] = {}
 _ROUND_RE = re.compile(r"OneOPES MC round (\d+) done in ([0-9.]+)s")
 _OUTPUT_RE = re.compile(r"OUTPUT=(\S+)")
+HEAD_BYTES = 6000  # the head of a log searched for OUTPUT=
 
 
 # ------------------------------------------------------------------------------------------- timing
@@ -73,7 +74,8 @@ def _log_index() -> list[dict[str, Any]]:
             files.setdefault(f.name, f)
     for f in files.values():
         try:
-            head = f.read_text(errors="replace")[:6000]
+            text = f.read_text(errors="replace")
+            head = text[:HEAD_BYTES]
         except OSError:
             continue
         m = _OUTPUT_RE.search(head)
@@ -90,10 +92,12 @@ def _log_index() -> list[dict[str, Any]]:
                     r = _ROUND_RE.search(line)
                     if r:
                         rounds.append((int(r.group(1)), float(r.group(2))))
+        # a slim log of the reproducibility package records its node (scripts/repro/slim_logs.py)
+        nd = re.match(r"NODE=(\S+)", text)
         out.append({"output": str(Path(m.group(1)).resolve()), "mtime": src.stat().st_mtime, "job": j.group(1),
-                    "rounds": rounds, "gpu": "?"})
-    ids = sorted({x["job"] for x in out})
-    node: dict[str, str] = {}
+                    "rounds": rounds, "gpu": "?", "node": nd.group(1) if nd else None})
+    ids = sorted({x["job"] for x in out if not x["node"]})
+    node: dict[str, str] = {x["job"]: x["node"] for x in out if x["node"]}
     for i in range(0, len(ids), 200):
         r = subprocess.run(["sacct", "-j", ",".join(ids[i:i + 200]), "-X", "-n", "-P", "-o", "JobID,NodeList"],
                            capture_output=True, text=True, timeout=300)

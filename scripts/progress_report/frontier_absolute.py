@@ -51,7 +51,10 @@ TIME_PROXY = {"p38_apo": "p38_gg5"}
 CELL_OVERRIDE = {("1a9u", "opes_metad"): _REPO / "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_metad",
                  ("1a9u", "opes_explore"): _REPO / "outputs/ablation_5x11_af3_nofreeze/1a9u/opes_explore"}
 THRESHOLD = 25.0
-FREEZE = Path("/scratch/mh7373/tps-cofolding/outputs/analysis/matrix_freeze_20261020/manifest.json")  # main checkout, as freeze_matrix.py
+#: the frozen matrix: in this checkout (or a restored reproducibility package), else the main checkout's
+FREEZE = next((q for q in (_REPO / "outputs/analysis/matrix_freeze_20261020/manifest.json",
+                           Path("/scratch/mh7373/tps-cofolding/outputs/analysis/matrix_freeze_20261020/manifest.json"))
+               if q.is_file()), _REPO / "outputs/analysis/matrix_freeze_20261020/manifest.json")
 #: loader keywords for the cells the paper weights by SNIS (bias in force before each draw, pooled normalisation)
 EST_KW = {"estimator": "snis", "normalization": "pooled", "bias_timing": "pre"}
 MIN_REF = 20  # effective reference samples a support bin needs to be scored
