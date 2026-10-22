@@ -47,21 +47,26 @@ CFG = {
     "1a9u": dict(core="polymer and name CA and (byres (polymer within 12 of (not polymer)))", view="pocket",
                  moving={"SB203580": "not polymer"}, sticks="", labels={"SB203580": "not polymer"}, min_arrow=0.5),
     "p38_gg5": dict(core="name CA and resi 110-300", view="whole", moving={"4-FPP": "not polymer"}, sticks="",
-                    labels={"4-FPP": "not polymer"}, min_arrow=1.0, ligand_surface=True),
+                    labels={"4-FPP": "not polymer"}, min_arrow=1.0, ligand_rep="spheres"),
     "p38_sb2_gg5": dict(core="name CA and resi 110-300", view="whole",
                         moving={"SB203580": "not polymer and resn SB2", "4-FPP": "not polymer and resn GG5"}, sticks="",
                         labels={"SB203580": "not polymer and resn SB2", "4-FPP": "not polymer and resn GG5"},
-                        min_arrow=1.0, ligand_surface=True),
+                        min_arrow=1.0, ligand_rep="spheres", colors={"SB203580": "el:slate"}),
 }
 for _t in ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3"):
     CFG[_t] = dict(core="polymer and name CA and (byres (polymer within 12 of (not polymer)))", view="pocket",
                    moving={"ligand": "not polymer"}, sticks="", labels={"ligand": "not polymer"}, min_arrow=0.5,
                    by_atom=("ligand",))
 #: Groups whose arrow follows the atom that moves most (rotations of a ring or a side chain), not the centroid.
-for _t, _g in {"chignolin": ("Tyr2", "Trp9"), "mek1": ("ring",), "p38_apo": ("Tyr35",), "1a9u": ("SB203580",)}.items():
+for _t, _g in {"chignolin": ("Tyr2", "Trp9"), "p38_apo": ("Tyr35",), "1a9u": ("SB203580",)}.items():
     CFG[_t]["by_atom"] = _g
 #: MAP2K1: the amine's hydrogen-bond partners in both poses (Ser194, Asn195 / Ser150, Asp152; model numbering).
 CFG["mek1"]["sticks"] = "resi 115+117+159+160"
+#: MAP2K1: the 3-aminocyclohexyl ring turns about its ether bond (a curved arrow with the angle), and its amine is carried
+#: across the site towards Ser150/Asp152 (a straight arrow)
+CFG["mek1"]["rotate"] = {"ring": "not polymer and name C19+C20+C21+C22+C23+C25"}
+CFG["mek1"]["moving"] = {"amine": "not polymer and name N24"}
+CFG["mek1"]["by_atom"] = ()
 CFG["mek1"]["view"] = "region:(not polymer) or resi 115+117+159+160"
 CFG["mek1"]["labels"].update({"Ser150": "resi 115", "Asp152": "resi 117", "Ser194": "resi 159", "Asn195": "resi 160"})
 
@@ -168,6 +173,25 @@ def render_target(t: str) -> list[dict]:
         for i in range(len(keys)):
             (rpi.cmd.enable if f"m{i}" in (o, prev) else rpi.cmd.disable)(f"m{i}")
         ins = rpi.Inset(f"path_{t}_{k}", size)
+        for name, sel in cfg.get("rotate", {}).items():
+            # a rigid rotation of a group (the MAP2K1 ring about its ether bond): a curved arrow around its centroid
+            # from the previous position of its most displaced atom to the current one, labelled with the angle of
+            # the best-fit (Kabsch) rotation between the two positions of the group
+            if prev is None:
+                continue
+            m0 = {(a.resi, a.name): np.array(a.coord) for a in rpi.cmd.get_model(f"{prev} and ({sel})").atom}
+            pairs = [(m0[(a.resi, a.name)], np.array(a.coord)) for a in rpi.cmd.get_model(f"{o} and ({sel})").atom
+                     if (a.resi, a.name) in m0]
+            if len(pairs) < 3:
+                continue
+            P0, P1 = np.array([p for p, _q in pairs]), np.array([q for _p, q in pairs])
+            H = (P0 - P0.mean(0)).T @ (P1 - P1.mean(0))
+            U, _S, Vt = np.linalg.svd(H)
+            Rm = Vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))]) @ U.T
+            ang = float(np.degrees(np.arccos(np.clip((np.trace(Rm) - 1) / 2, -1, 1))))
+            if ang >= cfg.get("min_angle", 15.0):
+                a0, a1 = max(pairs, key=lambda pq: np.linalg.norm(pq[1] - pq[0]))
+                ins.arc(P1.mean(0), a0, a1, label=f"{ang:.0f}°")
         for name, sel in cfg["moving"].items():
             a1 = rpi.centroid(f"{o} and ({sel})")
             if prev is not None:
@@ -199,7 +223,7 @@ def render_target(t: str) -> list[dict]:
             ins.line(p, q)
         ins.notes = {"mark": k, "cif": marks[k]["cif"], "method": marks[k].get("method"), "ident": marks[k].get("ident"),
                      "clashes_A": [round(c[2], 2) for c in cl], "training_ligand": train}
-        moving = " or ".join(f"({s})" for s in cfg["moving"].values())
+        moving = " or ".join(f"({s})" for s in [*cfg["moving"].values(), *cfg.get("rotate", {}).values()])
         top = []
         if cfg["view"] == "whole":
             top.append((f"{o} and polymer", "cartoon", "sage"))
@@ -210,7 +234,9 @@ def render_target(t: str) -> list[dict]:
         top.append((f"{o} and polymer and ({moving})", "cartoon", "gold"))
         lig_rep = "surface" if cfg.get("ligand_surface") else "sticks"
         top.append((f"{o} and not polymer", lig_rep, "el:slate" if lig_rep == "sticks" else "slate"))
-        top.append((f"{o} and not polymer and ({moving})", "sticks", "el:gold"))
+        for name, sel in cfg["moving"].items():  # ligands that move: gold (or their own colour), spheres in a whole view
+            top.append((f"{o} and not polymer and ({sel})", cfg.get("ligand_rep", "sticks"),
+                        cfg.get("colors", {}).get(name, "el:gold")))
         ghost = [("train", "sticks", "trainc")] if train else []  # the training ligand SuCOS compares with
         if prev is not None:
             # the previous structure on the path in grey: the whole chain in a whole-molecule view, the moving parts

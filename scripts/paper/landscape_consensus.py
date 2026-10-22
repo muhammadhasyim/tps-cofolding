@@ -117,8 +117,16 @@ def consensus(t: str) -> dict:
         deep = {m for m, r in c["by"].items() if r.get("deep", True)}
         return len(deep) >= 2 or (REF in c["by"] and iid_strict_near(c["by"][REF]["u"]))
 
+    def island(c) -> bool:
+        """The lowest point of a detached island of the sampled region that only one method reaches: no surface joins
+        it to the rest, so no barrier can be measured, and no second estimate confirms it (e.g. 8C3U's strip at
+        SuCOS = 0, where the coordinate is identically zero): not a state. An island that several methods resolve at
+        the same point is a state (p38alpha + 4-FPP: the lipid pocket, 33 A from the ATP site, generated directly)."""
+        return (all(not np.isfinite(r["depth"]) for r in c["by"].values()) and min(r["F"] for r in c["by"].values()) > 0.5
+                and len(c["by"]) < 2)
+
     def accepted(c) -> bool:
-        return deep_ok(c) or len(c["by"]) >= SHALLOW_METHODS
+        return (deep_ok(c) or len(c["by"]) >= SHALLOW_METHODS) and not island(c)
 
     acc = [c for c in clusters if accepted(c)]
     # the merge rule between accepted states: two states whose barrier, on the methods holding both, is below MERGE
@@ -199,7 +207,9 @@ def consensus(t: str) -> dict:
         if not (s["iid_count"] and iid_tot):
             s["population_pooled"] = s["population_basin"]
     rejected = [{"xy": _xy(pooled, c["u"]), "u": c["u"], "F": min(r["F"] for r in c["by"].values()),
-                 "methods": sorted(c["by"]), "why": f"a candidate of {', '.join(sorted(c['by']))} only"}
+                 "methods": sorted(c["by"]),
+                 "why": "the lowest point of a detached island (no barrier to measure)" if island(c)
+                 else f"a candidate of {', '.join(sorted(c['by']))} only"}
                 for c in clusters if not accepted(c)]
     # ---- paths per method between the accepted states it holds
     per_pair: dict = {}

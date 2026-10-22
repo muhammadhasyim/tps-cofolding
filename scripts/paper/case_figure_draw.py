@@ -37,6 +37,7 @@ ARROW = "#8a6418"
 TS_RED = "#b3261e"
 PLATEAU = "#ecdfb4"
 CAP = 16.0
+CAP_ONE = 30.0  # the colour scale of a target sampled by one cell (Runs N' Poses), drawn over its full extent
 R_E = 2.5  # bins
 MIN_ARROW_FRAC = 0.07  # of the inset width
 TITLE = {"chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "kinase": "Src kinase", "cryptic": "EF-Tu",
@@ -66,7 +67,7 @@ def tex(s: str) -> str:
     """Plain text for cmr10 (TeX encoding): the en dash is '{', Greek letters and A-ring go through math."""
     parts = s.split("$")
     for i in range(0, len(parts), 2):  # outside math only
-        parts[i] = (parts[i].replace("–", "{").replace("—", "{").replace("α", "$\\alpha$").replace("β", "$\\beta$")
+        parts[i] = (parts[i].replace("–", "{").replace("—", "{").replace("°", "$^\\circ$").replace("α", "$\\alpha$").replace("β", "$\\beta$")
                     .replace("Å", "$\\mathrm{\\AA}$").replace("−", "$-$").replace("×", "$\\times$"))
     return "$".join(parts)
 
@@ -290,6 +291,30 @@ def draw_inset(fig, box, stem: str, labels: dict | None = None):
         if a.get("label"):
             ax.text(a["to"][0] + 6, a["to"][1] - 6, tex(a["label"]), fontsize=FS["inset"], color=ARROW, ha="left",
                     va="bottom")
+    for a in d.get("arcs", []):  # a rotation about an axis seen end-on: an arc around it, arrow at the end, the angle
+        import math
+
+        from matplotlib.path import Path as MPath
+
+        c = np.array(a["center"])
+        u, v = np.array(a["from"]) - c, np.array(a["to"]) - c
+        t1, t2 = math.atan2(u[1], u[0]), math.atan2(v[1], v[0])
+        dt = (t2 - t1 + math.pi) % (2 * math.pi) - math.pi
+        # the turn in its sense as seen in the view, drawn around the group on the side away from its most displaced
+        # atom (where the translation arrow of an attached group goes), opened to at least 60 degrees so that it reads
+        # at inset size; the label gives the true 3-D angle of the best-fit rotation
+        dt = math.copysign(max(abs(dt), math.radians(60)), dt)
+        r = 0.12 * w
+        t1 = t2 + math.pi - dt / 2
+        ts = np.linspace(t1, t1 + dt, 40)
+        pts = np.stack([c[0] + r * np.cos(ts), c[1] + r * np.sin(ts)], 1)
+        ax.add_patch(FancyArrowPatch(path=MPath(pts), arrowstyle="-|>", lw=1.3, color=ARROW, mutation_scale=8, zorder=6))
+        mid = t1 + dt / 2
+        lab = a["label"]
+        lab = rf"${lab[:-1]}^\circ$" if lab.endswith("°") else tex(lab)
+        ax.text(c[0] + 1.45 * r * math.cos(mid), c[1] + 1.45 * r * math.sin(mid), lab, ha="center",
+                va="center", fontsize=FS["inset"], color=ARROW, zorder=7,
+                path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
     for key, text in (labels or {}).items():
         if key in d["anchors"]:
             xx, yy = d["anchors"][key]
@@ -318,15 +343,17 @@ def marginals(ax, D: dict, axis: str, legend_at: tuple | None = None) -> None:
         m = p.sum(axis=0 if axis == "y" else 1)
         with np.errstate(divide="ignore"):
             f = -np.log(m)
-        return f - np.min(f[np.isfinite(f)])
+        f = f - np.min(f[np.isfinite(f)])
+        f[~np.isfinite(f)] = np.nan
+        return f
 
     for m in sorted(k[2:] for k in S if k.startswith("F_")):
         f = marg(np.where(S["sup"].astype(bool), S[f"F_{m}"], np.nan))
-        ok = np.isfinite(f)
+        ok = np.ones_like(f, dtype=bool)  # unsampled ranges stay gaps (NaN), not lines across them
         b = m.removesuffix("_nofreeze")  # 1a9u: the OPES reruns without the occupancy freeze are its OPES cells
         ax.plot(c[ok], f[ok], color=MCOL.get(b, INK), lw=0.9, label=MNAME.get(b, b), zorder=3 if m == "iid" else 2)
     f = marg(np.where(S["sup"].astype(bool), S["F"], np.nan))
-    ok = np.isfinite(f)
+    ok = np.ones_like(f, dtype=bool)
     ax.plot(c[ok], f[ok], color=INK, lw=1.4, ls=(0, (3, 1.5)), label="pooled", zorder=4)
     ax.set_xlabel(cv_label(doc["cv_y"] if axis == "y" else doc["cv_x"]), fontsize=FS["label"], labelpad=2)
     ax.set_ylabel(r"marginal $-\ln p$", fontsize=FS["label"], labelpad=2)
@@ -398,20 +425,23 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     ax = fig.add_axes(F(L_LEFT, 0.40, L_W, H - 0.40 - 0.30))
     cmap = LinearSegmentedColormap.from_list("fes_soft", ["#24305a", "#3f5a92", "#5f8fa8", "#8dba8f", "#c9dcaa", "#f1efd9"])
     Fd = D["disp"]
-    main = np.isfinite(Fd) & (Fd <= CAP + 4)
+    # a target sampled by one cell has no i.i.d. reference and no second estimate to trim against: its full extent
+    one = len(doc["cells"]) == 1
+    cap = CAP_ONE if (one and np.nanmax(Fd) > CAP + 4) else CAP  # the wider scale only where the surface reaches it
+    main = np.isfinite(Fd) & ((Fd <= CAP + 4) | one)
     xc, yc = 0.5 * (S["xe"][1:] + S["xe"][:-1]), 0.5 * (S["ye"][1:] + S["ye"][:-1])
     # filled contours at fine levels: a smooth surface at any zoom (bins show as blocks when an axis is enlarged)
-    pcm = ax.contourf(xc, yc, np.where(main, np.minimum(Fd, CAP), np.nan).T, levels=np.linspace(0, CAP, 65), cmap=cmap,
-                      vmin=0, vmax=CAP, antialiased=True)
+    pcm = ax.contourf(xc, yc, np.where(main, np.minimum(Fd, cap), np.nan).T, levels=np.linspace(0, cap, 65), cmap=cmap,
+                      vmin=0, vmax=cap, antialiased=True)
     pcm.set_rasterized(True)
     pcm.set_edgecolor("face")  # no hairline seams between the filled bands
-    ax.contour(xc, yc, np.where(main, Fd, np.nan).T, levels=np.arange(2, CAP, 2), colors="white", linewidths=0.3, alpha=0.7)
+    ax.contour(xc, yc, np.where(main, Fd, np.nan).T, levels=np.arange(2, cap, 2), colors="white", linewidths=0.3, alpha=0.7)
     if path is not None:
         ax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=2.4, solid_capstyle="round", zorder=4)
         ax.plot(path["xy"][:, 0], path["xy"][:, 1], color=INK, lw=0.75, zorder=5)
     # axes: the well-sampled part (-ln p <= CAP - 4), every mark and the strings, with a margin (stray far islands
     # of the biased cells do not stretch them)
-    reach = np.isfinite(Fd) & ((Fd <= CAP - 4) | (D["iid_ess"] >= 1.0))  # well sampled, or where i.i.d. draws went
+    reach = main if one else np.isfinite(Fd) & ((Fd <= CAP - 4) | (D["iid_ess"] >= 1.0))  # or where i.i.d. draws went
     ii, jj = np.nonzero(reach)
     xa = [S["xe"][ii.min()], S["xe"][ii.max() + 1]] + [D["marks"][k]["xy"][0] for k in allk]
     ya = [S["ye"][jj.min()], S["ye"][jj.max() + 1]] + [D["marks"][k]["xy"][1] for k in allk]
@@ -427,7 +457,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     cax = fig.add_axes(F(L_LEFT + L_W - 1.0, H - 0.20, 0.85, 0.055))
     cb = fig.colorbar(pcm, cax=cax, orientation="horizontal")
     cb.ax.tick_params(labelsize=FS["cbar"], length=1.5, pad=1, top=True, bottom=False, labeltop=True, labelbottom=False)
-    cb.set_ticks([0, CAP / 2, CAP])
+    cb.set_ticks([0, cap / 2, cap])
     cb.outline.set_linewidth(0.4)
     fig.text(*P(L_LEFT + L_W - 1.05, H - 0.172), r"$-\ln p$", fontsize=FS["cbar"], ha="right", va="center")
     for k in allk:
