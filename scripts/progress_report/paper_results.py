@@ -825,7 +825,8 @@ def main() -> None:
         if k == "cn_accuracy":
             cn_figure_numbers(nums[k])
         print("done", k, flush=True)
-    tab_cn_basins(a.out)
+    if (CNACC / "accuracy.json").is_file():  # the ConforNet table (not in the Boltz-2 reproducibility package)
+        tab_cn_basins(a.out)
     tab_convergence(a.out)
     nums_path.write_text(json.dumps(nums, indent=1, default=str))
 

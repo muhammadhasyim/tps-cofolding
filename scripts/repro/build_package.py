@@ -7,7 +7,8 @@ Writes to ``<pkg>/dist/``:
                          at its path relative to the repository root;
 ``raw_cv.tar.zst``       the frozen matrix of 20 Oct 2026 restored to the live layout the scripts read
                          (``outputs/<root>/<target>/<method>/...``): per-sample CV dumps, checkpoint manifests, cell
-                         metadata and frozen OPES banks; each biased cell's deposit journal
+                         metadata, occupancy and frozen OPES banks, and every other small file the freeze holds
+                         per cell (summaries, precomputed surfaces); each biased cell's deposit journal
                          (``rank_000/deposit_journal.jsonl``) and, where the checkpoint has no
                          ``frozen_opes_bias.json``, its live OPES bank exported from ``state.pt``
                          (``live_opes_bank.json``); the freeze manifest; and slim Slurm logs (``logs/slurm``: round
@@ -36,6 +37,7 @@ MAIN = "/scratch/mh7373/tps-cofolding/"
 WORKTREE = "/scratch/mh7373/tps-cofolding/.claude/worktrees/score-tempering-v2/"
 FREEZE = "outputs/analysis/matrix_freeze_20261020/"
 CODE = Path(__file__).resolve().parents[2]
+SMALL = 20_000_000  # bytes: per-cell files of the freeze below this go in whole
 
 
 def relative(p: str) -> str:
@@ -133,6 +135,13 @@ def main() -> None:
         rel = relative(p)
         a.add(Path(p), live_path(rel))
         n += 1
+    # every small file the freeze holds per cell (occupancy, metadata, summaries, precomputed surfaces): read by
+    # the estimator choice (occupancy.json) and other loaders by path; samples.csv and images are left out
+    freeze = Path(MAIN) / FREEZE
+    for f in sorted(q for d in ("ablation_5x11_af3", "ablation_5x11_af3_nofreeze") for q in (freeze / d).rglob("*")):
+        if f.is_file() and f.stat().st_size < SMALL and f.suffix not in (".csv", ".png"):
+            a.add(f, live_path(relative(str(f))))
+            n += 1
     staging = pkg / "staging" / "raw_cv"
     for line in (pkg / "journals_index.tsv").read_text().splitlines():
         root, target, method, _step, src = line.split("\t")
