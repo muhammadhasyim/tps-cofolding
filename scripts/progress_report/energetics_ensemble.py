@@ -266,6 +266,9 @@ def tconf_block(fsq, lap, w, rnd) -> dict:
 
 #: The high-energy tail cut for "T_conf without the tail": rows above the cell's weighted quantile TAIL_Q of energy.
 TAIL_Q = 0.95
+#: All-atom rows whose squared force exceeds this multiple of the weighted median are hard clashes (kT_conf "without outliers").
+ALLATOM_OUTLIER = 20.0
+KB_K = 0.0083144626  # kJ/(mol K)
 
 
 def report(target: str, method: str) -> dict:
@@ -318,7 +321,18 @@ def report(target: str, method: str) -> dict:
         am["worst_residues"] = [[k, v / tot] for k, v in cnt.most_common(10)]
         tm = np.isfinite(b["laplacian"])
         if tm.any():
-            am["t_conf_allatom"] = tconf_block(b["force_sq"], b["laplacian"], w, rnd)
+            fsq_b, lap_b = b["force_sq"], b["laplacian"]
+            am["t_conf_allatom"] = tconf_block(fsq_b, lap_b, w, rnd)
+            # the mean of |grad U|^2 has no finite scale once one structure is a hard clash: also the ensemble without
+            # the structures whose squared force exceeds ALLATOM_OUTLIER times the weighted median, and the weighted
+            # median of the per-structure ratio
+            med_f = wquant(fsq_b[tm], w[tm], [0.5])[0]
+            out_row = tm & (fsq_b > ALLATOM_OUTLIER * med_f)
+            keep = tm & ~out_row
+            am["t_conf_allatom_without_outliers"] = tconf_block(fsq_b[keep], lap_b[keep], w[keep], rnd[keep])
+            am["outlier_weight"] = float(w[out_row].sum() / max(w[tm].sum(), 1e-300))
+            am["n_outliers"] = int(out_row.sum())
+            am["median_ratio_K"] = wquant(fsq_b[tm] / lap_b[tm], w[tm], [0.5])[0] / KB_K
         out["amber"] = am
     (o / "report.json").write_text(json.dumps(out, indent=1))
     print(json.dumps({k: out[k] for k in out if k in ("target", "method")} |
