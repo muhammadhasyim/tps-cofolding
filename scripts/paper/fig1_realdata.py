@@ -490,7 +490,15 @@ CASE_PATH = {"chignolin": ["b1", "frayed"], "mek1": ["b1", "b2"], "kinase": ["A"
 #: Surfaces other than the paper panel's own: p38α + 4-FPP from Composite MetaD, which samples the intermediate
 #: ligand positions between the ATP site and the lipid pocket.
 #: Chignolin's frayed hairpin lies at 14.7 kT on the i.i.d. surface, so its colour scale runs to 16 kT.
-CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0), "chignolin": ("iid", 16.0)}
+CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0), "chignolin": ("iid", 16.0), "cryptic": ("composite_metad", 24.0)}
+#: The lowest -ln p paths drawn on the case surfaces (``landscape_saddles.py``, strings on the surface shown): the
+#: steps shown, and a saddle marked only where it is clear (``consensus``). EF-Tu is drawn on its Composite MetaD
+#: surface, the one whose sampled bins join the half-open and open forms.
+SADDLES = REPO / "outputs/analysis/landscape_saddles"
+CASE_STEPS = {"chignolin": [("b1", "frayed")], "mek1": [("b1", "b2")], "cryptic": [("b1", "half"), ("half", "open")]}
+#: Insets replaced by the representative at the end of the path (chignolin: the frayed minimum of the landscape,
+#: not the median of the walkers' excursion, which lies on that minimum's slope).
+CASE_INSET_RENDER = {"chignolin": "chignolin_2.png"}
 #: Axis limits where isolated low patches far from the path would otherwise widen the view (Å).
 CASE_LIMITS = {"chignolin": ((4.0, 8.4), (1.5, 9.0))}
 #: The motion each case's basin change captures: a short label on the surface arrow, and for insets whose paper
@@ -514,6 +522,7 @@ def plot(out: Path) -> None:
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.lines import Line2D
+    import matplotlib.patheffects as pe
     from matplotlib.patches import FancyArrowPatch
 
     from scripts.progress_report import paper_target_panels as ptp  # the paper's rcParams, palette and surfaces
@@ -819,7 +828,7 @@ def plot(out: Path) -> None:
     ax.annotate("", xy=(0, 1.12), xytext=(0, 0), arrowprops=dict(arrowstyle="-|>", color=ink, lw=0.5, mutation_scale=5),
                 annotation_clip=False)
     ax.set_xlabel("exploration", fontsize=fl, labelpad=1.5)
-    ax.set_ylabel("convergence", fontsize=fl, labelpad=1.5)
+    ax.set_ylabel("exploitation", fontsize=fl, labelpad=1.5)
 
     # ---- E  case studies
     xE = 0.0
@@ -850,12 +859,17 @@ def plot(out: Path) -> None:
         d_ins = json.loads((INSETS / f"{spec['stem']}.json").read_text())
         img = plt.imread(INSETS / d_ins["png"])
         ih, iw = img.shape[:2]
+        if t in CASE_INSET_RENDER:
+            img = plt.imread(SADDLES / "renders" / CASE_INSET_RENDER[t])
+            ih, iw = img.shape[:2]
+            d_ins = {"arrows": []}
         ai = ax_at(x + 0.1, R2 - 0.8, cw - 0.1, 0.52)
         ai.imshow(img)
         ai.set_xlim(0, iw)
         ai.set_ylim(ih, 0)
         ai.axis("off")
-        extra = [{"from": a0, "to": a1, "rad": rr_} for a0, a1, rr_ in INSET_ARROWS.get(spec["stem"], [])]
+        extra = [] if t in CASE_INSET_RENDER else \
+            [{"from": a0, "to": a1, "rad": rr_} for a0, a1, rr_ in INSET_ARROWS.get(spec["stem"], [])]
         for arw in d_ins["arrows"] + extra:  # the paper inset's motion, drawn thin: one arrow per moving part
             f0, f1 = np.array(arw["from"]), np.array(arw["to"])
             if arw.get("kind") == "spin":  # a rotation about an axis: a short curved arrow around its far end
@@ -879,8 +893,15 @@ def plot(out: Path) -> None:
         ax.set_xlabel(xl, fontsize=4.8, labelpad=0.6)
         ax.set_ylabel(yl, fontsize=4.8, labelpad=0.6)
         ax.tick_params(labelsize=4.4, length=1.1, pad=0.5, width=0.3)
-        pts = [mark_xy(P_, B, k_) for k_ in CASE_PATH[t]]
-        q = mark_xy(P_, B, spec["mark"])
+        Sd = json.loads((SADDLES / f"{t}.json").read_text()) if (SADDLES / f"{t}.json").is_file() else None
+        steps = [st for st in (Sd["methods"][method]["steps"] if Sd and method in Sd["methods"] else [])
+                 if (st["from"], st["to"]) in CASE_STEPS.get(t, []) and st["connected"]]
+        clear = {(c["from"], c["to"]): c["clear"] for c in (Sd or {}).get("consensus", [])}
+        if steps:
+            pts = [tuple(steps[0]["path"][0])] + [tuple(st["path"][-1]) for st in steps]
+        else:
+            pts = [mark_xy(P_, B, k_) for k_ in CASE_PATH[t]]
+        q = pts[-1] if t in CASE_INSET_RENDER and steps else mark_xy(P_, B, spec["mark"])
         low = np.isfinite(f2) & (f2 <= cap)
         ax.contourf(gxc, gyc, np.where(low, f2, np.nan), levels=np.linspace(0, cap, 25), cmap=ptp.FES_CMAP, zorder=1)
         ax.contour(gxc, gyc, np.where(low, f2, np.nan), levels=np.arange(2.0, cap + 1e-6, 2.0 if cap <= 16 else 4.0),
@@ -894,10 +915,22 @@ def plot(out: Path) -> None:
         if t in CASE_LIMITS:
             ax.set_xlim(*CASE_LIMITS[t][0])
             ax.set_ylim(*CASE_LIMITS[t][1])
-        for p0, p1 in zip(pts[:-1], pts[1:]):
-            ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=2.6,head_width=1.4",
-                                         connectionstyle="arc3,rad=0.25", lw=0.7, color=ptp.ARROW, shrinkA=2.5,
-                                         shrinkB=3.0, zorder=7))
+        if steps:
+            # the string through each step, an arrowhead at its end, and the saddle where it is clear
+            for st in steps:
+                P = np.array(st["path"])
+                ax.plot(P[:-2, 0], P[:-2, 1], color=ptp.ARROW, lw=0.7, zorder=7, solid_capstyle="round")
+                ax.add_patch(FancyArrowPatch(tuple(P[-4]), tuple(P[-1]), arrowstyle="-|>,head_length=2.6,head_width=1.4",
+                                             lw=0.7, color=ptp.ARROW, shrinkA=0, shrinkB=1.5, zorder=7))
+                if clear.get((st["from"], st["to"])):
+                    sx_, sy_ = st["saddle"]["xy"]
+                    ax.text(sx_, sy_, "‡", ha="center", va="center", fontsize=7.0, color="#c0392b", zorder=9,
+                            path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
+        else:
+            for p0, p1 in zip(pts[:-1], pts[1:]):
+                ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=2.6,head_width=1.4",
+                                             connectionstyle="arc3,rad=0.25", lw=0.7, color=ptp.ARROW, shrinkA=2.5,
+                                             shrinkB=3.0, zorder=7))
         ax.scatter([pts[0][0]], [pts[0][1]], s=7, color=ink, lw=0, zorder=8)
         mtext, corner = CASE_MOTION[t]
         ax.text(0.97 if corner[1] == "r" else 0.03, 0.04 if corner[0] == "b" else 0.96, mtext, transform=ax.transAxes,
