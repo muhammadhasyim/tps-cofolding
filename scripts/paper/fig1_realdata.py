@@ -491,11 +491,11 @@ CASE_PATH = {"chignolin": ["b1", "frayed"], "mek1": ["b1", "b2"], "kinase": ["A"
 #: ligand positions between the ATP site and the lipid pocket.
 #: Chignolin's frayed hairpin lies at 14.7 kT on the i.i.d. surface, so its colour scale runs to 16 kT.
 CASE_SURFACE = {"p38_gg5": ("composite_metad", 30.0), "chignolin": ("iid", 16.0), "cryptic": ("composite_metad", 24.0)}
-#: The lowest -ln p paths drawn on the case surfaces (``landscape_saddles.py``, strings on the surface shown): the
-#: steps shown, and a saddle marked only where it is clear (``consensus``). EF-Tu is drawn on its Composite MetaD
+#: The renders of the old saddle analysis still supply the chignolin inset (``landscape_saddles.py``); the paths on
+#: the case surfaces are the routes of the case-study figures (STATES). EF-Tu is drawn on its Composite MetaD
 #: surface, the one whose sampled bins join the half-open and open forms.
 SADDLES = REPO / "outputs/analysis/landscape_saddles"
-CASE_STEPS = {"chignolin": [("b1", "frayed")], "mek1": [("b1", "b2")], "cryptic": [("b1", "half"), ("half", "open")]}
+STATES = REPO / "outputs/analysis/landscape_states"  # states, strings and transition states of the case figures
 #: Insets replaced by the representative at the end of the path (chignolin: the frayed minimum of the landscape,
 #: not the median of the walkers' excursion, which lies on that minimum's slope).
 CASE_INSET_RENDER = {"chignolin": "chignolin_2.png"}
@@ -893,10 +893,14 @@ def plot(out: Path) -> None:
         ax.set_xlabel(xl, fontsize=4.8, labelpad=0.6)
         ax.set_ylabel(yl, fontsize=4.8, labelpad=0.6)
         ax.tick_params(labelsize=4.4, length=1.1, pad=0.5, width=0.3)
-        Sd = json.loads((SADDLES / f"{t}.json").read_text()) if (SADDLES / f"{t}.json").is_file() else None
-        steps = [st for st in (Sd["methods"][method]["steps"] if Sd and method in Sd["methods"] else [])
-                 if (st["from"], st["to"]) in CASE_STEPS.get(t, []) and st["connected"]]
-        clear = {(c["from"], c["to"]): c["clear"] for c in (Sd or {}).get("consensus", [])}
+        # the route of the case-study figure (``landscape_states`` / ``case_figures``): the strings between its states
+        # in path order and every transition state on them (curvature-checked saddles, reproduced across methods)
+        doc_, route_ = (json.loads((STATES / f"{t}{s_}.json").read_text()) for s_ in ("", "_route"))
+        steps = []
+        for st in route_["steps"]:
+            e = next(e for e in doc_["edges"] if [e["from"], e["to"]] == st["edge"])
+            path_ = np.array(e["string_xy"])[:: 1 if st["forward"] else -1]
+            steps.append({"path": path_.tolist(), "ts": [x["xy"] for x in e["transition_states"]]})
         if steps:
             pts = [tuple(steps[0]["path"][0])] + [tuple(st["path"][-1]) for st in steps]
         else:
@@ -916,14 +920,13 @@ def plot(out: Path) -> None:
             ax.set_xlim(*CASE_LIMITS[t][0])
             ax.set_ylim(*CASE_LIMITS[t][1])
         if steps:
-            # the string through each step, an arrowhead at its end, and the saddle where it is clear
+            # the string through each step, an arrowhead at its end, and its transition states
             for st in steps:
                 P = np.array(st["path"])
                 ax.plot(P[:-2, 0], P[:-2, 1], color=ptp.ARROW, lw=0.7, zorder=7, solid_capstyle="round")
                 ax.add_patch(FancyArrowPatch(tuple(P[-4]), tuple(P[-1]), arrowstyle="-|>,head_length=2.6,head_width=1.4",
                                              lw=0.7, color=ptp.ARROW, shrinkA=0, shrinkB=1.5, zorder=7))
-                if clear.get((st["from"], st["to"])):
-                    sx_, sy_ = st["saddle"]["xy"]
+                for sx_, sy_ in st["ts"]:
                     ax.text(sx_, sy_, "‡", ha="center", va="center", fontsize=7.0, color="#c0392b", zorder=9,
                             path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
         else:
