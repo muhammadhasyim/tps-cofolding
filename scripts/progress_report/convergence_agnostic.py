@@ -60,6 +60,10 @@ MISS_KBT = 5.0
 #: which on some targets leaves the reference only a handful of bins); smoothing in fine bins.
 NF = 120
 SIG_F = 1.5
+#: Absolute support thresholds (kBT): a map bin is in the support at T when the pooled free energy of the target
+#: (each cell's reweighted histogram, weighted by its effective sample size, as in the paper's basin maps) is at most T
+#: above the surface's minimum. No threshold is set by the i.i.d. cell, so i.i.d. sampling is not the reference point.
+THRESHOLDS = (10.0, 15.0, 25.0)
 
 
 def smooth(h: np.ndarray, sigma: float = 1.0, norm: bool = True) -> np.ndarray:
@@ -140,6 +144,23 @@ def main() -> None:
             f = d["flat"]
             support[f[f >= 0]] = True
         n_support = int(support.sum())
+        # absolute supports: the pooled free energy of the target, bins at or below each threshold
+        pooled = np.zeros(nb * nb)
+        for d in rows.values():
+            keep_all = cb.burnin_mask(d["step"], d["ridx"], int(d["step"].max()), d["burnin"]) & np.isfinite(d["raw"])
+            if keep_all.sum() < 50:
+                continue
+            w = np.exp(d["raw"][keep_all] - d["raw"][keep_all].max())
+            fk = d["flat"][keep_all]
+            h = np.bincount(fk[fk >= 0], weights=w[fk >= 0], minlength=nb * nb)
+            if h.sum() <= 0:
+                continue
+            ess = w.sum() ** 2 / (w ** 2).sum()
+            pooled += ess * h / h.sum()
+        with np.errstate(divide="ignore"):
+            F_pool = -np.log(pooled / pooled.max()) if pooled.max() > 0 else np.full(nb * nb, np.inf)
+        supports = {T: (pooled > 0) & (F_pool <= T) for T in THRESHOLDS}
+        n_support_T = {str(T): int(s.sum()) for T, s in supports.items()}
         # i.i.d. split by walker parity: even = reference, odd = the i.i.d. curve
         iid = rows["iid"]
         dump = json.loads(Path(iid["dump"]).read_text())
@@ -158,8 +179,8 @@ def main() -> None:
         # cost of one i.i.d. round (all walkers), A100-equivalent hours
         it = secs["iid"]
         u = float(np.median(list(it.values()))) / 3600.0 if it else float("nan")
-        doc = {"target": t, "n_support": n_support, "n_resolved": int(omega.sum()), "iid_round_gpu_h": u, "cells": {}, **est_kw,
-               "mbar_opes": bool(args.mbar_opes)}
+        doc = {"target": t, "n_support": n_support, "n_support_T": n_support_T, "n_resolved": int(omega.sum()),
+               "iid_round_gpu_h": u, "cells": {}, **est_kw, "mbar_opes": bool(args.mbar_opes)}
         for m, d in rows.items():
             sel = np.ones(len(d["step"]), dtype=bool) if m != "iid" else ~even
             step, ridx, raw, flat, fine = d["step"][sel], d["ridx"][sel], d["raw"][sel], d["flat"][sel], d["fine"][sel]
@@ -173,8 +194,11 @@ def main() -> None:
             if m == "iid":
                 gh = gh / 2.0  # half the walkers
             cov, js, err = [], [], []
+            cov_T = {str(T): [] for T in THRESHOLDS}
             for r in rounds:
                 cov.append(float((first[support] <= r).mean()))
+                for thr, s in supports.items():
+                    cov_T[str(thr)].append(float((first[s] <= r).mean()) if s.any() else None)
                 keep = cb.burnin_mask(step, ridx, int(r), d["burnin"]) & usable
                 if keep.sum() < 50:
                     js.append(None)
@@ -200,7 +224,8 @@ def main() -> None:
                 e2 = np.concatenate([np.minimum(dev ** 2, MISS_KBT ** 2), np.full(int((omega & ~seen).sum()), MISS_KBT ** 2)])
                 err.append(float(np.sqrt(e2.mean())) if e2.size else None)
             x = (gh / u).tolist() if math.isfinite(u) else [None] * len(rounds)
-            doc["cells"][m] = {"rounds": rounds.tolist(), "gpu_h": gh.tolist(), "x": x, "coverage": cov, "js": js, "err": err,
+            doc["cells"][m] = {"rounds": rounds.tolist(), "gpu_h": gh.tolist(), "x": x, "coverage": cov, "coverage_T": cov_T,
+                               "js": js, "err": err,
                                "cell": str(CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])),
                                "time_proxy": t in TIME_PROXY, "dump": str(d["dump"]),
                                "estimator_used": d.get("estimator_used", "snis"),
