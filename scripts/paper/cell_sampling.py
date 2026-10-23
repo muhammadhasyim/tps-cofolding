@@ -45,9 +45,13 @@ def build(out: Path | None = None) -> Path:
         def label(text, x, y, size=11):
             page.insert_text((x, y), text, fontsize=size, fontfile=bfont, fontname="cmbx")
 
-        def place(name, rect, clip=None, src=None):
+        def place(name, rect, clip=None, src=None, ref=None):
+            """Show a page of ``name`` in ``rect``; ``clip`` is given on a page of size ``ref`` and scaled to the real one."""
             path = src or (PAPER_FIG / f"{name}.pdf")
             with pdf.open(path) as s:
+                if clip is not None and ref is not None:
+                    sx, sy = s[0].rect.width / ref[0], s[0].rect.height / ref[1]
+                    clip = (clip[0] * sx, clip[1] * sy, clip[2] * sx, clip[3] * sy)
                 page.show_pdf_page(pdf.Rect(rect), s, 0, clip=pdf.Rect(clip) if clip else None)
 
         label("A", 4, 13)
@@ -55,11 +59,13 @@ def build(out: Path | None = None) -> Path:
         place("fig_toy_algorithm_tps", (0, 15, 244, 270))
         place("fig_toy_algorithm_opes", (260, 15, 504, 270))
         label("C", 4, 282)
-        place("fig_toy_algorithm_replica", (0, 285, 244, 392), clip=(0, 96, 204.57, 185))
-        place("fig_toy_algorithm_replica", (262, 283, 504, 428), clip=(0, 185, 204.57, 325.73))
+        replica_page = (204.57, 325.73)  # page size the two clips below were set on; scaled if the panel is redrawn
+        place("fig_toy_algorithm_replica", (0, 285, 244, 392), clip=(0, 96, 204.57, 185), ref=replica_page)
+        place("fig_toy_algorithm_replica", (262, 283, 504, 428), clip=(0, 185, 204.57, 325.73), ref=replica_page)
         # D-F: the regenerated panels carry their own letters
         place("", (0, 424, 504, 424 + 504 * 2.3 / 6.9), src=Path(td) / "agnostic.pdf")
         path = OUT_DIR / "fig_cell_sampling.pdf"
+        doc.subset_fonts()  # the shared typeface is embedded whole by insert_text; keep only the glyphs used
         doc.save(path, garbage=4, deflate=True)
         pix = doc[0].get_pixmap(dpi=200)
         pix.save(str(path.with_suffix(".png")))
