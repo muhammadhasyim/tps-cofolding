@@ -416,10 +416,11 @@ def merge_scopes(t: str) -> dict:
         np.savez(OUT / f"{t}_surface.npz", **S)
         log(f"{t} merged: full scale only ({len(full['cells'])} methods)")
         return doc
-    # one cell (Runs N' Poses): a core-scale state stands only where the full scale has a minimum too (a state or a
-    # rejected candidate of its reading): the finer grid may deepen a hollow the coarse one smoothed, not invent one
+    # one cell (Runs N' Poses): a core-scale state stands only where the full scale has a hollow too (a state, or a
+    # rejected minimum of its reading at least as deep as its own error): the finer grid may deepen a hollow the coarse
+    # one smoothed, not invent one (8CJG's dip at SuCOS 0.13: 0.01 +- 0.32 deep on the full grid, gone)
     seen = [s["xy"] for p in OUT.glob(f"{t}_m_*.json") for d in [json.loads(p.read_text())]
-            for s in d["states"] + d["rejected_minima"]]
+            for s in d["states"] + [r for r in d["rejected_minima"] if r.get("depth", 0) >= r.get("err", np.inf)]]
     (cx0, cx1), (cy0, cy1), nb = core["x"], core["y"], core["nb"]
     fbin = [(full["x"][1] - full["x"][0]) / full["nb"], (full["y"][1] - full["y"][0]) / full["nb"]]
     cbin = [(cx1 - cx0) / nb, (cy1 - cy0) / nb]
