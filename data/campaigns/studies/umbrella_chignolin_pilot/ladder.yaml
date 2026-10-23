@@ -1,0 +1,13 @@
+cv: d_asp3n_gly7o
+kbt: 2.49434
+kappa: 1353.6298238849856
+base_yaml: data/campaigns/studies/ablation_5x11/oneopes_chignolin_opes_metad.yaml
+windows:
+- index: 0
+  center: 4.5
+  yaml: oneopes_umbrella_chignolin_w00.yaml
+  output: w00
+- index: 1
+  center: 6.0
+  yaml: oneopes_umbrella_chignolin_w01.yaml
+  output: w01
