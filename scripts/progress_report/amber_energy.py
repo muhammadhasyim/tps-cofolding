@@ -317,9 +317,11 @@ def tconf(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
     kT_conf = <|grad U|^2> / <lap U> in kJ/mol."""
     s = _relaxed(cif, coords, with_ligand, scored_ligand, platform)
     ctx, heavy = s["ctx"], s["heavy"]
+    groups = {"bond": 1, "angle": 2, "torsion": 3, "nonbonded": 4}
 
-    def forces() -> np.ndarray:
-        return ctx.getState(getForces=True).getForces(asNumpy=True).value_in_unit(KJ / unit.nanometer)[heavy]
+    def forces(group: int | None = None) -> np.ndarray:
+        st_ = ctx.getState(getForces=True) if group is None else ctx.getState(getForces=True, groups={group})
+        return st_.getForces(asNumpy=True).value_in_unit(KJ / unit.nanometer)[heavy]
 
     def relax() -> None:
         mm.LocalEnergyMinimizer.minimize(ctx, 0.1, 2000)
@@ -330,18 +332,24 @@ def tconf(cif: str, coords: np.ndarray, with_ligand: bool = True, scored_ligand:
     h = step_A * 0.1
     rng = np.random.default_rng(seed)
     vhv = []
+    vhv_g = {g: [] for g in groups}
     for _ in range(probes):
         v = rng.choice([-1.0, 1.0], size=f0.shape)
-        fpm = []
+        fpm, fpm_g = [], []
         for sign in (1.0, -1.0):
             pos = pos0.copy()
             pos[heavy] += sign * h * v
             ctx.setPositions(pos * unit.nanometer)
             relax()
             fpm.append(forces())
+            fpm_g.append({g: forces(i) for g, i in groups.items()})
         # H v = -(F(x + h v) - F(x - h v)) / (2 h)
         vhv.append(float(-(v * (fpm[0] - fpm[1])).sum() / (2.0 * h)))
+        # the same difference of each force group's own force: its share of v.Hv (the shares add up to the total)
+        for g in groups:
+            vhv_g[g].append(float(-(v * (fpm_g[0][g] - fpm_g[1][g])).sum() / (2.0 * h)))
     return {"force_sq": float((f0 * f0).sum()), "laplacian": float(np.mean(vhv)), "laplacian_probes": vhv,
+            "laplacian_by_group": {g: float(np.mean(x)) for g, x in vhv_g.items()},
             "n_heavy": int(heavy.size), "ligand_in_ff": s["lig_in_ff"], "step_A": step_A}
 
 
