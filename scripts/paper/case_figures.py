@@ -39,7 +39,11 @@ def route(t: str, tag: str = "") -> dict:
     bx, by = (doc["x"][1] - doc["x"][0]) / doc["nb"], (doc["y"][1] - doc["y"][0]) / doc["nb"]
     # every consensus state up to F_MAX reached from the most populated one along strings (an edge whose barrier top
     # failed the saddle checks is followed too, its top left unmarked); edges with transition states go first
-    states = {s["id"]: s for s in doc["states"] if s["F"] <= F_MAX}
+    # a state the structure picker found to be the same conformation as another (``same_as``) is not a state of its
+    # own: it and the strings to it are left out
+    sp = LS / f"{t}{tag}_structures.json"
+    same = {m["key"] for m in json.loads(sp.read_text())["marks"] if m.get("same_as")} if sp.is_file() else set()
+    states = {s["id"]: s for s in doc["states"] if s["F"] <= F_MAX and f"S{s['id']}" not in same}
     edges = [e for e in doc["edges"] if e.get("valid") and e["from"] in states and e["to"] in states]
     start = int(max(states.values(), key=lambda s: s["population_pooled"])["id"])
     order, prev, steps, seen = [f"S{start}"], {}, [], {start}

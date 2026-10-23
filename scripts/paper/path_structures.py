@@ -25,6 +25,12 @@ from scripts.paper.landscape_states import OUT, log
 R_PICK = 2.0  # bins of the analysis grid
 MIN_IID = 10
 N_CAND = 120
+#: Two states whose medoids differ by less than this at every focus atom (largest displacement after superposing the
+#: core) are one conformation: the CV separates them without a structural difference, so the later one is marked
+#: ``same_as`` the earlier. The largest displacement, not an RMSD: a ring flip or a ligand rotation moves a few atoms
+#: by angstroms, which an RMSD over the pocket dilutes (MAP2K1: 3.2 A ring motion, 0.28 A RMSD; 8A3A: a Phe77 flip of
+#: 2.5 A under one ligand pose separates two states, a Lys26 side-chain shift of 0.9 A does not).
+SAME_A = 1.0
 STD = {"ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER",
        "THR", "TRP", "TYR", "VAL"}
 #: Per target, residues (model numbering) whose heavy atoms define the structure compared (focus) and the residues the
@@ -97,6 +103,15 @@ def atom_sets(term, t: str) -> tuple[np.ndarray, np.ndarray]:
     return col[sel(cfg["focus"])], col[sel(cfg["core"])]
 
 
+def kabsch_maxdisp(P: np.ndarray, Q: np.ndarray, Pc: np.ndarray, Qc: np.ndarray) -> float:
+    """Largest displacement between P and Q after superposing P's core Pc on Q's core Qc."""
+    pc, qc = Pc.mean(0), Qc.mean(0)
+    u, _s, vt = np.linalg.svd((Pc - pc).T @ (Qc - qc))
+    d = np.sign(np.linalg.det(u @ vt))
+    R = u @ np.diag([1, 1, d]) @ vt
+    return float(np.max(np.linalg.norm((P - pc) @ R + qc - Q, axis=1)))
+
+
 def kabsch_rmsd(P: np.ndarray, Q: np.ndarray, Pc: np.ndarray, Qc: np.ndarray) -> float:
     """RMSD of P to Q after superposing P's core Pc on Q's core Qc."""
     pc, qc = Pc.mean(0), Qc.mean(0)
@@ -148,6 +163,7 @@ def pick(t: str, tag: str = "") -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     res = {"target": t, "reading": tag or "pooled", "r_pick_bins": R_PICK, "marks": []}
     sets = None
+    medoid_xyz = {}  # state key -> (focus, core) coordinates of its medoid
     for mk in marks_of(doc):
         cand = []
         mbx, mby = (cbx, cby) if mk.get("scale") == "core" else (bx, by)
@@ -179,8 +195,23 @@ def pick(t: str, tag: str = "") -> dict:
         Path(cif).replace(out)
         res["marks"].append({**mk, "cif": str(out), "method": c["method"], "n": int(len(near)),
                              "medoid_rmsd_median_A": float(np.median(D[m])), "ident": term.ident(row)})
+        if mk["kind"] == "state":
+            medoid_xyz[mk["key"]] = (F[m], C[m])
         log(f"{t}{tag} {mk['key']}: {c['method']} draw (round {term.round[row]}, walker {term.walker[row]}), "
             f"{len(near)} draws within {R_PICK} bins, median RMSD to the medoid {np.median(D[m]):.2f} A")
+    # states that are the same conformation (in id order: the lower -ln p state stands for both)
+    kept = []
+    for mk in res["marks"]:
+        if mk["key"] not in medoid_xyz:
+            continue
+        Fk, Ck = medoid_xyz[mk["key"]]
+        same = next(((k2, r) for k2 in kept for r in [kabsch_maxdisp(Fk, medoid_xyz[k2][0], Ck, medoid_xyz[k2][1])]
+                     if r < SAME_A), None)
+        if same:
+            mk["same_as"], mk["same_maxdisp_A"] = same[0], float(same[1])
+            log(f"{t}{tag} {mk['key']} is the conformation of {same[0]} ({same[1]:.2f} A < {SAME_A} A)")
+        else:
+            kept.append(mk["key"])
     (OUT / f"{t}{tag}_structures.json").write_text(json.dumps(res, indent=1, default=float))
     return res
 

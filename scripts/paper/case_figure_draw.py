@@ -249,9 +249,14 @@ def mark_info(D: dict, k: str) -> tuple[str, str, str]:
         s = next(s for s in doc["states"] if s["id"] == m["id"])
         n = 1 + [x for x in D["route"]["order"] if x.startswith("S")].index(k)
         tot = sum(c["n"] for c in doc["cells"] if c["method"] == "iid")
-        p = s["iid_count"] / tot if (s.get("iid_count") and tot) else s["population_pooled"]
+        def pop(st):
+            return st["iid_count"] / tot if (st.get("iid_count") and tot) else st["population_pooled"]
+
+        # states that are the same conformation as this one (``same_as``, path_structures) add their populations
+        merged = [int(m2["key"][1:]) for m2 in D["marks"].values() if m2.get("same_as") == k]
+        p = pop(s) + sum(pop(next(x for x in doc["states"] if x["id"] == i)) for i in merged)
         rng = s.get("F_range")
-        r_txt = f" [{rng[0]:.0f}{{{rng[1]:.0f}]" if rng and rng[1] - rng[0] > 1.0 else ""
+        r_txt = f" [{np.floor(rng[0]):.0f}{{{np.ceil(rng[1]):.0f}]" if rng and rng[1] - rng[0] > 1.0 else ""
         kind = "inter" if s.get("shallow") else "state"
         tail = ", shallow" if s.get("shallow") else (f", {fmt_pop(p)}" if fmt_pop(p) else "")
         return kind, str(n), rf"${num(s['F'])}$" + r_txt + tail
@@ -259,9 +264,18 @@ def mark_info(D: dict, k: str) -> tuple[str, str, str]:
     if m["kind"] == "ts":
         ts = min(e["transition_states"], key=lambda r: np.hypot(r["xy"][0] - m["xy"][0], r["xy"][1] - m["xy"][1]))
         h = ts["height_above"]
-        a, b = h[str(int(e["from"]))], h[str(int(e["to"]))]
+        Fs = {s_["id"]: s_["F"] for s_ in doc["states"]}
+        a, b = ts["F"] - Fs[int(e["from"])], ts["F"] - Fs[int(e["to"])]
         return "ts", "", rf"${ts['F']:.1f}$ ($+{a:.1f}$ / $+{b:.1f}$)"
     return "inter", "i", rf"${m['F']:.1f}$, flat land"
+
+
+def mark_info_F(D: dict, k: str) -> float:
+    """-ln p shown for a mark (consensus value of a state or transition state, -ln p of an intermediate)."""
+    m, doc = D["marks"][k], D["doc"]
+    if m["kind"] == "state":
+        return float(next(s["F"] for s in doc["states"] if s["id"] == m["id"]))
+    return float(m.get("F", 0.0))
 
 
 def draw_inset(fig, box, stem: str, labels: dict | None = None):
@@ -428,7 +442,8 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     # a target sampled by one cell has no i.i.d. reference and no second estimate to trim against: its full extent
     one = len(doc["cells"]) == 1
     cap = CAP_ONE if (one and np.nanmax(Fd) > CAP + 4) else CAP  # the wider scale only where the surface reaches it
-    main = np.isfinite(Fd) & ((Fd <= CAP + 4) | one)
+    f_marks = max([mark_info_F(D, k) for k in allk] + [0.0])
+    main = np.isfinite(Fd) & ((Fd <= max(CAP + 4, f_marks + 2)) | one)
     xc, yc = 0.5 * (S["xe"][1:] + S["xe"][:-1]), 0.5 * (S["ye"][1:] + S["ye"][:-1])
     # filled contours at fine levels: a smooth surface at any zoom (bins show as blocks when an axis is enlarged)
     pcm = ax.contourf(xc, yc, np.where(main, np.minimum(Fd, cap), np.nan).T, levels=np.linspace(0, cap, 65), cmap=cmap,
@@ -621,6 +636,9 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     ap.set_xlim(s_lo - 0.05 * (s_hi - s_lo), s_hi + 0.05 * (s_hi - s_lo))
     ap.set_ylim(min(-1.0, Fr.min() - 1.0), Fr.max() + 0.12 * (Fr.max() - Fr.min()) + 1.0)
     ap.set_ylabel(r"$-\ln p$", fontsize=FS["label"], labelpad=1.5)
+    reads = sorted({edge_of(doc, st["edge"])["reading"] for st in route["steps"]})
+    ap.text(0.02, 0.98, "string on " + ", ".join(MNAME.get(r, r) for r in reads), transform=ap.transAxes,
+            fontsize=FS["legend"] - 0.5, color=INK, alpha=0.8, ha="left", va="top")
     ap.tick_params(labelsize=FS["tick"], pad=1.5)
     for sp in ("top", "right"):
         ap.spines[sp].set_visible(False)

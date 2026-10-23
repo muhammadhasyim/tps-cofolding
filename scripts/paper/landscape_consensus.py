@@ -39,6 +39,7 @@ R_C = 3.0  # bins
 CAND_ESS = 3.0
 SHALLOW_MIN = 0.1  # a hollow shallower than the merge rule but reproduced by SHALLOW_METHODS methods is a shallow state
 SHALLOW_METHODS = 3
+RAW_MIN = 5  # raw samples within one bin of a transition state (it must lie where samples are)
 
 
 def _dist(u, v) -> float:
@@ -255,6 +256,8 @@ def consensus(t: str, scope: str = "") -> dict:
     # on a string between other states (EF-Tu: OPES MetaD runs compact -> open through the half-open region)
     tsc_all = _cluster([(r["m"], {**ts, "_pair": pair}) for pair, lst in per_pair.items() for r in lst for ts in r["ts"]],
                        seed_first=REF or "iid")
+    cells_xy = A.load_cells(t)
+    gbx, gby = (pooled["x"][1] - pooled["x"][0]) / pooled["nb"], (pooled["y"][1] - pooled["y"][0]) / pooled["nb"]
     edges = []
     for (A_, B_), lst in sorted(per_pair.items()):
         def acc_feature(c, strict):
@@ -321,6 +324,15 @@ def consensus(t: str, scope: str = "") -> dict:
             tss.remove(x)
             rej.append({"xy": x["xy"], "F": x["F"], "s": x["s"], "methods": x["methods"],
                         "why": "below an end state (the saddle to a hollow that is not a state)"})
+        # and where samples are: a maximum in a gap of the CV that no sample occupies (8A3A: a Phe77 flip changes the
+        # pocket coverage of SuCOS in one step) is the smoothing kernel joining the two sides, not a saddle
+        for x in list(tss):
+            n_raw = int(sum(np.sum((np.abs(c["xy"][:, 0] - x["xy"][0]) <= gbx) & (np.abs(c["xy"][:, 1] - x["xy"][1]) <= gby))
+                            for c in cells_xy))
+            if n_raw < RAW_MIN:
+                tss.remove(x)
+                rej.append({"xy": x["xy"], "F": x["F"], "s": x["s"], "methods": x["methods"],
+                            "why": f"in an unsampled gap ({n_raw} samples within one bin)"})
         edges.append({"from": a0, "to": b0, "valid": True, "reading": r0["m"], "readings": sorted({r["m"] for r in lst}),
                       "string_xy": r0["xy"], "F": [float(v) for v in r0["F"]], "s": s_arc.tolist(),
                       "string_converged": r0["conv"], "transition_states": sorted(tss, key=lambda r: r["s"]),
