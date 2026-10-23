@@ -286,7 +286,8 @@ def _agn_at(c: dict, key: str, grid: np.ndarray, log: bool = False) -> np.ndarra
     return np.exp(v) if log else v
 
 
-def fig_agnostic(out: Path) -> dict:
+def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf", font_scale: float = 1.0,
+                 bold_font=None, height: float = 2.15, top: float = 0.86) -> dict:
     """Exploration and exploitation of every Boltz-2 cell, both on one support (``frontier_absolute.py``).
 
     The support of a target is the bins within 25 of the minimum of its pooled landscape -ln p. (a) the exploration
@@ -303,7 +304,7 @@ def fig_agnostic(out: Path) -> dict:
 
     D = {t: json.loads((AGN / f"{t}.json").read_text()) for t in AGN_TARGETS if (AGN / f"{t}.json").is_file()}
     grid = np.geomspace(1, 3000, 100)
-    fig, axs = plt.subplots(1, 3, figsize=(6.9, 2.15), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
+    fig, axs = plt.subplots(1, 3, figsize=(6.9, height), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
     info: dict = {"budget": AGN_BUDGET, "threshold": THRESHOLD, "targets": list(D), "curves": {}}
     for key, ax, log in (("coverage", axs[0], False), ("error", axs[1], True)):
         for m in METHODS:
@@ -339,16 +340,20 @@ def fig_agnostic(out: Path) -> dict:
     ax.set_ylabel(r"exploitation error (in $-\ln p$)", fontsize=6.6)
     ax.annotate("better", xy=(0.98, 0.97), xytext=(0.8, 0.82), xycoords="axes fraction", fontsize=5.8, color="0.35",
                 ha="center", va="center", arrowprops=dict(arrowstyle="-|>", color="0.45", lw=0.7))
-    for a, l in zip(axs, "abc"):
-        a.text(-0.2, 1.04, l, transform=a.transAxes, fontsize=9, fontweight="bold", va="bottom")
+    for a, l in zip(axs, letters):
+        kw = {"fontproperties": bold_font} if bold_font is not None else {"fontsize": 9, "fontweight": "bold"}
+        a.text(-0.2, 1.04, l, transform=a.transAxes, va="bottom", **kw)
         for sp in ("top", "right"):
             a.spines[sp].set_visible(False)
     handles = [plt.Line2D([], [], color=MCOL[m], lw=1.4, label=MNAME[m]) for m in METHODS]
     handles.append(plt.Line2D([], [], color="#26332a", lw=0.9, ls=(0, (3, 1.5)), label="Pareto front (medians)"))
     fig.legend(handles=handles, loc="upper center", ncol=6, fontsize=6.0, frameon=False, bbox_to_anchor=(0.5, 1.02),
                handlelength=1.6, columnspacing=1.2)
-    fig.subplots_adjust(left=0.065, right=0.99, top=0.86, bottom=0.17)
-    fig.savefig(out / "fig_agnostic.pdf", dpi=300); plt.close(fig)
+    fig.subplots_adjust(left=0.065, right=0.99, top=top, bottom=0.17 * 2.15 / height)
+    if font_scale != 1.0:  # every label, tick label, title and legend entry (for a figure composed beside larger text)
+        for t_ in fig.findobj(matplotlib.text.Text):
+            t_.set_fontsize(t_.get_fontsize() * font_scale)
+    fig.savefig(out / name, dpi=300); plt.close(fig)
     return info
 
 

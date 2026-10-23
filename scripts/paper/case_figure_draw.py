@@ -55,21 +55,30 @@ LABELS = {"mek1": {"lab:FZC": "FZC", "lab:Ser194": "Ser194", "lab:Asn195": "Asn1
           "p38_sb2_gg5": {"lab:SB203580": "SB203580", "lab:4-FPP": "4-FPP"}}
 
 
+#: Figure 1's typeface: CMU Serif (Computer Modern with Unicode: en dash, angstrom, degree and Greek set directly) with
+#: its bold for panel letters, and Computer Modern for mathematics.
+BOLD_FONT = Path.home() / ".local/share/fonts/cmu/cmunbx.otf"
+
+
+def bold(size: float = 10.0):
+    """Font properties of a panel letter (Figure 1's bold)."""
+    from matplotlib import font_manager
+
+    return font_manager.FontProperties(fname=str(BOLD_FONT), size=size) if BOLD_FONT.is_file() else \
+        font_manager.FontProperties(family="serif", weight="bold", size=size)
+
+
 def style(plt) -> None:
     plt.rcParams.update({
-        "font.family": "serif", "font.serif": ["cmr10"], "mathtext.fontset": "cm", "axes.unicode_minus": False,
+        "font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm", "axes.unicode_minus": False,
         "axes.formatter.use_mathtext": True, "font.size": 7, "axes.linewidth": 0.5, "xtick.major.width": 0.5,
         "ytick.major.width": 0.5, "xtick.major.size": 2.2, "ytick.major.size": 2.2, "axes.edgecolor": INK,
         "text.color": INK, "xtick.color": INK, "ytick.color": INK, "axes.labelcolor": INK, "pdf.fonttype": 42})
 
 
 def tex(s: str) -> str:
-    """Plain text for cmr10 (TeX encoding): the en dash is '{', Greek letters and A-ring go through math."""
-    parts = s.split("$")
-    for i in range(0, len(parts), 2):  # outside math only
-        parts[i] = (parts[i].replace("–", "{").replace("—", "{").replace("°", "$^\\circ$").replace("α", "$\\alpha$").replace("β", "$\\beta$")
-                    .replace("Å", "$\\mathrm{\\AA}$").replace("−", "$-$").replace("×", "$\\times$"))
-    return "$".join(parts)
+    """Text for CMU Serif, which holds the en dash, angstrom, degree, minus, times and Greek letters: unchanged."""
+    return s
 
 
 #: Axis names the progress page does not label.
@@ -256,7 +265,7 @@ def mark_info(D: dict, k: str) -> tuple[str, str, str]:
         merged = [int(m2["key"][1:]) for m2 in D["marks"].values() if m2.get("same_as") == k]
         p = pop(s) + sum(pop(next(x for x in doc["states"] if x["id"] == i)) for i in merged)
         rng = s.get("F_range")
-        r_txt = f" [{np.floor(rng[0]):.0f}{{{np.ceil(rng[1]):.0f}]" if rng and rng[1] - rng[0] > 1.0 else ""
+        r_txt = f" [{np.floor(rng[0]):.0f}–{np.ceil(rng[1]):.0f}]" if rng and rng[1] - rng[0] > 1.0 else ""
         kind = "inter" if s.get("shallow") else "state"
         tail = ", shallow" if s.get("shallow") else (f", {fmt_pop(p)}" if fmt_pop(p) else "")
         return kind, str(n), rf"${num(s['F'])}$" + r_txt + tail
@@ -339,8 +348,11 @@ def draw_inset(fig, box, stem: str, labels: dict | None = None):
 
 #: The axis whose marginal a one-state figure shows (the one leading toward the other reference structure).
 MARGINAL_AXIS = {"kinase": "y"}
+ZOOM_ON_STATES = {"chignolin"}
 MCOL = {"iid": "#1f9d63", "opes_metad": "#5b2a86", "opes_explore": "#2f6f9f", "composite_metad": "#b57a00",
         "composite_explore": "#c0392b"}  # the paper's method colours (paper_figures.MCOL)
+MSHORT = {"iid": "i.i.d.", "opes_metad": "OPES M", "opes_explore": "OPES E", "composite_metad": "Comp. M",
+          "composite_explore": "Comp. E"}
 MNAME = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore", "composite_metad": "Composite MetaD",
          "composite_explore": "Composite Explore"}
 
@@ -405,7 +417,7 @@ GUTTER = 0.30  # between the landscape and the insets, where the leaders turn
 P_W, P_RIGHT = 1.45, 0.05  # profile axes: width, right margin
 BAND = 0.17  # height of a leader band (above the top inset row, below the bottom one)
 LEG_H = 0.50  # in, the legend strip of a one-state figure
-ENTRY = 0.86  # where a leader enters its inset, as a fraction of the inset's width (the header takes the left)
+ENTRY = 0.97  # where a leader enters its inset, as a fraction of the inset width (clear of the header text at the left)
 
 
 def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None) -> None:
@@ -463,9 +475,22 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     if path is not None:
         xa += [np.nanmin(path["xy"][:, 0]), np.nanmax(path["xy"][:, 0])]
         ya += [np.nanmin(path["xy"][:, 1]), np.nanmax(path["xy"][:, 1])]
-    padx, pady = 0.10 * (max(xa) - min(xa)), 0.10 * (max(ya) - min(ya))
-    ax.set_xlim(min(xa) - padx, max(xa) + padx)
-    ax.set_ylim(min(ya) - pady, max(ya) + pady)
+    # targets in ZOOM_ON_STATES: an axis on which the marks and the string span under 40 % of the reached region is zoomed
+    # on them (with a margin of half their range); islands far from the states would otherwise shrink them to a dot
+    mk_x = [D["marks"][k]["xy"][0] for k in allk] + ([] if path is None else list(path["xy"][:, 0]))
+    mk_y = [D["marks"][k]["xy"][1] for k in allk] + ([] if path is None else list(path["xy"][:, 1]))
+    lims = []
+    for full, mk in ((xa, mk_x), (ya, mk_y)):
+        lo_f, hi_f = min(full), max(full)
+        lo_m, hi_m = np.nanmin(mk), np.nanmax(mk)
+        if t in ZOOM_ON_STATES and path is not None and hi_m - lo_m < 0.40 * (hi_f - lo_f):
+            m_ = 0.5 * (hi_m - lo_m)
+            lims.append((max(lo_f, lo_m - m_), min(hi_f, hi_m + m_)))
+        else:
+            m_ = 0.10 * (hi_f - lo_f)
+            lims.append((lo_f - m_, hi_f + m_))
+    ax.set_xlim(*lims[0])
+    ax.set_ylim(*lims[1])
     ax.set_xlabel(cv_label(doc["cv_x"]), fontsize=FS["label"], labelpad=1.5)
     ax.set_ylabel(cv_label(doc["cv_y"]), fontsize=FS["label"], labelpad=1.5)
     ax.tick_params(labelsize=FS["tick"], pad=1.5)
@@ -606,7 +631,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     # --- profile along the string and the energetics of the structures near it
     px = W - P_RIGHT - P_W
     if title:
-        fig.text(*P(0.02, H - 0.05), tex(title), fontsize=FS["title"], ha="left", va="top")
+        fig.text(*P(0.02, H - 0.05), title, fontproperties=bold(FS["title"]), ha="left", va="top")
     if single:
         # one structure leaves the right of its cell free: the methods' legend goes there
         marginals(fig.add_axes(F(px, 0.40, P_W, H - 0.40 - 0.12)), D, MARGINAL_AXIS.get(t, "y"),
@@ -637,7 +662,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     ap.set_ylim(min(-1.0, Fr.min() - 1.0), Fr.max() + 0.12 * (Fr.max() - Fr.min()) + 1.0)
     ap.set_ylabel(r"$-\ln p$", fontsize=FS["label"], labelpad=1.5)
     reads = sorted({edge_of(doc, st["edge"])["reading"] for st in route["steps"]})
-    ap.text(0.02, 0.98, "string on " + ", ".join(MNAME.get(r, r) for r in reads), transform=ap.transAxes,
+    ap.text(0.02, 0.98, "string: " + ", ".join(MSHORT.get(r, r) for r in reads), transform=ap.transAxes,
             fontsize=FS["legend"] - 0.5, color=INK, alpha=0.8, ha="left", va="top")
     ap.tick_params(labelsize=FS["tick"], pad=1.5)
     for sp in ("top", "right"):
@@ -695,7 +720,7 @@ def figure_rows(targets: list[str], name: str, tag: str = "") -> Path:
     y = sum(hs)
     for i, (t, h) in enumerate(zip(targets, hs)):
         y -= h
-        draw_row(fig, t, tag, y0=y, title=rf"$\mathbf{{{chr(ord('a') + i)}}}$")
+        draw_row(fig, t, tag, y0=y, title=chr(ord("A") + i))
     FIGS.mkdir(parents=True, exist_ok=True)
     out = FIGS / f"fig_case_{name}.pdf"
     fig.savefig(out, dpi=300)
