@@ -90,14 +90,17 @@ def _cluster(items: list[tuple[str, dict]], seed_first: str = "iid") -> list[dic
     return out
 
 
-def consensus(t: str) -> dict:
-    pooled = json.loads((OUT / f"{t}_pooled.json").read_text())
-    S = dict(np.load(OUT / f"{t}_pooled_surface.npz"))
+def consensus(t: str, scope: str = "") -> dict:
+    """The consensus of one scale: ``scope`` "" or "_full" reads the full-extent readings ({t}_pooled, {t}_m_*), "_core"
+    the core-view ones ({t}_core_pooled, {t}_core_m_*); the result is written as {t}{scope}.json."""
+    src = t + ("" if scope in ("", "_full") else scope)
+    pooled = json.loads((OUT / f"{src}_pooled.json").read_text())
+    S = dict(np.load(OUT / f"{src}_pooled_surface.npz"))
     reads, surf = {}, {}
-    for p in sorted(OUT.glob(f"{t}_m_*_surface.npz")):
-        m = p.name[len(f"{t}_m_"):-len("_surface.npz")]
+    for p in sorted(OUT.glob(f"{src}_m_*_surface.npz")):
+        m = p.name[len(f"{src}_m_"):-len("_surface.npz")]
         surf[m] = dict(np.load(p))
-        reads[m] = json.loads((OUT / f"{t}_m_{m}.json").read_text())
+        reads[m] = json.loads((OUT / f"{src}_m_{m}.json").read_text())
     # the reference reading whose strict (bootstrap-persistent) features suffice alone: the unbiased i.i.d. one, or the
     # only reading of a target sampled by one method (the Runs N' Poses complexes)
     REF = "iid" if "iid" in reads else (next(iter(reads)) if len(reads) == 1 else None)
@@ -126,7 +129,9 @@ def consensus(t: str) -> dict:
                 and len(c["by"]) < 2)
 
     def accepted(c) -> bool:
-        return (deep_ok(c) or len(c["by"]) >= SHALLOW_METHODS) and not island(c)
+        # at the core scale a gap between narrow basins can be an unsampled strip of fine bins, so an island there is
+        # judged in the merge (against the full scale, which joins or does not join it)
+        return (deep_ok(c) or len(c["by"]) >= SHALLOW_METHODS) and (scope == "_core" or not island(c))
 
     acc = [c for c in clusters if accepted(c)]
     # the merge rule between accepted states: two states whose barrier, on the methods holding both, is below MERGE
@@ -326,10 +331,10 @@ def consensus(t: str) -> dict:
                     "accept": "two methods, or the strict (bootstrap-persistent) i.i.d. reading"},
            "states": states, "rejected_minima": rejected, "edges": edges,
            "shallow_hollows": [{**h, "xy": _xy(pooled, h["u"])} for h in shallow]}
-    (OUT / f"{t}.json").write_text(json.dumps(doc, indent=1, default=float))
-    np.savez(OUT / f"{t}_surface.npz", **S)
-    diagnostic(t, doc, S, cand, per_pair)
-    log(f"{t} consensus: states " + ", ".join(f"{s['id']}[{'+'.join(m[:4] for m in s['methods'])}]" for s in states)
+    (OUT / f"{t}{scope}.json").write_text(json.dumps(doc, indent=1, default=float))
+    np.savez(OUT / f"{t}{scope}_surface.npz", **S)
+    diagnostic(t + scope, doc, S, cand, per_pair)
+    log(f"{t}{scope} consensus: states " + ", ".join(f"{s['id']}[{'+'.join(m[:4] for m in s['methods'])}]" for s in states)
         + "; paths " + ", ".join(f"{e['from']}-{e['to']}({e['reading'][:4]}:{len(e['transition_states'])} TS)" for e in edges))
     return doc
 
@@ -392,3 +397,99 @@ def diagnostic(t: str, doc: dict, S: dict, cand: dict, per_pair: dict) -> None:
     tx.text(0, 1, "\n".join(L), va="top", family="monospace", fontsize=5.6)
     fig.savefig(OUT / f"{t}.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
+
+
+def merge_scopes(t: str) -> dict:
+    """The two scales as one document ({t}.json, {t}_surface.npz on the full grid): inside the core view, the states,
+    strings, transition states and hollows of the core-view consensus (the grid's full resolution); outside it, those of
+    the full-extent consensus, with a full-extent string that ends inside the core view attached to the nearest core
+    state. Each mark keeps the bin size of its own scale (``bin``), so structures are picked within its own radius."""
+    core = json.loads((OUT / f"{t}_core.json").read_text())
+    full = json.loads((OUT / f"{t}_full.json").read_text())
+    S = dict(np.load(OUT / f"{t}_full_surface.npz"))
+    if len(full["cells"]) > 1:
+        # several methods: their full-scale readings already cross-check each other, while at the core scale the biased
+        # cells' sparse rare regions break into fragments that read as deep hollows; the full scale stands alone
+        doc = {**full, "states": [{**s, "scale": "full"} for s in full["states"]],
+               "edges": [{**e, "scale": "full"} for e in full["edges"]], "core_view": None}
+        (OUT / f"{t}.json").write_text(json.dumps(doc, indent=1, default=float))
+        np.savez(OUT / f"{t}_surface.npz", **S)
+        log(f"{t} merged: full scale only ({len(full['cells'])} methods)")
+        return doc
+    # one cell (Runs N' Poses): a core-scale state stands only where the full scale has a minimum too (a state or a
+    # rejected candidate of its reading): the finer grid may deepen a hollow the coarse one smoothed, not invent one
+    seen = [s["xy"] for p in OUT.glob(f"{t}_m_*.json") for d in [json.loads(p.read_text())]
+            for s in d["states"] + d["rejected_minima"]]
+    (cx0, cx1), (cy0, cy1), nb = core["x"], core["y"], core["nb"]
+    fbin = [(full["x"][1] - full["x"][0]) / full["nb"], (full["y"][1] - full["y"][0]) / full["nb"]]
+    cbin = [(cx1 - cx0) / nb, (cy1 - cy0) / nb]
+
+    def inside(xy) -> bool:
+        return cx0 <= xy[0] <= cx1 and cy0 <= xy[1] <= cy1
+
+    def fdist(a, b) -> float:
+        return float(np.hypot((a[0] - b[0]) / fbin[0], (a[1] - b[1]) / fbin[1]))
+
+    states = []
+    for s in core["states"]:
+        # a core state detached at the core scale (no finite depth) and not the global minimum stands only where the
+        # full scale also has a state (its gap is then a strip of fine bins; the full scale joins it to the rest)
+        if not np.isfinite(s.get("depth", np.inf)) and s["F"] > 0.5 and not any(
+                fdist(f["xy"], s["xy"]) <= 3 for f in full["states"]):
+            continue
+        if s["F"] > 0.5 and not any(fdist(xy, s["xy"]) <= 3 for xy in seen):
+            continue  # no minimum of the full-scale reading here
+        states.append({**s, "scale": "core", "bin_xy": cbin})
+    kept = list(states)
+    core_ids = {s["id"] for s in kept}
+    remap = {}
+    for s in full["states"]:
+        if inside(s["xy"]):
+            continue
+        new = max([x["id"] for x in states], default=0) + 1
+        remap[s["id"]] = new
+        states.append({**s, "id": new, "scale": "full", "bin_xy": fbin})
+
+    def to_final(i):
+        """A full-extent state id in final ids: its own if it lies outside, else the nearest kept core state (None if
+        that is more than 3 full bins away: the full state has no core counterpart)."""
+        if i in remap:
+            return remap[i]
+        fs = next(s for s in full["states"] if s["id"] == i)
+        cs = min(kept, key=lambda c: fdist(c["xy"], fs["xy"]))
+        return cs["id"] if fdist(cs["xy"], fs["xy"]) <= 3 else None
+
+    def relabel(rec: dict, a: int, b: int, a2: int, b2: int) -> dict:
+        out = dict(rec)
+        if "height_above" in out:
+            out["height_above"] = {str(a2 if k == str(a) else b2): v for k, v in out["height_above"].items()}
+            out["height_range"] = {str(a2 if k == str(a) else b2): v for k, v in (out.get("height_range") or {}).items()}
+        return out
+
+    edges = [{**e, "scale": "core"} for e in core["edges"] if e["from"] in core_ids and e["to"] in core_ids]
+    # full-scale strings: to the outer states, and between core states that the core scale does not join (narrow
+    # basins whose gap is unsampled at the core scale's fine bins)
+    for e in full["edges"]:
+        a2, b2 = to_final(e["from"]), to_final(e["to"])
+        if a2 is None or b2 is None or a2 == b2:
+            continue
+        new = {**e, "from": a2, "to": b2, "scale": "full",
+               "transition_states": [relabel(x, e["from"], e["to"], a2, b2) for x in e["transition_states"]]}
+        old = next((x for x in edges if {x["from"], x["to"]} == {a2, b2}), None)
+        if old is None:
+            edges.append(new)
+        elif len(new["transition_states"]) > len(old["transition_states"]):
+            # both scales join the pair: the string whose saddle passes the tests (the fine core bins can break it)
+            edges[edges.index(old)] = new
+    hollows = [h for h in core.get("shallow_hollows", [])] + [h for h in full.get("shallow_hollows", []) if not inside(h["xy"])]
+    rejected = core.get("rejected_minima", []) + [r for r in full.get("rejected_minima", []) if not inside(r["xy"])]
+    doc = {**{k: full[k] for k in ("target", "cv_x", "cv_y", "x", "y", "nb", "cells")}, "readings": full["readings"],
+           "rule": core.get("rule"), "core_view": {"x": core["x"], "y": core["y"], "nb": nb},
+           "states": states, "edges": edges, "shallow_hollows": hollows, "rejected_minima": rejected,
+           "merged_from": {"core": sorted(core_ids), "full_outside": sorted(remap)}}
+    (OUT / f"{t}.json").write_text(json.dumps(doc, indent=1, default=float))
+    np.savez(OUT / f"{t}_surface.npz", **S)
+    log(f"{t} merged: {len([s for s in states if s['scale'] == 'core'])} core + "
+        f"{len([s for s in states if s['scale'] == 'full'])} outer states; "
+        + ", ".join(f"{e['from']}-{e['to']}({e['scale']}:{len(e['transition_states'])} TS)" for e in edges))
+    return doc

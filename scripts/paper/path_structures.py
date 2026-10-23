@@ -108,16 +108,17 @@ def kabsch_rmsd(P: np.ndarray, Q: np.ndarray, Pc: np.ndarray, Qc: np.ndarray) ->
 
 def marks_of(doc: dict) -> list[dict]:
     """Every state and every transition state of a landscape_states document, with a stable key."""
-    out = [{"key": f"S{s['id']}", "kind": "state", "xy": s["xy"], "id": s["id"], "layer": s.get("layer")}
-           for s in doc["states"]]
+    out = [{"key": f"S{s['id']}", "kind": "state", "xy": s["xy"], "id": s["id"], "layer": s.get("layer"),
+            "scale": s.get("scale")} for s in doc["states"]]
     for e in doc["edges"]:
         for j, ts in enumerate(e.get("transition_states", [])):
             out.append({"key": f"T{e['from']}-{e['to']}-{j}", "kind": "ts", "xy": ts["xy"], "edge": [e["from"], e["to"]],
-                        "F": ts["F"], "s": ts["s"], "layer": e.get("layer")})
+                        "F": ts["F"], "s": ts["s"], "layer": e.get("layer"), "scale": e.get("scale")})
         for j, it in enumerate(e.get("intermediates", [])):
             if it.get("is_2d_minimum") and it.get("persistence", 0.0) >= 0.8:  # a robust hollow that is not a state
                 out.append({"key": f"I{e['from']}-{e['to']}-{j}", "kind": "intermediate", "xy": it["xy"],
-                            "edge": [e["from"], e["to"]], "F": it["F"], "s": it["s"], "layer": e.get("layer")})
+                            "edge": [e["from"], e["to"]], "F": it["F"], "s": it["s"], "layer": e.get("layer"),
+                            "scale": e.get("scale")})
     return out
 
 
@@ -128,6 +129,8 @@ def pick(t: str, tag: str = "") -> dict:
     doc = json.loads((OUT / f"{t}{tag}.json").read_text())
     bx = (doc["x"][1] - doc["x"][0]) / doc["nb"]
     by = (doc["y"][1] - doc["y"][0]) / doc["nb"]
+    cv_ = doc.get("core_view")  # marks of the core-view scale are picked within R_PICK of its (finer) bins
+    cbx, cby = ((cv_["x"][1] - cv_["x"][0]) / cv_["nb"], (cv_["y"][1] - cv_["y"][0]) / cv_["nb"]) if cv_ else (bx, by)
     cells = []
     for c in doc["cells"]:
         z = np.load(OUT / "cells" / f"{t}__{c['method']}.npz")
@@ -147,8 +150,9 @@ def pick(t: str, tag: str = "") -> dict:
     sets = None
     for mk in marks_of(doc):
         cand = []
+        mbx, mby = (cbx, cby) if mk.get("scale") == "core" else (bx, by)
         for c in cells:
-            d = np.hypot((c["xy"][:, 0] - mk["xy"][0]) / bx, (c["xy"][:, 1] - mk["xy"][1]) / by)
+            d = np.hypot((c["xy"][:, 0] - mk["xy"][0]) / mbx, (c["xy"][:, 1] - mk["xy"][1]) / mby)
             near = np.flatnonzero(d <= R_PICK)
             cand.append((c, near, d))
         iid = next(((c, n, d) for c, n, d in cand if c["method"] == "iid" and len(n) >= MIN_IID), None)

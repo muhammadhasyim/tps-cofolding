@@ -94,18 +94,23 @@ def main() -> None:
         else:
             from scripts.paper.landscape_states_analysis import analyze
 
-            # the pooled surface (drawn in the figures), then every method on its own surface (the i.i.d. cell with
-            # the support of a single draw, since its rare regions hold few but unbiased samples), then the consensus
-            analyze(t, tag="_pooled")
-            for p in sorted((OUT / "cells").glob(f"{t}__*.npz")):
-                m = p.stem.split("__", 1)[1]
-                if m == "iid":
-                    analyze(t, only=("iid",), tag="_m_iid", min_ess=0.3, min_state_ess=3.0)
-                else:
-                    analyze(t, only=(m,), tag=f"_m_{m}")
-            from scripts.paper.landscape_consensus import consensus
+            # two scales: the full extent (far-out states) and the core view (the bulk at the grid's full resolution,
+            # where narrow basins would otherwise be smoothed away). On each: the pooled surface, then every method on
+            # its own surface (the i.i.d. cell with the support of a single draw, since its rare regions hold few but
+            # unbiased samples), then the consensus; finally the two scales are merged
+            for view, pre in (("full", ""), ("core", "_core")):
+                analyze(t, tag=f"{pre}_pooled", view=view)
+                for p in sorted((OUT / "cells").glob(f"{t}__*.npz")):
+                    m = p.stem.split("__", 1)[1]
+                    if m == "iid":
+                        analyze(t, only=("iid",), tag=f"{pre}_m_iid", min_ess=0.3, min_state_ess=3.0, view=view)
+                    else:
+                        analyze(t, only=(m,), tag=f"{pre}_m_{m}", view=view)
+            from scripts.paper.landscape_consensus import consensus, merge_scopes
 
-            consensus(t)
+            consensus(t, scope="_full")
+            consensus(t, scope="_core")
+            merge_scopes(t)
 
 
 if __name__ == "__main__":

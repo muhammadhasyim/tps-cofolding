@@ -116,7 +116,7 @@ def iid_ess(t: str) -> np.ndarray:
     return np.where(R["sup"].astype(bool), R["ess"], 0.0)
 
 
-def display_surface(t: str) -> np.ndarray:
+def display_surface(t: str, pre: str = "") -> np.ndarray:
     """The landscape drawn in the figures: every method's own surface (each 0 at the main minimum they share), mixed
     as densities with weights equal to their effective samples per bin, and the i.i.d. surface taking over smoothly
     where it holds draws (weight n/(n + IID_TAKEOVER), smoothed by the analysis kernel), because there its heights are
@@ -125,8 +125,8 @@ def display_surface(t: str) -> np.ndarray:
     from scipy.ndimage import gaussian_filter
 
     num, den, iid = 0.0, 0.0, None
-    for p in sorted(LS.glob(f"{t}_m_*_surface.npz")):
-        m = p.name[len(f"{t}_m_"):-len("_surface.npz")]
+    for p in sorted(LS.glob(f"{t}{pre}_m_*_surface.npz")):
+        m = p.name[len(f"{t}{pre}_m_"):-len("_surface.npz")]
         R = np.load(p)
         ok = R["sup"].astype(bool)
         pm = np.where(ok, np.exp(-np.nan_to_num(R["F"], nan=np.inf)), 0.0)
@@ -460,9 +460,42 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     cb.set_ticks([0, cap / 2, cap])
     cb.outline.set_linewidth(0.4)
     fig.text(*P(L_LEFT + L_W - 1.05, H - 0.172), r"$-\ln p$", fontsize=FS["cbar"], ha="right", va="center")
+    # marks inside the core view of a one-cell target that crowd each other at the full extent (8A3A's streaks, 0.05 A
+    # apart) are drawn in a magnified panel of that view, on the finer grid's surface; the main map outlines it
+    zax, zoomed = None, set()
+    cv_ = doc.get("core_view")
+    if cv_:
+        inside = [k for k in allk if cv_["x"][0] <= D["marks"][k]["xy"][0] <= cv_["x"][1]
+                  and cv_["y"][0] <= D["marks"][k]["xy"][1] <= cv_["y"][1]]
+        pts = [ax.transAxes.inverted().transform(ax.transData.transform(D["marks"][k]["xy"])) for k in inside]
+        crowded = any(np.hypot(*(a - b)) < 0.03 for i, a in enumerate(pts) for b in pts[i + 1:])
+        if crowded:
+            zoomed = set(inside)
+            zax = ax.inset_axes([0.50, 0.50, 0.48, 0.48])
+            Zc = display_surface(t, "_core")
+            Rz = np.load(next(LS.glob(f"{t}_core_m_*_surface.npz")))
+            zx, zy = 0.5 * (Rz["xe"][1:] + Rz["xe"][:-1]), 0.5 * (Rz["ye"][1:] + Rz["ye"][:-1])
+            zm = np.isfinite(Zc)
+            zax.set_facecolor("white")
+            zc = zax.contourf(zx, zy, np.where(zm, np.minimum(Zc, cap), np.nan).T, levels=np.linspace(0, cap, 65),
+                              cmap=cmap, vmin=0, vmax=cap)
+            zc.set_rasterized(True)
+            zc.set_edgecolor("face")
+            if path is not None:
+                zax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=2.0, solid_capstyle="round", zorder=4)
+                zax.plot(path["xy"][:, 0], path["xy"][:, 1], color=INK, lw=0.6, zorder=5)
+            xs_ = [D["marks"][k]["xy"][0] for k in inside]
+            ys_ = [D["marks"][k]["xy"][1] for k in inside]
+            px_, py_ = 0.25 * (max(xs_) - min(xs_)) + 1e-3, 0.6 * (max(ys_) - min(ys_)) + 0.05
+            zax.set_xlim(min(xs_) - px_, max(xs_) + px_)
+            zax.set_ylim(min(ys_) - py_, max(ys_) + py_)
+            zax.tick_params(labelsize=FS["tick"] - 1.5, pad=1, length=1.5)
+            for sp in zax.spines.values():
+                sp.set_linewidth(0.5)
+            ax.indicate_inset_zoom(zax, edgecolor=INK, lw=0.5, alpha=0.8)
     for k in allk:
         kind, gtext, _ = mark_info(D, k)
-        glyph(ax, *D["marks"][k]["xy"], kind, gtext, size=FS["glyph"] - 0.6)
+        glyph(zax if k in zoomed else ax, *D["marks"][k]["xy"], kind, gtext, size=FS["glyph"] - 0.6 - (1.0 * (k in zoomed)))
     for h in doc.get("shallow_hollows", []):
         if any(np.hypot((h["xy"][0] - st["xy"][0]) / (S["xe"][1] - S["xe"][0]),
                         (h["xy"][1] - st["xy"][1]) / (S["ye"][1] - S["ye"][0])) <= 3 for st in doc["states"]):
@@ -508,7 +541,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         return (r == 0 and rows == 2) or single
     legs = []
     for k in keys:
-        fx, fy = fig.transFigure.inverted().transform(ax.transData.transform(D["marks"][k]["xy"]))
+        fx, fy = fig.transFigure.inverted().transform((zax if k in zoomed else ax).transData.transform(D["marks"][k]["xy"]))
         r, (bx_, by_, bw_, bh_) = cells[k]
         legs.append({"k": k, "fx": fx * W, "fy": fy * Hf - y0, "tx": (bx_ + bw_ * ENTRY) * W,
                      "edge": (by_ + bh_) * Hf - y0 if from_top(r) else by_ * Hf - y0,
@@ -527,7 +560,17 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
                  (g["tx"], g["edge"])] for i, (g, gi) in enumerate(zip(legs, gperm))]
 
     best, best_n = None, None
-    for gperm in permutations(range(n)):
+    # every gutter order up to five leaders; beyond that (n! grows past the time a figure may take) the gutter order
+    # follows the marks' heights, legs to the top band from the outside in, and only the band levels are searched
+    if n <= 5:
+        gorders = permutations(range(n))
+    else:
+        by_h = sorted(range(n), key=lambda i: (legs[i]["band"] != "top", legs[i]["fy"]))
+        g = [0] * n
+        for rank, i in enumerate(by_h):
+            g[i] = rank
+        gorders = [tuple(g)]
+    for gperm in gorders:
         for tperm in permutations(range(len(tops))):
             for bperm in permutations(range(len(bots))):
                 pl = polys(gperm, tperm, bperm)

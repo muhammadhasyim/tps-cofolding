@@ -73,6 +73,7 @@ R_TS = 3
 PAD = 0.03
 WALL_SLOPE = 1.0
 EXTENT_Q = 1e-5
+CORE_ZOOM = 4.0  # the core view is at most this many times finer than the full grid on each axis
 STEPS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 
@@ -101,6 +102,26 @@ def extent(cells: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     hi = np.max([np.quantile(c["xy"], 1.0 - EXTENT_Q, axis=0) for c in cells], axis=0)
     pad = PAD * (hi - lo)
     return lo - pad, hi + pad
+
+
+def core_extent(cells: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+    """The core view (the progress page's default view): from the least weighted 0.2 % to the greatest weighted 99.8 %
+    quantile of any cell, padded by 8 %, so narrow basins of the bulk get the grid's full resolution."""
+    def wq(x, w, q):
+        o = np.argsort(x)
+        return float(x[o][min(np.searchsorted(np.cumsum(w[o]), q * w.sum()), len(x) - 1)])
+
+    lo = np.min([[wq(c["xy"][:, k], c["w"], 0.002) for k in range(2)] for c in cells], axis=0)
+    hi = np.max([[wq(c["xy"][:, k], c["w"], 0.998) for k in range(2)] for c in cells], axis=0)
+    pad = 0.08 * (hi - lo)
+    lo, hi = lo - pad, hi + pad
+    # at most CORE_ZOOM times finer than the full grid on each axis: a thinner view (8A3A's RMSD: 0.4 of 6 A) would cut
+    # its few thousand effective samples into bins too sparse to hold a connected surface
+    flo, fhi = extent(cells)
+    need = (fhi - flo) / CORE_ZOOM
+    grow = np.maximum(need - (hi - lo), 0.0) / 2
+    lo, hi = np.maximum(lo - grow, flo), np.minimum(hi + grow, fhi)
+    return lo, hi
 
 
 def resample(c: dict, rng: np.random.Generator) -> dict:
@@ -322,12 +343,22 @@ def minimax_to(F: np.ndarray, sup: np.ndarray, src, targets: set) -> float:
     return float("inf")
 
 
-def hollow(reps_shift: list[np.ndarray], b, mask: np.ndarray) -> float:
-    """Fraction of bootstrap copies with a hollow at bin b: the lowest value within R_STATE bins is below the lowest on
-    the ring R_STATE + 1 .. R_STATE + 3 (both must be covered; an empty ring is not a hollow)."""
-    ii, jj = np.indices((NB, NB))
-    d = np.hypot(ii - b[0], jj - b[1])
-    disk, ring = (d <= R_STATE) & mask, (d > R_STATE) & (d <= R_STATE + 3) & mask
+def hollow(reps_shift: list[np.ndarray], b, mask: np.ndarray, F0: np.ndarray | None = None) -> float:
+    """Fraction of bootstrap copies with a hollow at bin b: the lowest value inside the hollow is below the lowest on
+    its rim. With the surface F0, the hollow is its own region (the connected bins within MERGE of F0 at b) and the rim
+    the bins just outside it, so the test does not depend on the grid's resolution (a broad basin on a fine grid keeps
+    its bootstrap minimum inside itself); without it, a disk of R_STATE bins and the ring R_STATE + 1 .. R_STATE + 3.
+    Both must be covered; an empty rim is not a hollow."""
+    from scipy.ndimage import binary_dilation, label
+
+    if F0 is not None and np.isfinite(F0[b]):
+        lab, _n = label(mask & np.isfinite(F0) & (F0 <= F0[b] + MERGE), structure=np.ones((3, 3)))
+        disk = lab == lab[b]
+        ring = binary_dilation(disk, structure=np.ones((3, 3))) & ~disk & mask
+    else:
+        ii, jj = np.indices((NB, NB))
+        d = np.hypot(ii - b[0], jj - b[1])
+        disk, ring = (d <= R_STATE) & mask, (d > R_STATE) & (d <= R_STATE + 3) & mask
     hits = 0
     for F in reps_shift:
         a, r = F[disk], F[ring]
@@ -373,7 +404,7 @@ def find_states(S: dict, mask: np.ndarray, fld: Field, reps: list[np.ndarray]) -
         if rec["edge"]:
             why.append("on the edge of the support")
         if not why:
-            rec["persistence"] = hollow(reps, q, mask)
+            rec["persistence"] = hollow(reps, q, mask, np.where(mask, F, np.nan))
             if rec["persistence"] < PERSIST:
                 why.append(f"a hollow in only {rec['persistence']:.0%} of {N_BOOT} bootstrap surfaces")
         if why:
@@ -532,7 +563,8 @@ def classify(S: dict, fld: Field, phi: np.ndarray, fv: np.ndarray, reps: list[np
             ev = np.linalg.eigvalsh(fld.hess(p))
             inter.append({"k": k, "s": float(s[k] / s[-1]), "u": [float(p[0]), float(p[1])], "F": fld.f(p) if conv else float(fv[k]),
                           "is_2d_minimum": bool(conv and (ev > 0).all() and np.hypot(*(p - phi[k])) <= 2.0),
-                          "persistence": (hollow(reps, (int(round(p[0])), int(round(p[1]))), fld.sup) if conv else 0.0) if reps else None})
+                          "persistence": (hollow(reps, (int(round(p[0])), int(round(p[1]))), fld.sup,
+                                                 np.where(fld.sup, fld.F, np.nan)) if conv else 0.0) if reps else None})
     plateaus, k = [], 1
     while k < len(fv) - 1:
         e = k
@@ -621,24 +653,24 @@ def dedupe(edges: list[dict]) -> None:
 
 # ---------------------------------------------------------------------------------------------------- driver
 def analyze(t: str, only: tuple[str, ...] | None = None, tag: str = "", min_ess: float | None = None,
-            sigma: float | None = None, min_state_ess: float | None = None) -> dict:
+            sigma: float | None = None, min_state_ess: float | None = None, view: str = "full") -> dict:
     global MIN_ESS, SIGMA, MIN_STATE_ESS
     saved = (MIN_ESS, SIGMA, MIN_STATE_ESS)
     MIN_ESS = MIN_ESS if min_ess is None else min_ess
     SIGMA = SIGMA if sigma is None else sigma
     MIN_STATE_ESS = MIN_STATE_ESS if min_state_ess is None else min_state_ess
     try:
-        return _analyze(t, only, tag)
+        return _analyze(t, only, tag, view)
     finally:
         MIN_ESS, SIGMA, MIN_STATE_ESS = saved
 
 
-def _analyze(t: str, only, tag: str) -> dict:
+def _analyze(t: str, only, tag: str, view: str = "full") -> dict:
     every = load_cells(t)
     cells = [c for c in every if only is None or c["method"] in only]
     if not cells:
         raise FileNotFoundError(f"no cached cells for {t}")
-    lohi = extent(every)
+    lohi = extent(every) if view == "full" else core_extent(every)
     reps_raw = bootstrap(cells, lohi)
     S = surface(cells, lohi, reps_raw)
     ref = np.unravel_index(np.nanargmin(S["F"]), S["F"].shape)

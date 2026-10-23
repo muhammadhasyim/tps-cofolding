@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import json
 
+import numpy as np
+
 from scripts.paper.landscape_states import OUT as LS, log
 
 #: States above this -ln p are not drawn (they rest on the biased cells alone, at the edge of their reach; the json
@@ -34,6 +36,7 @@ def route(t: str, tag: str = "") -> dict:
 
     doc = json.loads((LS / f"{t}{tag}.json").read_text())
     marks = marks_of(doc)
+    bx, by = (doc["x"][1] - doc["x"][0]) / doc["nb"], (doc["y"][1] - doc["y"][0]) / doc["nb"]
     # every consensus state up to F_MAX reached from the most populated one along strings (an edge whose barrier top
     # failed the saddle checks is followed too, its top left unmarked); edges with transition states go first
     states = {s["id"]: s for s in doc["states"] if s["F"] <= F_MAX}
@@ -60,6 +63,11 @@ def route(t: str, tag: str = "") -> dict:
             last = f"S{a}"
             keys = []
             for _s, k in items:
+                mk = next(m for m in marks if m["key"] == k)
+                if mk["kind"] == "intermediate" and any(
+                        np.hypot((mk["xy"][0] - o["xy"][0]) / bx, (mk["xy"][1] - o["xy"][1]) / by) <= 3
+                        for o in marks if o["key"] in order):
+                    continue  # the same flat stretch reached by another string, already shown
                 order.append(k)
                 prev[k] = last
                 last = k
