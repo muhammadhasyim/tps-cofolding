@@ -36,13 +36,22 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 
 BOLTZ = ["chignolin", "mek1", "1a9u", "kinase", "cryptic"]
+#: Boltz-2 targets added after the matrix was laid out (rows of the status figure in --boltz-only mode).
+ADDED = ["p38_gg5", "p38_sb2_gg5", "p38_apo"]
 OF3P = ["PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG"]
+#: Composite cells drawn in the top row of fig_composite: the original choice, and the Boltz-2-only one.
+COMPOSITE_SHOW = [("chignolin", "composite_metad"), ("1a9u", "composite_metad"), ("PF0708", "composite_metad"),
+                  ("TM_1701", "composite_explore"), ("mdfA", "composite_explore"), ("ptsG", "composite_metad")]
+COMPOSITE_SHOW_BOLTZ = [("chignolin", "composite_metad"), ("1a9u", "composite_metad"), ("mek1", "composite_explore"),
+                        ("kinase", "composite_explore"), ("cryptic", "composite_explore"), ("p38_gg5", "composite_metad")]
 METHODS = ["iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore"]
 MNAME = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore",
          "composite_metad": "Composite MetaD", "composite_explore": "Composite Explore"}
 TNAME = {"chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "1a9u": "1a9u", "kinase": "Src kinase",
          "cryptic": "EF-Tu", "PF0708": "PF0708", "OCC_13226": "OCC\\_13226", "TSIB_1728": "TSIB\\_1728",
-         "TM_1701": "TM\\_1701", "mdfA": "mdfA", "ptsG": "ptsG"}
+         "TM_1701": "TM\\_1701", "mdfA": "mdfA", "ptsG": "ptsG",
+         "p38_gg5": "p38$\\alpha$ + 4-FPP", "p38_sb2_gg5": "p38$\\alpha$ + SB203580 + 4-FPP",
+         "p38_apo": "p38$\\alpha$, no ligand"}
 MCOL = {"iid": "#1f9d63", "opes_metad": "#5b2a86", "opes_explore": "#2f6f9f",
         "composite_metad": "#b57a00", "composite_explore": "#c0392b"}
 CAP = 12.0
@@ -97,12 +106,14 @@ def decode(b64: str, nb: int) -> np.ndarray:
 
 
 # ----------------------------------------------------------------------------- figures
-def fig_status(d: dict, out: Path) -> dict:
+def fig_status(d: dict, out: Path, rows: list[str] | None = None) -> dict:
+    """Status matrix; the line separates the first five Boltz-2 targets from the rows below them."""
     cells = d["cells"]["af3"]
-    rows = BOLTZ + OF3P
+    rows = rows or BOLTZ + OF3P
     colours = {"running": "#1f5c7a", "requeue": "#c9a227", "queue": "#d9d9d9", "done": "#1c7a4b", "none": "#ffffff"}
-    fig, ax = plt.subplots(figsize=(3.3, 3.1))
+    fig, ax = plt.subplots(figsize=(3.6, 0.6 + 0.3 * len(rows)))
     counts: dict[str, int] = {}
+    nofreeze = d["cells"].get("af3_nofreeze", {})
     for i, t in enumerate(rows):
         for j, m in enumerate(METHODS):
             c = cells.get(f"{t}/{m}", {})
@@ -111,21 +122,26 @@ def fig_status(d: dict, out: Path) -> dict:
             counts[st] = counts.get(st, 0) + 1
             ax.add_patch(plt.Rectangle((j, i), 1, 1, facecolor=colours[st], edgecolor="white", lw=1.2))
             r = c.get("round")
-            txt = f"{r:,}" if r else ("queued" if st == "queue" else "")
+            # Cells read from the run with the occupancy freeze off: that run's round, or a label.
+            if not r and "nofreeze" in str(c.get("root", "")):
+                r_nf = (nofreeze.get(f"{t}/{m}") or {}).get("round")
+                txt = f"{r_nf:,}*" if r_nf else "no freeze"
+            else:
+                txt = f"{r:,}" if r else ("queued" if st == "queue" else "")
             ax.text(j + 0.5, i + 0.5, txt, ha="center", va="center", fontsize=5.6,
                     color="white" if st in ("running", "done") else "black")
     ax.set_xlim(0, len(METHODS)); ax.set_ylim(len(rows), 0)
-    ax.set_xticks(np.arange(len(METHODS)) + 0.5, [MNAME[m].replace(" ", "\n") for m in METHODS], fontsize=5.8)
+    ax.set_xticks(np.arange(len(METHODS)) + 0.5, [MNAME[m].replace(" ", "\n") for m in METHODS], fontsize=5.4)
     ax.set_yticks(np.arange(len(rows)) + 0.5, [tname(t) for t in rows], fontsize=6)
     ax.tick_params(length=0); ax.xaxis.tick_top()
     for s in ax.spines.values():
         s.set_visible(False)
     ax.axhline(len(BOLTZ), color="black", lw=0.8)
     handles = [plt.Rectangle((0, 0), 1, 1, facecolor=colours[k], edgecolor="0.6", lw=0.3) for k in ("running", "requeue", "queue", "done")]
-    ax.legend(handles, ["running", "stopped, requeued", "queued", "finished"], ncol=4, fontsize=5.4, frameon=False,
+    ax.legend(handles, ["running", "stopped, requeued", "queued", "finished"], ncol=2, fontsize=5.4, frameon=False,
               loc="upper center", bbox_to_anchor=(0.5, -0.01), handlelength=1.0, columnspacing=0.8)
-    fig.tight_layout(pad=0.2)
-    fig.savefig(out / "fig_status.pdf"); plt.close(fig)
+    fig.tight_layout(pad=0.5)
+    fig.savefig(out / "fig_status.pdf", bbox_inches="tight", pad_inches=0.04); plt.close(fig)
     return counts
 
 
@@ -172,11 +188,11 @@ def fes_grid(d: dict, targets: list[str], out: Path, name: str, width: float) ->
     return meta
 
 
-def fig_composite(d: dict, comp: dict, out: Path) -> dict:
+def fig_composite(d: dict, comp: dict, out: Path, show: list[tuple[str, str]] | None = None,
+                  targets: list[str] | None = None) -> dict:
     cc = comp.get("cells") or {}
-    show = [("chignolin", "composite_metad"), ("1a9u", "composite_metad"), ("PF0708", "composite_metad"),
-            ("TM_1701", "composite_explore"), ("mdfA", "composite_explore"), ("ptsG", "composite_metad")]
-    show = [(t, m) for t, m in show if m in cc.get(t, {})]
+    show = [(t, m) for t, m in (show or COMPOSITE_SHOW) if m in cc.get(t, {})]
+    targets = targets or BOLTZ + OF3P
     fig = plt.figure(figsize=(6.75, 3.4))
     gs = fig.add_gridspec(2, 6, height_ratios=[1.0, 1.05], hspace=0.62, wspace=0.42)
     for k, (t, m) in enumerate(show[:6]):
@@ -223,7 +239,7 @@ def fig_composite(d: dict, comp: dict, out: Path) -> dict:
     fig.subplots_adjust(left=0.06, right=0.84, top=0.86, bottom=0.07)
     fig.savefig(out / "fig_composite.pdf", dpi=300); plt.close(fig)
     rows = {}
-    for t in BOLTZ + OF3P:
+    for t in targets:
         for m in ("composite_metad", "composite_explore"):
             r = cc.get(t, {}).get(m)
             if not r:
@@ -358,9 +374,9 @@ def tab_full(meta: dict, out: Path) -> None:
     (out / "tab_full.tex").write_text("\n".join(lines) + "\n")
 
 
-def fig_temperature(rungs: dict, out: Path) -> dict:
+def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> dict:
     """Thermometer temperature of each rung, and the AMARO configurational temperature by band of rungs."""
-    cells = rungs.get("cells") or {}
+    cells = {t: ms for t, ms in (rungs.get("cells") or {}).items() if t not in exclude}
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.75, 3.3), gridspec_kw={"wspace": 0.32})
     rep = (cells.get("mek1") or {}).get("composite_explore") or next(iter(next(iter(cells.values())).values()))
     th = rep["therm"]
@@ -377,7 +393,9 @@ def fig_temperature(rungs: dict, out: Path) -> dict:
     ax1.set_xlabel("rung", fontsize=6); ax1.set_ylabel("$T/T_0$", fontsize=6)
     ax1.set_title("MAP2K1 Composite Explore: temperature of each rung", fontsize=6.2)
     ax1.tick_params(labelsize=5.5); ax1.legend(fontsize=5, frameon=False, loc="upper left")
-    names = {"chignolin": "chignolin", "mek1": "MAP2K1", "1a9u": "1a9u", "kinase": "Src DFG", "cryptic": "EF-Tu", "PF0708": "PF0708", "rnp_8a3a_kyr": "8a3a/KYR"}
+    names = {"chignolin": "chignolin", "mek1": "MAP2K1", "1a9u": "1a9u", "kinase": "Src", "cryptic": "EF-Tu", "PF0708": "PF0708",
+             "rnp_8a3a_kyr": "8a3a/KYR", "rnp_8c3u_t9c": "8c3u/T9C", "rnp_8cjg_uv3": "8cjg/UV3",
+             "p38_gg5": "p38+4-FPP", "p38_sb2_gg5": "p38+SB2+4-FPP", "p38_apo": "p38 apo"}
     tcols = plt.get_cmap("tab20").colors
     tcol = {t: matplotlib.colors.to_hex(tcols[(2 * i) % 20 + (i // 10)]) for i, t in enumerate(cells)}
     rows, k = [], 0
@@ -418,7 +436,7 @@ def fig_temperature(rungs: dict, out: Path) -> dict:
 
 def tab_temperature(meta: dict, out: Path) -> None:
     lines = [r"\begin{tabular}{@{}lrrrr@{}}", r"\toprule",
-             r"Cell & $T/T_0$ hottest (target / meas.) & AMARO, rung 0 (K) & AMARO, hottest band (K) \\", r"\midrule"]
+             r"Cell & $T/T_0$ hottest (target / meas.) & AMARO, replica 0 (K) & AMARO, hottest band (K) \\", r"\midrule"]
     lines[0] = r"\begin{tabular}{@{}lccc@{}}"
     for r in meta["rows"]:
         tt = "--" if r["T_hot_target"] is None else f"{r['T_hot_target']:.2f} / {r['T_hot_shell']:.2f}"
@@ -457,7 +475,7 @@ def tab_composite(rows: dict, out: Path) -> None:
         m, x = f"{v:.1e}".split("e")
         return f"${m}\\times10^{{{int(x)}}}$"
     lines = [r"\begin{tabular}{@{}llrrrrr@{}}", r"\toprule",
-             r"Target & Cell & Rungs & Round & r0 & SNIS, all & MBAR, all \\", r"\midrule"]
+             r"Target & Cell & Replicas & Round & r0 & SNIS, all & MBAR, all \\", r"\midrule"]
     for key, r in rows.items():
         t, m = key.split("/")
         lines.append(f"{TNAME[t]} & {MNAME[m].replace('Composite ', '')} & {r['n_rungs']} & {r['round']:,} & "
@@ -698,6 +716,12 @@ def main() -> None:
                     help="convergence_basins.py output (fig_convergence.pdf, tab_convergence.tex)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--preview", action="store_true", help="also write a PNG next to every PDF")
+    ap.add_argument("--boltz-only", action="store_true",
+                    help="leave out the OpenFold3p/ConforNet targets (a separate study): status rows are the Boltz-2 "
+                         "matrix and added targets, composite panels and rows Boltz-2 cells only")
+    ap.add_argument("--appendix-only", action="store_true",
+                    help="write only fig_status, fig_composite, fig_temperature, tab_composite, tab_temperature "
+                         "and numbers.json")
     a = ap.parse_args()
     if a.preview:
         from matplotlib.figure import Figure
@@ -715,10 +739,26 @@ def main() -> None:
         d["basins"] = json.loads(a.basins.read_text())
     comp = d.get("fes_comp") or json.loads((a.build / "composite_fes.json").read_text())
     a.out.mkdir(parents=True, exist_ok=True)
-    nums = {"snapshot": d["snapshot"], "status": fig_status(d, a.out)}
+    if a.boltz_only:
+        targets = BOLTZ + ADDED
+        nums = {"snapshot": d["snapshot"], "status": fig_status(d, a.out, rows=targets)}
+        nums["composite"] = fig_composite(d, comp, a.out, show=COMPOSITE_SHOW_BOLTZ, targets=targets)
+    else:
+        nums = {"snapshot": d["snapshot"], "status": fig_status(d, a.out)}
+        nums["composite"] = fig_composite(d, comp, a.out)
+    if a.appendix_only:
+        rungs_path = a.build / "fes_rungs.json"
+        if rungs_path.is_file():
+            exclude = tuple(OF3P) if a.boltz_only else ()
+            nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out, exclude=exclude)
+            tab_temperature(nums["temperature"], a.out)
+        tab_composite(nums["composite"]["rows"], a.out)
+        (a.out / "numbers.json").write_text(json.dumps(nums, indent=1, default=str))
+        print("wrote", sorted(p.name for p in a.out.glob("fig_*.pdf")), "tab_composite.tex tab_temperature.tex numbers.json")
+        return
     nums["boltz"] = fes_grid(d, BOLTZ, a.out, "fig_boltz_fes.pdf", 6.75)
-    nums["confornet"] = fes_grid(d, OF3P, a.out, "fig_confornet_fes.pdf", 6.75)
-    nums["composite"] = fig_composite(d, comp, a.out)
+    if not a.boltz_only:
+        nums["confornet"] = fes_grid(d, OF3P, a.out, "fig_confornet_fes.pdf", 6.75)
     nums["basins"] = fig_basins(d, a.images, a.out)
     if a.convergence.is_dir() and any(a.convergence.glob("*.json")):
         nums["convergence"] = fig_convergence(a.convergence, a.out)

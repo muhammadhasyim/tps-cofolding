@@ -132,6 +132,60 @@ def _mt_kbt(comp: Any, u: torch.Tensor) -> torch.Tensor:
     return -(lse - math.log(float(mt.delta_f_size)))  # V/kBT = -(lse - log n)
 
 
+def rung_reduced_potentials(
+    state_pt: Path,
+    rows: list[Any],
+    cv_all: np.ndarray,
+    rid: np.ndarray,
+    ladder: dict[int, dict[str, Any]],
+    scale: np.ndarray,
+    *,
+    device: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    """``u_kn`` of every sample in every rung state, with each rung's checkpointed (final) bank.
+
+    ``u_kn[k] = log W_k + a_k (beta V_kernel,k + beta V_mt,k)``: rung ``k``'s
+    path weight, its own kernel bank and its multithermal OPES-Expanded bias
+    on the sample's surrogate ``u = -log W`` at the rung's ``(gamma, c)``, all
+    as they stand in ``state_pt``. Also returns each sample's own-rung
+    ``log W`` and ``beta V`` and the bias CV names. ``rows``, ``cv_all`` and
+    ``rid`` describe the same samples; the ladder covers rungs
+    ``0..rid.max()``.
+    """
+    n = len(rows)
+    n_rungs = int(rid.max()) + 1
+    comps = _load_composites(state_pt, device)
+    if sorted(comps) != list(range(n_rungs)):
+        raise ValueError(f"checkpoint has composite biases for rungs {sorted(comps)[:5]}.., expected 0..{n_rungs - 1}")
+    ndim = int(comps[0].main_ndim)
+    bias_names = list(comps[0].cv_names)
+    sums = {
+        k: torch.as_tensor(np.array([getattr(r, f) or 0.0 for r in rows], dtype=np.float64))
+        for k, f in (("e", "path_eps_quadratic"), ("l", "path_score_linear"), ("q", "path_score_quadratic"), ("d", "path_noise_dof"))
+    }
+    cvk = torch.as_tensor(cv_all[:, :ndim])
+    u_kn = np.empty((n_rungs, n), dtype=np.float64)
+    own_logw = np.empty(n, dtype=np.float64)
+    own_v = np.empty(n, dtype=np.float64)
+    for k in range(n_rungs):
+        comp = comps[k]
+        g = torch.tensor(float(ladder[k].get("gamma", 1.0)), dtype=torch.float64)
+        c = torch.tensor(float(ladder[k].get("c", 1.0)), dtype=torch.float64)
+        logw = joint_tempering_log_weight_from_sum_tensors(sums["e"], sums["l"], sums["q"], sums["d"], score_scale=g, noise_scale=c)
+        parts = [comp.kernel.evaluate_batch(cvk[s:s + 16384]).detach().to("cpu", torch.float64) for s in range(0, n, 16384)]
+        v_kern = torch.cat(parts) / float(comp.kbt)
+        gs = torch.tensor(float(comp.score_scale), dtype=torch.float64)
+        cs = torch.tensor(float(comp.noise_scale), dtype=torch.float64)
+        u_surr = -joint_tempering_log_weight_from_sum_tensors(sums["e"], sums["l"], sums["q"], sums["d"], score_scale=gs, noise_scale=cs)
+        v = (v_kern + _mt_kbt(comp, u_surr)).numpy()
+        u_kn[k] = logw.numpy() + scale[k] * v
+        mine = rid == k
+        own_logw[mine] = logw.numpy()[mine]
+        own_v[mine] = v[mine]
+    del comps
+    return u_kn, own_logw, own_v, bias_names
+
+
 def replay(cell_ckpt: Path, *, wanted: list[str], burnin: float, device: str, log: Callable[[str], None]) -> dict[str, Any]:
     """Everything that depends on the checkpoint only: weights per sample, per stop."""
     from scripts.progress_report.fes2d import _axes
@@ -161,35 +215,9 @@ def replay(cell_ckpt: Path, *, wanted: list[str], burnin: float, device: str, lo
 
     # Replay every rung's own bias at every sample.
     t1 = time.time()
-    comps = _load_composites(cell_ckpt / "rank_000" / "state.pt", device)
-    if sorted(comps) != list(range(n_rungs)):
-        raise ValueError(f"checkpoint has composite biases for rungs {sorted(comps)[:5]}.., expected 0..{n_rungs - 1}")
-    ndim = int(comps[0].main_ndim)
-    bias_names = list(comps[0].cv_names)
-    sums = {
-        k: torch.as_tensor(np.array([getattr(r, f) or 0.0 for r in rows], dtype=np.float64))
-        for k, f in (("e", "path_eps_quadratic"), ("l", "path_score_linear"), ("q", "path_score_quadratic"), ("d", "path_noise_dof"))
-    }
-    cvk = torch.as_tensor(cv_all[:, :ndim])
-    u_kn = np.empty((n_rungs, n), dtype=np.float64)
-    own_logw = np.empty(n, dtype=np.float64)
-    own_v = np.empty(n, dtype=np.float64)
-    for k in range(n_rungs):
-        comp = comps[k]
-        g = torch.tensor(float(ladder[k].get("gamma", 1.0)), dtype=torch.float64)
-        c = torch.tensor(float(ladder[k].get("c", 1.0)), dtype=torch.float64)
-        logw = joint_tempering_log_weight_from_sum_tensors(sums["e"], sums["l"], sums["q"], sums["d"], score_scale=g, noise_scale=c)
-        parts = [comp.kernel.evaluate_batch(cvk[s:s + 16384]).detach().to("cpu", torch.float64) for s in range(0, n, 16384)]
-        v_kern = torch.cat(parts) / float(comp.kbt)
-        gs = torch.tensor(float(comp.score_scale), dtype=torch.float64)
-        cs = torch.tensor(float(comp.noise_scale), dtype=torch.float64)
-        u_surr = -joint_tempering_log_weight_from_sum_tensors(sums["e"], sums["l"], sums["q"], sums["d"], score_scale=gs, noise_scale=cs)
-        v = (v_kern + _mt_kbt(comp, u_surr)).numpy()
-        u_kn[k] = logw.numpy() + scale[k] * v
-        mine = rid == k
-        own_logw[mine] = logw.numpy()[mine]
-        own_v[mine] = v[mine]
-    del comps
+    u_kn, own_logw, own_v, bias_names = rung_reduced_potentials(
+        cell_ckpt / "rank_000" / "state.pt", rows, cv_all, rid, ladder, scale, device=device,
+    )
     log(f"    bias replay of {n_rungs} rungs on {device} ({time.time() - t1:.0f}s)")
 
     # SNIS STATE heights (composite_reference_log_weights): checkpointed bias, recorded log W if present.

@@ -74,8 +74,23 @@ def _campaign_cv_names(yaml_path: Path) -> list[str]:
     return [str(n) for n in (fes.get("cv_names") or fes.get("dump_cvs") or [])]
 
 
-def load(cell_dir: Path, target: str, method: str) -> dict[str, Any] | None:
-    """Weighted CV samples of a cell from its newest CV dump, or None when it has no usable dump."""
+def load(cell_dir: Path, target: str, method: str, estimator: str = "snis",
+         normalization: str = "pooled", bias_timing: str | None = None) -> dict[str, Any] | None:
+    """Weighted CV samples of a cell from its newest CV dump, or None when it has no usable dump.
+
+    ``estimator`` (``snis`` | ``mbar``) and ``normalization`` (``pooled`` |
+    ``per_walker``) are described in :mod:`scripts.progress_report.mbar_weights`;
+    ``snis`` / ``pooled`` with ``bias_timing="post"`` goes through the original code. Any other
+    choice adds ``estimator_used``, ``normalization_used``, ``estimator_info``
+    and ``f_se_fn`` (``(ex, ey) -> per-bin standard errors``) to the result. ``bias_timing`` (``post`` |
+    ``pre``, default ``mbar_weights.DEFAULT_BIAS_TIMING``) picks the bias a sample is reweighted with: the
+    dump's (after its round's deposit) or the one it was drawn under (``mbar_weights.pre_deposit_rows``).
+    """
+    from scripts.progress_report import mbar_weights
+
+    timing = mbar_weights.DEFAULT_BIAS_TIMING if bias_timing is None else bias_timing
+    if not mbar_weights.uses_todays_code(estimator, normalization, timing):
+        return _load_alt(cell_dir, target, method, estimator, normalization, timing)
     dump_path = _newest_cv_dump_json(cell_dir) if cell_dir.is_dir() else None
     if dump_path is None:
         return None
@@ -126,6 +141,107 @@ def load(cell_dir: Path, target: str, method: str) -> dict[str, Any] | None:
         "names": stored if len(stored) == cv_all.shape[1] else [],
         "dump": str(dump_path),
         "mtime": dump_path.stat().st_mtime,
+    }
+
+
+def _hist_bin(x: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    """Bin of each value as ``np.histogram`` assigns it (last edge inclusive), ``-1`` outside."""
+    nb = len(edges) - 1
+    i = np.searchsorted(edges, x, side="right") - 1
+    i[x == edges[-1]] = nb - 1
+    i[~np.isfinite(x) | (x < edges[0]) | (x > edges[-1])] = -1
+    return i
+
+
+def _load_alt(cell_dir: Path, target: str, method: str, estimator: str, normalization: str,
+              bias_timing: str = "post") -> dict[str, Any] | None:
+    """``load`` under a non-default estimator or normalisation (``mbar_weights.alt_weights``)."""
+    from scripts.progress_report import mbar_weights
+    from tps_cofolding.evaluation.tps.oneopes_fes import _post_burnin_indices
+
+    dump_path = _newest_cv_dump_json(cell_dir) if cell_dir.is_dir() else None
+    if dump_path is None:
+        return None
+    p4 = _shoot_fes()
+    yaml_path = campaign_yaml_for(target, method)
+    spec = fes_spec_from_campaign(yaml_path)
+    dump = json.loads(dump_path.read_text(encoding="utf-8"))
+    stored = [str(n) for n in (dump.get("stored_cv_names") or dump.get("dump_cvs") or [])]
+    ix, iy, cv_x, cv_y = (
+        _axes(stored, _campaign_cv_names(yaml_path)) if len(stored) >= 2 else (spec.ix, spec.iy, spec.cv_x, spec.cv_y)
+    )
+    rows = filter_replica_samples(dump.get("samples") or [])
+    if method in COMPOSITE_METHODS and estimator == "snis":
+        per_group = str(dump.get("bias_sharing", "")).lower() == "per_group"
+        cap = 0 if per_group else DEFAULT_COMPOSITE_REPLICA_IDX_MAX
+        rows = p4.keep_replicas_upto(rows, max_idx=cap)
+    if not rows:
+        return None
+    scales = p4.bias_scale_by_replica(dump) or None
+    rows_w, timing = (mbar_weights.pre_deposit_rows(rows, dump_path) if bias_timing == "pre"
+                      else (rows, {"bias_timing_used": "post"}))
+    raw = reweight_log_weights_pooled(
+        rows_w, burnin_fraction=0.0, kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+        tempering_mode=dump.get("tempering_mode"), bias_scale_by_replica=scales,
+    )
+    del rows_w
+    cv_all = np.array([r.cv for r in rows], dtype=np.float64)
+    cv = cv_all[:, [ix, iy]]
+    keep = np.zeros(len(rows), dtype=bool)
+    keep[_post_burnin_indices(rows, burnin_fraction=float(spec.burnin))] = True  # each rung's own cut
+    keep &= np.isfinite(cv).all(1)
+    cw = mbar_weights.alt_weights(
+        rows, method=method, dump=dump, dump_path=dump_path, cell_dir=cell_dir, keep=keep, snis_raw=raw,
+        estimator=estimator, normalization=normalization, bias_scale_by_replica=scales,
+        log=lambda s: print(s, flush=True),
+    )
+    cw.info["bias_timing"] = timing
+    logw = cw.log_w
+    step = np.array([r.mc_step for r in rows], dtype=np.int64)
+    ok = np.isfinite(logw) & np.isfinite(cv).all(1)
+    if ok.sum() < 50:
+        return None
+    w = np.exp(logw[ok] - logw[ok].max())
+
+    def f_se_fn(ex: np.ndarray, ey: np.ndarray) -> dict[str, Any]:
+        """Per-bin standard errors of the displayed ``F - F_min`` on the bins ``ex`` x ``ey`` (page layout)."""
+        bx, by = _hist_bin(cv[ok, 0], ex), _hist_bin(cv[ok, 1], ey)
+        nby = len(ey) - 1
+        flat = np.where((bx >= 0) & (by >= 0), bx * nby + by, -1)
+        e = cw.bin_errors(ok, flat, (len(ex) - 1) * nby)
+        kind = "mbar_asymptotic" if "se_rel_analytic" in e else "between_walker"
+        se = e.get("se_rel_analytic", e.get("se_rel_walker"))
+        out: dict[str, Any] = {"f_se_kind": kind}
+        if se is not None:
+            g = np.asarray(se).reshape(len(ex) - 1, nby)
+            out["f_se"] = [[None if not np.isfinite(v) else round(float(v), 2) for v in g[:, j]] for j in range(nby)]
+        if kind == "mbar_asymptotic" and e.get("se_rel_walker") is not None:
+            g = np.asarray(e["se_rel_walker"]).reshape(len(ex) - 1, nby)
+            out["f_se_walker"] = [[None if not np.isfinite(v) else round(float(v), 2) for v in g[:, j]] for j in range(nby)]
+        return out
+
+    return {
+        "cv": cv[ok],
+        "w": w,
+        "step": step[ok],
+        "rep": np.array([r.replica_idx for r in rows], dtype=np.int64)[ok],
+        "walker": np.array([r.walker_idx for r in rows], dtype=np.int64)[ok],
+        "round": int(step.max()),
+        "n": int(ok.sum()),
+        "ess": float(w.sum() ** 2 / (w @ w) / w.size),
+        "cv_x": cv_x,
+        "cv_y": cv_y,
+        "cv_all": cv_all[ok] if len(stored) == cv_all.shape[1] else None,
+        "names": stored if len(stored) == cv_all.shape[1] else [],
+        "dump": str(dump_path),
+        "mtime": dump_path.stat().st_mtime,
+        "estimator_used": cw.estimator_used,
+        "normalization_used": cw.normalization_used,
+        "estimator_info": cw.info,
+        "f_se_fn": f_se_fn,
+        "weights": cw,  # the CellWeights behind w (rows: the dump's samples, selection: ok)
+        "ok": ok,
+        "bias_timing_used": timing.get("bias_timing_used"),
     }
 
 
@@ -250,12 +366,22 @@ def compute(
     run_sets: list[RunSet],
     log: Callable[[str], None] = lambda s: print(s, flush=True),
     pairs_out: dict[str, Any] | None = None,
+    estimator: str = "snis",
+    normalization: str = "pooled",
+    bias_timing: str | None = None,
 ) -> dict[str, Any]:
     """Per target: the shared and full-extent views and each cell's surfaces.
 
     ``pairs_out``, when given, receives every pair of stored CVs per target and set (``pair_surfaces``),
-    for the page's free choice of axes.
+    for the page's free choice of axes. A non-default ``estimator`` / ``normalization`` (see ``load``)
+    also records them per cell with the per-bin standard error of the default view's ``f`` (``f_se``).
     """
+    from scripts.progress_report import mbar_weights
+
+    alt = not mbar_weights.is_default(estimator, normalization)
+    load_kw: dict[str, Any] = {"estimator": estimator, "normalization": normalization} if alt else {}
+    if bias_timing is not None:
+        load_kw["bias_timing"] = bias_timing
     result: dict[str, Any] = {}
     for target in TARGETS:
         cells: dict = {}
@@ -264,7 +390,7 @@ def compute(
                 best = None
                 for cdir, root in rs.cell_dirs(repo_root, target, method):
                     try:
-                        got = load(cdir, target, method)
+                        got = load(cdir, target, method, **load_kw)
                     except Exception as exc:  # noqa: BLE001
                         log(f"skip {root}/{target}/{method}: {type(exc).__name__}: {exc}")
                         got = None
@@ -307,6 +433,16 @@ def compute(
                 **surface(c["cv"], c["w"], *bins[set_key], CAP),
                 "full": surface(c["cv"], c["w"], *bins_full[set_key], np.inf),
             }
+            if alt:
+                cell_entry = entry["cells"][set_key][method]
+                cell_entry["estimator_used"] = c["estimator_used"]
+                cell_entry["normalization_used"] = c["normalization_used"]
+                try:
+                    cell_entry.update(c["f_se_fn"](*bins[set_key]))
+                except Exception as exc:  # noqa: BLE001 - an error bar must not cost the surface
+                    log(f"no f_se for {set_key}/{target}/{method}: {type(exc).__name__}: {exc}")
+            for heavy in ("f_se_fn", "weights"):  # the state tables are large; the surfaces are done
+                c.pop(heavy, None)
         result[target] = entry
         if pairs_out is not None:
             for rs in run_sets:

@@ -21,7 +21,10 @@ The reference is i.i.d. sampling, whose weights are exact, from half of its walk
 own samples. Where a cell's Slurm logs are missing (the ligand-free p38α cells ran as wrap steps), its round
 times are those of the same method on p38α with 4-FPP, the same protein.
 
-    pixi run python -m scripts.progress_report.convergence_agnostic [--targets mek1 ...]
+    pixi run python -m scripts.progress_report.convergence_agnostic [--targets mek1 ...] [--out DIR] [--mbar-opes]
+
+``--mbar-opes`` weighs an OPES cell whose bias still moved after burn-in by epoch MBAR (the paper's estimator; a cell
+whose bias froze before burn-in already has its MBAR weights under SNIS), and every other cell as before.
 """
 from __future__ import annotations
 
@@ -84,9 +87,22 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="*", default=list(TARGETS))
+    ap.add_argument("--out", type=Path, default=OUT, help=f"output directory (default {OUT})")
+    ap.add_argument("--mbar-opes", action="store_true",
+                    help="epoch MBAR for OPES cells whose bias moved after burn-in (the paper's estimator)")
+    ap.add_argument("--log-dirs", nargs="*", type=Path, default=None,
+                    help="Slurm log directories for the round times (default: the repository's logs/slurm)")
+    from scripts.progress_report.mbar_weights import add_estimator_args, estimator_kwargs
+    from tps_cofolding.evaluation.tps.epoch_mbar import ReplayMismatchError
+
+    add_estimator_args(ap)
     args = ap.parse_args()
+    if args.log_dirs:
+        cb.LOG_DIRS[:] = args.log_dirs
+    est_kw = estimator_kwargs(args)
+    out = args.out
     S = json.loads(SEL.read_text())
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     index = cb._log_index()
     cb.FACTORS.update(cb.gpu_factors(index))
     summary = {}
@@ -96,7 +112,14 @@ def main() -> None:
         rows, secs = {}, {}
         for m in METHODS:
             cell = CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])
-            d = cb.load_rows(t, m, cell)
+            kw = cb.paper_estimator(t, m, cell, est_kw, args.mbar_opes)
+            try:
+                d = cb.load_rows(t, m, cell, **kw)
+            except ReplayMismatchError as e:
+                print(f"{t:12s} {m:18s} epoch replay failed ({e}); SNIS with the bias before each draw", flush=True)
+                d = cb.load_rows(t, m, cell, **est_kw)
+                if d is not None:
+                    d["replay_failed"] = str(e)
             if d is None:
                 continue
             _lab, flat = cb.basin_of(d["cv"], d["names"], T)
@@ -157,10 +180,11 @@ def main() -> None:
         it = secs["iid"]
         u = float(np.median(list(it.values()))) / 3600.0 if it else float("nan")
         doc = {"target": t, "n_support": n_support, "n_support_T": n_support_T, "n_resolved": int(omega.sum()),
-               "iid_round_gpu_h": u, "cells": {}}
+               "iid_round_gpu_h": u, "cells": {}, **est_kw, "mbar_opes": bool(args.mbar_opes)}
         for m, d in rows.items():
             sel = np.ones(len(d["step"]), dtype=bool) if m != "iid" else ~even
             step, ridx, raw, flat, fine = d["step"][sel], d["ridx"][sel], d["raw"][sel], d["flat"][sel], d["fine"][sel]
+            usable = (d["valid"] if "reweight_at" in d else np.isfinite(d["raw"]))[sel]
             r_max = int(step.max())
             rounds = np.unique(np.geomspace(3, r_max, N_POINTS).astype(int))
             first = np.full(nb * nb, np.iinfo(np.int64).max)
@@ -175,12 +199,18 @@ def main() -> None:
                 cov.append(float((first[support] <= r).mean()))
                 for thr, s in supports.items():
                     cov_T[str(thr)].append(float((first[s] <= r).mean()) if s.any() else None)
-                keep = cb.burnin_mask(step, ridx, int(r), d["burnin"]) & np.isfinite(raw)
+                keep = cb.burnin_mask(step, ridx, int(r), d["burnin"]) & usable
                 if keep.sum() < 50:
                     js.append(None)
                     err.append(None)
                     continue
-                w = np.exp(raw[keep] - raw[keep].max())
+                if "reweight_at" in d:  # non-default estimator: the weights of this selection (MBAR re-solved)
+                    full = np.zeros(len(d["step"]), dtype=bool)
+                    full[np.flatnonzero(sel)[keep]] = True
+                    lw = d["reweight_at"](full)
+                    w = np.exp(lw - lw.max())
+                else:
+                    w = np.exp(raw[keep] - raw[keep].max())
                 fk = flat[keep]
                 h = np.bincount(fk[fk >= 0], weights=w[fk >= 0], minlength=nb * nb).reshape(nb, nb)
                 js.append(js_bits(smooth(h), p_ref))
@@ -197,14 +227,16 @@ def main() -> None:
             doc["cells"][m] = {"rounds": rounds.tolist(), "gpu_h": gh.tolist(), "x": x, "coverage": cov, "coverage_T": cov_T,
                                "js": js, "err": err,
                                "cell": str(CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])),
-                               "time_proxy": t in TIME_PROXY}
+                               "time_proxy": t in TIME_PROXY, "dump": str(d["dump"]),
+                               "estimator_used": d.get("estimator_used", "snis"),
+                               "replay_failed": d.get("replay_failed")}
             print(f"{t:12s} {m:18s} R {r_max:6d} x_end {x[-1] if x[-1] is not None else float('nan'):8.0f} "
                   f"coverage {cov[-1]:.2f} JS {js[-1] if js[-1] is not None else float('nan'):.4f} "
                   f"err {err[-1] if err[-1] is not None else float('nan'):.2f} kBT (resolved bins {int(omega.sum())})", flush=True)
-        (OUT / f"{t}.json").write_text(json.dumps(doc))
+        (out / f"{t}.json").write_text(json.dumps(doc))
         summary[t] = {m: {"x_end": c["x"][-1], "coverage_end": c["coverage"][-1], "js_end": c["js"][-1], "err_end": c["err"][-1]}
                       for m, c in doc["cells"].items()}
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=1))
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
 
 
 if __name__ == "__main__":

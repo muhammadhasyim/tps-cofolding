@@ -304,8 +304,8 @@ def study_texts(
         s3text.append(
             "8cjg biases the paper's headline score, pocket coverage times shape-aligned SuCOS, computed exactly on each walker's ligand, against RMSD. "
             "Its reference set is four FAD and NADP systems: on the crystal pose the shape-aligned SuCOS to them is 0.41 to 0.42 and the pocket coverage "
-            "0 (FAD) or 0.18 (NADP), so the crystal pose itself scores at most 0.08 on this axis; a walker scores higher only by moving the ligand "
-            "toward the cofactor site."
+            "0 (FAD) or 0.18 (NADP), so the crystal pose itself scores 0.08 on this axis (Runs N' Poses, with its own pocket alignment: 0). "
+            "Walkers near the crystal pose score 0.09 to 0.14, mostly because their 6 Å pocket aligns a few more residues to the NADP pocket."
         )
     return s2text, s3text, range_txt
 
