@@ -299,7 +299,8 @@ def build(
     try:
         from scripts.progress_report import result_blocks
 
-        data["agnostic"] = result_blocks.agnostic()
+        # pinned: paper_results.AGN now names frontier_absolute (absolute axes, key "error"), which this block does not read
+        data["agnostic"] = result_blocks.agnostic(CODE_ROOT / "outputs/analysis/convergence_agnostic")
         data["cn_transfer"] = result_blocks.cn_transfer()
     except Exception as exc:  # noqa: BLE001
         log(f"results blocks skipped: {exc!r}")
