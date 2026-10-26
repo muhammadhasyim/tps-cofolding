@@ -83,6 +83,8 @@ def load_cells(t: str) -> list[dict]:
 
     cells = []
     for p in sorted((OUT / "cells").glob(f"{t}__*.npz")):
+        if p.with_name(p.stem + "_nofreeze.npz").exists():
+            continue  # use the matched occupancy-freeze-off rerun
         z = np.load(p, allow_pickle=False)
         names = [str(n) for n in z["names"]]
         cx, cy = str(z["cv_x"]), str(z["cv_y"])

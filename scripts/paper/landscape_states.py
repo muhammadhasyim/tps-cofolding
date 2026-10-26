@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
@@ -39,7 +40,15 @@ def cache_cell(target: str, method: str) -> Path | None:
 
     path = OUT / "cells" / f"{target}__{method}.npz"
     if path.is_file():
-        return path
+        snapshot = os.environ.get("TPS_FES_SNAPSHOT")
+        if not snapshot:
+            return path
+        root = "ablation_5x11_af3_nofreeze" if method.endswith("_nofreeze") else "ablation_5x11_af3"
+        base_method = method.removesuffix("_nofreeze")
+        rec = json.loads(Path(snapshot).read_text())["cells"].get(str((REPO / "outputs" / root / target / base_method).resolve()))
+        with np.load(path) as old:
+            if rec and int(old["step"].max()) == rec["dump_step"]:
+                return path
     base, cell = method, None
     if method.endswith("_nofreeze"):
         base, cell = method[: -len("_nofreeze")], NOFREEZE / target / method[: -len("_nofreeze")]
@@ -87,6 +96,8 @@ def main() -> None:
             cache_rnp(t)
         elif a.stage == "cache":
             for m in METHODS + EXTRA.get(t, ()):
+                if f"{m}_nofreeze" in EXTRA.get(t, ()):
+                    continue  # the paper replaced the prematurely frozen OPES cells
                 try:
                     cache_cell(t, m)
                 except Exception as exc:  # noqa: BLE001 - a missing dump must not stop the others
@@ -101,6 +112,8 @@ def main() -> None:
             for view, pre in (("full", ""), ("core", "_core")):
                 analyze(t, tag=f"{pre}_pooled", view=view)
                 for p in sorted((OUT / "cells").glob(f"{t}__*.npz")):
+                    if p.with_name(p.stem + "_nofreeze.npz").exists():
+                        continue
                     m = p.stem.split("__", 1)[1]
                     if m == "iid":
                         analyze(t, only=("iid",), tag=f"{pre}_m_iid", min_ess=0.3, min_state_ess=3.0, view=view)

@@ -79,8 +79,10 @@ def _load(cell_dir: Path, name: str) -> dict[str, Any] | None:
     rows = p4.keep_replicas_upto(rows, max_idx=cap)
     if not rows:
         return None
+    from scripts.progress_report.mbar_weights import pre_deposit_rows
+    rows_pre, timing = pre_deposit_rows(rows, dump_path)
     logw = base.reweight_log_weights_pooled(
-        rows, burnin_fraction=float(spec.burnin), kbt0=p4.KBT, policy=p4.SNIS_POLICY,
+        rows_pre, burnin_fraction=float(spec.burnin), kbt0=p4.KBT, policy=p4.SNIS_POLICY,
         tempering_mode=dump.get("tempering_mode"), bias_scale_by_replica=p4.bias_scale_by_replica(dump) or None,
     )
     cv = np.array([r.cv for r in rows], dtype=np.float64)[:, [ix, iy]]

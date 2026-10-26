@@ -197,6 +197,10 @@ def route_path(D: dict) -> dict:
 
 
 def energetics_along(t: str, D: dict, path: dict) -> dict | None:
+    if t.startswith("rnp_"):
+        from scripts.paper.rnp_energetics import profile
+
+        return profile(t, D, path)
     from scripts.progress_report import paper_target_panels as ptp
 
     doc, S = D["doc"], D["S"]
@@ -273,8 +277,9 @@ def mark_info(D: dict, k: str) -> tuple[str, str, str]:
     if m["kind"] == "ts":
         ts = min(e["transition_states"], key=lambda r: np.hypot(r["xy"][0] - m["xy"][0], r["xy"][1] - m["xy"][1]))
         h = ts["height_above"]
-        Fs = {s_["id"]: s_["F"] for s_ in doc["states"]}
-        a, b = ts["F"] - Fs[int(e["from"])], ts["F"] - Fs[int(e["to"])]
+        # Consensus state labels can come from another method or grid scale.
+        # The analysis records each difference with a shared method and zero.
+        a, b = h[str(e["from"])], h[str(e["to"])]
         return "ts", "", rf"${ts['F']:.1f}$ ($+{a:.1f}$ / $+{b:.1f}$)"
     return "inter", "i", rf"${m['F']:.1f}$, flat land"
 
@@ -674,8 +679,12 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         ae.fill_between(path["s"], ener["q1"], ener["q3"], where=ok, color="#d9c9a0", alpha=0.7, lw=0)
         ae.plot(path["s"], ener["med"], color=ARROW, lw=1.0)
         ae.set_xlim(ap.get_xlim())
-        ae.set_ylabel(r"$\Delta U$ (kJ/mol)" if ener["kind"] == "amaro" else "repulsion (kJ/mol)",
+        energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
+                        "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
+        ae.set_ylabel(energy_label,
                       fontsize=FS["label"], labelpad=1.5)
+        if ener["kind"] == "amber_ligand_lj" and np.nanmax(np.abs(ener["q3"])) > 1e4:
+            ae.set_yscale("symlog", linthresh=100)
         ae.set_xlabel(xlabel, fontsize=FS["label"], labelpad=1.5)
         ae.tick_params(labelsize=FS["tick"], pad=1.5)
         for sp in ("top", "right"):

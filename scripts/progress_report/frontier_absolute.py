@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -55,6 +56,7 @@ THRESHOLD = 25.0
 FREEZE = next((q for q in (_REPO / "outputs/analysis/matrix_freeze_20261020/manifest.json",
                            Path("/scratch/mh7373/tps-cofolding/outputs/analysis/matrix_freeze_20261020/manifest.json"))
                if q.is_file()), _REPO / "outputs/analysis/matrix_freeze_20261020/manifest.json")
+FREEZE = Path(os.environ.get("TPS_MATRIX_FREEZE", str(FREEZE)))
 #: loader keywords for the cells the paper weights by SNIS (bias in force before each draw, pooled normalisation)
 EST_KW = {"estimator": "snis", "normalization": "pooled", "bias_timing": "pre"}
 MIN_REF = 20  # effective reference samples a support bin needs to be scored
@@ -119,8 +121,17 @@ def gather(t: str, S: dict, index) -> dict | None:
     nb = NF
     cut = frozen_rounds()
     G: dict = {"cells": {}}
+    cached = load_gathered(t) if os.environ.get("TPS_FES_SNAPSHOT") else None
     for m in METHODS:
         cell = CELL_OVERRIDE.get((t, m)) or cell_dir(t, m, T.get("archived") or [])
+        root = "ablation_5x11_af3_nofreeze" if (t, m) in CELL_OVERRIDE else "ablation_5x11_af3"
+        prior = (cached or {}).get("cells", {}).get(m)
+        if prior and prior["r_end"] == cut.get((root, t, m)):
+            G["cells"][m] = prior
+            if m == "iid":
+                G["u"] = cached["u"]
+            print(f"{t:12s} {m:18s} reused unchanged pinned round {prior['r_end']}", flush=True)
+            continue
         # the paper's estimator: epoch MBAR for an OPES cell whose bias still moved after burn-in
         kw = cb.paper_estimator(t, m, cell, EST_KW, True)
         try:

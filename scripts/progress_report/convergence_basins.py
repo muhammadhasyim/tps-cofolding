@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -433,6 +434,7 @@ def main() -> None:
     ap.add_argument("--targets", nargs="*", default=None)
     ap.add_argument("--set", default="af3")
     ap.add_argument("--selection", type=Path, default=SEL)
+    ap.add_argument("--reuse", type=Path, help="Reuse unchanged cell estimates from a prior build on the same basin map")
     ap.add_argument("--out", type=Path, default=OUT, help=f"output directory (default {OUT})")
     ap.add_argument("--mbar-opes", action="store_true",
                     help="epoch MBAR for OPES cells whose bias moved after burn-in (the paper's estimator)")
@@ -447,7 +449,8 @@ def main() -> None:
     est_kw = estimator_kwargs(args)
     sel = json.loads(args.selection.read_text())
     rs = [r for r in load_run_sets() if r.key == args.set][0]
-    roots = [Path(r) if Path(r).is_absolute() else _REPO / r for r in rs.ablation_roots] + [Path(a) for a in ARCHIVE_ROOTS]
+    snapshot_path = os.environ.get("TPS_FES_SNAPSHOT")
+    pinned_cells = json.loads(Path(snapshot_path).read_text())["cells"] if snapshot_path else None
     index = _log_index()
     FACTORS.update(gpu_factors(index))
     out = args.out
@@ -458,14 +461,24 @@ def main() -> None:
             continue
         print(f"== {t}: {len(T['basins'])} basins on {T['cv_x']} / {T['cv_y']}", flush=True)
         cells = {}
+        prior_path = args.reuse / f"{t}.json" if args.reuse else None
+        previous = json.loads(prior_path.read_text()) if prior_path and prior_path.exists() else {}
         for m in METHODS:
             best = None
-            for root in roots:
-                cell = root / t / m
+            configured = [p for p, _label in rs.cell_dirs(_REPO, t, m)]
+            candidates = configured if rs.cell_overrides.get(f"{t}/{m}") else configured + [Path(a) / t / m for a in ARCHIVE_ROOTS]
+            for cell in candidates:
+                root = cell.parents[1]
                 occ = cell / "occupancy.json"
-                if not occ.is_file():
+                pinned = pinned_cells.get(str(cell.resolve())) if pinned_cells is not None else None
+                if pinned_cells is not None and pinned is None:
                     continue
-                r = json.loads(occ.read_text()).get("completed_round") or 0
+                if pinned:
+                    r = pinned["dump_step"]
+                elif occ.is_file():
+                    r = json.loads(occ.read_text()).get("completed_round") or 0
+                else:
+                    continue
                 if best is None or r > best[1]:
                     best = (cell, r, any(a in str(root) for a in ARCHIVE_ROOTS))
             if best is None:
@@ -473,7 +486,16 @@ def main() -> None:
             until = (best[0] / "occupancy.json").stat().st_mtime + 3600 if best[2] else None
             kw = paper_estimator(t, m, best[0], est_kw, args.mbar_opes)
             try:
-                res = analyse(t, m, best[0], T, index, until, **kw)
+                old = previous.get("cells", {}).get(m)
+                same = old and old["round_now"] == best[1] and Path(old["cell"]).resolve() == best[0].resolve()
+                same = same and previous.get("n_basins") == len(T["basins"]) and previous.get("cv_x") == T["cv_x"] and previous.get("cv_y") == T["cv_y"]
+                same = same and (m == "iid" or old.get("bias_timing") in ("pre", "mixed"))
+                same = same and (kw.get("estimator") != "mbar" or old.get("estimator_used") == "mbar")
+                if same:
+                    res = old
+                    print(f"   {m}: reusing unchanged pinned round {best[1]}", flush=True)
+                else:
+                    res = analyse(t, m, best[0], T, index, until, **kw)
             except ReplayMismatchError as e:
                 print(f"   {m}: epoch replay failed ({e}); SNIS with the bias before each draw", flush=True)
                 res = analyse(t, m, best[0], T, index, until, **est_kw)

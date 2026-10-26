@@ -158,7 +158,7 @@ def pick(t: str, tag: str = "") -> dict:
             log(f"{t}: {cell.name} terminal ensemble lacks {doc['cv_x']} / {doc['cv_y']}")
             continue
         xy = np.column_stack([term.col(doc["cv_x"]) * ptp.sc(doc["cv_x"]), term.col(doc["cv_y"]) * ptp.sc(doc["cv_y"])])
-        cells.append({"method": c["method"], "term": term, "xy": xy})
+        cells.append({"method": c["method"], "term": term, "xy": xy, "last_round": int(z["step"].max())})
     out_dir = OUT / "structures"
     out_dir.mkdir(parents=True, exist_ok=True)
     res = {"target": t, "reading": tag or "pooled", "r_pick_bins": R_PICK, "marks": []}
@@ -169,7 +169,7 @@ def pick(t: str, tag: str = "") -> dict:
         mbx, mby = (cbx, cby) if mk.get("scale") == "core" else (bx, by)
         for c in cells:
             d = np.hypot((c["xy"][:, 0] - mk["xy"][0]) / mbx, (c["xy"][:, 1] - mk["xy"][1]) / mby)
-            near = np.flatnonzero(d <= R_PICK)
+            near = np.flatnonzero((d <= R_PICK) & (c["term"].round <= c["last_round"]))
             cand.append((c, near, d))
         iid = next(((c, n, d) for c, n, d in cand if c["method"] == "iid" and len(n) >= MIN_IID), None)
         c, near, d = iid or max(cand, key=lambda x: len(x[1]))

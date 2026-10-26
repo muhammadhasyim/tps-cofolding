@@ -165,7 +165,10 @@ def _relaxed(cif: str, coords: np.ndarray, with_ligand: bool, scored_ligand: str
     model.delete([a for a in model.topology.atoms() if a.residue.name not in PROTEIN])
     ptop, ppos = _add_oxt(model.topology, np.array(model.positions.value_in_unit(unit.nanometer)))
     model = app.Modeller(ptop, ppos * unit.nanometer)
-    model.addHydrogens(_ff())
+    # Honour the requested platform during hydrogen placement too. OpenMM's
+    # default would otherwise select a GPU even for a CPU scoring worker.
+    plat, props = _platform(platform)
+    model.addHydrogens(_ff(), platform=plat)
     lig_in_ff = False
     lig_error = None
     n_prot_atoms = None
@@ -181,7 +184,7 @@ def _relaxed(cif: str, coords: np.ndarray, with_ligand: bool, scored_ligand: str
         except Exception as exc:  # noqa: BLE001 - fall back to the protein-only score
             lig_error = f"{type(exc).__name__}: {exc}"[:200]
             model = app.Modeller(ptop, ppos * unit.nanometer)
-            model.addHydrogens(_ff())
+            model.addHydrogens(_ff(), platform=plat)
     if not lig_in_ff:
         system = _ff().createSystem(model.topology, nonbondedMethod=app.NoCutoff, constraints=None, rigidWater=False)
     groups = {"HarmonicBondForce": 1, "HarmonicAngleForce": 2, "PeriodicTorsionForce": 3, "NonbondedForce": 4, "CMMotionRemover": 0}
@@ -194,7 +197,6 @@ def _relaxed(cif: str, coords: np.ndarray, with_ligand: bool, scored_ligand: str
     for i in heavy:  # massless particles stay where the model put them
         system.setParticleMass(i, 0.0)
     integ = mm.VerletIntegrator(0.001)
-    plat, props = _platform(platform)
     ctx = mm.Context(system, integ, plat, props)
     start = np.array(model.positions.value_in_unit(unit.nanometer))
     is_h = np.array([a.element.symbol == "H" for a in model.topology.atoms()])

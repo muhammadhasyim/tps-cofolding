@@ -79,8 +79,32 @@ def build(out: Path | None = None) -> Path:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=None, help="also write the PDF here (the paper's figures folder)")
+    ap.add_argument("--statistics-only", action="store_true", help="Refresh D-F while preserving the current toy artwork A-C")
     a = ap.parse_args()
-    print("wrote", build(a.out))
+    print("wrote", refresh_statistics(a.out) if a.statistics_only else build(a.out))
+
+
+def refresh_statistics(out: Path | None = None) -> Path:
+    """Replace only D-F of the current seven-figure paper layout, retaining vector toy panels."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        PR.plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm"})
+        PR.fig_agnostic(Path(td), letters="DEF", name="statistics.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=.78)
+        doc = pdf.open()
+        with pdf.open(PAPER_FIG / "fig_cell_sampling.pdf") as old:
+            page = doc.new_page(width=old[0].rect.width, height=old[0].rect.height)
+            page.show_pdf_page(pdf.Rect(0, 0, W_PT, 424), old, 0, clip=pdf.Rect(0, 0, W_PT, 424))
+        with pdf.open(Path(td) / "statistics.pdf") as stats:
+            page.show_pdf_page(pdf.Rect(0, 424, W_PT, H_PT), stats, 0)
+            stats.save(PAPER_FIG / "fig_cell_sampling_statistics.pdf")
+        path = OUT_DIR / "fig_cell_sampling.pdf"
+        doc.save(path, garbage=4, deflate=True)
+        doc[0].get_pixmap(dpi=160).save(str(path.with_suffix(".png")))
+        if out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            doc.save(out / path.name, garbage=4, deflate=True)
+        doc.close()
+    return path
 
 
 if __name__ == "__main__":
