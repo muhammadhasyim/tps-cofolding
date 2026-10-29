@@ -337,6 +337,8 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     fig, axs = plt.subplots(1, 3, figsize=(6.9, height), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
     info: dict = {"budget": AGN_BUDGET, "threshold": THRESHOLD, "targets": list(D), "curves": {}}
     th = _theory_curves(D, grid) if theory else None
+    meds: dict[str, np.ndarray] = {}
+    errs: dict[str, np.ndarray] = {}
     for key, ax, log in (("coverage", axs[0], False), ("error", axs[1], True)):
         for m in METHODS:
             Y = np.array([_agn_at(d["cells"][m], key, grid, log) for d in D.values() if m in d["cells"]])
@@ -346,6 +348,7 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
                 q1, med, q3 = (np.nanpercentile(Y, q, axis=0) for q in (25, 50, 75))
             ax.fill_between(grid[ok], q1[ok], q3[ok], color=MCOL[m], alpha=0.13, lw=0)
             ax.plot(grid[ok], med[ok], color=MCOL[m], lw=1.1)
+            (meds if key == "coverage" else errs)[m] = np.where(ok, med, np.nan)
             if th is not None:
                 # the theory: (a) the i.i.d. coverage law on the pooled landscape, dashed in its colour
                 # on (a) only independent generation has a prediction (the law on the pooled landscape, within 3%);
@@ -365,6 +368,18 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         ax.axvline(AGN_BUDGET, color="0.55", lw=0.5, ls=(0, (3, 2)), zorder=0)
     axs[0].set_ylim(0, 1)
     axs[0].set_ylabel("coverage of the support", fontsize=6.6)
+    if theory:
+        # one universal curve through the biased methods' shared power-law regime (30-300 round equivalents,
+        # median-curve exponents 0.46-0.61): C = a x^1/2 with a by least squares over the four biased medians;
+        # i.i.d. keeps its own dashed law, a different form (it flattens as (ln N)^{d/2})
+        xs_fit = grid[(grid >= 30) & (grid <= 300)]
+        ys = [np.interp(np.log(xs_fit), np.log(grid), np.nan_to_num(meds[m], nan=np.nan)) for m in METHODS if m != "iid"]
+        ys = np.array(ys); keep = np.isfinite(ys).all(0)
+        a_fit = float(np.exp(np.mean(np.log(ys[:, keep]) - 0.5 * np.log(xs_fit[keep]))))
+        xs_draw = np.geomspace(20, 600, 60)
+        axs[0].plot(xs_draw, a_fit * np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
+        axs[0].text(28, a_fit * np.sqrt(28) + 0.09, r"$\propto N^{1/2}$", fontsize=5.8, color="0.3", ha="left",
+                    va="bottom")  # above the curve's lower-left end, in clear space
     axs[0].set_title("exploration", fontsize=6.6, pad=2)
     axs[1].set_title("exploitation", fontsize=6.6, pad=2)
     axs[2].set_title("trade-off", fontsize=6.6, pad=2)
@@ -372,14 +387,16 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     axs[1].set_ylim(0.003, 8)
     axs[1].set_ylabel(r"exploitation error (in $-\ln p$)", fontsize=6.6)
     if theory:
-        # every method's error falls at the fixed-kernel rate N^-1/2 (eq. two-term-law): one slope triangle, below
-        # the curves, with the exponent as its label
-        # the hypotenuse is the edge nearest the curves, parallel to them just below; the right angle hangs beneath
-        x0, x1, y1 = 30.0, 300.0, 0.02
-        y0 = y1 * np.sqrt(x1 / x0)
-        axs[1].plot([x0, x1, x0, x0], [y0, y1, y1, y0], color="0.35", lw=0.6, zorder=1)
-        axs[1].text(np.sqrt(x0 * x1), np.sqrt(y0 * y1) * 1.25, r"$N^{-1/2}$", fontsize=5.8, color="0.3", ha="left",
-                    va="bottom", rotation=0)
+        # one universal curve: every method's error falls at the fixed-kernel rate N^-1/2 (eq. two-term-law), so
+        # eps = b x^-1/2 with b by least squares over all five median curves for x >= 30
+        xs_fit = grid[(grid >= 30) & (grid <= 2000)]
+        ys = np.array([np.interp(np.log(xs_fit), np.log(grid), np.nan_to_num(errs[m], nan=np.nan)) for m in METHODS])
+        keep = np.isfinite(ys).all(0) & (ys > 0).all(0)
+        b_fit = float(np.exp(np.mean(np.log(ys[:, keep]) + 0.5 * np.log(xs_fit[keep]))))
+        xs_draw = np.geomspace(5, 2000, 60)
+        axs[1].plot(xs_draw, b_fit / np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
+        axs[1].text(40, b_fit / np.sqrt(40) * 0.18, r"$\propto N^{-1/2}$", fontsize=5.8, color="0.3", ha="left",
+                    va="top")  # in the empty lower-left corner, below the bundle
     # (c) every cell at the budget on the same two axes, better up and to the right
     ax = axs[2]
     res = draw_frontier(ax, D, AGN_BUDGET, labels=False, fs=6.0)
