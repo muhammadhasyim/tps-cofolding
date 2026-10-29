@@ -90,13 +90,20 @@ def refresh_statistics(out: Path | None = None) -> Path:
     with tempfile.TemporaryDirectory() as td:
         PR.plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm"})
         PR.fig_agnostic(Path(td), letters="DEF", name="statistics.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=.78, theory=True)
+        with pdf.open(Path(td) / "statistics.pdf") as stats:
+            stats.save(PAPER_FIG / "fig_cell_sampling_statistics.pdf")  # the strip, always
         doc = pdf.open()
         with pdf.open(PAPER_FIG / "fig_cell_sampling.pdf") as old:
+            if abs(old[0].rect.height - H_PT) > 1:
+                # the paper's Figure 2 has become the toy-only figure (370 pt): the strip is its own figure there
+                # (fig_cell_sampling_statistics.pdf -> fig_cell_tradeoff.pdf), so pasting a strip over it would
+                # corrupt it (caught 28 Oct 2026)
+                raise SystemExit(f"{PAPER_FIG / 'fig_cell_sampling.pdf'} is {old[0].rect.height:.0f} pt high, not the "
+                                 f"{H_PT:.0f} pt seven-figure layout; only the statistics strip was written")
             page = doc.new_page(width=old[0].rect.width, height=old[0].rect.height)
             page.show_pdf_page(pdf.Rect(0, 0, W_PT, 424), old, 0, clip=pdf.Rect(0, 0, W_PT, 424))
         with pdf.open(Path(td) / "statistics.pdf") as stats:
             page.show_pdf_page(pdf.Rect(0, 424, W_PT, H_PT), stats, 0)
-            stats.save(PAPER_FIG / "fig_cell_sampling_statistics.pdf")
         path = OUT_DIR / "fig_cell_sampling.pdf"
         doc.save(path, garbage=4, deflate=True)
         doc[0].get_pixmap(dpi=160).save(str(path.with_suffix(".png")))
