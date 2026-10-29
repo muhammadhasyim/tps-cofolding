@@ -37,7 +37,7 @@ def build(out: Path | None = None) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         PR.plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm"})
-        PR.fig_agnostic(Path(td), letters="DEF", name="agnostic.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=0.78)
+        PR.fig_agnostic(Path(td), letters="DEF", name="agnostic.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=0.78, theory=True)
         doc = pdf.open()
         page = doc.new_page(width=W_PT, height=H_PT)
         bfont = str(C.BOLD_FONT)
@@ -89,7 +89,7 @@ def refresh_statistics(out: Path | None = None) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         PR.plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm"})
-        PR.fig_agnostic(Path(td), letters="DEF", name="statistics.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=.78)
+        PR.fig_agnostic(Path(td), letters="DEF", name="statistics.pdf", bold_font=C.bold(11), font_scale=1.15, height=2.3, top=.78, theory=True)
         doc = pdf.open()
         with pdf.open(PAPER_FIG / "fig_cell_sampling.pdf") as old:
             page = doc.new_page(width=old[0].rect.width, height=old[0].rect.height)

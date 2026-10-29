@@ -286,8 +286,38 @@ def _agn_at(c: dict, key: str, grid: np.ndarray, log: bool = False) -> np.ndarra
     return np.exp(v) if log else v
 
 
+#: coverage-law predictions per cell (scripts/paper/coverage_law_check.py, biased_coverage_law.py): drawn as the
+#: dashed theory curves of fig_agnostic panels (a) and (b) when ``theory=True``
+LAWS = _REPO / "outputs/analysis/scaling_laws"
+
+
+def _theory_curves(D: dict, grid: np.ndarray) -> dict:
+    """Per method, the median over targets of its coverage law on the compute grid (only i.i.d.'s is drawn on the
+    figure; the biased ceilings are computed for the record)."""
+    iid = json.loads((LAWS / "coverage_law.json").read_text())
+    bia = json.loads((LAWS / "biased_coverage_law.json").read_text())
+    cov: dict[str, np.ndarray] = {}
+    for m in METHODS:
+        rows = []
+        for t, d in D.items():
+            c = d["cells"].get(m)
+            src = iid.get(t) if m == "iid" else bia.get(t, {}).get(m)
+            if c is None or src is None:
+                continue
+            x = np.array([np.nan if v is None else v for v in c["x"]], dtype=float)
+            law = np.array(src["predicted"] if m == "iid" else src["law_biased"], dtype=float)
+            ok = np.isfinite(x) & (x > 0)
+            rows.append(np.interp(np.log(grid), np.log(x[ok]), law[ok], left=np.nan, right=np.nan))
+        if rows:
+            Y = np.array(rows)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                cov[m] = np.where(np.isfinite(Y).all(0), np.nanmedian(Y, axis=0), np.nan)
+    return {"coverage": cov}
+
+
 def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf", font_scale: float = 1.0,
-                 bold_font=None, height: float = 2.15, top: float = 0.86) -> dict:
+                 bold_font=None, height: float = 2.15, top: float = 0.86, theory: bool = False) -> dict:
     """Exploration and exploitation of every Boltz-2 cell, both on one support (``frontier_absolute.py``).
 
     The support of a target is the bins within 25 of the minimum of its pooled landscape -ln p. (a) the exploration
@@ -306,6 +336,7 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     grid = np.geomspace(1, 3000, 100)
     fig, axs = plt.subplots(1, 3, figsize=(6.9, height), gridspec_kw=dict(width_ratios=[1, 1, 1.12], wspace=0.38))
     info: dict = {"budget": AGN_BUDGET, "threshold": THRESHOLD, "targets": list(D), "curves": {}}
+    th = _theory_curves(D, grid) if theory else None
     for key, ax, log in (("coverage", axs[0], False), ("error", axs[1], True)):
         for m in METHODS:
             Y = np.array([_agn_at(d["cells"][m], key, grid, log) for d in D.values() if m in d["cells"]])
@@ -315,6 +346,15 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
                 q1, med, q3 = (np.nanpercentile(Y, q, axis=0) for q in (25, 50, 75))
             ax.fill_between(grid[ok], q1[ok], q3[ok], color=MCOL[m], alpha=0.13, lw=0)
             ax.plot(grid[ok], med[ok], color=MCOL[m], lw=1.1)
+            if th is not None:
+                # the theory: (a) the i.i.d. coverage law on the pooled landscape, dashed in its colour
+                # on (a) only independent generation has a prediction (the law on the pooled landscape, within 3%);
+                # the stationary law of a bias is a ceiling the biased curves approach late, not a prediction of
+                # the curve, so it is shown in the supplement's log-log figure and not here
+                if key == "coverage" and m == "iid" and m in th["coverage"]:
+                    y = th["coverage"][m]
+                    ax.plot(grid[ok], y[ok], color=MCOL[m], lw=0.8, ls=(0, (3, 1.5)), alpha=0.85, zorder=2)
+
             info["curves"].setdefault(key, {})[m] = {
                 f"{b:g}": [float(np.interp(np.log(b), np.log(grid[ok]), v[ok])) if ok.any() else None for v in (q1, med, q3)]
                 for b in (30, 100, 300, 1000)}
@@ -331,6 +371,15 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     axs[1].set_yscale("log")
     axs[1].set_ylim(0.003, 8)
     axs[1].set_ylabel(r"exploitation error (in $-\ln p$)", fontsize=6.6)
+    if theory:
+        # every method's error falls at the fixed-kernel rate N^-1/2 (eq. two-term-law): one slope triangle, below
+        # the curves, with the exponent as its label
+        # the hypotenuse is the edge nearest the curves, parallel to them just below; the right angle hangs beneath
+        x0, x1, y1 = 30.0, 300.0, 0.02
+        y0 = y1 * np.sqrt(x1 / x0)
+        axs[1].plot([x0, x1, x0, x0], [y0, y1, y1, y0], color="0.35", lw=0.6, zorder=1)
+        axs[1].text(np.sqrt(x0 * x1), np.sqrt(y0 * y1) * 1.25, r"$N^{-1/2}$", fontsize=5.8, color="0.3", ha="left",
+                    va="bottom", rotation=0)
     # (c) every cell at the budget on the same two axes, better up and to the right
     ax = axs[2]
     res = draw_frontier(ax, D, AGN_BUDGET, labels=False, fs=6.0)

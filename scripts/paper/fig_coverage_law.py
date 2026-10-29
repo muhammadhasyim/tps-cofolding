@@ -1,0 +1,86 @@
+#!/usr/bin/env python
+"""Supplement figure: the exploration curves on log-log axes against the two coverage laws.
+
+Per target, the measured coverage of every cell against rounds (log-log) with, dashed in the same colour, the
+coverage law it should follow: for independent generation the law on the pooled landscape (coverage_law_check.py),
+for a biased cell the stationary law of its bias (biased_coverage_law.py). The two functional forms separate on
+these axes: independent generation is concave and flattens, the (ln N)^{d/2} regime of a basin-shaped landscape,
+whereas a biased chain runs straight and steep through the middle decades, near the N^1 regime of the stationary
+law below the barrier, and bends over only as the support saturates. Guide lines show N^1 and the local i.i.d.
+exponent. Reads the two JSONs; writes outputs/analysis/scaling_laws/fig_coverage_law.{pdf,png}.
+
+    python -m scripts.paper.fig_coverage_law
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parents[2]
+OUT = REPO / "outputs/analysis/scaling_laws"
+T = ("chignolin", "mek1", "1a9u", "kinase", "cryptic", "p38_gg5", "p38_sb2_gg5", "p38_apo")
+TN = {"chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "1a9u": "p38α–SB203580", "kinase": "Src kinase",
+      "cryptic": "EF-Tu", "p38_gg5": "p38α + 4-FPP", "p38_sb2_gg5": "p38α + SB2 + 4-FPP", "p38_apo": "p38α, no ligand"}
+M = ("opes_metad", "opes_explore", "composite_metad", "composite_explore")
+MN = {"opes_metad": "OPES MetaD", "opes_explore": "OPES Explore", "composite_metad": "Composite MetaD",
+      "composite_explore": "Composite Explore"}
+MC = {"iid": "#3f8f6b", "opes_metad": "#5b2a86", "opes_explore": "#2c6e9b", "composite_metad": "#b8860b",
+      "composite_explore": "#c0392b"}
+
+
+def main() -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.lines as ml
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+
+    for f_ in sorted(Path.home().joinpath(".local/share/fonts/cmu").glob("cmun*.otf")):
+        font_manager.fontManager.addfont(str(f_))
+    plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm", "font.size": 7})
+    I = json.loads((OUT / "coverage_law.json").read_text())
+    B = json.loads((OUT / "biased_coverage_law.json").read_text())
+    fig, axs = plt.subplots(2, 4, figsize=(7.2, 4.1), sharey=True)
+    for a, t in zip(axs.ravel(), T):
+        r = I[t]
+        x = np.array(r["rounds"], float)
+        a.plot(x, r["measured"], "o-", color=MC["iid"], ms=2, lw=1.0, zorder=5)
+        a.plot(x, r["predicted"], "--", color=MC["iid"], lw=0.9, alpha=0.9)
+        for m in M:
+            if m not in B[t]:
+                continue
+            q = B[t][m]
+            a.plot(q["rounds"], q["measured"], "o-", color=MC[m], ms=1.6, lw=0.8)
+            a.plot(q["rounds"], q["law_biased"], "--", color=MC[m], lw=0.7, alpha=0.8)
+        a.set_xscale("log")
+        a.set_yscale("log")
+        a.set_ylim(0.008, 1.4)
+        a.set_xlim(2.5, 1.3e4)
+        a.set_title(TN[t], fontsize=6.5, pad=3)
+        a.tick_params(labelsize=5.5, length=2)
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+        # slope guides: N^1 (stationary biased law below the barrier) and N^0.2 (the i.i.d. local exponent)
+        a.plot([20, 200], [0.012, 0.12], color="0.55", lw=0.6)
+        a.text(70, 0.0105, "$N^{1}$", fontsize=5.5, color="0.45", ha="center", va="top")
+        a.plot([400, 4000], [0.012, 0.012 * 10 ** 0.2], color="0.55", lw=0.6)
+        a.text(1300, 0.0105, "$N^{0.2}$", fontsize=5.5, color="0.45", ha="center", va="top")
+    for a in axs[1]:
+        a.set_xlabel("rounds", fontsize=6.5)
+    for a in axs[:, 0]:
+        a.set_ylabel("coverage of the support", fontsize=6.5)
+    h = [ml.Line2D([], [], color=MC[m], marker="o", ms=2, lw=0.9) for m in ("iid",) + M]
+    h += [ml.Line2D([], [], color="0.3", ls="--", lw=0.8)]
+    lab = ["i.i.d."] + [MN[m] for m in M] + ["coverage law of the method (dashed, same colour)"]
+    fig.legend(h, lab, fontsize=5.6, frameon=False, loc="upper center", ncol=6, bbox_to_anchor=(0.5, 1.0),
+               handlelength=1.6, columnspacing=1.2)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(OUT / "fig_coverage_law.pdf")
+    fig.savefig(OUT / "fig_coverage_law.png", dpi=220)
+
+
+if __name__ == "__main__":
+    main()
