@@ -316,6 +316,23 @@ def _theory_curves(D: dict, grid: np.ndarray) -> dict:
     return {"coverage": cov}
 
 
+def _clear_spot(grid: np.ndarray, bands: list[tuple[np.ndarray, np.ndarray]], candidates, log_y: bool,
+                margin: float) -> tuple[float, float] | None:
+    """The first candidate (x, y) whose vertical neighbourhood (y +/- margin, in the panel's scale) lies outside
+    every band (lo, hi) at that x; bands are the methods' interquartile ranges on ``grid``."""
+    for x, y in candidates:
+        lo_y, hi_y = ((y / margin, y * margin) if log_y else (y - margin, y + margin))
+        clear = True
+        for lo, hi in bands:
+            l, h = np.interp(np.log(x), np.log(grid), lo), np.interp(np.log(x), np.log(grid), hi)
+            if not (np.isnan(l) or np.isnan(h)) and not (hi_y < l or lo_y > h):
+                clear = False
+                break
+        if clear:
+            return float(x), float(y)
+    return None
+
+
 def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf", font_scale: float = 1.0,
                  bold_font=None, height: float = 2.15, top: float = 0.86, theory: bool = False) -> dict:
     """Exploration and exploitation of every Boltz-2 cell, both on one support (``frontier_absolute.py``).
@@ -339,6 +356,8 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     th = _theory_curves(D, grid) if theory else None
     meds: dict[str, np.ndarray] = {}
     errs: dict[str, np.ndarray] = {}
+    bands_c: list = []
+    bands_e: list = []
     for key, ax, log in (("coverage", axs[0], False), ("error", axs[1], True)):
         for m in METHODS:
             Y = np.array([_agn_at(d["cells"][m], key, grid, log) for d in D.values() if m in d["cells"]])
@@ -349,6 +368,7 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
             ax.fill_between(grid[ok], q1[ok], q3[ok], color=MCOL[m], alpha=0.13, lw=0)
             ax.plot(grid[ok], med[ok], color=MCOL[m], lw=1.1)
             (meds if key == "coverage" else errs)[m] = np.where(ok, med, np.nan)
+            (bands_c if key == "coverage" else bands_e).append((np.where(ok, q1, np.nan), np.where(ok, q3, np.nan)))
             if th is not None:
                 # the theory: (a) the i.i.d. coverage law on the pooled landscape, dashed in its colour
                 # on (a) only independent generation has a prediction (the law on the pooled landscape, within 3%);
@@ -358,10 +378,7 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
                     y = th["coverage"][m]
                     ax.plot(grid[ok], y[ok], color=MCOL[m], lw=0.8, ls=(0, (3, 1.5)), alpha=0.85, zorder=2)
                     # its form, which is not a power law: the (ln N)^{d_s/2} regime of the coverage law
-                    xl = 900.0
-                    yl = float(np.interp(np.log(xl), np.log(grid[ok]), y[ok]))
-                    ax.text(xl, yl - 0.045, r"$\propto(\ln N)^{d_s/2}$", fontsize=5.8, color=MCOL[m], ha="right",
-                            va="top")
+                    iid_law = (grid[ok], y[ok])  # annotated after the loop, once every band is known
 
             info["curves"].setdefault(key, {})[m] = {
                 f"{b:g}": [float(np.interp(np.log(b), np.log(grid[ok]), v[ok])) if ok.any() else None for v in (q1, med, q3)]
@@ -374,6 +391,13 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
     axs[0].set_ylim(0, 1)
     axs[0].set_ylabel("coverage of the support", fontsize=6.6)
     if theory:
+        # the i.i.d. law's form, placed below the i.i.d. band wherever that is clear of every band
+        gx, gy = iid_law
+        cands = [(x, float(np.interp(np.log(x), np.log(gx), gy)) - 0.075) for x in (1200, 900, 600, 400, 250)]
+        spot = _clear_spot(grid, bands_c, cands, log_y=False, margin=0.03)
+        if spot:
+            axs[0].text(spot[0], spot[1], r"$\propto(\ln N)^{d_s/2}$", fontsize=5.8, color=MCOL["iid"], ha="center",
+                        va="top")
         # one universal curve through the biased methods' shared power-law regime (30-300 round equivalents,
         # median-curve exponents 0.46-0.61): C = a x^1/2 with a by least squares over the four biased medians;
         # i.i.d. keeps its own dashed law, a different form (it flattens as (ln N)^{d/2})
@@ -383,8 +407,10 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         a_fit = float(np.exp(np.mean(np.log(ys[:, keep]) - 0.5 * np.log(xs_fit[keep]))))
         xs_draw = np.geomspace(20, 600, 60)
         axs[0].plot(xs_draw, a_fit * np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
-        axs[0].text(28, a_fit * np.sqrt(28) + 0.09, r"$\propto N^{1/2}$", fontsize=5.8, color="0.3", ha="left",
-                    va="bottom")  # above the curve's lower-left end, in clear space
+        cands = [(x, a_fit * np.sqrt(x) + dy) for dy in (0.13, 0.18, 0.24) for x in (22, 30, 45)]
+        spot = _clear_spot(grid, bands_c, cands, log_y=False, margin=0.03)
+        if spot:
+            axs[0].text(spot[0], spot[1], r"$\propto N^{1/2}$", fontsize=5.8, color="0.3", ha="left", va="bottom")
     axs[0].set_title("exploration", fontsize=6.6, pad=2)
     axs[1].set_title("exploitation", fontsize=6.6, pad=2)
     axs[2].set_title("trade-off", fontsize=6.6, pad=2)
@@ -400,8 +426,10 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         b_fit = float(np.exp(np.mean(np.log(ys[:, keep]) + 0.5 * np.log(xs_fit[keep]))))
         xs_draw = np.geomspace(5, 2000, 60)
         axs[1].plot(xs_draw, b_fit / np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
-        axs[1].text(40, b_fit / np.sqrt(40) * 0.18, r"$\propto N^{-1/2}$", fontsize=5.8, color="0.3", ha="left",
-                    va="top")  # in the empty lower-left corner, below the bundle
+        cands = [(x, b_fit / np.sqrt(x) * f) for f in (0.18, 0.12, 0.08) for x in (40, 25, 60)]
+        spot = _clear_spot(grid, bands_e, cands, log_y=True, margin=1.6)
+        if spot:
+            axs[1].text(spot[0], spot[1], r"$\propto N^{-1/2}$", fontsize=5.8, color="0.3", ha="left", va="top")
     # (c) every cell at the budget on the same two axes, better up and to the right
     ax = axs[2]
     res = draw_frontier(ax, D, AGN_BUDGET, labels=False, fs=6.0)
