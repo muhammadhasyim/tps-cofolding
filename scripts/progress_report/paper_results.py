@@ -357,6 +357,11 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
                 if key == "coverage" and m == "iid" and m in th["coverage"]:
                     y = th["coverage"][m]
                     ax.plot(grid[ok], y[ok], color=MCOL[m], lw=0.8, ls=(0, (3, 1.5)), alpha=0.85, zorder=2)
+                    # its form, which is not a power law: the (ln N)^{d_s/2} regime of the coverage law
+                    xl = 900.0
+                    yl = float(np.interp(np.log(xl), np.log(grid[ok]), y[ok]))
+                    ax.text(xl, yl - 0.045, r"$\propto(\ln N)^{d_s/2}$", fontsize=5.8, color=MCOL[m], ha="right",
+                            va="top")
 
             info["curves"].setdefault(key, {})[m] = {
                 f"{b:g}": [float(np.interp(np.log(b), np.log(grid[ok]), v[ok])) if ok.any() else None for v in (q1, med, q3)]
