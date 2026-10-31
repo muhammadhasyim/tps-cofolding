@@ -673,6 +673,25 @@ class CheckpointRoundHooks:
             self._pending_save.result()
             self._pending_save = None
 
+    def close(self) -> None:
+        """Finish the last asynchronous save and stop its thread.
+
+        ``after_round`` returns as soon as the final round's save is submitted,
+        so the study must call this before anything else touches the run
+        directory. Without it the final generation's terminal export (on the
+        save thread) and the end-of-run export (on the main thread) wrote the
+        same temporary archive at once; on 29 Oct 2026 that left 13 GB of one
+        writer's compressed stream inside the other's uncompressed coordinates
+        in five EF-Tu cells, while ``state.pt`` stayed intact.
+        """
+        try:
+            with self._save_lock:
+                self._wait_for_pending_save()
+        finally:
+            if self._executor is not None:
+                self._executor.shutdown(wait=True)
+                self._executor = None
+
     def _snapshot_state(self, state: "OneOPESRunState") -> "OneOPESRunState":
         """CPU clone of replica paths so the next round can mutate GPU state."""
         replicas = [

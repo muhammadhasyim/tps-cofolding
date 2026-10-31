@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -219,12 +221,29 @@ def write_samples_parquet(
         rows.append(row)
     df = pd.DataFrame(rows)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Written beside the target and renamed over it: frozen analysis copies are
+    # hard links to these tables, and an in-place rewrite changed them too.
     try:
-        df.to_parquet(path, index=False)
+        _replace_atomically(path, lambda tmp: df.to_parquet(tmp, index=False))
     except ImportError:
         csv_path = path.with_suffix(".csv")
-        df.to_csv(csv_path, index=False)
+        _replace_atomically(csv_path, lambda tmp: df.to_csv(tmp, index=False))
         logger.warning("pyarrow unavailable; wrote %s instead of parquet", csv_path)
+
+
+def _replace_atomically(path: Path, write: Any) -> None:
+    """``write(tmp)`` to a temporary file of this writer's own beside ``path``, then rename it over ``path``."""
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp, 0o666 & ~umask)
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def export_oneopes_terminals(

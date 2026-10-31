@@ -233,13 +233,17 @@ def floats(paper: Path) -> str:
                 continue
             name = f"fig_eftu_cx_{c}_{plane}.pdf"
             shutil.copyfile(src, paper / "figures" / name)
+            rp = E.OUT / f"{c}-{plane}_route.json"
+            steps = json.loads(rp.read_text())["steps"] if rp.is_file() else []
+            back = (r" Where the states branch, the profile returns along a string to the branch point (dashed)."
+                    if any(st.get("retrace") for st in steps) else "")
             out += [r"\begin{figure*}[p]", r"\centering", rf"\includegraphics[width=\textwidth]{{figures/{name}}}",
                     rf"\caption{{EF-Tu with {TEXNAME[c]}, {PLANE_TEX[plane]} plane. Landscape (pooled display "
                     r"surface; numbered circles are states, dotted circles shallow hollows, $\ddagger$ transition "
                     r"states), representative structures in path order (moving parts in gold over the preceding "
                     r"structure in grey) and $-\ln p$ along the path with the AMARO energy of nearby generated "
                     r"structures, relative to the first image (median and interquartile band). Conventions as in "
-                    rf"\Cref{{app:eftu-pathways}}.}}", rf"\label{{fig:eftu-cx-{c}-{plane}}}", r"\end{figure*}", ""]
+                    rf"\Cref{{app:eftu-pathways}}.{back}}}", rf"\label{{fig:eftu-cx-{c}-{plane}}}", r"\end{figure*}", ""]
     return "\n".join(out)
 
 

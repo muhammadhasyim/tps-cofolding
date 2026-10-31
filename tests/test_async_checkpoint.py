@@ -78,3 +78,39 @@ def test_async_checkpoint_submits_background_save(tmp_path, monkeypatch) -> None
         hooks.before_round(3, is_final=False)
         hooks._wait_for_pending_save()
     assert saves == [1]
+
+
+def test_close_waits_for_the_final_async_save(tmp_path, monkeypatch) -> None:
+    """The final round's save runs on the checkpoint thread; ``close`` must not
+    return before it does, or the end-of-run export runs beside it."""
+    import threading
+
+    monkeypatch.setenv("TPS_ASYNC_CHECKPOINT", "1")
+    spec = CompatibilitySpec(
+        oneopes_mode="oneopes",
+        n_replicas=1,
+        replica_configs=({"kbt": 1.0},),
+        exchange_interval=1,
+        n_walkers_per_replica=1,
+        master_seed=1,
+        world_size=1,
+    )
+    manager = OneOPESCheckpointManager(tmp_path, compatibility=spec)
+    runtime = CheckpointRuntime(driver_rng=random.Random(0), target_rounds=1)
+    hooks = CheckpointRoundHooks(manager, runtime, interval_rounds=1, target_rounds=1)
+    release = threading.Event()
+    finished: list[int] = []
+
+    def _slow_save(st: OneOPESRunState, r: random.Random, *, completed: int, is_final: bool) -> None:
+        release.wait(5.0)
+        finished.append(int(completed))
+
+    with patch.object(hooks, "_save_sync", side_effect=_slow_save):
+        hooks.before_round(1, is_final=True)
+        hooks.after_round(_minimal_state(), random.Random(0))
+        assert finished == []  # submitted, still running
+        threading.Timer(0.2, release.set).start()
+        hooks.close()
+        assert finished == [1]
+    assert hooks._executor is None
+    hooks.close()  # idempotent

@@ -18,6 +18,7 @@ Fonts: Computer Modern (``cmr10``, TeX encoding, with the ``cm`` math set), as i
 from __future__ import annotations
 
 import json
+import re
 from itertools import permutations
 from pathlib import Path
 
@@ -162,7 +163,7 @@ def route_path(D: dict) -> dict:
     arc length along it (bins), where each mark sits, and the plateaus of the analysis in route coordinates."""
     doc, route, S = D["doc"], D["route"], D["S"]
     bx, by = S["xe"][1] - S["xe"][0], S["ye"][1] - S["ye"][0]
-    P_all, F_all, s_all, plateaus = [], [], [], []
+    P_all, F_all, s_all, plateaus, retrace = [], [], [], [], []
     s0, last_end = 0.0, None
     for st in route["steps"]:
         e = edge_of(doc, st["edge"])
@@ -176,7 +177,9 @@ def route_path(D: dict) -> dict:
             s_all.append(s0 + 1.0)
             s0 += 2.0
         L = ds[-1]
-        for pl in e.get("plateaus", []):
+        if st.get("retrace"):  # the way back along a string to a branch point (eftu_complexes.continuous_route)
+            retrace.append((s0, s0 + L))
+        for pl in e.get("plateaus", []) if not st.get("retrace") else []:
             a, b = (pl["s0"], pl["s1"]) if st["forward"] else (1 - pl["s1"], 1 - pl["s0"])
             plateaus.append((s0 + a * L, s0 + b * L, pl["F_mean"]))
         P_all.extend(P.tolist())
@@ -193,7 +196,21 @@ def route_path(D: dict) -> dict:
         d = np.hypot((P[:, 0] - m["xy"][0]) / bx, (P[:, 1] - m["xy"][1]) / by)
         if np.nanmin(d) <= 2.0:  # a mark off every string (an island state) has no place on the profile
             at[k] = float(s[int(np.nanargmin(d))])
-    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus}
+    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus, "retrace": retrace}
+
+
+def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
+    """``y`` along the route, solid, with the stretches walked back to a branch point dashed and lighter."""
+    s = np.asarray(path["s"], dtype=float)
+    y = np.asarray(y, dtype=float)
+    back = np.zeros(len(s), dtype=bool)
+    inner = np.zeros(len(s), dtype=bool)
+    for a, b in path.get("retrace", []):
+        back |= (s >= a) & (s <= b)
+        inner |= (s > a) & (s < b)
+    ax.plot(s, np.where(inner, np.nan, y), **kw)
+    if back.any():
+        ax.plot(s, np.where(back, y, np.nan), **{**kw, "ls": (0, (2.5, 1.5)), "alpha": 0.6})
 
 
 def energetics_along(t: str, D: dict, path: dict) -> dict | None:
@@ -242,6 +259,44 @@ def energetics_along(t: str, D: dict, path: dict) -> dict | None:
 
 
 # ---------------------------------------------------------------------------------------------------- drawing
+def string_label(ap, label: str, s: np.ndarray, F: np.ndarray) -> None:
+    """The profile's "string: <methods>" label in the first corner of ``ap`` (upper left, lower left, upper right,
+    lower right) where it touches neither the curve nor a glyph and stays inside the axes, on one line if possible,
+    else on two; above the axes when no corner is clear."""
+    fig = ap.figure
+    r = fig.canvas.get_renderer()
+    ss = np.linspace(s.min(), s.max(), 8 * len(s))
+    curve = ap.transData.transform(np.column_stack([ss, np.interp(ss, s, F)]))
+    boxes = []
+    for t in ap.texts:
+        p = t.get_bbox_patch()
+        if p is not None:
+            t.update_bbox_position_size(r)  # a glyph's circle is only placed when drawn
+        boxes.append(p.get_window_extent(r) if p is not None else t.get_window_extent(r))
+    frame = ap.get_window_extent(r)
+    txt = ap.text(0, 0, label, transform=ap.transAxes, fontsize=FS["legend"] - 0.5, color=INK, alpha=0.8)
+    corners = ((0.02, 0.98, "left", "top"), (0.02, 0.02, "left", "bottom"),
+               (0.98, 0.98, "right", "top"), (0.98, 0.02, "right", "bottom"))
+    for text in (label, label.replace(": ", ":\n", 1)):
+        txt.set_text(text)
+        for x, y, ha, va in corners:
+            txt.set_position((x, y))
+            txt.set_ha(ha)
+            txt.set_va(va)
+            bb = txt.get_window_extent(r).padded(2.0)
+            inside = frame.x0 <= bb.x0 and bb.x1 <= frame.x1 and frame.y0 <= bb.y0 and bb.y1 <= frame.y1
+            if inside and not bb.count_contains(curve) and not any(bb.overlaps(b) for b in boxes):
+                return
+    txt.set_text(label)  # no corner clear: just above the axes, in the strip the row keeps free there
+    txt.set_position((0.0, 1.02))
+    txt.set_ha("left")
+    txt.set_va("bottom")
+    txt.set_clip_on(False)
+    width = txt.get_window_extent(r).width
+    if width > frame.width:  # e.g. three readings: no wider than the axes
+        txt.set_fontsize(txt.get_fontsize() * frame.width / width * 0.98)
+
+
 def glyph(ax, x, y, kind: str, text: str = "", size: float = 7.0, transform=None, z: int = 10, box: bool = True) -> None:
     kw = {"transform": transform} if transform is not None else {}
     if kind == "state":
@@ -570,14 +625,23 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         kind, gtext, value = mark_info(D, k)
         fs = FS["head"]
         if cw < 1.25:  # a narrow cell: the value on two lines beside its mark (heights or population on the second)
-            value, fs = value.replace(" (", "\n(", 1).replace(", ", "\n", 1), FS["head"] - 1.0
+            value, fs = value.replace(" (", "\n(", 1).replace(", ", "\n", 1).replace(" [", "\n[", 1), FS["head"] - 1.0
+            if cw < 0.9:  # very narrow: heights without brackets, small populations in percent
+                value = re.sub(r"\((\$\+[^$]*\$) / (\$\+[^$]*\$)\)", r"\1/\2", value)
+                value = re.sub(r"\$(\d\.\d)\\times10\^\{(-\d+)\}\$",
+                               lambda g: f"{100 * float(g[1]) * 10 ** int(g[2]):.2g}$\\%$", value)
         # the mark and its value on the grid's outer edge (top of the top row, bottom of the bottom row), at the left;
         # the leader enters at the right (``ENTRY``), over the structure with a white halo
         outer_top = not (rows == 2 and r == 1)
         gx, gy = P(cx0 + 0.11, cy0 + (rh - 0.10 if outer_top else 0.10))
         glyph(fig, gx, gy, kind, gtext, size=FS["glyph"], transform=fig.transFigure, z=12)
-        fig.text(gx + 0.10 / W, gy, value, ha="left", va="center", fontsize=fs, zorder=12, linespacing=1.05,
-                 path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
+        head = fig.text(gx + 0.09 / W, gy, value, ha="left", va="center", fontsize=fs, zorder=12, linespacing=1.05,
+                        path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
+        # the value ends before the leader's entry into the cell (and so before the next cell's mark)
+        room = (cw * ENTRY - 0.11 - 0.09 - 0.05) * fig.dpi
+        wide = head.get_window_extent(fig.canvas.get_renderer()).width
+        if wide > room:
+            head.set_fontsize(max(fs * room / wide, fs - 1.5))
 
     # --- leaders: right from the mark to its gutter column, up/down to its level in the band, across, into the inset
     r_mark = 0.075  # in: the leader starts at the edge of the mark
@@ -650,7 +714,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         ap, ae = fig.add_axes(F(px, 0.40, P_W, H - 0.52)), None
     for a, b, _f in path["plateaus"]:
         ap.axvspan(a, b, color=PLATEAU, lw=0, zorder=0)
-    ap.plot(path["s"], path["F"], color=INK, lw=1.0, zorder=2)
+    plot_along(ap, path, path["F"], color=INK, lw=1.0, zorder=2)
     fin = np.isfinite(path["F"])
     Fr = path["F"][fin]
     for k in allk:
@@ -667,8 +731,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     ap.set_ylim(min(-1.0, Fr.min() - 1.0), Fr.max() + 0.12 * (Fr.max() - Fr.min()) + 1.0)
     ap.set_ylabel(r"$-\ln p$", fontsize=FS["label"], labelpad=1.5)
     reads = sorted({edge_of(doc, st["edge"])["reading"] for st in route["steps"]})
-    ap.text(0.02, 0.98, "string: " + ", ".join(MSHORT.get(r, r) for r in reads), transform=ap.transAxes,
-            fontsize=FS["legend"] - 0.5, color=INK, alpha=0.8, ha="left", va="top")
+    string_label(ap, "string: " + ", ".join(MSHORT.get(r, r) for r in reads), path["s"][fin], Fr)
     ap.tick_params(labelsize=FS["tick"], pad=1.5)
     for sp in ("top", "right"):
         ap.spines[sp].set_visible(False)
@@ -677,7 +740,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         ap.set_xticklabels([])
         ok = np.isfinite(ener["med"])
         ae.fill_between(path["s"], ener["q1"], ener["q3"], where=ok, color="#d9c9a0", alpha=0.7, lw=0)
-        ae.plot(path["s"], ener["med"], color=ARROW, lw=1.0)
+        plot_along(ae, path, ener["med"], color=ARROW, lw=1.0)
         ae.set_xlim(ap.get_xlim())
         energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
                         "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")

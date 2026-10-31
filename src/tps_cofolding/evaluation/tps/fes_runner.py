@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -191,12 +193,29 @@ def _save_terminal_ensemble_npz(
     if bias_engine is not None:
         payload["bias_engine"] = np.array(bias_engine)
     # Write to a temp path then atomically rename so concurrent readers never
-    # observe a half-written (BadZipFile) archive. ``np.savez`` appends ".npz"
-    # to a path without that suffix, so write to an explicit "<path>.tmp.npz".
-    tmp_path = path.with_name(path.name + ".tmp.npz")
+    # observe a half-written (BadZipFile) archive. The temp file is this
+    # writer's own: two exporters of one cell that shared "<path>.tmp.npz"
+    # interleaved their bytes in one file. It ends in ".npz" so ``np.savez``
+    # does not append the suffix. A job killed mid-write leaves its temp file
+    # behind; those older than a day are removed here (a live writer's is not).
+    for stale in path.parent.glob(f"{path.name}.*.tmp.npz"):
+        try:
+            if time.time() - stale.stat().st_mtime > 86400:
+                stale.unlink()
+        except OSError:
+            pass
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp.npz")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp_path, 0o666 & ~umask)  # mkstemp makes 0600; the archive keeps the mode of a plain file
     save_fn = np.savez_compressed if compress else np.savez
-    save_fn(tmp_path, **payload)
-    os.replace(tmp_path, path)
+    try:
+        save_fn(tmp_path, **payload)
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def make_ca_rg_rmsd_cv_fn(

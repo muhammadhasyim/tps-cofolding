@@ -62,10 +62,11 @@ LABEL = {
     "lig_mau": "aurodox RMSD to 1HA3 pose (Å)",
 }
 #: The planes of each input: (short name, x CV, y CV). ``swing`` is the biased plane of every cell; the others are
-#: projections of the same reweighted ensembles (the bias did not act on them directly). The stored nucleotide pose
-#: RMSDs (lig_gdp, lig_gnp) are not used as axes: their reference keeps only the CCD automorphisms, in which the
-#: terminal phosphate oxygens are not equivalent, so relabelling them splits one pose into bands (GDP: 0.40, 0.80 and
-#: 1.02 A, all 0.41-0.43 A once O1B/O2B/O3B and O1A/O2A are permuted; checked on draws of each band, 30 Oct 2026).
+#: projections of the same reweighted ensembles (the bias did not act on them directly). The nucleotide pose RMSDs
+#: (lig_gdp, lig_gnp) are recomputed (``NUCLEOTIDE``) with every atom ordering (the stored CV split one pose into
+#: bands) and a superposition site without switch I (the stored site holds residues 45, 59 and 60, so a displaced
+#: switch dragged the fit and gave GppNHp an apparent 3 A shift). The nucleotide then keeps its crystal pose in every
+#: state of every input, so no plane uses it.
 PLANES = {
     "apo": [("swing", "dom_1tui", "dom_1exm"), ("switch", "sw1_1tui", "sw1_1exm"),
             ("couple", "dom_1exm", "sw1_1exm"), ("pocket", "pocket_1exm", "pocket_holo")],
@@ -172,6 +173,46 @@ def cache(conds, methods) -> None:
                 f"Kish ESS {ess:.0f}, estimator {d['info'].get('estimator')}, {time.time() - t0:.0f} s")
 
 
+def nucleotide_caches(conds) -> None:
+    """Replace the stored nucleotide-pose column of each cell cache with the recomputed RMSD (``XTAL``); the stored
+    column is kept as ``nucleotide_stored`` and a rerun starts from it.
+
+    Cache rows (the snapshot's CV dump) and terminal rows are matched on (round, walker); the stored values must agree
+    at every matched row before the column is replaced, and a cache row without a terminal row fails the stage."""
+    from scripts.progress_report.render_paper_insets import Terminal
+
+    for c in conds:
+        for m in METHODS:
+            path = OUT / "cells" / f"{c}__{m}.npz"
+            if not path.is_file():
+                continue
+            z = dict(np.load(path, allow_pickle=False))
+            names = [str(n) for n in z["names"]]
+            todo = [n for n in names if n in NUCLEOTIDE]
+            if not todo:
+                continue
+            T = Terminal(cell_path(c, m))
+            stored = T.col({"lig_gdp": "ligand_rmsd_gdp_xtal", "lig_gnp": "ligand_rmsd_gnp_xtal"}[todo[0]])
+            full = nucleotide_rmsd(cell_path(c, m), T.round, stored)
+            key = T.round.astype(np.int64) * 100000 + T.walker
+            ck = z["step"].astype(np.int64) * 100000 + z["walker"].astype(np.int64)
+            order = np.argsort(key)
+            pos = np.searchsorted(key[order], ck)
+            hit = (pos < len(key)) & (key[order][np.minimum(pos, len(key) - 1)] == ck)
+            if not hit.all():
+                raise ValueError(f"{c}/{m}: {int((~hit).sum())} cache rows have no terminal row")
+            row = order[pos]
+            j = names.index(todo[0])
+            was = z["nucleotide_stored"] if "nucleotide_stored" in z else z["cv"][:, j].copy()  # rerun: from the original
+            if not np.allclose(was, stored[row], atol=1e-4):
+                raise ValueError(f"{c}/{m}: cache and terminal disagree on the stored nucleotide RMSD")
+            z["nucleotide_stored"] = was
+            z["cv"][:, j] = full[row].astype(np.float32)
+            np.savez(path, **z)
+            log(f"{c}/{m}: {todo[0]} replaced on {len(row)} rows (median {np.nanmedian(full[row]):.3f} A, stored "
+                f"{np.median(z['nucleotide_stored']):.3f} A)")
+
+
 def planes(conds) -> None:
     """Per-plane caches in the layout ``landscape_states_analysis.load_cells`` reads."""
     for c in conds:
@@ -188,9 +229,11 @@ def planes(conds) -> None:
 
 
 def validity(conds, methods) -> None:
-    """For every terminal row, whether all of the template's atoms have finite coordinates (30 Oct 2026: about half
-    of the rows of rounds ~2,150-4,600 of several 5,000-round OPES cells carry a few dozen non-finite atoms while
-    their CVs are intact)."""
+    """For every terminal row, whether all of the template's atoms have finite coordinates. On 30 Oct 2026 five
+    5,000-round OPES cells held a block of garbage rows (rounds ~1,900-4,600: two exporters had written one temporary
+    archive; the scattered NaN atoms were random float32 bits) while ``state.pt`` and the CVs were intact; their
+    ensembles were rebuilt from ``state.pt`` on 31 Oct (``scripts/repair_terminal_ensemble.py``) and the mask now
+    only guards against a recurrence."""
     from scripts.progress_report.render_paper_insets import Terminal
 
     VALID.mkdir(parents=True, exist_ok=True)
@@ -253,6 +296,36 @@ def analyze_planes(names) -> None:
             f"({time.time() - t0:.0f} s)")
 
 
+#: Nucleotide-pose RMSDs read from ``scripts/recompute_xtal_rmsd.py`` (``run_xtal_rmsd.sh``, ``new_core``) instead of
+#: the stored CV: the campaign references kept 2 of GDP's 12 (GppNHp: 2 of 24) atom orderings, so equivalent phosphate
+#: oxygens split one pose into bands (GDP 0.40/0.80/1.02 A), and their superposition site includes switch-I residues
+#: 45, 59 and 60. The recomputation superposes the site without 40-66 and takes the minimum over every ordering of the
+#: heavy-atom graph (``new_core_min``; the sampler's CV is a softmin, tau 0.1 A, a few hundredths of an A higher).
+XTAL = OUT / "xtal_rmsd"
+NUCLEOTIDE = ("lig_gdp", "lig_gnp")
+
+
+def nucleotide_rmsd(cell, rounds: np.ndarray, stored: np.ndarray) -> np.ndarray:
+    """Recomputed nucleotide-pose RMSD (A; minimum over every atom ordering, site without switch I) of every row of
+    ``cell``, NaN beyond the recomputed rows. Rows are matched by position and checked on both the round and the
+    stored CV (``stored``, the campaign's ligand_rmsd_*_xtal of the same rows)."""
+    cell = Path(cell).resolve()
+    key = next((f"{c}__{m}" for c in CONDS for m in METHODS if cell_path(c, m) == cell), None)
+    path = XTAL / f"{key}.npz"
+    if key is None or not path.is_file():
+        raise FileNotFoundError(f"no recomputed nucleotide RMSD for {cell}: run run_xtal_rmsd.sh")
+    z = np.load(path)
+    if "new_core_min" not in z or tuple(z["site_exclude"]) != (40, 66):
+        raise ValueError(f"{path} lacks the switch-free hard minimum: rerun run_xtal_rmsd.sh")
+    n = min(len(z["new_core_min"]), len(rounds))
+    if not (np.array_equal(z["round"][:n], rounds[:n])
+            and np.allclose(z["stored"][:n], stored[:n], atol=1e-5, equal_nan=True)):
+        raise ValueError(f"{path} rows do not follow {cell}")
+    out = np.full(len(rounds), np.nan)
+    out[:n] = z["new_core_min"][:n]
+    return out
+
+
 _ORIG_TERMINAL = None
 
 
@@ -276,6 +349,9 @@ class _AliasTerminal:
                         names.append(CV_A[n][0])
                         cols.append(self.cv[:, j] * CV_A[n][1])
                 self.names, self.cv = names, np.column_stack(cols)
+                for j, n in enumerate(self.names):
+                    if n in NUCLEOTIDE:  # the stored column is in A already (factor 1)
+                        self.cv[:, j] = nucleotide_rmsd(cell, self.round, self.cv[:, j].copy())
                 # rows whose stored structure has a non-finite atom (``valid``) are hidden from every structure-side
                 # stage by blanking their CVs: no medoid, member set or AMARO score can come from them
                 vp = VALID / f"{Path(cell).resolve().as_posix().replace('/', '_')}.npy"
@@ -344,8 +420,116 @@ def structures(names) -> None:
         ps.FOCUS[t] = focus_for(t)
         ps.pick(t)
         cf.route(t)
+        continuous_route(t)
         thin_route(t)
         log(f"structures and route of {t}")
+
+
+def routes(names) -> None:
+    """Rebuild the routes alone (``case_figures.route``, ``continuous_route``, ``thin_route``) from the structures
+    already picked."""
+    point_out()
+    from scripts.paper import case_figures as cf
+
+    cf.F_MAX = float("inf")
+    for t in names:
+        cf.route(t)
+        continuous_route(t)
+        thin_route(t)
+
+
+def continuous_route(t: str) -> None:
+    """Reorder ``case_figures.route`` into one walk along the strings, so the profile has no break where the states
+    branch. ``route`` walks depth-first from the most populated state; when that state sits inside a chain, or the
+    states branch, consecutive steps do not join and the profile shows a gap. A chain is walked from its end nearest
+    the most populated state; a tree from one end of its longest path to the other, each side branch out and back
+    (the way back is a ``retrace`` step, drawn dashed). Steps of another component (no string joins them to the
+    first) follow after a break; states no string reaches stay at the end of the order."""
+    rp = OUT / f"{t}_route.json"
+    R = json.loads(rp.read_text())
+    steps = R["steps"]
+    if not steps:
+        return
+    adj: dict[int, list[tuple[int, dict]]] = {}
+    for st in steps:
+        adj.setdefault(st["from"], []).append((st["to"], st))
+        adj.setdefault(st["to"], []).append((st["from"], st))
+
+    def oriented(st: dict, a: int) -> dict:
+        """``st`` walked from ``a``: marks reversed when walked against its recorded direction."""
+        if st["from"] == a:
+            return dict(st)
+        return {**st, "from": st["to"], "to": st["from"], "forward": not st["forward"],
+                "transition_states": list(reversed(st["transition_states"]))}
+
+    def far(a: int, comp: set) -> tuple[int, dict]:
+        dist, todo = {a: 0}, [a]
+        while todo:
+            u = todo.pop()
+            for v, _st in adj[u]:
+                if v in comp and v not in dist:
+                    dist[v] = dist[u] + 1
+                    todo.append(v)
+        return max(dist, key=lambda v: (dist[v], -v)), dist
+
+    def walk(a: int, end: int, parent: int | None, out: list) -> None:
+        kids = [(v, st) for v, st in adj[a] if v != parent]
+        on_way = [k for k in kids if end in subtree(k[0], a)]
+        for v, st in [k for k in kids if k not in on_way] + on_way:
+            out.append(oriented(st, a))
+            walk(v, end, a, out)
+            if (v, st) not in on_way:
+                out.append({**oriented(st, v), "transition_states": [], "retrace": True})
+
+    def subtree(v: int, parent: int) -> set:
+        seen, todo = {v}, [v]
+        while todo:
+            u = todo.pop()
+            for w, _st in adj[u]:
+                if w != parent and w not in seen:
+                    seen.add(w)
+                    todo.append(w)
+        return seen
+
+    new, done = [], set()
+    comps = []
+    for s0 in [R["start"]] + sorted(adj):
+        if s0 in adj and s0 not in done:
+            comp = subtree(s0, -1)
+            done |= comp
+            comps.append((s0, comp))
+    for s0, comp in comps:
+        deg = {v: len(adj[v]) for v in comp}
+        leaves = [v for v in comp if deg[v] == 1]
+        if max(deg.values()) <= 2:  # a chain: from the end nearest the reference state
+            _f, dist = far(s0, comp)
+            a = min(leaves, key=lambda v: (dist[v], v))
+        else:  # a tree: between the ends of its longest path, the end nearer the reference first
+            u, _d = far(s0, comp)
+            w, _d = far(u, comp)
+            _f, dist = far(s0, comp)
+            a = u if dist[u] <= dist[w] else w
+        b, _d = far(a, comp)
+        walk(a, b, None, new)
+    first = R["order"][0]  # the most populated state; first even when no string reaches it
+    order, prev, last = ([first] if int(first[1:]) not in adj else []), {}, None
+    for st in new:
+        if last is None or f"S{st['from']}" != last:
+            if f"S{st['from']}" not in order:
+                order.append(f"S{st['from']}")
+            last = f"S{st['from']}"
+        if st.get("retrace"):
+            last = f"S{st['to']}"
+            continue
+        for k in st["transition_states"] + [f"S{st['to']}"]:
+            order.append(k)
+            prev[k] = last
+            last = k
+    seen_keys = set(order)
+    order += [k for k in R["order"] if k not in seen_keys]  # states no string reaches
+    R.update(steps=new, order=order, prev=prev, start=new[0]["from"], continuous=True)
+    rp.write_text(json.dumps(R, indent=1))
+    log(f"{t} route: {' -> '.join(order)}")
 
 
 MAX_MARKS = 10
@@ -750,7 +934,7 @@ def figures(names) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["snapshot", "cache", "planes", "analyze", "structures", "amaro_select",
+    ap.add_argument("stage", choices=["snapshot", "cache", "nucleotide", "planes", "analyze", "routes", "structures", "amaro_select",
                                           "amaro", "render", "figures", "hollows", "valid"])
     ap.add_argument("--conds", nargs="+", default=list(CONDS))
     ap.add_argument("--methods", nargs="+", default=list(METHODS))
@@ -774,6 +958,10 @@ def main() -> None:
     elif a.stage == "amaro":
         for c in a.conds:
             amaro_score(c, a.device, a.chunk)
+    elif a.stage == "routes":
+        routes(aliases(a.conds, a.planes))
+    elif a.stage == "nucleotide":
+        nucleotide_caches(a.conds)
     elif a.stage == "valid":
         validity(a.conds, a.methods)
     elif a.stage == "hollows":

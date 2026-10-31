@@ -3459,6 +3459,7 @@ def run_oneopes_study(
         runner_kwargs["initial_state"] = seeded_state
 
     runner = run_oneopes_batched if int(n_walkers) > 1 else run_oneopes
+    runner_ok = False
     try:
         from tps_cofolding.evaluation.tps.distributed_shoot import is_distributed, is_primary
 
@@ -3485,8 +3486,23 @@ def run_oneopes_study(
                 "completed_round": completed + int(runner_kwargs.get("n_rounds", target_rounds)),
             }
         result = runner(**runner_kwargs)
+        runner_ok = True
     finally:
-        _finalize_plumed_biases(explore_biases)
+        try:
+            # The final generation may still be saving on the async checkpoint
+            # thread; the end-of-run export below must not run beside it. Its
+            # failure (or an exit request honoured after the save, as the
+            # blocking hook would) is raised only when the runner itself
+            # succeeded, so it never replaces the runner's own exception.
+            if isinstance(hooks, CheckpointRoundHooks):
+                try:
+                    hooks.close()
+                except BaseException:
+                    if runner_ok:
+                        raise
+                    logger.exception("final checkpoint save failed after the runner failed")
+        finally:
+            _finalize_plumed_biases(explore_biases)
 
     try:
         from tps_cofolding.evaluation.tps.terminal_ensemble_export import export_oneopes_terminals

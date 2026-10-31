@@ -223,3 +223,30 @@ def test_second_site_cvs_read_their_own_reference(tmp_path: Path) -> None:
     assert float(fns["ligand_rmsd_site2_xtal"](at2)) < 0.05 and float(fns["ligand_rmsd_xtal"](at2)) == pytest.approx(12.0, abs=0.1)
     with pytest.raises(ValueError, match="reference_site2"):
         _xtal_fns(["ligand_rmsd_site2_xtal"], SimpleNamespace(n_live=ref1.n_live), {"study": {"xtal": {"reference": str(p1)}}}, torch.device("cpu"))
+
+
+def test_resonance_equivalent_oxygens_are_symmetry_mates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A phosphate written as one P=O and two P-O counts its three terminal
+    oxygens as equivalent (Runs N' Poses / OpenStructure match on elements and
+    connectivity): GDP's beta-phosphate alone gives 3! orderings."""
+    from rdkit import Chem
+
+    from tps_cofolding.physics.cv import sucos_reference
+    from tps_cofolding.physics.cv.xtal_pose import _ligand_symmetries
+
+    # methyl diphosphate in the CCD's form: PA(=O1A)(O2A)-O3A-PB(=O1B)(O2B)O3B
+    mol = Chem.MolFromSmiles("CO[P](=O)(O)O[P](=O)(O)O")
+    names = ["C", "O5", "PA", "O1A", "O2A", "O3A", "PB", "O1B", "O2B", "O3B"]
+    for atom, name in zip(mol.GetAtoms(), names, strict=True):
+        atom.SetProp("_Name", name)
+    monkeypatch.setattr(sucos_reference, "ccd_mol", lambda code: Chem.Mol(mol))
+    perms = _ligand_symmetries("XXX", names, max_perms=1000)
+    assert perms.shape == (12, len(names))  # 3! on the beta oxygens x 2! on the alpha ones
+    assert np.array_equal(perms[0], np.arange(len(names)))
+    beta = [names.index(n) for n in ("O1B", "O2B", "O3B")]
+    assert {tuple(p[beta]) for p in perms} == {
+        tuple(q) for q in __import__("itertools").permutations(beta)
+    }
+    # every other atom stays put except the alpha pair
+    fixed = [names.index(n) for n in ("C", "O5", "PA", "O3A", "PB")]
+    assert (perms[:, fixed] == np.array(fixed)).all()

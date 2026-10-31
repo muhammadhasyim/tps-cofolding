@@ -121,18 +121,55 @@ def load_xtal_reference(path: str | Path) -> XtalReference:
     )
 
 
+def _heavy_atom_graph(mol: Any) -> Any:
+    """``mol`` with every bond single and every atom neutral and non-aromatic.
+
+    A CCD entry writes one resonance form, e.g. a phosphate as one P=O and two
+    P-O(H), and the model names the oxygens without regard to it. Matching on
+    elements and connectivity alone, as the Runs N' Poses (OpenStructure)
+    scorer does, makes such atoms equivalent.
+    """
+    from rdkit import Chem  # noqa: PLC0415
+
+    graph = Chem.RWMol(mol)
+    for atom in graph.GetAtoms():
+        atom.SetFormalCharge(0)
+        atom.SetIsAromatic(False)
+        atom.SetNoImplicit(True)
+        atom.SetNumExplicitHs(0)
+    for bond in graph.GetBonds():
+        bond.SetBondType(Chem.BondType.SINGLE)
+        bond.SetIsAromatic(False)
+    out = graph.GetMol()
+    out.UpdatePropertyCache(strict=False)
+    Chem.FastFindRings(out)
+    return out
+
+
 def _ligand_symmetries(code: str, names: Sequence[str], max_perms: int) -> np.ndarray:
-    """Automorphisms of the CCD ligand as permutations of ``names`` order."""
+    """Automorphisms of the ligand's heavy-atom graph as permutations of ``names`` order.
+
+    Atoms match on element and bonds on connectivity (:func:`_heavy_atom_graph`).
+    Until 31 Oct 2026 the CCD bond orders took part, which kept two of GDP's
+    twelve orderings (the beta-phosphate's formally double-bonded O1B could not
+    trade places with O2B/O3B): the model's three equivalent oxygens then gave
+    one nucleotide pose three bands of RMSD (0.40, 0.80, 1.02 Å). The same
+    applied to GppNHp (2 of 24), T9C (2 of 8) and UV3 (1 of 2); references
+    built before then keep their stored ``perms``.
+    """
 
     from tps_cofolding.physics.cv.sucos_reference import ccd_mol  # noqa: PLC0415
 
-    mol = ccd_mol(code)
+    mol = _heavy_atom_graph(ccd_mol(code))
     pos = {n: k for k, n in enumerate(names)}
     order = [a.GetProp("_Name") for a in mol.GetAtoms()]
     if set(order) != set(names):
         # Unresolved ligand atoms: only the identity is safe.
         return np.arange(len(names), dtype=np.int64)[None, :]
-    matches = mol.GetSubstructMatches(mol, uniquify=False, useChirality=True, maxMatches=max_perms)
+    matches = mol.GetSubstructMatches(mol, uniquify=False, useChirality=False, maxMatches=max_perms)
+    if len(matches) >= max_perms:
+        # RDKit stops at maxMatches: a truncated list is not a group, and the RMSD would depend on atom order
+        raise ValueError(f"{code}: at least {max_perms} automorphisms; build the reference with a larger max_perms")
     perms = []
     for match in matches:
         # match[i] = atom of mol matched to query atom i
