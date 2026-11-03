@@ -282,7 +282,18 @@ def fig_p38(out: Path | None = None) -> Path:
     return save(fig, "p38", out)
 
 
-FIGURES = {"eftu": fig_eftu, "chignolin_src": fig_chignolin_src, "mek1": fig_mek1, "p38": fig_p38}
+def fig_double_well(out: Path | None = None) -> Path:
+    """The two double wells in one figure: the MAP2K1-FZC row over the ligand-free p38alpha gate row."""
+    h1, h2 = C.row_height("mek1"), C.row_height("p38_apo")
+    H = h1 + h2
+    fig = begin(H)
+    C.draw_row(fig, "mek1", y0=h2, title="A")
+    C.draw_row(fig, "p38_apo", y0=0.0, title="B")
+    return save(fig, "double_well", out)
+
+
+FIGURES = {"eftu": fig_eftu, "chignolin_src": fig_chignolin_src, "mek1": fig_mek1, "p38": fig_p38,
+           "double_well": fig_double_well}
 
 
 def main() -> None:
