@@ -283,17 +283,124 @@ def fig_p38(out: Path | None = None) -> Path:
 
 
 def fig_double_well(out: Path | None = None) -> Path:
-    """The two double wells in one figure: the MAP2K1-FZC row over the ligand-free p38alpha gate row."""
-    h1, h2 = C.row_height("mek1"), C.row_height("p38_apo")
-    H = h1 + h2
-    fig = begin(H)
-    C.draw_row(fig, "mek1", y0=h2, title="A")
-    C.draw_row(fig, "p38_apo", y0=0.0, title="B")
-    return save(fig, "double_well", out)
+    """The two double wells in one figure: the MAP2K1-FZC row over the ligand-free p38alpha gate row (compact rows)."""
+    C.set_layout("compact")
+    try:
+        h1, h2 = C.row_height("mek1"), C.row_height("p38_apo")
+        H = h1 + h2
+        fig = begin(H)
+        C.draw_row(fig, "mek1", y0=h2, title="A")
+        C.draw_row(fig, "p38_apo", y0=0.0, title="B")
+        return save(fig, "double_well", out)
+    finally:
+        C.set_layout("default")
+
+
+def crystal_note(fig, height: float, x: float, y: float, text: str) -> None:
+    """One short line under an overlay naming each experimental structure, its colour and its distance to state 1."""
+    fig.text(x / W, y / height, text, fontsize=FS["legend"], ha="left", va="center")
+
+
+def chignolin_per_residue() -> dict:
+    """Per-residue C-alpha statistics of chignolin: the spread (RMSF) of the 1UAO NMR ensemble over its 18 models, the
+    model's RMSF over the independent draws of its two last dumped rounds (296 structures), and the displacement from
+    state 1 to the frayed state 2 (medoids) after superposing the hairpin core, residues 3-8. Cached as JSON."""
+    import gemmi
+
+    cache = OUT_DIR / "chignolin_per_residue.json"
+    if cache.is_file():
+        d = json.loads(cache.read_text())
+        return {k: np.array(v) for k, v in d.items()}
+
+    def ca(path) -> np.ndarray:  # (models, residues, 3)
+        st = gemmi.read_structure(str(path))
+        out = []
+        for m in st:
+            ch = m[0]
+            out.append([[a.pos.x, a.pos.y, a.pos.z] for r in ch for a in r if a.name == "CA"])
+        return np.array(out, float)
+
+    def fit(P, Q, idx):  # P onto Q over the rows idx
+        pc, qc = P[idx].mean(0), Q[idx].mean(0)
+        U, _S, Vt = np.linalg.svd((P[idx] - pc).T @ (Q[idx] - qc))
+        R = U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
+        return (P - pc) @ R + qc
+
+    def rmsf(X, idx):  # iterative superposition on the mean over idx
+        ref = X[0]
+        for _ in range(6):
+            Y = np.array([fit(x, ref, idx) for x in X])
+            ref = Y.mean(0)
+        return np.sqrt(((Y - ref) ** 2).sum(2).mean(0))
+
+    core = np.arange(2, 8)  # residues 3-8
+    allres = np.arange(10)
+    nmr = ca(C.LS / "structures/experimental/1UAO.cif")
+    dumps = sorted(REPO.glob("outputs/ablation_5x11_af3/chignolin/iid/checkpoints/step_*/structures/r000_w*.cif"))
+    draws = np.array([ca(f)[0] for f in dumps])
+    s1, s2 = ca(C.LS / "structures/chignolin_S1.cif")[0], ca(C.LS / "structures/chignolin_S2.cif")[0]
+    d = {"resn": np.arange(1, 11), "crystal": rmsf(nmr, allres), "rmsf": rmsf(draws, allres),
+         "model": np.linalg.norm(fit(s2, s1, core) - s1, axis=1), "n_draws": np.array([len(draws)]), "n_nmr": np.array([len(nmr)])}
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({k: v.tolist() for k, v in d.items()}, indent=1))
+    return d
+
+
+def chignolin_panel(ax, pc: dict, legend: bool = True) -> None:
+    """Per-residue chignolin: the displacement from state 1 to the frayed state 2 (ochre, left axis) and, on the right
+    axis, the model's RMSF over its independent draws (blue) against the spread of the 1UAO NMR ensemble (ink)."""
+    r = pc["resn"]
+    ax.plot(r, pc["model"], color=OCHRE, lw=0.9, zorder=3)
+    ax.set_xlim(1, 10)
+    ax.set_ylim(0, np.nanmax(pc["model"]) * (1.35 if legend else 1.1))
+    ax.set_xticks([1, 5, 10])
+    tidy(ax, "residue", "C\u03b1 displ. (\u00c5)")
+    ax2 = ax.twinx()
+    ax2.plot(r, pc["crystal"], color=INK, lw=0.9, zorder=2)
+    ax2.plot(r, pc["rmsf"], color=BLUE, lw=0.8, zorder=2)
+    ax2.set_ylim(0, np.nanmax(pc["crystal"]) * (1.9 if legend else 1.15))
+    ax2.set_ylabel("RMSF (\u00c5)", fontsize=FS["label"], labelpad=1.5)
+    ax2.tick_params(axis="y", labelsize=FS["tick"], pad=1.5)
+    for sp in ("top", "left"):
+        ax2.spines[sp].set_visible(False)
+    if legend:
+        xs = ax.transAxes
+        ax.text(0.03, 0.97, "model, state 1 \u2192 2 (left)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=OCHRE)
+        ax.text(0.03, 0.85, "1UAO ensemble spread (right)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=INK)
+        ax.text(0.03, 0.73, "model RMSF (right)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=BLUE)
+
+
+def fig_single_funnel(out: Path | None = None) -> Path:
+    """Chignolin and Src in compact rows, each with its experimental comparison inside the row: state 1 over the
+    experimental structure as an extra inset (chignolin) or as the structure itself (Src), and the per-residue
+    comparison under the energetics (chignolin) or beside the structure (Src)."""
+    from scripts.progress_report import experiment_figure as E
+
+    C.set_layout("compact")
+    C.MARGINAL_POOLED = True  # the pooled marginal as a line over the band of the methods, as the paper read it
+    try:
+        h1, h2 = C.row_height("chignolin"), C.row_height("kinase")
+        H = h1 + h2
+        fig = begin(H)
+        fit = json.loads((C.INS / "xtal_chignolin.json").read_text())["notes"]["crystals"]["1UAO"]["ca_fit_rmsd_A"]
+        pc = chignolin_per_residue()
+        C.draw_row(fig, "chignolin", y0=h2, title="A",
+                   extra_insets=[("xtal_chignolin", f"1 vs 1UAO (slate), C\u03b1 {fit:.1f} \u00c5"),
+                                 (lambda ax: chignolin_panel(ax, pc, legend=False), "")])
+        sx, sy = C.load("kinase")["marks"]["S1"]["xy"]  # the CVs of state 1: RMSD to 2SRC and to 1Y57
+        C.draw_row(fig, "kinase", y0=0.0, title="B", single_stem="xtal_kinase",
+                   single_note=f"1 vs 2SRC (slate) {sx:.1f} \u00c5; 1Y57 (dark) {sy:.1f} \u00c5",
+                   single_panel=lambda ax: per_residue(ax, E.profile("kinase", None), crystal_label="2SRC \u2192 1Y57",
+                                                       rmsf_text="model RMSF", xl="residue (c-Src numbering)",
+                                                       rmsf_frac=0.45))
+        return save(fig, "single_funnel", out)
+    finally:
+        C.set_layout("default")
+        C.MARGINAL_POOLED = False
 
 
 FIGURES = {"eftu": fig_eftu, "chignolin_src": fig_chignolin_src, "mek1": fig_mek1, "p38": fig_p38,
-           "double_well": fig_double_well}
+           "double_well": fig_double_well, "single_funnel": fig_single_funnel}
 
 
 def main() -> None:

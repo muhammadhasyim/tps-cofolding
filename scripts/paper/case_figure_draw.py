@@ -86,10 +86,15 @@ def tex(s: str) -> str:
 CV_EXTRA = {"sucos_shape_pocket_qcov": "SuCOS to the training ligand", "ligand_rmsd_xtal": "ligand RMSD to crystal (Å)"}
 
 
-def cv_label(cv: str) -> str:
+def cv_label(cv: str, short: bool = False) -> str:
     from scripts.progress_report import paper_target_panels as ptp
 
-    return tex(ptp.CV_LABEL.get(cv, CV_EXTRA.get(cv, cv))).replace("$R_g$", r"$R_\mathrm{g}$")
+    raw = ptp.CV_LABEL.get(cv, CV_EXTRA.get(cv, cv))
+    if short:  # the y label of a compact row: no longer than its axis
+        for a, b in ((", RMSD to holo", " RMSD"), ("ligand–pocket distance", "pocket distance"),
+                     ("ligand-pocket distance", "pocket distance"), ("ligand RMSD to crystal", "ligand RMSD")):
+            raw = raw.replace(a, b)
+    return tex(raw).replace("$R_g$", r"$R_\mathrm{g}$")
 
 
 def fmt_pop(p: float | None) -> str:
@@ -235,8 +240,11 @@ def energetics_along(t: str, D: dict, path: dict) -> dict | None:
         if t in PROTEIN_ONLY and (cell / "amaro.npz").is_file():
             v = np.load(cell / "amaro.npz")["amaro_energy"]
         elif t not in PROTEIN_ONLY and (cell / "amber.npz").is_file():
+            # a complex: the ligand-protein Lennard-Jones interaction energy (the term that follows a pose change; the
+            # protein's own AMBER terms at unrelaxed generated coordinates are dominated by clashes); the per-residue
+            # repulsion where the file predates the ligand terms
             b = np.load(cell / "amber.npz", allow_pickle=True)
-            v = b["lj_repulsive"] / b["n_res"]
+            v = b["lig_lj"] if "lig_lj" in b.files else b["lj_repulsive"] / b["n_res"]
         else:
             continue
         ok = np.isfinite(v)
@@ -251,7 +259,8 @@ def energetics_along(t: str, D: dict, path: dict) -> dict | None:
         near = V[np.hypot((XY[:, 0] - p[0]) / bx, (XY[:, 1] - p[1]) / by) <= R_E]
         if len(near) >= 5:
             med[i], q1[i], q3[i] = np.median(near), np.quantile(near, 0.25), np.quantile(near, 0.75)
-    kind = "amaro" if t in PROTEIN_ONLY else "amber"
+    kind = "amaro" if t in PROTEIN_ONLY else ("amber_ligand_lj" if any("lig_lj" in np.load(c / "amber.npz", allow_pickle=True).files
+                                                                       for c in sorted((ENER / t).glob("*")) if (c / "amber.npz").is_file()) else "amber")
     if kind == "amaro" and np.isfinite(med).any():
         ref = med[np.isfinite(med)][0]
         med, q1, q3 = med - ref, q1 - ref, q3 - ref
@@ -305,6 +314,8 @@ def glyph(ax, x, y, kind: str, text: str = "", size: float = 7.0, transform=None
     elif kind == "ts":
         ax.text(x, y, r"$\ddagger$", ha="center", va="center", fontsize=size + 2.5, color=TS_RED, zorder=z,
                 bbox=dict(boxstyle="round,pad=0.06", fc="white", ec="none", alpha=0.85) if box else None, **kw)
+    elif kind == "crest":
+        ax.text(x, y, r"$\triangle$", ha="center", va="center", fontsize=size + 1.5, color=ARROW, zorder=z, **kw)
     else:
         ax.text(x, y, text, ha="center", va="center", fontsize=size - 1, zorder=z,
                 bbox=dict(boxstyle="circle,pad=0.14", fc="white", ec=INK, lw=0.6, ls=(0, (1.2, 1.0))), **kw)
@@ -313,6 +324,9 @@ def glyph(ax, x, y, kind: str, text: str = "", size: float = 7.0, transform=None
 def mark_info(D: dict, k: str) -> tuple[str, str, str]:
     """(kind, glyph text, value) of a mark on the route."""
     m, doc = D["marks"][k], D["doc"]
+    if "presentation" in m:
+        p = m["presentation"]
+        return p["kind"], p["glyph"], p["value"]
     if m["kind"] == "state":
         s = next(s for s in doc["states"] if s["id"] == m["id"])
         n = 1 + [x for x in D["route"]["order"] if x.startswith("S")].index(k)
@@ -409,6 +423,8 @@ def draw_inset(fig, box, stem: str, labels: dict | None = None):
 #: The axis whose marginal a one-state figure shows (the one leading toward the other reference structure).
 MARGINAL_AXIS = {"kinase": "y"}
 ZOOM_ON_STATES = {"chignolin"}
+#: One pooled marginal with the range of the methods as a band, instead of one line per method.
+MARGINAL_POOLED = False
 MCOL = {"iid": "#1f9d63", "opes_metad": "#5b2a86", "opes_explore": "#2f6f9f", "composite_metad": "#b57a00",
         "composite_explore": "#c0392b"}  # the paper's method colours (paper_figures.MCOL)
 MSHORT = {"iid": "i.i.d.", "opes_metad": "OPES M", "opes_explore": "OPES E", "composite_metad": "Comp. M",
@@ -433,7 +449,24 @@ def marginals(ax, D: dict, axis: str, legend_at: tuple | None = None) -> None:
         f[~np.isfinite(f)] = np.nan
         return f
 
-    for m in sorted(k[2:] for k in S if k.startswith("F_")):
+    methods = D.get("surface_methods", sorted(k[2:] for k in S if k.startswith("F_")))
+    if MARGINAL_POOLED:
+        fs = np.array([marg(np.where(S["sup"].astype(bool), S[f"F_{m}"], np.nan)) for m in methods])
+        with np.errstate(invalid="ignore"):
+            lo, hi = np.nanmin(fs, axis=0), np.nanmax(fs, axis=0)
+        ax.fill_between(c, lo, hi, color="#8fb49a", alpha=0.45, lw=0, label="method range", zorder=1)
+        f = marg(np.where(S["sup"].astype(bool), S["F"], np.nan))
+        ax.plot(c, f, color=INK, lw=1.4, label="pooled", zorder=4)
+        ax.set_xlabel(cv_label(doc["cv_y"] if axis == "y" else doc["cv_x"]), fontsize=FS["label"], labelpad=2)
+        ax.set_ylabel(r"marginal $-\ln p$", fontsize=FS["label"], labelpad=2)
+        ax.tick_params(labelsize=FS["tick"])
+        ax.set_ylim(-1, None)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.legend(fontsize=FS["legend"], frameon=False, loc="upper center", handlelength=1.8, ncol=1, borderaxespad=0.2,
+                  labelspacing=0.2, bbox_to_anchor=(0.5, 1.0))
+        return
+    for m in methods:
         f = marg(np.where(S["sup"].astype(bool), S[f"F_{m}"], np.nan))
         ok = np.ones_like(f, dtype=bool)  # unsampled ranges stay gaps (NaN), not lines across them
         b = m.removesuffix("_nofreeze")  # 1a9u: the OPES reruns without the occupancy freeze are its OPES cells
@@ -443,6 +476,10 @@ def marginals(ax, D: dict, axis: str, legend_at: tuple | None = None) -> None:
     ax.plot(c[ok], f[ok], color=INK, lw=1.4, ls=(0, (3, 1.5)), label="pooled", zorder=4)
     ax.set_xlabel(cv_label(doc["cv_y"] if axis == "y" else doc["cv_x"]), fontsize=FS["label"], labelpad=2)
     ax.set_ylabel(r"marginal $-\ln p$", fontsize=FS["label"], labelpad=2)
+    for xv, name in MARGINAL_MARKS.get(doc["target"], []):
+        ax.axvline(xv, color=INK, lw=0.6, ls=(0, (1, 2)), zorder=3)
+        ax.text(xv, 0.42, name, transform=ax.get_xaxis_transform(), ha="left", va="center", fontsize=FS["inset"],
+                color=INK, rotation=90)
     ax.tick_params(labelsize=FS["tick"])
     ax.set_ylim(-1, None)
     for sp in ("top", "right"):
@@ -470,19 +507,47 @@ def _cross(a: list, b: list) -> int:
     return n
 
 
-#: Single-row layout, inches. Row height for one inset row (n <= 2) and for the two-row grid (n >= 3).
+#: Single-row layout, inches. Row height for one inset row and for the two-row grid; ``ONE_ROW_MAX`` insets fit in one
+#: row. The compact layout (Figures 4 and 5 of the paper, 3 Nov 2026) halves the row height: a narrower, taller
+#: landscape (more room for the leaders), three insets in one row, and the profile and energetics stacked tighter.
+LAYOUTS = {"default": dict(ROW_H={1: 2.3, 2: 2.55}, L_W=1.62, GUTTER=0.30, P_W=1.45, BAND=0.17, LEG_H=0.50, ONE_ROW_MAX=2,
+                           CBAR_W=0.85),
+           "compact": dict(ROW_H={1: 1.5, 2: 2.1}, L_W=1.22, GUTTER=0.46, P_W=1.35, BAND=0.14, LEG_H=0.42, ONE_ROW_MAX=3,
+                           CBAR_W=0.58)}
 ROW_H = {1: 2.3, 2: 2.55}
 L_LEFT, L_W = 0.47, 1.62  # landscape axes: left edge, width
 GUTTER = 0.30  # between the landscape and the insets, where the leaders turn
 P_W, P_RIGHT = 1.45, 0.05  # profile axes: width, right margin
 BAND = 0.17  # height of a leader band (above the top inset row, below the bottom one)
 LEG_H = 0.50  # in, the legend strip of a one-state figure
+ONE_ROW_MAX = 2
+CBAR_W = 0.85  # in, the colour bar above the landscape
+
+
+def set_layout(name: str = "default") -> None:
+    global ROW_H, L_W, GUTTER, P_W, BAND, LEG_H, ONE_ROW_MAX, CBAR_W
+    L = LAYOUTS[name]
+    ROW_H, L_W, GUTTER, P_W, BAND, LEG_H, ONE_ROW_MAX, CBAR_W = (L["ROW_H"], L["L_W"], L["GUTTER"], L["P_W"], L["BAND"],
+                                                                 L["LEG_H"], L["ONE_ROW_MAX"], L["CBAR_W"])
+
+
+#: Experimental structures on the landscape (CV units of the axes): chignolin, the 1UAO NMR ensemble mean of the two
+#: hydrogen-bond distances; Src, the inactive crystal 2SRC, which sits at RMSD 0 to itself and 7.88 A to 1Y57 on the
+#: measured atoms after the core superposition (the active-like 1Y57 lies at (7.88, 0), outside the sampled plane).
+CRYSTAL_XY = {"chignolin": {"1UAO": (6.73, 3.57)}, "kinase": {"2SRC": (0.0, 7.88)}}
+MARGINAL_MARKS = {"kinase": [(7.88, "2SRC")]}
 ENTRY = 0.97  # where a leader enters its inset, as a fraction of the inset width (clear of the header text at the left)
 
 
-def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None) -> None:
+def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None, extra_insets=(), single_stem: str | None = None,
+             single_panel=None, single_note: str | None = None, extra_panel=None) -> None:
     """One case in one row of ``fig`` starting y0 inches from the bottom: landscape (left), the structures in a grid fed
-    by leader lines (middle), the profile along the string and the energetics (right)."""
+    by leader lines (middle), the profile along the string and the energetics (right).
+
+    ``extra_insets``: (stem, caption) pairs appended to the structure grid without a mark or leader (an overlay on an
+    experimental structure); ``single_stem``: the inset drawn for a one-state target instead of its path inset;
+    ``single_panel``: a callable given axes to the right of that structure; ``single_note``: a line under it;
+    ``extra_panel``: a callable given a third axes under the profile and energetics."""
     from matplotlib import patheffects as pe
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.lines import Line2D
@@ -494,8 +559,9 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     rendered = {r["key"] for r in json.loads(idx.read_text())} if idx.is_file() else set()
     allk = [k for k in route["order"] if k in D["marks"]]
     keys = [k for k in allk if k in rendered]
-    n = len(keys)
-    rows = 2 if n >= 3 else 1
+    items = [(k, f"path_{t}{tag}_{k}", None) for k in keys] + [(None, stem, head) for stem, head in extra_insets]
+    n = len(items)
+    rows = 2 if n > ONE_ROW_MAX else 1
     H = ROW_H[rows]
     single = not route["steps"]
     path = None if single else route_path(D)
@@ -551,15 +617,23 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
             lims.append((lo_f - m_, hi_f + m_))
     ax.set_xlim(*lims[0])
     ax.set_ylim(*lims[1])
+    for name, (sx, sy) in CRYSTAL_XY.get(t, {}).items():  # a star where the experimental structure sits
+        x0_, x1_ = ax.get_xlim()
+        y0_, y1_ = ax.get_ylim()
+        ax.set_xlim(min(x0_, sx - 0.07 * (x1_ - x0_)), max(x1_, sx + 0.07 * (x1_ - x0_)))
+        ax.set_ylim(min(y0_, sy - 0.07 * (y1_ - y0_)), max(y1_, sy + 0.07 * (y1_ - y0_)))
+        ax.plot(sx, sy, marker="*", ms=9, mfc="white", mec=INK, mew=0.7, ls="none", zorder=11)
+        ax.annotate(name, (sx, sy), xytext=(4, 3), textcoords="offset points", fontsize=FS["inset"], color=INK,
+                    ha="left", va="bottom", zorder=12, path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
     ax.set_xlabel(cv_label(doc["cv_x"]), fontsize=FS["label"], labelpad=1.5)
-    ax.set_ylabel(cv_label(doc["cv_y"]), fontsize=FS["label"], labelpad=1.5)
+    ax.set_ylabel(cv_label(doc["cv_y"], short=ONE_ROW_MAX > 2), fontsize=FS["label"], labelpad=1.5)
     ax.tick_params(labelsize=FS["tick"], pad=1.5)
-    cax = fig.add_axes(F(L_LEFT + L_W - 1.0, H - 0.20, 0.85, 0.055))
+    cax = fig.add_axes(F(L_LEFT + L_W - CBAR_W - 0.15, H - 0.20, CBAR_W, 0.055))
     cb = fig.colorbar(pcm, cax=cax, orientation="horizontal")
     cb.ax.tick_params(labelsize=FS["cbar"], length=1.5, pad=1, top=True, bottom=False, labeltop=True, labelbottom=False)
     cb.set_ticks([0, cap / 2, cap])
     cb.outline.set_linewidth(0.4)
-    fig.text(*P(L_LEFT + L_W - 1.05, H - 0.172), r"$-\ln p$", fontsize=FS["cbar"], ha="right", va="center")
+    fig.text(*P(L_LEFT + L_W - CBAR_W - 0.20, H - 0.172), r"$-\ln p$", fontsize=FS["cbar"], ha="right", va="center")
     # marks inside the core view of a one-cell target that crowd each other at the full extent (8A3A's streaks, 0.05 A
     # apart) are drawn in a magnified panel of that view, on the finer grid's surface; the main map outlines it
     zax, zoomed = None, set()
@@ -611,17 +685,31 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     per_row = [-(-n // rows), n // rows] if rows == 2 else [n]
     cw = (gx1 - gx0) / max(per_row[0], 1)
     top_y, bot_y = H - 0.04 - BAND, 0.04 + BAND  # the grid between the two leader bands
-    if single:
+    if single and not MARGINAL_POOLED:
         bot_y += LEG_H - BAND  # a strip under the one structure for the methods' legend (its leader comes from above)
     rh = (top_y - bot_y) / rows
     cells = {}
-    for j, k in enumerate(keys):
+    for j, (k, stem, head_text) in enumerate(items):
         r, c = (0, j) if j < per_row[0] else (1, j - per_row[0])
         off = (per_row[0] - per_row[r]) * cw / 2
         cx0, cy0 = gx0 + off + c * cw, top_y - (r + 1) * rh
-        _a, real = draw_inset(fig, F(cx0 + 0.03, cy0 + 0.03, cw - 0.06, rh - 0.06), f"path_{t}{tag}_{k}",
-                              LABELS.get(t) if j == 0 else None)
+        if k is None:  # an overlay on an experimental structure (its caption at the outer edge, no mark, no leader)
+            if callable(stem):  # or a small panel drawn into the cell
+                stem(fig.add_axes(F(cx0 + 0.40, cy0 + 0.30, cw - 0.62, rh - 0.42)))
+                continue
+            draw_inset(fig, F(cx0 + 0.03, cy0 + 0.03, cw - 0.06, rh - 0.06), stem, None)
+            gx, gy = P(cx0 + 0.06, cy0 + (rh - 0.10 if not (rows == 2 and r == 1) else 0.10))
+            fig.text(gx, gy, head_text, ha="left", va="center", fontsize=FS["head"] - 1.0, zorder=12,
+                     path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
+            continue
+        cell_w = min(cw, 1.15) if (single and single_panel is not None) else cw
+        _a, real = draw_inset(fig, F(cx0 + 0.03, cy0 + 0.03, cell_w - 0.06, rh - 0.06),
+                              single_stem if (single and single_stem) else stem, LABELS.get(t) if j == 0 else None)
         cells[k] = (r, real)
+        if single and single_panel is not None:
+            single_panel(fig.add_axes(F(cx0 + cell_w + 0.42, bot_y + 0.40, gx1 - (cx0 + cell_w + 0.42) - 0.30, rh - 0.60)))
+        if single and single_note:
+            fig.text(*P(cx0 + 0.02, bot_y + 0.08), single_note, ha="left", va="center", fontsize=FS["legend"], zorder=12)
         kind, gtext, value = mark_info(D, k)
         fs = FS["head"]
         if cw < 1.25:  # a narrow cell: the value on two lines beside its mark (heights or population on the second)
@@ -655,7 +743,8 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         legs.append({"k": k, "fx": fx * W, "fy": fy * Hf - y0, "tx": (bx_ + bw_ * ENTRY) * W,
                      "edge": (by_ + bh_) * Hf - y0 if from_top(r) else by_ * Hf - y0,
                      "band": "top" if from_top(r) else "bottom"})
-    gcols = [L_LEFT + L_W + 0.05 + i * (GUTTER - 0.10) / max(n - 1, 1) for i in range(n)]
+    nl = len(legs)  # leaders: one per marked structure (an overlay inset has none)
+    gcols = [L_LEFT + L_W + 0.05 + i * (GUTTER - 0.10) / max(nl - 1, 1) for i in range(nl)]
     tops = [i for i, g in enumerate(legs) if g["band"] == "top"]
     bots = [i for i, g in enumerate(legs) if g["band"] == "bottom"]
     lev_t = [H - 0.04 - BAND * (i + 0.5) / max(len(tops), 1) for i in range(len(tops))]
@@ -671,11 +760,11 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     best, best_n = None, None
     # every gutter order up to five leaders; beyond that (n! grows past the time a figure may take) the gutter order
     # follows the marks' heights, legs to the top band from the outside in, and only the band levels are searched
-    if n <= 5:
-        gorders = permutations(range(n))
+    if nl <= 5:
+        gorders = permutations(range(nl))
     else:
         by_h = sorted(range(n), key=lambda i: (legs[i]["band"] != "top", legs[i]["fy"]))
-        g = [0] * n
+        g = [0] * nl
         for rank, i in enumerate(by_h):
             g[i] = rank
         gorders = [tuple(g)]
@@ -683,7 +772,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         for tperm in permutations(range(len(tops))):
             for bperm in permutations(range(len(bots))):
                 pl = polys(gperm, tperm, bperm)
-                c = sum(_cross(pl[a], pl[b]) for a in range(n) for b in range(a + 1, n))
+                c = sum(_cross(pl[a], pl[b]) for a in range(nl) for b in range(a + 1, nl))
                 if best_n is None or c < best_n:
                     best, best_n = pl, c
                 if best_n == 0:
@@ -704,10 +793,16 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     if single:
         # one structure leaves the right of its cell free: the methods' legend goes there
         marginals(fig.add_axes(F(px, 0.40, P_W, H - 0.40 - 0.12)), D, MARGINAL_AXIS.get(t, "y"),
-                  legend_at=P(gx0 + 0.02, 0.06))
+                  legend_at=None if MARGINAL_POOLED else P(gx0 + 0.02, 0.06))
         return
     have_e = ener is not None and np.isfinite(ener["med"]).sum() >= 5
-    if have_e:
+    if have_e and extra_panel is not None:  # a third panel under the energetics (per-residue comparison)
+        xh = 0.36
+        ax_x = fig.add_axes(F(px, 0.40, P_W, xh))
+        ae = fig.add_axes(F(px, 0.40 + xh + 0.22, P_W, xh))
+        ap = fig.add_axes(F(px, 0.40 + 2 * xh + 0.30, P_W, H - 0.14 - (0.40 + 2 * xh + 0.30)))
+        extra_panel(ax_x)
+    elif have_e:
         ap = fig.add_axes(F(px, 0.40 + (H - 0.52) * 0.45 + 0.06, P_W, (H - 0.52) * 0.55 - 0.06))
         ae = fig.add_axes(F(px, 0.40, P_W, (H - 0.52) * 0.45 - 0.06))
     else:
@@ -759,7 +854,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
 def row_height(t: str, tag: str = "") -> float:
     idx = LS / f"{t}{tag}_insets.json"
     n = len(json.loads(idx.read_text())) if idx.is_file() else 1
-    return ROW_H[2 if n >= 3 else 1]
+    return ROW_H[2 if n > ONE_ROW_MAX else 1]
 
 
 def figure(t: str, tag: str = "") -> Path:

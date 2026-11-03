@@ -57,6 +57,15 @@ for _t in ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3"):
     CFG[_t] = dict(core="polymer and name CA and (byres (polymer within 12 of (not polymer)))", view="pocket",
                    moving={"ligand": "not polymer"}, sticks="", labels={"ligand": "not polymer"}, min_arrow=0.5,
                    by_atom=("ligand",))
+#: Chignolin: the two hydrogen-bond distances that serve as its CVs, drawn as dashed lines in every inset instead of
+#: displacement arrows (the hairpin's change is in these distances, not in a rigid shift of a group)
+CFG["chignolin"]["cv_lines"] = {"Asp3 N-Gly7 O": ("resi 3 and name N", "resi 7 and name O"),
+                                "Asp3 N-Thr8 O": ("resi 3 and name N", "resi 8 and name O")}
+CFG["chignolin"]["min_arrow"] = 1e9
+#: Experimental structures overlaid on state 1 (``render_crystal``): PDB id, chain, colour. Chignolin's 1UAO is an NMR
+#: ensemble (model 1 drawn); Src's 2SRC is the inactive crystal the model's basin reproduces and 1Y57 the active-like one.
+XTAL = {"chignolin": [("1UAO", "A", "slate")], "kinase": [("2SRC", "A", "slate"), ("1Y57", "A", "xtal2")]}  # xtal2: dark ink
+XTAL_DIR = LS / "structures" / "experimental"
 #: Groups whose arrow follows the atom that moves most (rotations of a ring or a side chain), not the centroid.
 for _t, _g in {"chignolin": ("Tyr2", "Trp9"), "p38_apo": ("Tyr35",), "1a9u": ("SB203580",)}.items():
     CFG[_t]["by_atom"] = _g
@@ -138,7 +147,10 @@ def render_target(t: str) -> list[dict]:
     marks = {m["key"]: m for m in json.loads((LS / f"{t}_structures.json").read_text())["marks"]}
     cfg = CFG[t]
     rpi.reset()
+    if "max_threads" in cfg:
+        rpi.cmd.set("max_threads", int(cfg["max_threads"]))
     rpi.cmd.set_color("clash", [0.80, 0.16, 0.16])
+    rpi.cmd.set_color("cvline", [0.18, 0.44, 0.62])
     keys = [k for k in route["order"] if marks.get(k, {}).get("cif")]
     obj = {k: f"m{j}" for j, k in enumerate(keys)}
     for j, k in enumerate(keys):
@@ -164,7 +176,7 @@ def render_target(t: str) -> list[dict]:
         rpi.cmd.orient(f"m0 and ({region})")
         rpi.cmd.zoom(f"(m0 or m{len(keys) - 1}) and ({region})", 2.0)
     view = rpi.cmd.get_view()
-    size = (900, 760)
+    size = tuple(cfg.get("inset_size", (900, 760)))
     done = []
     for j, k in enumerate(keys):
         o = obj[k]
@@ -223,6 +235,15 @@ def render_target(t: str) -> list[dict]:
             ins.line(p, q)
         ins.notes = {"mark": k, "cif": marks[k]["cif"], "method": marks[k].get("method"), "ident": marks[k].get("ident"),
                      "clashes_A": [round(c[2], 2) for c in cl], "training_ligand": train}
+        cv_objs = []
+        for n, (name, (sa, sb)) in enumerate(cfg.get("cv_lines", {}).items()):
+            nm = f"cv_{j}_{n}"
+            rpi.cmd.distance(nm, f"{o} and ({sa})", f"{o} and ({sb})")
+            rpi.cmd.hide("labels", nm)
+            cv_objs.append(nm)
+            pa, pb = rpi.xyz(f"{o} and ({sa})")[0], rpi.xyz(f"{o} and ({sb})")[0]
+            ins.line(pa, pb)
+            ins.notes.setdefault("cv_lines_A", {})[name] = round(float(np.linalg.norm(pa - pb)), 2)
         moving = " or ".join(f"({s})" for s in [*cfg["moving"].values(), *cfg.get("rotate", {}).values()])
         top = []
         if cfg["view"] == "whole":
@@ -250,9 +271,12 @@ def render_target(t: str) -> list[dict]:
                 ghost.append((f"{prev} and ({cfg['sticks']}) and not name N+C+O", "sticks", "ghost"))
         rpi.cmd.create(f"srf_{o}", f"{o} and polymer")
         top += [(nm, "dashes", "clash") for nm in dist_objs]
+        top += [(nm, "dashes", "cvline") for nm in cv_objs]
         png = rpi.render(ins.stem, view, size, halo=[f"srf_{o}"] if cfg["view"] == "whole" else [], top=top, ghost=ghost)
         rpi.cmd.delete(f"srf_{o}")
         for nm in dist_objs:
+            rpi.cmd.delete(f"{nm}*")
+        for nm in cv_objs:
             rpi.cmd.delete(f"{nm}*")
         done.append((ins, png))
     boxes = [st.crop_box(png, pad=24) for _ins, png in done]
@@ -264,16 +288,84 @@ def render_target(t: str) -> list[dict]:
     return out
 
 
+def offset_resi(sel: str, off: int) -> str:
+    """``resi a-b+c-d`` selections shifted by ``off`` (model numbering to the crystal's)."""
+    import re
+
+    def shift(m):
+        return "resi " + "+".join("-".join(str(int(v) + off) for v in part.split("-")) for part in m.group(1).split("+"))
+    return re.sub(r"resi ([0-9+\-]+)", shift, sel)
+
+
+def render_crystal(t: str) -> dict:
+    """State 1 of ``t`` with the experimental structures of ``XTAL[t]`` superposed on its core: the model in sage with
+    its moving groups gold, each crystal in its own colour (whole chain for a peptide, the moving regions for a kinase).
+    Writes ``xtal_{t}.png`` / ``.json`` beside the path insets; the notes hold the C-alpha fit of each crystal."""
+    from scripts.progress_report.experiment_figure import OFFSET
+
+    route = json.loads((LS / f"{t}_route.json").read_text())
+    marks = {m["key"]: m for m in json.loads((LS / f"{t}_structures.json").read_text())["marks"]}
+    cfg = CFG[t]
+    k = route["order"][0]
+    rpi.reset()
+    rpi.cmd.set_color("xtal2", [0.15, 0.20, 0.165])  # a dark ink: no method of the paper uses it
+    rpi.load(marks[k]["cif"], "m0")
+    off = OFFSET.get(t, 0)
+    info = {}
+    for pdb, chain, col in XTAL[t]:
+        rpi.cmd.load(str(XTAL_DIR / f"{pdb}.cif"), pdb)
+        if rpi.cmd.count_states(pdb) > 1:  # an NMR ensemble: its first model
+            rpi.cmd.create(f"{pdb}_1", pdb, 1, 1)
+            rpi.cmd.delete(pdb)
+            rpi.cmd.set_name(f"{pdb}_1", pdb)
+        rpi.cmd.remove(f"{pdb} and (not polymer or not chain {chain} or hydro)")
+        rpi.cmd.remove(f"{pdb} and not alt ''+A")
+        rpi.cmd.alter(pdb, "alt=''")
+        r = rpi.cmd.align(f"{pdb} and name CA", f"m0 and name CA and ({cfg['core']})", cycles=5)
+        info[pdb] = {"chain": chain, "colour": col, "ca_fit_rmsd_A": round(float(r[0]), 2), "n_ca_fit": int(r[1]),
+                     "n_residues_aligned": int(r[6])}
+        print(f"  {t} {pdb}: C-alpha fit {r[0]:.2f} A over {r[1]} atoms ({r[6]} residues aligned)", flush=True)
+    rpi.cmd.orient("m0 and polymer")
+    view = rpi.cmd.get_view()
+    size = tuple(cfg.get("inset_size", (900, 760)))
+    moving = " or ".join(f"({s})" for s in [*cfg["moving"].values(), *cfg.get("rotate", {}).values()])
+    top = [("m0 and polymer", "cartoon", "sage")]
+    if cfg.get("sticks"):
+        top.append((f"m0 and ({cfg['sticks']}) and not name N+C+O", "sticks", "sage"))
+    top.append((f"m0 and polymer and ({moving})", "cartoon", "gold"))
+    if cfg.get("sticks"):
+        top.append((f"m0 and ({cfg['sticks']}) and polymer and ({moving}) and not name N+C+O", "sticks", "gold"))
+    for pdb, chain, col in XTAL[t]:
+        region = f"{pdb} and polymer" if cfg["view"] == "whole" and t != "kinase" else \
+            f"{pdb} and polymer and ({offset_resi(moving, off)})"
+        top.append((region, "cartoon", col))
+        if cfg.get("sticks"):
+            top.append((f"{pdb} and ({offset_resi(cfg['sticks'], off)}) and not name N+C+O", "sticks", col))
+    ins = rpi.Inset(f"xtal_{t}", size)
+    for name, sel in cfg["labels"].items():
+        ins.anchor(f"lab:{name}", rpi.centroid(f"m0 and ({sel})"))
+    rpi.cmd.create("srf_m0", "m0 and polymer")
+    png = rpi.render(ins.stem, view, size, halo=["srf_m0"], top=top)
+    rpi.cmd.delete("srf_m0")
+    ins.notes = {"mark": k, "cif": marks[k]["cif"], "crystals": info}
+    ins.finish(view, png)
+    return info
+
+
 def main() -> None:
     import pymol
     from pymol import cmd
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--targets", nargs="+", required=True)
+    ap.add_argument("--crystal", action="store_true", help="render the state-1 overlays with the experimental structures (XTAL) instead of the path insets")
     a = ap.parse_args()
     pymol.finish_launching(["pymol", "-qc"])
     rpi.cmd = cmd
     for t in a.targets:
+        if a.crystal:
+            render_crystal(t)
+            continue
         res = render_target(t)
         (LS / f"{t}_insets.json").write_text(json.dumps(res, indent=1))
 
