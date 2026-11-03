@@ -260,9 +260,7 @@ def fig_mek1(out: Path | None = None) -> Path:
     fig = begin(H)
     C.draw_row(fig, "mek1", y0=h2, title="A")
     letter(fig, H, 0.02, h1 + 0.05, "B")
-    mode_heating(axin(fig, H, 0.62, 0.42, 2.45, 1.0))
-    letter(fig, H, 3.55, h1 + 0.05, "C")
-    training_site(axin(fig, H, 4.45, 0.30, 2.25, 1.12))
+    training_site(axin(fig, H, 1.00, 0.30, 3.20, 1.12))
     return save(fig, "mek1", out)
 
 
