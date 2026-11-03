@@ -41,6 +41,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.patheffects as pe  # noqa: E402
+import matplotlib.ticker  # noqa: E402
 import numpy as np  # noqa: E402
 
 from scripts.progress_report.paper_figures import (  # noqa: E402
@@ -376,7 +378,7 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
                 # the curve, so it is shown in the supplement's log-log figure and not here
                 if key == "coverage" and m == "iid" and m in th["coverage"]:
                     y = th["coverage"][m]
-                    ax.plot(grid[ok], y[ok], color=MCOL[m], lw=0.8, ls=(0, (3, 1.5)), alpha=0.85, zorder=2)
+                    ax.plot(grid[ok], y[ok], color=MCOL[m], lw=1.6, ls=(0, (3, 1.5)), alpha=1.0, zorder=6)
                     # its form, which is not a power law: the (ln N)^{d_s/2} regime of the coverage law
                     iid_law = (grid[ok], y[ok])  # annotated after the loop, once every band is known
 
@@ -388,16 +390,22 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         ax.set_xlabel("compute (i.i.d.-round equivalents)", fontsize=6.4, labelpad=1.5)
         ax.tick_params(labelsize=5.8, length=2)
         ax.axvline(AGN_BUDGET, color="0.55", lw=0.5, ls=(0, (3, 2)), zorder=0)
-    axs[0].set_ylim(0, 1)
+    # coverage on log-log axes: a power law is a straight line, the (ln N)^{d_s/2} law of independent generation bends
+    axs[0].set_yscale("log")
+    axs[0].set_ylim(0.03, 1.05)
+    axs[0].set_yticks([0.05, 0.1, 0.2, 0.5, 1.0])
+    axs[0].set_yticklabels(["0.05", "0.1", "0.2", "0.5", "1"])
+    axs[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     axs[0].set_ylabel("coverage of the support", fontsize=6.6)
     if theory:
         # the i.i.d. law's form, placed below the i.i.d. band wherever that is clear of every band
         gx, gy = iid_law
-        cands = [(x, float(np.interp(np.log(x), np.log(gx), gy)) - 0.075) for x in (1200, 900, 600, 400, 250)]
-        spot = _clear_spot(grid, bands_c, cands, log_y=False, margin=0.03)
-        if spot:
-            axs[0].text(spot[0], spot[1], r"$\propto(\ln N)^{d_s/2}$", fontsize=5.8, color=MCOL["iid"], ha="center",
-                        va="top")
+        cands = [(x, float(np.interp(np.log(x), np.log(gx), gy)) * f) for f in (0.72, 0.62, 0.52) for x in (700, 500, 900, 350)]
+        spot = _clear_spot(grid, bands_c, cands, log_y=True, margin=1.18)
+        if spot is None:
+            spot = (600.0, float(np.interp(np.log(600.0), np.log(gx), gy)) * 0.68)
+        axs[0].text(spot[0], spot[1], r"$\boldsymbol{\propto(\ln N)^{d_s/2}}$", fontsize=7.2, color=MCOL["iid"], ha="center",
+                    va="top", zorder=8, path_effects=[pe.withStroke(linewidth=2.0, foreground="white")])
         # one universal curve through the biased methods' shared power-law regime (30-300 round equivalents,
         # median-curve exponents 0.46-0.61): C = a x^1/2 with a by least squares over the four biased medians;
         # i.i.d. keeps its own dashed law, a different form (it flattens as (ln N)^{d/2})
@@ -406,11 +414,13 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         ys = np.array(ys); keep = np.isfinite(ys).all(0)
         a_fit = float(np.exp(np.mean(np.log(ys[:, keep]) - 0.5 * np.log(xs_fit[keep]))))
         xs_draw = np.geomspace(20, 600, 60)
-        axs[0].plot(xs_draw, a_fit * np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
-        cands = [(x, a_fit * np.sqrt(x) + dy) for dy in (0.13, 0.18, 0.24) for x in (22, 30, 45)]
-        spot = _clear_spot(grid, bands_c, cands, log_y=False, margin=0.03)
-        if spot:
-            axs[0].text(spot[0], spot[1], r"$\propto N^{1/2}$", fontsize=5.8, color="0.3", ha="left", va="bottom")
+        axs[0].plot(xs_draw, a_fit * np.sqrt(xs_draw), color="0.1", lw=1.6, ls=(0, (4, 2)), zorder=7)
+        cands = [(x, a_fit * np.sqrt(x) * f) for f in (1.45, 1.7, 2.0) for x in (35, 50, 25, 70)]
+        spot = _clear_spot(grid, bands_c, cands, log_y=True, margin=1.18)
+        if spot is None:
+            spot = (35.0, a_fit * np.sqrt(35.0) * 1.55)
+        axs[0].text(spot[0], spot[1], r"$\boldsymbol{\propto N^{1/2}}$", fontsize=7.2, color="0.1", ha="right", va="bottom",
+                    zorder=8, path_effects=[pe.withStroke(linewidth=2.0, foreground="white")])
     axs[0].set_title("exploration", fontsize=6.6, pad=2)
     axs[1].set_title("exploitation", fontsize=6.6, pad=2)
     axs[2].set_title("trade-off", fontsize=6.6, pad=2)
@@ -425,11 +435,12 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         keep = np.isfinite(ys).all(0) & (ys > 0).all(0)
         b_fit = float(np.exp(np.mean(np.log(ys[:, keep]) + 0.5 * np.log(xs_fit[keep]))))
         xs_draw = np.geomspace(5, 2000, 60)
-        axs[1].plot(xs_draw, b_fit / np.sqrt(xs_draw), color="0.3", lw=0.9, ls=(0, (4, 2)), zorder=6)
+        axs[1].plot(xs_draw, b_fit / np.sqrt(xs_draw), color="0.1", lw=1.6, ls=(0, (4, 2)), zorder=7)
         cands = [(x, b_fit / np.sqrt(x) * f) for f in (0.18, 0.12, 0.08) for x in (40, 25, 60)]
         spot = _clear_spot(grid, bands_e, cands, log_y=True, margin=1.6)
         if spot:
-            axs[1].text(spot[0], spot[1], r"$\propto N^{-1/2}$", fontsize=5.8, color="0.3", ha="left", va="top")
+            axs[1].text(spot[0], spot[1], r"$\boldsymbol{\propto N^{-1/2}}$", fontsize=7.2, color="0.1", ha="left", va="top",
+                        zorder=8, path_effects=[pe.withStroke(linewidth=2.0, foreground="white")])
     # (c) every cell at the budget on the same two axes, better up and to the right
     ax = axs[2]
     res = draw_frontier(ax, D, AGN_BUDGET, labels=False, fs=6.0)
