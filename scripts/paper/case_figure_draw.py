@@ -218,6 +218,27 @@ def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
         ax.plot(s, np.where(back, y, np.nan), **{**kw, "ls": (0, (2.5, 1.5)), "alpha": 0.6})
 
 
+#: Restrained-AMBER route profiles (scripts/analysis/eftu_pooled_mbar/route_profile.py, 3 Nov 2026): heavy atoms
+#: relaxed under 25 kJ/mol/A^2 positional restraints, then an unrestrained single point; medians within R_E of each
+#: route point. Used for a complex instead of the frozen-coordinate ligand LJ once the profile is complete and
+#: ``USE_ROUTE_AMBER`` is on (the user decides after seeing the profile).
+ROUTE_AMBER = REPO / "outputs/analysis/route_amber_20261103"
+USE_ROUTE_AMBER = False
+
+
+def route_amber(t: str, path: dict) -> dict | None:
+    f = ROUTE_AMBER / f"{t}_profile.json"
+    if not (USE_ROUTE_AMBER and f.is_file()):
+        return None
+    d = json.loads(f.read_text())
+    if d.get("n_scored", 0) < d.get("n_listed", 1) or len(d["s"]) != len(path["s"]):
+        return None  # still partial, or not this route
+    lig = d["ligand"]
+    med, q1, q3 = (np.array([np.nan if v is None else v for v in lig[k]], float) for k in ("med", "q1", "q3"))
+    return {"kind": "amber_restrained", "med": med, "q1": q1, "q3": q3, "meta": {k: d.get(k) for k in
+            ("k_restraint_kj_mol_A2", "k_per_point", "radius_bins", "n_scored", "n_listed", "heavy_atom_rmsd_A")}}
+
+
 def energetics_along(t: str, D: dict, path: dict) -> dict | None:
     if t.startswith("rnp_"):
         from scripts.paper.rnp_energetics import profile
@@ -225,6 +246,9 @@ def energetics_along(t: str, D: dict, path: dict) -> dict | None:
         return profile(t, D, path)
     from scripts.progress_report import paper_target_panels as ptp
 
+    ra = route_amber(t, path)
+    if ra is not None:
+        return ra
     doc, S = D["doc"], D["S"]
     bx, by = S["xe"][1] - S["xe"][0], S["ye"][1] - S["ye"][0]
     rows = []
@@ -838,7 +862,8 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         plot_along(ae, path, ener["med"], color=ARROW, lw=1.0)
         ae.set_xlim(ap.get_xlim())
         energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
-                        "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
+                        "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)",
+                        "amber_restrained": "ligand $\\Delta U$, restrained\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
         ae.set_ylabel(energy_label,
                       fontsize=FS["label"], labelpad=1.5)
         if ener["kind"] == "amber_ligand_lj" and np.nanmax(np.abs(ener["q3"])) > 1e4:
