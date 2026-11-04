@@ -564,7 +564,8 @@ ENTRY = 0.97  # where a leader enters its inset, as a fraction of the inset widt
 
 
 def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None, extra_insets=(), single_stem: str | None = None,
-             single_panel=None, single_note: str | None = None, extra_panel=None) -> None:
+             single_panel=None, single_note: str | None = None, extra_panel=None, p_w: float | None = None,
+             single_cell_w: float = 1.15) -> None:
     """One case in one row of ``fig`` starting y0 inches from the bottom: landscape (left), the structures in a grid fed
     by leader lines (middle), the profile along the string and the energetics (right).
 
@@ -577,6 +578,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     from matplotlib.lines import Line2D
 
     W, Hf = fig.get_size_inches()
+    P_W = p_w if p_w is not None else globals()["P_W"]  # the right column's width for this row
     D = load(t, tag)
     doc, S, route = D["doc"], D["S"], D["route"]
     idx = LS / f"{t}{tag}_insets.json"
@@ -726,7 +728,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
             fig.text(gx, gy, head_text, ha="left", va="center", fontsize=FS["head"] - 1.0, zorder=12,
                      path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
             continue
-        cell_w = min(cw, 1.15) if (single and single_panel is not None) else cw
+        cell_w = min(cw, single_cell_w) if (single and single_panel is not None) else cw
         _a, real = draw_inset(fig, F(cx0 + 0.03, cy0 + 0.03, cell_w - 0.06, rh - 0.06),
                               single_stem if (single and single_stem) else stem, LABELS.get(t) if j == 0 else None)
         cells[k] = (r, real)

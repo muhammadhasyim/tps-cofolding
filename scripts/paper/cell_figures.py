@@ -81,7 +81,7 @@ def save(fig, name: str, out: Path | None) -> Path:
 # ------------------------------------------------------------------------------------------------ panels
 def per_residue(ax, p: dict, *, crystal_label: str, model_label: str | None = None, shade=None, domains=None,
                 rmsf_label: str = "RMSF (Å)", rmsf_text: str = "model RMSF (right)", xl: str = "",
-                ymax: float | None = None, rmsf_frac: float = 0.45) -> None:
+                ymax: float | None = None, rmsf_frac: float = 0.45, label_top: float = 0.97) -> None:
     """C-alpha displacement between the two crystal states (ink) and between the model's two states (ochre) after the
     core superposition, with the model's RMSF on the right axis (blue); optional shaded residue ranges and a domain
     ribbon above the axes. Lines are labelled in place."""
@@ -106,10 +106,10 @@ def per_residue(ax, p: dict, *, crystal_label: str, model_label: str | None = No
     ax2.spines["right"].set_color(BLUE)
     # in-place labels, stacked at the upper right
     xs = ax.transAxes
-    ax.text(0.99, 0.97, crystal_label, transform=xs, ha="right", va="top", fontsize=FS["legend"], color=INK)
+    ax.text(0.99, label_top, crystal_label, transform=xs, ha="right", va="top", fontsize=FS["legend"], color=INK)
     if model_label:
-        ax.text(0.99, 0.84, model_label, transform=xs, ha="right", va="top", fontsize=FS["legend"], color=OCHRE)
-    ax.text(0.99, 0.71 if model_label else 0.84, rmsf_text, transform=xs, ha="right", va="top",
+        ax.text(0.99, label_top - 0.13, model_label, transform=xs, ha="right", va="top", fontsize=FS["legend"], color=OCHRE)
+    ax.text(0.99, label_top - (0.26 if model_label else 0.13), rmsf_text, transform=xs, ha="right", va="top",
             fontsize=FS["legend"], color=BLUE)
     if domains:
         for name, a, b, col in domains:
@@ -346,34 +346,30 @@ def chignolin_per_residue() -> dict:
     return d
 
 
-def chignolin_panel(ax, pc: dict, legend: bool = True) -> None:
-    """Per-residue chignolin: the displacement from state 1 to the frayed state 2 (ochre, left axis) and, on the right
-    axis, the model's RMSF over its independent draws (blue) against the spread of the 1UAO NMR ensemble (ink)."""
+def chignolin_panel(ax, pc: dict) -> None:
+    """Per-residue chignolin on one logarithmic axis: the C-alpha displacement from state 1 to the frayed state 2
+    (ochre), the model's RMSF over its independent draws (blue) and the spread of the 1UAO NMR ensemble (ink)."""
     r = pc["resn"]
     ax.plot(r, pc["model"], color=OCHRE, lw=0.9, zorder=3)
+    ax.plot(r, pc["crystal"], color=INK, lw=0.9, zorder=2)
+    ax.plot(r, pc["rmsf"], color=BLUE, lw=0.8, zorder=2)
+    ax.set_yscale("log")
     ax.set_xlim(1, 10)
-    ax.set_ylim(0, np.nanmax(pc["model"]) * (1.35 if legend else 1.1))
+    ax.set_ylim(0.04, 20)
     ax.set_xticks([1, 5, 10])
-    tidy(ax, "residue", "C\u03b1 displ. (\u00c5)")
-    ax2 = ax.twinx()
-    ax2.plot(r, pc["crystal"], color=INK, lw=0.9, zorder=2)
-    ax2.plot(r, pc["rmsf"], color=BLUE, lw=0.8, zorder=2)
-    ax2.set_ylim(0, np.nanmax(pc["crystal"]) * (1.9 if legend else 1.15))
-    ax2.set_ylabel("RMSF (\u00c5)", fontsize=FS["label"], labelpad=1.5)
-    ax2.tick_params(axis="y", labelsize=FS["tick"], pad=1.5)
-    for sp in ("top", "left"):
-        ax2.spines[sp].set_visible(False)
-    if legend:
-        xs = ax.transAxes
-        ax.text(0.03, 0.97, "model, state 1 \u2192 2 (left)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=OCHRE)
-        ax.text(0.03, 0.85, "1UAO ensemble spread (right)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=INK)
-        ax.text(0.03, 0.73, "model RMSF (right)", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=BLUE)
+    ax.set_yticks([0.1, 1, 10])
+    ax.set_yticklabels(["0.1", "1", "10"])
+    tidy(ax, "residue", "Cα (Å)")
+    xs = ax.transAxes
+    ax.text(0.03, 0.96, "state 1 → 2", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=OCHRE)
+    ax.text(0.97, 0.96, "1UAO spread", transform=xs, ha="right", va="top", fontsize=FS["legend"], color=INK)
+    ax.text(0.97, 0.06, "model RMSF", transform=xs, ha="right", va="bottom", fontsize=FS["legend"], color=BLUE)
 
 
 def fig_single_funnel(out: Path | None = None) -> Path:
-    """Chignolin and Src in compact rows, each with its experimental comparison inside the row: state 1 over the
-    experimental structure as an extra inset (chignolin) or as the structure itself (Src), and the per-residue
-    comparison under the energetics (chignolin) or beside the structure (Src)."""
+    """Chignolin and Src in compact rows, each with its experimental comparison inside the row: the experimental
+    structure drawn into state 1 (chignolin) or as the structure itself (Src), and the per-residue comparison under
+    the energetics (chignolin) or beside the structure (Src)."""
     from scripts.progress_report import experiment_figure as E
 
     C.set_layout("compact")
@@ -382,17 +378,14 @@ def fig_single_funnel(out: Path | None = None) -> Path:
         h1, h2 = C.row_height("chignolin"), C.row_height("kinase")
         H = h1 + h2
         fig = begin(H)
-        fit = json.loads((C.INS / "xtal_chignolin.json").read_text())["notes"]["crystals"]["1UAO"]["ca_fit_rmsd_A"]
         pc = chignolin_per_residue()
-        C.draw_row(fig, "chignolin", y0=h2, title="A",
-                   extra_insets=[("xtal_chignolin", f"1 vs 1UAO (slate), C\u03b1 {fit:.1f} \u00c5"),
-                                 (lambda ax: chignolin_panel(ax, pc, legend=False), "")])
+        C.draw_row(fig, "chignolin", y0=h2, title="A", extra_panel=lambda ax: chignolin_panel(ax, pc))
         sx, sy = C.load("kinase")["marks"]["S1"]["xy"]  # the CVs of state 1: RMSD to 2SRC and to 1Y57
-        C.draw_row(fig, "kinase", y0=0.0, title="B", single_stem="xtal_kinase",
+        C.draw_row(fig, "kinase", y0=0.0, title="B", single_stem="xtal_kinase", p_w=1.15, single_cell_w=0.95,
                    single_note=f"1 vs 2SRC (slate) {sx:.1f} \u00c5; 1Y57 (dark) {sy:.1f} \u00c5",
                    single_panel=lambda ax: per_residue(ax, E.profile("kinase", None), crystal_label="2SRC \u2192 1Y57",
                                                        rmsf_text="model RMSF", xl="residue (c-Src numbering)",
-                                                       rmsf_frac=0.45))
+                                                       rmsf_frac=0.45, label_top=0.66))
         return save(fig, "single_funnel", out)
     finally:
         C.set_layout("default")

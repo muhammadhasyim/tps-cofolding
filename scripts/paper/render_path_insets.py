@@ -62,6 +62,7 @@ for _t in ("rnp_8a3a_kyr", "rnp_8c3u_t9c", "rnp_8cjg_uv3"):
 CFG["chignolin"]["cv_lines"] = {"Asp3 N-Gly7 O": ("resi 3 and name N", "resi 7 and name O"),
                                 "Asp3 N-Thr8 O": ("resi 3 and name N", "resi 8 and name O")}
 CFG["chignolin"]["min_arrow"] = 1e9
+CFG["chignolin"]["xtal_in_first"] = True  # 1UAO (slate) drawn into the state-1 inset
 #: Experimental structures overlaid on state 1 (``render_crystal``): PDB id, chain, colour. Chignolin's 1UAO is an NMR
 #: ensemble (model 1 drawn); Src's 2SRC is the inactive crystal the model's basin reproduces and 1Y57 the active-like one.
 XTAL = {"chignolin": [("1UAO", "A", "slate")], "kinase": [("2SRC", "A", "slate"), ("1Y57", "A", "xtal2")]}  # xtal2: dark ink
@@ -159,6 +160,22 @@ def render_target(t: str) -> list[dict]:
             rpi.fit(f"m{j} and ({cfg['core']})", f"m0 and ({cfg['core']})")
     # the training ligand first (loading an object resets the camera), then the view
     train = training_ligand(t, "m0") if t.startswith("rnp_") else None
+    # the experimental structure superposed on state 1, drawn into its inset when ``xtal_in_first`` is set
+    xtal_objs = []
+    if cfg.get("xtal_in_first"):
+        rpi.cmd.set_color("xtal2", [0.15, 0.20, 0.165])
+        for pdb, chain, col in XTAL.get(t, []):
+            rpi.cmd.load(str(XTAL_DIR / f"{pdb}.cif"), pdb)
+            if rpi.cmd.count_states(pdb) > 1:
+                rpi.cmd.create(f"{pdb}_1", pdb, 1, 1)
+                rpi.cmd.delete(pdb)
+                rpi.cmd.set_name(f"{pdb}_1", pdb)
+            rpi.cmd.remove(f"{pdb} and (not polymer or not chain {chain} or hydro)")
+            rpi.cmd.remove(f"{pdb} and not alt ''+A")
+            rpi.cmd.alter(pdb, "alt=''")
+            r = rpi.cmd.align(f"{pdb} and name CA", f"m0 and name CA and ({cfg['core']})", cycles=5)
+            xtal_objs.append((pdb, col, round(float(r[0]), 2)))
+            print(f"  {t} {pdb} on state 1: C-alpha fit {r[0]:.2f} A over {r[1]} atoms", flush=True)
     if train:
         rpi.cmd.set_color("trainc", [0.50, 0.58, 0.72])
         print(f"  {t} training ligand {train['id']}: frame fit {train['fit_rmsd_A']} A over {train['n_frame']} C-alpha")
@@ -184,6 +201,8 @@ def render_target(t: str) -> list[dict]:
         prev = obj.get(pk) if pk else None
         for i in range(len(keys)):
             (rpi.cmd.enable if f"m{i}" in (o, prev) else rpi.cmd.disable)(f"m{i}")
+        for pdb, _col, _r in xtal_objs:
+            (rpi.cmd.enable if j == 0 else rpi.cmd.disable)(pdb)
         ins = rpi.Inset(f"path_{t}_{k}", size)
         for name, sel in cfg.get("rotate", {}).items():
             # a rigid rotation of a group (the MAP2K1 ring about its ether bond): a curved arrow around its centroid
@@ -270,6 +289,13 @@ def render_target(t: str) -> list[dict]:
             if cfg.get("sticks"):
                 ghost.append((f"{prev} and ({cfg['sticks']}) and not name N+C+O", "sticks", "ghost"))
         rpi.cmd.create(f"srf_{o}", f"{o} and polymer")
+        if j == 0:
+            for pdb, col, _r in xtal_objs:
+                top.append((f"{pdb} and polymer", "cartoon", col))
+                if cfg.get("sticks"):
+                    top.append((f"{pdb} and ({cfg['sticks']}) and not name N+C+O", "sticks", col))
+            if xtal_objs:
+                ins.notes["experimental_overlay"] = {pdb: {"colour": col, "ca_fit_rmsd_A": r} for pdb, col, r in xtal_objs}
         top += [(nm, "dashes", "clash") for nm in dist_objs]
         top += [(nm, "dashes", "cvline") for nm in cv_objs]
         png = rpi.render(ins.stem, view, size, halo=[f"srf_{o}"] if cfg["view"] == "whole" else [], top=top, ghost=ghost)

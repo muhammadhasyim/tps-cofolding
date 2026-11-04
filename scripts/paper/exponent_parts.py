@@ -153,6 +153,33 @@ def analyse() -> dict:
     return res
 
 
+def spread(t: str) -> dict:
+    """The spread of the walker cloud of every cell of ``t`` at the snapshot rounds of the frontier cache: the farthest
+    occupied support bin from the pooled minimum, R_max (bins), with R_0 its value at the first snapshot."""
+    from scripts.progress_report import frontier_absolute as fa
+
+    G = fa.load_gathered(t)
+    C = G["cells"]
+    be = {m: c["bin_ess"] for m, c in C.items()}
+    pooled = fa.pool({m: c["raw"] for m, c in C.items()}, be)
+    nb = int(np.sqrt(pooled.size))
+    P = pooled.reshape(nb, nb)
+    with np.errstate(divide="ignore"):
+        F = -np.log(P / P.max())
+    S = (P > 0) & (F <= THRESHOLD)
+    i0, j0 = np.unravel_index(np.argmin(np.where(S, F, np.inf)), F.shape)
+    ii, jj = np.indices(F.shape)
+    R = np.hypot(ii - i0, jj - j0)
+    out = {}
+    for m, c in C.items():
+        H = np.asarray(c["H"])
+        rounds = np.asarray(c["rounds"], float)
+        rmax = np.array([R[(H[k].reshape(nb, nb) > 0) & S].max() if ((H[k].reshape(nb, nb) > 0) & S).any() else np.nan
+                         for k in range(len(rounds))])
+        out[m] = {"rounds": rounds.tolist(), "R_max": rmax.tolist(), "R_0": float(rmax[0])}
+    return out
+
+
 def draw(res: dict) -> None:
     import matplotlib
 
@@ -165,8 +192,11 @@ def draw(res: dict) -> None:
         font_manager.fontManager.addfont(str(f_))
     plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm", "font.size": 7})
     fig, axs = plt.subplots(2, 4, figsize=(7.2, 4.0), sharex="col")
+    res["spread"] = {}
     for j, t in enumerate(BROAD):
         top, bot = axs[0, j], axs[1, j]
+        sp = spread(t)
+        res["spread"][t] = sp
         for m in ("opes_metad", "opes_explore"):
             r = res["cells"][t].get(m)
             if not r:
@@ -174,32 +204,44 @@ def draw(res: dict) -> None:
             x = np.array(r["x"])
             top.plot(x, r["measured"], "o-", color=MC[m], ms=1.8, lw=0.9)
             top.plot(x, r["ceiling"], "--", color=MC[m], lw=0.8, alpha=0.85)
-            bot.plot(x, r["eps_measured"], "o-", color=MC[m], ms=1.8, lw=0.9)
-            bot.plot(x, r["eps_ceiling"], "--", color=MC[m], lw=0.8, alpha=0.85)
-            bot.plot(x, r["eps_catchup"], ":", color=MC[m], lw=0.9)
+            rr, rm = np.array(sp[m]["rounds"]), np.array(sp[m]["R_max"])
+            d2 = rm ** 2 - sp[m]["R_0"] ** 2
+            ok = d2 > 0
+            bot.plot(rr[ok] * r["x_per_round"], d2[ok], "o-", color=MC[m], ms=1.8, lw=0.9)
+        rr, rm = np.array(sp["iid"]["rounds"]), np.array(sp["iid"]["R_max"])
+        d2 = rm ** 2 - sp["iid"]["R_0"] ** 2
+        ok = d2 > 0
+        bot.plot(rr[ok], d2[ok], "o-", color="#3f8f6b", ms=1.8, lw=0.9)
+        # guides: the barrier exponent on the coverage, diffusive growth on the spread
+        xg = np.array([3.0, 300.0])
+        top.plot(xg, 0.06 * (xg / 3.0) ** 0.56, color="0.45", lw=0.6, ls=(0, (3, 2)))
+        top.text(xg[-1], 0.06 * 100 ** 0.56, r"$x^{0.56}$", fontsize=6, color="0.35", ha="left", va="center")
+        bot.plot(xg, 300.0 * (xg / 3.0), color="0.45", lw=0.6, ls=(0, (3, 2)))
+        bot.text(xg[-1], 300.0 * 100, r"$\propto r$", fontsize=6, color="0.35", ha="left", va="center")
         top.set_xscale("log")
         top.set_yscale("log")
         top.set_ylim(0.015, 1.3)
         top.set_title(TN[t], fontsize=7.5)
-        bot.axhline(0.0, color="0.75", lw=0.5)
-        bot.set_ylim(-0.5, 1.05)
+        bot.set_xscale("log")
+        bot.set_yscale("log")
+        bot.set_ylim(30, 3e4)
         bot.set_xlabel("compute (i.i.d.-round equivalents)", fontsize=6.5)
         for a in (top, bot):
             for xv in (X_FIT, 1000.0):
                 a.axvline(xv, color="0.6", lw=0.5, ls=(0, (1, 2)))
             a.tick_params(labelsize=6)
-            for sp in ("top", "right"):
-                a.spines[sp].set_visible(False)
+            for sp_ in ("top", "right"):
+                a.spines[sp_].set_visible(False)
         if j:
             top.tick_params(labelleft=False)
             bot.tick_params(labelleft=False)
     axs[0, 0].set_ylabel("coverage of the support", fontsize=6.5)
-    axs[1, 0].set_ylabel(r"local exponent $d\ln C/d\ln x$", fontsize=6.5)
+    axs[1, 0].set_ylabel(r"spread of the walkers, $R_{\max}^2-R_0^2$ (bins$^2$)", fontsize=6.5)
     h = [ml.Line2D([], [], color=MC[m], lw=0.9, marker="o", ms=1.8) for m in ("opes_metad", "opes_explore")]
-    lab = [MN["opes_metad"], MN["opes_explore"]]
-    h += [ml.Line2D([], [], color="0.3", lw=0.9, marker="o", ms=1.8), ml.Line2D([], [], color="0.3", lw=0.8, ls="--"),
-          ml.Line2D([], [], color="0.3", lw=0.9, ls=":")]
-    lab += ["measured", "stationary ceiling (top), its exponent (bottom)", "catch-up part (bottom)"]
+    h.append(ml.Line2D([], [], color="#3f8f6b", lw=0.9, marker="o", ms=1.8))
+    lab = [MN["opes_metad"], MN["opes_explore"], "i.i.d. (bottom)"]
+    h += [ml.Line2D([], [], color="0.3", lw=0.9, marker="o", ms=1.8), ml.Line2D([], [], color="0.3", lw=0.8, ls="--")]
+    lab += ["measured", "stationary ceiling (top)"]
     fig.legend(h, lab, fontsize=6, frameon=False, loc="upper center", ncol=5, bbox_to_anchor=(0.5, 1.0),
                handlelength=2.2, columnspacing=1.2)
     fig.tight_layout(rect=(0, 0, 1, 0.95))
@@ -231,8 +273,8 @@ def report(res: dict) -> None:
 def main() -> None:
     res = analyse()
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "exponent_parts.json").write_text(json.dumps(res, indent=1))
     draw(res)
+    (OUT / "exponent_parts.json").write_text(json.dumps(res, indent=1))
     report(res)
 
 
