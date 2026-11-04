@@ -355,15 +355,15 @@ def chignolin_panel(ax, pc: dict) -> None:
     ax.plot(r, pc["rmsf"], color=BLUE, lw=0.8, zorder=2)
     ax.set_yscale("log")
     ax.set_xlim(1, 10)
-    ax.set_ylim(0.04, 20)
+    ax.set_ylim(0.04, 80)
     ax.set_xticks([1, 5, 10])
     ax.set_yticks([0.1, 1, 10])
     ax.set_yticklabels(["0.1", "1", "10"])
     tidy(ax, "residue", "Cα (Å)")
     xs = ax.transAxes
-    ax.text(0.03, 0.96, "state 1 → 2", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=OCHRE)
-    ax.text(0.97, 0.96, "1UAO spread", transform=xs, ha="right", va="top", fontsize=FS["legend"], color=INK)
-    ax.text(0.97, 0.06, "model RMSF", transform=xs, ha="right", va="bottom", fontsize=FS["legend"], color=BLUE)
+    ax.text(0.03, 0.90, "state 1 → 2", transform=xs, ha="left", va="top", fontsize=FS["legend"], color=OCHRE)
+    ax.text(0.97, 0.90, "1UAO spread", transform=xs, ha="right", va="top", fontsize=FS["legend"], color=INK)
+    ax.text(0.97, 0.05, "model RMSF", transform=xs, ha="right", va="bottom", fontsize=FS["legend"], color=BLUE)
 
 
 def fig_single_funnel(out: Path | None = None) -> Path:
