@@ -565,14 +565,15 @@ ENTRY = 0.97  # where a leader enters its inset, as a fraction of the inset widt
 
 def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None, extra_insets=(), single_stem: str | None = None,
              single_panel=None, single_note: str | None = None, extra_panel=None, p_w: float | None = None,
-             single_cell_w: float = 1.15) -> None:
+             single_cell_w: float = 1.15, only_keys=None) -> None:
     """One case in one row of ``fig`` starting y0 inches from the bottom: landscape (left), the structures in a grid fed
     by leader lines (middle), the profile along the string and the energetics (right).
 
     ``extra_insets``: (stem, caption) pairs appended to the structure grid without a mark or leader (an overlay on an
     experimental structure); ``single_stem``: the inset drawn for a one-state target instead of its path inset;
     ``single_panel``: a callable given axes to the right of that structure; ``single_note``: a line under it;
-    ``extra_panel``: a callable given a third axes under the profile and energetics."""
+    ``extra_panel``: a callable given a third axes under the profile and energetics; ``only_keys``: the marks whose
+    structures are drawn (all rendered ones when None)."""
     from matplotlib import patheffects as pe
     from matplotlib.colors import LinearSegmentedColormap
     from matplotlib.lines import Line2D
@@ -585,6 +586,8 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     rendered = {r["key"] for r in json.loads(idx.read_text())} if idx.is_file() else set()
     allk = [k for k in route["order"] if k in D["marks"]]
     keys = [k for k in allk if k in rendered]
+    if only_keys is not None:  # a chosen subset of the rendered structures (a crowded route: the rest stay in the supplement)
+        keys = [k for k in keys if k in set(only_keys)]
     items = [(k, f"path_{t}{tag}_{k}", None) for k in keys] + [(None, stem, head) for stem, head in extra_insets]
     n = len(items)
     rows = 2 if n > ONE_ROW_MAX else 1
