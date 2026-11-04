@@ -223,7 +223,7 @@ def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
 #: route point. Used for a complex instead of the frozen-coordinate ligand LJ once the profile is complete and
 #: ``USE_ROUTE_AMBER`` is on (the user decides after seeing the profile).
 ROUTE_AMBER = REPO / "outputs/analysis/route_amber_20261103"
-USE_ROUTE_AMBER = False
+USE_ROUTE_AMBER = True  # the user approved the MAP2K1-FZC profile on 3 Nov 2026
 
 
 def route_amber(t: str, path: dict) -> dict | None:
@@ -863,7 +863,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         ae.set_xlim(ap.get_xlim())
         energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
                         "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)",
-                        "amber_restrained": "ligand $\\Delta U$, restrained\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
+                        "amber_restrained": "ligand $\\Delta U$\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
         ae.set_ylabel(energy_label,
                       fontsize=FS["label"], labelpad=1.5)
         if ener["kind"] == "amber_ligand_lj" and np.nanmax(np.abs(ener["q3"])) > 1e4:
