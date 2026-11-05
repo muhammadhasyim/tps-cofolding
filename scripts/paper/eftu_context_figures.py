@@ -41,9 +41,20 @@ def setup():
     """Point every case-study module at the 1 Nov analysis directory and install the EF-Tu adapters."""
     from scripts.paper import eftu_biochemical_figure as B
     from scripts.paper import eftu_complexes as E
+    from scripts.paper.energy_zero import zeroed_kcal
 
     E.point_out(out_dir=B.DEFAULT_EXPANDED_DIR)
     draw = E.setup_draw()
+    orig_energetics = draw.energetics_along
+
+    def _zeroed_energetics_along(t: str, D: dict, path: dict):
+        ener = orig_energetics(t, D, path)
+        if ener is not None and "F" in path:
+            med, q1, q3, _ = zeroed_kcal(path["F"], ener["med"], ener["q1"], ener["q3"], from_kj=False)
+            ener = {**ener, "med": med, "q1": q1, "q3": q3}
+        return ener
+
+    draw.energetics_along = _zeroed_energetics_along
     draw.set_layout("compact")
     return draw
 

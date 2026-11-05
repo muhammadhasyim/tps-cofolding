@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from scripts.paper.energy_zero import KJ_PER_KCAL, zeroed_kcal
 from scripts.paper.landscape_states import OUT as LS
 
 REPO = Path(__file__).resolve().parents[2]
@@ -969,17 +970,18 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     if ae is not None:
         ap.set_xticklabels([])
         ok = np.isfinite(ener["med"])
-        ae.fill_between(path["s"], ener["q1"], ener["q3"], where=ok, color="#d9c9a0", alpha=0.7, lw=0)
-        plot_along(ae, path, ener["med"], color=ARROW, lw=1.0)
-        colour_paths_along(ae, path, ener["med"])
+        med, q1, q3, _ = zeroed_kcal(path["F"], ener["med"], ener["q1"], ener["q3"])
+        ae.fill_between(path["s"], q1, q3, where=ok, color="#d9c9a0", alpha=0.7, lw=0)
+        plot_along(ae, path, med, color=ARROW, lw=1.0)
+        colour_paths_along(ae, path, med)
         ae.set_xlim(ap.get_xlim())
-        energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
-                        "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)",
-                        "amber_restrained": "ligand $\\Delta U$\n(kJ/mol)"}.get(ener["kind"], "repulsion (kJ/mol)")
+        energy_label = {"amaro": r"$\Delta U$ (kcal/mol)",
+                        "amber_ligand_lj": "ligand–protein LJ\n(kcal/mol)",
+                        "amber_restrained": "ligand $\\Delta U$\n(kcal/mol)"}.get(ener["kind"], "repulsion (kcal/mol)")
         ae.set_ylabel(energy_label,
                       fontsize=FS["label"], labelpad=1.5)
-        if ener["kind"] == "amber_ligand_lj" and np.nanmax(np.abs(ener["q3"])) > 1e4:
-            ae.set_yscale("symlog", linthresh=100)
+        if ener["kind"] == "amber_ligand_lj" and np.nanmax(np.abs(q3)) > 1e4 / KJ_PER_KCAL:
+            ae.set_yscale("symlog", linthresh=100 / KJ_PER_KCAL)
         ae.set_xlabel(xlabel, fontsize=FS["label"], labelpad=1.5)
         ae.tick_params(labelsize=FS["tick"], pad=1.5)
         for sp in ("top", "right"):
