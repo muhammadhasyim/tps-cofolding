@@ -528,8 +528,121 @@ def continuous_route(t: str) -> None:
     seen_keys = set(order)
     order += [k for k in R["order"] if k not in seen_keys]  # states no string reaches
     R.update(steps=new, order=order, prev=prev, start=new[0]["from"], continuous=True)
+    R = independent_path_steps(t, R)
     rp.write_text(json.dumps(R, indent=1))
-    log(f"{t} route: {' -> '.join(order)}")
+    log(f"{t} route: {' -> '.join(R['order'])}")
+
+
+def independent_path_steps(t: str, R: dict) -> dict:
+    """Where the states branch, each branch is its own path, walked once: no way back along a string. The longest chain
+    through the tree of steps is path 1, in either direction; every side branch follows as a further path, starting from
+    the state it leaves and from the image where its string leaves what earlier paths walked (``first_image``). States keep
+    their numbers (``label_order``), so the text still reads."""
+    from scripts.analysis.eftu_pooled_mbar.route_tree import OVERLAP_BINS, _overlap_mask
+
+    steps = [st for st in R["steps"] if not st.get("retrace")]
+    adj: dict[int, list[tuple[int, dict]]] = {}
+    for st in steps:
+        adj.setdefault(st["from"], []).append((st["to"], st))
+        adj.setdefault(st["to"], []).append((st["from"], st))
+    if not steps or (not any(st.get("retrace") for st in R["steps"]) and max(len(v) for v in adj.values()) <= 2):
+        return R
+
+    def oriented(st: dict, a: int) -> dict:
+        if st["from"] == a:
+            return dict(st)
+        return {**st, "from": st["to"], "to": st["from"], "forward": not st["forward"],
+                "transition_states": list(reversed(st["transition_states"]))}
+
+    def longest(a: int, banned: set[int]) -> list[tuple[int, dict]]:
+        best: list[tuple[int, dict]] = []
+        for v, st in adj[a]:
+            if v not in banned:
+                tail = [(v, st)] + longest(v, banned | {a})
+                if len(tail) > len(best):
+                    best = tail
+        return best
+
+    doc = json.loads((OUT / f"{t}.json").read_text())
+    z = np.load(OUT / f"{t}_surface.npz") if (OUT / f"{t}_surface.npz").is_file() else None
+    every = np.vstack([np.asarray(e["string_xy"], dtype=float) for e in doc["edges"]])
+    size = (np.array([z["xe"][1] - z["xe"][0], z["ye"][1] - z["ye"][0]]) if z is not None and "xe" in z.files
+            else np.ptp(every, axis=0) / 120.0)
+
+    out: list[dict] = []
+    visited: set[int] = set()
+    walked = np.empty((0, 2))
+
+    def images(st: dict) -> np.ndarray:
+        e = next(e for e in doc["edges"] if [e["from"], e["to"]] == list(st["edge"]))
+        P = np.asarray(e["string_xy"], dtype=float) / size
+        return P if st["forward"] else P[::-1]
+
+    def add_path(a: int, chain: list[tuple[int, dict]], number: int) -> None:
+        nonlocal walked
+        here = a
+        for j, (v, st) in enumerate(chain):
+            step = {**oriented(st, here), "path": number}
+            P = images(step)
+            if j == 0 and number > 1 and len(walked):
+                over = _overlap_mask(P, walked, OVERLAP_BINS)
+                first = 0
+                while first < len(P) - 2 and over[first]:
+                    first += 1
+                if first:
+                    step["first_image"] = first
+                    P = P[first:]
+            out.append(step)
+            walked = np.vstack([walked, P])
+            visited.update({here, v})
+            here = v
+
+    component_paths = 0
+    for s0 in [R["start"]] + sorted(adj):
+        if s0 in visited or s0 not in adj:
+            continue
+        ends = [(len(longest(n, set())), -n, n) for n in sorted(_reach(adj, s0))]
+        a = max(ends)[2]
+        component_paths += 1
+        add_path(a, longest(a, set()), component_paths)
+        pending = True
+        while pending:
+            pending = False
+            for u in [x for x in sorted(visited) if x in _reach(adj, s0)]:
+                free = [(v, st) for v, st in adj[u] if v not in visited]
+                if free:
+                    side = longest(u, {x for x in visited if x != u})
+                    component_paths += 1
+                    add_path(u, side, component_paths)
+                    pending = True
+                    break
+    label_order = R.get("label_order") or [k for k in R["order"] if k.startswith("S")]
+    order: list[str] = []
+    prev: dict[str, str] = {}
+    last = None
+    for st in out:
+        start = f"S{st['from']}"
+        if last != start:
+            if start not in order:
+                order.append(start)
+            last = start
+        for k in st["transition_states"] + [f"S{st['to']}"]:
+            order.append(k)
+            prev[k] = last
+            last = k
+    order += [k for k in R["order"] if k not in order]
+    return {**R, "steps": out, "order": order, "prev": prev, "start": out[0]["from"], "label_order": label_order,
+            "independent_paths": component_paths}
+
+
+def _reach(adj: dict[int, list], a: int) -> set[int]:
+    seen, todo = {a}, [a]
+    while todo:
+        for v, _st in adj[todo.pop()]:
+            if v not in seen:
+                seen.add(v)
+                todo.append(v)
+    return seen
 
 
 MAX_MARKS = 10

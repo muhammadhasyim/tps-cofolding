@@ -36,6 +36,8 @@ FS = {"tick": 7.5, "label": 8.0, "head": 8.0, "glyph": 8.0, "title": 10.0, "inse
 INK = "#26332a"
 ARROW = "#8a6418"
 TS_RED = "#b3261e"
+JUNCTION_BINS = 3.0  # a path whose first image is this close to an earlier one leaves it there
+PATH_COLOURS = [INK, "#e07b00", "#a6249a", "#0b6fa8", "#2e8b3d", "#c9a400"]  # independent paths of a route, the first in ink
 PLATEAU = "#ecdfb4"
 CAP = 16.0
 CAP_ONE = 30.0  # the colour scale of a target sampled by one cell (Runs N' Poses), drawn over its full extent
@@ -165,22 +167,36 @@ def edge_of(doc: dict, pair) -> dict:
 
 def route_path(D: dict) -> dict:
     """The route on the plane: the strings of its steps in route direction (NaN between steps that do not join), the
-    arc length along it (bins), where each mark sits, and the plateaus of the analysis in route coordinates."""
+    arc length along it (bins), where each mark sits, and the plateaus of the analysis in route coordinates.
+
+    A step that does not join the previous one starts an independent path. If it leaves an earlier path (its first image
+    within ``JUNCTION_BINS``), its arc length starts at that point: position is the distance walked from the route's
+    start to get there, and no stretch counts twice. ``s`` then rises along each path, not along the whole array. A path
+    with no such junction (another component) starts after a gap past everything drawn so far."""
     doc, route, S = D["doc"], D["route"], D["S"]
     bx, by = S["xe"][1] - S["xe"][0], S["ye"][1] - S["ye"][0]
     P_all, F_all, s_all, plateaus, retrace = [], [], [], [], []
     s0, last_end = 0.0, None
+    anchors: list[float | None] = [None]
     for st in route["steps"]:
         e = edge_of(doc, st["edge"])
         P, f = np.array(e["string_xy"]), np.array(e["F"])
         if not st["forward"]:
             P, f = P[::-1], f[::-1]
+        leaves = P[0]
+        if "first_image" in st:  # a branch starts where it leaves the stretch an earlier path already walks
+            leaves = P[max(st["first_image"] - 1, 0)]  # its last image on that stretch: this is the junction
+            P, f = P[st["first_image"]:], f[st["first_image"]:]
         ds = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(P[:, 0]) / bx, np.diff(P[:, 1]) / by))])
-        if last_end is not None and st["from"] != last_end:  # a branch: a gap, then the branch from its own start
+        if last_end is not None and st["from"] != last_end:  # an independent path: from its junction, or after a gap
+            earlier, s_earlier = np.array(P_all), np.array(s_all)
+            d = np.hypot((earlier[:, 0] - leaves[0]) / bx, (earlier[:, 1] - leaves[1]) / by)
+            joined = np.isfinite(d).any() and float(np.nanmin(d)) <= JUNCTION_BINS
+            s0 = float(s_earlier[int(np.nanargmin(d))]) if joined else float(np.nanmax(s_earlier)) + 2.0
+            anchors.append(s0 if joined else None)
             P_all.append([np.nan, np.nan])
             F_all.append(np.nan)
-            s_all.append(s0 + 1.0)
-            s0 += 2.0
+            s_all.append(s0)
         L = ds[-1]
         if st.get("retrace"):  # the way back along a string to a branch point (eftu_complexes.continuous_route)
             retrace.append((s0, s0 + L))
@@ -201,7 +217,90 @@ def route_path(D: dict) -> dict:
         d = np.hypot((P[:, 0] - m["xy"][0]) / bx, (P[:, 1] - m["xy"][1]) / by)
         if np.nanmin(d) <= 2.0:  # a mark off every string (an island state) has no place on the profile
             at[k] = float(s[int(np.nanargmin(d))])
-    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus, "retrace": retrace}
+    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus, "retrace": retrace, "anchors": anchors, "bins": (bx, by)}
+
+
+def height_on_route(path: dict, xy) -> float:
+    """-ln p at the route image nearest ``xy``: ``s`` is not one rising axis when a route has branches."""
+    bx, by = path["bins"]
+    return float(path["F"][int(np.nanargmin(np.hypot((path["xy"][:, 0] - xy[0]) / bx, (path["xy"][:, 1] - xy[1]) / by)))])
+
+
+def independent_paths(path: dict) -> list[np.ndarray]:
+    """Index arrays of the route's independent paths: the stretches between the breaks ``route_path`` leaves."""
+    ok = np.isfinite(path["xy"]).all(axis=1)
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], ok, [False]]).astype(int)))
+    return [np.arange(a, b) for a, b in zip(edges[::2], edges[1::2])]
+
+
+def draw_paths_on_plane(ax, path: dict, lw: float = 0.75, halo: float = 2.4, zorder: float = 4.0) -> None:
+    """The route's strings on a landscape, each independent path in its own colour over a white halo."""
+    ax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=halo, solid_capstyle="round", zorder=zorder)
+    for k, idx in enumerate(independent_paths(path)):
+        ax.plot(path["xy"][idx, 0], path["xy"][idx, 1], color=PATH_COLOURS[k % len(PATH_COLOURS)], lw=lw, zorder=zorder + 1)
+
+
+def mark_paths_on_profile(ax_top, path: dict, *others, fontsize: float | None = None) -> None:
+    """With several independent paths: each in its colour on the -ln p profile, leaving its parent path at the junction,
+    with a tag in that colour inside the top of the panel ("path 1", then "2", "3", ...; tags keep apart). A path with no
+    junction (another component) is set off by a thin rule on every panel that shares the route's axis."""
+    from matplotlib import patheffects as pe
+
+    paths = independent_paths(path)
+    if len(paths) < 2:
+        return
+    s, F = np.asarray(path["s"], dtype=float), np.asarray(path["F"], dtype=float)
+    size = FS["legend"] - 1.3 if fontsize is None else fontsize
+    lo, hi = float(np.nanmin(s)), float(np.nanmax(s))
+    wanted = {k: (0.5 * (s[idx[0]] + s[idx[-1]]) - lo) / max(hi - lo, 1e-9) for k, idx in enumerate(paths)}
+    order = sorted(wanted, key=wanted.get)
+    width = {k: 0.17 if k == 0 else 0.05 for k in wanted}
+    spots: dict[int, float] = {}
+    last_k = None
+    for k in order:
+        spots[k] = wanted[k] if last_k is None else max(wanted[k], spots[last_k] + 0.5 * (width[last_k] + width[k]))
+        last_k = k
+    excess = spots[order[-1]] + 0.5 * width[order[-1]] - 0.99
+    if excess > 0:  # squeeze from the right so no tag leaves the panel
+        limit = 0.99
+        for k in reversed(order):
+            spots[k] = min(spots[k], limit - 0.5 * width[k])
+            limit = spots[k] - 0.5 * width[k]
+    anchors = path.get("anchors") or [None] * len(paths)
+    for k, idx in enumerate(paths):
+        colour = PATH_COLOURS[k % len(PATH_COLOURS)]
+        ax_top.plot(s[idx], F[idx], color=colour, lw=1.0, zorder=2.5)
+        ax_top.text(spots[k], 0.985, "path 1" if k == 0 else str(k + 1), transform=ax_top.transAxes, color=colour,
+                    fontsize=size, ha="center", va="top", zorder=12,
+                    path_effects=[pe.withStroke(linewidth=1.4, foreground="white")])
+        if k and anchors[k] is None:
+            for ax in (ax_top, *others):
+                ax.axvline(s[idx[0]] - 1.0, color="0.72", lw=0.45, zorder=0.5)
+
+
+def colour_paths_along(ax, path: dict, y: np.ndarray, lw: float = 1.0) -> None:
+    """``y`` along each path after the first in that path's colour, so overlaid branches stay apart on an energy panel."""
+    y = np.asarray(y, dtype=float)
+    if len(y) != len(path["s"]):
+        return
+    for k, idx in enumerate(independent_paths(path)):
+        if k:
+            ax.plot(np.asarray(path["s"])[idx], y[idx], color=PATH_COLOURS[k % len(PATH_COLOURS)], lw=lw, zorder=3)
+
+
+def path_bars(ax, path: dict) -> None:
+    """A thin bar per path after the first along the bottom of a panel whose line colours already mean something else:
+    which stretch of the axis belongs to which path."""
+    paths = independent_paths(path)
+    if len(paths) < 2:
+        return
+    s = np.asarray(path["s"], dtype=float)
+    trans = ax.get_xaxis_transform()
+    for k, idx in enumerate(paths):
+        if k:
+            y = 0.015 + 0.03 * (k - 1)
+            ax.plot([s[idx[0]], s[idx[-1]]], [y, y], color=PATH_COLOURS[k % len(PATH_COLOURS)], lw=1.4, transform=trans,
+                    solid_capstyle="butt", clip_on=False, zorder=4)
 
 
 def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
@@ -353,7 +452,8 @@ def mark_info(D: dict, k: str) -> tuple[str, str, str]:
         return p["kind"], p["glyph"], p["value"]
     if m["kind"] == "state":
         s = next(s for s in doc["states"] if s["id"] == m["id"])
-        n = 1 + [x for x in D["route"]["order"] if x.startswith("S")].index(k)
+        numbering = D["route"].get("label_order") or [x for x in D["route"]["order"] if x.startswith("S")]
+        n = 1 + numbering.index(k)  # label_order: a route rebuilt later keeps the numbers the text uses
         tot = sum(c["n"] for c in doc["cells"] if c["method"] == "iid")
         def pop(st):
             return st["iid_count"] / tot if (st.get("iid_count") and tot) else st["population_pooled"]
@@ -619,8 +719,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     pcm.set_edgecolor("face")  # no hairline seams between the filled bands
     ax.contour(xc, yc, np.where(main, Fd, np.nan).T, levels=np.arange(2, cap, 2), colors="white", linewidths=0.3, alpha=0.7)
     if path is not None:
-        ax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=2.4, solid_capstyle="round", zorder=4)
-        ax.plot(path["xy"][:, 0], path["xy"][:, 1], color=INK, lw=0.75, zorder=5)
+        draw_paths_on_plane(ax, path)
     # axes: the well-sampled part (-ln p <= CAP - 4), every mark and the strings, with a margin (stray far islands
     # of the biased cells do not stretch them)
     reach = main if one else np.isfinite(Fd) & ((Fd <= CAP - 4) | (D["iid_ess"] >= 1.0))  # or where i.i.d. draws went
@@ -685,8 +784,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
             zc.set_rasterized(True)
             zc.set_edgecolor("face")
             if path is not None:
-                zax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=2.0, solid_capstyle="round", zorder=4)
-                zax.plot(path["xy"][:, 0], path["xy"][:, 1], color=INK, lw=0.6, zorder=5)
+                draw_paths_on_plane(zax, path, lw=0.6, halo=2.0)
             xs_ = [D["marks"][k]["xy"][0] for k in inside]
             ys_ = [D["marks"][k]["xy"][1] for k in inside]
             px_, py_ = 0.25 * (max(xs_) - min(xs_)) + 1e-3, 0.6 * (max(ys_) - min(ys_)) + 0.05
@@ -839,23 +937,31 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     for a, b, _f in path["plateaus"]:
         ap.axvspan(a, b, color=PLATEAU, lw=0, zorder=0)
     plot_along(ap, path, path["F"], color=INK, lw=1.0, zorder=2)
+    mark_paths_on_profile(ap, path, *([] if ae is None else [ae]))
     fin = np.isfinite(path["F"])
     Fr = path["F"][fin]
+    placed_glyphs: list[tuple[float, float]] = []
     for k in allk:
         s_k = path["at"].get(k)
         if s_k is None:
             continue
         kind, gtext, _ = mark_info(D, k)
-        yk = float(np.interp(s_k, path["s"][fin], Fr))
+        yk = height_on_route(path, D["marks"][k]["xy"])
         if kind == "ts":  # the dagger sits just above the maximum it marks, the curve left whole
             yk += 0.05 * (Fr.max() - Fr.min() + 2.0)
+        span_s, span_f = max(float(np.nanmax(path["s"]) - np.nanmin(path["s"])), 1.0), float(Fr.max() - Fr.min() + 2.0)
+        if kind != "ts":  # states of overlaid branches keep apart; a state keeps its place beside a dagger
+            while any(abs(s_k - a) < 0.06 * span_s and abs(yk - b) < 0.15 * span_f for a, b in placed_glyphs):
+                yk += 0.16 * span_f
+            placed_glyphs.append((s_k, yk))
         glyph(ap, s_k, yk, kind, gtext, size=FS["glyph"] - 0.8, box=False)
     s_lo, s_hi = np.nanmin(path["s"]), np.nanmax(path["s"])
     ap.set_xlim(s_lo - 0.05 * (s_hi - s_lo), s_hi + 0.05 * (s_hi - s_lo))
     ap.set_ylim(min(-1.0, Fr.min() - 1.0), Fr.max() + 0.12 * (Fr.max() - Fr.min()) + 1.0)
     ap.set_ylabel(r"$-\ln p$", fontsize=FS["label"], labelpad=1.5)
     reads = sorted({edge_of(doc, st["edge"])["reading"] for st in route["steps"]})
-    string_label(ap, "string: " + ", ".join(MSHORT.get(r, r) for r in reads), path["s"][fin], Fr)
+    line = independent_paths(path)[0]  # the label sits against path 1: s rises along one path at a time
+    string_label(ap, "string: " + ", ".join(MSHORT.get(r, r) for r in reads), path["s"][line], path["F"][line])
     ap.tick_params(labelsize=FS["tick"], pad=1.5)
     for sp in ("top", "right"):
         ap.spines[sp].set_visible(False)
@@ -865,6 +971,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         ok = np.isfinite(ener["med"])
         ae.fill_between(path["s"], ener["q1"], ener["q3"], where=ok, color="#d9c9a0", alpha=0.7, lw=0)
         plot_along(ae, path, ener["med"], color=ARROW, lw=1.0)
+        colour_paths_along(ae, path, ener["med"])
         ae.set_xlim(ap.get_xlim())
         energy_label = {"amaro": r"$\Delta U$ (kJ/mol)",
                         "amber_ligand_lj": "ligand–protein LJ\n(kJ/mol)",
