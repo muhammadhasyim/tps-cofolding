@@ -123,10 +123,17 @@ def fig_gdp(out: Path | None = None) -> Path:
     return _rows_figure(GDP_ROWS, "eftu_gdp", out, summary=False)
 
 
+def fig_contexts(out: Path | None = None) -> Path:
+    """The four liganded inputs on one page (``fig_cell_eftu_contexts.pdf``, 5 Nov 2026): the GTP rows over the GDP rows,
+    A-D, without the ensemble summary (panel E of ``fig_cell_eftu.pdf``)."""
+    return _rows_figure(GTP_ROWS + GDP_ROWS, "eftu_contexts", out, summary=False)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=None, help="also copy the PDFs here (the paper's figures directory)")
     ap.add_argument("--list", action="store_true", help="print the marks of every row and exit")
+    ap.add_argument("--contexts-only", action="store_true", help="write only fig_cell_eftu_contexts.pdf")
     a = ap.parse_args()
     draw = setup()
     from scripts.paper import case_figure_draw as C
@@ -141,8 +148,10 @@ def main() -> None:
                     print(f"   {k:8s} {kind:6s} glyph={g:3s} {val:40s} drawn={'y' if keys is None or k in keys else 'n'}")
         return
     try:
-        print(fig_gtp(a.out))
-        print(fig_gdp(a.out))
+        if not a.contexts_only:
+            print(fig_gtp(a.out))
+            print(fig_gdp(a.out))
+        print(fig_contexts(a.out))
     finally:
         C.set_layout("default")
 

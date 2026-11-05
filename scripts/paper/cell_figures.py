@@ -392,8 +392,37 @@ def fig_single_funnel(out: Path | None = None) -> Path:
         C.MARGINAL_POOLED = False
 
 
+def fig_cases(out: Path | None = None) -> Path:
+    """The four case studies in one figure (5 Nov 2026, seven main figures): the single-funnel rows of chignolin (A) and
+    Src (B) over the double-well rows of MAP2K1-FZC (C) and ligand-free p38alpha (D), each drawn exactly as in
+    ``fig_single_funnel`` and ``fig_double_well``."""
+    from scripts.progress_report import experiment_figure as E
+
+    C.set_layout("compact")
+    try:
+        hc, hk, hm, hp = (C.row_height(t) for t in ("chignolin", "kinase", "mek1", "p38_apo"))
+        H = hc + hk + hm + hp
+        fig = begin(H)
+        C.MARGINAL_POOLED = True  # the pooled marginal as a line over the band of the methods, as the paper read it
+        pc = chignolin_per_residue()
+        C.draw_row(fig, "chignolin", y0=hk + hm + hp, title="A", extra_panel=lambda ax: chignolin_panel(ax, pc))
+        sx, sy = C.load("kinase")["marks"]["S1"]["xy"]
+        C.draw_row(fig, "kinase", y0=hm + hp, title="B", single_stem="xtal_kinase", p_w=1.15, single_cell_w=0.95,
+                   single_note=f"1 vs 2SRC (slate) {sx:.1f} \u00c5; 1Y57 (dark) {sy:.1f} \u00c5",
+                   single_panel=lambda ax: per_residue(ax, E.profile("kinase", None), crystal_label="2SRC \u2192 1Y57",
+                                                       rmsf_text="model RMSF", xl="residue (c-Src numbering)",
+                                                       rmsf_frac=0.45, label_top=0.66))
+        C.MARGINAL_POOLED = False
+        C.draw_row(fig, "mek1", y0=hp, title="C")
+        C.draw_row(fig, "p38_apo", y0=0.0, title="D")
+        return save(fig, "cases", out)
+    finally:
+        C.set_layout("default")
+        C.MARGINAL_POOLED = False
+
+
 FIGURES = {"eftu": fig_eftu, "chignolin_src": fig_chignolin_src, "mek1": fig_mek1, "p38": fig_p38,
-           "double_well": fig_double_well, "single_funnel": fig_single_funnel}
+           "double_well": fig_double_well, "single_funnel": fig_single_funnel, "cases": fig_cases}
 
 
 def main() -> None:
