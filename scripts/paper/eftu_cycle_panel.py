@@ -42,7 +42,11 @@ SIZE = (1500, 1500)  # px, shared camera: the images keep one scale (px per A) a
 
 LIGAND = "not polymer and not resn HOH"
 ZOOM_TARGET = {"gnp": "resn GNP+MG", "ternary": "resn GNP+MG", "gdp": "resn GDP+MG", "aurodox": "resn MAU"}
-ZOOM_SIZE = (960, 640)  # px, the close-up of the small molecule (a 3:2 rectangle)
+ZOOM_SIZE = (1200, 800)  # px, the close-up of the small molecule (a 3:2 rectangle)
+ZOOM_PAD = 2.5  # A of margin around the small molecule in the close-up: it fills the frame
+N_LINING = 4  # side chains nearest the small molecule drawn and labelled in the close-up
+NUMBERING_OFFSET = 2  # the model is T. thermophilus EF-Tu without its first two residues: labels use model + 2
+
 
 
 def render() -> dict:
@@ -64,7 +68,9 @@ def render() -> dict:
     rpi.reset()
     cmd.set_color("trna", st.rgb("#7b8fc4"))
     cmd.set_color("el_P", st.rgb("#d08a2e"))
-    cmd.set_color("el_Mg", st.rgb("#3f9a6e"))
+    cmd.set_color("el_Mg", st.rgb("#1f7a57"))
+    cmd.set_color("sage_pale", st.rgb("#d3e4cf"))  # the ribbon behind a close-up: pale tints of sage and gold
+    cmd.set_color("gold_pale", st.rgb("#f0dfb4"))
     objs = []
     for j, (key, cif, *_rest) in enumerate(INPUTS):
         o = f"c{j}"
@@ -104,30 +110,42 @@ def render() -> dict:
             # where the small molecule sits in the whole view (pixel box after the crop), for the magnifier frame
             px = st.project(rpi.xyz(f"{tgt} and not resn MG"), view, *SIZE) - np.array(box[:2])
             m["ligand_px"] = [float(px[:, 0].min()), float(px[:, 1].min()), float(px[:, 0].max()), float(px[:, 1].max())]
-            # the close-up in the style of the main-text insets: the surrounding ribbon in sage (domain I gold), the
-            # residues lining the small molecule as sticks, the molecule itself in element colours
+            # the close-up: the molecule fills the frame in element colours, the few side chains that line it as
+            # thin sticks (sage, domain I gold), the surrounding ribbon pale and translucent behind them, Mg2+ a
+            # sphere; the lining residues and the ion are labelled by the panel (anchors in pixels)
             cmd.orient(f"{tgt} and not resn MG")
             zv = least_occluded_view(cmd, st, tgt, f"{o} and polymer")
             cmd.set_view(zv)
-            cmd.zoom(tgt, 2.0)
+            cmd.zoom(tgt, ZOOM_PAD)
             zv = cmd.get_view()
-            occl = occluders(cmd, st, zv, tgt, f"{o} and polymer")  # residues between the camera and the molecule
-            region = f"{o} and polymer and (byres (polymer within 9 of ({tgt}))) and not ({occl})"  # cutaway
-            pocket = f"{o} and polymer and (byres (polymer within 4.0 of ({tgt})))"
-            ztop = [(region, "cartoon", "sage"),
-                    (f"{region} and resi 1-210", "cartoon", "gold"),
-                    (f"{pocket} and not name N+C+O", "sticks", "sage"),
-                    (f"{pocket} and resi 1-210 and not name N+C+O", "sticks", "gold"),
-                    (f"{tgt} and not resn MAU", "sticks", "el:slate"),
+            lin = rpi.lining(f"{o} and chain A", f"{tgt} and not resn MG", 4.0)  # chain A: tRNA numbers overlap
+            lin = [(r, n, d) for r, n, d in lin if n != "GLY"][:N_LINING]
+            resi = "+".join(str(r) for r, _n, _d in lin)
+            side = f"{o} and polymer and chain A and resi {resi} and not name N+C+O"
+            under = [(f"{o} and polymer and chain A", "cartoon", "sage_pale"),
+                     (f"{o} and polymer and chain A and resi 1-210", "cartoon", "gold_pale")]
+            ghost = [(side, "sticks", "sage"), (f"{side} and resi 1-210", "sticks", "gold")]  # drawn over the ribbon
+            ztop = [(f"{tgt} and not resn MAU", "sticks", "el:slate"),
                     (f"{o} and resn MG", "spheres", "el_Mg"),
                     (f"{tgt} and resn MAU", "sticks", "el:gold_dark")]
-            cmd.set("stick_radius", 0.26)
-            zpng = rpi.render(f"cycle_{key}_zoom", zv, ZOOM_SIZE, top=ztop)
+            cmd.set("stick_radius", 0.17)
+            cmd.set("sphere_scale", 0.55)
+            zpng = rpi.render(f"cycle_{key}_zoom", zv, ZOOM_SIZE, under=under, under_alpha=0.9, ghost=ghost,
+                              ghost_alpha=1.0, top=ztop)
             cmd.set("stick_radius", 0.22)
+            cmd.set("sphere_scale", 0.4)
+            # labels: the side-chain centroids of the lining residues (T. thermophilus numbering = model + 2) and Mg2+
+            anchors = {}
+            for r, n, _d in lin:
+                c = rpi.xyz(f"{o} and polymer and chain A and resi {r} and not name N+C+O+CA").mean(0)
+                anchors[f"{rpi.three(n)}{r + NUMBERING_OFFSET}"] = st.project(c[None, :], zv, *ZOOM_SIZE)[0].tolist()
+            if cmd.count_atoms(f"{o} and resn MG"):
+                anchors["Mg$^{2+}$"] = st.project(rpi.xyz(f"{o} and resn MG"), zv, *ZOOM_SIZE)[0].tolist()
             zim = Image.open(zpng).convert("RGBA")
             zout = OUT / f"cycle_{key}_zoom.png"
             zim.save(zout)
-            m["zoom"] = {"png": zout.name, "size": zim.size, "target": ZOOM_TARGET[key]}
+            m["zoom"] = {"png": zout.name, "size": zim.size, "target": ZOOM_TARGET[key], "anchors": anchors,
+                         "lining": [f"{rpi.three(n)}{r + NUMBERING_OFFSET} {d:.1f}" for r, n, d in lin]}
         meta[key] = m
         print(f"  wrote {out.name} {im.size}" + (" + close-up" if key in ZOOM_TARGET else ""), flush=True)
     (OUT / "cycle.json").write_text(json.dumps(meta, indent=1))
@@ -160,36 +178,19 @@ def least_occluded_view(cmd, st, target: str, protein: str):
     return best[1]
 
 
-def occluders(cmd, st, view, target: str, protein: str) -> str:
-    """Selection of the residues whose atoms lie in front of the small molecule in ``view`` (closer to the camera,
-    within its screen footprint): their ribbon is left out of the close-up so that it does not hide the molecule."""
-    m, cam, origin = st.view_matrices(view)
-    cl = (np.asarray(cmd.get_coords(target), dtype=float) - origin) @ m + cam
-    lo, hi = cl[:, :2].min(0) - 1.0, cl[:, :2].max(0) + 1.0
-    model = cmd.get_model(protein)
-    idx = []
-    for a in model.atom:
-        c = (np.asarray(a.coord, dtype=float) - origin) @ m + cam
-        if lo[0] <= c[0] <= hi[0] and lo[1] <= c[1] <= hi[1] and c[2] > cl[:, 2].max() + 0.5:
-            idx.append(str(a.index))
-    if not idx:
-        return "none"
-    name = "occl_tmp"
-    cmd.select(name, f"byres ({protein} and index {'+'.join(idx)})")
-    return name
-
-
 # ------------------------------------------------------------------------------------------------ the panel
 #: Layout in inches inside the band (W x PANEL_H): the whole-molecule image centres, and on which side of each image
 #: its close-up sits. Four inputs around the cycle, aurodox as a branch off the GDP state; EF-Ts and the ribosome,
 #: which no input contains, are named on the arrows only.
-PANEL_H = 3.05
-IMG_W = {"apo": 0.80}  # the nucleotide-free image is this wide; the others follow at the same px per inch
-ZOOM_W = 0.84  # in, the close-up rectangle (3:2)
+PANEL_H = 2.65
+IMG_W = {"apo": 1.0}  # the nucleotide-free image is this wide; the others follow at the same px per inch
+ZOOM_W = 0.9  # in, the close-up rectangle (3:2)
 GAP = 0.10  # in, between an image and its close-up
-NODE = {"apo": (0.85, 2.30), "gnp": (2.60, 2.30), "ternary": (4.90, 2.30), "gdp": (3.00, 0.85), "aurodox": (5.25, 0.85)}
-ZOOM_SIDE = {"gnp": "below", "ternary": "right", "gdp": "right", "aurodox": "right"}
+NODE = {"apo": (0.80, 1.88), "gnp": (2.32, 1.88), "ternary": (5.00, 1.88), "gdp": (3.15, 0.75), "aurodox": (4.85, 0.75)}
+ZOOM_SIDE = {"gnp": "right", "ternary": "right", "gdp": "left", "aurodox": "right"}
 ABOVE = {"apo", "gnp", "ternary"}  # labels above these images, below the others
+LABEL_FS = 5.0  # pt, the residue and ion labels inside a close-up
+LABEL_SEP = 0.24  # in, least spacing between labels along one edge of a close-up
 
 
 def _img(key: str):
@@ -247,6 +248,7 @@ def draw(fig, H: float, y0: float) -> None:
             for (ax_, ay_), (bx_, by_) in leaders:
                 ax.plot([ax_, bx_], [ay_, by_], color=C.INK, lw=0.4, zorder=5)
             extent[key + "_zoom"] = (zx0, zx0 + zw, zy0, zy0 + zh)
+            annotate_zoom(ax, meta[key]["zoom"], zx0, zy0, zw, zh)
             if side != "below":
                 lx = (min(x0, zx0) + max(x1, zx0 + zw)) / 2  # the label spans image and close-up
                 x0, x1 = min(x0, zx0), max(x1, zx0 + zw)
@@ -284,13 +286,46 @@ def draw(fig, H: float, y0: float) -> None:
         texts.append(ax.text(at[0], at[1], label, fontsize=C.FS["legend"] - 0.8, ha=ha, va=va, color=C.INK,
                              style="italic", linespacing=1.1, zorder=7))
 
-    edge("apo", "gnp", "GTP binds", (1.72, 2.44), rad=-0.3, va="bottom")
-    edge("gnp", "ternary", "+ aminoacyl-tRNA", (3.67, 2.44), rad=-0.18, va="bottom")
-    edge("ternary", "gdp", "on the ribosome:\nGTP hydrolysis, release", (4.70, 1.55), rad=0.25, ha="left", va="center",
-         a_side=(0.35, 0.0), b_side=(0.9, 1.0))
-    edge("gdp", "apo", "EF-Ts exchanges\nGDP out", (1.15, 1.08), rad=0.2, va="top", a_side=(0.0, 0.5), b_side=(0.5, 0.0))
-    edge("gdp_zoom", "aurodox", "+ aurodox", (4.60, 0.92), dashed=True, va="bottom")
+    edge("apo", "gnp", "GTP binds", (1.56, 1.97), rad=-0.3, va="bottom")
+    edge("gnp_zoom", "ternary", "+ aminoacyl-\ntRNA", (4.06, 1.97), rad=-0.25, va="bottom")
+    edge("ternary", "gdp", "on the ribosome: GTP hydrolysis, release", (4.40, 1.30), rad=0.3, ha="left", va="center",
+         a_side=(0.15, 0.0), b_side=(0.95, 1.0))
+    edge("gdp", "apo", "EF-Ts exchanges\nGDP out", (0.95, 1.05), rad=0.25, va="top", a_side=(0.1, 1.0), b_side=(0.5, 0.0))
+    edge("gdp", "aurodox", "+ aurodox", (3.995, 0.66), dashed=True, va="top")
     check_overlaps(fig, ax, texts, extent)
+
+
+def annotate_zoom(ax, zoom: dict, zx0: float, zy0: float, zw: float, zh: float) -> None:
+    """Label the lining residues and Mg2+ inside a close-up: each label sits against the top or bottom edge of the
+    frame (whichever its atoms are nearer), labels along one edge are spread at least ``LABEL_SEP`` apart, and a
+    thin leader joins each label to its atoms."""
+    from scripts.paper import case_figure_draw as C
+
+    pw, ph = zoom["size"]
+    pts = {n: (zx0 + p[0] / pw * zw, zy0 + zh - p[1] / ph * zh) for n, p in zoom["anchors"].items()
+           if 0.04 * pw < p[0] < 0.96 * pw and 0.06 * ph < p[1] < 0.94 * ph}  # only what is inside the frame
+    by_y = sorted(pts, key=lambda n: -pts[n][1])
+    n_top = (len(by_y) + 1) // 2  # the upper half of the anchors label along the top edge, the rest along the bottom
+    for edge, group in (("top", by_y[:n_top]), ("bottom", by_y[n_top:])):
+        names = sorted(group, key=lambda n: pts[n][0])
+        lo, hi = zx0 + 0.13, zx0 + zw - 0.13
+        xs = [min(max(pts[n][0], lo), hi) for n in names]
+        for _ in range(20):  # spread along the edge
+            for i in range(1, len(xs)):
+                if xs[i] - xs[i - 1] < LABEL_SEP:
+                    mid = (xs[i] + xs[i - 1]) / 2
+                    xs[i - 1], xs[i] = mid - LABEL_SEP / 2, mid + LABEL_SEP / 2
+            if xs and xs[0] < lo:
+                xs = [x + (lo - xs[0]) for x in xs]
+            if xs and xs[-1] > hi:
+                xs = [x - (xs[-1] - hi) for x in xs]
+        for n, x in zip(names, xs):
+            ax_, ay_ = pts[n]
+            ty = zy0 + zh - 0.03 if edge == "top" else zy0 + 0.03
+            ly = ty - 0.085 if edge == "top" else ty + 0.085  # where the leader leaves the label
+            ax.plot([x, ax_], [ly, ay_], color=C.INK, lw=0.35, alpha=0.8, zorder=6, solid_capstyle="round")
+            ax.text(x, ty, n, fontsize=LABEL_FS, ha="center", va="top" if edge == "top" else "bottom", color=C.INK,
+                    zorder=7, bbox=dict(boxstyle="square,pad=0.1", fc="white", ec="none", alpha=0.85))
 
 
 def check_overlaps(fig, ax, texts, extent) -> None:
