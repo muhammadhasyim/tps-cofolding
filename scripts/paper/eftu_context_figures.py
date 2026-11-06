@@ -59,15 +59,21 @@ def setup():
     return draw
 
 
-def context_summary(fig, H: float, y0: float) -> None:
-    """Panel A of the GTP figure: domain-I and switch-I RMSD to 1EXM of the independent draws of the five inputs."""
+def context_summary(fig, H: float, y0: float, *, axes_geom=None, xlabels=None, legend: bool = True, fs=None) -> None:
+    """Panel A of the GTP figure: domain-I and switch-I RMSD to 1EXM of the independent draws of the five inputs.
+
+    ``axes_geom`` (two (x, width) pairs in inches), ``xlabels``, ``legend`` and ``fs`` (tick/label sizes) let the
+    one-row Figure 5 variant fit the same summary into a narrow block; the defaults are the original page-wide layout."""
     from scripts.paper import cell_figures as CF
     from scripts.paper import case_figure_draw as C
 
     d = json.loads(CONTEXT_JSON.read_text())
     panels = [("dom_1exm", r"domain I C$\alpha$ RMSD to 1EXM (Å)", 6.4), ("sw1_1exm", r"switch I C$\alpha$ RMSD to 1EXM (Å)", 12.4)]
+    if xlabels:
+        panels = [(cv, xl, xmax) for (cv, _, xmax), xl in zip(panels, xlabels)]
+    geom = axes_geom or [(1.62, 2.0), (4.34, 2.0)]
     for j, (cv, xl, xmax) in enumerate(panels):
-        ax = CF.axin(fig, H, 1.62 + j * 2.72, y0 + 0.34, 2.0, 0.72)
+        ax = CF.axin(fig, H, geom[j][0], y0 + 0.34, geom[j][1], 0.72)
         for i, (t, _name) in enumerate(INPUTS):
             q10, q50, q90 = d["iid_local"][t]["all_cv_quantiles"][cv]
             y = len(INPUTS) - 1 - i
@@ -84,8 +90,12 @@ def context_summary(fig, H: float, y0: float) -> None:
         ax.axvline(1.0, color=CF.GREY, lw=0.5, ls=":", zorder=1)
         CF.tidy(ax, xl)
         ax.tick_params(axis="y", length=0)
-    fig.text(0.98, (y0 + SUMMARY_H - 0.05) / H, "dot and line: independent median and 10–90% range;  ticks: biased-method medians",
-             fontsize=C.FS["legend"], ha="right", va="top", color=C.INK)
+        if fs:
+            ax.tick_params(labelsize=fs)
+            ax.xaxis.label.set_fontsize(fs)
+    if legend:
+        fig.text(0.98, (y0 + SUMMARY_H - 0.05) / H, "dot and line: independent median and 10–90% range;  ticks: biased-method medians",
+                 fontsize=C.FS["legend"], ha="right", va="top", color=C.INK)
 
 
 def _rows_figure(rows, name: str, out: Path | None, summary: bool) -> Path:

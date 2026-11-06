@@ -49,6 +49,43 @@ def fig_ensembles(out: Path | None) -> Path:
     return CF.save(fig, "eftu_ensembles", out)
 
 
+#: One-row Figure 5 (6 Nov 2026): the summary in a block that sits beside panels C and D instead of under them.
+ROW_W = 3.0  # in, native width; the paper's stacker places it at 1.235x so the type matches panels A-D
+ROW_NAMES_W = 0.90
+
+
+def fig_ensembles_row(out: Path | None) -> Path:
+    """Panel E as a narrow block: the five names, the domain-I and switch-I axes with two-line labels, no legend line
+    (the caption says what dot, line and tick mean)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from scripts.paper import case_figure_draw as C
+    from scripts.paper import cell_figures as CF
+
+    H = 1.28
+    CF.C.style(plt)
+    fig = plt.figure(figsize=(ROW_W, H))
+    saved = CF.W
+    CF.W = ROW_W  # axin divides by the page width; the block is narrower
+    try:
+        X.context_summary(fig, H, 0.14, axes_geom=[(ROW_NAMES_W + 0.05, 0.84), (ROW_NAMES_W + 1.17, 0.84)],
+                          xlabels=[r"domain I C$\alpha$ RMSD" + "\n" + "to 1EXM (\u00c5)", r"switch I C$\alpha$ RMSD" + "\n" + "to 1EXM (\u00c5)"],
+                          legend=False, fs=6.8)
+    finally:
+        CF.W = saved
+    path = CF.OUT_DIR / "fig_cell_eftu_ensembles_row.pdf"
+    CF.OUT_DIR.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=300)
+    fig.savefig(path.with_suffix(".png"), dpi=200)
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out / path.name, dpi=300)
+    plt.close(fig)
+    return path
+
+
 def fig_planes(out: Path | None) -> dict:
     """Panels F-I: one row per liganded input with its landscape only (states, saddles, strings; no structure gallery);
     returns the crop box (points from the top-left) of each row's landscape with its labels."""
@@ -79,8 +116,12 @@ def fig_planes(out: Path | None) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=None, help="also copy the PDFs here (the paper's figures/source)")
+    ap.add_argument("--row-only", action="store_true", help="only the narrow one-row summary block (Figure 5)")
     a = ap.parse_args()
     X.setup()
+    if a.row_only:
+        print(fig_ensembles_row(a.out))
+        return
     ens = fig_ensembles(a.out)
     meta = {"ensembles": {"pdf": ens.name, "size_in": [6.75, X.SUMMARY_H]}, "planes": fig_planes(a.out)}
     for d in ([a.out] if a.out else []) + [ens.parent]:
