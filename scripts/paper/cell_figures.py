@@ -173,9 +173,14 @@ def populations(ax) -> None:
     from scripts.paper.fig1_realdata import THERMO
 
     rows = list(THERMO)
-    names = ["chignolin", "Src SH3–SH2", "Src SH3", "p38α DFG"]
+    names = ["chignolin", "Src SH3–SH2", "Src SH3", "p38α DFG", "EF-Tu·GDP open"]
     for i, (_lab, meas, model, bound) in enumerate(rows):
+        lo, hi = meas if isinstance(meas, tuple) else (meas, meas)
+        meas = hi
         ax.plot([meas, model], [i, i], color=GREY, lw=1.0, zorder=1)
+        if hi > lo:  # two measurements: a bar between them
+            ax.plot([lo, hi], [i, i], color=BLUE, lw=1.6, zorder=2)
+            ax.plot(lo, i, "o", color=BLUE, ms=4.2, zorder=3)
         ax.plot(meas, i, "o", color=BLUE, ms=4.2, zorder=3)
         ax.plot(model, i, "s", color=OCHRE, ms=4.2, zorder=3)
         if bound:

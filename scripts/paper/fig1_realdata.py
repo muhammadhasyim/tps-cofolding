@@ -507,11 +507,16 @@ CASE_MOTION = {"chignolin": ("C-strand frays", "br"), "mek1": ("amine turns 54°
                "cryptic": ("domain I swings", "tl")}
 INSET_ARROWS = {"chignolin_frayed": [((388, 228), (232, 222), 0.25)]}
 #: Measured against modelled free energies (kT; Appendix F of the paper): (label, measured, model, bound)
+#: A measured value may be a (lo, hi) pair when two measurements exist (both drawn). 6 Nov 2026: Hck SAXS 75% assembled
+#: (Huang et al. 2020) beside 82% (Yang et al. 2010); EF-Tu with GDP, the open crystal form relative to the compact state,
+#: smFRET resolving a population at the open-form distance (Johansen et al. 2018) read as an upper bound of ~3 kT,
+#: model 3 of 340,080 draws within 10 A of the open domain-I reference (experiment_check / eftu paragraphs).
 THERMO = [
     ("chignolin unfolding", 0.21, 10.3, None),
-    ("Src SH3–SH2 release (SAXS)", 1.5, 7.1, None),
-    ("Src SH3 release (binding cycle)", 1.7, 12.0, "upper"),
+    ("Src SH3–SH2 release (SAXS)", (1.1, 1.5), 7.1, None),
+    ("Src SH3 release (binding cycle)", 1.7, 12.2, "upper"),
     ("p38α DFG flip", 3.4, 8.8, "lower"),
+    ("EF-Tu·GDP open form", 3.0, 11.6, "upper"),
 ]
 
 

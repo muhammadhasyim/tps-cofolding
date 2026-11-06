@@ -22,9 +22,10 @@ SCRATCH_DIR = Path(
 #: Short y-axis labels paired with ``fig1_realdata.THERMO`` (same order and values as ``cell_figures.populations``).
 ROW_SPEC = [
     ("chignolin unfolding", "chignolin", "CD two-state fit, 300 K (Kuhrova et al. 2012)"),
-    ("Src SH3–SH2 release (SAXS)", "Src SH3–SH2", "Hck SAXS, 10 °C (Yang et al. 2010)"),
+    ("Src SH3–SH2 release (SAXS)", "Src SH3–SH2", "Hck SAXS (Yang et al. 2010, 10 °C; Huang et al. 2020)"),
     ("Src SH3 release (binding cycle)", "Src SH3", "VSL12 activation cycle, 25 °C (Moroco et al. 2014)"),
     ("p38α DFG flip", "p38α DFG", "DFG-out association rate ratio >30 (Sullivan et al. 2005)"),
+    ("EF-Tu·GDP open form", "EF-Tu·GDP open", "smFRET population at the open-form distance (Johansen et al. 2018)"),
 ]
 
 
@@ -46,13 +47,15 @@ def load_rows() -> list[dict]:
     for (label, meas, model, bound), (exp_label, short_name, source_note) in zip(thermo, ROW_SPEC):
         if label != exp_label:
             raise AssertionError(f"THERMO label mismatch: {label!r} != {exp_label!r}")
+        lo, hi = (float(meas[0]), float(meas[1])) if isinstance(meas, tuple) else (float(meas), float(meas))
         rows.append(
             {
                 "label": label,
                 "name": short_name,
-                "experiment_kbt": float(meas),
+                "experiment_kbt": hi,
+                "experiment_range_kbt": [lo, hi],
                 "model_kbt": float(model),
-                "gap_kbt": float(model) - float(meas),
+                "gap_kbt": float(model) - hi,
                 "bound": bound,
                 "source_note": source_note,
             }
@@ -75,11 +78,15 @@ def draw(ax) -> list[dict]:
 
     for i, r in enumerate(rows):
         meas = r["experiment_kbt"]
+        lo, hi = r["experiment_range_kbt"]
         model = r["model_kbt"]
         bound = r["bound"]
 
         line_x0 = meas + arrow_dx if bound == "lower" else meas
         ax.plot([line_x0, model], [i, i], color=GREY, lw=1.0, solid_capstyle="round", zorder=1)
+        if hi > lo:  # two measurements: a bar between them
+            ax.plot([lo, hi], [i, i], color=BLUE, lw=1.6, solid_capstyle="round", zorder=2)
+            ax.plot(lo, i, "o", color=BLUE, ms=4.2, zorder=3)
         ax.plot(meas, i, "o", color=BLUE, ms=4.2, zorder=3)
         ax.plot(model, i, "s", color=OCHRE, ms=4.2, zorder=3)
 
