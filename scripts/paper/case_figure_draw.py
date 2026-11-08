@@ -666,7 +666,7 @@ ENTRY = 0.97  # where a leader enters its inset, as a fraction of the inset widt
 
 def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = None, extra_insets=(), single_stem: str | None = None,
              single_panel=None, single_note: str | None = None, extra_panel=None, p_w: float | None = None,
-             single_cell_w: float = 1.15, only_keys=None) -> None:
+             single_cell_w: float = 1.15, only_keys=None, h: float | None = None) -> None:
     """One case in one row of ``fig`` starting y0 inches from the bottom: landscape (left), the structures in a grid fed
     by leader lines (middle), the profile along the string and the energetics (right).
 
@@ -692,7 +692,7 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     items = [(k, f"path_{t}{tag}_{k}", None) for k in keys] + [(None, stem, head) for stem, head in extra_insets]
     n = len(items)
     rows = 2 if n > ONE_ROW_MAX else 1
-    H = ROW_H[rows]
+    H = h if h is not None else ROW_H[rows]  # ``h`` overrides the layout's row height (a shorter two-row grid)
     single = not route["steps"]
     path = None if single else route_path(D)
     ener = None if single else energetics_along(t, D, path)
@@ -925,10 +925,13 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         return
     have_e = ener is not None and np.isfinite(ener["med"]).sum() >= 5
     if have_e and extra_panel is not None:  # a third panel under the energetics (per-residue comparison)
-        xh = 0.36
+        # three stacked panels share the row height: 0.40 in under the lowest for its x label, 0.22 in between the
+        # lower two for the energetics' x label, 0.14 in under the profile (its x tick labels are hidden), 0.14 at top
+        avail = H - 0.14 - 0.40 - 0.22 - 0.14
+        xh = min(0.36, max(0.30, 0.30 * avail))
         ax_x = fig.add_axes(F(px, 0.40, P_W, xh))
         ae = fig.add_axes(F(px, 0.40 + xh + 0.22, P_W, xh))
-        ap = fig.add_axes(F(px, 0.40 + 2 * xh + 0.30, P_W, H - 0.14 - (0.40 + 2 * xh + 0.30)))
+        ap = fig.add_axes(F(px, 0.40 + 2 * xh + 0.36, P_W, avail - 2 * xh))
         extra_panel(ax_x)
     elif have_e:
         ap = fig.add_axes(F(px, 0.40 + (H - 0.52) * 0.45 + 0.06, P_W, (H - 0.52) * 0.55 - 0.06))
@@ -975,7 +978,8 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         plot_along(ae, path, med, color=ARROW, lw=1.0)
         colour_paths_along(ae, path, med)
         ae.set_xlim(ap.get_xlim())
-        energy_label = {"amaro": r"$\Delta U$ (kcal/mol)",
+        short = ae.get_position().height * Hf < 0.34  # a short panel: the energy label on two lines
+        energy_label = {"amaro": r"$\Delta U$" + "\n(kcal/mol)" if short else r"$\Delta U$ (kcal/mol)",
                         "amber_ligand_lj": "ligand–protein LJ\n(kcal/mol)",
                         "amber_restrained": "ligand $\\Delta U$\n(kcal/mol)"}.get(ener["kind"], "repulsion (kcal/mol)")
         ae.set_ylabel(energy_label,

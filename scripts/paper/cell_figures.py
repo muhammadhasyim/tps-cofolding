@@ -397,6 +397,11 @@ def fig_single_funnel(out: Path | None = None) -> Path:
         C.MARGINAL_POOLED = False
 
 
+#: Row height (in) of chignolin in Figure 4: its four structures keep their two-row grid, drawn at the thumbnail size
+#: of the three-structure rows, and the profile, energetics and per-residue panels share the shorter column.
+CASES_CHIGNOLIN_H = 1.8
+
+
 def fig_cases(out: Path | None = None) -> Path:
     """The four case studies in one figure (5 Nov 2026, seven main figures): the single-funnel rows of chignolin (A) and
     Src (B) over the double-well rows of MAP2K1-FZC (C) and ligand-free p38alpha (D), each drawn exactly as in
@@ -405,12 +410,14 @@ def fig_cases(out: Path | None = None) -> Path:
 
     C.set_layout("compact")
     try:
-        hc, hk, hm, hp = (C.row_height(t) for t in ("chignolin", "kinase", "mek1", "p38_apo"))
+        hk, hm, hp = (C.row_height(t) for t in ("kinase", "mek1", "p38_apo"))
+        hc = CASES_CHIGNOLIN_H  # the two-row grid of chignolin, shorter than the layout's 2.1 in (8 Nov 2026)
         H = hc + hk + hm + hp
         fig = begin(H)
         C.MARGINAL_POOLED = True  # the pooled marginal as a line over the band of the methods, as the paper read it
         pc = chignolin_per_residue()
-        C.draw_row(fig, "chignolin", y0=hk + hm + hp, title="A", extra_panel=lambda ax: chignolin_panel(ax, pc))
+        C.draw_row(fig, "chignolin", y0=hk + hm + hp, title="A", h=hc,
+                   extra_panel=lambda ax: chignolin_panel(ax, pc))
         sx, sy = C.load("kinase")["marks"]["S1"]["xy"]
         C.draw_row(fig, "kinase", y0=hm + hp, title="B", single_stem="xtal_kinase", p_w=1.15, single_cell_w=0.95,
                    single_note=f"1 vs 2SRC (slate) {sx:.1f} \u00c5; 1Y57 (dark) {sy:.1f} \u00c5",
