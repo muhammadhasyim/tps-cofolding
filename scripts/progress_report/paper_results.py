@@ -412,36 +412,25 @@ def fig_agnostic(out: Path, letters: str = "abc", name: str = "fig_agnostic.pdf"
         xs_fit = grid[(grid >= 30) & (grid <= 300)]
         ys = [np.interp(np.log(xs_fit), np.log(grid), np.nan_to_num(meds[m], nan=np.nan)) for m in METHODS if m != "iid"]
         ys = np.array(ys); keep = np.isfinite(ys).all(0)
-        # since 9 Nov 2026 the exponent is fitted too (least squares in log-log over the four biased medians), not
-        # imposed as 1/2: the Results compare it with the exponent formula of the theory
+        # the free least-squares exponent of the four biased medians is kept for the text (info["coverage_fit"]);
+        # the guide drawn is the kinetic scaling C = a N^{d_s/4} of the Results (height diffusion under a flattening
+        # bias; d_s = 2 biased CVs in every cell), with the one constant a by least squares over the same window
         lx = np.tile(np.log(xs_fit[keep]), ys.shape[0]); ly = np.log(ys[:, keep]).ravel()
         p_fit, ln_a = np.polyfit(lx, ly, 1)
-        a_fit = float(np.exp(ln_a)); p_fit = float(p_fit)
-        info["coverage_fit"] = {"exponent": p_fit, "prefactor": a_fit, "window": [30, 300],
+        info["coverage_fit"] = {"exponent": float(p_fit), "prefactor": float(np.exp(ln_a)), "window": [30, 300],
                                 "per_method": {m: float(np.polyfit(np.log(xs_fit[keep]), np.log(y[keep]), 1)[0])
                                                for m, y in zip([m for m in METHODS if m != "iid"], ys)}}
+        p_th = 2 / 4
+        a_fit = float(np.exp(np.mean(ly - p_th * lx)))
+        info["coverage_guide"] = {"exponent": p_th, "prefactor": a_fit}
         xs_draw = np.geomspace(20, 600, 60)
-        axs[0].plot(xs_draw, a_fit * xs_draw ** p_fit, color="0.1", lw=1.6, ls=(0, (4, 2)), zorder=7)
-        cands = [(x, a_fit * x ** p_fit * f) for f in (1.45, 1.7, 2.0) for x in (35, 50, 25, 70)]
+        axs[0].plot(xs_draw, a_fit * xs_draw ** p_th, color="0.1", lw=1.6, ls=(0, (4, 2)), zorder=7)
+        cands = [(x, a_fit * x ** p_th * f) for f in (1.45, 1.7, 2.0) for x in (35, 50, 25, 70)]
         spot = _clear_spot(grid, bands_c, cands, log_y=True, margin=1.18)
         if spot is None:
-            spot = (35.0, a_fit * 35.0 ** p_fit * 1.55)
-        axs[0].text(spot[0], spot[1], rf"$\boldsymbol{{\propto N^{{{p_fit:.2f}}}}}$", fontsize=7.2, color="0.1", ha="right", va="bottom",
+            spot = (35.0, a_fit * 35.0 ** p_th * 1.55)
+        axs[0].text(spot[0], spot[1], r"$\boldsymbol{\propto N^{d_s/4}}$", fontsize=7.2, color="0.1", ha="right", va="bottom",
                     zorder=8, path_effects=[pe.withStroke(linewidth=2.0, foreground="white")])
-        # the theory's own curve for a biased cell: the stationary coverage C = E_b[1 - exp(-N q_b)] of the converged
-        # OPES bias (biased_coverage_law.py; median over targets of the OPES Explore cells, no free parameter), a
-        # ceiling the walkers approach late
-        cm = "opes_explore"
-        yc = th["coverage"].get(cm)
-        if yc is not None and np.isfinite(yc).any():
-            okc = np.isfinite(yc) & (grid >= 3) & (grid <= 2000)
-            axs[0].plot(grid[okc], yc[okc], color=MCOL[cm], lw=1.6, ls=(0, (3, 1.5)), zorder=7)
-            info["ceiling"] = {"method": cm, "curve": {f"{b:g}": float(np.interp(np.log(b), np.log(grid[okc]), yc[okc]))
-                                                       for b in (10, 30, 100, 300, 1000)}}
-            xl = 30.0
-            axs[0].text(xl, float(np.interp(np.log(xl), np.log(grid[okc]), yc[okc])) * 1.12, r"$\boldsymbol{\mathbb{E}_b[1-e^{-Nq_b}]}$",
-                        fontsize=7.2, color=MCOL[cm], ha="center", va="bottom", zorder=8,
-                        path_effects=[pe.withStroke(linewidth=2.0, foreground="white")])
     axs[0].set_title("exploration", fontsize=6.6, pad=2)
     axs[1].set_title("exploitation", fontsize=6.6, pad=2)
     axs[2].set_title("trade-off", fontsize=6.6, pad=2)
