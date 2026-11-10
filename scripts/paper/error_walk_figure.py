@@ -5,13 +5,13 @@
 2 E[tau_b] + 1 - 1/pi_b against the variance of the occupation numbers across walkers, N Var n_b / <n_b>^2, for the
 independent, OPES MetaD and OPES Explore cells with restored walker tables; grey, the value 1/pi_b - 1 of draws
 without memory from the same distribution.
-(B) Mean time for a stationary walker to reach height u: the walkers of the five OPES cells, the closed form
-(gamma^2/D_u)(exp(u/gamma) - 2u/gamma) of the height Fokker-Planck equation, and the Gaussian model with the
-barrier of the runs.
+(B) Mean first-passage time of each bin against its memoryless value 1/pi_b - 1; lines, the memoryless value plus
+the memory time T_mem = sum_k [prod_i (1 - C_{i,k}^2)^(-1/2) - 1] from the autocorrelation C_k of the CVs of each
+OPES cell (scripts/paper/error_walk/memory_time.py).
 (C) Measured error (Figure 3B) over the last decade of compute of the five OPES cells against the first-passage prediction
 (walk watched on the domain, plus the floor of the target's independent cell) and against draws without memory.
 
-Inputs are written by scripts/paper/error_walk/{occupation_walk,error_curves,height_first_passage,model_levels}.py
+Inputs are written by scripts/paper/error_walk/{occupation_walk,error_curves,height_first_passage,model_levels,memory_time}.py
 into outputs/analysis/scaling_laws/error_walk_20261110.
 
     PYTHONPATH=. pixi run python scripts/paper/error_walk_figure.py [--paper-figures DIR]
@@ -66,7 +66,9 @@ def main() -> None:
     curves = json.loads((OUT / "error_curves.json").read_text())
     heights = json.loads((OUT / "height_first_passage.json").read_text())
     model = json.loads((OUT / "model_levels.json").read_text())
+    memj = json.loads((OUT / "memory_time.json").read_text())
     fl = floors(curves)
+    cap = model["gamma10_cap16"]["levels"]
 
     fig, axs = plt.subplots(1, 3, figsize=(7.2, 2.55), gridspec_kw=dict(wspace=0.36))
     # (A) identity on the walkers
@@ -87,25 +89,26 @@ def main() -> None:
     ax.set_xlabel(r"across walkers, $N\,\mathrm{Var}\,n_b/\langle n_b\rangle^2$", fontsize=6.5)
     ax.set_ylabel(r"first passage, $2\,\mathrm{E}[\tau_b]+1-1/\pi_b$", fontsize=6.5)
     ax.legend(fontsize=5.6, frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
-    # (B) time to reach a height
+    # (B) memory time: first-passage time against its memoryless value, bin by bin
     ax = axs[1]
-    uu = np.linspace(0.5, 9, 60)
-    seen = set(); meas = []
-    for key, r in heights.items():
+    seen = set()
+    for key in occ:
+        t, m = key.split(":")
+        D = pd.read_csv(OUT / f"blocks_{t}__{m}.csv")
+        ax.loglog(D.inv_pi - 1, D.E_tau, "o", ms=2.2, color=MC[m], mew=0, alpha=0.75, label=None if m in seen else MN[m]); seen.add(m)
+    xx = np.geomspace(8, 1500, 80)
+    ax.loglog(xx, xx, color="0.1", lw=0.8, ls=(0, (4, 2)), label=r"without memory, $1/\pi_b-1$")
+    for i, (key, r) in enumerate(memj.items()):
         m = key.split(":")[1]
-        lv = sorted((float(a_), q["measured"]) for a_, q in r["levels"].items() if q["censored"] <= 0.5)
-        x, y = zip(*lv)
-        meas += [v for a_, v in lv if a_ <= 6]
-        ax.semilogy(x, y, "-o", ms=2.6, lw=0.9, color=MC[m], mew=0, alpha=0.9, label=None if m in seen else MN[m]); seen.add(m)
-    ax.semilogy(uu, GAMMA ** 2 / D_U * (np.exp(uu / GAMMA) - 2 * uu / GAMMA), color="0.1", lw=1.4, ls=(0, (4, 2)),
-                label=r"$(\gamma^2/D_u)(e^{u/\gamma}-2u/\gamma)$")
-    cap = model["gamma10_cap16"]["levels"]
-    xm = sorted(float(k) for k in cap)
-    ax.semilogy(xm, [cap[str(k) if str(k) in cap else str(int(k))]["measured"] for k in xm], color="0.45", lw=1.4, ls=(0, (1, 1.5)),
-                label="Gaussian model with barrier")
-    ax.set_xlim(0, 9.4); ax.set_ylim(40, 9000)
-    ax.set_xlabel(r"height $u$", fontsize=6.5); ax.set_ylabel(r"rounds to reach height $u$, $\mathrm{E}[\tau(u)]$", fontsize=6.5)
-    ax.legend(fontsize=5.6, frameon=False, loc="upper left", handlelength=2.2, borderaxespad=0.1, ncol=1)
+        if m == "iid":
+            continue
+        ax.loglog(xx, xx + r["T_gaussian_closure"], color=MC[m], lw=0.9, alpha=0.9,
+                  label=None if ("T", m) in seen else None)
+    ax.plot([], [], color="0.3", lw=0.9, label=r"$1/\pi_b-1+T_{\rm mem}$ from $C_k$")
+    ax.set_xlim(8, 1500); ax.set_ylim(8, 8e3)
+    ax.set_xlabel(r"without memory, $1/\pi_b-1$ (rounds)", fontsize=6.5)
+    ax.set_ylabel(r"rounds to enter bin $b$, $\mathrm{E}[\tau_b]$", fontsize=6.5)
+    ax.legend(fontsize=5.6, frameon=False, loc="lower right", handlelength=1.8, handletextpad=0.3, borderaxespad=0.1)
     # (C) errors of Figure 3B
     ax = axs[2]
     seen = set(); rat = []; rat_mem = []
@@ -155,7 +158,13 @@ def main() -> None:
                                "E_tau": 0.5 * (v["A2_trace"] + v["A2_trace_memoryless"])} for k, v in curves.items()},
         "floors_iid": fl,
         "closed_form_range_u_0_to_8": [float(GAMMA ** 2 / D_U * (np.exp(u / GAMMA) - 2 * u / GAMMA)) for u in (0.0, 6.93, 8.0)],
-        "height_passage_measured_range_u_le_6": [float(min(meas)), float(max(meas))],
+        "height_passage_measured_range_u_le_6": [float(min(q["measured"] for r in heights.values() for a_, q in r["levels"].items() if float(a_) <= 6 and q["censored"] <= 0.5)),
+                                                 float(max(q["measured"] for r in heights.values() for a_, q in r["levels"].items() if float(a_) <= 6 and q["censored"] <= 0.5))],
+        "memory_time": {k: {"gaussian_closure": r["T_gaussian_closure"], "return_counts": r["T_from_return_ratio"], "excess_first_passage": r["excess_mean"],
+                            "excess_sd_over_mean": r["excess_sd_over_mean"], "tau_int_cv": r["tau_int_cv"],
+                            "A2_closure": occ[k]["mean_inv_pi"] - 1 + 2 * r["T_gaussian_closure"], "A2_walkers": occ[k]["mean_v_walkers"]}
+                        for k, r in memj.items()},
+        "tau_c_estimate": 2 * GAMMA ** 2 / D_U,
         "model_with_barrier_range": [min(v["measured"] for v in cap.values()), max(v["measured"] for v in cap.values())],
         "fig3b_last_decade": {"n": int(rat.size), "median_ratio": float(np.median(rat)), "median_abs_dev": float(np.median(abs(rat - 1))),
                               "within_25pct": int((abs(rat - 1) <= 0.25).sum()), "min": float(rat.min()), "max": float(rat.max()),
