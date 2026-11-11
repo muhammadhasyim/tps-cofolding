@@ -38,6 +38,7 @@ INK = "#26332a"
 ARROW = "#8a6418"
 TS_RED = "#b3261e"
 JUNCTION_BINS = 3.0  # a path whose first image is this close to an earlier one leaves it there
+EXT_DASH = (0, (2.2, 1.3))  # a string continued past its last state to a point that is not a state
 PATH_COLOURS = [INK, "#e07b00", "#a6249a", "#0b6fa8", "#2e8b3d", "#c9a400"]  # independent paths of a route, the first in ink
 PLATEAU = "#ecdfb4"
 CAP = 16.0
@@ -173,10 +174,13 @@ def route_path(D: dict) -> dict:
     A step that does not join the previous one starts an independent path. If it leaves an earlier path (its first image
     within ``JUNCTION_BINS``), its arc length starts at that point: position is the distance walked from the route's
     start to get there, and no stretch counts twice. ``s`` then rises along each path, not along the whole array. A path
-    with no such junction (another component) starts after a gap past everything drawn so far."""
+    with no such junction (another component) starts after a gap past everything drawn so far.
+
+    ``ext`` flags the images of a step marked ``extension`` in the route: a string continued past its last state to a
+    point that is not a state (chignolin's misfolded hairpin), drawn dashed."""
     doc, route, S = D["doc"], D["route"], D["S"]
     bx, by = S["xe"][1] - S["xe"][0], S["ye"][1] - S["ye"][0]
-    P_all, F_all, s_all, plateaus, retrace = [], [], [], [], []
+    P_all, F_all, s_all, ext_all, plateaus, retrace = [], [], [], [], [], []
     s0, last_end = 0.0, None
     anchors: list[float | None] = [None]
     for st in route["steps"]:
@@ -198,6 +202,7 @@ def route_path(D: dict) -> dict:
             P_all.append([np.nan, np.nan])
             F_all.append(np.nan)
             s_all.append(s0)
+            ext_all.append(False)
         L = ds[-1]
         if st.get("retrace"):  # the way back along a string to a branch point (eftu_complexes.continuous_route)
             retrace.append((s0, s0 + L))
@@ -207,6 +212,7 @@ def route_path(D: dict) -> dict:
         P_all.extend(P.tolist())
         F_all.extend(f.tolist())
         s_all.extend((s0 + ds).tolist())
+        ext_all.extend([bool(st.get("extension"))] * len(P))
         s0 += L
         last_end = st["to"]
     P, F, s = np.array(P_all), np.array(F_all), np.array(s_all)
@@ -218,7 +224,8 @@ def route_path(D: dict) -> dict:
         d = np.hypot((P[:, 0] - m["xy"][0]) / bx, (P[:, 1] - m["xy"][1]) / by)
         if np.nanmin(d) <= 2.0:  # a mark off every string (an island state) has no place on the profile
             at[k] = float(s[int(np.nanargmin(d))])
-    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus, "retrace": retrace, "anchors": anchors, "bins": (bx, by)}
+    return {"xy": P, "F": F, "s": s, "at": at, "plateaus": plateaus, "retrace": retrace, "anchors": anchors, "bins": (bx, by),
+            "ext": np.array(ext_all, dtype=bool)}
 
 
 def height_on_route(path: dict, xy) -> float:
@@ -235,10 +242,16 @@ def independent_paths(path: dict) -> list[np.ndarray]:
 
 
 def draw_paths_on_plane(ax, path: dict, lw: float = 0.75, halo: float = 2.4, zorder: float = 4.0) -> None:
-    """The route's strings on a landscape, each independent path in its own colour over a white halo."""
+    """The route's strings on a landscape, each independent path in its own colour over a white halo; a stretch
+    continued past the last state (``ext``) dashed."""
     ax.plot(path["xy"][:, 0], path["xy"][:, 1], color="white", lw=halo, solid_capstyle="round", zorder=zorder)
+    ext = path.get("ext", np.zeros(len(path["xy"]), dtype=bool))
     for k, idx in enumerate(independent_paths(path)):
-        ax.plot(path["xy"][idx, 0], path["xy"][idx, 1], color=PATH_COLOURS[k % len(PATH_COLOURS)], lw=lw, zorder=zorder + 1)
+        xy = path["xy"][idx]
+        for part, ls in ((~ext[idx], "-"), (ext[idx], EXT_DASH)):
+            if part.any():
+                ax.plot(np.where(part, xy[:, 0], np.nan), np.where(part, xy[:, 1], np.nan), color=PATH_COLOURS[k % len(PATH_COLOURS)],
+                        lw=lw, ls=ls, zorder=zorder + 1)
 
 
 def mark_paths_on_profile(ax_top, path: dict, *others, fontsize: float | None = None) -> None:
@@ -305,7 +318,8 @@ def path_bars(ax, path: dict) -> None:
 
 
 def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
-    """``y`` along the route, solid, with the stretches walked back to a branch point dashed and lighter."""
+    """``y`` along the route, solid, with the stretches walked back to a branch point dashed and lighter and a stretch
+    continued past the last state (``ext``) dashed."""
     s = np.asarray(path["s"], dtype=float)
     y = np.asarray(y, dtype=float)
     back = np.zeros(len(s), dtype=bool)
@@ -313,9 +327,13 @@ def plot_along(ax, path: dict, y: np.ndarray, **kw) -> None:
     for a, b in path.get("retrace", []):
         back |= (s >= a) & (s <= b)
         inner |= (s > a) & (s < b)
-    ax.plot(s, np.where(inner, np.nan, y), **kw)
+    ext = path.get("ext", np.zeros(len(s), dtype=bool))
+    ext = ext if len(ext) == len(s) else np.zeros(len(s), dtype=bool)
+    ax.plot(s, np.where(inner | ext, np.nan, y), **kw)
     if back.any():
         ax.plot(s, np.where(back, y, np.nan), **{**kw, "ls": (0, (2.5, 1.5)), "alpha": 0.6})
+    if ext.any():
+        ax.plot(s, np.where(ext, y, np.nan), **{**kw, "ls": EXT_DASH})
 
 
 #: Restrained-AMBER route profiles (scripts/analysis/eftu_pooled_mbar/route_profile.py, 3 Nov 2026): heavy atoms
@@ -868,7 +886,12 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
     for k in keys:
         fx, fy = fig.transFigure.inverted().transform((zax if k in zoomed else ax).transData.transform(D["marks"][k]["xy"]))
         r, (bx_, by_, bw_, bh_) = cells[k]
-        legs.append({"k": k, "fx": fx * W, "fy": fy * Hf - y0, "tx": (bx_ + bw_ * ENTRY) * W,
+        # ``leader_via_y`` of a mark (data units): its leader leaves the mark vertically to that height and runs right
+        # from there, clear of the glyphs and the string beside the mark
+        via = D["marks"][k].get("leader_via_y")
+        if via is not None:
+            via = fig.transFigure.inverted().transform(ax.transData.transform((D["marks"][k]["xy"][0], via)))[1] * Hf - y0
+        legs.append({"k": k, "fx": fx * W, "fy": fy * Hf - y0, "via": via, "tx": (bx_ + bw_ * ENTRY) * W,
                      "edge": (by_ + bh_) * Hf - y0 if from_top(r) else by_ * Hf - y0,
                      "band": "top" if from_top(r) else "bottom"})
     nl = len(legs)  # leaders: one per marked structure (an overlay inset has none)
@@ -882,8 +905,13 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
         yl = {}
         yl.update({i: lev_t[r] for i, r in zip(tops, tperm)})
         yl.update({i: lev_b[r] for i, r in zip(bots, bperm)})
-        return [[(g["fx"] + r_mark, g["fy"]), (gcols[gi], g["fy"]), (gcols[gi], yl[i]), (g["tx"], yl[i]),
-                 (g["tx"], g["edge"])] for i, (g, gi) in enumerate(zip(legs, gperm))]
+        def start(g) -> list:  # from the mark to the height its leader runs right at
+            if g["via"] is None:
+                return [(g["fx"] + r_mark, g["fy"])]
+            return [(g["fx"], g["fy"] + np.sign(g["via"] - g["fy"]) * r_mark), (g["fx"], g["via"])]
+
+        return [start(g) + [(gcols[gi], g["fy"] if g["via"] is None else g["via"]), (gcols[gi], yl[i]), (g["tx"], yl[i]),
+                            (g["tx"], g["edge"])] for i, (g, gi) in enumerate(zip(legs, gperm))]
 
     best, best_n = None, None
     # every gutter order up to five leaders; beyond that (n! grows past the time a figure may take) the gutter order

@@ -1,5 +1,6 @@
 """Render the chignolin insets for the tagged data set ``chignolin_mis`` (the four path structures plus the misfolded
-hairpin M over state 1), with the configuration of ``chignolin`` in scripts/paper/render_path_insets.py.
+hairpin M over state 2, the structure before it on the continued string), with the configuration of ``chignolin`` in
+scripts/paper/render_path_insets.py.
 
     PYTHONPATH=src:. nice pixi run python scripts/paper/chignolin_states/render_misfold_insets.py
 """
