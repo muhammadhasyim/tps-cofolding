@@ -415,7 +415,9 @@ def fig_cases(out: Path | None = None) -> Path:
         H = hc + hk + hm + hp
         fig = begin(H)
         C.MARGINAL_POOLED = True  # the pooled marginal as a line over the band of the methods, as the paper read it
-        C.draw_row(fig, "chignolin", y0=hk + hm + hp, title="A", h=hc)  # no per-residue panel (user, 8 Nov 2026)
+        # tag "_mis": the pooled analysis plus the reference mark m at the misfolded hairpin of MD simulations, which the
+        # model generates but which is not a state of its pooled surface (10 Nov 2026; chignolin_state2_20261110)
+        C.draw_row(fig, "chignolin", tag="_mis", y0=hk + hm + hp, title="A", h=hc)  # no per-residue panel (user, 8 Nov 2026)
         sx, sy = C.load("kinase")["marks"]["S1"]["xy"]
         C.draw_row(fig, "kinase", y0=hm + hp, title="B", single_stem="xtal_kinase", p_w=1.15, single_cell_w=0.95,
                    single_note=f"1 vs 2SRC (slate) {sx:.1f} \u00c5; 1Y57 (dark) {sy:.1f} \u00c5",
