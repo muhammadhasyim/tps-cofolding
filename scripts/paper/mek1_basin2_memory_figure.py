@@ -1,7 +1,8 @@
 """Overlay of the two MAP2K1-FZC poses with the polar atoms training ligands place around their amine sites.
 
-    PYTHONPATH=src:. pixi run python -m scripts.paper.mek1_basin2_memory_figure
-Reads the outputs of scripts.paper.mek1_basin2_memory (scan, score) and writes fig_amine_sites.png beside them.
+    PYTHONPATH=src:. pixi run python -m scripts.paper.mek1_basin2_memory_figure [PAPER/figures]
+Reads the outputs of scripts.paper.mek1_basin2_memory (scan, score) and writes fig_mek1_amine_sites.pdf beside them
+(Supplemental Material figure; copied to the given folder).
 """
 import json
 
@@ -19,7 +20,7 @@ O = M.OUT
 NUC = {"ATP", "ADP", "ANP", "ACP", "AGS", "AMP", "ADN", "ADE", "GTP", "GDP", "GNP", "AN2", "A3P", "APC", "SAP", "ADX", "ATG"}
 
 
-def main() -> None:
+def main(out=None) -> None:
     sr = M._sr()
     M._init()
     F = M._F
@@ -59,9 +60,13 @@ def main() -> None:
         for nm, at in ((150, "OG"), (152, "OD1"), (194, "O"), (195, "OD1")):
             if res.seqid.num + 35 == nm and res.find_atom(at, "*"):
                 prot[f"{res.name.title()}{nm} {at}"] = np.array(res.find_atom(at, "*").pos.tolist())
-    where = {"Ser150 OG": (-7.7, 4.6), "Asp152 OD1": (-7.7, 3.2), "Ser194 O": (0.3, 5.6), "Asn195 OD1": (0.3, 6.8)}
-    lead = dict(arrowstyle="-", lw=0.6, color="0.4", shrinkA=0, shrinkB=3)
-    fig, axs = plt.subplots(1, 2, figsize=(11.5, 5.6), sharex=True, sharey=True)
+    where = {"Ser150 OG": (-7.9, 4.5), "Asp152 OD1": (-7.9, 3.1), "Ser194 O": (0.2, 5.5), "Asn195 OD1": (0.2, 6.7)}
+    from scripts.paper import case_figure_draw as C
+
+    C.style(plt)
+    fs = C.FS
+    lead = dict(arrowstyle="-", lw=0.4, color="0.4", shrinkA=0, shrinkB=2)
+    fig, axs = plt.subplots(1, 2, figsize=(C.PAGE_W, 3.55), sharex=True, sharey=True)
 
     def mol(a, X, bl, color, lw, label):
         for i, (u, v) in enumerate(bl):
@@ -69,40 +74,48 @@ def main() -> None:
                 p, q = pr(X[u]), pr(X[v])
                 a.plot([p[0], q[0]], [p[1], q[1]], color=color, lw=lw, solid_capstyle="round", label=label if i == 0 else None)
 
-    for a, title in zip(axs, ("Same protein: MEK1 training structures", "Other kinases in the training set")):
-        mol(a, S1, bonds(sr.ccd_mol("FZC")), "0.6", 3.0, "FZC, state 1 (crystal pose of 7XLP)")
-        mol(a, S2, bonds(sr.ccd_mol("FZC")), "#c8901a", 3.0, "FZC, state 2")
-        for S, col, lab, xy in ((S1, "0.3", "amine, state 1", (-7.7, 6.4)), (S2, "#8a5a00", "amine, state 2", (-7.7, -2.8))):
+    grey, gold, blue, red, violet, green = "0.6", "#c8901a", "#2b6cb0", "#c0392b", "#6b46c1", "#3d6b4f"
+    for a, title in zip(axs, ("(A) MEK1 training structures", "(B) other kinases in the training set")):
+        mol(a, S1, bonds(sr.ccd_mol("FZC")), grey, 2.0, "FZC, state 1 (crystal pose of 7XLP)")
+        mol(a, S2, bonds(sr.ccd_mol("FZC")), gold, 2.0, "FZC, state 2")
+        for S, col, lab, xy in ((S1, "0.3", "amine, state 1", (-7.9, 6.3)), (S2, "#8a5a00", "amine, state 2", (-7.9, -2.6))):
             p = pr(S["N24"])
-            a.scatter(*p, s=150, color=col, zorder=6, edgecolor="white", lw=1.2)
-            a.annotate(lab, p, xytext=xy, textcoords="data", fontsize=9, color=col, arrowprops=lead, va="center")
+            a.scatter(*p, s=55, color=col, zorder=6, edgecolor="white", lw=0.7)
+            a.annotate(lab, p, xytext=xy, textcoords="data", fontsize=fs["legend"], color=col, arrowprops=lead, va="center")
         for k, x in prot.items():
             p = pr(x)
-            a.scatter(*p, marker="s", s=45, color="#3d6b4f", zorder=5)
-            a.annotate(k, p, xytext=where[k], textcoords="data", fontsize=8.5, color="#3d6b4f", arrowprops=lead, va="center")
-        a.set_title(title, fontsize=11)
+            a.scatter(*p, marker="s", s=16, color=green, zorder=5)
+            a.annotate(k, p, xytext=where[k], textcoords="data", fontsize=fs["legend"], color=green, arrowprops=lead, va="center")
+        a.set_title(title, fontsize=fs["label"], pad=3, loc="left")
         a.set_aspect("equal")
-        a.set_xlabel("Å")
-        a.grid(alpha=0.15)
+        a.set_xlabel("in-plane coordinate (Å)", fontsize=fs["label"], labelpad=1.5)
+        a.tick_params(labelsize=fs["tick"])
         a.set_xlim(-8.2, 4.5)
-        a.set_ylim(-5.6, 7.4)
+        a.set_ylim(-5.9, 7.4)
     a = axs[0]
-    mol(a, G, bonds(sr.ccd_mol("GIK")), "#2b6cb0", 1.8, "sibling ligand of 7XNC (4-acetamido)")
-    for n, lab, xy in (("N04", "amide N", (-7.7, -1.4)), ("O03", "amide O", (-7.7, 1.6))):
+    mol(a, G, bonds(sr.ccd_mol("GIK")), blue, 1.1, "DS94070624 in 7XNC")
+    for n, lab, xy in (("N04", "acetamide N", (-7.9, -1.3)), ("O03", "acetamide O", (-7.9, 1.6))):
         p = pr(G[n])
-        a.scatter(*p, s=60, color="#2b6cb0", zorder=7)
-        a.annotate(lab, p, xytext=xy, textcoords="data", fontsize=9, color="#2b6cb0", arrowprops=lead, va="center")
+        a.scatter(*p, s=22, color=blue, zorder=7)
+        a.annotate(lab, p, xytext=xy, textcoords="data", fontsize=fs["legend"], color=blue, arrowprops=lead, va="center")
     Q = pr(np.array(o3))
-    a.scatter(Q[:, 0], Q[:, 1], s=14, color="#c0392b", alpha=0.55, zorder=4, label=f"ribose O3′ of MEK1 nucleotides ({len(o3)} ligands)")
+    a.scatter(Q[:, 0], Q[:, 1], s=5, color=red, alpha=0.55, zorder=4, lw=0, label=r"ribose O3$'$ of MEK1 nucleotides")
     Q = pr(np.array(amn))
-    axs[1].scatter(Q[:, 0], Q[:, 1], s=14, color="#6b46c1", alpha=0.5, zorder=4, label=f"inhibitor amine N in other kinases ({len(amn)} atoms)")
+    axs[1].scatter(Q[:, 0], Q[:, 1], s=5, color=violet, alpha=0.5, zorder=4, lw=0, label="inhibitor amine N")
     for a in axs:
-        a.legend(fontsize=8, loc="lower left", frameon=False)
-    axs[0].set_ylabel("Å")
-    fig.suptitle("Polar atoms of training ligands around the two amine sites of MAP2K1–FZC (model pocket frame, slab of ±2 Å)", fontsize=11)
-    fig.tight_layout()
-    fig.savefig(O / "fig_amine_sites.png", dpi=170)
+        a.legend(fontsize=fs["legend"], loc="lower left", frameon=False, handlelength=1.4, borderaxespad=0.2, labelspacing=0.25)
+    axs[0].set_ylabel("in-plane coordinate (Å)", fontsize=fs["label"], labelpad=1.5)
+    fig.subplots_adjust(left=0.065, right=0.995, top=0.94, bottom=0.11, wspace=0.05)
+    fig.savefig(O / "fig_mek1_amine_sites.pdf")
+    fig.savefig(O / "fig_mek1_amine_sites.png", dpi=220)
+    json.dump({"n_o3": len(o3), "n_amine_atoms": len(amn)}, (O / "fig_mek1_amine_sites.json").open("w"))
+    if out:
+        import shutil
 
+        shutil.copy(O / "fig_mek1_amine_sites.pdf", out / "fig_mek1_amine_sites.pdf")
 
 if __name__ == "__main__":
-    main()
+    import sys
+    from pathlib import Path
+
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else None)
