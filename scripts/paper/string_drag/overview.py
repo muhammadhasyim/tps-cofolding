@@ -56,12 +56,20 @@ def collect(names: list[str]) -> dict:
             er = d["ref_u"] - R.zero(d)
             env = er.min(axis=0)
             best = er.argmin(axis=0)
+            # Each start measured from its own first point. For a whole protein the starts differ by tens of kcal/mol
+            # for reasons unrelated to the path, so the lowest of the drags is then just the lowest start.
+            rel = d["ref_u"] - d["ref_u"][:, :1]
+            med = np.median(rel, axis=0)
             entry["backends"][be] = {
                 "status": "done", "n_usable": int(len(er)), "dropped": [list(x) for x in d["dropped"]],
                 "lowest": np.round(env, 3).tolist(), "each": np.round(er, 3).tolist(),
-                "at_marks": {k: round(float(env[min(i, len(env) - 1)]), 2) for k, i in S["marks"].items()},
-                "highest": {"index": int(env.argmax()), "kcal": round(float(env.max()), 2)},
-                "largest_step": round(float(np.abs(np.diff(env)).max()), 2),
+                "within_each_start": np.round(rel, 3).tolist(), "median_within": np.round(med, 3).tolist(),
+                "at_marks": {k: [round(float(v), 2) for v in (np.median(rel[:, min(i, rel.shape[1] - 1)]), rel[:, min(i, rel.shape[1] - 1)].min(),
+                                                               rel[:, min(i, rel.shape[1] - 1)].max())] for k, i in S["marks"].items()},
+                "at_marks_lowest_of_drags": {k: round(float(env[min(i, len(env) - 1)]), 2) for k, i in S["marks"].items()},
+                "spread_of_starts_at_first_point": round(float(er[:, 0].max() - er[:, 0].min()), 2),
+                "highest": {"index": int(med.argmax()), "kcal": round(float(med.max()), 2)},
+                "largest_step": round(float(np.abs(np.diff(rel, axis=1)).max()), 2),
                 "return_mismatch_before_refinement": [round(float(v), 2) for v in np.percentile(d["u_back"][:, 0] - R.zero(d), [0, 50, 100])],
                 "rmsd_to_model": [round(float(v), 2) for v in np.percentile(d["ref_rmsd_model"][best, np.arange(len(best))], [0, 50, 100])],
             }
@@ -89,13 +97,14 @@ def figure(data: dict, dest: Path) -> None:
         for be, b in e["backends"].items():
             if b.get("status") != "done":
                 continue
-            for row in b["each"]:
-                ax.plot(x, row, color=COL[be], lw=0.4, alpha=0.35)
-            ax.plot(x, b["lowest"], color=COL[be], lw=2.0, label=f"{NAME[be]} ({b['n_usable']} starts)")
-        ax.set_ylabel("energy of the dragged system\n(kcal/mol)")
+            for row in b["within_each_start"]:
+                ax.plot(x, row, color=COL[be], lw=0.5, alpha=0.4)
+            ax.plot(x, b["median_within"], color=COL[be], lw=2.0, label=f"{NAME[be]} (median of {b['n_usable']} starts; thin: each)")
+        ax.set_ylabel("energy of the dragged system\nfrom its first point (kcal/mol)")
         ax.set_xlabel("string point")
-        hi = max(max(b["lowest"]) for b in e["backends"].values() if b.get("status") == "done")
-        ax.set_ylim(-0.06 * hi - 0.5, 1.9 * hi + 1.0)  # the thin lines of single drags may leave the frame
+        vals = np.concatenate([np.ravel(b["within_each_start"]) for b in e["backends"].values() if b.get("status") == "done"])
+        lo_e, hi_e = min(float(vals.min()), 0.0), max(float(vals.max()), 1.0)
+        ax.set_ylim(lo_e - 0.08 * (hi_e - lo_e), lo_e + 1.75 * (hi_e - lo_e))  # head room for the legend
         if e["model_F"] is not None:
             t = ax.twinx()
             f = np.array(e["model_F"]) - e["model_F"][0]
@@ -119,20 +128,21 @@ def figure(data: dict, dest: Path) -> None:
 
 
 def table(data: dict) -> str:
-    rows = ["| system | force field | usable starts | energy at the marked states (kcal/mol) | highest point | largest step | RMSD to model structures (Å, min/median/max) |",
-            "|---|---|---|---|---|---|---|"]
+    rows = ["| system | force field | usable starts | energy at the marked states, each start from its own first point: median (min to max), kcal/mol "
+            "| highest point of the median | largest step of any start | spread of the starts at the first point | RMSD to model structures (Å, min/median/max) |",
+            "|---|---|---|---|---|---|---|---|"]
     for name, e in data.items():
         if "error" in e:
-            rows.append(f"| {TITLE.get(name, name)} | | | not prepared: {e['error']} | | | |")
+            rows.append(f"| {TITLE.get(name, name)} | | | not prepared: {e['error']} | | | | |")
             continue
         for be, b in e["backends"].items():
             if b.get("status") != "done":
-                rows.append(f"| {TITLE.get(name, name)} | {NAME[be]} | | {b['status']} | | | |")
+                rows.append(f"| {TITLE.get(name, name)} | {NAME[be]} | | {b['status']} | | | | |")
                 continue
-            marks = ", ".join(f"{k}: {v}" for k, v in b["at_marks"].items())
+            marks = ", ".join(f"{k}: {v[0]} ({v[1]} to {v[2]})" for k, v in b["at_marks"].items())
             rows.append(f"| {TITLE.get(name, name)} | {NAME[be]} | {b['n_usable']} (dropped {len(b['dropped'])}) | {marks} | "
                         f"{b['highest']['kcal']} at point {b['highest']['index']} | {b['largest_step']} | "
-                        f"{' / '.join(str(v) for v in b['rmsd_to_model'])} |")
+                        f"{b['spread_of_starts_at_first_point']} | {' / '.join(str(v) for v in b['rmsd_to_model'])} |")
     return "\n".join(rows) + "\n"
 
 
