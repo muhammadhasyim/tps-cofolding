@@ -15,6 +15,8 @@
 #   SLURM_ACCOUNT SLURM_PARTITION SLURM_TIME SLURM_CPUS SLURM_MEM SLURM_GRES
 #   GPU_BURN_GPUS GPU_BURN_MAX_VRAM_MB GPU_BURN_TARGET_UTIL GPU_BURN_PIXI_ENV
 #   MAIL_USER  DRY_RUN=1  SLURM_DEPENDENCY
+#   WRAP_PAYLOAD_SCRIPT  a script (path from the repo root) started with nohup once the burn is verified, beside it,
+#                        e.g. scripts/paper/string_drag/local_queue.sh; its output goes to logs/slurm/wrap/payload-<job>.log
 
 set -euo pipefail
 
@@ -35,6 +37,7 @@ GPU_BURN_MAX_VRAM_MB="${GPU_BURN_MAX_VRAM_MB:-0}"
 GPU_BURN_TARGET_UTIL="${GPU_BURN_TARGET_UTIL:-100}"
 GPU_BURN_PIXI_ENV="${GPU_BURN_PIXI_ENV:-default}"
 DRY_RUN="${DRY_RUN:-0}"
+WRAP_PAYLOAD_SCRIPT="${WRAP_PAYLOAD_SCRIPT:-}"
 
 WRAP_CMD=$(cat <<EOF
 set -euo pipefail
@@ -66,6 +69,11 @@ if (( n_burn < \$(echo "\${GPU_BURN_GPUS}" | tr ',' '\n' | wc -l) )); then
   exit 1
 fi
 echo "gpu-burn verified on \$(hostname): \${n_burn} burn processes"
+payload='${WRAP_PAYLOAD_SCRIPT}'
+if [[ -n "\${payload}" ]]; then
+  nohup bash "\${payload}" >> "logs/slurm/wrap/payload-\${SLURM_JOB_ID}.log" 2>&1 &
+  echo "payload \${payload} pid=\$!"
+fi
 sleep infinity
 EOF
 )
