@@ -41,6 +41,26 @@ def _string(doc: str, edges) -> np.ndarray:
     return np.concatenate(out)
 
 
+def walk(doc: Path, steps, key: str = "string_xy") -> np.ndarray:
+    """One continuous walk over the edges of a landscape document: ``steps`` are (from, to) or (from, to, forward);
+    an edge walked backward is reversed and the point shared by two consecutive edges is kept once. ``key`` is
+    "string_xy" (the points) or "F" (the model's -ln p at those points)."""
+    d = json.load(Path(doc).open())
+    out = []
+    for step in steps:
+        a, b, fwd = (*step, True)[:3]
+        e = next(e for e in d["edges"] if _same(e["from"], a) and _same(e["to"], b))
+        v = np.array(e[key], dtype=float)
+        v = v if fwd else v[::-1]
+        out.append(v if not out else v[1:])
+    return np.concatenate(out)
+
+
+#: where the model's own -ln p along each dragged walk is stored (document, steps)
+MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1": (LS / "mek1.json", [(1, 2)]),
+           "p38_apo": (LS / "p38_apo.json", [(1, 2)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)])}
+
+
 def chignolin() -> dict:
     tpl = LS / "structures/chignolin_S1.cif"
     atoms, x1 = read_cif(tpl)
@@ -58,25 +78,81 @@ def chignolin() -> dict:
             "ligand": None, "backends": ("amaro", "amber")}
 
 
-def _lazy(module: str, func: str):
+def _lazy(module: str, func: str, *args):
     def build() -> dict:
         import importlib
 
-        return getattr(importlib.import_module(f"scripts.paper.string_drag.{module}"), func)()
+        return getattr(importlib.import_module(f"scripts.paper.string_drag.{module}"), func)(*args)
 
     return build
 
 
-SYSTEMS = {"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
-           "eftu_apo": _lazy("sys_eftu", "eftu_apo")}
+class _Systems(dict):
+    """The builders by name; a built system also carries ``model_F``, the model's -ln p along its walk (or None)."""
+
+    def __getitem__(self, name):
+        build = super().__getitem__(name)
+
+        def with_model_f() -> dict:
+            S = build()
+            if "model_F" not in S:
+                S["model_F"] = None
+                if name in MODEL_F:
+                    doc, steps = MODEL_F[name]
+                    try:
+                        f = np.array([np.nan if v is None else v for v in walk_raw(doc, steps)], dtype=float)
+                        S["model_F"] = f if len(f) == len(S["path"]) else None
+                    except (OSError, StopIteration, KeyError):
+                        pass
+            return S
+
+        return with_model_f
+
+
+def walk_raw(doc: Path, steps) -> list:
+    """Like ``walk`` for "F", keeping missing values (None) as they are stored."""
+    d = json.load(Path(doc).open())
+    out: list = []
+    for step in steps:
+        a, b, fwd = (*step, True)[:3]
+        e = next(e for e in d["edges"] if _same(e["from"], a) and _same(e["to"], b))
+        v = list(e["F"]) if fwd else list(e["F"])[::-1]
+        out += v if not out else v[1:]
+    return out
+
+
+def _same(x, y) -> bool:
+    try:
+        return float(x) == float(y)
+    except (TypeError, ValueError):
+        return str(x) == str(y)
+
+
+SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
+                    "eftu_apo": _lazy("sys_eftu", "eftu_apo")})
 
 
 def starts(sysd: dict, n: int) -> list[np.ndarray]:
-    """The representative structure of the first state and the n - 1 dumped structures nearest the first string point."""
-    cand = []
-    for f in sysd["pool"]:
-        a, x = read_cif(f)
-        if len(a) == len(sysd["atoms"]):
-            cand.append((float(np.linalg.norm(sysd["cv"](x)[0] - sysd["path"][0])), f, x))
-    cand.sort(key=lambda t: t[0])
-    return [sysd["medoid"]] + [c[2] for c in cand[: n - 1]]
+    """The representative structure of the first state and the n - 1 dumped structures nearest the first string point.
+
+    The ranking of the pool is kept in outputs/analysis/string_drag_20261113/<name>/starts.json (reading a few thousand
+    mmCIF files takes minutes), keyed by the first string point and the size of the pool.
+    """
+    cache = REPO / "outputs/analysis/string_drag_20261113" / sysd["name"] / "starts.json"
+    key = {"first_point": [round(float(v), 6) for v in sysd["path"][0]], "pool": len(sysd["pool"])}
+    ranked = None
+    if cache.exists():
+        d = json.loads(cache.read_text())
+        if d.get("key") == key:
+            ranked = d["ranked"]
+    if ranked is None:
+        cand = []
+        for f in sysd["pool"]:
+            a, x = read_cif(f)
+            if len(a) == len(sysd["atoms"]):
+                cand.append((float(np.linalg.norm(sysd["cv"](x)[0] - sysd["path"][0])), f))
+        cand.sort(key=lambda t: t[0])
+        ranked = [[d, str(f)] for d, f in cand[:64]]
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"key": key, "ranked": ranked}, indent=1))
+    return [sysd["medoid"]] + [read_cif(f)[1] for _, f in ranked[: n - 1]]

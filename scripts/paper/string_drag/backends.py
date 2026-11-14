@@ -10,24 +10,60 @@ import numpy as np
 KJ = 4.184
 
 
+def fix_methine_hydrogens(topology, pos: np.ndarray) -> list[str]:
+    """Put the hydrogen of a carbon with three heavy neighbours back on the side away from them, in place.
+
+    Hydrogens are added to a model structure with its heavy atoms fixed; where the model's centre is distorted the
+    hydrogen can end on the wrong side, and the first free minimization then inverts the heavy atoms to match it
+    (seen at the C-alpha of Asp268 of MAP2K1). Returns the labels of the carbons whose hydrogen was moved.
+    """
+    nb: dict[int, list[int]] = {a.index: [] for a in topology.atoms()}
+    info = {a.index: (a.element.symbol if a.element is not None else "", f"{a.residue.name}{a.residue.id}:{a.name}")
+            for a in topology.atoms()}
+    for bond in topology.bonds():
+        i, j = bond[0].index, bond[1].index
+        nb[i].append(j)
+        nb[j].append(i)
+    fixed = []
+    for i, (el, label) in info.items():
+        if el != "C":
+            continue
+        hs = [j for j in nb[i] if info[j][0] == "H"]
+        hv = [j for j in nb[i] if info[j][0] != "H"]
+        if len(hs) != 1 or len(hv) != 3:
+            continue
+        u = sum((pos[j] - pos[i]) / np.linalg.norm(pos[j] - pos[i]) for j in hv)
+        if np.linalg.norm(u) < 0.2:  # a planar centre: the side is not defined by the heavy atoms
+            continue
+        ideal = -u / np.linalg.norm(u)
+        h = pos[hs[0]] - pos[i]
+        if float(h @ ideal) / float(np.linalg.norm(h)) < 0.5:
+            pos[hs[0]] = pos[i] + 1.09 * ideal
+            fixed.append(label)
+    return fixed
+
+
 class AmberBackend:
     """ff14SB (GAFF for a ligand) in OBC2 implicit solvent; hydrogens are added by the existing energy code."""
 
     name = "amber"
 
-    def __init__(self, cif: str, coords: np.ndarray, *, ligand: str | None = None, platform: str = "CPU"):
+    def __init__(self, cif: str, coords: np.ndarray, *, ligand: str | None = None, platform: str = "CPU", **relax_kw):
         import openmm.unit as unit
 
         from scripts.progress_report import amber_energy as AE
 
         self._unit = unit
         r = AE._relaxed(str(cif), np.asarray(coords, dtype=np.float64), with_ligand=ligand is not None, scored_ligand=ligand,
-                        platform=platform, solvent="obc2")
+                        platform=platform, solvent="obc2", **relax_kw)  # relax_kw: a system's "amber_kwargs"
         self.ctx = r["ctx"]
         self.forces = sorted({type(f).__name__ for f in r["system"].getForces()})
         self.heavy = np.array([r["source_map"][i] for i in range(len(coords))])
         pos = self.ctx.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(unit.angstrom)
         self.x0 = np.array(pos, dtype=np.float64)
+        self.h_fixed = fix_methine_hydrogens(r["model"].topology, self.x0)
+        if self.h_fixed:
+            self.ctx.setPositions(self.x0 * 0.1)
         self.lig_in_ff = bool(r["lig_in_ff"])
 
     def energy_grad(self, x: np.ndarray):

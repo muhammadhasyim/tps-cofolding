@@ -30,10 +30,12 @@ def _one(job: dict) -> dict:
     S = SYSTEMS[job["system"]]()
     xh0 = job["start"]
     if job["backend"] == "amber":
-        be = B.AmberBackend(S["template"], xh0, ligand=S["ligand"], platform=job["platform"])
+        be = B.AmberBackend(S["template"], xh0, ligand=S["ligand"], platform=job["platform"], **S.get("amber_kwargs", {}))
     else:
         be = B.AmaroBackend(S["template"], xh0, device=job["device"])
     heavy, n = be.heavy, len(be.x0)
+    if getattr(be, "h_fixed", None):
+        print(f"  rep {job['rep']}: hydrogens put back on {be.h_fixed}", flush=True)
     geo = Geometry(S["atoms"], xh0, S["refs"], S["cv"])
 
     def energy(xf):
@@ -73,9 +75,12 @@ def _one(job: dict) -> dict:
                  "ref_changed": np.array(changed), **{"ref_" + q: np.array([ob[q] for ob in obs]) for q in obs[0]}}
     np.savez_compressed(out / f"rep{job['rep']}.npz", xh=xh, path=path,
                         **{k: rec[k] for k in rec.dtype.names if k != "x"}, **extra)
-    return {"rep": job["rep"], "seconds": round(time.time() - t0, 1), "seconds_refine": round(time.time() - t1, 1),
-            "n_eval": int(rec["n_eval"].sum()), "not_converged": int((~rec["converged"]).sum()), "n_atoms": int(n),
-            "sweeps_changed": [int(c) for c in extra.get("ref_changed", [])]}
+    res = {"rep": job["rep"], "h_fixed": list(getattr(be, "h_fixed", [])), "seconds": round(time.time() - t0, 1), "seconds_refine": round(time.time() - t1, 1),
+           "n_eval": int(rec["n_eval"].sum()), "not_converged": int((~rec["converged"]).sum()), "n_atoms": int(n),
+           "sweeps_changed": [int(c) for c in extra.get("ref_changed", [])]}
+    (out / f"rep{job['rep']}.json").write_text(json.dumps(res))  # written last: marks the start as complete
+    print(f"rep {job['rep']} done in {res['seconds']:.0f} s", flush=True)
+    return res
 
 
 def main() -> None:
@@ -93,6 +98,7 @@ def main() -> None:
     ap.add_argument("--max-inner", type=int, default=5000)
     ap.add_argument("--sweeps", type=int, default=8, help="back-and-forth refinement sweeps after the round trip (0: none)")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--fresh", action="store_true", help="redo the starts that are already on disk")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     from scripts.paper.string_drag.systems import SYSTEMS, starts
@@ -103,13 +109,21 @@ def main() -> None:
     jobs = [{"system": a.system, "backend": a.backend, "rep": r, "start": st[r], "out": str(out), "stride": a.stride,
              "platform": a.platform, "device": a.device, "k": a.k, "tol_cv": a.tol_cv, "gtol": a.gtol,
              "max_inner": a.max_inner, "verbose": a.verbose, "sweeps": a.sweeps} for r in range(len(st))]
+    out.mkdir(parents=True, exist_ok=True)
+    done = {}  # a start that is already on disk is kept, so an interrupted run continues where it stopped
+    if not a.fresh:
+        done = {j["rep"]: json.loads(f.read_text()) for j in jobs if (f := out / f"rep{j['rep']}.json").exists()
+                and (out / f"rep{j['rep']}.npz").exists()}
+        jobs = [j for j in jobs if j["rep"] not in done]
+        if done:
+            print(f"kept {sorted(done)} from an earlier run; running {[j['rep'] for j in jobs]}", flush=True)
     t0 = time.time()
-    if a.workers > 1:
+    if a.workers > 1 and len(jobs) > 1:
         with get_context("spawn").Pool(a.workers) as pool:
-            res = pool.map(_one, jobs)
+            res = list(pool.imap_unordered(_one, jobs))
     else:
         res = [_one(j) for j in jobs]
-    out.mkdir(parents=True, exist_ok=True)
+    res = sorted(list(done.values()) + res, key=lambda r: r["rep"])
     meta = {k: v for k, v in vars(a).items()} | {"runs": res, "seconds": round(time.time() - t0, 1), "n_points": int(len(S["path"][:: a.stride])),
                                                    "units": "kcal/mol, Å"}
     (out / "meta.json").write_text(json.dumps(meta, indent=1))

@@ -92,3 +92,25 @@ def test_refine_removes_the_dependence_on_direction():
     assert u == pytest.approx(exact, abs=1e-6)  # the lower of the two branches everywhere
     assert changed[0] > 0 and changed[-1] == 0
     assert np.all(x[a < 0, 2] < 0) and np.all(x[a > 0, 2] > 0)
+
+
+def test_misplaced_methine_hydrogen_is_put_back():
+    """A hydrogen on the same side as the three heavy neighbours of its carbon is moved to the far side; others stay."""
+    from types import SimpleNamespace as NS
+
+    from scripts.paper.string_drag.backends import fix_methine_hydrogens
+
+    res = NS(name="ASP", id="268")
+    names, els = ["CA", "N", "C", "CB", "HA", "HB"], ["C", "N", "C", "C", "H", "H"]
+    atoms = [NS(index=i, name=n, element=NS(symbol=e), residue=res) for i, (n, e) in enumerate(zip(names, els))]
+    top = NS(atoms=lambda: iter(atoms), bonds=lambda: iter([(atoms[0], atoms[k]) for k in (1, 2, 3, 4)] + [(atoms[3], atoms[5])]))
+    t = 1.0 / np.sqrt(3.0)
+    heavy = 1.5 * np.array([[t, t, -t], [t, -t, t], [-t, t, t]])  # three corners of a tetrahedron around the carbon
+    right = -heavy.sum(0) / np.linalg.norm(heavy.sum(0)) * 1.09
+    hb = heavy[2] + np.array([0.0, 0.0, 1.09])
+    good = np.vstack([np.zeros(3), heavy, right, hb])
+    assert fix_methine_hydrogens(top, good.copy()) == []
+    bad = good.copy()
+    bad[4] = -right  # the hydrogen pushed through the plane of the neighbours
+    assert fix_methine_hydrogens(top, bad) == ["ASP268:CA"]
+    assert np.allclose(bad[4], right, atol=1e-9) and np.allclose(bad[5], hb)
