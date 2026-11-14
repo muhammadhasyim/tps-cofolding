@@ -17,6 +17,7 @@ cd "${ROOT}"
 OUT=outputs/analysis/string_drag_20261113
 Q="${DRAG_QUEUE_DIR:-${OUT}/queue}"  # another folder only for testing the queue itself
 GPUS="${DRAG_GPUS:-0 1}"  # lanes; "1:0" runs lane 1 on GPU 0 (an allocation with one GPU: DRAG_GPUS="0 1:0")
+ONLY="${DRAG_ONLY:-}"  # "amber" or "amaro": run only the lines of that force field here, leave the others queued
 AMBER_WORKERS="${AMBER_WORKERS:-4}"
 AMARO_WORKERS="${AMARO_WORKERS:-2}"
 AMBER_PY=/scratch/mh7373/envs/amber_ff/.pixi/envs/default/bin/python
@@ -62,7 +63,8 @@ lane() {
   local g=$1 dev=$2 line sys be extra rc
   touch "${Q}/gpu${g}.txt" "${Q}/gpu${g}.done" "${Q}/gpu${g}.failed"
   while true; do
-    line="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${Q}/gpu${g}.txt" | grep -vxF -f "${Q}/gpu${g}.done" -f "${Q}/gpu${g}.failed" | head -n 1)"
+    line="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${Q}/gpu${g}.txt" | grep -vxF -f "${Q}/gpu${g}.done" -f "${Q}/gpu${g}.failed" \
+            | awk -v only="${ONLY}" 'only == "" || $2 == only' | head -n 1)"
     if [[ -z "${line}" ]]; then
       sleep 60
       continue
