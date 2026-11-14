@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[3]
 LS = REPO / "outputs/analysis/landscape_states"
 INS = REPO / "outputs/analysis/paper_insets/structures"
 CELLS = REPO / "outputs/ablation_5x11_af3"
+EX = REPO / "outputs/analysis/eftu_expanded_20261101"  # the EF-Tu planes of the paper
 
 
 def read_cif(path):
@@ -58,7 +59,9 @@ def walk(doc: Path, steps, key: str = "string_xy") -> np.ndarray:
 
 #: where the model's own -ln p along each dragged walk is stored (document, steps)
 MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1": (LS / "mek1.json", [(1, 2)]),
-           "p38_apo": (LS / "p38_apo.json", [(1, 2)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)])}
+           "p38_apo": (LS / "p38_apo.json", [(1, 2)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)]),
+           "eftu_gnp_switch": (EX / "gnp-switch.json", [(2, 3)]),
+           "eftu_gdp_couple": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)])}
 
 
 def chignolin() -> dict:
@@ -129,7 +132,9 @@ def _same(x, y) -> bool:
 
 
 SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
-                    "eftu_apo": _lazy("sys_eftu", "eftu_apo")})
+                    "eftu_apo": _lazy("sys_eftu", "eftu_apo"),
+                    "eftu_gnp_switch": _lazy("sys_eftu_nuc", "eftu_gnp_switch"),
+                    "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple")})
 
 
 def starts(sysd: dict, n: int) -> list[np.ndarray]:
