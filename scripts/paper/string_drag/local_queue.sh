@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "${ROOT}"
 OUT=outputs/analysis/string_drag_20261113
 Q="${DRAG_QUEUE_DIR:-${OUT}/queue}"  # another folder only for testing the queue itself
-GPUS="${DRAG_GPUS:-0 1}"
+GPUS="${DRAG_GPUS:-0 1}"  # lanes; "1:0" runs lane 1 on GPU 0 (an allocation with one GPU: DRAG_GPUS="0 1:0")
 AMBER_WORKERS="${AMBER_WORKERS:-4}"
 AMARO_WORKERS="${AMARO_WORKERS:-2}"
 AMBER_PY=/scratch/mh7373/envs/amber_ff/.pixi/envs/default/bin/python
@@ -59,7 +59,7 @@ run_one() {
 }
 
 lane() {
-  local g=$1 line sys be extra rc
+  local g=$1 dev=$2 line sys be extra rc
   touch "${Q}/gpu${g}.txt" "${Q}/gpu${g}.done" "${Q}/gpu${g}.failed"
   while true; do
     line="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${Q}/gpu${g}.txt" | grep -vxF -f "${Q}/gpu${g}.done" -f "${Q}/gpu${g}.failed" | head -n 1)"
@@ -70,14 +70,14 @@ lane() {
     read -r sys be extra <<< "${line}"
     echo "$(date '+%F %T') gpu${g} start: ${line}"
     # shellcheck disable=SC2086
-    run_one "${g}" "${sys}" "${be}" ${extra}
+    run_one "${dev}" "${sys}" "${be}" ${extra}
     rc=$?
     echo "$(date '+%F %T') gpu${g} end (rc ${rc}): ${line}"
     if [[ ${rc} -eq 0 ]]; then echo "${line}" >> "${Q}/gpu${g}.done"; else echo "${line}" >> "${Q}/gpu${g}.failed"; fi
   done
 }
 
-for g in ${GPUS}; do
-  lane "${g}" &
+for spec in ${GPUS}; do
+  lane "${spec%%:*}" "${spec##*:}" &
 done
 wait
