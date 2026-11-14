@@ -15,7 +15,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "${ROOT}"
 OUT=outputs/analysis/string_drag_20261113
-Q="${OUT}/queue"
+Q="${DRAG_QUEUE_DIR:-${OUT}/queue}"  # another folder only for testing the queue itself
 GPUS="${DRAG_GPUS:-0 1}"
 AMBER_WORKERS="${AMBER_WORKERS:-4}"
 AMARO_WORKERS="${AMARO_WORKERS:-2}"
@@ -33,7 +33,7 @@ done
 echo "${me}" > "${Q}/heartbeat"
 ( while true; do sleep 60; echo "${me}" > "${Q}/heartbeat"; done ) &
 beat=$!
-trap 'kill ${beat} 2>/dev/null' EXIT
+trap 'kill ${beat} $(jobs -p) 2>/dev/null' EXIT  # the heartbeat and the lanes end with this script
 echo "$(date '+%F %T') string-drag queue ${me}: lanes on GPUs ${GPUS}"
 
 run_one() {
