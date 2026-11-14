@@ -61,7 +61,14 @@ def walk(doc: Path, steps, key: str = "string_xy") -> np.ndarray:
 MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1": (LS / "mek1.json", [(1, 2)]),
            "p38_apo": (LS / "p38_apo.json", [(1, 2)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)]),
            "eftu_gnp_switch": (EX / "gnp-switch.json", [(2, 3)]),
-           "eftu_gdp_couple": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)])}
+           "eftu_gdp_couple": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)]),
+           "eftu_ternary": (EX / "ternary-trna.json", [(1, 2)]),
+           # the aurodox route branches: one independent walk per path number of aurodox-antibiotic_route.json
+           "eftu_aurodox": (EX / "aurodox-antibiotic.json", [(2, 3), (3, 4), (4, 8), (7, 8, False)]),
+           "eftu_aurodox_b2": (EX / "aurodox-antibiotic.json", [(3, 5)]),
+           "eftu_aurodox_b3": (EX / "aurodox-antibiotic.json", [(1, 4, False)]),
+           "eftu_aurodox_b4": (EX / "aurodox-antibiotic.json", [(4, 6)]),
+           "eftu_aurodox_b5": (EX / "aurodox-antibiotic.json", [(4, 10)])}
 
 
 def chignolin() -> dict:
@@ -134,7 +141,10 @@ def _same(x, y) -> bool:
 SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
                     "eftu_apo": _lazy("sys_eftu", "eftu_apo"),
                     "eftu_gnp_switch": _lazy("sys_eftu_nuc", "eftu_gnp_switch"),
-                    "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple")})
+                    "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple"),
+                    "eftu_ternary": _lazy("sys_eftu_lig", "eftu_ternary"),
+                    "eftu_aurodox": _lazy("sys_eftu_lig", "eftu_aurodox", 1),
+                    **{f"eftu_aurodox_b{k}": _lazy("sys_eftu_lig", "eftu_aurodox", k) for k in (2, 3, 4, 5)}})
 
 
 def starts(sysd: dict, n: int) -> list[np.ndarray]:

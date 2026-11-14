@@ -18,6 +18,39 @@ REPO = Path(__file__).resolve().parents[3]
 OUT = REPO / "outputs/analysis/string_drag_20261113"
 
 
+class ModelAtoms:
+    """The model's heavy atoms read from the coordinates of a force-field system.
+
+    ``heavy[i]`` is the force-field atom of model atom i, or -1 where the force field has none (the carboxylate oxygen
+    that Phe loses on forming its ester with the tRNA). Such an atom is carried at its starting offset from the nearest
+    model atom that the force field does have, so bond checks and RMSDs still see it; a collective variable must not
+    depend on it.
+    """
+
+    def __init__(self, heavy: np.ndarray, xh0: np.ndarray):
+        self.heavy = np.asarray(heavy)
+        self.kept = self.heavy >= 0
+        self.lost = np.nonzero(~self.kept)[0]
+        kept_idx = np.nonzero(self.kept)[0]
+        self.anchor = np.array([kept_idx[np.argmin(np.linalg.norm(xh0[kept_idx] - xh0[i], axis=1))] for i in self.lost], dtype=int)
+        self.offset = xh0[self.lost] - xh0[self.anchor] if len(self.lost) else np.zeros((0, 3))
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        xh = np.empty((len(self.heavy), 3))
+        xh[self.kept] = x[self.heavy[self.kept]]
+        if len(self.lost):
+            xh[self.lost] = xh[self.anchor] + self.offset
+        return xh
+
+    def jacobian(self, jh: np.ndarray, n: int) -> np.ndarray:
+        """(m, model atoms, 3) -> (m, force-field atoms, 3)."""
+        if len(self.lost) and np.abs(jh[:, self.lost]).max() > 0.0:
+            raise ValueError("a collective variable depends on a model atom that the force field does not have")
+        jac = np.zeros((len(jh), n, 3))
+        jac[:, self.heavy[self.kept]] = jh[:, self.kept]
+        return jac
+
+
 def _one(job: dict) -> dict:
     import torch
 
@@ -34,6 +67,9 @@ def _one(job: dict) -> dict:
     else:
         be = B.AmaroBackend(S["template"], xh0, device=job["device"])
     heavy, n = be.heavy, len(be.x0)
+    model = ModelAtoms(heavy, xh0)
+    if len(model.lost):
+        print(f"  rep {job['rep']}: model atoms without a force-field atom {[S['atoms'][i] for i in model.lost]}", flush=True)
     if getattr(be, "h_fixed", None):
         print(f"  rep {job['rep']}: hydrogens put back on {be.h_fixed}", flush=True)
     geo = Geometry(S["atoms"], xh0, S["refs"], S["cv"])
@@ -43,10 +79,8 @@ def _one(job: dict) -> dict:
         return u, g.ravel()
 
     def cvs(xf):
-        s, jh = S["cv"](xf.reshape(n, 3)[heavy])
-        jac = np.zeros((len(s), n, 3))
-        jac[:, heavy] = jh
-        return s, jac.reshape(len(s), -1)
+        s, jh = S["cv"](model(xf.reshape(n, 3)))
+        return s, model.jacobian(jh, n).reshape(len(s), -1)
 
     path = S["path"][:: job["stride"]]
     if job["stride"] > 1 and not np.allclose(path[-1], S["path"][-1]):
@@ -54,9 +88,9 @@ def _one(job: dict) -> dict:
     t0 = time.time()
     log = (lambda leg, i, r: print(f"  rep {job['rep']} leg {leg} point {i:3d} U {r.u:12.3f} viol {r.viol:.4f} gmax {r.gmax:.3f} "
                                    f"evals {r.n_eval} {'ok' if r.converged else 'NOT CONVERGED'}", flush=True)) if job["verbose"] else None
-    rec = drag(energy, cvs, path, be.x0, observe=lambda xf: geo(xf.reshape(n, 3)[heavy]), log=log,
+    rec = drag(energy, cvs, path, be.x0, observe=lambda xf: geo(model(xf.reshape(n, 3))), log=log,
                k=job["k"], tol_cv=job["tol_cv"], gtol=job["gtol"], max_inner=job["max_inner"])
-    xh = rec["x"].reshape(len(rec), n, 3)[:, heavy].astype(np.float32)
+    xh = np.stack([model(x) for x in rec["x"].reshape(len(rec), n, 3)]).astype(np.float32)
     out = Path(job["out"])
     out.mkdir(parents=True, exist_ok=True)
     extra = {}
@@ -70,8 +104,8 @@ def _one(job: dict) -> dict:
         rx, ru, rlam, rs, changed = refine(energy, cvs, path, np.where(low[:, None], o["x"], b["x"]), np.minimum(o["u"], b["u"]),
                                            np.where(low[:, None], o["lam"], b["lam"]), max_sweeps=job["sweeps"], log=rlog,
                                            k=job["k"], tol_cv=job["tol_cv"], gtol=job["gtol"], max_inner=job["max_inner"])
-        obs = [geo(xi.reshape(n, 3)[heavy]) for xi in rx]
-        extra = {"ref_u": ru, "ref_s": rs, "ref_lam": rlam, "ref_xh": rx.reshape(len(rx), n, 3)[:, heavy].astype(np.float32),
+        obs = [geo(model(xi.reshape(n, 3))) for xi in rx]
+        extra = {"ref_u": ru, "ref_s": rs, "ref_lam": rlam, "ref_xh": np.stack([model(x) for x in rx.reshape(len(rx), n, 3)]).astype(np.float32),
                  "ref_changed": np.array(changed), **{"ref_" + q: np.array([ob[q] for ob in obs]) for q in obs[0]}}
     np.savez_compressed(out / f"rep{job['rep']}.npz", xh=xh, path=path,
                         **{k: rec[k] for k in rec.dtype.names if k != "x"}, **extra)

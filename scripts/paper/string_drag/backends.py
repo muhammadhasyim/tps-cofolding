@@ -58,7 +58,8 @@ class AmberBackend:
                         platform=platform, solvent="obc2", **relax_kw)  # relax_kw: a system's "amber_kwargs"
         self.ctx = r["ctx"]
         self.forces = sorted({type(f).__name__ for f in r["system"].getForces()})
-        self.heavy = np.array([r["source_map"][i] for i in range(len(coords))])
+        # -1: a model atom that the force-field system does not have (removed where the assembly forms a bond)
+        self.heavy = np.array([r["source_map"].get(i, -1) for i in range(len(coords))])
         pos = self.ctx.getState(getPositions=True).getPositions(asNumpy=True).value_in_unit(unit.angstrom)
         self.x0 = np.array(pos, dtype=np.float64)
         self.h_fixed = fix_methine_hydrogens(r["model"].topology, self.x0)

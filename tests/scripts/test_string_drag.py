@@ -114,3 +114,21 @@ def test_misplaced_methine_hydrogen_is_put_back():
     bad[4] = -right  # the hydrogen pushed through the plane of the neighbours
     assert fix_methine_hydrogens(top, bad) == ["ASP268:CA"]
     assert np.allclose(bad[4], right, atol=1e-9) and np.allclose(bad[5], hb)
+
+
+def test_model_atom_without_force_field_atom_is_carried():
+    """A model atom the force field lacks rides on its nearest neighbour; a CV that depends on it is refused."""
+    from scripts.paper.string_drag.run import ModelAtoms
+
+    xh0 = np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [1.5, 1.2, 0.0]])
+    m = ModelAtoms(np.array([2, 0, -1]), xh0)  # model atom 2 has no force-field atom; atom 1 (1.2 A away) carries it
+    x = np.array([[5.0, 5.0, 5.0], [9.0, 9.0, 9.0], [1.0, 2.0, 3.0]])  # force-field order: atoms 1, extra, 0
+    xh = m(x)
+    assert np.allclose(xh[0], x[2]) and np.allclose(xh[1], x[0]) and np.allclose(xh[2], x[0] + [0.0, 1.2, 0.0])
+    jh = np.zeros((1, 3, 3))
+    jh[0, 0] = [1.0, 2.0, 3.0]
+    jac = m.jacobian(jh, 3)
+    assert np.allclose(jac[0, 2], [1.0, 2.0, 3.0]) and np.allclose(jac[0, :2], 0.0)
+    jh[0, 2, 0] = 0.1
+    with pytest.raises(ValueError):
+        m.jacobian(jh, 3)

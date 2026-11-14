@@ -21,6 +21,9 @@ TITLE = {
     "chignolin": "Chignolin", "mek1": "MAP2K1–FZC", "p38_apo": "p38α, ligand-free (Tyr35 gate)",
     "eftu_apo": "EF-Tu, nucleotide-free", "eftu_gnp_switch": "EF-Tu·GppNHp, switch I",
     "eftu_gdp_couple": "EF-Tu·GDP, domain I and switch I", "eftu_ternary": "EF-Tu ternary complex",
+    "eftu_aurodox": "EF-Tu·GDP·aurodox, main path", "eftu_aurodox_b2": "EF-Tu·GDP·aurodox, branch 2",
+    "eftu_aurodox_b3": "EF-Tu·GDP·aurodox, branch 3", "eftu_aurodox_b4": "EF-Tu·GDP·aurodox, branch 4",
+    "eftu_aurodox_b5": "EF-Tu·GDP·aurodox, branch 5",
     "rnp_8a3a_kyr": "8A3A–KYR", "rnp_8c3u_t9c": "8C3U–T9C", "rnp_8cjg_uv3": "8CJG–UV3",
 }
 
