@@ -174,8 +174,14 @@ def drag_curves(t, d):
     nb = doc['nb'] if isinstance(doc['nb'], (list, tuple)) else (doc['nb'], doc['nb'])  # bins per axis
     bx, by = (doc['x'][1] - doc['x'][0]) / nb[0], (doc['y'][1] - doc['y'][0]) / nb[1]
     P, S = np.array(d['path']['xy'], dtype=float), np.array(d['path']['s'], dtype=float)
+    # the figure string is its branches joined by a NaN gap, and each branch starts at state 1, so a drag point is placed
+    # on its own branch only (the k-th walk of a complex on the k-th branch); otherwise a branch's start lands on another's
+    finite = np.isfinite(np.array(d['path']['F'], dtype=float))
+    edges = np.flatnonzero(np.diff(np.r_[0, finite.astype(int), 0]))
+    branches = list(zip(edges[::2], edges[1::2]))
+    assert len(branches) == len(DRAG_WALKS[t]), (t, branches)
     out = []
-    for w in DRAG_WALKS[t]:
+    for w, (b0, b1) in zip(DRAG_WALKS[t], branches):
         reps = sorted((DRAG / w / 'amber').glob('rep*.npz'))
         reps = [z for z in (dict(np.load(f)) for f in reps) if 'ref_u' in z]
         if not reps:
@@ -184,6 +190,7 @@ def drag_curves(t, d):
         rel = np.array([z['ref_u'] - z['ref_u'][0] for z in reps])
         dist = np.hypot((P[:, None, 0] - dp[None, :, 0]) / bx, (P[:, None, 1] - dp[None, :, 1]) / by)
         dist = np.where(np.isfinite(dist), dist, np.inf)
+        dist[:b0] = dist[b1:] = np.inf
         j = dist.argmin(0)
         if dist[j, np.arange(len(dp))].max() > 1.0:
             raise SystemExit(f'{w}: drag points more than one bin from the figure string')
