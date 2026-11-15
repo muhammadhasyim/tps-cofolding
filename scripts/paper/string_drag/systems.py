@@ -68,7 +68,9 @@ MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1":
            "eftu_aurodox_b2": (EX / "aurodox-antibiotic.json", [(3, 5)]),
            "eftu_aurodox_b3": (EX / "aurodox-antibiotic.json", [(1, 4, False)]),
            "eftu_aurodox_b4": (EX / "aurodox-antibiotic.json", [(4, 6)]),
-           "eftu_aurodox_b5": (EX / "aurodox-antibiotic.json", [(4, 10)])}
+           "eftu_aurodox_b5": (EX / "aurodox-antibiotic.json", [(4, 10)]),
+           "rnp_8a3a_kyr": (LS / "rnp_8a3a_kyr.json", [(1, 2)]), "rnp_8c3u_t9c_b1": (LS / "rnp_8c3u_t9c.json", [(1, 2)]),
+           "rnp_8c3u_t9c_b2": (LS / "rnp_8c3u_t9c.json", [(1, 3)]), "rnp_8cjg_uv3": (LS / "rnp_8cjg_uv3.json", [(1, 2)])}
 
 
 def chignolin() -> dict:
@@ -144,7 +146,9 @@ SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "
                     "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple"),
                     "eftu_ternary": _lazy("sys_eftu_lig", "eftu_ternary"),
                     "eftu_aurodox": _lazy("sys_eftu_lig", "eftu_aurodox", 1),
-                    **{f"eftu_aurodox_b{k}": _lazy("sys_eftu_lig", "eftu_aurodox", k) for k in (2, 3, 4, 5)}})
+                    **{f"eftu_aurodox_b{k}": _lazy("sys_eftu_lig", "eftu_aurodox", k) for k in (2, 3, 4, 5)},
+                    # Runs N' Poses: the exact score held in a band (exact_band.py, run_exact.py), 15 Nov 2026
+                    **{w: _lazy("sys_rnp", "build", w) for w in ("rnp_8a3a_kyr", "rnp_8c3u_t9c_b1", "rnp_8c3u_t9c_b2", "rnp_8cjg_uv3")}})
 
 
 def starts(sysd: dict, n: int) -> list[np.ndarray]:
