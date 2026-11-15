@@ -46,12 +46,7 @@ ROOT = Path('/scratch/mh7373/tps-cofolding/third_party/boltz-tps-paper')
 OUT = Path(__file__).resolve().parent / 'out'
 import os
 BASE = Path(os.environ.get('RNP_BASE', Path(__file__).resolve().parent / 'rnp_ligands'))  # disk JSON of the paper repo + cell-systems npz/png
-#: dragged energies (15 Nov 2026): each complex forced along its string with the exact score held in a band and the
-#: ligand RMSD by a multiplier, ff14SB/GAFF in OBC2 (scripts/paper/string_drag/run_exact.py); per start from its own
-#: first point, median and interquartile range over the starts of the refined drags, in kcal/mol
-DRAG = Path('/scratch/mh7373/tps-cofolding/outputs/analysis/string_drag_20261113')
-DRAG_WALKS = {'rnp_8a3a_kyr': ['rnp_8a3a_kyr'], 'rnp_8c3u_t9c': ['rnp_8c3u_t9c_b1', 'rnp_8c3u_t9c_b2'], 'rnp_8cjg_uv3': ['rnp_8cjg_uv3']}
-DRAG_BLUE = '#1f4e79'
+from rnp_drag import DRAG, DRAG_WALKS, DRAG_BLUE, drag_curves  # noqa: E402
 from rnp_inset_marks import draw_arcs, ARROW
 NAMES = ['8A3A--KYR', '8C3U--T9C', '8CJG--UV3']
 #: the two structures of each row: the dominant state and its main alternative (8A3A: key S4, drawn as state 3, the Phe77 pose, is not
@@ -126,78 +121,84 @@ def landscape(t, d, a, y0):
     return ax
 
 
+def branch_spans(path):
+    """(first, last + 1) index pairs of the string's branches: the figure string joins its branches with a NaN gap."""
+    finite = np.isfinite(np.array(path['F'], dtype=float))
+    edges = np.flatnonzero(np.diff(np.r_[0, finite.astype(int), 0]))
+    return list(zip(edges[::2], edges[1::2]))
+
+
+BGAP = 9  # pt between the sub-panels of a branched string
+XPAD = .045  # x margin of each sub-panel, as a fraction of the whole string length (the same data units in every sub-panel)
+
+
 def profiles(t, d, y0):
-    path = d['path']; s = np.array(path['s']); v = np.array(path['F']); finite = np.isfinite(v)
-    prof = axes(PX, y0 + 16, PW, PH)
-    for a, b, _ in path['plateaus']:
-        prof.axvspan(a, b, color='#ecdfb4', lw=0)
-    prof.plot(s, v, color=INK, lw=1)
-    t_off = .30 if t == TARGETS[1] else .25
-    for k, sk in path['at'].items():
-        ts = k.startswith('T')
-        mark(prof, sk, np.interp(sk, s[finite], v[finite]) + (t_off if ts else 0), k, 8, va='bottom' if ts else 'center')
-    prof.set_ylim(-.85, np.nanmax(v) + (2.25 if t == TARGETS[1] else 1.65))
-    if t == TARGETS[1]:
-        cut = np.where(~finite)[0][0]
-        for i, j, st in [(0, cut, r'$1\to2$'), (cut + 1, len(s), r'$1\to3$')]:
-            prof.text(np.nanmean(s[i:j]), np.nanmax(v) + 2.95, st, ha='center', va='bottom', fontsize=7.5)
-    prof.set_ylabel(r'$-\ln p$', labelpad=2, fontsize=8.5)
-    ax = axes(PX, y0 + 16 + PH + 10, PW, PH)
+    """-ln p and the dragged energy along the string. A string with branches that leave the same state (8C3U: 1 -> 2 and
+    1 -> 3) gets one pair of sub-panels per branch, each from s = 0 at the shared state, with shared y axes and widths in
+    proportion to the branch lengths, so that one CV-bin unit has the same width in every sub-panel."""
+    path = d['path']; s = np.array(path['s'], dtype=float); v = np.array(path['F'], dtype=float)
+    spans = branch_spans(path)
+    lengths = [s[b - 1] - s[a] for a, b in spans]
+    pad = XPAD * sum(lengths)
+    widths = [(PW - BGAP * (len(spans) - 1)) * (L + 2 * pad) / sum(L + 2 * pad for L in lengths) for L in lengths]
     curves = drag_curves(t, d)
-    if curves:
-        for sd, med, lo, hi, held in curves:
+    steps = d['route']['steps']
+    pairs = []
+    x = PX
+    for k, ((a, b), w) in enumerate(zip(spans, widths)):
+        s0, s1 = s[a], s[b - 1]
+        sb, vb = s[a:b] - s0, v[a:b]
+        prof = axes(x, y0 + 16, w, PH)
+        for p0, p1, _ in path['plateaus']:
+            if p1 > s0 and p0 < s1:
+                prof.axvspan(max(p0, s0) - s0, min(p1, s1) - s0, color='#ecdfb4', lw=0)
+        prof.plot(sb, vb, color=INK, lw=1)
+        t_off = .30 if len(spans) > 1 else .25
+        marks = {kk: sk - s0 for kk, sk in path['at'].items() if s0 - 1e-6 <= sk <= s1 + 1e-6}
+        if len(spans) > 1 and not any(kk.startswith('S') and abs(m) < .5 for kk, m in marks.items()):
+            marks[f"S{steps[k]['from']}"] = 0.0  # the shared start state opens every branch
+        for kk, m in marks.items():
+            ts = kk.startswith('T')
+            mark(prof, m, np.interp(m, sb, vb) + (t_off if ts else 0), kk, 8, va='bottom' if ts else 'center')
+        if len(spans) > 1:
+            prof.text(.5 * sb[-1], np.nanmax(v) + 2.95, rf"${steps[k]['from']}\to{steps[k]['to']}$", ha='center', va='bottom',
+                      fontsize=7.5)
+        prof.set_xlim(-pad, sb[-1] + pad)
+        ax = axes(x, y0 + 16 + PH + 10, w, PH)
+        if curves:
+            sd, med, lo, hi, held = curves[k] if len(curves) == len(spans) else curves[0]
+            sd = sd - s0
             ax.fill_between(sd, lo, hi, color=DRAG_BLUE, alpha=.18, lw=0)
-            # solid where the exact score lies within 1e-2 of the string, dotted where the target falls between two levels of the
-            # score and the drag holds the nearer level
+            # solid where the exact score lies within 1e-2 of the string, dotted where the target falls between two levels
+            # of the score and the drag holds the nearer level
             ax.plot(sd, med, color=DRAG_BLUE, lw=.85, ls=(0, (1, 1.3)))
             ax.plot(sd, np.where(held, med, np.nan), color=DRAG_BLUE, lw=.85)
-        ax.set_ylabel(r'\shortstack{$\Delta U$\\[-1pt](kcal/mol)}', labelpad=2, fontsize=8)
+        else:
+            energy = dict(np.load(BASE / 'energetics' / t / 'path_profile.npz'))
+            for field in ('s', 'xy'):
+                assert np.allclose(energy[field], np.asarray(path[field]), equal_nan=True)
+            med, lo, hi, _ = zeroed_kcal(v, *[energy['lig_lj' + suf] for suf in ('_med', '_q1', '_q3')])
+            ax.fill_between(energy['s'][a:b] - s0, lo[a:b], hi[a:b], color='#d9c9a0', alpha=.7, lw=0)
+            ax.plot(energy['s'][a:b] - s0, med[a:b], color=GOLD, lw=.85)
+        ax.set_xlim(-pad, sb[-1] + pad)
+        for a_ in (prof, ax):
+            a_.xaxis.set_major_locator(MaxNLocator(3 if w > 40 else 2, steps=[1, 2, 5, 10]))
+            a_.yaxis.set_major_locator(MaxNLocator(2)); a_.spines[['top', 'right']].set_visible(False)
+        prof.tick_params(labelbottom=False)
+        pairs.append((prof, ax)); x += w + BGAP
+    top = (-.85, np.nanmax(v) + (2.25 if len(spans) > 1 else 1.65))
+    lo_ = min(a_.get_ylim()[0] for _, a_ in pairs); hi_ = max(a_.get_ylim()[1] for _, a_ in pairs)
+    for k, (prof, ax) in enumerate(pairs):
+        prof.set_ylim(*top); ax.set_ylim(lo_, hi_)
+        if k:
+            prof.tick_params(labelleft=False); ax.tick_params(labelleft=False)
+    pairs[0][0].set_ylabel(r'$-\ln p$', labelpad=2, fontsize=8.5)
+    pairs[0][1].set_ylabel(r'\shortstack{$\Delta U$\\[-1pt](kcal/mol)}' if curves else r'\shortstack{$E_{\rm LJ}$\\[-1pt](kcal/mol)}',
+                           labelpad=2, fontsize=8)
+    if len(spans) > 1:
+        txt(PX + PW / 2, y0 + 16 + 2 * PH + 10 + 18, r'$s$ (CV-bin units, from state 1)', ha='center', fontsize=8.5)
     else:
-        energy = dict(np.load(BASE / 'energetics' / t / 'path_profile.npz'))
-        for field in ('s', 'xy'):
-            assert np.allclose(energy[field], np.asarray(path[field]), equal_nan=True)
-        med, lo, hi, _ = zeroed_kcal(v, *[energy['lig_lj' + suf] for suf in ('_med', '_q1', '_q3')])
-        ax.fill_between(energy['s'], lo, hi, color='#d9c9a0', alpha=.7, lw=0)
-        ax.plot(energy['s'], med, color=GOLD, lw=.85)
-        ax.set_ylabel(r'\shortstack{$E_{\rm LJ}$\\[-1pt](kcal/mol)}', labelpad=8 if t == TARGETS[0] else 2, fontsize=8)
-    ax.set_xlabel(r'$s$ (CV-bin units)', labelpad=2, fontsize=8.5)
-    for a_ in (prof, ax):
-        a_.set_xlim(prof.get_xlim()); a_.xaxis.set_major_locator(MaxNLocator(3))
-        a_.yaxis.set_major_locator(MaxNLocator(2)); a_.spines[['top', 'right']].set_visible(False)
-    prof.tick_params(labelbottom=False)
-
-
-def drag_curves(t, d):
-    """[(s, median, q1, q3)] per walk of target t: each drag point placed at the position s of the figure's string image
-    nearest to it (in grid bins of the landscape document), the refined energies of each start from its own first point."""
-    doc = json.loads((Path('/scratch/mh7373/tps-cofolding/outputs/analysis/landscape_states') / f'{t}.json').read_text())
-    nb = doc['nb'] if isinstance(doc['nb'], (list, tuple)) else (doc['nb'], doc['nb'])  # bins per axis
-    bx, by = (doc['x'][1] - doc['x'][0]) / nb[0], (doc['y'][1] - doc['y'][0]) / nb[1]
-    P, S = np.array(d['path']['xy'], dtype=float), np.array(d['path']['s'], dtype=float)
-    # the figure string is its branches joined by a NaN gap, and each branch starts at state 1, so a drag point is placed
-    # on its own branch only (the k-th walk of a complex on the k-th branch); otherwise a branch's start lands on another's
-    finite = np.isfinite(np.array(d['path']['F'], dtype=float))
-    edges = np.flatnonzero(np.diff(np.r_[0, finite.astype(int), 0]))
-    branches = list(zip(edges[::2], edges[1::2]))
-    assert len(branches) == len(DRAG_WALKS[t]), (t, branches)
-    out = []
-    for w, (b0, b1) in zip(DRAG_WALKS[t], branches):
-        reps = sorted((DRAG / w / 'amber').glob('rep*.npz'))
-        reps = [z for z in (dict(np.load(f)) for f in reps) if 'ref_u' in z]
-        if not reps:
-            return []  # all walks of a complex, or none
-        dp = reps[0]['path']
-        rel = np.array([z['ref_u'] - z['ref_u'][0] for z in reps])
-        dist = np.hypot((P[:, None, 0] - dp[None, :, 0]) / bx, (P[:, None, 1] - dp[None, :, 1]) / by)
-        dist = np.where(np.isfinite(dist), dist, np.inf)
-        dist[:b0] = dist[b1:] = np.inf
-        j = dist.argmin(0)
-        if dist[j, np.arange(len(dp))].max() > 1.0:
-            raise SystemExit(f'{w}: drag points more than one bin from the figure string')
-        # held: the exact score within 1e-2 of the string at a point for at least half of the starts (the drag's band is 1e-3)
-        held = np.mean([np.abs(z['ref_s'][:, 0] - dp[:, 0]) <= 1e-2 + 1e-9 for z in reps], axis=0) >= .5
-        out.append((S[j], np.median(rel, 0), np.percentile(rel, 25, 0), np.percentile(rel, 75, 0), held))
-    return out
+        pairs[0][1].set_xlabel(r'$s$ (CV-bin units)', labelpad=2, fontsize=8.5)
 
 
 RES_LAYOUT = {
