@@ -61,13 +61,15 @@ def collect(names: list[str]) -> dict:
             # for reasons unrelated to the path, so the lowest of the drags is then just the lowest start.
             rel = d["ref_u"] - d["ref_u"][:, :1]
             med = np.median(rel, axis=0)
+            # a drag over every second string point (--stride 2) has fewer points than the string: a mark keeps its place
+            at = lambda i: int(round(i * (rel.shape[1] - 1) / max(len(S["path"]) - 1, 1)))
             entry["backends"][be] = {
                 "status": "done", "n_usable": int(len(er)), "dropped": [list(x) for x in d["dropped"]],
                 "lowest": np.round(env, 3).tolist(), "each": np.round(er, 3).tolist(),
                 "within_each_start": np.round(rel, 3).tolist(), "median_within": np.round(med, 3).tolist(),
-                "at_marks": {k: [round(float(v), 2) for v in (np.median(rel[:, min(i, rel.shape[1] - 1)]), rel[:, min(i, rel.shape[1] - 1)].min(),
-                                                               rel[:, min(i, rel.shape[1] - 1)].max())] for k, i in S["marks"].items()},
-                "at_marks_lowest_of_drags": {k: round(float(env[min(i, len(env) - 1)]), 2) for k, i in S["marks"].items()},
+                "at_marks": {k: [round(float(v), 2) for v in (np.median(rel[:, at(i)]), rel[:, at(i)].min(), rel[:, at(i)].max())]
+                             for k, i in S["marks"].items()},
+                "at_marks_lowest_of_drags": {k: round(float(env[at(i)]), 2) for k, i in S["marks"].items()},
                 "spread_of_starts_at_first_point": round(float(er[:, 0].max() - er[:, 0].min()), 2),
                 "highest": {"index": int(med.argmax()), "kcal": round(float(med.max()), 2)},
                 "largest_step": round(float(np.abs(np.diff(rel, axis=1)).max()), 2),
@@ -98,9 +100,10 @@ def figure(data: dict, dest: Path) -> None:
         for be, b in e["backends"].items():
             if b.get("status") != "done":
                 continue
+            xb = np.linspace(0, e["n_points"] - 1, len(b["median_within"]))  # a strided drag spans the same string
             for row in b["within_each_start"]:
-                ax.plot(x, row, color=COL[be], lw=0.5, alpha=0.4)
-            ax.plot(x, b["median_within"], color=COL[be], lw=2.0, label=f"{NAME[be]} (median of {b['n_usable']} starts; thin: each)")
+                ax.plot(xb, row, color=COL[be], lw=0.5, alpha=0.4)
+            ax.plot(xb, b["median_within"], color=COL[be], lw=2.0, label=f"{NAME[be]} (median of {b['n_usable']} starts; thin: each)")
         ax.set_ylabel("energy of the dragged system\nfrom its first point (kcal/mol)")
         ax.set_xlabel("string point")
         vals = np.concatenate([np.ravel(b["within_each_start"]) for b in e["backends"].values() if b.get("status") == "done"])
