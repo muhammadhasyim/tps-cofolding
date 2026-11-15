@@ -189,6 +189,7 @@ def analyse(name: str, backend: str) -> dict:
         "radius_bins": RADIUS, "bin_widths": w.tolist(), "marks": {k: int(v) for k, v in S["marks"].items()},
         "points_with_model_structures": int(sum(len(ix) > 0 for ix in near)),
         "moving_part": {"atoms": int(len(moving)), "residues": moving_res, "chosen_statistically": bool(statistical),
+                        "atom_names": [f"{key[i]}:{atoms[i][2]}" for i in moving] if len(moving) <= 60 else None,
                         "model_structures_first_point": int(len(A)), "model_structures_last_point": int(len(B)),
                         "rms_shift_of_moving_part_A": round(float(np.sqrt((dmu ** 2).sum(-1).mean())), 2)},
         **{k: [None if (isinstance(v, float) and np.isnan(v)) else round(float(v), 3) for v in vals] for k, vals in rows.items()},
