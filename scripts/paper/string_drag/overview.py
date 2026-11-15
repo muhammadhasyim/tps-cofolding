@@ -39,6 +39,7 @@ def collect(names: list[str]) -> dict:
             out[name] = {"error": f"{type(exc).__name__}: {exc}"}
             continue
         entry = {"marks": {k: int(v) for k, v in S["marks"].items()}, "cv_names": S["cv_names"], "n_points": int(len(S["path"])),
+                 "path": np.asarray(S["path"], dtype=float).round(6).tolist(),
                  "model_F": [float(v) for v in S["model_F"]] if S.get("model_F") is not None else None, "backends": {}}
         for be in S["backends"]:
             folder = OUT / name / be
