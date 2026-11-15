@@ -26,7 +26,8 @@ import numpy as np
 from scripts.paper.string_drag import report as R
 
 OUT = R.OUT
-RADIUS = 2.5  # bins of the landscape grid
+RADIUS = 4.0  # bins of the landscape grid (the paper picks its representative structures within 2 bins)
+MIN_MODEL = 3  # a string point with fewer model structures inside the radius is left empty
 MAX_MODEL = 24  # model structures used per string point
 rng = np.random.default_rng(0)
 
@@ -62,9 +63,11 @@ def bin_widths(name: str, path: np.ndarray) -> np.ndarray:
 
     if name in MODEL_F:
         d = json.load(Path(MODEL_F[name][0]).open())
-        if "x" in d and "y" in d and len(d["x"]) > 1 and len(d["y"]) > 1:
-            return np.array([abs(d["x"][1] - d["x"][0]), abs(d["y"][1] - d["y"][0])])
-    return np.maximum(np.ptp(path, axis=0) / 40.0, 1e-6)
+        if "x" in d and "y" in d and d.get("nb"):  # "x" and "y" are the two ends of the grid, "nb" its number of bins
+            nb = np.broadcast_to(np.asarray(d["nb"], dtype=float), (2,))
+            return np.array([abs(d["x"][-1] - d["x"][0]) / nb[0], abs(d["y"][-1] - d["y"][0]) / nb[1]])
+    ext = np.ptp(path, axis=0)
+    return np.maximum(ext, ext.max() * 0.25) / 40.0
 
 
 def kabsch(A: np.ndarray, B: np.ndarray, fit: np.ndarray):
@@ -117,7 +120,7 @@ def analyse(name: str, backend: str) -> dict:
     w = bin_widths(name, path)
     dist = np.linalg.norm((pcv[:, None] - path[None]) / w, axis=-1) if len(pool) else np.zeros((0, len(path)))  # (N, P) in bins
     near = [np.nonzero(dist[:, i] <= RADIUS)[0] for i in range(len(path))]
-    near = [idx[np.argsort(dist[idx, i])][:MAX_MODEL] for i, idx in enumerate(near)]
+    near = [idx[np.argsort(dist[idx, i])][:MAX_MODEL] if len(idx) >= MIN_MODEL else idx[:0] for i, idx in enumerate(near)]
 
     is_ca = np.array([a[2] == "CA" and a[1] != "LIG" for a in atoms])
     ca = np.nonzero(is_ca)[0]
@@ -184,6 +187,7 @@ def analyse(name: str, backend: str) -> dict:
     res = {
         "system": name, "backend": backend, "n_starts": int(len(drag)), "n_points": int(len(path)), "n_model_structures": int(len(pool)),
         "radius_bins": RADIUS, "bin_widths": w.tolist(), "marks": {k: int(v) for k, v in S["marks"].items()},
+        "points_with_model_structures": int(sum(len(ix) > 0 for ix in near)),
         "moving_part": {"atoms": int(len(moving)), "residues": moving_res, "chosen_statistically": bool(statistical),
                         "model_structures_first_point": int(len(A)), "model_structures_last_point": int(len(B)),
                         "rms_shift_of_moving_part_A": round(float(np.sqrt((dmu ** 2).sum(-1).mean())), 2)},
@@ -239,7 +243,8 @@ def figure(res: dict, dest: Path) -> None:
     a.set_title("last string point: residues that differ most", fontsize=10)
     a.legend(fontsize=7.5, frameon=False, loc="upper center", bbox_to_anchor=(0.45, -0.2), ncol=3, columnspacing=1.0, handletextpad=0.4)
     fig.suptitle(f"{res['system']}, {res['backend']}: dragged structures against the model's structures along the string "
-                 f"({res['n_starts']} starts, {res['n_model_structures']} model structures)", fontsize=11, y=1.03)
+                 f"({res['n_starts']} starts; model structures within {res['radius_bins']:g} grid bins at "
+                 f"{res['points_with_model_structures']} of {res['n_points']} points)", fontsize=11, y=1.03)
     fig.tight_layout()
     fig.savefig(dest.with_suffix(".png"), dpi=160, bbox_inches="tight")
     fig.savefig(dest.with_suffix(".pdf"), bbox_inches="tight")
