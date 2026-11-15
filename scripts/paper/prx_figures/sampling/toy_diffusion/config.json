@@ -1,0 +1,102 @@
+{
+  "seed": 20261021,
+  "a": 2.0,
+  "variance": 0.5,
+  "steps": 200,
+  "sigma_max": 20.0,
+  "sigma_min": 0.001,
+  "schedule_power": 7.0,
+  "eta": 1.5,
+  "churn": 0.8,
+  "noise_scale": 1.003,
+  "churn_cutoff": 0.1,
+  "walkers": 8,
+  "pcn_correlation": 0.8,
+  "gammas": [
+    1.0,
+    0.95,
+    0.9,
+    0.85,
+    0.8
+  ],
+  "independent_samples": 65536,
+  "conditional_samples_per_walker": 8192,
+  "adapt_rounds": 1024,
+  "equilibration_rounds": 2048,
+  "production_rounds": 8192,
+  "exchange_rounds": 1024,
+  "opes_gamma": 10.0,
+  "opes_barrier": 6.0,
+  "bandwidth_floor": 0.12,
+  "merge_threshold": 1.0,
+  "z_floor": 1e-12,
+  "grid_min": -6.0,
+  "grid_max": 6.0,
+  "grid_points": 1201,
+  "bootstrap_replicates": 300,
+  "block_lengths": [
+    64,
+    128,
+    256
+  ],
+  "exchange_illustration": {
+    "seed_offset": 6,
+    "attempts": 5,
+    "local_moves": 3,
+    "shoot_min": 70,
+    "shoot_max": 110
+  },
+  "tps_opes_illustration": {
+    "walker_index": 1,
+    "start_round": 0,
+    "stop_round": 32768,
+    "selected_rounds": [
+      24666,
+      25732,
+      26098,
+      26152
+    ],
+    "bias_rounds": [
+      0,
+      128,
+      1024,
+      32768
+    ]
+  },
+  "comparison_rounds": 32768,
+  "comparison_late_rounds": 8192,
+  "opes_comparison_variants": [
+    {
+      "name": "gamma100-barrier6",
+      "gamma": 100.0,
+      "barrier": 6.0
+    },
+    {
+      "name": "gamma100-barrier12",
+      "gamma": 100.0,
+      "barrier": 12.0
+    }
+  ],
+  "trace_early_rounds": 2048,
+  "display_comparison": "longer-comparison/gamma-inf",
+  "longer_rounds": 131072,
+  "longer_late_rounds": 32768,
+  "longer_reference_samples": 1048576,
+  "replica_ladder": {
+    "replicas": 10,
+    "hot_harmonic_temperature": 4.0,
+    "pilot_samples": 8192,
+    "rounds": 32768,
+    "burn_in": 4096,
+    "seed_offset": 20,
+    "trace_early_rounds": 2048,
+    "trace_late_rounds": 8192,
+    "assignment_rounds": 2048,
+    "display_walker": 0,
+    "bias_rounds": 8192,
+    "opes_gamma": "inf",
+    "opes_barrier": 12.0,
+    "reference_samples": 1048576,
+    "display_directory": "replica-ladder-opes"
+  }
+}
