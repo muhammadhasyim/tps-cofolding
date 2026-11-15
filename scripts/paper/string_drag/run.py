@@ -133,6 +133,8 @@ def main() -> None:
     ap.add_argument("--sweeps", type=int, default=8, help="back-and-forth refinement sweeps after the round trip (0: none)")
     ap.add_argument("--tag", default="")
     ap.add_argument("--fresh", action="store_true", help="redo the starts that are already on disk")
+    ap.add_argument("--reps", default="", help="only these starts, e.g. 4,5,6,7 (of the first --replicates); for adding starts "
+                    "beside a run in progress, or leaving out starts whose model structure cannot be relaxed")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     from scripts.paper.string_drag.systems import SYSTEMS, starts
@@ -143,6 +145,9 @@ def main() -> None:
     jobs = [{"system": a.system, "backend": a.backend, "rep": r, "start": st[r], "out": str(out), "stride": a.stride,
              "platform": a.platform, "device": a.device, "k": a.k, "tol_cv": a.tol_cv, "gtol": a.gtol,
              "max_inner": a.max_inner, "verbose": a.verbose, "sweeps": a.sweeps} for r in range(len(st))]
+    if a.reps:
+        only = {int(r) for r in a.reps.split(",")}
+        jobs = [j for j in jobs if j["rep"] in only]
     out.mkdir(parents=True, exist_ok=True)
     done = {}  # a start that is already on disk is kept, so an interrupted run continues where it stopped
     if not a.fresh:
