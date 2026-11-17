@@ -142,6 +142,7 @@ def _same(x, y) -> bool:
 
 SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
                     "eftu_apo": _lazy("sys_eftu", "eftu_apo"),
+                    "src": _lazy("sys_src", "src"),  # a line from the single basin to 1Y57, not a model string
                     "eftu_gnp_switch": _lazy("sys_eftu_nuc", "eftu_gnp_switch"),
                     "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple"),
                     "eftu_ternary": _lazy("sys_eftu_lig", "eftu_ternary"),
