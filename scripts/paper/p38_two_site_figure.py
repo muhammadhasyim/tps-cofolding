@@ -47,12 +47,30 @@ def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: b
     if path:
         route = C.route_path(D)
         C.draw_paths_on_plane(ax, route)
+    # 17 Nov 2026 (the user: "the number labeling in the FES obscure the basins depth"): each mark stands beside its
+    # basin, joined to it by a thin line, at the free spot farthest from the other marks and from the string
     gl = {}
-    for k in D["route"]["order"]:
-        if k not in D["marks"]:
-            continue
+    keys = [k for k in D["route"]["order"] if k in D["marks"]]
+    pts = {k: np.array(D["marks"][k]["xy"], dtype=float) for k in keys}
+    busy = [p_ for p_ in pts.values()] + ([] if route is None else [q for q in route["xy"][::3] if np.isfinite(q).all()])
+    placed = []
+    for k in keys:
         kind, gtext, _ = C.mark_info(D, k)
-        C.glyph(ax, *D["marks"][k]["xy"], kind, gtext, size=FS["glyph"] - 2.6 - 1.0 * (kind == "ts"))
+        best = None
+        for r_ in (8.5, 11.0):
+            for ang in np.radians(np.arange(0, 360, 30)):
+                c = pts[k] + r_ * np.array([np.cos(ang), np.sin(ang)])
+                if not (1.5 <= c[0] <= 39.5 and 0.5 <= c[1] <= 38.0):
+                    continue
+                others = [b for b in busy if np.hypot(*(b - pts[k])) > 1e-6] + placed
+                score = min(np.hypot(*(c - b)) for b in others) - 0.15 * r_
+                if best is None or score > best[0]:
+                    best = (score, c)
+        c = best[1] if best is not None else pts[k]
+        placed.append(c)
+        u = (c - pts[k]) / max(np.hypot(*(c - pts[k])), 1e-9)
+        ax.plot([pts[k][0] + 1.6 * u[0], c[0] - 3.0 * u[0]], [pts[k][1] + 1.6 * u[1], c[1] - 3.0 * u[1]], color=INK, lw=0.5, zorder=9)
+        C.glyph(ax, c[0], c[1], kind, gtext, size=FS["glyph"] - 2.6 - 1.0 * (kind == "ts"))
         gl[k] = ax.texts[-1]
     ax.set_xlim(-4, 44)
     ax.set_ylim(-4, 42)

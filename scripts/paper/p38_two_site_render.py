@@ -124,9 +124,13 @@ def main() -> None:
     whole.anchor("lab:SB203580", sb0)
     whole.anchor("lab:4-FPP", fp0)
     cmd.set_view(vw)
+    # 17 Nov 2026 (the user: "the two ligands in the protein ... by their normal viz not this space filling one"): heavy
+    # sticks in element colours over the ribbon, so that they still show at the size of the whole kinase
+    cmd.set_bond("stick_radius", 0.55, "m0 and not polymer")
     wpng = rpi.render("p38ts_whole", vw, size, under=[("m0 and polymer", "cartoon", "sage"), (pocket_atp, "cartoon", "gold"),
                                                       (pocket_lip, "cartoon", "gold")],
-                      top=[(f"m0 and ({LIG['sb']})", "spheres", "slate"), (f"m0 and ({LIG['fp']})", "spheres", "gold")])
+                      top=[(f"m0 and ({LIG['sb']})", "sticks", "el:slate"), (f"m0 and ({LIG['fp']})", "sticks", "el:gold")])
+    cmd.set_bond("stick_radius", 0.22, "m0 and not polymer")
     whole.notes = {"mark": "S1", "cif": marks["S1"]["cif"], "slide_A": round(slide, 2)}
     whole.finish(vw, wpng)
 
@@ -141,7 +145,12 @@ def main() -> None:
     show_only("m0", "m1")
     lin = "(m0 and polymer and (byres (polymer within 4.2 of (m0 and %s)))) or (m1 and polymer and (byres (polymer within 4.2 of (m1 and %s))))" % (LIG["sb"], LIG["fp"])
     cmd.set_view(vz)
-    png = rpi.render("p38ts_atp", vz, za["size"], under=[],
+    # the pocket itself (17 Nov 2026, the user: "It's hard to see what is the pocket around these ligands"): the walls
+    # within 8 A of the ligand as a flat pale surface behind everything, and the ribbon of those residues over it
+    wall_atp = rpi.pocket_surface("wall_atp", "m0", f"m0 and ({LIG['sb']})", radius=8.0)
+    cmd.disable(wall_atp)
+    near_atp = f"m0 and polymer and (byres (polymer within 8 of (m0 and {LIG['sb']})))"
+    png = rpi.render("p38ts_atp", vz, za["size"], halo=[wall_atp], halo_alpha=0.55, under=[(near_atp, "cartoon", "sage")], under_alpha=0.55,
                      top=[(f"m0 and polymer and (byres (polymer within 4.2 of (m0 and {LIG['sb']}))) and not name N+C+O", "sticks", "sage"),
                           (f"m0 and ({LIG['sb']})", "sticks", "el:slate"), (f"m1 and ({LIG['fp']})", "sticks", "el:gold")])
     ins.notes = {"mark": "S1", "cif": marks["S1"]["cif"], "other": marks["S2"]["cif"]}
@@ -160,7 +169,10 @@ def main() -> None:
     ins.arrow(fp["S1"], fp["S3"], scale=1.0, label="")
     show_only("m0", "m1", "m2", "m3")
     cmd.set_view(vz)
-    png = rpi.render("p38ts_lipid", vz, zl["size"], under=[],
+    wall_lip = rpi.pocket_surface("wall_lip", "m0", f"m0 and ({LIG['fp']})", radius=8.0)
+    cmd.disable(wall_lip)
+    near_lip = f"m0 and polymer and (byres (polymer within 8 of (m0 and {LIG['fp']})))"
+    png = rpi.render("p38ts_lipid", vz, zl["size"], halo=[wall_lip], halo_alpha=0.55, under=[(near_lip, "cartoon", "sage")], under_alpha=0.55,
                      ghost=[(f"m2 and ({LIG['fp']})", "sticks", "ghost"), (f"m3 and ({LIG['fp']})", "sticks", "ghost")],
                      top=[(f"m0 and polymer and (byres (polymer within 4.5 of ((m0 or m3) and {LIG['fp']}))) and not name N+C+O", "sticks", "sage"),
                           (f"m0 and ({LIG['fp']})", "sticks", "el:gold"), (f"m1 and ({LIG['sb']})", "sticks", "el:slate")])
