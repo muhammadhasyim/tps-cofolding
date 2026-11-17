@@ -41,6 +41,7 @@ class Geometry:
         ix = {(a[0], a[2]): i for i, a in enumerate(atoms) if a[1] != "LIG"}
         self.chir = np.array([[ix[(r, "CA")], ix[(r, "N")], ix[(r, "C")], ix[(r, "CB")]]
                               for r in sorted({a[0] for a in atoms}) if all((r, n) in ix for n in ("CA", "N", "C", "CB"))])
+        self.sulfoxide = self._sulfoxides(atoms, self.x_start)  # (m, 4): sulfur and its three heavy neighbours
         self.chir0 = self._chir(self.x_start)
         d = np.linalg.norm(self.x_start[:, None] - self.x_start[None], axis=-1)
         bond = bonded(atoms, self.x_start)
@@ -51,11 +52,27 @@ class Geometry:
         self.refs = [(lab, np.asarray(cv), np.asarray(x)) for lab, cv, x in refs]
         self.cv_func = cv_func
 
+    @staticmethod
+    def _sulfoxides(atoms, x: np.ndarray) -> np.ndarray:
+        """Ligand sulfur atoms with exactly three heavy neighbours (a sulfoxide: a stereocentre the force field does not
+        hold, p38alpha SB203580), as rows (S, neighbour, neighbour, neighbour) in atom order."""
+        rows = []
+        for i, a in enumerate(atoms):
+            if a[1] == "LIG" and a[3] == "S":
+                nb = [j for j, b in enumerate(atoms) if j != i and b[1] == "LIG" and np.linalg.norm(x[j] - x[i]) < 2.0]
+                if len(nb) == 3:
+                    rows.append([i, *nb])
+        return np.array(rows, dtype=int).reshape(-1, 4)
+
     def _chir(self, x):
-        if not len(self.chir):
-            return np.zeros(0)
-        ca, n, c, cb = (x[self.chir[:, k]] for k in range(4))
-        return np.sign(np.einsum("ij,ij->i", n - ca, np.cross(c - ca, cb - ca)))
+        out = []
+        if len(self.chir):
+            ca, n, c, cb = (x[self.chir[:, k]] for k in range(4))
+            out.append(np.sign(np.einsum("ij,ij->i", n - ca, np.cross(c - ca, cb - ca))))
+        if len(self.sulfoxide):
+            s, a, b, c = (x[self.sulfoxide[:, k]] for k in range(4))
+            out.append(np.sign(np.einsum("ij,ij->i", a - s, np.cross(b - s, c - s))))
+        return np.concatenate(out) if out else np.zeros(0)
 
     def __call__(self, xh: np.ndarray) -> dict:
         s, _ = self.cv_func(xh)

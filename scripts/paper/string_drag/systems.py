@@ -59,7 +59,8 @@ def walk(doc: Path, steps, key: str = "string_xy") -> np.ndarray:
 
 #: where the model's own -ln p along each dragged walk is stored (document, steps)
 MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1": (LS / "mek1.json", [(1, 2)]),
-           "p38_apo": (LS / "p38_apo.json", [(1, 2)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)]),
+           "p38_apo": (LS / "p38_apo.json", [(1, 2)]),
+           "p38_sb2_gg5": (LS / "p38_sb2_gg5.json", [(1, 3)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)]),
            "eftu_gnp_switch": (EX / "gnp-switch.json", [(2, 3)]),
            "eftu_gdp_couple": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)]),
            "eftu_ternary": (EX / "ternary-trna.json", [(1, 2)]),
@@ -141,6 +142,7 @@ def _same(x, y) -> bool:
 
 
 SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "p38_apo": _lazy("sys_p38", "p38_apo"),
+                    "p38_sb2_gg5": _lazy("sys_p38_lig", "p38_sb2_gg5"),  # 4-FPP in the lipid pocket, SB203580 in the ATP site
                     "eftu_apo": _lazy("sys_eftu", "eftu_apo"),
                     "src": _lazy("sys_src", "src"),  # a line from the single basin to 1Y57, not a model string
                     "eftu_gnp_switch": _lazy("sys_eftu_nuc", "eftu_gnp_switch"),
