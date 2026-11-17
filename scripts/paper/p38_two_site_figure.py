@@ -167,6 +167,10 @@ def main() -> None:
     ap_.set_ylim(-1.5, Fv.max() + 0.14 * Fv.max())
     ap_.set_ylabel(r"$-\ln p$", fontsize=FS["label"], labelpad=1.5)
     ap_.set_xticklabels([])
+    # the surface the string is read on, as on every other case profile (17 Nov 2026: this string is Composite Explore's,
+    # which puts the saddle at 38 and state 2 at 33, while independent generation has state 2 at 10.5)
+    reads = sorted({C.edge_of(DB["doc"], st["edge"])["reading"] for st in DB["route"]["steps"]})
+    C.string_label(ap_, "string: " + ", ".join(C.MSHORT.get(r, r) for r in reads), s, Fv)
     drag = C.drag_along("p38_sb2_gg5", "", route)
     for g in drag:
         st = C.DRAG_STYLE[g["backend"]]
