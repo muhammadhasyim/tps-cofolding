@@ -203,7 +203,8 @@ def main() -> None:
     ae = F.axin(fig, H, px, Y_C + 0.04, pw, HB - 0.08)
     F.letter(fig, H, 5.26, H - (Y_B + HB + 0.17), "C")
     fig.text(5.42 / W, (Y_B + HB + 0.01) / H, "string of B", ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
-    # the key of the structure panels, beside row A
+    # the key of the structure panels, beside row A (the user, 17 Nov 2026: labels are short nouns, "motion", never a
+    # phrase such as "what moves")
     from matplotlib.patches import FancyArrowPatch
 
     axk = F.axin(fig, H, 5.30, Y_A + 0.20, 1.40, 0.72)
@@ -211,12 +212,12 @@ def main() -> None:
     axk.set_ylim(0, 1)
     axk.set_axis_off()
     axk.plot([0.02, 0.20], [0.84, 0.84], color="#c9cdca", lw=3.2, solid_capstyle="round")
-    axk.text(0.27, 0.84, "state 1, reference", ha="left", va="center", fontsize=FS_PANEL, color=INK)
+    axk.text(0.27, 0.84, "state 1 (reference)", ha="left", va="center", fontsize=FS_PANEL, color=INK)
     axk.plot([0.02, 0.10], [0.50, 0.50], color=GOLD, lw=3.2, solid_capstyle="round")
     axk.plot([0.12, 0.20], [0.50, 0.50], color=SLATE, lw=3.2, solid_capstyle="round")
-    axk.text(0.27, 0.50, "state 2 or 3", ha="left", va="center", fontsize=FS_PANEL, color=INK)
+    axk.text(0.27, 0.50, "states 2, 3", ha="left", va="center", fontsize=FS_PANEL, color=INK)
     axk.add_patch(FancyArrowPatch((0.01, 0.16), (0.22, 0.16), arrowstyle="-|>", mutation_scale=9, lw=1.6, color=C.MOTION["color"], shrinkA=0, shrinkB=0))
-    axk.text(0.27, 0.16, "what moves", ha="left", va="center", fontsize=FS_PANEL, color=INK)
+    axk.text(0.27, 0.16, "motion", ha="left", va="center", fontsize=FS_PANEL, color=INK)
     s, Fv = route["s"], route["F"]
     C.plot_along(ap_, route, Fv, color=INK, lw=1.0, zorder=2)
     for k in DB["route"]["order"]:
