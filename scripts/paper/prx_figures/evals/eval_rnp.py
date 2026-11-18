@@ -132,7 +132,7 @@ def landscape(t, d, a, y0):
     cax = axes(LX + LW - CBW, y0 + LY - 9, CBW, 3)
     cb = fig.colorbar(cf, cax=cax, orientation='horizontal', ticks=[0, cap / 2, cap])
     cb.ax.tick_params(labelsize=FS['cbar'], length=2, pad=1, top=True, labeltop=True, bottom=False, labelbottom=False)
-    txt(LX + LW + 4, y0 + LY - 7.5, r'$-\ln p$', ha='left', fontsize=FS['cbar_label'])
+    txt(LX + LW + 4, y0 + LY - 7.5, r'$F_\theta$', ha='left', fontsize=FS['cbar_label'])
     return ax
 
 
@@ -211,7 +211,7 @@ def profiles(t, d, y0):
         prof.set_ylim(*top); ax.set_ylim(lo_, hi_)
         if k:
             prof.tick_params(labelleft=False); ax.tick_params(labelleft=False)
-    pairs[0][0].set_ylabel(r'$-\ln p$', labelpad=2, fontsize=FS['label'])
+    pairs[0][0].set_ylabel(r'$F_\theta$', labelpad=2, fontsize=FS['label'])
     pairs[0][1].set_ylabel(r'\shortstack{$\Delta U$\\[-1pt](kcal/mol)}' if curves else r'\shortstack{$E_{\rm LJ}$\\[-1pt](kcal/mol)}',
                            labelpad=2, fontsize=FS['tick'])
     # one label for every row: the caption says that each branch of a branched string starts from s = 0 at state 1

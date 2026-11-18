@@ -1,0 +1,306 @@
+#!/usr/bin/env python
+"""The nucleotide-free and the GDP figure of EF-Tu with all their text at the ratio to the body text of the paper's
+Figure 3 (18 Nov 2026; the user: "Do similar ratios for fontsizes in all the results plots!").
+
+``fig_cell_eftu_apo.pdf`` and ``fig_cell_eftu_gdp_branch.pdf`` as ``cell_figures.fig_eftu_apo`` and
+``eftu_context_figures.fig_gdp_state`` compose them, on the font table ``case_figure_draw._FS_BODY`` (at the print scale
+of 1.052: tick labels 10.2 pt, axis labels 11 pt, headings and structure labels 10.5 pt, legends 10 pt, letters 11 pt).
+The larger text needs room, so against those two builders
+
+* the first row is taller (the landscape and the profiles grow with the text, panels B and C under each other at
+  their right get the height their labels take);
+* panel B names its three curves at the upper right, over the domains that do not move, on axes tall enough for
+  three lines, and its blue curve is named "model RMSF" (the axis it belongs to is blue);
+* panel C has its key in one line above the axes, beside the "3 A" of the shaded band, in place of a key on the data;
+* a heading of the structure row that does not fit its structure on one line at full size goes on two lines.
+
+The two figures read different output trees (``eftu_complexes.point_out``), so each is drawn in its own process:
+
+    PYTHONPATH=src:. python -P -m scripts.paper.body_figures.eftu_apo_gdp --out DIR            # both
+    PYTHONPATH=src:. python -P -m scripts.paper.body_figures.eftu_apo_gdp --out DIR --only gdp  # one, in this process
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from scripts.paper import case_figure_draw as C
+from scripts.paper import cell_figures as CF
+
+FS = C.FS
+#: Inches. The first row of each figure, and the case row (landscape and profiles) inside it, ``PAD`` under its top
+#: (the name of the string's method stands over the profile and must clear the edge of the page).
+APO_TOP, APO_ROW = 2.44, 2.20
+GDP_TOP, GDP_ROW = 2.66, 2.34
+PAD = 0.06
+#: The GDP landscape has a y label of two lines: its axes start further right, and the profiles are narrower for it.
+GDP_L_LEFT, GDP_PX, GDP_PW = 0.60, 2.36, 1.24
+#: The right-hand block: left edge and width of the axes of B and C, and the letters' left edge.
+BX, BW, LETTER_X = 4.32, 1.93, 3.82
+B_TOP, B_H = 0.29, 0.62  # panel B: its axes' top (under the domain ribbon and its names) and height
+C_KEY = 0.19  # the line of the key and of "3 A" over the axes of panel C
+HEAD2 = 0.40  # the heading band of a structure row whose values stand on two lines
+MIN_PT = 9.1  # the smallest text of a figure, pt on the page of the figure (9.6 pt in print); sub- and superscripts apart
+
+
+# ------------------------------------------------------------------------------------------------ panels
+def per_residue(ax, p: dict, *, crystal_label: str, model_label: str | None, rmsf_text: str, domains, xl: str,
+                yl: str, rmsf_frac: float = 0.45) -> None:
+    """``cell_figures.per_residue`` for a short panel under body-size text: the three curves are named at the upper
+    right, one line apart, where the domains that stay in place leave the axes empty; the right axis keeps its label
+    clear of its tick labels."""
+    from matplotlib.patches import Rectangle
+
+    r = p["resn"]
+    ax.plot(r, p["crystal"], color=CF.INK, lw=0.9, zorder=3)
+    if "model" in p:
+        ax.plot(r, p["model"], color=CF.OCHRE, lw=0.9, zorder=3)
+    ax.set_xlim(r.min(), r.max())
+    ax.set_ylim(0, np.nanmax(p["crystal"]) * 1.12)
+    ax.set_xticks([x for x in (100, 200, 300) if r.min() < x < r.max()])  # none at the right end: the right axis has its 0 there
+    CF.tidy(ax, xl, yl)
+    ax2 = ax.twinx()
+    ax2.plot(r, p["rmsf"], color=CF.BLUE, lw=0.7, zorder=2)
+    ax2.set_ylim(0, np.nanmax(p["rmsf"]) / rmsf_frac)
+    ax2.set_ylabel("RMSF (Å)", fontsize=FS["label"], color=CF.BLUE, labelpad=2.0)
+    ax2.tick_params(axis="y", colors=CF.BLUE, labelsize=FS["tick"], pad=1.5)
+    for sp in ("top", "left"):
+        ax2.spines[sp].set_visible(False)
+    ax2.spines["right"].set_color(CF.BLUE)
+    step = 1.34 * FS["legend"]
+    stack = [(crystal_label, CF.INK)] + ([(model_label, CF.OCHRE)] if model_label else []) + [(rmsf_text, CF.BLUE)]
+    for i, (text, col) in enumerate(stack):
+        ax.annotate(text, (0.985, 0.99), xycoords="axes fraction", xytext=(0, -i * step), textcoords="offset points",
+                    ha="right", va="top", fontsize=FS["legend"], color=col)
+    for name, a, b, col in domains:
+        ax.add_patch(Rectangle((a, 1.02), b - a, 0.05, transform=ax.get_xaxis_transform(), color=col, lw=0, clip_on=False))
+        ax.text((a + b) / 2, 1.09, name, transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+                fontsize=FS["legend"], color=CF.INK)
+
+
+def training_strip(ax, points: list[dict], order: list[tuple[str, str]], xmax: float, yl: str = "") -> None:
+    """``cell_figures.training_strip`` with its key in one line over the axes, at the right of the "3 A" of the band
+    (a key inside the axes lies on the ranges once the text is at body size)."""
+    byname = {p["label"]: p for p in points}
+    ax.axvspan(0, 3.0, color="#eef0ec", lw=0, zorder=0)
+    ax.axvline(3.0, color=CF.GREY, lw=0.5, ls=(0, (2, 2)), zorder=1)
+    for i, (key, _name) in enumerate(order):
+        p = byname[key]
+        for off, vals, col, filled in ((-0.17, p["train"], CF.OCHRE, True),
+                                        (0.17, p["crystal"], CF.BLUE if p["has_crystal"] else CF.GREY, p["has_crystal"])):
+            lo, md, hi = vals
+            ax.plot([lo, hi], [i + off] * 2, color=col, lw=1.8, solid_capstyle="round", zorder=3)
+            ax.plot(md, i + off, "o", ms=3.6, mfc=col if filled else "white", mec=col, mew=0.8, zorder=4)
+    ax.set_yticks(range(len(order)))
+    ax.set_yticklabels([name for _k, name in order], fontsize=FS["tick"])
+    ax.set_ylim(len(order) - 0.45, -0.55)
+    ax.set_xlim(0, xmax)
+    CF.tidy(ax, "Cα RMSD (Å)", yl)
+    ax.annotate("3 Å", (3.0, 1.0), xycoords=("data", "axes fraction"), xytext=(0, 2.5), textcoords="offset points",
+                fontsize=FS["legend"], ha="center", va="bottom", color="#6b7169")
+    ax.plot([], [], "o", color=CF.OCHRE, ms=3.6, label="training")
+    ax.plot([], [], "o", color=CF.BLUE, ms=3.6, label="crystal")
+    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2, fontsize=FS["legend"], frameon=False,
+              handletextpad=0.1, columnspacing=0.9, handlelength=0.6, borderaxespad=0.15, borderpad=0.0)
+
+
+# ------------------------------------------------------------------------------------------------ the structure row
+def _shrunk(fig) -> list[str]:
+    """The headings of a structure row that ``draw_strip`` set smaller than the heading size to make them fit."""
+    return [t.get_text() for t in fig.texts if FS["head"] - 2.3 < t.get_fontsize() < FS["head"] - 0.05]
+
+
+def strip_plan(t: str, only_keys=None, tag: str = "") -> tuple[dict, float]:
+    """The keywords of ``draw_strip`` under which every heading of the row of ``t`` is set at full size, and the height
+    the row then takes: one line each; else two lines each; else, for a heading still too wide, its heights without
+    brackets (as ``draw_row`` writes them in a very narrow cell)."""
+    import matplotlib.pyplot as plt
+
+    D = C.load(t, tag)
+    base = dict(tag=tag, only_keys=only_keys)
+    two = dict(base, two_line=True, head_h=HEAD2)
+
+    def heights(fmt: str) -> dict:  # the two heights of every transition state of the row, written as ``fmt``
+        vals = {}
+        for k in (only_keys or [k for k in D["route"]["order"] if k in D["marks"]]):
+            v = C.mark_info(D, k)[2].replace(" (", "\n(", 1)
+            short = re.sub(r"\((\$\+[^$]*\$) / (\$\+[^$]*\$)\)", fmt, v)
+            if short != v:
+                vals[k] = short
+        return vals
+
+    # one line; two lines; then the heights in brackets without spaces; then without brackets
+    for kw in (dict(base), two, dict(two, values=heights(r"(\1/\2)")), dict(two, values=heights(r"\1/\2"))):
+        probe = CF.begin(5.0)
+        h = C.draw_strip(probe, t, y0=0.0, **kw)
+        small = _shrunk(probe)
+        plt.close(probe)
+        if not small:
+            return kw, h + 0.04
+    raise RuntimeError(f"{t}: headings of the structure row still below size: {small}")
+
+
+def clear_daggers(fig, near: float = 1.6, gap: float = 2.4) -> None:
+    """Move a dagger sideways where it stands closer than ``near`` points to a mark of its panel, until ``gap`` points
+    lie between them (a saddle just before a state on a short profile: the dagger stays over the maximum, a little
+    away from the state's circle). A move that would bring it as close to another mark is not made."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    pt = fig.dpi / 72.0
+
+    def apart(bd, bm, d_: float) -> bool:
+        return bd.x1 + d_ < bm.x0 or bm.x1 + d_ < bd.x0 or bd.y1 + d_ < bm.y0 or bm.y1 + d_ < bd.y0
+
+    for ax in fig.axes:
+        marks = [t for t in ax.texts if t.get_text().strip() and "ddagger" not in t.get_text() and t.get_bbox_patch() is not None]
+        boxes = [m.get_bbox_patch().get_window_extent(r) for m in marks]
+        for d in (t for t in ax.texts if "ddagger" in t.get_text()):
+            bd = d.get_window_extent(r)
+            for bm in boxes:
+                if apart(bd, bm, near * pt):
+                    continue
+                left = 0.5 * (bd.x0 + bd.x1) <= 0.5 * (bm.x0 + bm.x1)
+                need = (bd.x1 + gap * pt - bm.x0) if left else (bm.x1 + gap * pt - bd.x0)
+                old = d.get_position()
+                x_, y_ = ax.transData.transform(old)
+                d.set_position(ax.transData.inverted().transform((x_ - need if left else x_ + need, y_)))
+                bn = d.get_window_extent(r)
+                if all(apart(bn, bo, near * pt) for bo in boxes):
+                    bd = bn
+                else:
+                    d.set_position(old)
+
+
+def body_minimum(fig) -> None:
+    """Two texts that ``draw_row`` sets below the smallest size are raised to it: the name of the string's method over
+    a profile (it is shrunk to the width of its axes; here it may reach past them, the letter B stands clear of it)
+    and the "i" of an intermediate's dotted mark."""
+    for ax in fig.axes:
+        for t in ax.texts:
+            s = t.get_text()
+            if ("string: " in s or (s == "i" and t.get_bbox_patch() is not None)) and t.get_fontsize() < MIN_PT:
+                t.set_fontsize(MIN_PT)
+
+
+def _save(fig, name: str, out: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    from scripts.paper.prx_figures.evals import truetype_fonts
+
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"fig_cell_{name}.pdf"
+    body_minimum(fig)
+    clear_daggers(fig)
+    fig.savefig(path, dpi=300)
+    plt.close(fig)
+    truetype_fonts.fix(str(path))  # CMU Serif is embedded as CFF under a TrueType declaration; pdf.js misreads that
+    return path
+
+
+def _right_block(fig, H: float, prof: dict, dom, pts, order, *, xmax: float, c_h: float, c_ylabel: str = "") -> None:
+    """Panels B (per residue) and C (per state) under each other at the right of the first row."""
+    ax_b = CF.axin(fig, H, BX, H - B_TOP - B_H, BW, B_H)
+    per_residue(ax_b, prof, crystal_label="crystals", model_label="model states", rmsf_text="model RMSF", domains=dom,
+                xl="residue (Thermus EF-Tu numbering)", yl="ΔCα (Å)")
+    c_top = B_TOP + B_H + 0.36 + C_KEY  # under B's tick labels and axis label, then the line of the key
+    ax_c = CF.axin(fig, H, BX, H - c_top - c_h, BW, c_h)
+    training_strip(ax_c, pts, order, xmax=xmax, yl=c_ylabel)
+    CF.letter(fig, H, LETTER_X, 0.02, "B")
+    CF.letter(fig, H, LETTER_X, c_top - C_KEY - 0.01, "C")
+
+
+# ------------------------------------------------------------------------------------------------ figures
+def fig_eftu_apo(out: Path) -> Path:
+    """The nucleotide-free protein: (A) the landscape and the two profiles, the five structures of the route across the
+    page under them; (B) the per-residue displacement against the crystals with the model's RMSF; (C) the distance of
+    each state's structures to the training set and to its crystal."""
+    from scripts.progress_report import experiment_figure as E
+
+    C.DRAG_PANEL = True
+    C.set_layout("compact")
+    one_row = C.ONE_ROW_MAX
+    try:
+        C.set_motion(True)
+        C.set_label_size("body")
+        sk, h_strip = strip_plan("cryptic")
+        H = APO_TOP + h_strip
+        fig = CF.begin(H)
+        C.draw_row(fig, "cryptic", y0=H - PAD - APO_ROW, title=None, h=APO_ROW, only_keys=[], p_x=2.24)
+        C.draw_strip(fig, "cryptic", y0=0.0, **sk)
+        CF.letter(fig, H, 0.02, 0.02, "A")
+        ef = E.profile("cryptic", ("region_compact", "region_open"))
+        off = E.OFFSET["cryptic"]
+        dom = [("I", 1 + off, 210 + off, CF.GOLD), ("II", 211 + off, 310 + off, CF.SAGE), ("III", 311 + off, 403 + off, CF.SAGE)]
+        order = [("EF-Tu compact", "compact"), ("EF-Tu half-open", "half-open"), ("EF-Tu open", "open")]
+        _right_block(fig, H, ef, dom, E.state_points(), order, xmax=17.0, c_h=0.54)
+        return _save(fig, "eftu_apo", out)
+    finally:
+        C.set_layout("default")
+        C.set_motion(False)
+        C.set_label_size(False)
+        C.ONE_ROW_MAX = one_row
+
+
+def fig_gdp_state(out: Path) -> Path:
+    """EF-Tu with GDP alone, in the format of the nucleotide-free figure (``eftu_context_figures.fig_gdp_state``)."""
+    from scripts.paper import eftu_biochemical_figure as B
+    from scripts.paper import eftu_context_figures as X
+
+    X.setup()  # the 1 Nov analysis tree and the EF-Tu adapters, as ``eftu_context_figures.main``
+    C.DRAG_PANEL = True
+    C.set_motion(True)
+    C.set_label_size("body")
+    l_left = C.L_LEFT
+    try:
+        C.L_LEFT = GDP_L_LEFT
+        t, keys = X.GDP_ROWS[0]
+        sk, h_strip = strip_plan(t, only_keys=keys)
+        H = GDP_TOP + h_strip
+        fig = CF.begin(H)
+        C.draw_row(fig, t, y0=H - PAD - GDP_ROW, title=None, h=GDP_ROW, only_keys=[], p_x=GDP_PX, p_w=GDP_PW)
+        C.draw_strip(fig, t, y0=0.0, **sk)
+        CF.letter(fig, H, 0.02, 0.02, "A")
+        ins = json.loads((B.DEFAULT_EXPANDED_DIR / X.GDP_INSIGHT).read_text())
+        marks = ins["planes"]["couple"]["marks"]
+        off = 2  # model residue + 2 = T. thermophilus numbering (eftu_cycle_panel.NUMBERING_OFFSET)
+        prof = {"resn": np.array(ins["crystal_displacement"]["residues"]) + off,
+                "crystal": np.array(ins["crystal_displacement"]["1EXM->1TUI"], dtype=float),
+                "model": np.array(marks["S4"]["displacement_from_reference"], dtype=float),
+                "rmsf": np.array(marks["S1"]["rmsf"], dtype=float)}
+        dom = [("I", 1 + off, 210 + off, CF.GOLD), ("II", 211 + off, 310 + off, CF.SAGE), ("III", 311 + off, 403 + off, CF.SAGE)]
+        pts = []
+        for k, _name in X.GDP_STATES:
+            m = marks[k]
+            pts.append({"label": k, "train": [m["training"][q] for q in ("q10", "median", "q90")],
+                        "crystal": [m["domI_rmsd_1TUI"][q] for q in ("q10", "median", "q90")], "has_crystal": m["kind"] == "state"})
+        _right_block(fig, H, prof, dom, pts, list(X.GDP_STATES), xmax=41.0, c_h=0.80, c_ylabel="state")
+        return _save(fig, "eftu_gdp_branch", out)
+    finally:
+        C.L_LEFT = l_left
+        C.set_layout("default")
+
+
+FIGURES = {"apo": fig_eftu_apo, "gdp": fig_gdp_state}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, required=True, help="the folder the PDFs are written to")
+    ap.add_argument("--only", choices=sorted(FIGURES), default=None, help="one figure, drawn in this process")
+    a = ap.parse_args()
+    if a.only:
+        print("wrote", FIGURES[a.only](a.out), flush=True)
+        return
+    for name in FIGURES:  # one process each: the two figures read different output trees
+        subprocess.run([sys.executable, "-P", "-m", "scripts.paper.body_figures.eftu_apo_gdp", "--out", str(a.out),
+                        "--only", name], check=True)
+
+
+if __name__ == "__main__":
+    main()
