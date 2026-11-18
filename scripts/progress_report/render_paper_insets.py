@@ -103,12 +103,63 @@ def hbond(name: str, a: str, b: str) -> str:
     return name
 
 
+#: Depth fade of close-ups (17 Nov 2026, the user: "if the protein structure is behind the ligand we can fade it ... the front
+#: part a lot more solid ... keep the quasi-2D color scheme"). Context residues (ribbon and side chains in the colours of
+#: ``DEPTH_COLOURS``) are cut into four layers by how far their atoms lie behind the plane of ``depth_site`` along the line of
+#: sight (lower limit in A, opacity); the farthest two are painted under everything, the two level with and in front of the
+#: site over everything but the dashes, so that they veil the ligand. A layer's ribbon runs ``DEPTH_REACH`` residues past its
+#: residues along the chain, so that every side chain sits on continuous backbone.
+DEPTH_BINS = ((4.0, 0.35), (1.5, 0.50), (-1.5, 0.65), (-1e9, 0.80))
+DEPTH_OVER = 2
+DEPTH_REACH = 2
+DEPTH_COLOURS = ("sage",)
+
+
+def depth_layers(items: list[tuple], view, site: str, colours=DEPTH_COLOURS, bins=DEPTH_BINS, reach: int = DEPTH_REACH):
+    """Split the cartoon and stick ``items`` whose colour is in ``colours`` by residue depth behind ``site``.
+    Returns (items left as they were, [items of each depth layer])."""
+    m, cam, origin = st.view_matrices(list(view))
+
+    def depth(X):
+        return -(((np.asarray(X, dtype=float) - origin) @ m) + cam)[:, 2]
+
+    d0 = float(depth(xyz(site)).mean())
+    keep, layers = [], [[] for _ in bins]
+    for sel, rep, col in items:
+        if col not in colours or rep not in ("cartoon", "sticks"):
+            keep.append((sel, rep, col))
+            continue
+        atoms: list = []
+        cmd.iterate_state(1, sel, "atoms.append((model, chain, resi, x, y, z))", space={"atoms": atoms})
+        if not atoms:
+            continue
+        res: dict = {}
+        for mo, ch, ri, x, y, z in atoms:
+            res.setdefault((mo, ch), {}).setdefault(ri, []).append((x, y, z))
+        for (mo, ch), rd in res.items():
+            order = list(rd)
+            rel = {r: float(depth(np.array(rd[r])).mean()) - d0 for r in order}
+            for k, (lo, _a) in enumerate(bins):
+                hi = bins[k - 1][0] if k else 1e9
+                last = k == len(bins) - 1
+                ids = [r for r in order if (rel[r] <= hi if last else (rel[r] > lo if k == 0 else lo < rel[r] <= hi))]
+                if not ids:
+                    continue
+                if rep == "cartoon":
+                    pos = {r: i for i, r in enumerate(order)}
+                    ids = sorted({order[j] for r in ids for j in range(max(0, pos[r] - reach), min(len(order), pos[r] + reach + 1))}, key=pos.get)
+                chain = f"chain {ch}" if ch else "chain ''"
+                layers[k].append((f"({sel}) and {mo} and {chain} and resi {'+'.join(ids)}", rep, col))
+    return keep, layers
+
+
 def render(stem: str, view, size: tuple[int, int], halo: list[str] = (), under: list[tuple] = (),
            ghost: list[tuple] = (), top: list[tuple] = (), extra: list[str] = (), halo_alpha: float = 0.85,
            under_alpha: float = 1.0, ghost_alpha: float = 0.75, halo_color: str = "halo",
            halo_ink: str = "halo_ink", section: list[str] = (), section_view=None,
            section_light: dict | None = None, section_alpha: float = 1.0, section_over: bool = False,
-           section_ink: str | None = "outline_ink") -> Path:
+           section_ink: str | None = "outline_ink", depth_site: str | None = None, depth_colours=DEPTH_COLOURS,
+           depth_lists: tuple = ("under", "top")) -> Path:
     """Flat layers stacked bottom to top into ``{stem}_full.png``: halo surfaces (objects), a slab cross-section of
     surface objects (``section``, drawn with ``section_view``, whose two clipping planes cut the protein just in
     front of and behind the ligand), context reps under everything that matters (so a pocket's cartoon never
@@ -118,12 +169,43 @@ def render(stem: str, view, size: tuple[int, int], halo: list[str] = (), under: 
     TMP.mkdir(parents=True, exist_ok=True)
     layers = []
     top = list(top) + [(o, "dashes", "gold_dark") for o in extra]
+    depth_under, depth_over, top_actors = [], [], []
+    if depth_site is not None:  # the context of a close-up in four layers by depth, the nearer ones over the ligand
+        lists = {"under": list(under), "ghost": list(ghost), "top": list(top)}
+        layers_by_bin = [[] for _ in DEPTH_BINS]
+        # A colour here belongs to atoms, so a later gold item recolours the sticks of its residues. The moving residues
+        # (cartoon items in other colours) are therefore left out of the faded sticks, and drawn at full strength as sticks
+        # of their own colour over the faded layers.
+        is_lig0 = lambda it: it[1] != "dashes" and ("not polymer" in it[0] or "resn" in it[0])  # noqa: E731
+        movers = [it for it in top if it[1] == "cartoon" and it[2] not in depth_colours and not is_lig0(it)]
+        mover_sel = " or ".join(f"({it[0]})" for it in movers)
+        stick_sel = " or ".join(f"({it[0]})" for n_ in depth_lists for it in lists[n_] if it[1] == "sticks" and it[2] in depth_colours)
+        if mover_sel:
+            for n_ in depth_lists:
+                lists[n_] = [(f"({sel}) and not ({mover_sel})" if rep == "sticks" and col in depth_colours else sel, rep, col)
+                             for sel, rep, col in lists[n_]]
+        mover_sticks = [(f"({it[0]}) and ({stick_sel})", "sticks", it[2]) for it in movers] if stick_sel else []
+        for name in depth_lists:
+            lists[name], lay = depth_layers(lists[name], view, depth_site, depth_colours)
+            for k, items_k in enumerate(lay):
+                layers_by_bin[k] += items_k
+        under, ghost, top = lists["under"], lists["ghost"], lists["top"]
+        # the nearer layers veil the ligands; what moves (the gold residues, the dashes) is drawn over them
+        is_lig = lambda it: it[1] != "dashes" and ("not polymer" in it[0] or "resn" in it[0])  # noqa: E731
+        top_actors = [it for it in top if not is_lig(it)] + mover_sticks
+        top = [it for it in top if is_lig(it)]
+        depth_under = [(f"depth{k}", layers_by_bin[k], "outline_ink", DEPTH_BINS[k][1], view) for k in range(DEPTH_OVER)]
+        depth_over = [(f"depth{k}", layers_by_bin[k], "outline_ink", DEPTH_BINS[k][1], view) for k in range(DEPTH_OVER, len(DEPTH_BINS))]
     sec = ("section", [(o, "surface", "pocket") for o in section], section_ink, section_alpha,
            section_view if section_view is not None else view)
     order = [("halo", [(o, "surface", halo_color) for o in halo], halo_ink, halo_alpha, view)]
+    order += depth_under
     order += [("under", list(under), "outline_ink", under_alpha, view), sec] if section_over else \
              [sec, ("under", list(under), "outline_ink", under_alpha, view)]
     order += [("ghost", list(ghost), "ghost_ink", ghost_alpha, view), ("top", top, "outline_ink", 1.0, view)]
+    order += depth_over
+    if top_actors:
+        order += [("actors", top_actors, "outline_ink", 1.0, view)]
     for tag, items, ink, alpha, v in order:
         if not items:
             continue
