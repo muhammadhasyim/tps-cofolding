@@ -1,15 +1,25 @@
 #!/usr/bin/env python
 """PyMOL renders for the p38alpha two-site figure (17 Nov 2026), in the style of the MAP2K1-FZC row.
 
-State 1 of the cell with SB203580 and 4-FPP (``p38_sb2_gg5``) has SB203580 in the ATP site and 4-FPP in the lipid pocket.
-Its states 2 (the ligands have swapped sites) and 3 (4-FPP has slid 11 Å out of the lipid pocket, via the saddle
-T1-3-0) are superposed on it over the C-terminal lobe core. Three renders are written beside the paper insets:
+The figure has one row per ligand context (the user, 17 Nov 2026: "why the protein viz only shows one protein that has two
+ligands in there? Shouldn't it be like we have two identical proteins but different ligand placements, each of them we can
+zoom in to the two pockets"): (a) the cell with 4-FPP alone (``p38_gg5``) and (b) the cell with SB203580 and 4-FPP
+(``p38_sb2_gg5``). Every structure is superposed on state 1 of (b) over the C-terminal lobe core and drawn with one
+camera, so the two rows show the same protein from the same side.
 
-``p38ts_whole``  the whole kinase of state 1, pockets in gold and both ligands as spheres, the two close-up frames dashed
-                 (anchors ``zoombox0:*`` the ATP site, ``zoombox1:*`` the lipid pocket)
-``p38ts_atp``    ATP-site close-up in the camera of the whole view: SB203580 (state 1, slate) and 4-FPP (state 2, gold)
-``p38ts_lipid``  lipid-pocket close-up: 4-FPP in state 1 (gold) with the positions of the saddle and of state 3 in grey
-                 and the arrow of its slide; SB203580 of state 2 (slate)
+Every panel shows the difference between the two wells of its row (the user, the same day: "Take like state (1) as the
+reference and show also with arrows like what structural motion occur when you switch between the two conformational
+states"): state 2 in colour over state 1, the reference, in grey, with an arrow for each part that moves. Per row:
+
+``p38ts_<r>_whole``  the whole kinase, both pockets in gold, the ligand(s) of state 2 as heavy sticks, the ligand that
+                     moves at its place in state 1 in grey and the arrow of its move; the two close-up frames dashed
+                     (anchors ``zoombox0:*`` the ATP site, ``zoombox1:*`` the lipid pocket)
+``p38ts_<r>_atp``    ATP-site close-up in the camera of the whole view: (a) 4-FPP of state 1 in grey (gone in state 2)
+                     and the gatekeeper Thr106, which turns; (b) SB203580, which stays
+``p38ts_<r>_lipid``  lipid-pocket close-up: (a) 4-FPP of state 2 with Trp197 and Met198 pushed aside; (b) 4-FPP of
+                     state 1 in grey and of state 2 (json S3) outside the pocket, with the arrow of its slide
+
+State 3 of (b) (json S2), in which the two ligands exchange sites, is used for the camera only and is not drawn.
 
     PYTHONPATH=src:. pixi run python -m scripts.paper.p38_two_site_render
 """
@@ -24,7 +34,10 @@ from scripts.progress_report import inset_style as st
 from scripts.progress_report import render_paper_insets as rpi
 
 CORE = "name CA and resi 110-300"
+# objects: the two-ligand cell (m0 state 1, m1 the swapped state, m2 the saddle, m3 the slid-out state) and the cell with
+# 4-FPP alone (n0 state 1, 4-FPP in the ATP site; n1 state 2, 4-FPP in the lipid pocket)
 KEYS = {"S1": "m0", "S2": "m1", "T1-3-0": "m2", "S3": "m3"}
+KEYS_ONE = {"S1": "n0", "S2": "n1"}
 LIG = {"sb": "not polymer and resn SB2", "fp": "not polymer and resn GG5"}
 LABELS_ATP = {"Met109": "resi 106 and name CB+CG+SD+CE", "Lys53": "resi 50 and name CE+NZ"}  # model numbering = UniProt - 3
 LABELS_LIP = {"Trp197": "resi 194 and name CD1+CE2+CZ2+CH2", "Met198": "resi 195 and name CG+SD+CE"}
@@ -52,7 +65,7 @@ def frame(view, size, focus: str, buffer: float):
 def show_only(*objs: str) -> None:
     from pymol import cmd
 
-    for o in KEYS.values():
+    for o in (*KEYS.values(), *KEYS_ONE.values()):
         (cmd.enable if o in objs else cmd.disable)(o)
 
 
@@ -63,22 +76,31 @@ def main() -> None:
     pymol.finish_launching(["pymol", "-qc"])
     rpi.cmd = cmd
     marks = {m["key"]: m for m in json.loads((LS / "p38_sb2_gg5_structures.json").read_text())["marks"]}
+    marks_one = {m["key"]: m for m in json.loads((LS / "p38_gg5_structures.json").read_text())["marks"]}
     rpi.reset()
     cmd.set_color("clash", [0.80, 0.16, 0.16])
     for k, o in KEYS.items():
         rpi.load(marks[k]["cif"], o)
         if k != "S1":
             rpi.fit(f"{o} and ({CORE})", f"m0 and ({CORE})")
-    for o in KEYS.values():
-        cmd.disable(o)
-    cmd.enable("m0")
+    for k, o in KEYS_ONE.items():
+        rpi.load(marks_one[k]["cif"], o)
+        rpi.fit(f"{o} and ({CORE})", f"m0 and ({CORE})")
+    show_only("m0")
     sb0, fp0 = rpi.centroid(f"m0 and ({LIG['sb']})"), rpi.centroid(f"m0 and ({LIG['fp']})")
     fp = {k: rpi.centroid(f"{o} and ({LIG['fp']})") for k, o in KEYS.items()}
+    fpn = {k: rpi.centroid(f"{o} and ({LIG['fp']})") for k, o in KEYS_ONE.items()}
     slide = float(np.linalg.norm(fp["S3"] - fp["S1"]))
     pocket_atp = "m0 and polymer and (byres (polymer within 5 of (m0 and " + LIG["sb"] + ")))"
     pocket_lip = "m0 and polymer and (byres (polymer within 5 of (m0 and " + LIG["fp"] + ")))"
-    # the whole view looks along the direction that is most nearly normal to the planes of the five ligand poses drawn in
-    # the close-ups (so that each ligand is seen face-on), with the two pockets side by side
+
+    def resi(sel: str) -> str:
+        return "resi " + "+".join(map(str, sorted({int(a_.resi) for a_ in cmd.get_model(sel).atom})))
+
+    res_atp, res_lip = resi(pocket_atp), resi(pocket_lip)  # the same residues are gold in both rows
+
+    # the whole view looks along the direction that is most nearly normal to the planes of the five ligand poses of the
+    # two-ligand cell (so that each ligand is seen face-on), with the two pockets side by side
     def normal(sel: str) -> np.ndarray:
         X = rpi.xyz(sel)
         return np.linalg.svd(X - X.mean(0))[2][-1]
@@ -94,7 +116,6 @@ def main() -> None:
     view = list(cmd.get_view())
     view[0:9] = np.column_stack([ex, ey, ez]).ravel().tolist()
     cmd.set_view(view)
-    cmd.orient("m0 and polymer", state=1) if False else None
     view = cmd.get_view()
     print("face-on alignment of the five ligands |n.z|:", [round(abs(float(n @ ez)), 2) for n in ns], flush=True)
     size = (760, 900)
@@ -110,76 +131,105 @@ def main() -> None:
     vw[12:15] = list((centre - cam) @ m.T + origin)
     vw[15], vw[16] = 1.0, dist + 300.0
 
+    # the close-up frames are those of the earlier one-row figure, shared by both rows
     zooms = {
         "atp": dict(focus=f"(m0 and ({LIG['sb']})) or (m1 and ({LIG['fp']}))", buffer=3.0, size=(700, 560)),
         "lipid": dict(focus=f"(m0 and ({LIG['fp']})) or (m3 and ({LIG['fp']})) or (m1 and ({LIG['sb']}))", buffer=2.5, size=(700, 700)),
     }
     cams = {k: frame(vw, z["size"], z["focus"], z["buffer"]) for k, z in zooms.items()}
-    whole = rpi.Inset("p38ts_whole", size)
-    for i, k in enumerate(("atp", "lipid")):
-        for n_, c in enumerate(cams[k][1]):
-            whole.anchor(f"zoombox{i}:{n_}", c)
-    whole.anchor("sb", sb0)
-    whole.anchor("fp", fp0)
-    whole.anchor("lab:SB203580", sb0)
-    whole.anchor("lab:4-FPP", fp0)
-    cmd.set_view(vw)
-    # 17 Nov 2026 (the user: "the two ligands in the protein ... by their normal viz not this space filling one"): heavy
-    # sticks in element colours over the ribbon, so that they still show at the size of the whole kinase
-    cmd.set_bond("stick_radius", 0.55, "m0 and not polymer")
-    wpng = rpi.render("p38ts_whole", vw, size, under=[("m0 and polymer", "cartoon", "sage"), (pocket_atp, "cartoon", "gold"),
-                                                      (pocket_lip, "cartoon", "gold")],
-                      top=[(f"m0 and ({LIG['sb']})", "sticks", "el:slate"), (f"m0 and ({LIG['fp']})", "sticks", "el:gold")])
-    cmd.set_bond("stick_radius", 0.22, "m0 and not polymer")
-    whole.notes = {"mark": "S1", "cif": marks["S1"]["cif"], "slide_A": round(slide, 2)}
-    whole.finish(vw, wpng)
 
-    # ATP site: SB203580 of state 1 over 4-FPP of state 2, residues lining the pocket as sticks
-    za = zooms["atp"]
-    vz = cams["atp"][0]
-    ins = rpi.Inset("p38ts_atp", za["size"])
-    for k, sel in LABELS_ATP.items():
-        ins.anchor(f"lab:{k}", rpi.centroid(f"m0 and ({sel})"))
-    ins.anchor("sb", sb0)
-    ins.anchor("fp2", fp["S2"])
-    show_only("m0", "m1")
-    lin = "(m0 and polymer and (byres (polymer within 4.2 of (m0 and %s)))) or (m1 and polymer and (byres (polymer within 4.2 of (m1 and %s))))" % (LIG["sb"], LIG["fp"])
-    cmd.set_view(vz)
-    # the pocket itself (17 Nov 2026, the user: "It's hard to see what is the pocket around these ligands"): the walls
-    # within 8 A of the ligand as a flat pale surface behind everything, and the ribbon of those residues over it
-    wall_atp = rpi.pocket_surface("wall_atp", "m0", f"m0 and ({LIG['sb']})", radius=8.0)
-    cmd.disable(wall_atp)
-    near_atp = f"m0 and polymer and (byres (polymer within 8 of (m0 and {LIG['sb']})))"
-    png = rpi.render("p38ts_atp", vz, za["size"], halo=[wall_atp], halo_alpha=0.55, under=[(near_atp, "cartoon", "sage")], under_alpha=0.55,
-                     top=[(f"m0 and polymer and (byres (polymer within 4.2 of (m0 and {LIG['sb']}))) and not name N+C+O", "sticks", "sage"),
-                          (f"m0 and ({LIG['sb']})", "sticks", "el:slate"), (f"m1 and ({LIG['fp']})", "sticks", "el:gold")])
-    ins.notes = {"mark": "S1", "cif": marks["S1"]["cif"], "other": marks["S2"]["cif"]}
-    ins.finish(vz, png, box=(0, 0, *za["size"]))
+    def far_atom(ref: str, obj: str, res_: int):
+        """The side-chain atom of residue ``res_`` that lies farthest from its place in ``ref``: (from, to, distance)."""
+        sel = "polymer and resi %d and not name N+C+O" % res_
+        m1 = {a_.name: np.array(a_.coord) for a_ in cmd.get_model(f"{ref} and {sel}").atom}
+        m2 = {a_.name: np.array(a_.coord) for a_ in cmd.get_model(f"{obj} and {sel}").atom}
+        k = max(m1, key=lambda n_: float(np.linalg.norm(m2[n_] - m1[n_])))
+        return m1[k], m2[k], float(np.linalg.norm(m2[k] - m1[k]))
 
-    # lipid pocket: 4-FPP of state 1, its positions at the saddle and in state 3 in grey, the slide as an arrow
-    zl = zooms["lipid"]
-    vz = cams["lipid"][0]
-    ins = rpi.Inset("p38ts_lipid", zl["size"])
-    for k, sel in LABELS_LIP.items():
-        ins.anchor(f"lab:{k}", rpi.centroid(f"m0 and ({sel})"))
-    ins.anchor("fp1", fp["S1"])
-    ins.anchor("fp3", fp["S3"])
-    ins.anchor("fpT", fp["T1-3-0"])
-    ins.anchor("sb3", rpi.centroid(f"m1 and ({LIG['sb']})"))
-    ins.arrow(fp["S1"], fp["S3"], scale=1.0, label="")
-    show_only("m0", "m1", "m2", "m3")
-    cmd.set_view(vz)
-    wall_lip = rpi.pocket_surface("wall_lip", "m0", f"m0 and ({LIG['fp']})", radius=8.0)
-    cmd.disable(wall_lip)
-    near_lip = f"m0 and polymer and (byres (polymer within 8 of (m0 and {LIG['fp']})))"
-    png = rpi.render("p38ts_lipid", vz, zl["size"], halo=[wall_lip], halo_alpha=0.55, under=[(near_lip, "cartoon", "sage")], under_alpha=0.55,
-                     ghost=[(f"m2 and ({LIG['fp']})", "sticks", "ghost"), (f"m3 and ({LIG['fp']})", "sticks", "ghost")],
-                     top=[(f"m0 and polymer and (byres (polymer within 4.5 of ((m0 or m3) and {LIG['fp']}))) and not name N+C+O", "sticks", "sage"),
-                          (f"m0 and ({LIG['fp']})", "sticks", "el:gold"), (f"m1 and ({LIG['sb']})", "sticks", "el:slate")])
-    ins.notes = {"mark": "S1", "cif": marks["S1"]["cif"], "slide_A": round(slide, 2)}
-    ins.finish(vz, png, box=(0, 0, *zl["size"]))
-    print(f"4-FPP slides {slide:.1f} A (state 1 -> 3); saddle {np.linalg.norm(fp['T1-3-0'] - fp['S1']):.1f} A", flush=True)
+    def whole(stem: str, ref: str, obj: str, ligands: list[tuple[str, str, str]], moved: tuple[str, str], label: bool = True):
+        """The whole kinase of state 2 (``obj``) with its ligands (label, selection, colour) as heavy sticks, over the
+        ligand ``moved`` (selection) at its place in state 1 (``ref``) in grey, with the arrow of its move. Finished by
+        the caller, so that both rows are cut to one frame and show the protein at the same place and size."""
+        ins = rpi.Inset(stem, size)
+        for i, k in enumerate(("atp", "lipid")):
+            for n_, c in enumerate(cams[k][1]):
+                ins.anchor(f"zoombox{i}:{n_}", c)
+        for lab, sel, _col in ligands:
+            ins.anchor(f"lab:{lab}", rpi.centroid(f"{obj} and ({sel})"))
+        p1, p2 = rpi.centroid(f"{ref} and ({moved[0]})"), rpi.centroid(f"{obj} and ({moved[0]})")
+        ins.anchor("state1", p1)
+        ins.anchor("state2", p2)
+        dist_ = float(np.linalg.norm(p2 - p1))
+        ins.arrow(p1, p2, scale=1.0, rad=float(moved[1]), label=("" if not label else f"{dist_:.0f} Å" if dist_ >= 20 else f"{dist_:.1f} Å"))
+        show_only(ref, obj)
+        cmd.set_view(vw)
+        # 17 Nov 2026 (the user: "the two ligands in the protein ... by their normal viz not this space filling one"): heavy
+        # sticks in element colours over the ribbon, so that they still show at the size of the whole kinase
+        cmd.set_bond("stick_radius", 0.55, f"({ref} or {obj}) and not polymer")
+        png = rpi.render(stem, vw, size, under=[(f"{obj} and polymer", "cartoon", "sage"), (f"{obj} and polymer and {res_atp}", "cartoon", "gold"),
+                                                (f"{obj} and polymer and {res_lip}", "cartoon", "gold")],
+                         ghost=[(f"{ref} and ({moved[0]})", "sticks", "ghost")], ghost_alpha=0.95,
+                         top=[(f"{obj} and ({sel})", "sticks", col) for _lab, sel, col in ligands])
+        cmd.set_bond("stick_radius", 0.22, f"({ref} or {obj}) and not polymer")
+        ins.notes = {"mark": "S1"}
+        return ins, png
 
+    def close_up(stem: str, kind: str, ref: str, obj: str, site: str, *, top=(), ghost=(), moved=(), labels=None, anchors=None,
+                 arrow=None) -> None:
+        """A pocket close-up of state 2 (``obj``) over state 1 (``ref``) in grey, in the camera of the whole view.
+        ``site`` is the selection the pocket is built around: the ribbon of ``obj`` within 8 A of it under the lining side
+        chains (within 4.5 A), then the grey reference and the ligands of ``top``. A residue of ``moved`` (number, name) is
+        drawn dark over its place in state 1 in grey, with an arrow along the side-chain atom that moves farthest."""
+        z, vz = zooms[kind], cams[kind][0]
+        ins = rpi.Inset(stem, z["size"])
+        for k, sel in (labels or {}).items():
+            ins.anchor(f"lab:{k}", rpi.centroid(f"{obj} and ({sel})"))
+        for k, p_ in (anchors or {}).items():
+            ins.anchor(k, p_)
+        if arrow is not None:
+            ins.arrow(arrow[0], arrow[1], scale=1.0, label="")  # the figure prints the distance (notes) where it fits the frame
+        ghost, top, notes = list(ghost), list(top), {}
+        for res_, name_ in moved:
+            p1, p2, dist_ = far_atom(ref, obj, res_)
+            ins.arrow(p1, p2, scale=1.0, label="")  # the figure names the residue beside its arrow (notes: moved_A)
+            ins.anchor(f"lab:{name_}", rpi.centroid(f"{obj} and polymer and resi {res_} and not name N+C+O"))
+            ghost.append((f"{ref} and polymer and resi {res_} and not name N+C+O", "sticks", "ghost"))
+            top.insert(0, (f"{obj} and polymer and resi {res_} and not name N+C+O", "sticks", "sage_dark"))
+            notes[name_] = round(dist_, 2)
+        show_only(ref, obj)
+        cmd.set_view(vz)
+        near = f"{obj} and polymer and (byres (polymer within 8 of ({site})))"
+        lining = f"{obj} and polymer and (byres (polymer within 4.5 of ({site}))) and not name N+C+O"
+        png = rpi.render(stem, vz, z["size"], under=[(near, "cartoon", "sage")], under_alpha=0.55, ghost=ghost, ghost_alpha=0.95,
+                         top=[(lining, "sticks", "sage"), *top])
+        ins.notes = {"mark": "S1", "slide_A": round(slide, 2), "moved_A": notes}
+        ins.finish(vz, png, box=(0, 0, *z["size"]))
+
+    # Convention of every panel: state 2 in colour over state 1, the reference, in grey; an arrow for each part that moves.
+    # row (a): 4-FPP alone. From state 1 to state 2 the ligand leaves the ATP site for the lipid pocket (33 A); there Trp197
+    # and Met198 are pushed aside, and in the emptied ATP site the gatekeeper Thr106 turns (p38_state_shift.py: the only
+    # side chains near a pocket beyond three standard deviations of the state-1 draws).
+    wholes = [whole("p38ts_a_whole", "n0", "n1", [("4-FPP", LIG["fp"], "el:gold")], (LIG["fp"], -0.35)),
+              whole("p38ts_b_whole", "m0", "m3", [("SB203580", LIG["sb"], "el:slate"), ("4-FPP", LIG["fp"], "el:gold")], (LIG["fp"], 0.0),
+                    label=False)]  # the slide is measured in the lipid-pocket close-up
+    crops = [st.crop_box(png, pad=16) for _ins, png in wholes]
+    common = (min(c[0] for c in crops), min(c[1] for c in crops), max(c[2] for c in crops), max(c[3] for c in crops))
+    for ins, png in wholes:
+        ins.finish(vw, png, box=common)
+    close_up("p38ts_a_atp", "atp", "n0", "n1", f"n0 and ({LIG['fp']})", ghost=[(f"n0 and ({LIG['fp']})", "sticks", "ghost")],
+             moved=[(103, "Thr106")], labels={"Met109": LABELS_ATP["Met109"]}, anchors={"fp1": fpn["S1"]})
+    close_up("p38ts_a_lipid", "lipid", "n0", "n1", f"n1 and ({LIG['fp']})", top=[(f"n1 and ({LIG['fp']})", "sticks", "el:gold")],
+             moved=[(194, "Trp197"), (195, "Met198")], anchors={"fp2": fpn["S2"]})
+    # row (b): SB203580 and 4-FPP. From state 1 to state 2 (json S3) only 4-FPP moves: it slides out of the lipid pocket
+    # over the saddle, while SB203580 (0.2 A) and the side chains of both pockets stay in place.
+    sb_shift = float(np.linalg.norm(rpi.centroid(f"m3 and ({LIG['sb']})") - sb0))
+    close_up("p38ts_b_atp", "atp", "m0", "m3", f"m3 and ({LIG['sb']})", ghost=[(f"m0 and ({LIG['sb']})", "sticks", "ghost")],
+             top=[(f"m3 and ({LIG['sb']})", "sticks", "el:slate")], labels=LABELS_ATP, anchors={"sb": sb0})
+    close_up("p38ts_b_lipid", "lipid", "m0", "m3", f"(m0 or m3) and ({LIG['fp']})", ghost=[(f"m0 and ({LIG['fp']})", "sticks", "ghost")],
+             top=[(f"m3 and ({LIG['fp']})", "sticks", "el:gold")], labels=LABELS_LIP,
+             anchors={"fp1": fp["S1"], "fp3": fp["S3"], "fpT": fp["T1-3-0"]}, arrow=(fp["S1"], fp["S3"]))
+    print(f"4-FPP slides {slide:.1f} A (state 1 -> json S3); saddle {np.linalg.norm(fp['T1-3-0'] - fp['S1']):.1f} A; SB203580 moves {sb_shift:.1f} A; "
+          f"4-FPP alone: ATP-site pose to lipid-pocket pose {np.linalg.norm(fpn['S2'] - fpn['S1']):.1f} A", flush=True)
 
 if __name__ == "__main__":
     main()

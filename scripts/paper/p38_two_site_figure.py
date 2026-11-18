@@ -1,11 +1,15 @@
 #!/usr/bin/env python
-"""p38alpha with 4-FPP alone and with SB203580 + 4-FPP, in the layout of the MAP2K1-FZC row (17 Nov 2026).
+"""p38alpha with 4-FPP alone and with SB203580 + 4-FPP, one row per ligand context (17 Nov 2026).
 
-Left, the two landscapes on the ligand RMSDs to the two 4-FPP sites of 2P5A (ATP site, lipid pocket); the string of the
-two-ligand cell and its saddle are drawn on it. Middle, the whole kinase with its two pockets in gold (dashed boxes) and
-the framed close-ups of each pocket: the ATP site with SB203580 (state 1) over 4-FPP (state 3, swapped) and the lipid pocket
-with 4-FPP (state 1) over SB203580 (state 3) and the positions of 4-FPP along its slide out of the pocket (saddle,
-state 2). Right, -ln p along the string and the energy of the system dragged along it in ff14SB/GAFF.
+The user, 17 Nov 2026, on the one-row version: "why the protein viz only shows one protein that has two ligands in there?
+Shouldn't it be like we have two identical proteins but different ligand placements, each of them we can zoom in to the two
+pockets ... you seem to imply that ATP site and lipid pocket can be simultaneously occupied by overlapping molecules."
+Each row now holds the landscape of one context on the ligand RMSDs to the two 4-FPP sites of 2P5A (ATP site, lipid
+pocket), the whole kinase of its dominant state 1 with the two pockets in gold (dashed boxes), and the framed close-ups of
+the two pockets in that state: (A) 4-FPP alone, in the ATP site, the lipid pocket empty (4-FPP of the rare state 2 in
+grey); (B) SB203580 in the ATP site and 4-FPP in the lipid pocket, with the positions of 4-FPP along its slide out of the
+pocket in grey (saddle, state 2). Colour is always state 1 and grey the same ligand in a rare state, so no two ligands
+overlap. (C) -ln p along the string of (B) and the energy of the system dragged along it in ff14SB/GAFF.
 
     PYTHONPATH=src:. pixi run python -m scripts.paper.p38_two_site_render      # the renders (PyMOL)
     PYTHONPATH=src:. pixi run python -m scripts.paper.p38_two_site_figure --out <paper>/figures
@@ -24,9 +28,13 @@ from scripts.paper import cell_figures as F
 FS = C.FS
 INK = C.INK
 W = 6.75
-H = 2.62
+HB = 1.12  # height of a row (inches)
+Y_B = 0.42  # bottom of row B
+Y_A = Y_B + HB + 0.42  # bottom of row A
+H = Y_A + HB + 0.30
 CAP = 30.0
-SLATE, GOLD, GOLD_TXT = "#5b6fae", "#d9a441", "#b07a14"
+SLATE, GOLD, GOLD_TXT, GREY = "#5b6fae", "#d9a441", "#b07a14", "#7d8580"
+FS_PANEL = 8.5  # text inside the structure panels
 
 
 def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: bool):
@@ -77,11 +85,12 @@ def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: b
     ax.set_xticks([0, 20, 40])
     ax.set_yticks([0, 20, 40])
     ax.tick_params(labelsize=FS["tick"], pad=1.5)
+    ax.set_ylabel("4-FPP RMSD to\nlipid-pocket pose (Å)", fontsize=FS["label"], labelpad=1.5)
     if xlabel:
         ax.set_xlabel("4-FPP RMSD to ATP-site pose (Å)", fontsize=FS["label"], labelpad=1.5)
     else:
         ax.set_xticklabels([])
-    fig.text((box[0] - 0.30) / W, (box[1] + box[3] + 0.05) / H, title, ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
+    fig.text((box[0] - 0.40) / W, (box[1] + box[3] + 0.05) / H, title, ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
     if cbar:
         cax = F.axin(fig, H, box[0] + box[2] - 0.40, box[1] + box[3] + 0.13, 0.38, 0.05)
         cb = fig.colorbar(pcm, cax=cax, orientation="horizontal")
@@ -92,35 +101,36 @@ def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: b
     return D, ax, route
 
 
-def main() -> None:
+def structure_row(fig, r: str, y0: float, whole_labels: list, rows_atp, rows_lip, labels_atp=None, labels_lip=None):
+    """Row ``r`` ("a": 4-FPP alone, "b": SB203580 + 4-FPP), state 2 in colour over state 1 in grey with the arrows of what
+    moves (drawn from the renders' JSON): the whole kinase with the two close-up frames
+    dashed, and the framed close-ups of the ATP site and of the lipid pocket. ``whole_labels`` are the ligand names of
+    the whole view (name, position across the view, colour), ``rows_*`` the lines printed in a close-up, (state
+    numbers, text, colour), and ``labels_*`` the residues named in it. Returns the two close-up axes."""
     from matplotlib import patheffects as pe
-    from matplotlib.lines import Line2D
     from matplotlib.patches import ConnectionPatch, Rectangle
 
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, default=None)
-    a = ap.parse_args()
-    C.set_layout("compact")
-    C.DRAG_PANEL = True
-    C.DRAG_SYSTEM[("p38_sb2_gg5", "")] = "p38_sb2_gg5"
-    fig = F.begin(H)
-
-    # --- left: the two landscapes
-    DA, axA, _ = landscape(fig, "p38_gg5", (0.46, 1.56, 1.10, 0.74), path=False, title="4-FPP", xlabel=False, cbar=True)
-    DB, axB, route = landscape(fig, "p38_sb2_gg5", (0.46, 0.46, 1.10, 0.74), path=True, title="SB203580 + 4-FPP", xlabel=True, cbar=False)
-
-    fig.text(0.07 / W, 1.40 / H, "lipid-pocket pose RMSD of 4-FPP (Å)", rotation=90, ha="center", va="center", fontsize=FS["label"])
-
-    # --- middle: the whole kinase and the two framed close-ups
-    wx, wy, ww = 1.78, 0.78, 1.66
-    wj = json.loads((C.INS / "p38ts_whole.json").read_text())
-    wimg_h = ww * wj["size"][1] / wj["size"][0] if "size" in wj else ww * 0.89
-    za = (3.62, 1.38, 1.45, 1.16)
-    zl = (3.62, 0.12, 1.45, 1.16)
-    ax_w, _ = C.draw_inset(fig, [wx / W, wy / H, ww / W, wimg_h / H], "p38ts_whole", {"lab:SB203580": "SB203580", "lab:4-FPP": "4-FPP"})
+    halo = [pe.withStroke(linewidth=1.8, foreground="white")]
+    wx, ww = 1.68, 1.10
+    wj = json.loads((C.INS / f"p38ts_{r}_whole.json").read_text())
+    wh = ww * wj["size"][1] / wj["size"][0]
+    ax_w, _ = C.draw_inset(fig, [wx / W, (y0 + (HB - wh) / 2) / H, ww / W, wh / H], f"p38ts_{r}_whole", None)
     anchors = wj["anchors"]
-    for i, (box, stem, lab) in enumerate(((za, "p38ts_atp", "ATP site"), (zl, "p38ts_lipid", "lipid pocket"))):
-        zax, _ = C.draw_inset(fig, [box[0] / W, box[1] / H, box[2] / W, box[3] / H], stem, None)
+    # the ligand names above the kinase, in the ligand's colour, each joined to its ligand (the right of the view is
+    # taken by the lines to the close-ups)
+    for lab, fx, col in whole_labels:
+        ax_w.annotate(lab, xy=tuple(anchors[f"lab:{lab}"]), xytext=(fx * wj["size"][0], -0.035 * wj["size"][1]), ha="center", va="bottom",
+                      fontsize=FS_PANEL, color=col, zorder=25, annotation_clip=False, path_effects=halo,
+                      arrowprops=dict(arrowstyle="-", lw=0.5, color=INK, shrinkA=0.5, shrinkB=1.5))
+    boxes = ((2.85, y0 + (HB - 0.96) / 2, 1.20, 0.96), (4.11, y0 + (HB - 1.10) / 2, 1.10, 1.10))
+    out = []
+    # the two states of the ligand that moves, numbered beside its grey and its coloured position
+    for num, key in (("1", "state1"), ("2", "state2")):
+        if key in anchors:
+            C.glyph(ax_w, anchors[key][0], anchors[key][1] + 0.14 * wj["size"][1], "state", num, size=FS_PANEL - 1.0, z=24)
+    for i, (box, kind, lab, rows, zlabels) in enumerate(zip(boxes, ("atp", "lipid"), ("ATP site", "lipid pocket"), (rows_atp, rows_lip),
+                                                           (labels_atp, labels_lip))):
+        zax, _ = C.draw_inset(fig, [box[0] / W, box[1] / H, box[2] / W, box[3] / H], f"p38ts_{r}_{kind}", zlabels, labels_inside=True)
         zax.add_patch(Rectangle((0, 0), 1, 1, transform=zax.transAxes, fill=False, ec=INK, lw=0.6, clip_on=False, zorder=20))
         cs = [anchors[f"zoombox{i}:{q}"] for q in range(4)]
         bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
@@ -128,30 +138,62 @@ def main() -> None:
         ax_w.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False, ec=INK, lw=0.6, ls=(0, (3, 2)), clip_on=False, zorder=20))
         for (qx, qy), (fx, fy) in (((bx1, by0), (0, 1)), ((bx1, by1), (0, 0))):
             fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=ax_w.transData, xyB=(fx, fy), coordsB=zax.transAxes, color=INK, lw=0.4, alpha=0.8, zorder=19))
-        zax.text(0.03, 0.04, lab, transform=zax.transAxes, ha="left", va="bottom", fontsize=FS["legend"], zorder=21,
-                 bbox=dict(boxstyle="square,pad=0.15", fc="white", ec="none", alpha=0.85))
-        # who sits where: the state number beside the ligand it names, in the ligand's colour
-        rows = (("1", "SB203580", SLATE), ("3", "4-FPP", GOLD_TXT)) if i == 0 else (("1", "4-FPP", GOLD_TXT), ("3", "SB203580", SLATE))
-        for j, (num, name, col) in enumerate(rows):
-            C.glyph(zax, 0.07, 0.92 - 0.12 * j, "state", num, size=FS["glyph"] - 1.0, transform=zax.transAxes, z=22)
-            zax.text(0.15, 0.92 - 0.12 * j, name, transform=zax.transAxes, ha="left", va="center", fontsize=FS["legend"], color=col, zorder=22,
-                     path_effects=[pe.withStroke(linewidth=1.8, foreground="white")])
-        if i == 1:
-            zj = json.loads((C.INS / "p38ts_lipid.json").read_text())
-            an = zj["anchors"]
-            sl = zj["notes"]["slide_A"]
-            mid = (np.array(an["fp1"]) + np.array(an["fp3"])) / 2
-            zax.text(mid[0] - 10, mid[1] + 35, rf"${sl:.1f}\,$Å", ha="center", va="top", fontsize=FS["inset"], color=C.ARROW, zorder=22,
-                     path_effects=[pe.withStroke(linewidth=1.8, foreground="white")])
-            zax.set_xlim(0, zj["size"][0])
-            zax.set_ylim(zj["size"][1], 0)
-            C.glyph(zax, an["fpT"][0] + 55, an["fpT"][1] - 20, "ts", size=FS["glyph"] - 1.2, z=22)
-            C.glyph(zax, an["fp3"][0] + 5, an["fp3"][1] + 105, "state", "2", size=FS["glyph"] - 1.0, z=22)
+        # the name of the pocket under its frame (inside, it lay on the arrows of the residues)
+        fig.text((box[0] + box[2] / 2) / W, (box[1] - 0.035) / H, lab, ha="center", va="top", fontsize=FS_PANEL, color=INK)
+        # who sits here: the state number beside what the pocket holds in that state, in the ligand's colour
+        for j, (nums, name, col) in enumerate(rows):
+            for q, num in enumerate(nums):
+                C.glyph(zax, 0.08 + 0.115 * q, 0.91 - 0.15 * j, "state", num, size=FS_PANEL, transform=zax.transAxes, z=22)
+            zax.text(0.17 + 0.115 * (len(nums) - 1), 0.91 - 0.15 * j, name, transform=zax.transAxes, ha="left", va="center", fontsize=FS_PANEL,
+                     color=col, zorder=22, path_effects=halo)
+        out.append(zax)
+    return out
 
-    # --- right: -ln p along the string and the dragged energy
-    px, pw = 5.50, 1.15
-    ap_ = F.axin(fig, H, px, 1.56, pw, 0.74)
-    ae = F.axin(fig, H, px, 0.46, pw, 0.74)
+
+def main() -> None:
+    from matplotlib import patheffects as pe
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=None)
+    a = ap.parse_args()
+    C.set_layout("compact")
+    C.set_motion(True)  # heavy arrows over a white outline, as in the EF-Tu figures
+    C.DRAG_PANEL = True
+    C.DRAG_SYSTEM[("p38_sb2_gg5", "")] = "p38_sb2_gg5"
+    fig = F.begin(H)
+
+    # --- left: the landscape of each ligand context, one per row
+    DA, axA, _ = landscape(fig, "p38_gg5", (0.60, Y_A + 0.04, 1.00, HB - 0.08), path=False, title="4-FPP", xlabel=False, cbar=True)
+    DB, axB, route = landscape(fig, "p38_sb2_gg5", (0.60, Y_B + 0.04, 1.00, HB - 0.08), path=True, title="SB203580 + 4-FPP", xlabel=True, cbar=False)
+    F.letter(fig, H, 0.02, H - (Y_A + HB + 0.17), "A")
+    F.letter(fig, H, 0.02, H - (Y_B + HB + 0.17), "B")
+
+    # --- middle: per row the same kinase from the same side: state 2 in colour over state 1 (the reference) in grey, with an
+    # arrow for each part that moves between the two wells of that row, and close-ups of the two pockets
+    zatp_a, zlip_a = structure_row(fig, "a", Y_A, [("4-FPP", 0.50, GOLD_TXT)],
+                  rows_atp=((("1",), "4-FPP", GREY), (("2",), "empty", INK)), rows_lip=((("1",), "empty", GREY), (("2",), "4-FPP", GOLD_TXT)))
+    _, zlip = structure_row(fig, "b", Y_B, [("SB203580", 0.26, SLATE), ("4-FPP", 0.82, GOLD_TXT)],
+                            rows_atp=((("1", "2"), "SB203580", SLATE),), rows_lip=((("1",), "4-FPP", GREY), (("2",), "4-FPP", GOLD_TXT)))
+    # the saddle of the string of (b), on the way of 4-FPP out of the lipid pocket
+    zb = json.loads((C.INS / "p38ts_b_lipid.json").read_text())
+    an = zb["anchors"]
+    C.glyph(zlip, an["fpT"][0] + 45, an["fpT"][1] + 45, "ts", size=FS_PANEL - 0.5, z=22)
+    # what each arrow of a close-up is, beside it and inside its frame (frame fractions, from the lower left): the residue
+    # with the shift of its side-chain atom that moves farthest, and the slide of 4-FPP
+    mv = {**json.loads((C.INS / "p38ts_a_atp.json").read_text())["notes"]["moved_A"],
+          **json.loads((C.INS / "p38ts_a_lipid.json").read_text())["notes"]["moved_A"]}
+    tkw = dict(fontsize=FS_PANEL, color=INK, zorder=23, path_effects=[pe.withStroke(linewidth=1.8, foreground="white")])
+    zatp_a.text(0.27, 0.35, rf"Thr106, ${mv['Thr106']:.1f}\,$Å", transform=zatp_a.transAxes, ha="left", va="center", **tkw)
+    zlip_a.text(0.80, 0.74, "Trp197\n" + rf"${mv['Trp197']:.1f}\,$Å", transform=zlip_a.transAxes, ha="center", va="bottom", linespacing=1.0, **tkw)
+    zlip_a.text(0.05, 0.15, rf"Met198, ${mv['Met198']:.1f}\,$Å", transform=zlip_a.transAxes, ha="left", va="center", **tkw)
+    zlip.text(0.64, 0.53, rf"${zb['notes']['slide_A']:.1f}\,$Å", transform=zlip.transAxes, ha="left", va="top", **tkw)
+
+    # --- right: -ln p along the string of (b) and the dragged energy
+    px, pw = 5.72, 0.98
+    ap_ = F.axin(fig, H, px, Y_A + 0.04, pw, HB - 0.20)
+    ae = F.axin(fig, H, px, Y_B + 0.04, pw, HB - 0.08)
+    F.letter(fig, H, 5.26, H - (Y_A + HB + 0.17), "C")
+    fig.text(5.42 / W, (Y_A + HB + 0.01) / H, "string of B", ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
     s, Fv = route["s"], route["F"]
     C.plot_along(ap_, route, Fv, color=INK, lw=1.0, zorder=2)
     for k in DB["route"]["order"]:
@@ -178,13 +220,14 @@ def main() -> None:
         C.plot_along(ae, route, g["med"], color=st["color"], lw=1.0, ls=st["ls"])
     ae.set_xlim(ap_.get_xlim())
     ae.set_ylabel(r"$\Delta U$ (kcal/mol)", fontsize=FS["label"], labelpad=1.5)
-    ae.set_xlabel("position along the string", fontsize=FS["label"], labelpad=1.5)
+    ae.set_xlabel("position along the string", fontsize=FS["label"], labelpad=1.5, loc="right")
     for a_ in (ap_, ae):
         a_.tick_params(labelsize=FS["tick"], pad=1.5)
         for sp in ("top", "right"):
             a_.spines[sp].set_visible(False)
     F.save(fig, "p38_two_site", a.out)
-    print("drag curves:", [(g["backend"], g["n"]) for g in drag])
+    C.set_motion(False)
+    print("drag curves:", [(g["backend"], g["n"], g.get("band")) for g in drag])
 
 
 if __name__ == "__main__":
