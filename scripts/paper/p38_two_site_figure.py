@@ -29,7 +29,8 @@ FS = C.FS
 INK = C.INK
 W = 6.75
 HB = 1.12  # height of a row (inches)
-Y_B = 0.42  # bottom of row B
+Y_C = 0.42  # bottom of the row of state 3 of B
+Y_B = Y_C + HB + 0.42  # bottom of the row of state 2 of B
 Y_A = Y_B + HB + 0.42  # bottom of row A
 H = Y_A + HB + 0.30
 CAP = 30.0
@@ -87,7 +88,7 @@ def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: b
     ax.tick_params(labelsize=FS["tick"], pad=1.5)
     ax.set_ylabel("4-FPP RMSD to\nlipid-pocket pose (Å)", fontsize=FS["label"], labelpad=1.5)
     if xlabel:
-        ax.set_xlabel("4-FPP RMSD to ATP-site pose (Å)", fontsize=FS["label"], labelpad=1.5)
+        ax.set_xlabel("4-FPP RMSD to\nATP-site pose (Å)", fontsize=FS["label"], labelpad=1.5)  # two lines: it stands beside a row of structures
     else:
         ax.set_xticklabels([])
     fig.text((box[0] - 0.40) / W, (box[1] + box[3] + 0.05) / H, title, ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
@@ -101,7 +102,7 @@ def landscape(fig, t: str, box, *, path: bool, title: str, xlabel: bool, cbar: b
     return D, ax, route
 
 
-def structure_row(fig, r: str, y0: float, whole_labels: list, rows_atp, rows_lip, labels_atp=None, labels_lip=None):
+def structure_row(fig, r: str, y0: float, whole_labels: list, rows_atp, rows_lip, labels_atp=None, labels_lip=None, tag=("1", "2")):
     """Row ``r`` ("a": 4-FPP alone, "b": SB203580 + 4-FPP), state 2 in colour over state 1 in grey with the arrows of what
     moves (drawn from the renders' JSON): the whole kinase with the two close-up frames
     dashed, and the framed close-ups of the ATP site and of the lipid pocket. ``whole_labels`` are the ligand names of
@@ -124,6 +125,10 @@ def structure_row(fig, r: str, y0: float, whole_labels: list, rows_atp, rows_lip
                       arrowprops=dict(arrowstyle="-", lw=0.5, color=INK, shrinkA=0.5, shrinkB=1.5))
     boxes = ((2.85, y0 + (HB - 0.96) / 2, 1.20, 0.96), (4.11, y0 + (HB - 1.10) / 2, 1.10, 1.10))
     out = []
+    # under the whole view, which state is drawn against which: the reference, an arrow, the state in colour
+    for q, num in enumerate(tag):
+        C.glyph(ax_w, 0.40 + 0.20 * q, -0.075, "state", num, size=FS_PANEL, transform=ax_w.transAxes, z=24)
+    ax_w.text(0.50, -0.075, r"$\rightarrow$", transform=ax_w.transAxes, ha="center", va="center", fontsize=FS_PANEL, color=INK, zorder=24)
     # the two states of the ligand that moves, numbered beside its grey and its coloured position
     for num, key in (("1", "state1"), ("2", "state2")):
         if key in anchors:
@@ -162,18 +167,22 @@ def main() -> None:
     C.DRAG_SYSTEM[("p38_sb2_gg5", "")] = "p38_sb2_gg5"
     fig = F.begin(H)
 
-    # --- left: the landscape of each ligand context, one per row
+    # --- left: the landscape of each ligand context; that of (B) stands between its two rows of structures
+    yb = (Y_C + Y_B + HB) / 2 - (HB - 0.08) / 2
     DA, axA, _ = landscape(fig, "p38_gg5", (0.60, Y_A + 0.04, 1.00, HB - 0.08), path=False, title="4-FPP", xlabel=False, cbar=True)
-    DB, axB, route = landscape(fig, "p38_sb2_gg5", (0.60, Y_B + 0.04, 1.00, HB - 0.08), path=True, title="SB203580 + 4-FPP", xlabel=True, cbar=False)
+    DB, axB, route = landscape(fig, "p38_sb2_gg5", (0.60, yb, 1.00, HB - 0.08), path=True, title="SB203580 + 4-FPP", xlabel=True, cbar=False)
     F.letter(fig, H, 0.02, H - (Y_A + HB + 0.17), "A")
-    F.letter(fig, H, 0.02, H - (Y_B + HB + 0.17), "B")
+    F.letter(fig, H, 0.02, H - (yb + HB - 0.08 + 0.21), "B")
 
-    # --- middle: per row the same kinase from the same side: state 2 in colour over state 1 (the reference) in grey, with an
-    # arrow for each part that moves between the two wells of that row, and close-ups of the two pockets
+    # --- middle: per row the same kinase from the same side: a rare state in colour over state 1 (the reference) in grey,
+    # with an arrow for each part that moves between the two, and close-ups of the two pockets
     zatp_a, zlip_a = structure_row(fig, "a", Y_A, [("4-FPP", 0.50, GOLD_TXT)],
                   rows_atp=((("1",), "4-FPP", GREY), (("2",), "empty", INK)), rows_lip=((("1",), "empty", GREY), (("2",), "4-FPP", GOLD_TXT)))
     _, zlip = structure_row(fig, "b", Y_B, [("SB203580", 0.26, SLATE), ("4-FPP", 0.82, GOLD_TXT)],
                             rows_atp=((("1", "2"), "SB203580", SLATE),), rows_lip=((("1",), "4-FPP", GREY), (("2",), "4-FPP", GOLD_TXT)))
+    # state 3 of (B): the two ligands have exchanged pockets; each pocket is drawn with the ligand that holds it now alone
+    structure_row(fig, "c", Y_C, [("4-FPP", 0.24, GOLD_TXT), ("SB203580", 0.80, SLATE)], rows_atp=((("3",), "4-FPP", GOLD_TXT),),
+                  rows_lip=((("3",), "SB203580", SLATE),), tag=("1", "3"))
     # the saddle of the string of (b), on the way of 4-FPP out of the lipid pocket
     zb = json.loads((C.INS / "p38ts_b_lipid.json").read_text())
     an = zb["anchors"]
@@ -190,10 +199,24 @@ def main() -> None:
 
     # --- right: -ln p along the string of (b) and the dragged energy
     px, pw = 5.72, 0.98
-    ap_ = F.axin(fig, H, px, Y_A + 0.04, pw, HB - 0.20)
-    ae = F.axin(fig, H, px, Y_B + 0.04, pw, HB - 0.08)
-    F.letter(fig, H, 5.26, H - (Y_A + HB + 0.17), "C")
-    fig.text(5.42 / W, (Y_A + HB + 0.01) / H, "string of B", ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
+    ap_ = F.axin(fig, H, px, Y_B + 0.04, pw, HB - 0.20)
+    ae = F.axin(fig, H, px, Y_C + 0.04, pw, HB - 0.08)
+    F.letter(fig, H, 5.26, H - (Y_B + HB + 0.17), "C")
+    fig.text(5.42 / W, (Y_B + HB + 0.01) / H, "string of B", ha="left", va="bottom", fontsize=FS["head"], fontweight="bold")
+    # the key of the structure panels, beside row A
+    from matplotlib.patches import FancyArrowPatch
+
+    axk = F.axin(fig, H, 5.30, Y_A + 0.20, 1.40, 0.72)
+    axk.set_xlim(0, 1)
+    axk.set_ylim(0, 1)
+    axk.set_axis_off()
+    axk.plot([0.02, 0.20], [0.84, 0.84], color="#c9cdca", lw=3.2, solid_capstyle="round")
+    axk.text(0.27, 0.84, "state 1, reference", ha="left", va="center", fontsize=FS_PANEL, color=INK)
+    axk.plot([0.02, 0.10], [0.50, 0.50], color=GOLD, lw=3.2, solid_capstyle="round")
+    axk.plot([0.12, 0.20], [0.50, 0.50], color=SLATE, lw=3.2, solid_capstyle="round")
+    axk.text(0.27, 0.50, "state 2 or 3", ha="left", va="center", fontsize=FS_PANEL, color=INK)
+    axk.add_patch(FancyArrowPatch((0.01, 0.16), (0.22, 0.16), arrowstyle="-|>", mutation_scale=9, lw=1.6, color=C.MOTION["color"], shrinkA=0, shrinkB=0))
+    axk.text(0.27, 0.16, "what moves", ha="left", va="center", fontsize=FS_PANEL, color=INK)
     s, Fv = route["s"], route["F"]
     C.plot_along(ap_, route, Fv, color=INK, lw=1.0, zorder=2)
     for k in DB["route"]["order"]:
