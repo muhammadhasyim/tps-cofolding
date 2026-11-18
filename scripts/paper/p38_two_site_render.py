@@ -185,7 +185,8 @@ def main() -> None:
     #: lower limit in A behind the ligand, opacity); the layers are painted far to near, so that a nearer residue covers a farther
     #: one, and the ligands, their grey references and the moved residues stay on top, unfaded.
     CHAIN_REACH = 2
-    DEPTH_BINS = ((4.0, 0.20), (1.5, 0.42), (-1.5, 0.72), (-1e9, 1.0))
+    DEPTH_BINS = ((4.0, 0.16), (1.5, 0.30), (-1.5, 0.42), (-1e9, 0.55))
+    OVER = 2  # the layers from this index on (level with and in front of the ligand) are painted over it, so that they veil it
 
     def depth_render(stem, vz, size_, obj, site, ghost, top):
         from pymol import cmd as cmd_
@@ -202,7 +203,7 @@ def main() -> None:
         lining_ids = {int(a_.resi) for a_ in cmd_.get_model(f"{obj} and polymer and (byres (polymer within 4.5 of ({site})))").atom}
         rel = {r: float(depth(np.array(X)).mean()) - d0 for r, X in res.items()}
         chain_ids = {int(a_.resi) for a_ in cmd_.get_model(f"{obj} and polymer and name CA").atom}
-        layers = []
+        layers, over = [], []
         for k, (lo, alpha) in enumerate(DEPTH_BINS):
             hi = DEPTH_BINS[k - 1][0] if k else 1e9
             ids = sorted(r for r, d in rel.items() if lo < d <= hi) if k else sorted(r for r, d in rel.items() if d > lo)
@@ -223,7 +224,7 @@ def main() -> None:
             cmd_.set_view(vz)
             png = rpi.TMP / f"{stem}_depth{k}.png"
             cmd_.png(str(png), width=size_[0], height=size_[1], ray=1)
-            layers.append((png, alpha))
+            (over if k >= OVER else layers).append((png, alpha))
         for tag, items, ink, alpha in (("ghost", list(ghost), "ghost_ink", 0.95), ("top", list(top), "outline_ink", 1.0)):
             if not items:
                 continue
@@ -234,7 +235,7 @@ def main() -> None:
             cmd_.png(str(png), width=size_[0], height=size_[1], ray=1)
             layers.append((png, alpha))
         out = rpi.OUT / f"{stem}_full.png"
-        st.stack(layers, out)
+        st.stack(layers + over, out)
         return out
 
     def close_up(stem: str, kind: str, ref: str, obj: str, site: str, *, top=(), ghost=(), moved=(), labels=None, anchors=None,
