@@ -179,6 +179,59 @@ def main() -> None:
         ins.notes = {"mark": "S1"}
         return ins, png
 
+    #: Depth cue of the close-ups (17 Nov 2026, the user: "if the protein structure is behind the ligand, we can fade it; if it is
+    #: in front we can bold the color ... keep the quasi-2D color scheme"). Each residue of the ribbon and the lining side chains
+    #: goes into one of four layers by how far its atoms lie behind the plane of the ligand along the line of sight (``DEPTH_BINS``:
+    #: lower limit in A behind the ligand, opacity); the layers are painted far to near, so that a nearer residue covers a farther
+    #: one, and the ligands, their grey references and the moved residues stay on top, unfaded.
+    DEPTH_BINS = ((4.0, 0.20), (1.5, 0.42), (-1.5, 0.72), (-1e9, 1.0))
+
+    def depth_render(stem, vz, size_, obj, site, ghost, top):
+        from pymol import cmd as cmd_
+
+        m_, cam_, origin_ = st.view_matrices(list(vz))
+
+        def depth(X):
+            return -(((np.asarray(X, dtype=float) - origin_) @ m_) + cam_)[:, 2]
+
+        d0 = float(depth(rpi.xyz(site)).mean())
+        res = {}
+        for a_ in cmd_.get_model(f"{obj} and polymer and (byres (polymer within 8 of ({site})))").atom:
+            res.setdefault(int(a_.resi), []).append(a_.coord)
+        lining_ids = {int(a_.resi) for a_ in cmd_.get_model(f"{obj} and polymer and (byres (polymer within 4.5 of ({site})))").atom}
+        rel = {r: float(depth(np.array(X)).mean()) - d0 for r, X in res.items()}
+        layers = []
+        for k, (lo, alpha) in enumerate(DEPTH_BINS):
+            hi = DEPTH_BINS[k - 1][0] if k else 1e9
+            ids = sorted(r for r, d in rel.items() if lo < d <= hi) if k else sorted(r for r, d in rel.items() if d > lo)
+            if k == len(DEPTH_BINS) - 1:
+                ids = sorted(r for r, d in rel.items() if d <= hi)
+            if not ids:
+                continue
+            sel = f"{obj} and polymer and resi {'+'.join(map(str, ids))}"
+            items = [(sel, "cartoon", "sage")]
+            stick_ids = [r for r in ids if r in lining_ids]
+            if stick_ids:
+                items.append((f"{obj} and polymer and resi {'+'.join(map(str, stick_ids))} and not name N+C+O", "sticks", "sage"))
+            rpi.show_set(items)
+            cmd_.set("ray_trace_color", "outline_ink")
+            cmd_.set_view(vz)
+            png = rpi.TMP / f"{stem}_depth{k}.png"
+            cmd_.png(str(png), width=size_[0], height=size_[1], ray=1)
+            layers.append((png, alpha))
+        for tag, items, ink, alpha in (("ghost", list(ghost), "ghost_ink", 0.95), ("top", list(top), "outline_ink", 1.0)):
+            if not items:
+                continue
+            rpi.show_set(items)
+            cmd_.set("ray_trace_color", ink)
+            cmd_.set_view(vz)
+            png = rpi.TMP / f"{stem}_{tag}.png"
+            cmd_.png(str(png), width=size_[0], height=size_[1], ray=1)
+            layers.append((png, alpha))
+        out = rpi.OUT / f"{stem}_full.png"
+        st.stack(layers, out)
+        return out
+
     def close_up(stem: str, kind: str, ref: str, obj: str, site: str, *, top=(), ghost=(), moved=(), labels=None, anchors=None,
                  arrow=None) -> None:
         """A pocket close-up of state 2 (``obj``) over state 1 (``ref``) in grey, in the camera of the whole view.
@@ -205,8 +258,7 @@ def main() -> None:
         cmd.set_view(vz)
         near = f"{obj} and polymer and (byres (polymer within 8 of ({site})))"
         lining = f"{obj} and polymer and (byres (polymer within 4.5 of ({site}))) and not name N+C+O"
-        png = rpi.render(stem, vz, z["size"], under=[(near, "cartoon", "sage")], under_alpha=0.55, ghost=ghost, ghost_alpha=0.95,
-                         top=[(lining, "sticks", "sage"), *top])
+        png = depth_render(stem, vz, z["size"], obj, site, ghost, top)
         ins.notes = {"mark": "S1", "slide_A": round(slide, 2), "moved_A": notes}
         ins.finish(vz, png, box=(0, 0, *z["size"]))
 
