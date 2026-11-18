@@ -184,6 +184,7 @@ def main() -> None:
     #: goes into one of four layers by how far its atoms lie behind the plane of the ligand along the line of sight (``DEPTH_BINS``:
     #: lower limit in A behind the ligand, opacity); the layers are painted far to near, so that a nearer residue covers a farther
     #: one, and the ligands, their grey references and the moved residues stay on top, unfaded.
+    CHAIN_REACH = 2
     DEPTH_BINS = ((4.0, 0.20), (1.5, 0.42), (-1.5, 0.72), (-1e9, 1.0))
 
     def depth_render(stem, vz, size_, obj, site, ghost, top):
@@ -200,6 +201,7 @@ def main() -> None:
             res.setdefault(int(a_.resi), []).append(a_.coord)
         lining_ids = {int(a_.resi) for a_ in cmd_.get_model(f"{obj} and polymer and (byres (polymer within 4.5 of ({site})))").atom}
         rel = {r: float(depth(np.array(X)).mean()) - d0 for r, X in res.items()}
+        chain_ids = {int(a_.resi) for a_ in cmd_.get_model(f"{obj} and polymer and name CA").atom}
         layers = []
         for k, (lo, alpha) in enumerate(DEPTH_BINS):
             hi = DEPTH_BINS[k - 1][0] if k else 1e9
@@ -208,7 +210,10 @@ def main() -> None:
                 ids = sorted(r for r, d in rel.items() if d <= hi)
             if not ids:
                 continue
-            sel = f"{obj} and polymer and resi {'+'.join(map(str, ids))}"
+            # the ribbon of a layer runs two residues past its residues along the chain (nearer layers paint over the overlap), so
+            # that every side chain sits on a continuous stretch of backbone instead of floating beside a stub
+            span = sorted({r + d for r in ids for d in range(-CHAIN_REACH, CHAIN_REACH + 1)} & chain_ids)
+            sel = f"{obj} and polymer and resi {'+'.join(map(str, span))}"
             items = [(sel, "cartoon", "sage")]
             stick_ids = [r for r in ids if r in lining_ids]
             if stick_ids:
