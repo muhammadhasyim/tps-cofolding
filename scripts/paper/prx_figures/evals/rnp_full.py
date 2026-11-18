@@ -83,7 +83,7 @@ def landscape(t,d,a,y):
     cax=axes(64,y-2,79,3)
     cb=fig.colorbar(cf,cax=cax,orientation='horizontal',ticks=[0,cap/2,cap])
     cb.ax.tick_params(labelsize=8,length=2,pad=1,top=True,labeltop=True,bottom=False,labelbottom=False)
-    txt(60,y,r'$-\ln p$',ha='right',fontsize=9)
+    txt(60,y,r'$F_\theta$',ha='right',fontsize=9)
 
 def draw_drag(ax,curve,s0):
     """The dragged energy of one walk, as in Figure 13: median and interquartile range over the starts, solid where the
@@ -111,7 +111,7 @@ def branched_profiles(t,d,y,spans):
     steps=d['route']['steps'];X0,PW,GAP=202,91,8
     L=[s[b-1]-s[a] for a,b in spans];pad=.045*sum(L)
     widths=[(PW-GAP*(len(spans)-1))*(l+2*pad)/sum(l2+2*pad for l2 in L) for l in L]
-    rows=[(3,56,None,r'$-\ln p$'),(69,36,'lig_lj',r'$E_{\rm LJ}$'),(115,36,'lig_strain',r'$E_{\rm BA}$'),
+    rows=[(3,56,None,r'$F_\theta$'),(69,36,'lig_lj',r'$E_{\rm LJ}$'),(115,36,'lig_strain',r'$E_{\rm BA}$'),
           (161,36,'drag',r'$\Delta U$')]
     curves=drag_curves(t,d)
     cols=[];x=X0
@@ -168,7 +168,7 @@ def profiles(t,d,y):
     for k,sk in path['at'].items():
         mark(prof,sk,np.interp(sk,s[finite],v[finite])+(.35 if k.startswith('T') else 0),k,8.5)
     prof.set_ylim(-.8,np.nanmax(v)+1.1)
-    prof.set_ylabel(r'$-\ln p$',labelpad=4)
+    prof.set_ylabel(r'$F_\theta$',labelpad=4)
     if t==TARGETS[1]:
         cut=np.where(~finite)[0][0]
         for i,j,st in [(0,cut,r'$1\to2$'),(cut+1,len(s),r'$1\to3$')]:

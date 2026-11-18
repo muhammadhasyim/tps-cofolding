@@ -207,7 +207,7 @@ def figure(out: Path | None) -> None:
     a.set_ylim(-0.4, top + 2.6)
     a.set_xticks(range(0, 361, 60))
     a.set_xlabel(r"Tyr35 $\chi_1$ (°)", fontsize=fs["label"], labelpad=1.5)
-    a.set_ylabel(r"$-\ln p$", fontsize=fs["label"], labelpad=1.5)
+    a.set_ylabel(r"$F_\theta$", fontsize=fs["label"], labelpad=1.5)
     a.set_title("(A) the gate on its own torsion", fontsize=fs["label"], pad=3, loc="left")
     be = np.arange(0.6, 3.0 + 1e-9, 0.04)
     groups = (("closed", (chi >= 30) & (chi < 120), green), ("open", (chi >= 240) & (chi < 330), gold),

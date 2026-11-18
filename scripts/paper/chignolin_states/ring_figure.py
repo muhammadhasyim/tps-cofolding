@@ -175,7 +175,7 @@ def figure(out: Path | None) -> Path:
     cb.set_ticks([0, CAP / 2, CAP])
     cb.ax.tick_params(labelsize=C.FS["cbar"], length=1.5, pad=1)
     cb.outline.set_linewidth(0.4)
-    cb.set_label(r"$-\ln p$ above state 2", fontsize=C.FS["cbar"], labelpad=1.5)
+    cb.set_label(r"$F_\theta$ above state 2", fontsize=C.FS["cbar"], labelpad=1.5)
     # AMARO energy of the scored structures of the strip against the ring distance (same vertical axis)
     A = np.load(OUT / "amaro_with_ring.npz")
     sel = np.isfinite(A["U_kcal"]) & (A["y"] > STRIP[0]) & (A["y"] < STRIP[1]) & (A["x"] < 5.6)
