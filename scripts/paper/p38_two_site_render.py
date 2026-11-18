@@ -185,7 +185,7 @@ def main() -> None:
     #: lower limit in A behind the ligand, opacity); the layers are painted far to near, so that a nearer residue covers a farther
     #: one, and the ligands, their grey references and the moved residues stay on top, unfaded.
     CHAIN_REACH = 2
-    DEPTH_BINS = ((4.0, 0.16), (1.5, 0.30), (-1.5, 0.55), (-1e9, 0.80))
+    DEPTH_BINS = ((4.0, 0.35), (1.5, 0.50), (-1.5, 0.65), (-1e9, 0.80))
     OVER = 2  # the layers from this index on (level with and in front of the ligand) are painted over it, so that they veil it
 
     def depth_render(stem, vz, size_, obj, site, ghost, top):
