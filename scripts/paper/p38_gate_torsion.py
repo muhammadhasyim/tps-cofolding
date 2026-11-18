@@ -211,14 +211,14 @@ def figure(out: Path | None) -> None:
     a.set_title("(A) the gate on its own torsion", fontsize=fs["label"], pad=3, loc="left")
     be = np.arange(0.6, 3.0 + 1e-9, 0.04)
     groups = (("closed", (chi >= 30) & (chi < 120), green), ("open", (chi >= 240) & (chi < 330), gold),
-              ("third rotamer", (chi >= 120) & (chi < 240), grey), ("between closed and open", (chi >= 330) | (chi < 30), red))
+              ("third rotamer", (chi >= 120) & (chi < 240), grey), ("intermediate", (chi >= 330) | (chi < 30), red))
     for lab, sel, col in groups:
         hh = np.histogram(atp[sel], bins=be)[0].astype(float)
         b.plot(np.repeat(be, 2)[1:-1], np.repeat(np.where(hh > 0, hh, np.nan), 2), color=col, lw=0.9)
     b.axvline(saddle, color=C.INK, lw=0.6, ls=(0, (2.2, 1.3)))
     b.text(saddle + 0.04, 1.3e6, "saddle of the plane", ha="left", va="center", fontsize=fs["legend"])
     for x, y, lab, col, ha in ((1.10, 2.6e5, "closed", green, "center"), (2.33, 2.6e5, "open", gold, "center"),
-                               (2.33, 9.0, "third rotamer", grey, "center"), (1.42, 60.0, "between closed\nand open", red, "center")):
+                               (2.33, 9.0, "third rotamer", grey, "center"), (1.42, 60.0, "intermediate", red, "center")):
         b.text(x, y, lab, ha=ha, va="center", fontsize=fs["legend"], color=col, linespacing=1.1)
     b.set_yscale("log")
     b.set_ylim(0.7, 4e6)

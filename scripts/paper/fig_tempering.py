@@ -223,7 +223,7 @@ def draw(modes: dict, pq: list[dict], lad: list[dict], out: Path) -> None:
     for s, col in SHIFT_COL.items():
         a.plot(vv, harmonic_curve(s, vv), color=col, lw=0.9, ls=(0, (4, 1.5)), zorder=3)
     a.set_xscale("log")
-    a.set_xlabel(r"mode variance on the base rung $v$ (Å$^2$)")
+    a.set_xlabel(r"mode variance on the base replica $v$ (Å$^2$)")
     a.set_ylabel(r"relative temperature $T_{\mathrm{rel}}(v)$")
     a.axhline(1.0, color="0.75", lw=0.4, zorder=1)
     a.set_xlim(0.04, 150)
@@ -248,7 +248,7 @@ def draw(modes: dict, pq: list[dict], lad: list[dict], out: Path) -> None:
     b.set_xscale("log")
     b.set_yscale("log")
     b.set_xlabel(r"noisy coordinates $d$")
-    b.set_ylabel(r"path quadratic of the base rung $\overline{Q}$")
+    b.set_ylabel(r"path quadratic of the base replica $\overline{Q}$")
     b.legend(frameon=False, fontsize=5.4, loc="upper left", handletextpad=0.3, borderaxespad=0.2)
     b.set_title("b  path quadratic", fontsize=7, loc="left")
     # c: swap rate against round
@@ -270,7 +270,7 @@ def draw(modes: dict, pq: list[dict], lad: list[dict], out: Path) -> None:
     c.set_ylim(0.0, 0.8)
     c.set_xlim(0, None)
     c.legend(frameon=False, fontsize=5.4, loc="lower right", handletextpad=0.3, borderaxespad=0.2)
-    c.set_title("c  exchange between rungs", fontsize=7, loc="left")
+    c.set_title("c  exchange between replicas", fontsize=7, loc="left")
     for ax in (a, b, c):
         ax.tick_params(labelsize=6, width=0.5, length=2.5)
         for sp in ("top", "right"):

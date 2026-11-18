@@ -390,8 +390,8 @@ def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> di
         for m, r in ms.items():
             if r.get("therm"):
                 hot.append(r["therm"][-1]["shell_temperature"])
-    ax1.set_xlabel("rung", fontsize=6); ax1.set_ylabel("$T/T_0$", fontsize=6)
-    ax1.set_title("MAP2K1 Composite Explore: temperature of each rung", fontsize=6.2)
+    ax1.set_xlabel("replica", fontsize=6); ax1.set_ylabel("$T/T_0$", fontsize=6)
+    ax1.set_title("MAP2K1 Composite Explore: temperature of each replica", fontsize=6.2)
     ax1.tick_params(labelsize=5.5); ax1.legend(fontsize=5, frameon=False, loc="upper left")
     names = {"chignolin": "chignolin", "mek1": "MAP2K1", "1a9u": "1a9u", "kinase": "Src", "cryptic": "EF-Tu", "PF0708": "PF0708",
              "rnp_8a3a_kyr": "8a3a/KYR", "rnp_8c3u_t9c": "8c3u/T9C", "rnp_8cjg_uv3": "8cjg/UV3",
@@ -419,8 +419,8 @@ def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> di
                          "T_hot_target": (r.get("therm") or [{}])[-1].get("target_temperature"),
                          "T_hot_shell": (r.get("therm") or [{}])[-1].get("shell_temperature"), "source": r.get("amaro_source")})
             k += 1
-    ax2.set_xlabel("position on the ladder (rung / hottest rung)", fontsize=6); ax2.set_ylabel("AMARO configurational $T$ (K)", fontsize=6)
-    ax2.set_title("Configurational temperature by band of rungs", fontsize=6.2)
+    ax2.set_xlabel("position on the ladder (replica / hottest replica)", fontsize=6); ax2.set_ylabel("AMARO configurational $T$ (K)", fontsize=6)
+    ax2.set_title("Configurational temperature by band of replicas", fontsize=6.2)
     ax2.tick_params(labelsize=5.5)
     from matplotlib.lines import Line2D
     h, l = ax2.get_legend_handles_labels()

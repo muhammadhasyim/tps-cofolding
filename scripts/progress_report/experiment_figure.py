@@ -119,11 +119,11 @@ def main() -> None:
         ax.legend(frameon=False, fontsize=6, loc="upper right")
         return ax2
 
-    draw(axes[0], ef, "a  EF-Tu: domain I swings about domains II-III", "model, compact $\\to$ open (i.i.d.)",
+    draw(axes[0], ef, "a  EF-Tu: swing of domain I about domains II-III", "model, compact $\\to$ open (i.i.d.)",
          r"model RMSF ($\AA$)")
     draw(axes[1], sr, "b  Src kinase: inactive (2SRC) to active-like (1Y57)", "", r"model RMSF ($\AA$)")
     lip = [(a + 3, b + 3) for a, b in TARGETS["p38_gg5"]["measure"]]
-    draw(axes[2], p3, "c  p38$\\alpha$: lipid pocket closed (1A9U) and opened by 4-FPP (3HVC)",
+    draw(axes[2], p3, "c  p38$\\alpha$: lipid pocket, closed (1A9U) and 4-FPP-opened (3HVC)",
          "model, 4-FPP ATP site $\\to$ lipid pocket", "model RMSF, SB203580 + 4-FPP ($\\AA$)", shade=lip)
     axes[2].set_xlabel("residue (Thermus EF-Tu / chicken c-Src / UniProt p38$\\alpha$)")
     ax = fig.add_subplot(gs[:, 2])
@@ -143,9 +143,9 @@ def main() -> None:
     ax.set_xlim(0, lim)
     ax.set_ylim(0, lim)
     ax.set_aspect("equal")
-    ax.set_xlabel(r"to nearest training structure ($\AA$)")
-    ax.set_ylabel(r"to the crystal of the state ($\AA$)")
-    ax.set_title("d  memorised or new", loc="left", fontsize=7, fontweight="bold")
+    ax.set_xlabel(r"RMSD to nearest training structure ($\AA$)")
+    ax.set_ylabel(r"RMSD to the crystal of the state ($\AA$)")
+    ax.set_title("d  training proximity", loc="left", fontsize=7, fontweight="bold")
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT_PDF, bbox_inches="tight")
     fig.savefig(OUT_JSON.with_suffix(".png"), dpi=150, bbox_inches="tight")
