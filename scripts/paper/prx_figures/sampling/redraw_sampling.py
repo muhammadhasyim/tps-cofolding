@@ -2,8 +2,10 @@
 """Redraw Figure 2's toy panels from saved paths, and Figure 3 from the preserved Boltz-2 comparison.
 
 Run with the toy environment. No simulation, statistics or event selection changes.
-Figure 2A is the pCN schematic (figures/fig_pcn_move.tex) over the terminal-state
-trajectory of B's TPS walker (scripts/toy_diffusion/trajectory_panel.py). The comparison strip
+Figure 2 is drawn at its printed width (486 bp = 6.75 in) with every label at the caption's size or larger: A is
+the pCN schematic (fig_pcn_move.tex) beside the terminal-state trajectory of B's TPS walker
+(toy_diffusion/trajectory_panel.py); B and C share the second row; D (fig_temper_move.tex) stands beside E over F.
+The two TikZ sources are read from --schematics. The comparison strip
 originates from upstream cell_sampling.py at 1cc53cc; its baked D-F letters are
 redacted and relettered A-C, and its trade-off panel is redrawn from its own markers
 with limits that hold every cloud (tradeoff_panel.py). It is written as
@@ -34,14 +36,26 @@ ROOT=Path(__file__).resolve().parent
 PAPER_ROOT=Path('/scratch/mh7373/tps-cofolding/third_party/boltz-tps-paper')
 sys.path.insert(0,str(ROOT/'toy_diffusion'))
 sys.path.insert(0,str(ROOT))
+sys.path.insert(1,str(ROOT.parent/'evals'))  # truetype_fonts
 from plots import setup,save
 from trace_panels import draw_trace_panels
-from replica_ladder_plot import draw_ladder,draw_assignment_panel
+from replica_ladder_plot import draw_ladder,draw_assignment_panel,draw_base_row
 import trajectory_panel
 import tempering_panel
 import tradeoff_panel
 import truetype_fonts
-F=ROOT/'out';DATA=ROOT/'toy-example';META=ROOT/'meta'
+F=ROOT/'out';DATA=ROOT/'toy-example';META=ROOT/'meta';SCHEMATICS=None
+
+# Figure 2 is printed at \textwidth (6.75 in = 486 bp) and every panel is drawn at its printed size, so the sizes below
+# are the printed sizes: no label is smaller than the \small caption (9 pt).
+WIDTH=486
+FONTS=dict(tick=9.7,xlabel=10.5,ylabel=10.5,ylabel_k=10.5,title=10,legend=10,small_title=10,bias_title=10,v_title=10,annot=10)
+# Rectangles are (x, y, width, height) in points from each panel's top-left corner.
+TRAJECTORY=dict(size=(248,129),fonts=FONTS,trajectory=(34,15,212,56),shoot=(34,77,212,22))
+TRACE=dict(size=(242,205),fonts=FONTS,legend=(16,7,44),paths=(30,27,146,50),bias=(186,27,52,50),
+           early=(30,124,70,54),late=(108,124,68,54),visits=(186,124,52,54),xlabel_y=201,headroom=3.)
+BASE_ROW=dict(size=(240,90),fonts=FONTS,early=(32,15,68,46),late=(108,15,66,46),visits=(186,15,50,46),xlabel_y=85)
+ASSIGNMENTS=dict(size=(240,99),fonts=FONTS,axes=(44,22,168,48),titlepad=9)
 
 
 def export(fig,name,figdir,out):
@@ -59,38 +73,23 @@ def export(fig,name,figdir,out):
 
 
 def export_narrow(fig,name,figdir,out):
-    # Row-one versions of B and C; the full-width files stay with the supplement.
-    fig.savefig(F/f'fig_toy_trace_{name}.pdf',dpi=600,metadata={'Creator':'Analytic-score diffusion example'})
+    # Figure 2 versions of B and C, at their printed size; the full-width files stay with the supplement.
+    with plt.rc_context({'savefig.bbox':None}):
+        fig.savefig(F/f'fig_toy_trace_{name}.pdf',dpi=600,metadata={'Creator':'Analytic-score diffusion example'})
     plt.close(fig)
 
 
-def export_terminal_row(fig,name,figdir,out):
-    # Row-two E: the base-replica samples and visits of a narrow ladder figure; its other panels are discarded.
-    fig.canvas.draw();renderer=fig.canvas.get_renderer()
-    boxes=[ax.get_tightbbox(renderer) for ax in fig.axes[:3]]
-    boxes+=[t.get_window_extent(renderer) for t in fig.texts if 'round' in t.get_text()]
-    box=Bbox.union(boxes).padded(2).transformed(fig.dpi_scale_trans.inverted())
-    fig.savefig(F/'fig_toy_replica_terminal_row.pdf',bbox_inches=box,dpi=600,pad_inches=0);plt.close(fig)
-
-
-def spine(path):
-    """x and top y, from the panel's top-left corner, of its leftmost vertical axis spine (a vertical line over 40 pt)."""
-    with pdf.open(path) as s:
-        lines=[it[1:3] for d in s[0].get_drawings() for it in d['items'] if it[0]=='l']
-    return min((a.x,min(a.y,b.y)) for a,b in lines if abs(a.x-b.x)<.3 and abs(a.y-b.y)>40)
-
-
-def compile_schematic():
-    # Figure 2A (pCN move) and Figure 2D (score tempering) are TikZ drawings in the same oblique view.
-    if not shutil.which('lualatex'):
-        for name in ['fig_pcn_move','fig_temper_move']:
-            if not (F/(name+'.pdf')).is_file() and (PAPER_ROOT/'figures'/(name+'.pdf')).is_file():
-                shutil.copy(PAPER_ROOT/'figures'/(name+'.pdf'), F/(name+'.pdf'))
-        return
+def compile_schematic(sources=None):
+    """Figure 2A (pCN move) and Figure 2D (score tempering) are TikZ drawings in the same oblique view, compiled from
+    fig_pcn_move.tex and fig_temper_move.tex in `sources` (default: the output directory) with LuaLaTeX or pdfLaTeX."""
+    sources=Path(sources or F)
+    engine=shutil.which('lualatex') or shutil.which('pdflatex')
+    if not engine:
+        raise RuntimeError('no LaTeX engine for the Figure 2 schematics; source /scratch/mh7373/texlive/env.sh')
     with tempfile.TemporaryDirectory() as tmp:
         for name in ['fig_pcn_move','fig_temper_move']:
-            subprocess.run(['lualatex','-interaction=nonstopmode','-halt-on-error','-output-directory',tmp,
-                            str(F/(name+'.tex'))],check=True,capture_output=True)
+            subprocess.run([engine,'-interaction=nonstopmode','-halt-on-error','-output-directory',tmp,
+                            str(sources/(name+'.tex'))],check=True,capture_output=True)
             shutil.copy(Path(tmp)/(name+'.pdf'),F/(name+'.pdf'))
 
 
@@ -117,7 +116,7 @@ def statistics_relettered():
     return s,sorted(found),tradeoff
 
 
-def main(data=DATA,figure_only=False):
+def main(data=DATA,figure_only=False,skip_figure3=False):
     META.mkdir(parents=True,exist_ok=True)
     setup()
     # Classic LaTeX text and math (Computer Modern) in every toy panel, as in the supplement's toy figures and
@@ -133,18 +132,16 @@ def main(data=DATA,figure_only=False):
         # Full-width panels shared with the supplement's algorithm figures.
         draw_trace_panels(cfg,dest,F,op,export,metadata_dir=META)
         draw_ladder(c,data,F,export,metadata_dir=META)
-        series=draw_trace_panels(cfg,dest,F,op,export_narrow,metadata_dir=META,width=2.31)
-        trajectory=trajectory_panel.draw(F/'fig_toy_trajectory.pdf')
-        # E and F: the base-replica samples and the assignments, redrawn beside the tempering schematic with axes as tall
-        # as the terminal-sample axes of B and C (0.29 of a 3.28 in figure); E shares the trace panels' width, and the
-        # round label of draw_ladder then sits at B's distance below the axes.
-        axes_height=.29*3.28
-        draw_ladder(c,data,F,export_terminal_row,output_name='replica_row',width=2.31,height=axes_height/.165)
-        draw_assignment_panel(c,data,F/'fig_toy_replica_assignments_row.pdf',size=(2.5,axes_height/.58))
-        compile_schematic()
+        series=draw_trace_panels(cfg,dest,F,op,export_narrow,metadata_dir=META,layout=TRACE)
+        trajectory=trajectory_panel.draw(F/'fig_toy_trajectory.pdf',chain=data/'longer-comparison/tps',layout=TRAJECTORY)
+        # E and F: the base-replica samples under OPES plus exchange and the replica assignments, stacked beside the
+        # tempering schematic D.
+        draw_base_row(c,data,F/'fig_toy_replica_terminal_row.pdf',BASE_ROW,metadata_dir=META)
+        draw_assignment_panel(c,data,F/'fig_toy_replica_assignments_row.pdf',layout=ASSIGNMENTS)
+        compile_schematic(SCHEMATICS)
     # Preserve the upstream E-G data, labels and one-typeface artwork exactly.
     source=F/'fig_cell_sampling.pdf';stats=F/'fig_cell_sampling_statistics.pdf'
-    if not stats.exists():
+    if not skip_figure3 and not stats.exists() and source.exists():
         with pdf.open(source) as old:
             d=pdf.open();p=d.new_page(width=504,height=168)
             p.show_pdf_page(p.rect,old,0,clip=pdf.Rect(0,424,504,592))
@@ -165,26 +162,42 @@ def main(data=DATA,figure_only=False):
         bold = 'cmunbx.otf'
     # The tempering statistics quoted in Section 2.3 (well widths and barrier population of the paired and
     # independent tempered samples); the panel itself is kept with the metadata and not placed in the figure.
-    tempering = tempering_panel.draw(META/'fig_toy_temper_paths.pdf') if not figure_only else None
-    # Figure 2: row 1 A (move over trajectory) | B (TPS) | C (TPS-OPES); row 2 D (score tempering) | E, F (exchange).
-    # B to F are placed at their drawn size. E and F stand in the columns of B and C with the left edges of their axes
-    # under those of B and C, and E's axes level with F's, whose title sits higher to leave room for the ladder's
-    # column headings. The canvas of D (figures/fig_temper_move.tex, \dscale) is drawn to the height of F.
-    top,y2=14,246
-    B,C,E,Fa=(spine(F/(name+'.pdf')) for name in ['fig_toy_trace_tps','fig_toy_trace_opes','fig_toy_replica_terminal_row','fig_toy_replica_assignments_row'])
-    placements=[('fig_pcn_move',(0,top,164,top+103.6)),('fig_toy_trajectory',(0,top+105,164,top+226))]
-    for name,x,y in [('fig_toy_trace_tps',168,top+2),('fig_toy_trace_opes',337,top+2),('fig_temper_move',12,y2+14),
-                     ('fig_toy_replica_terminal_row',168+B[0]-E[0],y2+14+Fa[1]-E[1]),('fig_toy_replica_assignments_row',337+C[0]-Fa[0],y2+14)]:
-        with pdf.open(F/(name+'.pdf')) as s:r=s[0].rect
-        placements.append((name,(x,y,x+r.width,y+r.height)))
-    assert max(rect[2] for _,rect in placements)<=504.5,[(n,r[2]) for n,r in placements]
-    height=max(rect[3] for _,rect in placements)+4
-    d=pdf.open();p=d.new_page(width=504,height=height)
+    tempering = tempering_panel.draw(META/'fig_toy_temper_paths.pdf',data=data) if not figure_only else None
+    # Figure 2 at its printed width, 486 bp, every panel at its drawn size:
+    #   row 1  A: the pCN schematic | the terminal-state trajectory of B's walker
+    #   row 2  B (TPS) | C (TPS-OPES)
+    #   row 3  D (score-tempering schematic) | E (base replica, OPES + exchange) over F (replica assignments)
+    # Each letter sits on the first text line of its panel, left of the panel's headings.
+    sizes={}
+    for name in ['fig_pcn_move','fig_toy_trajectory','fig_toy_trace_tps','fig_toy_trace_opes','fig_temper_move',
+                 'fig_toy_replica_terminal_row','fig_toy_replica_assignments_row']:
+        with pdf.open(F/(name+'.pdf')) as s:sizes[name]=(s[0].rect.width,s[0].rect.height)
+    A1=sizes['fig_pcn_move'];A2=sizes['fig_toy_trajectory'];Bs=sizes['fig_toy_trace_tps'];Ds=sizes['fig_temper_move']
+    Es=sizes['fig_toy_replica_terminal_row'];Fs=sizes['fig_toy_replica_assignments_row']
+    y1=0;y2=y1+max(A1[1],A2[1])+6;y3=y2+Bs[1]+6
+    xr=WIDTH-Es[0]
+    placements=[('fig_pcn_move',(0,y1)),('fig_toy_trajectory',(WIDTH-A2[0],y1)),
+                ('fig_toy_trace_tps',(0,y2)),('fig_toy_trace_opes',(WIDTH-Bs[0],y2)),
+                ('fig_temper_move',(0,y3)),('fig_toy_replica_terminal_row',(xr,y3)),
+                ('fig_toy_replica_assignments_row',(WIDTH-Fs[0],y3+Es[1]+6))]
+    placements=[(n,(x,y,x+sizes[n][0],y+sizes[n][1])) for n,(x,y) in placements]
+    assert min(r[0] for _,r in placements)>=0 and max(r[2] for _,r in placements)<=WIDTH+.5,placements
+    assert sizes['fig_pcn_move'][0]<=WIDTH-A2[0] and Ds[0]<=xr,(sizes,xr)
+    height=max(rect[3] for _,rect in placements)+1
+    d=pdf.open();p=d.new_page(width=WIDTH,height=height)
     p.insert_font(fontname='cmbx',fontfile=bold)
-    for letter,x,y in [('A',4,top-3),('B',170,top-3),('C',339,top-3),('D',4,y2+11),('E',170,y2+11),('F',339,y2+11)]:p.insert_text((x,y),letter,fontsize=11,fontname='cmbx')
+    letters=[('A',1,y1+10),('B',1,y2+11),('C',WIDTH-Bs[0]+1,y2+11),('D',1,y3+10),('E',xr+1,y3+12),
+             ('F',WIDTH-Fs[0]+1,y3+Es[1]+6+13)]
     for name,rect in placements:
         with pdf.open(F/(name+'.pdf')) as s:p.show_pdf_page(pdf.Rect(rect),s,0)
+    # The letters go on top: the matplotlib panels have opaque backgrounds.
+    for letter,x,y in letters:p.insert_text((x,y),letter,fontsize=11,fontname='cmbx')
     d.subset_fonts();d.save(source,garbage=4,deflate=True);d.close()
+    print(f'wrote {source}: {WIDTH} x {height:.1f} pt')
+    if skip_figure3:
+        manifest_and_report(data,figure_only,placements,series if not figure_only else None,
+                            trajectory if not figure_only else None,tempering,None)
+        return
     # Figure 3, the Boltz-2 comparison that opens the Results, stands apart from the toy example.
     s,letters,tradeoff=statistics_relettered();scale=504/s[0].rect.width
     d=pdf.open();p=d.new_page(width=504,height=s[0].rect.height*scale)
@@ -196,12 +209,17 @@ def main(data=DATA,figure_only=False):
     # pdf.js (Overleaf's viewer) garbles CMU Serif embedded as TrueType with CFF outlines; convert the outlines.
     for name in ['fig_cell_sampling_statistics','fig_cell_sampling_tradeoff','fig_cell_tradeoff']:truetype_fonts.fix(F/(name+'.pdf'))
     placements+=[('fig_cell_sampling_statistics',None),('fig_cell_sampling_tradeoff',None),('fig_cell_tradeoff',None)]
+    manifest_and_report(data,figure_only,placements,series if not figure_only else None,
+                        trajectory if not figure_only else None,tempering,tradeoff)
+
+
+def manifest_and_report(data,figure_only,placements,series,trajectory,tempering,tradeoff):
     manifest_in=PAPER_ROOT/'submission/figure_sources.json'
     manifest=META/'figure_sources.json'
     src_m=manifest if manifest.is_file() else manifest_in
     m=json.loads(src_m.read_text()) if src_m.is_file() else {'source_sha256':{}}
     if not figure_only:
-        m['toy_display_redraw']={'driver':'scripts/cell_systems/redraw_sampling.py','statistics_source_commit':'1cc53cc',
+        m['toy_display_redraw']={'driver':'scripts/paper/prx_figures/sampling/redraw_sampling.py','statistics_source_commit':'1cc53cc',
             'source_sha256':{name+'.pdf':hashlib.sha256((F/(name+'.pdf')).read_bytes()).hexdigest() for name,_ in placements},
             'display_rule':series['display_sampling'],'selected_rounds':series['rounds'],
             'early_barrier_counts':{k:series[k]['early_barrier_count'] for k in ['tps','opes']},'trajectory_panel':trajectory,
@@ -215,10 +233,19 @@ def main(data=DATA,figure_only=False):
                 if p_file.exists():
                     m['source_sha256'][name + '.pdf'] = hashlib.sha256(p_file.read_bytes()).hexdigest()
     manifest.write_text(json.dumps(m,indent=1)+'\n')
-    print(json.dumps(m['toy_display_redraw'],indent=2))
+    print(json.dumps(m.get('toy_display_redraw',{}),indent=2))
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data',type=Path,default=DATA,help='Restored toy-example directory')
     parser.add_argument('--figure-only',action='store_true',help='Keep the supplement panels; redraw only Figures 2 and 3')
-    args=parser.parse_args();main(args.data,args.figure_only)
+    parser.add_argument('--out',type=Path,default=None,help='Output directory (default: out/ beside this script); metadata go to OUT/meta')
+    parser.add_argument('--schematics',type=Path,default=ROOT/'schematics',
+                        help='Directory holding fig_pcn_move.tex and fig_temper_move.tex (default: schematics/ beside this script)')
+    parser.add_argument('--skip-figure3',action='store_true',help='Do not redraw Figure 3 (fig_cell_tradeoff.pdf)')
+    args=parser.parse_args()
+    if args.out is not None:
+        F=args.out.resolve();META=F/'meta'
+    F.mkdir(parents=True,exist_ok=True)
+    SCHEMATICS=args.schematics
+    main(args.data.resolve(),args.figure_only,args.skip_figure3)

@@ -22,7 +22,7 @@ def first_barrier_passage(values, accepted, stop, basin_edge=1., barrier_edge=.4
     raise ValueError('No barrier passage in the configured initial interval')
 
 
-def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12):
+def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=None):
     cfg=c['tps_opes_illustration'];w=cfg['walker_index'];r0=cfg['start_round'];r1=cfg['stop_round']
     early_count=c.get('trace_early_rounds',2048)
     s=op['sigma'];L=len(s)-1;progress=np.arange(L+1)/L
@@ -68,45 +68,82 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12):
                       'displayed_trace_barrier_count':early_hits+late_hits,'displayed_trace_samples':len(shown),
                       'all_rounds_barrier_count':int(np.sum(abs(hist[:c['adapt_rounds'],:,-1])<.4)),
                       'all_rounds_samples':c['adapt_rounds']*c['walkers']}
-        fig=plt.figure(figsize=(width,3.28))
-        axp=fig.add_axes([.16,.59,.61,.305]);axv=fig.add_axes([.82,.59,.16,.305],sharey=axp)
-        axe=fig.add_axes([.16,.15,.30,.29],sharey=axp)
-        axl=fig.add_axes([.50,.15,.27,.29],sharey=axp)
-        axh=fig.add_axes([.82,.15,.16,.29],sharey=axp)
+        if layout is None:
+            # Supplement and earlier Figure 2 geometry (figure fractions, small type).
+            fs=dict(tick=6,xlabel=7,ylabel=8,title=8,legend=6.5,small_title=7,bias_title=6,v_title=7,annot=5.0)
+            fig=plt.figure(figsize=(width,3.28))
+            axp=fig.add_axes([.16,.59,.61,.305]);axv=fig.add_axes([.82,.59,.16,.305],sharey=axp)
+            axe=fig.add_axes([.16,.15,.30,.29],sharey=axp)
+            axl=fig.add_axes([.50,.15,.27,.29],sharey=axp)
+            axh=fig.add_axes([.82,.15,.16,.29],sharey=axp)
+            bottom_axes=[axe,axl,axh];headroom=0
+        else:
+            # Figure 2 at print size: every rectangle in points from the top-left corner, type at the caption's size
+            # or larger. The terminal-sample axes keep headroom above the data for the barrier count.
+            fs=layout['fonts'];Wp,Hp=layout['size']
+            fig=plt.figure(figsize=(Wp/72,Hp/72))
+            R=lambda x,y,w,h:[x/Wp,1-(y+h)/Hp,w/Wp,h/Hp]
+            axp=fig.add_axes(R(*layout['paths']));axv=fig.add_axes(R(*layout['bias']),sharey=axp)
+            axe=fig.add_axes(R(*layout['early']))
+            axl=fig.add_axes(R(*layout['late']),sharey=axe)
+            axh=fig.add_axes(R(*layout['visits']),sharey=axe)
+            bottom_axes=[axe,axl,axh];headroom=layout.get('headroom',0)
         for ax in [axp,axv,axe,axl,axh]:
-            ax.set_ylim(-limit,limit);ax.set_yticks([-2,0,2]);ax.tick_params(labelsize=6,pad=2,length=2)
+            ax.set_ylim(-limit,limit+(headroom if ax in bottom_axes else 0))
+            # With headroom the terminal-sample axes are too short for three tick labels; the hatched band marks 0.
+            ax.set_yticks([-2,2] if headroom and ax in bottom_axes else [-2,0,2])
+            ax.tick_params(labelsize=fs['tick'],pad=2,length=2)
         for ax in [axv,axl,axh]:
             ax.tick_params(labelleft=False,left=False);ax.spines['left'].set_visible(False)
         axp.contourf(progress,xgrid,np.minimum(U,8),levels=[0,.5,1,2,4,8],cmap='viridis',alpha=.10)
         axp.contour(progress,xgrid,U,levels=[.5,1,2,4],colors='.8',linewidths=.3)
         axp.axhspan(-.4,.4,facecolor='none',hatch='////',edgecolor='.89',lw=0,zorder=0)
         axp.set(xlim=(.35,1.02),xlabel=r'Denoising progress $j/L$',ylabel=r'$x_j$')
-        axp.set_xticks([.4,.7,1.]);axp.xaxis.label.set_size(7);axp.yaxis.label.set_size(8)
+        axp.set_xticks([.4,.7,1.]);axp.xaxis.label.set_size(fs['xlabel']);axp.yaxis.label.set_size(fs['ylabel'])
+        if layout is not None:
+            axp.xaxis.labelpad=2;axp.yaxis.labelpad=1
         # Every accepted state in the episode is visible; no intermediate move
         # is omitted to suggest a smoother transition than the recorded chain.
+        big=layout is not None
         for r in path_rounds:
             path=hist[r,w];k=int(op['shoot'][r]);a=.10+.40*(r-rr[0])/(rr[-1]-rr[0])
             axp.plot(progress,path,color=color,alpha=a,lw=.5,zorder=3)
             if k>=70:
-                axp.plot(k/L,path[k],'o',ms=1.8,mfc='white',mec=tint(color,a),mew=.4,zorder=4)
+                axp.plot(k/L,path[k],'o',ms=2.4 if big else 1.8,mfc='white',mec=tint(color,a),mew=.4,zorder=4)
         for n,(path,r) in enumerate(zip(pp,rr)):
             axp.plot(progress,path,color=color,alpha=shades[n],lw=.8+.12*n,zorder=5+n)
-            axp.plot(1,path[-1],marker=markers[n],ms=3.2,mfc='white',mec=color,mew=.6,zorder=12)
-            axe.plot(r,path[-1],marker=markers[n],ms=3.8,mfc='white',mec=color,mew=.6,zorder=12)
-        axp.set_title('Accepted paths',loc='left',fontsize=8,pad=3.5)
-        fig.text(.10,.972,r'$t$',va='center',fontsize=6.5)
-        for n,a in enumerate(shades):
-            x=.18+n*.195
-            fig.add_artist(plt.Line2D([x,x+.035],[.972,.972],transform=fig.transFigure,color=color,alpha=a,lw=1))
-            fig.add_artist(plt.Line2D([x+.018],[.972],transform=fig.transFigure,marker=markers[n],ms=2.8,mfc='white',mec=color,mew=.5))
-            fig.text(x+.045,.972,str(rr[n]),va='center',fontsize=6.5)
+            axp.plot(1,path[-1],marker=markers[n],ms=4.2 if big else 3.2,mfc='white',mec=color,mew=.7 if big else .6,zorder=12,clip_on=not big)
+            axe.plot(r,path[-1],marker=markers[n],ms=4.8 if big else 3.8,mfc='white',mec=color,mew=.7 if big else .6,zorder=12)
+        axp.set_title('Accepted paths',loc='left',fontsize=fs['title'],pad=3.5 if not big else 3)
+        if not big:
+            fig.text(.10,.972,r'$t$',va='center',fontsize=fs['legend'])
+            for n,a in enumerate(shades):
+                x=.18+n*.195
+                fig.add_artist(plt.Line2D([x,x+.035],[.972,.972],transform=fig.transFigure,color=color,alpha=a,lw=1))
+                fig.add_artist(plt.Line2D([x+.018],[.972],transform=fig.transFigure,marker=markers[n],ms=2.8,mfc='white',mec=color,mew=.5))
+                fig.text(x+.045,.972,str(rr[n]),va='center',fontsize=fs['legend'])
+        else:
+            # The three marked rounds, on one line above the axes (points from the top-left corner).
+            lx,ly,step=layout['legend']
+            P=lambda x,y:(x/Wp,1-y/Hp)
+            fig.text(*P(lx,ly),r'$t$',va='center',fontsize=fs['legend'])
+            for n,a in enumerate(shades):
+                x=lx+12+n*step
+                (x0,y0),(x1,_)=P(x,ly),P(x+13,ly)
+                fig.add_artist(plt.Line2D([x0,x1],[y0,y0],transform=fig.transFigure,color=color,alpha=a,lw=1.1))
+                fig.add_artist(plt.Line2D([(x0+x1)/2],[y0],transform=fig.transFigure,marker=markers[n],ms=4.2,mfc='white',mec=color,mew=.7))
+                fig.text(*P(x+16,ly),str(rr[n]),va='center',fontsize=fs['legend'])
         if name=='opes':
             for t,col,ls in zip(bias_rounds,['.7',tint(OPES,.45),OPES,OPES],[':','-','-','--']):
                 axv.plot(op['bias'][t],op['bias_grid'],color=col,ls=ls,lw=.7)
-            axv.set_title(r'$0\!\to\!%d$'%r1,fontsize=6,pad=3.5,loc='right')
+            axv.set_title(r'$0\!\to\!%d$'%r1,fontsize=fs['bias_title'],pad=3.5 if not big else 3,loc='right')
         else:
-            axv.axvline(0,color='.4',ls=':',lw=.7);axv.set_title(r'$V=0$',fontsize=7,pad=3.5)
-        axv.set(xlim=(-c['opes_barrier']-.3,bias_high),xlabel=r'$V_t(s)$');axv.set_xticks([-c['opes_barrier'],0]);axv.xaxis.label.set_size(7)
+            axv.axvline(0,color='.4',ls=':',lw=.7);axv.set_title(r'$V=0$',fontsize=fs['v_title'],pad=3.5 if not big else 3)
+        axv.set(xlim=(-c['opes_barrier']-.3,bias_high),xlabel=r'$V_t(s)$');axv.set_xticks([-c['opes_barrier'],0]);axv.xaxis.label.set_size(fs['xlabel'])
+        if big:
+            # Keep the end labels of the paths and bias axes apart: 1.0 ends at the paths axis, -12 starts at the bias axis.
+            axv.xaxis.labelpad=2;axv.get_xticklabels()[0].set_ha('left')
+            axp.get_xticklabels()[-1].set_ha('right')
         for ax,(a,b) in zip([axe,axl],windows):
             times=np.arange(a,b)
             if name=='opes':
@@ -125,22 +162,34 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12):
             ax.plot(times[display][central],values[display][central],'.',color=color,alpha=.75,ms=1.35 if ax is axe else 1.,zorder=5,rasterized=True)
             ax.set_xlim(a,b-1);ax.set_xticks([a,b-1])
             ax.get_xticklabels()[0].set_ha('left');ax.get_xticklabels()[-1].set_ha('right')
-        axe.set_ylabel(r'$s_L$',fontsize=8)
-        axe.set_title('Terminal samples',loc='left',fontsize=8,pad=5)
+        axe.set_ylabel(r'$s_L$',fontsize=fs['ylabel'])
         # A count is a descriptive property of the displayed history, including
         # repeated states after rejection. It is not an independent-sample count.
-        axe.text(.02,.97,r'$%d$ barrier samples'%early_hits,transform=axe.transAxes,va='top',fontsize=5.0)
-        fig.text(.465,.052,r'Monte Carlo round $t$',ha='center',fontsize=7)
-        for x in [.473,.487]:
-            fig.add_artist(plt.Line2D([x-.004,x+.004],[.141,.159],transform=fig.transFigure,color='black',lw=.65,clip_on=False))
+        if not big:
+            axe.set_title('Terminal samples',loc='left',fontsize=fs['title'],pad=5)
+            axe.text(.02,.97,r'$%d$ barrier samples'%early_hits,transform=axe.transAxes,va='top',fontsize=fs['annot'])
+            fig.text(.465,.052,r'Monte Carlo round $t$',ha='center',fontsize=7)
+            breaks=[(x,(.141,.159)) for x in [.473,.487]]
+        else:
+            axe.yaxis.labelpad=1
+            axe.set_title('Terminal samples',loc='left',fontsize=fs['title'],pad=3)
+            axe.text(.03,.985,r'$%d$ at barrier'%early_hits,transform=axe.transAxes,va='top',fontsize=fs['annot'])
+            x0=layout['early'][0];x1=layout['late'][0]+layout['late'][2];yb=layout['early'][1]+layout['early'][3]
+            fig.text((x0+x1)/2/Wp,1-layout['xlabel_y']/Hp,r'Monte Carlo round $t$',ha='center',va='baseline',fontsize=fs['xlabel'])
+            gap=(layout['early'][0]+layout['early'][2]+layout['late'][0])/2
+            breaks=[((gap+d)/Wp,(1-(yb+4)/Hp,1-(yb-4)/Hp)) for d in (-2.,2.)]
+        for x,(y0,y1) in breaks:
+            dx=.004 if not big else 1.6/Wp
+            fig.add_artist(plt.Line2D([x-dx,x+dx],[y0,y1],transform=fig.transFigure,color='black',lw=.65,clip_on=False))
         axh.axhspan(-.4,.4,facecolor='none',hatch='////',edgecolor='.85',lw=0,zorder=0)
         bins=np.arange(-limit,limit+.25,.5)
         den,_=np.histogram(early_values,bins=bins,density=True)
         axh.barh((bins[:-1]+bins[1:])/2,den,height=np.diff(bins),facecolor=tint(color,.22),edgecolor=tint(color,.6),lw=.35)
         den,_=np.histogram(late_values,bins=bins,density=True)
         axh.stairs(den,bins,orientation='horizontal',color=color,lw=.7)
-        axh.set(xlim=(0,.65),xlabel=r'$\widehat p(s_L)$');axh.set_xticks([.5]);axh.xaxis.label.set_size(7)
-        axh.set_title('Visits',fontsize=7,pad=5)
+        axh.set(xlim=(0,.65),xlabel=r'$\widehat p(s_L)$');axh.set_xticks([.5]);axh.xaxis.label.set_size(fs['xlabel'])
+        axh.set_title('Visits',fontsize=fs['small_title'],pad=5 if not big else 3)
+        if big:axh.xaxis.labelpad=2
         save(fig,name,figdir,out)
     ((metadata_dir or out)/'tps_opes_comparison.json').write_text(json.dumps(serial,indent=2)+'\n')
     return serial

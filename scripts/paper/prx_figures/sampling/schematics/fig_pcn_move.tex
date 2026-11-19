@@ -1,0 +1,147 @@
+% Figure 2A (top): the pCN shooting move in the standardized noise inputs.
+% Compile: pdflatex fig_pcn_move.tex (scripts/paper/prx_figures/sampling/redraw_sampling.py does this).
+% Print size: the 180 x 104 canvas is drawn at \dscale TeX pt per unit; every label is set at 10 pt or more, as large
+% as the caption, independent of \dscale. Line widths and markers are absolute.
+% Colors match scripts/toy_diffusion/palette.py: TPS #444444, proposal BLUE #2f6f9f.
+\documentclass[tikz,border=0pt]{standalone}
+\usepackage{bm}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing}
+\definecolor{cur}{HTML}{444444}
+\definecolor{new}{HTML}{2F6F9F}
+\definecolor{fresh}{HTML}{9ECAE1}
+\begin{document}
+\pgfmathsetmacro\dscale{1.25}
+\begin{tikzpicture}[x=\dscale pt,y=\dscale pt,font=\fontsize{10}{12}\selectfont,
+  axis/.style={-{Stealth[length=3pt,width=2.2pt]},line width=.4pt,black!70},
+  stem/.style={line width=.7pt,line cap=round},
+  ghost/.style={circle,draw=cur!55,fill=white,line width=.35pt,inner sep=0pt,minimum size=2.1pt}]
+\useasboundingbox (0,0) rectangle (180,104);
+\def\rhov{0.8}
+\pgfmathsetmacro\sq{sqrt(1-\rhov*\rhov)}
+\pgfmathsetmacro\th{acos(\rhov)}
+
+% ---- Left: one step's (xi_j, z_j) plane. The standard Gaussian is isotropic,
+% so the pCN update is a rotation by theta = arccos(rho) and leaves it invariant.
+\begin{scope}[shift={(30,54)}]
+  \def\u{13.5}
+  \shade[inner color=black!13,outer color=white] (0,0) circle (2.15*\u);
+  \foreach \r in {1,2} \draw[black!22,line width=.3pt] (0,0) circle (\r*\u);
+  \draw[axis] (-2.15*\u,0) -- (2.25*\u,0) node[right=-1pt,black] {$\xi_j$};
+  \draw[axis] (0,-2.15*\u) -- (0,2.25*\u) node[above=-1pt,black] {$z_j$};
+  \def\R{1.6}\def\phi{148}
+  \pgfmathsetmacro\phip{\phi-\th}
+  \coordinate (P) at (\phi:\R*\u);
+  \coordinate (Q) at (\phip:\R*\u);
+  \draw[cur!50,densely dotted,line width=.4pt] (P) -- (P|-0,0);
+  \draw[new!70,densely dotted,line width=.4pt] (Q) -- (Q|-0,0);
+  \draw[-{Stealth[length=3pt,width=2.4pt]},new,line width=.6pt]
+    (\phi-3:\R*\u) arc[start angle=\phi-3,end angle=\phip+4,radius=\R*\u];
+  \draw[black!45,line width=.3pt] (0,0) -- (P);
+  \draw[black!45,line width=.3pt] (0,0) -- (Q);
+  \draw[black!60,line width=.3pt] (\phip:.62*\u) arc[start angle=\phip,end angle=\phi,radius=.62*\u];
+  \node[black!80,inner sep=0pt] at ({(\phi+\phip)/2}:.95*\u) {$\theta$};
+  \fill[cur] (P) circle (1.5pt);
+  \fill[new] (Q) circle (1.5pt);
+  \draw[cur,line width=.6pt] (P|-0,0) ++(0,-1.8) -- ++(0,3.6);
+  \draw[new,line width=.6pt] (Q|-0,0) ++(0,-1.8) -- ++(0,3.6);
+  \node[cur,below=1.2pt,inner sep=0pt] at (P|-0,0) {$\xi_j$};
+  \node[new,below=1.2pt,inner sep=0pt] at (Q|-0,0) {$\xi'_j$};
+  \node[align=center,black!85,inner sep=0pt,font=\fontsize{10}{11}\selectfont] at (9,-2.72*\u)
+    {$\xi'_j=\rho\xi_j+\sqrt{1-\rho^2}z_j$\\[1.5pt]$\rho=\cos\theta$};
+\end{scope}
+
+% ---- Right, top: the move as a path in conformational space (oblique 3D view,
+% shadows on a floor plane). The path leaves the initial noise cloud x_0 and
+% denoises into a basin, with a mild jitter that fades as the noise level falls.
+% Proposals with rho -> 1 stay in a tube around the regenerated suffix that opens
+% at the shooting point k; smaller rho can leave it and reach another basin.
+\begin{scope}[shift={(92,0)}]
+  \def\uk{.42}
+  \tikzset{declare function={
+    w(\u)=max(0,(\u-\uk)/(1-\uk));
+    S(\u)=w(\u)^2*(3-2*w(\u));
+    rs(\v)=sin(deg(mod(\v,6.283185)));% radians, reduced before conversion to stay within TeX dimensions
+    jit(\u,\p)=.85*max(.001,1-\u)^1.6*(rs(83*\u+\p)+.6*rs(151*\u+2*\p)+.4*rs(277*\u+3*\p));
+    ox(\u)=66*\u;
+    oy(\u)=24*sin(165*\u)-3;
+    oz(\u)=12*tanh(4.5*(\u-.3));
+    ny(\u)=oy(\u)+9*S(\u);
+    nz(\u)=oz(\u)-25*S(\u);
+    tube(\u)=7*sin(140*w(\u));
+    PX(\x,\y)=\x+.42*\y;
+    PY(\y,\z)=64+\z+.38*\y;
+    blend(\u,\p)=jit(\u,0)*(1-S(\u))+jit(\u,\p)*S(\u);}}
+  \def\fl{-21}
+  % Floor plane and shadows give the depth cue.
+  \fill[black!3] ({PX(-4,-5)},{PY(-5,\fl)}) -- ({PX(72,-5)},{PY(-5,\fl)})
+     -- ({PX(72,26)},{PY(26,\fl)}) -- ({PX(-4,26)},{PY(26,\fl)}) -- cycle;
+  \draw[black!14,line width=.3pt] ({PX(-4,-5)},{PY(-5,\fl)}) -- ({PX(72,-5)},{PY(-5,\fl)})
+     -- ({PX(72,26)},{PY(26,\fl)}) -- ({PX(-4,26)},{PY(26,\fl)}) -- cycle;
+  \draw[black!16,line width=.7pt,line cap=round] plot[domain=0:1,samples=60,smooth,variable=\u]
+     ({PX(ox(\u),oy(\u))},{PY(oy(\u),\fl)});
+  \draw[new!18,line width=.7pt,line cap=round] plot[domain=\uk:1,samples=40,smooth,variable=\u]
+     ({PX(ox(\u),ny(\u))},{PY(ny(\u),\fl)});
+  % Drop lines from the path to its shadow.
+  \foreach \v in {0,\uk,1}
+    \draw[black!30,densely dotted,line width=.35pt] ({PX(ox(\v),oy(\v))},{PY(oy(\v),oz(\v))}) -- ({PX(ox(\v),oy(\v))},{PY(oy(\v),\fl)});
+  \draw[new!35,densely dotted,line width=.35pt] ({PX(66,ny(1))},{PY(ny(1),nz(1))}) -- ({PX(66,ny(1))},{PY(ny(1),\fl)});
+  % Basins of the two end states and the initial noise cloud.
+  \foreach \yy/\zz in {{oy(1)}/{oz(1)},{ny(1)}/{nz(1)}}
+     \shade[inner color=black!16,outer color=black!0] ({PX(66,\yy)},{PY(\yy,\zz)}) ellipse (7.5 and 5);
+  \shade[inner color=black!20,outer color=black!0] ({PX(0,oy(0))},{PY(oy(0),oz(0))}) circle (6.5);
+  % Proposal tube around the regenerated suffix (rho -> 1).
+  \fill[new,opacity=.11] plot[domain=\uk:1,samples=40,smooth,variable=\u]
+       ({PX(ox(\u),oy(\u))},{PY(oy(\u),oz(\u))+1.05*tube(\u)})
+    -- plot[domain=1:\uk,samples=40,smooth,variable=\u]
+       ({PX(ox(\u),oy(\u))},{PY(oy(\u),oz(\u))-1.05*tube(\u)}) -- cycle;
+  \foreach \v in {.56,.7,.84,1}{
+    \draw[new!45,line width=.3pt] plot[domain=0:360,samples=37,smooth,variable=\t]
+      ({PX(ox(\v),oy(\v))+.42*tube(\v)*cos(\t)},{PY(oy(\v),oz(\v))+tube(\v)*(sin(\t)+.38*cos(\t))});}
+  \foreach \ph/\c/\s in {1.3/-.55/.35,2.6/.5/-.4}{
+    \draw[new!60,line width=.4pt] plot[domain=\uk:1,samples=110,variable=\u]
+      ({PX(ox(\u),oy(\u)+\s*tube(\u))},{PY(oy(\u)+\s*tube(\u),oz(\u)+\c*tube(\u)+blend(\u,\ph))});}
+  % Current path X and the basin-changing proposal X'.
+  \draw[cur,line width=.75pt,line cap=round,line join=round] plot[domain=0:1,samples=140,variable=\u]
+      ({PX(ox(\u),oy(\u))},{PY(oy(\u),oz(\u)+jit(\u,0))});
+  \draw[new,line width=.75pt,line cap=round,line join=round] plot[domain=\uk:1,samples=110,variable=\u]
+      ({PX(ox(\u),ny(\u))},{PY(ny(\u),nz(\u)+blend(\u,4.1))});
+  \fill[cur] ({PX(66,oy(1))},{PY(oy(1),oz(1))}) circle (1.1pt);
+  \fill[new] ({PX(66,ny(1))},{PY(ny(1),nz(1))}) circle (1.1pt);
+  \fill[cur] ({PX(0,oy(0))},{PY(oy(0),oz(0)+jit(0,0))}) circle (1.1pt);
+  \node[circle,draw=black,fill=white,line width=.5pt,inner sep=0pt,minimum size=3.2pt]
+     (K) at ({PX(ox(\uk),oy(\uk))},{PY(oy(\uk),oz(\uk)+jit(\uk,0))}) {};
+  \node[anchor=south east,inner sep=1pt] at (K.north west) {$k$};
+  \node[cur,anchor=south,inner sep=1pt] at ({PX(0,oy(0))},{PY(oy(0),oz(0))+4.5}) {$\bm x_0$};
+  \node[cur,anchor=south,inner sep=1pt] at ({PX(66,oy(1))},{PY(oy(1),oz(1))+4}) {$\bm X$};
+  \node[new,anchor=west,inner sep=1pt] at ({PX(66,ny(1))+3},{PY(ny(1),nz(1))}) {$\bm X'$};
+  \node[new!80,anchor=south,inner sep=.5pt,font=\fontsize{10}{11}\selectfont]
+     at ({PX(ox(.72),oy(.72))},{PY(oy(.72),oz(.72))+1.05*tube(.72)+.5}) {$\rho\to1$};
+
+  % ---- Right, bottom: the standardized inputs along the steps: kept (gray),
+  % rotated (blue), current values of the rotated inputs (open circles).
+  \def\dx{8.4}\def\a{4.2}\def\k{5}\def\yP{17}
+  \pgfmathsetmacro\xk{(\k-.5)*\dx}
+  \pgfmathsetmacro\xa{.5*\dx}\pgfmathsetmacro\xb{9.5*\dx}
+  \fill[new!6] (\xk,8) rectangle (\xb,26);
+  \draw[black!35,dashed,line width=.4pt] (\xk,8) -- (\xk,26);
+  \draw[black!20,line width=.3pt] (\xa,\yP) -- (\xb,\yP);
+  \node[anchor=south,inner sep=.5pt,black!65,font=\fontsize{10}{11}\selectfont] at ({(\xa+\xk)/2},26) {kept};
+  \node[anchor=south,inner sep=.5pt,new,font=\fontsize{10}{11}\selectfont] at ({(\xk+\xb)/2},26) {regenerated};
+  \foreach \j/\x/\z in {1/0.7/0,2/-1.1/0,3/0.5/0,4/1.3/0,5/-0.9/1.6,6/0.6/-1.0,7/-1.2/0.9,8/0.4/1.3,9/1.0/-0.8}{
+    \pgfmathsetmacro\xx{\j*\dx}
+    \ifnum\j<\k
+      \draw[stem,cur] (\xx,\yP) -- ++(0,\x*\a);
+      \fill[cur] (\xx,\yP+\x*\a) circle (.9pt);
+    \else
+      \pgfmathsetmacro\xp{\rhov*\x+\sq*\z}
+      \draw[stem,new] (\xx,\yP) -- ++(0,\xp*\a);
+      \fill[new] (\xx,\yP+\xp*\a) circle (.9pt);
+      \node[ghost] at (\xx,\yP+\x*\a) {};
+    \fi}
+  \node[anchor=east,inner sep=1pt] at (\xa-.5,\yP) {$\bm\xi'$};
+  \node[anchor=north,inner sep=.5pt] at (\k*\dx,8) {$k$};
+  \node[anchor=north,inner sep=.5pt] at (9*\dx,8) {$L$};
+  \node[anchor=north,inner sep=.5pt] at (1*\dx,8) {$1$};
+\end{scope}
+\end{tikzpicture}
+\end{document}
