@@ -149,7 +149,7 @@ def main() -> None:
 
     def whole(stem: str, ref: str, obj: str, ligands: list[tuple[str, str, str]], moved, label: bool = True, grey: bool = True):
         """The whole kinase of a rare state (``obj``) with its ligands (label, selection, colour) as heavy sticks, and an
-        arrow for every ligand of ``moved`` ((selection, bow of the arrow), one or a list) from its place in state 1
+        arrow for every ligand of ``moved`` ((selection, bow of the arrow[, lift]), one or a list) from its place in state 1
         (``ref``), drawn there in grey unless ``grey`` is off (the exchanged state, where the other ligand has taken
         that place). Finished by the caller, so that all rows are cut to one frame and show the protein at one place and size."""
         moved = [moved] if isinstance(moved[0], str) else list(moved)
@@ -159,13 +159,19 @@ def main() -> None:
                 ins.anchor(f"zoombox{i}:{n_}", c)
         for lab, sel, _col in ligands:
             ins.anchor(f"lab:{lab}", rpi.centroid(f"{obj} and ({sel})"))
-        for q, (msel, bow) in enumerate(moved):
+        up = st.view_matrices(vw)[0][:, 1]  # the screen's upward direction, in model coordinates
+        for q, mv in enumerate(moved):
+            msel, bow, lift = mv[0], mv[1], (float(mv[2]) if len(mv) > 2 else 0.0)
             p1, p2 = rpi.centroid(f"{ref} and ({msel})"), rpi.centroid(f"{obj} and ({msel})")
             if q == 0 and len(moved) == 1:
                 ins.anchor("state1", p1)
                 ins.anchor("state2", p2)
             dist_ = float(np.linalg.norm(p2 - p1))
-            ins.arrow(p1, p2, scale=1.0, rad=float(bow), label=("" if not label else f"{dist_:.0f} Å" if dist_ >= 20 else f"{dist_:.1f} Å"))
+            # ``lift`` (A) moves the whole arrow up the screen: two arrows that exchange places then pass above and
+            # below the ligands in place of closing a ring on them (18 Nov 2026, the user: the two arrows of the
+            # exchange "overlap too much")
+            ins.arrow(p1 + lift * up, p2 + lift * up, scale=1.0, rad=float(bow),
+                      label=("" if not label else f"{dist_:.0f} Å" if dist_ >= 20 else f"{dist_:.1f} Å"))
         show_only(ref, obj)
         cmd.set_view(vw)
         # 17 Nov 2026 (the user: "the two ligands in the protein ... by their normal viz not this space filling one"): heavy
@@ -280,7 +286,7 @@ def main() -> None:
               # state 1 is not drawn under the one that holds it now: two molecules in one site is what the user read
               # as simultaneous occupancy.
               whole("p38ts_c_whole", "m0", "m1", [("4-FPP", LIG["fp"], "el:gold"), ("SB203580", LIG["sb"], "el:slate")],
-                    [(LIG["fp"], 0.62), (LIG["sb"], 0.62)], grey=False, label=False)]  # the distances are in the caption
+                    [(LIG["fp"], 0.42, 6.0), (LIG["sb"], 0.42, -6.0)], grey=False, label=False)]  # the distances are in the caption
     crops = [st.crop_box(png, pad=16) for _ins, png in wholes]
     common = (min(c[0] for c in crops), min(c[1] for c in crops), max(c[2] for c in crops), max(c[3] for c in crops))
     for ins, png in wholes:

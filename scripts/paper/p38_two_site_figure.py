@@ -43,8 +43,9 @@ FS_MARK = 7.0  # the marks of the landscapes (9.5 pt in print; 5.4 pt on the 6.7
 FS_LETTER = 11.0 / ZOOM  # panel letters: 11 pt in print, as in every figure
 K = FS_PANEL / 8.5  # the block of structures against its 6.75-in version: the frames shrink with their text
 HB = 1.12 * K  # height of a row of structures
-GAP = 0.27  # between two rows: the pocket names under one, the ligand names over the next
-Y_P, HP = 0.36, 0.74  # the profiles of (C): bottom and height
+GAP = 0.24  # between two rows: the pocket names under one, the ligand names over the next (0.27 until 18 Nov 2026)
+# the profiles of (C): bottom and height (0.74 until 18 Nov 2026; the user: "IF you can make the figure slightly shorter")
+Y_P, HP = 0.36, 0.60
 Y_C = Y_P + HP + 0.31  # bottom of the row of state 3 of B
 Y_B = Y_C + HB + GAP  # bottom of the row of state 2 of B
 Y_A = Y_B + HB + GAP  # bottom of row A
@@ -176,13 +177,15 @@ def structure_row(fig, r: str, y0: float, whole_labels: list, rows_atp, rows_lip
         bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
         by0, by1 = min(c[1] for c in cs), max(c[1] for c in cs)
         ax_w.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False, ec=INK, lw=0.6, ls=(0, (3, 2)), clip_on=False, zorder=20))
-        if i == 1:
-            # the length of the arrow of the whole view stood beside the arrow's head, across this dashed frame and
-            # against the mark of state 2: it is set over the frame, at its right end (18 Nov 2026)
+        if i == 0:
+            # the length of the arrow of the whole view stood beside the arrow's head, across the dashed frame of the
+            # lipid pocket and against the mark of state 2; over that frame's right end it lay on the line to the
+            # ATP-site close-up. It is set over the frame of the ATP site, at its left end, above the arrow's tail and
+            # clear of every line (18 Nov 2026)
             for tx in ax_w.texts:
                 if "Å" in tx.get_text():
-                    tx.set_position((bx1 - 0.01 * wj["size"][0], by0 - 0.015 * wj["size"][1]))
-                    tx.set_ha("right")
+                    tx.set_position((bx0 + 0.01 * wj["size"][0], by0 - 0.015 * wj["size"][1]))
+                    tx.set_ha("left")
                     tx.set_va("bottom")
         for (qx, qy), (fx, fy) in (((bx1, by0), (0, 1)), ((bx1, by1), (0, 0))):
             fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=ax_w.transData, xyB=(fx, fy), coordsB=zax.transAxes, color=INK, lw=0.4, alpha=0.8, zorder=19))

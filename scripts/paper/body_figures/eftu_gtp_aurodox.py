@@ -13,7 +13,8 @@ canvas at \\textwidth) prints its ticks at 9.8 pt, its axis labels at 10.8 pt an
   width it would have to be 7.7 in or lower to leave its long caption room on the page, and it needs 8.4 in; the
   canvas keeps its width and the font table is raised by 1 / 0.9 (``GTP_FS``) for the same printed sizes as the
   other figures.
-* ``fig_cell_eftu_aurodox.pdf``     Figure 12, path 1 of the aurodox pose plane, at \\textwidth (print scale 1.0).
+* ``fig_cell_eftu_aurodox.pdf``     Figure 12, path 1 of the aurodox pose plane, at \\textwidth (print scale 1.0);
+  drawn by ``eftu_aurodox_path1`` (``--only aurodox`` here calls it).
 * ``fig_cell_eftu_aurodox_branches.pdf``  Figure 13, its paths 2-5, at \\textwidth.
 
 The compositions are those of ``eftu_context_figures.fig_gtp_branch``, ``fig_aurodox`` and ``fig_aurodox_branches``;
@@ -197,41 +198,13 @@ def fig_aurodox_branches(out: Path) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------ Figure 12
-AURODOX_ROW = 2.56  # in, the landscape and the two profiles of path 1
-AURODOX_LEFT = 0.60  # in, the landscape's left edge: its y label takes two lines
-AURODOX_LW = 1.84  # in, the landscape
-AURODOX_PX = 3.12  # in, the left edge of the two profiles
-AURODOX_PW = 1.40  # in, the width of each
-AURODOX_HEAD_H = 0.42  # in, the band of a structure's mark and its value on two lines
-
-
 def fig_aurodox(out: Path) -> Path:
-    """Path 1 of the aurodox pose plane. Against ``eftu_context_figures``: the values over the structures on two lines
-    (a transition state's value with its two heights does not fit one line at full size), the landscape a little
-    narrower so that the x label of the right profile ends inside the page, and the line that names the string at
-    full size."""
-    import matplotlib.pyplot as plt
+    """Path 1 of the aurodox pose plane: drawn by ``eftu_aurodox_path1`` since 18 Nov 2026 (heavier paths with the
+    transition states beside them, the profile over the dragged energy, the structures in three rows seen down the
+    hinge axis with their turns marked)."""
+    from scripts.paper.body_figures import eftu_aurodox_path1
 
-    C, CF = _modules()
-    s = SCALE["aurodox"]
-    t = "aurodox-antibiotic"
-    strip_kw = dict(only_keys=X.AURODOX_PATH1, h=X.AURODOX_STRIP + (AURODOX_HEAD_H - 0.27), stems=X.AURODOX_STEMS, ordered=True,
-                    rows=2, values=X.AURODOX_VALUES, two_line=True, head_h=AURODOX_HEAD_H)
-    probe = CF.begin(4.0)
-    strip_h = C.draw_strip(probe, t, y0=0.0, **strip_kw) + 0.08
-    plt.close(probe)
-    H = X.HEAD_H + AURODOX_ROW + X.HEAD_H + strip_h
-    fig = CF.begin(H)
-    for letter, y_top, text in (("A", H, X.HEAD[t]), ("B", strip_h + X.HEAD_H, X.AURODOX_B_HEAD)):
-        fig.text(0.02 / CF.W, (y_top - 0.03) / H, letter, fontproperties=C.bold(C.FS["title"]), ha="left", va="top")
-        fig.text(0.30 / CF.W, (y_top - 0.045) / H, text, fontsize=C.FS["title"] - 1, ha="left", va="top")
-    n0 = len(fig.axes)
-    with _layout(L_W=AURODOX_LW, L_LEFT=AURODOX_LEFT):
-        C.draw_row(fig, t, y0=strip_h + X.HEAD_H, title=None, h=AURODOX_ROW, only_keys=[], profile_path=0, p_x=AURODOX_PX,
-                   p_w=AURODOX_PW, profile_row=True, skip_marks=X.AURODOX_SKIP, add_marks=X.AURODOX_SADDLES)
-    _refit_profiles(fig, fig.axes[n0:], s)
-    C.draw_strip(fig, t, y0=0.04, **strip_kw)
-    return _save(fig, "eftu_aurodox", out, s)
+    return eftu_aurodox_path1.fig_aurodox(out)
 
 
 def _curve(ax) -> tuple:
