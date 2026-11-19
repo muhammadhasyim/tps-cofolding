@@ -1,15 +1,13 @@
 #!/usr/bin/env python
-"""Figure 1 of the paper (``fig_framework.pdf``) re-laid out so every label prints at least at the caption size.
+"""Figure 1 of the paper (``fig_framework.pdf``), compact, with every label at least at the caption size.
 
-The caption is ``\\small`` in a 10-pt document (9 pt). This builder draws the same six panels as
-``fig1_realdata.py`` (whose data stages and constants it imports, unchanged) at the house sizes of the other Results
-figures: tick labels 9.7 pt, axis labels 10.5 pt, annotations, legends, structure labels and panel titles 10 pt,
-panel letters 11 pt bold. The figure is 6.75 in wide (``\\textwidth``) and prints at scale 1.0, in four rows:
+The caption is ``\\small`` in a 10-pt document (9 pt). This builder draws the six panels of ``fig1_realdata.py``
+(whose data stages and constants it imports, unchanged) on 6.75 in x 4.45 in (half the text height), printed at
+scale 1.0: tick labels 9 pt, axis labels, annotations and titles 9.5 pt, panel letters 10.5 pt bold. Three rows:
 
-    A shooting move | B path sampling with OPES
-    C replica exchange | D trade-off
-    E case studies (three targets, surface + structure each)
-    F against experiment and training data (structures + three plots)
+    A shooting move | B replica exchange
+    C path sampling with OPES | D against experiment and training data (three plots)
+    E case studies (three targets, surface + structure each) | F trade-off (with the method key)
 
     PYTHONPATH=src:. python -m scripts.paper.fig1_framework_big plot --out <dir>
 """
@@ -27,10 +25,10 @@ from scripts.paper.fig1_realdata import (  # noqa: F401  (data and constants of 
 )
 
 FW = 6.75
-TK, LB, AN, TT, LT = 9.7, 10.5, 10.0, 10.0, 11.0  # tick, axis label, annotation, title, panel letter (pt)
-#: tops of the four rows (inches from the top of the figure) and the figure height
-ROW = (0.0, 2.15, 3.93, 5.55)
-FH = 7.25
+TK, LB, AN, TT, LT = 9.0, 9.5, 9.5, 9.5, 10.5  # tick, axis label, annotation, title, panel letter (pt)
+#: tops of the three rows (inches from the top of the figure) and the figure height
+ROW = (0.0, 1.45, 3.0)
+FH = 4.45
 #: the motion each case's basin change captures, printed under its structure
 MOTION = {"chignolin": "C-strand\nfrays", "mek1": "amine\nturns 54°", "cryptic": "domain I\nswings"}
 
@@ -65,12 +63,13 @@ def plot(out: Path) -> None:
         """Figure text at ``x`` in from the left, ``top`` in from the top."""
         return fig.text(x / FW, (FH - top) / FH, s, **kw)
 
-    def head(x, top, letter, title):
-        ftext(x, top + 0.17, letter, va="baseline", fontproperties=BOLD, color="black")
-        ftext(x + 0.2, top + 0.17, title, fontsize=TT, va="baseline", color=ink)
+    def head(x, top, letter, title=""):
+        ftext(x, top + 0.15, letter, va="baseline", fontproperties=BOLD, color="black")
+        if title:
+            ftext(x + 0.18, top + 0.15, title, fontsize=TT, va="baseline", color=ink)
 
-    def tidy(ax, xl="", yl="", xpad=1.5, ypad=2.0):
-        ax.tick_params(labelsize=TK, length=2.5, pad=1.5, width=0.6)
+    def tidy(ax, xl="", yl="", xpad=1.0, ypad=1.0):
+        ax.tick_params(labelsize=TK, length=2.2, pad=1.2, width=0.6)
         ax.tick_params(which="minor", length=0)
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
@@ -79,15 +78,14 @@ def plot(out: Path) -> None:
         if yl:
             ax.set_ylabel(yl, fontsize=LB, labelpad=ypad)
 
-    def leader(ax_from, xy, x_to, top_to, col):
-        a = fig.transFigure.inverted().transform(ax_from.transData.transform(xy))
-        fig.add_artist(Line2D([a[0], x_to / FW], [a[1], (FH - top_to) / FH], color=col, lw=0.5, ls=(0, (2.5, 1.5))))
-
     def show_render(ax_, name):
-        f = RENDERS / f"{name}.png"
-        ax_.imshow(plt.imread(f))
+        ax_.imshow(plt.imread(RENDERS / f"{name}.png"))
         ax_.set_aspect("equal", adjustable="box")
         ax_.axis("off")
+
+    def bands(ax, vertical=True):
+        for lo, hi, col in BANDS:
+            (ax.axvspan if vertical else ax.axhspan)(lo, hi, color=col, lw=0, zorder=0)
 
     # ================================================================== A  a shooting move
     R = ROW[0]
@@ -101,20 +99,21 @@ def plot(out: Path) -> None:
         pass
     cols = json.loads((RENDERS / "renders.json").read_text())["cols"]
     moves = [("middle", "accept"), ("early", "reject")]  # the later shoot first, so no branch crosses a frame
-    LW_ = 0.72                      # label column
-    cw_ = (3.36 - LW_) / len(cols)  # column pitch
-    bw, rh = cw_ - 0.1, 0.37        # frame size; the gap carries the step arrow
-    rows_y = [R + 0.47, R + 0.96, R + 1.53]
+    AW = 2.6                        # width of panel A
+    LW_ = 0.5                       # label column
+    cw_ = (AW - LW_) / len(cols)    # column pitch
+    bw, rh = cw_ - 0.09, 0.26       # frame size; the gap carries the step arrow
+    rows_y = [R + 0.35, R + 0.63, R + 1.05]
 
     def box(col, row):
         return ax_at(LW_ + col * cw_, rows_y[row], bw, rh)
 
-    def squiggle(pts, col, amp=0.009, wl=0.026, lw=0.7):
+    def squiggle(pts, col, amp=0.007, wl=0.022, lw=0.6):
         """A wavy arrow along the polyline ``pts`` (inches from the left and from the top), with a head at the end."""
         pts = np.asarray(pts, float) * [1, -1] + [0, FH]
         seg = np.diff(pts, axis=0)
         lens = np.hypot(*seg.T)
-        s_ = np.linspace(0.0, lens.sum() - 0.03, max(int(lens.sum() / 0.002), 20))
+        s_ = np.linspace(0.0, lens.sum() - 0.026, max(int(lens.sum() / 0.002), 20))
         cum = np.concatenate([[0], np.cumsum(lens)])
         i = np.clip(np.searchsorted(cum, s_, side="right") - 1, 0, len(seg) - 1)
         u = seg[i] / lens[i, None]
@@ -124,20 +123,20 @@ def plot(out: Path) -> None:
         fig.add_artist(Line2D(xy[:, 0] / FW, xy[:, 1] / FH, color=col, lw=lw, solid_capstyle="round"))
         tip, ue = pts[-1], seg[-1] / lens[-1]
         nrm = np.array([-ue[1], ue[0]])
-        hd = np.array([tip, tip - 0.036 * ue + 0.015 * nrm, tip - 0.036 * ue - 0.015 * nrm])
+        hd = np.array([tip, tip - 0.03 * ue + 0.013 * nrm, tip - 0.03 * ue - 0.013 * nrm])
         fig.add_artist(plt.Polygon(hd / [FW, FH], closed=True, color=col, lw=0, transform=fig.transFigure))
 
     def step_arrows(row, c_from):
         y = rows_y[row] + rh / 2
         for c in range(c_from, len(cols) - 1):
-            squiggle([(LW_ + c * cw_ + bw + 0.01, y), (LW_ + (c + 1) * cw_ - 0.008, y)], muted)
+            squiggle([(LW_ + c * cw_ + bw + 0.008, y), (LW_ + (c + 1) * cw_ - 0.006, y)], muted)
 
     for c, k in enumerate(cols):
         show_render(box(c, 0), f"A_path_{k}")
         lab = r"$\mathbf{x}_0$" if k == 0 else (r"$\mathbf{x}_L$" if k == cols[-1] else rf"$\mathbf{{x}}_{{{k}}}$")
-        ftext(LW_ + c * cw_ + bw / 2, R + 0.43, lab, fontsize=AN, ha="center", va="baseline")
+        ftext(LW_ + c * cw_ + bw / 2, R + 0.315, lab, fontsize=AN, ha="center", va="baseline")
     step_arrows(0, 0)
-    ftext(0.02, rows_y[0] + rh / 2, "path", fontsize=AN, color=ink, va="center")
+    ftext(0.0, rows_y[0] + rh / 2, "path", fontsize=AN, color=ink, va="center")
     for r, (name, verdict) in enumerate(moves, start=1):
         k = int(Z[f"{name}_k"])
         c0 = cols.index(k)
@@ -145,116 +144,63 @@ def plot(out: Path) -> None:
             show_render(box(c, r), f"A_{name}_{cols[c]}")
         xa_ = LW_ + c0 * cw_ + bw / 2
         yb_ = rows_y[r] + rh / 2
-        squiggle([(xa_, rows_y[0] + rh + 0.01), (xa_, yb_), (LW_ + (c0 + 1) * cw_ - 0.008, yb_)], DOM_I, lw=0.8)
+        squiggle([(xa_, rows_y[0] + rh + 0.01), (xa_, yb_), (LW_ + (c0 + 1) * cw_ - 0.006, yb_)], DOM_I, lw=0.7)
         step_arrows(r, c0 + 1)
-        ftext(0.02, yb_, f"shoot\n$k$ = {k}", fontsize=AN, color=DOM_I, va="center", linespacing=1.0)
+        ftext(0.0, yb_, f"shoot\n$k$ = {k}", fontsize=AN, color=DOM_I, va="center", linespacing=1.0)
         dv = float(Z[f"{name}_V_new_kT"] - Z[f"{name}_V_old_kT"])
         col_ = "#1f9d63" if verdict == "accept" else "#b8452c"
-        ftext(LW_ + (len(cols) - 1) * cw_ + bw, rows_y[r] + rh + 0.03,
-              f"$\\Delta V$ = {dv:+.1f}".replace("-", "−") + f", {verdict}", fontsize=AN, color=col_,
-              ha="right", va="top")
-
-    # ================================================================== B  path sampling with OPES
-    xB = 3.52
-    head(xB, R, "B", "Path sampling with OPES")
-    C = np.load(DATA / "chain.npz")
-    steps, cv, rounds = C["steps"], C["cv"].astype(float), C["rounds"]
-    tx, tw, ttop, th_ = xB + 0.5, 1.2, R + 0.86, 0.72
-    ax = ax_at(tx, ttop, tw, th_)
-    ax.plot(steps, cv[:, CV_X] * 10.0, color=ink, lw=0.4)
-    for lo, hi, col in BANDS:
-        ax.axhspan(lo, hi, color=col, lw=0, zorder=0)
-    pts = [(r_, cv[steps == r_][0, CV_X] * 10.0) for r_ in rounds]
-    ax.scatter(*zip(*pts), s=16, color=DOM_I, zorder=3, lw=0)
-    ax.set_xlim(0, steps[-1])
-    ax.set_xticks([0, 3000, 6000])
-    ax.set_ylim(0, 18)
-    ax.set_yticks([0, 8, 16])
-    tidy(ax, "MC round", "pocket\nRMSD (Å)")
-    ax.yaxis.label.set_linespacing(1.0)
-    for i, (r_, yv) in enumerate(pts):
-        cx = tx + tw * (0.17 + 0.33 * i)
-        a2 = ax_at(cx - 0.2, R + 0.29, 0.4, 0.46)
-        show_render(a2, f"B_state_{i}")
-        leader(ax, (r_, yv), cx, R + 0.75, DOM_I)
-    U = np.load(DATA / "buildup.npz")
-    x, fv, rr, vv = U["x"] * 10, U["f"], U["rounds"], U["v"]
-    show = [i for i, r_ in enumerate(rr) if int(r_) in (150, 325, 975, 1500, 3575) or i == len(rr) - 1]
-    bx0 = xB + 2.0
-    ax = ax_at(bx0, R + 0.32, FW - bx0 - 0.03, ttop + th_ - R - 0.32)
-    for lo, hi, col in BANDS:
-        ax.axvspan(lo, hi, color=col, lw=0, zorder=0)
-    tcm = LinearSegmentedColormap.from_list("t", ["#e2c98f", "#b07a22", "#4f3209"])
-    for j, i in enumerate(show):
-        ax.plot(x, fv + vv[i], color=tcm(j / (len(show) - 1)), lw=0.9)
-    ax.plot(x, fv, color=ink, lw=1.3)
-    i0 = int(np.argmin(np.abs(x - 3.0)))
-    ax.annotate("", xy=(x[i0], (fv + vv[show[-1]])[i0] - 1.0), xytext=(x[i0], fv[i0] + 0.8),
-                arrowprops=dict(arrowstyle="-|>", color=tcm(0.75), lw=1.0, mutation_scale=8))
-    ax.text(0.4, 36.0, "deposit $V_t$", fontsize=AN, color=tcm(0.75), va="top", ha="left")
-    at = int(np.argmin(np.abs(x - 11.0)))
-    ax.text(x[at], fv[at] - 2.0, r"$F_\theta$", fontsize=AN, color=ink, va="top", ha="center")
-    ax.text(0.98, 0.985, r"$F_\theta+V_t$", transform=ax.transAxes, fontsize=AN, color=tcm(1.0), va="top", ha="right")
-    ax.text(0.98, 0.03, f"{int(rr[show[0]])} → {int(rr[show[-1]]):,}", transform=ax.transAxes,
-            fontsize=AN, color=tcm(0.55), ha="right", va="bottom")
-    ax.set_xlim(0, 16.5)
-    ax.set_ylim(0, 37)
-    ax.set_xticks([0, 8, 16])
-    ax.set_yticks([0, 10, 20, 30])
-    tidy(ax, "pocket RMSD (Å)")
+        ftext(AW, rows_y[r] + rh + 0.005, f"$\\Delta V$ = {dv:+.1f}".replace("-", "−") + f", {verdict}",
+              fontsize=AN, color=col_, ha="right", va="top")
 
     # ================================================================== C  replica exchange
-    R = ROW[1]
-    head(0.0, R, "C", "Replica exchange")
+    xC = 2.78
+    head(xC, R, "B", "Replica exchange")
     L = np.load(DATA / "ladder.npz")
     gam, sacc, nwalk = L["gamma"], L["swap_acc"], L["walkers"]
-    lx, lw_ = 0.0, 1.3
-    al = ax_at(lx, R + 0.3, lw_, 1.3)
+    al = ax_at(xC, R + 0.2, 1.02, 1.22)
     al.axis("off")
     al.set_xlim(0, 1)
-    al.set_ylim(-1.5, 6.5)
-    r0, r1 = 0.36, 0.7
+    al.set_ylim(-1.6, 6.7)
+    r0, r1 = 0.38, 0.62
     for y, rung in ((0, 0), (1, 1), (2, 2), (4, len(gam) - 2), (5, len(gam) - 1)):
-        al.plot([r0, r1], [y, y], color=ink, lw=0.9)
-        n = int(min(nwalk[rung], 7))
-        al.scatter(np.linspace(r0 + 0.03, r1 - 0.03, n) if n > 1 else [0.5 * (r0 + r1)], [y + 0.22] * n, s=8,
+        al.plot([r0, r1], [y, y], color=ink, lw=0.8)
+        n = int(min(nwalk[rung], 5))
+        al.scatter(np.linspace(r0 + 0.03, r1 - 0.03, n) if n > 1 else [0.5 * (r0 + r1)], [y + 0.25] * n, s=5,
                    color=DOM_I, lw=0, zorder=3)
         if y in (0, 1, 4):
-            al.annotate("", xy=(r1 + 0.07, y + 0.9), xytext=(r1 + 0.07, y + 0.1),
-                        arrowprops=dict(arrowstyle="<->", color=DOM_REST, lw=0.8, mutation_scale=6,
+            al.annotate("", xy=(r1 + 0.06, y + 0.9), xytext=(r1 + 0.06, y + 0.1),
+                        arrowprops=dict(arrowstyle="<->", color=DOM_REST, lw=0.7, mutation_scale=5,
                                         shrinkA=0, shrinkB=0))
-    al.scatter([0.5 * (r0 + r1)] * 3, [2.7, 3.0, 3.3], s=2.5, color=muted, lw=0)
+    al.scatter([0.5 * (r0 + r1)] * 3, [2.7, 3.0, 3.3], s=2, color=muted, lw=0)
     al.text(r0 - 0.04, 0, "γ = 1", fontsize=AN, color=ink, ha="right", va="center")
     al.text(r0 - 0.04, 5, f"{gam[-1]:.1f}", fontsize=AN, color=ink, ha="right", va="center")
-    al.text(0.5 * (r0 + r1), -1.1, "the model", fontsize=AN, color=muted, ha="center", va="center")
-    al.text(0.5 * (r0 + r1), 6.1, f"{len(gam)} replicas", fontsize=AN, color=muted, ha="center", va="center")
-    al.text(r1 + 0.12, 1.0, f"swap\n{np.median(sacc):.2f}", fontsize=AN, color=DOM_REST, va="center",
+    al.text(0.5 * (r0 + r1), -1.15, "the model", fontsize=AN, color=muted, ha="center", va="center")
+    al.text(0.5 * (r0 + r1), 6.2, f"{len(gam)} replicas", fontsize=AN, color=muted, ha="center", va="center")
+    al.text(r1 + 0.11, 1.0, f"swap\n{np.median(sacc):.2f}", fontsize=AN, color=DOM_REST, va="center",
             linespacing=1.0)
     V = np.load(DATA / "visits.npz")
     exv = V["ex"] * 10
     xcv = 0.5 * (exv[1:] + exv[:-1])
-    ptop, ph = R + 0.5, 0.86
-    px, pw = 1.86, 0.9
+    ptop, ph = R + 0.27, 0.72
+    px, pw = xC + 1.5, 0.95
     ax = ax_at(px, ptop, pw, ph)
-    for lo, hi, col in BANDS:
-        ax.axvspan(lo, hi, color=col, lw=0, zorder=0)
+    bands(ax)
     for m, ls_ in (("iid", "-"), ("opes_explore", (0, (2.6, 1.6))), ("composite_explore", "-")):
         h = V[f"h_{m}"] / float(V[f"n_{m}"])
-        ax.semilogy(xcv, np.where(h > 0, h, np.nan), color=MCOL[m], lw=1.0, ls=ls_)
+        ax.semilogy(xcv, np.where(h > 0, h, np.nan), color=MCOL[m], lw=0.9, ls=ls_)
     ax.set_xlim(0, 16.5)
     ax.set_ylim(1e-6, 0.3)
     ax.set_yticks([1e-5, 1e-3, 1e-1])
     ax.set_xticks([0, 8, 16])
-    tidy(ax, "pocket RMSD (Å)", "samples", ypad=1.0)
+    tidy(ax, "", "samples")
     # the key, on the heading line
-    for xk, (lab_, m_) in zip((1.5, 2.13, 3.2), (("i.i.d.", "iid"), ("replica exch.", "composite_explore"),
+    for xk, (lab_, m_) in zip((4.25, 4.83, 5.85), (("i.i.d.", "iid"), ("replica exch.", "composite_explore"),
                                                     ("OPES only", "opes_explore"))):
-        ftext(xk, R + 0.4, ("– – " if m_ == "opes_explore" else "— ") + lab_, fontsize=AN, color=MCOL[m_],
+        ftext(xk, R + 0.15, ("– – " if m_ == "opes_explore" else "— ") + lab_, fontsize=AN, color=MCOL[m_],
               va="baseline")
-    fx = px + pw + 0.4
-    ax = ax_at(fx, ptop, pw, ph)
-    for lo, hi, col in BANDS:
-        ax.axvspan(lo, hi, color=col, lw=0, zorder=0)
+    fx = px + pw + 0.36
+    ax2 = ax_at(fx, ptop, FW - fx - 0.03, ph)
+    bands(ax2)
     F = np.load(DATA / "fes.npz")
     xcf = 0.5 * (F["gx"][1:] + F["gx"][:-1]) * 10
 
@@ -264,56 +210,23 @@ def plot(out: Path) -> None:
             f1 = -np.log(p_)
         return f1 - np.nanmin(f1[np.isfinite(f1)])
 
-    ax.plot(xcf, marginal(F["f_iid"]), color=MCOL["iid"], lw=1.0, zorder=3)
+    ax2.plot(xcf, marginal(F["f_iid"]), color=MCOL["iid"], lw=0.9, zorder=3)
     f_rw, col_rw = marginal(np.load(DATA / "fes_ladder.npz")["f"]), MCOL["composite_explore"]
-    ax.plot(xcf, f_rw, color=col_rw, lw=1.0, zorder=2)
-    ax.text(0.6, 27.5, "MBAR", fontsize=AN, color=col_rw, ha="left", va="top")
-    ax.set_xlim(0, 16.5)
-    ax.set_ylim(0, 28)
-    ax.set_xticks([0, 8, 16])
-    ax.set_yticks([0, 10, 20])
-    tidy(ax, "pocket RMSD (Å)", r"$F_\theta$", ypad=1.0)
-
-    # ================================================================== D  the trade-off (schematic)
-    xD = 4.25
-    head(xD, R, "D", "The trade-off")
-    dx0 = 4.47
-    ax = ax_at(dx0, R + 0.33, FW - dx0 - 0.08, 1.17)
-    th = np.linspace(0.0, np.pi / 2, 200)
-    ax.plot(0.78 * np.cos(th), 0.78 * np.sin(th), color=grey, lw=1.0, zorder=1)
-    th = np.linspace(0.62, np.pi / 2, 160)  # the moved front, drawn where the labels leave room
-    ax.plot(1.03 * np.cos(th), 1.03 * np.sin(th), color="#c9ccc5", lw=1.0, ls=(0, (3.0, 2.0)), zorder=1)
-    ta = 0.95
-    ax.annotate("", xy=(1.01 * np.cos(ta), 1.01 * np.sin(ta)), xytext=(0.82 * np.cos(ta), 0.82 * np.sin(ta)),
-                arrowprops=dict(arrowstyle="-|>", color=muted, lw=0.8, mutation_scale=7))
-    ax.text(0.66, 0.87, "more compute,\nbetter CVs", fontsize=AN,
-            color=muted, va="bottom", ha="left", linespacing=1.0)
-    #: where each method sits on the trade-off, in the order of the measured medians over the eight targets
-    spots = {"iid": (1.42, 0.78, (3, 3), "left", "bottom"), "opes_metad": (0.70, 0.78, (-3, -2), "right", "top"),
-             "composite_metad": (0.45, 0.66, (-3, -2), "right", "top"),
-             "opes_explore": (0.34, 0.78, (5, 0), "left", "center"),
-             "composite_explore": (0.14, 0.72, (9, 0), "left", "center")}
-    for m, (t_, r_, off, ha_, va_) in spots.items():
-        q = (r_ * np.cos(t_), r_ * np.sin(t_))
-        ax.scatter(*q, s=42, color=MCOL[m], edgecolor="white", lw=0.6, zorder=3)
-        ax.annotate(MNAME[m].replace("Composite", "Comp."), q, xytext=off, textcoords="offset points",
-                    fontsize=AN, color=MCOL[m], ha=ha_, va=va_)
-    ax.set_xlim(0, 1.33)
-    ax.set_ylim(0, 1.15)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    for xy in ((1.33, 0), (0, 1.15)):
-        ax.annotate("", xy=xy, xytext=(0, 0), annotation_clip=False,
-                    arrowprops=dict(arrowstyle="-|>", color=ink, lw=0.6, mutation_scale=7))
-    ax.set_xlabel("exploration", fontsize=LB, labelpad=2.0)
-    ax.set_ylabel("exploitation", fontsize=LB, labelpad=2.5)
+    ax2.plot(xcf, f_rw, color=col_rw, lw=0.9, zorder=2)
+    ax2.text(0.6, 27.5, "MBAR", fontsize=AN, color=col_rw, ha="left", va="top")
+    ax2.set_xlim(0, 16.5)
+    ax2.set_ylim(0, 28)
+    ax2.set_xticks([0, 8, 16])
+    ax2.set_yticks([0, 10, 20])
+    tidy(ax2, "", r"$F_\theta$")
+    # one x label for the two plots
+    ftext(0.5 * (px + FW - 0.03), ptop + ph + 0.36, "pocket RMSD (Å)", fontsize=LB, color="black", ha="center",
+          va="baseline")
 
     # ================================================================== E  case studies
     R = ROW[2]
-    head(0.0, R, "E", "Case studies")
-    cw = FW / 3
+    head(0.0, R, "E")
+    cw = 1.585
 
     def mark_xy(P_, B, key):
         if not isinstance(key, str):
@@ -331,13 +244,14 @@ def plot(out: Path) -> None:
         nn = ptp.notes(at[1])
         return (nn[at[2]], nn[at[3]])
 
-    ticks = {"chignolin": ([5, 7], [2, 5, 8]), "mek1": ([0.5, 1.0], [0.7, 0.9]), "cryptic": ([0, 5, 10], [20, 22, 24])}
+    ticks = {"chignolin": ([5, 7], [2, 5, 8]), "mek1": ([0.5, 1.0], [0.7, 0.9]), "cryptic": ([0, 10], [22, 24])}
     for j, (t, title, key, (xl, yl)) in enumerate(CASES):
         P_ = ptp.PANELS[t]
         x0 = j * cw
-        sx0, sw, stop, sh = x0 + 0.56, 0.88, R + 0.32, 0.9   # surface
-        ix0, iw = sx0 + sw + 0.1, x0 + cw - (sx0 + sw + 0.1) - 0.04  # structure
-        ftext(ix0 + iw / 2, R + 0.17, title, fontsize=TT, ha="center", va="baseline", color=ink)
+        sx0, sw, stop, sh = x0 + 0.43, 0.6, R + 0.22, 0.68   # surface
+        ix0 = sx0 + sw + 0.03
+        iw = x0 + cw - ix0 - 0.02                            # structure
+        ftext(0.5 * (sx0 + ix0 + iw), R + 0.15, title, fontsize=TT, ha="center", va="baseline", color=ink)
         spec = P_["insets"][key]
         B = json.loads((ptp.BFES / f"{t}.json").read_text())
         d_ins = json.loads((INSETS / f"{spec['stem']}.json").read_text())
@@ -346,7 +260,7 @@ def plot(out: Path) -> None:
             img = plt.imread(SADDLES / "renders" / CASE_INSET_RENDER[t])
             d_ins = {"arrows": []}
         ih, iw_px = img.shape[:2]
-        ai = ax_at(ix0, R + 0.3, iw, 0.78)
+        ai = ax_at(ix0, R + 0.22, iw, 0.68)
         ai.imshow(img)
         ai.set_xlim(0, iw_px)
         ai.set_ylim(ih, 0)
@@ -363,11 +277,9 @@ def plot(out: Path) -> None:
                 rad = 0.9
             else:
                 rad = float(arw.get("rad", 0.0))
-            ai.add_patch(FancyArrowPatch(tuple(f0), tuple(f1), arrowstyle="-|>,head_length=3.2,head_width=1.8",
-                                         connectionstyle=f"arc3,rad={rad}", lw=1.0, color=ptp.ARROW, shrinkA=0,
+            ai.add_patch(FancyArrowPatch(tuple(f0), tuple(f1), arrowstyle="-|>,head_length=2.8,head_width=1.5",
+                                         connectionstyle=f"arc3,rad={rad}", lw=0.9, color=ptp.ARROW, shrinkA=0,
                                          shrinkB=0, zorder=5))
-        ftext(ix0 + iw / 2, R + 1.12, MOTION[t], fontsize=AN, color=ptp.ARROW, style="italic", ha="center",
-              va="top", linespacing=1.0)
         ax = ax_at(sx0, stop, sw, sh)
         method, cap = CASE_SURFACE.get(t, (P_["method"], P_.get("cap", ptp.CAP)))
         f2 = ptp.arr(B["cells"][method]["f_hi"])
@@ -376,7 +288,7 @@ def plot(out: Path) -> None:
         gxs = np.linspace(B["x"][0] * bx, B["x"][1] * bx, nh + 1)
         gys = np.linspace(B["y"][0] * by, B["y"][1] * by, nh + 1)
         gxc, gyc = 0.5 * (gxs[1:] + gxs[:-1]), 0.5 * (gys[1:] + gys[:-1])
-        tidy(ax, xl, {"mek1": "ligand–\npocket (Å)"}.get(t, yl), xpad=1.0, ypad=2.5)
+        tidy(ax, xl, {"mek1": "ligand–\npocket (Å)", "chignolin": "D3 N–T8\nO (Å)"}.get(t, yl), ypad=1.0)
         ax.yaxis.label.set_linespacing(1.0)
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(True)
@@ -394,7 +306,7 @@ def plot(out: Path) -> None:
         low = np.isfinite(f2) & (f2 <= cap)
         ax.contourf(gxc, gyc, np.where(low, f2, np.nan), levels=np.linspace(0, cap, 25), cmap=ptp.FES_CMAP, zorder=1)
         ax.contour(gxc, gyc, np.where(low, f2, np.nan), levels=np.arange(2.0, cap + 1e-6, 2.0 if cap <= 16 else 4.0),
-                   colors=[ink], linewidths=0.3, alpha=0.45, zorder=2)
+                   colors=[ink], linewidths=0.25, alpha=0.45, zorder=2)
         jj, ii = np.nonzero(low)
         allx = [gxc[ii].min(), gxc[ii].max()] + [p_[0] for p_ in pts]
         ally = [gyc[jj].min(), gyc[jj].max()] + [p_[1] for p_ in pts]
@@ -408,113 +320,177 @@ def plot(out: Path) -> None:
         ax.set_ylim(*ylim_)
         for st in steps_:
             P = np.array(st["path"])
-            ax.plot(P[:-2, 0], P[:-2, 1], color=ptp.ARROW, lw=0.9, zorder=7, solid_capstyle="round")
-            ax.add_patch(FancyArrowPatch(tuple(P[-4]), tuple(P[-1]), arrowstyle="-|>,head_length=3.4,head_width=1.9",
-                                         lw=0.9, color=ptp.ARROW, shrinkA=0, shrinkB=1.5, zorder=7))
+            ax.plot(P[:-2, 0], P[:-2, 1], color=ptp.ARROW, lw=0.8, zorder=7, solid_capstyle="round")
+            ax.add_patch(FancyArrowPatch(tuple(P[-4]), tuple(P[-1]), arrowstyle="-|>,head_length=3.0,head_width=1.7",
+                                         lw=0.8, color=ptp.ARROW, shrinkA=0, shrinkB=1.5, zorder=7))
             for sx_, sy_ in st["ts"]:
                 ax.text(sx_, sy_, "‡", ha="center", va="center", fontsize=AN, color="#c0392b", zorder=9,
                         bbox=dict(boxstyle="round,pad=0.02", fc="white", ec="none", alpha=0.85),
                         path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
         if not steps_:
             for p0, p1 in zip(pts[:-1], pts[1:]):
-                ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=3.4,head_width=1.9",
-                                             connectionstyle="arc3,rad=0.25", lw=0.9, color=ptp.ARROW, shrinkA=2.5,
+                ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=3.0,head_width=1.7",
+                                             connectionstyle="arc3,rad=0.25", lw=0.8, color=ptp.ARROW, shrinkA=2.5,
                                              shrinkB=3.0, zorder=7))
-        ax.scatter([pts[0][0]], [pts[0][1]], s=14, color=ink, lw=0, zorder=8)
-        ax.scatter([q[0]], [q[1]], s=22, facecolor="white", edgecolor=ptp.ARROW, lw=0.9, zorder=8, clip_on=False)
+        ax.scatter([pts[0][0]], [pts[0][1]], s=10, color=ink, lw=0, zorder=8)
+        ax.scatter([q[0]], [q[1]], s=16, facecolor="white", edgecolor=ptp.ARROW, lw=0.8, zorder=8, clip_on=False)
+
+    # ================================================================== D  the trade-off (schematic) and the key
+    xD = 3 * cw + 0.03
+    head(xD, R, "F", "Trade-off")
+    dx0 = xD + 0.2
+    ax = ax_at(dx0, R + 0.24, 0.72, 0.72)
+    th = np.linspace(0.0, np.pi / 2, 200)
+    ax.plot(0.78 * np.cos(th), 0.78 * np.sin(th), color=grey, lw=0.9, zorder=1)
+    ax.plot(np.cos(th), np.sin(th), color="#c9ccc5", lw=0.9, ls=(0, (2.6, 1.8)), zorder=1)
+    ax.annotate("", xy=(0.99 * np.cos(0.95), 0.99 * np.sin(0.95)), xytext=(0.81 * np.cos(0.95), 0.81 * np.sin(0.95)),
+                arrowprops=dict(arrowstyle="-|>", color=muted, lw=0.7, mutation_scale=6))
+    #: where each method sits on the trade-off, in the order of the measured medians over the eight targets
+    spots = {"iid": (1.42, 0.78), "opes_metad": (0.98, 0.78), "composite_metad": (0.72, 0.68),
+             "opes_explore": (0.45, 0.78), "composite_explore": (0.18, 0.70)}
+    for m, (t_, r_) in spots.items():
+        ax.scatter(r_ * np.cos(t_), r_ * np.sin(t_), s=22, color=MCOL[m], edgecolor="white", lw=0.5, zorder=3)
+    ax.set_xlim(0, 1.08)
+    ax.set_ylim(0, 1.08)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    for xy in ((1.08, 0), (0, 1.08)):
+        ax.annotate("", xy=xy, xytext=(0, 0), annotation_clip=False,
+                    arrowprops=dict(arrowstyle="-|>", color=ink, lw=0.6, mutation_scale=6))
+    ax.set_xlabel("exploration", fontsize=LB, labelpad=1.5)
+    ax.set_ylabel("exploitation", fontsize=LB, labelpad=1.5)
+    # the key of the methods (shared with C: replica exch. = Comp. Explore, OPES only = OPES Explore)
+    kx = dx0 + 0.78
+    for i, m in enumerate(spots):
+        y_ = R + 0.3 + 0.168 * i
+        fig.add_artist(Line2D([(kx + 0.03) / FW], [(FH - y_) / FH], marker="o", ms=4.2, color=MCOL[m], lw=0))
+        ftext(kx + 0.09, y_, MNAME[m].replace("Composite", "Comp."), fontsize=AN, color=MCOL[m], va="center")
+
+    # ================================================================== B  path sampling with OPES
+    R = ROW[1]
+    head(0.0, R, "C", "Path sampling with OPES")
+    C = np.load(DATA / "chain.npz")
+    steps, cv, rounds = C["steps"], C["cv"].astype(float), C["rounds"]
+    btop, bh = R + 0.26, 0.9
+    tx, tw = 0.47, 0.7
+    ax = ax_at(tx, btop, tw, bh)
+    ax.plot(steps, cv[:, CV_X] * 10.0, color=ink, lw=0.35)
+    bands(ax, vertical=False)
+    pts = [(r_, cv[steps == r_][0, CV_X] * 10.0) for r_ in rounds]
+    ax.scatter(*zip(*pts), s=10, color=DOM_I, zorder=3, lw=0)
+    ax.set_xlim(0, steps[-1])
+    ax.set_xticks([0, 6000])
+    ax.set_ylim(0, 18)
+    ax.set_yticks([0, 8, 16])
+    tidy(ax, "MC round", "pocket\nRMSD (Å)")
+    ax.yaxis.label.set_linespacing(1.0)
+    U = np.load(DATA / "buildup.npz")
+    x, fv, rr, vv = U["x"] * 10, U["f"], U["rounds"], U["v"]
+    show = [i for i, r_ in enumerate(rr) if int(r_) in (150, 325, 975, 1500, 3575) or i == len(rr) - 1]
+    bx0 = 1.42
+    ax = ax_at(bx0, btop, 2.25 - bx0, bh)
+    bands(ax)
+    tcm = LinearSegmentedColormap.from_list("t", ["#e2c98f", "#b07a22", "#4f3209"])
+    for j, i in enumerate(show):
+        ax.plot(x, fv + vv[i], color=tcm(j / (len(show) - 1)), lw=0.8)
+    ax.plot(x, fv, color=ink, lw=1.1)
+    i0 = int(np.argmin(np.abs(x - 3.0)))
+    ax.annotate("", xy=(x[i0], (fv + vv[show[-1]])[i0] - 1.0), xytext=(x[i0], fv[i0] + 0.8),
+                arrowprops=dict(arrowstyle="-|>", color=tcm(0.75), lw=0.9, mutation_scale=7))
+    ax.text(0.4, 47.0, "deposit $V_t$", fontsize=AN, color=tcm(0.75), va="top", ha="left")
+    at = int(np.argmin(np.abs(x - 11.0)))
+    ax.text(x[at], fv[at] - 2.0, r"$F_\theta$", fontsize=AN, color=ink, va="top", ha="center")
+    ax.text(16.3, 38.5, r"$F_\theta+V_t$", fontsize=AN, color=tcm(1.0), va="top", ha="right")
+    ax.set_xlim(0, 16.5)
+    ax.set_ylim(0, 47)
+    ax.set_xticks([0, 8, 16])
+    ax.set_yticks([0, 20, 40])
+    tidy(ax, "pocket RMSD (Å)")
 
     # ================================================================== F  against experiment and the training set
-    R = ROW[3]
-    head(0.0, R, "F", "Against experiment and training data")
-    ftop, fh = R + 0.32, 0.95
+    xF = 2.4
+    head(xF, R, "D")
+    ftop, fh = btop, bh
     M = np.load(DATA / "motions.npz")
     domI = M["moving"].astype(bool)
-    for j, (ka, lab) in enumerate((("crystal", "crystal"), ("model", "model"))):
-        a_ = ax_at(0.0, R + 0.3 + 0.64 * j, 0.66, 0.45)
-        show_render(a_, f"F_{ka}")
-        ftext(0.33, R + 0.3 + 0.64 * j + 0.47, lab, fontsize=AN, color=ink, ha="center", va="top")
-    sx0 = 1.12
-    ax = ax_at(sx0, ftop, 0.9, fh)
+    sx0, sw = xF + 0.47, 0.72
+    ax = ax_at(sx0, ftop, sw, fh)
+    ftext(sx0 + sw / 2 - 0.1, R + 0.15, "domain motion", fontsize=AN, color=muted, ha="center", va="baseline",
+          style="italic")
     ok = M["ok"]
-    ax.scatter(M["crystal_A"][ok & ~domI], M["model_A"][ok & ~domI], s=3.5, color=DOM_REST, lw=0)
-    ax.scatter(M["crystal_A"][domI], M["model_A"][domI], s=3.5, color=DOM_I, lw=0)
+    ax.scatter(M["crystal_A"][ok & ~domI], M["model_A"][ok & ~domI], s=2.5, color=DOM_REST, lw=0)
+    ax.scatter(M["crystal_A"][domI], M["model_A"][domI], s=2.5, color=DOM_I, lw=0)
     lim = 65.0
-    ax.plot([0, lim], [0, lim], color=grey, lw=0.6, ls=(0, (2.5, 1.8)))
-    ax.set_xticks([0, 30, 60])
-    ax.set_yticks([0, 30, 60])
+    ax.plot([0, lim], [0, lim], color=grey, lw=0.5, ls=(0, (2.5, 1.8)))
+    ax.set_xticks([0, 60])
+    ax.set_yticks([0, 60])
     ax.set_xlim(0, lim)
     ax.set_ylim(0, lim)
-    ax.text(3, 63, rf"$\rho$ = {float(M['spearman_moving']):.3f}", fontsize=AN, color=DOM_I, va="top")
-    tidy(ax, "crystal shift (Å)", "model shift (Å)", ypad=1.0)
+    ax.text(3, 63, rf"$\rho$ = {float(M['spearman_moving']):.2f}", fontsize=AN, color=DOM_I, va="top")
+    tidy(ax, "crystal shift (Å)", "model shift (Å)")
 
     E = json.loads((REPO / "outputs/analysis/experiment_check/fig_experiment.json").read_text())
-    #: (label, colour, offset in points, ha, va) of each EF-Tu state
-    short = {"EF-Tu compact": ("compact\n(GTP)", DOM_REST, (4, 0), "left", "center"),
-             "EF-Tu half-open": ("half-open\n(new)", ptp.ARROW, (-4, -3), "right", "bottom"),
-             "EF-Tu open": ("open (GDP)", "#5b2a86", (6, -3), "center", "top")}
-    tx0, tw0 = 2.75, 1.25
+    #: (label, colour, offset in points, ha, va, anchor) of each EF-Tu state
+    short = {"EF-Tu compact": ("compact", DOM_REST, (2, 2), "left", "bottom", "centre"),
+             "EF-Tu half-open": ("half-open", ptp.ARROW, (-3, 2.5), "right", "center", "left"),
+             "EF-Tu open": ("open", "#5b2a86", (0, -2), "center", "top", "bottom")}
+    tx0, tw0 = sx0 + sw + 0.43, 0.98
     ax = ax_at(tx0, ftop, tw0, fh)
-    ftext(tx0 + tw0 / 2, R + 0.17, "EF-Tu distance to training", fontsize=AN, color=muted, ha="center",
-          va="baseline", style="italic")
+    ftext(tx0 + tw0 / 2, R + 0.15, "EF-Tu vs training", fontsize=AN, color=muted, ha="center", va="baseline",
+          style="italic")
     ax.axvspan(0.8, 3.0, color="#f1f2ee", lw=0, zorder=0)
-    ax.text(0.83, 1.6, "memorized", fontsize=AN, color=muted, va="bottom", ha="left", rotation=90)
+    ax.text(0.85, 46, "memorized", fontsize=AN, color=muted, va="top")
     for ptn in E["points"]:
         if ptn["label"] not in short:
             continue
         tr, cr = ptn["train"], ptn["crystal"]
-        name, col, off, ha_, va_ = short[ptn["label"]]
+        name, col, off, ha_, va_, where = short[ptn["label"]]
         ax.errorbar([tr[1]], [cr[1]], xerr=[[tr[1] - tr[0]], [tr[2] - tr[1]]], yerr=[[cr[1] - cr[0]], [cr[2] - cr[1]]],
-                    fmt="o", ms=4.0, color=col, lw=0.8, capsize=0)
-        # a label beyond the end of the error bar it sits beside
-        if ha_ == "left":
-            anchor = (tr[2], cr[1])
-        elif ha_ == "right":
-            anchor = (tr[0], cr[1])
-        else:
-            anchor = (tr[1], cr[0])
-        ax.annotate(name, anchor, xytext=off,
-                    textcoords="offset points", fontsize=AN, color=col, ha=ha_, va=va_, linespacing=1.0)
+                    fmt="o", ms=3.5, color=col, lw=0.7, capsize=0)
+        anchor = {"left": (tr[0], cr[1]), "centre": (tr[1], cr[1]), "bottom": (tr[1], cr[0])}[where]
+        ax.annotate(name, anchor, xytext=off, textcoords="offset points", fontsize=AN, color=col, ha=ha_, va=va_)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xticks([1, 3, 10])
     ax.set_xticklabels(["1", "3", "10"])
-    ax.set_yticks([1, 3, 10])
-    ax.set_yticklabels(["1", "3", "10"])
+    ax.set_yticks([1, 10])
+    ax.set_yticklabels(["1", "10"])
     ax.minorticks_off()
     ax.set_xlim(0.8, 15)
-    ax.set_ylim(0.6, 40)
-    tidy(ax, "to training (Å)", "to crystal (Å)", ypad=1.0)
+    ax.set_ylim(0.55, 50)
+    tidy(ax, "to training (Å)", "to crystal (Å)")
 
-    hx0 = 4.6
-    ax = ax_at(hx0, ftop, FW - hx0 - 0.05, fh)
-    ftext(hx0 + 0.5 * (FW - hx0), R + 0.17, "minor-state free energy", fontsize=AN, color=muted, ha="center",
+    hx0 = tx0 + tw0 + 0.43
+    ax = ax_at(hx0, ftop, FW - hx0 - 0.03, fh)
+    ftext(hx0 + 0.5 * (FW - hx0), R + 0.15, "minor-state free energy", fontsize=AN, color=muted, ha="center",
           va="baseline", style="italic")
     xx = np.array([0, 8])
     ax.fill_between(xx, xx + 6, xx + 11, color="#f3ead6", lw=0, zorder=0)
-    ax.text(0.15, 19.3, "6–11 $k_BT$ too stable", fontsize=AN, color=ptp.ARROW, va="top")
-    ax.plot(xx, xx, color=grey, lw=0.6, ls=(0, (2.5, 1.8)))
-    ax.text(6.95, 4.4, "agreement", fontsize=AN, color=muted, ha="right", va="top")
-    tags = {"chignolin unfolding": ("chignolin", (5, 0), "left", "center"),
-            "Src SH3–SH2 release (SAXS)": ("Src SH2", (3, -4), "left", "top"),
-            "Src SH3 release (binding cycle)": ("Src SH3", (3, 3), "left", "bottom"),
-            "p38α DFG flip": ("p38α DFG", (22, 0), "left", "center")}
+    ax.text(0.15, 21.8, "6–11 $k_BT$ too stable", fontsize=AN, color=ptp.ARROW, va="top")
+    ax.plot(xx, xx, color=grey, lw=0.5, ls=(0, (2.5, 1.8)))
+    tags = {"chignolin unfolding": ("chignolin", (4, -1), "left", "center"),
+            "Src SH3–SH2 release (SAXS)": ("Src SH2", (0, -2), "center", "top"),
+            "Src SH3 release (binding cycle)": ("Src SH3", (0, 3), "center", "bottom"),
+            "p38α DFG flip": ("p38α DFG", (5, 3), "left", "bottom")}
     for label, meas, model, bound in THERMO:
         if label not in tags:
             continue
         if isinstance(meas, tuple):
             meas = meas[1]
-        ax.scatter([meas], [model], s=16, color=ptp.ARROW, lw=0, zorder=3)
+        ax.scatter([meas], [model], s=12, color=ptp.ARROW, lw=0, zorder=3)
         if bound:
             ax.annotate("", xy=(meas + (1.0 if bound == "lower" else -0.9), model), xytext=(meas, model),
-                        arrowprops=dict(arrowstyle="-|>", color=ptp.ARROW, lw=0.8, mutation_scale=7))
+                        arrowprops=dict(arrowstyle="-|>", color=ptp.ARROW, lw=0.7, mutation_scale=6))
         tg, off, ha_, va_ = tags[label]
         ax.annotate(tg, (meas, model), xytext=off, textcoords="offset points", fontsize=AN, color=ink, ha=ha_,
                     va=va_)
-    ax.set_xticks([0, 2, 4, 6])
-    ax.set_yticks([0, 5, 10, 15])
+    ax.set_xticks([0, 3, 6])
+    ax.set_yticks([0, 10, 20])
     ax.set_xlim(0, 7)
-    ax.set_ylim(0, 19.5)
-    tidy(ax, r"measured $\Delta F$ ($k_BT$)", r"model $\Delta F$ ($k_BT$)", ypad=1.0)
+    ax.set_ylim(0, 22)
+    tidy(ax, r"measured $\Delta F$ ($k_BT$)", r"model $\Delta F$ ($k_BT$)")
 
     out.mkdir(parents=True, exist_ok=True)
     fig.savefig(out / "fig_framework.pdf", dpi=400)

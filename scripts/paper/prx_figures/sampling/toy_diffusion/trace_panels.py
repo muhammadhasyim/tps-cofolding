@@ -80,31 +80,38 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
         else:
             # Figure 2 at print size: every rectangle in points from the top-left corner, type at the caption's size
             # or larger. The terminal-sample axes keep headroom above the data for the barrier count.
-            fs=layout['fonts'];Wp,Hp=layout['size']
+            # Per-panel overrides (C is narrower and shares B's y axis).
+            lay={**layout,**layout.get('per_name',{}).get(name,{})}
+            fs=lay['fonts'];Wp,Hp=lay['size']
             fig=plt.figure(figsize=(Wp/72,Hp/72))
             R=lambda x,y,w,h:[x/Wp,1-(y+h)/Hp,w/Wp,h/Hp]
-            axp=fig.add_axes(R(*layout['paths']));axv=fig.add_axes(R(*layout['bias']),sharey=axp)
-            axe=fig.add_axes(R(*layout['early']))
-            axl=fig.add_axes(R(*layout['late']),sharey=axe)
-            axh=fig.add_axes(R(*layout['visits']),sharey=axe)
-            bottom_axes=[axe,axl,axh];headroom=layout.get('headroom',0)
+            axp=fig.add_axes(R(*lay['paths']));axv=fig.add_axes(R(*lay['bias']),sharey=axp)
+            axe=fig.add_axes(R(*lay['early']))
+            axl=fig.add_axes(R(*lay['late']),sharey=axe)
+            axh=fig.add_axes(R(*lay['visits']),sharey=axe)
+            bottom_axes=[axe,axl,axh];headroom=lay.get('headroom',0)
+        big=layout is not None
+        # At print size the axes are short: ticks at +-2 only; the hatched band marks the barrier around 0.
+        yticks=[-2,2] if big else [-2,0,2]
         for ax in [axp,axv,axe,axl,axh]:
             ax.set_ylim(-limit,limit+(headroom if ax in bottom_axes else 0))
-            # With headroom the terminal-sample axes are too short for three tick labels; the hatched band marks 0.
-            ax.set_yticks([-2,2] if headroom and ax in bottom_axes else [-2,0,2])
+            ax.set_yticks(yticks)
             ax.tick_params(labelsize=fs['tick'],pad=2,length=2)
+        # C shares B's y axis (same limits): its y tick labels and y labels are left to B.
+        ylabels=not big or name not in lay.get('shared_y',())
+        if not ylabels:
+            for ax in [axp,axe]:ax.tick_params(labelleft=False)
         for ax in [axv,axl,axh]:
             ax.tick_params(labelleft=False,left=False);ax.spines['left'].set_visible(False)
         axp.contourf(progress,xgrid,np.minimum(U,8),levels=[0,.5,1,2,4,8],cmap='viridis',alpha=.10)
         axp.contour(progress,xgrid,U,levels=[.5,1,2,4],colors='.8',linewidths=.3)
         axp.axhspan(-.4,.4,facecolor='none',hatch='////',edgecolor='.89',lw=0,zorder=0)
-        axp.set(xlim=(.35,1.02),xlabel=r'Denoising progress $j/L$',ylabel=r'$x_j$')
+        axp.set(xlim=(.35,1.02),xlabel=r'Denoising progress $j/L$',ylabel=r'$x_j$' if ylabels else '')
         axp.set_xticks([.4,.7,1.]);axp.xaxis.label.set_size(fs['xlabel']);axp.yaxis.label.set_size(fs['ylabel'])
         if layout is not None:
             axp.xaxis.labelpad=2;axp.yaxis.labelpad=1
         # Every accepted state in the episode is visible; no intermediate move
         # is omitted to suggest a smoother transition than the recorded chain.
-        big=layout is not None
         for r in path_rounds:
             path=hist[r,w];k=int(op['shoot'][r]);a=.10+.40*(r-rr[0])/(rr[-1]-rr[0])
             axp.plot(progress,path,color=color,alpha=a,lw=.5,zorder=3)
@@ -114,8 +121,8 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
             axp.plot(progress,path,color=color,alpha=shades[n],lw=.8+.12*n,zorder=5+n)
             axp.plot(1,path[-1],marker=markers[n],ms=4.2 if big else 3.2,mfc='white',mec=color,mew=.7 if big else .6,zorder=12,clip_on=not big)
             axe.plot(r,path[-1],marker=markers[n],ms=4.8 if big else 3.8,mfc='white',mec=color,mew=.7 if big else .6,zorder=12)
-        axp.set_title('Accepted paths',loc='left',fontsize=fs['title'],pad=3.5 if not big else 3)
         if not big:
+            axp.set_title('Accepted paths',loc='left',fontsize=fs['title'],pad=3.5)
             fig.text(.10,.972,r'$t$',va='center',fontsize=fs['legend'])
             for n,a in enumerate(shades):
                 x=.18+n*.195
@@ -124,7 +131,7 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
                 fig.text(x+.045,.972,str(rr[n]),va='center',fontsize=fs['legend'])
         else:
             # The three marked rounds, on one line above the axes (points from the top-left corner).
-            lx,ly,step=layout['legend']
+            lx,ly,step=lay['legend']
             P=lambda x,y:(x/Wp,1-y/Hp)
             fig.text(*P(lx,ly),r'$t$',va='center',fontsize=fs['legend'])
             for n,a in enumerate(shades):
@@ -136,9 +143,15 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
         if name=='opes':
             for t,col,ls in zip(bias_rounds,['.7',tint(OPES,.45),OPES,OPES],[':','-','-','--']):
                 axv.plot(op['bias'][t],op['bias_grid'],color=col,ls=ls,lw=.7)
-            axv.set_title(r'$0\!\to\!%d$'%r1,fontsize=fs['bias_title'],pad=3.5 if not big else 3,loc='right')
+            if not big:  # at print size the caption names the four rounds
+                axv.set_title(r'$0\!\to\!%d$'%r1,fontsize=fs['bias_title'],pad=3.5,loc='right')
         else:
-            axv.axvline(0,color='.4',ls=':',lw=.7);axv.set_title(r'$V=0$',fontsize=fs['v_title'],pad=3.5 if not big else 3)
+            axv.axvline(0,color='.4',ls=':',lw=.7)
+            if not big:
+                axv.set_title(r'$V=0$',fontsize=fs['v_title'],pad=3.5)
+            else:
+                axv.text(.5,.5,r'$V=0$',transform=axv.transAxes,rotation=90,ha='center',va='center',fontsize=fs['annot'],
+                         bbox=dict(facecolor='white',edgecolor='none',pad=1))
         axv.set(xlim=(-c['opes_barrier']-.3,bias_high),xlabel=r'$V_t(s)$');axv.set_xticks([-c['opes_barrier'],0]);axv.xaxis.label.set_size(fs['xlabel'])
         if big:
             # Keep the end labels of the paths and bias axes apart: 1.0 ends at the paths axis, -12 starts at the bias axis.
@@ -160,9 +173,13 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
                 ax.step(times,values,where='post',color=color,alpha=.025,lw=.25,zorder=3,rasterized=True)
             ax.plot(times[display],values[display],'.',color=color,alpha=.5,ms=1.0 if ax is axe else .8,zorder=4,rasterized=True)
             ax.plot(times[display][central],values[display][central],'.',color=color,alpha=.75,ms=1.35 if ax is axe else 1.,zorder=5,rasterized=True)
-            ax.set_xlim(a,b-1);ax.set_xticks([a,b-1])
+            if big and lay.get('xunit'):
+                # Window ends in units of xunit rounds (half-open windows: the right end is b).
+                u=lay['xunit'];ax.set_xlim(a,b);ax.set_xticks([a,b]);ax.set_xticklabels([f'${a//u}$',f'${b//u}$'])
+            else:
+                ax.set_xlim(a,b-1);ax.set_xticks([a,b-1])
             ax.get_xticklabels()[0].set_ha('left');ax.get_xticklabels()[-1].set_ha('right')
-        axe.set_ylabel(r'$s_L$',fontsize=fs['ylabel'])
+        if ylabels:axe.set_ylabel(r'$s_L$',fontsize=fs['ylabel'])
         # A count is a descriptive property of the displayed history, including
         # repeated states after rejection. It is not an independent-sample count.
         if not big:
@@ -172,11 +189,11 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
             breaks=[(x,(.141,.159)) for x in [.473,.487]]
         else:
             axe.yaxis.labelpad=1
-            axe.set_title('Terminal samples',loc='left',fontsize=fs['title'],pad=3)
             axe.text(.03,.985,r'$%d$ at barrier'%early_hits,transform=axe.transAxes,va='top',fontsize=fs['annot'])
-            x0=layout['early'][0];x1=layout['late'][0]+layout['late'][2];yb=layout['early'][1]+layout['early'][3]
-            fig.text((x0+x1)/2/Wp,1-layout['xlabel_y']/Hp,r'Monte Carlo round $t$',ha='center',va='baseline',fontsize=fs['xlabel'])
-            gap=(layout['early'][0]+layout['early'][2]+layout['late'][0])/2
+            x0=lay['early'][0];x1=lay['late'][0]+lay['late'][2];yb=lay['early'][1]+lay['early'][3]
+            fig.text((x0+x1)/2/Wp,1-lay['xlabel_y']/Hp,lay.get('round_label',r'Monte Carlo round $t$'),ha='center',
+                     va='baseline',fontsize=fs['xlabel'])
+            gap=(lay['early'][0]+lay['early'][2]+lay['late'][0])/2
             breaks=[((gap+d)/Wp,(1-(yb+4)/Hp,1-(yb-4)/Hp)) for d in (-2.,2.)]
         for x,(y0,y1) in breaks:
             dx=.004 if not big else 1.6/Wp
@@ -188,7 +205,7 @@ def draw_trace_panels(c,out,figdir,op,save,metadata_dir=None,width=3.12,layout=N
         den,_=np.histogram(late_values,bins=bins,density=True)
         axh.stairs(den,bins,orientation='horizontal',color=color,lw=.7)
         axh.set(xlim=(0,.65),xlabel=r'$\widehat p(s_L)$');axh.set_xticks([.5]);axh.xaxis.label.set_size(fs['xlabel'])
-        axh.set_title('Visits',fontsize=fs['small_title'],pad=5 if not big else 3)
+        if not big:axh.set_title('Visits',fontsize=fs['small_title'],pad=5)
         if big:axh.xaxis.labelpad=2
         save(fig,name,figdir,out)
     ((metadata_dir or out)/'tps_opes_comparison.json').write_text(json.dumps(serial,indent=2)+'\n')

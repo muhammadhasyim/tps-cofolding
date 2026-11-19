@@ -7,7 +7,7 @@ from palette import OPES, COMPOSITE, TPS, BLUE, BLUE_RAMP, tint
 from display_sampling import trace_indices, EARLY_MARKERS, LATE_MARKERS
 
 
-def assignment_axes(fig,rect,f,cfg,gs,temps,W,G,w,color,biased,every=1,labelsize=7.5,titlepad=16,fonts=None):
+def assignment_axes(fig,rect,f,cfg,gs,temps,W,G,w,color,biased,every=1,labelsize=7.5,titlepad=16,fonts=None,title=True,xunit=None):
     """Persistent-identity rungs; returns the highlighted identity and the displayed set."""
     # Follow persistent identities; index changes occur only at exchange times.
     n=cfg['assignment_rounds'];labels=f['labels'][:n+1].reshape(n+1,G*W)
@@ -39,7 +39,11 @@ def assignment_axes(fig,rect,f,cfg,gs,temps,W,G,w,color,biased,every=1,labelsize
     # title line.
     ax.tick_params(labelsize=fonts['tick'],pad=2,length=2);ax.xaxis.label.set_size(fonts['xlabel']);ax.xaxis.labelpad=2
     ax.set_ylabel(r'$\gamma_i$',fontsize=fonts['ylabel'],labelpad=2)
-    ax.set_title('Replica assignments',loc='left',fontsize=fonts['title'],pad=titlepad)
+    if title:ax.set_title('Replica assignments',loc='left',fontsize=fonts['title'],pad=titlepad)
+    if xunit:
+        # Rounds in units of xunit, as in E.
+        xt=np.arange(0,n+1,xunit);ax.set_xticks(xt);ax.set_xticklabels([f'${v//xunit}$' for v in xt])
+        ax.set_xlabel((r'Frozen-bias round $t/%d$' if biased else r'Monte Carlo round $t/%d$')%xunit)
     right.set_ylim(ax.get_ylim());right.set_yticks(ticks);right.set_yticklabels([f'{temps[i]:.2f}' for i in ticks])
     right.tick_params(labelsize=fonts['tick'],pad=2,length=2);right.spines['right'].set_visible(True)
     fig.canvas.draw()
@@ -67,7 +71,7 @@ def draw_assignment_panel(c,root,path,size=(3.1,1.62),rect=(.17,.24,.6,.53),layo
     Wp,Hp=layout['size'];x,y,w,h=layout['axes']
     fig=plt.figure(figsize=(Wp/72,Hp/72))
     assignment_axes(fig,[x/Wp,1-(y+h)/Hp,w/Wp,h/Hp],f,cfg,gs,temps,c['walkers'],G,cfg['display_walker'],color,biased,every=3,
-                    titlepad=layout.get('titlepad',3),fonts=layout['fonts'])
+                    titlepad=layout.get('titlepad',3),fonts=layout['fonts'],title=layout.get('titles',True),xunit=layout.get('xunit'))
     with plt.rc_context({'savefig.bbox':None}):
         fig.savefig(path,dpi=600,metadata={'Creator':'Analytic-score diffusion example'})
     plt.close(fig)
@@ -104,13 +108,19 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
         if n==0:
             ax.step(tt,vv,where='post',color=color,lw=.25,alpha=.025,rasterized=True)
         ax.plot(tt[display],vv[display],'.',color=color,ms=1.0 if n==0 else .8,alpha=.5,rasterized=True)
-        ax.set(xlim=(a,b-1),ylim=(-limit,limit));ax.set_xticks([a,b-1]);ax.set_yticks([-2,0,2])
+        ax.set_ylim(-limit,limit);ax.set_yticks(layout.get('yticks',[-2,0,2]))
+        if layout.get('xunit'):
+            # Window ends in units of xunit rounds (half-open windows: the right end is b).
+            u=layout['xunit'];ax.set_xlim(a,b);ax.set_xticks([a,b]);ax.set_xticklabels([f'${a//u}$',f'${b//u}$'])
+        else:
+            ax.set_xlim(a,b-1);ax.set_xticks([a,b-1])
         ax.tick_params(labelsize=fs['tick'],pad=2,length=2)
         ax.get_xticklabels()[0].set_ha('left');ax.get_xticklabels()[-1].set_ha('right')
         if n:ax.tick_params(left=False,labelleft=False);ax.spines['left'].set_visible(False)
     axes[0].tick_params(axis='y',pad=5)  # clear of the exchange symbols drawn on the left spine
     axes[0].set_ylabel(r'$s_L$',fontsize=fs['ylabel'],labelpad=1)
-    axes[0].set_title('Base: OPES + exchange' if biased else 'Base replica: swaps',loc='left',fontsize=fs['title'],pad=3)
+    if layout.get('titles',True):
+        axes[0].set_title('Base: OPES + exchange' if biased else 'Base replica: swaps',loc='left',fontsize=fs['title'],pad=3)
     swapped=f['source_for_destination'][:early,0,w]!=w
     rr=trace_indices(early);rr=rr[swapped[rr]]
     axes[0].plot(rr,values[rr],'o',ms=1.3,mfc='white',mec=tint(color,.65),mew=.35,zorder=6,rasterized=True)
@@ -128,9 +138,11 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
     side.stairs(den,bins,orientation='horizontal',color=color,lw=.6)
     side.set(ylim=(-limit,limit),xlim=(0,.65));side.set_xticks([.5])
     side.set_xlabel(r'$\widehat p(s_L)$',fontsize=fs['xlabel'],labelpad=2)
-    side.set_title('Visits',fontsize=fs['title'],pad=3)
+    if layout.get('titles',True):side.set_title('Visits',fontsize=fs['title'],pad=3)
     x0=layout['early'][0];x1=layout['late'][0]+layout['late'][2]
-    fig.text((x0+x1)/2/Wp,1-layout['xlabel_y']/Hp,r'Frozen-bias round $t$' if biased else r'Monte Carlo round $t$',
+    unit=r'/%d'%layout['xunit'] if layout.get('xunit') else ''
+    label=layout.get('round_label') or (r'Frozen-bias round $t%s$' if biased else r'Monte Carlo round $t%s$')%unit
+    fig.text((x0+x1)/2/Wp,1-layout['xlabel_y']/Hp,label,
              ha='center',va='baseline',fontsize=fs['xlabel'])
     with plt.rc_context({'savefig.bbox':None}):
         fig.savefig(path,dpi=600,metadata={'Creator':'Analytic-score diffusion example'})

@@ -49,15 +49,23 @@ def draw(out, width=2.28, height=1.68, walker=1, chain=CHAIN, layout=None):
     ax.scatter(t, x, s=dot, c=np.where(x > 0, UPPER, LOWER), lw=0, zorder=2)
     for tm, m in MARKED.items():
         ax.plot(tm, r['terminal'][tm, walker], marker=m, ms=ms, mfc='white', mec=TPS, mew=.6 if layout is None else .7, zorder=3)
-    ax.set(ylim=(-4, 4), yticks=[-2, 0, 2])
+    ax.set(ylim=(-4, 4), yticks=[-2, 0, 2] if layout is None else layout.get('yticks', [-2, 0, 2]))
     ax.set_ylabel(r'$x_L$', fontsize=fs['ylabel'], labelpad=1)
     ax.tick_params(labelsize=fs['tick'], pad=2, length=2, labelbottom=False)
-    ax.set_title('Terminal-state trajectory', loc='left', fontsize=fs['title'], pad=3)
+    if layout is None or layout.get('titles', True):
+        ax.set_title('Terminal-state trajectory', loc='left', fontsize=fs['title'], pad=3)
     early = k < split
     axk.vlines(t, 0, k/L, colors=np.where(early, TPS, '.75'), lw=.7 if layout is None else .9)
     axk.axhline(split/L, color=TPS, lw=.5, ls=(0, (2, 1.5)))
     axk.set(ylim=(0, 1), yticks=[0, 1], xlim=(t[0]-1, t[-1]+1))
-    axk.set_ylabel(r'$k/L$', fontsize=fs['ylabel_k'], labelpad=1)
+    if layout is not None and layout.get('xticks'):
+        axk.set_xticks(layout['xticks'])
+    if layout is not None and layout.get('k_label_flat'):
+        # A strip too short for a rotated label or tick labels: k/L reads horizontally beside it.
+        axk.tick_params(axis='y', labelleft=False)
+        axk.set_ylabel(r'$k/L$', fontsize=fs['ylabel_k'], rotation=0, ha='right', va='center', labelpad=3)
+    else:
+        axk.set_ylabel(r'$k/L$', fontsize=fs['ylabel_k'], labelpad=1)
     axk.tick_params(labelsize=fs['tick'], pad=2, length=2)
     axk.set_xlabel(r'Monte Carlo round $t$', fontsize=fs['xlabel'], labelpad=2)
     with plt.rc_context({'savefig.bbox': None} if layout is not None else {}):

@@ -44,18 +44,29 @@ import trajectory_panel
 import tempering_panel
 import tradeoff_panel
 import truetype_fonts
-F=ROOT/'out';DATA=ROOT/'toy-example';META=ROOT/'meta';SCHEMATICS=None
+F=ROOT/'out';DATA=ROOT/'toy-example';META=ROOT/'meta';SCHEMATICS=ROOT/'schematics'
 
 # Figure 2 is printed at \textwidth (6.75 in = 486 bp) and every panel is drawn at its printed size, so the sizes below
 # are the printed sizes: no label is smaller than the \small caption (9 pt).
 WIDTH=486
-FONTS=dict(tick=9.7,xlabel=10.5,ylabel=10.5,ylabel_k=10.5,title=10,legend=10,small_title=10,bias_title=10,v_title=10,annot=10)
-# Rectangles are (x, y, width, height) in points from each panel's top-left corner.
-TRAJECTORY=dict(size=(248,129),fonts=FONTS,trajectory=(34,15,212,56),shoot=(34,77,212,22))
-TRACE=dict(size=(242,205),fonts=FONTS,legend=(16,7,44),paths=(30,27,146,50),bias=(186,27,52,50),
-           early=(30,124,70,54),late=(108,124,68,54),visits=(186,124,52,54),xlabel_y=201,headroom=3.)
-BASE_ROW=dict(size=(240,90),fonts=FONTS,early=(32,15,68,46),late=(108,15,66,46),visits=(186,15,50,46),xlabel_y=85)
-ASSIGNMENTS=dict(size=(240,99),fonts=FONTS,axes=(44,22,168,48),titlepad=9)
+# Printed sizes (TeX pt; 1 pt = 0.996 bp): ticks 9.1, labels, annotations and the TikZ text 9.5, panel letters 10.5 bold; only sub- and
+# superscripts are smaller. The figure is at most half the 9 in text height.
+FONTS=dict(tick=9.1,xlabel=9.5,ylabel=9.5,ylabel_k=9.5,title=9.5,legend=9.5,small_title=9.5,bias_title=9.5,v_title=9.5,annot=9.5)
+LETTER=10.5
+# Three columns (x, width) and two rows: A | B | C over D | E | F. B and C share the y axis, so C has no y labels.
+COLS=[(0,168),(170,162),(332,154)];ROW2=166
+# Rectangles are (x, y, width, height) in points from each panel's top-left corner. Rounds of the long runs are shown
+# in units of 1024 (window ends 0, 2 | 96, 128 and 0, 2 | 24, 32).
+TRAJECTORY=dict(size=(168,70),fonts=FONTS,trajectory=(27,3,139,28),shoot=(27,34,139,9),yticks=[-2,2],titles=False,
+                xticks=[1080,1100,1120],k_label_flat=True)
+TRACE=dict(size=(162,160),fonts=FONTS,legend=(14,6,40),paths=(27,14,95,44),bias=(126,14,32,44),
+           early=(27,86,49,48),late=(86,86,34,48),visits=(126,86,32,48),xlabel_y=156,headroom=3.,xunit=1024,
+           round_label=r'Round $t/1024$',shared_y=('opes',),
+           per_name={'opes':dict(size=(154,160),paths=(8,14,98,44),bias=(112,14,32,44),early=(8,86,54,48),
+                                 late=(72,86,34,48),visits=(112,86,32,48))})
+BASE_ROW=dict(size=(162,141),fonts=FONTS,early=(30,12,46,100),late=(86,12,34,100),visits=(126,12,32,100),xlabel_y=136,
+              xunit=1024,titles=False,round_label=r'Round $t/1024$')
+ASSIGNMENTS=dict(size=(154,141),fonts=FONTS,axes=(36,16,96,96),titlepad=5,titles=False,xunit=1024)
 
 
 def export(fig,name,figdir,out):
@@ -81,8 +92,8 @@ def export_narrow(fig,name,figdir,out):
 
 def compile_schematic(sources=None):
     """Figure 2A (pCN move) and Figure 2D (score tempering) are TikZ drawings in the same oblique view, compiled from
-    fig_pcn_move.tex and fig_temper_move.tex in `sources` (default: the output directory) with LuaLaTeX or pdfLaTeX."""
-    sources=Path(sources or F)
+    fig_pcn_move.tex and fig_temper_move.tex in `sources` (default: schematics/ beside this script) with LuaLaTeX or pdfLaTeX."""
+    sources=Path(sources or ROOT/"schematics")
     engine=shutil.which('lualatex') or shutil.which('pdflatex')
     if not engine:
         raise RuntimeError('no LaTeX engine for the Figure 2 schematics; source /scratch/mh7373/texlive/env.sh')
@@ -163,35 +174,34 @@ def main(data=DATA,figure_only=False,skip_figure3=False):
     # The tempering statistics quoted in Section 2.3 (well widths and barrier population of the paired and
     # independent tempered samples); the panel itself is kept with the metadata and not placed in the figure.
     tempering = tempering_panel.draw(META/'fig_toy_temper_paths.pdf',data=data) if not figure_only else None
-    # Figure 2 at its printed width, 486 bp, every panel at its drawn size:
-    #   row 1  A: the pCN schematic | the terminal-state trajectory of B's walker
-    #   row 2  B (TPS) | C (TPS-OPES)
-    #   row 3  D (score-tempering schematic) | E (base replica, OPES + exchange) over F (replica assignments)
-    # Each letter sits on the first text line of its panel, left of the panel's headings.
+    # Figure 2 at its printed width, 486 bp, every panel at its drawn size, in three columns (COLS):
+    #   row 1  A (pCN schematic over the terminal-state trajectory of B's walker) | B (TPS) | C (TPS-OPES)
+    #   row 2  D (score-tempering schematic) | E (base replica, OPES + exchange) | F (replica assignments)
+    # Each letter sits at the top-left corner of its panel.
     sizes={}
     for name in ['fig_pcn_move','fig_toy_trajectory','fig_toy_trace_tps','fig_toy_trace_opes','fig_temper_move',
                  'fig_toy_replica_terminal_row','fig_toy_replica_assignments_row']:
         with pdf.open(F/(name+'.pdf')) as s:sizes[name]=(s[0].rect.width,s[0].rect.height)
-    A1=sizes['fig_pcn_move'];A2=sizes['fig_toy_trajectory'];Bs=sizes['fig_toy_trace_tps'];Ds=sizes['fig_temper_move']
-    Es=sizes['fig_toy_replica_terminal_row'];Fs=sizes['fig_toy_replica_assignments_row']
-    y1=0;y2=y1+max(A1[1],A2[1])+6;y3=y2+Bs[1]+6
-    xr=WIDTH-Es[0]
-    placements=[('fig_pcn_move',(0,y1)),('fig_toy_trajectory',(WIDTH-A2[0],y1)),
-                ('fig_toy_trace_tps',(0,y2)),('fig_toy_trace_opes',(WIDTH-Bs[0],y2)),
-                ('fig_temper_move',(0,y3)),('fig_toy_replica_terminal_row',(xr,y3)),
-                ('fig_toy_replica_assignments_row',(WIDTH-Fs[0],y3+Es[1]+6))]
+    (x1,w1),(x2,w2),(x3,w3)=COLS
+    A1=sizes['fig_pcn_move']
+    placements=[('fig_pcn_move',(x1,0)),('fig_toy_trajectory',(x1,ROW2-6-sizes['fig_toy_trajectory'][1])),
+                ('fig_toy_trace_tps',(x2,0)),('fig_toy_trace_opes',(x3,0)),
+                ('fig_temper_move',(x1,ROW2)),('fig_toy_replica_terminal_row',(x2,ROW2)),
+                ('fig_toy_replica_assignments_row',(x3,ROW2))]
     placements=[(n,(x,y,x+sizes[n][0],y+sizes[n][1])) for n,(x,y) in placements]
-    assert min(r[0] for _,r in placements)>=0 and max(r[2] for _,r in placements)<=WIDTH+.5,placements
-    assert sizes['fig_pcn_move'][0]<=WIDTH-A2[0] and Ds[0]<=xr,(sizes,xr)
-    height=max(rect[3] for _,rect in placements)+1
+    for n,r in placements:
+        col=[c for c in COLS if c[0]<=r[0]+.01][-1]
+        assert r[2]<=col[0]+col[1]+.5 and r[1]>=-.01,(n,r,col)
+    assert placements[0][1][3]<=placements[1][1][1]+.5,'A schematic overlaps the trajectory'
+    assert max(r[3] for _,r in placements[:4])<=ROW2+.5,'row 1 runs into row 2'
+    height=max(rect[3] for _,rect in placements)+.5
     d=pdf.open();p=d.new_page(width=WIDTH,height=height)
     p.insert_font(fontname='cmbx',fontfile=bold)
-    letters=[('A',1,y1+10),('B',1,y2+11),('C',WIDTH-Bs[0]+1,y2+11),('D',1,y3+10),('E',xr+1,y3+12),
-             ('F',WIDTH-Fs[0]+1,y3+Es[1]+6+13)]
+    letters=[('A',x1+.5,9),('B',x2+.5,10),('C',x3+.5,10),('D',x1+.5,ROW2+9),('E',x2+.5,ROW2+9.5),('F',x3+.5,ROW2+9.5)]
     for name,rect in placements:
         with pdf.open(F/(name+'.pdf')) as s:p.show_pdf_page(pdf.Rect(rect),s,0)
     # The letters go on top: the matplotlib panels have opaque backgrounds.
-    for letter,x,y in letters:p.insert_text((x,y),letter,fontsize=11,fontname='cmbx')
+    for letter,x,y in letters:p.insert_text((x,y),letter,fontsize=LETTER,fontname='cmbx')
     d.subset_fonts();d.save(source,garbage=4,deflate=True);d.close()
     print(f'wrote {source}: {WIDTH} x {height:.1f} pt')
     if skip_figure3:
