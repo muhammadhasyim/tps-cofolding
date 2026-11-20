@@ -71,8 +71,8 @@ BASE_ROW=dict(size=(162,160),fonts=FONTS,legend=(14,6,6),paths=(27,14,95,44),bia
               xunit=1024,titles=False,round_label=r'Round $t/1024$')
 ASSIGNMENTS=dict(size=(154,160),fonts=FONTS,axes=(36,14,92,120),titlepad=5,titles=False,xunit=1024)
 # Breathing room: every rectangle above is stretched KX wide and KY tall with the fonts unchanged, so printed at
-# \textwidth every font shrinks by 1/KX (ticks 8.6 pt, labels 9.0 pt) and the figure prints KY/KX taller (about 4.9 in).
-KX,KY=1.06,1.155
+# \textwidth every font shrinks by 1/KX (ticks 8.3 pt, labels 8.6 pt) and the figure prints KY/KX taller (about 5.2 in).
+KX,KY=1.10,1.258
 def _stretch(lay):
     out=dict(lay)
     for k,v in lay.items():
@@ -80,7 +80,7 @@ def _stretch(lay):
         elif k in ('trajectory','shoot','paths','bias','early','late','visits','axes'):
             out[k]=(v[0]*KX,v[1]*KY,v[2]*KX,v[3]*KY)
         elif k=='legend':out[k]=(v[0]*KX,v[1]*KY,v[2]*KX)
-        elif k=='xlabel_y':out[k]=v*KY
+        elif k=='xlabel_y':out[k]=(v-22)*KY+22*KX  # the axes bottom (22 pt above) stretches; the label gap keeps its print size
         elif k=='per_name':out[k]={n:_stretch(d) for n,d in v.items()}
     return out
 TRAJECTORY,TRACE,BASE_ROW,ASSIGNMENTS=(_stretch(l) for l in (TRAJECTORY,TRACE,BASE_ROW,ASSIGNMENTS))
