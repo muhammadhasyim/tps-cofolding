@@ -98,6 +98,10 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
     color=COMPOSITE if biased else BLUE
     fs=layout['fonts'];Wp,Hp=layout['size'];Rr=lambda x,y,w_,h:[x/Wp,1-(y+h)/Hp,w_/Wp,h/Hp]
     fig=plt.figure(figsize=(Wp/72,Hp/72))
+    if 'paths' in layout:
+        # Figure 2E in the format of B and C: the four selected paths exchanged into the base replica (top left) beside
+        # the base replica's frozen bias (top right), above its terminal samples.
+        draw_base_paths(fig,layout,f,out,selected,paths,color,limit)
     axes=[fig.add_axes(Rr(*layout['early'])),fig.add_axes(Rr(*layout['late']))]
     side=fig.add_axes(Rr(*layout['visits']))
     side.tick_params(labelleft=False,left=False,labelsize=fs['tick'],pad=2,length=2);side.spines['left'].set_visible(False)
@@ -108,7 +112,7 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
         if n==0:
             ax.step(tt,vv,where='post',color=color,lw=.25,alpha=.025,rasterized=True)
         ax.plot(tt[display],vv[display],'.',color=color,ms=1.0 if n==0 else .8,alpha=.5,rasterized=True)
-        ax.set_ylim(-limit,limit);ax.set_yticks(layout.get('yticks',[-2,0,2]))
+        ax.set_ylim(-limit,limit+layout.get('headroom',0));ax.set_yticks(layout.get('yticks',[-2,0,2]))
         if layout.get('xunit'):
             # Window ends in units of xunit rounds (half-open windows: the right end is b).
             u=layout['xunit'];ax.set_xlim(a,b);ax.set_xticks([a,b]);ax.set_xticklabels([f'${a//u}$',f'${b//u}$'])
@@ -121,6 +125,9 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
     axes[0].set_ylabel(r'$s_L$',fontsize=fs['ylabel'],labelpad=1)
     if layout.get('titles',True):
         axes[0].set_title('Base: OPES + exchange' if biased else 'Base replica: swaps',loc='left',fontsize=fs['title'],pad=3)
+    if 'paths' in layout:
+        hits=int(np.sum(abs(values[:early])<.4))
+        axes[0].text(.03,.985,r'$%d$ at barrier'%hits,transform=axes[0].transAxes,va='top',fontsize=fs['annot'])
     swapped=f['source_for_destination'][:early,0,w]!=w
     rr=trace_indices(early);rr=rr[swapped[rr]]
     axes[0].plot(rr,values[rr],'o',ms=1.3,mfc='white',mec=tint(color,.65),mew=.35,zorder=6,rasterized=True)
@@ -136,7 +143,7 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
     side.barh((bins[:-1]+bins[1:])/2,den,height=np.diff(bins),color='.88',edgecolor='.55',lw=.35)
     den,_=np.histogram(values[cfg['burn_in']:],bins=bins,density=True)
     side.stairs(den,bins,orientation='horizontal',color=color,lw=.6)
-    side.set(ylim=(-limit,limit),xlim=(0,.65));side.set_xticks([.5])
+    side.set(ylim=(-limit,limit+layout.get('headroom',0)),xlim=(0,.65));side.set_xticks([.5])
     side.set_xlabel(r'$\widehat p(s_L)$',fontsize=fs['xlabel'],labelpad=2)
     if layout.get('titles',True):side.set_title('Visits',fontsize=fs['title'],pad=3)
     x0=layout['early'][0];x1=layout['late'][0]+layout['late'][2]
@@ -154,6 +161,50 @@ def draw_base_row(c,root,path,layout,metadata_dir=None):
     if metadata_dir is not None:
         (metadata_dir/'replica_row_illustration.json').write_text(json.dumps(record,indent=2)+'\n')
     return record
+
+
+def draw_base_paths(fig,layout,f,out,selected,paths,color,limit):
+    """Top half of Figure 2E, drawn like B and C: the selected paths exchanged into the base replica over the
+    noised density of the model (gamma = 1), their shooting points and terminal symbols, the round legend, and the
+    frozen bias of the base replica (solid) beside the other replicas' (faint)."""
+    fs=layout['fonts'];Wp,Hp=layout['size'];Rr=lambda x,y,w_,h:[x/Wp,1-(y+h)/Hp,w_/Wp,h/Hp]
+    sigma=np.load(out/'production_initial.npz')['sigma'];L=len(sigma)-1;progress=np.arange(L+1)/L
+    axp=fig.add_axes(Rr(*layout['paths']));axv=fig.add_axes(Rr(*layout['bias']),sharey=axp)
+    xgrid=np.linspace(-limit,limit,401)
+    U=-log_density(xgrid[:,None],sigma[None,:]);U-=U.min(axis=0)
+    axp.contourf(progress,xgrid,np.minimum(U,8),levels=[0,.5,1,2,4,8],cmap='viridis',alpha=.10)
+    axp.contour(progress,xgrid,U,levels=[.5,1,2,4],colors='.8',linewidths=.3)
+    axp.axhspan(-.4,.4,facecolor='none',hatch='////',edgecolor='.89',lw=0,zorder=0)
+    markers=['s','^','D','v'];shades=[.4,.58,.78,1.]
+    lx,ly,step=layout['legend'];P=lambda x,y:(x/Wp,1-y/Hp)
+    fig.text(*P(lx,ly),r'$t$',va='center',fontsize=fs['legend'])
+    # Four rounds of unequal length: the entries are packed by their measured widths (gap of `step` points).
+    renderer=fig.canvas.get_renderer();x=lx+11
+    for n,(r,path) in enumerate(zip(selected,paths)):
+        k=int(f['shoot'][r])
+        axp.plot(progress,path,color=color,alpha=shades[n],lw=.8+.12*n,zorder=5+n)
+        axp.plot(k/L,path[k],'o',ms=2.4,mfc='white',mec=tint(color,shades[n]),mew=.4,zorder=9)
+        axp.plot(1,path[-1],marker=markers[n],ms=4.2,mfc='white',mec=color,mew=.7,zorder=12,clip_on=False)
+        (x0,y0),(x1,_)=P(x,ly),P(x+13,ly)
+        fig.add_artist(plt.Line2D([x0,x1],[y0,y0],transform=fig.transFigure,color=color,alpha=shades[n],lw=1.1))
+        fig.add_artist(plt.Line2D([(x0+x1)/2],[y0],transform=fig.transFigure,marker=markers[n],ms=4.2,mfc='white',mec=color,mew=.7))
+        t_=fig.text(*P(x+15.5,ly),str(r),va='center',fontsize=fs['legend'])
+        x+=15.5+t_.get_window_extent(renderer).width*72/fig.dpi+step
+    for ax in (axp,axv):
+        ax.set_ylim(-limit,limit);ax.set_yticks(layout.get('yticks',[-2,2]));ax.tick_params(labelsize=fs['tick'],pad=2,length=2)
+    axp.set(xlim=(.35,1.02));axp.set_xticks([.4,.7,1.])
+    axp.set_xlabel(r'Denoising progress $j/L$',fontsize=fs['xlabel'],labelpad=2)
+    axp.set_ylabel(r'$x_j$',fontsize=fs['ylabel'],labelpad=1)
+    axp.get_xticklabels()[-1].set_ha('right')
+    B=np.load(out/'frozen_bias.npz');barrier=float(B['barrier'])
+    for V in B['V'][1:]:
+        axv.plot(V,B['grid'],color=tint(color,.3),lw=.4)
+    axv.plot(B['V'][0],B['grid'],color=color,lw=.8)
+    axv.set(xlim=(-barrier-.3,max(.4,float(B['V'].max())+.1)));axv.set_xticks([-barrier,0])
+    axv.set_xticklabels([r'$%d$'%-barrier if barrier==int(barrier) else r'$%g$'%-barrier,r'$0$'])
+    axv.set_xlabel(r'$V(s)$',fontsize=fs['xlabel'],labelpad=2);axv.get_xticklabels()[0].set_ha('left')
+    axv.tick_params(labelleft=False,left=False);axv.spines['left'].set_visible(False)
+    return axp,axv
 
 
 def exchange_events(f,out,W,G,w,early,biased):

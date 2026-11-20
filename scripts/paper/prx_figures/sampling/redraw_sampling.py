@@ -64,12 +64,15 @@ TRACE=dict(size=(162,160),fonts=FONTS,legend=(14,6,40),paths=(27,14,95,44),bias=
            round_label=r'Round $t/1024$',shared_y=('opes',),
            per_name={'opes':dict(size=(154,160),paths=(8,14,98,44),bias=(112,14,32,44),early=(8,86,54,48),
                                  late=(72,86,34,48),visits=(112,86,32,48))})
-BASE_ROW=dict(size=(162,141),fonts=FONTS,early=(30,12,46,100),late=(86,12,34,100),visits=(126,12,32,100),xlabel_y=136,
+# E and F at the size of B and C: E in their format (paths and bias over the terminal samples, four marked rounds),
+# F (replica assignments) over the full height of their axes.
+BASE_ROW=dict(size=(162,160),fonts=FONTS,legend=(14,6,6),paths=(27,14,95,44),bias=(126,14,32,44),
+              early=(27,86,49,48),late=(86,86,34,48),visits=(126,86,32,48),xlabel_y=156,headroom=3.,yticks=[-2,2],
               xunit=1024,titles=False,round_label=r'Round $t/1024$')
-ASSIGNMENTS=dict(size=(154,141),fonts=FONTS,axes=(36,16,96,96),titlepad=5,titles=False,xunit=1024)
+ASSIGNMENTS=dict(size=(154,160),fonts=FONTS,axes=(36,14,92,120),titlepad=5,titles=False,xunit=1024)
 # Breathing room: every rectangle above is stretched KX wide and KY tall with the fonts unchanged, so printed at
 # \textwidth every font shrinks by 1/KX (ticks 8.6 pt, labels 9.0 pt) and the figure prints KY/KX taller (4.56 in).
-KX,KY=1.06,1.13
+KX,KY=1.06,1.10
 def _stretch(lay):
     out=dict(lay)
     for k,v in lay.items():
@@ -199,7 +202,7 @@ def main(data=DATA,figure_only=False,skip_figure3=False):
         with pdf.open(F/(name+'.pdf')) as s:sizes[name]=(s[0].rect.width,s[0].rect.height)
     (x1,w1),(x2,w2),(x3,w3)=COLS
     A1=sizes['fig_pcn_move']
-    placements=[('fig_pcn_move',(x1,0)),('fig_toy_trajectory',(x1,ROW2-6-sizes['fig_toy_trajectory'][1])),
+    placements=[('fig_pcn_move',(x1,0)),('fig_toy_trajectory',(x1,ROW2-3-sizes['fig_toy_trajectory'][1])),
                 ('fig_toy_trace_tps',(x2,0)),('fig_toy_trace_opes',(x3,0)),
                 ('fig_temper_move',(x1,ROW2)),('fig_toy_replica_terminal_row',(x2,ROW2)),
                 ('fig_toy_replica_assignments_row',(x3,ROW2))]
