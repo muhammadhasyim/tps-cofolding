@@ -28,7 +28,10 @@ FW = 6.75
 TK, LB, AN, TT, LT = 9.0, 9.5, 9.5, 9.5, 10.5  # tick, axis label, annotation, title, panel letter (pt)
 #: tops of the three rows (inches from the top of the figure) and the figure height
 ROW = (0.0, 1.45, 3.0)
-FH = 4.45
+FH = 4.30
+#: breathing room: the layout above is drawn on a canvas KX wider and KY taller with the fonts unchanged, so printed at
+#: \textwidth every font shrinks by 1/KX (ticks 8.5 pt, labels 9.0 pt) and the figure prints FH*KY/KX tall (4.75 in)
+KX, KY = 1.06, 1.17
 #: the motion each case's basin change captures, printed under its structure
 MOTION = {"chignolin": "C-strand\nfrays", "mek1": "amine\nturns 54°", "cryptic": "domain I\nswings"}
 
@@ -53,7 +56,7 @@ def plot(out: Path) -> None:
                          "axes.formatter.use_mathtext": True, "axes.linewidth": 0.6, "pdf.fonttype": 42})
     BOLD = font_manager.FontProperties(fname=str(Path.home() / ".local/share/fonts/cmu/cmunbx.otf"), size=LT)
     ink, grey, muted = ptp.INK, "#a3a8a0", "#6b7169"
-    fig = plt.figure(figsize=(FW, FH))
+    fig = plt.figure(figsize=(FW * KX, FH * KY))  # positions below are fractions of the FW x FH layout
 
     def ax_at(x, top, w, h):
         """Axes ``w`` x ``h`` inches whose top-left corner lies ``x`` in from the left and ``top`` in from the top."""
@@ -288,7 +291,7 @@ def plot(out: Path) -> None:
         gxs = np.linspace(B["x"][0] * bx, B["x"][1] * bx, nh + 1)
         gys = np.linspace(B["y"][0] * by, B["y"][1] * by, nh + 1)
         gxc, gyc = 0.5 * (gxs[1:] + gxs[:-1]), 0.5 * (gys[1:] + gys[:-1])
-        tidy(ax, xl, {"mek1": "ligand–\npocket (Å)", "chignolin": "D3 N–T8\nO (Å)"}.get(t, yl), ypad=1.0)
+        tidy(ax, xl, {"mek1": "ligand–\npocket (Å)", "chignolin": "D3 N–T8\nO (Å)"}.get(t, yl), ypad=2.5)
         ax.yaxis.label.set_linespacing(1.0)
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(True)

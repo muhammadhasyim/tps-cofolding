@@ -67,6 +67,21 @@ TRACE=dict(size=(162,160),fonts=FONTS,legend=(14,6,40),paths=(27,14,95,44),bias=
 BASE_ROW=dict(size=(162,141),fonts=FONTS,early=(30,12,46,100),late=(86,12,34,100),visits=(126,12,32,100),xlabel_y=136,
               xunit=1024,titles=False,round_label=r'Round $t/1024$')
 ASSIGNMENTS=dict(size=(154,141),fonts=FONTS,axes=(36,16,96,96),titlepad=5,titles=False,xunit=1024)
+# Breathing room: every rectangle above is stretched KX wide and KY tall with the fonts unchanged, so printed at
+# \textwidth every font shrinks by 1/KX (ticks 8.6 pt, labels 9.0 pt) and the figure prints KY/KX taller (4.56 in).
+KX,KY=1.06,1.13
+def _stretch(lay):
+    out=dict(lay)
+    for k,v in lay.items():
+        if k in ('size',):out[k]=(v[0]*KX,v[1]*KY)
+        elif k in ('trajectory','shoot','paths','bias','early','late','visits','axes'):
+            out[k]=(v[0]*KX,v[1]*KY,v[2]*KX,v[3]*KY)
+        elif k=='legend':out[k]=(v[0]*KX,v[1]*KY,v[2]*KX)
+        elif k=='xlabel_y':out[k]=v*KY
+        elif k=='per_name':out[k]={n:_stretch(d) for n,d in v.items()}
+    return out
+TRAJECTORY,TRACE,BASE_ROW,ASSIGNMENTS=(_stretch(l) for l in (TRAJECTORY,TRACE,BASE_ROW,ASSIGNMENTS))
+COLS=[(x*KX,w*KX) for x,w in COLS];ROW2*=KY;WIDTH*=KX
 
 
 def export(fig,name,figdir,out):
