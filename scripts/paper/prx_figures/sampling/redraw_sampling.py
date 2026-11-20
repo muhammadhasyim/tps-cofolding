@@ -71,8 +71,8 @@ BASE_ROW=dict(size=(162,160),fonts=FONTS,legend=(14,6,6),paths=(27,14,95,44),bia
               xunit=1024,titles=False,round_label=r'Round $t/1024$')
 ASSIGNMENTS=dict(size=(154,160),fonts=FONTS,axes=(36,14,92,120),titlepad=5,titles=False,xunit=1024)
 # Breathing room: every rectangle above is stretched KX wide and KY tall with the fonts unchanged, so printed at
-# \textwidth every font shrinks by 1/KX (ticks 8.6 pt, labels 9.0 pt) and the figure prints KY/KX taller (4.56 in).
-KX,KY=1.06,1.10
+# \textwidth every font shrinks by 1/KX (ticks 8.6 pt, labels 9.0 pt) and the figure prints KY/KX taller (about 4.9 in).
+KX,KY=1.06,1.155
 def _stretch(lay):
     out=dict(lay)
     for k,v in lay.items():

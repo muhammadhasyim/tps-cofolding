@@ -12,12 +12,12 @@
 \definecolor{hot}{HTML}{08519C}
 \definecolor{att}{HTML}{1F9D63}
 \begin{document}
-% The drawing is laid out on a 200 x 190 canvas and drawn at \dscale TeX pt per unit, so that the panel fills one
+% The drawing is laid out on a 200 x 201 canvas and drawn at \dscale TeX pt per unit, so that the panel fills one
 % third of Figure 2's second row (168 x 142 pt). Every label is set at 9.5 pt, as large as the 9 pt caption or larger,
-% independent of \dscale; line widths, arrow heads and markers are absolute. The lens (radius 60, filling the row at the height of B and C) magnifies its
+% independent of \dscale; line widths, arrow heads and markers are absolute. The lens (radius 62.5, filling the row at the height of B and C) magnifies its
 % contents by \lensmag (radius 55 since the row grew to the height of B and C) so that its labels keep the spacing of the original drawing.
 \pgfmathsetmacro\dscale{0.89}% fills one column of Figure 2's stretched layout (178 pt wide; redraw_sampling.py, KX)
-\def\lensmag{1.38}
+\def\lensmag{1.44}
 \def\fbase{9.5}\def\fbaseskip{11}
 \def\flens{9.5}\def\flensskip{11}
 \def\fsmall{9.5}\def\fsmallskip{11}
@@ -27,7 +27,7 @@
   cloud/.style={densely dashed,line width=.45pt},
   lens/.style={font=\fontsize{\flens}{\flensskip}\selectfont},
   small/.style={font=\fontsize{\fsmall}{\fsmallskip}\selectfont}]
-\useasboundingbox (0,0) rectangle (200,190);
+\useasboundingbox (0,0) rectangle (200,201);
 \def\uk{.42}
 \tikzset{declare function={
   w(\u)=max(0,(\u-\uk)/(1-\uk));
@@ -48,7 +48,7 @@
 \def\fl{-24}
 
 % ---------------- Top: the two paths in conformational space ----------------
-\begin{scope}[shift={(14,117)}]
+\begin{scope}[shift={(14,127)}]
   \fill[black!3] ({PX(-6,-10)},{PY(-10,\fl)}) -- ({PX(150,-10)},{PY(-10,\fl)})
      -- ({PX(150,36)},{PY(36,\fl)}) -- ({PX(-6,36)},{PY(36,\fl)}) -- cycle;
   \draw[black!14,line width=.3pt] ({PX(-6,-10)},{PY(-10,\fl)}) -- ({PX(150,-10)},{PY(-10,\fl)})
@@ -96,17 +96,17 @@
 \end{scope}
 
 % ---------------- Bottom right: the tempered noise ----------------
-\node[align=left,anchor=west,black!85,inner sep=0pt,lens] at (125,58)
+\node[align=left,anchor=west,black!85,inner sep=0pt,lens] at (126,60)
    {$\bm\epsilon_j=m_i\bm d_j$\\[1pt]$\hphantom{\bm\epsilon_j=}{}+c_i\sqrt{\nu_j}\,\bm\xi_j$\\[5pt]$m_i=c_i^2\gamma_i-1$};
 
 % ---------------- Bottom left: one step, magnified ----------------
-\coordinate (Lc) at (61,60);
+\coordinate (Lc) at (62,62.5);
 \draw[black!60,line width=.4pt] (A) circle (4.5);
-\draw[black!30,line width=.3pt] ($(A)+(200:4.5)$) -- ($(Lc)+(104:60)$);
-\draw[black!30,line width=.3pt] ($(A)+(-50:4.5)$) -- ($(Lc)+(26:60)$);
-\fill[white] (Lc) circle (60);
+\draw[black!30,line width=.3pt] ($(A)+(200:4.5)$) -- ($(Lc)+(104:62.5)$);
+\draw[black!30,line width=.3pt] ($(A)+(-50:4.5)$) -- ($(Lc)+(26:62.5)$);
+\fill[white] (Lc) circle (62.5);
 \begin{scope}
-  \clip (Lc) circle (60);
+  \clip (Lc) circle (62.5);
   \begin{scope}[shift={(Lc)},scale=\lensmag,lens]
     \def\r{7.5}
     \coordinate (X) at (10,-9);
@@ -144,6 +144,6 @@
     \node[att!80!black,anchor=east,inner sep=1pt] at ($(D)+(-6.5,-1.5)$) {$D_\theta$};
   \end{scope}
 \end{scope}
-\draw[black!55,line width=.45pt] (Lc) circle (60);
+\draw[black!55,line width=.45pt] (Lc) circle (62.5);
 \end{tikzpicture}
 \end{document}
