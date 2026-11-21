@@ -10,7 +10,9 @@
 
 (A) The landscape with path 1 as one heavy ink line and paths 2-5 as lighter coloured lines (all heavier than before,
 named in a key); every transition state is a short red bar across its path with the dagger set beside the path, so
-that no symbol lies on a line. The profile of path 1 stands over the dragged energy, on one axis of positions.
+that no symbol lies on a line. The profile of path 1 stands over the dragged energy, on one axis of positions. The
+state on the crystal pose (printed 5) has its circle filled pale gold inside a second ring, under the tag "1HA3"
+(21 Nov 2026: the dominant state 1 is not the crystal pose, and the reader must see at once which state is).
 
 (B) The ten structures of path 1 in three rows of four cells, from the renders of
 ``scripts.paper.eftu_aurodox_hinge_insets``: one camera down the hinge axis of domains II-III, one frame, domain I
@@ -51,6 +53,7 @@ B_LEFT, B_RIGHT = 0.06, 0.04
 HEAD_B = 0.27  # in, the band of a structure's mark and value
 MIN_TURN, MIN_TRAVEL = 15.0, 8.0  # degrees and A: below these no arrow is drawn
 LABEL_OFF = 9.5  # pt, an angle's centre from its arrow
+TAG_DX = -8.0  # pt, the centre of the crystal's name from the centre of its state's circle on the landscape
 #: where along its arrow the angle of domains II-III stands (0.5: the middle), per structure
 DOM_LABEL_T: dict = {}
 #: where along its bow the angle of the antibiotic stands, and the side (+1 outside the bow, -1 inside), per structure
@@ -150,6 +153,26 @@ def _path_key(ax) -> None:
     for j in range(n):
         a, b = x0 + (x1 - x0) * j / n, x0 + (x1 - x0) * (j + 0.78) / n
         ax.plot([a, b], [y0, y0], color=C.PATH_COLOURS[1 + j], lw=LW_BRANCH + 0.4, transform=ax.transAxes, zorder=13, solid_capstyle="butt")
+
+
+def _crystal_state(fig, ax, D: dict) -> None:
+    """The crystal-like pose on the landscape (``eftu_gtp_aurodox.CRYSTAL_KEY``): its numbered circle marked, and the
+    crystal named over it."""
+    from matplotlib import patheffects as pe
+    from matplotlib.text import Text
+
+    C, _CF = G._modules()
+    G._min_size(fig.findobj(Text), G.SCALE["aurodox"])  # the mark is sized to the circle: every text at its final size first
+    num = G.crystal_number()
+    to_px = ax.transData.transform
+    home = to_px(np.asarray(D["marks"][G.CRYSTAL_KEY]["xy"], dtype=float))
+    marks = [tx for tx in ax.texts if tx.get_text() == num and tx.get_bbox_patch() is not None]
+    tx = min(marks, key=lambda t: float(np.linalg.norm(to_px(t.get_position()) - home)))
+    radius = G.crystal_glyph(fig, tx)
+    # a little left of the circle's centre: path 3 leaves this state to the upper right
+    ax.annotate(G.CRYSTAL_TAG, xy=tx.get_position(), xytext=(TAG_DX, radius + 1.6), textcoords="offset points", ha="center", va="bottom",
+                fontsize=C.FS["legend"], color=C.INK, zorder=12, annotation_clip=False,
+                path_effects=[pe.withStroke(linewidth=2.2, foreground="white")])
 
 
 def _arrow(ax, pts: np.ndarray, color: str, lw: float, head: float, z: float = 8.0) -> None:
@@ -348,6 +371,7 @@ def fig_aurodox(out: Path) -> Path:
     _daggers_beside(fig, land, D, path)
     _path_key(land)
     draw_grid(fig, D, 0.04)
+    _crystal_state(fig, land, D)
     return G._save(fig, "eftu_aurodox", out, s)
 
 

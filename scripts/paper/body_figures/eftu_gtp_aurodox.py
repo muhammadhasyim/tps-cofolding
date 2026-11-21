@@ -137,6 +137,42 @@ def _ylabel_is(ax, piece: str) -> bool:
     return piece in ax.get_ylabel()
 
 
+# ------------------------------------------------------------------------------------------------ the crystal-like pose
+#: The state of the aurodox pose plane that lies on the crystal pose (analysis key; pose RMSD 1.7 A to 1HA3, 23 %), which
+#: the figures print as state 5 while the dominant state 1 lies 22 A from that pose. Its numbered circle is marked in
+#: both aurodox figures (21 Nov 2026, the user: "the most dominant pose is actually not the correct structure. That
+#: ... is in state 5 right? Like, state 5 should be highlighted as a different marker maybe?").
+CRYSTAL_KEY = "S1"
+CRYSTAL_TAG = "1HA3"
+CRYSTAL_FILL = "#f7e6ae"  # pale gold, the antibiotic's colour lightened: no path and no transition state has it
+CRYSTAL_GAP = 2.0  # pt between the state's circle and the second ring around it
+
+
+def crystal_number() -> str:
+    """The number the figures print for the crystal-like state."""
+    C, _CF = _modules()
+    return C.mark_info(C.load("aurodox-antibiotic"), CRYSTAL_KEY)[1]
+
+
+def crystal_glyph(fig, tx) -> float:
+    """The numbered circle ``tx`` of the crystal-like state filled pale gold inside a second ring, so that it reads
+    as a different kind of state while it keeps its number. Returns the radius of the outer ring, points. Called
+    after every text has its final size."""
+    from matplotlib.lines import Line2D
+
+    C, _CF = _modules()
+    patch = tx.get_bbox_patch()
+    patch.set_facecolor(CRYSTAL_FILL)
+    fig.canvas.draw()
+    bb = patch.get_window_extent(fig.canvas.get_renderer())
+    d_pt = max(bb.width, bb.height) * 72.0 / fig.dpi
+    x, y = tx.get_position()
+    ring = Line2D([x], [y], marker="o", ms=d_pt + 2.0 * CRYSTAL_GAP, mfc="white", mec=C.INK, mew=0.7, lw=0,
+                  transform=tx.get_transform(), zorder=tx.get_zorder() - 0.3, clip_on=False)
+    (tx.axes.add_line if tx.axes is not None else fig.add_artist)(ring)
+    return 0.5 * d_pt + CRYSTAL_GAP
+
+
 # ------------------------------------------------------------------------------------------------ Figure 13
 GRID_H = 5.80  # in, the two rows of branch cells (5.4 with the small plot text): the close-ups stay 1.2 in wide
 GRID_BANDS = (0.28, 0.42, 0.40, 0.68)  # heading, numbers under the close-up, axis labels, profiles (0.26, 0.38, 0.36, 0.56)
@@ -194,6 +230,22 @@ def fig_aurodox_branches(out: Path) -> Path:
         gap = (nm.get_window_extent(r).y0 - val.get_window_extent(r).y1) * 72.0 / fig.dpi  # points
         nm.set_position((x, nm.get_position()[1]))
         val.set_position((x, val.get_position()[1] - max(0.0, 2.2 - gap) / 72.0 / H))
+    # the crystal-like state: its circle marked in the heading of its path and on that path's profile, and the
+    # crystal named after its value (last, when every text has its size)
+    from matplotlib.text import Text
+
+    _min_size(fig.findobj(Text), s)
+    num = crystal_number()
+    for i, tx in enumerate(head):
+        if tx.get_text() == num and tx.get_bbox_patch() is not None:
+            for other, dx in ((tx, CRYSTAL_GAP), (head[i + 1], 2.0 * CRYSTAL_GAP)):  # room for the second ring in the heading
+                x, y = other.get_position()
+                other.set_position((x + dx / 72.0 / W, y))
+            crystal_glyph(fig, tx)
+            head[i + 1].set_text(f"{head[i + 1].get_text()} ({CRYSTAL_TAG})")
+    for ap in aps:
+        for tx in [t for t in ap.texts if t.get_text() == num and t.get_bbox_patch() is not None]:
+            crystal_glyph(fig, tx)
     return _save(fig, "eftu_aurodox_branches", out, s)
 
 
