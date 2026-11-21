@@ -14,10 +14,12 @@ The larger text needs room, so against those two builders
 * panel C has its key in one line above the axes, beside the "3 A" of the shaded band, in place of a key on the data;
 * a heading of the structure row that does not fit its structure on one line at full size goes on two lines.
 
-The two figures read different output trees (``eftu_complexes.point_out``), so each is drawn in its own process:
-
-    PYTHONPATH=src:. python -P -m scripts.paper.body_figures.eftu_apo_gdp --out DIR            # both
-    PYTHONPATH=src:. python -P -m scripts.paper.body_figures.eftu_apo_gdp --out DIR --only gdp  # one, in this process
+Since 21 Nov 2026 the GDP figure has two structure rows (the user: "Also show the zoom-in inset of the GDP in the bottom
+row of this current row of structue visualizations ... why not orient the protein int he same way?", then "is it
+possible to make the the box around it and them the dashed inset on the structuves above it?"): the whole protein in the
+camera of the nucleotide-free figure, each structure with a dashed box around its nucleotide site, and under it the
+framed close-up of that site, joined to its box by two thin lines. Both sets of renders and the boxes come from
+``scripts.paper.eftu_gdp_insets whole site``.
 """
 from __future__ import annotations
 
@@ -46,6 +48,10 @@ BX, BW, LETTER_X = 4.32, 1.93, 3.82
 B_TOP, B_H = 0.29, 0.62  # panel B: its axes' top (under the domain ribbon and its names) and height
 C_KEY = 0.19  # the line of the key and of "3 A" over the axes of panel C
 HEAD2 = 0.40  # the heading band of a structure row whose values stand on two lines
+#: The GDP figure's second structure row (21 Nov 2026): the framed close-ups of the nucleotide site, one for each
+#: structure of the row over it, which carries the dashed box of its close-up. Inches: the gap between the two rows
+#: (the lines from each box to its frame cross it), the gap between two frames, and the room under the row.
+SITE_GAP, SITE_SEP, SITE_FOOT = 0.26, 0.14, 0.04
 MIN_PT = 9.1  # the smallest text of a figure, pt on the page of the figure (9.6 pt in print); sub- and superscripts apart
 
 
@@ -247,6 +253,122 @@ def fig_eftu_apo(out: Path) -> Path:
         C.ONE_ROW_MAX = one_row
 
 
+def frame_size(width: float, stems: list[str], left: float = 0.12, right: float = 0.06, sep: float = SITE_SEP) -> tuple[float, float]:
+    """Width and height, inches, of each frame of a row of close-ups rendered with one crop across ``width``."""
+    w_px, h_px = json.loads((C.INS / f"{stems[0]}.json").read_text())["size"]
+    cw = (width - left - right - sep * (len(stems) - 1)) / len(stems)
+    return cw, cw * h_px / w_px
+
+
+def framed_row(fig, stems: list[str], y0: float, labels: dict, left: float = 0.12, right: float = 0.06,
+               sep: float = SITE_SEP) -> list:
+    """A row of framed close-ups at one size across the figure, its bottom ``y0`` inches up; the first carries
+    ``labels``, kept inside its frame. Returns their axes."""
+    from matplotlib.patches import Rectangle
+
+    W, Hf = fig.get_size_inches()
+    cw, ch = frame_size(W, stems, left, right, sep)
+    axes = []
+    for i, stem in enumerate(stems):
+        x = left + i * (cw + sep)
+        ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, cw / W, ch / Hf], stem, labels if i == 0 else None, labels_inside=True)
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec=CF.INK, lw=0.6, clip_on=False, zorder=20))
+        arrow_labels_outside(ax, stem)
+        axes.append(ax)
+    return axes
+
+
+def arrow_labels_outside(ax, stem: str, room: float = 0.085) -> None:
+    """The length written at an arrow of a framed close-up, set beside the middle of the arrow and kept inside the
+    frame: beyond the bulge of a curved arrow, and for a straight one on its side toward the nearer edge of the frame
+    (``draw_inset`` writes it past the head, or on the grey first position of what moved)."""
+    d = json.loads((C.INS / f"{stem}.json").read_text())
+    w, h = d["size"]
+    for a in d.get("arrows", []):
+        if not a.get("label"):
+            continue
+        p0, p1 = np.array(a["from"], dtype=float), np.array(a["to"], dtype=float)
+        u = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-9)
+        n_ = np.array([-u[1], u[0]])
+        mid = 0.5 * (p0 + p1)
+        if a.get("rad"):  # ``draw_inset``: the bow's inside is at -sign(rad) * n_ from the chord
+            side = np.sign(a["rad"])
+            reach = abs(a["rad"]) * 0.5 * np.linalg.norm(p1 - p0) + room * w
+        else:
+            side = np.sign(n_ @ (mid - np.array([0.5 * w, 0.5 * h]))) or 1.0  # away from the middle of the frame
+            reach = (room + 0.02) * w
+        at = np.clip(mid + side * reach * n_, [0.11 * w, 0.07 * h], [0.89 * w, 0.93 * h])
+        for tx in ax.texts:
+            if tx.get_text() == a["label"]:
+                tx.set_position(tuple(at))
+                tx.set_ha("center")
+                tx.set_va("center")
+
+
+def link_boxes(fig, whole_axes, whole_stems: list[str], frames) -> None:
+    """The dashed box ``zoombox0`` of each whole view (the field of its close-up, ``eftu_gdp_insets.render_zooms``),
+    and two thin lines from its lower corners to the upper corners of the frame of that close-up."""
+    from matplotlib.patches import ConnectionPatch, Rectangle
+
+    for aw, stem, af in zip(whole_axes, whole_stems, frames):
+        an = json.loads((C.INS / f"{stem}.json").read_text())["anchors"]
+        cs = [an[f"zoombox0:{q}"] for q in range(4)]
+        bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
+        by0, by1 = min(c[1] for c in cs), max(c[1] for c in cs)
+        aw.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False, ec=CF.INK, lw=0.6, ls=(0, (3, 2)),
+                               clip_on=False, zorder=4))  # under the swing arrow and its angle, whose halos interrupt it
+        for (qx, qy), corner in (((bx0, by1), (0, 1)), ((bx1, by1), (1, 1))):  # the image's y runs down: by1 is the box's foot
+            fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=aw.transData, xyB=corner, coordsB=af.transAxes,
+                                           color=CF.INK, lw=0.4, alpha=0.8, zorder=19))
+
+
+SITE_LABELS = {"lab:GDP": "GDP", "lab:switch I": "switch I", "lab:Thr62": "Thr62"}  # the Mg2+ is the green sphere
+
+
+def framed_strip(fig, t: str, keys: list[str], y0: float, frame_h: float, lead: str, *, labels: dict,
+                 lead_labels: dict | None = None, head_h: float = HEAD2, sep: float = 0.12, lead_sep: float = 0.22) -> None:
+    """One whole view and the close-ups of a route in a row (the GppNHp panel, 21 Nov 2026): the whole molecule
+    ``lead`` (a stem) with its dashed box ``zoombox0``, then the framed close-up of every mark of ``keys``
+    (``path_<t>_<mark>``, all rendered with one field), ``frame_h`` inches high and headed by its mark and its value on
+    two lines. The box opens into the first frame; the others show the same site of the later structures. The row is
+    centred on the page, its bottom ``y0`` inches up; it takes ``frame_h + head_h``."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import ConnectionPatch, Rectangle
+
+    W, Hf = fig.get_size_inches()
+    D = C.load(t, "")
+    stems = [f"path_{t}_{k}" for k in keys]
+    w_px, h_px = json.loads((C.INS / f"{stems[0]}.json").read_text())["size"]
+    fw = frame_h * w_px / h_px
+    lj = json.loads((C.INS / f"{lead}.json").read_text())
+    limg = plt.imread(C.INS / lj["png"])
+    lw = frame_h * limg.shape[1] / limg.shape[0]
+    used = lw + lead_sep + len(keys) * fw + sep * (len(keys) - 1)
+    x = 0.5 * (W - used)
+    lead_ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, lw / W, frame_h / Hf], lead, lead_labels)
+    cs = [lj["anchors"][f"zoombox0:{q}"] for q in range(4)]
+    bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
+    by0, by1 = min(c[1] for c in cs), max(c[1] for c in cs)
+    lead_ax.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False, ec=CF.INK, lw=0.6, ls=(0, (3, 2)),
+                                clip_on=False, zorder=20))
+    x += lw + lead_sep
+    for i, (k, stem) in enumerate(zip(keys, stems)):
+        ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, fw / W, frame_h / Hf], stem, labels if i == 0 else None, labels_inside=True)
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec=CF.INK, lw=0.6, clip_on=False, zorder=20))
+        arrow_labels_outside(ax, stem)
+        if i == 0:
+            for (qx, qy), corner in (((bx1, by0), (0, 1)), ((bx1, by1), (0, 0))):
+                fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=lead_ax.transData, xyB=corner, coordsB=ax.transAxes,
+                                               color=CF.INK, lw=0.4, alpha=0.8, zorder=19))
+        kind, gtext, value = C.mark_info(D, k)
+        if "\n" not in value:
+            value = value.replace(" (", "\n(", 1) if " (" in value else value.replace(", ", "\n", 1)
+        yh = y0 + frame_h + 0.5 * head_h
+        C.glyph(fig, (x + 0.14) / W, yh / Hf, kind, gtext, size=C.FS["glyph"], transform=fig.transFigure, z=12)
+        fig.text((x + 0.27) / W, yh / Hf, value, fontsize=C.FS["head"], ha="left", va="center", zorder=12, linespacing=1.05)
+        x += fw + sep
+
+
 def fig_gdp_state(out: Path) -> Path:
     """EF-Tu with GDP alone, in the format of the nucleotide-free figure (``eftu_context_figures.fig_gdp_state``)."""
     from scripts.paper import eftu_biochemical_figure as B
@@ -261,10 +383,16 @@ def fig_gdp_state(out: Path) -> Path:
         C.L_LEFT = GDP_L_LEFT
         t, keys = X.GDP_ROWS[0]
         sk, h_strip = strip_plan(t, only_keys=keys)
-        H = GDP_TOP + h_strip
+        stems = [f"path_gdp-site_{k}" for k in keys]
+        _cw, h_site = frame_size(CF.W, stems)
+        H = GDP_TOP + h_strip + SITE_GAP + h_site + SITE_FOOT
         fig = CF.begin(H)
         C.draw_row(fig, t, y0=H - PAD - GDP_ROW, title=None, h=GDP_ROW, only_keys=[], p_x=GDP_PX, p_w=GDP_PW)
-        C.draw_strip(fig, t, y0=0.0, **sk)
+        n0 = len(fig.axes)
+        C.draw_strip(fig, t, y0=SITE_FOOT + h_site + SITE_GAP, **sk)
+        whole = fig.axes[n0:n0 + len(keys)]  # one axes for each structure of the row, in its order
+        frames = framed_row(fig, stems, SITE_FOOT, SITE_LABELS)
+        link_boxes(fig, whole, [f"path_{t}_{k}" for k in keys], frames)
         CF.letter(fig, H, 0.02, 0.02, "A")
         ins = json.loads((B.DEFAULT_EXPANDED_DIR / X.GDP_INSIGHT).read_text())
         marks = ins["planes"]["couple"]["marks"]

@@ -236,10 +236,16 @@ def _refit_profiles(fig, axes, scale: float) -> None:
 
 # ------------------------------------------------------------------------------------------------ Figure 10
 GTP_FS = SCALE["aurodox"] / SCALE["gtp"]  # 1.111: the font table of a figure printed at 0.9 of the text width
-GTP_A_H = 2.95  # in, the GppNHp row (2.85 with the small plot text)
-GTP_B_H, GTP_C_H = 1.86, 2.60  # in: the row of the three ternary plots, and the ternary structures under it
-GTP_A_PW = 1.36  # in, the right column of row A as ``draw_row`` lays it out: the grid of structures ends 0.42 in left of it
-GTP_A_AX = (5.52, 1.13)  # in, where the two profiles of row A then stand (left edge, width): room for "-50" and the y label
+#: Row A since 21 Nov 2026 (the user: "is it weird that I cannot see the full protein here? ... I prefer that I can see
+#: the full protein and we just zoom in to the inset for ... state 1"): the landscape and the two profiles in one low
+#: row, as in row B, and under them the whole protein of state 1 beside the four close-ups of the switch, which are
+#: enlargements of its dashed box (``scripts.paper.eftu_gdp_insets gnp-whole gnp-site``).
+GTP_A_ROW, GTP_B_H, GTP_C_H = 1.60, 1.60, 2.35  # in: the plot rows of A and B, and the ternary structures
+GTP_A_LEAD = "path_gnp-whole_S1"  # the whole protein of state 1, in the camera of the nucleotide-free figure
+GTP_A_FRAME_H = 1.20  # in, the height of that view and of the four close-ups beside it
+GTP_A_HEAD2 = 0.45  # in, the band of a heading of two lines at this figure's font size
+GTP_A_LEAD_LABELS = {"lab:I": "I", "lab:II": "II", "lab:III": "III"}
+GTP_A_LABELS = {"lab:GppNHp": "GppNHp", "lab:Thr62": "Thr62", "lab:switch I": "switch I"}  # the Mg2+ is the green sphere
 #: labels of the whole ternary view (name, offset from the anchor in pixels of the render): clear of the dashed box
 GTP_C_LABELS = {"lab:I": ("domain I", 153, -400), "lab:II": ("II", 120, 250), "lab:GNP": ("GppNHp", -158, -350)}
 GTP_C_ANGLE = (138.0, 46.0)  # pixels of the render: the angle of the rotation symbol stands right of the dashed box
@@ -253,7 +259,10 @@ def fig_gtp_branch(out: Path) -> Path:
     (ta, keys_a), (tb, _kb) = X.GTP_ROWS
     head_h = X.HEAD_H + 0.10  # the band of a row's letter and heading: the colour bar's tick labels stand right under it
     with _fonts(GTP_FS):
-        H = GTP_A_H + GTP_B_H + GTP_C_H + 3 * head_h
+        from scripts.paper.body_figures import eftu_apo_gdp as AG
+
+        h_strip = GTP_A_FRAME_H + GTP_A_HEAD2
+        H = GTP_A_ROW + h_strip + GTP_B_H + GTP_C_H + 3 * head_h
         fig = CF.begin(H)
         letters = iter("ABC")
 
@@ -261,23 +270,15 @@ def fig_gtp_branch(out: Path) -> Path:
             fig.text(0.02 / CF.W, (y_top - 0.03) / H, next(letters), fontproperties=C.bold(C.FS["title"]), ha="left", va="top")
             fig.text(0.30 / CF.W, (y_top - 0.045) / H, text, fontsize=C.FS["title"] - 1, ha="left", va="top")
 
-        y = H - head_h - GTP_A_H
+        y = H - head_h - GTP_A_ROW
         heading(H, X.HEAD[ta])
         n0 = len(fig.axes)
-        t0 = len(fig.texts)
-        with _two_line_values(ta) as values:
-            C.draw_row(fig, ta, y0=y, title=None, only_keys=keys_a, **{**X.ROW_KW[ta], "h": GTP_A_H, "p_w": GTP_A_PW})
-        for tx in fig.texts[t0:]:  # the value of a cell stands clear of its mark's circle, larger at this size
-            if tx.get_text() in values:
-                x_, y_ = tx.get_position()
-                tx.set_position((x_ + 0.035 / CF.W, y_))
+        with _layout(L_W=GTP_B["L_W"], L_LEFT=GTP_B["L_LEFT"]):
+            C.draw_row(fig, ta, y0=y, title=None, only_keys=[], h=GTP_A_ROW, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True)
         _refit_profiles(fig, fig.axes[n0:], s)
-        for a in fig.axes[n0:]:
-            if _ylabel_is(a, r"F_\theta") or _ylabel_is(a, r"\Delta U"):
-                _place(a, x0=GTP_A_AX[0], w=GTP_A_AX[1])
-            if _ylabel_is(a, r"\Delta U"):  # its x label, wider than the panel at this size, on two lines
-                a.set_xlabel("position along\nthe string", fontsize=C.FS["label"], labelpad=1.5, linespacing=1.0)
-                _place(a, dy=0.19)
+        y -= h_strip
+        AG.framed_strip(fig, ta, keys_a, y, GTP_A_FRAME_H, GTP_A_LEAD, labels=GTP_A_LABELS, lead_labels=GTP_A_LEAD_LABELS,
+                        head_h=GTP_A_HEAD2)
         y -= head_h + GTP_B_H
         heading(y + GTP_B_H + head_h, X.HEAD[tb])
         n0 = len(fig.axes)
