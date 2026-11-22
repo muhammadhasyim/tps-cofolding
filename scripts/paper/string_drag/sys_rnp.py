@@ -7,8 +7,9 @@ ligand's automorphisms that the sampler uses. y is smooth and is held by a Lagra
 and is held as a band by :mod:`scripts.paper.string_drag.exact_band`.
 
 Walks (one per independent path of each route): 8A3A-KYR S1 -> S2; 8C3U-T9C S1 -> S2 (branch 1) and S1 -> S3 (branch 2);
-8CJG-UV3 S1 -> S2. The 8C3U and 8CJG paths end in the other stereoisomer of the ligand (one centre R -> S), which a
-force field with fixed bonds keeps; the dragged ligand stays in the stereoisomer of its start.
+8CJG-UV3 S1 -> S2. The representative structures of the 8C3U and 8CJG end states carry the other stereoisomer of the
+ligand (one centre R -> S), but both configurations occur in every state (scripts/paper/rnp_stereo_census.py, 22 Nov
+2026); a force field with fixed bonds keeps the stereoisomer of its start.
 """
 from __future__ import annotations
 

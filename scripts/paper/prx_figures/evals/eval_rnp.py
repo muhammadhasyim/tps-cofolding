@@ -51,6 +51,9 @@ from rnp_inset_marks import ARROW
 import math
 from matplotlib.path import Path as MPath
 NAMES = ['8A3A--KYR', '8C3U--T9C', '8CJG--UV3']
+#: 22 Nov 2026: the rows stand in the order in which the text takes the complexes (8A3A, 8CJG, 8C3U), so the panel
+#: letters rise through the paragraph. TARGETS keeps its order: the per-complex settings below index it by complex.
+ORDER = (0, 2, 1)
 #: the two structures of each row: the dominant state and its main alternative (8A3A: key S4, drawn as state 3, the Phe77 pose, is not
 #: connected to state 1 by a sampled path; 8C3U and 8CJG: state 2, reached through the ridge)
 SHOWN = {TARGETS[0]: ('S1', 'S4'), TARGETS[1]: ('S1', 'S2'), TARGETS[2]: ('S1', 'S2')}
@@ -313,7 +316,8 @@ def arrow(p, q, red=False, dashed=False, st=''):
 txt(LX + LW / 2, 8, 'Landscape', ha='center', fontsize=FS['head'])
 txt(PX + PW / 2, 8, 'Path profiles', ha='center', fontsize=FS['head'])
 txt(W - 4, 8, r'Pocket-aligned structures: $\theta$ / $d$ / $\rho$ vs.\ state 1', ha='right', fontsize=FS['head'])
-for row, (t, name) in enumerate(zip(TARGETS, NAMES)):
+for row, i in enumerate(ORDER):
+    t, name = TARGETS[i], NAMES[i]
     y0 = TOP + row * ROW
     d = json.loads((BASE / 'landscapes' / f'{t}.json').read_text()); a = dict(np.load(BASE / 'landscapes' / f'{t}.npz'))
     txt(4, y0 + 7, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
@@ -322,7 +326,7 @@ for row, (t, name) in enumerate(zip(TARGETS, NAMES)):
     inset(t, k1, IX, y0 + IY); inset(t, k2, IX + IW + IGAP, y0 + IY)
     s1 = geometry[t]['states'][k1]['stereocenters']; s2 = geometry[t]['states'][k2]['stereocenters']
     flips = bool(s1 and s2 and s1[0]['rdkit_CIP'] != s2[0]['rdkit_CIP'])
-    if row == 0:  # state 3 of 8A3A is not connected to state 1 by a sampled path
+    if t == TARGETS[0]:  # state 3 of 8A3A is not connected to state 1 by a sampled path
         arrow((IX + IW + 4, y0 + IY + IH / 2), (IX + IW + IGAP - 4, y0 + IY + IH / 2), dashed=True, st='no\npath')
     else:
         arrow((IX + IW + 4, y0 + IY + IH / 2), (IX + IW + IGAP - 4, y0 + IY + IH / 2), red=flips,
