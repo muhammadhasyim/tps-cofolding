@@ -46,7 +46,9 @@ THR62 = "chain A and resi 60 and not name N+C+O"  # model numbering is T. thermo
 THR62_OG1 = "chain A and resi 60 and name OG1"
 CHECK_PX = 3.0  # the recomputed nucleotide-free camera must put the stored anchors within this many pixels
 ZOOM_PAD_A = 2.0  # A of room around switch I, the nucleotide and its Mg2+ in the field of a close-up
-SWING_MAX_DEG = 15.0  # a turn of domain I from the first structure above which a close-up draws no switch arrow
+SWING_MAX_DEG = 15.0  # a turn of domain I from the first structure, kept in the notes of a close-up
+ARC_RAD = 0.22  # curvature of a close-up's motion arrows (21 Nov 2026: "the arrows shown are too straight")
+SAME_MOTION_DEG = 15.0  # below this angle on the picture the Thr62 travel is the switch motion: one arrow carries both
 BOX_EDGE_PX = 4.0  # pixels kept between the box of a close-up and the edge of the picture of its whole view
 #: opacity of the four depth layers of a close-up's context (``render_paper_insets.DEPTH_BINS``, far to near): in the
 #: camera of the whole protein nearly all of the protein lies behind the nucleotide, and its 0.35 left the ribbon too pale
@@ -185,13 +187,11 @@ def render_zooms(E, R, cmd, plane: str, keys: list[str], lig: str, whole_of, out
 
     Drawn: domain I in pale gold and the other domains in sage, both fading with depth behind the nucleotide; switch I
     in slate with the side chain of Thr62; the nucleotide as dark sticks, its Mg2+ a sphere, dashes to the Thr62
-    hydroxyl where it binds. Where domain I has stayed in place (a turn under ``SWING_MAX_DEG`` from the first
-    structure), switch I of the first structure stands in solid grey, placed by superposing its domain I on this
-    structure's, with a straight arrow from there along the C-alpha of the switch that moved farthest (its distance).
-    The arrow is straight because only the two ends are known: the user on arrows that bowed out of the protein, "The
-    protein is swinging open to the right but you're depicting motino like to the up left?". Where domain I has swung
-    (the open GDP structures), the close-up shows what its whole view shows, domain I of the first structure as the
-    grey ghost of the common frame, and no arrow of its own: the motion there is the swing drawn on the whole view."""
+    hydroxyl where it binds. Switch I of the first structure stands in solid grey in every frame, placed by
+    superposing its domain I on this structure's, so that the frames share one reference and the switch's own motion
+    is read apart from the swing of domain I. Two arcs carry the motion: the C-alpha of the switch that travelled
+    farthest from that grey reference, and, where Thr62 has left the Mg2+, the travel of its hydroxyl from the place
+    where it held the ion."""
     from scripts.paper.eftu_branch_insets import look
     from scripts.progress_report import inset_style as st
 
@@ -260,11 +260,31 @@ def render_zooms(E, R, cmd, plane: str, keys: list[str], lig: str, whole_of, out
         d0 = {a.resi: np.array(a.coord) for a in cmd.get_model(f"m0 and name CA and {DOM1}").atom}
         dp = [(d0[a.resi], np.array(a.coord)) for a in cmd.get_model(f"cur and name CA and {DOM1}").atom if a.resi in d0]
         swing = R.kabsch_angle(np.array([a for a, _b in dp]), np.array([b for _a, b in dp]))  # domain I, common frame
-        own = swing < SWING_MAX_DEG and far >= 2.5  # the switch alone has moved
+        # 21 Nov 2026, the user: "Why the inset have missing arrows in the last two insets AND the arrows shown are
+        # too straight here. You should have two different arrows one for the ligand and the other for effector helix
+        # turning into beta hairpin." Every frame now carries the switch arrow, measured against the first structure
+        # on this structure's own domain I, so a swing of domain I no longer suppresses it, and the arrows are drawn
+        # as arcs. The second arrow is the one that can be measured: the nucleotide does not move in the frame of
+        # domain I (its pose holds to a median of 0.4 A), whereas Thr62, which holds the Mg2+ in the first structure,
+        # leaves it.
+        own = far >= 2.5  # the switch has moved against the first structure, in the frame of domain I
         if own:
-            ins.arrow(a0, a1, rad=0.0, label=f"{far:.0f} Å")
+            ins.arrow(a0, a1, rad=ARC_RAD, label=f"{far:.0f} Å")
         mg, og = rpi.centroid("cur and resn MG"), rpi.centroid(f"cur and {THR62_OG1}")
         d_mg = float(np.linalg.norm(mg - og))
+        og0 = rpi.centroid(f"ref and {THR62_OG1}")  # where Thr62 held the Mg2+ in the first structure
+        d_og = float(np.linalg.norm(og - og0))
+        # The contact is broken: a second arc runs from where Thr62 held the ion. Where that travel is the switch
+        # motion itself (the two displacements within ``SAME_MOTION_DEG``, as in state 2, where they lie 1 degree
+        # apart), one arrow carries both and the second is left out.
+        def _px(q):  # the point as the close-up's camera draws it: the overlap is a question of the picture
+            return np.asarray(st.project(np.asarray(q, float), iview, *isize)[0], float)
+
+        v_s, v_t = _px(a1) - _px(a0), _px(og) - _px(og0)
+        nn = np.linalg.norm(v_s) * np.linalg.norm(v_t)
+        par = float(np.degrees(np.arccos(np.clip(np.dot(v_s, v_t) / nn, -1.0, 1.0)))) if own and nn > 1e-9 else 180.0
+        if d_mg > 3.0 and d_og >= 2.5 and par >= SAME_MOTION_DEG:
+            ins.arrow(og0, og, rad=-1.7 * ARC_RAD, label=f"Thr62 {d_og:.0f} Å")  # bowed the other way, clear of the switch label
         hb = []
         if d_mg <= 3.0:
             hb.append(rpi.hbond(f"hb_{k.replace('-', '_')}", "cur and resn MG", f"cur and {THR62_OG1}"))
@@ -273,8 +293,8 @@ def render_zooms(E, R, cmd, plane: str, keys: list[str], lig: str, whole_of, out
         cmd.set("sphere_scale", 0.5, "cur and resn MG")
         # the first structure's switch in solid grey under the slate one (both over the faded context), or, where
         # domain I has swung, the grey ghost of the whole view: domain I of the first structure in the common frame
-        first_switch = [(f"ref and polymer and {SWITCH}", "cartoon", "ghost_solid")] if own else []
-        ghost = [] if swing < SWING_MAX_DEG else [(f"m0 and polymer and {DOM1}", "cartoon", "ghost")]
+        first_switch = [(f"ref and polymer and {SWITCH}", "cartoon", "ghost_solid")]  # every frame: one grey reference
+        ghost = []
         png = rpi.render(ins.stem, iview, isize,
                          under=[(f"cur and polymer and not ({DOM1})", "cartoon", "sage"),
                                 (f"cur and polymer and {DOM1}", "cartoon", "gold_ctx")],
@@ -284,7 +304,7 @@ def render_zooms(E, R, cmd, plane: str, keys: list[str], lig: str, whole_of, out
                          extra=hb, depth_site=f"cur and resn {lig}", depth_colours=("sage", "gold_ctx"))
         ins.notes = {"mark": k, "cif": marks[k]["cif"], "view": [float(v) for v in iview], "render_size": list(isize),
                      "field_A": [round(Wf, 2), round(Hf, 2)], "frame": core, "whole": whole_of(k),
-                     "mg_thr62_og1_A": round(d_mg, 2), "switch_far_ca_A": round(far, 1), "switch_ca_rmsd_vs_first_A": round(rms, 2),
+                     "mg_thr62_og1_A": round(d_mg, 2), "switch_far_ca_A": round(far, 1), "switch_ca_rmsd_vs_first_A": round(rms, 2), "thr62_og1_vs_first_A": round(d_og, 1), "switch_thr62_angle_px_deg": round(par, 1),
                      "domain_I_turn_deg": round(float(swing), 1)}
         ins.finish(iview, png, box=(0, 0, *isize))
         res.append({"key": k, "stem": ins.stem, "prev": None})
