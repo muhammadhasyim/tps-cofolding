@@ -182,9 +182,13 @@ GRID_SLACK = 0.16  # in, left between the bands of a cell
 NUM_COL = 0.56  # in, a column of the three numbers under a close-up
 
 
-def draw_stereo_row(fig, y0: float) -> None:
+LETTER_DX = 0.18  # in, a panel letter stands this far left of the heading of its panel
+
+
+def draw_stereo_row(fig, y0: float, letters=()) -> None:
     """The handedness of the generated antibiotic against the 1HA3 ligand (``scripts.paper.aurodox_stereo``), as the
-    chance of each stereocentre coming out mirrored (left) and the number mirrored in a draw (right)."""
+    chance of each stereocentre coming out mirrored (left) and the chance of each number of mirrored centres in one
+    structure (right). ``letters``: (x in inches, letter) of the two panels, at the height of the title."""
     import json
 
     C, CF = _modules()
@@ -195,8 +199,10 @@ def draw_stereo_row(fig, y0: float) -> None:
     cnt = np.array(d["per_draw_centres"], dtype=float)
     cnt = 100.0 * cnt / cnt.sum()
 
-    fig.text(0.20 / CF.W, (y0 + STEREO_H - 0.04) / H, "Handedness of the generated antibiotic against the 1HA3 ligand",
+    fig.text(0.20 / CF.W, (y0 + STEREO_H - 0.04) / H, "Handedness of the generated antibiotic",
              fontsize=C.FS["title"] - 1, ha="left", va="top")
+    for x_in, letter in letters:
+        fig.text(x_in / CF.W, (y0 + STEREO_H - 0.03) / H, letter, fontproperties=C.bold(C.FS["title"]), ha="left", va="top")
     ah = STEREO_H - 0.78
     a1 = CF.axin(fig, H, 0.62, y0 + 0.52, 2.75, ah)
     a1.bar(np.arange(len(nm)), frac, width=0.68, color=CF.PURPLE, lw=0)
@@ -211,8 +217,8 @@ def draw_stereo_row(fig, y0: float) -> None:
     a2.set_xlim(-0.8, len(cnt) - 1.2)
     a2.set_xticks([0, 2, 4, 6, 8, 10])
     a2.set_ylim(0, 1.18 * cnt.max())
-    a2.set_ylabel("draws (%)")
-    a2.set_xlabel("stereocentres mirrored in a draw")
+    a2.set_ylabel("chance (%)")
+    a2.set_xlabel("mirrored stereocentres per structure")
     a2.annotate("1HA3", xy=(0, 0.02 * cnt.max()), xytext=(1.7, 0.74 * cnt.max()), fontsize=C.FS["legend"],
                 color=C.INK, ha="left", va="center",
                 arrowprops=dict(arrowstyle="-|>", color=C.INK, lw=0.8, shrinkA=1.0, shrinkB=1.5))
@@ -290,7 +296,16 @@ def fig_aurodox_branches(out: Path) -> Path:
     for ap in aps:
         for tx in [t for t in ap.texts if t.get_text() == num and t.get_bbox_patch() is not None]:
             crystal_glyph(fig, tx)
-    draw_stereo_row(fig, 0.0)
+    # panel letters (22 Nov 2026, the user: "why is there no A, B, C, D, E, etc. in Figure 13. Please fix this!"):
+    # A-D left of the headings of the four cells, in path order, E and F on the two plots of the bottom row
+    cells = sorted((tx for tx in head if tx.get_text().startswith("path ") and tx.get_text()[5:].isdigit()),
+                   key=lambda tx: int(tx.get_text()[5:]))
+    assert len(cells) == 4, [tx.get_text() for tx in cells]
+    for letter, tx in zip("ABCD", cells):
+        x, y = tx.get_position()
+        fig.text(x - LETTER_DX / W, y, letter, fontproperties=C.bold(C.FS["title"]), ha="left", va="center")
+    xs = sorted({round(tx.get_position()[0] * W - LETTER_DX, 3) for tx in cells})
+    draw_stereo_row(fig, 0.0, letters=((xs[0], "E"), (xs[-1], "F")))
     return _save(fig, "eftu_aurodox_branches", out, s)
 
 
