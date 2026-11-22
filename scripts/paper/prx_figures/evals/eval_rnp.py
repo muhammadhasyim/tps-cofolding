@@ -5,10 +5,13 @@ Panels A-C are the existing ``figures/fig_cell_equilibrium.pdf`` (tilt temperatu
 penalties). Panels D-F are one row per complex from the same frozen data as ``combined_rnp.py``
 (``scripts/case_figures/data/rnp_ligands``): the landscape with states and strings, the model -ln p and the
 ligand-protein Lennard-Jones energy (ff14SB/GAFF 2.11, ``energetics/<target>/path_profile.npz``) along the string,
-and two pocket-aligned structures (the dominant state and its main alternative) with their pocket contacts, CIP
-labels and rotation / shift / internal RMSD against state 1. The ridge structures, the third 8C3U state and the
-ligand strain profiles stay in the full figure ``fig_cell_rnp_combined.pdf`` (supplement). Only layout and typography
-are new: no new sampling, fits, weights or energies. Needs a LaTeX with Computer Modern on PATH (usetex).
+and, since 22 Nov 2026, one structure panel per state under them (``scripts/paper/rnp_pose_insets.py``, read from
+``RNP_POSES``): the whole protein of state 1 with a dashed box, the framed close-up of that box, and every further
+state in the same field over the grey pose of state 1 with its turn and shift; a state at another site (8C3U, state 3)
+is drawn in the whole protein. The user on the earlier two-panel version: "If there's a state 3, we should also display
+that? ... why the transition goes from 1 to three? ... I don't understand the C02 C10 R and S thing ... Make the
+structural visualizations as 'simple' as the rest of the other figures". No new sampling, fits, weights or energies.
+Needs a LaTeX with Computer Modern on PATH (usetex).
 
     PYTHONPATH=scripts/cell_systems python scripts/cell_systems/combined_evaluations.py
 """
@@ -47,16 +50,17 @@ import os
 OUT = Path(os.environ.get('RNP_OUT', Path(__file__).resolve().parent / 'out'))  # RNP_OUT: write the figure elsewhere
 BASE = Path(os.environ.get('RNP_BASE', Path(__file__).resolve().parent / 'rnp_ligands'))  # disk JSON of the paper repo + cell-systems npz/png
 from rnp_drag import DRAG, DRAG_WALKS, DRAG_BLUE, drag_curves  # noqa: E402
-from rnp_inset_marks import ARROW
-import math
-from matplotlib.path import Path as MPath
+from matplotlib.patches import ConnectionPatch, Rectangle
+POSES = Path(os.environ.get('RNP_POSES', '/scratch/mh7373/tps-cofolding/outputs/analysis/rnp_poses_20261122'))
 NAMES = ['8A3A--KYR', '8C3U--T9C', '8CJG--UV3']
 #: 22 Nov 2026: the rows stand in the order in which the text takes the complexes (8A3A, 8CJG, 8C3U), so the panel
 #: letters rise through the paragraph. TARGETS keeps its order: the per-complex settings below index it by complex.
 ORDER = (0, 2, 1)
-#: the two structures of each row: the dominant state and its main alternative (8A3A: key S4, drawn as state 3, the Phe77 pose, is not
-#: connected to state 1 by a sampled path; 8C3U and 8CJG: state 2, reached through the ridge)
-SHOWN = {TARGETS[0]: ('S1', 'S4'), TARGETS[1]: ('S1', 'S2'), TARGETS[2]: ('S1', 'S2')}
+#: the structure panels of each complex, one per state: ('close', key) in the field of the pocket, ('whole', key) in the
+#: whole protein (a state at another site). 8A3A's key S4 is drawn as state 3.
+SHOWN = {TARGETS[0]: [('close', 'S1'), ('close', 'S2'), ('close', 'S4')],
+         TARGETS[1]: [('close', 'S1'), ('close', 'S2'), ('whole', 'S3')],
+         TARGETS[2]: [('close', 'S1'), ('close', 'S2')]}
 W = 486                     # the text width in pt; rows are laid out directly at this width
 #: Font sizes in pt on the 486-pt page (18 Nov 2026: the user asked for the label-to-text ratio of the redrawn Figure 3
 #: in every Results figure). The figure is included at the text width (7.1 in), so everything prints 1.052 times
@@ -64,14 +68,13 @@ W = 486                     # the text width in pt; rows are laid out directly a
 #: complexes, marks 10.0, state headings 10.2, CIP labels and metrics 10.0, residue labels and angles 9.8, scale bars 9.6.
 FS = dict(tick=9.7, label=10.45, head=10.0, row=10.45, mark=9.5, pmark=9.5, cbar=9.5, cbar_label=9.7, branch=9.5,
           state=9.7, cip=9.5, metric=9.5, res=9.3, angle=9.3, bar=9.1, link=9.3)
-ROW, TOP = 124, 22          # row height and the header band
-LX, LW, LH = 40, 94, 70     # landscape axes offset, width, height
-PX, PW, PH = 186, 88, 30    # profile axes offset, width, height (two stacked)
-LY = PY = 24                # top of the landscape and of the upper profile below the row's top (row label, colour bar)
+ROW, TOP = 185, 2           # height of a complex's block (plots over structures); room above the first
+LX, LW, LH = 50, 94, 70     # landscape axes offset, width, height: the earlier 94 x 70 (22 Nov 2026, the user on a wider one: "I hate the aspect ratio ... What you had before was already so perfect")
+PX, PW, PH = 218, 200, 30   # profile axes offset, width, height (two stacked)
+LY = PY = 12                # top of the landscape and of the upper profile below the block's top (its label)
 PGAP = 10                   # between the two stacked profiles
-IX, IW, IH = 290, 82, 62    # inset offset, width, height (4:3 images), two per row
-IY = 27                     # top of the insets below the row's top (their headings stand above them)
-IGAP = 28                   # horizontal gap between the two structure insets
+SX, SY, SH = 14, 120, 63    # structure strip: left edge, top below the block's top (the headings stand above it), height
+SGAP, WGAP = 12, 20         # between two state panels; between the whole protein and the framed close-up
 H = TOP + 3 * ROW
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Computer Modern Roman'],
     'text.usetex': True, 'font.size': FS['tick'], 'axes.labelsize': FS['label'], 'axes.linewidth': .6,
@@ -79,7 +82,6 @@ plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Computer Modern Rom
     'xtick.major.pad': 2, 'ytick.major.pad': 2, 'text.color': INK, 'axes.labelcolor': INK,
     'axes.edgecolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'pdf.fonttype': 3})
 fig = plt.figure(figsize=(W / 72, H / 72))
-geometry = json.loads((BASE / 'geometry.json').read_text())
 
 
 def box(x, y, w, h): return [x / W, 1 - (y + h) / H, w / W, h / H]
@@ -128,14 +130,13 @@ def landscape(t, d, a, y0):
         else:
             setter(glo, ghi)
     ax.xaxis.set_major_locator(MaxNLocator(3)); ax.yaxis.set_major_locator(MaxNLocator(4))
-    ax.set_xlabel('SuCOS to training ligand', labelpad=2, fontsize=FS['label'])
-    ax.set_ylabel(r'Ligand RMSD ($\mathrm{\AA}$)', labelpad=2, fontsize=FS['label'])
-    # right of the row label, above the landscape and flush with its right edge; its name stands at its right, in the
-    # margin of the profiles (the row label is too long at this size for the name to stand at its left)
-    cax = axes(LX + LW - CBW, y0 + LY - 9, CBW, 3)
-    cb = fig.colorbar(cf, cax=cax, orientation='horizontal', ticks=[0, cap / 2, cap])
-    cb.ax.tick_params(labelsize=FS['cbar'], length=2, pad=1, top=True, labeltop=True, bottom=False, labelbottom=False)
-    txt(LX + LW + 4, y0 + LY - 7.5, r'$F_\theta$', ha='left', fontsize=FS['cbar_label'])
+    ax.set_xlabel('SuCOS to training ligand', labelpad=1, fontsize=FS['label'])
+    ax.set_ylabel(r'\shortstack{Ligand\\RMSD ($\mathrm{\AA}$)}', labelpad=2, fontsize=FS['label'])  # two lines: the block's label stands right over the axes
+    # upright at the landscape's right, its name over it (22 Nov 2026: the block's height goes to the structures)
+    cax = axes(LX + LW + 5, y0 + LY, 4, LH)
+    cb = fig.colorbar(cf, cax=cax, orientation='vertical', ticks=[0, cap / 2, cap])
+    cb.ax.tick_params(labelsize=FS['cbar'], length=2, pad=1.5)
+    txt(LX + LW + 7, y0 + LY - 6.5, r'$F_\theta$', ha='center', fontsize=FS['cbar_label'])
     return ax
 
 
@@ -146,11 +147,9 @@ def branch_spans(path):
     return list(zip(edges[::2], edges[1::2]))
 
 
-CBW = 36  # pt, the width of a landscape's colour bar
 BGAP = 9  # pt between the sub-panels of a branched string
 TOP_PAD = (.85, 1.65, 2.45)  # room of the upper profile below zero, above a plain string, above a branched one (-ln p)
-BRANCH_UP = 3.35  # a branch's heading above the highest point of the string (-ln p)
-XLAB_DOWN = 19.5  # pt from the lower profile's foot to the centre of the branched row's x label
+XLAB_DOWN = 18.5  # pt from the lower profile's foot to the centre of the branched row's x label
 XPAD = .045  # x margin of each sub-panel, as a fraction of the whole string length (the same data units in every sub-panel)
 
 
@@ -182,8 +181,8 @@ def profiles(t, d, y0):
         for kk, m in marks.items():
             ts = kk.startswith('T')
             mark(prof, m, np.interp(m, sb, vb) + (t_off if ts else 0), kk, FS['pmark'], va='bottom' if ts else 'center')
-        if len(spans) > 1:
-            prof.text(.5 * sb[-1], np.nanmax(v) + BRANCH_UP, rf"${steps[k]['from']}\to{steps[k]['to']}$", ha='center', va='bottom',
+        if len(spans) > 1:  # inside the sub-panel, upper right, clear of the saddle's mark: the block above ends right over these axes
+            prof.text(.98, 1.02, rf"${steps[k]['from']}\to{steps[k]['to']}$", transform=prof.transAxes, ha='right', va='top',
                       fontsize=FS['branch'])
         prof.set_xlim(-pad, sb[-1] + pad)
         ax = axes(x, y0 + PY + PH + PGAP, w, PH)
@@ -222,115 +221,103 @@ def profiles(t, d, y0):
     if len(spans) > 1:
         txt(PX + PW / 2, y0 + PY + 2 * PH + PGAP + XLAB_DOWN, r'$s$ (CV-bin units)', ha='center', fontsize=FS['label'])
     else:
-        pairs[0][1].set_xlabel(r'$s$ (CV-bin units)', labelpad=2, fontsize=FS['label'])
+        pairs[0][1].set_xlabel(r'$s$ (CV-bin units)', labelpad=1, fontsize=FS['label'])
 
 
-RES_LAYOUT = {
-    ('rnp_8a3a_kyr', 'S1', 'Asp123'): (.04, .91, 'left', .24, .82),
-    ('rnp_8a3a_kyr', 'S1', 'Phe77'):  (.96, .13, 'right', .65, .17),
-    ('rnp_8a3a_kyr', 'S4', 'Phe77'):  (.05, .88, 'left', .24, .80),
-    ('rnp_8a3a_kyr', 'S4', 'Asn36'):  (.96, .12, 'right', .65, .15),
-    ('rnp_8c3u_t9c', 'S1', 'Glu105'): (.03, .86, 'left', .32, .80),
-    ('rnp_8c3u_t9c', 'S1', 'Met148'): (.98, .10, 'right', .74, .18),
-    ('rnp_8c3u_t9c', 'S2', 'Phe150'): (.03, .86, 'left', .24, .78),
-    ('rnp_8c3u_t9c', 'S2', 'Met148'): (.98, .07, 'right', .74, .15),
-    ('rnp_8cjg_uv3', 'S1', 'Met224'): (.03, .90, 'left', .28, .82),
-    ('rnp_8cjg_uv3', 'S1', 'Ser531'): (.96, .13, 'right', .62, .15),
-    ('rnp_8cjg_uv3', 'S2', 'Val505'): (.96, .88, 'right', .62, .83),
-    ('rnp_8cjg_uv3', 'S2', 'Gln508'): (.96, .12, 'right', .82, .20),
-}
+#: heavy dark motion arrows over a white outline, as in the other case studies (``case_figure_draw._MOTION_BOLD``)
+MOTION = dict(color='#26332a', lw=2.0, head=11.0, halo=3.2)
+#: where the name of a pocket side chain stands in the framed close-up of state 1: its offset from the side chain in pt
+#: (x right, y down) and the alignment of the name at that point; the leader runs from there to the side chain
+RES_AT = {('rnp_8a3a_kyr', 'Phe77'): (-13, -7, 'right', 'bottom'), ('rnp_8a3a_kyr', 'Asp123'): (-12, 5, 'right', 'top'),
+          ('rnp_8cjg_uv3', 'Met224'): (10, -7, 'left', 'bottom'), ('rnp_8cjg_uv3', 'Ser531'): (-10, -5, 'right', 'bottom'),
+          ('rnp_8c3u_t9c', 'Glu105'): (-4, -6, 'right', 'bottom'), ('rnp_8c3u_t9c', 'Met148'): (8, -11, 'center', 'bottom')}
+HALO = [pe.withStroke(linewidth=1.9, foreground='white')]
 
 
-#: where the angle of a rotation arc stands: (fraction of the arc from its head, radius in units of the arc's) per
-#: inset; at the larger type the labels stand farther out than in ``rnp_inset_marks.draw_arcs`` (0.5, 1.32; 0.56, 1.44
-#: for 114 degrees), clear of the arc and of the ligand's rings
-ARC_LABEL = {('rnp_8a3a_kyr', 'S4'): (.9, 1.75), ('rnp_8c3u_t9c', 'S2'): (.56, 2.1), ('rnp_8cjg_uv3', 'S2'): (.5, 1.45)}
+def pose_image(stem, x, y, h):
+    """A rendered structure panel ``h`` pt high with its top left corner at (x, y); returns its axes, its document and
+    its width in pt."""
+    d = json.loads((POSES / f'{stem}.json').read_text())
+    img = plt.imread(POSES / d['png']); ih, iw = img.shape[:2]
+    w = h * iw / ih
+    ax = axes(x, y, w, h); ax.imshow(img); ax.axis('off')
+    return ax, d, w
 
 
-def arcs(ax, d, iw, halo, t, k):
-    """The rotation arcs of an inset with their angles (``rnp_inset_marks.draw_arcs`` with the label's place per inset)."""
-    for a in d.get('arcs', []):
-        c = np.array(a['center'])
-        u, v = np.array(a['from']) - c, np.array(a['to']) - c
-        t1, t2 = math.atan2(u[1], u[0]), math.atan2(v[1], v[0])
-        dt = (t2 - t1 + math.pi) % (2 * math.pi) - math.pi
-        dt = math.copysign(max(abs(dt), math.radians(40)), dt)
-        r = .2 * iw
-        ts = np.linspace(t2 - dt, t2, 40)
-        pts = np.stack([c[0] + r * np.cos(ts), c[1] + r * np.sin(ts)], 1)
-        ax.add_patch(FancyArrowPatch(path=MPath(pts), arrowstyle='-|>', lw=1.1, color=ARROW, mutation_scale=7, zorder=6))
-        frac, rad = ARC_LABEL.get((t, k), (.5, 1.32))
-        mid = t2 - frac * dt
-        ax.text(c[0] + rad * r * math.cos(mid), c[1] + rad * r * math.sin(mid), rf"${a['label'][:-1]}^\circ$", ha='center',
-                va='center', fontsize=FS['angle'], color=ARROW, zorder=7, path_effects=halo)
+def motion(ax, a, pt_per_px, label_side=None):
+    """One motion arrow of a panel with its label beyond the bow (a turn) or beside the middle (a distance)."""
+    p0, p1 = np.array(a['from'], dtype=float), np.array(a['to'], dtype=float)
+    length = float(np.hypot(*(p1 - p0))) * pt_per_px
+    k = float(np.clip(length / 20.0, 0.5, 1.0))  # a short heavy arrow is a blot
+    lw, head = MOTION['lw'] * k, MOTION['head'] * max(k, 0.65)
+    rad = a.get('rad', 0.0)
+    patch = FancyArrowPatch(p0, p1, connectionstyle=f'arc3,rad={rad}', arrowstyle='-|>', lw=lw, color=MOTION['color'],
+                            mutation_scale=head, zorder=6, shrinkA=0, shrinkB=0)
+    patch.set_path_effects([pe.withStroke(linewidth=lw + MOTION['halo'] * k, foreground='white')])
+    ax.add_patch(patch)
+    if a.get('label'):
+        n = np.array([-(p1 - p0)[1], (p1 - p0)[0]])  # arc3 in image pixels: the control point is mid + rad * n
+        nu = n / max(np.linalg.norm(n), 1e-9)
+        side = np.sign(rad) if rad else (label_side or 1.0)
+        at = 0.5 * (p0 + p1) + 0.5 * rad * n + side * (9.5 / pt_per_px) * nu
+        s = a['label']
+        s = rf'${s[:-1]}^\circ$' if s.endswith('°') else s.replace(' Å', r'~$\mathrm{\AA}$')
+        ax.text(*at, s, ha='center', va='center', fontsize=FS['angle'] + .4, color=MOTION['color'], zorder=9, path_effects=HALO)
+        return at
+    return None
 
 
-def inset(t, k, x, y):
-    d = json.loads((BASE / 'insets' / f'path_{t}_{k}.json').read_text())
-    img = plt.imread(BASE / 'insets' / d['png']); ih, iw = img.shape[:2]
-    ax = axes(x, y, IW, IH); ax.imshow(img); ax.axis('off')
-    halo = [pe.withStroke(linewidth=1.7, foreground='white')]
-    for a in d['arrows']:
-        if np.linalg.norm(np.array(a['to']) - a['from']) < .07 * iw:
-            continue
-        ax.add_patch(FancyArrowPatch(a['from'], a['to'], arrowstyle='-|>', connectionstyle=f"arc3,rad={a.get('rad', 0)}",
-                                     lw=1.1, color=ARROW, mutation_scale=7, zorder=5))
-    arcs(ax, d, iw, halo, t, k)
-    for line, dist in zip(d['lines'], d['notes']['contact_line_distances_A']):
-        aa, bb = np.array(line['from']), np.array(line['to'])
-        ax.plot([aa[0], bb[0]], [aa[1], bb[1]], ls=(0, (2, 2)), lw=.5, color=RED if dist < 2.2 else GREEN)
-    anchors = sorted([(s[4:], xy) for s, xy in d['anchors'].items() if s.startswith('res:')], key=lambda q: q[1][0])
-    for i, (name, xy) in enumerate(anchors):
-        tx, ty, ha, lx, ly = RES_LAYOUT.get(
-            (t, k, name),
-            (.03 if i == 0 else .96, .86 if i == 0 else .13, 'left' if i == 0 else 'right',
-             .26 if i == 0 else .65, .80 if i == 0 else .17),
-        )
-        ax.plot([xy[0], lx * iw], [xy[1], (1 - ly) * ih], color=GREEN, lw=.45, zorder=4)
-        ax.text(tx, ty, name, transform=ax.transAxes, ha=ha, va='center', fontsize=FS['res'], path_effects=halo, zorder=8)
-    bar = 2 * d['px_per_A']; ax.plot([.04 * iw, .04 * iw + bar], [.93 * ih, .93 * ih], color=INK, lw=1)
-    ax.text(.04 * iw + bar / 2, .93 * ih - 8, r'2 $\mathrm{\AA}$', ha='center', va='bottom', fontsize=FS['bar'], path_effects=halo)
-    stereo = geometry[t]['states'][k]['stereocenters']
-    txt(x + IW / 2 - (19 if stereo else 0), y - 8, 'State ' + label(k), ha='center', fontsize=FS['state'])
-    if stereo:  # the CIP label of the first stereocentre, red where it differs from the chemical reference
-        c = stereo[0]; wrong = not c['same_orientation_as_ccd']
-        txt(x + IW / 2 + 23, y - 8, f"{c['atom']}: {c['rdkit_CIP']}", ha='center', fontsize=FS['cip'], color=RED if wrong else GREEN)
-    m = d['notes']['metrics']
-    if m:
-        shift = m['centroid_shift_A']; ds = f'{shift:.2f}' if shift < .1 else f'{shift:.1f}'
-        metric = rf"${m['rotation_degrees']:.0f}^\circ\,/\,{ds}\,\mathrm{{\AA}}\,/\,{m['internal_rmsd_A']:.2f}\,\mathrm{{\AA}}$"
-    else:
-        metric = 'overlay reference'
-    txt(x + IW / 2, y + IH + 9, metric, ha='center', fontsize=FS['metric'], color=GOLD if m else INK)
+def head(x, y0, k, value):
+    """The heading of a state's panel: its mark and its F and chance (the landscape document's label)."""
+    yh = y0 + SY - 6.5
+    fig.text((x + 7.5) / W, 1 - yh / H, label(k), ha='center', va='center', fontsize=FS['mark'], color=INK, zorder=8,
+             bbox=dict(boxstyle='circle,pad=.1', fc='white', ec=INK, lw=.5))
+    txt(x + 17, yh, value, ha='left', fontsize=FS['state'])
 
 
-def arrow(p, q, red=False, dashed=False, st=''):
-    fig.add_artist(FancyArrowPatch((p[0] / W, 1 - p[1] / H), (q[0] / W, 1 - q[1] / H), transform=fig.transFigure,
-                                   arrowstyle='-|>', mutation_scale=8, lw=.9, color=RED if red else INK,
-                                   linestyle=(0, (3, 2)) if dashed else '-', connectionstyle='arc3,rad=0'))
-    if st:
-        txt((p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - 5, st, ha='center', va='bottom', fontsize=FS['link'], color=RED if red else INK,
-            linespacing=.95)
+def strip(t, d, y0):
+    """The structures of a complex in one row: the whole protein of state 1 with the dashed box of the close-ups, the
+    framed close-up of state 1 with the names of two pocket side chains, and one panel per further state, in colour over
+    the grey pose of state 1 (a state at another site in the whole protein, with the distance between the sites)."""
+    y = y0 + SY
+    wax, wd, ww = pose_image(f'pose_{t}_whole_S1', SX, y, SH)
+    cs = [wd['anchors'][f'zoombox0:{q}'] for q in range(4)]
+    bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
+    by0, by1 = min(c[1] for c in cs), max(c[1] for c in cs)
+    wax.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fill=False, ec=INK, lw=.6, ls=(0, (3, 2)), clip_on=False, zorder=20))
+    x = SX + ww + WGAP
+    for i, (kind, k) in enumerate(SHOWN[t]):
+        ax, pd, w = pose_image(f'pose_{t}_{k}' if kind == 'close' else f'pose_{t}_whole_{k}', x, y, SH)
+        iw, ih = pd['size']
+        pt_per_px = w / iw
+        if i == 0:  # the box of the whole protein opens into this frame
+            ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec=INK, lw=.6, clip_on=False, zorder=20))
+            for (qx, qy), corner in (((bx1, by0), (0, 1)), ((bx1, by1), (0, 0))):
+                fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=wax.transData, xyB=corner, coordsB=ax.transAxes,
+                                               color=INK, lw=.4, alpha=.8, zorder=19))
+            for name, (px_, py_) in ((s[4:], xy) for s, xy in pd['anchors'].items() if s.startswith('lab:')):
+                dx, dy, ha, va = RES_AT[(t, name)]
+                tx, ty = px_ + dx / pt_per_px, py_ + dy / pt_per_px
+                ax.plot([tx, px_], [ty, py_], color=GREEN, lw=.5, zorder=7)
+                ax.text(tx, ty, name, ha=ha, va=va, fontsize=FS['res'], zorder=9, path_effects=HALO)
+        at = [motion(ax, a, pt_per_px, label_side=-1.0) for a in pd['arrows']]
+        m = pd['notes'].get('metrics')
+        if m and kind == 'close':
+            sh = m['centroid_shift_A']
+            left = any(q is not None and q[0] > .5 * iw and q[1] > .55 * ih for q in at)  # the arc's angle stands lower right
+            ax.text(.015 if left else .985, .035, rf"shift ${sh:.2f}$~$\mathrm{{\AA}}$" if sh < .1 else rf"shift ${sh:.1f}$~$\mathrm{{\AA}}$",
+                    transform=ax.transAxes, ha='left' if left else 'right', va='bottom', fontsize=FS['metric'], color=INK,
+                    zorder=9, path_effects=HALO)
+        head(x, y0, k, d['labels'][k][2])
+        x += w + SGAP
 
 
-txt(LX + LW / 2, 8, 'Landscape', ha='center', fontsize=FS['head'])
-txt(PX + PW / 2, 8, 'Path profiles', ha='center', fontsize=FS['head'])
-txt(W - 4, 8, r'Pocket-aligned structures: $\theta$ / $d$ / $\rho$ vs.\ state 1', ha='right', fontsize=FS['head'])
 for row, i in enumerate(ORDER):
     t, name = TARGETS[i], NAMES[i]
     y0 = TOP + row * ROW
     d = json.loads((BASE / 'landscapes' / f'{t}.json').read_text()); a = dict(np.load(BASE / 'landscapes' / f'{t}.npz'))
-    txt(4, y0 + 7, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
-    landscape(t, d, a, y0); profiles(t, d, y0)
-    k1, k2 = SHOWN[t]
-    inset(t, k1, IX, y0 + IY); inset(t, k2, IX + IW + IGAP, y0 + IY)
-    s1 = geometry[t]['states'][k1]['stereocenters']; s2 = geometry[t]['states'][k2]['stereocenters']
-    flips = bool(s1 and s2 and s1[0]['rdkit_CIP'] != s2[0]['rdkit_CIP'])
-    if t == TARGETS[0]:  # state 3 of 8A3A is not connected to state 1 by a sampled path
-        arrow((IX + IW + 4, y0 + IY + IH / 2), (IX + IW + IGAP - 4, y0 + IY + IH / 2), dashed=True, st='no\npath')
-    else:
-        arrow((IX + IW + 4, y0 + IY + IH / 2), (IX + IW + IGAP - 4, y0 + IY + IH / 2), red=flips,
-              st=r'$\ddagger_{12}$')
+    txt(4, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
+    landscape(t, d, a, y0); profiles(t, d, y0); strip(t, d, y0)
 OUT.mkdir(exist_ok=True)
 fig.savefig(OUT / 'fig_cell_eval_rnp.pdf', dpi=300)
 plt.close(fig)

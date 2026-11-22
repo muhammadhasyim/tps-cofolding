@@ -199,8 +199,8 @@ def draw_stereo_row(fig, y0: float, letters=()) -> None:
     cnt = np.array(d["per_draw_centres"], dtype=float)
     cnt = 100.0 * cnt / cnt.sum()
 
-    fig.text(0.20 / CF.W, (y0 + STEREO_H - 0.04) / H, "Handedness of the generated antibiotic",
-             fontsize=C.FS["title"] - 1, ha="left", va="top")
+    # no title over the row (22 Nov 2026, the user on the caption: "Remove the label on 'Handedness of the generated
+    # antibiotic'"): the caption names the two panels
     for x_in, letter in letters:
         fig.text(x_in / CF.W, (y0 + STEREO_H - 0.03) / H, letter, fontproperties=C.bold(C.FS["title"]), ha="left", va="top")
     ah = STEREO_H - 0.78
