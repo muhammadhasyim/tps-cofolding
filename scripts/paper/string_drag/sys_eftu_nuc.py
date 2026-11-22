@@ -333,3 +333,33 @@ def eftu_gdp_open4() -> dict:
     refs, pool = _collect_refs_and_pool("gdp-couple", "eftu_gdp", atoms, cv)
     return {**S, "name": "eftu_gdp_open4", "cv": cv, "path": path, "refs": refs, "pool": pool,
             "cv_names": S["cv_names"] + ["domain I, RMSD to open 1TUI (Å)", "switch I, RMSD to 1TUI (Å)"]}
+
+
+#: generated open structures (rows of ``eftu_gdp_couple/model_pool.npz``) nearest state 4 in the plane of the string that
+#: relaxed cleanly in ``direct_relax`` (converged, no flipped centre, bonds within 0.12 A), nearest first
+OPEN_STARTS = (471, 611, 7549, 6379, 4824, 4694, 4434)
+
+
+def eftu_gdp_open4_rev(stride: int = 2) -> dict:
+    """The string of ``eftu_gdp_open4`` walked backwards, from the model's own open structures at state 4 to state 1.
+
+    22 Nov 2026: dragged forwards with four RMSDs held, the complex reaches the model's open form (2.4 A, C-alpha) but
+    about 140 kcal/mol above the model's own open structures relaxed in the same force field, so the energy at the far
+    end is a cost of the forced route. This system starts at that far end, from the structures Boltz-2 samples there,
+    and drags them back; the two directions together show how much of each profile is the route. The points are those
+    of the forward run at ``--stride 2`` (every second string point and the last), in reverse order, so the two runs
+    can be compared point by point; run it with ``--stride 1``.
+    """
+    S = eftu_gdp_open4()
+    P = np.asarray(S["path"], dtype=float)
+    fwd = P[::stride]
+    if not np.allclose(fwd[-1], P[-1]):
+        fwd = np.vstack([fwd, P[-1]])
+    path = fwd[::-1].copy()
+    n = len(path)
+    pos = {k: int(np.argmin(np.abs(np.arange(0, len(P), stride) - v))) if v != len(P) - 1 else len(fwd) - 1 for k, v in S["marks"].items()}
+    marks = {k: n - 1 - v for k, v in pos.items()}
+    coords = np.load(DRAG_OUT / "eftu_gdp_couple" / "model_pool.npz")["coords"]
+    starts_xyz = [np.asarray(coords[j], dtype=float) for j in OPEN_STARTS]
+    return {**S, "name": "eftu_gdp_open4_rev", "path": path, "marks": marks, "medoid": starts_xyz[0], "starts_xyz": starts_xyz}
+

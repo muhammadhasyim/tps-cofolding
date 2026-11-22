@@ -150,6 +150,7 @@ SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "
                     "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple"),
                     # the same string with the RMSDs to the open crystal held as well (22 Nov 2026)
                     "eftu_gdp_open4": _lazy("sys_eftu_nuc", "eftu_gdp_open4"),
+                    "eftu_gdp_open4_rev": _lazy("sys_eftu_nuc", "eftu_gdp_open4_rev"),  # from the open end backwards
                     "eftu_ternary": _lazy("sys_eftu_lig", "eftu_ternary"),
                     "eftu_aurodox": _lazy("sys_eftu_lig", "eftu_aurodox", 1),
                     **{f"eftu_aurodox_b{k}": _lazy("sys_eftu_lig", "eftu_aurodox", k) for k in (2, 3, 4, 5)},
@@ -163,6 +164,8 @@ def starts(sysd: dict, n: int) -> list[np.ndarray]:
     The ranking of the pool is kept in outputs/analysis/string_drag_20261113/<name>/starts.json (reading a few thousand
     mmCIF files takes minutes), keyed by the first string point and the size of the pool.
     """
+    if sysd.get("starts_xyz") is not None:  # a system that names its own starts (structures that are in no CIF pool)
+        return [np.asarray(x, dtype=float) for x in sysd["starts_xyz"][:n]]
     cache = REPO / "outputs/analysis/string_drag_20261113" / sysd["name"] / "starts.json"
     key = {"first_point": [round(float(v), 6) for v in sysd["path"][0]], "pool": len(sysd["pool"])}
     ranked = None
