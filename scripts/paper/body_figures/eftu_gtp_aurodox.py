@@ -292,16 +292,22 @@ GTP_FS = SCALE["aurodox"] / SCALE["gtp"]  # 1.111: the font table of a figure pr
 #: the full protein and we just zoom in to the inset for ... state 1"): the landscape and the two profiles in one low
 #: row, as in row B, and under them the whole protein of state 1 beside the four close-ups of the switch, which are
 #: enlargements of its dashed box (``scripts.paper.eftu_gdp_insets gnp-whole gnp-site``).
-GTP_A_ROW, GTP_B_H, GTP_C_H = 1.60, 1.60, 2.35  # in: the plot rows of A and B, and the ternary structures
+#: 21 Nov 2026, the user: the FES "so horribly narrow", "The height of the FES should at least be as much as the
+#: string panels!!", "panel C has some decent white space, so how about minimize panel C white space to give more
+#: room for the FES panels". Panel C's two pictures leave it 0.40 in of slack, which goes to the two plot rows, and
+#: ``p_top`` below gives the profiles the landscape's top margin, so the landscape is no shorter than they are.
+GTP_A_ROW, GTP_B_H, GTP_C_H = 1.75, 1.75, 1.90  # in: the plot rows of A and B, and the ternary structures
+#: the canvas may not exceed about 8.1 in: at the 0.9 print scale a taller one leaves its long caption no room and
+#: pdfLaTeX reports "Float too large for page" (8.26 in was over by 21 pt, 8.10 in by 10 pt)
 GTP_A_LEAD = "path_gnp-whole_S1"  # the whole protein of state 1, in the camera of the nucleotide-free figure
-GTP_A_FRAME_H = 1.20  # in, the height of that view and of the four close-ups beside it
+GTP_A_FRAME_H = 1.12  # in, the height of that view and of the four close-ups beside it
 GTP_A_HEAD2 = 0.45  # in, the band of a heading of two lines at this figure's font size
 GTP_A_LEAD_LABELS = {"lab:I": "I", "lab:II": "II", "lab:III": "III"}
 GTP_A_LABELS = {"lab:GppNHp": "GppNHp", "lab:Thr62": "Thr62", "lab:switch I": "switch I"}  # the Mg2+ is the green sphere
 #: labels of the whole ternary view (name, offset from the anchor in pixels of the render): clear of the dashed box
 GTP_C_LABELS = {"lab:I": ("domain I", 153, -400), "lab:II": ("II", 120, 250), "lab:GNP": ("GppNHp", -158, -350)}
 GTP_C_ANGLE = (138.0, 46.0)  # pixels of the render: the angle of the rotation symbol stands right of the dashed box
-GTP_B = dict(L_LEFT=0.70, L_W=1.46, p_x=2.82, p_w=1.48)  # in, row B: the landscape (y label of two lines) and the two profiles
+GTP_B = dict(L_LEFT=0.70, L_W=1.70, p_x=3.05, p_w=1.42)  # in, row B: the landscape (y label of two lines) and the two profiles
 
 
 def fig_gtp_branch(out: Path) -> Path:
@@ -326,7 +332,7 @@ def fig_gtp_branch(out: Path) -> Path:
         heading(H, X.HEAD[ta])
         n0 = len(fig.axes)
         with _layout(L_W=GTP_B["L_W"], L_LEFT=GTP_B["L_LEFT"]):
-            C.draw_row(fig, ta, y0=y, title=None, only_keys=[], h=GTP_A_ROW, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True)
+            C.draw_row(fig, ta, y0=y, title=None, only_keys=[], h=GTP_A_ROW, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True, p_top=0.30)
         _refit_profiles(fig, fig.axes[n0:], s)
         y -= h_strip
         AG.framed_strip(fig, ta, keys_a, y, GTP_A_FRAME_H, GTP_A_LEAD, labels=GTP_A_LABELS, lead_labels=GTP_A_LEAD_LABELS,
@@ -335,7 +341,7 @@ def fig_gtp_branch(out: Path) -> Path:
         heading(y + GTP_B_H + head_h, X.HEAD[tb])
         n0 = len(fig.axes)
         with _layout(L_W=GTP_B["L_W"], L_LEFT=GTP_B["L_LEFT"]):
-            C.draw_row(fig, tb, y0=y, title=None, only_keys=[], h=GTP_B_H, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True)
+            C.draw_row(fig, tb, y0=y, title=None, only_keys=[], h=GTP_B_H, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True, p_top=0.30)
         _refit_profiles(fig, fig.axes[n0:], s)
         y -= head_h + GTP_C_H
         heading(y + GTP_C_H + head_h, X.GTP_C_HEAD)
