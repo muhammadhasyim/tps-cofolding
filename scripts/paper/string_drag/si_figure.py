@@ -39,11 +39,11 @@ def main() -> None:
         arr = lambda k: np.array([np.nan if v is None else v for v in d[k]], dtype=float)  # noqa: E731
         x = np.arange(d["n_points"]) / (d["n_points"] - 1)
         top, bot = axes[0, j], axes[1, j]
-        top.plot(x, arr("cross_moving"), color=RED, lw=1.0, marker="o", ms=1.6, label="dragged against model")
+        top.plot(x, arr("cross_moving"), color=RED, lw=1.0, marker="o", ms=1.6, label="minimized against model")
         top.plot(x, arr("model_moving"), color=PURPLE, lw=0.8, marker="o", ms=1.6, label="model against model")
         top.set_ylim(0, 1.3 * np.nanmax(arr("cross_moving")))
         bot.plot(x, arr("q_model"), color=PURPLE, lw=0.8, marker="o", ms=1.6, label="model")
-        bot.plot(x, arr("q_drag"), color=BLUE, lw=1.0, label="dragged")
+        bot.plot(x, arr("q_drag"), color=BLUE, lw=1.0, label="minimized")
         bot.axhline(0.0, color="0.75", lw=0.5, zorder=0)
         bot.axhline(1.0, color="0.75", lw=0.5, zorder=0)
         bot.set_ylim(-0.2, 1.25)
