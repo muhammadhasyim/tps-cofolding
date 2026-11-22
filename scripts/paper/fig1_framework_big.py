@@ -6,8 +6,14 @@ The caption is ``\\small`` in a 10-pt document (9 pt). This builder draws the si
 scale 1.0: tick labels 9 pt, axis labels, annotations and titles 9.5 pt, panel letters 10.5 pt bold. Three rows:
 
     A shooting move | B replica exchange
-    C path sampling with OPES | D against experiment and training data (three plots)
+    C path sampling with OPES | D against experiment and training data (two plots)
     E case studies (three targets, surface + structure each) | F trade-off (with the method key)
+
+22 Nov 2026, the user's comments on the caption: panel D loses its third plot (minor-state free energy) and the room
+goes to the four plots of C and D ("Drop the panel D(right) ... make more room for Panel C and D as a whole"); the
+reference states of E are drawn so that they show ("dots, I can't see the dots??": they were 10-pt ink dots on the
+dark floor of each basin); and F keeps the trade-off of the methods alone ("No need to visualize the push by better
+compute and CVs"): the outer arc and its arrow are gone, and the front is dashed like the Pareto front of Figure 3.
 
     PYTHONPATH=src:. python -m scripts.paper.fig1_framework_big plot --out <dir>
 """
@@ -335,7 +341,8 @@ def plot(out: Path) -> None:
                 ax.add_patch(FancyArrowPatch(p0, p1, arrowstyle="-|>,head_length=3.0,head_width=1.7",
                                              connectionstyle="arc3,rad=0.25", lw=0.8, color=ptp.ARROW, shrinkA=2.5,
                                              shrinkB=3.0, zorder=7))
-        ax.scatter([pts[0][0]], [pts[0][1]], s=10, color=ink, lw=0, zorder=8)
+        # the reference state: an ink dot inside a white ring, which shows on the dark floor of the basin
+        ax.scatter([pts[0][0]], [pts[0][1]], s=20, facecolor=ink, edgecolor="white", lw=0.9, zorder=9, clip_on=False)
         ax.scatter([q[0]], [q[1]], s=16, facecolor="white", edgecolor=ptp.ARROW, lw=0.8, zorder=8, clip_on=False)
 
     # ================================================================== D  the trade-off (schematic) and the key
@@ -344,14 +351,13 @@ def plot(out: Path) -> None:
     dx0 = xD + 0.2
     ax = ax_at(dx0, R + 0.24, 0.72, 0.72)
     th = np.linspace(0.0, np.pi / 2, 200)
-    ax.plot(0.78 * np.cos(th), 0.78 * np.sin(th), color=grey, lw=0.9, zorder=1)
-    ax.plot(np.cos(th), np.sin(th), color="#c9ccc5", lw=0.9, ls=(0, (2.6, 1.8)), zorder=1)
-    ax.annotate("", xy=(0.99 * np.cos(0.95), 0.99 * np.sin(0.95)), xytext=(0.81 * np.cos(0.95), 0.81 * np.sin(0.95)),
-                arrowprops=dict(arrowstyle="-|>", color=muted, lw=0.7, mutation_scale=6))
+    RF = 0.92  # radius of the front; the methods keep their places relative to it (the front was at 0.78)
+    ax.plot(RF * np.cos(th), RF * np.sin(th), color=grey, lw=0.9, ls=(0, (2.6, 1.8)), zorder=1)
     #: where each method sits on the trade-off, in the order of the measured medians over the eight targets
     spots = {"iid": (1.42, 0.78), "opes_metad": (0.98, 0.78), "composite_metad": (0.72, 0.68),
              "opes_explore": (0.45, 0.78), "composite_explore": (0.18, 0.70)}
     for m, (t_, r_) in spots.items():
+        r_ = r_ * RF / 0.78
         ax.scatter(r_ * np.cos(t_), r_ * np.sin(t_), s=22, color=MCOL[m], edgecolor="white", lw=0.5, zorder=3)
     ax.set_xlim(0, 1.08)
     ax.set_ylim(0, 1.08)
@@ -377,14 +383,14 @@ def plot(out: Path) -> None:
     C = np.load(DATA / "chain.npz")
     steps, cv, rounds = C["steps"], C["cv"].astype(float), C["rounds"]
     btop, bh = R + 0.26, 0.9
-    tx, tw = 0.47, 0.7
+    tx, tw = 0.50, 1.08
     ax = ax_at(tx, btop, tw, bh)
     ax.plot(steps, cv[:, CV_X] * 10.0, color=ink, lw=0.35)
     bands(ax, vertical=False)
     pts = [(r_, cv[steps == r_][0, CV_X] * 10.0) for r_ in rounds]
     ax.scatter(*zip(*pts), s=10, color=DOM_I, zorder=3, lw=0)
     ax.set_xlim(0, steps[-1])
-    ax.set_xticks([0, 6000])
+    ax.set_xticks([0, 3000, 6000])
     ax.set_ylim(0, 18)
     ax.set_yticks([0, 8, 16])
     tidy(ax, "MC round", "pocket\nRMSD (Å)")
@@ -392,8 +398,8 @@ def plot(out: Path) -> None:
     U = np.load(DATA / "buildup.npz")
     x, fv, rr, vv = U["x"] * 10, U["f"], U["rounds"], U["v"]
     show = [i for i, r_ in enumerate(rr) if int(r_) in (150, 325, 975, 1500, 3575) or i == len(rr) - 1]
-    bx0 = 1.42
-    ax = ax_at(bx0, btop, 2.25 - bx0, bh)
+    bx0, bw0 = 1.92, 1.20
+    ax = ax_at(bx0, btop, bw0, bh)
     bands(ax)
     tcm = LinearSegmentedColormap.from_list("t", ["#e2c98f", "#b07a22", "#4f3209"])
     for j, i in enumerate(show):
@@ -413,14 +419,14 @@ def plot(out: Path) -> None:
     tidy(ax, "pocket RMSD (Å)")
 
     # ================================================================== F  against experiment and the training set
-    xF = 2.4
+    xF = 3.32
     head(xF, R, "D")
     ftop, fh = btop, bh
     M = np.load(DATA / "motions.npz")
     domI = M["moving"].astype(bool)
-    sx0, sw = xF + 0.47, 0.72
+    sx0, sw = xF + 0.50, 1.04
     ax = ax_at(sx0, ftop, sw, fh)
-    ftext(sx0 + sw / 2 - 0.1, R + 0.15, "domain motion", fontsize=AN, color=muted, ha="center", va="baseline",
+    ftext(sx0 + sw / 2, R + 0.15, "domain motion", fontsize=AN, color=muted, ha="center", va="baseline",
           style="italic")
     ok = M["ok"]
     ax.scatter(M["crystal_A"][ok & ~domI], M["model_A"][ok & ~domI], s=2.5, color=DOM_REST, lw=0)
@@ -439,7 +445,8 @@ def plot(out: Path) -> None:
     short = {"EF-Tu compact": ("compact", DOM_REST, (2, 2), "left", "bottom", "centre"),
              "EF-Tu half-open": ("half-open", ptp.ARROW, (-3, 2.5), "right", "center", "left"),
              "EF-Tu open": ("open", "#5b2a86", (0, -2), "center", "top", "bottom")}
-    tx0, tw0 = sx0 + sw + 0.43, 0.98
+    tx0 = sx0 + sw + 0.50
+    tw0 = FW - tx0 - 0.03
     ax = ax_at(tx0, ftop, tw0, fh)
     ftext(tx0 + tw0 / 2, R + 0.15, "EF-Tu vs training", fontsize=AN, color=muted, ha="center", va="baseline",
           style="italic")
@@ -464,36 +471,6 @@ def plot(out: Path) -> None:
     ax.set_xlim(0.8, 15)
     ax.set_ylim(0.55, 50)
     tidy(ax, "to training (Å)", "to crystal (Å)")
-
-    hx0 = tx0 + tw0 + 0.43
-    ax = ax_at(hx0, ftop, FW - hx0 - 0.03, fh)
-    ftext(hx0 + 0.5 * (FW - hx0), R + 0.15, "minor-state free energy", fontsize=AN, color=muted, ha="center",
-          va="baseline", style="italic")
-    xx = np.array([0, 8])
-    ax.fill_between(xx, xx + 6, xx + 11, color="#f3ead6", lw=0, zorder=0)
-    ax.text(0.15, 21.8, "6–11 $k_BT$ too stable", fontsize=AN, color=ptp.ARROW, va="top")
-    ax.plot(xx, xx, color=grey, lw=0.5, ls=(0, (2.5, 1.8)))
-    tags = {"chignolin unfolding": ("chignolin", (4, -1), "left", "center"),
-            "Src SH3–SH2 release (SAXS)": ("Src SH2", (0, -2), "center", "top"),
-            "Src SH3 release (binding cycle)": ("Src SH3", (0, 3), "center", "bottom"),
-            "p38α DFG flip": ("p38α DFG", (5, 3), "left", "bottom")}
-    for label, meas, model, bound in THERMO:
-        if label not in tags:
-            continue
-        if isinstance(meas, tuple):
-            meas = meas[1]
-        ax.scatter([meas], [model], s=12, color=ptp.ARROW, lw=0, zorder=3)
-        if bound:
-            ax.annotate("", xy=(meas + (1.0 if bound == "lower" else -0.9), model), xytext=(meas, model),
-                        arrowprops=dict(arrowstyle="-|>", color=ptp.ARROW, lw=0.7, mutation_scale=6))
-        tg, off, ha_, va_ = tags[label]
-        ax.annotate(tg, (meas, model), xytext=off, textcoords="offset points", fontsize=AN, color=ink, ha=ha_,
-                    va=va_)
-    ax.set_xticks([0, 3, 6])
-    ax.set_yticks([0, 10, 20])
-    ax.set_xlim(0, 7)
-    ax.set_ylim(0, 22)
-    tidy(ax, r"measured $\Delta F$ ($k_BT$)", r"model $\Delta F$ ($k_BT$)")
 
     out.mkdir(parents=True, exist_ok=True)
     fig.savefig(out / "fig_framework.pdf", dpi=400)
