@@ -34,6 +34,14 @@ FW = 6.75
 TK, LB, AN, TT, LT = 9.0, 9.5, 9.5, 9.5, 10.5  # tick, axis label, annotation, title, panel letter (pt)
 #: tops of the three rows (inches from the top of the figure) and the figure height
 ROW = (0.0, 1.45, 3.0)
+#: 22 Nov 2026 (the user: "Update Figure 1 panels as well for their structure visualizations!"): the structure images
+#: in the perfect_viz look. Panel A: ``fig1_renders.py`` re-run by ``perfect_rerender_fig1.py`` (same frames as the
+#: stored renders). Panel E: the state panels of the case-study figures (chignolin state 2, MAP2K1 state 2, the
+#: half-open state of EF-Tu), since the old thumbnails cannot be rendered again (their structure dumps are pruned).
+PERFECT = REPO / "outputs/analysis/perfect_look_20261122"
+RENDERS = PERFECT / "fig1/renders_perfect"
+CASE_PANEL = {"chignolin": PERFECT / "cases/insets/path_chignolin_mis_S2", "mek1": PERFECT / "cases/insets/path_mek1_S2",
+              "cryptic": PERFECT / "eftu/apo/path_cryptic_S2"}
 FH = 4.30
 #: breathing room: the layout above is drawn on a canvas KX wider and KY taller with the fonts unchanged, so printed at
 #: \textwidth every font shrinks by 1/KX (ticks 8.5 pt, labels 9.0 pt) and the figure prints FH*KY/KX tall (4.75 in)
@@ -265,7 +273,16 @@ def plot(out: Path) -> None:
         B = json.loads((ptp.BFES / f"{t}.json").read_text())
         d_ins = json.loads((INSETS / f"{spec['stem']}.json").read_text())
         img = plt.imread(INSETS / d_ins["png"])
-        if t in CASE_INSET_RENDER:
+        if t in CASE_PANEL:  # the case-study figure's panel of this state, in the perfect_viz look
+            d_ins = json.loads(CASE_PANEL[t].with_suffix(".json").read_text())
+            img = plt.imread(CASE_PANEL[t].parent / d_ins["png"])
+            # cut to what is drawn (the panel shares its frame with the other states of its figure), arrows moved with it
+            ys_, xs_ = np.nonzero(img[..., 3] > 0.03)
+            x0_, y0_ = max(xs_.min() - 6, 0), max(ys_.min() - 6, 0)
+            img = img[y0_:ys_.max() + 7, x0_:xs_.max() + 7]
+            d_ins = {"arrows": [{**a, "from": [a["from"][0] - x0_, a["from"][1] - y0_], "to": [a["to"][0] - x0_, a["to"][1] - y0_]}
+                                for a in d_ins.get("arrows", []) if a.get("kind") != "axis"]}
+        elif t in CASE_INSET_RENDER:
             img = plt.imread(SADDLES / "renders" / CASE_INSET_RENDER[t])
             d_ins = {"arrows": []}
         ih, iw_px = img.shape[:2]
@@ -275,7 +292,7 @@ def plot(out: Path) -> None:
         ai.set_ylim(ih, 0)
         ai.set_aspect("equal", adjustable="datalim")
         ai.axis("off")
-        extra = [] if t in CASE_INSET_RENDER else \
+        extra = [] if t in CASE_INSET_RENDER or t in CASE_PANEL else \
             [{"from": a0, "to": a1, "rad": rr_} for a0, a1, rr_ in INSET_ARROWS.get(spec["stem"], [])]
         for arw in d_ins["arrows"] + extra:
             f0, f1 = np.array(arw["from"]), np.array(arw["to"])
