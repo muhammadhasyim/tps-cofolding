@@ -2,8 +2,8 @@
 
     source /scratch/mh7373/texlive/env.sh
     PYTHONPATH=src:. .pixi/envs/default/bin/python -m scripts.paper.string_drag.si_figure [--out <paper>/figures]
-Reads <system>/amber/discrepancy.json (scripts.paper.string_drag.discrepancy) for chignolin, MAP2K1-FZC and ligand-free
-p38alpha and writes fig_drag_structures.pdf: per system, the RMSD of the moving part (dragged against model, and the
+Reads <system>/amber/discrepancy.json (scripts.paper.string_drag.discrepancy) for chignolin, MAP2K1-FZC and EF-Tu with
+GDP and writes fig_drag_structures.pdf: per system, the RMSD of the moving part (dragged against model, and the
 model's own spread) and the progress along the model's own change, against the position along the string.
 """
 from __future__ import annotations
@@ -17,7 +17,9 @@ import numpy as np
 from scripts.paper import case_figure_draw as C
 
 OUT = C.REPO / "outputs/analysis/string_drag_20261113"
-SYSTEMS = [("chignolin", "Chignolin"), ("mek1", "MAP2K1–FZC"), ("p38_apo", r"p38$\alpha$, ligand-free")]
+# The third panel was ligand-free p38alpha (the Tyr35 gate) until 22 Nov 2026; the paper no longer has that
+# string, and the GDP drag is the one whose 6.8 A distance from the model the main text quotes.
+SYSTEMS = [("chignolin", "Chignolin"), ("mek1", "MAP2K1–FZC"), ("eftu_gdp_couple", "EF-Tu with GDP")]
 RED, PURPLE, BLUE = "#b3541e", "#6b46c1", "#1f4e79"
 
 

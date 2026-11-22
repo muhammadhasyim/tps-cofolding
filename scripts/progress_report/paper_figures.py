@@ -374,10 +374,42 @@ def tab_full(meta: dict, out: Path) -> None:
     (out / "tab_full.tex").write_text("\n".join(lines) + "\n")
 
 
-def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> dict:
-    """Thermometer temperature of each rung, and the AMARO configurational temperature by band of rungs."""
+#: Text sizes (pt on the canvas) of the two layouts of fig_temperature. The wide canvas of 6.75 in is included at
+#: 0.98 text widths, so its text prints 0.98 times smaller; the column canvas is included at \\columnwidth and prints
+#: as drawn.
+TEMPERATURE_FS = {"wide": {"label": 6.0, "title": 6.2, "tick": 5.5, "legend1": 5.0, "legend2": 4.8},
+                  "column": {"label": 7.5, "title": 7.5, "tick": 7.0, "legend1": 7.0, "legend2": 7.0}}
+#: Inches of the column layout (22 Nov 2026), top to bottom: title of the first panel, the panel, the gap (its ticks
+#: and label, the title of the second panel), the second panel, then its ticks, label and the legend of the cells.
+TEMPERATURE_COL = {"width": 3.25, "left": 0.60, "right": 0.06, "top": 0.22, "panel1": 1.85, "gap": 0.60, "panel2": 1.90,
+                   "bottom": 1.00, "legend_drop": 0.37, "ylabel": 0.40}
+
+
+def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = (), layout: str = "column") -> dict:
+    """Thermometer temperature of each rung, and the AMARO configurational temperature by band of rungs.
+
+    ``layout="column"`` (the default since 22 Nov 2026; the user: "if you can fit things as single-column stacked
+    figures then you do so") stacks the two panels on a canvas of one column, 3.25 in; ``layout="wide"`` draws the
+    former figure, the panels side by side on 6.75 in.
+    """
     cells = {t: ms for t, ms in (rungs.get("cells") or {}).items() if t not in exclude}
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.75, 3.3), gridspec_kw={"wspace": 0.32})
+    wide = layout == "wide"; fs = TEMPERATURE_FS[layout]
+    if wide:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.75, 3.3), gridspec_kw={"wspace": 0.32})
+    else:
+        g = TEMPERATURE_COL
+        W_, H_ = g["width"], g["top"] + g["panel1"] + g["gap"] + g["panel2"] + g["bottom"]
+        fig = plt.figure(figsize=(W_, H_))
+        w_ax = (W_ - g["left"] - g["right"]) / W_
+        ax1 = fig.add_axes([g["left"] / W_, (g["bottom"] + g["panel2"] + g["gap"]) / H_, w_ax, g["panel1"] / H_])
+        ax2 = fig.add_axes([g["left"] / W_, g["bottom"] / H_, w_ax, g["panel2"] / H_])
+
+    def title(ax, text: str) -> None:
+        if wide:
+            ax.set_title(text, fontsize=fs["title"])
+        else:  # centred on the column: the first title is wider than the axes
+            fig.text(0.5, ax.get_position().y1 + 0.05 / H_, text, fontsize=fs["title"], ha="center", va="bottom")
+
     rep = (cells.get("mek1") or {}).get("composite_explore") or next(iter(next(iter(cells.values())).values()))
     th = rep["therm"]
     x = np.arange(len(th))
@@ -390,9 +422,9 @@ def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> di
         for m, r in ms.items():
             if r.get("therm"):
                 hot.append(r["therm"][-1]["shell_temperature"])
-    ax1.set_xlabel("replica", fontsize=6); ax1.set_ylabel("$T/T_0$", fontsize=6)
-    ax1.set_title("MAP2K1 Composite Explore: temperature of each replica", fontsize=6.2)
-    ax1.tick_params(labelsize=5.5); ax1.legend(fontsize=5, frameon=False, loc="upper left")
+    ax1.set_xlabel("replica", fontsize=fs["label"]); ax1.set_ylabel("$T/T_0$", fontsize=fs["label"])
+    title(ax1, "MAP2K1 Composite Explore: temperature of each replica")
+    ax1.tick_params(labelsize=fs["tick"]); ax1.legend(fontsize=fs["legend1"], frameon=False, loc="upper left")
     names = {"chignolin": "chignolin", "mek1": "MAP2K1", "1a9u": "1a9u", "kinase": "Src", "cryptic": "EF-Tu", "PF0708": "PF0708",
              "rnp_8a3a_kyr": "8a3a/KYR", "rnp_8c3u_t9c": "8c3u/T9C", "rnp_8cjg_uv3": "8cjg/UV3",
              "p38_gg5": "p38+4-FPP", "p38_sb2_gg5": "p38+SB2+4-FPP", "p38_apo": "p38 apo"}
@@ -419,17 +451,26 @@ def fig_temperature(rungs: dict, out: Path, exclude: tuple[str, ...] = ()) -> di
                          "T_hot_target": (r.get("therm") or [{}])[-1].get("target_temperature"),
                          "T_hot_shell": (r.get("therm") or [{}])[-1].get("shell_temperature"), "source": r.get("amaro_source")})
             k += 1
-    ax2.set_xlabel("position on the ladder (replica / hottest replica)", fontsize=6); ax2.set_ylabel("AMARO configurational $T$ (K)", fontsize=6)
-    ax2.set_title("Configurational temperature by band of replicas", fontsize=6.2)
-    ax2.tick_params(labelsize=5.5)
+    ax2.set_xlabel("position on the ladder (replica / hottest replica)", fontsize=fs["label"])
+    ax2.set_ylabel("AMARO configurational $T$ (K)", fontsize=fs["label"])
+    title(ax2, "Configurational temperature by band of replicas")
+    ax2.tick_params(labelsize=fs["tick"])
     from matplotlib.lines import Line2D
     h, l = ax2.get_legend_handles_labels()
     h += [Line2D([], [], color="0.3", lw=0.9, ls="-"), Line2D([], [], color="0.3", lw=0.9, ls="--")]
     l += ["Composite MetaD", "Composite Explore"]
-    ax2.legend(h, l, fontsize=4.8, frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.2), handlelength=2.2)
+    if wide:
+        ax2.legend(h, l, fontsize=fs["legend2"], frameon=False, ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.2), handlelength=2.2)
+    else:  # under the axis label, two columns (cells down the first, then the two line styles), centred on the column
+        ax2.legend(h, l, fontsize=fs["legend2"], frameon=False, ncol=2, loc="upper center", handlelength=2.2, borderaxespad=0,
+                   bbox_to_anchor=(0.5, (g["bottom"] - g["legend_drop"]) / H_), bbox_transform=fig.transFigure)
     ax2.set_ylim(90, 215)
-    ax1.legend(fontsize=5, frameon=False, loc="upper left")
-    fig.subplots_adjust(left=0.07, right=0.99, top=0.92, bottom=0.36)
+    ax1.legend(fontsize=fs["legend1"], frameon=False, loc="upper left")
+    if wide:
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.92, bottom=0.36)
+    else:  # the two axis labels on one vertical (their edge towards the axes), clear of the widest tick labels (1.175)
+        for ax in (ax1, ax2):
+            ax.yaxis.set_label_coords(-g["ylabel"] / (W_ - g["left"] - g["right"]), 0.5)
     fig.savefig(out / "fig_temperature.pdf"); plt.close(fig)
     return {"rows": rows, "hot_shell_range": [min(hot), max(hot)] if hot else None, "n_cells_therm": len(hot)}
 
@@ -722,6 +763,11 @@ def main() -> None:
     ap.add_argument("--appendix-only", action="store_true",
                     help="write only fig_status, fig_composite, fig_temperature, tab_composite, tab_temperature "
                          "and numbers.json")
+    ap.add_argument("--temperature-only", action="store_true",
+                    help="write only fig_temperature.pdf, from the build's fes_rungs.json (--boltz-only leaves out the "
+                         "OpenFold3p cells)")
+    ap.add_argument("--temperature-layout", choices=("column", "wide"), default="column",
+                    help="fig_temperature: column = 3.25 in, panels stacked (default); wide = the former 6.75 in canvas")
     a = ap.parse_args()
     if a.preview:
         from matplotlib.figure import Figure
@@ -734,6 +780,12 @@ def main() -> None:
                 _save(self, str(fname)[:-4] + ".png", dpi=110)
 
         Figure.savefig = _with_png
+    if a.temperature_only:
+        a.out.mkdir(parents=True, exist_ok=True)
+        fig_temperature(json.loads((a.build / "fes_rungs.json").read_text()), a.out,
+                        exclude=tuple(OF3P) if a.boltz_only else (), layout=a.temperature_layout)
+        print("wrote", a.out / "fig_temperature.pdf", f"({a.temperature_layout})")
+        return
     d = json.loads((a.build / "data.json").read_text())
     if a.basins is not None:
         d["basins"] = json.loads(a.basins.read_text())
@@ -750,7 +802,8 @@ def main() -> None:
         rungs_path = a.build / "fes_rungs.json"
         if rungs_path.is_file():
             exclude = tuple(OF3P) if a.boltz_only else ()
-            nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out, exclude=exclude)
+            nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out, exclude=exclude,
+                                                  layout=a.temperature_layout)
             tab_temperature(nums["temperature"], a.out)
         tab_composite(nums["composite"]["rows"], a.out)
         (a.out / "numbers.json").write_text(json.dumps(nums, indent=1, default=str))
@@ -766,7 +819,7 @@ def main() -> None:
         tab_convergence(a.convergence, a.out)
     rungs_path = a.build / "fes_rungs.json"
     if rungs_path.is_file():
-        nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out)
+        nums["temperature"] = fig_temperature(json.loads(rungs_path.read_text()), a.out, layout=a.temperature_layout)
         tab_temperature(nums["temperature"], a.out)
     full_path = a.build / "fes_full.json"
     if full_path.is_file():

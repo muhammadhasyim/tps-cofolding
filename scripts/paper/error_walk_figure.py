@@ -14,7 +14,11 @@ OPES cell (scripts/paper/error_walk/memory_time.py).
 Inputs are written by scripts/paper/error_walk/{occupation_walk,error_curves,height_first_passage,model_levels,memory_time}.py
 into outputs/analysis/scaling_laws/error_walk_20261110.
 
-    PYTHONPATH=. pixi run python scripts/paper/error_walk_figure.py [--paper-figures DIR]
+Drawn one column wide with A, B and C stacked (22 Nov 2026; the user: "if you can fit things as single-column stacked
+figures then you do so"); the figure is included at \\columnwidth, so the sizes on the canvas are the printed sizes.
+``--layout wide`` draws the former figure, the three panels side by side on a 7.2 in canvas for \\textwidth.
+
+    PYTHONPATH=. pixi run python scripts/paper/error_walk_figure.py [--layout column|wide] [--out DIR] [--paper-figures DIR]
 """
 from __future__ import annotations
 
@@ -30,6 +34,16 @@ OUT = REPO / "outputs/analysis/scaling_laws/error_walk_20261110"
 MC = {"iid": "#2e9e5b", "opes_metad": "#5b2a86", "opes_explore": "#2c6e9b"}
 MN = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore"}
 GAMMA, D_U = 10.0, 0.30
+#: Text sizes (pt on the canvas) of the two layouts. The wide canvas of 7.2 in is included at 6.75 in, so its text
+#: prints 0.94 times smaller (ticks 5.6 pt, legends 5.3 pt, axis labels 6.1 pt); the column canvas prints as drawn.
+FS = {"wide": {"label": 6.5, "legend": 5.6, "tick": 6.0, "letter": 9.0},
+      "column": {"label": 7.5, "legend": 7.0, "tick": 7.0, "letter": 9.0}}
+COL_W = 3.25  # in, one column of the two-column page (text width 6.75 in, column gap 0.25 in)
+#: Inches of the column layout: margins, the gap between panels (ticks and label of the upper panel, letter of the
+#: lower one) and the heights of A, B, C.
+LEFT, RIGHT, BOTTOM, TOP, GAP = 0.50, 0.09, 0.36, 0.19, 0.52
+PANEL_H = (1.75, 1.75, 1.75)
+COL_H = BOTTOM + sum(PANEL_H) + 2 * GAP + TOP
 
 
 def floors(curves: dict) -> dict:
@@ -50,7 +64,12 @@ def floors(curves: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--paper-figures", type=Path, default=None, help="also copy the PDF into the paper's figures folder")
+    ap.add_argument("--layout", choices=("column", "wide"), default="column",
+                    help="column: 3.25 in, A above B above C (default); wide: the former 7.2 in canvas, side by side")
+    ap.add_argument("--out", type=Path, default=OUT, help="folder of the figure and its summary (inputs are read from %s)" % OUT.name)
     a = ap.parse_args()
+    wide = a.layout == "wide"; fs = FS[a.layout]
+    a.out.mkdir(parents=True, exist_ok=True)
     import matplotlib
 
     matplotlib.use("Agg")
@@ -70,7 +89,14 @@ def main() -> None:
     fl = floors(curves)
     cap = model["gamma10_cap16"]["levels"]
 
-    fig, axs = plt.subplots(1, 3, figsize=(7.2, 2.55), gridspec_kw=dict(wspace=0.36))
+    if wide:
+        fig, axs = plt.subplots(1, 3, figsize=(7.2, 2.55), gridspec_kw=dict(wspace=0.36))
+    else:
+        fig = plt.figure(figsize=(COL_W, COL_H))
+        axs, y_ = [], COL_H - TOP
+        for h_ in PANEL_H:
+            axs.append(fig.add_axes([LEFT / COL_W, (y_ - h_) / COL_H, (COL_W - LEFT - RIGHT) / COL_W, h_ / COL_H]))
+            y_ -= h_ + GAP
     # (A) identity on the walkers
     ax = axs[0]
     seen: set = set(); ratios: dict = {}
@@ -86,9 +112,9 @@ def main() -> None:
     lim = (30, 6e4)
     ax.plot(lim, lim, color="0.1", lw=0.8, ls=(0, (4, 2)), zorder=0)
     ax.set_xlim(*lim); ax.set_ylim(8, 6e4)
-    ax.set_xlabel(r"across walkers, $N\,\mathrm{Var}\,n_b/\langle n_b\rangle^2$", fontsize=6.5)
-    ax.set_ylabel(r"first passage, $2\,\mathrm{E}[\tau_b]+1-1/\pi_b$", fontsize=6.5)
-    ax.legend(fontsize=5.6, frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
+    ax.set_xlabel(r"across walkers, $N\,\mathrm{Var}\,n_b/\langle n_b\rangle^2$", fontsize=fs["label"])
+    ax.set_ylabel(r"first passage, $2\,\mathrm{E}[\tau_b]+1-1/\pi_b$", fontsize=fs["label"])
+    ax.legend(fontsize=fs["legend"], frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
     # (B) memory time: first-passage time against its memoryless value, bin by bin
     ax = axs[1]
     seen = set()
@@ -106,9 +132,15 @@ def main() -> None:
                   label=None if ("T", m) in seen else None)
     ax.plot([], [], color="0.3", lw=0.9, label=r"$1/\pi_b-1+T_{\rm mem}$ from $C_k$")
     ax.set_xlim(8, 1500); ax.set_ylim(8, 8e3)
-    ax.set_xlabel(r"without memory, $1/\pi_b-1$ (rounds)", fontsize=6.5)
-    ax.set_ylabel(r"rounds to enter bin $b$, $\mathrm{E}[\tau_b]$", fontsize=6.5)
-    ax.legend(fontsize=5.6, frameon=False, loc="lower right", handlelength=1.8, handletextpad=0.3, borderaxespad=0.1)
+    ax.set_xlabel(r"without memory, $1/\pi_b-1$ (rounds)", fontsize=fs["label"])
+    ax.set_ylabel(r"rounds to enter bin $b$, $\mathrm{E}[\tau_b]$", fontsize=fs["label"])
+    kw = dict(fontsize=fs["legend"], frameon=False, handlelength=1.8, handletextpad=0.3, borderaxespad=0.1)
+    if wide:
+        ax.legend(loc="lower right", **kw)
+    else:  # one column: the five entries no longer fit under the diagonal, so the three of the points sit left of it
+        h_, l_ = ax.get_legend_handles_labels()
+        ax.add_artist(ax.legend(h_[:3], l_[:3], loc="center left", bbox_to_anchor=(0.01, 0.50), **kw))
+        ax.legend(h_[3:], l_[3:], loc="lower right", **kw)
     # (C) errors of Figure 3B
     ax = axs[2]
     seen = set(); rat = []; rat_mem = []
@@ -135,15 +167,19 @@ def main() -> None:
     for axis in (ax.xaxis, ax.yaxis):
         axis.set_major_locator(FixedLocator([0.03, 0.05, 0.1, 0.2, 0.4])); axis.set_minor_formatter(NullFormatter())
         axis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.set_xlabel(r"measured error $\varepsilon$", fontsize=6.5); ax.set_ylabel(r"error from first-passage times", fontsize=6.5)
-    ax.legend(fontsize=5.6, frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
+    ax.set_xlabel(r"measured error $\varepsilon$", fontsize=fs["label"]); ax.set_ylabel(r"error from first-passage times", fontsize=fs["label"])
+    ax.legend(fontsize=fs["legend"], frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
     for a_, l in zip(axs, "ABC"):
-        a_.text(-0.2, 1.03, l, transform=a_.transAxes, va="bottom", fontproperties=C.bold(9))
+        if wide:
+            a_.text(-0.2, 1.03, l, transform=a_.transAxes, va="bottom", fontproperties=C.bold(fs["letter"]))
+        else:  # at the left edge of the column, above the panel
+            fig.text(0.03 / COL_W, a_.get_position().y1 + 0.05 / COL_H, l, va="bottom", ha="left", fontproperties=C.bold(fs["letter"]))
         for sp in ("top", "right"):
             a_.spines[sp].set_visible(False)
-        a_.tick_params(labelsize=6, length=2, which="both")
-    fig.subplots_adjust(left=0.075, right=0.99, top=0.92, bottom=0.165)
-    fig.savefig(OUT / "fig_error_walk.pdf"); fig.savefig(OUT / "fig_error_walk.png", dpi=220)
+        a_.tick_params(labelsize=fs["tick"], length=2, which="both")
+    if wide:
+        fig.subplots_adjust(left=0.075, right=0.99, top=0.92, bottom=0.165)
+    fig.savefig(a.out / "fig_error_walk.pdf"); fig.savefig(a.out / "fig_error_walk.png", dpi=220)
     rat = np.array(rat); rat_mem = np.array(rat_mem)
     opes = {k: v for k, v in occ.items() if not k.endswith(":iid")}
     summary = {
@@ -170,10 +206,10 @@ def main() -> None:
                               "within_25pct": int((abs(rat - 1) <= 0.25).sum()), "min": float(rat.min()), "max": float(rat.max()),
                               "memoryless_median_ratio": float(np.median(rat_mem)), "memoryless_range": [float(rat_mem.min()), float(rat_mem.max())]},
     }
-    (OUT / "error_walk_summary.json").write_text(json.dumps(summary, indent=1))
+    (a.out / "error_walk_summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary, indent=1))
     if a.paper_figures is not None:
-        shutil.copyfile(OUT / "fig_error_walk.pdf", a.paper_figures / "fig_error_walk.pdf")
+        shutil.copyfile(a.out / "fig_error_walk.pdf", a.paper_figures / "fig_error_walk.pdf")
 
 
 if __name__ == "__main__":
