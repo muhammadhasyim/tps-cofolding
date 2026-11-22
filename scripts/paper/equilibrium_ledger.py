@@ -33,8 +33,6 @@ def _fmt_n(n: int) -> str:
 
 def rows() -> list[dict]:
     src = json.loads((CHECK / "src_clamp.json").read_text())
-    p38 = json.loads((CHECK / "p38_dfg.json").read_text())["targets"]["p38_apo"]
-    p38c = json.loads((CHECK / "p38_dfg_cell.json").read_text())[P38_CELL_ESTIMATOR]
     gdp = json.loads((CHECK / "eftu_gdp_states.json").read_text())
     s5 = src["displaced"][">5A"]
     return [
@@ -42,9 +40,7 @@ def rows() -> list[dict]:
          "own": (12.1, "frayed hairpin")},
         {"name": "Src clamp\nreleased", "experiment": ("bar", 1.1, 1.5),
          "region": (s5["dF_kT"], s5["n"], src["n_structures"], "beyond 5 Å"), "own": (None, "no second state")},
-        {"name": "p38α\nDFG-out", "experiment": ("lower", 3.4),
-         "region": (p38["dF_kT"], p38["n_dfg_out"], p38["n"], "within 12 Å"),
-         "own": (p38c[P38_CELL_CUT]["dlnp_out_vs_in"], "DFG-out basin")},
+    # The p38alpha DFG-out row was dropped on 22 Nov 2026: the main text no longer discusses the DFG flip.
         {"name": "EF-Tu·GDP\nopen form", "experiment": ("ground",),
          "region": (gdp["open_form"]["minus_ln_p"], gdp["open_form"]["n"], gdp["n_draws"], "within 10 Å"),
          "own": (gdp["closed_switch"]["minus_ln_p_vs_hairpin_state_1"], "closed switch")},
