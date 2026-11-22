@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -323,6 +324,52 @@ def link_boxes(fig, whole_axes, whole_stems: list[str], frames) -> None:
 
 
 SITE_LABELS = {"lab:GDP": "GDP", "lab:switch I": "switch I", "lab:Thr62": "Thr62"}  # the Mg2+ is the green sphere
+#: Figure 11's close-ups without text or heavy arrows inside the frames (22 Nov 2026, the user on its caption: "The inset
+#: labels and arrows are blocking the actual understanding of what is happening"). The default since then: thin arcs
+#: in the frames (the switch solid, the Thr62 hydroxyl dashed), and under each frame the names of the parts (first frame,
+#: in the colours of the parts) or the distances that the arcs stand for.
+SITE_PLAIN = os.environ.get("GDP_SITE_STYLE", "plain") == "plain"  # GDP_SITE_STYLE=labels: the earlier frames, text inside
+SITE_FOOT_PLAIN = 0.37  # two lines of notes under the frames, inches
+SITE_SLATE, SITE_NUC, SITE_MG = "#4a5f9c", "#27356b", "#1f7a57"  # "switch I", "GDP" and "Mg2+" in the colours of their parts
+
+
+def site_row_plain(fig, stems: list[str], y0: float, left: float = 0.12, right: float = 0.06, sep: float = SITE_SEP) -> list:
+    """``framed_row`` with nothing written inside the frames. Returns their axes."""
+    from matplotlib import patheffects as pe
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import FancyArrowPatch, Rectangle
+
+    W, Hf = fig.get_size_inches()
+    cw, ch = frame_size(W, stems, left, right, sep)
+    fs = C.FS["inset"]
+    axes = []
+    for i, stem in enumerate(stems):
+        x = left + i * (cw + sep)
+        ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, cw / W, ch / Hf], stem, None, arrows=False, labels_inside=True)
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec=CF.INK, lw=0.6, clip_on=False, zorder=20))
+        axes.append(ax)
+        d = json.loads((C.INS / f"{stem}.json").read_text())
+        w, h = d["size"]
+        y1, y2 = (y0 - 0.045) / Hf, (y0 - 0.045 - 0.155) / Hf
+        if not d.get("arrows"):
+            # the first frame: the parts by name, in their colours, and no leader over the picture
+            fig.text((x + 0.02) / W, y1, "switch I", ha="left", va="top", fontsize=fs, color=SITE_SLATE)
+            fig.text((x + 0.02) / W, y2, "GDP", ha="left", va="top", fontsize=fs, color=SITE_NUC)
+            fig.text((x + 0.50) / W, y2, r"Mg$^{2+}$", ha="left", va="top", fontsize=fs, color=SITE_MG)
+            continue
+        for j, a in enumerate(d["arrows"]):
+            thr = a.get("label", "").startswith("Thr62")
+            ls = (0, (2.6, 1.6)) if thr else "-"
+            patch = FancyArrowPatch(a["from"], a["to"], connectionstyle=f"arc3,rad={a.get('rad', 0.0)}", arrowstyle="-|>",
+                                    mutation_scale=7.0, lw=1.25, color=CF.INK, linestyle=ls, zorder=8, shrinkA=0, shrinkB=0)
+            patch.set_path_effects([pe.withStroke(linewidth=2.9, foreground="white")])
+            ax.add_patch(patch)
+            yy = y1 if j == 0 else y2
+            yl = yy - 0.5 * fs / 72 / Hf
+            fig.add_artist(Line2D([(x + 0.02) / W, (x + 0.20) / W], [yl, yl], color=CF.INK, lw=1.25, linestyle=ls))
+            dist = a["label"].replace("Thr62 ", "")
+            fig.text((x + 0.25) / W, yy, ("Thr62 " if thr else "switch I ") + dist, ha="left", va="top", fontsize=fs, color=CF.INK)
+    return axes
 
 
 def framed_strip(fig, t: str, keys: list[str], y0: float, frame_h: float, lead: str, *, labels: dict,
@@ -385,13 +432,14 @@ def fig_gdp_state(out: Path) -> Path:
         sk, h_strip = strip_plan(t, only_keys=keys)
         stems = [f"path_gdp-site_{k}" for k in keys]
         _cw, h_site = frame_size(CF.W, stems)
-        H = GDP_TOP + h_strip + SITE_GAP + h_site + SITE_FOOT
+        foot = SITE_FOOT_PLAIN if SITE_PLAIN else SITE_FOOT
+        H = GDP_TOP + h_strip + SITE_GAP + h_site + foot
         fig = CF.begin(H)
         C.draw_row(fig, t, y0=H - PAD - GDP_ROW, title=None, h=GDP_ROW, only_keys=[], p_x=GDP_PX, p_w=GDP_PW)
         n0 = len(fig.axes)
-        C.draw_strip(fig, t, y0=SITE_FOOT + h_site + SITE_GAP, **sk)
+        C.draw_strip(fig, t, y0=foot + h_site + SITE_GAP, **sk)
         whole = fig.axes[n0:n0 + len(keys)]  # one axes for each structure of the row, in its order
-        frames = framed_row(fig, stems, SITE_FOOT, SITE_LABELS)
+        frames = site_row_plain(fig, stems, foot) if SITE_PLAIN else framed_row(fig, stems, SITE_FOOT, SITE_LABELS)
         link_boxes(fig, whole, [f"path_{t}_{k}" for k in keys], frames)
         CF.letter(fig, H, 0.02, 0.02, "A")
         ins = json.loads((B.DEFAULT_EXPANDED_DIR / X.GDP_INSIGHT).read_text())
