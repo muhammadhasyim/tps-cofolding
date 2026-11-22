@@ -69,11 +69,12 @@ W = 486                     # the text width in pt; rows are laid out directly a
 FS = dict(tick=9.7, label=10.45, head=10.0, row=10.45, mark=9.5, pmark=9.5, cbar=9.5, cbar_label=9.7, branch=9.5,
           state=9.7, cip=9.5, metric=9.5, res=9.3, angle=9.3, bar=9.1, link=9.3)
 ROW, TOP = 185, 2           # height of a complex's block (plots over structures); room above the first
-LX, LW, LH = 50, 94, 70     # landscape axes offset, width, height: the earlier 94 x 70 (22 Nov 2026, the user on a wider one: "I hate the aspect ratio ... What you had before was already so perfect")
-PX, PW, PH = 218, 200, 30   # profile axes offset, width, height (two stacked)
+LX, LW, LH = 82, 94, 70     # landscape axes offset, width, height: the earlier 94 x 70 (22 Nov 2026, the user on a wider one: "I hate the aspect ratio ... What you had before was already so perfect"); offsets centre the plots on the page
+PX, PW, PH = 250, 200, 30   # profile axes offset, width, height (two stacked)
 LY = PY = 12                # top of the landscape and of the upper profile below the block's top (its label)
 PGAP = 10                   # between the two stacked profiles
-SX, SY, SH = 14, 120, 63    # structure strip: left edge, top below the block's top (the headings stand above it), height
+RX = 36                     # left edge of a block's label, over the left edge of its plots
+SY, SH = 120, 63            # structure strip: top below the block's top (the headings stand above it), height; the strip is centred
 SGAP, WGAP = 12, 20         # between two state panels; between the whole protein and the framed close-up
 H = TOP + 3 * ROW
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Computer Modern Roman'],
@@ -280,7 +281,12 @@ def strip(t, d, y0):
     framed close-up of state 1 with the names of two pocket side chains, and one panel per further state, in colour over
     the grey pose of state 1 (a state at another site in the whole protein, with the distance between the sites)."""
     y = y0 + SY
-    wax, wd, ww = pose_image(f'pose_{t}_whole_S1', SX, y, SH)
+    # centred on the page (22 Nov 2026, the user: "Make sure that figure is centered"): the width of the row first
+    stems = [f'pose_{t}_whole_S1'] + [f'pose_{t}_{k}' if kind == 'close' else f'pose_{t}_whole_{k}' for kind, k in SHOWN[t]]
+    sizes = [json.loads((POSES / f'{s}.json').read_text())['size'] for s in stems]
+    widths = [SH * iw_ / ih_ for iw_, ih_ in sizes]
+    SX = .5 * (W - (sum(widths) + WGAP + SGAP * (len(widths) - 2)))
+    wax, wd, ww = pose_image(stems[0], SX, y, SH)
     cs = [wd['anchors'][f'zoombox0:{q}'] for q in range(4)]
     bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
     by0, by1 = min(c[1] for c in cs), max(c[1] for c in cs)
@@ -316,7 +322,7 @@ for row, i in enumerate(ORDER):
     t, name = TARGETS[i], NAMES[i]
     y0 = TOP + row * ROW
     d = json.loads((BASE / 'landscapes' / f'{t}.json').read_text()); a = dict(np.load(BASE / 'landscapes' / f'{t}.npz'))
-    txt(4, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
+    txt(RX, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
     landscape(t, d, a, y0); profiles(t, d, y0); strip(t, d, y0)
 OUT.mkdir(exist_ok=True)
 fig.savefig(OUT / 'fig_cell_eval_rnp.pdf', dpi=300)
