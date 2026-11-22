@@ -174,10 +174,54 @@ def crystal_glyph(fig, tx) -> float:
 
 
 # ------------------------------------------------------------------------------------------------ Figure 13
+STEREO_H = 1.52  # in, the bottom row on the handedness of the generated antibiotic (22 Nov 2026)
+STEREO_JSON = Path(__file__).resolve().parents[3] / "outputs/analysis/aurodox_stereo_20261122/stereo.json"
 GRID_H = 5.80  # in, the two rows of branch cells (5.4 with the small plot text): the close-ups stay 1.2 in wide
 GRID_BANDS = (0.28, 0.42, 0.40, 0.68)  # heading, numbers under the close-up, axis labels, profiles (0.26, 0.38, 0.36, 0.56)
 GRID_SLACK = 0.16  # in, left between the bands of a cell
 NUM_COL = 0.56  # in, a column of the three numbers under a close-up
+
+
+def draw_stereo_row(fig, y0: float) -> None:
+    """The handedness of the generated antibiotic against the 1HA3 ligand (``scripts.paper.aurodox_stereo``), as the
+    chance of each stereocentre coming out mirrored (left) and the number mirrored in a draw (right)."""
+    import json
+
+    C, CF = _modules()
+    H = fig.get_size_inches()[1]
+    d = json.loads(STEREO_JSON.read_text())
+    nm = d["centres"]
+    frac = [100.0 * d["centre_mirrored"][k] for k in nm]
+    cnt = np.array(d["per_draw_centres"], dtype=float)
+    cnt = 100.0 * cnt / cnt.sum()
+
+    fig.text(0.20 / CF.W, (y0 + STEREO_H - 0.04) / H, "Handedness of the generated antibiotic against the 1HA3 ligand",
+             fontsize=C.FS["title"] - 1, ha="left", va="top")
+    ah = STEREO_H - 0.78
+    a1 = CF.axin(fig, H, 0.62, y0 + 0.52, 2.75, ah)
+    a1.bar(np.arange(len(nm)), frac, width=0.68, color=CF.PURPLE, lw=0)
+    a1.set_xticks(np.arange(len(nm)))
+    a1.set_xticklabels(nm, rotation=90)
+    a1.set_ylim(0, 100)
+    a1.set_yticks([0, 50, 100])
+    a1.set_ylabel("mirrored (%)")
+
+    a2 = CF.axin(fig, H, 4.32, y0 + 0.52, 2.18, ah)
+    a2.bar(np.arange(len(cnt)), cnt, width=0.72, color=CF.OCHRE, lw=0)
+    a2.set_xlim(-0.8, len(cnt) - 1.2)
+    a2.set_xticks([0, 2, 4, 6, 8, 10])
+    a2.set_ylim(0, 1.18 * cnt.max())
+    a2.set_ylabel("draws (%)")
+    a2.set_xlabel("stereocentres mirrored in a draw")
+    a2.annotate("1HA3", xy=(0, 0.02 * cnt.max()), xytext=(1.7, 0.74 * cnt.max()), fontsize=C.FS["legend"],
+                color=C.INK, ha="left", va="center",
+                arrowprops=dict(arrowstyle="-|>", color=C.INK, lw=0.8, shrinkA=1.0, shrinkB=1.5))
+    for a in (a1, a2):
+        a.tick_params(labelsize=C.FS["tick"], pad=1.5, length=2.2)
+        a.xaxis.label.set_fontsize(C.FS["label"])
+        a.yaxis.label.set_fontsize(C.FS["label"])
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
 
 
 def fig_aurodox_branches(out: Path) -> Path:
@@ -186,9 +230,9 @@ def fig_aurodox_branches(out: Path) -> Path:
     page); the marks on the profiles, the names of the three numbers and the value of the last state at full size."""
     C, CF = _modules()
     s = SCALE["branches"]
-    fig = CF.begin(GRID_H)
+    fig = CF.begin(GRID_H + STEREO_H)
     n0, t0 = len(fig.axes), len(fig.texts)
-    C.draw_branch_grid(fig, "aurodox-antibiotic", y0=0.0, h=GRID_H, add_marks=X.AURODOX_SADDLES, bands=GRID_BANDS, slack=GRID_SLACK)
+    C.draw_branch_grid(fig, "aurodox-antibiotic", y0=STEREO_H, h=GRID_H, add_marks=X.AURODOX_SADDLES, bands=GRID_BANDS, slack=GRID_SLACK)
     W, H = fig.get_size_inches()
     axes = fig.axes[n0:]
     aps = [a for a in axes if _ylabel_is(a, r"F_\theta")]
@@ -246,6 +290,7 @@ def fig_aurodox_branches(out: Path) -> Path:
     for ap in aps:
         for tx in [t for t in ap.texts if t.get_text() == num and t.get_bbox_patch() is not None]:
             crystal_glyph(fig, tx)
+    draw_stereo_row(fig, 0.0)
     return _save(fig, "eftu_aurodox_branches", out, s)
 
 
