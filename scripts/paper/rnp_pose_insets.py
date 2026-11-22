@@ -17,7 +17,12 @@ Frame: every structure is superposed on state 1 over the pocket C-alpha atoms of
 Camera: the two largest principal axes of the atoms of state 1 and of the complex's main alternative lie on the page
 (for 8C3U the line between the two sites runs across the page), seen from the solvent side of the site.
 
-    PYTHONPATH=src:. nice -n 10 .pixi/envs/default/bin/python -m scripts.paper.rnp_pose_insets
+    PYTHONPATH=src:. nice -n 10 .pixi/envs/default/bin/python -m scripts.paper.rnp_pose_insets [--look perfect]
+
+``--look perfect`` (22 Nov 2026, the user on the ``perfect_viz`` ribbons: "Figure 14 first") renders the same panels
+with the lighting, ribbon geometry and palette of ``perfect_viz`` (``scripts/paper/perfect_look.py``) into
+``OUT_PERFECT``; cameras, fields, arrows and anchors are the same, and the grey pose of state 1 is a shade darker than
+that palette's grey for ribbons, which is too pale for sticks.
 """
 from __future__ import annotations
 
@@ -30,6 +35,10 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 BASE = REPO / "outputs/analysis/string_drag_20261113/figure_preview/fig_fonts_20261118/rnp_base"
 OUT = REPO / "outputs/analysis/rnp_poses_20261122"
+OUT_PERFECT = REPO / "outputs/analysis/rnp_poses_perfect_20261122"
+LOOK = "flat"  # or "perfect"
+#: the grey pose of state 1 (close-ups, ghost layer) and the grey ligand of a whole view, per look
+GREYS = {"flat": ("#c9cfca", "#bdc2bd"), "perfect": ("#a9b3ad", "#b3bdb7")}
 #: per complex: the states that share the site of state 1 (close-ups, in the order of the figure), the states at another
 #: site (whole views), the pair of states whose atoms set the camera, and the pocket side chains drawn as sticks (model
 #: numbering, the residues the earlier panels named)
@@ -67,7 +76,7 @@ def pose_metrics(P0: np.ndarray, P1: np.ndarray) -> dict:
             "pocket_frame_rmsd_A": float(np.sqrt(((P0 - P1) ** 2).sum(1).mean()))}
 
 
-def session():
+def session(out: Path = OUT):
     import pymol
     from pymol import cmd
 
@@ -75,9 +84,13 @@ def session():
     from scripts.progress_report import render_paper_insets as rpi
 
     pymol.finish_launching(["pymol", "-qc"])
+    if LOOK == "perfect":
+        from scripts.paper import perfect_look
+
+        perfect_look.install(st)
     rpi.cmd = cmd
-    rpi.OUT = OUT
-    rpi.TMP = OUT / "layers"
+    rpi.OUT = out
+    rpi.TMP = out / "layers"
     rpi.TMP.mkdir(parents=True, exist_ok=True)
     return rpi, st, cmd
 
@@ -93,7 +106,8 @@ def render_target(t: str, rpi, st, cmd, ribbon: bool) -> list[dict]:
 
     def load(k: str) -> None:
         rpi.reset()
-        cmd.set_color("ghost_solid", [0.74, 0.76, 0.74])
+        for name, col in zip(("ghost_lig", "ghost_solid"), GREYS[LOOK]):
+            cmd.set_color(name, st.rgb(col))
         rpi.load(cif["S1"], "m0")
         rpi.load(cif[k], "cur")
         if k != "S1":
@@ -201,7 +215,7 @@ def render_target(t: str, rpi, st, cmd, ribbon: bool) -> list[dict]:
         mk = metrics.get(k)
         note = {}
         if k != "S1":
-            ghost.append(("m0 and not polymer", "sticks", "ghost"))
+            ghost.append(("m0 and not polymer", "sticks", "ghost_lig"))
             d = np.linalg.norm(P[k] - P["S1"], axis=1)
             j = int(d.argmax())
             note = {"farthest_atom": names[j], "farthest_A": round(float(d[j]), 2)}
@@ -237,15 +251,19 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("targets", nargs="*", default=list(CFG))
     ap.add_argument("--no-ribbon", action="store_true", help="close-ups without the pale ribbon of the pocket")
+    ap.add_argument("--look", choices=("flat", "perfect"), default="flat")
     a = ap.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    rpi, st, cmd = session()
+    global LOOK
+    LOOK = a.look
+    out = OUT_PERFECT if LOOK == "perfect" else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    rpi, st, cmd = session(out)
     index = {}
     for t in a.targets:
         index[t] = render_target(t, rpi, st, cmd, ribbon=not a.no_ribbon)
         print(t, [r["stem"] for r in index[t]], flush=True)
-    old = json.loads((OUT / "index.json").read_text()) if (OUT / "index.json").exists() else {}
-    (OUT / "index.json").write_text(json.dumps({**old, **index}, indent=1))
+    old = json.loads((out / "index.json").read_text()) if (out / "index.json").exists() else {}
+    (out / "index.json").write_text(json.dumps({**old, **index}, indent=1))
 
 
 if __name__ == "__main__":
