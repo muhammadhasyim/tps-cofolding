@@ -141,6 +141,11 @@ def sw1_1tui_cv(atoms: list[tuple[int, str, str, str]]):
     return _make_state_rmsd_cv(atoms, REF_1TUI_NPZ, DOM1_RES, SW1_RES)
 
 
+def dom_1tui_cv(atoms: list[tuple[int, str, str, str]]):
+    """Domain-I (1..210) Cα RMSD to open 1TUI (Å) after Domains II-III (211..403) Cα superposition."""
+    return _make_state_rmsd_cv(atoms, REF_1TUI_NPZ, DOM23_RES, DOM1_RES)
+
+
 def _plane_string_and_marks(plane: str, route_edges: list[tuple[int, int]]) -> tuple[np.ndarray, dict[str, int]]:
     """Join string edges of ``outputs/analysis/eftu_expanded_20261101/<plane>.json`` into one continuous walk.
 
@@ -261,3 +266,70 @@ def eftu_gdp_couple() -> dict:
         "backends": ("amber", "amaro"),
         "amber_kwargs": {"scope": "assembly_amber", "nucleotide_state": "physiological"},
     }
+
+
+
+DRAG_OUT = REPO / "outputs/analysis/string_drag_20261113"
+
+
+def _open_form_targets(atoms, path2: np.ndarray, k: int = 12, window: tuple[int, int] = (15, 7)) -> tuple[np.ndarray, np.ndarray]:
+    """The two RMSDs to the open crystal 1TUI that the model's own structures have along the gdp-couple string.
+
+    For each string point, the median over the ``k`` generated structures nearest that point in the plane of the string
+    (``eftu_gdp_couple/model_pool.npz``, distances in grid bins), then a running mean over ``window`` points (domain I,
+    switch I) so the targets of neighbouring points do not jitter: the domain coordinate changes almost linearly along the
+    opening, so a wide window leaves its trend alone, whereas the switch coordinate drops within a few points after
+    state 3 and gets a narrow one. Returns (smoothed, raw), each (n_points, 2): domain I after superposing domains
+    II-III, switch I after superposing domain I.
+    """
+    pool = np.load(DRAG_OUT / "eftu_gdp_couple" / "model_pool.npz")
+    bw = np.asarray(json.loads((DRAG_OUT / "eftu_gdp_couple" / "amber" / "discrepancy.json").read_text())["bin_widths"], dtype=float)
+    cv2, coords = pool["cv"], pool["coords"]
+    f_dom, f_sw = dom_1tui_cv(atoms), sw1_1tui_cv(atoms)
+    cache: dict[int, tuple[float, float]] = {}
+
+    def extra(j: int) -> tuple[float, float]:
+        if j not in cache:
+            x = torch.as_tensor(coords[j], dtype=torch.float64)
+            cache[j] = (float(f_dom(x)), float(f_sw(x)))
+        return cache[j]
+
+    raw = np.empty((len(path2), 2))
+    for i, pt in enumerate(path2):
+        d = np.hypot(*((cv2 - pt) / bw).T)
+        raw[i] = np.median([extra(int(j)) for j in np.argsort(d)[:k]], axis=0)
+    n = len(raw)
+    smooth = np.empty_like(raw)
+    for c, w in enumerate(window):
+        for i in range(n):  # a window that shrinks symmetrically toward both ends, so the end points keep their own values
+            h = min(w // 2, i, n - 1 - i)
+            smooth[i, c] = raw[i - h: i + h + 1, c].mean()
+    return smooth, raw
+
+
+def eftu_gdp_open4() -> dict:
+    """EF-Tu + GDP + Mg2+ along the gdp-couple string with four RMSDs held (22 Nov 2026).
+
+    The two RMSDs of the plane are measured from the compact crystal 1EXM. Once domain I has swung tens of angstroms away
+    they no longer say where it is: of eight drags held by these two alone, five ended 8-13 A from the open crystal 1TUI
+    (domain I after superposing domains II-III), one 35 A and two 64 A, on the far side, and switch I ended 8-19 A from the
+    1TUI hairpin, where the model's own structures at state 4 lie 1.4 A and 1.3 A away. The user, 22 Nov 2026: "It tells
+    you that we chose the 'wrong' CV to perform dragged string calculation ... re-calculate the string pathway but now with
+    the open state RMSD as an additional third CV constraint". Here the drag also holds the domain-I and switch-I RMSDs to
+    1TUI at the values of the model's structures along the string (``_open_form_targets``, kept in
+    ``eftu_gdp_open4/path4.npz``).
+    """
+    S = eftu_gdp_couple()
+    atoms = S["atoms"]
+    cv = CV.make_cvs([dom_1exm_cv(atoms), sw1_1exm_cv(atoms), dom_1tui_cv(atoms), sw1_1tui_cv(atoms)])
+    f = DRAG_OUT / "eftu_gdp_open4" / "path4.npz"
+    if f.exists() and np.allclose(np.load(f)["path2"], S["path"]):
+        path = np.load(f)["path"]
+    else:
+        smooth, raw = _open_form_targets(atoms, np.asarray(S["path"], dtype=float))
+        path = np.hstack([np.asarray(S["path"], dtype=float), smooth])
+        f.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(f, path=path, path2=np.asarray(S["path"], dtype=float), raw=raw)
+    refs, pool = _collect_refs_and_pool("gdp-couple", "eftu_gdp", atoms, cv)
+    return {**S, "name": "eftu_gdp_open4", "cv": cv, "path": path, "refs": refs, "pool": pool,
+            "cv_names": S["cv_names"] + ["domain I, RMSD to open 1TUI (Å)", "switch I, RMSD to 1TUI (Å)"]}

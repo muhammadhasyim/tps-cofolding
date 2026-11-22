@@ -63,6 +63,7 @@ MODEL_F = {"chignolin": (LS / "chignolin_mis.json", [(1, 2), (2, "M")]), "mek1":
            "p38_sb2_gg5": (LS / "p38_sb2_gg5.json", [(1, 3)]), "eftu_apo": (LS / "cryptic.json", [(1, 2), (2, 3)]),
            "eftu_gnp_switch": (EX / "gnp-switch.json", [(2, 3)]),
            "eftu_gdp_couple": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)]),
+           "eftu_gdp_open4": (EX / "gdp-couple.json", [(1, 3, False), (1, 2), (2, 4)]),
            "eftu_ternary": (EX / "ternary-trna.json", [(1, 2)]),
            # the aurodox route branches: one independent walk per path number of aurodox-antibiotic_route.json
            "eftu_aurodox": (EX / "aurodox-antibiotic.json", [(2, 3), (3, 4), (4, 8), (7, 8, False)]),
@@ -147,6 +148,8 @@ SYSTEMS = _Systems({"chignolin": chignolin, "mek1": _lazy("sys_mek1", "mek1"), "
                     "src": _lazy("sys_src", "src"),  # a line from the single basin to 1Y57, not a model string
                     "eftu_gnp_switch": _lazy("sys_eftu_nuc", "eftu_gnp_switch"),
                     "eftu_gdp_couple": _lazy("sys_eftu_nuc", "eftu_gdp_couple"),
+                    # the same string with the RMSDs to the open crystal held as well (22 Nov 2026)
+                    "eftu_gdp_open4": _lazy("sys_eftu_nuc", "eftu_gdp_open4"),
                     "eftu_ternary": _lazy("sys_eftu_lig", "eftu_ternary"),
                     "eftu_aurodox": _lazy("sys_eftu_lig", "eftu_aurodox", 1),
                     **{f"eftu_aurodox_b{k}": _lazy("sys_eftu_lig", "eftu_aurodox", k) for k in (2, 3, 4, 5)},
