@@ -4,9 +4,9 @@
 Per target, the measured coverage of every cell against rounds (log-log) with, dashed in the same colour, the
 coverage law it should follow: for independent generation the law on the pooled landscape (coverage_law_check.py),
 for a biased cell the stationary law of its bias (biased_coverage_law.py). The two functional forms separate on
-these axes: independent generation is concave and flattens, the (ln N)^{d/2} regime of a basin-shaped landscape,
-whereas a biased chain runs straight and steep through the middle decades, near the N^1 regime of the stationary
-law below the barrier, and bends over only as the support saturates. Guide lines show N^1 and the local i.i.d.
+these axes: independent generation is concave and flattens, the (ln t)^{d/2} regime of a basin-shaped landscape,
+whereas a biased chain runs straight and steep through the middle decades, near the t^1 regime of the stationary
+law below the barrier, and bends over only as the support saturates. Guide lines show t^1 and the local i.i.d.
 exponent. Reads the two JSONs; writes outputs/analysis/scaling_laws/fig_coverage_law.{pdf,png}.
 
     python -m scripts.paper.fig_coverage_law
@@ -65,9 +65,9 @@ def main() -> None:
             a.spines[sp].set_visible(False)
         # slope guides: N^1 (stationary biased law below the barrier) and N^0.2 (the i.i.d. local exponent)
         a.plot([20, 200], [0.012, 0.12], color="0.55", lw=0.6)
-        a.text(70, 0.0105, "$N^{1}$", fontsize=5.5, color="0.45", ha="center", va="top")
+        a.text(70, 0.0105, "$t^{1}$", fontsize=5.5, color="0.45", ha="center", va="top")
         a.plot([400, 4000], [0.012, 0.012 * 10 ** 0.2], color="0.55", lw=0.6)
-        a.text(1300, 0.0105, "$N^{0.2}$", fontsize=5.5, color="0.45", ha="center", va="top")
+        a.text(1300, 0.0105, "$t^{0.2}$", fontsize=5.5, color="0.45", ha="center", va="top")
     for a in axs[1]:
         a.set_xlabel("rounds", fontsize=6.5)
     for a in axs[:, 0]:

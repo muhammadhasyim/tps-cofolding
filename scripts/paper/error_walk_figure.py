@@ -2,7 +2,7 @@
 """Appendix figure on the error as an occupation-time fluctuation of the walk (Results, "Exploration vs. exploitation").
 
 (A) Per bin of the exploitation domain (blocks of 5 x 5 fine bins), the first-passage prediction
-2 E[tau_b] + 1 - 1/pi_b against the variance of the occupation numbers across walkers, N Var n_b / <n_b>^2, for the
+2 E[tau_b] + 1 - 1/pi_b against the variance of the occupation numbers across walkers, t Var n_b / <n_b>^2 (t rounds per walker), for the
 independent, OPES MetaD and OPES Explore cells with restored walker tables; grey, the value 1/pi_b - 1 of draws
 without memory from the same distribution.
 (B) Mean first-passage time of each bin against its memoryless value 1/pi_b - 1; lines, the memoryless value plus
@@ -112,7 +112,7 @@ def main() -> None:
     lim = (30, 6e4)
     ax.plot(lim, lim, color="0.1", lw=0.8, ls=(0, (4, 2)), zorder=0)
     ax.set_xlim(*lim); ax.set_ylim(8, 6e4)
-    ax.set_xlabel(r"across walkers, $N\,\mathrm{Var}\,n_b/\langle n_b\rangle^2$", fontsize=fs["label"])
+    ax.set_xlabel(r"across walkers, $t\,\mathrm{Var}\,n_b/\langle n_b\rangle^2$", fontsize=fs["label"])
     ax.set_ylabel(r"first passage, $2\,\mathrm{E}[\tau_b]+1-1/\pi_b$", fontsize=fs["label"])
     ax.legend(fontsize=fs["legend"], frameon=False, loc="upper left", handletextpad=0.2, borderaxespad=0.1)
     # (B) memory time: first-passage time against its memoryless value, bin by bin
