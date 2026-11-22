@@ -1,0 +1,43 @@
+{
+  "pdb_id": "1D3Z",
+  "source": "https://files.rcsb.org/download/1D3Z.pdb",
+  "entry": "https://www.rcsb.org/structure/1D3Z",
+  "pdb_sha256": "21099cb88231455fdfab4095dddfadcc85cc4213e105cf5f9cfff2ca21993378",
+  "current_model": 1,
+  "proposal_model": 7,
+  "alignment": "C-alpha atoms, residues 1-70, rigid fit to model 1",
+  "interpretation": "Experimental NMR conformers used as schematic illustrations, not a TPS trajectory",
+  "palette": {
+    "tps_green": "#779e7c",
+    "tps_gold": "#ddb53b",
+    "tps_blue": "#426595",
+    "tps_ghost": "#d5dcd7"
+  },
+  "pymol_version": "3.1.0",
+  "view": [
+    0.10084287077188492,
+    0.830041766166687,
+    0.54850834608078,
+    0.41009584069252014,
+    0.4676244258880615,
+    -0.7830381989479065,
+    -0.9064503908157349,
+    0.30390483140945435,
+    -0.29324010014533997,
+    0.0,
+    0.0,
+    -135.3139190673828,
+    51.64550018310547,
+    -81.12799835205078,
+    -2.406505584716797,
+    106.68252563476562,
+    163.9453125,
+    20.0
+  ],
+  "common_crop_pixels": [
+    246,
+    205,
+    1017,
+    761
+  ]
+}
