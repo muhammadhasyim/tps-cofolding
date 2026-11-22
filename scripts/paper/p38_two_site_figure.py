@@ -285,15 +285,8 @@ def main() -> None:
     ap_.set_xlim(s.min() - 0.05 * np.ptp(s), s.max() + 0.05 * np.ptp(s))
     ap_.set_ylim(-1.5, Fv.max() + 0.24 * Fv.max())
     ap_.set_ylabel(r"$F_\theta$", fontsize=FS["label"], labelpad=1.5)
-    # the surface the string is read on, as on every other case profile (17 Nov 2026: this string is Composite Explore's,
-    # which puts the saddle at 38 and state 2 at 33, while independent generation has state 2 at 10.5)
-    reads = sorted({C.edge_of(DB["doc"], st["edge"])["reading"] for st in DB["route"]["steps"]})
-    legend_fs = FS["legend"]
-    FS["legend"] = FS_MARK + 0.5  # ``string_label`` sets its text 0.5 pt under the legend size: 9.5 pt in print
-    try:
-        C.string_label(ap_, "string: " + ", ".join(C.MSHORT.get(r, r) for r in reads), s, Fv)
-    finally:
-        FS["legend"] = legend_fs
+    # this string is Composite Explore's (it puts the saddle at 38 and state 2 at 33, while independent generation has
+    # state 2 at 10.5); the profile no longer names the method (the user, 22 Nov 2026: "Delete all those labels")
     drag = C.drag_along("p38_sb2_gg5", "", route)
     for g in drag:
         st = C.DRAG_STYLE[g["backend"]]

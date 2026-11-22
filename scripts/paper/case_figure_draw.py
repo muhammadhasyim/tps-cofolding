@@ -603,7 +603,7 @@ def drag_one(t: str, tag: str, k: int, sub: dict) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------- drawing
 def string_label(ap, label: str, s: np.ndarray, F: np.ndarray) -> None:
-    """The profile's "string: <methods>" label in the first corner of ``ap`` (upper left, lower left, upper right,
+    """A short label of a profile ("path 2") in the first corner of ``ap`` (upper left, lower left, upper right,
     lower right) where it touches neither the curve nor a glyph and stays inside the axes, on one line if possible,
     else on two; above the axes when no corner is clear."""
     fig = ap.figure
@@ -1717,10 +1717,12 @@ def draw_row(fig, t: str, tag: str = "", y0: float = 0.0, title: str | None = No
                  fixed=[t for t in ap.texts if t.get_transform() != ap.transData], mark_home=False):  # glyphs and ppath tags of a crowded profile, then the daggers clear the curve again
         lift_clear(ap, daggers, ppath["s"][fin], Fr)
     ap.set_ylabel(F_LABEL, fontsize=FS["label"], labelpad=1.5)
-    reads = sorted({edge_of(doc, st["edge"])["reading"] for st in psteps})
-    line = independent_paths(ppath)[0]  # the label sits against ppath 1: s rises along one ppath at a time
-    string_label(ap, ("" if profile_path is None else f"path {profile_path + 1}, ") + "string: " + ", ".join(MSHORT.get(r, r) for r in reads),
-                 ppath["s"][line], ppath["F"][line])
+    # the methods whose surface the string was read on are no longer written into the profile (the user, 22 Nov 2026:
+    # 'in many string profiles we denote from which methods it come from? Like "string: Comp. E, Comp. M"? Delete all
+    # those labels'); a profile that shows one path of several still names that path
+    if profile_path is not None:
+        line = independent_paths(ppath)[0]  # the label sits against ppath 1: s rises along one ppath at a time
+        string_label(ap, f"path {profile_path + 1}", ppath["s"][line], ppath["F"][line])
     ap.tick_params(labelsize=FS["tick"], pad=1.5)
     for sp in ("top", "right"):
         ap.spines[sp].set_visible(False)
