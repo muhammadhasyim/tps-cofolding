@@ -58,7 +58,7 @@ NAMES = ['8A3A--KYR', '8C3U--T9C', '8CJG--UV3']
 ORDER = (0, 2, 1)
 #: the structure panels of each complex, one per state: ('close', key) in the field of the pocket, ('whole', key) in the
 #: whole protein (a state at another site). 8A3A's key S4 is drawn as state 3.
-SHOWN = {TARGETS[0]: [('close', 'S1'), ('close', 'S2'), ('close', 'S4')],
+SHOWN = {TARGETS[0]: [('close', 'S1'), ('close', 'S4')],  # 8A3A since the spread over one count of coverage: the crystal pose and the 26 degree pose (key S4, drawn as state 2)
          TARGETS[1]: [('close', 'S1'), ('close', 'S2'), ('whole', 'S3')],
          TARGETS[2]: [('close', 'S1'), ('close', 'S2')]}
 W = 486                     # the text width in pt; rows are laid out directly at this width
@@ -76,7 +76,15 @@ PGAP = 10                   # between the two stacked profiles
 RX = 36                     # left edge of a block's label, over the left edge of its plots
 SY, SH = 120, 63            # structure strip: top below the block's top (the headings stand above it), height; the strip is centred
 SGAP, WGAP = 12, 20         # between two state panels; between the whole protein and the framed close-up
-H = TOP + 3 * ROW
+ROW_A = LY + LH + 26        # 8A3A has no string: one band, its structures beside the landscape
+LBLOCK = 46 + LW + 29       # a landscape with its y label and its colour bar, left to right
+H = TOP + ROW_A + 2 * ROW
+#: the number drawn for each state key of the complex being drawn (the landscape document's label)
+LAB = {}
+
+
+def disp(k):
+    return LAB.get(k, label(k))
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Computer Modern Roman'],
     'text.usetex': True, 'font.size': FS['tick'], 'axes.labelsize': FS['label'], 'axes.linewidth': .6,
     'xtick.labelsize': FS['tick'], 'ytick.labelsize': FS['tick'], 'xtick.major.size': 2, 'ytick.major.size': 2,
@@ -93,13 +101,13 @@ def axes(x, y, w, h): return fig.add_axes(box(x, y, w, h))
 def mark(ax, x, y, k, size=None, va='center'):
     size = FS['mark'] if size is None else size
     state = k.startswith('S')
-    ax.text(x, y, label(k), ha='center', va=va, fontsize=size, color=INK if state else RED, zorder=8,
+    ax.text(x, y, disp(k), ha='center', va=va, fontsize=size, color=INK if state else RED, zorder=8,
             bbox=dict(boxstyle='circle,pad=.1' if state else 'round,pad=.02', fc='white',
                       ec=INK if state else 'none', lw=.5, alpha=.95))
 
 
-def landscape(t, d, a, y0):
-    ax = axes(LX, y0 + LY, LW, LH)
+def landscape(t, d, a, y0, lx=LX):
+    ax = axes(lx, y0 + LY, LW, LH)
     xx, yy, z = a['xe'], a['ye'], a['F']
     xc, yc = (xx[1:] + xx[:-1]) / 2, (yy[1:] + yy[:-1]) / 2
     cap = 30 if np.nanmax(z) > 20 else 16
@@ -108,14 +116,13 @@ def landscape(t, d, a, y0):
     cf.set_zorder(0)
     ax.set_rasterization_zorder(.5)
     ax.contour(xc, yc, z.T, levels=np.arange(2, cap, 2), colors='white', linewidths=.3, alpha=.65)
-    p = np.array(d['path']['xy']); ax.plot(*p.T, color='white', lw=2); ax.plot(*p.T, color=INK, lw=.7)
+    p = np.array(d['path']['xy'], dtype=float).reshape(-1, 2)  # empty: a complex without a string
+    if len(p):
+        ax.plot(*p.T, color='white', lw=2); ax.plot(*p.T, color=INK, lw=.7)
     pts = [p[np.all(np.isfinite(p), axis=1)]]
     for k in d['route']['order']:
         xy = np.array(d['marks'][k]['xy']); pts.append([xy])
-        if t == TARGETS[0] and k in ('S1', 'S2'):
-            dest = xy + ((.06, .85) if k == 'S1' else (-.08, .85)); pts.append([dest])
-            ax.plot([xy[0], dest[0]], [xy[1], dest[1]], color=INK, lw=.5); mark(ax, *dest, k)
-        elif t == TARGETS[1] and k in ('S1', 'T1-2-0', 'S2'):
+        if t == TARGETS[1] and k in ('S1', 'T1-2-0', 'S2'):
             # 18 Nov 2026: at the larger marks state 2 also steps off its point, down the string's end
             dest = xy + {'S1': (.006, .55), 'T1-2-0': (-.006, -.35), 'S2': (-.003, -.75)}[k]; pts.append([dest])
             ax.plot([xy[0], dest[0]], [xy[1], dest[1]], color=INK, lw=.5); mark(ax, *dest, k)  # a leader to the true point
@@ -134,10 +141,10 @@ def landscape(t, d, a, y0):
     ax.set_xlabel('SuCOS to training ligand', labelpad=1, fontsize=FS['label'])
     ax.set_ylabel(r'\shortstack{Ligand\\RMSD ($\mathrm{\AA}$)}', labelpad=2, fontsize=FS['label'])  # two lines: the block's label stands right over the axes
     # upright at the landscape's right, its name over it (22 Nov 2026: the block's height goes to the structures)
-    cax = axes(LX + LW + 5, y0 + LY, 4, LH)
+    cax = axes(lx + LW + 5, y0 + LY, 4, LH)
     cb = fig.colorbar(cf, cax=cax, orientation='vertical', ticks=[0, cap / 2, cap])
     cb.ax.tick_params(labelsize=FS['cbar'], length=2, pad=1.5)
-    txt(LX + LW + 7, y0 + LY - 6.5, r'$F_\theta$', ha='center', fontsize=FS['cbar_label'])
+    txt(lx + LW + 7, y0 + LY - 6.5, r'$F_\theta$', ha='center', fontsize=FS['cbar_label'])
     return ax
 
 
@@ -158,7 +165,10 @@ def profiles(t, d, y0):
     """-ln p and the dragged energy along the string. A string with branches that leave the same state (8C3U: 1 -> 2 and
     1 -> 3) gets one pair of sub-panels per branch, each from s = 0 at the shared state, with shared y axes and widths in
     proportion to the branch lengths, so that one CV-bin unit has the same width in every sub-panel."""
-    path = d['path']; s = np.array(path['s'], dtype=float); v = np.array(path['F'], dtype=float)
+    path = d['path']
+    if not path['xy']:  # no string, no profiles
+        return
+    s = np.array(path['s'], dtype=float); v = np.array(path['F'], dtype=float)
     spans = branch_spans(path)
     lengths = [s[b - 1] - s[a] for a, b in spans]
     pad = XPAD * sum(lengths)
@@ -268,24 +278,30 @@ def motion(ax, a, pt_per_px, label_side=None):
     return None
 
 
-def head(x, y0, k, value):
-    """The heading of a state's panel: its mark and its F and chance (the landscape document's label)."""
-    yh = y0 + SY - 6.5
-    fig.text((x + 7.5) / W, 1 - yh / H, label(k), ha='center', va='center', fontsize=FS['mark'], color=INK, zorder=8,
+def head(x, ytop, k, value):
+    """The heading of a state's panel whose top is at ``ytop``: its mark and its F and chance (the landscape document's label)."""
+    yh = ytop - 6.5
+    fig.text((x + 7.5) / W, 1 - yh / H, disp(k), ha='center', va='center', fontsize=FS['mark'], color=INK, zorder=8,
              bbox=dict(boxstyle='circle,pad=.1', fc='white', ec=INK, lw=.5))
     txt(x + 17, yh, value, ha='left', fontsize=FS['state'])
 
 
-def strip(t, d, y0):
-    """The structures of a complex in one row: the whole protein of state 1 with the dashed box of the close-ups, the
-    framed close-up of state 1 with the names of two pocket side chains, and one panel per further state, in colour over
-    the grey pose of state 1 (a state at another site in the whole protein, with the distance between the sites)."""
-    y = y0 + SY
-    # centred on the page (22 Nov 2026, the user: "Make sure that figure is centered"): the width of the row first
+def strip_width(t, wgap=WGAP, sgap=SGAP):
     stems = [f'pose_{t}_whole_S1'] + [f'pose_{t}_{k}' if kind == 'close' else f'pose_{t}_whole_{k}' for kind, k in SHOWN[t]]
     sizes = [json.loads((POSES / f'{s}.json').read_text())['size'] for s in stems]
     widths = [SH * iw_ / ih_ for iw_, ih_ in sizes]
-    SX = .5 * (W - (sum(widths) + WGAP + SGAP * (len(widths) - 2)))
+    return sum(widths) + wgap + sgap * (len(widths) - 2)
+
+
+def strip(t, d, y, SX=None, WGAP=WGAP, SGAP=SGAP):
+    """The structures of a complex in one row whose top is at ``y``: the whole protein of state 1 with the dashed box of
+    the close-ups, the framed close-up of state 1 with the names of two pocket side chains, and one panel per further
+    state, in colour over the grey pose of state 1 (a state at another site in the whole protein, with the distance
+    between the sites). ``SX``: its left edge (None: centred on the page; 22 Nov 2026, the user: "Make sure that figure
+    is centered")."""
+    stems = [f'pose_{t}_whole_S1'] + [f'pose_{t}_{k}' if kind == 'close' else f'pose_{t}_whole_{k}' for kind, k in SHOWN[t]]
+    if SX is None:
+        SX = .5 * (W - strip_width(t, WGAP, SGAP))
     wax, wd, ww = pose_image(stems[0], SX, y, SH)
     cs = [wd['anchors'][f'zoombox0:{q}'] for q in range(4)]
     bx0, bx1 = min(c[0] for c in cs), max(c[0] for c in cs)
@@ -314,16 +330,28 @@ def strip(t, d, y0):
             ax.text(.015 if left else .985, .035, rf"shift ${sh:.2f}$~$\mathrm{{\AA}}$" if sh < .1 else rf"shift ${sh:.1f}$~$\mathrm{{\AA}}$",
                     transform=ax.transAxes, ha='left' if left else 'right', va='bottom', fontsize=FS['metric'], color=INK,
                     zorder=9, path_effects=HALO)
-        head(x, y0, k, d['labels'][k][2])
+        head(x, y, k, d['labels'][k][2])
         x += w + SGAP
 
 
+y0 = TOP
+#: the three labels stand at one x, the left edge of the widest row (8A3A's band, centred on the page)
+RXC = .5 * (W - (LBLOCK + 14 + strip_width(TARGETS[0], 16, 10)))
 for row, i in enumerate(ORDER):
     t, name = TARGETS[i], NAMES[i]
-    y0 = TOP + row * ROW
     d = json.loads((BASE / 'landscapes' / f'{t}.json').read_text()); a = dict(np.load(BASE / 'landscapes' / f'{t}.npz'))
-    txt(RX, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
-    landscape(t, d, a, y0); profiles(t, d, y0); strip(t, d, y0)
+    LAB.clear(); LAB.update({k: v[1] for k, v in d['labels'].items() if v[0] == 'state'})
+    if d['path']['xy']:  # plots over structures
+        txt(RXC, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
+        landscape(t, d, a, y0); profiles(t, d, y0); strip(t, d, y0 + SY)
+        y0 += ROW
+    else:  # no string: the structures stand beside the landscape, the band centred on the page
+        gap, wgap, sgap = 14, 16, 10
+        left = .5 * (W - (LBLOCK + gap + strip_width(t, wgap, sgap)))
+        txt(left, y0 + 6, rf'\textbf{{{chr(65 + row)}}}  {name}', fontsize=FS['row'], va='center')
+        landscape(t, d, a, y0, lx=left + 46)
+        strip(t, d, y0 + LY + .5 * (LH - SH) + 2, SX=left + LBLOCK + gap, WGAP=wgap, SGAP=sgap)
+        y0 += ROW_A
 OUT.mkdir(exist_ok=True)
 fig.savefig(OUT / 'fig_cell_eval_rnp.pdf', dpi=300)
 plt.close(fig)
