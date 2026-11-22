@@ -91,28 +91,39 @@ def per_residue(ax, p: dict, *, crystal_label: str, model_label: str | None, rms
                 fontsize=FS["legend"], color=CF.INK)
 
 
-def training_strip(ax, points: list[dict], order: list[tuple[str, str]], xmax: float, yl: str = "") -> None:
+def training_strip(ax, points: list[dict], order: list[tuple[str, str]], xmax: float, yl: str = "",
+                   labels: tuple[str, str] = ("nearest training", "own crystal"), ticks: list[float] | None = None) -> None:
     """``cell_figures.training_strip`` with its key in one line over the axes, at the right of the "3 A" of the band
-    (a key inside the axes lies on the ranges once the text is at body size)."""
+    (a key inside the axes lies on the ranges once the text is at body size).
+
+    22 Nov 2026 (the user on panel C of the nucleotide-free figure: "why is there training and crystal? I thought
+    they're the same thing? Why is there a grey dashed one??"): a row without a crystal of its own draws no second
+    bar (it used to draw its distance to another state's crystal in grey), and the key says what the two distances
+    are (``labels``). ``ticks``: x ticks that include 3, which then stands for the "3 A" over the band."""
     byname = {p["label"]: p for p in points}
     ax.axvspan(0, 3.0, color="#eef0ec", lw=0, zorder=0)
     ax.axvline(3.0, color=CF.GREY, lw=0.5, ls=(0, (2, 2)), zorder=1)
     for i, (key, _name) in enumerate(order):
         p = byname[key]
-        for off, vals, col, filled in ((-0.17, p["train"], CF.OCHRE, True),
-                                        (0.17, p["crystal"], CF.BLUE if p["has_crystal"] else CF.GREY, p["has_crystal"])):
+        rows = [(-0.17, p["train"], CF.OCHRE)] + ([(0.17, p["crystal"], CF.BLUE)] if p["has_crystal"] else [])
+        if len(rows) == 1:
+            rows = [(0.0, p["train"], CF.OCHRE)]  # alone on its line
+        for off, vals, col in rows:
             lo, md, hi = vals
             ax.plot([lo, hi], [i + off] * 2, color=col, lw=1.8, solid_capstyle="round", zorder=3)
-            ax.plot(md, i + off, "o", ms=3.6, mfc=col if filled else "white", mec=col, mew=0.8, zorder=4)
+            ax.plot(md, i + off, "o", ms=3.6, mfc=col, mec=col, mew=0.8, zorder=4)
     ax.set_yticks(range(len(order)))
     ax.set_yticklabels([name for _k, name in order], fontsize=FS["tick"])
     ax.set_ylim(len(order) - 0.45, -0.55)
     ax.set_xlim(0, xmax)
     CF.tidy(ax, "Cα RMSD (Å)", yl)
-    ax.annotate("3 Å", (3.0, 1.0), xycoords=("data", "axes fraction"), xytext=(0, 2.5), textcoords="offset points",
-                fontsize=FS["legend"], ha="center", va="bottom", color="#6b7169")
-    ax.plot([], [], "o", color=CF.OCHRE, ms=3.6, label="training")
-    ax.plot([], [], "o", color=CF.BLUE, ms=3.6, label="crystal")
+    if ticks is not None:
+        ax.set_xticks(ticks)
+    else:
+        ax.annotate("3 Å", (3.0, 1.0), xycoords=("data", "axes fraction"), xytext=(0, 2.5), textcoords="offset points",
+                    fontsize=FS["legend"], ha="center", va="bottom", color="#6b7169")
+    ax.plot([], [], "o", color=CF.OCHRE, ms=3.6, label=labels[0])
+    ax.plot([], [], "o", color=CF.BLUE, ms=3.6, label=labels[1])
     ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2, fontsize=FS["legend"], frameon=False,
               handletextpad=0.1, columnspacing=0.9, handlelength=0.6, borderaxespad=0.15, borderpad=0.0)
 
@@ -210,14 +221,15 @@ def _save(fig, name: str, out: Path) -> Path:
     return path
 
 
-def _right_block(fig, H: float, prof: dict, dom, pts, order, *, xmax: float, c_h: float, c_ylabel: str = "") -> None:
+def _right_block(fig, H: float, prof: dict, dom, pts, order, *, xmax: float, c_h: float, c_ylabel: str = "",
+                 c_labels: tuple[str, str] = ("nearest training", "own crystal"), c_ticks: list[float] | None = None) -> None:
     """Panels B (per residue) and C (per state) under each other at the right of the first row."""
     ax_b = CF.axin(fig, H, BX, H - B_TOP - B_H, BW, B_H)
     per_residue(ax_b, prof, crystal_label="crystals", model_label="model states", rmsf_text="model RMSF", domains=dom,
                 xl="residue (Thermus EF-Tu numbering)", yl="ΔCα (Å)")
     c_top = B_TOP + B_H + 0.36 + C_KEY  # under B's tick labels and axis label, then the line of the key
     ax_c = CF.axin(fig, H, BX, H - c_top - c_h, BW, c_h)
-    training_strip(ax_c, pts, order, xmax=xmax, yl=c_ylabel)
+    training_strip(ax_c, pts, order, xmax=xmax, yl=c_ylabel, labels=c_labels, ticks=c_ticks)
     CF.letter(fig, H, LETTER_X, 0.02, "B")
     CF.letter(fig, H, LETTER_X, c_top - C_KEY - 0.01, "C")
 
@@ -245,7 +257,7 @@ def fig_eftu_apo(out: Path) -> Path:
         off = E.OFFSET["cryptic"]
         dom = [("I", 1 + off, 210 + off, CF.GOLD), ("II", 211 + off, 310 + off, CF.SAGE), ("III", 311 + off, 403 + off, CF.SAGE)]
         order = [("EF-Tu compact", "compact"), ("EF-Tu half-open", "half-open"), ("EF-Tu open", "open")]
-        _right_block(fig, H, ef, dom, E.state_points(), order, xmax=17.0, c_h=0.54)
+        _right_block(fig, H, ef, dom, E.state_points(), order, xmax=11.0, c_h=0.54, c_ticks=[0, 3, 6, 9])
         return _save(fig, "eftu_apo", out)
     finally:
         C.set_layout("default")
@@ -455,7 +467,8 @@ def fig_gdp_state(out: Path) -> Path:
             m = marks[k]
             pts.append({"label": k, "train": [m["training"][q] for q in ("q10", "median", "q90")],
                         "crystal": [m["domI_rmsd_1TUI"][q] for q in ("q10", "median", "q90")], "has_crystal": m["kind"] == "state"})
-        _right_block(fig, H, prof, dom, pts, list(X.GDP_STATES), xmax=41.0, c_h=0.80, c_ylabel="state")
+        _right_block(fig, H, prof, dom, pts, list(X.GDP_STATES), xmax=41.0, c_h=0.80, c_ylabel="state",
+                     c_labels=("nearest training", "1TUI"))
         return _save(fig, "eftu_gdp_branch", out)
     finally:
         C.L_LEFT = l_left
