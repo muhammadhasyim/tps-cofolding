@@ -7,9 +7,14 @@ for a biased cell the stationary law of its bias (biased_coverage_law.py). The t
 these axes: independent generation is concave and flattens, the (ln t)^{d/2} regime of a basin-shaped landscape,
 whereas a biased chain runs straight and steep through the middle decades, near the t^1 regime of the stationary
 law below the barrier, and bends over only as the support saturates. Guide lines show t^1 and the local i.i.d.
-exponent. Reads the two JSONs; writes outputs/analysis/scaling_laws/fig_coverage_law.{pdf,png}.
+exponent. Reads the two JSONs of outputs/analysis/scaling_laws.
 
-    python -m scripts.paper.fig_coverage_law
+Drawn 6.5 in wide for the one-column Supplementary Information (22 Nov 2026), where it is included at \\textwidth,
+so the sizes on the canvas are the printed sizes: tick labels 9.6 pt, axis labels 10.3 pt, titles and legend 10 pt,
+measured curves 1.4-1.6 pt, laws 1.0-1.1 pt (the user: "make labels as legible as possible and lines are not super
+thin"). The two rows share their axes, and the legend takes two rows above the panels.
+
+    python -m scripts.paper.fig_coverage_law [--out DIR] [--paper-figures DIR]
 """
 from __future__ import annotations
 
@@ -30,56 +35,75 @@ MC = {"iid": "#3f8f6b", "opes_metad": "#5b2a86", "opes_explore": "#2c6e9b", "com
       "composite_explore": "#c0392b"}
 
 
+#: Printed sizes (pt) and the canvas (in) of the one-column SI page.
+FS = {"tick": 9.6, "label": 10.3, "title": 10.0, "legend": 10.0, "note": 9.2}
+W, H = 6.5, 4.25
+
+
 def main() -> None:
+    import argparse
+    import shutil
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, default=OUT, help="folder of the figure (the two JSONs are read from %s)" % OUT.name)
+    ap.add_argument("--paper-figures", type=Path, default=None, help="also copy the PDF into the paper's figures folder")
+    arg = ap.parse_args()
+    arg.out.mkdir(parents=True, exist_ok=True)
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.lines as ml
     import matplotlib.pyplot as plt
     from matplotlib import font_manager
+    from matplotlib.ticker import FixedLocator, NullFormatter
 
     for f_ in sorted(Path.home().joinpath(".local/share/fonts/cmu").glob("cmun*.otf")):
         font_manager.fontManager.addfont(str(f_))
-    plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm", "font.size": 7})
+    plt.rcParams.update({"font.family": "serif", "font.serif": ["CMU Serif"], "mathtext.fontset": "cm", "font.size": FS["tick"],
+                         "axes.linewidth": 0.7, "xtick.major.width": 0.7, "ytick.major.width": 0.7,
+                         "xtick.minor.width": 0.6, "ytick.minor.width": 0.6})
     I = json.loads((OUT / "coverage_law.json").read_text())
     B = json.loads((OUT / "biased_coverage_law.json").read_text())
-    fig, axs = plt.subplots(2, 4, figsize=(7.2, 4.1), sharey=True)
+    fig, axs = plt.subplots(2, 4, figsize=(W, H), sharex=True, sharey=True)
     for a, t in zip(axs.ravel(), T):
         r = I[t]
         x = np.array(r["rounds"], float)
-        a.plot(x, r["measured"], "o-", color=MC["iid"], ms=2, lw=1.0, zorder=5)
-        a.plot(x, r["predicted"], "--", color=MC["iid"], lw=0.9, alpha=0.9)
+        a.plot(x, r["measured"], "o-", color=MC["iid"], ms=3.8, mew=0, lw=1.6, zorder=5)
+        a.plot(x, r["predicted"], "--", color=MC["iid"], lw=1.1, alpha=0.9)
         for m in M:
             if m not in B[t]:
                 continue
             q = B[t][m]
-            a.plot(q["rounds"], q["measured"], "o-", color=MC[m], ms=1.6, lw=0.8)
-            a.plot(q["rounds"], q["law_biased"], "--", color=MC[m], lw=0.7, alpha=0.8)
+            a.plot(q["rounds"], q["measured"], "o-", color=MC[m], ms=3.5, mew=0, lw=1.4)
+            a.plot(q["rounds"], q["law_biased"], "--", color=MC[m], lw=1.0, alpha=0.8)
         a.set_xscale("log")
         a.set_yscale("log")
-        a.set_ylim(0.008, 1.4)
+        a.set_ylim(0.0045, 1.4)  # room under the curves for the two slope guides and their labels
         a.set_xlim(2.5, 1.3e4)
-        a.set_title(TN[t], fontsize=6.5, pad=3)
-        a.tick_params(labelsize=5.5, length=2)
+        a.xaxis.set_major_locator(FixedLocator([10, 100, 1000, 10000]))
+        a.xaxis.set_minor_formatter(NullFormatter())
+        a.set_title(TN[t], fontsize=FS["title"], pad=4)
+        a.tick_params(labelsize=FS["tick"], length=3, pad=2)
+        a.tick_params(which="minor", length=1.8)
         for sp in ("top", "right"):
             a.spines[sp].set_visible(False)
         # slope guides: N^1 (stationary biased law below the barrier) and N^0.2 (the i.i.d. local exponent)
-        a.plot([20, 200], [0.012, 0.12], color="0.55", lw=0.6)
-        a.text(70, 0.0105, "$t^{1}$", fontsize=5.5, color="0.45", ha="center", va="top")
-        a.plot([400, 4000], [0.012, 0.012 * 10 ** 0.2], color="0.55", lw=0.6)
-        a.text(1300, 0.0105, "$t^{0.2}$", fontsize=5.5, color="0.45", ha="center", va="top")
-    for a in axs[1]:
-        a.set_xlabel("rounds", fontsize=6.5)
-    for a in axs[:, 0]:
-        a.set_ylabel("coverage of the support", fontsize=6.5)
-    h = [ml.Line2D([], [], color=MC[m], marker="o", ms=2, lw=0.9) for m in ("iid",) + M]
-    h += [ml.Line2D([], [], color="0.3", ls="--", lw=0.8)]
-    lab = ["i.i.d."] + [MN[m] for m in M] + ["coverage law of the method (dashed, same colour)"]
-    fig.legend(h, lab, fontsize=5.6, frameon=False, loc="upper center", ncol=6, bbox_to_anchor=(0.5, 1.0),
-               handlelength=1.6, columnspacing=1.2)
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
-    fig.savefig(OUT / "fig_coverage_law.pdf")
-    fig.savefig(OUT / "fig_coverage_law.png", dpi=220)
+        a.plot([20, 200], [0.012, 0.12], color="0.5", lw=0.9)
+        a.text(70, 0.0102, "$t^{1}$", fontsize=FS["note"], color="0.35", ha="center", va="top")
+        a.plot([400, 4000], [0.012, 0.012 * 10 ** 0.2], color="0.5", lw=0.9)
+        a.text(1300, 0.0102, "$t^{0.2}$", fontsize=FS["note"], color="0.35", ha="center", va="top")
+    fig.supxlabel("rounds", fontsize=FS["label"], y=0.004)
+    fig.supylabel("coverage of the support", fontsize=FS["label"], x=0.008)
+    h = [ml.Line2D([], [], color=MC[m], marker="o", ms=3.8, mew=0, lw=1.5) for m in ("iid",) + M]
+    h += [ml.Line2D([], [], color="0.3", ls="--", lw=1.1)]
+    lab = ["i.i.d."] + [MN[m] for m in M] + ["coverage law (dashed)"]
+    fig.legend(h, lab, fontsize=FS["legend"], frameon=False, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.005),
+               handlelength=1.9, columnspacing=1.8, labelspacing=0.3, borderaxespad=0.1)
+    fig.subplots_adjust(left=0.105, right=0.992, top=0.835, bottom=0.118, wspace=0.09, hspace=0.26)
+    fig.savefig(arg.out / "fig_coverage_law.pdf")
+    fig.savefig(arg.out / "fig_coverage_law.png", dpi=220)
+    if arg.paper_figures is not None:
+        shutil.copyfile(arg.out / "fig_coverage_law.pdf", arg.paper_figures / "fig_coverage_law.pdf")
 
 
 if __name__ == "__main__":

@@ -29,10 +29,11 @@ for pno, page in enumerate(doc):
     for s in spans:
         if not re.match(r"^\s*Figure\b", s["text"]):
             continue
-        if not ("Ital" in s["font"] or "Bold" in s["font"] or s["flags"] & 2 or s["flags"] & 16):
-            continue                                    # a caption label is set in italic or bold; a citation in the text is not
+        styled = "Ital" in s["font"] or "Bold" in s["font"] or s["flags"] & 2 or s["flags"] & 16
         row = sorted((q for q in spans if abs(q["y0"] - s["y0"]) < 2.6 and q["x0"] >= s["x0"] - 0.5 and q["x0"] < s["x0"] + 90), key=lambda q: q["x0"])
-        m = re.match(r"^\s*Figure\s+((?:A|S)?\d+)\s*\.", " ".join(q["text"].strip() for q in row))
+        # a caption label is set in italic or bold ("Figure 5."); the one-column SI sets it upright with a colon
+        # ("Figure S5:"), which a citation in the text never has
+        m = re.match(r"^\s*Figure\s+((?:A|S)?\d+)\s*" + (r"[.:]" if styled else r":"), " ".join(q["text"].strip() for q in row))
         if m:
             starts.append((s, m.group(1)))
     for st, name in starts:
@@ -64,7 +65,7 @@ for pno, page in enumerate(doc):
             if gap > 1.4 * size:  # caption lines stand 1.1 sizes apart; the text after a caption starts further down
                 break
             sp = sorted(ln["spans"], key=lambda s: s["x0"])
-            if re.match(r"^\s*(Figure|Table)\s+((?:A|S)?\d+)\s*\.", sp[0]["text"]):
+            if re.match(r"^\s*(Figure|Table)\s+((?:A|S)?\d+)\s*[.:]", sp[0]["text"]):
                 break
             cap.append({"y0": ln["y0"], "spans": sp})
         text = " ".join(" ".join(s["text"].strip() for s in sorted(c["spans"], key=lambda s: s["x0"])) for c in cap)
