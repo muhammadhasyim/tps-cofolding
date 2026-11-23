@@ -47,6 +47,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=OUT, help="folder of the figure (the two JSONs are read from %s)" % OUT.name)
     ap.add_argument("--paper-figures", type=Path, default=None, help="also copy the PDF into the paper's figures folder")
+    # 23 Nov 2026: the figure shows independent generation alone. The main text cites it for the parameter-free
+    # law of the i.i.d. curve; the dashed curves of the biased cells were the coverage under the converged bias, a
+    # late-time limit that reads as a law the cells do not follow (the user: "why I feel there are coverage laws
+    # that are truly not following what we state in the main text?"). --biased draws them again.
+    ap.add_argument("--biased", action="store_true", help="also draw the biased cells with the stationary law of their converged bias")
     arg = ap.parse_args()
     arg.out.mkdir(parents=True, exist_ok=True)
     import matplotlib
@@ -64,13 +69,13 @@ def main() -> None:
                          "xtick.minor.width": 0.6, "ytick.minor.width": 0.6})
     I = json.loads((OUT / "coverage_law.json").read_text())
     B = json.loads((OUT / "biased_coverage_law.json").read_text())
-    fig, axs = plt.subplots(2, 4, figsize=(W, H), sharex=True, sharey=True)
+    fig, axs = plt.subplots(2, 4, figsize=(W, H if arg.biased else H - 0.25), sharex=True, sharey=True)
     for a, t in zip(axs.ravel(), T):
         r = I[t]
         x = np.array(r["rounds"], float)
         a.plot(x, r["measured"], "o-", color=MC["iid"], ms=3.8, mew=0, lw=1.6, zorder=5)
-        a.plot(x, r["predicted"], "--", color=MC["iid"], lw=1.1, alpha=0.9)
-        for m in M:
+        a.plot(x, r["predicted"], "--", color=MC["iid"] if arg.biased else "0.1", lw=1.1 if arg.biased else 1.5, alpha=0.9, zorder=6)
+        for m in (M if arg.biased else ()):
             if m not in B[t]:
                 continue
             q = B[t][m]
@@ -88,18 +93,23 @@ def main() -> None:
         for sp in ("top", "right"):
             a.spines[sp].set_visible(False)
         # slope guides: N^1 (stationary biased law below the barrier) and N^0.2 (the i.i.d. local exponent)
-        a.plot([20, 200], [0.012, 0.12], color="0.5", lw=0.9)
-        a.text(70, 0.0102, "$t^{1}$", fontsize=FS["note"], color="0.35", ha="center", va="top")
+        if arg.biased:
+            a.plot([20, 200], [0.012, 0.12], color="0.5", lw=0.9)
+            a.text(70, 0.0102, "$t^{1}$", fontsize=FS["note"], color="0.35", ha="center", va="top")
         a.plot([400, 4000], [0.012, 0.012 * 10 ** 0.2], color="0.5", lw=0.9)
         a.text(1300, 0.0102, "$t^{0.2}$", fontsize=FS["note"], color="0.35", ha="center", va="top")
     fig.supxlabel("rounds", fontsize=FS["label"], y=0.004)
     fig.supylabel("coverage of the support", fontsize=FS["label"], x=0.008)
-    h = [ml.Line2D([], [], color=MC[m], marker="o", ms=3.8, mew=0, lw=1.5) for m in ("iid",) + M]
-    h += [ml.Line2D([], [], color="0.3", ls="--", lw=1.1)]
-    lab = ["i.i.d."] + [MN[m] for m in M] + ["coverage law (dashed)"]
+    if arg.biased:
+        h = [ml.Line2D([], [], color=MC[m], marker="o", ms=3.8, mew=0, lw=1.5) for m in ("iid",) + M]
+        h += [ml.Line2D([], [], color="0.3", ls="--", lw=1.1)]
+        lab = ["i.i.d."] + [MN[m] for m in M] + ["coverage law (dashed)"]
+    else:
+        h = [ml.Line2D([], [], color=MC["iid"], marker="o", ms=3.8, mew=0, lw=1.6), ml.Line2D([], [], color="0.1", ls="--", lw=1.5)]
+        lab = ["i.i.d., measured", "coverage law, no free parameter"]
     fig.legend(h, lab, fontsize=FS["legend"], frameon=False, loc="upper center", ncol=3, bbox_to_anchor=(0.53, 1.005),
                handlelength=1.9, columnspacing=1.8, labelspacing=0.3, borderaxespad=0.1)
-    fig.subplots_adjust(left=0.105, right=0.992, top=0.835, bottom=0.118, wspace=0.09, hspace=0.26)
+    fig.subplots_adjust(left=0.105, right=0.992, top=0.835 if arg.biased else 0.875, bottom=0.118, wspace=0.09, hspace=0.26)
     fig.savefig(arg.out / "fig_coverage_law.pdf")
     fig.savefig(arg.out / "fig_coverage_law.png", dpi=220)
     if arg.paper_figures is not None:
