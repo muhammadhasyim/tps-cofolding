@@ -125,7 +125,7 @@ def _fig_wide(out: Path) -> Path:
         old = b.get_legend()
         hs = [Line2D([], [], marker=h.get_marker(), color=h.get_color(), mfc=h.get_markerfacecolor(), mec=h.get_markeredgecolor(),
                      mew=1.2 if h.get_markerfacecolor() == "white" else h.get_markeredgewidth(), ls="",
-                     ms=h.get_markersize() * 1.5, label=t.get_text()) for h, t in zip(old.legend_handles, old.get_texts())]
+                     ms=h.get_markersize() * 1.5, label=t.get_text().replace("chance", "probability")) for h, t in zip(old.legend_handles, old.get_texts())]
         old.remove()
         b.legend(handles=hs, bbox_to_anchor=(1.01, 1.02), ncol=2, **kw)
     finally:
