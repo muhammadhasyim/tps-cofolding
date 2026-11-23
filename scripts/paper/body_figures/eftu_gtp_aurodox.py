@@ -357,10 +357,15 @@ GTP_FS = SCALE["aurodox"] / SCALE["gtp"]  # 1.111: the font table of a figure pr
 #: room for the FES panels". Panel C's two pictures leave it 0.40 in of slack, which goes to the two plot rows, and
 #: ``p_top`` below gives the profiles the landscape's top margin, so the landscape is no shorter than they are.
 GTP_A_ROW, GTP_B_H, GTP_C_H = 1.75, 1.75, 1.90  # in: the plot rows of A and B, and the ternary structures
-#: the canvas may not exceed about 8.1 in: at the 0.9 print scale a taller one leaves its long caption no room and
-#: pdfLaTeX reports "Float too large for page" (8.26 in was over by 21 pt, 8.10 in by 10 pt)
+#: the height of the canvas is bounded by the page: at the 0.9 print scale, with the caption of eight lines, a canvas of
+#: 8.41 in ends 0.2 in above the foot of the text block under pdfLaTeX (22 Nov 2026); with the longer caption of
+#: 21 Nov, 8.26 in was reported as "Float too large for page" by 21 pt and 8.10 in by 10 pt
 GTP_A_LEAD = "path_gnp-whole_S1"  # the whole protein of state 1, in the camera of the nucleotide-free figure
-GTP_A_FRAME_H = 1.12  # in, the height of that view and of the four close-ups beside it
+#: 22 Nov 2026, the user: "Can we provide more space for the inset structures in EF-Tu GppNHp Mg2+ on the switch-I
+#: plane? The labels and arrows kind of block the how are strutures are moving?" The row now spans the page (1.12 in
+#: before, with half an inch unused at either side) and the close-ups carry no text (``framed_strip(plain=True)``).
+GTP_A_FRAME_H = 1.36  # in, the height of that view and of the four close-ups beside it
+GTP_A_NAMES = (("switch I", "#4a5f9c"), ("GppNHp", "#27356b"))  # the parts, in their colours (a third name is wider than the frame)
 GTP_A_HEAD2 = 0.45  # in, the band of a heading of two lines at this figure's font size
 GTP_A_LEAD_LABELS = {"lab:I": "I", "lab:II": "II", "lab:III": "III"}
 GTP_A_LABELS = {"lab:GppNHp": "GppNHp", "lab:Thr62": "Thr62", "lab:switch I": "switch I"}  # the Mg2+ is the green sphere
@@ -379,7 +384,7 @@ def fig_gtp_branch(out: Path) -> Path:
     with _fonts(GTP_FS):
         from scripts.paper.body_figures import eftu_apo_gdp as AG
 
-        h_strip = GTP_A_FRAME_H + GTP_A_HEAD2
+        h_strip = GTP_A_FRAME_H + GTP_A_HEAD2 + AG.FRAME_FOOT
         H = GTP_A_ROW + h_strip + GTP_B_H + GTP_C_H + 3 * head_h
         fig = CF.begin(H)
         letters = iter("ABC")
@@ -395,8 +400,8 @@ def fig_gtp_branch(out: Path) -> Path:
             C.draw_row(fig, ta, y0=y, title=None, only_keys=[], h=GTP_A_ROW, p_x=GTP_B["p_x"], p_w=GTP_B["p_w"], profile_row=True, p_top=0.30)
         _refit_profiles(fig, fig.axes[n0:], s)
         y -= h_strip
-        AG.framed_strip(fig, ta, keys_a, y, GTP_A_FRAME_H, GTP_A_LEAD, labels=GTP_A_LABELS, lead_labels=GTP_A_LEAD_LABELS,
-                        head_h=GTP_A_HEAD2)
+        AG.framed_strip(fig, ta, keys_a, y + AG.FRAME_FOOT, GTP_A_FRAME_H, GTP_A_LEAD, labels=GTP_A_LABELS,
+                        lead_labels=GTP_A_LEAD_LABELS, head_h=GTP_A_HEAD2, plain=True, names=GTP_A_NAMES)
         y -= head_h + GTP_B_H
         heading(y + GTP_B_H + head_h, X.HEAD[tb])
         n0 = len(fig.axes)

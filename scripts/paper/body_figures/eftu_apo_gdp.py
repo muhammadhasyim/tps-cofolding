@@ -342,6 +342,7 @@ SITE_LABELS = {"lab:GDP": "GDP", "lab:switch I": "switch I", "lab:Thr62": "Thr62
 #: in the colours of the parts) or the distances that the arcs stand for.
 SITE_PLAIN = os.environ.get("GDP_SITE_STYLE", "plain") == "plain"  # GDP_SITE_STYLE=labels: the earlier frames, text inside
 SITE_FOOT_PLAIN = 0.37  # two lines of notes under the frames, inches
+FRAME_FOOT = 0.24  # one line of notes under the frames of ``framed_strip(plain=True)``, inches
 SITE_SLATE, SITE_NUC, SITE_MG = "#4a5f9c", "#27356b", "#1f7a57"  # "switch I", "GDP" and "Mg2+" in the colours of their parts
 
 
@@ -385,14 +386,23 @@ def site_row_plain(fig, stems: list[str], y0: float, left: float = 0.12, right: 
 
 
 def framed_strip(fig, t: str, keys: list[str], y0: float, frame_h: float, lead: str, *, labels: dict,
-                 lead_labels: dict | None = None, head_h: float = HEAD2, sep: float = 0.12, lead_sep: float = 0.22) -> None:
+                 lead_labels: dict | None = None, head_h: float = HEAD2, sep: float = 0.12, lead_sep: float = 0.22,
+                 plain: bool = False, names: tuple = (), moving: str = "switch I", aside: float = 0.09) -> None:
     """One whole view and the close-ups of a route in a row (the GppNHp panel, 21 Nov 2026): the whole molecule
     ``lead`` (a stem) with its dashed box ``zoombox0``, then the framed close-up of every mark of ``keys``
     (``path_<t>_<mark>``, all rendered with one field), ``frame_h`` inches high and headed by its mark and its value on
     two lines. The box opens into the first frame; the others show the same site of the later structures. The row is
-    centred on the page, its bottom ``y0`` inches up; it takes ``frame_h + head_h``."""
+    centred on the page, its bottom ``y0`` inches up; it takes ``frame_h + head_h``.
+
+    ``plain`` (22 Nov 2026, the user on this panel: "The labels and arrows kind of block the how are strutures are
+    moving"): nothing is written inside a close-up, as in ``site_row_plain``. The motion is a thin arrow, and under each
+    frame, in the band ``FRAME_FOOT`` that the caller leaves below ``y0``, stand the parts of the first frame by name
+    in their colours (``names``: pairs of text and colour) or a sample of the arrow with ``moving`` and its length.
+    The arrow is moved ``aside`` (a share of the frame's width) from the line between the two positions."""
     import matplotlib.pyplot as plt
-    from matplotlib.patches import ConnectionPatch, Rectangle
+    from matplotlib import patheffects as pe
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import ConnectionPatch, FancyArrowPatch, Rectangle
 
     W, Hf = fig.get_size_inches()
     D = C.load(t, "")
@@ -412,9 +422,44 @@ def framed_strip(fig, t: str, keys: list[str], y0: float, frame_h: float, lead: 
                                 clip_on=False, zorder=20))
     x += lw + lead_sep
     for i, (k, stem) in enumerate(zip(keys, stems)):
-        ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, fw / W, frame_h / Hf], stem, labels if i == 0 else None, labels_inside=True)
+        if plain:
+            ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, fw / W, frame_h / Hf], stem, None, arrows=False, labels_inside=True)
+        else:
+            ax, _real = C.draw_inset(fig, [x / W, y0 / Hf, fw / W, frame_h / Hf], stem, labels if i == 0 else None, labels_inside=True)
         ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec=CF.INK, lw=0.6, clip_on=False, zorder=20))
-        arrow_labels_outside(ax, stem)
+        if plain:
+            fs = C.FS["inset"]
+            yn = (y0 - 0.05) / Hf
+            arrows = json.loads((C.INS / f"{stem}.json").read_text()).get("arrows", [])
+            if not arrows and names:  # the first frame: its parts by name, centred under it
+                r = fig.canvas.get_renderer()
+                txts = [fig.text(0, yn, s_, ha="left", va="top", fontsize=fs, color=c_) for s_, c_ in names]
+                ws = [tx.get_window_extent(r).width / fig.dpi for tx in txts]
+                gap = 0.09
+                xn = x + 0.5 * fw - 0.5 * (sum(ws) + gap * (len(ws) - 1))
+                for tx, w_ in zip(txts, ws):
+                    tx.set_x(xn / W)
+                    xn += w_ + gap
+            for a in arrows[:1]:
+                # the arrow runs beside the part that moves, not over it: shifted sideways, away from the middle of the frame
+                w_px, h_px = json.loads((C.INS / f"{stem}.json").read_text())["size"]
+                p0, p1 = np.array(a["from"], dtype=float), np.array(a["to"], dtype=float)
+                u = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-9)
+                n_ = np.array([-u[1], u[0]])
+                side = np.sign(n_ @ (0.5 * (p0 + p1) - np.array([0.5 * w_px, 0.5 * h_px]))) or 1.0
+                shift = side * n_ * aside * w_px
+                lo, hi = np.array([0.035 * w_px, 0.035 * h_px]), np.array([0.965 * w_px, 0.965 * h_px])
+                p0, p1 = np.clip(p0 + shift, lo, hi), np.clip(p1 + shift, lo, hi)
+                a = {**a, "from": p0.tolist(), "to": p1.tolist()}
+                patch = FancyArrowPatch(a["from"], a["to"], connectionstyle=f"arc3,rad={a.get('rad', 0.0)}", arrowstyle="-|>",
+                                        mutation_scale=7.0, lw=1.25, color=CF.INK, zorder=8, shrinkA=0, shrinkB=0)
+                patch.set_path_effects([pe.withStroke(linewidth=2.9, foreground="white")])
+                ax.add_patch(patch)
+                yl = yn - 0.5 * fs / 72 / Hf
+                fig.add_artist(Line2D([(x + 0.02) / W, (x + 0.20) / W], [yl, yl], color=CF.INK, lw=1.25))
+                fig.text((x + 0.25) / W, yn, f"{moving} {a.get('label', '')}".strip(), ha="left", va="top", fontsize=fs, color=CF.INK)
+        else:
+            arrow_labels_outside(ax, stem)
         if i == 0:
             for (qx, qy), corner in (((bx1, by0), (0, 1)), ((bx1, by1), (0, 0))):
                 fig.add_artist(ConnectionPatch(xyA=(qx, qy), coordsA=lead_ax.transData, xyB=corner, coordsB=ax.transAxes,
