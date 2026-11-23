@@ -346,6 +346,70 @@ FRAME_FOOT = 0.24  # one line of notes under the frames of ``framed_strip(plain=
 SITE_SLATE, SITE_NUC, SITE_MG = "#4a5f9c", "#27356b", "#1f7a57"  # "switch I", "GDP" and "Mg2+" in the colours of their parts
 
 
+#: 22 Nov 2026, the user on Figure 11's close-ups: "we just need different coloring and better placement for the arrows in
+#: the framed close ups". The two arcs were both near-black over slate, gold and grey ribbons and crossed each other in
+#: the last two frames. Now the switch arc is magenta (solid) and the Thr62 arc cyan (dashed), colours that no part of the
+#: picture has (switch slate, domain I gold, domains II-III sage, first structure grey, GDP dark blue, Mg2+ green), and each
+#: arc is moved sideways from the line between its two positions, the switch arc toward one side of the frame and the
+#: Thr62 arc toward the other, so that they run beside the loop and apart from each other.
+SITE_ARC_SWITCH, SITE_ARC_THR = "#d4146a", "#0087b5"
+SITE_ASIDE = 0.09  # share of the frame's width that an arc is moved from the line between its two positions
+
+
+def beside(a: dict, w_px: float, h_px: float, arrows: list, aside: float = SITE_ASIDE) -> dict:
+    """``a`` (an arrow of a close-up's JSON, in its pixels) moved ``aside`` of the frame's width sideways, away from the middle
+    of the frame, so that it runs beside the part that moves and not over it. Where the frame has two arrows the second
+    goes to the side the first did not."""
+    p0, p1 = np.array(a["from"], dtype=float), np.array(a["to"], dtype=float)
+    u = (p1 - p0) / max(float(np.linalg.norm(p1 - p0)), 1e-9)
+    n_ = np.array([-u[1], u[0]])
+    mid = np.array([0.5 * w_px, 0.5 * h_px])
+
+    def away(arrow: dict) -> float:
+        q0, q1 = np.array(arrow["from"], dtype=float), np.array(arrow["to"], dtype=float)
+        v = (q1 - q0) / max(float(np.linalg.norm(q1 - q0)), 1e-9)
+        return float(np.sign(np.array([-v[1], v[0]]) @ (0.5 * (q0 + q1) - mid))) or 1.0
+
+    side = away(a)
+    if len(arrows) > 1 and a is not arrows[0] and away(arrows[0]) == side:
+        side = -side  # the two arcs take opposite sides
+    lo, hi = np.array([0.035 * w_px, 0.035 * h_px]), np.array([0.965 * w_px, 0.965 * h_px])
+    shift = side * n_ * aside * w_px
+    return {**a, "from": np.clip(p0 + shift, lo, hi).tolist(), "to": np.clip(p1 + shift, lo, hi).tolist()}
+
+
+def apart(ax, a: dict, placed: list, w_px: float, h_px: float, gap: float = 0.05, steps: int = 24) -> dict:
+    """``a`` moved away from the arcs already ``placed`` in this frame (arrays of their points, in the frame's pixels), in
+    steps of 1.5% of the frame's width along the line from their middle to its own, until the two are ``gap`` of the
+    width apart. Each of the frame's arcs then runs by itself, and none crosses another."""
+    from matplotlib.patches import FancyArrowPatch
+
+    def points(b: dict) -> np.ndarray:
+        q = FancyArrowPatch(b["from"], b["to"], connectionstyle=f"arc3,rad={b.get('rad', 0.0)}", arrowstyle="-|>",
+                            mutation_scale=7.0, shrinkA=0, shrinkB=0)
+        q.set_transform(ax.transData)
+        return q.get_path().interpolated(40).vertices
+
+    if not placed:
+        return {**a, "pts": points(a)}
+    p0, p1 = np.array(a["from"], dtype=float), np.array(a["to"], dtype=float)
+    ref = np.vstack(placed)
+    d = 0.5 * (p0 + p1) - ref.mean(0)
+    d = d / max(float(np.linalg.norm(d)), 1e-9)
+    lo, hi = np.array([0.035 * w_px, 0.035 * h_px]), np.array([0.965 * w_px, 0.965 * h_px])
+    best = None
+    for k in range(steps + 1):
+        sh = k * 0.015 * w_px * d
+        b = {**a, "from": np.clip(p0 + sh, lo, hi).tolist(), "to": np.clip(p1 + sh, lo, hi).tolist()}
+        pts = points(b)
+        clear = float(np.min(np.hypot(*(pts[:, None, :] - ref[None, :, :]).transpose(2, 0, 1))))
+        if best is None or clear > best[0]:
+            best = (clear, {**b, "pts": pts})
+        if clear >= gap * w_px:
+            return {**b, "pts": pts}
+    return best[1]
+
+
 def site_row_plain(fig, stems: list[str], y0: float, left: float = 0.12, right: float = 0.06, sep: float = SITE_SEP) -> list:
     """``framed_row`` with nothing written inside the frames. Returns their axes."""
     from matplotlib import patheffects as pe
@@ -370,16 +434,20 @@ def site_row_plain(fig, stems: list[str], y0: float, left: float = 0.12, right: 
             fig.text((x + 0.02) / W, y2, "GDP", ha="left", va="top", fontsize=fs, color=SITE_NUC)
             fig.text((x + 0.50) / W, y2, r"Mg$^{2+}$", ha="left", va="top", fontsize=fs, color=SITE_MG)
             continue
+        placed: list = []
         for j, a in enumerate(d["arrows"]):
             thr = a.get("label", "").startswith("Thr62")
             ls = (0, (2.6, 1.6)) if thr else "-"
+            col = SITE_ARC_THR if thr else SITE_ARC_SWITCH
+            a = apart(ax, beside(a, w, h, d["arrows"], SITE_ASIDE), placed, w, h)
+            placed.append(a.pop("pts"))
             patch = FancyArrowPatch(a["from"], a["to"], connectionstyle=f"arc3,rad={a.get('rad', 0.0)}", arrowstyle="-|>",
-                                    mutation_scale=7.0, lw=1.25, color=CF.INK, linestyle=ls, zorder=8, shrinkA=0, shrinkB=0)
-            patch.set_path_effects([pe.withStroke(linewidth=2.9, foreground="white")])
+                                    mutation_scale=7.0, lw=1.5, color=col, linestyle=ls, zorder=8, shrinkA=0, shrinkB=0)
+            patch.set_path_effects([pe.withStroke(linewidth=3.3, foreground="white")])
             ax.add_patch(patch)
             yy = y1 if j == 0 else y2
             yl = yy - 0.5 * fs / 72 / Hf
-            fig.add_artist(Line2D([(x + 0.02) / W, (x + 0.20) / W], [yl, yl], color=CF.INK, lw=1.25, linestyle=ls))
+            fig.add_artist(Line2D([(x + 0.02) / W, (x + 0.20) / W], [yl, yl], color=col, lw=1.5, linestyle=ls))
             dist = a["label"].replace("Thr62 ", "")
             fig.text((x + 0.25) / W, yy, ("Thr62 " if thr else "switch I ") + dist, ha="left", va="top", fontsize=fs, color=CF.INK)
     return axes
