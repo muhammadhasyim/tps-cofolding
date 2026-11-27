@@ -37,8 +37,7 @@ With GPUs, a reader runs the cells, or some of them, and then the same analysis 
 ## Fetching data
 
 `tps-cofolding fetch` reads `data/index.jsonl` and downloads what a cell, a case or a command needs, checks every
-file against its size and SHA-256, resumes partial downloads, and reads single members out of the tar shards of
-the public dataset by byte range. A file already in place is kept when it agrees with the index and never
+file against its size and SHA-256, and resumes partial downloads. A file already in place is kept when it agrees with the index and never
 replaced without `--force` when it does not. Run it from the repository root.
 
 ```bash
@@ -58,9 +57,9 @@ variables, so setting `TPS_PAPER_ANALYSIS` and `TPS_PAPER_RUNS` once serves both
 
 Each entry names its source:
 
-- `hf`: the public Hugging Face dataset `muhammadhasyim/tps-cofolding-paper-data` at a pinned commit, either a
-  whole file or one member of a tar shard (read by byte range; the shard is never stored); the files added for
-  this reproduction are below `release/v1/` of the dataset (see the end of this file);
+- `hf`: the public Hugging Face dataset `muhammadhasyim/tps-cofolding-paper-data` at a pinned commit, laid out by
+  the case studies of the paper below `paper/` (see the end of this file); the index format also allows one member
+  of a tar shard, read by byte range, which no entry uses any more;
 - `boltz`: the Boltz-2 weights (`boltz2_conf.ckpt`, and `mols.tar`, unpacked into `mols/`) from the repository
   Boltz 2.2.1 downloads them from itself, at a pinned commit; the same files land in the same folder when Boltz
   runs for the first time;
@@ -203,9 +202,8 @@ Cells: `eftu_inputs/*` (five inputs, five methods each; `analysed_round` and whe
 `paper_analysis/tps_cofolding_paper/eftu/cells.tsv`). Commands, in order: `eftu cache`, `eftu analyze`,
 `eftu valid`, `eftu structures`, `eftu routes`, then `eftu chances`, `accuracy`, `motions`, `contacts`, `members`,
 `handedness aurodox`, and the EF-Tu systems of `adiabatic_mapping`. Without GPUs: `fetch --for eftu:analyze
---tier product` gets the 25 cell files (310 MB). The analysed checkpoints of the EF-Tu cells are newer than the
-ones under `outputs/` of the public dataset; they, the terminal ensembles (about 190 GB) and the planes are below
-`release/v1/`.
+--tier product` gets the 25 cell files (310 MB). The analysed checkpoints, the terminal ensembles (about 190 GB)
+and the planes are in `paper/04_eftu/` of the dataset, one folder per input.
 
 ### Runs N' Poses complexes
 
@@ -233,17 +231,23 @@ conda-forge). `fetch --for adiabatic_mapping` gets the stored drags (about 3 GB)
 `toy_double_well/` reproduces the checks of the Supplementary Information on a one-dimensional double well on
 one CPU core in minutes; see its README.
 
-## Release v1 of the data
+## The dataset
 
-The files of the index that were not public when the paper appeared are in the public dataset below
-`release/v1/` (11,370 files, 248 GB; `release/v1/README.md` there describes them): the prepared model inputs and
-references of the campaigns (about 30 MB), the analysis products the case studies start from beyond the landscape
-cell files (about 4 GB: EF-Tu planes and cell files, landscape documents, structures, stored drags), the analysed
-checkpoints and terminal ensembles of the EF-Tu cells, the structures the chignolin and p38α cells dumped, and
-repaired copies of two terminal ensembles that are damaged in the older part of the dataset
-(`ablation_5x11_af3/kinase/iid` and `ablation_5x11_af3/cryptic/iid`; the coordinates were rebuilt from the
-cells' final checkpoints). Documents among them that named locations of the machine they were written on name
-their files in the form of the index (`{analysis}/...`, `{runs}/...`, `reproduce/data/...`).
-`reproduce/data/release_v1.tsv` records the size and SHA-256 of every uploaded file. The 35 structures of the EF-Tu
-planes that the documents of `eftu_expanded` name and the release had left out were added afterwards, at revision
-`f7b4ca4508505c5a4e45e9d8a665e0700214544a`; their rows of the record name it.
+Every `hf` entry of the index is a file of the public dataset
+[`muhammadhasyim/tps-cofolding-paper-data`](https://huggingface.co/datasets/muhammadhasyim/tps-cofolding-paper-data)
+below `paper/` (11,935 files, 1.3 TB), at one pinned revision. The folders follow the parts of the Results
+(`01_exploration_vs_exploitation/`, `02_single_funnel/`, `03_two_well/`, `04_eftu/`, `05_memorization/`), with
+`inputs/` for the prepared model inputs and references. Inside a part there is one folder per system and one per
+method, with the cell's run outputs under `run/` (at the paths the sampler wrote) and its analysis products under
+`products/`, and the products of a whole system sit in the system's own `products/`. The README of every folder
+describes the system, the figure panels it serves, the cells and every file, and `paper/README.md` gives the file
+formats with snippets that read each format. Documents among the products name their files in the form of the
+index (`{analysis}/...`, `{runs}/...`, `reproduce/data/...`).
+
+`reproduce/data/layout.tsv` gives the place of every index entry in the dataset, next to the earlier source of each
+entry. Until 27 Nov 2026 the entries pointed into the dataset now called
+[`muhammadhasyim/tps-cofolding-additionals`](https://huggingface.co/datasets/muhammadhasyim/tps-cofolding-additionals)
+(below `release/v1/` and `outputs/`, and 292 members of the tar shards below `archives/`). That dataset is the
+research store behind the paper (cold-tier tar shards, recovery maps, backup catalogs, the raw outputs of every
+run), and the reproduction needs no file of that store. The copies in `paper/` were checked against the size and
+SHA-256 of every entry, and the former tar members are now plain files.

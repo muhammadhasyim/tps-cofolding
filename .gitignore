@@ -17,7 +17,7 @@ runs/
 data_cache/
 reproduce/data/*
 !reproduce/data/index.jsonl
-!reproduce/data/release_v1.tsv
+!reproduce/data/layout.tsv
 *.pt
 *.ckpt
 

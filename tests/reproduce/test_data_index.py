@@ -12,7 +12,7 @@ from tps_cofolding.cli import fetch as F
 ROOT = Path(__file__).resolve().parents[2]
 INDEX = ROOT / "reproduce" / "data" / "index.jsonl"
 PENDING = ROOT / "reproduce" / "data" / "pending_upload.tsv"
-RELEASE = ROOT / "reproduce" / "data" / "release_v1.tsv"
+LAYOUT = ROOT / "reproduce" / "data" / "layout.tsv"
 KINDS = {"hf", "boltz", "zenodo", "rcsb", "url", "derived", "pending_upload"}
 HEX40, HEX64 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
 
@@ -69,25 +69,27 @@ def test_pending_files_are_listed_for_upload(entries):
     assert {r[0] for r in rows[1:]} == pending
 
 
-def test_release_v1_record_matches_the_index(entries):
-    """Every file of the upload record reproduce/data/release_v1.tsv is an `hf` entry below release/v1/ at the
-    recorded revision (its row's, else the header's), with the recorded size and checksum, and every such entry is
-    in the record."""
-    lines = RELEASE.read_text().splitlines()
+def test_layout_record_matches_the_index(entries):
+    """Every `hf` entry of the paper's dataset is a row of reproduce/data/layout.tsv, at the recorded revision, below
+    paper/, with the recorded size and checksum; every row is such an entry; no entry reads a tar member any more."""
+    lines = LAYOUT.read_text().splitlines()
     head = dict(line[1:].split() for line in lines if line.startswith("#") and len(line[1:].split()) == 2
                 and line[1:].split()[0] in ("repo_id", "revision"))
     rows = [line.split("\t") for line in lines if line and not line.startswith("#")]
-    assert rows[0] == ["path", "size", "sha256", "revision"]
-    assert all(len(r) in (3, 4) for r in rows[1:])
-    record = {r[0]: (int(r[1]), r[2], r[3] if len(r) == 4 and r[3] else head["revision"]) for r in rows[1:]}
-    prefixes = {"reproduce/data/": "release/v1/data/", "{analysis}/": "release/v1/analysis/", "{runs}/": "release/v1/runs/"}
-    released = {e["path"]: e for e in entries if e["source"]["kind"] == "hf"
-                and e["source"]["remote_path"].startswith("release/v1/")}
-    assert set(record) == set(released)
-    for path, (size, sha, revision) in record.items():
-        e = released[path]
-        local = next(k for k in prefixes if path.startswith(k))
-        assert e["source"]["remote_path"] == prefixes[local] + path[len(local):], path
-        assert HEX40.fullmatch(revision), path
-        assert e["source"]["repo_id"] == head["repo_id"] and e["source"]["revision"] == revision, path
-        assert (e["size"], e["sha256"]) == (size, sha), path
+    assert rows[0] == ["path", "size", "sha256", "remote_path", "old_revision", "old_remote_path", "old_member"]
+    assert all(len(r) == 7 for r in rows[1:])
+    record = {r[0]: r for r in rows[1:]}
+    assert len(record) == len(rows) - 1, "a path is listed twice"
+    assert HEX40.fullmatch(head["revision"])
+    mine = {e["path"]: e for e in entries if e["source"]["kind"] == "hf" and e["source"]["repo_id"] == head["repo_id"]}
+    assert set(record) == set(mine)
+    remote = [r[3] for r in record.values()]
+    assert len(set(remote)) == len(remote), "two entries share a remote file"
+    for path, (_, size, sha, remote_path, old_revision, old_remote, _member) in record.items():
+        e = mine[path]
+        assert e["source"] == {"kind": "hf", "repo_id": head["repo_id"], "revision": head["revision"],
+                               "remote_path": remote_path}, path
+        assert remote_path.startswith("paper/"), path
+        assert (e["size"], e["sha256"]) == (int(size), sha), path
+        assert HEX40.fullmatch(old_revision) and old_remote, path
+    assert not any(e["source"].get("member") for e in entries)

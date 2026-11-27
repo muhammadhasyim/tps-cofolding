@@ -43,8 +43,9 @@ boltz2 = ["boltz==2.2.1"]
 structures = ["gemmi", "rdkit>=2024.3.2", "biotite>=1.0", "biopython"]
 # force fields for adiabatic mapping; AmberTools (antechamber, sqm, parmchk2) comes from conda-forge
 forcefields = ["openmm>=8.1", "openmmforcefields>=0.14", "openff-toolkit", "rdkit>=2024.3.2", "gemmi"]
-# `tps-cofolding fetch`: the Hugging Face client for whole dataset files (plain HTTPS without it, and always for
-# members of tar shards), pyarrow to cut the Runs N' Poses neighbour tables out of their Parquet file.
+# `tps-cofolding fetch`: the Hugging Face client for whole dataset files (plain HTTPS without it, and always for an
+# entry that names a member of a tar shard), pyarrow to cut the Runs N' Poses neighbour tables out of their Parquet
+# file.
 fetch = ["huggingface_hub>=0.20", "pyarrow>=14"]
 # The AMARO energy (collective variables amaro_*, forcefields.amaro); the weights are named by
 # study.amaro.checkpoint or TPS_AMARO_CKPT. The paper's runs used torchmd-net 2.6.2.

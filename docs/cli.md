@@ -64,7 +64,7 @@ Weights the stored samples of a run back to the unbiased model and computes the 
 ## `tps-cofolding fetch`
 
 Downloads the data files of the paper's reproduction listed in `reproduce/data/index.jsonl`, checking each against
-its size and SHA-256. Partial downloads resume; members of tar shards in the dataset are read by byte range. A file
+its size and SHA-256. Partial downloads resume, and an entry that names one member of a tar shard is read by byte range. A file
 already in place is kept when it agrees with the index and is replaced only with `--force`. Run it from the
 repository root (or give `--root`). [reproduce/README.md](../reproduce/README.md) describes the sources.
 
