@@ -15,3 +15,9 @@ path = "reproduce/data/release_v1.tsv"
 [[allow]]
 rule = "ipv4"
 path = "pixi.lock"
+
+# The animation at the top of the README (EF-Tu sampled by Composite Explore, made by docs/images/make_eftu_animation.py)
+# is a GIF of 116 frames, about 1.8 MB with each frame stored as the pixels that changed.
+[[allow]]
+rule = "large"
+path = "docs/images/eftu_composite_explore.gif"
