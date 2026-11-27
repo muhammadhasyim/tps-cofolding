@@ -1,0 +1,333 @@
+# Input of reproduce/generators/matrix.py: data/campaigns/studies/oneopes_cryptic_fes_survey_metad.yaml of the working repository
+# (commit 2250fa4), with its header comment removed and its paths in the layout of this repository.
+name: oneopes_cryptic_fes_survey_metad
+system:
+  benchmark: pilot
+  boltz_yaml: reproduce/inputs/boltz/eftu_cryptic.yaml
+  boltz_prep_dir: reproduce/data/boltz_prep/pilot
+  diffusion_steps: 32
+  energy_backend: none
+  boltz_compile: true
+  boltz_compile_mode: reduce-overhead
+  boltz_inference_dtype: bfloat16
+  use_msa_server: true
+rollout:
+  n_sde_steps: 32
+  integrator: stochastic_heun
+  recycling_steps: 1
+adjoint_sde:
+  sigma_max: 1.0
+  schedule_type: geometric
+  schedule_sigma_min: 0.032
+  schedule_power: 0.0
+study:
+  seed: 20260724
+  reshuffle_prob: 0.5
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 2000
+    keep_last: 12
+    resume: auto
+    exact: true
+  native_cache_dir: reproduce/data/bm_targets/pilot
+  reference_states:
+    apo: cryptic_apo
+    holo: cryptic_holo
+  fes:
+    reweight_cv: rmsd_to_apo
+    cv_names:
+    - rmsd_to_apo
+    - rg
+    dump_cvs:
+    - rmsd_to_apo
+    - rg
+    - rmsd_to_holo
+    dump_grid_min:
+    - 0.0
+    - 1.5
+    dump_grid_max:
+    - 2.5
+    - 5.0
+    dump_n_bins:
+    - 80
+    - 80
+    dump_sigma:
+    - 0.15
+    - 0.08
+    grid_min: 0.0
+    grid_max: 2.5
+    n_bins: 100
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: mw
+      burnin_fraction: 0.4
+      profiles_1d:
+      - cv: rmsd_to_apo
+        grid_min: 0.0
+        grid_max: 2.5
+        n_bins: 100
+        sigma: 0.15
+      - cv: rg
+        grid_min: 1.5
+        grid_max: 5.0
+        n_bins: 100
+        sigma: 0.08
+      - cv: rmsd_to_holo
+        grid_min: 0.0
+        grid_max: 2.5
+        n_bins: 100
+        sigma: 0.15
+      profiles_2d:
+      - cvs:
+        - rmsd_to_apo
+        - rg
+        grid_min:
+        - 0.0
+        - 1.5
+        grid_max:
+        - 2.5
+        - 5.0
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 0.08
+        label: apo_rg_plane
+      - cvs:
+        - rmsd_to_apo
+        - rmsd_to_holo
+        grid_min:
+        - 0.0
+        - 0.0
+        grid_max:
+        - 2.5
+        - 2.5
+        n_bins:
+        - 80
+        - 80
+        sigma:
+        - 0.15
+        - 0.15
+        label: apo_holo_spectator
+    estimators:
+    - per_replica
+    - mbar
+  collect_replica0_interval: 1
+  occupancy_freeze:
+    enabled: true
+    n_bins: 20
+    r0_threshold: 0.75
+    all_rung_threshold: 0.15
+    check_interval: 1
+  opes_convergence_freeze:
+    enabled: false
+  pcn_prob: 0.0
+  shoot_index_mode: edm
+  opes_steer_lambda: 0.0
+bias:
+  engine: torch
+  method: opes_metad
+  kbt: 2.49434
+  pace: 1
+  cvs:
+  - rmsd_to_apo
+  - rg
+  params:
+    barrier: 250.0
+    biasfactor: 10.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma:
+    - 0.15
+    - 0.08
+    sigma_min:
+    - 0.15
+    - 0.08
+    compression_threshold: 1.0
+    recursive_merge_off: true
+    deposit_weight_mode: path_weight
+    sigma_max:
+    - 0.15
+    - 0.08
+replicas:
+  mode: mw
+  exchange_interval: 1
+  configs:
+  - kbt: 2.49434
+    score_scale: 1.0
+    bias_scale: 1.0
+    n_walkers: 10
+  - kbt: 2.49434
+    score_scale: 0.997368
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.994737
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.992105
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.989474
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.986842
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.984211
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.981579
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.978947
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.976316
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.973684
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.971053
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.968421
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.965789
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.963158
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.960526
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.957895
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.955263
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.952632
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.95
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.947368
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.944737
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.942105
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.939474
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.936842
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.934211
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.931579
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.928947
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.926316
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.923684
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.921053
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.918421
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.915789
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.913158
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.910526
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.907895
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.905263
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.902632
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.9
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.897368
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.894737
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.892105
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.889474
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.886842
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.884211
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.881579
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.878947
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.876316
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.873684
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.871053
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.868421
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.865789
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.863158
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.860526
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.857895
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.855263
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.852632
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.85
+    bias_scale: 1.0
+  bias_sharing: global

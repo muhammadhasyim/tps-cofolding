@@ -1,0 +1,108 @@
+{
+ "burnin": {
+  "cut_round": 25,
+  "fraction": 0.4,
+  "last_round": 40
+ },
+ "ensemble_paper": {
+  "error": "ReplayMismatchError",
+  "message": "replayed bank differs from the journal's recorded bias by 6.650e-03 kT (round 15); tolerance 1.0e-04"
+ },
+ "ensemble_snis": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": false,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "method": "opes_metad",
+ "name": "opes_metad_frozen",
+ "page": {
+  "bias_timing_used": "pre",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.4726922178521636,
+  "estimator_note": null,
+  "estimator_used": "snis",
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_mbar": {
+  "error": "ReplayMismatchError",
+  "message": "replayed bank differs from the journal's recorded bias by 6.650e-03 kT (round 15); tolerance 1.0e-04"
+ },
+ "page_post": {
+  "bias_timing_used": null,
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.4727526210645759,
+  "estimator_used": null,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "pre": {
+  "bias_timing_requested": "pre",
+  "bias_timing_used": "pre",
+  "n_frozen_kept": 120,
+  "n_no_journal_row": 0,
+  "n_replaced": 120,
+  "n_rows": 240,
+  "n_swapped_kept_post": 0,
+  "post_minus_pre_kbt": {
+   "max": 101.20762388918428,
+   "mean": 5.3449423950556865,
+   "median": 0.0067879192525497345,
+   "min": 0.0
+  }
+ },
+ "readers": {
+  "bias_scale_by_replica": {
+   "0": 1.0
+  },
+  "bias_sharing": "global",
+  "campaign_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "dump": "checkpoints/step_000000000040-*/all_replicas_cv_dump.json",
+  "kind": "opes",
+  "n_deposit_records": 240,
+  "n_multithermal_records": 0,
+  "n_rows": 240,
+  "spec": {
+   "burnin": 0.4,
+   "cv_x": "d01",
+   "cv_y": "d02",
+   "grid_x": [
+    0.0,
+    9.0
+   ],
+   "grid_y": [
+    0.0,
+    9.0
+   ],
+   "n_bins": 24,
+   "sigma": [
+    0.3,
+    0.3
+   ]
+  },
+  "state": "checkpoints/step_000000000040-*/rank_000/state.pt",
+  "stored_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "tempering_mode": "mw"
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "compatibility": "8f8427bb184f8da34547143711a98d793ecfcc34fa28369c515a68b3ec44bb75",
+ "compatibility_fingerprint": "0be0f33214621ba97ae73a62ec6754dad22b195811b3c03581527e37a9d8f07d",
+ "completed_round_dir": "step_000000000040",
+ "files": {
+  "all_replicas_mw_reweight_fes.json": "caf14703efe844c0cd00a4b68e25f14f2203e8f638ad933a030d18e3d8695fd6",
+  "all_replicas_mw_reweight_fes_mbar.json": "91a9906c6d0d9c137f5b828eed9d22206f223c529ac47433402ba39a6620178e",
+  "all_replicas_mw_reweight_fes_opes.json": "a6e495c34c385aebd1b4245c10eb6e02731cf4857ba4f7e6bc158ee96479b6c7",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes.json": "caf14703efe844c0cd00a4b68e25f14f2203e8f638ad933a030d18e3d8695fd6",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes_mbar.json": "91a9906c6d0d9c137f5b828eed9d22206f223c529ac47433402ba39a6620178e",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes_opes.json": "a6e495c34c385aebd1b4245c10eb6e02731cf4857ba4f7e6bc158ee96479b6c7",
+  "checkpoints/LATEST/occupancy.json": "88ca3243e7f0a8474df1f49760cc97f1345d3c14bd46477b525947e90c0cb3ae",
+  "checkpoints/LATEST/replica0_cv_dump.json": "762cd2dc5e5382da3bfc2eae56637dc81ff3440fcf06ccafe944323e976e6753",
+  "compute_cost.json": "6291eedd66b1d20ca55e5708abd428f17c3b71308416f9b17096c5e648cc73d2",
+  "occupancy.json": "88ca3243e7f0a8474df1f49760cc97f1345d3c14bd46477b525947e90c0cb3ae",
+  "oneopes_summary.json": "48c3f5506fa660859b941bb61eb27be9aabec7cdf6e9c9e50980d1c945a27265",
+  "replica0_cv_dump.json": "762cd2dc5e5382da3bfc2eae56637dc81ff3440fcf06ccafe944323e976e6753",
+  "samples.csv": "14f233e5e1d1738743665ced732968a95653332ac431f539c1744b1da17784ad",
+  "terminal_export_status.json": "37e58b2d5428c2ee42b698ed57a0784472204a8bb7de4e750da5959951e10c1e",
+  "tps_terminal_ensemble.npz": "7338d9cc51de74827edffb4a2fed35abca2e851aee770b0dbfbde31036bfb091"
+ },
+ "state": "fdc4af48851069058bdf2243ffd9520ba979d283627dd5434ee09097d0eef885",
+ "state_keys": [
+  "all_replica_samples",
+  "bias_graph",
+  "completed_round",
+  "deposit_weight_mode",
+  "event_stats",
+  "exchange_round",
+  "mbar_live_ess_min",
+  "mbar_live_overlap_min",
+  "pcn_rho_controller",
+  "progress",
+  "replica0_samples",
+  "replica0_terminals",
+  "replica_ladder",
+  "replicas",
+  "rng",
+  "schema_version"
+ ]
+}

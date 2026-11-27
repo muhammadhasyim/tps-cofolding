@@ -1,0 +1,145 @@
+{
+ "case": "amber-chignolin",
+ "system": "chignolin",
+ "platform": "CPU (one thread)",
+ "units": "kcal/mol, kcal/mol/\u00c5, \u00c5",
+ "n_model_atoms": 76,
+ "n_atoms": 138,
+ "heavy_map_sha256": "9011cd1ad30acf177339b7b5476a5b9ce3f572f4b6b7fb9e2b55c63fa832b540",
+ "heavy_map_first": [
+  0,
+  4,
+  7,
+  8,
+  9,
+  11,
+  13,
+  14,
+  15,
+  18,
+  19,
+  21
+ ],
+ "energy": -354.0603489685355,
+ "grad_norm": 183.3169210523139,
+ "grad_components": [
+  [
+   136,
+   2,
+   50.82101199939074
+  ],
+  [
+   137,
+   0,
+   -42.07180917865962
+  ],
+  [
+   137,
+   2,
+   -39.522140067262285
+  ],
+  [
+   136,
+   0,
+   36.828766715604694
+  ],
+  [
+   128,
+   0,
+   -35.37596982674966
+  ],
+  [
+   50,
+   0,
+   -34.999880121859604
+  ]
+ ],
+ "old_against_new": {
+  "n_atoms": [
+   138,
+   138
+  ],
+  "heavy_map_equal": true,
+  "x0_max_abs_diff_A": 0.0,
+  "energy_old_new": [
+   -354.0603489685355,
+   -354.0603489685355
+  ],
+  "energy_rel_diff": 0.0,
+  "grad_max_abs_diff": 0.0,
+  "grad_norm_old_new": [
+   183.3169210523139,
+   183.3169210523139
+  ],
+  "forces_equal": true,
+  "drag_max_abs_diff": {
+   "leg": 0.0,
+   "index": 0.0,
+   "u": 0.0,
+   "s": 0.0,
+   "lam": 0.0,
+   "viol": 0.0,
+   "gmax": 0.0,
+   "n_eval": 0.0,
+   "converged": 0.0,
+   "bond_dev": 0.0,
+   "chir_flips": 0.0,
+   "min_contact": 0.0,
+   "model_ref": 0.0,
+   "rmsd_model": 0.0,
+   "rmsd_start": 0.0,
+   "x": 0.0
+  },
+  "relax_max_abs_diff": {
+   "u": 0.0,
+   "s": 0.0,
+   "lam": 0.0,
+   "viol": 0.0,
+   "gmax": 0.0,
+   "n_eval": 0.0,
+   "x": 0.0
+  },
+  "stored_run": {
+   "what": "first 4 out-leg records of start 0 of the paper's run against the port run here",
+   "same_path": true,
+   "u_stored": [
+    -393.3190304627785,
+    -393.5060775848937,
+    -393.35147899212126,
+    -393.03482530239546
+   ],
+   "u_abs_diff": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "s_max_abs_diff": 0.0,
+   "lam_max_abs_diff": 0.0,
+   "n_eval_stored_new": [
+    [
+     711,
+     109,
+     239,
+     193
+    ],
+    [
+     711,
+     109,
+     239,
+     193
+    ]
+   ],
+   "xh_max_abs_diff_A": 4.3179650432989547e-07
+  }
+ },
+ "forces": [
+  "CMMotionRemover",
+  "CustomGBForce",
+  "HarmonicAngleForce",
+  "HarmonicBondForce",
+  "NonbondedForce",
+  "PeriodicTorsionForce"
+ ],
+ "h_fixed": []
+}

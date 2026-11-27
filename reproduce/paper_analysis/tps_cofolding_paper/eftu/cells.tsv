@@ -1,0 +1,35 @@
+# The cells of the EF-Tu study, one row per cell: five Boltz inputs, five methods each.
+#
+#   target, method   as in reproduce/index.yaml (case eftu_inputs); the run folder of a cell is
+#                    <runs>/<eftu_cells>/<target>/<method>
+#   input            the short name the products of the study carry for this Boltz input
+#   analysed_round   the last round the paper's EF-Tu analysis uses; the run folder must hold the checkpoint of
+#                    this round as its newest one (an independent cell may hold later rounds: they are cut)
+#   n_samples        samples in the stored cell file
+#   finished_on      where the run reached its analysed round: the cluster, or a cloud machine after an offload
+target	method	input	analysed_round	n_samples	finished_on
+eftu_apo	iid	apo	2119	277589	cluster
+eftu_apo	opes_metad	apo	5000	393000	cluster
+eftu_apo	opes_explore	apo	2741	215442	cloud
+eftu_apo	composite_metad	apo	5000	90000	cloud
+eftu_apo	composite_explore	apo	5000	90000	cloud
+eftu_gdp	iid	gdp	2616	340080	cluster
+eftu_gdp	opes_metad	gdp	5000	390000	cluster
+eftu_gdp	opes_explore	gdp	5000	390000	cluster
+eftu_gdp	composite_metad	gdp	5000	90000	cloud
+eftu_gdp	composite_explore	gdp	5000	90000	cloud
+eftu_gnp	iid	gnp	2600	338000	cluster
+eftu_gnp	opes_metad	gnp	5000	390000	cluster
+eftu_gnp	opes_explore	gnp	5000	390000	cluster
+eftu_gnp	composite_metad	gnp	5000	90000	cloud
+eftu_gnp	composite_explore	gnp	5000	90000	cloud
+eftu_ternary	iid	ternary	1681	144566	cluster
+eftu_ternary	opes_metad	ternary	3448	177916	cluster
+eftu_ternary	opes_explore	ternary	1767	91177	cluster
+eftu_ternary	composite_metad	ternary	1750	157500	cluster
+eftu_ternary	composite_explore	ternary	1173	105570	cluster
+eftu_aurodox	iid	aurodox	2000	254000	cluster
+eftu_aurodox	opes_metad	aurodox	4750	361950	cluster
+eftu_aurodox	opes_explore	aurodox	4750	361950	cluster
+eftu_aurodox	composite_metad	aurodox	5000	87000	cloud
+eftu_aurodox	composite_explore	aurodox	5000	87000	cloud

@@ -1,0 +1,10 @@
+# chignolin pilot benchmark: chignolin (PDB 1UAO, 10 residues)
+# The alignment is the ColabFold server's answer kept from the preparation of the paper's runs (the query alone:
+# the server found no homologue of the ten residues). Naming it here means Boltz reads it instead of asking the
+# server again, so ``system.use_msa_server: true`` in the chignolin campaigns has no effect on this chain.
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: GYDPETGTWG
+      msa: reproduce/inputs/msa/chignolin/chignolin_0.csv

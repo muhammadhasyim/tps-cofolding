@@ -1,0 +1,113 @@
+{
+ "burnin": {
+  "cut_round": 25,
+  "fraction": 0.4,
+  "last_round": 40
+ },
+ "ensemble_paper": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": false,
+  "n": 72,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "ensemble_snis": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": false,
+  "n": 72,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "method": "composite_metad",
+ "name": "composite_metad",
+ "page": {
+  "bias_timing_used": "mixed",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.5683017904063704,
+  "estimator_note": null,
+  "estimator_used": "snis",
+  "n": 72,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_post": {
+  "bias_timing_used": null,
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.6488655657014084,
+  "estimator_used": null,
+  "n": 72,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "pre": {
+  "bias_timing_requested": "pre",
+  "bias_timing_used": "mixed",
+  "n_frozen_kept": 0,
+  "n_no_journal_row": 0,
+  "n_replaced": 154,
+  "n_rows": 240,
+  "n_swapped_kept_post": 86,
+  "post_minus_pre_kbt": {
+   "max": 100.60729736040223,
+   "mean": 0.5660575726038047,
+   "median": 0.22905899039239946,
+   "min": -83.93998128060801
+  }
+ },
+ "readers": {
+  "bias_scale_by_replica": {
+   "0": 1.0,
+   "1": 1.0,
+   "2": 1.0,
+   "3": 1.0
+  },
+  "bias_sharing": "per_group",
+  "campaign_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "dump": "checkpoints/step_000000000040-*/all_replicas_cv_dump.json",
+  "kind": "composite",
+  "n_deposit_records": 240,
+  "n_multithermal_records": 80,
+  "n_rows": 240,
+  "spec": {
+   "burnin": 0.4,
+   "cv_x": "d01",
+   "cv_y": "d02",
+   "grid_x": [
+    0.0,
+    9.0
+   ],
+   "grid_y": [
+    0.0,
+    9.0
+   ],
+   "n_bins": 24,
+   "sigma": [
+    0.3,
+    0.3
+   ]
+  },
+  "state": "checkpoints/step_000000000040-*/rank_000/state.pt",
+  "stored_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "tempering_mode": "score"
+ }
+}

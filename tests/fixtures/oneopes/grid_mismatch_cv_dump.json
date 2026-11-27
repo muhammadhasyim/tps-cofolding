@@ -1,0 +1,35 @@
+{
+  "n_samples_pooled": 20,
+  "dump_cvs": ["rmsd_to_state1", "rmsd_to_state2"],
+  "dump_grid_min": [0.0, 0.0],
+  "dump_grid_max": [4.0, 4.0],
+  "grid_coverage_fraction": 0.0,
+  "grid_coverage_warning": "dump grid coverage=0.0% < 90% of samples; observed CV min=(5.0, 8.0) max=(6.0, 9.0); grid=[(0.0, 0.0), (4.0, 4.0)]",
+  "endpoint_reach": {
+    "both_endpoints_reached": false,
+    "crossing_count": 8,
+    "observed_span_fraction": 0.5
+  },
+  "samples": [
+    {"replica_idx": 0, "mc_step": 100, "cv": [5.1, 8.2], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 200, "cv": [5.3, 8.4], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 300, "cv": [5.6, 8.1], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 400, "cv": [5.8, 8.5], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 500, "cv": [5.2, 8.3], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 600, "cv": [5.4, 8.6], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 700, "cv": [5.7, 8.2], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 800, "cv": [5.9, 8.4], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 900, "cv": [5.1, 8.7], "explore_bias_kbt": 0.5},
+    {"replica_idx": 0, "mc_step": 1000, "cv": [5.3, 8.1], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 100, "cv": [5.0, 8.0], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 200, "cv": [5.2, 8.3], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 300, "cv": [5.5, 8.5], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 400, "cv": [5.7, 8.2], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 500, "cv": [5.9, 8.6], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 600, "cv": [5.1, 8.8], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 700, "cv": [5.4, 8.3], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 800, "cv": [5.6, 8.1], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 900, "cv": [5.8, 8.4], "explore_bias_kbt": 0.5},
+    {"replica_idx": 1, "mc_step": 1000, "cv": [5.0, 8.9], "explore_bias_kbt": 0.5}
+  ]
+}

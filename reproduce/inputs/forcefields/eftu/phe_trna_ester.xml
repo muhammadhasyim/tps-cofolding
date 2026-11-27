@@ -1,0 +1,253 @@
+<ForceField>
+  <Residues>
+    <Residue name="A3_PHE_NH3">
+      <Atom charge="1.166200" name="P" type="RNA-P" />
+      <Atom charge="-0.776000" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776000" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.498900" name="O5'" type="RNA-OS" />
+      <Atom charge="0.055800" name="C5'" type="RNA-CI" />
+      <Atom charge="0.067900" name="H5'" type="RNA-H1" />
+      <Atom charge="0.067900" name="H5''" type="RNA-H1" />
+      <Atom charge="0.106500" name="C4'" type="RNA-CT" />
+      <Atom charge="0.117400" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.354800" name="O4'" type="RNA-OS" />
+      <Atom charge="0.039400" name="C1'" type="RNA-CT" />
+      <Atom charge="0.200700" name="H1'" type="RNA-H2" />
+      <Atom charge="-0.025100" name="N9" type="RNA-N*" />
+      <Atom charge="0.200600" name="C8" type="RNA-C5" />
+      <Atom charge="0.155300" name="H8" type="RNA-H5" />
+      <Atom charge="-0.607300" name="N7" type="RNA-NB" />
+      <Atom charge="0.051500" name="C5" type="RNA-CB" />
+      <Atom charge="0.700900" name="C6" type="RNA-CA" />
+      <Atom charge="-0.901900" name="N6" type="RNA-N2" />
+      <Atom charge="0.411500" name="H61" type="RNA-H" />
+      <Atom charge="0.411500" name="H62" type="RNA-H" />
+      <Atom charge="-0.761500" name="N1" type="RNA-NC" />
+      <Atom charge="0.587500" name="C2" type="RNA-CQ" />
+      <Atom charge="0.047300" name="H2" type="RNA-H5" />
+      <Atom charge="-0.699700" name="N3" type="RNA-NC" />
+      <Atom charge="0.305300" name="C4" type="RNA-CB" />
+      <Atom charge="0.141755" name="C3'" type="RNA-CT" />
+      <Atom charge="0.096355" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067000" name="C2'" type="RNA-CT" />
+      <Atom charge="0.097200" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.613900" name="O2'" type="RNA-OH" />
+      <Atom charge="0.418600" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.371245" name="O3'" type="RNA-OS" />
+      <Atom charge="-0.819945" name="PHE_N" type="protein-N3" />
+      <Atom charge="0.492455" name="PHE_H1" type="protein-H" />
+      <Atom charge="0.492455" name="PHE_H2" type="protein-H" />
+      <Atom charge="0.492455" name="PHE_H3" type="protein-H" />
+      <Atom charge="0.090155" name="PHE_CA" type="protein-CX" />
+      <Atom charge="0.150355" name="PHE_HA" type="protein-HP" />
+      <Atom charge="-0.045100" name="PHE_CB" type="protein-CT" />
+      <Atom charge="0.098200" name="PHE_HB2" type="protein-HC" />
+      <Atom charge="0.098200" name="PHE_HB3" type="protein-HC" />
+      <Atom charge="-0.154300" name="PHE_CG" type="protein-CA" />
+      <Atom charge="-0.125000" name="PHE_CD1" type="protein-CA" />
+      <Atom charge="0.126500" name="PHE_HD1" type="protein-HA" />
+      <Atom charge="-0.107500" name="PHE_CE1" type="protein-CA" />
+      <Atom charge="0.153500" name="PHE_HE1" type="protein-HA" />
+      <Atom charge="-0.091000" name="PHE_CZ" type="protein-CA" />
+      <Atom charge="0.157000" name="PHE_HZ" type="protein-HA" />
+      <Atom charge="-0.107500" name="PHE_CE2" type="protein-CA" />
+      <Atom charge="0.153500" name="PHE_HE2" type="protein-HA" />
+      <Atom charge="-0.125000" name="PHE_CD2" type="protein-CA" />
+      <Atom charge="0.126500" name="PHE_HD2" type="protein-HA" />
+      <Atom charge="0.642750" name="PHE_C" type="protein-C" />
+      <Atom charge="-0.518345" name="PHE_O" type="protein-O" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N9" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N9" atomName2="C8" />
+      <Bond atomName1="N9" atomName2="C4" />
+      <Bond atomName1="C8" atomName2="H8" />
+      <Bond atomName1="C8" atomName2="N7" />
+      <Bond atomName1="N7" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="C6" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C6" atomName2="N6" />
+      <Bond atomName1="C6" atomName2="N1" />
+      <Bond atomName1="N6" atomName2="H61" />
+      <Bond atomName1="N6" atomName2="H62" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="H2" />
+      <Bond atomName1="C2" atomName2="N3" />
+      <Bond atomName1="N3" atomName2="C4" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="PHE_N" atomName2="PHE_H1" />
+      <Bond atomName1="PHE_N" atomName2="PHE_H2" />
+      <Bond atomName1="PHE_N" atomName2="PHE_H3" />
+      <Bond atomName1="PHE_N" atomName2="PHE_CA" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_HA" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_CB" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_C" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_HB2" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_HB3" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_CG" />
+      <Bond atomName1="PHE_CG" atomName2="PHE_CD1" />
+      <Bond atomName1="PHE_CG" atomName2="PHE_CD2" />
+      <Bond atomName1="PHE_CD1" atomName2="PHE_HD1" />
+      <Bond atomName1="PHE_CD1" atomName2="PHE_CE1" />
+      <Bond atomName1="PHE_CE1" atomName2="PHE_HE1" />
+      <Bond atomName1="PHE_CE1" atomName2="PHE_CZ" />
+      <Bond atomName1="PHE_CZ" atomName2="PHE_HZ" />
+      <Bond atomName1="PHE_CZ" atomName2="PHE_CE2" />
+      <Bond atomName1="PHE_CE2" atomName2="PHE_HE2" />
+      <Bond atomName1="PHE_CE2" atomName2="PHE_CD2" />
+      <Bond atomName1="PHE_CD2" atomName2="PHE_HD2" />
+      <Bond atomName1="PHE_C" atomName2="PHE_O" />
+      <Bond atomName1="O3'" atomName2="PHE_C" />
+      <ExternalBond atomName="P" />
+    </Residue>
+    <Residue name="A3_PHE_NH2">
+      <Atom charge="1.166200" name="P" type="RNA-P" />
+      <Atom charge="-0.776000" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776000" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.498900" name="O5'" type="RNA-OS" />
+      <Atom charge="0.055800" name="C5'" type="RNA-CI" />
+      <Atom charge="0.067900" name="H5'" type="RNA-H1" />
+      <Atom charge="0.067900" name="H5''" type="RNA-H1" />
+      <Atom charge="0.106500" name="C4'" type="RNA-CT" />
+      <Atom charge="0.117400" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.354800" name="O4'" type="RNA-OS" />
+      <Atom charge="0.039400" name="C1'" type="RNA-CT" />
+      <Atom charge="0.200700" name="H1'" type="RNA-H2" />
+      <Atom charge="-0.025100" name="N9" type="RNA-N*" />
+      <Atom charge="0.200600" name="C8" type="RNA-C5" />
+      <Atom charge="0.155300" name="H8" type="RNA-H5" />
+      <Atom charge="-0.607300" name="N7" type="RNA-NB" />
+      <Atom charge="0.051500" name="C5" type="RNA-CB" />
+      <Atom charge="0.700900" name="C6" type="RNA-CA" />
+      <Atom charge="-0.901900" name="N6" type="RNA-N2" />
+      <Atom charge="0.411500" name="H61" type="RNA-H" />
+      <Atom charge="0.411500" name="H62" type="RNA-H" />
+      <Atom charge="-0.761500" name="N1" type="RNA-NC" />
+      <Atom charge="0.587500" name="C2" type="RNA-CQ" />
+      <Atom charge="0.047300" name="H2" type="RNA-H5" />
+      <Atom charge="-0.699700" name="N3" type="RNA-NC" />
+      <Atom charge="0.305300" name="C4" type="RNA-CB" />
+      <Atom charge="0.101720" name="C3'" type="RNA-CT" />
+      <Atom charge="0.103320" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067000" name="C2'" type="RNA-CT" />
+      <Atom charge="0.097200" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.613900" name="O2'" type="RNA-OH" />
+      <Atom charge="0.418600" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.421280" name="O3'" type="RNA-OS" />
+      <Atom charge="-0.859180" name="PHE_N" type="protein-N3" />
+      <Atom charge="0.372420" name="PHE_H1" type="protein-H" />
+      <Atom charge="0.372420" name="PHE_H2" type="protein-H" />
+      <Atom charge="0.146120" name="PHE_CA" type="protein-CX" />
+      <Atom charge="0.102320" name="PHE_HA" type="protein-H1" />
+      <Atom charge="-0.022100" name="PHE_CB" type="protein-CT" />
+      <Atom charge="0.059200" name="PHE_HB2" type="protein-HC" />
+      <Atom charge="0.059200" name="PHE_HB3" type="protein-HC" />
+      <Atom charge="-0.073300" name="PHE_CG" type="protein-CA" />
+      <Atom charge="-0.115000" name="PHE_CD1" type="protein-CA" />
+      <Atom charge="0.129000" name="PHE_HD1" type="protein-HA" />
+      <Atom charge="-0.128500" name="PHE_CE1" type="protein-CA" />
+      <Atom charge="0.130500" name="PHE_HE1" type="protein-HA" />
+      <Atom charge="-0.127000" name="PHE_CZ" type="protein-CA" />
+      <Atom charge="0.129000" name="PHE_HZ" type="protein-HA" />
+      <Atom charge="-0.128500" name="PHE_CE2" type="protein-CA" />
+      <Atom charge="0.130500" name="PHE_HE2" type="protein-HA" />
+      <Atom charge="-0.115000" name="PHE_CD2" type="protein-CA" />
+      <Atom charge="0.129000" name="PHE_HD2" type="protein-HA" />
+      <Atom charge="0.613720" name="PHE_C" type="protein-C" />
+      <Atom charge="-0.541380" name="PHE_O" type="protein-O" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N9" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N9" atomName2="C8" />
+      <Bond atomName1="N9" atomName2="C4" />
+      <Bond atomName1="C8" atomName2="H8" />
+      <Bond atomName1="C8" atomName2="N7" />
+      <Bond atomName1="N7" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="C6" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C6" atomName2="N6" />
+      <Bond atomName1="C6" atomName2="N1" />
+      <Bond atomName1="N6" atomName2="H61" />
+      <Bond atomName1="N6" atomName2="H62" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="H2" />
+      <Bond atomName1="C2" atomName2="N3" />
+      <Bond atomName1="N3" atomName2="C4" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="PHE_N" atomName2="PHE_H1" />
+      <Bond atomName1="PHE_N" atomName2="PHE_H2" />
+      <Bond atomName1="PHE_N" atomName2="PHE_CA" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_HA" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_CB" />
+      <Bond atomName1="PHE_CA" atomName2="PHE_C" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_HB2" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_HB3" />
+      <Bond atomName1="PHE_CB" atomName2="PHE_CG" />
+      <Bond atomName1="PHE_CG" atomName2="PHE_CD1" />
+      <Bond atomName1="PHE_CG" atomName2="PHE_CD2" />
+      <Bond atomName1="PHE_CD1" atomName2="PHE_HD1" />
+      <Bond atomName1="PHE_CD1" atomName2="PHE_CE1" />
+      <Bond atomName1="PHE_CE1" atomName2="PHE_HE1" />
+      <Bond atomName1="PHE_CE1" atomName2="PHE_CZ" />
+      <Bond atomName1="PHE_CZ" atomName2="PHE_HZ" />
+      <Bond atomName1="PHE_CZ" atomName2="PHE_CE2" />
+      <Bond atomName1="PHE_CE2" atomName2="PHE_HE2" />
+      <Bond atomName1="PHE_CE2" atomName2="PHE_CD2" />
+      <Bond atomName1="PHE_CD2" atomName2="PHE_HD2" />
+      <Bond atomName1="PHE_C" atomName2="PHE_O" />
+      <Bond atomName1="O3'" atomName2="PHE_C" />
+      <ExternalBond atomName="P" />
+    </Residue>
+  </Residues>
+  <HarmonicBondForce>
+    <Bond class1="C" class2="OS" length="0.1323" k="376560.0" />
+  </HarmonicBondForce>
+  <HarmonicAngleForce>
+    <Angle class1="C" class2="OS" class3="CT" angle="2.0420352248333655" k="502.08" />
+    <Angle class1="O" class2="C" class3="OS" angle="2.181661564992912" k="669.44" />
+    <Angle class1="CT" class2="C" class3="OS" angle="2.007128639793479" k="669.44" />
+    <Angle class1="CX" class2="C" class3="OS" angle="2.007128639793479" k="669.44" />
+    <Angle class1="H1" class2="CX" class3="N3" angle="1.911135530933791" k="418.4" />
+  </HarmonicAngleForce>
+  <PeriodicTorsionForce ordering="amber">
+    <Proper class1="" class2="C" class3="OS" class4="" periodicity1="2" phase1="3.141592653589793" k1="11.2968" />
+    <Proper class1="OS" class2="C" class3="CX" class4="N3" periodicity1="2" phase1="3.141592653589793" k1="1.6736" />
+    <Proper class1="OS" class2="C" class3="CX" class4="N" periodicity1="2" phase1="3.141592653589793" k1="1.6736" />
+    <Proper class1="OS" class2="C" class3="CX" class4="CT" periodicity1="2" phase1="0.0" k1="0.8368" />
+    <Proper class1="OS" class2="C" class3="CX" class4="HP" periodicity1="2" phase1="0.0" k1="0.4184" />
+    <Proper class1="OS" class2="C" class3="CX" class4="H1" periodicity1="2" phase1="0.0" k1="0.4184" />
+    <Improper class1="CX" class2="OS" class3="C" class4="O" periodicity1="2" phase1="3.141592653589793" k1="43.932" />
+  </PeriodicTorsionForce>
+</ForceField>

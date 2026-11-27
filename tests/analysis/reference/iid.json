@@ -1,0 +1,104 @@
+{
+ "burnin": {
+  "cut_round": 25,
+  "fraction": 0.4,
+  "last_round": 40
+ },
+ "ensemble_paper": {
+  "burnin": 0.0,
+  "estimator": "uniform",
+  "frozen_all_kept": false,
+  "n": 240,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "ensemble_snis": {
+  "burnin": 0.0,
+  "estimator": "uniform",
+  "frozen_all_kept": false,
+  "n": 240,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "method": "iid",
+ "name": "iid",
+ "page": {
+  "bias_timing_used": "post",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 1.0,
+  "estimator_note": null,
+  "estimator_used": "snis",
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_post": {
+  "bias_timing_used": null,
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 1.0,
+  "estimator_used": null,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "pre": {
+  "bias_timing_requested": "pre",
+  "bias_timing_used": "post",
+  "n_frozen_kept": 0,
+  "n_no_journal": 240,
+  "n_replaced": 0,
+  "n_rows": 240,
+  "note": "no deposit journal: the recorded (post-deposit) bias is kept"
+ },
+ "readers": {
+  "bias_scale_by_replica": {
+   "0": 1.0
+  },
+  "bias_sharing": "global",
+  "campaign_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "dump": "checkpoints/step_000000000040-*/all_replicas_cv_dump.json",
+  "kind": "iid",
+  "n_deposit_records": 0,
+  "n_multithermal_records": 0,
+  "n_rows": 240,
+  "spec": {
+   "burnin": 0.4,
+   "cv_x": "d01",
+   "cv_y": "d02",
+   "grid_x": [
+    0.0,
+    9.0
+   ],
+   "grid_y": [
+    0.0,
+    9.0
+   ],
+   "n_bins": 24,
+   "sigma": [
+    0.3,
+    0.3
+   ]
+  },
+  "state": "checkpoints/step_000000000040-*/rank_000/state.pt",
+  "stored_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "tempering_mode": "mw"
+ }
+}

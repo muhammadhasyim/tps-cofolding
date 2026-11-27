@@ -1,0 +1,134 @@
+{
+ "composite_explore/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 120
+ },
+ "composite_metad/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 120
+ },
+ "composite_metad_shared_label/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "iid/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_explore/epoch_mbar": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "epoch_mbar",
+  "n": 240
+ },
+ "opes_explore/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_explore_frozen/epoch_mbar": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "epoch_mbar",
+  "n": 240
+ },
+ "opes_explore_frozen/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_explore_frozen_early/epoch_mbar": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "epoch_mbar",
+  "n": 240
+ },
+ "opes_explore_frozen_early/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_explore_no_journal/epoch_mbar": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_explore_no_journal/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_metad/epoch_mbar": {
+  "error": "ReplayMismatchError"
+ },
+ "opes_metad/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ },
+ "opes_metad_frozen/epoch_mbar": {
+  "error": "ReplayMismatchError"
+ },
+ "opes_metad_frozen/snis": {
+  "burnin": 0.4,
+  "cuts": [
+   40,
+   25
+  ],
+  "estimator_used": "snis",
+  "n": 240
+ }
+}

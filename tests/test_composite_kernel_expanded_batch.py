@@ -1,0 +1,110 @@
+"""Batched shoot acceptance for :class:`CompositeOneOPESBias`."""
+
+from __future__ import annotations
+
+import random
+
+
+from tps_cofolding.campaign.replicas import ReplicaConfig
+from tps_cofolding.tps.round import advance_oneopes_round
+from tps_cofolding.tps.runner import init_oneopes_state
+from tps_cofolding.tps.local_moves import can_batch_cross_replica_shoots
+from tps_cofolding.enhanced.composite.bias import CompositeOneOPESBias
+from tps_cofolding.enhanced.composite.multithermal import TorchOPESExpanded
+from tps_cofolding.enhanced.opes.bias import TorchOPESBias
+
+from tests.test_opes_expanded_score_pt_loop import (
+    _BatchedScoreTemperedSuffixKernel,
+    _score_tempered_path,
+)
+from tests.test_tps_loop import LoopFakeKernel, _terminal_x_cv
+
+
+def _composite() -> CompositeOneOPESBias:
+    kernel = TorchOPESBias(
+        ndim=1,
+        kbt=1.0,
+        barrier=50.0,
+        biasfactor=50.0,
+        pace=1,
+        explore=True,
+        fixed_sigma=0.1,
+        device="cpu",
+        num_walkers=2,
+    )
+    mt = TorchOPESExpanded(
+        kbt=1.0,
+        temp_max=400.0,
+        pace=1,
+        observation_steps=1,
+        device="cpu",
+    )
+    return CompositeOneOPESBias(
+        kernel=kernel,
+        multithermal=mt,
+        cv_names=("x",),
+        score_scale=0.7,
+        noise_scale=1.0,
+    )
+
+
+def test_can_batch_cross_replica_shoots_shared_composite() -> None:
+    kernel = LoopFakeKernel()
+    shared = _composite()
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        (ReplicaConfig(kbt=1.0), ReplicaConfig(kbt=1.0)),
+        explore_biases=(shared, shared),
+    )
+    assert can_batch_cross_replica_shoots(state, move_kind="shoot") is True
+    assert can_batch_cross_replica_shoots(state, move_kind="reshuffle") is True
+
+
+def test_advance_oneopes_round_batches_composite_shoot() -> None:
+    kernel = _BatchedScoreTemperedSuffixKernel(
+        suffix_linear=[5.0, 7.0],
+        suffix_quadratic=[6.0, 8.0],
+    )
+    calls: list[tuple[int, int]] = []
+    orig_generate_suffix = kernel.generate_suffix
+
+    def tracking_suffix(x_k, *, start_step, **kwargs):
+        calls.append((int(x_k.shape[0]), int(start_step)))
+        return orig_generate_suffix(x_k, start_step=start_step, **kwargs)
+
+    kernel.generate_suffix = tracking_suffix  # type: ignore[method-assign]
+
+    shared = _composite()
+    configs = (
+        ReplicaConfig(kbt=1.0, score_scale=1.0),
+        ReplicaConfig(kbt=1.0, score_scale=0.5),
+    )
+    init_paths = (
+        _score_tempered_path(linear=2.0, quadratic=4.0),
+        _score_tempered_path(linear=3.0, quadratic=5.0),
+    )
+    state = init_oneopes_state(
+        kernel,
+        _terminal_x_cv,
+        configs,
+        explore_biases=(shared, shared),
+        init_paths=init_paths,
+    )
+
+    assert can_batch_cross_replica_shoots(state, move_kind="shoot") is True
+
+    advance_oneopes_round(
+        state,
+        mc_step=1,
+        kernel=kernel,
+        cv_fn=_terminal_x_cv,
+        exchange_interval=10,
+        rng=random.Random(0),
+        collect_replica0_interval=1,
+        leading_ndim=1,
+    )
+
+    assert calls == [(2, 1)]
+    assert shared.kernel.counter >= 0
+    assert state.multithermal_journal or shared.multithermal is not None

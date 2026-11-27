@@ -1,0 +1,167 @@
+{
+  "targets": {
+    "chignolin": {
+      "cv_names": [
+        "d_asp3n_gly7o",
+        "d_asp3n_thr8o"
+      ],
+      "sigma0": [
+        0.04560700914102641,
+        0.045201052112736305
+      ],
+      "sigma_min": [
+        0.009121401828205282,
+        0.009040210422547261
+      ],
+      "grid_min": [
+        6.220718921279907,
+        2.6852689077377323
+      ],
+      "grid_max": [
+        6.490908550167084,
+        2.8577482161998744
+      ],
+      "n_bins": [
+        32,
+        32
+      ],
+      "n_samples": 1480000,
+      "target": "chignolin",
+      "run_dir": "outputs/ablation_5x11/chignolin/iid"
+    },
+    "mek1": {
+      "cv_names": [
+        "ligand_rmsd_xtal",
+        "ligand_pocket_dist"
+      ],
+      "sigma0": [
+        0.15021331431593773,
+        0.0033698686805029594
+      ],
+      "sigma_min": [
+        0.030042662863187547,
+        0.000673973736100592
+      ],
+      "grid_min": [
+        0.394453566043416,
+        0.06973291366942659
+      ],
+      "grid_max": [
+        1.191358448184066,
+        0.08923371981867545
+      ],
+      "n_bins": [
+        32,
+        32
+      ],
+      "n_samples": 1332,
+      "target": "mek1",
+      "run_dir": [
+        "outputs/ablation_5x11/mek1/iid",
+        "outputs/ablation_5x11_adaptive_sigma/mek1/iid",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260927/mek1/iid"
+      ],
+      "source": "structure_dumps"
+    },
+    "kinase": {
+      "cv_names": [
+        "rmsd_to_dfg_in",
+        "rmsd_to_dfg_out"
+      ],
+      "sigma0": [
+        0.008482376402601995,
+        0.009209370186801293
+      ],
+      "sigma_min": [
+        0.001696475280520399,
+        0.0018418740373602586
+      ],
+      "grid_min": [
+        0.04240202374361201,
+        0.751316388949996
+      ],
+      "grid_max": [
+        0.09284871655486658,
+        0.8031726322542473
+      ],
+      "n_bins": [
+        32,
+        32
+      ],
+      "n_samples": 444,
+      "target": "kinase",
+      "run_dir": [
+        "outputs/ablation_5x11/kinase/iid",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260927/kinase/iid"
+      ],
+      "source": "structure_dumps"
+    },
+    "cryptic": {
+      "cv_names": [
+        "rmsd_to_apo",
+        "rg"
+      ],
+      "sigma0": [
+        0.08242668414272603,
+        0.011444396458773725
+      ],
+      "sigma_min": [
+        0.016485336828545204,
+        0.002288879291754745
+      ],
+      "grid_min": [
+        0.06177365967399266,
+        2.1135103421609496
+      ],
+      "grid_max": [
+        0.46910648639700697,
+        2.178246263238314
+      ],
+      "n_bins": [
+        32,
+        32
+      ],
+      "n_samples": 723,
+      "target": "cryptic",
+      "run_dir": [
+        "outputs/ablation_5x11/cryptic/iid",
+        "outputs/ablation_5x11_adaptive_sigma/cryptic/iid",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260928/cryptic/iid"
+      ],
+      "source": "structure_dumps"
+    },
+    "1a9u": {
+      "cv_names": [
+        "ligand_rmsd_xtal",
+        "ligand_contacts"
+      ],
+      "sigma0": [
+        0.24211769092543084,
+        5.1479198734831275
+      ],
+      "sigma_min": [
+        0.04842353818508617,
+        1.0295839746966255
+      ],
+      "grid_min": [
+        0.552422948863397,
+        76.69477762269494
+      ],
+      "grid_max": [
+        1.9918403693192355,
+        112.88584313990543
+      ],
+      "n_bins": [
+        32,
+        32
+      ],
+      "n_samples": 587,
+      "target": "1a9u",
+      "run_dir": [
+        "outputs/ablation_5x11_adaptive_sigma/1a9u/iid",
+        "outputs/ablation_5x11_adaptive_sigma_archive_20260927/1a9u/iid"
+      ],
+      "source": "structure_dumps"
+    }
+  }
+}

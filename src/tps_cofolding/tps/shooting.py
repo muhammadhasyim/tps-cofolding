@@ -1,0 +1,509 @@
+"""The shooting move: the noise of the regenerated suffix, partly refreshed.
+
+A single global correlation ``rho`` refreshes the stored standardized noise draws (the sampler inputs)
+``step_eps ~ N(0, q_k)``:
+
+    eps' = rho * eps + sqrt(1 - rho^2) * sqrt(q) * xi,   xi ~ N(0, I)
+
+The move is ``mu_0``-reversible (a preconditioned Crank–Nicolson refresh), so Metropolis acceptance is
+``min(1, exp(-Delta V))``. Replica scaling ``c`` and guide means are applied
+downstream by the kernel; they must not appear in this refresh.
+
+A per-step ``rho_j`` would still be valid MCMC (reversibility holds
+coordinatewise). It is omitted because a single ``delta = 1 - rho^2`` is
+what the 0.234 optimal-scaling rule targets. To restore a profile later,
+fix weights ``w_j`` and set ``delta_j = w_j * delta`` with one adapted
+scalar.
+
+Journal rows written by this package use ``move_kind="pcn"``. Completed
+runs may still store ``"tube"``; analysis accepts both.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Any
+
+import torch
+
+from typing import TYPE_CHECKING
+
+from tps_cofolding.tps.path import assert_standardized_base_draw
+
+if TYPE_CHECKING:
+    from tps_cofolding.tps.path import TPSPath
+
+__all__ = [
+    "NOISE_FRAMES",
+    "NOISE_FRAME_HOLDER",
+    "NOISE_FRAME_STORED",
+    "PCN_MOVE_KIND",
+    "PCN_MOVE_KINDS",
+    "PCNConfig",
+    "PCNRhoController",
+    "attach_pcn_controller",
+    "is_pcn_move",
+    "normalize_noise_frame",
+    "pcn_config_from_dict",
+    "pcn_refresh_initial",
+    "pcn_refresh_step",
+    "pcn_refresh_suffix",
+    "reject_legacy_tube_keys",
+    "resolve_kernel_initial_sigma",
+    "replica_base_draws",
+]
+
+#: Frame the stored noise of a path is refreshed in. ``holder``: as the replica
+#: that holds the path sees it, which keeps every replica at its own distribution after a
+#: swap. ``stored``: as it was stored by the replica that drew it, which is what
+#: runs made before the setting existed did.
+NOISE_FRAME_HOLDER = "holder"
+NOISE_FRAME_STORED = "stored"
+NOISE_FRAMES = frozenset({NOISE_FRAME_HOLDER, NOISE_FRAME_STORED})
+
+PCN_MOVE_KIND = "pcn"
+LEGACY_PCN_MOVE_KIND = "tube"
+PCN_MOVE_KINDS = frozenset({PCN_MOVE_KIND, LEGACY_PCN_MOVE_KIND})
+
+_LEGACY_STUDY_KEYS = {
+    "tube_prob": "pcn_prob",
+    "tube": "pcn",
+}
+_LEGACY_PCN_BLOCK_KEYS = {
+    "alpha": "rho",
+    "schedule": None,
+    "K": None,
+    "sigma_max": None,
+    "sigma_min": None,
+    "schedule_power": None,
+}
+
+
+def normalize_noise_frame(value: Any) -> str:
+    """Validate ``study.pcn.noise_frame``."""
+    name = value.strip().lower() if isinstance(value, str) else None
+    if name not in NOISE_FRAMES:
+        raise ValueError(
+            f"study.pcn.noise_frame must be one of {sorted(NOISE_FRAMES)}; got {value!r}",
+        )
+    return name
+
+
+def is_pcn_move(move_kind: str | None) -> bool:
+    """True for write-path ``pcn`` and journal-compat ``tube``."""
+    return str(move_kind or "") in PCN_MOVE_KINDS
+
+
+def reject_legacy_tube_keys(study_block: dict | None) -> None:
+    """Reject pre-rename study keys; name the replacements."""
+    if not study_block:
+        return
+    hits = [key for key in _LEGACY_STUDY_KEYS if key in study_block]
+    if not hits:
+        return
+    parts = [
+        f"{key!r} → study.{_LEGACY_STUDY_KEYS[key]}"
+        for key in hits
+    ]
+    raise ValueError(
+        "legacy tube config keys are rejected; use "
+        + ", ".join(parts),
+    )
+
+
+#: What a suffix move does with the stored SE(3) augmentation of the steps it
+#: replays (Algorithm 18 paths): ``keep`` reuses it, so ``rho = 1`` reproduces
+#: the path; ``redraw`` samples a new frame per step. Both are symmetric moves.
+AUGMENTATION_KEEP = "keep"
+AUGMENTATION_REDRAW = "redraw"
+PCN_AUGMENTATIONS = frozenset({AUGMENTATION_KEEP, AUGMENTATION_REDRAW})
+
+
+@dataclass(frozen=True)
+class PCNConfig:
+    """Settings of the shooting move: one global correlation ``rho`` of the noise refresh.
+
+    Parameters
+    ----------
+    rho
+        Correlation in ``[0, 1]``. ``1`` is identity; ``0`` is a full redraw.
+    full_seed
+        If true, refresh ``x_0`` and all ``L`` increments, then regenerate
+        from ``start_step=0``. If false, refresh only the suffix from the
+        shoot index (the shooting move of the paper).
+    noise_frame
+        ``holder`` or ``stored``; see :data:`NOISE_FRAMES`. The kernel builder
+        acts on it by recording, or not, the direction each step was drawn
+        against: :func:`replica_base_draws` converts only steps that carry one.
+    """
+
+    rho: float = 0.8
+    full_seed: bool = False
+    noise_frame: str = NOISE_FRAME_HOLDER
+    augmentation: str = AUGMENTATION_KEEP
+
+    def __post_init__(self) -> None:
+        if not (0.0 <= float(self.rho) <= 1.0):
+            raise ValueError(f"pcn.rho must be in [0, 1]; got {self.rho}")
+        normalize_noise_frame(self.noise_frame)
+        if self.augmentation not in PCN_AUGMENTATIONS:
+            raise ValueError(
+                f"pcn.augmentation must be one of {sorted(PCN_AUGMENTATIONS)}; got {self.augmentation!r}",
+            )
+
+
+def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
+    """Parse ``study.pcn`` from campaign YAML.
+
+    Write-strict: old schedule keys and the ``alpha`` alias are rejected.
+    """
+    if not raw:
+        return None
+    unknown_legacy = sorted(set(raw) & set(_LEGACY_PCN_BLOCK_KEYS))
+    if unknown_legacy:
+        renamed = [
+            f"{key!r} → pcn.{_LEGACY_PCN_BLOCK_KEYS[key]}"
+            if _LEGACY_PCN_BLOCK_KEYS[key] is not None
+            else f"{key!r} (removed; use a single global rho)"
+            for key in unknown_legacy
+        ]
+        raise ValueError(
+            "legacy pcn / tube keys are rejected: " + "; ".join(renamed)
+            + ". To restore a profile later, set delta_j = w_j * delta "
+            "with one adapted scalar.",
+        )
+    allowed = {"rho", "full_seed", "noise_frame", "augmentation"}
+    extra = sorted(set(raw) - allowed)
+    if extra:
+        raise ValueError(f"unknown study.pcn keys: {extra}; allowed {sorted(allowed)}")
+    return PCNConfig(
+        rho=float(raw.get("rho", 0.8)),
+        full_seed=bool(raw.get("full_seed", False)),
+        noise_frame=(
+            normalize_noise_frame(raw["noise_frame"])
+            if "noise_frame" in raw
+            else NOISE_FRAME_HOLDER
+        ),
+        augmentation=str(raw.get("augmentation", AUGMENTATION_KEEP)).lower(),
+    )
+
+
+def _fill_standard_normal(
+    tensor: torch.Tensor,
+    *,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> None:
+    if generator is not None:
+        tensor.normal_(generator=generator)
+        return
+    if rng is not None:
+        seed = int(rng.getrandbits(63))
+        gen = torch.Generator(device=tensor.device)
+        gen.manual_seed(seed)
+        tensor.normal_(generator=gen)
+        return
+    tensor.normal_()
+
+
+def pcn_refresh_step(
+    dW: torch.Tensor,
+    rho: float,
+    q: float,
+    *,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """Partially refresh one standardized noise draw (the shooting move, an AR(1) step).
+
+    Parameters
+    ----------
+    dW
+        Stored increment with distribution ``N(0, q I)``.
+    rho
+        Correlation in ``[0, 1]``.
+    q
+        Step noise variance from the diffusion schedule.
+    """
+    assert_standardized_base_draw(dW)
+    rho_f = float(max(0.0, min(1.0, rho)))
+    q_f = float(q)
+    if q_f <= 0.0:
+        return torch.zeros_like(dW)
+    if rho_f >= 1.0 - 1e-15:
+        return dW.clone()
+    out = torch.empty_like(dW)
+    _fill_standard_normal(out, rng=rng, generator=generator)
+    if rho_f <= 0.0:
+        refreshed = math.sqrt(q_f) * out
+    else:
+        coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+        refreshed = rho_f * dW + coeff * math.sqrt(q_f) * out
+    assert_standardized_base_draw(refreshed)
+    return refreshed
+
+
+def resolve_kernel_initial_sigma(kernel: object) -> float:
+    """Read ``kernel.initial_sigma``, falling back to the diffusion schedule."""
+    sigma = getattr(kernel, "initial_sigma", None)
+    if callable(sigma):
+        sigma = sigma()
+    if sigma is not None:
+        return float(sigma)
+    core = getattr(kernel, "_core", None) or getattr(kernel, "core", None)
+    schedule = getattr(core, "_schedule", None) if core is not None else None
+    if schedule:
+        from tps_cofolding.diffusion.params import initial_sigma_from_schedule
+
+        return initial_sigma_from_schedule(schedule)
+    raise ValueError("a shooting move that refreshes all sampler inputs (study.pcn.full_seed) requires kernel.initial_sigma")
+
+
+def pcn_refresh_initial(
+    x0: torch.Tensor,
+    rho: float,
+    sigma_init: float,
+    *,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """Refresh the initial noise ``x_0 ~ N(0, sigma_init^2 I)``.
+
+    ``x0' = rho * x0 + sqrt(1 - rho^2) * sigma_init * xi``.
+    """
+    rho_f = float(max(0.0, min(1.0, rho)))
+    sig = float(sigma_init)
+    if sig <= 0.0:
+        raise ValueError(f"initial_sigma must be positive; got {sigma_init}")
+    if rho_f >= 1.0 - 1e-15:
+        return x0.clone()
+    out = torch.empty_like(x0)
+    _fill_standard_normal(out, rng=rng, generator=generator)
+    if rho_f <= 0.0:
+        return sig * out
+    coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+    return rho_f * x0 + coeff * sig * out
+
+
+def _per_step_scale(
+    value: torch.Tensor, like: torch.Tensor,
+) -> torch.Tensor:
+    """``(L,)`` or ``(L, B)`` per-step scalars broadcast onto ``(L, B, N, 3)``."""
+    t = value.to(device=like.device, dtype=torch.float64)
+    if t.ndim == 1:
+        return t.view(-1, 1, 1, 1)
+    return t.view(int(t.shape[0]), int(t.shape[1]), 1, 1)
+
+
+def _holder_scale(value: float | torch.Tensor, like: torch.Tensor) -> torch.Tensor:
+    """Scalar or ``(B,)`` holder-replica scalar broadcast onto ``(L, B, N, 3)``."""
+    if isinstance(value, torch.Tensor):
+        t = value.to(device=like.device, dtype=torch.float64).reshape(-1)
+        if int(t.numel()) not in (1, int(like.shape[1])):
+            raise ValueError(
+                f"holder replica has {int(t.numel())} entries; expected 1 or "
+                f"{int(like.shape[1])} walkers",
+            )
+        return t.view(1, -1, 1, 1)
+    return torch.tensor(float(value), dtype=torch.float64, device=like.device)
+
+
+def replica_base_draws(
+    path: "TPSPath",
+    *,
+    shift: float | torch.Tensor,
+    noise_scale: float | torch.Tensor,
+    start_step: int = 0,
+) -> torch.Tensor:
+    """Stored base draws re-standardized against the replica holding ``path``.
+
+    A step drawn on replica ``g`` realised ``s_g d + c_g eps``. Seen from the
+    holder replica ``(s_j, c_j)`` the same innovation has base draw
+
+        (c_g eps + (s_g - s_j) d) / c_j .
+
+    This is what the shooting move refreshes and what replay on the holder replica needs to
+    reproduce the path. Steps without a recorded direction, or whose drawing
+    replica is unknown, are returned as stored.
+
+    Parameters
+    ----------
+    path :
+        Path carrying ``step_eps`` and, when recorded, the tilt fields.
+    shift, noise_scale :
+        Drift shift ``s_j`` and noise scale ``c_j`` of the holder replica; scalars
+        or one value per walker.
+    start_step :
+        First step returned, e.g. the shoot index.
+
+    Returns
+    -------
+    Tensor
+        ``(L - start_step, B, N, 3)`` base draws with distribution ``N(0, q_k)`` under
+        the holder replica.
+    """
+    if path.step_eps is None:
+        raise ValueError("path has no stored step_eps to re-standardize")
+    k = int(start_step)
+    eps = path.step_eps[k:]
+    if path.step_tilt_dir is None:
+        return eps
+    assert path.step_tilt_shift is not None and path.step_noise_scale is not None
+    direction = path.step_tilt_dir[k:].to(device=eps.device, dtype=torch.float64)
+    shift_born = _per_step_scale(path.step_tilt_shift[k:], eps)
+    noise_born = _per_step_scale(path.step_noise_scale[k:], eps)
+    shift_now = _holder_scale(shift, eps)
+    noise_now = _holder_scale(noise_scale, eps)
+    known = torch.isfinite(shift_born) & torch.isfinite(noise_born)
+    converted = (
+        torch.nan_to_num(noise_born) * eps.to(dtype=torch.float64)
+        + (torch.nan_to_num(shift_born) - shift_now) * direction
+    ) / noise_now
+    out = torch.where(known, converted, eps.to(dtype=torch.float64))
+    return out.to(dtype=eps.dtype)
+
+
+rung_base_draws = replica_base_draws  # old name, kept for the tests
+
+
+def pcn_refresh_suffix(
+    step_eps: torch.Tensor,
+    step_noise_var: torch.Tensor,
+    rho: float,
+    *,
+    shoot_index: int,
+    rng: random.Random | None = None,
+) -> list[torch.Tensor]:
+    """Perturb ``step_eps[shoot_index:]`` with a single global ``rho``."""
+    assert_standardized_base_draw(step_eps)
+    n_steps = int(step_eps.shape[0])
+    if shoot_index < 0 or shoot_index >= n_steps:
+        raise ValueError(f"shoot_index={shoot_index} out of range for L={n_steps}")
+    overrides: list[torch.Tensor] = []
+    for m in range(shoot_index, n_steps):
+        q_m = float(step_noise_var[m].item())
+        overrides.append(
+            pcn_refresh_step(
+                step_eps[m],
+                rho,
+                q_m,
+                rng=rng,
+            ),
+        )
+    return overrides
+
+
+@dataclass
+class PCNRhoController:
+    """Robbins–Monro adaptation of ``delta = 1 - rho^2`` on the logit scale.
+
+    Target acceptance is ``a_star = 0.234``. The update is
+
+        theta <- theta + gamma_t * (hat_a - a_star)
+        delta = sigmoid(theta)
+
+    with ``gamma_t = c / t**0.6``. Adaptation starts only after the caller
+    reports that the OPES bias has frozen; until then ``rho`` is held fixed
+    so diminishing adaptation is preserved.
+
+    Each update is projected onto ``rho in [rho_min, rho_max]``, a finite
+    ``theta`` interval. Without it ``theta`` grows without bound whenever the
+    target is out of reach (acceptance above 0.234 even at full refresh), and
+    with ``gamma_t`` already small it can never come back: the chignolin
+    opes_metad controller ended at ``theta = 122`` after 1.36M steps. ``rho =
+    0.1`` keeps 1% of the old draw's variance, which is full refresh in
+    practice. A restored ``theta`` outside the interval is projected on the
+    next update.
+    """
+
+    target_accept: float = 0.234
+    step_size: float = 1.0
+    exponent: float = 0.6
+    rho: float = 0.8
+    enabled: bool = False
+    step: int = 0
+    delta_v_values: list[float] = field(default_factory=list)
+    rho_min: float = 0.1
+    rho_max: float = 0.995
+
+    def __post_init__(self) -> None:
+        if not 0.0 < float(self.rho_min) < float(self.rho_max) < 1.0:
+            raise ValueError(
+                f"need 0 < rho_min < rho_max < 1; got rho_min={self.rho_min}, rho_max={self.rho_max}",
+            )
+        delta = max(1e-8, min(1.0 - 1e-8, 1.0 - float(self.rho) ** 2))
+        self._theta = math.log(delta / (1.0 - delta))
+
+    def _theta_range(self) -> tuple[float, float]:
+        """``(theta_lo, theta_hi)`` for ``rho`` in ``[rho_min, rho_max]``, ``delta = 1 - rho^2``."""
+        lo = 1.0 - float(self.rho_max) ** 2
+        hi = 1.0 - float(self.rho_min) ** 2
+        return math.log(lo / (1.0 - lo)), math.log(hi / (1.0 - hi))
+
+    @property
+    def delta(self) -> float:
+        return 1.0 / (1.0 + math.exp(-self._theta))
+
+    def observe(
+        self,
+        accepted: bool,
+        *,
+        frozen: bool,
+        delta_v: float | None = None,
+    ) -> float:
+        """Update from one shooting-move Metropolis outcome; return the current ``rho``."""
+        if delta_v is not None and math.isfinite(float(delta_v)):
+            self.delta_v_values.append(float(delta_v))
+        if not frozen or not self.enabled:
+            return float(self.rho)
+        self.step += 1
+        t = max(1, self.step)
+        gamma = float(self.step_size) / (t ** float(self.exponent))
+        hat_a = 1.0 if accepted else 0.0
+        theta_lo, theta_hi = self._theta_range()
+        self._theta = min(theta_hi, max(theta_lo, self._theta + gamma * (hat_a - float(self.target_accept))))
+        delta = self.delta
+        self.rho = math.sqrt(max(0.0, 1.0 - delta))
+        return float(self.rho)
+
+    def state_dict(self) -> dict[str, float | int | bool]:
+        return {
+            "rho": float(self.rho),
+            "delta": float(self.delta),
+            "theta": float(self._theta),
+            "step": int(self.step),
+            "enabled": bool(self.enabled),
+            "target_accept": float(self.target_accept),
+            "step_size": float(self.step_size),
+            "exponent": float(self.exponent),
+            "rho_min": float(self.rho_min),
+            "rho_max": float(self.rho_max),
+        }
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        self.rho = float(state.get("rho", self.rho))
+        self._theta = float(
+            state.get("theta", math.log(max(self.delta, 1e-8) / max(1e-8, 1.0 - self.delta))),
+        )
+        self.step = int(state.get("step", self.step))
+        self.enabled = bool(state.get("enabled", self.enabled))
+        self.target_accept = float(state.get("target_accept", self.target_accept))
+        self.step_size = float(state.get("step_size", self.step_size))
+        self.exponent = float(state.get("exponent", self.exponent))
+        self.rho_min = float(state.get("rho_min", self.rho_min))
+        self.rho_max = float(state.get("rho_max", self.rho_max))
+
+
+def attach_pcn_controller(state: Any, *, pcn_prob: float, pcn_config: PCNConfig | None) -> None:
+    """Give a run state the adaptive correlation of the shooting move, when the run uses the move.
+
+    A state that already carries a controller (one restored from a checkpoint) keeps it.
+    """
+    if pcn_prob <= 0.0 or state is None:
+        return
+    if getattr(state, "pcn_rho_controller", None) is not None:
+        return
+    rho0 = 0.8 if pcn_config is None else float(pcn_config.rho)
+    state.pcn_rho_controller = PCNRhoController(rho=rho0, enabled=True)

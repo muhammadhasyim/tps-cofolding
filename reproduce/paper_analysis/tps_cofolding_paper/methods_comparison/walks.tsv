@@ -1,0 +1,21 @@
+# The cells whose samples are read one walker at a time (from samples.csv of the run folder: one row per walker of
+# the untempered replica and round, the walkers in the same order every round), and what each is used for.
+#
+#   target, method   as in reproduce/index.yaml
+#   analyses         occupation  the two sides of the occupation identity per bin of the domain
+#                    error       the error such a walk gives at the rounds of the cell's error curve
+#                    memory      the memory time from returns and from the autocorrelation of the plane's CVs
+#                    height      the diffusion of the height on the pooled landscape and the waits to its levels
+#                    count       distinct cells visited, counted in one, two and three collective variables
+target	method	analyses
+chignolin	iid	count
+chignolin	opes_metad	count
+chignolin	opes_explore	count
+map2k1	iid	occupation,error,count
+map2k1	opes_metad	occupation,error,memory,height,count
+p38a_sb203580	iid	occupation,error,memory,count
+p38a_sb203580	opes_metad	occupation,error,memory,height,count
+p38a_sb203580	opes_explore	occupation,error,memory,height,count
+eftu_cryptic	iid	occupation,error,count
+eftu_cryptic	opes_metad	occupation,error,memory,height,count
+eftu_cryptic	opes_explore	occupation,error,memory,height,count

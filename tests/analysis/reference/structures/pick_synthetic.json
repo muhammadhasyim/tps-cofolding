@@ -1,0 +1,165 @@
+{
+ "gemmi": "0.7.5",
+ "marks": [
+  {
+   "key": "S1",
+   "kind": "state",
+   "xy": [
+    1.0,
+    2.0
+   ],
+   "id": 1,
+   "layer": "iid-supported",
+   "scale": "full",
+   "method": "iid",
+   "n": 120,
+   "medoid_rmsd_median_A": 0.4197040186711559,
+   "ident": {
+    "row": 103,
+    "round": 4,
+    "walker": 13,
+    "cv": {
+     "sucos_shape_pocket_qcov": 1.0205100774765015,
+     "ligand_rmsd_xtal": 1.990698218345642,
+     "pocket_qcov": 0.5209821462631226,
+     "sucos_ref": 0.0,
+     "sucos_shape": 0.41083768010139465
+    }
+   }
+  },
+  {
+   "key": "S2",
+   "kind": "state",
+   "xy": [
+    1.6,
+    4.5
+   ],
+   "id": 2,
+   "layer": "biased consensus",
+   "scale": "full",
+   "method": "composite_metad",
+   "n": 79,
+   "medoid_rmsd_median_A": 0.3897778739700231,
+   "ident": {
+    "row": 843,
+    "round": 29,
+    "walker": 3,
+    "cv": {
+     "sucos_shape_pocket_qcov": 1.5733693838119507,
+     "ligand_rmsd_xtal": 4.454113006591797,
+     "pocket_qcov": 0.569136917591095,
+     "sucos_ref": 0.0,
+     "sucos_shape": 0.46026909351348877
+    }
+   }
+  },
+  {
+   "key": "S3",
+   "kind": "state",
+   "xy": [
+    1.05,
+    2.9
+   ],
+   "id": 3,
+   "layer": "iid-supported",
+   "scale": "core",
+   "method": "iid",
+   "n": 10,
+   "medoid_rmsd_median_A": 0.4689454953870658,
+   "ident": {
+    "row": 462,
+    "round": 16,
+    "walker": 12,
+    "cv": {
+     "sucos_shape_pocket_qcov": 1.0545531511306763,
+     "ligand_rmsd_xtal": 2.841909885406494,
+     "pocket_qcov": 0.6061604022979736,
+     "sucos_ref": 0.0,
+     "sucos_shape": 0.6250258684158325
+    }
+   }
+  },
+  {
+   "key": "S4",
+   "kind": "state",
+   "xy": [
+    2.15,
+    0.6
+   ],
+   "id": 4,
+   "layer": "biased consensus",
+   "scale": "full",
+   "n": 0,
+   "why": "no draw within the radius"
+  },
+  {
+   "key": "T1-2-0",
+   "kind": "ts",
+   "xy": [
+    1.3,
+    3.3
+   ],
+   "edge": [
+    1,
+    2
+   ],
+   "F": 4.2,
+   "s": 0.5,
+   "layer": null,
+   "scale": "full",
+   "method": "opes_metad",
+   "n": 7,
+   "medoid_rmsd_median_A": 0.3733582593602187,
+   "ident": {
+    "row": 552,
+    "round": 19,
+    "walker": 12,
+    "cv": {
+     "sucos_shape_pocket_qcov": 1.3131617307662964,
+     "ligand_rmsd_xtal": 3.3393421173095703,
+     "pocket_qcov": 0.8230063915252686,
+     "sucos_ref": 1.0,
+     "sucos_shape": 0.7399643659591675
+    }
+   }
+  },
+  {
+   "key": "I1-2-0",
+   "kind": "intermediate",
+   "xy": [
+    1.05,
+    2.8
+   ],
+   "edge": [
+    1,
+    2
+   ],
+   "F": 1.0,
+   "s": 0.3,
+   "layer": null,
+   "scale": "full",
+   "method": "iid",
+   "n": 18,
+   "medoid_rmsd_median_A": 0.484758239186022,
+   "ident": {
+    "row": 277,
+    "round": 10,
+    "walker": 7,
+    "cv": {
+     "sucos_shape_pocket_qcov": 1.0570225715637207,
+     "ligand_rmsd_xtal": 2.7974069118499756,
+     "pocket_qcov": 0.44319936633110046,
+     "sucos_ref": 1.0,
+     "sucos_shape": 0.5349106788635254
+    }
+   }
+  }
+ ],
+ "sha256": {
+  "synthetic_pose_I1-2-0": "81080e327d3b9ecce7992c8186ceee1d7e7946bd7f7a7fae57ebae49a6a867c5",
+  "synthetic_pose_S1": "312ced71d704805314e300ece5a281c366af2e1f27d467d7f1fb4d9dc94792f8",
+  "synthetic_pose_S2": "6cd8756bf3d5019ca6d726823345523d8e38bd52aef87b18871ca4e009138182",
+  "synthetic_pose_S3": "4532530033b19d06c586e4ece58f2e0d4907e845f8e73da2b7e06aec3ab045f9",
+  "synthetic_pose_T1-2-0": "9b98292859f38f66d0b272902a83f0da34d87bce2f2edd32cc352f4a9d288772"
+ }
+}

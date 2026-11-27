@@ -1,0 +1,127 @@
+# Analytic double well, composite method with OPES MetaD.
+# Five score-tempered replicas with exchange; an OPES MetaD bias per replica and a multithermal bias on the three hottest.
+# Run with: python examples/toy_double_well/run.py composite_metad
+name: toy_double_well_composite_metad
+system:
+  benchmark: toy_double_well
+  # The model (tps_cofolding.backends.toy): a = half the distance between the wells, variance = width^2 of a
+  # well, spectator_variance = width^2 of the Gaussian coordinates that carry no well. sampler: paper is
+  # Algorithm 18 with the Boltz-2 values (eta 1.5, lambda 1.003, churn 0.8), on noise levels from 20 to 0.001.
+  toy:
+    a: 2.0
+    variance: 0.5
+    spectator_variance: 0.5
+    n_atoms: 2
+    sampler: paper
+  diffusion_steps: 64
+  energy_backend: none
+rollout:
+  n_sde_steps: 64
+  integrator: af3
+adjoint_sde:
+  schedule_power: 0.0
+  tempering_direction: prefix_velocity
+study:
+  model_id: toy_double_well
+  seed: 20261126
+  reshuffle_prob: 0.0
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 100
+    keep_last: 1
+    resume: never
+    exact: true
+  fes:
+    reweight_cv: well
+    cv_names:
+    - well
+    - spectator
+    dump_cvs:
+    - well
+    - spectator
+    dump_grid_min:
+    - -3.6
+    - -2.0
+    dump_grid_max:
+    - 3.6
+    - 2.0
+    dump_n_bins:
+    - 36
+    - 20
+    dump_sigma:
+    - 0.1
+    - 0.1
+    grid_min: -3.6
+    grid_max: 3.6
+    n_bins: 72
+    burnin_fraction: 0.4
+    model_fes:
+      tempering_mode: score
+      burnin_fraction: 0.4
+    estimators:
+    - per_replica
+    - opes
+    - mbar
+  collect_replica0_interval: 1
+  pcn_prob: 1.0
+  # The shooting index is drawn from the noise levels, ln(sigma / sigma_data) ~ N(-1.2, 1.5^2); the double well
+  # has sigma_data = 1.
+  shoot_index_mode: edm
+  shoot_edm_sigma_data: 1.0
+  opes_steer_lambda: 0.0
+  move_schedule: composed
+  pcn:
+    rho: 0.8
+    full_seed: false
+bias:
+  engine: torch
+  method: opes_composite
+  # kbt is the unit of the bias energy (kJ/mol at 300 K, as in the paper's campaigns); 29.93208 is 12 kT.
+  kbt: 2.49434
+  pace: 1
+  cvs:
+  - well
+  - spectator
+  params:
+    barrier: 29.93208
+    biasfactor: 10.0
+    update_until: null
+    max_bias_height_kbt: 1.0
+    sigma: ADAPTIVE
+    sigma_min:
+    - 0.05
+    - 0.05
+    nlist: false
+    compression_threshold: 1.0
+    recursive_merge_off: true
+    deposit_weight_mode: path_weight
+    adaptive_sigma_stride: 10
+    observation_steps: 64
+    kernel_method: opes_metad
+    multithermal_start_replica: 2
+replicas:
+  preset: score
+  mode: mw
+  bias_sharing: per_group
+  exchange_interval: 1
+  configs:
+  - kbt: 2.49434
+    score_scale: 1.0
+    bias_scale: 1.0
+    n_walkers: 28
+  - kbt: 2.49434
+    score_scale: 0.95
+    bias_scale: 1.0
+  - kbt: 2.49434
+    score_scale: 0.9
+    bias_scale: 1.0
+    multithermal_temp_max: 350.0
+  - kbt: 2.49434
+    score_scale: 0.85
+    bias_scale: 1.0
+    multithermal_temp_max: 375.0
+  - kbt: 2.49434
+    score_scale: 0.8
+    bias_scale: 1.0
+    multithermal_temp_max: 400.0

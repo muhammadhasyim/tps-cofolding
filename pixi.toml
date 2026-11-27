@@ -1,0 +1,112 @@
+# The pinned environments of this repository. `pixi install` builds the CPU environment `default` from pixi.lock;
+# the golden digests of tests/golden/expected are bit for bit in it. `pixi run -e gpu ...` runs in the CUDA 12.9
+# environment of the paper's runs. Every version in pixi.lock is exact; the pins written here are the ones the
+# results depend on (torch and its BLAS, numpy, scipy) or that keep the environment that of the paper.
+#
+# Boltz 2.2.1 comes from PyPI with its dependencies resolved in the lock, its outdated pins replaced through
+# [pypi-options.dependency-overrides], so `pixi install --locked` gives the same set everywhere. To relock after
+# changing this file: `pixi install --concurrent-solves 1` (several solves at once can wait on each other for the
+# build of the source distribution of fairscale, a dependency of Boltz).
+[workspace]
+name = "tps-cofolding"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+requires-pixi = ">=0.69"
+
+[dependencies]
+python = "3.11.*"
+# The paper's environment: numpy 2.2.6, scipy 1.13.1, MKL 2026.0.0 as BLAS and LAPACK of numpy, scipy and torch.
+numpy = "==2.2.6"
+scipy = "==1.13.1"
+mkl = "==2026.0.0"
+libblas = { version = "3.11.0.*", build = "*mkl" }
+libcblas = { version = "3.11.0.*", build = "*mkl" }
+liblapack = { version = "3.11.0.*", build = "*mkl" }
+pandas = "2.3.*"
+matplotlib-base = "3.11.*"
+pyyaml = "*"
+typer = ">=0.12,<0.16"
+# Boltz 2.2.1 pins click 8.1.7; the paper's environment had 8.1.8.
+click = "==8.1.8"
+opt_einsum = "3.4.*"
+# Boltz 2.2.1 pins numba 0.61.0, which does not import next to numpy 2.2; the paper's environment had 0.61.2.
+numba = "==0.61.2"
+pip = "*"
+
+[pypi-dependencies]
+tps-cofolding = { path = ".", editable = true }
+# The model, as on PyPI and unmodified (upstream tag v2.2.1). Its own pins are older than the environment above;
+# the overrides below replace them, so that installing Boltz changes nothing that is already here.
+boltz = "==2.2.1"
+
+[pypi-options.dependency-overrides]
+# Boltz 2.2.1 declares numpy<2 (and exact versions of packages that come from conda-forge here). The paper's
+# environment installed it without its dependencies next to numpy 2.2.6; these overrides give the same set.
+numpy = "==2.2.6"
+numba = "==0.61.2"
+gemmi = ">=0.6.5"
+biopython = ">=1.84"
+click = ">=8.1.7,<8.2"
+pyyaml = ">=6.0.2"
+requests = ">=2.32.3"
+scikit-learn = ">=1.6.1"
+
+# torch 2.12.1 of conda-forge, CPU build with MKL: the environment of the tests and of the continuous integration.
+[feature.cpu.dependencies]
+pytorch = { version = "==2.12.1", build = "cpu_mkl*" }
+
+# torch 2.12.1 of conda-forge built for CUDA 12.9 with MKL: the build of the paper's runs.
+[feature.gpu.system-requirements]
+cuda = "12.0"
+
+[feature.gpu.dependencies]
+pytorch-gpu = "==2.12.1"
+pytorch = { version = "==2.12.1", build = "cuda129_mkl*" }
+cuda-version = "12.9.*"
+
+# Structure files and ligand chemistry (the `structures` extra; RDKit comes from `rdkit-wheel` or `forcefields`).
+[feature.structures.dependencies]
+gemmi = "0.7.*"
+biotite = ">=1.0"
+biopython = ">=1.84"
+
+# RDKit as the PyPI wheel, 2026.3.5 as in the paper's environment. The ports of RDKit in cvs/sucos/rdkit_exact
+# reproduce the RDKit of the wheels bit for bit (Eigen 3.3 behaviour); the conda-forge build of RDKit is linked
+# against a newer Eigen and gives other canonical frames, so tests/rdkit_exact fails next to it.
+[feature.rdkit-wheel.pypi-dependencies]
+rdkit = "==2026.3.5"
+
+# Force fields for adiabatic mapping (the `forcefields` extra), with AmberTools for antechamber, sqm and parmchk2.
+[feature.forcefields.dependencies]
+openmm = ">=8.1"
+openmmforcefields = ">=0.14"
+openff-toolkit = "*"
+ambertools = "*"
+# the conda-forge build, which the OpenFF Toolkit depends on (see `rdkit-wheel`)
+rdkit = ">=2024.3.2"
+# openmmforcefields brings OpenFF NAGL, which brings PyTorch Lightning; Boltz 2.2.1 pins 2.5.0 of it.
+pytorch-lightning = "==2.5.0"
+
+# `tps-cofolding fetch` (the `fetch` extra).
+[feature.fetch.dependencies]
+huggingface_hub = ">=0.20"
+pyarrow = ">=14"
+
+[feature.dev.dependencies]
+pytest = ">=7"
+hypothesis = ">=6"
+
+[environments]
+# CPU, for the tests and the continuous integration; the golden digests are defined here.
+default = ["cpu", "structures", "rdkit-wheel", "dev"]
+# CUDA 12.9, for runs.
+gpu = ["gpu", "structures", "rdkit-wheel", "fetch", "dev"]
+# With the force fields for adiabatic mapping. RDKit is the conda-forge build here, which the exact SuCOS ports
+# and tests/rdkit_exact do not reproduce; run those in `default` or `gpu`.
+full = ["cpu", "structures", "forcefields", "fetch", "dev"]
+gpu-full = ["gpu", "structures", "forcefields", "fetch", "dev"]
+
+[tasks]
+doctor = "tps-cofolding doctor"
+goldens = "python -m tests.golden.harness check"
+test = "pytest -m 'not slow and not cuda and not integration' -q"

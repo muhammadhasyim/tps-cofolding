@@ -1,0 +1,13 @@
+# Runs N' Poses 8c3u__1__1.A__1.C (cytokine + T9C): the benchmark's poorest system.
+# Every model of AF3/Boltz/Chai/Protenix/Boltz-2 fails (Boltz-2 mean ligand RMSD 24 A);
+# training-set SuCOS-pocket similarity 6.6 (2021 and 2023 cutoffs). Sequence and CCD
+# from third_party/runs-n-poses/inputs.json.
+version: 1
+sequences:
+- protein:
+    id: A
+    sequence: APVRSLNCTLRDSQQKSLVMSGPYELKALHLQGQDMEQQVVFSMSFVQGEESNDKIPVALGLKEKNLYLSCVLKDDKPTLQLESVDPKNYPKKKMEKRFVFNKIEINNKLEFESAQFPNWYISTSQAENMPVFLGGTKGGQDITDFTMQFVSS
+    msa: reproduce/inputs/msa/rnp_8c3u/A.a3m
+- ligand:
+    id: B
+    ccd: T9C

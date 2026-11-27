@@ -1,0 +1,23 @@
+{
+  "selected_rounds": [
+    1089,
+    1100,
+    1108
+  ],
+  "early_barrier_counts": {
+    "tps": 0,
+    "opes": 82
+  },
+  "trajectory_panel": {
+    "walker": 1,
+    "rounds_half_open": [
+      1064,
+      1129
+    ],
+    "split_step": 76,
+    "split_progress": 0.38,
+    "basin_changes_in_window": 12,
+    "basin_changes_with_shoot_before_split": 0.7082342509370844,
+    "shoot_before_split": 0.5448837280273438
+  }
+}

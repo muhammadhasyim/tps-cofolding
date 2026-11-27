@@ -1,0 +1,53 @@
+# The cells behind the landscapes of the paper, one row per cell.
+#
+#   target, method   as in reproduce/index.yaml
+#   stored_target    the name the stored product documents and cell files carry for this target
+#   stored_method    the method label they carry (the two OPES cells of p38a_sb203580 are the reruns without the
+#                    occupancy freeze, stored with the suffix _nofreeze)
+#   archived_run     the cell's run folder below the root of the archived run outputs
+#   analysed_round   the last round in the stored cell file (the round the paper's landscapes use)
+#   n_samples        number of samples in the stored cell file, after burn-in
+#
+# The two OPES cells of p38a_apo are in the index but were not part of the landscapes.
+target	method	stored_target	stored_method	archived_run	analysed_round	n_samples
+chignolin	iid	chignolin	iid	ablation_5x11_af3/chignolin/iid	10000	1480000
+chignolin	opes_metad	chignolin	opes_metad	ablation_5x11_af3/chignolin/opes_metad	10000	888000
+chignolin	opes_explore	chignolin	opes_explore	ablation_5x11_af3/chignolin/opes_explore	10000	888000
+chignolin	composite_metad	chignolin	composite_metad	ablation_5x11_af3/chignolin/composite_metad	6250	483750
+chignolin	composite_explore	chignolin	composite_explore	ablation_5x11_af3/chignolin/composite_explore	6250	483750
+map2k1	iid	mek1	iid	ablation_5x11_af3/mek1/iid	5140	760720
+map2k1	opes_metad	mek1	opes_metad	ablation_5x11_af3/mek1/opes_metad	5250	466200
+map2k1	opes_explore	mek1	opes_explore	ablation_5x11_af3/mek1/opes_explore	5487	487245
+map2k1	composite_metad	mek1	composite_metad	ablation_5x11_af3/mek1/composite_metad	6250	138750
+map2k1	composite_explore	mek1	composite_explore	ablation_5x11_af3/mek1/composite_explore	4000	88800
+src	iid	kinase	iid	ablation_5x11_af3/kinase/iid	3621	409173
+src	opes_metad	kinase	opes_metad	ablation_5x11_af3/kinase/opes_metad	5561	377035
+src	opes_explore	kinase	opes_explore	ablation_5x11_af3/kinase/opes_explore	5250	355950
+src	composite_metad	kinase	composite_metad	ablation_5x11_af3/kinase/composite_metad	5506	69375
+src	composite_explore	kinase	composite_explore	ablation_5x11_af3/kinase/composite_explore	5000	63000
+eftu_cryptic	iid	cryptic	iid	ablation_5x11_af3/cryptic/iid	3811	499241
+eftu_cryptic	opes_metad	cryptic	opes_metad	ablation_5x11_af3/cryptic/opes_metad	6500	510900
+eftu_cryptic	opes_explore	cryptic	opes_explore	ablation_5x11_af3/cryptic/opes_explore	3750	294750
+eftu_cryptic	composite_metad	cryptic	composite_metad	ablation_5x11_af3/cryptic/composite_metad	6160	110880
+eftu_cryptic	composite_explore	cryptic	composite_explore	ablation_5x11_af3/cryptic/composite_explore	5750	103500
+p38a_sb203580	iid	1a9u	iid	ablation_5x11_af3/1a9u/iid	3824	546832
+p38a_sb203580	opes_metad	1a9u	opes_metad_nofreeze	ablation_5x11_af3_nofreeze/1a9u/opes_metad	7000	600600
+p38a_sb203580	opes_explore	1a9u	opes_explore_nofreeze	ablation_5x11_af3_nofreeze/1a9u/opes_explore	6250	536250
+p38a_sb203580	composite_metad	1a9u	composite_metad	ablation_5x11_af3/1a9u/composite_metad	5750	120750
+p38a_sb203580	composite_explore	1a9u	composite_explore	ablation_5x11_af3/1a9u/composite_explore	6500	136500
+p38a_4fpp	iid	p38_gg5	iid	ablation_5x11_af3/p38_gg5/iid	2654	379522
+p38a_4fpp	opes_metad	p38_gg5	opes_metad	ablation_5x11_af3/p38_gg5/opes_metad	6250	536250
+p38a_4fpp	opes_explore	p38_gg5	opes_explore	ablation_5x11_af3/p38_gg5/opes_explore	6048	518918
+p38a_4fpp	composite_metad	p38_gg5	composite_metad	ablation_5x11_af3/p38_gg5/composite_metad	5000	105000
+p38a_4fpp	composite_explore	p38_gg5	composite_explore	ablation_5x11_af3/p38_gg5/composite_explore	5000	105000
+p38a_sb203580_4fpp	iid	p38_sb2_gg5	iid	ablation_5x11_af3/p38_sb2_gg5/iid	2259	323037
+p38a_sb203580_4fpp	opes_metad	p38_sb2_gg5	opes_metad	ablation_5x11_af3/p38_sb2_gg5/opes_metad	5000	429000
+p38a_sb203580_4fpp	opes_explore	p38_sb2_gg5	opes_explore	ablation_5x11_af3/p38_sb2_gg5/opes_explore	5650	484770
+p38a_sb203580_4fpp	composite_metad	p38_sb2_gg5	composite_metad	ablation_5x11_af3/p38_sb2_gg5/composite_metad	5450	114450
+p38a_sb203580_4fpp	composite_explore	p38_sb2_gg5	composite_explore	ablation_5x11_af3/p38_sb2_gg5/composite_explore	5000	105000
+p38a_apo	iid	p38_apo	iid	ablation_5x11_af3/p38_apo/iid	3359	480337
+p38a_apo	composite_metad	p38_apo	composite_metad	ablation_5x11_af3/p38_apo/composite_metad	5000	105000
+p38a_apo	composite_explore	p38_apo	composite_explore	ablation_5x11_af3/p38_apo/composite_explore	7007	147147
+rnp_8a3a	composite_metad	rnp_8a3a_kyr	composite_metad	rnp_duality_af3_exact/rnp_8a3a_kyr/composite_metad	783	33825
+rnp_8c3u	composite_metad	rnp_8c3u_t9c	composite_metad	rnp_duality_af3_exact/rnp_8c3u_t9c/composite_metad	778	34076
+rnp_8cjg	composite_metad	rnp_8cjg_uv3	composite_metad	rnp_duality_af3_exact/rnp_8cjg_uv3/composite_metad	896	6451

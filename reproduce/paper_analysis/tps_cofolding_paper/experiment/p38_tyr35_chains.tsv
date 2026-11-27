@@ -1,0 +1,445 @@
+# Chains of p38alpha in the PDB: whether the chain is human p38alpha (UniProt Q16539), release date, method,
+# the displacement of the Tyr35 hydroxyl from its position in 1A9U in angstrom (empty when the side chain is
+# not resolved), the class of chi1, and what occupies the ATP site and the lipid pocket.
+pdb	chain	is_q16539	release_date	method	oh_disp	chi1_class	occupant_cat
+11OY	A	True	2026-04-08	X-RAY DIFFRACTION	3.46	g+_closed	other_ATP_inhibitor
+1A9U	A	True	1999-04-20	X-RAY DIFFRACTION	0.0	g+_closed	SB203580
+1BL6	A	True	1999-07-26	X-RAY DIFFRACTION	3.333	g+_closed	SB_series_other
+1BL7	A	True	1999-07-26	X-RAY DIFFRACTION	1.758	g+_closed	SB_series_other
+1BMK	A	True	1999-07-23	X-RAY DIFFRACTION	3.505	g+_closed	SB_series_other
+1DI9	A	True	2000-11-29	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+1IAN	A	True	1998-05-06	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+1KV1	A	True	2002-03-27	X-RAY DIFFRACTION	12.185	g-_open	other_ATP_inhibitor
+1KV2	A	True	2002-03-27	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+1LEW	A	False	2002-07-10	X-RAY DIFFRACTION	1.409	g+_closed	apo_ATP_with_protein_peptide_partner
+1LEZ	A	False	2002-07-10	X-RAY DIFFRACTION	2.978	g+_closed	apo_ATP_with_protein_peptide_partner
+1M7Q	A	True	2002-12-11	X-RAY DIFFRACTION	1.253	g+_closed	other_ATP_inhibitor
+1OUK	A	True	2003-09-02	X-RAY DIFFRACTION	2.182	g+_closed	SB_series_other
+1OUY	A	True	2003-09-02	X-RAY DIFFRACTION	1.533	g+_closed	other_ATP_inhibitor
+1OVE	A	True	2003-09-02	X-RAY DIFFRACTION	8.648	g-_open	other_ATP_inhibitor
+1OZ1	A	True	2003-09-23	X-RAY DIFFRACTION	0.544	g+_closed	other_ATP_inhibitor
+1R39	A	True	2004-01-20	X-RAY DIFFRACTION	1.661	g+_closed	strict_apo
+1R3C	A	True	2004-01-20	X-RAY DIFFRACTION	3.194	g+_closed	strict_apo
+1W7H	A	True	2005-02-08	X-RAY DIFFRACTION	8.319	g-_open	other_ATP_inhibitor
+1W82	A	True	2005-02-08	X-RAY DIFFRACTION	13.385	g-_open	other_ATP_inhibitor
+1W83	A	True	2005-02-08	X-RAY DIFFRACTION	13.724	g-_open	other_ATP_inhibitor
+1W84	A	True	2005-02-08	X-RAY DIFFRACTION	8.711	g-_open	other_ATP_inhibitor
+1WBN	A	True	2005-11-03	X-RAY DIFFRACTION	13.477	g-_open	other_ATP_inhibitor
+1WBO	A	True	2005-01-27	X-RAY DIFFRACTION	10.216	g-_open	other_ATP_inhibitor
+1WBS	A	True	2005-11-03	X-RAY DIFFRACTION	13.164	g-_open	other_ATP_inhibitor
+1WBT	A	True	2005-11-03	X-RAY DIFFRACTION	13.089	g-_open	other_ATP_inhibitor
+1WBV	A	True	2005-11-03	X-RAY DIFFRACTION	12.902	g-_open	other_ATP_inhibitor
+1WBW	A	True	2005-11-03	X-RAY DIFFRACTION	8.973	g-_open	other_ATP_inhibitor
+1WFC	A	True	1997-09-19	X-RAY DIFFRACTION	10.258	g-_open	strict_apo
+1YQJ	A	True	2005-04-26	X-RAY DIFFRACTION	8.755	g-_open	other_ATP_inhibitor
+1YW2	A	False	2005-05-10	X-RAY DIFFRACTION	13.442	g-_open	other_ATP_inhibitor
+1YWR	A	False	2005-05-10	X-RAY DIFFRACTION	1.725	g+_closed	other_ATP_inhibitor
+1ZYJ	A	True	2005-11-08	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+1ZZ2	A	True	2005-10-18	X-RAY DIFFRACTION	2.82	g+_closed	other_ATP_inhibitor
+1ZZL	A	True	2005-09-13	X-RAY DIFFRACTION	9.53	g-_open	other_ATP_inhibitor
+2BAJ	A	True	2005-12-06	X-RAY DIFFRACTION	13.589	g-_open	other_ATP_inhibitor
+2BAK	A	True	2005-12-06	X-RAY DIFFRACTION	12.006	g-_open	other_ATP_inhibitor
+2BAL	A	True	2005-12-06	X-RAY DIFFRACTION	13.178	g-_open	other_ATP_inhibitor
+2BAQ	A	True	2005-12-06	X-RAY DIFFRACTION	12.586	g-_open	other_ATP_inhibitor
+2EWA	A	False	2006-08-01	X-RAY DIFFRACTION	0.914	g+_closed	SB203580
+2FSL	X	True	2006-12-05	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+2FSM	X	True	2006-12-05	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+2FSO	X	True	2006-12-05	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+2FST	X	True	2006-12-05	X-RAY DIFFRACTION		unresolved	allosteric_DFG_pocket_inhibitor
+2GFS	A	True	2006-04-18	X-RAY DIFFRACTION	9.371	g-_open	other_ATP_inhibitor
+2GHL	A	False	2006-04-11	X-RAY DIFFRACTION	4.436	g+_closed	other_ATP_inhibitor
+2GHM	A	False	2006-05-02	X-RAY DIFFRACTION	11.757	g-_open	other_ATP_inhibitor
+2GTM	A	False	2006-05-23	X-RAY DIFFRACTION	12.149	g-_open	other_ATP_inhibitor
+2GTN	A	False	2006-07-11	X-RAY DIFFRACTION	12.508	g-_open	other_ATP_inhibitor
+2I0H	A	True	2006-10-17	X-RAY DIFFRACTION	9.185	g-_open	other_ATP_inhibitor
+2LGC	A	True	2012-07-25	SOLUTION NMR	9.374	g-_open	strict_apo
+2NPQ	A	True	2007-10-16	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+2OKR	A	True	2007-02-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+2OKR	D	True	2007-02-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+2ONL	A	True	2007-02-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+2ONL	B	True	2007-02-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+2OZA	B	False	2007-04-03	X-RAY DIFFRACTION	9.912	g-_open	apo_ATP_with_protein_peptide_partner
+2PUU	A	False	2008-05-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2QD9	A	True	2007-08-21	X-RAY DIFFRACTION	13.262	g-_open	other_ATP_inhibitor
+2RG5	A	True	2008-01-15	X-RAY DIFFRACTION	8.392	g+_closed	other_ATP_inhibitor
+2RG6	A	True	2008-01-15	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2Y8O	A	True	2012-02-22	X-RAY DIFFRACTION	1.474	g+_closed	apo_ATP_with_protein_peptide_partner
+2YIS	A	True	2011-11-30	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2YIW	A	True	2011-11-30	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2YIX	A	True	2011-11-30	X-RAY DIFFRACTION	9.747	g-_open	other_ATP_inhibitor
+2ZAZ	A	True	2008-01-15	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2ZB0	A	True	2008-01-15	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+2ZB1	A	True	2008-01-15	X-RAY DIFFRACTION	9.994	g-_open	other_ATP_inhibitor
+3BV2	A	True	2008-04-08	X-RAY DIFFRACTION	12.696	g-_open	other_ATP_inhibitor
+3BV3	A	True	2008-04-15	X-RAY DIFFRACTION	12.169	g-_open	other_ATP_inhibitor
+3BX5	A	True	2008-04-15	X-RAY DIFFRACTION	9.745	g-_open	other_ATP_inhibitor
+3C5U	A	True	2008-03-25	X-RAY DIFFRACTION	9.429	eclipsed	other_ATP_inhibitor
+3CTQ	A	True	2008-05-27	X-RAY DIFFRACTION	8.763	g-_open	other_ATP_inhibitor
+3D7Z	A	True	2008-07-22	X-RAY DIFFRACTION	9.982	g-_open	other_ATP_inhibitor
+3D83	A	True	2008-07-22	X-RAY DIFFRACTION	14.068	g-_open	other_ATP_inhibitor
+3DS6	A	True	2008-10-07	X-RAY DIFFRACTION	9.866	g-_open	other_ATP_inhibitor
+3DS6	B	True	2008-10-07	X-RAY DIFFRACTION	9.755	g-_open	other_ATP_inhibitor
+3DS6	C	True	2008-10-07	X-RAY DIFFRACTION	9.875	g-_open	other_ATP_inhibitor
+3DS6	D	True	2008-10-07	X-RAY DIFFRACTION	9.901	g-_open	other_ATP_inhibitor
+3DT1	A	True	2008-10-14	X-RAY DIFFRACTION	4.082	g+_closed	other_ATP_inhibitor
+3E92	A	True	2008-09-30	X-RAY DIFFRACTION	9.52	g-_open	other_ATP_inhibitor
+3E93	A	True	2008-09-30	X-RAY DIFFRACTION	13.864	g-_open	other_ATP_inhibitor
+3FC1	X	True	2008-12-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FI4	A	True	2009-12-22	X-RAY DIFFRACTION	12.746	g-_open	other_ATP_inhibitor
+3FKL	A	True	2009-12-22	X-RAY DIFFRACTION	13.005	g-_open	other_ATP_inhibitor
+3FKN	A	True	2009-12-22	X-RAY DIFFRACTION	9.829	g-_open	other_ATP_inhibitor
+3FKO	A	True	2009-12-22	X-RAY DIFFRACTION	9.454	g-_open	other_ATP_inhibitor
+3FL4	A	True	2009-12-22	X-RAY DIFFRACTION	9.411	g-_open	other_ATP_inhibitor
+3FLN	C	True	2009-12-22	X-RAY DIFFRACTION	12.808	g-_open	other_ATP_inhibitor
+3FLQ	A	True	2009-12-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FLS	A	True	2009-12-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FLW	A	True	2009-12-22	X-RAY DIFFRACTION	12.62	g-_open	other_ATP_inhibitor
+3FLY	A	True	2009-12-22	X-RAY DIFFRACTION	12.633	g-_open	other_ATP_inhibitor
+3FLZ	A	True	2009-12-22	X-RAY DIFFRACTION	12.508	g-_open	other_ATP_inhibitor
+3FMH	A	True	2009-12-22	X-RAY DIFFRACTION	12.733	g-_open	other_ATP_inhibitor
+3FMJ	A	True	2009-12-22	X-RAY DIFFRACTION	2.258	g+_closed	other_ATP_inhibitor
+3FMK	A	True	2009-12-22	X-RAY DIFFRACTION	12.553	g-_open	other_ATP_inhibitor
+3FML	A	True	2009-12-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FMM	A	True	2009-12-22	X-RAY DIFFRACTION	10.1	g-_open	other_ATP_inhibitor
+3FMN	A	True	2009-12-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FSF	A	True	2009-12-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3FSK	A	True	2009-12-22	X-RAY DIFFRACTION	11.778	g-_open	other_ATP_inhibitor
+3GC7	A	True	2009-07-21	X-RAY DIFFRACTION	1.539	g+_closed	other_ATP_inhibitor
+3GCP	A	True	2009-06-09	X-RAY DIFFRACTION	0.418	g+_closed	SB203580
+3GCQ	A	True	2009-06-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3GCS	A	True	2009-06-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3GCU	A	True	2009-06-09	X-RAY DIFFRACTION	11.9	g-_open	other_ATP_inhibitor
+3GCU	B	True	2009-06-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3GCV	A	True	2009-06-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3GFE	A	True	2009-07-14	X-RAY DIFFRACTION	11.22	g-_open	other_ATP_inhibitor
+3GI3	A	True	2009-10-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HA8	A	True	2009-08-04	X-RAY DIFFRACTION	12.011	g-_open	other_ATP_inhibitor
+3HEC	A	True	2009-11-10	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HEG	A	True	2009-11-10	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HL7	A	True	2009-07-14	X-RAY DIFFRACTION	12.784	g-_open	other_ATP_inhibitor
+3HLL	A	True	2009-07-14	X-RAY DIFFRACTION	12.414	g-_open	other_ATP_inhibitor
+3HP2	A	True	2009-09-29	X-RAY DIFFRACTION	12.405	g-_open	other_ATP_inhibitor
+3HP5	A	True	2009-09-29	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HRB	A	True	2009-09-01	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HUB	A	True	2010-03-09	X-RAY DIFFRACTION	8.751	g-_open	other_ATP_inhibitor
+3HUC	A	True	2010-03-09	X-RAY DIFFRACTION	0.953	g+_closed	other_ATP_inhibitor
+3HV3	A	True	2009-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HV4	A	True	2009-11-17	X-RAY DIFFRACTION	12.351	g-_open	other_ATP_inhibitor
+3HV4	B	True	2009-11-17	X-RAY DIFFRACTION	12.034	g-_open	other_ATP_inhibitor
+3HV5	A	True	2009-11-17	X-RAY DIFFRACTION	11.787	g-_open	other_ATP_inhibitor
+3HV5	B	True	2009-11-17	X-RAY DIFFRACTION	11.565	g-_open	other_ATP_inhibitor
+3HV6	A	True	2009-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HV7	A	True	2009-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3HVC	A	True	2009-06-30	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3IPH	A	True	2009-11-24	X-RAY DIFFRACTION	13.224	g-_open	other_ATP_inhibitor
+3ITZ	A	True	2010-03-02	X-RAY DIFFRACTION	9.541	g-_open	other_ATP_inhibitor
+3IW5	A	True	2009-11-17	X-RAY DIFFRACTION	13.33	g-_open	other_ATP_inhibitor
+3IW6	A	True	2009-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3IW7	A	True	2009-11-17	X-RAY DIFFRACTION	12.54	g-_open	other_ATP_inhibitor
+3IW8	A	True	2009-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3K3I	A	True	2009-11-17	X-RAY DIFFRACTION	12.146	g-_open	other_ATP_inhibitor
+3K3J	A	True	2009-11-10	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3KF7	A	True	2009-12-29	X-RAY DIFFRACTION	12.263	g-_open	SB_series_other
+3KQ7	A	True	2009-12-01	X-RAY DIFFRACTION	11.593	trans	other_ATP_inhibitor
+3L8S	A	True	2010-03-09	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3L8X	A	True	2010-03-02	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFA	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFB	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFC	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFD	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFE	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LFF	A	True	2011-04-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3LHJ	A	True	2010-04-14	X-RAY DIFFRACTION	12.86	g-_open	other_ATP_inhibitor
+3MGY	A	True	2010-04-21	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+3MH0	A	True	2010-04-21	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+3MH1	A	True	2010-04-21	X-RAY DIFFRACTION	9.672	trans	apo_ATP_with_lipid_detergent_only
+3MH2	A	True	2010-04-21	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+3MH3	A	True	2010-04-21	X-RAY DIFFRACTION	10.258	eclipsed	apo_ATP_with_lipid_detergent_only
+3MPA	A	True	2010-09-15	X-RAY DIFFRACTION		unresolved	SB203580
+3MPT	A	True	2010-07-07	X-RAY DIFFRACTION	12.716	g-_open	other_ATP_inhibitor
+3MVL	A	True	2010-10-13	X-RAY DIFFRACTION	13.059	g-_open	other_ATP_inhibitor
+3MVL	B	True	2010-10-13	X-RAY DIFFRACTION	12.601	eclipsed	other_ATP_inhibitor
+3MVM	A	True	2010-10-13	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3MVM	B	True	2010-10-13	X-RAY DIFFRACTION	5.427	g+_closed	other_ATP_inhibitor
+3MW1	A	True	2011-04-27	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3NEW	A	True	2010-12-01	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+3NNU	A	True	2010-09-15	X-RAY DIFFRACTION	13.345	g-_open	other_ATP_inhibitor
+3NNV	A	True	2010-09-15	X-RAY DIFFRACTION	13.622	g-_open	other_ATP_inhibitor
+3NNW	A	True	2010-09-15	X-RAY DIFFRACTION	13.329	g-_open	other_ATP_inhibitor
+3NNX	A	True	2010-09-15	X-RAY DIFFRACTION	13.052	g-_open	other_ATP_inhibitor
+3NWW	A	True	2010-09-08	X-RAY DIFFRACTION	13.058	g-_open	other_ATP_inhibitor
+3O8P	A	True	2010-09-01	X-RAY DIFFRACTION	12.165	g-_open	other_ATP_inhibitor
+3O8T	A	True	2010-11-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3O8U	A	True	2010-09-01	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3OBG	A	True	2010-08-25	X-RAY DIFFRACTION		unresolved	SB203580
+3OBJ	A	True	2010-08-25	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3OC1	A	True	2010-08-25	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3OCG	A	True	2010-11-17	X-RAY DIFFRACTION	12.304	g-_open	other_ATP_inhibitor
+3OD6	X	True	2011-01-12	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+3ODY	X	True	2011-01-12	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+3ODZ	X	True	2011-01-12	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+3OEF	X	True	2011-01-12	X-RAY DIFFRACTION	14.012	g-_open	apo_ATP_with_lipid_detergent_only
+3P4K	A	False	2011-01-05	X-RAY DIFFRACTION	4.124	g+_closed	apo_ATP_with_protein_peptide_partner
+3P5K	A	False	2011-11-02	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3P78	A	False	2011-10-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3P79	A	False	2011-10-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3P7A	A	False	2011-10-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3P7B	A	False	2011-10-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3P7C	A	False	2011-10-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3PG3	A	True	2011-11-02	X-RAY DIFFRACTION	8.524	g-_open	other_ATP_inhibitor
+3PY3	A	False	2011-03-16	X-RAY DIFFRACTION	12.401	g-_open	strict_apo
+3QUD	A	True	2012-04-11	X-RAY DIFFRACTION	12.279	g-_open	other_ATP_inhibitor
+3QUE	A	True	2012-01-18	X-RAY DIFFRACTION	12.099	g-_open	other_ATP_inhibitor
+3RIN	A	True	2012-02-29	X-RAY DIFFRACTION	9.738	g-_open	other_ATP_inhibitor
+3ROC	A	True	2011-06-15	X-RAY DIFFRACTION	12.192	g-_open	other_ATP_inhibitor
+3S3I	A	True	2012-04-04	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3S4Q	A	True	2012-02-01	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3TG1	A	False	2012-03-14	X-RAY DIFFRACTION	1.997	g+_closed	apo_ATP_with_protein_peptide_partner
+3U8W	A	True	2012-08-29	X-RAY DIFFRACTION	12.678	g-_open	other_ATP_inhibitor
+3UVP	A	True	2012-11-07	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3UVQ	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3UVR	A	True	2012-12-19	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+3ZS5	A	True	2012-07-04	X-RAY DIFFRACTION	0.384	g+_closed	SB203580
+3ZSG	A	True	2012-06-13	X-RAY DIFFRACTION	0.285	g+_closed	other_ATP_inhibitor
+3ZSH	A	True	2012-06-13	X-RAY DIFFRACTION	8.063	eclipsed	other_ATP_inhibitor
+3ZSI	A	True	2012-06-13	X-RAY DIFFRACTION	12.258	g-_open	other_ATP_inhibitor
+3ZYA	A	True	2011-12-28	X-RAY DIFFRACTION	9.52	g-_open	other_ATP_inhibitor
+4A9Y	A	True	2012-05-16	X-RAY DIFFRACTION	12.006	g-_open	other_ATP_inhibitor
+4AA0	A	True	2012-05-16	X-RAY DIFFRACTION	12.555	g-_open	other_ATP_inhibitor
+4AA4	A	True	2012-05-16	X-RAY DIFFRACTION	12.953	g-_open	other_ATP_inhibitor
+4AA5	A	True	2012-05-16	X-RAY DIFFRACTION	12.843	g-_open	other_ATP_inhibitor
+4AAC	A	True	2012-05-16	X-RAY DIFFRACTION	12.758	g-_open	other_ATP_inhibitor
+4DLI	A	True	2013-01-23	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+4DLJ	A	True	2013-01-23	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4E5A	X	True	2012-10-31	X-RAY DIFFRACTION	12.895	g-_open	strict_apo
+4E5B	A	True	2012-10-31	X-RAY DIFFRACTION		unresolved	strict_apo
+4E6A	A	True	2012-10-31	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+4E6C	A	True	2012-10-31	X-RAY DIFFRACTION	12.064	g-_open	apo_ATP_with_distal_allosteric_ligand
+4E8A	A	True	2012-10-31	X-RAY DIFFRACTION	10.07	trans	apo_ATP_with_distal_allosteric_ligand
+4EH2	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH3	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH4	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH5	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH6	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH7	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH8	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4EH9	A	True	2012-12-05	X-RAY DIFFRACTION		unresolved	allosteric_DFG_pocket_inhibitor
+4EHV	A	True	2012-12-05	X-RAY DIFFRACTION	11.94	g-_open	allosteric_DFG_pocket_inhibitor
+4EWQ	A	True	2012-06-27	X-RAY DIFFRACTION	3.147	g+_closed	other_ATP_inhibitor
+4F9W	A	True	2013-06-05	X-RAY DIFFRACTION	11.718	g-_open	other_ATP_inhibitor
+4F9Y	A	True	2013-06-05	X-RAY DIFFRACTION	12.415	g-_open	other_ATP_inhibitor
+4FA2	A	True	2013-06-05	X-RAY DIFFRACTION	12.472	g-_open	SB_series_other
+4GEO	A	True	2013-05-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_lipid_detergent_only
+4KA3	A	False	2013-06-26	X-RAY DIFFRACTION	4.512	g+_closed	apo_ATP_with_protein_peptide_partner
+4KIN	A	True	2013-06-12	X-RAY DIFFRACTION	13.121	g-_open	other_ATP_inhibitor
+4KIN	B	True	2013-06-12	X-RAY DIFFRACTION	13.214	g-_open	other_ATP_inhibitor
+4KIN	C	True	2013-06-12	X-RAY DIFFRACTION	13.352	g-_open	other_ATP_inhibitor
+4KIN	D	True	2013-06-12	X-RAY DIFFRACTION	9.861	g-_open	other_ATP_inhibitor
+4KIP	A	True	2013-06-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4KIP	B	True	2013-06-12	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+4KIQ	A	True	2013-06-12	X-RAY DIFFRACTION	13.318	g-_open	other_ATP_inhibitor
+4KIQ	B	True	2013-06-12	X-RAY DIFFRACTION	13.005	g-_open	other_ATP_inhibitor
+4KIQ	C	True	2013-06-12	X-RAY DIFFRACTION	13.168	g-_open	other_ATP_inhibitor
+4KIQ	D	True	2013-06-12	X-RAY DIFFRACTION	13.411	g-_open	other_ATP_inhibitor
+4L8M	A	True	2013-10-30	X-RAY DIFFRACTION	12.508	g-_open	other_ATP_inhibitor
+4LOO	A	False	2013-08-21	X-RAY DIFFRACTION	13.099	g-_open	SB_series_other
+4LOP	A	False	2013-08-21	X-RAY DIFFRACTION	12.586	g-_open	SB_series_other
+4LOP	B	False	2013-08-21	X-RAY DIFFRACTION	12.423	g-_open	SB_series_other
+4LOP	C	False	2013-08-21	X-RAY DIFFRACTION	12.492	g-_open	SB_series_other
+4LOP	D	False	2013-08-21	X-RAY DIFFRACTION	12.444	g-_open	SB_series_other
+4LOQ	A	False	2013-08-21	X-RAY DIFFRACTION	12.577	g-_open	SB_series_other
+4LOQ	B	False	2013-08-21	X-RAY DIFFRACTION	12.742	g-_open	SB_series_other
+4LOQ	C	False	2013-08-21	X-RAY DIFFRACTION	12.47	g-_open	SB_series_other
+4LOQ	D	False	2013-08-21	X-RAY DIFFRACTION	12.554	g-_open	SB_series_other
+4R3C	A	True	2015-02-25	X-RAY DIFFRACTION	11.737	g-_open	other_ATP_inhibitor
+4TYH	B	False	2015-07-22	X-RAY DIFFRACTION	10.193	g-_open	other_ATP_inhibitor
+4ZTH	A	True	2016-06-22	X-RAY DIFFRACTION	11.782	g-_open	other_ATP_inhibitor
+5ETA	B	True	2016-10-26	X-RAY DIFFRACTION	2.286	g+_closed	apo_ATP_with_protein_peptide_partner
+5ETA	A	True	2016-10-26	X-RAY DIFFRACTION	12.647	g-_open	apo_ATP_with_protein_peptide_partner
+5ETC	A	True	2016-01-20	X-RAY DIFFRACTION	12.406	trans	strict_apo
+5ETF	A	True	2016-10-26	X-RAY DIFFRACTION	1.33	g+_closed	apo_ATP_with_protein_peptide_partner
+5ETI	A	True	2016-01-20	X-RAY DIFFRACTION	9.89	g-_open	strict_apo
+5LAR	A	False	2016-07-06	X-RAY DIFFRACTION	9.391	g-_open	other_ATP_inhibitor
+5ML5	A	True	2017-04-05	X-RAY DIFFRACTION	0.693	g+_closed	other_ATP_inhibitor
+5MTX	A	True	2017-09-06	X-RAY DIFFRACTION	12.747	g-_open	other_ATP_inhibitor
+5MTY	A	True	2017-09-06	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5MZ3	A	True	2017-11-15	X-RAY DIFFRACTION	12.72	g-_open	other_ATP_inhibitor
+5N63	A	True	2017-09-20	X-RAY DIFFRACTION	2.842	g+_closed	apo_ATP_with_distal_allosteric_ligand
+5N64	A	True	2017-09-20	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5N65	A	True	2017-09-20	X-RAY DIFFRACTION	11.624	g-_open	other_ATP_inhibitor
+5N66	A	True	2017-09-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5N67	A	True	2017-09-20	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5N68	A	True	2017-09-20	X-RAY DIFFRACTION	11.628	g-_open	apo_ATP_with_distal_allosteric_ligand
+5NZZ	E	False	2018-05-30	X-RAY DIFFRACTION		unresolved	nucleotide
+5NZZ	F	False	2018-05-30	X-RAY DIFFRACTION		unresolved	nucleotide
+5NZZ	G	False	2018-05-30	X-RAY DIFFRACTION		unresolved	nucleotide
+5NZZ	H	False	2018-05-30	X-RAY DIFFRACTION		unresolved	nucleotide
+5O8U	A	True	2017-09-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5O8V	A	True	2017-09-06	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5O90	A	False	2018-01-31	X-RAY DIFFRACTION	13.432	g-_open	SB_series_other
+5OMG	A	True	2019-03-13	X-RAY DIFFRACTION	12.309	g-_open	other_ATP_inhibitor
+5OMH	A	True	2019-03-13	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R8U	A	False	2020-07-22	X-RAY DIFFRACTION	10.046	g-_open	other_ATP_inhibitor
+5R8V	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R8W	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R8X	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R8Y	A	False	2020-07-22	X-RAY DIFFRACTION	10.0	g-_open	other_ATP_inhibitor
+5R8Z	A	False	2020-07-22	X-RAY DIFFRACTION	10.124	g-_open	other_ATP_inhibitor
+5R90	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R91	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R92	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R93	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R94	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R95	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R96	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R97	A	False	2020-07-22	X-RAY DIFFRACTION	10.008	g-_open	other_ATP_inhibitor
+5R98	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R99	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9A	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9B	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9C	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9D	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9E	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9F	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9G	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9H	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9I	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9J	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9K	A	False	2020-07-22	X-RAY DIFFRACTION	9.835	g-_open	other_ATP_inhibitor
+5R9L	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9M	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9N	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9O	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9P	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9Q	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9R	A	False	2020-07-22	X-RAY DIFFRACTION	8.95	g-_open	other_ATP_inhibitor
+5R9S	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9T	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9U	A	False	2020-07-22	X-RAY DIFFRACTION	8.414	g-_open	other_ATP_inhibitor
+5R9V	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9W	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5R9X	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5R9Y	A	False	2020-07-22	X-RAY DIFFRACTION	8.494	g-_open	other_ATP_inhibitor
+5R9Z	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5RA0	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5RA1	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5RA2	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5RA3	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5RA4	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5RA5	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+5RA6	A	False	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5RA7	A	False	2020-07-22	X-RAY DIFFRACTION	9.96	g-_open	other_ATP_inhibitor
+5RA8	A	False	2020-07-22	X-RAY DIFFRACTION	10.003	g-_open	other_ATP_inhibitor
+5RA9	A	False	2020-07-22	X-RAY DIFFRACTION	9.925	g-_open	other_ATP_inhibitor
+5TBE	A	True	2017-04-19	X-RAY DIFFRACTION	12.69	g-_open	other_ATP_inhibitor
+5TCO	A	True	2017-04-19	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5UOJ	A	False	2017-02-22	X-RAY DIFFRACTION	11.04	g-_open	strict_apo
+5WJJ	A	True	2018-01-17	X-RAY DIFFRACTION	1.586	g+_closed	other_ATP_inhibitor
+5XYX	A	True	2018-01-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+5XYY	A	True	2018-01-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6ANL	A	True	2018-01-17	X-RAY DIFFRACTION	0.961	g+_closed	other_ATP_inhibitor
+6HWT	A	True	2019-04-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6HWU	A	True	2019-04-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6HWV	A	True	2019-04-17	X-RAY DIFFRACTION	0.63	g+_closed	other_ATP_inhibitor
+6M95	A	True	2019-04-17	X-RAY DIFFRACTION	9.684	g-_open	other_ATP_inhibitor
+6M9L	A	True	2019-04-17	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6OHD	A	True	2019-11-20	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6QDZ	A	True	2020-01-29	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6QE1	A	True	2020-01-29	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6QYX	A	True	2020-04-01	X-RAY DIFFRACTION	3.99	eclipsed	apo_ATP_with_lipid_detergent_only
+6SFI	A	True	2019-09-11	X-RAY DIFFRACTION	9.085	g-_open	other_ATP_inhibitor
+6SFJ	A	True	2019-09-11	X-RAY DIFFRACTION	9.904	g-_open	other_ATP_inhibitor
+6SFK	A	True	2019-09-11	X-RAY DIFFRACTION	12.443	g-_open	other_ATP_inhibitor
+6SFO	A	True	2019-09-11	X-RAY DIFFRACTION	9.197	g-_open	other_ATP_inhibitor
+6SO1	A	False	2019-10-02	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SO2	A	False	2019-10-02	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SO4	A	False	2019-09-11	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SOD	A	False	2019-10-02	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SOI	A	False	2019-10-02	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SOT	A	False	2019-10-02	X-RAY DIFFRACTION		unresolved	apo_ATP_with_distal_allosteric_ligand
+6SOU	A	False	2019-10-02	X-RAY DIFFRACTION	0.322	g+_closed	other_ATP_inhibitor
+6SOV	A	False	2019-10-02	X-RAY DIFFRACTION	13.6	g-_open	SB_series_other
+6SP9	A	False	2019-10-02	X-RAY DIFFRACTION	13.69	g-_open	SB_series_other
+6SPL	A	False	2019-10-02	X-RAY DIFFRACTION	13.347	g-_open	SB_series_other
+6TCA	B	True	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6TCA	D	True	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6TCA	F	True	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6TCA	H	True	2020-07-22	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+6Y4T	A	False	2020-03-04	X-RAY DIFFRACTION	9.58	g-_open	other_ATP_inhibitor
+6Y4U	A	False	2020-03-04	X-RAY DIFFRACTION	9.265	g-_open	other_ATP_inhibitor
+6Y4V	A	False	2020-03-04	X-RAY DIFFRACTION	9.456	g-_open	other_ATP_inhibitor
+6Y4W	A	False	2020-03-04	X-RAY DIFFRACTION	8.946	g-_open	other_ATP_inhibitor
+6Y4X	A	False	2020-03-04	X-RAY DIFFRACTION	8.705	g-_open	other_ATP_inhibitor
+6Y6V	A	False	2020-03-11	X-RAY DIFFRACTION	8.286	g-_open	other_ATP_inhibitor
+6Y7W	A	False	2020-03-11	X-RAY DIFFRACTION	13.416	g-_open	SB_series_other
+6Y7X	A	False	2020-03-11	X-RAY DIFFRACTION	13.481	g-_open	SB_series_other
+6Y7Y	A	False	2020-03-11	X-RAY DIFFRACTION	13.379	g-_open	SB_series_other
+6Y7Z	A	False	2020-03-11	X-RAY DIFFRACTION	13.382	g-_open	SB_series_other
+6Y80	A	False	2020-03-11	X-RAY DIFFRACTION	13.395	g-_open	SB_series_other
+6Y81	A	False	2020-03-11	X-RAY DIFFRACTION	13.567	g-_open	SB_series_other
+6Y82	A	False	2020-03-11	X-RAY DIFFRACTION	13.392	g-_open	SB_series_other
+6Y85	A	False	2020-03-11	X-RAY DIFFRACTION	13.321	g-_open	SB_series_other
+6Y8H	A	False	2020-03-11	X-RAY DIFFRACTION	13.403	g-_open	SB_series_other
+6YCU	A	False	2020-04-08	X-RAY DIFFRACTION	13.212	eclipsed	SB_series_other
+6YCW	A	False	2020-04-08	X-RAY DIFFRACTION	13.236	g-_open	SB_series_other
+6YJC	A	False	2020-07-15	X-RAY DIFFRACTION	9.379	g-_open	other_ATP_inhibitor
+6YK7	A	False	2020-04-15	X-RAY DIFFRACTION	9.954	g-_open	other_ATP_inhibitor
+6ZQS	A	True	2020-11-18	X-RAY DIFFRACTION	11.601	g-_open	other_ATP_inhibitor
+6ZWP	A	True	2020-08-12	X-RAY DIFFRACTION	9.695	g-_open	other_ATP_inhibitor
+6ZWR	A	False	2020-08-12	X-RAY DIFFRACTION	9.622	g-_open	other_ATP_inhibitor
+7BDO	A	False	2021-03-03	X-RAY DIFFRACTION	8.826	g-_open	other_ATP_inhibitor
+7BDQ	A	False	2021-03-03	X-RAY DIFFRACTION	8.918	g-_open	other_ATP_inhibitor
+7BE4	A	False	2021-03-03	X-RAY DIFFRACTION	8.849	g-_open	other_ATP_inhibitor
+7BE5	A	False	2021-03-03	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+7PVU	A	False	2023-05-17	X-RAY DIFFRACTION	11.611	g-_open	apo_ATP_with_protein_peptide_partner
+7PVU	B	False	2023-05-17	X-RAY DIFFRACTION	12.668	g-_open	other_ATP_inhibitor
+7Z6I	AAA	False	2023-06-14	X-RAY DIFFRACTION	3.269	g+_closed	other_ATP_inhibitor
+7Z9T	AAA	False	2023-06-14	X-RAY DIFFRACTION	13.735	g-_open	other_ATP_inhibitor
+7Z9T	BBB	False	2023-06-14	X-RAY DIFFRACTION	12.593	g-_open	other_ATP_inhibitor
+8A8M	A	True	2022-07-13	ELECTRON MICROSCOPY	14.487	g-_open	other_ATP_inhibitor
+8ACM	AAA	False	2023-11-29	X-RAY DIFFRACTION	2.867	g+_closed	SB203580
+8ACO	AAA	False	2023-11-29	X-RAY DIFFRACTION	2.968	g+_closed	SB203580
+8EFJ	A	False	2023-09-20	X-RAY DIFFRACTION	3.467	g+_closed	other_ATP_inhibitor
+8VMH	A	False	2025-01-15	X-RAY DIFFRACTION	12.242	g-_open	other_ATP_inhibitor
+8VMM	A	False	2025-01-15	X-RAY DIFFRACTION	12.414	g-_open	other_ATP_inhibitor
+8VT6	A	False	2025-01-29	X-RAY DIFFRACTION	3.452	g+_closed	other_ATP_inhibitor
+8VWM	A	False	2025-02-05	X-RAY DIFFRACTION	3.762	g+_closed	other_ATP_inhibitor
+8VXE	A	True	2024-05-08	X-RAY DIFFRACTION	12.238	g-_open	other_ATP_inhibitor
+8X3M	A	True	2024-11-20	X-RAY DIFFRACTION	1.13	g+_closed	apo_ATP_with_distal_allosteric_ligand
+8YD9	A	True	2025-02-26	X-RAY DIFFRACTION	1.758	g+_closed	allosteric_DFG_pocket_inhibitor
+8YP8	A	False	2025-03-19	X-RAY DIFFRACTION	13.583	g-_open	apo_ATP_with_protein_peptide_partner
+8YPE	A	False	2025-03-19	X-RAY DIFFRACTION	13.066	g-_open	apo_ATP_with_protein_peptide_partner
+8YPF	A	False	2025-03-19	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+9CJ1	A	True	2024-11-13	X-RAY DIFFRACTION	13.193	g-_open	other_ATP_inhibitor
+9CJ2	A	True	2024-11-13	X-RAY DIFFRACTION	13.313	g-_open	apo_ATP_with_protein_peptide_partner
+9CJ2	B	True	2024-11-13	X-RAY DIFFRACTION		unresolved	apo_ATP_with_protein_peptide_partner
+9CJ3	A	True	2024-11-13	X-RAY DIFFRACTION	13.712	g-_open	other_ATP_inhibitor
+9CJ4	A	True	2024-11-13	X-RAY DIFFRACTION	13.866	g-_open	other_ATP_inhibitor
+9CJ5	A	True	2024-11-13	X-RAY DIFFRACTION	13.316	g-_open	other_ATP_inhibitor
+9D6P	A	True	2026-02-11	X-RAY DIFFRACTION	10.167	g-_open	other_ATP_inhibitor
+9D75	A	True	2025-09-24	X-RAY DIFFRACTION	2.424	g+_closed	other_ATP_inhibitor
+9D7N	A	True	2025-09-24	X-RAY DIFFRACTION	2.543	g+_closed	other_ATP_inhibitor
+9D8G	A	True	2026-02-11	X-RAY DIFFRACTION	12.708	g-_open	other_ATP_inhibitor
+9MHB	A	True	2025-01-01	X-RAY DIFFRACTION	11.73	g-_open	other_ATP_inhibitor
+9NYT	A	True	2025-04-16	X-RAY DIFFRACTION	3.923	g+_closed	other_ATP_inhibitor
+9O4L	A	True	2025-04-30	X-RAY DIFFRACTION	2.798	g+_closed	other_ATP_inhibitor
+9Q5B	A	True	2025-09-17	X-RAY DIFFRACTION	3.63	g+_closed	other_ATP_inhibitor
+9R25	A	True	2026-05-06	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+9R27	A	True	2026-05-06	X-RAY DIFFRACTION		unresolved	other_ATP_inhibitor
+9Y8B	A	True	2025-09-24	X-RAY DIFFRACTION	12.766	g-_open	other_ATP_inhibitor
+9YLH	A	True	2025-11-19	X-RAY DIFFRACTION	3.524	g+_closed	other_ATP_inhibitor
+9YTY	A	True	2025-11-05	X-RAY DIFFRACTION	2.953	g+_closed	other_ATP_inhibitor
+9Z3L	A	True	2026-11-11	X-RAY DIFFRACTION	10.413	g-_open	other_ATP_inhibitor
+9Z3L	B	True	2026-11-11	X-RAY DIFFRACTION	10.243	g-_open	other_ATP_inhibitor
+9Z3L	C	True	2026-11-11	X-RAY DIFFRACTION	10.181	g-_open	other_ATP_inhibitor
+9Z3L	D	True	2026-11-11	X-RAY DIFFRACTION	10.159	g-_open	other_ATP_inhibitor
+9Z3M	A	True	2026-11-11	X-RAY DIFFRACTION	10.546	g-_open	other_ATP_inhibitor
+9Z3M	B	True	2026-11-11	X-RAY DIFFRACTION	10.66	g-_open	other_ATP_inhibitor
+9Z3M	C	True	2026-11-11	X-RAY DIFFRACTION	10.61	g-_open	other_ATP_inhibitor
+9Z3M	D	True	2026-11-11	X-RAY DIFFRACTION	10.406	g-_open	other_ATP_inhibitor
+9Z3N	A	True	2026-11-11	X-RAY DIFFRACTION	9.953	g-_open	other_ATP_inhibitor
+9Z3N	B	True	2026-11-11	X-RAY DIFFRACTION	9.746	g-_open	other_ATP_inhibitor
+9Z3N	C	True	2026-11-11	X-RAY DIFFRACTION	9.727	g-_open	other_ATP_inhibitor
+9Z3N	D	True	2026-11-11	X-RAY DIFFRACTION	9.639	g-_open	other_ATP_inhibitor
+9Z3O	A	True	2026-11-11	X-RAY DIFFRACTION	10.247	g-_open	other_ATP_inhibitor
+9Z3O	B	True	2026-11-11	X-RAY DIFFRACTION	10.589	g-_open	other_ATP_inhibitor

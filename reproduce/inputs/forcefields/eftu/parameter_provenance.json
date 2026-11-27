@@ -1,0 +1,652 @@
+{
+  "version": 2,
+  "validation_status": "not_yet_validated_provisional",
+  "evidence_summary": "Provisional composite parameters built from installed AmberTools (sqm AM1-BCC, parm10.dat, frcmod.ff14SB, gaff-2.11, terminal_monophosphate.lib) and OpenMM amber14/protein.ff14SB.xml + RNA.OL3.xml + tip3p.xml. Verified for deterministic topology completeness, zero heavy-atom drift, and integral net charges, but NOT ab-initio QM/RESP or explicit-solvent thermodynamically validated.",
+  "unavailable_rigorous_parameter_work": [
+    "Ab-initio HF/6-31G* (or B3LYP/def2-TZVP) multi-conformer ESP generation and two-stage RESP charge fitting for 3'-O-L-phenylalanyl-adenosine (requires Gaussian g16 or Psi4, not installed).",
+    "QM relaxed torsional potential energy surface scans around the 3'-aminoacyl-tRNA ester C3'-O3'-C-CA and O3'-C-CA-N dihedrals.",
+    "Multi-conformer ab-initio RESP fitting and polyene/pyrone torsional refinement for aurodox (MAU), which uses single-conformer GAFF-2.11 + AM1-BCC.",
+    "Chelated Mg2+-polyphosphate QM/MM or specialized divalent-ion polarizable/NBFIX parameterization for GDP(3-)/GNP(4-) beyond point-charge TIP3P Mg2+ + GAFF-2.11.",
+    "Explicit-solvent PME free-energy perturbation or umbrella-sampling validation of cofactor/tRNA binding and conformational landscapes."
+  ],
+  "forcefields": {
+    "protein": "amber14/protein.ff14SB.xml (via amber14-all.xml)",
+    "rna": "amber14/RNA.OL3.xml (via amber14-all.xml) + rna_5p_monophosphate.xml (provisional OHE/terminal_monophosphate.lib 5'-OP3/HOP3 cap)",
+    "ions": "amber14/tip3p.xml (MG2+ point-charge nonbonded parameters)",
+    "small_molecules": "gaff-2.11 with single-point AM1-BCC partial charges (ligand_ff_cache.json; provisional)",
+    "aminoacyl_trna_ester": "phe_trna_ester.xml (A3_PHE_NH3/A3_PHE_NH2 with capped-fragment AM1-BCC charges + Lagrange neutrality + parm10.dat C-OS ester terms; provisional)"
+  },
+  "files": {
+    "rna_5p_monophosphate_xml": {
+      "path": "rna_5p_monophosphate.xml",
+      "sha256": "20e524faa2a258ff96aa1d2be5d8ecc20a1be389917f5b83ba7b170f2c1b78db",
+      "validation_status": "not_yet_validated_provisional"
+    },
+    "phe_trna_ester_xml": {
+      "path": "phe_trna_ester.xml",
+      "sha256": "d695e8cfc915b94278f138dd56b70174c7df3d41e979b95582c65f470a8e864a",
+      "validation_status": "not_yet_validated_provisional"
+    },
+    "ligand_ff_cache_json": {
+      "path": "ligand_ff_cache.json",
+      "sha256": "7099ee11fdcaa1ea3db5d74994fc4e04a800f5e67ca19b97bfcf493ba6ee4b95",
+      "validation_status": "not_yet_validated_provisional"
+    }
+  },
+  "ligands": {
+    "GDP_physiological_q-3": {
+      "ccd_name": "GDP",
+      "deprotonated_atoms": [
+        "O2B",
+        "O3B",
+        "O2A"
+      ],
+      "net_formal_charge": -3,
+      "n_heavy_atoms": 28,
+      "n_total_atoms": 40,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O-])[O][P](=[O])([O-])[O-]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "physiological",
+      "charge_sha256": "376e01705176f0da7a80ab94f7ca8f4914063742e40aa0d4234fff57229c23a1",
+      "ffxml_sha256": "e646513653280fcf2fe3063470a5a8241da891df3aca7d469862bb5dc3e19624"
+    },
+    "GDP_monoprotonated_q-2": {
+      "ccd_name": "GDP",
+      "deprotonated_atoms": [
+        "O2B",
+        "O2A"
+      ],
+      "net_formal_charge": -2,
+      "n_heavy_atoms": 28,
+      "n_total_atoms": 41,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O-])[O][P@](=[O])([O-])[O][H]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "monoprotonated",
+      "charge_sha256": "fabdea3ce634ee7638a50c0690d000370671922d09a4f9a1d8ec23aff5c6540b",
+      "ffxml_sha256": "f21c87112993d49fa8cb38dbd822e76722f89e90050a5dc007a2df9d0ea31e6b"
+    },
+    "GDP_cached_neutral_q0": {
+      "ccd_name": "GDP",
+      "deprotonated_atoms": [],
+      "net_formal_charge": 0,
+      "n_heavy_atoms": 28,
+      "n_total_atoms": 43,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O][H])[O][P](=[O])([O][H])[O][H]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "cached_neutral",
+      "charge_sha256": "413c477cf2a6d97368a8bd334779d469075140bc18d258e2ea050ac6782d7cc4",
+      "ffxml_sha256": "c2e9f6f535ee537e3a8599b5d0617e364f805f4926971a3dc30b7d0667251066"
+    },
+    "GNP_physiological_q-4": {
+      "ccd_name": "GNP",
+      "deprotonated_atoms": [
+        "O2G",
+        "O3G",
+        "O2B",
+        "O2A"
+      ],
+      "net_formal_charge": -4,
+      "n_heavy_atoms": 32,
+      "n_total_atoms": 45,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O-])[O][P@](=[O])([O-])[N]([H])[P](=[O])([O-])[O-]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "physiological",
+      "charge_sha256": "14aefc9b908e25f35f66b9d081d6b568669b4a9c0a5b6dddc1b2e12369db97d6",
+      "ffxml_sha256": "a8409631087a2f58c809de1c4ef0a2e312bbf0c7ead2b3aa1007946a53403345"
+    },
+    "GNP_monoprotonated_q-3": {
+      "ccd_name": "GNP",
+      "deprotonated_atoms": [
+        "O2G",
+        "O2B",
+        "O2A"
+      ],
+      "net_formal_charge": -3,
+      "n_heavy_atoms": 32,
+      "n_total_atoms": 46,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O-])[O][P@](=[O])([O-])[N]([H])[P@@](=[O])([O-])[O][H]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "monoprotonated",
+      "charge_sha256": "ab39b8225ae120d28cc04b72f678a52ac4d25bd43bf4936a9d9bd83a7426e487",
+      "ffxml_sha256": "5293c02b010e45d05ed457a228bd907a33be9ee12c6aca5e54f0d4971f39b600"
+    },
+    "GNP_cached_neutral_q0": {
+      "ccd_name": "GNP",
+      "deprotonated_atoms": [],
+      "net_formal_charge": 0,
+      "n_heavy_atoms": 32,
+      "n_total_atoms": 49,
+      "smiles": "[H][O][C@@]1([H])[C@@]([H])([O][H])[C@]([H])([N]2[C]([H])=[N][C]3=[C]2[N]=[C]([N]([H])[H])[N]([H])[C]3=[O])[O][C@]1([H])[C]([H])([H])[O][P@](=[O])([O][H])[O][P@](=[O])([O][H])[N]([H])[P](=[O])([O][H])[O][H]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "cached_neutral",
+      "charge_sha256": "0f09ea664349279dc4f8b6967407a8b22eaded1082b5d7466728d319b0c247e5",
+      "ffxml_sha256": "d57f0ab68d15f9e239e42c6f440eb54ec39cc95a39bd91c3f8d37148e0612903"
+    },
+    "MAU_neutral_q0": {
+      "ccd_name": "MAU",
+      "deprotonated_atoms": [],
+      "net_formal_charge": 0,
+      "n_heavy_atoms": 58,
+      "n_total_atoms": 120,
+      "smiles": "[H][O][C]1=[C]([C](=[O])/[C](=[C]([H])/[C]([H])=[C]([H])/[C]([H])=[C](\\[H])[C@@]2([H])[O][C@@]([H])([C@]([H])([C]([H])([H])[H])[C@]([H])([O][C]([H])([H])[H])/[C](=[C]([H])/[C]([H])=[C](\\[H])[C]([H])([H])[N]([H])[C](=[O])[C@@]([H])([C]([H])([H])[C]([H])([H])[H])[C@@]3([O][H])[O][C@@]([H])(/[C]([H])=[C]([H])/[C]([H])=[C](/[H])[C]([H])([H])[H])[C]([C]([H])([H])[H])([C]([H])([H])[H])[C@@]([H])([O][H])[C@@]3([H])[O][H])[C]([H])([H])[H])[C@@]([H])([O][H])[C@@]2([H])[O][H])[C]([H])([H])[H])[C](=[O])[N]([C]([H])([H])[H])[C]([H])=[C]1[H]",
+      "validation_status": "not_yet_validated_provisional",
+      "nucleotide_state": "default",
+      "charge_sha256": "41642085d9b08b073a52010d3e4830bf3e8af908eaecb05c2596f0dcffdc3ec3",
+      "ffxml_sha256": "0f2709b02f21835dcf7ca7fac5a3846e86aa845785b32c2c142fd286ced50f58"
+    }
+  },
+  "phe_trna_ester": {
+    "validation_status": "not_yet_validated_provisional",
+    "a3_est_net_charge": -0.6919,
+    "phe_est_nh3_net_charge": 1.0,
+    "phe_est_nh2_net_charge": 0.0,
+    "a3_phe_nh3_total_charge": 0.3081,
+    "a3_phe_nh2_total_charge": -0.6919,
+    "nh3_lagrange_neutrality": {
+      "target_net_charge": 0.3081,
+      "raw_composite_charge_before_lagrange": 0.1579,
+      "lagrange_offset_per_junction_atom": 0.013655,
+      "junction_atoms_adjusted": [
+        "C3'",
+        "H3'",
+        "O3'",
+        "PHE_C",
+        "PHE_O",
+        "PHE_CA",
+        "PHE_HA",
+        "PHE_N",
+        "PHE_H1",
+        "PHE_H2",
+        "PHE_H3"
+      ],
+      "final_net_charge": 0.3081
+    },
+    "nh2_lagrange_neutrality": {
+      "target_net_charge": -0.6919,
+      "raw_composite_charge_before_lagrange": -0.7981,
+      "lagrange_offset_per_junction_atom": 0.01062,
+      "junction_atoms_adjusted": [
+        "C3'",
+        "H3'",
+        "O3'",
+        "PHE_C",
+        "PHE_O",
+        "PHE_CA",
+        "PHE_HA",
+        "PHE_N",
+        "PHE_H1",
+        "PHE_H2"
+      ],
+      "final_net_charge": -0.6919
+    },
+    "capped_fragment_nh3_am1bcc": {
+      "smiles": "CO[C@H]1O[C@H](CO)[C@@H](OC(=O)[C@H](Cc2ccccc2)[NH3+])[C@H]1O",
+      "net_charge": 1,
+      "atoms": [
+        {
+          "name": "C1",
+          "gaff_type": "c3",
+          "charge": 0.1057
+        },
+        {
+          "name": "O1",
+          "gaff_type": "os",
+          "charge": -0.3886
+        },
+        {
+          "name": "C2",
+          "gaff_type": "c3",
+          "charge": 0.2959
+        },
+        {
+          "name": "O2",
+          "gaff_type": "os",
+          "charge": -0.3736
+        },
+        {
+          "name": "C3",
+          "gaff_type": "c3",
+          "charge": 0.1081
+        },
+        {
+          "name": "C4",
+          "gaff_type": "c3",
+          "charge": 0.1284
+        },
+        {
+          "name": "O3",
+          "gaff_type": "oh",
+          "charge": -0.5588
+        },
+        {
+          "name": "C5",
+          "gaff_type": "c3",
+          "charge": 0.1281
+        },
+        {
+          "name": "O4",
+          "gaff_type": "os",
+          "charge": -0.3849
+        },
+        {
+          "name": "C6",
+          "gaff_type": "c",
+          "charge": 0.6291
+        },
+        {
+          "name": "O5",
+          "gaff_type": "o",
+          "charge": -0.532
+        },
+        {
+          "name": "C7",
+          "gaff_type": "c3",
+          "charge": 0.0765
+        },
+        {
+          "name": "C8",
+          "gaff_type": "c3",
+          "charge": -0.0451
+        },
+        {
+          "name": "C9",
+          "gaff_type": "ca",
+          "charge": -0.1543
+        },
+        {
+          "name": "C10",
+          "gaff_type": "ca",
+          "charge": -0.125
+        },
+        {
+          "name": "C11",
+          "gaff_type": "ca",
+          "charge": -0.1075
+        },
+        {
+          "name": "C12",
+          "gaff_type": "ca",
+          "charge": -0.091
+        },
+        {
+          "name": "C13",
+          "gaff_type": "ca",
+          "charge": -0.1075
+        },
+        {
+          "name": "C14",
+          "gaff_type": "ca",
+          "charge": -0.125
+        },
+        {
+          "name": "N1",
+          "gaff_type": "n4",
+          "charge": -0.8336
+        },
+        {
+          "name": "C15",
+          "gaff_type": "c3",
+          "charge": 0.0881
+        },
+        {
+          "name": "O6",
+          "gaff_type": "oh",
+          "charge": -0.5778
+        },
+        {
+          "name": "H1",
+          "gaff_type": "h1",
+          "charge": 0.0477
+        },
+        {
+          "name": "H2",
+          "gaff_type": "h1",
+          "charge": 0.0477
+        },
+        {
+          "name": "H3",
+          "gaff_type": "h1",
+          "charge": 0.0477
+        },
+        {
+          "name": "H4",
+          "gaff_type": "h2",
+          "charge": 0.0537
+        },
+        {
+          "name": "H5",
+          "gaff_type": "h1",
+          "charge": 0.0787
+        },
+        {
+          "name": "H6",
+          "gaff_type": "h1",
+          "charge": 0.0472
+        },
+        {
+          "name": "H7",
+          "gaff_type": "h1",
+          "charge": 0.0472
+        },
+        {
+          "name": "H8",
+          "gaff_type": "ho",
+          "charge": 0.407
+        },
+        {
+          "name": "H9",
+          "gaff_type": "h1",
+          "charge": 0.0827
+        },
+        {
+          "name": "H10",
+          "gaff_type": "hx",
+          "charge": 0.1367
+        },
+        {
+          "name": "H11",
+          "gaff_type": "hc",
+          "charge": 0.0982
+        },
+        {
+          "name": "H12",
+          "gaff_type": "hc",
+          "charge": 0.0982
+        },
+        {
+          "name": "H13",
+          "gaff_type": "ha",
+          "charge": 0.1265
+        },
+        {
+          "name": "H14",
+          "gaff_type": "ha",
+          "charge": 0.1535
+        },
+        {
+          "name": "H15",
+          "gaff_type": "ha",
+          "charge": 0.157
+        },
+        {
+          "name": "H16",
+          "gaff_type": "ha",
+          "charge": 0.1535
+        },
+        {
+          "name": "H17",
+          "gaff_type": "ha",
+          "charge": 0.1265
+        },
+        {
+          "name": "H18",
+          "gaff_type": "hn",
+          "charge": 0.4788
+        },
+        {
+          "name": "H19",
+          "gaff_type": "hn",
+          "charge": 0.4788
+        },
+        {
+          "name": "H20",
+          "gaff_type": "hn",
+          "charge": 0.4788
+        },
+        {
+          "name": "H21",
+          "gaff_type": "h1",
+          "charge": 0.0707
+        },
+        {
+          "name": "H22",
+          "gaff_type": "ho",
+          "charge": 0.431
+        }
+      ]
+    },
+    "capped_fragment_nh2_am1bcc": {
+      "smiles": "CO[C@H]1O[C@H](CO)[C@@H](OC(=O)[C@H](Cc2ccccc2)N)[C@H]1O",
+      "net_charge": 0,
+      "atoms": [
+        {
+          "name": "C1",
+          "gaff_type": "c3",
+          "charge": 0.1107
+        },
+        {
+          "name": "O1",
+          "gaff_type": "os",
+          "charge": -0.3856
+        },
+        {
+          "name": "C2",
+          "gaff_type": "c3",
+          "charge": 0.2799
+        },
+        {
+          "name": "O2",
+          "gaff_type": "os",
+          "charge": -0.4056
+        },
+        {
+          "name": "C3",
+          "gaff_type": "c3",
+          "charge": 0.1421
+        },
+        {
+          "name": "C4",
+          "gaff_type": "c3",
+          "charge": 0.1284
+        },
+        {
+          "name": "O3",
+          "gaff_type": "oh",
+          "charge": -0.5938
+        },
+        {
+          "name": "C5",
+          "gaff_type": "c3",
+          "charge": 0.0911
+        },
+        {
+          "name": "O4",
+          "gaff_type": "os",
+          "charge": -0.4319
+        },
+        {
+          "name": "C6",
+          "gaff_type": "c",
+          "charge": 0.6031
+        },
+        {
+          "name": "O5",
+          "gaff_type": "o",
+          "charge": -0.552
+        },
+        {
+          "name": "C7",
+          "gaff_type": "c3",
+          "charge": 0.1355
+        },
+        {
+          "name": "C8",
+          "gaff_type": "c3",
+          "charge": -0.0221
+        },
+        {
+          "name": "C9",
+          "gaff_type": "ca",
+          "charge": -0.0733
+        },
+        {
+          "name": "C10",
+          "gaff_type": "ca",
+          "charge": -0.115
+        },
+        {
+          "name": "C11",
+          "gaff_type": "ca",
+          "charge": -0.1285
+        },
+        {
+          "name": "C12",
+          "gaff_type": "ca",
+          "charge": -0.127
+        },
+        {
+          "name": "C13",
+          "gaff_type": "ca",
+          "charge": -0.1285
+        },
+        {
+          "name": "C14",
+          "gaff_type": "ca",
+          "charge": -0.115
+        },
+        {
+          "name": "N1",
+          "gaff_type": "n3",
+          "charge": -0.8698
+        },
+        {
+          "name": "C15",
+          "gaff_type": "c3",
+          "charge": 0.1021
+        },
+        {
+          "name": "O6",
+          "gaff_type": "oh",
+          "charge": -0.5678
+        },
+        {
+          "name": "H1",
+          "gaff_type": "h1",
+          "charge": 0.038033
+        },
+        {
+          "name": "H2",
+          "gaff_type": "h1",
+          "charge": 0.038033
+        },
+        {
+          "name": "H3",
+          "gaff_type": "h1",
+          "charge": 0.038033
+        },
+        {
+          "name": "H4",
+          "gaff_type": "h2",
+          "charge": 0.0607
+        },
+        {
+          "name": "H5",
+          "gaff_type": "h1",
+          "charge": 0.0667
+        },
+        {
+          "name": "H6",
+          "gaff_type": "h1",
+          "charge": 0.0322
+        },
+        {
+          "name": "H7",
+          "gaff_type": "h1",
+          "charge": 0.0322
+        },
+        {
+          "name": "H8",
+          "gaff_type": "ho",
+          "charge": 0.41
+        },
+        {
+          "name": "H9",
+          "gaff_type": "h1",
+          "charge": 0.0927
+        },
+        {
+          "name": "H10",
+          "gaff_type": "h1",
+          "charge": 0.0917
+        },
+        {
+          "name": "H11",
+          "gaff_type": "hc",
+          "charge": 0.0592
+        },
+        {
+          "name": "H12",
+          "gaff_type": "hc",
+          "charge": 0.0592
+        },
+        {
+          "name": "H13",
+          "gaff_type": "ha",
+          "charge": 0.129
+        },
+        {
+          "name": "H14",
+          "gaff_type": "ha",
+          "charge": 0.1305
+        },
+        {
+          "name": "H15",
+          "gaff_type": "ha",
+          "charge": 0.129
+        },
+        {
+          "name": "H16",
+          "gaff_type": "ha",
+          "charge": 0.1305
+        },
+        {
+          "name": "H17",
+          "gaff_type": "ha",
+          "charge": 0.129
+        },
+        {
+          "name": "H18",
+          "gaff_type": "hn",
+          "charge": 0.3618
+        },
+        {
+          "name": "H19",
+          "gaff_type": "hn",
+          "charge": 0.3618
+        },
+        {
+          "name": "H20",
+          "gaff_type": "h1",
+          "charge": 0.1137
+        },
+        {
+          "name": "H21",
+          "gaff_type": "ho",
+          "charge": 0.417
+        }
+      ]
+    },
+    "bonded_terms_source": "AmberTools parm10.dat (Junmei et al., 1999) + frcmod.ff14SB + gaff2.dat",
+    "neutral_nh2_alpha_angle_term": {
+      "classes": [
+        "H1",
+        "CX",
+        "N3"
+      ],
+      "atoms_in_a3_phe_nh2": [
+        "PHE_HA",
+        "PHE_CA",
+        "PHE_N"
+      ],
+      "theta0_deg": 109.5,
+      "theta0_rad": 1.911135530933791,
+      "k_kcal_mol_rad2": 50.0,
+      "k_kj_mol_rad2": 418.4,
+      "reference": "AmberTools parm10.dat H1-CT-NT (neutral amines, 50.0 kcal/mol/rad^2, 109.50 deg) and frcmod.ff14SB / protein.ff14SB.xml HP-CX-N3 & H1-CX-N (50.0 kcal/mol/rad^2, 109.50 deg)"
+    },
+    "charge_derivation": "Composite AMBER RNA.OL3 (A) base/5'-sugar charges + capped-fragment AM1-BCC (sqm) on 3'-O-L-phenylalanyl-ribose for C3'/H3'/O3' and entire Phe moiety with uniform Lagrange charge-neutrality constraint across the ester/alpha-amine junction",
+    "ab_initio_hf_631gs_resp_available": false,
+    "qm_ester_torsion_scan_available": false,
+    "ab_initio_missing_prerequisite": "Gaussian (g16) or Psi4 for HF/6-31G* multi-conformer ESP generation and RESP fitting plus QM dihedral scans on 3'-O-L-phenylalanyl-adenosine"
+  }
+}

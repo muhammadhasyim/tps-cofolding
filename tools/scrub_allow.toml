@@ -1,0 +1,17 @@
+# Findings of tools/check_public_tree.py that are accepted, each with its reason.
+
+# The data index lists every file a reader fetches, one line per file (about 12,000), and the record of the upload
+# of release v1 is one row per uploaded file; both are text and exceed the 1 MB limit meant for binaries.
+[[allow]]
+rule = "large"
+path = "reproduce/data/index.jsonl"
+
+[[allow]]
+rule = "large"
+path = "reproduce/data/release_v1.tsv"
+
+# The lock file names every package by its version and build, and four-part versions (eigen-abi 5.0.1.80, the CUDA
+# libraries 12.9.2.10) have the shape of an IPv4 address.
+[[allow]]
+rule = "ipv4"
+path = "pixi.lock"

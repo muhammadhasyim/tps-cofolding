@@ -1,0 +1,48 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below and the software."
+title: "tps-cofolding: transition path sampling with OPES biases and score-tempered replica exchange on the Boltz-2 co-folding model"
+type: software
+license: MIT
+repository-code: "https://github.com/muhammadhasyim/tps-cofolding"
+authors:
+  - family-names: Hasyim
+    given-names: Muhammad R.
+    affiliation: "The Simons Center for Computational Physical Chemistry, New York University"
+keywords:
+  - transition path sampling
+  - co-folding
+  - enhanced sampling
+  - OPES
+  - replica exchange
+  - diffusion models
+preferred-citation:
+  type: article
+  title: "What Do Co-Folding Models Learn? Insights from Enhanced Transition Path Sampling"
+  authors:
+    - family-names: Hasyim
+      given-names: Muhammad R.
+      affiliation: "The Simons Center for Computational Physical Chemistry, New York University"
+  year: 2026
+  identifiers:
+    - type: other
+      value: "arXiv:2611.30062"
+  url: "https://arxiv.org/abs/2611.30062"
+  repository-code: "https://github.com/muhammadhasyim/tps-cofolding"
+references:
+  - type: software
+    title: "pubchem-align3d"
+    authors:
+      - name: "National Center for Biotechnology Information, PubChem"
+    url: "https://github.com/ncbi/pubchem-align3d"
+    notes: "Ported in src/tps_cofolding/cvs/sucos/rdkit_exact/pubchem_shape.py; public domain, the authors ask to be cited."
+  - type: article
+    title: "PubChem3D: a new resource for scientists"
+    authors:
+      - family-names: Bolton
+        given-names: Evan E.
+      - name: "and others"
+    journal: "Journal of Cheminformatics"
+    volume: 3
+    start: 32
+    year: 2011
+    doi: "10.1186/1758-2946-3-32"

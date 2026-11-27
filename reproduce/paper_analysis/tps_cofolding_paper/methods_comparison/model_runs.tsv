@@ -1,0 +1,39 @@
+# The runs of the Gaussian model of the shooting move behind the figures on the kinetics of coverage and on the
+# error of the walk. Every run starts from the defaults of tps_cofolding.analysis.settings.WalkModelSettings;
+# `changes` lists the fields set otherwise as name=value pairs separated by semicolons (- for none).
+#
+#   analysis   coverage       coverage and heights over rounds from draws of the unbiased model
+#              first_passage  the two sides of the occupation identity at stationarity (12,000 rounds, 4,000 left out)
+#              levels         first-passage time of the height to a level against the closed form
+#              memory         the memory time, four ways
+#              capture        the first-passage time to a cell from local step statistics
+#   name       the name the run has in the product file (coverage, levels), or its position in it
+analysis	name	changes
+coverage	edm_d2	-
+coverage	single_d2	mode=single
+coverage	edm_d1	dimensions=1;n_cells=400
+coverage	edm_d3	dimensions=3;n_cells=20000
+coverage	edm_d2_v1	data_variance=1.0
+coverage	edm_d2_v25	data_variance=25.0
+coverage	edm_d2_gamma30_dE100	biasfactor=30.0;barrier=100.0
+coverage	edm_d2_dE100	barrier=100.0
+first_passage	0	rounds=12000
+first_passage	1	rounds=12000;seed=1
+first_passage	2	rounds=12000;cell_width=0.25
+first_passage	3	rounds=12000;cell_width=1.0
+first_passage	4	rounds=12000;biasfactor=30.0
+first_passage	5	rounds=12000;barrier=100.0
+first_passage	6	rounds=12000;domain_height=6.0
+levels	gamma10_nocap	rounds=16000;burn=6000;barrier=100.0
+levels	gamma10_cap16	rounds=12000
+levels	gamma5_nocap	rounds=12000;biasfactor=5.0;barrier=100.0
+memory	0	rounds=12000
+memory	1	rounds=12000;cell_width=0.25
+memory	2	rounds=16000;burn=6000;barrier=100.0
+memory	3	rounds=12000;biasfactor=5.0;barrier=100.0
+capture	0	rounds=12000
+capture	1	rounds=12000;cell_width=0.25
+capture	2	rounds=12000;cell_width=1.0
+capture	3	rounds=12000;domain_height=6.0
+capture	4	rounds=12000;biasfactor=30.0
+capture	5	rounds=16000;burn=6000;barrier=100.0

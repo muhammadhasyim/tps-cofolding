@@ -1,0 +1,239 @@
+{
+ "burnin": {
+  "cut_round": 25,
+  "fraction": 0.4,
+  "last_round": 40
+ },
+ "ensemble_paper": {
+  "burnin": 0.4,
+  "epoch_rounds": [
+   2,
+   6,
+   10,
+   14,
+   18,
+   22,
+   26,
+   30,
+   34,
+   38
+  ],
+  "estimator": "mbar",
+  "frozen_all_kept": false,
+  "last_deposit_round": 40,
+  "mbar": {
+   "converged": false,
+   "ess_over_n": 0.19399110178203444,
+   "f_k": [
+    0.0,
+    1.5139,
+    2.7083,
+    3.7565,
+    4.6495,
+    5.025
+   ],
+   "grad": 5.493231647335506e-09,
+   "n_k": [
+    24,
+    24,
+    24,
+    24,
+    24,
+    24
+   ],
+   "states": [
+    "epoch 4 [17..] @ round 18",
+    "epoch 5 [21..] @ round 22",
+    "epoch 6 [25..] @ round 26",
+    "epoch 7 [29..] @ round 30",
+    "epoch 8 [33..] @ round 34",
+    "epoch 9 [37..] @ round 38"
+   ]
+  },
+  "n": 144,
+  "n_epochs": 10,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "replay_check": {
+   "atol_kbt": 0.0001,
+   "journal_max_abs_err_kbt": 0.0,
+   "journal_worst_step": 1,
+   "live_bank_max_abs_err_kbt": 0.0,
+   "live_bank_n_points": 240,
+   "n_checked": 240,
+   "n_records": 240,
+   "snapshot_samples_max_abs_err_kbt": 0.0,
+   "snapshot_samples_n": 60
+  }
+ },
+ "ensemble_snis": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": false,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "method": "opes_explore",
+ "name": "opes_explore",
+ "page": {
+  "bias_timing_used": "pre",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.11756650597031065,
+  "estimator_note": null,
+  "estimator_used": "snis",
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_mbar": {
+  "bias_timing_used": "pre",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.19399110178203444,
+  "estimator_used": "mbar",
+  "mbar": {
+   "converged": false,
+   "epoch_rounds": [
+    2,
+    6,
+    10,
+    14,
+    18,
+    22,
+    26,
+    30,
+    34,
+    38
+   ],
+   "epoch_starts": [
+    1,
+    5,
+    9,
+    13,
+    17,
+    21,
+    25,
+    29,
+    33,
+    37
+   ],
+   "last_deposit_round": 40,
+   "live_bank": "state.pt",
+   "n_epochs": 10,
+   "replay_check": {
+    "atol_kbt": 0.0001,
+    "journal_max_abs_err_kbt": 0.0,
+    "journal_worst_step": 1,
+    "live_bank_max_abs_err_kbt": 0.0,
+    "live_bank_n_points": 240,
+    "n_checked": 240,
+    "n_records": 240,
+    "snapshot_samples_max_abs_err_kbt": 0.0,
+    "snapshot_samples_n": 60
+   },
+   "state_labels": [
+    "epoch 0 [1..] @ round 2",
+    "epoch 1 [5..] @ round 6",
+    "epoch 2 [9..] @ round 10",
+    "epoch 3 [13..] @ round 14",
+    "epoch 4 [17..] @ round 18",
+    "epoch 5 [21..] @ round 22",
+    "epoch 6 [25..] @ round 26",
+    "epoch 7 [29..] @ round 30",
+    "epoch 8 [33..] @ round 34",
+    "epoch 9 [37..] @ round 38",
+    "final bank (round 40)"
+   ],
+   "states": [
+    "epoch 4 [17..] @ round 18",
+    "epoch 5 [21..] @ round 22",
+    "epoch 6 [25..] @ round 26",
+    "epoch 7 [29..] @ round 30",
+    "epoch 8 [33..] @ round 34",
+    "epoch 9 [37..] @ round 38"
+   ]
+  },
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_post": {
+  "bias_timing_used": null,
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 0.14960860139309864,
+  "estimator_used": null,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "pre": {
+  "bias_timing_requested": "pre",
+  "bias_timing_used": "pre",
+  "n_frozen_kept": 0,
+  "n_no_journal_row": 0,
+  "n_replaced": 240,
+  "n_rows": 240,
+  "n_swapped_kept_post": 0,
+  "post_minus_pre_kbt": {
+   "max": 13.945832142386744,
+   "mean": 0.7757170668597851,
+   "median": 0.3461017842462537,
+   "min": -0.3566778247651031
+  }
+ },
+ "readers": {
+  "bias_scale_by_replica": {
+   "0": 1.0
+  },
+  "bias_sharing": "global",
+  "campaign_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "dump": "checkpoints/step_000000000040-*/all_replicas_cv_dump.json",
+  "kind": "opes",
+  "n_deposit_records": 240,
+  "n_multithermal_records": 0,
+  "n_rows": 240,
+  "spec": {
+   "burnin": 0.4,
+   "cv_x": "d01",
+   "cv_y": "d02",
+   "grid_x": [
+    0.0,
+    9.0
+   ],
+   "grid_y": [
+    0.0,
+    9.0
+   ],
+   "n_bins": 24,
+   "sigma": [
+    0.3,
+    0.3
+   ]
+  },
+  "state": "checkpoints/step_000000000040-*/rank_000/state.pt",
+  "stored_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "tempering_mode": "mw"
+ }
+}

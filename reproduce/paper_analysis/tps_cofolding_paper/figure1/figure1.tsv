@@ -1,0 +1,20 @@
+# What the sampling panels of the paper's first figure were computed from: the cells of one target and the grid
+# on its plane. Lengths are in the units the runs store (nanometres).
+#
+#   target           as in reproduce/index.yaml
+#   ladder_cell      the composite cell whose ladder is shown: replicas, exchange acceptance, the visited range,
+#                    and the landscape reweighted with MBAR over all its replicas
+#   bias_cell        the OPES cell whose bias is followed over rounds, and whose landscape gives the valley
+#   landscape_cells  the cells whose landscape is put on the grid with the weights of the paper
+#   visit_cells      the cells whose visited range is shown without weights
+#   grid_x, grid_y   edges of the grid along the two CVs of the plane, as first,last,number of edges
+#   bias_rounds      rounds at which the bias is shown; the last depositing round is added
+item	value
+target	eftu_cryptic
+ladder_cell	composite_explore
+bias_cell	opes_metad
+landscape_cells	iid,opes_metad
+visit_cells	iid,opes_metad,opes_explore,composite_explore
+grid_x	0.0,1.65,132
+grid_y	2.05,2.42,111
+bias_rounds	10,150,1500

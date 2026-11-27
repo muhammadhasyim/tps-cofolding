@@ -1,0 +1,534 @@
+{
+ "count exponents": {
+  "new_stored": 0.0
+ },
+ "count_dimensions (9 cases)": {
+  "new_stored": 0.0
+ },
+ "coverage_law": {
+  "new_stored": 0.0,
+  "old_new": 0.0
+ },
+ "error_curves (8 cells)": {
+  "new_stored": 0.0
+ },
+ "exponent_parts": {
+  "new_stored": 0.0,
+  "old_new": 0.0
+ },
+ "exponents": {
+  "new_stored": 0.0,
+  "old_new": 0.0
+ },
+ "filled_heights": {
+  "old_new": 0.0
+ },
+ "height_walk (5 cells)": {
+  "new_stored": 0.0
+ },
+ "memory_time (6 cells)": {
+  "new_stored": 4.2160519921759177e-16
+ },
+ "model capture": {
+  "new_stored": 0.0
+ },
+ "model coverage": {
+  "new_stored": 0.0
+ },
+ "model first_passage": {
+  "new_stored": 0.0
+ },
+ "model levels": {
+  "new_stored": 0.0
+ },
+ "model memory": {
+  "new_stored": 0.0
+ },
+ "occupation_walk (8 cells)": {
+  "new_stored": 0.0
+ },
+ "paper": {
+  "cost of a round in equivalent rounds, biased cells, x >= 30": {
+   "largest spread within a cell": 0.08074529871423164,
+   "paper": [
+    0.33,
+    0.63
+   ],
+   "paper spread": "within 9%",
+   "port": [
+    0.3291026877042822,
+    0.6253467406380028
+   ]
+  },
+  "coverage exponent against compute and against rounds, largest difference over the 38 cells": {
+   "paper": "within 0.01",
+   "port": 0.005927016958748532
+  },
+  "coverage law of independent generation, predicted over measured, median per target (five broad targets)": {
+   "paper": "within 3%",
+   "port": [
+    0.9914035336470486,
+    1.0332037000383325
+   ]
+  },
+  "coverage law of independent generation, predicted over measured, single points (five broad targets)": {
+   "paper": "the whole curve within 3%",
+   "port": [
+    0.9308920095140845,
+    1.054786574592353
+   ]
+  },
+  "error floor of the reference fitted to independent generation": {
+   "paper": [
+    0.03,
+    0.06
+   ],
+   "port": [
+    0.026381282574789545,
+    0.06239351137163946
+   ]
+  },
+  "exact exponent of the coverage law at 5e4 samples": {
+   "paper": [
+    0.13,
+    0.22
+   ],
+   "port": [
+    0.13028790731543347,
+    0.21676454223205338
+   ]
+  },
+  "exponent of the fitted error law over the fit window": {
+   "note": "the script behind the paper's values was not kept; the port fits the law to the points with x >= 30 and takes the least-squares slope of the fitted law over the same points",
+   "paper": [
+    -0.48,
+    -0.34
+   ],
+   "port": [
+    -0.4629723189747799,
+    -0.32428783516332693
+   ]
+  },
+  "fitted coverage exponent of independent generation (five broad targets)": {
+   "paper": [
+    0.15,
+    0.21
+   ],
+   "port": [
+    0.1487853684555802,
+    0.21250663376130183
+   ]
+  },
+  "fitted error exponent of independent generation (five broad targets)": {
+   "paper": [
+    -0.47,
+    -0.35
+   ],
+   "port": [
+    -0.46802565189729095,
+    -0.3533486025737398
+   ]
+  },
+  "free exponent of the biased medians over 30-300 equivalent rounds": {
+   "paper": 0.53,
+   "port": 0.5299946262308236
+  },
+  "front of the medians at 1,000 equivalent rounds": {
+   "paper": [
+    "iid",
+    "opes_metad",
+    "opes_explore"
+   ],
+   "port": [
+    "iid",
+    "opes_metad",
+    "opes_explore"
+   ]
+  },
+  "harmonic exponent d_s / [2 ln(N p_0)] at 5e4 samples": {
+   "paper": [
+    0.15,
+    0.19
+   ],
+   "port": [
+    0.1489528310506308,
+    0.18564680844725737
+   ]
+  },
+  "medians at 1,000 equivalent rounds (coverage, error)": {
+   "composite_explore": [
+    0.8066638370897582,
+    0.14667282550120014
+   ],
+   "composite_metad": [
+    0.5475019669442237,
+    0.10843016636299432
+   ],
+   "iid": [
+    0.2437229579659574,
+    0.06599203590059377
+   ],
+   "opes_explore": [
+    0.9048763473146371,
+    0.08773308751084433
+   ],
+   "opes_metad": [
+    0.7066328728913861,
+    0.07163890023261012
+   ]
+  }
+ },
+ "paper walks": {
+  "A2 of the closure over the variance across walkers": {
+   "paper": "0.84-1.05 for four cells, 1.45 for the fifth",
+   "port": [
+    0.8356080217198328,
+    0.9405348783967911,
+    0.982048345089001,
+    1.050480894908898,
+    1.4491271957045444
+   ]
+  },
+  "closed form for it": {
+   "paper": [
+    200,
+    330
+   ],
+   "port": [
+    204.56855351372133,
+    333.33333333333337
+   ]
+  },
+  "error of the OPES cells over their last decade, prediction over measurement": {
+   "paper": {
+    "median_abs_dev": 0.15,
+    "median_ratio": 1.0,
+    "n": 21,
+    "within_25pct": 19
+   },
+   "port": {
+    "max": 1.2199345322412234,
+    "median_abs_dev": 0.1513741753574549,
+    "median_ratio": 0.9992143782824492,
+    "memoryless_median_ratio": 0.5378596112093614,
+    "memoryless_range": [
+     0.23594145072518896,
+     0.7279589523542394
+    ],
+    "min": 0.6265833527131512,
+    "n": 21,
+    "within_25pct": 19
+   }
+  },
+  "exponent a biased CV adds / an unbiased CV adds": {
+   "paper": [
+    0.22,
+    0.1
+   ],
+   "port": [
+    0.21984296700914158,
+    0.09744314765013085
+   ]
+  },
+  "first-passage side over variance across walkers, independent and OPES MetaD cells": {
+   "paper": [
+    0.95,
+    1.02
+   ],
+   "port": [
+    0.9546611154143952,
+    1.015764016028431
+   ]
+  },
+  "first-passage time on the domain, OPES cells": {
+   "paper": [
+    160,
+    360
+   ],
+   "port": [
+    164.4191981230251,
+    363.5167503055855
+   ]
+  },
+  "height diffusion from one-round increments": {
+   "paper": [
+    0.19,
+    0.47
+   ],
+   "port": [
+    0.18547412531209342,
+    0.46876392786883997
+   ]
+  },
+  "its spread across bins": {
+   "paper": [
+    0.07,
+    0.26
+   ],
+   "port": [
+    0.07317630098790001,
+    0.2633323845828967
+   ]
+  },
+  "largest share of starts that never reach the bin": {
+   "paper": 0.58,
+   "port": 0.5780742726157392
+  },
+  "memory time, Gaussian closure": {
+   "paper": [
+    1190,
+    2600
+   ],
+   "port": [
+    1191.2794265457298,
+    2594.6064036922967
+   ]
+  },
+  "memory time, excess of the first-passage time": {
+   "paper": [
+    1150,
+    1580
+   ],
+   "port": [
+    1146.4251003287327,
+    1578.906295136172
+   ]
+  },
+  "memory time, returns": {
+   "paper": [
+    1280,
+    2500
+   ],
+   "port": [
+    1278.4174359736405,
+    2498.8145919321996
+   ]
+  },
+  "rounds of each sample table against the last round of its cell": {
+   "1a9u:iid": [
+    3824,
+    3824
+   ],
+   "1a9u:opes_explore": [
+    6000,
+    6250
+   ],
+   "1a9u:opes_metad": [
+    7000,
+    7000
+   ],
+   "cryptic:iid": [
+    5000,
+    3811
+   ],
+   "cryptic:opes_explore": [
+    4750,
+    3750
+   ],
+   "cryptic:opes_metad": [
+    6250,
+    6500
+   ],
+   "mek1:iid": [
+    5140,
+    5140
+   ],
+   "mek1:opes_metad": [
+    5250,
+    5250
+   ]
+  },
+  "share of the rounds spent on the domain, OPES cells": {
+   "paper": [
+    0.25,
+    0.59
+   ],
+   "port": [
+    0.25477912730761165,
+    0.5850164047944867
+   ]
+  },
+  "the same for the OPES Explore cells": {
+   "paper": [
+    0.65,
+    0.86
+   ],
+   "port": [
+    0.6507113214111754,
+    0.8603091713724267
+   ]
+  },
+  "the same without memory": {
+   "paper": [
+    25,
+    130
+   ],
+   "port": [
+    24.833534637968587,
+    127.88378640774003
+   ]
+  },
+  "wait to the next crossing of a height": {
+   "paper": [
+    100,
+    1400
+   ],
+   "port": [
+    104.38408853149144,
+    1381.308068485179
+   ]
+  }
+ },
+ "per-bin tables (8 cells)": {
+  "new_stored": 0.0
+ },
+ "port from real inputs against the stored histories": {
+  "1a9u:iid": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 3824,
+   "rounds_of_the_table": 3824,
+   "whole_history_equal": true
+  },
+  "1a9u:opes_explore": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 6250,
+   "rounds_of_the_table": 6000
+  },
+  "1a9u:opes_metad": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 7000,
+   "rounds_of_the_table": 7000
+  },
+  "chignolin:composite_explore (cell file of the landscapes, last round)": {
+   "max_difference_bin_ess": 0.0,
+   "max_difference_density": 0.0,
+   "n": 483750
+  },
+  "chignolin:composite_metad (cell file of the landscapes, last round)": {
+   "max_difference_bin_ess": 0.0,
+   "max_difference_density": 0.0,
+   "n": 483750
+  },
+  "chignolin:iid": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 10000,
+   "rounds_of_the_table": 9750
+  },
+  "chignolin:iid (cell file of the landscapes, last round)": {
+   "max_difference_bin_ess": 0.0,
+   "max_difference_density": 0.0,
+   "n": 888000
+  },
+  "chignolin:opes_explore": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 10000,
+   "rounds_of_the_table": 9750
+  },
+  "chignolin:opes_explore (cell file of the landscapes, last round)": {
+   "max_difference_bin_ess": 0.0,
+   "max_difference_density": 0.0,
+   "n": 888000
+  },
+  "chignolin:opes_metad": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 10000,
+   "rounds_of_the_table": 9750
+  },
+  "chignolin:opes_metad (cell file of the landscapes, last round)": {
+   "max_difference_bin_ess": 0.0,
+   "max_difference_density": 0.0,
+   "n": 888000
+  },
+  "cryptic:iid": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 3811,
+   "rounds_of_the_table": 5000,
+   "whole_history_equal": true
+  },
+  "cryptic:opes_explore": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 3750,
+   "rounds_of_the_table": 4750
+  },
+  "cryptic:opes_metad": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 6500,
+   "rounds_of_the_table": 6250
+  },
+  "mek1:iid": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 5140,
+   "rounds_of_the_table": 5140,
+   "whole_history_equal": true
+  },
+  "mek1:opes_metad": {
+   "first_visits_equal_up_to_the_common_round": true,
+   "last_round_of_the_cell": 5250,
+   "rounds_of_the_table": 5250
+  }
+ },
+ "scores (8 targets, 38 cells)": {
+  "new_stored": 0.0,
+  "old_new": 0.0
+ },
+ "stationary_law": {
+  "new_stored": 0.0,
+  "old_new": 0.0
+ },
+ "stored trade-off documents of the original (medians of log10 error)": {
+  "frontier_absolute.json": {
+   "front_port": [
+    "opes_metad",
+    "opes_explore",
+    "composite_explore"
+   ],
+   "front_stored": [
+    "opes_metad",
+    "opes_explore",
+    "composite_explore"
+   ],
+   "largest_difference_of_a_median_coverage": 0.0
+  },
+  "frontier_absolute_1000.json": {
+   "front_port": [
+    "iid",
+    "opes_metad",
+    "opes_explore"
+   ],
+   "front_stored": [
+    "opes_metad",
+    "opes_explore"
+   ],
+   "largest_difference_of_a_median_coverage": 0.0037486631391661085
+  },
+  "frontier_absolute_500.json": {
+   "front_port": [
+    "opes_metad",
+    "opes_explore"
+   ],
+   "front_stored": [
+    "iid",
+    "opes_explore",
+    "composite_metad",
+    "composite_explore"
+   ],
+   "largest_difference_of_a_median_coverage": 0.014691580030269047
+  }
+ },
+ "trade_off": {
+  "front_new": [
+   "iid",
+   "opes_metad",
+   "opes_explore"
+  ],
+  "front_old": [
+   "iid",
+   "opes_metad",
+   "opes_explore"
+  ],
+  "old_new": 0.0
+ },
+ "walk summary": {
+  "new_stored": 4.2160519921759177e-16
+ }
+}

@@ -1,0 +1,797 @@
+{
+ "chain": {
+  "chignolin": {
+   "original_against_stored_documents": {
+    "chignolin": 0,
+    "chignolin_core": 0,
+    "chignolin_core_m_composite_explore": 0,
+    "chignolin_core_m_iid": 0,
+    "chignolin_core_m_opes_explore": 0,
+    "chignolin_core_m_opes_metad": 0,
+    "chignolin_core_pooled": 0,
+    "chignolin_full": 0,
+    "chignolin_m_composite_explore": 0,
+    "chignolin_m_composite_metad": 0,
+    "chignolin_m_iid": 0,
+    "chignolin_m_opes_explore": 0,
+    "chignolin_m_opes_metad": 0,
+    "chignolin_pooled": 0
+   },
+   "port_against_original": {
+    "chignolin": [
+     0,
+     0
+    ],
+    "chignolin_core": [
+     0,
+     0
+    ],
+    "chignolin_core_m_composite_explore": [
+     0,
+     0
+    ],
+    "chignolin_core_m_composite_metad": [
+     0,
+     0
+    ],
+    "chignolin_core_m_iid": [
+     0,
+     0
+    ],
+    "chignolin_core_m_opes_explore": [
+     0,
+     0
+    ],
+    "chignolin_core_m_opes_metad": [
+     0,
+     0
+    ],
+    "chignolin_core_pooled": [
+     0,
+     0
+    ],
+    "chignolin_full": [
+     0,
+     0
+    ],
+    "chignolin_m_composite_explore": [
+     0,
+     0
+    ],
+    "chignolin_m_composite_metad": [
+     0,
+     0
+    ],
+    "chignolin_m_iid": [
+     0,
+     0
+    ],
+    "chignolin_m_opes_explore": [
+     0,
+     0
+    ],
+    "chignolin_m_opes_metad": [
+     0,
+     0
+    ],
+    "chignolin_pooled": [
+     0,
+     0
+    ]
+   }
+  },
+  "rnp_8a3a_kyr": {
+   "original_against_stored_documents": {
+    "rnp_8a3a_kyr": 0,
+    "rnp_8a3a_kyr_core": 0,
+    "rnp_8a3a_kyr_core_m_composite_metad": 0,
+    "rnp_8a3a_kyr_core_pooled": 0,
+    "rnp_8a3a_kyr_full": 0,
+    "rnp_8a3a_kyr_m_composite_metad": 0,
+    "rnp_8a3a_kyr_pooled": 0
+   },
+   "port_against_original": {
+    "rnp_8a3a_kyr": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_core": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_core_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_core_pooled": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_full": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8a3a_kyr_pooled": [
+     0,
+     0
+    ]
+   }
+  },
+  "rnp_8c3u_t9c": {
+   "original_against_stored_documents": {
+    "rnp_8c3u_t9c": 0,
+    "rnp_8c3u_t9c_core": 0,
+    "rnp_8c3u_t9c_core_m_composite_metad": 0,
+    "rnp_8c3u_t9c_core_pooled": 0,
+    "rnp_8c3u_t9c_full": 0,
+    "rnp_8c3u_t9c_m_composite_metad": 0,
+    "rnp_8c3u_t9c_pooled": 0
+   },
+   "port_against_original": {
+    "rnp_8c3u_t9c": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_core": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_core_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_core_pooled": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_full": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8c3u_t9c_pooled": [
+     0,
+     0
+    ]
+   }
+  },
+  "rnp_8cjg_uv3": {
+   "original_against_stored_documents": {
+    "rnp_8cjg_uv3": 0,
+    "rnp_8cjg_uv3_core": 0,
+    "rnp_8cjg_uv3_core_m_composite_metad": 0,
+    "rnp_8cjg_uv3_core_pooled": 0,
+    "rnp_8cjg_uv3_full": 0,
+    "rnp_8cjg_uv3_m_composite_metad": 0,
+    "rnp_8cjg_uv3_pooled": 0
+   },
+   "port_against_original": {
+    "rnp_8cjg_uv3": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_core": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_core_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_core_pooled": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_full": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_m_composite_metad": [
+     0,
+     0
+    ],
+    "rnp_8cjg_uv3_pooled": [
+     0,
+     0
+    ]
+   }
+  }
+ },
+ "stored": {
+  "1a9u": {
+   "consensus": {
+    "no samples": {
+     "1a9u": {
+      "digest": "949ef4b33c5b1d8f7d65630f6fc0614b4d668c22799ad48137ef02d0fbc81bb4",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "1a9u_core": {
+      "digest": "171d3df1e338e909cd78f9c0768be6a9bee09631f67943d1e8a4487f08766b4e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "1a9u_full": {
+      "digest": "cb9db99f7009bb3cfdd455deef719b356435955893ca1cc92f5e4def21651374",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "1a9u": {
+      "digest": "949ef4b33c5b1d8f7d65630f6fc0614b4d668c22799ad48137ef02d0fbc81bb4",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "1a9u_core": {
+      "digest": "171d3df1e338e909cd78f9c0768be6a9bee09631f67943d1e8a4487f08766b4e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "1a9u_full": {
+      "digest": "cb9db99f7009bb3cfdd455deef719b356435955893ca1cc92f5e4def21651374",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 0,
+    "layers": 6,
+    "rejected": 49,
+    "states": 4,
+    "surfaces": 4,
+    "transition_states": 0
+   }
+  },
+  "chignolin": {
+   "consensus": {
+    "documents_missing": [
+     "chignolin_core_m_composite_metad"
+    ]
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 1,
+    "layers": 6,
+    "rejected": 57,
+    "states": 7,
+    "surfaces": 4,
+    "transition_states": 1
+   }
+  },
+  "cryptic": {
+   "consensus": {
+    "no samples": {
+     "cryptic": {
+      "digest": "a2b69961e67acac674029006e8b94db68619759c28253c4c1c4b861b141db9b8",
+      "edges": 3,
+      "original_against_stored_document": 6,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 0
+     },
+     "cryptic_core": {
+      "digest": "95c5acac104eec499cc0ca304a4b81e2935766f43874ed159fc94ba4e8df6337",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "cryptic_full": {
+      "digest": "dd4acea46c1a924b74f7d3a8b584233170b6135f3951bcafc3d724a63f3185c5",
+      "edges": 3,
+      "original_against_stored_document": 6,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "cryptic": {
+      "digest": "f297b03df0de0af03f7a736a9cbf0c94e257e4953d04aed234f1dda2ebecef06",
+      "edges": 3,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 3
+     },
+     "cryptic_core": {
+      "digest": "95c5acac104eec499cc0ca304a4b81e2935766f43874ed159fc94ba4e8df6337",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "cryptic_full": {
+      "digest": "2e25e57e72aa27f7d22e3b62ec0606e2ff0510b5fb1db3795aa0f2bc56900491",
+      "edges": 3,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 3
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 2,
+    "layers": 6,
+    "rejected": 74,
+    "states": 7,
+    "surfaces": 4,
+    "transition_states": 2
+   }
+  },
+  "kinase": {
+   "consensus": {
+    "no samples": {
+     "kinase": {
+      "digest": "b28b1bc8a0f59eb2eee4f3131a3320f8babc3f3652deb16afeea4afd8ad2042e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "kinase_core": {
+      "digest": "d4c2c0ac7c476395641cda51d32632abe8ef29ff03d20a07f9bfa70c1e8e5f2e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "kinase_full": {
+      "digest": "06c5b179fe04b515046c2e118de153daa92c5943cc08947f27cd8dc249542d70",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "kinase": {
+      "digest": "b28b1bc8a0f59eb2eee4f3131a3320f8babc3f3652deb16afeea4afd8ad2042e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "kinase_core": {
+      "digest": "d4c2c0ac7c476395641cda51d32632abe8ef29ff03d20a07f9bfa70c1e8e5f2e",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     },
+     "kinase_full": {
+      "digest": "06c5b179fe04b515046c2e118de153daa92c5943cc08947f27cd8dc249542d70",
+      "edges": 0,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 1,
+      "transition_states": 0
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 0,
+    "layers": 6,
+    "rejected": 81,
+    "states": 4,
+    "surfaces": 4,
+    "transition_states": 0
+   }
+  },
+  "mek1": {
+   "consensus": {
+    "no samples": {
+     "mek1": {
+      "digest": "58f7410f909289d282f321f042f6ed597642799e1bdfe5cf69898375b678b642",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     },
+     "mek1_core": {
+      "digest": "9e5a780bfee7bf52aaa598b6d416c870d2c7c8eec4e403b47c8331363f5c0ab0",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     },
+     "mek1_full": {
+      "digest": "d519196a4ebf9e553f73ddf618a7ceffb91cb753a08628a814bf434b6d404d14",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "mek1": {
+      "digest": "f529c84620ecfb82acef8996e5021fbd8a3dcefcd3c8308d1360623867f88bd8",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     },
+     "mek1_core": {
+      "digest": "b26d058625f123c1ee7047d201c4fde3ba32943b121b1be13cd373e1325a29dc",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     },
+     "mek1_full": {
+      "digest": "6409586391c3df34dde644c6f01dffee0f2c1d2053bd4b1cb2c09cbf51dc8190",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 4,
+    "layers": 6,
+    "rejected": 113,
+    "states": 10,
+    "surfaces": 4,
+    "transition_states": 4
+   }
+  },
+  "p38_apo": {
+   "consensus": {
+    "no samples": {
+     "p38_apo": {
+      "digest": "519f57aa5a410235502b85614974ea237650664c05411c784a61f48e3566a535",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     },
+     "p38_apo_core": {
+      "digest": "de6f60cf015a745ad453f167cd51b9dd9d1b6c98e6e2d0dc310602823d705f67",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     },
+     "p38_apo_full": {
+      "digest": "ccbb3a5abc908e7aa815e772dc9376a05fa8544f6d301338aaf5c477399dcea6",
+      "edges": 1,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "p38_apo": {
+      "digest": "2e9eea98b29889e817f86f810b395e5ce18b8b00975231266373fe53f8a31364",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     },
+     "p38_apo_core": {
+      "digest": "576a2e8da431f49d096c7d3f0bf5e7edfe69549df28203cb9d8ea88ef774e999",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     },
+     "p38_apo_full": {
+      "digest": "b46f2c35de4e86c026d69f22a39ccc0bb596deffc6a6a45568755198c705fc7e",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 4,
+    "layers": 6,
+    "rejected": 46,
+    "states": 8,
+    "surfaces": 4,
+    "transition_states": 4
+   }
+  },
+  "p38_gg5": {
+   "consensus": {
+    "no samples": {
+     "p38_gg5": {
+      "digest": "2fc5e69c977773c653398e4ba7e872de2b2d8f57b7cec7fc5eeb42be63f0f14e",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     },
+     "p38_gg5_core": {
+      "digest": "39a02d69f063a984f3fadac15965c753d3cbc1aeab0c67a34f0f8c4e4ed0b5bc",
+      "edges": 2,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 0
+     },
+     "p38_gg5_full": {
+      "digest": "b94d589dc57bfb8faa41aeb27a6431da0dc9c0854ad717e90a790397eebfaaa3",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "p38_gg5": {
+      "digest": "2fc5e69c977773c653398e4ba7e872de2b2d8f57b7cec7fc5eeb42be63f0f14e",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     },
+     "p38_gg5_core": {
+      "digest": "5433d490a25eca0c3de981e0f8e71c8baf38484225c9eaa1c66e610f705998d0",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 1
+     },
+     "p38_gg5_full": {
+      "digest": "b94d589dc57bfb8faa41aeb27a6431da0dc9c0854ad717e90a790397eebfaaa3",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 0,
+    "layers": 6,
+    "rejected": 63,
+    "states": 9,
+    "surfaces": 4,
+    "transition_states": 0
+   }
+  },
+  "p38_sb2_gg5": {
+   "consensus": {
+    "no samples": {
+     "p38_sb2_gg5": {
+      "digest": "f58b110d601fad79a1ed391d0e93353662bafee9048d13dd825f2d58022b5c1f",
+      "edges": 4,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     },
+     "p38_sb2_gg5_core": {
+      "digest": "058d946c258e74b16c26878a9053bf0155b4587489d17c7787d27abd14b69750",
+      "edges": 2,
+      "original_against_stored_document": 4,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 0
+     },
+     "p38_sb2_gg5_full": {
+      "digest": "421a990a37ff90e6edd418169ed3a35ef0ea4129a6291057c7770478babe935b",
+      "edges": 4,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 0
+     }
+    },
+    "samples everywhere": {
+     "p38_sb2_gg5": {
+      "digest": "5a8acfea2eb35d359bff11a342ab75cbc7e051ac1d056826af3fc11e3d22f49c",
+      "edges": 4,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 2
+     },
+     "p38_sb2_gg5_core": {
+      "digest": "cbb35240526f8aa0e189aa186ee07602b5e0e09f8b514ea6bf0762b383b3e4d8",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 2
+     },
+     "p38_sb2_gg5_full": {
+      "digest": "6b4d34efb470b91ba2436cc7f904f472da3faa07aa725003c2586efafdc38475",
+      "edges": 4,
+      "original_against_stored_document": 2,
+      "port_against_original": 0,
+      "states": 7,
+      "transition_states": 2
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 0,
+    "layers": 6,
+    "rejected": 46,
+    "states": 8,
+    "surfaces": 4,
+    "transition_states": 0
+   }
+  },
+  "rnp_8a3a_kyr": {
+   "consensus": {
+    "real samples": {
+     "rnp_8a3a_kyr": {
+      "digest": "d4223c8811d08e41c8cee4f32fd9fd1b0aaf96dcb604b6d73485e0b604e0e1f3",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 6,
+      "transition_states": 0
+     },
+     "rnp_8a3a_kyr_core": {
+      "digest": "90b71f482ee87d77445a1db5a061f66ed354fba69c662ccf4193971f64187e99",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 4,
+      "transition_states": 0
+     },
+     "rnp_8a3a_kyr_full": {
+      "digest": "4b9e12c58ff9e29ca8baabb0063ba8d182716b2a8f1952c8544408da7ba24dbc",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 6,
+      "transition_states": 0
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 7,
+    "layers": 2,
+    "rejected": 83,
+    "states": 11,
+    "surfaces": 2,
+    "transition_states": 4
+   }
+  },
+  "rnp_8c3u_t9c": {
+   "consensus": {
+    "real samples": {
+     "rnp_8c3u_t9c": {
+      "digest": "76b50926250650e6b11102376469db624318bb8653f003bdaef6054fceb76454",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 2
+     },
+     "rnp_8c3u_t9c_core": {
+      "digest": "c106fcb4f4f09e33872dfb2fd02f9b6e0b137148253f76b4c2434162e7a878cb",
+      "edges": 2,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 3,
+      "transition_states": 2
+     },
+     "rnp_8c3u_t9c_full": {
+      "digest": "0b6fb79bbd765d7c361b2153a4618db45afb4fc5e198df823c7d12ea3d05b086",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 3,
+    "layers": 2,
+    "rejected": 44,
+    "states": 8,
+    "surfaces": 2,
+    "transition_states": 3
+   }
+  },
+  "rnp_8cjg_uv3": {
+   "consensus": {
+    "real samples": {
+     "rnp_8cjg_uv3": {
+      "digest": "3cde9eafc459b5a188c246c94dd6ae68a1b2ad332d8a529b6c944adbef79600b",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     },
+     "rnp_8cjg_uv3_core": {
+      "digest": "fbd8b76ae54c6747dcf38ca0b44d8bac2e808583b4114a631cfa30f297187f1f",
+      "edges": 3,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 5,
+      "transition_states": 0
+     },
+     "rnp_8cjg_uv3_full": {
+      "digest": "dde73dc1c20ada9f97fecd413b03f6fb5c0670c1095594b81be88da1501828f6",
+      "edges": 1,
+      "original_against_stored_document": 0,
+      "port_against_original": 0,
+      "states": 2,
+      "transition_states": 1
+     }
+    }
+   },
+   "layers": {
+    "differences": 0,
+    "edges": 4,
+    "layers": 2,
+    "rejected": 31,
+    "states": 8,
+    "surfaces": 2,
+    "transition_states": 3
+   }
+  }
+ }
+}

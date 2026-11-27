@@ -1,0 +1,49 @@
+# The parameters with which the coverage laws were evaluated for every cell, as the paper's numbers used them.
+#
+#   target, method   as in reproduce/index.yaml
+#   walkers          draws per round of the replica that explores
+#   barrier_kj_mol   barrier of the well-tempered bias (- for independent generation)
+#
+# Two of these differ from the campaigns. (1) The composite cells were evaluated with 10 walkers on the
+# untempered replica; the campaigns give that replica 129 (chignolin), 37 (map2k1), 35 (the p38alpha targets),
+# 30 (eftu_cryptic) and 21 (src) walkers. (2) The two Explore cells of chignolin were evaluated with a barrier of
+# 40 kJ/mol; their campaigns set 30 kJ/mol. The driver reports both readings.
+target	method	walkers	barrier_kj_mol
+chignolin	iid	148	-
+chignolin	opes_metad	148	250.0
+chignolin	opes_explore	148	40.0
+chignolin	composite_metad	10	250.0
+chignolin	composite_explore	10	40.0
+map2k1	iid	148	-
+map2k1	opes_metad	148	250.0
+map2k1	opes_explore	148	40.0
+map2k1	composite_metad	10	250.0
+map2k1	composite_explore	10	40.0
+p38a_sb203580	iid	143	-
+p38a_sb203580	opes_metad	143	40.0
+p38a_sb203580	opes_explore	143	40.0
+p38a_sb203580	composite_metad	10	40.0
+p38a_sb203580	composite_explore	10	40.0
+src	iid	113	-
+src	opes_metad	113	40.0
+src	opes_explore	113	40.0
+src	composite_metad	10	40.0
+src	composite_explore	10	40.0
+eftu_cryptic	iid	131	-
+eftu_cryptic	opes_metad	131	40.0
+eftu_cryptic	opes_explore	131	40.0
+eftu_cryptic	composite_metad	10	40.0
+eftu_cryptic	composite_explore	10	40.0
+p38a_4fpp	iid	143	-
+p38a_4fpp	opes_metad	143	40.0
+p38a_4fpp	opes_explore	143	40.0
+p38a_4fpp	composite_metad	10	40.0
+p38a_4fpp	composite_explore	10	40.0
+p38a_sb203580_4fpp	iid	143	-
+p38a_sb203580_4fpp	opes_metad	143	40.0
+p38a_sb203580_4fpp	opes_explore	143	40.0
+p38a_sb203580_4fpp	composite_metad	10	40.0
+p38a_sb203580_4fpp	composite_explore	10	40.0
+p38a_apo	iid	143	-
+p38a_apo	composite_metad	10	40.0
+p38a_apo	composite_explore	10	40.0

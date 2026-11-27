@@ -1,0 +1,494 @@
+{
+  "rounds": 131072,
+  "late_rounds": 32768,
+  "walkers": 8,
+  "reference_samples": 1048576,
+  "reference": {
+    "0.04": {
+      "barrier": 6.131356410022035,
+      "se": 0.08715530441425995,
+      "density": [
+        0.0008851986058577807,
+        0.40724426465204466
+      ]
+    },
+    "0.08": {
+      "barrier": 6.085730786562274,
+      "se": 0.059804645344980784,
+      "density": [
+        0.0009184019194474158,
+        0.40367521167359055
+      ]
+    },
+    "0.12": {
+      "barrier": 5.9925742155265365,
+      "se": 0.04594175098891186,
+      "density": [
+        0.0009926672989875346,
+        0.39750777677314697
+      ]
+    },
+    "0.16": {
+      "barrier": 5.8587088499703235,
+      "se": 0.0365597514433551,
+      "density": [
+        0.0011104957816368119,
+        0.3889751328343313
+      ]
+    }
+  },
+  "barrier_reference_bandwidth": 0.08,
+  "barrier_interval": [
+    -0.4,
+    0.4
+  ],
+  "evenness_interval": [
+    -2,
+    2
+  ],
+  "bins": [
+    -2.0,
+    -1.75,
+    -1.5,
+    -1.25,
+    -1.0,
+    -0.75,
+    -0.5,
+    -0.25,
+    0.0,
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0
+  ],
+  "uncertainty": "Block bootstrap jointly across walkers in adaptive segments, descriptive rather than stationary uncertainty. Residual-barrier SE includes independent-reference KDE sampling only; bandwidth sensitivity is separate.",
+  "runs": {
+    "tps": {
+      "late_barrier_count": 279,
+      "late_samples": 262144,
+      "late_barrier_fraction": 0.001064300537109375,
+      "late_conditional_barrier_fraction": 0.002106471170035259,
+      "late_uniform_tv": 0.4967921615112232,
+      "block_bootstrap_se": {
+        "256": [
+          7.640528979724551e-05,
+          0.00015001232691877443,
+          0.0015929244220562406
+        ],
+        "1024": [
+          6.708620750440144e-05,
+          0.00013297892658882987,
+          0.0016851725368666895
+        ],
+        "4096": [
+          5.687945711456599e-05,
+          0.00011104825520726545,
+          0.0009925673666922137
+        ]
+      },
+      "windows": [
+        {
+          "start": 0,
+          "stop": 8192,
+          "barrier_fraction": 0.0010528564453125,
+          "conditional_barrier_fraction": 0.0020742522170449423,
+          "uniform_tv": 0.497568765970239,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 8192,
+          "stop": 16384,
+          "barrier_fraction": 0.0011444091796875,
+          "conditional_barrier_fraction": 0.0022857491161770082,
+          "uniform_tv": 0.49818663903449956,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 16384,
+          "stop": 24576,
+          "barrier_fraction": 0.00140380859375,
+          "conditional_barrier_fraction": 0.002791431518902846,
+          "uniform_tv": 0.5023590630499424,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 24576,
+          "stop": 32768,
+          "barrier_fraction": 0.000885009765625,
+          "conditional_barrier_fraction": 0.001761097953482723,
+          "uniform_tv": 0.4962576668488492,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 32768,
+          "stop": 40960,
+          "barrier_fraction": 0.0009002685546875,
+          "conditional_barrier_fraction": 0.0018046676658611935,
+          "uniform_tv": 0.5009673324564892,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 40960,
+          "stop": 49152,
+          "barrier_fraction": 0.0011749267578125,
+          "conditional_barrier_fraction": 0.0023446301878749126,
+          "uniform_tv": 0.4973851283456655,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 49152,
+          "stop": 57344,
+          "barrier_fraction": 0.000885009765625,
+          "conditional_barrier_fraction": 0.0017530073142718976,
+          "uniform_tv": 0.4963050837212114,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 57344,
+          "stop": 65536,
+          "barrier_fraction": 0.0012664794921875,
+          "conditional_barrier_fraction": 0.002508689738552214,
+          "uniform_tv": 0.49835650596947256,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 65536,
+          "stop": 73728,
+          "barrier_fraction": 0.001251220703125,
+          "conditional_barrier_fraction": 0.0025026705325804973,
+          "uniform_tv": 0.49534945826339083,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 73728,
+          "stop": 81920,
+          "barrier_fraction": 0.000762939453125,
+          "conditional_barrier_fraction": 0.001505706628120577,
+          "uniform_tv": 0.49671379528412685,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 81920,
+          "stop": 90112,
+          "barrier_fraction": 0.001251220703125,
+          "conditional_barrier_fraction": 0.0024691358024691358,
+          "uniform_tv": 0.4991041854862993,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 90112,
+          "stop": 98304,
+          "barrier_fraction": 0.0010833740234375,
+          "conditional_barrier_fraction": 0.0021368807560344307,
+          "uniform_tv": 0.4993754890748209,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 98304,
+          "stop": 106496,
+          "barrier_fraction": 0.000946044921875,
+          "conditional_barrier_fraction": 0.0018630927339383376,
+          "uniform_tv": 0.4995116894044114,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 106496,
+          "stop": 114688,
+          "barrier_fraction": 0.001312255859375,
+          "conditional_barrier_fraction": 0.0025816522574447645,
+          "uniform_tv": 0.4947466378482228,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 114688,
+          "stop": 122880,
+          "barrier_fraction": 0.0009918212890625,
+          "conditional_barrier_fraction": 0.001967371893822452,
+          "uniform_tv": 0.49742349950059017,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        },
+        {
+          "start": 122880,
+          "stop": 131072,
+          "barrier_fraction": 0.001007080078125,
+          "conditional_barrier_fraction": 0.0020109689213893968,
+          "uniform_tv": 0.4954753199268739,
+          "bias_cancellation": 0.0,
+          "residual_barrier": 6.085730786562274
+        }
+      ],
+      "final_residual_barrier": 6.085730786562274,
+      "full_walker_barrier_counts": [
+        147,
+        144,
+        111,
+        153,
+        147,
+        137,
+        169,
+        127
+      ]
+    },
+    "gamma-inf": {
+      "late_barrier_count": 21278,
+      "late_samples": 262144,
+      "late_barrier_fraction": 0.08116912841796875,
+      "late_conditional_barrier_fraction": 0.16359386772869158,
+      "late_uniform_tv": 0.09658173542662955,
+      "block_bootstrap_se": {
+        "256": [
+          0.00274256796188261,
+          0.005133059306193403,
+          0.0060465922818010946
+        ],
+        "1024": [
+          0.0034751616058206233,
+          0.006724898126515225,
+          0.007296235185714562
+        ],
+        "4096": [
+          0.0033393633730223454,
+          0.006484451303283496,
+          0.0059674091283228045
+        ]
+      },
+      "windows": [
+        {
+          "start": 0,
+          "stop": 8192,
+          "barrier_fraction": 0.0329742431640625,
+          "conditional_barrier_fraction": 0.06471028597095374,
+          "uniform_tv": 0.27089384638418923,
+          "bias_cancellation": 5.085464668245779,
+          "residual_barrier": 1.0002661183164951
+        },
+        {
+          "start": 8192,
+          "stop": 16384,
+          "barrier_fraction": 0.06402587890625,
+          "conditional_barrier_fraction": 0.12575298948062458,
+          "uniform_tv": 0.1730733209458447,
+          "bias_cancellation": 5.278774958168944,
+          "residual_barrier": 0.8069558283933302
+        },
+        {
+          "start": 16384,
+          "stop": 24576,
+          "barrier_fraction": 0.0677337646484375,
+          "conditional_barrier_fraction": 0.1327015634809124,
+          "uniform_tv": 0.16024931990075036,
+          "bias_cancellation": 5.425996218881097,
+          "residual_barrier": 0.659734567681177
+        },
+        {
+          "start": 24576,
+          "stop": 32768,
+          "barrier_fraction": 0.0684661865234375,
+          "conditional_barrier_fraction": 0.13644933706361756,
+          "uniform_tv": 0.12833748935652595,
+          "bias_cancellation": 5.532605789024884,
+          "residual_barrier": 0.55312499753739
+        },
+        {
+          "start": 32768,
+          "stop": 40960,
+          "barrier_fraction": 0.0739593505859375,
+          "conditional_barrier_fraction": 0.14763036062378168,
+          "uniform_tv": 0.12152777777777779,
+          "bias_cancellation": 5.601843781696144,
+          "residual_barrier": 0.4838870048661299
+        },
+        {
+          "start": 40960,
+          "stop": 49152,
+          "barrier_fraction": 0.0734405517578125,
+          "conditional_barrier_fraction": 0.14510974433188614,
+          "uniform_tv": 0.12424626145682585,
+          "bias_cancellation": 5.668131632798722,
+          "residual_barrier": 0.41759915376355217
+        },
+        {
+          "start": 49152,
+          "stop": 57344,
+          "barrier_fraction": 0.0675048828125,
+          "conditional_barrier_fraction": 0.1346809547004384,
+          "uniform_tv": 0.11638455918168535,
+          "bias_cancellation": 5.727344769079315,
+          "residual_barrier": 0.3583860174829585
+        },
+        {
+          "start": 57344,
+          "stop": 65536,
+          "barrier_fraction": 0.0838623046875,
+          "conditional_barrier_fraction": 0.16956682710107368,
+          "uniform_tv": 0.10422065901517957,
+          "bias_cancellation": 5.745420325226286,
+          "residual_barrier": 0.34031046133598775
+        },
+        {
+          "start": 65536,
+          "stop": 73728,
+          "barrier_fraction": 0.079620361328125,
+          "conditional_barrier_fraction": 0.15959138732566674,
+          "uniform_tv": 0.10882065084413996,
+          "bias_cancellation": 5.770295622310252,
+          "residual_barrier": 0.31543516425202167
+        },
+        {
+          "start": 73728,
+          "stop": 81920,
+          "barrier_fraction": 0.0721435546875,
+          "conditional_barrier_fraction": 0.14739532998721824,
+          "uniform_tv": 0.11791353617857031,
+          "bias_cancellation": 5.802885236782356,
+          "residual_barrier": 0.2828455497799176
+        },
+        {
+          "start": 81920,
+          "stop": 90112,
+          "barrier_fraction": 0.089630126953125,
+          "conditional_barrier_fraction": 0.17683183816003373,
+          "uniform_tv": 0.07860572581130712,
+          "bias_cancellation": 5.810559719922951,
+          "residual_barrier": 0.2751710666393228
+        },
+        {
+          "start": 90112,
+          "stop": 98304,
+          "barrier_fraction": 0.0866851806640625,
+          "conditional_barrier_fraction": 0.17134153697671614,
+          "uniform_tv": 0.09437959946917601,
+          "bias_cancellation": 5.821791782871141,
+          "residual_barrier": 0.26393900369113243
+        },
+        {
+          "start": 98304,
+          "stop": 106496,
+          "barrier_fraction": 0.088958740234375,
+          "conditional_barrier_fraction": 0.17419104245719919,
+          "uniform_tv": 0.08405726194388838,
+          "bias_cancellation": 5.833338441834592,
+          "residual_barrier": 0.25239234472768146
+        },
+        {
+          "start": 106496,
+          "stop": 114688,
+          "barrier_fraction": 0.087249755859375,
+          "conditional_barrier_fraction": 0.17540953432725934,
+          "uniform_tv": 0.0938017669795693,
+          "bias_cancellation": 5.84210936851538,
+          "residual_barrier": 0.24362141804689408
+        },
+        {
+          "start": 114688,
+          "stop": 122880,
+          "barrier_fraction": 0.07611083984375,
+          "conditional_barrier_fraction": 0.15417426513769975,
+          "uniform_tv": 0.10430253763174976,
+          "bias_cancellation": 5.857023863496284,
+          "residual_barrier": 0.22870692306598972
+        },
+        {
+          "start": 122880,
+          "stop": 131072,
+          "barrier_fraction": 0.072357177734375,
+          "conditional_barrier_fraction": 0.14984516210579535,
+          "uniform_tv": 0.10797573153005119,
+          "bias_cancellation": 5.872251771496813,
+          "residual_barrier": 0.2134790150654604
+        }
+      ],
+      "final_residual_barrier": 0.2134790150654604,
+      "full_walker_barrier_counts": [
+        10668,
+        10201,
+        9142,
+        8723,
+        9305,
+        9717,
+        10337,
+        9549
+      ],
+      "residual_components": {
+        "kernel_estimation_and_smoothing": 0.20775420526789912,
+        "finite_gamma": 0.0,
+        "probability_floor": 0.005724809797561292
+      },
+      "final_kernel_widths": [
+        0.21446209940282088,
+        0.2171355712126713,
+        0.22042327424502234,
+        0.2172518678033884,
+        0.22054987849823954,
+        0.21567231527801964,
+        0.2183013994747259,
+        0.21398853765542797,
+        0.20926965785628748,
+        0.21845597422067367,
+        0.2094745676786552,
+        0.21132445041510312,
+        0.22239049477829917,
+        0.20592352988149734,
+        0.20069665449811064,
+        0.2005370138800848,
+        0.20761517748566247,
+        0.19577532082910193,
+        0.19336458663377595,
+        0.19003369044144283,
+        0.2058511608562985,
+        0.18278979499186682,
+        0.21588541965448985,
+        0.1869541653429903,
+        0.17925391580764397,
+        0.18367598826949075,
+        0.18071803584417545,
+        0.17765515976906998,
+        0.17338730037249064,
+        0.18619245371498208,
+        0.18101146329180443,
+        0.17517462097427164,
+        0.17682161551583161,
+        0.16555031300829579
+      ]
+    }
+  },
+  "paper_numbers": {
+    "ToyLongRounds": "131,072",
+    "ToyLongLate": "32,768",
+    "ToyLongTPSPercent": "0.106",
+    "ToyLongFlatPercent": "8.12",
+    "ToyLongFlatSE": "0.35",
+    "ToyLongFlatConditional": "16.4",
+    "ToyLongTPSConditional": "0.21",
+    "ToyLongFineResidual": "0.26",
+    "ToyLongCoarseResidual": "-0.01",
+    "ToyLongTPSSE": "0.007",
+    "ToyLongTPSTV": "0.497",
+    "ToyLongFlatTV": "0.097",
+    "ToyLongF": "6.09",
+    "ToyLongFSE": "0.06",
+    "ToyLongFlatResidual": "0.21",
+    "ToyShortFlatResidual": "0.55",
+    "ToyLongKernelResidual": "0.21",
+    "ToyLongFloorResidual": "0.006"
+  }
+}

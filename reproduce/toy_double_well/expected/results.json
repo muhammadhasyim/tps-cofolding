@@ -1,0 +1,157 @@
+{
+  "rows": {
+    "independent": {
+      "basin": 0.4980926513671875,
+      "second_moment": 4.2306090867420405,
+      "basin_se": 0.0017944980662668866,
+      "second_moment_se": 0.008146296553021118,
+      "cdf_distance": 0.04617953199489244,
+      "cdf_bootstrap_interval": [
+        0.045233999436936366,
+        0.049062394614032126
+      ],
+      "reference": "analytic",
+      "block": 128,
+      "weight_ess": 65536.0
+    },
+    "conditional": {
+      "basin": 0.501434326171875,
+      "second_moment": 4.22764535004113,
+      "basin_se": 0.0017884502267257695,
+      "second_moment_se": 0.0070648426727395915,
+      "cdf_distance": 0.0050506591796875,
+      "cdf_bootstrap_interval": [
+        0.0035778045654296874,
+        0.010837173461914052
+      ],
+      "reference": "unconditional",
+      "block": 64,
+      "weight_ess": 65536.0
+    },
+    "opes_raw": {
+      "basin": 0.5094451904296875,
+      "second_moment": 4.356411915191314,
+      "basin_se": 0.005066878472684877,
+      "second_moment_se": 0.026494954576543182,
+      "cdf_distance": 0.0524139404296875,
+      "cdf_bootstrap_interval": [
+        0.04248733520507812,
+        0.06555633544921874
+      ],
+      "reference": "conditional",
+      "block": 256,
+      "weight_ess": 65536.0
+    },
+    "opes_reweighted": {
+      "basin": 0.503027666016167,
+      "second_moment": 4.20468298661636,
+      "basin_se": 0.005234594886761115,
+      "second_moment_se": 0.01351978021587769,
+      "cdf_distance": 0.004603474182488798,
+      "cdf_bootstrap_interval": [
+        0.00491885043038621,
+        0.017725337925845023
+      ],
+      "reference": "conditional",
+      "block": 256,
+      "weight_ess": 57927.47173541486
+    },
+    "tempered_raw": {
+      "basin": 0.4997406005859375,
+      "second_moment": 4.25474719201845,
+      "basin_se": 0.002145563833974461,
+      "second_moment_se": 0.008166332931299999,
+      "cdf_distance": 0.015045166015625,
+      "cdf_bootstrap_interval": [
+        0.013549041748046876,
+        0.020861053466796873
+      ],
+      "reference": "unconditional",
+      "block": 128,
+      "weight_ess": 65536.0
+    },
+    "tempered_reweighted": {
+      "basin": 0.5024222472302486,
+      "second_moment": 4.18682138321903,
+      "basin_se": 0.004649461052245047,
+      "second_moment_se": 0.015765704201910234,
+      "cdf_distance": 0.010639761435598638,
+      "cdf_bootstrap_interval": [
+        0.007532614503046065,
+        0.01830783641849529
+      ],
+      "reference": "unconditional",
+      "block": 128,
+      "weight_ess": 12458.144793760644
+    }
+  },
+  "block_sensitivity": {
+    "64": [
+      0.005832664825407589,
+      0.01426975999471408
+    ],
+    "128": [
+      0.005251200767819274,
+      0.014336348761585101
+    ],
+    "256": [
+      0.004722817049344458,
+      0.01490823286511654
+    ]
+  },
+  "sensitivity": [
+    {
+      "setting": "n200_s20",
+      "basin": 0.4980926513671875,
+      "second_moment": 4.2306090867420405,
+      "second_moment_se": 0.007215954812148137,
+      "cdf_to_target": 0.04617953199489244
+    },
+    {
+      "setting": "n400_s20",
+      "basin": 0.4984893798828125,
+      "second_moment": 4.2419975610620995,
+      "second_moment_se": 0.008139926815065712,
+      "cdf_to_target": 0.0433757430535045
+    },
+    {
+      "setting": "n200_s40",
+      "basin": 0.50341796875,
+      "second_moment": 4.200676019060802,
+      "second_moment_se": 0.007695085640755276,
+      "cdf_to_target": 0.04819503735590791
+    },
+    {
+      "setting": "n400_s40",
+      "basin": 0.5027008056640625,
+      "second_moment": 4.231896317619615,
+      "second_moment_se": 0.008199085568165856,
+      "cdf_to_target": 0.04636646570975467
+    }
+  ],
+  "mean_path_weight": 1.0057332886914165,
+  "mean_path_weight_se": 0.008109165589029993,
+  "frozen_initial_draws": [
+    -4.465600653361757,
+    -0.642175147769442,
+    -10.934927994903862,
+    -3.8388260787888924,
+    6.042645276693075,
+    7.494659933234662,
+    21.776782418854353,
+    -23.464070941295066
+  ],
+  "opes_acceptance": 0.8793182373046875,
+  "freeze_round": 1024,
+  "production_start": 3072,
+  "production_rounds": 8192,
+  "kernel_count": 16,
+  "tests": {
+    "score_max_abs_error": 8.240270688020246e-10,
+    "prefix_exact": true,
+    "replica_replay": true,
+    "log_weight_max_abs_error": 4.440892098500626e-15,
+    "swap_antisymmetry": true,
+    "deterministic_tail": true
+  }
+}

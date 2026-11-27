@@ -1,0 +1,4954 @@
+{
+ "adiabatic_mapping_systems_from_public_products": {
+  "eftu_aurodox": {
+   "atoms_equal": true,
+   "first_string_point": [
+    2.644768716519178,
+    22.232733844714986
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3214,
+   "ligand": "MAU",
+   "marks": {
+    "1": 0,
+    "2": 59,
+    "3": 118,
+    "4": 177,
+    "5": 236
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    127,
+    127
+   ],
+   "references": [
+    24,
+    79
+   ],
+   "references_of_the_port_among_the_stored": 24,
+   "string_max_abs": 0.0,
+   "string_points": 237,
+   "template": "aurodox-antibiotic_S2.cif",
+   "variables_at_first_structure": [
+    2.662423483556323,
+    22.250045653003966
+   ]
+  },
+  "eftu_aurodox_b2": {
+   "atoms_equal": true,
+   "first_string_point": [
+    6.453881379232647,
+    23.268804861811162
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3214,
+   "ligand": "MAU",
+   "marks": {
+    "2": 0,
+    "6": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    127,
+    127
+   ],
+   "references": [
+    24,
+    79
+   ],
+   "references_of_the_port_among_the_stored": 24,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "aurodox-antibiotic_S3.cif",
+   "variables_at_first_structure": [
+    6.435701349016413,
+    23.269853375451582
+   ]
+  },
+  "eftu_aurodox_b3": {
+   "atoms_equal": true,
+   "first_string_point": [
+    1.843492748248343,
+    12.807017315218904
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3214,
+   "ligand": "MAU",
+   "marks": {
+    "3": 0,
+    "7": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    127,
+    127
+   ],
+   "references": [
+    24,
+    79
+   ],
+   "references_of_the_port_among_the_stored": 24,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "aurodox-antibiotic_S4.cif",
+   "variables_at_first_structure": [
+    1.8410290603494288,
+    12.889353496984356
+   ]
+  },
+  "eftu_aurodox_b4": {
+   "atoms_equal": true,
+   "first_string_point": [
+    1.843492748248343,
+    12.807017315218904
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3214,
+   "ligand": "MAU",
+   "marks": {
+    "3": 0,
+    "8": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    127,
+    127
+   ],
+   "references": [
+    24,
+    79
+   ],
+   "references_of_the_port_among_the_stored": 24,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "aurodox-antibiotic_S4.cif",
+   "variables_at_first_structure": [
+    1.8410290603494288,
+    12.889353496984356
+   ]
+  },
+  "eftu_aurodox_b5": {
+   "atoms_equal": true,
+   "first_string_point": [
+    1.843492748248343,
+    12.807017315218904
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3214,
+   "ligand": "MAU",
+   "marks": {
+    "3": 0,
+    "9": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    127,
+    127
+   ],
+   "references": [
+    24,
+    79
+   ],
+   "references_of_the_port_among_the_stored": 24,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "aurodox-antibiotic_S4.cif",
+   "variables_at_first_structure": [
+    1.8410290603494288,
+    12.889353496984356
+   ]
+  },
+  "eftu_gdp_couple": {
+   "atoms_equal": true,
+   "first_string_point": [
+    1.651388331453372,
+    1.4814824803039528
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3156,
+   "ligand": "GDP",
+   "marks": {
+    "1": 0,
+    "2": 59,
+    "3": 118,
+    "4": 177
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    130,
+    130
+   ],
+   "references": [
+    7,
+    27
+   ],
+   "references_of_the_port_among_the_stored": 7,
+   "string_max_abs": 0.0,
+   "string_points": 178,
+   "template": "gdp-couple_S3.cif",
+   "variables_at_first_structure": [
+    1.6140348999687288,
+    1.5117991068219239
+   ]
+  },
+  "eftu_gnp_switch": {
+   "atoms_equal": true,
+   "first_string_point": [
+    11.182479533456004,
+    14.866342783502427
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 3160,
+   "ligand": "GNP",
+   "marks": {
+    "2": 0,
+    "3": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    130,
+    130
+   ],
+   "references": [
+    5,
+    19
+   ],
+   "references_of_the_port_among_the_stored": 5,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "gnp-switch_S2.cif",
+   "variables_at_first_structure": [
+    11.241761813256309,
+    14.80639122284212
+   ]
+  },
+  "eftu_ternary": {
+   "atoms_equal": true,
+   "first_string_point": [
+    0.7535708885656178,
+    2.4259794280503693
+   ],
+   "first_structure_max_abs": 0.0,
+   "heavy_atoms": 4797,
+   "ligand": "GNP",
+   "marks": {
+    "1": 0,
+    "2": 59
+   },
+   "marks_equal": true,
+   "model_landscape_max_abs": 0.0,
+   "pool": [
+    86,
+    86
+   ],
+   "references": [
+    2,
+    6
+   ],
+   "references_of_the_port_among_the_stored": 2,
+   "string_max_abs": 0.0,
+   "string_points": 60,
+   "template": "ternary-trna_S1.cif",
+   "variables_at_first_structure": [
+    0.7553477106964067,
+    2.4205669176162203
+   ]
+  }
+ },
+ "cache_port_against_stored": {
+  "apo/composite_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 27,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "apo/composite_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 29,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "apo/iid": {
+   "analysed_round": 2119,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "uniform",
+   "estimator_stored": "uniform",
+   "last_round": 2119,
+   "log_weights_max_abs": 0.0,
+   "n": 277589,
+   "n_stored": 277589,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "apo/opes_explore": {
+   "analysed_round": 2741,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 2741,
+   "log_weights_max_abs": 0.0,
+   "n": 215442,
+   "n_stored": 215442,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 831,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "apo/opes_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 393000,
+   "n_stored": 393000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "aurodox/composite_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "lig_mau": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 87000,
+   "n_stored": 87000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 23,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "aurodox/composite_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "lig_mau": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 87000,
+   "n_stored": 87000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 31,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "aurodox/iid": {
+   "analysed_round": 2000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "lig_mau": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "uniform",
+   "estimator_stored": "uniform",
+   "last_round": 2000,
+   "log_weights_max_abs": 0.0,
+   "n": 254000,
+   "n_stored": 254000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 5,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "aurodox/opes_explore": {
+   "analysed_round": 4750,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "lig_mau": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 4750,
+   "log_weights_max_abs": 0.0,
+   "n": 361950,
+   "n_stored": 361950,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 1089,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "aurodox/opes_metad": {
+   "analysed_round": 4750,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "lig_mau": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 4750,
+   "log_weights_max_abs": 0.0,
+   "n": 361950,
+   "n_stored": 361950,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 1776,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gdp/composite_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 23,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gdp/composite_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 22,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gdp/iid": {
+   "analysed_round": 2616,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "uniform",
+   "estimator_stored": "uniform",
+   "last_round": 2616,
+   "log_weights_max_abs": 0.0,
+   "n": 340080,
+   "n_stored": 340080,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 7,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gdp/opes_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 390000,
+   "n_stored": 390000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 631,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gdp/opes_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gdp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 390000,
+   "n_stored": 390000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 1014,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gnp/composite_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 22,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gnp/composite_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 90000,
+   "n_stored": 90000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 22,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gnp/iid": {
+   "analysed_round": 2600,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "uniform",
+   "estimator_stored": "uniform",
+   "last_round": 2600,
+   "log_weights_max_abs": 0.0,
+   "n": 338000,
+   "n_stored": 338000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 7,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gnp/opes_explore": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 390000,
+   "n_stored": 390000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 703,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "gnp/opes_metad": {
+   "analysed_round": 5000,
+   "cv_max_abs": {
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 5000,
+   "log_weights_max_abs": 0.0,
+   "n": 390000,
+   "n_stored": 390000,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 637,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "ternary/composite_explore": {
+   "analysed_round": 1173,
+   "cv_max_abs": {
+    "acceptor_1ttt": 0.0,
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0,
+    "trna_1ttt": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 1173,
+   "log_weights_max_abs": 0.0,
+   "n": 105570,
+   "n_stored": 105570,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "ternary/composite_metad": {
+   "analysed_round": 1750,
+   "cv_max_abs": {
+    "acceptor_1ttt": 0.0,
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0,
+    "trna_1ttt": 0.0
+   },
+   "estimator": "snis",
+   "estimator_stored": "snis_pre",
+   "last_round": 1750,
+   "log_weights_max_abs": 0.0,
+   "n": 157500,
+   "n_stored": 157500,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "ternary/iid": {
+   "analysed_round": 1681,
+   "cv_max_abs": {
+    "acceptor_1ttt": 0.0,
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0,
+    "trna_1ttt": 0.0
+   },
+   "estimator": "uniform",
+   "estimator_stored": "uniform",
+   "last_round": 1681,
+   "log_weights_max_abs": 0.0,
+   "n": 144566,
+   "n_stored": 144566,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "ternary/opes_explore": {
+   "analysed_round": 1767,
+   "cv_max_abs": {
+    "acceptor_1ttt": 0.0,
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0,
+    "trna_1ttt": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 1767,
+   "log_weights_max_abs": 0.0,
+   "n": 91177,
+   "n_stored": 91177,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  },
+  "ternary/opes_metad": {
+   "analysed_round": 3448,
+   "cv_max_abs": {
+    "acceptor_1ttt": 0.0,
+    "dom_1exm": 0.0,
+    "dom_1tui": 0.0,
+    "lig_gnp (as stored by the run)": 0.0,
+    "pocket_1exm": 0.0,
+    "pocket_holo": 0.0,
+    "sw1_1exm": 0.0,
+    "sw1_1tui": 0.0,
+    "trna_1ttt": 0.0
+   },
+   "estimator": "epoch_mbar",
+   "estimator_stored": "mbar",
+   "last_round": 3448,
+   "log_weights_max_abs": 0.0,
+   "n": 177916,
+   "n_stored": 177916,
+   "names_equal": true,
+   "round_equal": true,
+   "seconds": 0,
+   "walker_equal": true,
+   "written_by_the_stage": true
+  }
+ },
+ "numbers": {
+  "accuracy": {
+   "eftu_apo": {
+    "largest_difference": 0.0,
+    "median": {
+     "domain arrangement": 3.456,
+     "fold of domain I": 0.974,
+     "fold of domain II": 0.502,
+     "fold of domain III": 0.444,
+     "switch I": 9.621
+    },
+    "metrics_not_ported": [],
+    "n_structures": [
+     1048,
+     1048
+    ],
+    "q90": {
+     "domain arrangement": 5.534,
+     "fold of domain I": 1.456,
+     "fold of domain II": 0.607,
+     "fold of domain III": 0.497,
+     "switch I": 11.669
+    }
+   },
+   "eftu_aurodox": {
+    "largest_difference": 0.0,
+    "median": {
+     "aurodox pose": 21.753,
+     "domain arrangement": 3.172,
+     "fold of domain I": 0.983,
+     "fold of domain II": 0.6,
+     "fold of domain III": 0.597,
+     "nucleotide pose": 0.166,
+     "switch I": 0.773
+    },
+    "metrics_not_ported": [],
+    "n_structures": [
+     1397,
+     1397
+    ],
+    "nucleotide_pose": {
+     "over_the_dumped_structures": [
+      0.142,
+      0.165,
+      0.192
+     ],
+     "over_the_ensemble": [
+      0.141,
+      0.166,
+      0.192
+     ],
+     "stored": [
+      0.141,
+      0.166,
+      0.192
+     ]
+    },
+    "q90": {
+     "aurodox pose": 23.615,
+     "domain arrangement": 8.785,
+     "fold of domain I": 1.35,
+     "fold of domain II": 0.708,
+     "fold of domain III": 0.638,
+     "nucleotide pose": 0.192,
+     "switch I": 1.085
+    }
+   },
+   "eftu_gdp": {
+    "largest_difference": 0.0,
+    "median": {
+     "domain arrangement": 36.533,
+     "fold of domain I": 1.496,
+     "fold of domain II": 1.805,
+     "fold of domain III": 0.77,
+     "nucleotide pose": 0.416,
+     "switch I": 8.715
+    },
+    "metrics_not_ported": [],
+    "n_structures": [
+     1820,
+     1820
+    ],
+    "nucleotide_pose": {
+     "over_the_dumped_structures": [
+      0.403,
+      0.416,
+      0.429
+     ],
+     "over_the_ensemble": [
+      0.403,
+      0.416,
+      0.429
+     ],
+     "stored": [
+      0.403,
+      0.416,
+      0.429
+     ]
+    },
+    "q90": {
+     "domain arrangement": 37.348,
+     "fold of domain I": 1.598,
+     "fold of domain II": 1.859,
+     "fold of domain III": 0.825,
+     "nucleotide pose": 0.429,
+     "switch I": 9.694
+    }
+   },
+   "eftu_gnp": {
+    "largest_difference": 0.0,
+    "median": {
+     "domain arrangement": 1.093,
+     "fold of domain I": 0.39,
+     "fold of domain II": 0.415,
+     "fold of domain III": 0.385,
+     "nucleotide pose": 0.205,
+     "switch I": 1.092
+    },
+    "metrics_not_ported": [],
+    "n_structures": [
+     1820,
+     1820
+    ],
+    "nucleotide_pose": {
+     "over_the_dumped_structures": [
+      0.192,
+      0.205,
+      0.219
+     ],
+     "over_the_ensemble": [
+      0.192,
+      0.205,
+      0.22
+     ],
+     "stored": [
+      0.192,
+      0.205,
+      0.22
+     ]
+    },
+    "q90": {
+     "domain arrangement": 1.536,
+     "fold of domain I": 0.451,
+     "fold of domain II": 0.479,
+     "fold of domain III": 0.428,
+     "nucleotide pose": 0.22,
+     "switch I": 1.332
+    }
+   },
+   "eftu_ternary": {
+    "largest_difference": 0.0,
+    "median": {
+     "domain arrangement": 1.004,
+     "fold of domain I": 0.401,
+     "fold of domain II": 0.48,
+     "fold of domain III": 0.364,
+     "nucleotide pose": 0.244,
+     "switch I": 0.425,
+     "tRNA pose": 2.501
+    },
+    "metrics_not_ported": [],
+    "n_structures": [
+     516,
+     516
+    ],
+    "nucleotide_pose": {
+     "over_the_dumped_structures": [
+      0.218,
+      0.244,
+      0.279
+     ],
+     "over_the_ensemble": [
+      0.219,
+      0.244,
+      0.278
+     ],
+     "stored": [
+      0.219,
+      0.244,
+      0.278
+     ]
+    },
+    "q90": {
+     "domain arrangement": 1.268,
+     "fold of domain I": 0.428,
+     "fold of domain II": 0.526,
+     "fold of domain III": 0.396,
+     "nucleotide pose": 0.278,
+     "switch I": 0.49,
+     "tRNA pose": 3.245
+    }
+   },
+   "printed": {
+    "eftu_aurodox": {
+     "aurodox pose": 21.8
+    },
+    "eftu_gdp": {
+     "domain arrangement": 36.5
+    }
+   }
+  },
+  "chances": {
+   "aurodox_states_and_paths": [
+    10,
+    5
+   ],
+   "regions": [
+    {
+     "input": "gnp",
+     "n": 338000,
+     "n_in": 337837,
+     "name": "switch I within 3 A of 1EXM",
+     "percent": 99.95177514792898,
+     "printed_percent": 99.95
+    },
+    {
+     "input": "apo",
+     "n": 277589,
+     "n_in": 415,
+     "name": "switch I within 3 A of 1EXM",
+     "percent": 0.14950160128823548,
+     "printed_percent": 0.15
+    },
+    {
+     "input": "gdp",
+     "n": 340080,
+     "n_in": 338,
+     "name": "switch I within 4 A of 1EXM",
+     "percent": 0.09938837920489296,
+     "printed_percent": 0.099
+    },
+    {
+     "input": "gdp",
+     "n": 340080,
+     "n_in": 3,
+     "name": "domain I within 10 A of 1TUI",
+     "percent": 0.0008821453775582216,
+     "printed_percent": 0.0009
+    }
+   ],
+   "states": {
+    "aurodox-antibiotic S1": {
+     "n": 254000,
+     "n_in": 59263,
+     "percent": 23.33188976377953,
+     "printed_percent": 23.3,
+     "shown_as": 5
+    },
+    "aurodox-antibiotic S2": {
+     "n": 254000,
+     "n_in": 137645,
+     "percent": 54.19094488188977,
+     "printed_percent": 54.0,
+     "shown_as": 1
+    },
+    "gdp-couple S1": {
+     "n": 340080,
+     "n_in": 207680,
+     "percent": 61.06798400376382,
+     "printed_percent": 61.0,
+     "shown_as": 2
+    },
+    "gdp-couple S2": {
+     "n": 340080,
+     "n_in": 132053,
+     "percent": 38.829981180898606,
+     "printed_percent": 39.0,
+     "shown_as": 3
+    },
+    "gdp-couple S3": {
+     "n": 340080,
+     "n_in": 342,
+     "percent": 0.10056457304163727,
+     "printed_percent": 0.1,
+     "shown_as": 1
+    },
+    "gnp-switch S1": {
+     "n": 338000,
+     "n_in": 337837,
+     "percent": 99.95177514792898,
+     "printed_percent": 99.95,
+     "shown_as": 1
+    }
+   }
+  },
+  "contacts": {
+   "heavy_atoms": [
+    4797
+   ],
+   "overlaps_per_structure": {
+    "ternary-acceptor_S1": 3,
+    "ternary-couple_S1": 4,
+    "ternary-couple_S2": 2,
+    "ternary-swing_S1": 1,
+    "ternary-swing_S2": 3,
+    "ternary-switch_S1": 3,
+    "ternary-trna_S1": 2,
+    "ternary-trna_S2": 3
+   },
+   "phe_contacts": {
+    "ternary-acceptor_S1": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-couple_S1": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-couple_S2": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-swing_S1": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-swing_S2": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-switch_S1": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-trna_S1": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary-trna_S2": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ]
+   },
+   "phe_contacts_of_state_1_equal_printed": true,
+   "printed": {
+    "phe_contacts": [
+     "His67",
+     "Glu226",
+     "Thr239",
+     "Glu271",
+     "Met272",
+     "His273",
+     "Arg274",
+     "Asn285",
+     "Val286",
+     "Gly287"
+    ],
+    "ternary_heavy_atoms": 4797,
+    "ternary_overlaps_per_structure": [
+     1,
+     4
+    ]
+   },
+   "recurring": {
+    "A:ARG261:NH1 / A:GLU295:OE1": {
+     "max_A": 1.787211555992306,
+     "min_A": 1.4408694410259746,
+     "structures": 2
+    },
+    "A:GLN96:OE1 / A:GLU224:OE1": {
+     "max_A": 1.7879975880874366,
+     "min_A": 1.7481721366283676,
+     "structures": 2
+    },
+    "A:LYS50:NZ / B:C75:OP1": {
+     "max_A": 1.6330369223675891,
+     "min_A": 1.0210518228345224,
+     "structures": 6
+    },
+    "B:A76:O3' / E:PHE1:CA": {
+     "max_A": 1.7069938023124513,
+     "min_A": 1.5321540645795435,
+     "structures": 8
+    },
+    "B:G20:N2 / B:G57:O2'": {
+     "max_A": 1.5826773505348317,
+     "min_A": 1.3931943187168856,
+     "structures": 3
+    }
+   }
+  },
+  "members_gdp": {
+   "crystal_displacement": 0.0,
+   "not_ported": "training chains (nearest_training, named_chains), named features, contacts by domain, AMARO energies",
+   "planes": {
+    "couple": {
+     "largest_difference": 0.0,
+     "marks": 7,
+     "reference_state": [
+      "S1",
+      "S1"
+     ],
+     "same_members": true
+    },
+    "pocket": {
+     "largest_difference": 0.0,
+     "marks": 2,
+     "reference_state": [
+      "S1",
+      "S1"
+     ],
+     "same_members": true
+    },
+    "swing": {
+     "largest_difference": 0.0,
+     "marks": 4,
+     "reference_state": [
+      "S1",
+      "S1"
+     ],
+     "same_members": true
+    },
+    "switch": {
+     "largest_difference": 0.0,
+     "marks": 7,
+     "reference_state": [
+      "S1",
+      "S1"
+     ],
+     "same_members": true
+    }
+   }
+  },
+  "motions": {
+   "aurodox_branches": {
+    "S3->S5": {
+     "far_atom_A": [
+      29.470654639724497,
+      29.5
+     ],
+     "internal_A": [
+      6.577576689034299,
+      6.6
+     ],
+     "rmsd_A": [
+      17.00007945028662,
+      17.0
+     ],
+     "shift_A": [
+      10.862632199271756,
+      10.9
+     ],
+     "turn_deg": [
+      158.06559894090975,
+      158.0
+     ]
+    },
+    "S4->S1": {
+     "far_atom_A": [
+      20.753703860646624,
+      20.8
+     ],
+     "internal_A": [
+      2.5805699242896516,
+      2.6
+     ],
+     "rmsd_A": [
+      13.116453261268068,
+      13.1
+     ],
+     "shift_A": [
+      3.6205885927683408,
+      3.6
+     ],
+     "turn_deg": [
+      175.87473523744836,
+      176.0
+     ]
+    },
+    "S4->S10": {
+     "far_atom_A": [
+      31.634554173391116,
+      31.6
+     ],
+     "internal_A": [
+      4.689558581649791,
+      4.7
+     ],
+     "rmsd_A": [
+      17.19529710770806,
+      17.2
+     ],
+     "shift_A": [
+      10.767186848917989,
+      10.8
+     ],
+     "turn_deg": [
+      136.07156527268984,
+      136.0
+     ]
+    },
+    "S4->S6": {
+     "far_atom_A": [
+      27.203763594316644,
+      27.2
+     ],
+     "internal_A": [
+      3.045701501288591,
+      3.0
+     ],
+     "rmsd_A": [
+      14.550408441701745,
+      14.6
+     ],
+     "shift_A": [
+      6.609225514736665,
+      6.6
+     ],
+     "turn_deg": [
+      166.4730303901793,
+      166.0
+     ]
+    }
+   },
+   "aurodox_branches_largest_difference": 0.4730303901793036,
+   "aurodox_path_1": {
+    "S10": {
+     "aurodox_far_end_A": [
+      23.080106319233717,
+      23.1
+     ],
+     "aurodox_internal_A": [
+      3.565833896211887,
+      3.6
+     ],
+     "aurodox_ring_end_A": [
+      9.435322592411035,
+      9.4
+     ],
+     "aurodox_shift_A": [
+      10.731433729426167,
+      10.7
+     ],
+     "aurodox_turn_deg": [
+      69.80821592349568,
+      70.0
+     ],
+     "axis_to_hinge_deg": [
+      0.9967769506130383,
+      1.0
+     ],
+     "domains_rigid_residual_A": [
+      1.3605228610485933,
+      1.36
+     ],
+     "domains_turn_deg": [
+      86.43071404436017,
+      86.4
+     ],
+     "frame_rmsd_A": [
+      19.465748666170253,
+      19.5
+     ],
+     "frame_shift_A": [
+      18.555827903505506,
+      18.6
+     ],
+     "frame_turn_deg": [
+      36.22216747329555,
+      36.0
+     ]
+    },
+    "S3": {
+     "aurodox_far_end_A": [
+      5.191897083023874,
+      5.2
+     ],
+     "aurodox_internal_A": [
+      1.5359951470543187,
+      1.5
+     ],
+     "aurodox_ring_end_A": [
+      3.5693869665885782,
+      3.6
+     ],
+     "aurodox_shift_A": [
+      2.7585515717841953,
+      2.8
+     ],
+     "aurodox_turn_deg": [
+      21.804019437987524,
+      22.0
+     ],
+     "axis_to_hinge_deg": [
+      28.536911807494015,
+      29.0
+     ],
+     "domains_rigid_residual_A": [
+      0.5035279093146954,
+      0.5
+     ],
+     "domains_turn_deg": [
+      17.873150211315465,
+      17.9
+     ],
+     "frame_rmsd_A": [
+      1.954078266800602,
+      2.0
+     ],
+     "frame_shift_A": [
+      1.0656301626914402,
+      1.1
+     ],
+     "frame_turn_deg": [
+      9.878255936880949,
+      10.0
+     ]
+    },
+    "S4": {
+     "aurodox_far_end_A": [
+      35.69137685400501,
+      35.7
+     ],
+     "aurodox_internal_A": [
+      4.85615050835874,
+      4.9
+     ],
+     "aurodox_ring_end_A": [
+      3.5301453892494057,
+      3.5
+     ],
+     "aurodox_shift_A": [
+      16.308806103751195,
+      16.3
+     ],
+     "aurodox_turn_deg": [
+      148.19074384563902,
+      148.0
+     ],
+     "axis_to_hinge_deg": [
+      54.780349550786426,
+      55.0
+     ],
+     "domains_rigid_residual_A": [
+      0.36917960506596686,
+      0.37
+     ],
+     "domains_turn_deg": [
+      4.411882446600492,
+      4.4
+     ],
+     "frame_rmsd_A": [
+      22.126643464731245,
+      22.1
+     ],
+     "frame_shift_A": [
+      16.695704864967436,
+      16.7
+     ],
+     "frame_turn_deg": [
+      144.53348802911555,
+      145.0
+     ]
+    },
+    "S7": {
+     "aurodox_far_end_A": [
+      23.159103528425632,
+      23.2
+     ],
+     "aurodox_internal_A": [
+      1.878528841274403,
+      1.9
+     ],
+     "aurodox_ring_end_A": [
+      13.327137927410591,
+      13.3
+     ],
+     "aurodox_shift_A": [
+      15.903498483975259,
+      15.9
+     ],
+     "aurodox_turn_deg": [
+      85.37033054885889,
+      85.0
+     ],
+     "axis_to_hinge_deg": [
+      1.5776876267057351,
+      2.0
+     ],
+     "domains_rigid_residual_A": [
+      1.2812601236887922,
+      1.28
+     ],
+     "domains_turn_deg": [
+      67.31698090452203,
+      67.3
+     ],
+     "frame_rmsd_A": [
+      2.8237118757478314,
+      2.8
+     ],
+     "frame_shift_A": [
+      1.7865228988969368,
+      1.8
+     ],
+     "frame_turn_deg": [
+      21.165249753452354,
+      21.0
+     ]
+    },
+    "S8": {
+     "aurodox_far_end_A": [
+      14.28182728571373,
+      14.3
+     ],
+     "aurodox_internal_A": [
+      6.252494639146396,
+      6.3
+     ],
+     "aurodox_ring_end_A": [
+      14.682413756342735,
+      14.7
+     ],
+     "aurodox_shift_A": [
+      7.398566917048825,
+      7.4
+     ],
+     "aurodox_turn_deg": [
+      140.79520086799923,
+      141.0
+     ],
+     "axis_to_hinge_deg": [
+      1.4962137127894573,
+      1.0
+     ],
+     "domains_rigid_residual_A": [
+      1.3658450462318386,
+      1.37
+     ],
+     "domains_turn_deg": [
+      76.29392419176015,
+      76.3
+     ],
+     "frame_rmsd_A": [
+      17.23072349121962,
+      17.2
+     ],
+     "frame_shift_A": [
+      12.951993153800483,
+      13.0
+     ],
+     "frame_turn_deg": [
+      102.14494563823584,
+      102.0
+     ]
+    },
+    "T2-3-0": {
+     "aurodox_far_end_A": [
+      2.3504084868141826,
+      2.4
+     ],
+     "aurodox_internal_A": [
+      0.93258507396564,
+      0.9
+     ],
+     "aurodox_ring_end_A": [
+      3.1910939506487366,
+      3.2
+     ],
+     "aurodox_shift_A": [
+      2.495997155134223,
+      2.5
+     ],
+     "aurodox_turn_deg": [
+      7.999254034806087,
+      8.0
+     ],
+     "axis_to_hinge_deg": [
+      46.01810559323348,
+      46.0
+     ],
+     "domains_rigid_residual_A": [
+      0.5120792745286726,
+      0.51
+     ],
+     "domains_turn_deg": [
+      9.032110116850415,
+      9.0
+     ],
+     "frame_rmsd_A": [
+      1.1539375266619865,
+      1.2
+     ],
+     "frame_shift_A": [
+      0.5235105140199173,
+      0.5
+     ],
+     "frame_turn_deg": [
+      2.745312166769434,
+      3.0
+     ]
+    },
+    "T3-4-0": {
+     "aurodox_far_end_A": [
+      25.64500529432201,
+      25.6
+     ],
+     "aurodox_internal_A": [
+      7.080784607065229,
+      7.1
+     ],
+     "aurodox_ring_end_A": [
+      5.198685763515106,
+      5.2
+     ],
+     "aurodox_shift_A": [
+      7.2545080713397745,
+      7.3
+     ],
+     "aurodox_turn_deg": [
+      179.49035935080934,
+      179.0
+     ],
+     "axis_to_hinge_deg": [
+      18.266307413310347,
+      18.0
+     ],
+     "domains_rigid_residual_A": [
+      0.48550109065084024,
+      0.49
+     ],
+     "domains_turn_deg": [
+      26.678909711963406,
+      26.7
+     ],
+     "frame_rmsd_A": [
+      14.87164404506491,
+      14.9
+     ],
+     "frame_shift_A": [
+      7.968866779325995,
+      8.0
+     ],
+     "frame_turn_deg": [
+      154.3061148323584,
+      154.0
+     ]
+    },
+    "T4-8-0": {
+     "aurodox_far_end_A": [
+      30.30648996695117,
+      30.3
+     ],
+     "aurodox_internal_A": [
+      3.254600666472558,
+      3.3
+     ],
+     "aurodox_ring_end_A": [
+      14.651780644727355,
+      14.7
+     ],
+     "aurodox_shift_A": [
+      11.313034396076647,
+      11.3
+     ],
+     "aurodox_turn_deg": [
+      142.36596967600263,
+      142.0
+     ],
+     "axis_to_hinge_deg": [
+      27.812396440548067,
+      28.0
+     ],
+     "domains_rigid_residual_A": [
+      0.4604842383342919,
+      0.46
+     ],
+     "domains_turn_deg": [
+      57.13311828208066,
+      57.1
+     ],
+     "frame_rmsd_A": [
+      26.682777097741972,
+      26.7
+     ],
+     "frame_shift_A": [
+      20.8102456088519,
+      20.8
+     ],
+     "frame_turn_deg": [
+      176.15995800756272,
+      176.0
+     ]
+    },
+    "T7-8-0": {
+     "aurodox_far_end_A": [
+      18.093589158959844,
+      18.1
+     ],
+     "aurodox_internal_A": [
+      2.9940161684419295,
+      3.0
+     ],
+     "aurodox_ring_end_A": [
+      14.190211795035268,
+      14.2
+     ],
+     "aurodox_shift_A": [
+      12.704697244560915,
+      12.7
+     ],
+     "aurodox_turn_deg": [
+      64.71966080815339,
+      65.0
+     ],
+     "axis_to_hinge_deg": [
+      1.267638317376009,
+      1.0
+     ],
+     "domains_rigid_residual_A": [
+      1.3267700392232766,
+      1.33
+     ],
+     "domains_turn_deg": [
+      64.97629664577853,
+      65.0
+     ],
+     "frame_rmsd_A": [
+      4.833185546917934,
+      4.8
+     ],
+     "frame_shift_A": [
+      3.4242882283292175,
+      3.4
+     ],
+     "frame_turn_deg": [
+      10.734184772121377,
+      11.0
+     ]
+    }
+   },
+   "aurodox_path_1_largest_difference": 0.49621371278945725,
+   "hinge_residues": [
+    [
+     215,
+     350,
+     242,
+     335,
+     243
+    ],
+    [
+     215,
+     350,
+     242,
+     335,
+     243
+    ]
+   ],
+   "note": "the stored notes are rounded (0.1 A, 1 or 0.1 degree) and were measured on coordinates held in single precision",
+   "printed": {
+    "aurodox_domains_turn_deg": [
+     57.0,
+     86.0
+    ],
+    "aurodox_swing_deg": 148.0,
+    "ternary_domain_I_turn_deg": 6.0
+   },
+   "pyridone_ring": [
+    [
+     "N1",
+     "C2",
+     "C3",
+     "C4",
+     "C5",
+     "C6"
+    ],
+    [
+     "N1",
+     "C2",
+     "C3",
+     "C4",
+     "C5",
+     "C6"
+    ]
+   ],
+   "ternary": {
+    "anticodon_arm_shift_A": [
+     2.7155906248469406,
+     2.72
+    ],
+    "domain_I_ca_max_A": [
+     4.461528201057028,
+     4.46
+    ],
+    "domain_I_ca_rms_A": [
+     2.345657588045811,
+     2.35
+    ],
+    "domain_I_turn_deg": [
+     5.973041122329469,
+     5.97
+    ],
+    "hinge_from_domain_I_centroid_A": [
+     17.865698596903602,
+     17.9
+    ],
+    "most_displaced_residue": [
+     142,
+     142
+    ],
+    "rigid_residual_A": [
+     0.2515010957614322,
+     0.25
+    ],
+    "tRNA_turn_deg": [
+     2.6898217678896157,
+     2.69
+    ]
+   },
+   "ternary_largest_difference": 0.0343014030963964
+  },
+  "overlaps_of_scored_frames": {
+   "all": {
+    "assembly": 69,
+    "assembly_percent": 48.25174825174825,
+    "assembly_without_ester_neighbours": 68,
+    "assembly_without_ester_neighbours_percent": 47.55244755244755,
+    "frames": 143,
+    "protein": 48,
+    "protein_percent": 33.56643356643357,
+    "rows_verified": 143
+   },
+   "apo": {
+    "assembly": 13,
+    "assembly_without_ester_neighbours": 13,
+    "frames": 30,
+    "frames_with_a_pair_below_1.5_A": 4,
+    "not_available": 0,
+    "protein": 13,
+    "rows_verified": 30
+   },
+   "aurodox": {
+    "assembly": 15,
+    "assembly_without_ester_neighbours": 15,
+    "frames": 34,
+    "frames_with_a_pair_below_1.5_A": 9,
+    "not_available": 0,
+    "protein": 14,
+    "rows_verified": 34
+   },
+   "gdp": {
+    "assembly": 11,
+    "assembly_without_ester_neighbours": 11,
+    "frames": 30,
+    "frames_with_a_pair_below_1.5_A": 6,
+    "not_available": 0,
+    "protein": 11,
+    "rows_verified": 30
+   },
+   "gnp": {
+    "assembly": 3,
+    "assembly_without_ester_neighbours": 3,
+    "frames": 22,
+    "frames_with_a_pair_below_1.5_A": 0,
+    "not_available": 0,
+    "protein": 3,
+    "rows_verified": 22
+   },
+   "printed_percent": {
+    "assembly": 47.6,
+    "protein": 33.6,
+    "ternary_assembly": 96.3
+   },
+   "ternary": {
+    "assembly": 27,
+    "assembly_without_ester_neighbours": 26,
+    "frames": 27,
+    "frames_with_a_pair_below_1.5_A": 15,
+    "not_available": 0,
+    "protein": 7,
+    "rows_verified": 27
+   }
+  }
+ },
+ "originals": {
+  "hollows": {
+   "edges": 1,
+   "outcomes": [
+    [
+     3,
+     1,
+     null
+    ],
+    [
+     null,
+     null,
+     "the string's top is only 0.00 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     null,
+     null,
+     "already a state"
+    ]
+   ],
+   "port_against_original": [
+    0,
+    0.0
+   ],
+   "states": 3
+  },
+  "motions": {
+   "angle": 0.0,
+   "axis": 0.0,
+   "crystal_displacement": 0.0,
+   "domain_geometry": 0.0,
+   "fluctuation": 0.0,
+   "mean_structure": 0.0,
+   "point": 0.0,
+   "rmsd_to_reference": 0.0,
+   "rotation": 0.0,
+   "rotation_angle_against_insight": 0.0,
+   "translation": 0.0
+  },
+  "routes": {
+   "apo-switch": {
+    "full": null,
+    "order": [
+     "S3",
+     "T1-3-0",
+     "S1",
+     "T1-2-0",
+     "S2",
+     "S5",
+     "I4-5-0",
+     "S4"
+    ],
+    "port_against_original": 0
+   },
+   "aurodox-antibiotic": {
+    "full": 0,
+    "order": [
+     "S2",
+     "S3",
+     "S4",
+     "S8",
+     "S7",
+     "S5",
+     "S1",
+     "S6",
+     "S10",
+     "S9"
+    ],
+    "port_against_original": 0
+   },
+   "aurodox-switch": {
+    "full": null,
+    "order": [
+     "S1",
+     "T1-2-0",
+     "I1-2-0",
+     "S2",
+     "S4",
+     "S3"
+    ],
+    "port_against_original": 0
+   },
+   "gdp-couple": {
+    "full": null,
+    "order": [
+     "S3",
+     "I1-3-0",
+     "S1",
+     "T1-2-0",
+     "S2",
+     "T2-4-0",
+     "S4"
+    ],
+    "port_against_original": 0
+   },
+   "tree": {
+    "full": 0,
+    "order": [
+     "S4",
+     "S3",
+     "S2",
+     "S5",
+     "S6",
+     "S1",
+     "S7",
+     "S8"
+    ],
+    "port_against_original": 0
+   },
+   "tree_same": {
+    "full": 0,
+    "order": [
+     "S4",
+     "S3",
+     "S2",
+     "S5",
+     "S6",
+     "S1",
+     "S8"
+    ],
+    "port_against_original": 0
+   }
+  },
+  "shared_images_equal_original": true
+ },
+ "planes_port_against_stored": {
+  "apo-couple": {
+   "documents": {
+    "apo-couple": [
+     0,
+     0.0
+    ],
+    "apo-couple_core": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-couple_core_pooled": [
+     0,
+     0.0
+    ],
+    "apo-couple_full": [
+     0,
+     0.0
+    ],
+    "apo-couple_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-couple_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-couple_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-couple_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-couple_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-couple_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 2,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string's top is only 0.10 above its higher end (flat land, not a hollow)"
+    ]
+   ],
+   "seconds": 44,
+   "states": 4,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "apo-pocket": {
+   "documents": {
+    "apo-pocket": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-pocket_core_pooled": [
+     0,
+     0.0
+    ],
+    "apo-pocket_full": [
+     0,
+     0.0
+    ],
+    "apo-pocket_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-pocket_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-pocket_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-pocket_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-pocket_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-pocket_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [],
+   "seconds": 43,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "apo-swing": {
+   "documents": {
+    "apo-swing": [
+     0,
+     0.0
+    ],
+    "apo-swing_core": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-swing_core_pooled": [
+     0,
+     0.0
+    ],
+    "apo-swing_full": [
+     0,
+     0.0
+    ],
+    "apo-swing_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-swing_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-swing_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-swing_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-swing_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-swing_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [],
+   "seconds": 43,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "apo-switch": {
+   "documents": {
+    "apo-switch": [
+     0,
+     0.0
+    ],
+    "apo-switch_core": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-switch_core_pooled": [
+     0,
+     0.0
+    ],
+    "apo-switch_full": [
+     0,
+     0.0
+    ],
+    "apo-switch_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "apo-switch_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "apo-switch_m_iid": [
+     0,
+     0.0
+    ],
+    "apo-switch_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "apo-switch_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "apo-switch_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 4,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string's top is only 0.10 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     null,
+     null,
+     "the string's top is only 0.16 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     null,
+     null,
+     "the string's top is only 0.16 above its higher end (flat land, not a hollow)"
+    ]
+   ],
+   "seconds": 82,
+   "states": 5,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "aurodox-antibiotic": {
+   "documents": {
+    "aurodox-antibiotic": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_core_pooled": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_full": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-antibiotic_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 12,
+   "hollows": [
+    [
+     10,
+     4,
+     null
+    ],
+    [
+     null,
+     null,
+     "the string's top is only 0.10 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     null,
+     null,
+     "outside the merged support"
+    ]
+   ],
+   "seconds": 114,
+   "states": 10,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "aurodox-couple": {
+   "documents": {
+    "aurodox-couple": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_core_pooled": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_full": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-couple_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 2,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string's top is only 0.15 above its higher end (flat land, not a hollow)"
+    ]
+   ],
+   "seconds": 50,
+   "states": 4,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "aurodox-swing": {
+   "documents": {
+    "aurodox-swing": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_core_pooled": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_full": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-swing_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [],
+   "seconds": 44,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "aurodox-switch": {
+   "documents": {
+    "aurodox-switch": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_core_pooled": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_full": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_m_iid": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "aurodox-switch_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 2,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string's top is only 0.19 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     4,
+     2,
+     null
+    ]
+   ],
+   "seconds": 54,
+   "states": 4,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gdp-couple": {
+   "documents": {
+    "gdp-couple": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-couple_core_pooled": [
+     0,
+     0.0
+    ],
+    "gdp-couple_full": [
+     0,
+     0.0
+    ],
+    "gdp-couple_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-couple_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-couple_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-couple_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-couple_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-couple_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 3,
+   "hollows": [],
+   "seconds": 55,
+   "states": 4,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gdp-pocket": {
+   "documents": {
+    "gdp-pocket": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_core_pooled": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_full": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-pocket_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string's top is only 0.18 above its higher end (flat land, not a hollow)"
+    ]
+   ],
+   "seconds": 50,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gdp-swing": {
+   "documents": {
+    "gdp-swing": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-swing_core_pooled": [
+     0,
+     0.0
+    ],
+    "gdp-swing_full": [
+     0,
+     0.0
+    ],
+    "gdp-swing_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-swing_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-swing_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-swing_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-swing_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-swing_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [],
+   "seconds": 48,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gdp-switch": {
+   "documents": {
+    "gdp-switch": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-switch_core_pooled": [
+     0,
+     0.0
+    ],
+    "gdp-switch_full": [
+     0,
+     0.0
+    ],
+    "gdp-switch_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gdp-switch_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gdp-switch_m_iid": [
+     0,
+     0.0
+    ],
+    "gdp-switch_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gdp-switch_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gdp-switch_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 2,
+   "hollows": [
+    [
+     null,
+     null,
+     "the string passes through basin [2]; the string's top is only 0.24 above its higher end (flat land, not a hollow)"
+    ],
+    [
+     null,
+     null,
+     "the string passes through basin [2]; the string's top is only 0.27 above its higher end (flat land, not a hollow)"
+    ]
+   ],
+   "seconds": 84,
+   "states": 4,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gnp-couple": {
+   "documents": {
+    "gnp-couple": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-couple_core_pooled": [
+     0,
+     0.0
+    ],
+    "gnp-couple_full": [
+     0,
+     0.0
+    ],
+    "gnp-couple_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-couple_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-couple_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-couple_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-couple_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-couple_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [
+    [
+     3,
+     2,
+     null
+    ]
+   ],
+   "seconds": 42,
+   "states": 3,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gnp-pocket": {
+   "documents": {
+    "gnp-pocket": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_core_pooled": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_full": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-pocket_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 0,
+   "hollows": [],
+   "seconds": 48,
+   "states": 1,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gnp-swing": {
+   "documents": {
+    "gnp-swing": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-swing_core_pooled": [
+     0,
+     0.0
+    ],
+    "gnp-swing_full": [
+     0,
+     0.0
+    ],
+    "gnp-swing_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-swing_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-swing_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-swing_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-swing_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-swing_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 0,
+   "hollows": [],
+   "seconds": 53,
+   "states": 1,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "gnp-switch": {
+   "documents": {
+    "gnp-switch": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-switch_core_pooled": [
+     0,
+     0.0
+    ],
+    "gnp-switch_full": [
+     0,
+     0.0
+    ],
+    "gnp-switch_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "gnp-switch_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "gnp-switch_m_iid": [
+     0,
+     0.0
+    ],
+    "gnp-switch_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "gnp-switch_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "gnp-switch_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [],
+   "seconds": 45,
+   "states": 3,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "ternary-acceptor": {
+   "documents": {
+    "ternary-acceptor": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_core_pooled": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_full": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-acceptor_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 0,
+   "hollows": [],
+   "seconds": 33,
+   "states": 1,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "ternary-couple": {
+   "documents": {
+    "ternary-couple": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-couple_core_pooled": [
+     0,
+     0.0
+    ],
+    "ternary-couple_full": [
+     0,
+     0.0
+    ],
+    "ternary-couple_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-couple_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-couple_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-couple_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-couple_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-couple_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [
+    [
+     2,
+     1,
+     null
+    ]
+   ],
+   "seconds": 37,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "ternary-swing": {
+   "documents": {
+    "ternary-swing": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-swing_core_pooled": [
+     0,
+     0.0
+    ],
+    "ternary-swing_full": [
+     0,
+     0.0
+    ],
+    "ternary-swing_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-swing_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-swing_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-swing_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-swing_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-swing_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [
+    [
+     2,
+     1,
+     null
+    ]
+   ],
+   "seconds": 32,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "ternary-switch": {
+   "documents": {
+    "ternary-switch": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-switch_core_pooled": [
+     0,
+     0.0
+    ],
+    "ternary-switch_full": [
+     0,
+     0.0
+    ],
+    "ternary-switch_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-switch_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-switch_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-switch_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-switch_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-switch_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 0,
+   "hollows": [],
+   "seconds": 31,
+   "states": 1,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  },
+  "ternary-trna": {
+   "documents": {
+    "ternary-trna": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-trna_core_pooled": [
+     0,
+     0.0
+    ],
+    "ternary-trna_full": [
+     0,
+     0.0
+    ],
+    "ternary-trna_m_composite_explore": [
+     0,
+     0.0
+    ],
+    "ternary-trna_m_composite_metad": [
+     0,
+     0.0
+    ],
+    "ternary-trna_m_iid": [
+     0,
+     0.0
+    ],
+    "ternary-trna_m_opes_explore": [
+     0,
+     0.0
+    ],
+    "ternary-trna_m_opes_metad": [
+     0,
+     0.0
+    ],
+    "ternary-trna_pooled": [
+     0,
+     0.0
+    ]
+   },
+   "edges": 1,
+   "hollows": [
+    [
+     2,
+     1,
+     null
+    ]
+   ],
+   "seconds": 35,
+   "states": 2,
+   "surfaces_differing": [],
+   "with_hollows": [
+    0,
+    0.0
+   ]
+  }
+ },
+ "public_analyze_from_public_cells": {
+  "gdp-couple": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "strict": [
+    0,
+    0.0
+   ],
+   "surface_max_abs": 0.0
+  },
+  "gnp-switch": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "strict": [
+    0,
+    0.0
+   ],
+   "surface_max_abs": 0.0
+  }
+ },
+ "public_commands_against_stored": {
+  "aurodox-antibiotic": {
+   "cells_written_by": "the stored cell files (the cache stage is compared on its own); structures picked by the port with the archived ensembles read from the public dataset",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    24,
+    24
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "pose_of_the_antibiotic_A": {
+    "S1": [
+     1.6596732772399365,
+     1.7
+    ],
+    "S2": [
+     22.232733844714986,
+     22.0
+    ]
+   },
+   "route": [
+    0,
+    0.0
+   ],
+   "route_full": [
+    0,
+    0.0
+   ],
+   "rows_equal": 24,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 24,
+   "surface_max_abs": 0.0
+  },
+  "gdp-couple": {
+   "cells_written_by": "the stored cell files (the cache stage is compared on its own); structures picked by the port with the archived ensembles read from the public dataset",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    7,
+    7
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 7,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 7,
+   "surface_max_abs": 0.0
+  },
+  "gnp-switch": {
+   "cells_written_by": "the stored cell files (the cache stage is compared on its own); structures picked by the port with the archived ensembles read from the public dataset",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    5,
+    5
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 5,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 5,
+   "surface_max_abs": 0.0
+  },
+  "ternary-acceptor": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    1,
+    1
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 1,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 1,
+   "surface_max_abs": 0.0
+  },
+  "ternary-couple": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    2,
+    2
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 2,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 2,
+   "surface_max_abs": 0.0
+  },
+  "ternary-swing": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    2,
+    2
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 2,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 2,
+   "surface_max_abs": 0.0
+  },
+  "ternary-switch": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    1,
+    1
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 1,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 1,
+   "surface_max_abs": 0.0
+  },
+  "ternary-trna": {
+   "cells_written_by": "python -m tps_cofolding_paper.eftu cache",
+   "core": [
+    0,
+    0.0
+   ],
+   "document": [
+    0,
+    0.0
+   ],
+   "full": [
+    0,
+    0.0
+   ],
+   "marks": [
+    2,
+    2
+   ],
+   "pooled": [
+    0,
+    0.0
+   ],
+   "route": [
+    0,
+    0.0
+   ],
+   "rows_equal": 2,
+   "strict": [
+    0,
+    0.0
+   ],
+   "structure_files_equal": 2,
+   "surface_max_abs": 0.0
+  }
+ },
+ "routes_port_against_stored": {
+  "apo-couple": {
+   "independent_paths": null,
+   "order": [
+    "S2",
+    "I1-2-0",
+    "S1",
+    "T1-3-0",
+    "S3",
+    "S4"
+   ],
+   "route": 0
+  },
+  "apo-pocket": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2"
+   ],
+   "route": 0
+  },
+  "apo-swing": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "T1-2-0",
+    "S2"
+   ],
+   "route": 0
+  },
+  "apo-switch": {
+   "independent_paths": null,
+   "order": [
+    "S3",
+    "T1-3-0",
+    "S1",
+    "T1-2-0",
+    "S2",
+    "S5",
+    "I4-5-0",
+    "S4"
+   ],
+   "route": 0
+  },
+  "aurodox-antibiotic": {
+   "full_route": 0,
+   "independent_paths": 5,
+   "order": [
+    "S2",
+    "S3",
+    "S4",
+    "S8",
+    "S7",
+    "S5",
+    "S1",
+    "S6",
+    "S10",
+    "S9"
+   ],
+   "route": 0
+  },
+  "aurodox-couple": {
+   "independent_paths": null,
+   "order": [
+    "S2",
+    "I1-2-0",
+    "S1",
+    "T1-3-0",
+    "S3",
+    "S4"
+   ],
+   "route": 0
+  },
+  "aurodox-swing": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "I1-2-0",
+    "T1-2-0",
+    "S2"
+   ],
+   "route": 0
+  },
+  "aurodox-switch": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "T1-2-0",
+    "I1-2-0",
+    "S2",
+    "S4",
+    "S3"
+   ],
+   "route": 0
+  },
+  "gdp-couple": {
+   "independent_paths": null,
+   "order": [
+    "S3",
+    "I1-3-0",
+    "S1",
+    "T1-2-0",
+    "S2",
+    "T2-4-0",
+    "S4"
+   ],
+   "route": 0
+  },
+  "gdp-pocket": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2"
+   ],
+   "route": 0
+  },
+  "gdp-swing": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "T1-2-0",
+    "I1-2-0",
+    "S2"
+   ],
+   "route": 0
+  },
+  "gdp-switch": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "T1-2-0",
+    "S2",
+    "I2-3-0",
+    "T2-3-0",
+    "S3",
+    "S4"
+   ],
+   "route": 0
+  },
+  "gnp-couple": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2",
+    "S3"
+   ],
+   "route": 0
+  },
+  "gnp-pocket": {
+   "independent_paths": null,
+   "order": [
+    "S1"
+   ],
+   "route": 0
+  },
+  "gnp-swing": {
+   "independent_paths": null,
+   "order": [
+    "S1"
+   ],
+   "route": 0
+  },
+  "gnp-switch": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2",
+    "I2-3-0",
+    "T2-3-0",
+    "S3"
+   ],
+   "route": 0
+  },
+  "ternary-acceptor": {
+   "independent_paths": null,
+   "order": [
+    "S1"
+   ],
+   "route": 0
+  },
+  "ternary-couple": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2"
+   ],
+   "route": 0
+  },
+  "ternary-swing": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2"
+   ],
+   "route": 0
+  },
+  "ternary-switch": {
+   "independent_paths": null,
+   "order": [
+    "S1"
+   ],
+   "route": 0
+  },
+  "ternary-trna": {
+   "independent_paths": null,
+   "order": [
+    "S1",
+    "S2"
+   ],
+   "route": 0
+  }
+ },
+ "structures_port_against_stored": {
+  "apo-couple": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-2-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "T1-3-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 6,
+    "marks_reference": 6,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "I1-2-0",
+     "T1-3-0"
+    ]
+   },
+   "seconds": 125
+  },
+  "apo-pocket": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 2,
+    "marks_reference": 2,
+    "rows_equal": [
+     "S1",
+     "S2"
+    ]
+   },
+   "seconds": 42
+  },
+  "apo-swing": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2",
+    "T1-2-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 3,
+    "marks_reference": 3,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "T1-2-0"
+    ]
+   },
+   "seconds": 92
+  },
+  "apo-switch": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I4-5-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "T1-2-0",
+    "T1-3-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 8,
+    "marks_reference": 8,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5",
+     "T1-2-0",
+     "T1-3-0",
+     "I4-5-0"
+    ]
+   },
+   "seconds": 319
+  },
+  "aurodox-antibiotic": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-4-0",
+    "I2-5-0",
+    "I4-6-0",
+    "I4-8-0",
+    "I7-8-0",
+    "S1",
+    "S10",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S7",
+    "S8",
+    "S9",
+    "T1-4-0",
+    "T2-3-0",
+    "T2-4-0",
+    "T3-4-0",
+    "T3-5-0",
+    "T3-7-0",
+    "T4-6-0",
+    "T4-8-0",
+    "T7-8-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 24,
+    "marks_reference": 24,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5",
+     "S6",
+     "S7",
+     "S8",
+     "S9",
+     "S10",
+     "T1-4-0",
+     "I1-4-0",
+     "T2-3-0",
+     "T2-4-0",
+     "I2-5-0",
+     "T3-4-0",
+     "T3-5-0",
+     "T3-7-0",
+     "T4-6-0",
+     "I4-6-0",
+     "T4-8-0",
+     "I4-8-0",
+     "T7-8-0",
+     "I7-8-0"
+    ]
+   },
+   "seconds": 466
+  },
+  "aurodox-couple": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-2-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "T1-3-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 6,
+    "marks_reference": 6,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "I1-2-0",
+     "T1-3-0"
+    ]
+   },
+   "seconds": 103
+  },
+  "aurodox-swing": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-2-0",
+    "S1",
+    "S2",
+    "T1-2-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 4,
+    "marks_reference": 4,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "T1-2-0",
+     "I1-2-0"
+    ]
+   },
+   "seconds": 103
+  },
+  "aurodox-switch": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-2-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "T1-2-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 6,
+    "marks_reference": 6,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "T1-2-0",
+     "I1-2-0"
+    ]
+   },
+   "seconds": 21
+  },
+  "gdp-couple": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-3-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "T1-2-0",
+    "T2-4-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 7,
+    "marks_reference": 7,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "T1-2-0",
+     "I1-3-0",
+     "T2-4-0"
+    ]
+   },
+   "seconds": 110
+  },
+  "gdp-pocket": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 2,
+    "marks_reference": 2,
+    "rows_equal": [
+     "S1",
+     "S2"
+    ]
+   },
+   "seconds": 58
+  },
+  "gdp-swing": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I1-2-0",
+    "S1",
+    "S2",
+    "T1-2-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 4,
+    "marks_reference": 4,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "T1-2-0",
+     "I1-2-0"
+    ]
+   },
+   "seconds": 130
+  },
+  "gdp-switch": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I2-3-0",
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "T1-2-0",
+    "T2-3-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 7,
+    "marks_reference": 7,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "T1-2-0",
+     "T2-3-0",
+     "I2-3-0"
+    ]
+   },
+   "seconds": 37
+  },
+  "gnp-couple": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2",
+    "S3"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 3,
+    "marks_reference": 3,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3"
+    ]
+   },
+   "seconds": 13
+  },
+  "gnp-pocket": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 1,
+    "marks_reference": 1,
+    "rows_equal": [
+     "S1"
+    ]
+   },
+   "seconds": 9
+  },
+  "gnp-swing": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "S1"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 1,
+    "marks_reference": 1,
+    "rows_equal": [
+     "S1"
+    ]
+   },
+   "seconds": 15
+  },
+  "gnp-switch": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "public dataset, by byte ranges",
+    "opes_metad": "public dataset, by byte ranges"
+   },
+   "files_equal_stored": [
+    "I2-3-0",
+    "S1",
+    "S2",
+    "S3",
+    "T2-3-0"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 5,
+    "marks_reference": 5,
+    "rows_equal": [
+     "S1",
+     "S2",
+     "S3",
+     "T2-3-0",
+     "I2-3-0"
+    ]
+   },
+   "seconds": 92
+  },
+  "ternary-acceptor": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "on disk"
+   },
+   "files_equal_stored": [
+    "S1"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 1,
+    "marks_reference": 1,
+    "rows_equal": [
+     "S1"
+    ]
+   },
+   "seconds": 6
+  },
+  "ternary-couple": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "on disk"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 2,
+    "marks_reference": 2,
+    "rows_equal": [
+     "S1",
+     "S2"
+    ]
+   },
+   "seconds": 2
+  },
+  "ternary-swing": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "on disk"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 2,
+    "marks_reference": 2,
+    "rows_equal": [
+     "S1",
+     "S2"
+    ]
+   },
+   "seconds": 4
+  },
+  "ternary-switch": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "on disk"
+   },
+   "files_equal_stored": [
+    "S1"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 1,
+    "marks_reference": 1,
+    "rows_equal": [
+     "S1"
+    ]
+   },
+   "seconds": 2
+  },
+  "ternary-trna": {
+   "cells": {
+    "composite_explore": "on disk",
+    "composite_metad": "on disk",
+    "iid": "on disk",
+    "opes_explore": "on disk",
+    "opes_metad": "on disk"
+   },
+   "files_equal_stored": [
+    "S1",
+    "S2"
+   ],
+   "files_not_equal": [],
+   "port_against_stored": {
+    "differing": {},
+    "keys_equal": true,
+    "largest": 0.0,
+    "marks_port": 2,
+    "marks_reference": 2,
+    "rows_equal": [
+     "S1",
+     "S2"
+    ]
+   },
+   "seconds": 3
+  }
+ }
+}

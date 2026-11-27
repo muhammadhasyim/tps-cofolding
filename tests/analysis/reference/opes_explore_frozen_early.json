@@ -1,0 +1,182 @@
+{
+ "burnin": {
+  "cut_round": 25,
+  "fraction": 0.4,
+  "last_round": 40
+ },
+ "ensemble_paper": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": true,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "ensemble_snis": {
+  "burnin": 0.4,
+  "estimator": "snis_pre",
+  "frozen_all_kept": true,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ]
+ },
+ "method": "opes_explore",
+ "name": "opes_explore_frozen_early",
+ "page": {
+  "bias_timing_used": "pre",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 1.0,
+  "estimator_note": null,
+  "estimator_used": "snis",
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_mbar": {
+  "bias_timing_used": "pre",
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 1.0,
+  "estimator_used": "mbar",
+  "mbar": {
+   "converged": true,
+   "epoch_rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "epoch_starts": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "last_deposit_round": 10,
+   "live_bank": "frozen_opes_bias.json",
+   "n_epochs": 10,
+   "replay_check": {
+    "atol_kbt": 0.0001,
+    "frozen_samples_max_abs_err_kbt": 0.0,
+    "frozen_samples_n": 180,
+    "journal_max_abs_err_kbt": 0.0,
+    "journal_worst_step": 1,
+    "live_bank_max_abs_err_kbt": 0.0,
+    "live_bank_n_points": 240,
+    "n_checked": 60,
+    "n_records": 60,
+    "snapshot_samples_max_abs_err_kbt": 0.0,
+    "snapshot_samples_n": 54
+   },
+   "state_labels": [
+    "epoch 0 [1..] @ round 1",
+    "epoch 1 [2..] @ round 2",
+    "epoch 2 [3..] @ round 3",
+    "epoch 3 [4..] @ round 4",
+    "epoch 4 [5..] @ round 5",
+    "epoch 5 [6..] @ round 6",
+    "epoch 6 [7..] @ round 7",
+    "epoch 7 [8..] @ round 8",
+    "epoch 8 [9..] @ round 9",
+    "epoch 9 [10..] @ round 10",
+    "final bank (round 10)"
+   ],
+   "states": [
+    "final bank (round 10)"
+   ]
+  },
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "page_post": {
+  "bias_timing_used": null,
+  "cv_x": "d01",
+  "cv_y": "d02",
+  "ess_over_n": 1.0,
+  "estimator_used": null,
+  "n": 144,
+  "names": [
+   "d01",
+   "d02"
+  ],
+  "round": 40
+ },
+ "pre": {
+  "bias_timing_requested": "pre",
+  "bias_timing_used": "pre",
+  "n_frozen_kept": 180,
+  "n_no_journal_row": 0,
+  "n_replaced": 60,
+  "n_rows": 240,
+  "n_swapped_kept_post": 0,
+  "post_minus_pre_kbt": {
+   "max": 0.0,
+   "mean": 0.0,
+   "median": 0.0,
+   "min": 0.0
+  }
+ },
+ "readers": {
+  "bias_scale_by_replica": {
+   "0": 1.0
+  },
+  "bias_sharing": "global",
+  "campaign_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "dump": "checkpoints/step_000000000040-*/all_replicas_cv_dump.json",
+  "kind": "opes",
+  "n_deposit_records": 240,
+  "n_multithermal_records": 0,
+  "n_rows": 240,
+  "spec": {
+   "burnin": 0.4,
+   "cv_x": "d01",
+   "cv_y": "d02",
+   "grid_x": [
+    0.0,
+    9.0
+   ],
+   "grid_y": [
+    0.0,
+    9.0
+   ],
+   "n_bins": 24,
+   "sigma": [
+    0.3,
+    0.3
+   ]
+  },
+  "state": "checkpoints/step_000000000040-*/rank_000/state.pt",
+  "stored_cv_names": [
+   "d01",
+   "d02"
+  ],
+  "tempering_mode": "mw"
+ }
+}

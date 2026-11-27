@@ -1,0 +1,1033 @@
+{
+ "flexibility": {
+  "states": [
+   "REFA",
+   "REFB"
+  ],
+  "n_res": 33,
+  "n_res_measured": 14,
+  "labels": {},
+  "rmsf_vs_crystal_displacement": {
+   "pearson": 0.991848814674744,
+   "spearman": 0.7947860962566846,
+   "spearman_q2.5_97.5": [
+    0.7766544117647058,
+    0.8466076203208556
+   ],
+   "control_shuffled": {
+    "pearson": -0.20999452292340468,
+    "spearman": -0.08689839572192513
+   },
+   "control_lever_arm": {
+    "pearson": 0.6545159338825033,
+    "spearman": 0.6467245989304814
+   },
+   "measured_region": {
+    "pearson": 0.9919210492506111,
+    "spearman": 0.9868131868131869,
+    "lever_arm": {
+     "pearson": -0.24140792223779844,
+     "spearman": -0.2527472527472528
+    }
+   }
+  },
+  "state_displacement_vs_crystal": {
+   "from": "lab1",
+   "to": "lab2",
+   "pearson": 0.998518265163862,
+   "spearman": 0.8322192513368984,
+   "spearman_q2.5_97.5": [
+    0.7727272727272728,
+    0.9000668449197861
+   ],
+   "n_boot_valid": 400,
+   "measured_region": {
+    "pearson": 0.9960849576660707,
+    "spearman": 0.9912087912087912
+   },
+   "model_max_A": 3.8452768422871793,
+   "crystal_max_A": 4.720354200669954
+  }
+ },
+ "basin_table": {
+  "all": {
+   "pop": 1.0,
+   "n_rows": 96,
+   "dF_kT": -0.0,
+   "rmsd_REFA_q10_50_90_A": [
+    0.5138625774070313,
+    0.6351154241001844,
+    2.7702412711714093
+   ],
+   "rmsd_REFB_q10_50_90_A": [
+    0.7843794208740349,
+    3.1890096844986076,
+    3.5134156068337887
+   ]
+  },
+  "lab1": {
+   "pop": 0.7648360137286985,
+   "n_rows": 69,
+   "dF_kT": 0.2680938292731903,
+   "rmsd_REFA_q10_50_90_A": [
+    0.5031775063046006,
+    0.6100113122791109,
+    0.7060084643657596
+   ],
+   "rmsd_REFB_q10_50_90_A": [
+    3.062012906231882,
+    3.2374839851507025,
+    3.537352515094482
+   ]
+  },
+  "lab2": {
+   "pop": 0.23516398627130158,
+   "n_rows": 27,
+   "dF_kT": 1.4474721942764734,
+   "rmsd_REFA_q10_50_90_A": [
+    2.2024587140603633,
+    2.73470892899432,
+    3.2634574294830223
+   ],
+   "rmsd_REFB_q10_50_90_A": [
+    0.6682081801389268,
+    0.8170923175454686,
+    1.417109654900537
+   ]
+  }
+ },
+ "chance": {
+  "all": 1.0,
+  "lab1": 0.7648360137286985,
+  "lab2": 0.23516398627130158
+ },
+ "n_rows": {
+  "all": 96,
+  "lab1": 69,
+  "lab2": 27
+ },
+ "chain_files": {
+  "1AAA_A.cif": "data_model\n_entry.id model\n\n_cell.entry_id model\n_cell.length_a 1\n_cell.length_b 1\n_cell.length_c 1\n_cell.angle_alpha 90\n_cell.angle_beta 90\n_cell.angle_gamma 90\n\n_symmetry.entry_id model\n_symmetry.space_group_name_H-M ''\n\nloop_\n_entity.id\n_entity.type\nA polymer\n\nloop_\n_entity_poly.entity_id\n_entity_poly.type\n_entity_poly.pdbx_strand_id\n_entity_poly.pdbx_seq_one_letter_code\nA polypeptide(L) A ?\n\n\n\nloop_\n_chem_comp.id\n_chem_comp.type\nALA .\nARG .\nGLN .\nGLU .\nGLY .\nHIS .\nILE .\nLEU .\nLYS .\nMET .\nPHE .\nPRO .\nSER .\nTHR .\nTYR .\nVAL .\n\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nAxp A\n\n\n\nloop_\n_atom_type.symbol\nC\n\n\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.pdbx_formal_charge\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\nATOM 1 C CA . MET Axp A . ? 1.45107154 20.1287217 -21.7821394 1 20 ? 1 A 1\nATOM 2 C CA . LYS Axp A . ? 4.05390712 18.2100514 -19.7066169 1 20 ? 2 A 1\nATOM 3 C CA . THR Axp A . ? 6.31540412 17.9171485 -22.0939285 1 20 ? 3 A 1\nATOM 4 C CA . ALA Axp A . ? 6.26569147 21.3733816 -23.4778715 1 20 ? 4 A 1\nATOM 5 C CA . TYR Axp A . ? 6.9119131 22.8263103 -20.3871274 1 20 ? 5 A 1\nATOM 6 C CA . ILE Axp A . ? 9.8391353 20.6895609 -20.5297012 1 20 ? 6 A 1\nATOM 7 C CA . ALA Axp A . ? 10.8771125 21.0074504 -23.8422549 1 20 ? 7 A 1\nATOM 8 C CA . LYS Axp A . ? 10.8357545 25.3710813 -22.6274014 1 20 ? 8 A 1\nATOM 9 C CA . GLN Axp A . ? 12.0440527 24.19873 -19.0045807 1 20 ? 9 A 1\nATOM 10 C CA . ARG Axp A . ? 15.6699341 23.0173322 -21.1152849 1 20 ? 10 A 1\nATOM 11 C CA . GLN Axp A . ? 15.4583593 25.586313 -23.4856642 1 20 ? 11 A 1\nATOM 12 C CA . ILE Axp A . ? 15.7119232 27.9980916 -19.9529617 1 20 ? 12 A 1\nATOM 13 C CA . SER Axp A . ? 18.5972568 26.1247293 -18.7048566 1 20 ? 13 A 1\nATOM 14 C CA . PHE Axp A . ? 20.4698989 26.5075731 -22.2977962 1 20 ? 14 A 1\nATOM 15 C CA . VAL Axp A . ? 20.4784782 30.3205034 -22.1265676 1 20 ? 15 A 1\nATOM 16 C CA . LYS Axp A . ? 21.675765 30.1407993 -18.3671522 1 20 ? 16 A 1\nATOM 17 C CA . SER Axp A . ? 24.6898776 28.344138 -19.2718362 1 20 ? 17 A 1\nATOM 18 C CA . HIS Axp A . ? 25.384408 30.7438048 -22.782552 1 20 ? 18 A 1\nATOM 19 C CA . PHE Axp A . ? 24.855106 33.8045947 -20.2747283 1 20 ? 19 A 1\nATOM 20 C CA . SER Axp A . ? 27.0006271 32.2397149 -17.6709919 1 20 ? 20 A 1\nATOM 21 C CA . ARG Axp A . ? 29.7273093 31.5462091 -21.2324508 1 20 ? 21 A 1\nATOM 22 C CA . GLN Axp A . ? 29.5332974 34.8100918 -22.4850364 1 20 ? 22 A 1\nATOM 23 C CA . LEU Axp A . ? 29.6408897 36.3758746 -18.3648408 1 20 ? 23 A 1\nATOM 24 C CA . GLU Axp A . ? 32.8620776 33.4683672 -18.3140581 1 20 ? 24 A 1\nATOM 25 C CA . GLU Axp A . ? 34.8210448 35.5694438 -21.8804921 1 20 ? 25 A 1\nATOM 26 C CA . ARG Axp A . ? 33.7594383 39.1807077 -20.7985275 1 20 ? 26 A 1\nATOM 27 C CA . LEU Axp A . ? 35.8328636 38.1084225 -17.0719038 1 20 ? 27 A 1\nATOM 28 C CA . GLY Axp A . ? 38.7739674 36.6311584 -19.5767205 1 20 ? 28 A 1\nATOM 29 C CA . LEU Axp A . ? 38.8329375 39.7882948 -22.1751642 1 20 ? 29 A 1\nATOM 30 C CA . ILE Axp A . ? 39.2023328 42.0445165 -18.4439721 1 20 ? 30 A 1\nATOM 31 C CA . GLU Axp A . ? 41.889674 39.8360856 -17.2940632 1 20 ? 31 A 1\nATOM 32 C CA . VAL Axp A . ? 43.6529269 40.6196029 -20.8577444 1 20 ? 32 A 1\nATOM 33 C CA . GLN Axp A . ? 42.9970143 43.3996242 -20.6775894 1 20 ? 33 A 1\nATOM 34 C CA . ALA Axp A . ? 44.6789906 43.4697463 -17.338757 1 20 ? 34 A 1\nATOM 35 C CA . PRO Axp A . ? 47.3944374 42.0105968 -17.6918253 1 20 ? 35 A 1\nATOM 36 C CA . ILE Axp A . ? 48.5587435 44.3390728 -21.2126256 1 20 ? 36 A 1\n",
+  "1BBB_A.cif": "data_model\n_entry.id model\n\n_cell.entry_id model\n_cell.length_a 1\n_cell.length_b 1\n_cell.length_c 1\n_cell.angle_alpha 90\n_cell.angle_beta 90\n_cell.angle_gamma 90\n\n_symmetry.entry_id model\n_symmetry.space_group_name_H-M ''\n\nloop_\n_entity.id\n_entity.type\nA polymer\n\nloop_\n_entity_poly.entity_id\n_entity_poly.type\n_entity_poly.pdbx_strand_id\n_entity_poly.pdbx_seq_one_letter_code\nA polypeptide(L) A ?\n\n\n\nloop_\n_chem_comp.id\n_chem_comp.type\nALA .\nARG .\nGLN .\nGLU .\nGLY .\nHIS .\nILE .\nLEU .\nLYS .\nPHE .\nPRO .\nSER .\nTHR .\nTRP .\nTYR .\nVAL .\n\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nAxp A\n\n\n\nloop_\n_atom_type.symbol\nC\n\n\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.pdbx_formal_charge\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\nATOM 1 C CA . TRP Axp A . ? -1.48913519 16.8472826 12.0790101 1 20 ? 1 A 1\nATOM 2 C CA . LYS Axp A . ? 1.42843072 17.9765882 9.97961368 1 20 ? 2 A 1\nATOM 3 C CA . THR Axp A . ? 1.06966963 21.2099733 10.7910963 1 20 ? 3 A 1\nATOM 4 C CA . ALA Axp A . ? 0.601758569 20.9178173 14.5498586 1 20 ? 4 A 1\nATOM 5 C CA . TYR Axp A . ? 3.41153958 18.9133921 14.9846616 1 20 ? 5 A 1\nATOM 6 C CA . ILE Axp A . ? 5.13658244 21.7805953 13.3730486 1 20 ? 6 A 1\nATOM 7 C CA . ALA Axp A . ? 3.47950351 24.5891612 15.1246715 1 20 ? 7 A 1\nATOM 8 C CA . LYS Axp A . ? 4.88725554 22.292421 18.612905 1 20 ? 8 A 1\nATOM 9 C CA . GLN Axp A . ? 7.92170043 21.464803 16.7538095 1 20 ? 9 A 1\nATOM 10 C CA . ARG Axp A . ? 8.74971153 25.7566073 16.7343623 1 20 ? 10 A 1\nATOM 11 C CA . GLN Axp A . ? 7.31469583 26.2298319 19.9617372 1 20 ? 11 A 1\nATOM 12 C CA . ILE Axp A . ? 10.4182882 23.4203017 21.1650359 1 20 ? 12 A 1\nATOM 13 C CA . SER Axp A . ? 12.9220695 25.2923316 19.5099974 1 20 ? 13 A 1\nATOM 14 C CA . PHE Axp A . ? 11.6480852 28.7987919 21.1939774 1 20 ? 14 A 1\nATOM 15 C CA . VAL Axp A . ? 12.2968916 27.5928693 24.6119123 1 20 ? 15 A 1\nATOM 16 C CA . LYS Axp A . ? 15.7426432 26.2016909 23.6028809 1 20 ? 16 A 1\nATOM 17 C CA . SER Axp A . ? 17.0064923 29.4583249 22.5979004 1 20 ? 17 A 1\nATOM 18 C CA . HIS Axp A . ? 15.1278164 31.2435926 25.7787035 1 20 ? 18 A 1\nATOM 19 C CA . TRP Axp A . ? 17.1261991 28.3752384 28.0352047 1 20 ? 19 A 1\nATOM 20 C CA . SER Axp A . ? 20.1809498 28.9682522 26.1260687 1 20 ? 20 A 1\nATOM 21 C CA . ARG Axp A . ? 18.4557757 31.0203393 29.661988 1 20 ? 21 A 1\nATOM 22 C CA . GLN Axp A . ? 19.7058759 28.9021554 32.0135948 1 20 ? 22 A 1\nATOM 23 C CA . LEU Axp A . ? 23.4798372 28.7891796 29.7721332 1 20 ? 23 A 1\nATOM 24 C CA . GLU Axp A . ? 22.8171927 32.7853048 29.8814468 1 20 ? 24 A 1\nATOM 25 C CA . GLU Axp A . ? 22.4537707 32.859952 34.3440905 1 20 ? 25 A 1\nATOM 26 C CA . ARG Axp A . ? 25.3275536 30.1665921 34.8262705 1 20 ? 26 A 1\nATOM 27 C CA . LEU Axp A . ? 27.6170812 32.9969098 32.4350161 1 20 ? 27 A 1\nATOM 28 C CA . GLY Axp A . ? 26.0958569 35.9248545 34.9348878 1 20 ? 28 A 1\nATOM 29 C CA . LEU Axp A . ? 26.5317877 33.774965 38.405412 1 20 ? 29 A 1\nATOM 30 C CA . ILE Axp A . ? 30.5859745 33.3772998 36.8743601 1 20 ? 30 A 1\nATOM 31 C CA . GLU Axp A . ? 30.9262972 36.9842148 36.1159976 1 20 ? 31 A 1\nATOM 32 C CA . VAL Axp A . ? 29.700627 37.5734955 40.0389357 1 20 ? 32 A 1\nATOM 33 C CA . GLN Axp A . ? 31.3928259 35.4219495 40.9427785 1 20 ? 33 A 1\nATOM 34 C CA . ALA Axp A . ? 34.2469583 37.2400801 39.1000512 1 20 ? 34 A 1\nATOM 35 C CA . PRO Axp A . ? 34.0201299 40.2413676 39.9126405 1 20 ? 35 A 1\nATOM 36 C CA . ILE Axp A . ? 33.7652402 39.271279 44.1819872 1 20 ? 36 A 1\n",
+  "1CCC_A.cif": "data_model\n_entry.id model\n\n_cell.entry_id model\n_cell.length_a 1\n_cell.length_b 1\n_cell.length_c 1\n_cell.angle_alpha 90\n_cell.angle_beta 90\n_cell.angle_gamma 90\n\n_symmetry.entry_id model\n_symmetry.space_group_name_H-M ''\n\nloop_\n_entity.id\n_entity.type\nA polymer\n\nloop_\n_entity_poly.entity_id\n_entity_poly.type\n_entity_poly.pdbx_strand_id\n_entity_poly.pdbx_seq_one_letter_code\nA polypeptide(L) A ?\n\n\n\nloop_\n_chem_comp.id\n_chem_comp.type\nALA .\nARG .\nGLN .\nGLU .\nGLY .\nHIS .\nILE .\nLEU .\nLYS .\nPHE .\nSER .\nTHR .\nTRP .\nTYR .\nVAL .\n\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nAxp A\n\n\n\nloop_\n_atom_type.symbol\nC\n\n\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.pdbx_formal_charge\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\nATOM 1 C CA . THR Axp A . ? 7.43189295 -12.1446345 15.1878021 1 20 ? 1 A 1\nATOM 2 C CA . TRP Axp A . ? 6.22479541 -14.6833567 18.2870032 1 20 ? 2 A 1\nATOM 3 C CA . TYR Axp A . ? 9.62699757 -15.6229522 18.6974513 1 20 ? 3 A 1\nATOM 4 C CA . ILE Axp A . ? 10.2693311 -12.2647246 19.3636936 1 20 ? 4 A 1\nATOM 5 C CA . ALA Axp A . ? 7.34224076 -11.1613606 21.2459865 1 20 ? 5 A 1\nATOM 6 C CA . LYS Axp A . ? 8.616662 -14.8470923 23.9779897 1 20 ? 6 A 1\nATOM 7 C CA . GLN Axp A . ? 12.3321229 -13.6784817 23.1186409 1 20 ? 7 A 1\nATOM 8 C CA . ARG Axp A . ? 11.220304 -10.2942433 25.5296748 1 20 ? 8 A 1\nATOM 9 C CA . GLN Axp A . ? 9.08092169 -11.8808716 27.5150432 1 20 ? 9 A 1\nATOM 10 C CA . ILE Axp A . ? 12.5718059 -14.2350453 28.3828272 1 20 ? 10 A 1\nATOM 11 C CA . SER Axp A . ? 14.5564234 -11.0055097 29.0658831 1 20 ? 11 A 1\nATOM 12 C CA . PHE Axp A . ? 11.8297014 -9.54322548 31.4308451 1 20 ? 12 A 1\nATOM 13 C CA . VAL Axp A . ? 11.8719013 -12.302092 33.8481164 1 20 ? 13 A 1\nATOM 14 C CA . LYS Axp A . ? 15.8041971 -12.2893535 33.7763326 1 20 ? 14 A 1\nATOM 15 C CA . SER Axp A . ? 16.0008184 -8.6614849 34.7871465 1 20 ? 15 A 1\nATOM 16 C CA . HIS Axp A . ? 12.8758373 -9.3286047 37.4778336 1 20 ? 16 A 1\nATOM 17 C CA . PHE Axp A . ? 15.1800646 -12.4977925 38.891095 1 20 ? 17 A 1\nATOM 18 C CA . SER Axp A . ? 18.238232 -10.4156024 38.7935589 1 20 ? 18 A 1\nATOM 19 C CA . ARG Axp A . ? 14.6891671 -9.08432013 41.3995688 1 20 ? 19 A 1\nATOM 20 C CA . TRP Axp A . ? 15.0174294 -12.1248611 43.3889697 1 20 ? 20 A 1\nATOM 21 C CA . TRP Axp A . ? 19.3491746 -12.0384089 43.2412656 1 20 ? 21 A 1\nATOM 22 C CA . GLU Axp A . ? 18.745897 -8.11814559 44.105423 1 20 ? 22 A 1\nATOM 23 C CA . GLU Axp A . ? 16.1024237 -9.20721809 47.8719444 1 20 ? 23 A 1\nATOM 24 C CA . ARG Axp A . ? 18.5303848 -12.1923642 48.6570443 1 20 ? 24 A 1\nATOM 25 C CA . LEU Axp A . ? 21.7264847 -9.28671305 48.6019276 1 20 ? 25 A 1\nATOM 26 C CA . GLY Axp A . ? 19.0070138 -7.13576141 50.999419 1 20 ? 26 A 1\nATOM 27 C CA . LEU Axp A . ? 17.8629456 -10.1500235 53.669976 1 20 ? 27 A 1\nATOM 28 C CA . ILE Axp A . ? 22.261511 -10.6232833 53.7186076 1 20 ? 28 A 1\nATOM 29 C CA . GLU Axp A . ? 22.7562578 -7.10230773 54.3612107 1 20 ? 29 A 1\nATOM 30 C CA . VAL Axp A . ? 19.893951 -7.32185933 57.4618529 1 20 ? 30 A 1\nATOM 31 C CA . TRP Axp A . ? 21.088779 -9.75144517 58.1217308 1 20 ? 31 A 1\nATOM 32 C CA . ALA Axp A . ? 24.2586194 -7.89604597 58.6098269 1 20 ? 32 A 1\n",
+  "1DDD_A.cif": "data_model\n_entry.id model\n\n_cell.entry_id model\n_cell.length_a 1\n_cell.length_b 1\n_cell.length_c 1\n_cell.angle_alpha 90\n_cell.angle_beta 90\n_cell.angle_gamma 90\n\n_symmetry.entry_id model\n_symmetry.space_group_name_H-M ''\n\nloop_\n_entity.id\n_entity.type\nA polymer\n\nloop_\n_entity_poly.entity_id\n_entity_poly.type\n_entity_poly.pdbx_strand_id\n_entity_poly.pdbx_seq_one_letter_code\nA polypeptide(L) A ?\n\n\n\nloop_\n_chem_comp.id\n_chem_comp.type\nALA .\nARG .\nGLN .\nHIS .\nILE .\nLYS .\nMET .\nPHE .\nSER .\nTHR .\nTYR .\nVAL .\n\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nAxp A\n\n\n\nloop_\n_atom_type.symbol\nC\n\n\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.pdbx_formal_charge\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\nATOM 1 C CA . MET Axp A . ? -2.70033876 -5.50434875 1.6971329 1 20 ? 1 A 1\nATOM 2 C CA . LYS Axp A . ? 0.549394818 -7.4840287 2.05543459 1 20 ? 2 A 1\nATOM 3 C CA . THR Axp A . ? 2.6596091 -5.27196194 0.764625633 1 20 ? 3 A 1\nATOM 4 C CA . ALA Axp A . ? 1.16477071 -2.08544491 2.66444396 1 20 ? 4 A 1\nATOM 5 C CA . TYR Axp A . ? 1.64662469 -3.60690352 5.697228 1 20 ? 5 A 1\nATOM 6 C CA . ILE Axp A . ? 5.11645878 -3.99493667 4.555412 1 20 ? 6 A 1\nATOM 7 C CA . ALA Axp A . ? 5.70421222 -0.751600304 3.06324249 1 20 ? 7 A 1\nATOM 8 C CA . LYS Axp A . ? 4.24527414 0.580734193 7.19909001 1 20 ? 8 A 1\nATOM 9 C CA . GLN Axp A . ? 6.10234289 -2.34934774 8.77907723 1 20 ? 9 A 1\nATOM 10 C CA . ARG Axp A . ? 9.63407238 -0.499418329 7.10752967 1 20 ? 10 A 1\nATOM 11 C CA . GLN Axp A . ? 8.45462224 2.80678871 7.71918719 1 20 ? 11 A 1\nATOM 12 C CA . ILE Axp A . ? 8.05732215 1.44415769 11.9062902 1 20 ? 12 A 1\nATOM 13 C CA . SER Axp A . ? 11.4666197 0.294298016 11.7552537 1 20 ? 13 A 1\nATOM 14 C CA . PHE Axp A . ? 12.9304103 3.80120112 10.2568121 1 20 ? 14 A 1\nATOM 15 C CA . VAL Axp A . ? 11.7299732 5.76484066 13.1516668 1 20 ? 15 A 1\nATOM 16 C CA . LYS Axp A . ? 13.1305415 3.16268749 15.6400507 1 20 ? 16 A 1\nATOM 17 C CA . SER Axp A . ? 16.4604942 3.60285753 14.399031 1 20 ? 17 A 1\nATOM 18 C CA . HIS Axp A . ? 15.9068702 7.81709581 13.9917431 1 20 ? 18 A 1\n",
+  "1EEE_B.cif": "data_model\n_entry.id model\n\n_cell.entry_id model\n_cell.length_a 1\n_cell.length_b 1\n_cell.length_c 1\n_cell.angle_alpha 90\n_cell.angle_beta 90\n_cell.angle_gamma 90\n\n_symmetry.entry_id model\n_symmetry.space_group_name_H-M ''\n\nloop_\n_entity.id\n_entity.type\nB polymer\n\nloop_\n_entity_poly.entity_id\n_entity_poly.type\n_entity_poly.pdbx_strand_id\n_entity_poly.pdbx_seq_one_letter_code\nB polypeptide(L) B ?\n\n\n\nloop_\n_chem_comp.id\n_chem_comp.type\nARG .\nGLN .\nGLU .\nGLY .\nHIS .\nILE .\nLEU .\nLYS .\nPHE .\nPRO .\nSER .\nTRP .\nVAL .\n\nloop_\n_struct_asym.id\n_struct_asym.entity_id\nBxp B\n\n\n\nloop_\n_atom_type.symbol\nC\n\n\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.pdbx_formal_charge\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\nATOM 1 C CA . ILE Bxp B . ? -4.02743345 6.88511427 7.62072699 1 20 ? 1 B 1\nATOM 2 C CA . SER Bxp B . ? -4.45422814 3.53640509 7.83114904 1 20 ? 2 B 1\nATOM 3 C CA . PHE Bxp B . ? -3.30174323 3.17883478 11.2659995 1 20 ? 3 B 1\nATOM 4 C CA . VAL Bxp B . ? -5.80204352 5.4525116 12.4018731 1 20 ? 4 B 1\nATOM 5 C CA . LYS Bxp B . ? -8.50268387 3.86874308 10.743863 1 20 ? 5 B 1\nATOM 6 C CA . SER Bxp B . ? -8.55597303 0.732032723 11.919038 1 20 ? 6 B 1\nATOM 7 C CA . HIS Bxp B . ? -8.19236871 1.73450966 16.0321669 1 20 ? 7 B 1\nATOM 8 C CA . PHE Bxp B . ? -11.2957657 4.26532152 14.8574181 1 20 ? 8 B 1\nATOM 9 C CA . SER Bxp B . ? -13.148042 0.835337524 13.051705 1 20 ? 9 B 1\nATOM 10 C CA . ARG Bxp B . ? -12.3935358 2.70952977 17.4873949 1 20 ? 10 B 1\nATOM 11 C CA . GLN Bxp B . ? -15.3825411 4.62006436 17.381968 1 20 ? 11 B 1\nATOM 12 C CA . LEU Bxp B . ? -17.2280592 1.17636554 15.170787 1 20 ? 12 B 1\nATOM 13 C CA . GLU Bxp B . ? -15.7732172 -1.31343977 18.1274894 1 20 ? 13 B 1\nATOM 14 C CA . GLU Bxp B . ? -17.7405566 1.74215954 21.5772092 1 20 ? 14 B 1\nATOM 15 C CA . ARG Bxp B . ? -21.2321391 1.97161861 19.2284225 1 20 ? 15 B 1\nATOM 16 C CA . LEU Bxp B . ? -20.76469 -2.2038661 19.276142 1 20 ? 16 B 1\nATOM 17 C CA . GLY Bxp B . ? -19.9013711 -2.14379102 23.3145627 1 20 ? 17 B 1\nATOM 18 C CA . LEU Bxp B . ? -22.9835719 0.641633791 23.9157483 1 20 ? 18 B 1\nATOM 19 C CA . ILE Bxp B . ? -25.0756251 -2.13264506 22.0687646 1 20 ? 19 B 1\nATOM 20 C CA . GLU Bxp B . ? -24.3871064 -4.56133054 23.7195857 1 20 ? 20 B 1\nATOM 21 C CA . VAL Bxp B . ? -25.3617249 -2.32765259 27.510227 1 20 ? 21 B 1\nATOM 22 C CA . GLN Bxp B . ? -27.9228651 -1.19078961 26.1944543 1 20 ? 22 B 1\nATOM 23 C CA . TRP Bxp B . ? -28.4773056 -4.94270149 25.6851637 1 20 ? 23 B 1\nATOM 24 C CA . PRO Bxp B . ? -27.9482986 -6.35553159 28.3949962 1 20 ? 24 B 1\nATOM 25 C CA . ILE Bxp B . ? -29.90009 -3.29979622 30.6726173 1 20 ? 25 B 1\n"
+ },
+ "chains": [
+  {
+   "entity": "1AAA_1",
+   "entry": "1AAA",
+   "asym": "A",
+   "release": "2020-01-01",
+   "method": [
+    "X-RAY DIFFRACTION"
+   ],
+   "organism": [
+    "made up"
+   ],
+   "identity": 1.0,
+   "n_res": 36,
+   "core_cover": 1.0,
+   "core_rmsd_A": 0.11134520631556598,
+   "elements": {
+    "mobile": {
+     "cover": 1.0,
+     "rmsd_A": {
+      "one": 0.10880302504655506,
+      "two": 2.637640734138858,
+      "xtal_REFA": 0.08214610705949016,
+      "xtal_REFB": 3.232310439481203
+     }
+    },
+    "tip": {
+     "cover": 1.0,
+     "rmsd_A": {
+      "one": 0.10043334251704562,
+      "two": 2.383655569562307,
+      "xtal_REFA": 0.07484689294602856,
+      "xtal_REFB": 2.9321024013375423
+     }
+    }
+   }
+  },
+  {
+   "entity": "1BBB_1",
+   "entry": "1BBB",
+   "asym": "A",
+   "release": "2020-01-01",
+   "method": [
+    "X-RAY DIFFRACTION"
+   ],
+   "organism": [
+    "made up"
+   ],
+   "identity": 0.944,
+   "n_res": 36,
+   "core_cover": 1.0,
+   "core_rmsd_A": 0.09484620969979206,
+   "elements": {
+    "mobile": {
+     "cover": 1.0,
+     "rmsd_A": {
+      "one": 3.126368578378029,
+      "two": 0.5662810324310511,
+      "xtal_REFA": 3.125878317542782,
+      "xtal_REFB": 0.15870295328528555
+     }
+    },
+    "tip": {
+     "cover": 1.0,
+     "rmsd_A": {
+      "one": 2.8241928039335398,
+      "two": 0.49963319554549157,
+      "xtal_REFA": 2.8326465654420407,
+      "xtal_REFB": 0.20304135148012314
+     }
+    }
+   }
+  },
+  {
+   "entity": "1CCC_1",
+   "entry": "1CCC",
+   "asym": "A",
+   "release": "2020-01-01",
+   "method": [
+    "X-RAY DIFFRACTION"
+   ],
+   "organism": [
+    "made up"
+   ],
+   "identity": 0.875,
+   "n_res": 32,
+   "core_cover": 0.9,
+   "core_rmsd_A": 0.16586458575072702,
+   "elements": {
+    "mobile": {
+     "cover": 0.875,
+     "rmsd_A": {
+      "one": 1.6567049869090436,
+      "two": 1.037734259809249,
+      "xtal_REFA": 1.6562487439863713,
+      "xtal_REFB": 1.6851188557740036
+     }
+    },
+    "tip": {
+     "cover": 0.714,
+     "rmsd_A": {
+      "one": 1.4300466003796874,
+      "two": 0.834015420639562,
+      "xtal_REFA": 1.4570574044669522,
+      "xtal_REFB": 1.4382609334469163
+     }
+    }
+   }
+  }
+ ],
+ "chain_summary": {
+  "mobile:one": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1AAA_A",
+     0.10880302504655506,
+     1.0
+    ],
+    [
+     "1CCC_A",
+     1.6567049869090436,
+     0.875
+    ],
+    [
+     "1BBB_A",
+     3.126368578378029,
+     0.944
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "mobile:two": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1BBB_A",
+     0.5662810324310511,
+     0.944
+    ],
+    [
+     "1CCC_A",
+     1.037734259809249,
+     0.875
+    ],
+    [
+     "1AAA_A",
+     2.637640734138858,
+     1.0
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "mobile:xtal_REFA": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1AAA_A",
+     0.08214610705949016,
+     1.0
+    ],
+    [
+     "1CCC_A",
+     1.6562487439863713,
+     0.875
+    ],
+    [
+     "1BBB_A",
+     3.125878317542782,
+     0.944
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "mobile:xtal_REFB": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1BBB_A",
+     0.15870295328528555,
+     0.944
+    ],
+    [
+     "1CCC_A",
+     1.6851188557740036,
+     0.875
+    ],
+    [
+     "1AAA_A",
+     3.232310439481203,
+     1.0
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "tip:one": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1AAA_A",
+     0.10043334251704562,
+     1.0
+    ],
+    [
+     "1CCC_A",
+     1.4300466003796874,
+     0.875
+    ],
+    [
+     "1BBB_A",
+     2.8241928039335398,
+     0.944
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "tip:two": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1BBB_A",
+     0.49963319554549157,
+     0.944
+    ],
+    [
+     "1CCC_A",
+     0.834015420639562,
+     0.875
+    ],
+    [
+     "1AAA_A",
+     2.383655569562307,
+     1.0
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "tip:xtal_REFA": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1AAA_A",
+     0.07484689294602856,
+     1.0
+    ],
+    [
+     "1CCC_A",
+     1.4570574044669522,
+     0.875
+    ],
+    [
+     "1BBB_A",
+     2.8326465654420407,
+     0.944
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  },
+  "tip:xtal_REFB": {
+   "n_chains": 3,
+   "closest": [
+    [
+     "1BBB_A",
+     0.20304135148012314,
+     0.944
+    ],
+    [
+     "1CCC_A",
+     1.4382609334469163,
+     0.875
+    ],
+    [
+     "1AAA_A",
+     2.9321024013375423,
+     1.0
+    ]
+   ],
+   "n_within_2A": 2,
+   "n_within_4A": 3
+  }
+ },
+ "sequence_maps": {
+  "1AAA_A": [
+   {
+    "1": 0.0,
+    "2": 1.0,
+    "3": 2.0,
+    "4": 3.0,
+    "5": 4.0,
+    "6": 5.0,
+    "7": 6.0,
+    "8": 7.0,
+    "9": 8.0,
+    "10": 9.0,
+    "11": 10.0,
+    "12": 11.0,
+    "13": 12.0,
+    "14": 13.0,
+    "15": 14.0,
+    "16": 15.0,
+    "17": 16.0,
+    "18": 17.0,
+    "19": 18.0,
+    "20": 19.0,
+    "21": 20.0,
+    "22": 21.0,
+    "23": 22.0,
+    "24": 23.0,
+    "25": 24.0,
+    "26": 25.0,
+    "27": 26.0,
+    "28": 27.0,
+    "29": 28.0,
+    "30": 29.0,
+    "31": 30.0,
+    "32": 31.0,
+    "33": 32.0,
+    "34": 33.0,
+    "35": 34.0,
+    "36": 35.0
+   },
+   1.0
+  ],
+  "1BBB_A": [
+   {
+    "1": 0.0,
+    "2": 1.0,
+    "3": 2.0,
+    "4": 3.0,
+    "5": 4.0,
+    "6": 5.0,
+    "7": 6.0,
+    "8": 7.0,
+    "9": 8.0,
+    "10": 9.0,
+    "11": 10.0,
+    "12": 11.0,
+    "13": 12.0,
+    "14": 13.0,
+    "15": 14.0,
+    "16": 15.0,
+    "17": 16.0,
+    "18": 17.0,
+    "19": 18.0,
+    "20": 19.0,
+    "21": 20.0,
+    "22": 21.0,
+    "23": 22.0,
+    "24": 23.0,
+    "25": 24.0,
+    "26": 25.0,
+    "27": 26.0,
+    "28": 27.0,
+    "29": 28.0,
+    "30": 29.0,
+    "31": 30.0,
+    "32": 31.0,
+    "33": 32.0,
+    "34": 33.0,
+    "35": 34.0,
+    "36": 35.0
+   },
+   0.9444444444444444
+  ],
+  "1CCC_A": [
+   {
+    "3": 0.0,
+    "4": 1.0,
+    "5": 2.0,
+    "6": 3.0,
+    "7": 4.0,
+    "8": 5.0,
+    "9": 6.0,
+    "10": 7.0,
+    "11": 8.0,
+    "12": 9.0,
+    "13": 10.0,
+    "14": 11.0,
+    "15": 12.0,
+    "16": 13.0,
+    "17": 14.0,
+    "18": 15.0,
+    "19": 16.0,
+    "20": 17.0,
+    "21": 18.0,
+    "22": 19.0,
+    "23": 20.0,
+    "24": 21.0,
+    "25": 22.0,
+    "26": 23.0,
+    "27": 24.0,
+    "28": 25.0,
+    "29": 26.0,
+    "30": 27.0,
+    "31": 28.0,
+    "32": 29.0,
+    "33": 30.0,
+    "34": 31.0
+   },
+   0.875
+  ],
+  "1DDD_A": [
+   {
+    "1": 0.0,
+    "2": 1.0,
+    "3": 2.0,
+    "4": 3.0,
+    "5": 4.0,
+    "6": 5.0,
+    "7": 6.0,
+    "8": 7.0,
+    "9": 8.0,
+    "10": 9.0,
+    "11": 10.0,
+    "12": 11.0,
+    "13": 12.0,
+    "14": 13.0,
+    "15": 14.0,
+    "16": 15.0,
+    "17": 16.0,
+    "18": 17.0
+   },
+   1.0
+  ],
+  "1EEE_B": [
+   {
+    "12": 0.0,
+    "13": 1.0,
+    "14": 2.0,
+    "15": 3.0,
+    "16": 4.0,
+    "17": 5.0,
+    "18": 6.0,
+    "19": 7.0,
+    "20": 8.0,
+    "21": 9.0,
+    "22": 10.0,
+    "23": 11.0,
+    "24": 12.0,
+    "25": 13.0,
+    "26": 14.0,
+    "27": 15.0,
+    "28": 16.0,
+    "29": 17.0,
+    "30": 18.0,
+    "31": 19.0,
+    "32": 20.0,
+    "33": 21.0,
+    "34": 22.0,
+    "35": 23.0,
+    "36": 24.0
+   },
+   0.96
+  ]
+ },
+ "nearest": {
+  "mobile": {
+   "best": [
+    0.613086943713405,
+    0.4930156906535921,
+    0.8051149637012353,
+    0.6598383873203787,
+    0.6577764282614054,
+    0.542780688861749,
+    0.6823764583538307,
+    0.6175322801407866,
+    0.6384320790252653,
+    0.6237843243421188,
+    0.5927865932266616,
+    0.6497939754568578,
+    0.675841186387955,
+    0.6660769949703772,
+    0.7774588690225398,
+    0.915778317628661,
+    0.7381710187097786,
+    0.6880553366962389,
+    0.7183228186146006,
+    0.7943000567085198,
+    0.5929004600237481,
+    0.7681590755865074,
+    0.6361034445561651,
+    0.47517686101433326,
+    0.519906782144121,
+    0.7488272194886562,
+    0.5484616310878988,
+    0.8501913445671929,
+    0.6653126391940203,
+    0.6894682025701325,
+    0.4713128138246567,
+    0.6297158118762621,
+    0.6319268563408077,
+    0.6943075833614328,
+    0.6879706372271425,
+    0.5892211728820251,
+    0.5897024865916447,
+    0.6298814992669307,
+    0.5578486180653788,
+    0.5397787716068739,
+    0.5664203448004022,
+    0.8013944333328381,
+    0.602327598156988,
+    0.7970014049367209,
+    0.6521746855923506,
+    0.8357785050810661,
+    0.705485601810356,
+    0.5708832904640752,
+    0.7820558528372066,
+    0.6494145559019473,
+    0.586418726192765,
+    0.6458412249451768,
+    0.7609841390386286,
+    0.6105189007080106,
+    0.440795066250518,
+    0.6162393111810053,
+    0.5940639025327745,
+    0.5539670160071416,
+    0.4296827396759659,
+    0.5071955124020322,
+    0.6567447789848979,
+    0.6272991272239136,
+    0.596028831833331,
+    1.0150389383736744,
+    0.5161399480227831,
+    0.48215962994632877,
+    0.9024051712150684,
+    0.7774907797355233,
+    0.6890873252674813,
+    0.6689648736929564,
+    0.5324225782839431,
+    0.7147693876423866,
+    0.7203131198632887,
+    0.5366160086215648,
+    0.5934653877789922,
+    0.627340012754132,
+    0.5710034428532839,
+    0.46077508508725035,
+    0.5414347431580723,
+    0.6726166291412388,
+    0.5906086265030035,
+    0.5504962296218527,
+    0.6831018251365498,
+    0.6531301026955765,
+    0.7385761272275585,
+    0.627570904419078,
+    0.5130642325175913,
+    0.5576718761216234,
+    0.648970799284205,
+    0.849258289152113,
+    0.5839770235450487,
+    0.6171644667231836,
+    0.5438115070745014,
+    0.7394632407216647,
+    0.5897949125254172,
+    0.6383228289833097
+   ],
+   "who": [
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A"
+   ]
+  },
+  "tip": {
+   "best": [
+    0.6998068126826182,
+    0.3789864674446532,
+    0.752608726881714,
+    0.7358495358781023,
+    0.692294496357302,
+    0.6400325262070305,
+    0.6220750360127116,
+    0.7121951557083809,
+    0.6400006770168827,
+    0.5708157211175334,
+    0.679682371400135,
+    0.7504693606094227,
+    0.7305811436001542,
+    0.7110326315172946,
+    0.80108665364969,
+    0.8123986786217906,
+    0.7494052744050341,
+    0.7873292970735142,
+    0.9291912574735778,
+    0.9034038791990512,
+    0.6733384828091319,
+    0.8740814061994898,
+    0.7717771118996078,
+    0.5049275692886118,
+    0.559922229010305,
+    0.7312016698708673,
+    0.553636404808554,
+    0.8201743607276952,
+    0.6426535501399898,
+    0.867922923308469,
+    0.4699044384199867,
+    0.7495324591135158,
+    0.6458110630880107,
+    0.6639444246067432,
+    0.8240336402646454,
+    0.6291887645203071,
+    0.5653007653222626,
+    0.7781724713107728,
+    0.4977477321719575,
+    0.6264697154070619,
+    0.4932601449250293,
+    0.9018966483673819,
+    0.6924608644213451,
+    0.7409789107456124,
+    0.7749010112359324,
+    0.9496682818183646,
+    0.5840826169530378,
+    0.6655322800649108,
+    0.6353718443250989,
+    0.7221690429320345,
+    0.6299178805144766,
+    0.7680753988707416,
+    0.736020470861682,
+    0.4322688325019314,
+    0.5697220048859625,
+    0.7096920734550954,
+    0.6182819624408633,
+    0.6557633586848689,
+    0.49596940478145035,
+    0.5315373554971891,
+    0.6530679820343845,
+    0.6642753936460246,
+    0.5715397084305217,
+    0.7035816261231247,
+    0.668296185325285,
+    0.48132007946062866,
+    0.8747612246443784,
+    0.8473436490072294,
+    0.6549599883996138,
+    0.7370044675164544,
+    0.5136802135524177,
+    0.8809703033003305,
+    0.9246561089373585,
+    0.6571715913417663,
+    0.5982399407681037,
+    0.7004085221416919,
+    0.5964302553520435,
+    0.48414731348423207,
+    0.632626634039334,
+    0.5825062455691153,
+    0.6515628119609578,
+    0.5547160825231306,
+    0.8042476986939828,
+    0.6046560626082507,
+    0.6672857203627196,
+    0.6584211498044732,
+    0.48900485206499844,
+    0.6404280335669964,
+    0.7700409053501072,
+    0.68338399206332,
+    0.6388995375042527,
+    0.5751873534264097,
+    0.5925382833817082,
+    0.7739007381413711,
+    0.621114023372245,
+    0.751451112501423
+   ],
+   "who": [
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1BBB_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1CCC_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A",
+    "1AAA_A"
+   ]
+  }
+ },
+ "wilson": {
+  "0/15": [
+   -1.3877787807814457e-17,
+   0.20388926630434784
+  ],
+  "5/10": [
+   0.23658959361548731,
+   0.7634104063845126
+  ],
+  "28/161": [
+   0.12315244833826253,
+   0.23987241917090987
+  ],
+  "9/9": [
+   0.7008472464490407,
+   1.0
+  ]
+ },
+ "direction": {
+  "residues": 14,
+  "crystal_rmsd_A": 3.130778417945369,
+  "progress_mean": 0.22951255109891014,
+  "progress_sd": 0.3714449021052306,
+  "progress_percentiles_1_50_99_max": [
+   -0.09374485679882213,
+   0.02308797791836833,
+   0.9847167330349638,
+   1.014396737836495
+  ],
+  "rmsd_to_first_median_A": 0.6208268899814977,
+  "rmsd_to_second_median_A": 3.10177442960099,
+  "share_of_variance_along_D": 0.79658159845057,
+  "isotropic_share": 0.023809523809523808,
+  "share_random_direction_median_99pct": [
+   0.014705750526822211,
+   0.11910075571885892
+  ],
+  "sd_along_D_A_per_residue": 1.1629116829668864,
+  "pc_share": [
+   0.803871966696412,
+   0.023043639146566423,
+   0.01410168343342065,
+   0.010342881302831812,
+   0.00993081854733786
+  ],
+  "pc_overlap_with_D": [
+   0.9953757243239243,
+   0.06869688604588486,
+   0.0022829846623827754,
+   0.0037945037595054354,
+   0.0036834477591818557
+  ],
+  "cumulative_overlap_first_5_pcs": 0.9977601278819085,
+  "best_pc": 1,
+  "best_pc_overlap": 0.9953757243239243,
+  "correlation_progress_vs_rmsd_to_second": -0.9982717731173738
+ }
+}

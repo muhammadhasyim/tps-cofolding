@@ -1,0 +1,41 @@
+{
+ "compatibility": "569253d6093a696a37fd14630577c10a58c5849587eb07128894210bac955cf9",
+ "compatibility_fingerprint": "7628957758143b2ec89870766da007915822a76b5de32883e74c4ed82dbb875f",
+ "completed_round_dir": "step_000000000040",
+ "files": {
+  "all_replicas_cv_dump.json": "5b638023fa2ae0fd411b384dbdfdd195c050ef1e9489b3f21f8f45e216c0331f",
+  "all_replicas_mw_reweight_fes.json": "9f6bbb61b687769d8f6b245413fe8d5aec9627bdb86bbab2ba1b490577c45a25",
+  "all_replicas_mw_reweight_fes_mbar.json": "52b8b907709d82eec2828d83a86b1f0f631c3f6c88a0aff1d28fecf6549099f7",
+  "all_replicas_mw_reweight_fes_opes.json": "b19abb55505d301d42782b68ba445291080a40370c553f94096193b80d313208",
+  "checkpoints/LATEST/all_replicas_cv_dump.json": "5b638023fa2ae0fd411b384dbdfdd195c050ef1e9489b3f21f8f45e216c0331f",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes.json": "9f6bbb61b687769d8f6b245413fe8d5aec9627bdb86bbab2ba1b490577c45a25",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes_mbar.json": "52b8b907709d82eec2828d83a86b1f0f631c3f6c88a0aff1d28fecf6549099f7",
+  "checkpoints/LATEST/all_replicas_mw_reweight_fes_opes.json": "b19abb55505d301d42782b68ba445291080a40370c553f94096193b80d313208",
+  "checkpoints/LATEST/occupancy.json": "2ff2cd841278cc0f962a88d39dcae0dd77889151dfb2173c703138b6492619ae",
+  "checkpoints/LATEST/replica0_cv_dump.json": "66fa790210ad24e5245c1738b87d4e14c0038c0737174e91b2c9b4fd451537f3",
+  "compute_cost.json": "28585c15fefbf566a545885ab4db793966ffc3d901fb4f2771d14a649861883e",
+  "occupancy.json": "2ff2cd841278cc0f962a88d39dcae0dd77889151dfb2173c703138b6492619ae",
+  "oneopes_summary.json": "024290d6d2bf6c501d8c3db07c9af2a56e0e730b3483a853e47ae619702aebea",
+  "replica0_cv_dump.json": "66fa790210ad24e5245c1738b87d4e14c0038c0737174e91b2c9b4fd451537f3",
+  "samples.csv": "5cc9c560252618dd9df79b5ed08b263302bdb4eecec4376eb73061f63784b26c",
+  "terminal_export_status.json": "89600c7f8959f2730841bf7caf65b7e40bf85ba5b29f31ab35dd7f3e9546fc71",
+  "tps_terminal_ensemble.npz": "01b1b6a8836ed12946d257aefb2e853c629455d42117b3d74eaa8d966d454458"
+ },
+ "state": "395801f300338fa7f5c4e388d9c4a707cd74e5d892c2254aa297b1a54a96f138",
+ "state_keys": [
+  "all_replica_samples",
+  "bias_graph",
+  "completed_round",
+  "event_stats",
+  "exchange_round",
+  "mbar_live_ess_min",
+  "mbar_live_overlap_min",
+  "progress",
+  "replica0_samples",
+  "replica0_terminals",
+  "replica_ladder",
+  "replicas",
+  "rng",
+  "schema_version"
+ ]
+}

@@ -1,0 +1,13 @@
+# Runs N' Poses 8a3a__1__1.A__1.B (hydrolase + KYR): a best-performing system.
+# All 100 models of AF3/Boltz/Chai/Protenix and all 25 Boltz-2 models succeed
+# (Boltz-2 mean ligand RMSD 0.28 A, LDDT-PLI 0.99); SuCOS-pocket similarity 85.
+# Sequence and CCD from third_party/runs-n-poses/inputs.json.
+version: 1
+sequences:
+- protein:
+    id: A
+    sequence: GSHMGASRLYTLVLVLQPQRVLLGMKKRGFGAGRWNGFGGKVQEGETIEDGARRELQEESGLTVDALHKVGQIVFEFVGEPELMDVHVFCTDSIQGTPVESDEMRPCWFQLDQIPFKDMWPDDSYWFPLLLQKKKFHGYFKFQGQDTILDYTLREVDTV
+    msa: reproduce/inputs/msa/rnp_8a3a/A.a3m
+- ligand:
+    id: B
+    ccd: KYR

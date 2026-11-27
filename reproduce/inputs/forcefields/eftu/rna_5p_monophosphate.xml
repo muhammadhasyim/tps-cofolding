@@ -1,0 +1,294 @@
+<ForceField>
+  <Residues>
+    <Residue name="G5P">
+      <Atom charge="1.1662" name="P" type="RNA-P" />
+      <Atom charge="-0.776" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.621" name="OP3" type="RNA-OH" />
+      <Atom charge="0.3129" name="HOP3" type="RNA-HO" />
+      <Atom charge="-0.4989" name="O5'" type="RNA-OS" />
+      <Atom charge="0.0558" name="C5'" type="RNA-CI" />
+      <Atom charge="0.0679" name="H5'" type="RNA-H1" />
+      <Atom charge="0.0679" name="H5''" type="RNA-H1" />
+      <Atom charge="0.1065" name="C4'" type="RNA-CT" />
+      <Atom charge="0.1174" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.3548" name="O4'" type="RNA-OS" />
+      <Atom charge="0.0191" name="C1'" type="RNA-CT" />
+      <Atom charge="0.2006" name="H1'" type="RNA-H2" />
+      <Atom charge="0.0492" name="N9" type="RNA-N*" />
+      <Atom charge="0.1374" name="C8" type="RNA-CP" />
+      <Atom charge="0.164" name="H8" type="RNA-H5" />
+      <Atom charge="-0.5709" name="N7" type="RNA-NB" />
+      <Atom charge="0.1744" name="C5" type="RNA-CB" />
+      <Atom charge="0.477" name="C6" type="RNA-C" />
+      <Atom charge="-0.5597" name="O6" type="RNA-O" />
+      <Atom charge="-0.4787" name="N1" type="RNA-NA" />
+      <Atom charge="0.3424" name="H1" type="RNA-H" />
+      <Atom charge="0.7657" name="C2" type="RNA-CA" />
+      <Atom charge="-0.9672" name="N2" type="RNA-N2" />
+      <Atom charge="0.4364" name="H21" type="RNA-H" />
+      <Atom charge="0.4364" name="H22" type="RNA-H" />
+      <Atom charge="-0.6323" name="N3" type="RNA-NC" />
+      <Atom charge="0.1222" name="C4" type="RNA-CB" />
+      <Atom charge="0.2022" name="C3'" type="RNA-CT" />
+      <Atom charge="0.0615" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067" name="C2'" type="RNA-CT" />
+      <Atom charge="0.0972" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.6139" name="O2'" type="RNA-OH" />
+      <Atom charge="0.4186" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.5246" name="O3'" type="RNA-OS" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N9" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N9" atomName2="C8" />
+      <Bond atomName1="N9" atomName2="C4" />
+      <Bond atomName1="C8" atomName2="H8" />
+      <Bond atomName1="C8" atomName2="N7" />
+      <Bond atomName1="N7" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="C6" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C6" atomName2="O6" />
+      <Bond atomName1="C6" atomName2="N1" />
+      <Bond atomName1="N1" atomName2="H1" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="N2" />
+      <Bond atomName1="C2" atomName2="N3" />
+      <Bond atomName1="N2" atomName2="H21" />
+      <Bond atomName1="N2" atomName2="H22" />
+      <Bond atomName1="N3" atomName2="C4" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="P" atomName2="OP3" />
+      <Bond atomName1="OP3" atomName2="HOP3" />
+      <ExternalBond atomName="O3'" />
+    </Residue>
+    <Residue name="A5P">
+      <Atom charge="1.1662" name="P" type="RNA-P" />
+      <Atom charge="-0.776" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.621" name="OP3" type="RNA-OH" />
+      <Atom charge="0.3129" name="HOP3" type="RNA-HO" />
+      <Atom charge="-0.4989" name="O5'" type="RNA-OS" />
+      <Atom charge="0.0558" name="C5'" type="RNA-CI" />
+      <Atom charge="0.0679" name="H5'" type="RNA-H1" />
+      <Atom charge="0.0679" name="H5''" type="RNA-H1" />
+      <Atom charge="0.1065" name="C4'" type="RNA-CT" />
+      <Atom charge="0.1174" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.3548" name="O4'" type="RNA-OS" />
+      <Atom charge="0.0394" name="C1'" type="RNA-CT" />
+      <Atom charge="0.2007" name="H1'" type="RNA-H2" />
+      <Atom charge="-0.0251" name="N9" type="RNA-N*" />
+      <Atom charge="0.2006" name="C8" type="RNA-C5" />
+      <Atom charge="0.1553" name="H8" type="RNA-H5" />
+      <Atom charge="-0.6073" name="N7" type="RNA-NB" />
+      <Atom charge="0.0515" name="C5" type="RNA-CB" />
+      <Atom charge="0.7009" name="C6" type="RNA-CA" />
+      <Atom charge="-0.9019" name="N6" type="RNA-N2" />
+      <Atom charge="0.4115" name="H61" type="RNA-H" />
+      <Atom charge="0.4115" name="H62" type="RNA-H" />
+      <Atom charge="-0.7615" name="N1" type="RNA-NC" />
+      <Atom charge="0.5875" name="C2" type="RNA-CQ" />
+      <Atom charge="0.0473" name="H2" type="RNA-H5" />
+      <Atom charge="-0.6997" name="N3" type="RNA-NC" />
+      <Atom charge="0.3053" name="C4" type="RNA-CB" />
+      <Atom charge="0.2022" name="C3'" type="RNA-CT" />
+      <Atom charge="0.0615" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067" name="C2'" type="RNA-CT" />
+      <Atom charge="0.0972" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.6139" name="O2'" type="RNA-OH" />
+      <Atom charge="0.4186" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.5246" name="O3'" type="RNA-OS" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N9" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N9" atomName2="C8" />
+      <Bond atomName1="N9" atomName2="C4" />
+      <Bond atomName1="C8" atomName2="H8" />
+      <Bond atomName1="C8" atomName2="N7" />
+      <Bond atomName1="N7" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="C6" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C6" atomName2="N6" />
+      <Bond atomName1="C6" atomName2="N1" />
+      <Bond atomName1="N6" atomName2="H61" />
+      <Bond atomName1="N6" atomName2="H62" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="H2" />
+      <Bond atomName1="C2" atomName2="N3" />
+      <Bond atomName1="N3" atomName2="C4" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="P" atomName2="OP3" />
+      <Bond atomName1="OP3" atomName2="HOP3" />
+      <ExternalBond atomName="O3'" />
+    </Residue>
+    <Residue name="C5P">
+      <Atom charge="1.1662" name="P" type="RNA-P" />
+      <Atom charge="-0.776" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.621" name="OP3" type="RNA-OH" />
+      <Atom charge="0.3129" name="HOP3" type="RNA-HO" />
+      <Atom charge="-0.4989" name="O5'" type="RNA-OS" />
+      <Atom charge="0.0558" name="C5'" type="RNA-CI" />
+      <Atom charge="0.0679" name="H5'" type="RNA-H1" />
+      <Atom charge="0.0679" name="H5''" type="RNA-H1" />
+      <Atom charge="0.1065" name="C4'" type="RNA-CT" />
+      <Atom charge="0.1174" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.3548" name="O4'" type="RNA-OS" />
+      <Atom charge="0.0066" name="C1'" type="RNA-CT" />
+      <Atom charge="0.2029" name="H1'" type="RNA-H2" />
+      <Atom charge="-0.0484" name="N1" type="RNA-N*" />
+      <Atom charge="0.0053" name="C6" type="RNA-C4" />
+      <Atom charge="0.1958" name="H6" type="RNA-H4" />
+      <Atom charge="-0.5215" name="C5" type="RNA-C4" />
+      <Atom charge="0.1928" name="H5" type="RNA-HA" />
+      <Atom charge="0.8185" name="C4" type="RNA-CA" />
+      <Atom charge="-0.953" name="N4" type="RNA-N2" />
+      <Atom charge="0.4234" name="H41" type="RNA-H" />
+      <Atom charge="0.4234" name="H42" type="RNA-H" />
+      <Atom charge="-0.7584" name="N3" type="RNA-NC" />
+      <Atom charge="0.7538" name="C2" type="RNA-C" />
+      <Atom charge="-0.6252" name="O2" type="RNA-O" />
+      <Atom charge="0.2022" name="C3'" type="RNA-CT" />
+      <Atom charge="0.0615" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067" name="C2'" type="RNA-CT" />
+      <Atom charge="0.0972" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.6139" name="O2'" type="RNA-OH" />
+      <Atom charge="0.4186" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.5246" name="O3'" type="RNA-OS" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N1" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N1" atomName2="C6" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C6" atomName2="H6" />
+      <Bond atomName1="C6" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="H5" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C4" atomName2="N4" />
+      <Bond atomName1="C4" atomName2="N3" />
+      <Bond atomName1="N4" atomName2="H41" />
+      <Bond atomName1="N4" atomName2="H42" />
+      <Bond atomName1="N3" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="O2" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="P" atomName2="OP3" />
+      <Bond atomName1="OP3" atomName2="HOP3" />
+      <ExternalBond atomName="O3'" />
+    </Residue>
+    <Residue name="U5P">
+      <Atom charge="1.1662" name="P" type="RNA-P" />
+      <Atom charge="-0.776" name="OP1" type="RNA-O2" />
+      <Atom charge="-0.776" name="OP2" type="RNA-O2" />
+      <Atom charge="-0.621" name="OP3" type="RNA-OH" />
+      <Atom charge="0.3129" name="HOP3" type="RNA-HO" />
+      <Atom charge="-0.4989" name="O5'" type="RNA-OS" />
+      <Atom charge="0.0558" name="C5'" type="RNA-CI" />
+      <Atom charge="0.0679" name="H5'" type="RNA-H1" />
+      <Atom charge="0.0679" name="H5''" type="RNA-H1" />
+      <Atom charge="0.1065" name="C4'" type="RNA-CT" />
+      <Atom charge="0.1174" name="H4'" type="RNA-H1" />
+      <Atom charge="-0.3548" name="O4'" type="RNA-OS" />
+      <Atom charge="0.0674" name="C1'" type="RNA-CT" />
+      <Atom charge="0.1824" name="H1'" type="RNA-H2" />
+      <Atom charge="0.0418" name="N1" type="RNA-N*" />
+      <Atom charge="-0.1126" name="C6" type="RNA-CS" />
+      <Atom charge="0.2188" name="H6" type="RNA-H4" />
+      <Atom charge="-0.3635" name="C5" type="RNA-CS" />
+      <Atom charge="0.1811" name="H5" type="RNA-HA" />
+      <Atom charge="0.5952" name="C4" type="RNA-C" />
+      <Atom charge="-0.5761" name="O4" type="RNA-O" />
+      <Atom charge="-0.3549" name="N3" type="RNA-NA" />
+      <Atom charge="0.3154" name="H3" type="RNA-H" />
+      <Atom charge="0.4687" name="C2" type="RNA-C" />
+      <Atom charge="-0.5477" name="O2" type="RNA-O" />
+      <Atom charge="0.2022" name="C3'" type="RNA-CT" />
+      <Atom charge="0.0615" name="H3'" type="RNA-H1" />
+      <Atom charge="0.067" name="C2'" type="RNA-CT" />
+      <Atom charge="0.0972" name="H2'" type="RNA-H1" />
+      <Atom charge="-0.6139" name="O2'" type="RNA-OH" />
+      <Atom charge="0.4186" name="HO2'" type="RNA-HO" />
+      <Atom charge="-0.5246" name="O3'" type="RNA-OS" />
+      <Bond atomName1="P" atomName2="OP1" />
+      <Bond atomName1="P" atomName2="OP2" />
+      <Bond atomName1="P" atomName2="O5'" />
+      <Bond atomName1="O5'" atomName2="C5'" />
+      <Bond atomName1="C5'" atomName2="H5'" />
+      <Bond atomName1="C5'" atomName2="H5''" />
+      <Bond atomName1="C5'" atomName2="C4'" />
+      <Bond atomName1="C4'" atomName2="H4'" />
+      <Bond atomName1="C4'" atomName2="O4'" />
+      <Bond atomName1="C4'" atomName2="C3'" />
+      <Bond atomName1="O4'" atomName2="C1'" />
+      <Bond atomName1="C1'" atomName2="H1'" />
+      <Bond atomName1="C1'" atomName2="N1" />
+      <Bond atomName1="C1'" atomName2="C2'" />
+      <Bond atomName1="N1" atomName2="C6" />
+      <Bond atomName1="N1" atomName2="C2" />
+      <Bond atomName1="C6" atomName2="H6" />
+      <Bond atomName1="C6" atomName2="C5" />
+      <Bond atomName1="C5" atomName2="H5" />
+      <Bond atomName1="C5" atomName2="C4" />
+      <Bond atomName1="C4" atomName2="O4" />
+      <Bond atomName1="C4" atomName2="N3" />
+      <Bond atomName1="N3" atomName2="H3" />
+      <Bond atomName1="N3" atomName2="C2" />
+      <Bond atomName1="C2" atomName2="O2" />
+      <Bond atomName1="C3'" atomName2="H3'" />
+      <Bond atomName1="C3'" atomName2="C2'" />
+      <Bond atomName1="C3'" atomName2="O3'" />
+      <Bond atomName1="C2'" atomName2="H2'" />
+      <Bond atomName1="C2'" atomName2="O2'" />
+      <Bond atomName1="O2'" atomName2="HO2'" />
+      <Bond atomName1="P" atomName2="OP3" />
+      <Bond atomName1="OP3" atomName2="HOP3" />
+      <ExternalBond atomName="O3'" />
+    </Residue>
+  </Residues>
+</ForceField>

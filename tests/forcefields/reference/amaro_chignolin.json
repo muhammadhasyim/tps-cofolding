@@ -1,0 +1,135 @@
+{
+ "case": "amaro-chignolin",
+ "system": "chignolin",
+ "platform": "cpu, single precision",
+ "units": "kcal/mol, kcal/mol/\u00c5, \u00c5",
+ "n_model_atoms": 76,
+ "n_atoms": 76,
+ "heavy_map_sha256": "654dc2147504c9b70f428aed89d0477fb5ef468a52776ea49f1a90420b0fef68",
+ "heavy_map_first": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11
+ ],
+ "energy": -1294.0003662109375,
+ "grad_norm": 175.03208315916825,
+ "grad_components": [
+  [
+   29,
+   0,
+   -33.85362205724187
+  ],
+  [
+   60,
+   0,
+   33.318255189272
+  ],
+  [
+   16,
+   2,
+   -32.73425275463447
+  ],
+  [
+   74,
+   2,
+   -29.91315466040179
+  ],
+  [
+   49,
+   1,
+   29.622823740738525
+  ],
+  [
+   42,
+   2,
+   -28.430242155523647
+  ]
+ ],
+ "old_against_new": {
+  "n_atoms": [
+   76,
+   76
+  ],
+  "heavy_map_equal": true,
+  "x0_max_abs_diff_A": 0.0,
+  "energy_old_new": [
+   -1294.0003662109375,
+   -1294.0003662109375
+  ],
+  "energy_rel_diff": 0.0,
+  "grad_max_abs_diff": 0.0,
+  "grad_norm_old_new": [
+   175.03208315916825,
+   175.03208315916825
+  ],
+  "drag_max_abs_diff": {
+   "leg": 0.0,
+   "index": 0.0,
+   "u": 0.0,
+   "s": 0.0,
+   "lam": 0.0,
+   "viol": 0.0,
+   "gmax": 0.0,
+   "n_eval": 0.0,
+   "converged": 0.0,
+   "bond_dev": 0.0,
+   "chir_flips": 0.0,
+   "min_contact": 0.0,
+   "model_ref": 0.0,
+   "rmsd_model": 0.0,
+   "rmsd_start": 0.0,
+   "x": 0.0
+  },
+  "relax_max_abs_diff": {
+   "u": 0.0,
+   "s": 0.0,
+   "lam": 0.0,
+   "viol": 0.0,
+   "gmax": 0.0,
+   "n_eval": 0.0,
+   "x": 0.0
+  },
+  "stored_run": {
+   "what": "first 4 out-leg records of start 0 of the paper's run against the port run here",
+   "same_path": true,
+   "u_stored": [
+    -1320.29052734375,
+    -1320.398681640625,
+    -1320.299072265625,
+    -1320.0284423828125
+   ],
+   "u_abs_diff": [
+    0.007568359375,
+    0.0029296875,
+    0.017578125,
+    0.0228271484375
+   ],
+   "s_max_abs_diff": 0.001528897780525007,
+   "lam_max_abs_diff": 0.2538014448081327,
+   "n_eval_stored_new": [
+    [
+     202,
+     51,
+     64,
+     42
+    ],
+    [
+     199,
+     58,
+     50,
+     74
+    ]
+   ],
+   "xh_max_abs_diff_A": 0.05272603207346904
+  }
+ }
+}

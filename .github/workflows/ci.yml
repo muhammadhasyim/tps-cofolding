@@ -1,0 +1,104 @@
+# Checks of every push and pull request, on a CPU. No GPU, no model weights and no network data are needed.
+#
+# Two environments. `pixi` installs the locked environment of pixi.lock (conda-forge torch 2.12.1 with MKL, numpy
+# 2.2.6, scipy 1.13.1, Boltz 2.2.1), the one the golden digests of tests/golden/expected are defined in, and runs
+# the six golden runs as a strict gate, then the CPU test suite. `pip` installs the package with its extras from
+# PyPI (CPU torch from the PyTorch index, numpy 1.26 as Boltz 2.2.1 declares numpy<2) and runs the test suite, the
+# dry runs and the toy run: what a reader gets with pip. It does not run the golden runs, whose digests are bit
+# for bit and therefore defined in the pinned environment; with PyPI torch and numpy the runs take the same moves
+# to the same samples and the stored estimates differ in their last digits.
+#
+# Which tests need Boltz: the sampler core of the package calls two functions of Boltz (`boltz2` extra), so every
+# test that runs the sampler, the mock Boltz-2 core of tests/mock_boltz_diffusion.py and the six golden runs
+# included, imports it. The structure tests need the `structures` extra. Tests that need OpenMM (`forcefields`),
+# torchmd-net (`amaro`), a CUDA device or the paper's cell files skip themselves here.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CUDA_VISIBLE_DEVICES: ""
+  OMP_NUM_THREADS: "2"
+  MKL_NUM_THREADS: "2"
+
+jobs:
+  lint-and-scrub:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: python -m pip install "ruff==0.17.6"
+      - name: Ruff on the package
+        run: ruff check src
+      - name: Nothing private in the tree
+        run: python tools/check_public_tree.py
+
+  goldens:
+    name: golden runs (pixi, locked)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.69.0
+          environments: default
+          locked: true
+          cache: true
+      - name: Installation report
+        run: pixi run --locked tps-cofolding doctor
+      # The digests in tests/golden/expected are bit for bit and are defined in this environment (pixi.lock).
+      - name: Golden runs of the five methods and the single-walker path
+        run: pixi run --locked python -m tests.golden.harness check
+      - name: CPU test suite
+        run: pixi run --locked python -m pytest -m "not slow and not cuda and not integration" -q -p no:cacheprovider
+
+  tests:
+    name: tests (pip, PyPI)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install torch (CPU) and the package with the extras the tests use
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e ".[boltz2,structures,dev]"
+      - name: Installation report
+        run: tps-cofolding doctor
+      # No golden runs here: their digests are bit for bit and defined in the pixi environment (job `goldens`);
+      # with the PyPI builds of torch and numpy the stored estimates differ in their last digits.
+      - name: CPU test suite
+        run: python -m pytest -m "not slow and not cuda and not integration" -q -p no:cacheprovider
+      - name: Dry runs of shipped campaigns
+        run: |
+          for c in examples/toy_double_well/composite_explore.yaml \
+                   examples/chignolin/campaign.yaml \
+                   reproduce/campaigns/matrix/oneopes_chignolin_iid.yaml \
+                   reproduce/campaigns/matrix/oneopes_chignolin_opes_composite_pt_metad_tilt.yaml \
+                   reproduce/campaigns/eftu_inputs/oneopes_eftu_gdp_opes_explore.yaml; do
+            tps-cofolding run "$c" --output "$RUNNER_TEMP/dry_run" --rounds 1 --dry-run > /dev/null
+            echo "dry run ok: $c"
+          done
+      - name: The toy example runs and resumes
+        run: |
+          tps-cofolding run examples/toy_double_well/opes_metad.yaml --output "$RUNNER_TEMP/toy" --rounds 40 --device cpu
+          tps-cofolding run examples/toy_double_well/opes_metad.yaml --output "$RUNNER_TEMP/toy" --rounds 60 --device cpu --resume required
+          tps-cofolding analyze "$RUNNER_TEMP/toy" examples/toy_double_well/opes_metad.yaml

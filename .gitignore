@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+.pixi/
+build/
+dist/
+
+# what the export tool records about its source; never published
+.export/
+
+# run outputs and fetched data
+runs/
+data_cache/
+reproduce/data/*
+!reproduce/data/index.jsonl
+!reproduce/data/release_v1.tsv
+*.pt
+*.ckpt
+
+# the cluster settings a reader writes for reproduce/launch/submit.sh
+reproduce/launch/site.env

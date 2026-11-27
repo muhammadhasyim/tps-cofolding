@@ -1,0 +1,3 @@
+target	method	campaign	seed	shoot_batch	n_rounds_target
+src_activation	opes_metad	activation/oneopes_activation_src_activation_opes_metad.yaml	20261020	148	5000
+p38a_dfg	opes_metad	activation/oneopes_activation_p38_dfg_opes_metad.yaml	20261020	148	5000

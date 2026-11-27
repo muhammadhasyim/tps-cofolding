@@ -1,0 +1,92 @@
+# Analytic double well, independent generation.
+# Every round draws new sampler inputs for every walker: plain sampling of the model, no bias.
+# Run with: python examples/toy_double_well/run.py iid
+name: toy_double_well_iid
+system:
+  benchmark: toy_double_well
+  # The model (tps_cofolding.backends.toy): a = half the distance between the wells, variance = width^2 of a
+  # well, spectator_variance = width^2 of the Gaussian coordinates that carry no well. sampler: paper is
+  # Algorithm 18 with the Boltz-2 values (eta 1.5, lambda 1.003, churn 0.8), on noise levels from 20 to 0.001.
+  toy:
+    a: 2.0
+    variance: 0.5
+    spectator_variance: 0.5
+    n_atoms: 2
+    sampler: paper
+  diffusion_steps: 64
+  energy_backend: none
+rollout:
+  n_sde_steps: 64
+  integrator: af3
+adjoint_sde:
+  schedule_power: 0.0
+study:
+  model_id: toy_double_well
+  seed: 20261126
+  reshuffle_prob: 1.0
+  shoot_min_frac: 0.0
+  checkpoint:
+    enabled: true
+    interval_rounds: 100
+    keep_last: 1
+    resume: never
+    exact: true
+  fes:
+    reweight_cv: well
+    cv_names:
+    - well
+    - spectator
+    dump_cvs:
+    - well
+    - spectator
+    dump_grid_min:
+    - -3.6
+    - -2.0
+    dump_grid_max:
+    - 3.6
+    - 2.0
+    dump_n_bins:
+    - 36
+    - 20
+    dump_sigma:
+    - 0.1
+    - 0.1
+    grid_min: -3.6
+    grid_max: 3.6
+    n_bins: 72
+    burnin_fraction: 0.0
+    estimators:
+    - per_replica
+    - opes
+    - mbar
+  collect_replica0_interval: 1
+  pcn_prob: 0.0
+  # The shooting index is drawn from the noise levels, ln(sigma / sigma_data) ~ N(-1.2, 1.5^2); the double well
+  # has sigma_data = 1.
+  shoot_index_mode: edm
+  shoot_edm_sigma_data: 1.0
+  opes_steer_lambda: 0.0
+  move_schedule: composed
+  pcn:
+    rho: 0.8
+    full_seed: false
+  cv_be_prob: 0.0
+  particle_gibbs_n: 0
+bias:
+  engine: torch
+  method: none
+  # kbt is the unit of the bias energy (kJ/mol at 300 K, as in the paper's campaigns); 29.93208 is 12 kT.
+  kbt: 2.49434
+  pace: 1
+  cvs:
+  - well
+  - spectator
+  params: {}
+replicas:
+  mode: mw
+  bias_sharing: global
+  exchange_interval: 0
+  configs:
+  - kbt: 2.49434
+    score_scale: 1.0
+    n_walkers: 32

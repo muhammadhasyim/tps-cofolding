@@ -1,0 +1,221 @@
+"""Contact counts, contact order, clashes, native contacts."""
+
+from __future__ import annotations
+
+import torch
+
+from tps_cofolding.cvs.snapshot_coords import _coords_torch
+
+__all__ = [
+    "clash_count",
+    "contact_order",
+    "coordination_number_from_coords",
+    "native_contacts_q_from_coords",
+    "q_native_contact_switch",
+]
+
+
+def _residue_index_for_masked_points(
+    n: int,
+    atom_mask: torch.Tensor | None,
+    residue_index: torch.Tensor | None,
+    *,
+    device: torch.device,
+) -> torch.Tensor | None:
+    """Align per-point ``residue_index`` with a masked coordinate selection."""
+    if residue_index is None:
+        return None
+    idx = residue_index.to(device=device).reshape(-1).long()
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+        idx = idx[m.bool()]
+    if idx.shape[0] != n:
+        raise ValueError(
+            f"residue_index length {idx.shape[0]} does not match the number "
+            f"of (masked) points {n}."
+        )
+    return idx
+
+
+def _sequence_separation_matrix(
+    n: int,
+    device: torch.device,
+    residue_index: torch.Tensor | None,
+    atom_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Pairwise sequence separation ``|res_i - res_j|`` for ``n`` points.
+
+    When ``residue_index`` is ``None`` the row order is assumed to be the
+    residue order (one ordered Cα per residue), so positional index differences
+    equal sequence separation.  Otherwise the provided per-point residue indices
+    are used, which is required whenever the points are not exactly one ordered
+    Cα per residue (e.g. all-atom coordinates or a masked subset).
+    """
+    aligned = _residue_index_for_masked_points(
+        n,
+        atom_mask,
+        residue_index,
+        device=device,
+    )
+    if aligned is None:
+        idx = torch.arange(n, device=device)
+    else:
+        idx = aligned
+    return (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
+
+
+def contact_order(
+    snapshot,
+    seq_sep: int = 6,
+    dist_threshold: float = 8.0,
+    atom_mask: torch.Tensor | None = None,
+    residue_index: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Fraction of Cα pairs with sequence separation >= ``seq_sep`` and distance < ``dist_threshold``.
+
+    Returns a 0-dimensional tensor on the coordinate device (use ``float(t)`` for JSON).
+
+    Sequence separation is measured by row position, which assumes the (masked)
+    coordinates are **one ordered Cα per residue**.  For non-ordered-Cα inputs,
+    pass ``residue_index`` (per-point residue indices of length ``n``) so
+    ``seq_sep`` reflects true residue separation.
+    """
+    x = _coords_torch(snapshot)[0]  # (N, 3)
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+        x = x[m.bool()]
+    n = x.shape[0]
+    if n < 2:
+        return torch.zeros((), device=x.device, dtype=x.dtype)
+    with torch.no_grad():
+        dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]  # (N, N)
+        sep = _sequence_separation_matrix(n, x.device, residue_index, atom_mask)
+        eligible = sep >= seq_sep
+        n_eligible = eligible.sum().to(dists.dtype)
+        zero = torch.zeros((), device=x.device, dtype=dists.dtype)
+        contacts = (dists < dist_threshold) & eligible
+        return torch.where(
+            n_eligible > 0,
+            contacts.sum().to(dists.dtype) / n_eligible.clamp(min=1.0),
+            zero,
+        )
+
+
+def clash_count(
+    snapshot,
+    min_dist: float = 3.0,
+    min_seq_sep: int = 3,
+    atom_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Number of clashing pairs; scalar tensor (divide by 2 for unordered Cα pairs)."""
+    x = _coords_torch(snapshot)[0]  # (N, 3)
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+        x = x[m.bool()]
+    n = x.shape[0]
+    if n < 2:
+        return torch.zeros((), device=x.device, dtype=torch.float32)
+    with torch.no_grad():
+        dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]
+        idx = torch.arange(n, device=x.device)
+        sep = (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
+        clashes = (dists < min_dist) & (sep >= min_seq_sep)
+        return (clashes.sum() // 2).to(dtype=torch.float32)
+
+
+def coordination_number_from_coords(
+    coords: torch.Tensor,
+    group_a: torch.Tensor,
+    group_b: torch.Tensor,
+    *,
+    r0: float = 3.5,
+    nn: int = 6,
+    mm: int = 12,
+) -> torch.Tensor:
+    """Rational-switch coordination number between two atom groups.
+
+    Matches PLUMED's ``COORDINATION GROUPA=... GROUPB=... R_0=r0 NN=nn MM=mm``
+    default switching function ``s(r) = (1-(r/r0)^nn) / (1-(r/r0)^mm)``.
+    ``group_a``/``group_b`` are 1-D long tensors of atom indices into
+    ``coords``; self-pairs (shared indices) are excluded.
+    """
+    x = coords[0] if coords.dim() == 3 else coords
+    a_idx = torch.as_tensor(group_a, device=x.device, dtype=torch.long)
+    b_idx = torch.as_tensor(group_b, device=x.device, dtype=torch.long)
+    if a_idx.numel() == 0 or b_idx.numel() == 0:
+        return torch.zeros((), device=x.device, dtype=x.dtype)
+    a = x[a_idx]  # (Na, 3)
+    b = x[b_idx]  # (Nb, 3)
+    dists = torch.cdist(a.unsqueeze(0), b.unsqueeze(0))[0]  # (Na, Nb)
+    same = a_idx.unsqueeze(1) == b_idx.unsqueeze(0)  # exclude self-pairs
+    ratio = (dists.clamp(min=1e-12) / float(r0)) ** nn
+    ratio_m = (dists.clamp(min=1e-12) / float(r0)) ** mm
+    switch = (1.0 - ratio) / (1.0 - ratio_m).clamp(min=1e-300)
+    # r == 0 (or same-index) limit of the switching function is 1.
+    switch = torch.where(dists < 1e-9, torch.ones_like(switch), switch)
+    switch = torch.where(same, torch.zeros_like(switch), switch)
+    return switch.sum()
+
+
+def q_native_contact_switch(
+    distance: torch.Tensor,
+    ref: torch.Tensor,
+    *,
+    beta: float = 5.0,
+    lambda_val: float = 1.5,
+    d0: float = 0.0,
+) -> torch.Tensor:
+    """PLUMED ``Q`` native-contact switch (coordinates in Å, *beta* in Å⁻¹).
+
+    Matches :class:`nativeqSwitch` in PLUMED when distances and ``REF`` are in
+    the same length unit (nm in MD inputs; Å here).
+    """
+    return torch.where(
+        distance <= d0,
+        torch.ones_like(distance),
+        1.0 / (1.0 + torch.exp(beta * (distance - lambda_val * ref))),
+    )
+
+
+def native_contacts_q_from_coords(
+    coords: torch.Tensor,
+    reference: torch.Tensor,
+    *,
+    seq_sep: int = 6,
+    beta: float = 5.0,
+    lambda_val: float = 1.5,
+    atom_mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Fraction of native Cα contacts :math:`Q \\in [0, 1]` vs a reference structure.
+
+    For each pair with sequence separation ``>= seq_sep``, applies the PLUMED
+    ``Q`` switching function using the reference pair distance as ``REF``.
+    Returns the unweighted mean over eligible upper-triangle pairs.
+    """
+    x = coords[0] if coords.dim() == 3 else coords
+    ref = reference.to(device=x.device, dtype=x.dtype)
+    if ref.dim() == 3:
+        ref = ref[0]
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
+        sel = m.bool()
+        x = x[sel]
+        ref = ref[sel]
+    n = x.shape[0]
+    if n < 2:
+        return torch.zeros((), device=x.device, dtype=x.dtype)
+    with torch.no_grad():
+        dists = torch.cdist(x.unsqueeze(0), x.unsqueeze(0))[0]
+        ref_dists = torch.cdist(ref.unsqueeze(0), ref.unsqueeze(0))[0]
+        idx = torch.arange(n, device=x.device)
+        sep = (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
+        upper = torch.triu(sep >= seq_sep, diagonal=1)
+        if not upper.any():
+            return torch.zeros((), device=x.device, dtype=x.dtype)
+        switches = q_native_contact_switch(
+            dists[upper],
+            ref_dists[upper],
+            beta=beta,
+            lambda_val=lambda_val,
+        )
+        return switches.mean()

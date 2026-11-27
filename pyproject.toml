@@ -1,0 +1,91 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tps-cofolding"
+dynamic = ["version"]
+description = "Transition path sampling with OPES biases and score-tempered replica exchange on the Boltz-2 co-folding model"
+readme = "README.md"
+license = "MIT AND BSD-3-Clause AND MPL-2.0 AND Apache-2.0"
+license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY.md"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Chemistry",
+]
+requires-python = ">=3.11"
+# What every sampling run and the analysis import. The paper's environment: Python 3.11.15, torch 2.12.1
+# (CUDA 12.9), numpy 2.2.6, scipy 1.13.1, pandas 2.3.3, matplotlib 3.11.0, typer 0.15.4, opt-einsum 3.4.0.
+dependencies = [
+  # 1.26 is the floor of Boltz 2.2.1, which declares numpy<2; see the note at the boltz2 extra
+  "numpy>=1.26,<2.3",
+  "scipy>=1.13",
+  "pyyaml>=6",
+  "torch>=2.10",
+  "pandas>=2.2.2",
+  # the study driver writes its landscapes as PNG at every checkpoint
+  "matplotlib>=3.8",
+  "opt-einsum>=3.3",
+  "typer>=0.12,<0.16",
+]
+
+[project.optional-dependencies]
+# The model. Needed by every sampling run, the mock model of the tests included: the sampler core calls two
+# functions of Boltz. The paper's runs used Boltz 2.2.1 (upstream tag v2.2.1, commit cb04aec), unmodified.
+# Boltz 2.2.1 declares numpy<2 and numba==0.61.0; the paper's environment installed it without its dependencies
+# next to numpy 2.2.6 and numba 0.61.2, and pixi.toml builds the same set from pixi.lock. Installing this extra
+# with pip resolves numpy 1.26 and takes torch from PyPI instead: runs and analysis work, and the golden runs take
+# the same moves to the same samples, but their digests change (the stored estimates differ in the last digits).
+# Bit-identical results are defined in the pixi environment only.
+boltz2 = ["boltz==2.2.1"]
+# Structure files and ligand chemistry: crystal-pose and SuCOS collective variables, mmCIF output, all-atom
+# topologies, reference building.
+structures = ["gemmi", "rdkit>=2024.3.2", "biotite>=1.0", "biopython"]
+# force fields for adiabatic mapping; AmberTools (antechamber, sqm, parmchk2) comes from conda-forge
+forcefields = ["openmm>=8.1", "openmmforcefields>=0.14", "openff-toolkit", "rdkit>=2024.3.2", "gemmi"]
+# `tps-cofolding fetch`: the Hugging Face client for whole dataset files (plain HTTPS without it, and always for
+# members of tar shards), pyarrow to cut the Runs N' Poses neighbour tables out of their Parquet file.
+fetch = ["huggingface_hub>=0.20", "pyarrow>=14"]
+# The AMARO energy (collective variables amaro_*, forcefields.amaro); the weights are named by
+# study.amaro.checkpoint or TPS_AMARO_CKPT. The paper's runs used torchmd-net 2.6.2.
+amaro = ["torchmd-net"]
+# Checkpoints of a run spread over MPI ranks.
+mpi = ["mpi4py"]
+dev = [
+  "pytest>=7",
+  "hypothesis>=6",
+  "ruff>=0.9",
+  "build",
+]
+# Imported on request and not listed: posebusters (the posebusters_* collective variables) and pdbfixer
+# (conda-forge only; rebuilding a reference structure from a deposited PDB file).
+
+[project.scripts]
+tps-cofolding = "tps_cofolding.cli.main:app"
+
+[tool.setuptools.dynamic]
+version = { attr = "tps_cofolding.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "reproduce/paper_analysis"]
+markers = [
+  "cuda: test requires a CUDA device",
+  "parity: torch OPES against stored PLUMED outputs",
+  "slow: long-running test",
+  "integration: requires external MD data",
+  "deprecated: covers a retired study, suite-scoring, or data-prep feature",
+]
+
+[tool.ruff]
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F401", "F811", "F821", "F822"]

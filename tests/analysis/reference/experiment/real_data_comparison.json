@@ -1,0 +1,969 @@
+{
+ "deposited_chains": {
+  "eftu_cryptic": {
+   "chains_only_port": [],
+   "chains_only_stored": [],
+   "closest": {
+    "domain_I:compact": [
+     [
+      "1TTT_E",
+      3.15
+     ],
+     [
+      "1TTT_F",
+      3.19
+     ]
+    ],
+    "domain_I:half_open": [
+     [
+      "4PC7_A",
+      7.04
+     ],
+     [
+      "2C78_A",
+      7.36
+     ]
+    ],
+    "domain_I:open": [
+     [
+      "1TUI_C",
+      1.86
+     ],
+     [
+      "1TUI_B",
+      1.87
+     ]
+    ],
+    "domain_I:xtal_1EXM": [
+     [
+      "1EXM_A",
+      0.04
+     ],
+     [
+      "1EFT_A",
+      0.19
+     ]
+    ],
+    "domain_I:xtal_1TUI": [
+     [
+      "1TUI_A",
+      0.0
+     ],
+     [
+      "1TUI_B",
+      0.71
+     ]
+    ]
+   },
+   "n_chains": 181,
+   "n_chains_compared": 168,
+   "original_against_port": 0.0,
+   "original_against_stored": 0.0,
+   "port_against_stored_common_chains": [
+    0.0,
+    ""
+   ]
+  },
+  "src": {
+   "chains_only_port": [],
+   "chains_only_stored": [],
+   "closest": {
+    "C_tail:basin1": [
+     [
+      "6L8L_A",
+      0.41
+     ],
+     [
+      "3EL7_A",
+      0.48
+     ]
+    ],
+    "C_tail:xtal_1Y57": [
+     [
+      "1Y57_A",
+      0.0
+     ],
+     [
+      "3EL8_A",
+      0.36
+     ]
+    ],
+    "C_tail:xtal_2SRC": [
+     [
+      "1KSW_A",
+      28.58
+     ],
+     [
+      "2SRC_A",
+      28.7
+     ]
+    ],
+    "SH2:basin1": [
+     [
+      "1FMK_A",
+      1.33
+     ],
+     [
+      "1KSW_A",
+      1.42
+     ]
+    ],
+    "SH2:xtal_1Y57": [
+     [
+      "1Y57_A",
+      0.0
+     ],
+     [
+      "7UY3_A",
+      77.54
+     ]
+    ],
+    "SH2:xtal_2SRC": [
+     [
+      "2SRC_A",
+      0.0
+     ],
+     [
+      "2H8H_A",
+      0.38
+     ]
+    ],
+    "SH3:basin1": [
+     [
+      "1KSW_A",
+      1.22
+     ],
+     [
+      "4K11_A",
+      1.27
+     ]
+    ],
+    "SH3:xtal_1Y57": [
+     [
+      "1Y57_A",
+      0.0
+     ],
+     [
+      "1KSW_A",
+      42.71
+     ]
+    ],
+    "SH3:xtal_2SRC": [
+     [
+      "2SRC_A",
+      0.0
+     ],
+     [
+      "2H8H_A",
+      0.48
+     ]
+    ],
+    "alphaC_Aloop:basin1": [
+     [
+      "4K11_A",
+      0.48
+     ],
+     [
+      "2SRC_A",
+      0.51
+     ]
+    ],
+    "alphaC_Aloop:xtal_1Y57": [
+     [
+      "1Y57_A",
+      0.0
+     ],
+     [
+      "3GEQ_A",
+      0.45
+     ]
+    ],
+    "alphaC_Aloop:xtal_2SRC": [
+     [
+      "2SRC_A",
+      0.0
+     ],
+     [
+      "4K11_A",
+      0.26
+     ]
+    ],
+    "linker:basin1": [
+     [
+      "1FMK_A",
+      0.62
+     ],
+     [
+      "4K11_A",
+      0.97
+     ]
+    ],
+    "linker:xtal_1Y57": [
+     [
+      "1Y57_A",
+      0.0
+     ],
+     [
+      "3GEQ_A",
+      22.69
+     ]
+    ],
+    "linker:xtal_2SRC": [
+     [
+      "2SRC_A",
+      0.0
+     ],
+     [
+      "4K11_A",
+      0.33
+     ]
+    ]
+   },
+   "n_chains": 435,
+   "n_chains_compared": 229,
+   "original_against_port": 0.0,
+   "original_against_stored": 0.0,
+   "port_against_stored_common_chains": [
+    0.0,
+    ""
+   ]
+  }
+ },
+ "eftu_gdp_states": {
+  "closed_switch": 338,
+  "closed_vs_hairpin_1": 6.386037214049723,
+  "hairpin_states": [
+   200603,
+   138788
+  ],
+  "n_draws": 340080,
+  "open_form": 3,
+  "original_against_port": 0.0,
+  "original_against_stored": 0.0
+ },
+ "equilibria": {
+  "rows": [
+   {
+    "gap_kT": [
+     10.395346919732948,
+     10.395346919732948
+    ],
+    "measured": [
+     {
+      "computed": 0.2012878133631256,
+      "engaged_fraction": null,
+      "printed": 0.21,
+      "unfolded_share": 0.44984726803703734
+     }
+    ],
+    "own": {
+     "name": "frayed hairpin",
+     "printed": 12.1,
+     "value": 12.114339150454391
+    },
+    "region": {
+     "chance_text": "0.0025%",
+     "counting_uncertainty": 0.1643989873053573,
+     "minus_ln_p": 10.596634733096073,
+     "n": 1480000,
+     "n_in": 37,
+     "printed": 10.6,
+     "printed_chance": "0.0025%"
+    },
+    "system": "chignolin"
+   },
+   {
+    "gap_kT": [
+     5.40000559639027,
+     6.015138549829428
+    ],
+    "measured": [
+     {
+      "computed": 1.5163474893680882,
+      "engaged_fraction": null,
+      "printed": 1.5,
+      "unfolded_share": null
+     },
+     {
+      "computed": 1.0986122886681098,
+      "engaged_fraction": null,
+      "printed": 1.1,
+      "unfolded_share": null
+     },
+     {
+      "computed": 1.7137452421072679,
+      "engaged_fraction": 0.8473214285714286,
+      "printed": 1.7,
+      "unfolded_share": null
+     }
+    ],
+    "own": {
+     "name": "none (one funnel)",
+     "value": null
+    },
+    "region": {
+     "chance_text": "0.081%",
+     "counting_uncertainty": 0.0547996624351191,
+     "minus_ln_p": 7.113750838497538,
+     "n": 409173,
+     "n_in": 333,
+     "printed": 7.1,
+     "printed_chance": "0.081%"
+    },
+    "system": "Src"
+   },
+   {
+    "gap_kT": [
+     11.638323874364563,
+     11.638323874364563
+    ],
+    "measured": [
+     {
+      "computed": 0.0,
+      "engaged_fraction": null,
+      "printed": 0.0,
+      "unfolded_share": null
+     }
+    ],
+    "own": {
+     "chance": 0.0009938837920489296,
+     "name": "closed switch",
+     "printed": 6.4,
+     "value": 6.386037214049723
+    },
+    "region": {
+     "chance_text": "0.0009%",
+     "counting_uncertainty": 0.5773502691896258,
+     "minus_ln_p": 11.638323874364563,
+     "n": 340080,
+     "n_in": 3,
+     "printed": 11.6,
+     "printed_chance": "0.0009%"
+    },
+    "system": "EF-Tu.GDP"
+   }
+  ]
+ },
+ "mek1": {
+  "frame_original_against_port": 0.0,
+  "pocket_residues": 68,
+  "report_on_stored_scan": {
+   "mek1_entries": 75,
+   "mek1_nucleotide_entries": 62,
+   "n_entries": 2745,
+   "n_ligands": 4427,
+   "n_systems": 4289,
+   "nucleotide_polar_atom_within": {
+    "S1": 3,
+    "S2": 39
+   },
+   "other_protein_amine_within": {
+    "S1": 123,
+    "S2": 91
+   },
+   "pocket_residues": 68,
+   "pocket_rmsd_S1_S2": 0.11374089699006999,
+   "ribose_hydroxyl_within": {
+    "S1": 0,
+    "S2": 39
+   },
+   "sibling": {
+    "amine_S1_to_nearest_N": 3.494775527211927,
+    "amine_S1_to_nearest_O": 4.457443229615702,
+    "amine_S2_to_nearest_N": 1.720147549976931,
+    "amine_S2_to_nearest_O": 1.8065380362579282,
+    "ligand": "GIK",
+    "pdb": "7XNC"
+   },
+   "sucos_highest": [
+    {
+     "ligand": "FZC",
+     "pdb": "7XLP",
+     "sucos_S1": 0.8884483324111928,
+     "sucos_S2": 0.7986182504963284
+    },
+    {
+     "ligand": "GIK",
+     "pdb": "7XNC",
+     "sucos_S1": 0.7175172730232935,
+     "sucos_S2": 0.7408488524523418
+    },
+    {
+     "ligand": "LZ1",
+     "pdb": "2VTA",
+     "sucos_S1": 0.6032314464113256,
+     "sucos_S2": 0.6112098047234547
+    },
+    {
+     "ligand": "BYZ",
+     "pdb": "6Q3C",
+     "sucos_S1": 0.5990865262623699,
+     "sucos_S2": 0.5985826373070109
+    },
+    {
+     "ligand": "Q9G",
+     "pdb": "2XYU",
+     "sucos_S1": 0.5450173221152561,
+     "sucos_S2": 0.5370172920291831
+    }
+   ],
+   "tanimoto_highest_other_protein": 0.5005279831045406
+  },
+  "scan": {
+   "entries": 460,
+   "ligands": 718,
+   "original_against_port": 0.0,
+   "port_against_stored": 0.0,
+   "rows_without_ligand_pose": 51
+  },
+  "score": {
+   "kinds_equal": true,
+   "ligands": 72,
+   "port_against_stored": 0.0
+  }
+ },
+ "p38": {
+  "pockets_equal": true,
+  "poses": {
+   "p38a_4fpp": {
+    "dumped": {
+     "B:GG5": {
+      "chance": 1.0,
+      "median_A": 0.9689342289707951,
+      "median_within_A": 0.9689342289707951,
+      "n": 2288,
+      "n_within": 2288
+     },
+     "C:GG5": {
+      "chance": 0.0,
+      "median_A": 33.4193425818146,
+      "median_within_A": null,
+      "n": 2288,
+      "n_within": 0
+     }
+    },
+    "n_structures": 2288,
+    "original_against_port": 0.0,
+    "original_run_on_every": 4,
+    "port_against_stored_coordinates": 0.0,
+    "port_against_stored_rmsd": 0.0
+   },
+   "p38a_sb203580_4fpp": {
+    "dumped": {
+     "B:GG5": {
+      "chance": 0.0,
+      "median_A": 34.1741923650447,
+      "median_within_A": null,
+      "n": 2288,
+      "n_within": 0
+     },
+     "C:GG5": {
+      "chance": 1.0,
+      "median_A": 0.5359688519390915,
+      "median_within_A": 0.5359688519390915,
+      "n": 2288,
+      "n_within": 2288
+     },
+     "SB:SB2": {
+      "chance": 0.9995629370629371,
+      "median_A": 1.3837291538236922,
+      "median_within_A": 1.3835530781692174,
+      "n": 2288,
+      "n_within": 2287
+     }
+    },
+    "n_structures": 2288,
+    "original_against_port": 0.0,
+    "original_run_on_every": 4,
+    "port_against_stored_coordinates": 0.0,
+    "port_against_stored_rmsd": 0.0
+   }
+  },
+  "precedents": {
+   "lipid_pocket_4fpp_with_atp_site_filled": [
+    "3HVC",
+    "4EWQ",
+    "4F9W",
+    "4F9Y",
+    "4FA2",
+    "4R3C",
+    "4ZTH"
+   ],
+   "original_against_port": 0.0,
+   "original_against_stored": 0.0,
+   "series_in_lipid_pocket": 0,
+   "series_with_4fpp": [
+    "4FA2"
+   ]
+  },
+  "references_original_against_port": 0.0,
+  "samples": {
+   "p38a_4fpp": {
+    "ATP-site pose": {
+     "chance": 0.9997412587412587,
+     "median_within_A": 0.6057605280446956,
+     "n": 715000,
+     "n_within": 714815
+    },
+    "lipid-pocket pose": {
+     "chance": 0.00015524475524475524,
+     "median_within_A": 1.1854991217108346,
+     "n": 715000,
+     "n_within": 111
+    }
+   },
+   "p38a_sb203580_4fpp": {
+    "ATP-site pose": {
+     "chance": 2.3776223776223775e-05,
+     "median_within_A": 0.5633037643903286,
+     "n": 715000,
+     "n_within": 17
+    },
+    "lipid-pocket pose": {
+     "chance": 0.9998965034965035,
+     "median_within_A": 0.5202803997410241,
+     "n": 715000,
+     "n_within": 714926
+    }
+   }
+  },
+  "stored_weights": [
+   "p38_gg5: n=715000 ATP-site(<2A)=714815 (99.974126%) lipid(<2A)=111 (0.015524%)",
+   "p38_sb2_gg5: n=715000 ATP-site(<2A)=17 (0.002378%) lipid(<2A)=714926 (99.989650%)"
+  ],
+  "trp197": {
+   "flipped_above_deg": 130.0,
+   "residue_of_model": 194,
+   "targets": {
+    "p38a_4fpp": {
+     "chance_flipped": 0.0,
+     "chance_not_flipped": 1.0,
+     "n": 2288,
+     "n_flipped": 0
+    },
+    "p38a_sb203580_4fpp": {
+     "chance_flipped": 0.2674825174825175,
+     "chance_not_flipped": 0.7325174825174825,
+     "n": 2288,
+     "n_flipped": 612
+    }
+   }
+  },
+  "tyr35_census": {
+   "all": {
+    "n": 161,
+    "n_in_state": 28,
+    "share": 0.17391304347826086,
+    "wilson95": [
+     0.12315244833826253,
+     0.23987241917090987
+    ]
+   },
+   "both_pockets_empty": {
+    "n": 10,
+    "n_in_state": 5,
+    "share": 0.5,
+    "wilson95": [
+     0.23658959361548731,
+     0.7634104063845126
+    ]
+   },
+   "closed_within_A": 5.0,
+   "cutoff": "2023-06-01",
+   "n_chains": 264,
+   "n_entries": 243,
+   "stored": {
+    "all": [
+     28,
+     161
+    ],
+    "both_pockets_empty": [
+     5,
+     10
+    ]
+   }
+  },
+  "tyr35_wells": {
+   "port": {
+    "g+ (closed)": 0.522820979020979,
+    "g- (open)": 0.4739132867132867,
+    "trans": 0.0029748251748251747
+   },
+   "port_against_stored": 0.0
+  }
+ },
+ "readouts": {
+  "basin_table": {
+   "eftu_iid": {
+    "region_compact": {
+     "dF_kT": 0.000218355264882151,
+     "n_rows": 499132,
+     "pop": 0.9997816685728936,
+     "rmsd_1EXM_q10_50_90_A": [
+      2.6156594758940206,
+      3.5110402152169415,
+      5.410086994345368
+     ],
+     "rmsd_1TUI_q10_50_90_A": [
+      34.59118061309031,
+      36.471728068389986,
+      37.4873813123677
+     ]
+    },
+    "region_half_open": {
+     "dF_kT": 8.609984717558161,
+     "n_rows": 91,
+     "pop": 0.00018227669602456528,
+     "rmsd_1EXM_q10_50_90_A": [
+      8.755,
+      11.925,
+      16.7975
+     ],
+     "rmsd_1TUI_q10_50_90_A": [
+      23.405,
+      28.475,
+      31.495
+     ]
+    },
+    "region_open": {
+     "dF_kT": 10.412794022972802,
+     "n_rows": 15,
+     "pop": 3.0045609234818455e-05,
+     "rmsd_1EXM_q10_50_90_A": [
+      33.275000000000006,
+      36.325,
+      38.625
+     ],
+     "rmsd_1TUI_q10_50_90_A": [
+      1.5625,
+      2.5250000000000004,
+      4.925000000000001
+     ]
+    }
+   },
+   "original_against_port": 0.0,
+   "original_against_stored": 0.0,
+   "src_basin1_iid": {
+    "dF_kT": 7.331888951255495e-06,
+    "n_rows": 409170,
+    "pop": 0.999992668137927,
+    "rmsd_1Y57_q10_50_90_A": [
+     7.63624835309618,
+     7.7634104375431665,
+     7.891559003885223
+    ],
+    "rmsd_2SRC_q10_50_90_A": [
+     0.5205016957713956,
+     0.6185551633015401,
+     0.7436507936507937
+    ]
+   },
+   "stored_targets": [
+    "cryptic",
+    "p38_gg5"
+   ]
+  },
+  "flexibility": {
+   "eftu_cryptic": {
+    "iid": {
+     "lever_arm_spearman": 0.7361218350358005,
+     "measured_lever_arm_spearman": 0.8827303503403043,
+     "measured_spearman": 0.6272992628506407,
+     "spearman": 0.8959703870087021
+    },
+    "methods_on_disk": [
+     "iid"
+    ],
+    "original_against_port": 0.0,
+    "original_against_stored": 0.0,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": ""
+   },
+   "p38a_4fpp": {
+    "iid": {
+     "lever_arm_spearman": 0.850173725748064,
+     "measured_lever_arm_spearman": 0.5928182525278715,
+     "measured_spearman": 0.5364272750842625,
+     "spearman": 0.8947469754148208
+    },
+    "methods_on_disk": [
+     "composite_explore",
+     "composite_metad",
+     "iid",
+     "opes_explore",
+     "opes_metad"
+    ],
+    "original_against_port": 0.0,
+    "original_against_stored": 0.059305961861329644,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": "/composite_metad/rmsf_vs_crystal_displacement/control_shuffled/spearman"
+   },
+   "p38a_apo": {
+    "iid": {
+     "lever_arm_spearman": 0.850173725748064,
+     "measured_lever_arm_spearman": 0.5928182525278715,
+     "measured_spearman": 0.55347420274825,
+     "spearman": 0.8823836874885888
+    },
+    "methods_on_disk": [
+     "composite_explore",
+     "composite_metad",
+     "iid"
+    ],
+    "original_against_port": 0.0,
+    "original_against_stored": 0.0,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": ""
+   },
+   "p38a_sb203580": {
+    "iid": {
+     "lever_arm_spearman": 0.850173725748064,
+     "measured_lever_arm_spearman": 0.5928182525278715,
+     "measured_spearman": 0.5099170339642211,
+     "spearman": 0.8831054283976734
+    },
+    "methods_on_disk": [
+     "composite_explore",
+     "composite_metad",
+     "iid",
+     "opes_explore",
+     "opes_metad"
+    ],
+    "methods_the_port_does_not_find": [
+     "opes_explore",
+     "opes_metad"
+    ],
+    "original_against_port": null,
+    "original_against_stored": 0.0,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": ""
+   },
+   "p38a_sb203580_4fpp": {
+    "iid": {
+     "lever_arm_spearman": 0.850173725748064,
+     "measured_lever_arm_spearman": 0.5928182525278715,
+     "measured_spearman": 0.7181099299974073,
+     "spearman": 0.916209415372704
+    },
+    "methods_on_disk": [
+     "composite_explore",
+     "composite_metad",
+     "iid",
+     "opes_explore"
+    ],
+    "original_against_port": 0.0,
+    "original_against_stored": 0.06941788489759722,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": "/composite_metad/rmsf_vs_crystal_displacement/control_shuffled/spearman"
+   },
+   "src": {
+    "iid": {
+     "lever_arm_spearman": 0.8453835411763945,
+     "measured_lever_arm_spearman": 0.5575713594581518,
+     "measured_spearman": 0.8447024673439767,
+     "spearman": 0.9405747960938979
+    },
+    "methods_on_disk": [
+     "composite_explore",
+     "composite_metad",
+     "iid",
+     "opes_explore",
+     "opes_metad"
+    ],
+    "original_against_port": 0.0,
+    "original_against_stored": 0.0,
+    "original_against_stored_without_random_numbers": 0.0,
+    "where_original_differs_from_stored": ""
+   }
+  },
+  "profile": {
+   "eftu_cryptic": {
+    "crystal_max_A": 61.68435884592307,
+    "original_against_port": 0.0,
+    "rmsf_max_A": 8.373621763869052
+   },
+   "p38a_4fpp": {
+    "crystal_max_A": 5.697266976005306,
+    "helix_240_260": {
+     "crystal_A_min_max": [
+      0.22095672175846362,
+      2.4873694222764904
+     ],
+     "rmsf_A_median": 0.25038911389194485,
+     "rmsf_Trp197_Met198": [
+      0.20005926124024667,
+      0.20211947773069097
+     ]
+    },
+    "original_against_port": 0.0,
+    "rmsf_max_A": 3.7770144175463454
+   },
+   "p38a_sb203580_4fpp": {
+    "crystal_max_A": 5.697266976005306,
+    "helix_240_260": {
+     "crystal_A_min_max": [
+      0.22095672175846362,
+      2.4873694222764904
+     ],
+     "rmsf_A_median": 0.3796355599368023,
+     "rmsf_Trp197_Met198": [
+      1.3264294075126717,
+      1.6891182060874395
+     ]
+    },
+    "original_against_port": 0.0,
+    "rmsf_max_A": 3.7770144175463454
+   },
+   "src": {
+    "crystal_max_A": 105.03369332593911,
+    "original_against_port": 0.0,
+    "rmsf_max_A": 4.304574932618419
+   }
+  }
+ },
+ "remote": {
+  "eftu_cryptic": {
+   "bytes": 24664683275,
+   "first_row_that_is_not_finite": 126917,
+   "moments_port_against_stored": {
+    "S0": 0.0,
+    "S1": 0.0,
+    "S2": 0.0,
+    "blocks_compared": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "labels_and_counts": 0.0,
+    "labels_equal": true,
+    "largest_values": {
+     "S1": 1849335.861745193,
+     "S2": 146896480.7225459
+    },
+    "ref_1EXM": 0.0,
+    "ref_1TUI": 0.0,
+    "refmask_1EXM": 0.0,
+    "refmask_1TUI": 0.0,
+    "resn": 0.0,
+    "rmsd_edges": 0.0,
+    "structures_in_them": 124712
+   },
+   "nearest": {
+    "of_them_readable": 136,
+    "states_and_counts_equal_stored": true,
+    "structures_wanted": 506
+   },
+   "rows_read": 126917,
+   "rows_wanted": 499241,
+   "seconds": 141
+  },
+  "p38a_4fpp": {
+   "bytes": 24730423283,
+   "first_row_that_is_not_finite": null,
+   "moments_port_against_stored": {
+    "H_1A9U": 0.0,
+    "H_3HVC": 0.0,
+    "S0": 0.0,
+    "S1": 0.0,
+    "S2": 0.0,
+    "blocks_compared": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19
+    ],
+    "labels_equal": true,
+    "largest_values": {
+     "S1": 1215108.358845702,
+     "S2": 105659572.8658402
+    },
+    "ref_1A9U": 0.0,
+    "ref_3HVC": 0.0,
+    "refmask_1A9U": 0.0,
+    "refmask_3HVC": 0.0,
+    "resn": 0.0,
+    "rmsd_edges": 0.0,
+    "structures_in_them": 379522,
+    "summary": 0.0
+   },
+   "rows_read": 379522,
+   "rows_wanted": 379522,
+   "seconds": 347
+  },
+  "src": {
+   "bytes": 24744743251,
+   "clamp": {
+    "displaced_in_these_rows": {
+     ">10A": 0,
+     ">3A": 17884,
+     ">5A": 80
+    },
+    "original_arithmetic_against_port": 0.0,
+    "rows": 99832
+   },
+   "first_row_that_is_not_finite": 99832,
+   "moments_port_against_stored": {
+    "S0": 0.0,
+    "S1": 0.0,
+    "S2": 0.0,
+    "blocks_compared": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "labels_and_counts": 0.0,
+    "labels_equal": true,
+    "largest_values": {
+     "S1": 1941924.7443834234,
+     "S2": 268871515.4690106
+    },
+    "ref_1Y57": 0.0,
+    "ref_2SRC": 0.0,
+    "refmask_1Y57": 0.0,
+    "refmask_2SRC": 0.0,
+    "resn": 0.0,
+    "rmsd_edges": 0.0,
+    "structures_in_them": 81812
+   },
+   "nearest": {
+    "of_them_readable": 42,
+    "states_and_counts_equal_stored": true,
+    "structures_wanted": 200
+   },
+   "rows_read": 99832,
+   "rows_wanted": 409173,
+   "seconds": 168
+  }
+ },
+ "src_direction": {
+  "first_component_overlap": {
+   "activation segment (model 321-353)": 0.6344904286807489,
+   "alphaC (model 221-240)": 0.5800060888608485,
+   "alphaC and activation segment": 0.445792282650005
+  },
+  "isotropic_share": 0.006289308176100629,
+  "n_structures": 1243,
+  "original_against_port": 0.0,
+  "original_against_stored": 0.0,
+  "share_along_change": 0.07246936961763023
+ }
+}

@@ -1,0 +1,85 @@
+{
+ "case": "amber-mek1",
+ "system": "mek1",
+ "platform": "CPU (one thread)",
+ "units": "kcal/mol, kcal/mol/\u00c5, \u00c5",
+ "n_model_atoms": 2759,
+ "n_atoms": 5545,
+ "heavy_map_sha256": "5fda3a420d46ae24799edf8572bd5838d48bec1e781e4416e9f95e58711d4398",
+ "heavy_map_first": [
+  0,
+  4,
+  7,
+  8,
+  9,
+  11,
+  13,
+  14,
+  15,
+  18,
+  20,
+  24
+ ],
+ "energy": 72571.72448276593,
+ "grad_norm": 887744.9218223377,
+ "grad_components": [
+  [
+   3556,
+   2,
+   560935.0116317566
+  ],
+  [
+   4246,
+   2,
+   -560381.0714966186
+  ],
+  [
+   3556,
+   0,
+   197374.4642016819
+  ],
+  [
+   4246,
+   0,
+   -196493.79364646523
+  ],
+  [
+   3556,
+   1,
+   -160758.45177753092
+  ],
+  [
+   4246,
+   1,
+   159739.06383080955
+  ]
+ ],
+ "old_against_new": {
+  "n_atoms": [
+   5545,
+   5545
+  ],
+  "heavy_map_equal": true,
+  "x0_max_abs_diff_A": 0.0,
+  "energy_old_new": [
+   72571.72448276593,
+   72571.72448276593
+  ],
+  "energy_rel_diff": 0.0,
+  "grad_max_abs_diff": 0.0,
+  "grad_norm_old_new": [
+   887744.9218223377,
+   887744.9218223377
+  ],
+  "forces_equal": true
+ },
+ "forces": [
+  "CMMotionRemover",
+  "CustomGBForce",
+  "HarmonicAngleForce",
+  "HarmonicBondForce",
+  "NonbondedForce",
+  "PeriodicTorsionForce"
+ ],
+ "h_fixed": []
+}

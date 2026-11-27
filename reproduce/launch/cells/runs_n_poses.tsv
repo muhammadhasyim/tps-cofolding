@@ -1,0 +1,4 @@
+target	method	campaign	seed	shoot_batch	n_rounds_target
+rnp_8a3a	composite_metad	runs_n_poses/oneopes_rnp_8a3a_kyr_composite_metad_exact.yaml	20260930	148	5000
+rnp_8c3u	composite_metad	runs_n_poses/oneopes_rnp_8c3u_t9c_composite_metad_exact.yaml	20260929	148	5000
+rnp_8cjg	composite_metad	runs_n_poses/oneopes_rnp_8cjg_uv3_composite_metad_exact.yaml	20261007	148	5000
