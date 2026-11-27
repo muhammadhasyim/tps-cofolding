@@ -24,19 +24,21 @@ and [`reproduce/`](reproduce/README.md) sets up every run behind the paper's fig
 </p>
 
 *EF-Tu sampled by Composite Explore over 5,750 rounds. Left, the landscape F<sub>θ</sub> of Boltz-2 along the pocket
-RMSD (grey) and F<sub>θ</sub> + V<sub>t</sub> for four replicas of the score-tempering ladder, each with its own OPES
-Explore bias V<sub>t</sub> (γ = 1 is the model itself, γ = 0.80 the hottest shown), with the walkers each replica
-holds. Right, the walkers of the model replica at the two ends of the pocket RMSD, ringed on the left, over domain I
-of the apo crystal in grey. More examples are under [What the sampler shows](#what-the-sampler-shows).*
+RMSD (grey) and F<sub>θ</sub> + V<sub>t</sub> for four replicas of the score-tempering ladder, each with its own
+OPES Explore bias V<sub>t</sub> (γ = 1 is the model itself, γ = 0.80 the hottest shown), and the walkers of each
+replica as dots. Right, the walkers of the model replica at the two ends of the pocket RMSD, ringed on the left,
+over domain I of the apo crystal in grey. More examples are under
+[What the sampler shows](#what-the-sampler-shows).*
 
 ## Overview
 
 A co-folding model generates a structure by integrating a stochastic sampler (Algorithm 18 of AlphaFold 3) from
-Gaussian noise. The structure is a deterministic function of the sampler inputs: the initial noise, the noise
+Gaussian noise. The structure is a deterministic function of the sampler inputs, namely the initial noise, the noise
 injected at every step and the random frame of every step. A shooting move keeps a generated path up to a chosen
-step, partly refreshes the noise after it and regenerates the rest. The move leaves the distribution of the sampler
-inputs unchanged, so an unbiased chain samples the model's own distribution, and a bias on collective variables of
-the final structure drives the chain into regions the model rarely visits. Five methods share one round loop:
+step, partly refreshes the noise after that step and regenerates the rest of the path. The move leaves the
+distribution of the sampler inputs unchanged, so an unbiased chain samples the model's own distribution, and a bias
+on collective variables of the final structure drives the chain into regions of low probability under the model.
+Five methods share one round loop.
 
 | Method | Moves | Bias | Weights back to the model |
 |---|---|---|---|
@@ -54,19 +56,20 @@ route with a physical energy. [docs/concepts.md](docs/concepts.md) describes eac
 ## What the sampler shows
 
 The same sampler runs on a 4,797-atom complex of protein, nucleotide and tRNA. In the EF-Tu·GppNHp·Phe-tRNA ternary
-complex, every replica of Composite Explore fills the landscape along the RMSD of domain I to the GTP form while the
-walkers of the model replica move domain I against the GppNHp crystal (the first 595 rounds, up to the last stored
-restart state of the run):
+complex, every replica of Composite Explore fills the landscape along the RMSD of domain I to the GTP form, and the
+walkers of the model replica move domain I relative to the GppNHp crystal. The animation covers the first 595
+rounds, up to the last restart state stored for the run.
 
 <p align="center">
   <img src="docs/images/eftu_ternary_composite_explore.webp" width="900" alt="The EF-Tu ternary complex sampled by Composite Explore">
 </p>
 
-A collective variable can also measure what the model remembers. For 8CJG with its ligand UV3, a complex of the
-[Runs N' Poses](https://github.com/plinder-org/runs-n-poses) benchmark, the collective variable is the benchmark's
-similarity of the ligand pose to the training set (SuCOS weighted by pocket coverage). Composite MetaD finds two wells in it, and
-the walkers of the model replica nearest each well hold two different poses against the crystal pose in grey. The
-left panel draws the bias of each replica, which takes the shape of the landscape as it fills it:
+A collective variable can also measure the proximity of a pose to the training set. For 8CJG with its ligand UV3,
+from the [Runs N' Poses](https://github.com/plinder-org/runs-n-poses) benchmark, this variable is the benchmark's
+similarity of the ligand pose to the training set, SuCOS weighted by pocket coverage. Composite MetaD finds two
+wells along this similarity, and the walkers of the model replica nearest the two wells hold two different poses,
+drawn over the crystal pose in grey. The left panel draws the negative bias of each replica, which takes the shape
+of the landscape over the run.
 
 <p align="center">
   <img src="docs/images/rnp_8cjg_composite_metad.webp" width="900" alt="8CJG with UV3 sampled by Composite MetaD: two wells in the similarity to the training set">
@@ -90,15 +93,15 @@ Boltz-2 weights.
 
 ## Running your first sampler
 
-The analytic double well has a closed-form denoiser, so every method runs in about a minute on a CPU and the
-recovered landscape can be compared with the exact one:
+The analytic double well has a closed-form denoiser, so every method runs in about a minute on a CPU, with the exact
+landscape for comparison.
 
 ```bash
 pixi run python examples/toy_double_well/run.py opes_metad
 ```
 
-A campaign file defines a run: the model input, the sampler, the moves, the bias and the replicas. Sampling,
-resuming and analysing a run are three commands:
+A campaign file defines a run, with the model input, the sampler, the moves, the bias and the replicas. Three
+commands sample, resume and analyse a run.
 
 ```bash
 tps-cofolding run examples/toy_double_well/composite_explore.yaml --output runs/toy --rounds 300 --device cpu
@@ -107,7 +110,7 @@ tps-cofolding analyze runs/toy examples/toy_double_well/composite_explore.yaml
 ```
 
 On a GPU, [examples/chignolin/](examples/chignolin/) samples the ten-residue hairpin chignolin with Boltz-2 under
-OPES MetaD and draws its landscape:
+OPES MetaD and draws its landscape.
 
 ```bash
 examples/chignolin/run.sh        # fetches the prepared input and the weights, then 1,000 rounds
@@ -119,10 +122,10 @@ examples/chignolin/analyze.sh
 
 ## Reproducing the paper
 
-[`reproduce/`](reproduce/README.md) holds the 75 run definitions as run, the Boltz-2 inputs and alignments, the
-launch scripts, the scripts that wrote the campaigns and prepared the inputs, the analysis package
+[`reproduce/`](reproduce/README.md) holds the 75 run definitions of the paper's cells, the Boltz-2 inputs and
+alignments, the launch scripts, the scripts that wrote the campaigns and prepared the inputs, the analysis package
 `tps_cofolding_paper`, and an index of every data file with its checksum. Its README goes through the paper figure
-by figure. Without a GPU, the analyses start from the stored products:
+by figure. Without a GPU, the analyses start from the stored products.
 
 ```bash
 export PYTHONPATH=$PWD/reproduce/paper_analysis
@@ -168,7 +171,7 @@ src/tps_cofolding/
 
 ## Citing this work
 
-Any publication that uses this software or its data should cite the paper:
+Any publication that uses this software or its data should cite the paper.
 
 ```bibtex
 @article{hasyim2026cofolding,
@@ -216,5 +219,5 @@ pubchem-align3d, Runs N' Poses and Protenix keep the terms of their source; [THI
 them and `LICENSES/` holds their texts. The Boltz-2 weights are distributed by their authors under the MIT licence,
 the AMARO weights under CC BY-NC-ND 4.0; neither is part of this repository.
 
-The structures this software samples are outputs of a machine-learned model and of physical models built on them.
-They are for research only and are not validated for clinical use.
+The structures sampled with this software are outputs of a machine-learned model, or of physical models applied to
+its samples. They are for research only and are not validated for clinical use.
