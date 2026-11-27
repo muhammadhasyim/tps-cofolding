@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,10 +28,13 @@ def test_help_lists_the_three_commands(runner: CliRunner) -> None:
 
 
 def test_run_help_names_the_launch_options(runner: CliRunner) -> None:
-    result = runner.invoke(app, ["run", "--help"], terminal_width=200)
+    # Rich colours the help on CI runners (GITHUB_ACTIONS forces a terminal) and splits option names with escape
+    # codes; read the text without them.
+    result = runner.invoke(app, ["run", "--help"], terminal_width=200, env={"NO_COLOR": "1", "TERM": "dumb"})
     assert result.exit_code == 0, result.output
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for option in ("--output", "--rounds", "--seed", "--walkers-per-call", "--resume", "--device", "--root"):
-        assert option in result.output, option
+        assert option in text, option
 
 
 def test_run_help_does_not_import_torch() -> None:
