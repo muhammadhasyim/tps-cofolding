@@ -20,15 +20,14 @@ The runs and analysis products of the paper are in the Hugging Face dataset
 and [`reproduce/`](reproduce/README.md) sets up every run behind the paper's figures and case studies.
 
 <p align="center">
-  <img src="docs/images/eftu_composite_explore.gif" width="900" alt="EF-Tu sampled by Composite Explore: the bias of four replicas building up on the landscape of the model, and the structure each replica holds">
+  <img src="docs/images/eftu_composite_explore.webp" width="900" alt="EF-Tu sampled by Composite Explore: the bias of four replicas building up on the landscape of the model, and two structures of the model replica">
 </p>
 
-*EF-Tu sampled by Composite Explore over 5,750 rounds. Left, the landscape F<sub>θ</sub> of Boltz-2 along the RMSD of
-the pocket (grey) and F<sub>θ</sub> + V<sub>t</sub>, with V<sub>t</sub> the OPES Explore bias built so
-far by four replicas of the score-tempering ladder (γ = 1 is the model itself, γ = 0.80 the hottest shown), and the
-walkers each replica holds. Right, the structure each replica holds, domain I in the replica's colour and the pocket
-in gold, over domain I of the apo crystal in grey. [`docs/images/make_eftu_animation.py`](docs/images/make_eftu_animation.py)
-makes it from the run in the data release.*
+*EF-Tu sampled by Composite Explore over 5,750 rounds. Left, the landscape F<sub>θ</sub> of Boltz-2 along the pocket
+RMSD (grey) and F<sub>θ</sub> + V<sub>t</sub> for four replicas of the score-tempering ladder, each with its own OPES
+Explore bias V<sub>t</sub> (γ = 1 is the model itself, γ = 0.80 the hottest shown), with the walkers each replica
+holds. Right, the walkers of the model replica at the two ends of the pocket RMSD, ringed on the left, over domain I
+of the apo crystal in grey. More examples are under [What the sampler shows](#what-the-sampler-shows).*
 
 ## Overview
 
@@ -51,6 +50,31 @@ The analysis gives the landscape of the model on a plane of two collective varia
 states, minimum paths and the chance of each region. Adiabatic mapping carries a physical system (AMBER force fields
 through OpenMM, or the machine-learned AMARO potential) along a minimum path of the model to compare the model's
 route with a physical energy. [docs/concepts.md](docs/concepts.md) describes each part.
+
+## What the sampler shows
+
+The same sampler runs on a 4,797-atom complex of protein, nucleotide and tRNA. In the EF-Tu·GppNHp·Phe-tRNA ternary
+complex, every replica of Composite Explore fills the landscape along the RMSD of domain I to the GTP form while the
+walkers of the model replica move domain I against the GppNHp crystal (the first 595 rounds, up to the last stored
+restart state of the run):
+
+<p align="center">
+  <img src="docs/images/eftu_ternary_composite_explore.webp" width="900" alt="The EF-Tu ternary complex sampled by Composite Explore">
+</p>
+
+A collective variable can also measure what the model remembers. For 8CJG with its ligand UV3, a complex of the
+[Runs N' Poses](https://github.com/plinder-org/runs-n-poses) benchmark, the collective variable is the benchmark's
+similarity of the ligand pose to the training set (SuCOS weighted by pocket coverage). Composite MetaD finds two wells in it, and
+the walkers of the model replica nearest each well hold two different poses against the crystal pose in grey. The
+left panel draws the bias of each replica, which takes the shape of the landscape as it fills it:
+
+<p align="center">
+  <img src="docs/images/rnp_8cjg_composite_metad.webp" width="900" alt="8CJG with UV3 sampled by Composite MetaD: two wells in the similarity to the training set">
+</p>
+
+[`docs/images/make_animations.py`](docs/images/make_animations.py) makes the three animations from the runs in the
+data release. The bias of every replica is rebuilt from the run's deposit journal and checked against the stored
+bias, and the structures are the stored samples of the model replica.
 
 ## Installation
 
