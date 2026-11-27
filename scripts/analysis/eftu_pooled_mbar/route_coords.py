@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parents[3]
 ROOT = REPO / "outputs/analysis/route_amber_20261103"
 ENER = REPO / "outputs/analysis/energetics_freeze_20261020"
 LS = REPO / "outputs/analysis/landscape_states"
-HF_REPO = "datasets/muhammadhasyim/tps-cofolding-paper-data"
+HF_REPO = "datasets/muhammadhasyim/tps-cofolding-additionals"
 
 
 def remote_path(cell: Path) -> str:

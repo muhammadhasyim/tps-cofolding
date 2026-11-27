@@ -28,7 +28,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[3]
 OUT = REPO / "outputs/analysis/chignolin_ring_20261110"
 METHODS = ("iid", "opes_metad", "opes_explore", "composite_metad", "composite_explore")
-HUB = "muhammadhasyim/tps-cofolding-paper-data"
+HUB = "muhammadhasyim/tps-cofolding-additionals"
 RING = {2: ["CG", "CD1", "CD2", "CE1", "CE2", "CZ"], 9: ["CD2", "CE2", "CE3", "CZ2", "CZ3", "CH2"]}
 RAD = {"C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80}
 CHUNK = 20000
