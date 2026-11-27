@@ -354,7 +354,9 @@ def test_pocket_coverage_and_step_of_the_made_up_target(runs, tmp_path):
     residue = np.full(e.all_coords().shape[1], -1)
     residue[:len(keys)] = [0 if c == "B" else n for c, n, _a in keys]
     dmin, rid = residue_ligand_distances(e.all_coords(), residue)
-    assert np.array_equal(rid, ref["scores_rid"]) and dmin.dtype == np.float32 and np.allclose(dmin, ref["scores_dmin"], rtol=1e-6, atol=1e-6)
+    # single-precision distances from matrix products: their last digits depend on the CPU's code path (5e-6 A
+    # between MKL's AVX-512 and AVX2 paths), so they are compared to 1e-4 A
+    assert np.array_equal(rid, ref["scores_rid"]) and dmin.dtype == np.float32 and np.allclose(dmin, ref["scores_dmin"], rtol=0, atol=1e-4)
     pockets = json.loads(cases.write_training_pockets(tmp_path).read_text())["references"]
     covered = np.array([np.isin(rid, [q[1] for q in r["covered_query_residues"]]) for r in pockets])
     col = {"score": e.column("sucos_shape_pocket_qcov"), "rmsd": e.column("ligand_rmsd_xtal"), "coverage": e.column("pocket_qcov"),

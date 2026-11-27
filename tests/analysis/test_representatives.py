@@ -42,10 +42,11 @@ def test_superposed_distances_ignore_rigid_motion_and_see_internal_motion():
 def test_medoid_is_the_structure_closest_to_all_others():
     rng = np.random.default_rng(1)
     base = rng.normal(size=(8, 3))
-    shifts = [0.0, 0.1, -0.1, 0.5, -0.45, 2.0]  # along one axis: the first lies in the middle of the rest
+    # along one axis: the first is the median of an odd number of shifts, so it is the medoid without a tie
+    shifts = [0.0, 0.1, -0.1, 0.5, -0.45, 2.0, -0.3]
     X = np.array([rigid(base + [s, 0, 0] * (np.arange(8)[:, None] >= 6), rng) for s in shifts])
     index, D = medoid(X[:, 6:], X[:, :6])
-    assert index == 0 and D.shape == (6, 6) and np.allclose(D, D.T) and (np.diag(D) == 0).all()
+    assert index == 0 and D.shape == (7, 7) and np.allclose(D, D.T) and (np.diag(D) == 0).all()
     assert D[0, 5] == pytest.approx(2.0, abs=1e-9)  # both focus atoms shifted by 2
 
 
