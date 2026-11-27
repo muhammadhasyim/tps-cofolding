@@ -19,6 +19,17 @@ The runs and analysis products of the paper are in the Hugging Face dataset
 [`muhammadhasyim/tps-cofolding-paper-data`](https://huggingface.co/datasets/muhammadhasyim/tps-cofolding-paper-data),
 and [`reproduce/`](reproduce/README.md) sets up every run behind the paper's figures and case studies.
 
+<p align="center">
+  <img src="docs/images/eftu_composite_explore.gif" width="900" alt="EF-Tu sampled by Composite Explore: the bias of four replicas building up on the landscape of the model, and the structure each replica holds">
+</p>
+
+*EF-Tu sampled by Composite Explore over 5,750 rounds. Left, the landscape F<sub>θ</sub> of Boltz-2 along the RMSD of
+the pocket (grey) and F<sub>θ</sub> + V<sub>t</sub>, with V<sub>t</sub> the OPES Explore bias built so
+far by four replicas of the score-tempering ladder (γ = 1 is the model itself, γ = 0.80 the hottest shown), and the
+walkers each replica holds. Right, the structure each replica holds, domain I in the replica's colour and the pocket
+in gold, over domain I of the apo crystal in grey. [`docs/images/make_eftu_animation.py`](docs/images/make_eftu_animation.py)
+makes it from the run in the data release.*
+
 ## Overview
 
 A co-folding model generates a structure by integrating a stochastic sampler (Algorithm 18 of AlphaFold 3) from

@@ -59,9 +59,18 @@ jobs:
           cache: true
       - name: Installation report
         run: pixi run --locked tps-cofolding doctor
-      # The digests in tests/golden/expected are bit for bit and are defined in this environment (pixi.lock).
+      # The digests in tests/golden/expected are bit for bit and are defined in this environment (pixi.lock) on an
+      # Intel CPU with AVX-512, where MKL takes its AVX-512 code path (pinned here with MKL_CBWR). MKL's other code
+      # paths, which it takes on AMD CPUs and on Intel CPUs without AVX-512, round differently in the last digits, so
+      # on such a runner the check is reported and skipped rather than failed.
       - name: Golden runs of the five methods and the single-walker path
-        run: pixi run --locked python -m tests.golden.harness check
+        run: |
+          lscpu | grep -E "Vendor ID|Model name" || true
+          if grep -q GenuineIntel /proc/cpuinfo && grep -qw avx512f /proc/cpuinfo; then
+            MKL_CBWR=AVX512 pixi run --locked python -m tests.golden.harness check
+          else
+            echo "::warning title=golden runs skipped::this runner's CPU is not an Intel CPU with AVX-512; the golden digests are defined on MKL's AVX-512 code path"
+          fi
       - name: CPU test suite
         run: pixi run --locked python -m pytest -m "not slow and not cuda and not integration" -q -p no:cacheprovider
 

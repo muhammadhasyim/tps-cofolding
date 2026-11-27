@@ -7,7 +7,8 @@ well, the analysis of stored samples and the test suite run on a CPU.
 
 [pixi](https://pixi.sh) installs the exact versions recorded in `pixi.lock` from conda-forge and PyPI: PyTorch
 2.12.1 with MKL, NumPy 2.2.6, SciPy 1.13.1 and Boltz 2.2.1, as in the environment of the paper's runs.
-Bit-identical results, including the digests of the golden runs, are defined in this environment.
+Bit-identical results, including the digests of the golden runs, are defined in this environment on an Intel CPU
+with AVX-512 ([Tests](development.md) says why).
 
 ```bash
 git clone https://github.com/muhammadhasyim/tps-cofolding.git
