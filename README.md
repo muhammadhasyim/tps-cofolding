@@ -187,6 +187,19 @@ Any publication that uses this software or its data should cite the paper.
 
 ## Acknowledgements
 
+### Funding and computing resources
+
+This work was supported by a grant from the Simons Foundation (Grant 839534, MET) and by the NYU IT High Performance
+Computing resources, services and staff expertise. It used Jetstream2 at Indiana University and Delta at the National
+Center for Supercomputing Applications through allocation CHE260231 from the Advanced Cyberinfrastructure
+Coordination Ecosystem: Services & Support (ACCESS) program, which is supported by U.S. National Science Foundation
+grants #2138259, #2138286, #2138307, #2137603 and #2138296. Additional computational resources were provided by
+Mirror Physics through Axon, their agentic platform purpose-built for drug discovery, by Lambda through its Research
+Grant Program, and by [CloudRift](https://www.cloudrift.ai). The Google Antigravity Science Program gave access to
+the Gemini 4 Argon coding agent, and Antonio Mirarchi provided the AMARO-v1 checkpoint.
+
+### Software
+
 This package samples [Boltz-2](https://github.com/jwohlwend/boltz) and integrates its sampler as Algorithm 18 of
 [AlphaFold 3](https://github.com/google-deepmind/alphafold3). Its OPES biases follow the method of Invernizzi and
 Parrinello and are written to give the same numbers as the implementation in [PLUMED](https://www.plumed.org).

@@ -21,3 +21,14 @@ path = "pixi.lock"
 [[allow]]
 rule = "large"
 path = "docs/images/*.webp"
+
+# The Acknowledgements of the README credit the computing resources of the paper by name, as the paper does.
+[[allow]]
+rule = "provider"
+path = "README.md"
+contains = "It used Jetstream2 at Indiana University"
+
+[[allow]]
+rule = "provider"
+path = "README.md"
+contains = "[CloudRift](https://www.cloudrift.ai)"
