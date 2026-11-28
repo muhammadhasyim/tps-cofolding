@@ -107,6 +107,7 @@ study:
     keep_last: 1
     resume: auto
     exact: true
+    terminal_export: false
   structure_dump:
     interval_rounds: 250
     scope: all_walkers
