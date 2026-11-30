@@ -73,12 +73,16 @@ class Page:
 
     def letter(self, x, y, s, title=""):
         self.fig.text(x / W, y / self.H, s, fontproperties=BOLD, va="baseline", ha="left", color=INK)
-        if title:
-            self.fig.text((x + 0.24) / W, y / self.H, title, fontsize=FS["title"], va="baseline", ha="left", color=INK)
+        # no panel titles: the user wants few, short labels inside a figure; the caption describes the panel
 
     def save(self, path):
         self.fig.savefig(path)
         self.fig.savefig(path.with_suffix(".png"), dpi=170)
+        # matplotlib embeds CMU Serif (CFF outlines) under a TrueType declaration, which pdf.js (Overleaf) misreads
+        sys.path.insert(0, str(REPO / "scripts/paper/prx_figures/evals"))
+        import truetype_fonts
+
+        truetype_fonts.fix(path)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -185,10 +189,9 @@ def fig_denoising(plt, out, M, numbers):
     ax.set_ylim(8e-4, 60)
     ax.set_yticks([1e-3, 1e-2, 1e-1, 1, 10])
     ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0], ["0", "0.25", "0.5", "0.75", "1"])
-    ax.set_xlabel("step $k/L$", labelpad=2)
-    ax.set_ylabel("noise level", labelpad=2)
+    ax.set_xlabel("$k/L$", labelpad=2)
     ax.legend(loc="lower left", frameon=False, handlelength=1.9, borderaxespad=0.2, labelspacing=0.25)
-    ax.text(0.5 * (1 + (last + 1) / L), 3.0, "no\nnoise", ha="center", va="center", fontsize=FS["note"], color="#555555",
+    ax.text(0.5 * (1 + (last + 1) / L), 3.0, r"$\nu_k=0$", ha="center", va="center", fontsize=FS["note"], color="#555555",
             linespacing=0.95)
     pg.letter(0.10, 4.68, "A", "Noise schedule")
 
@@ -213,7 +216,7 @@ def fig_denoising(plt, out, M, numbers):
     axn.set_ylim(-3.2, 3.2)
     axn.set_yticks([-2, 2])
     axn.set_xticks([0.4, 0.6, 0.8, 1.0], ["0.4", "0.6", "0.8", "1"])
-    axn.set_xlabel("step $k/L$", labelpad=2)
+    axn.set_xlabel("$k/L$", labelpad=2)
     axn.set_ylabel(r"$\epsilon_k/\!\sqrt{\nu_k}$", labelpad=0)
     pg.letter(3.08, 4.68, "B", "One inference call")
 
@@ -226,7 +229,7 @@ def fig_denoising(plt, out, M, numbers):
     for r in range(n):
         axc.plot(np.arange(L + 1) / L, p[r], color=colour_of(p[r, -1]), lw=LW["thin"], alpha=0.9, zorder=3)
         axc.plot([1.0], [p[r, -1]], "o", ms=4.2, mfc="white", mec=colour_of(p[r, -1]), mew=1.2, zorder=5, clip_on=False)
-    axc.set_xlabel("step $k/L$", labelpad=2)
+    axc.set_xlabel("$k/L$", labelpad=2)
     axc.set_ylabel("$x_k$", labelpad=0)
     ref = M_ref(M)
     side_hist(axh, ref, GREY)
@@ -245,7 +248,7 @@ def fig_denoising(plt, out, M, numbers):
     axd.set_xlim(0, R + 1)
     axd.set_ylim(-4.2, 4.2)
     axd.set_yticks([-2, 0, 2])
-    axd.set_xlabel("round $t$", labelpad=2)
+    axd.set_xlabel("$t$", labelpad=2)
     axd.set_ylabel("$x_L$", labelpad=0)
     pg.letter(3.08, 2.27, "D", "Chain of independent calls")
 
@@ -298,7 +301,7 @@ def fig_shooting(plt, out, M, numbers):
     ax.axvline(kshoot / L, color=INK, lw=0.9, ls=(0, (1, 1.5)), zorder=4)
     ax.text(kshoot / L - 0.012, 4.9, "kept", ha="right", va="top", fontsize=FS["note"], color=INK)
     ax.text(kshoot / L + 0.012, 4.9, "regenerated", ha="left", va="top", fontsize=FS["note"], color=RAMP[2])
-    ax.set_xlabel("step $j/L$", labelpad=2)
+    ax.set_xlabel("$j/L$", labelpad=2)
     ax.set_ylabel("$x_j$", labelpad=0)
     ax.legend(loc="center left", frameon=False, handlelength=1.1, borderaxespad=0.0, labelspacing=0.3, ncol=1,
               bbox_to_anchor=(1.03, 0.5), handletextpad=0.4)
@@ -320,8 +323,8 @@ def fig_shooting(plt, out, M, numbers):
     ax.set_xticks([-2, 0, 2])
     ax.set_yticks([-2, 0, 2])
     ax.set_aspect("equal")
-    ax.set_xlabel(r"current $\xi_j$", labelpad=2)
-    ax.set_ylabel(r"proposed $\xi'_j$", labelpad=0)
+    ax.set_xlabel(r"$\xi_j$", labelpad=2)
+    ax.set_ylabel(r"$\xi'_j$", labelpad=0)
     ax.text(0.04, 0.97, r"$\rho=0.8$", transform=ax.transAxes, ha="left", va="top", fontsize=FS["note"],
             bbox=dict(fc="white", ec="none", pad=1.0, alpha=0.85))
     pg.letter(3.42, 4.68, "B", "Old and new noise")
@@ -345,16 +348,12 @@ def fig_shooting(plt, out, M, numbers):
         ax.plot(ks / L, f, color=col, lw=LW["line"])
         ax.text(0.02, f[0] - 0.022, rf"$\rho={rho:g}$", ha="left", va="top", fontsize=FS["note"], color=col if rho else "#4a8fc0")
     ax.axvline(split / L, color=GREY, lw=LW["thin"], ls=(0, (4, 2)))
-    ax.text(split / L + 0.10, 0.535, "wells\nseparate", ha="left", va="top", fontsize=FS["note"], color="#555555",
-            linespacing=0.95)
-    ax.annotate("", xy=(split / L + 0.008, 0.44), xytext=(split / L + 0.095, 0.47),
-                arrowprops=dict(arrowstyle="-", color="#555555", lw=0.8))
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 0.56)
     ax.set_yticks([0, 0.25, 0.5])
     ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0], ["0", "0.25", "0.5", "0.75", "1"])
-    ax.set_xlabel("shoot index $k/L$", labelpad=2)
-    ax.set_ylabel("share ending in\nthe other well", labelpad=2, linespacing=1.0)
+    ax.set_xlabel("$k/L$", labelpad=2)
+    ax.set_ylabel(r"$f_\rho(k)$", labelpad=2)
     pg.letter(0.10, 2.27, "C", "Where a shoot changes the well")
 
     # D: the chain of terminal points under shooting moves without a bias
@@ -378,7 +377,7 @@ def fig_shooting(plt, out, M, numbers):
     axd.set_xlim(0, show + 1)
     axd.set_ylim(-4.2, 4.2)
     axd.set_yticks([-2, 0, 2])
-    axd.set_xlabel("round $t$", labelpad=2)
+    axd.set_xlabel("$t$", labelpad=2)
     axd.set_ylabel("$x_L$", labelpad=0)
     ref = M_ref(M)
     side_hist(axh, term.ravel(), TPS, ref=ref, lim=4.2)
@@ -467,9 +466,9 @@ def fig_opes(plt, out, M, numbers):
     ax.set_xlim(-lim, lim)
     ax.set_ylim(0, None)
     ax.set_xticks([-4, -2, 0, 2, 4])
-    ax.set_xlabel("$s=x_L$", labelpad=2)
-    ax.set_ylabel(r"estimate $\hat p_t(s)$", labelpad=2)
-    ax.text(0.03, 0.95, f"round 16\n{len(sn['centers'])} kernels", transform=ax.transAxes, ha="left", va="top",
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel(r"$\hat p_t(s)$", labelpad=2)
+    ax.text(0.03, 0.95, "$t=16$", transform=ax.transAxes, ha="left", va="top",
             fontsize=FS["note"], linespacing=1.05)
     pg.letter(0.10, 4.68, "A", "Kernel bank")
 
@@ -488,8 +487,8 @@ def fig_opes(plt, out, M, numbers):
     ax.set_ylim(-6.4, 0.4)
     ax.set_xticks([-4, -2, 0, 2, 4])
     ax.set_yticks([-6, -4, -2, 0])
-    ax.set_xlabel("$s=x_L$", labelpad=2)
-    ax.set_ylabel("bias $V_t(s)$", labelpad=2)
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel("$V_t(s)$", labelpad=2)
     ax.legend(loc="center left", frameon=False, handlelength=1.3, borderaxespad=0.0, labelspacing=0.3,
               bbox_to_anchor=(1.03, 0.5), handletextpad=0.5)
     pg.letter(3.08, 4.68, "B", "Bias over rounds")
@@ -518,12 +517,12 @@ def fig_opes(plt, out, M, numbers):
         axc.set_ylim(-lim, lim)
         axc.set_yticks([-2, 0, 2])
         axc.set_xticks([0, 512, 1024], ["0", "512", "1024" if i else ""])
-        axc.set_title(f"{name}\n{counts[name]} at the barrier", fontsize=FS["note"], pad=3, linespacing=1.0)
+        axc.set_title("$V=0$" if i == 0 else "$V$", fontsize=FS["note"], pad=3)
         if i:
             axc.tick_params(labelleft=False)
         else:
             axc.set_ylabel("$x_L$", labelpad=0)
-    pg.fig.text((0.72 + 1.15) / W, 0.17 / pg.H, "round $t$", fontsize=FS["label"], ha="center", va="baseline")
+    pg.fig.text((0.72 + 1.15) / W, 0.17 / pg.H, "$t$", fontsize=FS["label"], ha="center", va="baseline")
     pg.letter(0.10, 2.42, "C", "Terminal points of the walkers")
 
     # D: the landscape recovered by the weights
@@ -534,15 +533,15 @@ def fig_opes(plt, out, M, numbers):
     Fb -= Fb.min()
     Fr = landscape(xs, g, w=ws)
     Fr -= Fr.min()
-    ax.plot(g, Fref, color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="independent calls", zorder=5)
-    ax.plot(g, Fb, color=tint(0.45), lw=LW["line"], label="sampled under $V$")
-    ax.plot(g, Fr, color=OPES, lw=LW["line"], label="reweighted by $e^{V}$")
+    ax.plot(g, Fref, color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="i.i.d.", zorder=5)
+    ax.plot(g, Fb, color=tint(0.45), lw=LW["line"], label="$p_V$")
+    ax.plot(g, Fr, color=OPES, lw=LW["line"], label=r"$p_V\,e^{V}$")
     ax.set_xlim(-lim, lim)
     ax.set_ylim(-0.3, 9.5)
     ax.set_xticks([-4, -2, 0, 2, 4])
     ax.set_yticks([0, 3, 6, 9])
-    ax.set_xlabel("$s=x_L$", labelpad=2)
-    ax.set_ylabel(r"$-\ln p(s)$", labelpad=2)
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel("$F(s)$", labelpad=2)
     ax.legend(loc="upper center", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.12,
               bbox_to_anchor=(0.5, 1.02), fontsize=FS["legend"])
     pg.letter(3.08, 2.42, "D", "Landscape from the weights")
@@ -605,7 +604,7 @@ def fig_tempering(plt, out, M, numbers):
     ax.set_xticks([-4, -2, 0, 2, 4])
     ax.set_yticks([0, 3, 6, 9])
     ax.set_xlabel("$x_L$", labelpad=2)
-    ax.set_ylabel(r"$-\ln p(x_L)$", labelpad=2)
+    ax.set_ylabel("$F(x_L)$", labelpad=2)
     ax.legend(loc="upper center", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.12,
               bbox_to_anchor=(0.5, 1.02))
     pg.letter(0.10, 4.68, "A", "Tempered replicas")
@@ -633,8 +632,8 @@ def fig_tempering(plt, out, M, numbers):
     ax.set_ylim(0, 1.02)
     ax.set_xticks([0, 0.1, 0.2, 0.3])
     ax.set_yticks([0, 0.5, 1.0])
-    ax.set_xlabel(r"spacing $\Delta\gamma$", labelpad=2)
-    ax.set_ylabel("mean acceptance", labelpad=2)
+    ax.set_xlabel(r"$\Delta\gamma$", labelpad=2)
+    ax.set_ylabel(r"$\langle a\rangle$", labelpad=2)
     ax.legend(loc="upper right", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.15)
     pg.letter(3.08, 4.68, "B", "Exchange against spacing")
 
@@ -686,21 +685,21 @@ def fig_tempering(plt, out, M, numbers):
     ax.set_ylim(G - 1 + 0.3, -0.3)
     ax.set_yticks(range(G), [f"{gm:g}" for gm in gammas])
     ax.set_xticks([0, 25, 50, 75, 100])
-    ax.set_xlabel("round $t$", labelpad=2)
-    ax.set_ylabel(r"replica $\gamma_i$", labelpad=2)
+    ax.set_xlabel("$t$", labelpad=2)
+    ax.set_ylabel(r"$\gamma_i$", labelpad=2)
     pg.letter(0.10, 2.27, "C", "One path on the ladder")
 
     ax = pg.ax(3.75, 0.55, 2.60, 1.55)
     Fb = landscape(base.ravel(), g)
     Fb -= Fb.min()
-    ax.plot(g, Fref, color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="independent calls", zorder=5)
-    ax.plot(g, Fb, color=COMP, lw=LW["line"], label="base replica with exchange")
+    ax.plot(g, Fref, color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="i.i.d.", zorder=5)
+    ax.plot(g, Fb, color=COMP, lw=LW["line"], label=r"$\gamma_0=1$")
     ax.set_xlim(-lim, lim)
     ax.set_ylim(-0.3, 9.5)
     ax.set_xticks([-4, -2, 0, 2, 4])
     ax.set_yticks([0, 3, 6, 9])
     ax.set_xlabel("$x_L$", labelpad=2)
-    ax.set_ylabel(r"$-\ln p(x_L)$", labelpad=2)
+    ax.set_ylabel("$F(x_L)$", labelpad=2)
     ax.legend(loc="upper center", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.12,
               bbox_to_anchor=(0.5, 1.02))
     pg.letter(3.08, 2.27, "D", "Base replica")
@@ -725,6 +724,525 @@ def fig_tempering(plt, out, M, numbers):
     pg.save(out / "fig_si_tempering.pdf")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Diffusion-model foundations on the double well (30 Nov 2026: the user asked for the SI to teach how a diffusion
+# model works before the Boltz-2 sampler is described)
+
+
+def denoiser(x, sg, a, v):
+    q = v + sg * sg
+    return (v / q) * x + (a * sg * sg / q) * np.tanh(a * x / q)
+
+
+def fig_diffusion(plt, out, M, numbers):
+    from scipy.special import ndtr
+
+    core, c, s, t, nu = M
+    a, v = c["a"], c["variance"]
+    L = len(t)
+    rng = np.random.default_rng(c["seed"] + 505)
+    pg = Page(plt, 4.95)
+    levels = [0.0, 0.5, 1.0, 2.0, 4.0]
+    cols = ["#08306b", "#2171b5", "#4292c6", "#6baed6", "#a6cbe3"]
+    x = np.linspace(-9, 9, 901)
+
+    # A: noised densities
+    ax = pg.ax(0.72, 3.02, 2.30, 1.50)
+    for sg, col in zip(levels, cols):
+        ax.plot(x, np.exp(core.log_density(x, sg, a, v)), color=col, lw=LW["line"], label=rf"$\sigma={sg:g}$")
+    ax.set_xlim(-8, 8)
+    ax.set_ylim(0, 0.30)
+    ax.set_xticks([-8, -4, 0, 4, 8])
+    ax.set_yticks([0, 0.1, 0.2, 0.3])
+    ax.set_xlabel("$x$", labelpad=2)
+    ax.set_ylabel(r"$p_\sigma(x)$", labelpad=2)
+    ax.legend(loc="upper right", frameon=False, handlelength=1.2, borderaxespad=0.0, labelspacing=0.12,
+              bbox_to_anchor=(1.03, 1.04))
+    pg.letter(0.10, 4.68, "A", "Noised densities")
+
+    # B: the ideal denoiser, the mean of the clean sample given the noised one
+    ax = pg.ax(3.75, 3.02, 2.60, 1.50)
+    for sg, col in zip(levels, cols):
+        ax.plot(x, denoiser(x, sg, a, v), color=col, lw=LW["line"])
+    for y in (-a, a):
+        ax.axhline(y, color=GREY, lw=0.9, ls=(0, (1, 1.5)), zorder=0)
+    ax.set_xlim(-8, 8)
+    ax.set_ylim(-3.6, 3.6)
+    ax.set_xticks([-8, -4, 0, 4, 8])
+    ax.set_yticks([-2, 0, 2], [r"$-a$", "0", r"$a$"])
+    ax.set_xlabel("$x$", labelpad=2)
+    ax.set_ylabel(r"$D(x,\sigma)$", labelpad=0)
+    ax.text(0.03, 0.95, r"$\sigma=0$", transform=ax.transAxes, ha="left", va="top", fontsize=FS["note"], color=cols[0])
+    ax.text(0.97, 0.05, r"$\sigma=4$", transform=ax.transAxes, ha="right", va="bottom", fontsize=FS["note"], color="#4a8fc0")
+    pg.letter(3.08, 4.68, "B", "Denoiser")
+
+    # C: flow lines of the probability-flow ODE dx/dsigma = (x - D)/sigma, started at quantiles of p_sigma0
+    ax = pg.ax(0.72, 0.55, 2.30, 1.55)
+    sig0, n = 4.0, 26
+    grid = np.linspace(-14, 14, 20001)
+    q0 = v + sig0 * sig0
+    cdf = 0.5 * ndtr((grid - a) / np.sqrt(q0)) + 0.5 * ndtr((grid + a) / np.sqrt(q0))
+    xs = np.interp((np.arange(n) + 0.5) / n, cdf, grid)
+    sg = np.r_[np.geomspace(sig0, 1e-3, 4000), 0.0]
+    traj = np.empty((len(sg), n))
+    traj[0] = xs
+    for i in range(len(sg) - 1):  # Heun steps
+        h = sg[i + 1] - sg[i]
+        f1 = (traj[i] - denoiser(traj[i], sg[i], a, v)) / sg[i]
+        xe = traj[i] + h * f1
+        f2 = (xe - denoiser(xe, sg[i + 1], a, v)) / sg[i + 1] if sg[i + 1] > 0 else f1
+        traj[i + 1] = traj[i] + 0.5 * h * (f1 + f2)
+    for j in range(n):
+        ax.plot(sg, traj[:, j], color=colour_of(traj[-1, j]), lw=1.0, alpha=0.9)
+    split = np.sqrt(a * a - v)
+    xa = np.full(len(sg), a)
+    for _ in range(400):
+        xa = a * np.tanh(a * xa / (v + sg * sg))
+    xa[sg >= split] = 0.0
+    ax.plot(sg[sg >= split], 0 * sg[sg >= split], color=INK, lw=LW["thin"], ls=(0, (4, 2)), zorder=5)
+    for sign in (1, -1):
+        ax.plot(sg[sg < split], sign * xa[sg < split], color=INK, lw=LW["thin"], ls=(0, (4, 2)), zorder=5)
+    ax.set_xlim(sig0, 0)
+    ax.set_ylim(-9, 9)
+    ax.set_xticks([4, 3, 2, 1, 0])
+    ax.set_yticks([-8, -4, 0, 4, 8])
+    ax.set_xlabel(r"$\sigma$", labelpad=2)
+    ax.set_ylabel("$x$", labelpad=0)
+    pg.letter(0.10, 2.27, "C", "Probability-flow ODE")
+
+    # D: terminal distributions of the stochastic sampler at the exact and at the shipped settings
+    ax = pg.ax(3.75, 0.55, 2.60, 1.55)
+    nn = 1 << 19
+    res = {}
+    for name, eta, lam in (("exact", 1.0, 1.0), ("shipped", c["eta"], c["noise_scale"])):
+        cc = dict(c, noise_scale=lam)
+        s1, t1, nu1 = core.schedule(cc)
+        pth, _, _ = core.generate(rng.normal(0, s1[0], nn), rng.normal(size=(nn, L)), s1, t1, nu1, eta, 0.0, a, v)
+        res[name] = pth[:, -1].copy()
+        if name == "exact":  # the states at intermediate levels against the noised densities
+            ks_stat = {}
+            for k in (60, 100, 139):
+                xk = np.sort(pth[:, k])
+                qk = v + s1[k] ** 2
+                th = 0.5 * ndtr((xk - a) / np.sqrt(qk)) + 0.5 * ndtr((xk + a) / np.sqrt(qk))
+                ks_stat[k] = {"sigma": float(s1[k]), "cdf_distance": float(np.max(np.abs(th - (np.arange(nn) + 0.5) / nn)))}
+    bins = np.linspace(-4.5, 4.5, 121)
+    g = np.linspace(-4.5, 4.5, 500)
+    ax.hist(res["exact"], bins=bins, density=True, color="#bdbdbd", lw=0, label=r"$\eta=1$")
+    ax.hist(res["shipped"], bins=bins, density=True, histtype="step", color=BLUE, lw=LW["line"],
+            label=r"$\eta=1.5$")
+    ax.plot(g, np.exp(core.log_density(g, 0.0, a, v)), color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="$p_0$")
+    ax.set_xlim(-4.5, 4.5)
+    ax.set_ylim(0, 0.62)
+    ax.set_xticks([-4, -2, 0, 2, 4])
+    ax.set_yticks([0, 0.2, 0.4, 0.6])
+    ax.set_xlabel("$x_L$", labelpad=2)
+    ax.set_ylabel("$p(x_L)$", labelpad=2)
+    hd, lb = ax.get_legend_handles_labels()
+    ax.legend([hd[2], hd[0], hd[1]], [lb[2], lb[0], lb[1]], loc="upper center", frameon=False, handlelength=1.4,
+              borderaxespad=0.0, labelspacing=0.12, bbox_to_anchor=(0.5, 1.05), fontsize=FS["legend"])
+    pg.letter(3.08, 2.27, "D", "Stochastic sampler")
+
+    width = lambda z: float(np.std(z[z > 0]))
+    numbers["diffusion"] = {"a": a, "v": v, "split_sigma": float(split), "levels": levels,
+                            "data_well_width": float(np.sqrt(v)),
+                            "exact": {"well_width": width(res["exact"]), "upper_share": float(np.mean(res["exact"] > 0)),
+                                      "barrier_occupancy": float(np.mean(np.abs(res["exact"]) < 0.4)),
+                                      "variance_ratio": width(res["exact"]) ** 2 / v, "intermediate_levels": ks_stat},
+                            "shipped": {"well_width": width(res["shipped"]), "upper_share": float(np.mean(res["shipped"] > 0)),
+                                        "barrier_occupancy": float(np.mean(np.abs(res["shipped"]) < 0.4)),
+                                        "variance_ratio": width(res["shipped"]) ** 2 / v},
+                            "data_barrier_occupancy": float(ndtr((0.4 - a) / np.sqrt(v)) - ndtr((-0.4 - a) / np.sqrt(v))),
+                            "ode_upper_share": float(np.mean(traj[-1] > 0)), "samples": nn}
+    pg.save(out / "fig_si_diffusion.pdf")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Ladder spacing: the Gaussian law of the exchange exponent, the acceptance, and round trips on a d-fold double well
+
+
+def ladder_run(M, d, gammas, rounds, Wk, seed, scheme="alternate", local="shoot"):
+    """A ladder of replicas on d independent copies of the double well, without a bias.
+
+    scheme: "alternate" sweeps even and odd pairs in turn, "random" draws the parity of each sweep.
+    local: "shoot" is the shooting move of the paper (always accepted without a bias), "fresh" regenerates every path.
+    Returns pair acceptances, round trips per walker and round, and the exchange exponents of pair (0, 1).
+    """
+    core, c, s, t, nu = M
+    L = len(t)
+    rng = np.random.default_rng(c["seed"] + seed)
+    G = len(gammas)
+    n = Wk * d
+    nn = int(np.count_nonzero(nu))
+
+    def fresh(gm):
+        return core.generate(rng.normal(0, s[0], n), rng.normal(size=(n, L)), s, t, nu, c["eta"], gm - 1.0, c["a"], c["variance"])
+
+    P, E, D = [], [], []
+    for gm in gammas:
+        v_ = fresh(gm)
+        P.append(v_[0]); E.append(v_[1]); D.append(v_[2])
+    P, E, D = np.array(P), np.array(E), np.array(D)
+    where = np.repeat(np.arange(G), Wk)  # replica of each walker label
+    labels = np.arange(G * Wk).reshape(G, Wk)
+    state = np.zeros(G * Wk, dtype=np.int8)  # 0: last touched the base replica, 1: last touched the hottest replica
+    state[labels[-1]] = 1
+    trips = 0
+    att, okc = np.zeros(G - 1), np.zeros(G - 1)
+    expo = []
+    for r in range(rounds):
+        if local == "shoot":
+            kk = int(rng.integers(nn))
+            for i, gm in enumerate(gammas):
+                P[i], E[i], D[i] = core.propose(P[i], E[i], D[i], rng.normal(size=(n, L)), kk, c["pcn_correlation"], s, t, nu,
+                                                c["eta"], gm - 1.0, c["a"], c["variance"])
+        else:
+            for i, gm in enumerate(gammas):
+                P[i], E[i], D[i] = fresh(gm)
+        st = core.statistics(E, D, nu).reshape(G, Wk, d, 3).sum(axis=2)
+        parity = r % 2 if scheme == "alternate" else int(rng.integers(2))
+        for i in range(parity, G - 1, 2):
+            j = i + 1
+            for wi, wj in zip(rng.permutation(Wk), rng.permutation(Wk)):
+                lr = float(core.exchange_log_ratio(st[i, wi], st[j, wj], gammas[i], gammas[j]))
+                att[i] += 1
+                if i == 0 and len(expo) < 200000:
+                    expo.append(lr)
+                if rng.random() < np.exp(min(0.0, lr)):
+                    okc[i] += 1
+                    a0, a1, b0, b1 = wi * d, (wi + 1) * d, wj * d, (wj + 1) * d
+                    for arr in (P, E, D):
+                        tmp = arr[i, a0:a1].copy(); arr[i, a0:a1] = arr[j, b0:b1]; arr[j, b0:b1] = tmp
+                    tmp = st[i, wi].copy(); st[i, wi] = st[j, wj]; st[j, wj] = tmp
+                    labels[i, wi], labels[j, wj] = labels[j, wj], labels[i, wi]
+        top, bot = labels[-1], labels[0]
+        state[top] = 1
+        back = bot[state[bot] == 1]
+        trips += len(back)
+        state[back] = 0
+    return {"acceptance": (okc / np.maximum(att, 1)).tolist(), "trips_per_walker_round": trips / (rounds * G * Wk),
+            "trips": int(trips), "exponents": np.array(expo)}
+
+
+def trip_time(acc, scheme="alternate"):
+    """Expected rounds per round trip of one walker (Syed et al., J. R. Stat. Soc. B 84, 321 (2022), Theorem 1)."""
+    acc = np.asarray(acc, dtype=float)
+    N = len(acc)
+    ineff = float(np.sum((1 - acc) / acc))
+    return 2 * (N + 1) * ((1 if scheme == "alternate" else N) + ineff)
+
+
+def fig_ladder(plt, out, M, numbers):
+    from scipy.special import erfc, ndtr
+    from scipy.optimize import minimize_scalar
+
+    core, c, s, t, nu = M
+    L = len(t)
+    rng = np.random.default_rng(c["seed"] + 606)
+    pg = Page(plt, 4.95)
+    d, Wk, span = 32, 4, 0.2
+    # Q of the d-fold model from independent paths of the base replica
+    nb = 1 << 16
+    p_, e_, d_ = core.generate(rng.normal(0, s[0], nb), rng.normal(size=(nb, L)), s, t, nu, c["eta"], 0.0, c["a"], c["variance"])
+    Q1 = float(core.statistics(e_, d_, nu)[:, 2].mean())
+    Qd = d * Q1
+    pairs = [3, 4, 5, 6, 7, 8, 11]
+    cache = out / "ladder_runs.json"  # the simulations take about an hour; a replot reads them from here
+    if cache.exists():
+        runs = {int(k_): v_ for k_, v_ in json.loads(cache.read_text()).items()}
+        expo5 = ladder_run(M, d, np.linspace(1.0, 1.0 - span, 6), 4000, Wk, 705, scheme="alternate", local="fresh")["exponents"]
+    else:
+        runs = {}
+        for N in pairs:
+            gam = np.linspace(1.0, 1.0 - span, N + 1)
+            K = 0.5 * (span / N) ** 2 * Qd
+            a_th = float(erfc(np.sqrt(K / 2)))
+            rounds = int(max(6000, 60 * trip_time([a_th] * N)))
+            runs[N] = {"K": K, "a_theory": a_th, "rounds": rounds}
+            for key, scheme, local, frac in (("alt_fresh", "alternate", "fresh", 1.0), ("rand_fresh", "random", "fresh", 2.0),
+                                             ("alt_shoot", "alternate", "shoot", 1.0)):
+                rr = int(rounds * frac)
+                out_ = ladder_run(M, d, gam, rr, Wk, 700 + N, scheme=scheme, local=local)
+                ex = out_.pop("exponents")
+                out_["rounds"] = rr
+                runs[N][key] = out_
+                if key == "alt_fresh" and N == 5:
+                    expo5 = ex
+            print("ladder", N, round(K, 3), {k: round(1 / runs[N][k]["trips_per_walker_round"], 1) for k in ("alt_fresh", "rand_fresh", "alt_shoot")},
+                  "theory", round(trip_time([a_th] * N), 1), round(trip_time([a_th] * N, "random"), 1), flush=True)
+
+        cache.write_text(json.dumps({str(k_): v_ for k_, v_ in runs.items()}, indent=1, default=float) + "\n")
+    # A: the exchange exponent of one pair against its Gaussian model
+    ax = pg.ax(0.72, 3.02, 2.30, 1.50)
+    J = float(-expo5.mean())
+    lim = (-J - 4.2 * np.sqrt(2 * J), -J + 4.2 * np.sqrt(2 * J))
+    ax.hist(expo5, bins=np.linspace(*lim, 61), density=True, color="#e3cf9f", lw=0)
+    gx = np.linspace(*lim, 400)
+    ax.plot(gx, np.exp(-(gx + J) ** 2 / (4 * J)) / np.sqrt(4 * np.pi * J), color=COMP, lw=LW["line"])
+    ax.axvline(0, color=INK, lw=0.9, ls=(0, (1, 1.5)))
+    ax.set_xlim(*lim)
+    ax.set_ylim(0, None)
+    ax.set_xlabel(r"$\Delta\ell_{ij}$", labelpad=2)
+    ax.set_ylabel(r"$p(\Delta\ell_{ij})$", labelpad=2)
+    ax.text(0.03, 0.95, r"$\mathcal{N}(-J,\,2J)$", transform=ax.transAxes, ha="left", va="top", fontsize=FS["note"], color=COMP)
+    pg.letter(0.10, 4.68, "A", "Exchange exponent")
+
+    # B: acceptance against the divergence per pair
+    ax = pg.ax(3.75, 3.02, 2.60, 1.50)
+    Kg = np.linspace(0, 3.4, 300)
+    ax.plot(Kg, erfc(np.sqrt(Kg / 2)), color=COMP, lw=LW["line"], label=r"$2\Phi(-\sqrt{K})$")
+    Ks = np.array([runs[N]["K"] for N in pairs])
+    am = np.array([np.mean(runs[N]["alt_fresh"]["acceptance"]) for N in pairs])
+    ax.plot(Ks, am, "o", ms=5, mfc="white", mec=INK, mew=1.3, label="measured", zorder=4)
+    ax.plot([1, 1], [0, erfc(np.sqrt(0.5))], color=GREY, lw=0.9, ls=(0, (1, 1.5)))
+    ax.plot([0, 1], [erfc(np.sqrt(0.5))] * 2, color=GREY, lw=0.9, ls=(0, (1, 1.5)))
+    ax.set_xlim(0, 3.4)
+    ax.set_ylim(0, 1.02)
+    ax.set_xticks([0, 1, 2, 3])
+    ax.set_yticks([0, 0.5, 1.0])
+    ax.set_xlabel("$K$", labelpad=2)
+    ax.set_ylabel(r"$\langle a\rangle$", labelpad=2)
+    ax.legend(loc="upper right", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.15)
+    pg.letter(3.08, 4.68, "B", "Acceptance of an exchange")
+
+    # C: rounds per round trip against the number of pairs
+    ax = pg.ax(0.72, 0.55, 2.30, 1.55)
+    Ng = np.linspace(2.6, 11.6, 200)
+    Kc = 0.5 * (span / Ng) ** 2 * Qd
+    ac = erfc(np.sqrt(Kc / 2))
+    ax.plot(Ng, 2 * (Ng + 1) * (1 + Ng * (1 - ac) / ac), color=COMP, lw=LW["line"])
+    ax.plot(Ng, 2 * (Ng + 1) * (Ng + Ng * (1 - ac) / ac), color=GREY, lw=LW["line"])
+    series = (("alt_fresh", "o", COMP, "alternating"), ("rand_fresh", "s", "#555555", "random"),
+              ("alt_shoot", "^", OPES, "shooting"))
+    for key, mk, col, lab in series:
+        T = np.array([1 / runs[N][key]["trips_per_walker_round"] for N in pairs])
+        ax.plot(pairs, T, mk, ms=5, mfc="white", mec=col, mew=1.3, label=lab, zorder=4)
+    ax.set_yscale("log")
+    ax.set_xlim(2.5, 11.7)
+    ax.set_ylim(100, 2500)
+    ax.set_xticks([3, 5, 7, 9, 11])
+    ax.set_yticks([100, 300, 1000], ["100", "300", "1000"])
+    ax.set_xlabel("$N$", labelpad=2)
+    ax.set_ylabel("$T$", labelpad=2)
+    ax.legend(loc="upper center", frameon=False, handlelength=0.8, borderaxespad=0.0, labelspacing=0.12, handletextpad=0.3,
+              bbox_to_anchor=(0.52, 1.04), fontsize=FS["legend"])
+    pg.letter(0.10, 2.27, "C", "Round trips on the ladder")
+
+    # D: round trips per regenerated path against the divergence per pair, long ladders
+    ax = pg.ax(3.75, 0.55, 2.60, 1.55)
+    Kg = np.linspace(0.08, 3.4, 400)
+    ag = erfc(np.sqrt(Kg / 2))
+    alt = Kg * ag / (1 - ag)
+    rnd = Kg * ag
+    ax.plot(Kg, alt / alt.max(), color=COMP, lw=LW["line"], label="alternating")
+    ax.plot(Kg, rnd / rnd.max(), color=GREY, lw=LW["line"], label="random")
+    ax.axvline(1.0, color=INK, lw=0.9, ls=(0, (1, 1.5)))
+    ax.text(1.04, 0.07, r"$K_\star=1$", ha="left", va="bottom", fontsize=FS["note"])
+    ax.set_xlim(0, 3.4)
+    ax.set_ylim(0, 1.08)
+    ax.set_xticks([0, 1, 2, 3])
+    ax.set_yticks([0, 0.5, 1.0])
+    ax.set_xlabel("$K$", labelpad=2)
+    ax.set_ylabel(r"$T_{\min}/T$", labelpad=2)
+    ax.legend(loc="lower right", frameon=False, handlelength=1.5, borderaxespad=0.2, labelspacing=0.15)
+    pg.letter(3.08, 2.27, "D", "Choice of the spacing")
+
+    f_alt = lambda K: -K * erfc(np.sqrt(K / 2)) / (1 - erfc(np.sqrt(K / 2)))
+    f_rnd = lambda K: -K * erfc(np.sqrt(K / 2))
+    o_alt = minimize_scalar(f_alt, bounds=(0.05, 4), method="bounded")
+    o_rnd = minimize_scalar(f_rnd, bounds=(0.05, 4), method="bounded")
+    numbers["ladder"] = {"d": d, "walkers_per_replica": Wk, "span": span, "Q_one_copy": Q1, "Q_d": Qd,
+                         "pair_J_measured_N5": J, "pair_K_N5": runs[5]["K"],
+                         "exponent_variance_over_2J_N5": float(expo5.var() / (2 * J)),
+                         "mean_exp_exponent_N5": float(np.mean(np.exp(expo5))),
+                         "runs": {str(N): runs[N] for N in pairs},
+                         "rounds_per_trip": {str(N): {k: 1 / runs[N][k]["trips_per_walker_round"] for k in ("alt_fresh", "rand_fresh", "alt_shoot")}
+                                             | {"theory_alt_measured_acc": trip_time(runs[N]["alt_fresh"]["acceptance"]),
+                                                "theory_rand_measured_acc": trip_time(runs[N]["rand_fresh"]["acceptance"], "random"),
+                                                "theory_alt_shoot_measured_acc": trip_time(runs[N]["alt_shoot"]["acceptance"]),
+                                                "theory_alt": trip_time([runs[N]["a_theory"]] * N),
+                                                "theory_rand": trip_time([runs[N]["a_theory"]] * N, "random")} for N in pairs},
+                         "optimum_alternating": {"K": float(o_alt.x), "acceptance": float(erfc(np.sqrt(o_alt.x / 2))),
+                                                 "efficiency_at_K1_relative": float(f_alt(1.0) / o_alt.fun)},
+                         "optimum_random": {"K": float(o_rnd.x), "acceptance": float(erfc(np.sqrt(o_rnd.x / 2))),
+                                            "efficiency_at_K1_relative": float(f_rnd(1.0) / o_rnd.fun)},
+                         "acceptance_at_K1": float(erfc(np.sqrt(0.5)))}
+    pg.save(out / "fig_si_ladder.pdf")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Landscape estimation: weights, kernel estimate, the error of a bin and the probability of a region
+
+
+def frozen_bank(M, out, adapt=8192):
+    """Bias grid of the OPES run of fig_opes after `adapt` rounds (cached)."""
+    cache = out / f"opes_bank_{adapt}.npz"
+    if cache.exists():
+        z = np.load(cache)
+        return z["grid"], z["V"]
+    bank, *_ = run_opes(M, adapt, 0, keep=())
+    np.savez(cache, grid=bank.grid, V=bank.V)
+    return bank.grid, bank.V
+
+
+def grid_surface(x, w, edges, sk=2.0):
+    """Kernel estimate on a grid as in the SI: weighted histogram smoothed by a Gaussian of `sk` bins; n_eff per bin."""
+    nb = len(edges) - 1
+    idx = np.clip(np.digitize(x, edges) - 1, 0, nb - 1)
+    ok = (x >= edges[0]) & (x < edges[-1])
+    h1 = np.bincount(idx[ok], weights=w[ok], minlength=nb)
+    h2 = np.bincount(idx[ok], weights=w[ok] ** 2, minlength=nb)
+    r = np.arange(-int(4 * sk), int(4 * sk) + 1)
+    k = np.exp(-0.5 * (r / sk) ** 2)
+    A = np.convolve(h1, k, mode="same")
+    A2 = np.convolve(h2, k * k, mode="same")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        F = -np.log(A)
+        neff = A * A / A2
+    return F, neff
+
+
+def fig_estimation(plt, out, M, numbers):
+    core, c, s, t, nu = M
+    L = len(t)
+    rng = np.random.default_rng(c["seed"] + 808)
+    pg = Page(plt, 4.95)
+    bgrid, V = frozen_bank(M, out)
+    bias = lambda x: np.interp(x, bgrid, V, left=-c["opes_barrier"], right=-c["opes_barrier"])
+    Wk, T, burn, R = c["walkers"], 1024, 64, 48
+    nn = int(np.count_nonzero(nu))
+    edges = np.linspace(-4.0, 4.0, 81)
+    mid = 0.5 * (edges[1:] + edges[:-1])
+    ref = M_ref(M)
+    Fref, _ = grid_surface(ref, np.ones(len(ref)), edges)
+    Fref -= np.nanmin(Fref)
+    inside = np.abs(mid) < 3.0
+
+    def chain():
+        p_, e_, d_ = core.generate(rng.normal(0, s[0], Wk), rng.normal(size=(Wk, L)), s, t, nu, c["eta"], 0.0, c["a"], c["variance"])
+        xs = np.empty((T, Wk))
+        for r in range(burn + T):
+            pp, ep, dp = core.propose(p_, e_, d_, rng.normal(size=(Wk, L)), int(rng.integers(nn)), c["pcn_correlation"], s, t, nu,
+                                      c["eta"], 0.0, c["a"], c["variance"])
+            acc = rng.random(Wk) < np.exp(np.minimum(0.0, -(bias(pp[:, -1]) - bias(p_[:, -1]))))
+            p_[acc], e_[acc], d_[acc] = pp[acc], ep[acc], dp[acc]
+            if r >= burn:
+                xs[r - burn] = p_[:, -1]
+        return xs
+
+    def surface(xs, ws):
+        F, ne = grid_surface(xs, ws, edges)
+        b0 = int(np.nanargmin(np.where(np.isfinite(F), F, np.inf)))
+        return F - F[b0], ne, b0
+
+    Fs, sig_f, sig_b, pR_b, pR_i, pU_b = [], [], [], [], [], []
+    first = None
+    for rep_ in range(R):
+        xs = chain()
+        ws = np.exp(bias(xs))
+        F, ne, b0 = surface(xs.ravel(), ws.ravel())
+        Fs.append(F)
+        sig_f.append(np.sqrt(1.0 / ne + 1.0 / ne[b0]))
+        # block bootstrap over 20 blocks of rounds, 20 surfaces, as in the SI
+        blocks = np.array_split(np.arange(T), 20)
+        boot = []
+        for _ in range(20):
+            rows = np.concatenate([blocks[i] for i in rng.integers(20, size=20)])
+            boot.append(surface(xs[rows].ravel(), ws[rows].ravel())[0])
+        sig_b.append(np.nanstd(np.array(boot), axis=0, ddof=1))
+        pR_b.append(float(np.sum(ws * (np.abs(xs) < 0.4)) / ws.sum()))
+        xi = ref[rng.integers(len(ref), size=T * Wk)]
+        pR_i.append(float(np.mean(np.abs(xi) < 0.4)))
+        if first is None:
+            first = (xs.copy(), ws.copy(), F.copy(), sig_b[-1].copy(), ne.copy())
+    Fs, sig_f, sig_b = np.array(Fs), np.array(sig_f), np.array(sig_b)
+    err = np.sqrt(np.nanmean((Fs - Fref) ** 2, axis=0))
+    pR_true = float(np.mean(np.abs(ref) < 0.4))
+
+    # A: the samples of one run before and after their weights, against the density of independent calls
+    ax = pg.ax(0.72, 3.02, 2.30, 1.50)
+    xs, ws, F1, sb1, ne1 = first
+    hb = np.linspace(-4, 4, 81)
+    hm = 0.5 * (hb[1:] + hb[:-1])
+    raw, _ = np.histogram(xs.ravel(), hb, density=True)
+    rew, _ = np.histogram(xs.ravel(), hb, weights=ws.ravel(), density=True)
+    rf, _ = np.histogram(ref, hb, density=True)
+    ax.plot(hm, raw, drawstyle="steps-mid", color=tuple(1 - 0.45 * (1 - v_) for v_ in __import__("matplotlib").colors.to_rgb(OPES)),
+            lw=LW["line"], label="$p_V$")
+    ax.plot(hm, rew, drawstyle="steps-mid", color=OPES, lw=LW["line"], label=r"$p_V\,e^{V}$")
+    ax.plot(hm, rf, color=INK, lw=LW["thin"], ls=(0, (4, 1.8)), label="i.i.d.")
+    ax.set_yscale("log")
+    ax.set_xlim(-4, 4)
+    ax.set_ylim(2e-4, 60)
+    ax.set_xticks([-4, -2, 0, 2, 4])
+    ax.set_yticks([1e-3, 1e-2, 1e-1, 1])
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel("$p(s)$", labelpad=2)
+    ax.legend(loc="upper center", frameon=False, handlelength=1.3, borderaxespad=0.0, labelspacing=0.1, ncol=1,
+              bbox_to_anchor=(0.5, 1.06), fontsize=FS["legend"])
+    pg.letter(0.10, 4.68, "A", "Samples and weights")
+
+    # B: the kernel estimate of one run with its error, against the reference
+    ax = pg.ax(3.75, 3.02, 2.60, 1.50)
+    sg = np.maximum(np.sqrt(1.0 / ne1 + 1.0 / np.nanmax(ne1)), sb1)
+    ax.fill_between(mid, F1 - sg, F1 + sg, color=OPES, alpha=0.25, lw=0)
+    ax.plot(mid, F1, color=OPES, lw=LW["line"], label=r"$\hat F\pm\sigma$")
+    ax.plot(mid, Fref, color=INK, lw=LW["line"], ls=(0, (4, 1.8)), label="i.i.d.")
+    ax.set_xlim(-4, 4)
+    ax.set_ylim(-0.4, 9.5)
+    ax.set_xticks([-4, -2, 0, 2, 4])
+    ax.set_yticks([0, 3, 6, 9])
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel("$F(s)$", labelpad=2)
+    ax.legend(loc="upper center", frameon=False, handlelength=1.5, borderaxespad=0.0, labelspacing=0.12,
+              bbox_to_anchor=(0.5, 1.03), fontsize=FS["legend"])
+    pg.letter(3.08, 4.68, "B", "Kernel estimate")
+
+    # C: the error of each bin, three ways
+    ax = pg.ax(0.72, 0.55, 2.30, 1.55)
+    ax.plot(mid[inside], err[inside], color=INK, lw=LW["line"])
+    ax.plot(mid[inside], np.nanmean(sig_f, axis=0)[inside], color=GREY, lw=LW["line"], ls=(0, (4, 1.8)))
+    ax.plot(mid[inside], np.nanmean(sig_b, axis=0)[inside], color=OPES, lw=LW["line"])
+    ax.set_xlim(-3, 3)
+    ax.set_ylim(0, 0.36)
+    ax.set_xticks([-2, 0, 2])
+    ax.set_yticks([0, 0.1, 0.2, 0.3])
+    ax.set_xlabel("$s$", labelpad=2)
+    ax.set_ylabel(r"$\sigma(s)$", labelpad=2)
+    ax.text(-2.9, 0.345, "actual", ha="left", va="top", fontsize=FS["note"], color=INK)
+    ax.text(-2.9, 0.300, "bootstrap", ha="left", va="top", fontsize=FS["note"], color=OPES)
+    ax.text(2.9, 0.345, r"$n_{\rm eff}^{-1/2}$", ha="right", va="top", fontsize=FS["note"], color="#666666")
+    pg.letter(0.10, 2.27, "C", "Error of a bin")
+
+    # D: the probability of the barrier region from biased and from independent samples
+    ax = pg.ax(3.75, 0.55, 2.60, 1.55)
+    bins = np.linspace(0, 3.2e-3, 33)
+    ax.hist(np.array(pR_i), bins=bins, color=IID, alpha=0.55, lw=0, label="i.i.d.")
+    ax.hist(np.array(pR_b), bins=bins, color=OPES, alpha=0.65, lw=0, label=r"$p_V\,e^{V}$")
+    ax.axvline(pR_true, color=INK, lw=LW["thin"], ls=(0, (4, 1.8)))
+    ax.set_xlim(0, 3.2e-3)
+    ax.set_xticks([0, 1e-3, 2e-3, 3e-3], ["0", "0.001", "0.002", "0.003"])
+    ax.set_xlabel(r"$\hat p(|s|<0.4)$", labelpad=2)
+    ax.set_ylabel("runs", labelpad=2)
+    ax.legend(loc="upper right", frameon=False, handlelength=1.2, borderaxespad=0.0, labelspacing=0.15, fontsize=FS["legend"])
+    pg.letter(3.08, 2.27, "D", "Probability of a rare region")
+
+    numbers["estimation"] = {"repeats": R, "walkers": Wk, "rounds": T, "samples_per_run": T * Wk, "bins": len(mid), "bin_width": float(mid[1] - mid[0]),
+                             "kernel_bins": 2.0, "bias_frozen_at_round": 8192,
+                             "kish_fraction_mean": float(np.mean([np.sum(np.exp(bias(chain_x))) ** 2 / (chain_x.size * np.sum(np.exp(2 * bias(chain_x)))) for chain_x in [xs]])),
+                             "error_at_barrier": {"actual": float(err[np.argmin(np.abs(mid))]),
+                                                  "neff_formula": float(np.nanmean(sig_f, axis=0)[np.argmin(np.abs(mid))]),
+                                                  "block_bootstrap": float(np.nanmean(sig_b, axis=0)[np.argmin(np.abs(mid))])},
+                             "mean_ratio_actual_over_formula_within_3": float(np.nanmean((err / np.nanmean(sig_f, axis=0))[inside])),
+                             "mean_ratio_actual_over_bootstrap_within_3": float(np.nanmean((err / np.nanmean(sig_b, axis=0))[inside])),
+                             "p_region_true": pR_true,
+                             "p_region_biased": {"mean": float(np.mean(pR_b)), "sd": float(np.std(pR_b, ddof=1))},
+                             "p_region_independent": {"mean": float(np.mean(pR_i)), "sd": float(np.std(pR_i, ddof=1)),
+                                                      "binomial_sd": float(np.sqrt(pR_true * (1 - pR_true) / (T * Wk)))},
+                             "variance_reduction": float(np.var(pR_i, ddof=1) / np.var(pR_b, ddof=1))}
+    pg.save(out / "fig_si_estimation.pdf")
+
+
 def _round_trips(track, G):
     """Number of passages from the base replica to the hottest replica and back."""
     n, state = 0, 0
@@ -736,8 +1254,10 @@ def _round_trips(track, G):
     return n
 
 
-FIGS = {"denoising": (fig_denoising, "fig_si_denoising_chain.pdf"), "shooting": (fig_shooting, "fig_si_shooting.pdf"),
-        "opes": (fig_opes, "fig_si_opes.pdf"), "tempering": (fig_tempering, "fig_si_tempering.pdf")}
+FIGS = {"diffusion": (fig_diffusion, "fig_si_diffusion.pdf"),
+        "denoising": (fig_denoising, "fig_si_denoising_chain.pdf"), "shooting": (fig_shooting, "fig_si_shooting.pdf"),
+        "opes": (fig_opes, "fig_si_opes.pdf"), "tempering": (fig_tempering, "fig_si_tempering.pdf"),
+        "ladder": (fig_ladder, "fig_si_ladder.pdf"), "estimation": (fig_estimation, "fig_si_estimation.pdf")}
 
 
 def main() -> None:
