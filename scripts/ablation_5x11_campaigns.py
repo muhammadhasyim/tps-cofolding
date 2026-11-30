@@ -8,6 +8,7 @@ hand-edited.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -941,17 +942,50 @@ def stamp_composite_ladder(doc: dict[str, Any], *, kernel_method: str) -> dict[s
     return doc
 
 
+#: Settings that are set on written campaign files after generation, as paths into the document. No generator derives
+#: them, so a rewrite takes them from the file it replaces. ``study.checkpoint.terminal_export: false`` marks the
+#: ConforNet cells whose per-checkpoint terminal ensembles are archived (28 Nov 2026), to keep them off the disk.
+OPERATOR_SETTINGS: tuple[tuple[str, ...], ...] = (("study", "checkpoint", "terminal_export"),)
+
+_ABSENT = object()
+
+
+def _setting(doc: Any, keys: Sequence[str]) -> Any:
+    for key in keys:
+        if not isinstance(doc, Mapping) or key not in doc:
+            return _ABSENT
+        doc = doc[key]
+    return doc
+
+
+def operator_settings(path: Path) -> dict[tuple[str, ...], Any]:
+    """The ``OPERATOR_SETTINGS`` that the campaign file at ``path`` sets; none where there is no file."""
+    if not path.is_file():
+        return {}
+    old = yaml.safe_load(path.read_text(encoding="utf-8"))
+    found = {keys: _setting(old, keys) for keys in OPERATOR_SETTINGS}
+    return {keys: value for keys, value in found.items() if value is not _ABSENT}
+
+
 def write_campaign_yaml(path: Path, header: str, doc: Mapping[str, Any]) -> None:
     """Write ``header`` plus a deterministic YAML dump.
+
+    ``OPERATOR_SETTINGS`` of the file being replaced carry over, and win over the values in ``doc``.
 
     Side effects
     ------------
     Creates parent directories and overwrites ``path``.
     """
+    out = copy.deepcopy(dict(doc))
+    for keys, value in operator_settings(path).items():
+        block = out
+        for key in keys[:-1]:
+            block = block.setdefault(key, {})
+        block[keys[-1]] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:
         fh.write(header)
-        yaml.safe_dump(dict(doc), fh, sort_keys=False, default_flow_style=False)
+        yaml.safe_dump(out, fh, sort_keys=False, default_flow_style=False)
 
 
 def ablation_header(generator: str, target: str, method: str, extra: str = "") -> str:

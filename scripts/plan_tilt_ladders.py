@@ -182,7 +182,7 @@ def run(
             f"# Tilt ladder prefix_velocity, {len(shifts)} rungs to shift {shifts[-1]:.3f} from "
             f"Q = {q_per_dof:.1f} x {by_dof[name]['dof']:.0f} dof at {target_kl:g} nat/rung (plan_tilt_ladders.py).\n"
         )
-        path.write_text(header + yaml.safe_dump(doc, sort_keys=False))
+        write_campaign_yaml(path, header, doc)
         written.append(path)
 
     plan_out.parent.mkdir(parents=True, exist_ok=True)

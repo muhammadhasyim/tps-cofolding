@@ -415,6 +415,35 @@ def generated_ablation_cells(generator_root: Path):
     return [replace(cell, yaml_path=generator_root / cell.yaml_path) for cell in all_cells()]
 
 
+def _without_terminal_export(root: Path) -> set[Path]:
+    """The campaign files under ``root`` that switch the per-checkpoint terminal ensemble off."""
+    found = set()
+    for path in (root / "data" / "campaigns" / "studies").rglob("*.yaml"):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if ((doc.get("study") or {}).get("checkpoint") or {}).get("terminal_export") is False:
+            found.add(path.relative_to(root))
+    return found
+
+
+def test_rewriting_campaigns_keeps_terminal_export_off(tmp_path: Path) -> None:
+    """``terminal_export: false`` is set on written cells (their ensembles are archived); a rewrite must keep it."""
+    root = tmp_path / "repo"
+    _mirror(ROOT, root)
+    before = _without_terminal_export(root)
+    folders = {path.parent.name for path in before}
+    assert {"ablation_5x11", "ablation_5x11_tilt", "confornet_pair1"} <= folders
+    pair = Path("scripts") / "generate_confornet_pair1_campaigns.py"
+    _run_generator(root, pair, ["--check"])  # the committed second-network cells are up to date
+    for script, extra in (
+        (COMPOSITE_GENERATOR, []),
+        (TRANSFER_GENERATOR, ["--ablation-only"]),
+        (Path("scripts") / "plan_tilt_ladders.py", []),
+        (pair, []),
+    ):
+        _run_generator(root, script, extra)
+    assert before - _without_terminal_export(root) == set()
+
+
 def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
     generated_ablation_cells,
 ) -> None:

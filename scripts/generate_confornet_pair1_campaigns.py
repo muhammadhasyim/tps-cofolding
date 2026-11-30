@@ -6,7 +6,9 @@ outward-facing state and ``confornet_1`` to the inward-facing state, so the two-
 both. The 5 x 11 matrix runs ``confornet_0`` only. This writes the same 30 ConforNet cells (six targets, five
 methods) for ``confornet_1``: each file is the matrix campaign of that cell (``ablation_5x11`` for i.i.d. and
 OPES, ``ablation_5x11_tilt`` for the composite ladders, current recipe) with the model and name swapped and
-nothing else changed. The tilt ladders are planned from the system size, which the two networks share.
+nothing else changed, except that a setting made on a written file afterwards (``OPERATOR_SETTINGS``, such as
+``study.checkpoint.terminal_export``) is kept. The tilt ladders are planned from the system size, which the two
+networks share.
 
     python scripts/generate_confornet_pair1_campaigns.py [--check]
 """
@@ -18,6 +20,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+for _p in (ROOT / "scripts", ROOT / "src"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from ablation_5x11_campaigns import operator_settings  # noqa: E402
+
 SRC = ROOT / "data/campaigns/studies"
 OUT = SRC / "confornet_pair1"
 TARGETS = ("PF0708", "OCC_13226", "TSIB_1728", "TM_1701", "mdfA", "ptsG")
@@ -48,6 +56,21 @@ def convert(text: str, src: Path) -> str:
     return header + text
 
 
+def keep_operator_settings(text: str, dst: Path) -> str:
+    """``text`` with the checkpoint settings that the written file ``dst`` carries and its source does not."""
+    for keys, value in operator_settings(dst).items():
+        if keys[:2] != ("study", "checkpoint"):
+            raise ValueError(f"{dst}: no rule for keeping {'.'.join(keys)} in a text copy")
+        block = re.search(r"^  checkpoint:\n(?:    .*\n)+", text, flags=re.M)
+        if block is None:
+            raise ValueError(f"{dst}: the source has no study.checkpoint block to keep {keys[-1]} in")
+        line = f"    {keys[-1]}: {str(value).lower() if isinstance(value, bool) else value}\n"
+        old = block.group(0)
+        new, n = re.subn(rf"^    {keys[-1]}:.*\n", line, old, flags=re.M)
+        text = text[: block.start()] + (new if n else old + line) + text[block.end():]
+    return text
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="exit 1 if a written file is out of date")
@@ -58,7 +81,7 @@ def main() -> int:
         for method, (sub, suffix) in CELLS.items():
             src = SRC / sub / f"oneopes_confornets_{t}_{suffix}.yaml"
             dst = OUT / f"oneopes_confornet1_{t}_{suffix}.yaml"
-            new = convert(src.read_text(), src)
+            new = keep_operator_settings(convert(src.read_text(), src), dst)
             if args.check:
                 stale += int(not dst.is_file() or dst.read_text() != new)
             else:
