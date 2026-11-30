@@ -3,6 +3,10 @@
 The Slurm array reads paths from ``scripts/ablation_matrix.py``. The two
 existing generators must keep writing their historical files byte-identically
 and also emit the 55 ablation cells under ``data/campaigns/studies/ablation_5x11/``.
+
+The generators write into the repository they stand in, and committed cells carry
+hand-set keys that a re-run drops, so the tests run them in a temporary mirror of
+the repository (``generator_root``) and never in the checkout.
 """
 
 from __future__ import annotations
@@ -10,8 +14,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -45,8 +52,11 @@ from tps_cofolding.physics.bias.factory import NO_BIAS_METHOD, bias_config_from_
 ROOT = Path(__file__).resolve().parents[1]
 STUDIES = ROOT / "data" / "campaigns" / "studies"
 ABLATION_DIR = STUDIES / "ablation_5x11"
-COMPOSITE_GENERATOR = ROOT / "scripts" / "generate_opes_composite_score_pt_yamls.py"
-TRANSFER_GENERATOR = ROOT / "scripts" / "generate_transfer_ladder_campaigns.py"
+COMPOSITE_GENERATOR = Path("scripts") / "generate_opes_composite_score_pt_yamls.py"
+TRANSFER_GENERATOR = Path("scripts") / "generate_transfer_ladder_campaigns.py"
+#: What the mirror copies: the code that locates the repository by its own path, and the folder the generators write.
+#: Every other entry is a link to the checkout and is only read.
+MIRROR_COPIES = (Path("src"), Path("scripts"), Path("data") / "campaigns")
 
 ABLATION_N_WALKERS = 148
 ABLATION_COMPOSITE_RUNGS = 139
@@ -131,13 +141,29 @@ def _snapshot(paths: list[Path]) -> dict[str, str]:
     return {str(path): _sha256(path) for path in paths if path.is_file()}
 
 
-def _run_generator(script: Path, extra: list[str] | None = None) -> None:
-    cmd = [sys.executable, str(script), *(extra or [])]
-    subprocess.run(cmd, check=True, cwd=ROOT, capture_output=True, text=True)
+def _mirror(source: Path, target: Path, inside: Path = Path()) -> None:
+    """``source/inside`` rebuilt under ``target``: copies for ``MIRROR_COPIES``, links for everything beside them."""
+    (target / inside).mkdir(parents=True, exist_ok=True)
+    for entry in (source / inside).iterdir():
+        rel = inside / entry.name
+        if entry.name in (".git", "__pycache__"):
+            continue
+        if rel in MIRROR_COPIES:
+            shutil.copytree(entry, target / rel, ignore=shutil.ignore_patterns("__pycache__"))
+        elif any(rel in copied.parents for copied in MIRROR_COPIES):
+            _mirror(source, target, rel)
+        else:
+            (target / rel).symlink_to(entry, target_is_directory=entry.is_dir())
 
 
-def _existing_composite_paths() -> list[Path]:
-    return [STUDIES / name for name in EXISTING_COMPOSITE_STEMS]
+def _run_generator(root: Path, script: Path, extra: list[str] | None = None) -> None:
+    cmd = [sys.executable, str(root / script), *(extra or [])]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root / "src"), str(root / "scripts")])}
+    subprocess.run(cmd, check=True, cwd=root, env=env, capture_output=True, text=True)
+
+
+def _existing_composite_paths(root: Path) -> list[Path]:
+    return [root / "data" / "campaigns" / "studies" / name for name in EXISTING_COMPOSITE_STEMS]
 
 
 def _existing_transfer_paths() -> list[Path]:
@@ -338,7 +364,7 @@ def test_ablation_cells_use_the_af3_schedule_power() -> None:
     assert ABLATION_AF3_SCHEDULE_POWER == 0.0
 
 
-def test_generators_are_idempotent_on_existing_and_ablation_yamls() -> None:
+def test_generators_are_idempotent_on_existing_and_ablation_yamls(generator_root: Path) -> None:
     """A re-run must not rewrite historical composites or already-emitted cells.
 
     The transfer-ladder generator is invoked with ``--ablation-only`` so the
@@ -346,16 +372,19 @@ def test_generators_are_idempotent_on_existing_and_ablation_yamls() -> None:
     keys ``_write_campaign`` already emits (``move_schedule``,
     ``deposit_timing``). Idempotency of that writer is checked in temp.
     """
-    existing_composite = _existing_composite_paths()
+    existing_composite = _existing_composite_paths(generator_root)
+    committed = _snapshot(_existing_composite_paths(ROOT))
+    assert len(committed) == len(EXISTING_COMPOSITE_STEMS)
     before_composite = _snapshot(existing_composite)
-    _run_generator(COMPOSITE_GENERATOR)
-    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
+    assert sorted(before_composite.values()) == sorted(committed.values())
+    _run_generator(generator_root, COMPOSITE_GENERATOR)
+    _run_generator(generator_root, TRANSFER_GENERATOR, ["--ablation-only"])
     assert _snapshot(existing_composite) == before_composite
-    ablation_paths = [ROOT / cell.yaml_path for cell in all_cells()]
+    ablation_paths = [generator_root / cell.yaml_path for cell in all_cells()]
     assert all(path.is_file() for path in ablation_paths)
     after_first_ablation = _snapshot(ablation_paths)
-    _run_generator(COMPOSITE_GENERATOR)
-    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
+    _run_generator(generator_root, COMPOSITE_GENERATOR)
+    _run_generator(generator_root, TRANSFER_GENERATOR, ["--ablation-only"])
     assert _snapshot(existing_composite) == before_composite
     assert _snapshot(ablation_paths) == after_first_ablation
 
@@ -371,11 +400,19 @@ def test_transfer_ladder_writer_is_byte_identical_across_two_writes(tmp_path: Pa
 
 
 @pytest.fixture(scope="module")
-def generated_ablation_cells():
-    """Ensure the 55 YAMLs exist before schema / dry-run checks."""
-    _run_generator(COMPOSITE_GENERATOR)
-    _run_generator(TRANSFER_GENERATOR, ["--ablation-only"])
-    return all_cells()
+def generator_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A mirror of the repository for the generators to write into."""
+    root = tmp_path_factory.mktemp("generator_repo")
+    _mirror(ROOT, root)
+    return root
+
+
+@pytest.fixture(scope="module")
+def generated_ablation_cells(generator_root: Path):
+    """The 55 cells as the generators write them now, each ``yaml_path`` pointing into the mirror."""
+    _run_generator(generator_root, COMPOSITE_GENERATOR)
+    _run_generator(generator_root, TRANSFER_GENERATOR, ["--ablation-only"])
+    return [replace(cell, yaml_path=generator_root / cell.yaml_path) for cell in all_cells()]
 
 
 def test_all_55_launcher_paths_exist_with_per_target_walker_counts(
@@ -784,7 +821,7 @@ def test_ground_truth_cv_overlay_leaves_chignolin_alone() -> None:
 def test_every_generated_boltz_cell_carries_the_ground_truth_cvs(generated_ablation_cells) -> None:
     from ablation_5x11_campaigns import GROUND_TRUTH_CVS
 
-    for cell in all_cells():
+    for cell in generated_ablation_cells:
         if cell.target not in GROUND_TRUTH_CVS:
             continue
         doc = yaml.safe_load(cell.yaml_path.read_text())
