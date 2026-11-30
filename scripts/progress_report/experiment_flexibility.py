@@ -74,6 +74,8 @@ def main() -> None:
         for s, bad in TARGETS[a.target].get("bad_ref_residues", {}).items():
             if s in (s_a, s_b):
                 ok &= ~np.isin(resn, bad)
+        # a row at the origin is a missing atom (the cached 2SRC holds c-Src 82-83 there while masked as resolved)
+        ok &= np.any(xa != 0, axis=1) & np.any(xb != 0, axis=1)
         core = ok & np.isin(resn, residues(TARGETS[a.target]["core"]))
         R, t = kabsch(xb[core], xa[core])
         disp = np.full(len(xa), np.nan)

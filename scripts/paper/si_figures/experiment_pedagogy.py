@@ -23,11 +23,17 @@ Every quantity is computed with the functions and inputs behind the numbers of `
 
 Two inputs are not what the stored outputs were made from, and ``numbers.json`` says so:
 
-* the terminal ensemble of the matrix cell ``ablation_5x11_af3/cryptic/iid`` is in cold storage (24.7 GB). Panel D
-  therefore takes the independent structures of the nucleotide-free cell of the EF-Tu study
-  (``eftu_switch_af3/eftu_apo/iid``, same protein, 277,589 structures on disk) with the regions of the matrix map; it
-  takes the matrix cell again as soon as its terminal ensemble is restored. The stored medians of the matrix cell and
-  the 1,572 structures of its checkpoint dumps are compared in ``numbers.json``;
+* the terminal ensemble of the matrix cell ``ablation_5x11_af3/cryptic/iid`` is in cold storage (24.7 GB), and the
+  archived file is damaged by the export race of ``scripts/repair_terminal_ensemble.py`` (rows 126,917 to 601,689,
+  rounds 969 to 4,594). The figure of the paper was drawn from a copy restored to a folder of its own and repaired
+  there from the archived ``state.pt``::
+
+      SI_EFTU_MATRIX_ENSEMBLE=<folder with the repaired npz and a link to the cell's checkpoints> SI_EFTU_MAX_ROUND=3811
+
+  which takes the rounds of the stored analysis and reproduces its medians exactly. Without these variables panel D
+  falls back to the nucleotide-free cell of the EF-Tu study (``eftu_switch_af3/eftu_apo/iid``, same protein, 277,589
+  structures on disk) with the regions of the matrix map. The stored medians of the matrix cell and the 1,572
+  structures of its checkpoint dumps are compared in ``numbers.json``;
 * the cached 2SRC reference (``cache/bm_targets/pilot/kinase_dfg_in_native_x1.npz``) holds c-Src 82, 83 and
   phosphotyrosine 527 at the origin although it marks them as resolved. The profile of panel A leaves these rows out
   (as ``experiment_figure.profile`` does); the rank correlations are given for both masks.
@@ -60,6 +66,7 @@ that is on disk only as C-alpha atoms is fetched once from RCSB by its PDB ID in
 from __future__ import annotations
 
 import argparse
+import os
 import glob
 import json
 import pickle
@@ -81,6 +88,10 @@ CHECK = REPO / "outputs/analysis/experiment_check"
 C7 = REPO / "outputs/analysis/prx_prep_20261127/calcs/consistency/c7_src"  # the calculation behind the network numbers
 XTAL = REPO / "outputs/analysis/landscape_states/structures/experimental"  # deposited 2SRC and 1Y57
 EFTU_MATRIX = REPO / "outputs/ablation_5x11_af3/cryptic/iid"  # the cell of the stored training distances
+#: folder that holds a restored ``tps_terminal_ensemble.npz`` of that cell with a link to its ``checkpoints`` (the
+#: ensemble is in cold storage); ``SI_EFTU_MAX_ROUND`` keeps the rounds of the stored analysis only
+EFTU_MATRIX_ENSEMBLE = Path(os.environ.get("SI_EFTU_MATRIX_ENSEMBLE", EFTU_MATRIX))
+EFTU_MAX_ROUND = int(os.environ["SI_EFTU_MAX_ROUND"]) if os.environ.get("SI_EFTU_MAX_ROUND") else None
 EFTU_STUDY = REPO / "outputs/eftu_switch_af3/eftu_apo/iid"  # nucleotide-free cell of the EF-Tu study (on disk)
 TRAIN_CA2 = REPO / "outputs/analysis/eftu_complexes_20261030/training_ca"  # chains fetched again after the cold-storage move
 FULL_CIF = (REPO / "cache/eftu_states", REPO / "cache/rcsb")  # deposited entries with all atoms
@@ -461,8 +472,8 @@ def calc_training():
 
     Tc = training_chains()
     B = json.loads((REPO / "outputs/analysis/basin_fes/cryptic.json").read_text())
-    use_matrix = (EFTU_MATRIX / "tps_terminal_ensemble.npz").is_file()
-    cell = EFTU_MATRIX if use_matrix else EFTU_STUDY
+    use_matrix = (EFTU_MATRIX_ENSEMBLE / "tps_terminal_ensemble.npz").is_file()
+    cell = EFTU_MATRIX_ENSEMBLE if use_matrix else EFTU_STUDY
     Tm = Terminal(cell)
     idx = Tm.atom_index()
     ca = {r: i for (c, r, at), i in idx.items() if c == "A" and at == "CA"}
@@ -479,15 +490,16 @@ def calc_training():
         y[rows] = np.sqrt(d2 / (n_atoms + 9)) / 10.0  # nm, with the nine padding rows of the stored variable (cv_definitions.calc_eftu)
     xy = np.stack([x, y], 1)
     rng = np.random.default_rng(SEED_STATES)
+    n_used = int(len(x) if EFTU_MAX_ROUND is None else (Tm.round <= EFTU_MAX_ROUND).sum())
     states = {}
     for state, r in REGIONS["cryptic"].items():
-        rows_all = np.flatnonzero(in_region(xy, r))
+        rows_all = np.flatnonzero(in_region(xy, r) & (True if EFTU_MAX_ROUND is None else Tm.round <= EFTU_MAX_ROUND))
         rows = np.sort(rng.choice(rows_all, N_PER_STATE, replace=False)) if len(rows_all) > N_PER_STATE else rows_all
         Xall = Tm.coords(rows)
         dist, names = nearest_chain(Xall[:, [ca[q] for q in res]], res, Tc)
         best = dist.min(1)
         k = int(np.argmin(np.abs(best - np.median(best))))  # the structure drawn: the one at the median
-        states[state] = {"n_in_state": int(len(rows_all)), "population": float(len(rows_all) / len(x)), "rows": rows, "best": best,
+        states[state] = {"n_in_state": int(len(rows_all)), "population": float(len(rows_all) / n_used), "rows": rows, "best": best,
                          "who": np.array(names)[dist.argmin(1)], "summary": summary_nearest(dist, names), "drawn_row": int(rows[k]),
                          "drawn_xyz": Xall[k][:n_atoms], "drawn_dist": dist[k], "drawn_nearest": names[int(dist[k].argmin())],
                          "drawn_distance_A": float(best[k]),
@@ -502,7 +514,7 @@ def calc_training():
     R, t = TS.kabsch(Pc, xs[[pos[r] for r in cr]])
     loop = float(np.sqrt((((Pe @ R.T + t) - xs[[pos[r] for r in ee]]) ** 2).sum(1).mean()))
     assert abs(loop - dist[k][0]) < 1e-8, (loop, dist[k][0])
-    out = {"chains": Tc, "states": states, "cell": str(cell), "matrix_cell_used": bool(use_matrix), "n_structures_in_cell": int(len(x)),
+    out = {"chains": Tc, "states": states, "cell": str(cell), "matrix_cell_used": bool(use_matrix), "n_structures_in_cell": n_used, "max_round": EFTU_MAX_ROUND,
            "names": names, "template": str(Tm.template), "res": res, "ca": ca, "n_atoms": n_atoms}
     # the same distances over the checkpoint dumps of the matrix cell (all in the compact region)
     files = sorted(glob.glob(str(EFTU_MATRIX / "checkpoints/step_*/structures/all_walkers.npz")))

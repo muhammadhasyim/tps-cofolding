@@ -17,6 +17,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -65,6 +66,8 @@ def ladder_rows() -> list[dict]:
         walkers = sum(int(c.get("n_walkers", 1)) for c in configs)
         target = plan["targets"].get(key, {})
         dof = target.get("dof") or plan.get("pilot_dof", {}).get(key)
+        if TWOSITE in metad.parents:  # these systems reuse the 1a9u ladder, but d is their own: three times their atoms
+            dof = 3 * len(np.load(REPO / doc["study"]["topo_npz"])["atoms"])
         explore = Path(str(metad).replace("_metad", "_explore"))
         out.append(
             {
