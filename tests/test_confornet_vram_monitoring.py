@@ -57,7 +57,7 @@ def test_restart_script_one_shot_launcher() -> None:
     assert path.is_file()
     text = path.read_text(encoding="utf-8")
     assert "GATE_ONLY=1" in text
-    assert "FORCE_PROBE=0" in text
+    assert 'FORCE_PROBE="${FORCE_PROBE:-0}"' in text  # off unless the caller asks for it
     assert "certified-batch" in text or "certified probe skip" in text
     assert "STRIP_BOGUS_GATE_FAILS" in text
     assert "autonomous_confornet_shoot_batch.sh" in text

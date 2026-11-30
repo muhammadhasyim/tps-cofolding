@@ -16,7 +16,6 @@ Needs a LaTeX with Computer Modern on PATH (usetex).
     PYTHONPATH=scripts/cell_systems python scripts/cell_systems/combined_evaluations.py
 """
 from pathlib import Path
-import hashlib
 import json
 import numpy as np
 import matplotlib
@@ -32,7 +31,6 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import FancyArrowPatch
 from matplotlib.ticker import MaxNLocator
 from matplotlib import patheffects as pe
-import pymupdf
 from energy_zero import zeroed_kcal
 from rnp_separate_figures import TARGETS, INK, RED, GOLD, GREEN, label
 from matplotlib import _type1font
@@ -49,7 +47,7 @@ ROOT = Path('/scratch/mh7373/tps-cofolding/third_party/boltz-tps-paper')
 import os
 OUT = Path(os.environ.get('RNP_OUT', Path(__file__).resolve().parent / 'out'))  # RNP_OUT: write the figure elsewhere
 BASE = Path(os.environ.get('RNP_BASE', Path(__file__).resolve().parent / 'rnp_ligands'))  # disk JSON of the paper repo + cell-systems npz/png
-from rnp_drag import DRAG, DRAG_WALKS, DRAG_BLUE, drag_curves  # noqa: E402
+from rnp_drag import DRAG_BLUE, drag_curves  # noqa: E402
 from matplotlib.patches import ConnectionPatch, Rectangle
 POSES = Path(os.environ.get('RNP_POSES', '/scratch/mh7373/tps-cofolding/outputs/analysis/rnp_poses_20261122'))
 NAMES = ['8A3A--KYR', '8C3U--T9C', '8CJG--UV3']

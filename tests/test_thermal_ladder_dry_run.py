@@ -23,7 +23,6 @@ from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
 from tps_cofolding.evaluation.tps.boltz_heun_kernel import BoltzHeunKernel
 from tps_cofolding.evaluation.tps.replica_config import replica_configs_from_campaign
 from tps_cofolding.evaluation.tps.stochastic_heun_ladder import af3_noise_ladder_replica_block
-from tps_cofolding.evaluation.tps.studies import oneopes as _oneopes
 from tps_cofolding.evaluation.tps.studies.oneopes import run_oneopes_study
 from tps_cofolding.evaluation.tps.tempering_ladder import _variance_kl_per_dof
 from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion

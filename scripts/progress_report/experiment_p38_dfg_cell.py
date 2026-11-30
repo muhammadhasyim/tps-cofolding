@@ -4,7 +4,7 @@ outputs/analysis/experiment_check/p38_dfg_cell.json.
 
     PYTHONPATH=src:. OMP_NUM_THREADS=1 python -m scripts.progress_report.experiment_p38_dfg_cell
 """
-import json, sys, numpy as np
+import json, numpy as np
 from pathlib import Path
 from scripts.progress_report.experiment_ensembles import load_cell
 cell = Path("outputs/activation_af3/p38_dfg/opes_metad")

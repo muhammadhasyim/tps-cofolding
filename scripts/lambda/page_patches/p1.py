@@ -1,5 +1,5 @@
 """Add the Lambda offload markers to the progress-page HTML (template or the live page)."""
-import re, sys
+import sys
 
 def patch(s: str) -> str:
     if "id=\"lamtable\"" in s:

@@ -14,7 +14,6 @@ partners that are not in any input (EF-Ts, the ribosome) are grey dashed boxes.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import numpy as np

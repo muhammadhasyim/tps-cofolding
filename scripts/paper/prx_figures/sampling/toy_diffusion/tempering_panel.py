@@ -10,7 +10,6 @@ the supplement's score-tempering figure uses.
 from pathlib import Path
 import json
 import numpy as np
-import matplotlib
 import matplotlib.pyplot as plt
 from plots import reference_landscape, density_estimate
 from palette import TPS, BLUE_RAMP

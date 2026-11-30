@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.local_data import needs_local
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "scripts" / "pf0708_transfer_ladder.py"
@@ -46,6 +47,7 @@ def pf0708_seq(rank):
     return rank.load_query_sequence(assets, "PF0708")
 
 
+@needs_local("third_party/confornets/assets/membrane/references.csv")
 def test_official_references_stay_fifteen() -> None:
     names = []
     with _OFFICIAL_CSV.open(encoding="utf-8") as fh:
@@ -64,6 +66,7 @@ def test_ladder_has_three_named_homologs(ladder) -> None:
     assert uniprots == {"H3ZRN0", "C6A584", "Q9X227"}
 
 
+@needs_local("third_party/confornets/assets/membrane/test_cases/PF0708/query/PF0708.json")
 def test_ladder_identities_beat_rank3_and_mdfa(ladder, rank, pf0708_seq) -> None:
     for row in ladder.LADDER:
         ident = rank.global_identity(pf0708_seq, row.sequence)
@@ -166,6 +169,7 @@ def test_eval_wrapper_passes_n_jobs() -> None:
     assert '--n-jobs "${N_JOBS:-8}"' in text
 
 
+@needs_local("third_party/confornets/assets/membrane/references.csv")
 def test_state_refs_resolves_ladder_without_changing_official_fifteen() -> None:
     targets = _load(_REPO / "scripts" / "membrane_targets.py", "membrane_targets")
     assert len(targets.membrane_test_cases(_REPO)) == 15

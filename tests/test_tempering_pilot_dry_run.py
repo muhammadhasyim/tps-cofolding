@@ -18,7 +18,6 @@ import pytest
 import torch
 
 from tps_cofolding.backends.boltz.gpu_core import BoltzSamplerCore
-from tps_cofolding.evaluation.tps.studies import oneopes as _oneopes
 from tps_cofolding.evaluation.tps.studies.oneopes import run_oneopes_study
 from tests.mock_boltz_diffusion import GaussianPosteriorMockDiffusion
 

@@ -141,7 +141,6 @@ def figure(out: Path | None) -> Path:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib import patheffects as pe
     from matplotlib.colors import LinearSegmentedColormap
 
     from scripts.paper import case_figure_draw as C

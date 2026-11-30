@@ -22,8 +22,10 @@ from scripts.paper.string_drag.sys_eftu_lig import (
     trna_1ttt_cv,
 )
 from scripts.paper.string_drag.systems import chignolin, read_cif
+from tests.local_data import needs_local
 
 
+@needs_local("outputs/analysis/eftu_expanded_20261101/ternary-trna_structures.json", "outputs/analysis/eftu_expanded_20261101/aurodox-antibiotic_route.json")
 def test_eftu_ternary_contract() -> None:
     sysd = eftu_ternary()
     req_keys = set(chignolin().keys())
@@ -66,6 +68,7 @@ def test_eftu_ternary_contract() -> None:
         assert x_ref.shape == (4797, 3)
 
 
+@needs_local("outputs/analysis/eftu_expanded_20261101/ternary-trna_structures.json", "outputs/analysis/eftu_expanded_20261101/aurodox-antibiotic_route.json")
 @pytest.mark.parametrize(
     ("branch", "expected_name", "expected_tpl", "expected_len", "expected_marks"),
     [
@@ -128,6 +131,7 @@ def test_eftu_aurodox_invalid_branch() -> None:
         eftu_aurodox(branch=99)
 
 
+@needs_local("outputs/analysis/eftu_expanded_20261101/ternary-trna_structures.json", "outputs/analysis/eftu_expanded_20261101/aurodox-antibiotic_route.json")
 @pytest.mark.parametrize(
     ("builder", "plane", "cv_keys", "expected_n_marks", "max_ident_tol"),
     [
@@ -175,6 +179,7 @@ def test_eftu_lig_marks_validation(
     assert max_err_ident < max_ident_tol
 
 
+@needs_local("outputs/analysis/eftu_expanded_20261101/ternary-trna_structures.json", "outputs/analysis/eftu_expanded_20261101/aurodox-antibiotic_route.json")
 @pytest.mark.parametrize("builder", [eftu_ternary, eftu_aurodox])
 def test_eftu_lig_cv_jacobian_finite_differences(builder) -> None:
     sysd = builder()
@@ -236,6 +241,7 @@ def test_eftu_lig_cv_jacobian_finite_differences(builder) -> None:
     assert rel_err_y < 1e-4, f"{sysd['name']} fy Jacobian rel_err = {rel_err_y:.3e} >= 1e-4"
 
 
+@needs_local("outputs/analysis/eftu_expanded_20261101/ternary-trna_structures.json", "outputs/analysis/eftu_expanded_20261101/aurodox-antibiotic_route.json")
 @pytest.mark.parametrize("builder", [eftu_ternary, eftu_aurodox])
 def test_eftu_lig_se3_invariance_and_symmetry(builder) -> None:
     sysd = builder()

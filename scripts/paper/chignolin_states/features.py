@@ -4,7 +4,7 @@ and stereochemical checks (peptide omega, C-alpha chirality, closest non-bonded 
 
     PYTHONPATH=. nice pixi run python scripts/paper/chignolin_states/features.py
 """
-import glob, json, re
+import glob, re
 from pathlib import Path
 import numpy as np, pandas as pd, gemmi
 

@@ -607,7 +607,6 @@ def run_layer(S: dict, mask: np.ndarray, offset: int, reps: list[np.ndarray], ii
         st["iid_count"] = int((iid_lab == st["id"]).sum()) if iid_lab is not None else None
     for r in rejected:
         r["xy"] = to_cv(S, r["u"])
-    from scipy.ndimage import map_coordinates
 
     edges = []
     for (a, b), (lev, hb) in sorted(neighbours(F, lab).items(), key=lambda kv: kv[1][0]):

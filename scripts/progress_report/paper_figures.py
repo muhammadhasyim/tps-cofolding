@@ -33,7 +33,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from matplotlib.colors import ListedColormap  # noqa: E402
 
 BOLTZ = ["chignolin", "mek1", "1a9u", "kinase", "cryptic"]
 #: Boltz-2 targets added after the matrix was laid out (rows of the status figure in --boltz-only mode).

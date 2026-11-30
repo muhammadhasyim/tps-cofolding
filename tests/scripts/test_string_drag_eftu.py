@@ -15,7 +15,10 @@ from scripts.paper.string_drag.sys_eftu import (
     rg_cv,
     rmsd_to_apo_cv,
 )
-from scripts.paper.string_drag.systems import LS, REPO, chignolin, read_cif
+from scripts.paper.string_drag.systems import LS, chignolin, read_cif
+from tests.local_data import needs_local
+
+pytestmark = needs_local("outputs/analysis/landscape_states/structures/cryptic_S1.cif")
 
 
 def _resolve_mark_cif(raw_path: str) -> Path:

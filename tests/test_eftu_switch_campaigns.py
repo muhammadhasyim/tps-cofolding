@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.local_data import needs_local
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "data/campaigns/studies/eftu_switch"
@@ -74,6 +75,7 @@ def test_composite_ladders(cond: str, kernel: str) -> None:
         assert base == 150 and len(doc["replicas"]["configs"]) == 147
 
 
+@needs_local("cache/boltz_prep/eftu_switch/systems.json")
 def test_generation_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import generate_eftu_switch_campaigns as gen
 

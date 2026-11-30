@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pytest
 import torch
 
 from scripts.paper.string_drag import sys_p38
 from scripts.paper.string_drag.systems import REPO, chignolin, read_cif
+from tests.local_data import needs_local
+
+pytestmark = needs_local("outputs/analysis/landscape_states/structures/p38_apo_S1.cif")
 
 
 def _resolve_repo_cif(raw_path: str) -> Path:

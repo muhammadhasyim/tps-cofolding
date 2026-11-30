@@ -16,7 +16,6 @@ from tps_cofolding.evaluation.tps.tempering_ladder import (
     plan_tempering_ladder,
     quantize_ladder_taus,
 )
-from tps_cofolding.paths import repo_root
 
 STUDIES = Path("data/campaigns/studies")
 MAX_ADJACENT_KL = 1.0

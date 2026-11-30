@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 
-import torch
 
 from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
 from tps_cofolding.evaluation.tps.replica_exchange import (

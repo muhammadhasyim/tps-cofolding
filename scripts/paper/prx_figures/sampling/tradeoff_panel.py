@@ -7,12 +7,10 @@ that PDF exactly (their medians reproduce the plotted diamonds). The panel is re
 axes box, with each method's median (diamond) and the interquartile range over its targets as horizontal (coverage)
 and vertical (error) bars.
 """
-from pathlib import Path
 import numpy as np
 import pymupdf as pdf
 import matplotlib
 import matplotlib.pyplot as plt
-from matplotlib import font_manager
 
 MNAME = {"iid": "i.i.d.", "opes_metad": "OPES MetaD", "opes_explore": "OPES Explore",
          "composite_metad": "Composite MetaD", "composite_explore": "Composite Explore"}
@@ -114,7 +112,7 @@ def draw_statistics_strip(out_pdf):
     import matplotlib.patheffects as pe
     from scripts.paper import case_figure_draw as C
     from scripts.progress_report import paper_results as PR
-    from scripts.progress_report.frontier_absolute import THRESHOLD, draw_frontier
+    from scripts.progress_report.frontier_absolute import draw_frontier
 
     plt.rcParams.update({"text.usetex": False, "font.family": "serif", "font.serif": ["CMU Serif"],
                          "mathtext.fontset": "cm", "axes.unicode_minus": False, "axes.linewidth": 0.5,

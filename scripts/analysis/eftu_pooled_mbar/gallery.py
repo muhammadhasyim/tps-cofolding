@@ -54,13 +54,10 @@ from scripts.paper import eftu_biochemical_figure as B
 from scripts.paper import eftu_complexes as E
 from scripts.analysis.eftu_allpairs_20261101 import paper_gallery as PG
 from scripts.analysis.eftu_allpairs_20261101.gallery_energetics import (
-    CONDITION_ENERGY_GATES,
     ConditionEnergyMatcher,
-    _weighted_quantiles_1d,
 )
 from scripts.analysis.eftu_allpairs_20261101.gallery_structures import (
     ConditionStructureManager,
-    _atomic_write_text,
     write_frame_cif,
 )
 from scripts.analysis.eftu_pooled_mbar.cells import METHODS as MBAR_METHODS, OUT as MBAR_OUT, ROOT

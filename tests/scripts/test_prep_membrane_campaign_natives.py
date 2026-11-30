@@ -20,6 +20,7 @@ from tps_cofolding.evaluation.suite.basins import compute_case_cv_values, load_c
 from tps_cofolding.evaluation.suite.config import load_benchmark_case
 from tps_cofolding.paths import repo_root
 from tps_cofolding.physics.bias.cv_registry import build_cv
+from tests.local_data import needs_local
 
 _REPO = repo_root()
 _TM0287V2 = _REPO / "cache" / "bm_targets" / "confornets" / "TM_0287v2_state1_native_x1.npz"
@@ -136,6 +137,7 @@ def test_prepare_target_writes_manifest_schema(tmp_path: Path) -> None:
     assert float(cvs["rmsd_to_state2"][0]) > 0.1
 
 
+@needs_local("cache/bm_targets/confornets")
 @pytest.mark.parametrize("tid", CAMPAIGN_IDS)
 def test_campaign_manifest_and_natives_exist(tid: str) -> None:
     from tps_cofolding.data.membrane_campaign_natives import CAMPAIGN_MEMBRANE_IDS
@@ -155,6 +157,7 @@ def test_campaign_manifest_and_natives_exist(tid: str) -> None:
         assert payload["x1"].shape[-1] == 3
 
 
+@needs_local("cache/bm_targets/confornets")
 @pytest.mark.parametrize("tid", CAMPAIGN_IDS)
 def test_campaign_cvs_evaluate_on_state1_native(tid: str) -> None:
     """The two-state separation the campaign's own CV sees, which is masked.
@@ -205,6 +208,7 @@ def _load_rank():
     return mod
 
 
+@needs_local("cache/bm_targets/confornets")
 def test_cryptic_uniprot_caches_are_not_the_six_membrane_targets() -> None:
     rank = _load_rank()
     from tps_cofolding.data.membrane_campaign_natives import query_sequence_from_of3p_json

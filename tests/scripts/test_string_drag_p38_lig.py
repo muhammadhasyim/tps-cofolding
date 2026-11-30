@@ -5,12 +5,14 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pytest
 import torch
 
 from scripts.paper.string_drag.geometry import Geometry
 from scripts.paper.string_drag.sys_p38_lig import REF_ATP, REF_LIPID, make_rmsd_cv, p38_sb2_gg5
 from scripts.paper.string_drag.systems import REPO, SYSTEMS, chignolin, read_cif
+from tests.local_data import needs_local
+
+pytestmark = needs_local("outputs/analysis/landscape_states/structures/p38_sb2_gg5_S1.cif")
 
 LS = REPO / "outputs/analysis/landscape_states"
 

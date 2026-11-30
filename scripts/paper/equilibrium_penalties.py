@@ -12,7 +12,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from scripts.paper import case_figure_draw as C
-from scripts.paper.cell_figures import BLUE, FS, GREY, INK, OCHRE, PURPLE, begin, tidy
+from scripts.paper.cell_figures import BLUE, FS, GREY, OCHRE, begin, tidy
 from scripts.paper.fig1_realdata import THERMO
 SCRATCH_DIR = Path(
     "/tmp/claude-4253265/-scratch-mh7373-tps-cofolding/"

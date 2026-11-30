@@ -10,6 +10,9 @@ import torch
 
 from scripts.paper.string_drag.sys_mek1 import make_mek1_cv_funcs, mek1
 from scripts.paper.string_drag.systems import REPO, chignolin, read_cif
+from tests.local_data import needs_local
+
+pytestmark = needs_local("outputs/analysis/landscape_states/structures/mek1_S1.cif")
 
 
 def _resolve_mark_cif(raw_path: str) -> Path:

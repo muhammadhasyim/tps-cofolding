@@ -7,7 +7,6 @@ RNP_BASE = the paper repo's scripts/case_figures/data/rnp_ligands plus the .png/
 out/fig_cell_rnp_combined.pdf. No new sampling, fits, weights or energies.
 """
 from pathlib import Path
-import hashlib
 import json
 import os
 import numpy as np

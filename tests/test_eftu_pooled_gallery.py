@@ -10,11 +10,14 @@ Covers:
 """
 from __future__ import annotations
 
-import math
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import pytest
+
+# gallery.py draws with EF-Tu figure modules that are not in git; a clean checkout (CI) skips these tests.
+pytest.importorskip("scripts.paper.eftu_biochemical_figure")
 
 from scripts.analysis.eftu_pooled_mbar.gallery import (
     CLASS_EXPLORED_UNRESOLVED,

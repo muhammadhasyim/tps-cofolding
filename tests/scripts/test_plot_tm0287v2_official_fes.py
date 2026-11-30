@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from tests.local_data import needs_local
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "scripts" / "plot_tm0287v2_official_fes.py"
@@ -19,6 +20,7 @@ def _load():
     return mod
 
 
+@needs_local("third_party/confornets/assets/membrane/references.csv")
 def test_axis_labels_follow_state_refs_for_pf0708() -> None:
     mod = _load()
     xlab, ylab = mod.axis_labels_for_target("PF0708")
@@ -28,6 +30,7 @@ def test_axis_labels_follow_state_refs_for_pf0708() -> None:
     assert "6QV1" not in ylab
 
 
+@needs_local("third_party/confornets/assets/membrane/references.csv")
 def test_axis_labels_keep_tm0287v2_crystals() -> None:
     mod = _load()
     xlab, ylab = mod.axis_labels_for_target("TM_0287v2")
@@ -35,6 +38,7 @@ def test_axis_labels_keep_tm0287v2_crystals() -> None:
     assert "6QV1" in ylab
 
 
+@needs_local("third_party/confornets/assets/membrane/references.csv")
 def test_axis_labels_for_ladder_homologs() -> None:
     mod = _load()
     xlab, ylab = mod.axis_labels_for_target("OCC_13226")

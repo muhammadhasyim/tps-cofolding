@@ -114,11 +114,13 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
     }
     cv_names: list[str] = []
     data_start = 0
+    time_columns: int | None = None  # leading ``time`` columns, as the FIELDS header declares them
     for i, line in enumerate(text):
         if line.startswith("#! FIELDS"):
             parts = line.split()
             fields = parts[2:]
-            if fields and fields[0] == "time":
+            time_columns = 1 if fields and fields[0] == "time" else 0
+            if time_columns:
                 fields = fields[1:]
             for name in fields:
                 if name.startswith("sigma_"):
@@ -181,7 +183,9 @@ def load_plumed_state(path: Path) -> dict[str, Any]:
         if not line.strip() or line.startswith("#"):
             continue
         parts = [float(x) for x in line.split()]
-        offset = 1 if len(parts) >= 2 * ndim + 3 else 0
+        # A STATE block has no logweight, so a row with time is as long as a row with a logweight and no time:
+        # the header decides, and the column count only where there is no header.
+        offset = time_columns if time_columns is not None else (1 if len(parts) >= 2 * ndim + 3 else 0)
         if len(parts) - offset < 2 * ndim + 1:
             continue
         center = parts[offset : offset + ndim]

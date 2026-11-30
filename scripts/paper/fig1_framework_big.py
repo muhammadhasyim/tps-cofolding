@@ -27,7 +27,7 @@ import numpy as np
 
 from scripts.paper.fig1_realdata import (  # noqa: F401  (data and constants of the original builder)
     BANDS, CASE_INSET_RENDER, CASE_LIMITS, CASE_PATH, CASE_SURFACE, CASES, CV_X, DATA, DOM_I, DOM_REST, FES_CELL,
-    INSET_ARROWS, INSETS, RENDERS, REPO, SADDLES, STATES, THERMO, kabsch_onto, log,
+    INSET_ARROWS, INSETS, REPO, SADDLES, STATES, THERMO, kabsch_onto, log,
 )
 
 FW = 6.75

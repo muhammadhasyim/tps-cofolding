@@ -12,12 +12,14 @@ from tps_cofolding.config.model_registry import (
     require_ready_model,
 )
 from tps_cofolding.paths import repo_root
+from tests.local_data import needs_local
 
 _REPO = repo_root()
 _CKPT = pf0708_confornet_ckpt()
 _MDFA_QUERY = _REPO / "data" / "of3p_queries" / "confornets" / "mdfA.json"
 
 
+@needs_local("outputs/campaigns/membrane/membrane_paper_colabfold_dist/PF0708/diversity/membrane/PF0708/seed_0/PF0708_step_20_confornet_0.pt")
 def test_of3p_confornet_pf0708_registered_and_ckpt_exists() -> None:
     spec = require_ready_model("of3p_confornet_pf0708")
     assert spec.model_id == "of3p_confornet_pf0708"
@@ -34,6 +36,7 @@ def test_of3p_confornet_pf0708_registered_and_ckpt_exists() -> None:
     assert spec.pixi_env == tm.pixi_env
 
 
+@needs_local("outputs/campaigns/membrane/membrane_paper_colabfold_dist/PF0708/diversity/membrane/PF0708/seed_0/PF0708_step_20_confornet_1.pt")
 def test_of3p_confornet_pf0708_pair_partner_registered() -> None:
     """The diversity pair's second network (inward-facing steer) is its own ready model on its own checkpoint."""
     spec = require_ready_model("of3p_confornet_pf0708_1")

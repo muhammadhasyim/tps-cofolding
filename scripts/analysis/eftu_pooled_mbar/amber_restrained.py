@@ -1861,7 +1861,7 @@ def score_frame(
             k_results[primary_k]["force_groups"]["coulomb"] = coul_main
             t_sp_main_s += time.perf_counter() - t_lj0
         finally:
-            del ctx_sp
+            ctx_sp = None  # releases the context; a `del` here makes the closure of the persistent branch look unbound
 
         main_res = k_results[primary_k]
         pos_main_nm, _ = minimized_by_k[primary_k]

@@ -1,6 +1,6 @@
 """Beam search over the anchors of all Results figures: keep the B best partial layouts (most figures within their
 text, then earliest pages) figure by figure."""
-import os, re, sys
+import os, sys
 sys.path.insert(0, '/scratch/mh7373/tps-cofolding/scripts/paper')
 import place_figures as PF
 PF.O = os.environ['PLACE_DIR']

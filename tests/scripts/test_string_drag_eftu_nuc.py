@@ -19,6 +19,9 @@ from scripts.paper.string_drag.sys_eftu_nuc import (
     sw1_1tui_cv,
 )
 from scripts.paper.string_drag.systems import chignolin, read_cif
+from tests.local_data import needs_local
+
+pytestmark = needs_local("outputs/analysis/eftu_expanded_20261101/gnp-switch_structures.json", "outputs/analysis/eftu_expanded_20261101/gdp-couple_structures.json")
 
 
 def test_eftu_gnp_switch_contract() -> None:

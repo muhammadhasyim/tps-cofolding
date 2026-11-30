@@ -933,7 +933,7 @@ def trip_time(acc, scheme="alternate"):
 
 
 def fig_ladder(plt, out, M, numbers):
-    from scipy.special import erfc, ndtr
+    from scipy.special import erfc
     from scipy.optimize import minimize_scalar
 
     core, c, s, t, nu = M

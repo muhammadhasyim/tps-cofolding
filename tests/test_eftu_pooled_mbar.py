@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from tps_cofolding.physics.mbar import mbar_log_weights, solve_mbar_free_energies
+from tests.local_data import needs_local
 
 GRID = np.linspace(-3.0, 3.0, 241)
 # three wells; the right one is rare (about 1e-5 of the mass) and is what the biased methods find
@@ -147,6 +148,7 @@ def _double_well_surface(nb=60):
     return F - F.min()
 
 
+@needs_local("scripts/analysis/eftu_allpairs_20261101", "scripts/analysis/eftu_multicv_20261101", "scripts/paper/eftu_biochemical_figure.py")
 def test_shallow_state_rule_needs_only_the_floor_as_reason():
     from scripts.analysis.eftu_pooled_mbar.shallow_connect import is_shallow_state
 
@@ -157,6 +159,7 @@ def test_shallow_state_rule_needs_only_the_floor_as_reason():
     assert not is_shallow_state(_audit_row(cls="state", why_class="", persistence=0.7))
 
 
+@needs_local("scripts/analysis/eftu_allpairs_20261101", "scripts/analysis/eftu_multicv_20261101", "scripts/paper/eftu_biochemical_figure.py")
 def test_shallow_state_on_string_or_branch_never_gets_a_saddle():
     from scripts.analysis.eftu_multicv_20261101.surface_and_topology import AnalysisConfig
     from scripts.analysis.eftu_pooled_mbar.shallow_connect import connect_plane, string_through
@@ -184,6 +187,7 @@ def test_shallow_state_on_string_or_branch_never_gets_a_saddle():
     assert wells[0]["connection"]["type"] == "on_string" and wells[0]["connection"]["path_id"] == "S1__S3_rank1" and not branches
 
 
+@needs_local("scripts/analysis/eftu_allpairs_20261101", "scripts/analysis/eftu_multicv_20261101", "scripts/paper/eftu_biochemical_figure.py")
 def test_route_images_count_the_gap_between_runs():
     from scripts.analysis.eftu_pooled_mbar.gallery import route_images
 

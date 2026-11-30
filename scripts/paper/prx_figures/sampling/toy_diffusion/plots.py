@@ -5,10 +5,9 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.patches import ConnectionPatch
-from matplotlib.lines import Line2D
 from scipy.ndimage import gaussian_filter1d
 from core import log_density
-from palette import TPS, OPES, COMPOSITE, BLUE, REWEIGHT, INDEPENDENT, BLUE_RAMP, tint
+from palette import TPS, OPES, COMPOSITE, REWEIGHT, INDEPENDENT, BLUE_RAMP, tint
 
 
 RASTER_DPI=600

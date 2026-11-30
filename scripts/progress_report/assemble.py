@@ -22,7 +22,6 @@ import numpy as np
 from scripts.progress_report.common import (
     METHODS,
     OF3P_TARGETS,
-    RNP_CELLS,
     RNP_METHOD,
     TEMPLATE,
     RunSet,

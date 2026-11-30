@@ -61,7 +61,6 @@ def fig_ensembles_row(out: Path | None) -> Path:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from scripts.paper import case_figure_draw as C
     from scripts.paper import cell_figures as CF
 
     H = 1.28

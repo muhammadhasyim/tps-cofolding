@@ -40,10 +40,14 @@ jobs:
 
       - name: Install package
         run: |
-          python -m pip install -e ".[dev,plumed]"
+          python -m pip install -e ".[dev,plumed,allatom]"
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install "einops==0.8.0" "einx==0.3.0" "opt-einsum>=3.3"
           python -m pip install "mashumaro" "pytorch-lightning==2.5.0"
+          # what the tests import from Boltz (structure reading and writing, features, the model). Boltz itself is not
+          # installed: it pins numpy<2, this package needs numpy>=2
+          python -m pip install "gemmi" "biopython" "ihm" "modelcif==1.2" "chembl_structure_pipeline==1.2.2" \
+            "numba" "fairscale==0.4.13"
 
       - name: Ruff import/undefined-name screen
         run: ruff check src/tps_cofolding scripts tests --select E9,F401,F811,F821,F822

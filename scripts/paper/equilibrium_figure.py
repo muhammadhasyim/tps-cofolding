@@ -14,7 +14,7 @@ import argparse
 from pathlib import Path
 
 from scripts.paper import equilibrium_amaro, equilibrium_ladder, equilibrium_ledger
-from scripts.paper.cell_figures import FS, axin, begin, letter, save
+from scripts.paper.cell_figures import axin, begin, letter, save
 
 H = 1.95
 
