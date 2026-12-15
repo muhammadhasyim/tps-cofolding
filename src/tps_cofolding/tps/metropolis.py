@@ -173,6 +173,30 @@ def _replica_accept_factors(
     return torch.stack(factors)
 
 
+def _apply_auxiliary_accept_factors(
+    factors: torch.Tensor,
+    replicas: Sequence[ReplicaState],
+    cv_old: torch.Tensor,
+    cv_new: torch.Tensor,
+) -> torch.Tensor:
+    """Multiply batched primary acceptance factors by per-replica ``auxiliary_biases``."""
+    if not any(bool(rep.auxiliary_biases) for rep in replicas):
+        return factors
+    out = factors.clone()
+    for row, rep in enumerate(replicas):
+        if not rep.auxiliary_biases:
+            continue
+        f_aux = torch.ones((), dtype=out.dtype, device=out.device)
+        for aux in rep.auxiliary_biases:
+            val = aux.compute_acceptance_factor(cv_old[row], cv_new[row])
+            if isinstance(val, torch.Tensor):
+                f_aux = f_aux * val.reshape(()).to(device=out.device, dtype=out.dtype)
+            else:
+                f_aux = f_aux * float(val)
+        out[row] = out[row] * f_aux
+    return out
+
+
 def _local_move_accept_factors(
     shooting_biases: Sequence[EnhancedSamplingBias | None],
     replicas: Sequence[ReplicaState],
@@ -186,10 +210,14 @@ def _local_move_accept_factors(
 
     Composite OPES and score-PT expanded biases need path Radon--Nikodym
     sums, not just terminal CVs. CV-only biases fall through to
-    :func:`_replica_accept_factors`.
+    :func:`_replica_accept_factors`. Per-replica ``auxiliary_biases`` are
+    always multiplied in so local moves match replica-exchange swap energies.
     """
-    expanded_bias = as_expanded_score_pt_bias(shooting_biases[0]) if shooting_biases else None
-    composite_bias = as_composite_kernel_expanded_bias(shooting_biases[0]) if shooting_biases else None
+    from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
+
+    first_non_none = next((b for b in shooting_biases if b is not None), None)
+    expanded_bias = as_expanded_score_pt_bias(first_non_none) if first_non_none is not None else None
+    composite_bias = as_composite_kernel_expanded_bias(first_non_none) if first_non_none is not None else None
     if composite_bias is not None:
         sums_old = [_path_stat_sums(rep.path) for rep in replicas]
         sums_new = [_path_stat_sums(cand) for cand in candidates]
@@ -198,20 +226,28 @@ def _local_move_accept_factors(
         # bias. Scoring all rows with row 0's bias made every hot replica sample
         # p_gamma * exp(-V_0/kT) while swaps assumed its own V_g + V_mt,g.
         buckets: dict[int, tuple[Any, list[int]]] = {}
+        unbiased_rows: list[int] = []
+        scales: list[float] = []
         for row, bias in enumerate(shooting_biases):
+            if bias is None:
+                unbiased_rows.append(row)
+                scales.append(1.0)
+                continue
             inner = as_composite_kernel_expanded_bias(bias)
             if inner is None:
                 raise TypeError(
                     f"batched composite move: row {row} has non-composite bias {type(bias).__name__}"
                 )
+            scales.append(float(bias.bias_scale) if isinstance(bias, ScaledExploreBias) else 1.0)
             buckets.setdefault(id(inner), (inner, []))[1].append(row)
-        if len(buckets) == 1:
-            return composite_bias.compute_acceptance_factor_from_path_sums_batch(
+        if len(buckets) == 1 and not unbiased_rows and all(s == 1.0 for s in scales):
+            base = composite_bias.compute_acceptance_factor_from_path_sums_batch(
                 cv_old,
                 cv_new,
                 sums_old,
                 sums_new,
             )
+            return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)
         out: torch.Tensor | None = None
         for inner, rows in buckets.values():
             idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
@@ -222,20 +258,25 @@ def _local_move_accept_factors(
                 [sums_new[i] for i in rows],
             )
             if out is None:
-                out = torch.empty(len(shooting_biases), dtype=factors.dtype, device=factors.device)
+                out = torch.ones(len(shooting_biases), dtype=factors.dtype, device=factors.device)
             out[idx.to(out.device)] = factors
         assert out is not None
-        return out
+        if any(s != 1.0 for s in scales):
+            scale_t = torch.tensor(scales, dtype=out.dtype, device=out.device)
+            out = out.clamp(min=0.0).pow(scale_t)
+        return _apply_auxiliary_accept_factors(out, replicas, cv_old, cv_new)
     if expanded_bias is not None:
         sums_old = [_path_stat_sums(rep.path) for rep in replicas]
         sums_new = [_path_stat_sums(cand) for cand in candidates]
-        return expanded_bias.compute_acceptance_factor_from_path_sums_batch(
+        base = expanded_bias.compute_acceptance_factor_from_path_sums_batch(
             sums_old,
             sums_new,
         )
-    return _replica_accept_factors(
+        return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)
+    base = _replica_accept_factors(
         shooting_biases,
         cv_old,
         cv_new,
         leading_ndim=leading_ndim,
     )
+    return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)

@@ -107,6 +107,104 @@ def can_batch_cross_replica_shoots(
 _BATCHED_REPLICA_SHOOT_LOGGED = False
 
 
+def _core_atom_mask(
+    kernel: TPSForwardKernel,
+    *,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor | None:
+    """Real-atom mask ``(1, N)`` or ``(B, N)`` from an Algorithm 18 core, else ``None``."""
+    from tps_cofolding.tps.replay import af3_core_of
+
+    core = af3_core_of(kernel)
+    if core is None or not hasattr(core, "_mask_terms"):
+        return None
+    mask, _mask_3, _count = core._mask_terms(device, dtype)
+    return mask
+
+
+def _prepare_batched_cv_old(
+    replicas: Sequence[ReplicaState],
+    shooting_biases: Sequence[EnhancedSamplingBias | None],
+    cv_fn: Callable[[torch.Tensor], CVValue],
+    *,
+    leading_ndim: int | None,
+    device: torch.device,
+) -> torch.Tensor:
+    """Build ``(R, D)`` ``cv_old`` across replicas, refreshing full CVs for walls/aux biases."""
+    raw_rows: list[torch.Tensor | None] = []
+    width = 1
+    for rep, bias in zip(replicas, shooting_biases, strict=True):
+        has_aux = bool(rep.auxiliary_biases)
+        if bias is None and not has_aux:
+            raw_rows.append(None)
+            continue
+        needs_full = (bias is not None and _bias_uses_full_cv(bias)) or has_aux
+        if rep.cv_committed is None:
+            rep.cv_committed = cv_fn(rep.path.terminal)
+        elif needs_full:
+            flat = (
+                rep.cv_committed.reshape(-1)
+                if isinstance(rep.cv_committed, torch.Tensor)
+                else torch.as_tensor(rep.cv_committed).reshape(-1)
+            )
+            if int(flat.numel()) <= int(leading_ndim or 0):
+                rep.cv_committed = cv_fn(rep.path.terminal)
+        cv_t = rep.cv_committed
+        if not isinstance(cv_t, torch.Tensor):
+            cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=device)
+        row = cv_t.reshape(-1).to(device=device, dtype=torch.float64)
+        width = max(width, int(row.numel()))
+        raw_rows.append(row)
+    return torch.stack(
+        [
+            row if row is not None else torch.zeros(width, device=device, dtype=torch.float64)
+            for row in raw_rows
+        ],
+        dim=0,
+    )
+
+
+def _deposit_auxiliary_biases(
+    replicas: Sequence[ReplicaState],
+    *,
+    cv_fallback: torch.Tensor | None,
+    mc_step: int,
+) -> None:
+    """Update per-replica ``auxiliary_biases``, batching shared multi-walker instances."""
+    if not any(bool(rep.auxiliary_biases) for rep in replicas):
+        return
+    groups: dict[int, tuple[Any, list[torch.Tensor], list[int]]] = {}
+    for r_idx, rep in enumerate(replicas):
+        if not rep.auxiliary_biases:
+            continue
+        committed = rep.cv_committed
+        if committed is None and cv_fallback is not None:
+            committed = cv_fallback[r_idx]
+        if committed is None:
+            continue
+        if isinstance(committed, torch.Tensor):
+            row = committed.reshape(-1)
+        else:
+            row = torch.as_tensor(committed, dtype=torch.float64).reshape(-1)
+        for aux in rep.auxiliary_biases:
+            entry = groups.get(id(aux))
+            if entry is None:
+                groups[id(aux)] = (aux, [row], [int(rep.walker_idx)])
+            else:
+                entry[1].append(row)
+                entry[2].append(int(rep.walker_idx))
+    for aux, rows, walker_ids in groups.values():
+        ub = getattr(aux, "update_batch", None)
+        if len(rows) > 1 and callable(ub):
+            dev = rows[0].device
+            stacked = torch.stack([r.to(device=dev, dtype=torch.float64) for r in rows], dim=0)
+            ub(stacked, mc_step, walker_ids=walker_ids)
+        else:
+            for r in rows:
+                aux.update(r, mc_step)
+
+
 def _batched_pcn_step_eps_overrides(
     replicas: Sequence[ReplicaState],
     *,
@@ -114,6 +212,7 @@ def _batched_pcn_step_eps_overrides(
     pcn_config: Any,
     rng: random.Random,
     step_rot_new: list[torch.Tensor] | None = None,
+    atom_mask: torch.Tensor | None = None,
 ) -> list[torch.Tensor]:
     """Per-suffix-step batched ``step_eps`` overrides for the cross-replica shooting move.
 
@@ -150,6 +249,7 @@ def _batched_pcn_step_eps_overrides(
             ),
             noise_scale=rep.config.tempering_params[1],
             start_step=k,
+            atom_mask=atom_mask,
         )
         for rep in replicas
     ]
@@ -333,6 +433,7 @@ def _ragged_pcn_overrides(
     pcn_config: Any,
     aug_mode: str,
     rng: random.Random,
+    atom_mask: torch.Tensor | None = None,
 ) -> Any:
     """Contiguous L2-cache-friendly GPU pCN overrides for independent ``start_steps``.
 
@@ -494,6 +595,13 @@ def _ragged_pcn_overrides(
                     ],
                 ).view(n_active, 1, 1)
                 known = torch.isfinite(s_b) & torch.isfinite(c_b)
+                if atom_mask is not None:
+                    m_b = atom_mask.to(device=device) > 0
+                    if m_b.ndim == 1:
+                        m_b = m_b.view(1, -1, 1)
+                    elif m_b.ndim == 2:
+                        m_b = m_b.unsqueeze(-1)
+                    known = known & m_b
                 conv = (
                     torch.nan_to_num(c_b) * eps_s.to(dtype=torch.float64)
                     + (torch.nan_to_num(s_b) - s_now[:n_active]) * dir_s
@@ -694,6 +802,7 @@ def _pcn_replicas_cross_batched(
             pcn_config=cfg,
             aug_mode=aug_mode,
             rng=rng,
+            atom_mask=_core_atom_mask(kernel, device=x_starts[0].device, dtype=x_starts[0].dtype),
         )
         prefix_vels = _ragged_prefix_velocities(
             kernel,
@@ -702,25 +811,13 @@ def _pcn_replicas_cross_batched(
             score_scale=score_scale,
             noise_scale=noise_scale,
         )
-        cv_old_list: list[torch.Tensor] = []
-        for rep, bias in zip(replicas, shooting_biases, strict=True):
-            if bias is None:
-                cv_old_list.append(torch.zeros(1, device=x_starts[0].device, dtype=torch.float64))
-                continue
-            needs_full = _bias_uses_full_cv(bias)
-            if rep.cv_committed is None:
-                rep.cv_committed = cv_fn(rep.path.terminal)
-            elif needs_full:
-                flat = rep.cv_committed.reshape(-1) if isinstance(
-                    rep.cv_committed, torch.Tensor,
-                ) else torch.as_tensor(rep.cv_committed).reshape(-1)
-                if int(flat.numel()) <= int(leading_ndim or 0):
-                    rep.cv_committed = cv_fn(rep.path.terminal)
-            cv_t = rep.cv_committed
-            if not isinstance(cv_t, torch.Tensor):
-                cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_starts[0].device)
-            cv_old_list.append(cv_t.reshape(-1).to(device=x_starts[0].device, dtype=torch.float64))
-        cv_old = torch.stack(cv_old_list, dim=0)
+        cv_old = _prepare_batched_cv_old(
+            replicas,
+            shooting_biases,
+            cv_fn,
+            leading_ndim=leading_ndim,
+            device=x_starts[0].device,
+        )
         suffixes = _generate_suffixes_ragged(
             kernel,
             x_starts,
@@ -802,26 +899,15 @@ def _pcn_replicas_cross_batched(
             pcn_config=cfg,
             rng=rng,
             step_rot_new=step_rot_new,
+            atom_mask=_core_atom_mask(kernel, device=x_k.device, dtype=x_k.dtype),
         )
-        cv_old_list = []
-        for rep, bias in zip(replicas, shooting_biases, strict=True):
-            if bias is None:
-                cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
-                continue
-            needs_full = _bias_uses_full_cv(bias)
-            if rep.cv_committed is None:
-                rep.cv_committed = cv_fn(rep.path.terminal)
-            elif needs_full:
-                flat = rep.cv_committed.reshape(-1) if isinstance(
-                    rep.cv_committed, torch.Tensor,
-                ) else torch.as_tensor(rep.cv_committed).reshape(-1)
-                if int(flat.numel()) <= int(leading_ndim or 0):
-                    rep.cv_committed = cv_fn(rep.path.terminal)
-            cv_t = rep.cv_committed
-            if not isinstance(cv_t, torch.Tensor):
-                cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
-            cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
-        cv_old = torch.stack(cv_old_list, dim=0)
+        cv_old = _prepare_batched_cv_old(
+            replicas,
+            shooting_biases,
+            cv_fn,
+            leading_ndim=leading_ndim,
+            device=x_k.device,
+        )
         suffix = _generate_suffix_chunked(
             kernel,
             x_k,
@@ -846,7 +932,9 @@ def _pcn_replicas_cross_batched(
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)
     finite_term = torch.isfinite(cand_terminals.reshape(r, -1)).all(dim=1)
-    any_bias = any(b is not None for b in shooting_biases)
+    any_bias = any(b is not None for b in shooting_biases) or any(
+        bool(rep.auxiliary_biases) for rep in replicas
+    )
     accepted_mask = [True] * r
     log_ratios = [0.0] * r
     cv_new: torch.Tensor | None = None
@@ -876,8 +964,7 @@ def _pcn_replicas_cross_batched(
         bias = shooting_biases[r_idx]
         if accepted:
             rep.path = candidates[r_idx]
-            if bias is not None and cv_new is not None:
-                rep.cv_committed = cv_new[r_idx]
+            rep.cv_committed = cv_new[r_idx] if cv_new is not None else None
         if deposit_bias and bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
@@ -911,6 +998,8 @@ def _pcn_replicas_cross_batched(
             mc_step=mc_step,
             leading_ndim=leading_ndim,
         )
+    if deposit_bias:
+        _deposit_auxiliary_biases(replicas, cv_fallback=cv_old, mc_step=mc_step)
 
 
 def _shoot_replicas_cross_batched(
@@ -1134,29 +1223,19 @@ def _shoot_replicas_cross_batched(
             suffix_i = batched_suffix_for_replica(suffix, r_idx)
             candidates.append(_splice_path(rep.path, suffix_i, k))
 
-    cv_old_list: list[torch.Tensor] = []
-    for rep, bias in zip(replicas, shooting_biases, strict=True):
-        if bias is None:
-            cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
-            continue
-        needs_full = _bias_uses_full_cv(bias)
-        if rep.cv_committed is None:
-            rep.cv_committed = cv_fn(rep.path.terminal)
-        elif needs_full:
-            flat = rep.cv_committed.reshape(-1) if isinstance(
-                rep.cv_committed, torch.Tensor,
-            ) else torch.as_tensor(rep.cv_committed).reshape(-1)
-            if int(flat.numel()) <= int(leading_ndim or 0):
-                rep.cv_committed = cv_fn(rep.path.terminal)
-        cv_t = rep.cv_committed
-        if not isinstance(cv_t, torch.Tensor):
-            cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
-        cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
-    cv_old = torch.stack(cv_old_list, dim=0)
+    cv_old = _prepare_batched_cv_old(
+        replicas,
+        shooting_biases,
+        cv_fn,
+        leading_ndim=leading_ndim,
+        device=x_k.device,
+    )
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)  # (R, N, 3)
     finite_term = torch.isfinite(cand_terminals.reshape(r, -1)).all(dim=1)
-    any_bias = any(b is not None for b in shooting_biases)
+    any_bias = any(b is not None for b in shooting_biases) or any(
+        bool(rep.auxiliary_biases) for rep in replicas
+    )
     accepted_mask = [True] * r
     log_ratios = [0.0] * r
     cv_new: torch.Tensor | None = None
@@ -1187,8 +1266,7 @@ def _shoot_replicas_cross_batched(
         bias = shooting_biases[r_idx]
         if accepted:
             rep.path = candidates[r_idx]
-            if bias is not None and cv_new is not None:
-                rep.cv_committed = cv_new[r_idx]
+            rep.cv_committed = cv_new[r_idx] if cv_new is not None else None
         if deposit_bias and bias is not None and r_idx not in batched_slots:
             committed = rep.cv_committed
             if committed is None:
@@ -1222,6 +1300,8 @@ def _shoot_replicas_cross_batched(
             mc_step=mc_step,
             leading_ndim=leading_ndim,
         )
+    if deposit_bias:
+        _deposit_auxiliary_biases(replicas, cv_fallback=cv_old, mc_step=mc_step)
 
 
 def _adapt_pcn_rho(

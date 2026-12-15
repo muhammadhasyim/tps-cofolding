@@ -150,7 +150,9 @@ def _apply_pre_deposit_journal(
             continue
         seen.add(key)
         sample = out[row_i]
-        if not rec_cv or tuple(float(v) for v in sample.cv[: len(rec_cv)]) != rec_cv:
+        if not rec_cv or not np.allclose(
+            sample.cv[: len(rec_cv)], rec_cv, rtol=0.0, atol=1e-6,
+        ):
             continue
         new_mt = sample.multithermal_bias_kbt
         if new_mt is not None and mt_kbt is not None:

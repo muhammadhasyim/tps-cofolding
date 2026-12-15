@@ -101,7 +101,8 @@ def weighted_quantile(x: np.ndarray, weights: np.ndarray, q: float) -> float:
     x = np.asarray(x)
     order = np.argsort(x)
     cumulative = np.cumsum(np.asarray(weights)[order])
-    return float(x[order][np.searchsorted(cumulative, q * cumulative[-1])])
+    idx = min(int(np.searchsorted(cumulative, q * cumulative[-1])), len(order) - 1)
+    return float(x[order][idx])
 
 
 def mass_range(

@@ -50,7 +50,7 @@ class AmaroEnergy:
         self._torch = torch
         # bead types depend on the topology only; the table is checked against the template's own coordinates
         table = LiveAtomTable.from_mmcif(str(structure), read_heavy_atoms(structure)[1])
-        z, mask = ae.amaro_bead_types(table)
+        z, mask = ae.amaro_bead_types(table, reference_coords=np.asarray(coords, dtype=np.float64))
         self.evaluator = ae.AmaroEvaluator(z, mask, device=device, checkpoint=checkpoint)
         self.scored = np.flatnonzero(np.asarray(mask, dtype=bool))
         self.x0 = np.array(coords, dtype=np.float64)

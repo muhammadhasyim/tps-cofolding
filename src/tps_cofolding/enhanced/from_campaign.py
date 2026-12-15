@@ -309,7 +309,7 @@ def build_bias(
             )
             from tps_cofolding.enhanced.restraints import CompositeBias as WallCompositeBias
 
-            if isinstance(kernel, WallCompositeBias):
+            if wall_specs or isinstance(kernel, WallCompositeBias):
                 raise ValueError(
                     "method=opes_composite does not support bias walls in v1",
                 )

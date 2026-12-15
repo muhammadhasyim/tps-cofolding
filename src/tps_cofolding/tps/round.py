@@ -352,6 +352,9 @@ def advance_round(
                 expanded_journal=state.expanded_journal,
                 multithermal_journal=state.multithermal_journal,
             )
+            from tps_cofolding.tps.local_moves import _deposit_auxiliary_biases
+
+            _deposit_auxiliary_biases(state.replicas, cv_fallback=None, mc_step=mc_step)
 
     with timer.phase("collect"):
         prefetched_cvs = None

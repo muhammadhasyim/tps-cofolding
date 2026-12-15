@@ -17,23 +17,71 @@ def kabsch_rmsd(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.sqrt(max(e0 - 2.0 * (s[0] + s[1] + d * s[2]), 0.0) / len(a)))
 
 
+_METAL_ELEMENTS = frozenset({"MG", "ZN", "CA", "MN", "FE", "CU", "CO", "NI", "NA", "K", "CL"})
+
+
+def _polymer_residue_blocks(atoms) -> list[tuple[int, dict[str, int]]]:
+    """Group contiguous polymer atoms into ``(resseq, {atom_name: atom_idx})`` blocks without cross-chain collisions."""
+    blocks: list[tuple[int, dict[str, int]]] = []
+    cur_res: int | None = None
+    cur_rname: str | None = None
+    cur_map: dict[str, int] = {}
+    for i, a in enumerate(atoms):
+        if a[1] == "LIG":
+            if cur_map and cur_res is not None:
+                blocks.append((cur_res, cur_map))
+            cur_res, cur_rname, cur_map = None, None, {}
+            continue
+        rnum, rname, aname = int(a[0]), str(a[1]), str(a[2])
+        if cur_res != rnum or cur_rname != rname or aname in cur_map:
+            if cur_map and cur_res is not None:
+                blocks.append((cur_res, cur_map))
+            cur_res, cur_rname, cur_map = rnum, rname, {}
+        cur_map[aname] = i
+    if cur_map and cur_res is not None:
+        blocks.append((cur_res, cur_map))
+    return blocks
+
+
 def bonded(atoms, x: np.ndarray) -> np.ndarray:
     """Covalently bonded heavy-atom pairs: within 1.95 Å (2.3 Å for S-S) and in the same residue, or the peptide C-N of
     consecutive residues. Close contacts between other residues are clashes of the structure, not bonds."""
     d = np.linalg.norm(x[:, None] - x[None], axis=-1)
-    res = np.array([a[0] if a[1] != "LIG" else -1 for a in atoms])
+    n = len(atoms)
+    block_id = np.full(n, -1, dtype=int)
+    block_res: list[int] = []
+    for bid, (rnum, amap) in enumerate(_polymer_residue_blocks(atoms)):
+        block_res.append(rnum)
+        for idx in amap.values():
+            block_id[idx] = bid
+    # Non-metal LIG atoms may still share intra-ligand covalent bonds (< 1.95 A); monoatomic ions never form covalent bonds.
+    lig_group = np.array(
+        [-2 if (a[1] == "LIG" and str(a[3]).upper() not in _METAL_ELEMENTS) else -3 - i for i, a in enumerate(atoms)]
+    )
+    group = np.where(block_id >= 0, block_id, lig_group)
     name = np.array([a[2] for a in atoms])
-    same = res[:, None] == res[None]
-    pep = ((res[None] - res[:, None]) == 1) & (name[:, None] == "C") & (name[None] == "N") & (res[:, None] >= 0)
+    same = group[:, None] == group[None]
+    pep = np.zeros((n, n), dtype=bool)
+    for bid in range(len(block_res) - 1):
+        if block_res[bid + 1] - block_res[bid] == 1:
+            c_idx = next((idx for idx in np.flatnonzero(block_id == bid) if atoms[idx][2] == "C"), None)
+            n_idx = next((idx for idx in np.flatnonzero(block_id == bid + 1) if atoms[idx][2] == "N"), None)
+            if c_idx is not None and n_idx is not None:
+                pep[c_idx, n_idx] = True
     ss = (name[:, None] == "SG") & (name[None] == "SG") & (d < 2.3)
     return ((d < 1.95) & (same | pep | pep.T) | ss) & ~np.eye(len(d), dtype=bool)
 
 
 def chirality_volumes(atoms, x: np.ndarray) -> np.ndarray:
     """Signed volume at each C-alpha that has a C-beta (the same sign for every L residue). ``x``: (..., n, 3)."""
-    ix = {(a[0], a[2]): i for i, a in enumerate(atoms) if a[1] != "LIG"}
-    q = np.array([[ix[(r, "CA")], ix[(r, "N")], ix[(r, "C")], ix[(r, "CB")]]
-                  for r in sorted({a[0] for a in atoms}) if all((r, n) in ix for n in ("CA", "N", "C", "CB"))])
+    rows = [
+        [amap["CA"], amap["N"], amap["C"], amap["CB"]]
+        for _r, amap in _polymer_residue_blocks(atoms)
+        if all(n in amap for n in ("CA", "N", "C", "CB"))
+    ]
+    q = np.array(rows, dtype=int).reshape(-1, 4)
+    if len(q) == 0:
+        return np.zeros(x.shape[:-2] + (0,), dtype=float)
     ca, n, c, cb = (x[..., q[:, k], :] for k in range(4))
     return np.einsum("...ij,...ij->...i", n - ca, np.cross(c - ca, cb - ca))
 
@@ -56,9 +104,12 @@ class Geometry:
 
     def __init__(self, atoms, x_start: np.ndarray, refs, cv_func):
         self.x_start = np.array(x_start)
-        ix = {(a[0], a[2]): i for i, a in enumerate(atoms) if a[1] != "LIG"}
-        self.chir = np.array([[ix[(r, "CA")], ix[(r, "N")], ix[(r, "C")], ix[(r, "CB")]]
-                              for r in sorted({a[0] for a in atoms}) if all((r, n) in ix for n in ("CA", "N", "C", "CB"))])
+        chir_rows = [
+            [amap["CA"], amap["N"], amap["C"], amap["CB"]]
+            for _r, amap in _polymer_residue_blocks(atoms)
+            if all(n in amap for n in ("CA", "N", "C", "CB"))
+        ]
+        self.chir = np.array(chir_rows, dtype=int).reshape(-1, 4)
         self.sulfoxide = self._sulfoxides(atoms, self.x_start)  # (m, 4): sulfur and its three heavy neighbours
         self.chir0 = self._chir(self.x_start)
         d = np.linalg.norm(self.x_start[:, None] - self.x_start[None], axis=-1)

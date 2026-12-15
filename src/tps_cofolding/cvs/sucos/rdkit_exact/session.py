@@ -157,12 +157,34 @@ class PaperSucosEvaluator:
                 out["protrude_shape"][b, k] = shape.protrude
         return out
 
+    def _valid_walker_mask(self, x: np.ndarray) -> np.ndarray:
+        """True for walkers with finite coordinates and non-exploded ligand span (<= 500 A)."""
+        finite_all = np.isfinite(x).reshape(x.shape[0], -1).all(axis=1)
+        lig = x[:, self.geometry.lig_idx]
+        valid = finite_all.copy()
+        for b in np.flatnonzero(valid):
+            span = float(np.ptp(lig[b], axis=0).max()) if lig.shape[1] > 0 else 0.0
+            if not np.isfinite(span) or span > 500.0:
+                valid[b] = False
+        return valid
+
     def evaluate_pairs(self, coords: torch.Tensor | np.ndarray) -> dict[str, np.ndarray]:
         """``(B, K)`` arrays for :data:`~.exact_cpu.EXACT_PAIR_NAMES`."""
         x = coords.detach().cpu().numpy() if isinstance(coords, torch.Tensor) else np.asarray(coords)
         x = np.asarray(x, dtype=np.float64)
         if x.ndim == 2:
             x = x[None]
+        valid = self._valid_walker_mask(x)
+        if not valid.all():
+            if not valid.any():
+                return {n: np.full((x.shape[0], len(self.geometry.refs)), np.nan, dtype=np.float64) for n in EXACT_PAIR_NAMES}
+            x_safe = x.copy()
+            good_idx = int(np.flatnonzero(valid)[0])
+            x_safe[~valid] = x[good_idx]
+            pairs = self._rdkit.evaluate_pairs(x_safe) if self._rdkit is not None else self._pairs_torch(x_safe)
+            for arr in pairs.values():
+                arr[~valid] = np.nan
+            return pairs
         if self._rdkit is not None:
             return self._rdkit.evaluate_pairs(x)
         return self._pairs_torch(x)
@@ -175,13 +197,15 @@ class PaperSucosEvaluator:
         pairs = self.evaluate_pairs(coords)
         shape_q = pairs["pocket_qcov"] * pairs["sucos_shape"]
         protein_q = pairs["pocket_qcov"] * pairs["sucos_protein"]
+        valid_row = np.isfinite(shape_q).all(axis=1)
+        safe_argmax = np.where(valid_row, np.nan_to_num(shape_q, nan=-1.0).argmax(1).astype(np.float64), np.nan)
         full = {
-            "sucos_shape_pocket_qcov": shape_q.max(1),
-            "sucos_protein_pocket_qcov": protein_q.max(1),
-            "sucos_shape": pairs["sucos_shape"].max(1),
-            "sucos_protein": pairs["sucos_protein"].max(1),
-            "pocket_qcov": pairs["pocket_qcov"].max(1),
-            "sucos_ref": shape_q.argmax(1).astype(np.float64),
+            "sucos_shape_pocket_qcov": np.where(valid_row, np.nanmax(np.where(valid_row[:, None], shape_q, 0.0), axis=1), np.nan),
+            "sucos_protein_pocket_qcov": np.where(valid_row, np.nanmax(np.where(valid_row[:, None], protein_q, 0.0), axis=1), np.nan),
+            "sucos_shape": np.where(valid_row, np.nanmax(np.where(valid_row[:, None], pairs["sucos_shape"], 0.0), axis=1), np.nan),
+            "sucos_protein": np.where(valid_row, np.nanmax(np.where(valid_row[:, None], pairs["sucos_protein"], 0.0), axis=1), np.nan),
+            "pocket_qcov": np.where(valid_row, np.nanmax(np.where(valid_row[:, None], pairs["pocket_qcov"], 0.0), axis=1), np.nan),
+            "sucos_ref": safe_argmax,
         }
         dev = coords.device if isinstance(coords, torch.Tensor) else torch.device("cpu")
         return {n: torch.as_tensor(full[n], dtype=torch.float64, device=dev) for n in need}
@@ -190,7 +214,8 @@ class PaperSucosEvaluator:
         """One evaluation per distinct coordinate tensor, shared by the per-name callables."""
         from tps_cofolding.cvs.crystal_pose import _same_coordinates  # noqa: PLC0415
 
-        key = (coords.data_ptr(), coords._version, tuple(coords.shape), coords.dtype, str(coords.device), tuple(names))
+        ver = None if coords.is_inference() else coords._version
+        key = (coords.data_ptr(), ver, tuple(coords.shape), coords.dtype, str(coords.device), tuple(names))
         if not _same_coordinates(self._cache, key, coords):
             self._cache = (key, self.evaluate(coords, need=names), coords.detach().clone())
         return self._cache[1]

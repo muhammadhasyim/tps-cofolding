@@ -48,6 +48,7 @@ __all__ = [
     "coded_xtal_code",
     "load_xtal_reference",
     "make_xtal_cv_functions",
+    "native_live_coords",
     "save_xtal_reference",
 ]
 
@@ -330,15 +331,28 @@ def build_xtal_reference(
     prot_ref = np.stack(prot_ref)
 
     d = np.linalg.norm(prot_ref[:, None, :] - lig_ref[None, :, :], axis=-1).min(1)
-    site_res = {int(table.resseq[prot_idx[k]]) for k in np.flatnonzero(d < BINDING_SITE_RADIUS)}
+    site_keys = {
+        (str(table.chain[prot_idx[k]]), int(table.resseq[prot_idx[k]]))
+        for k in np.flatnonzero(d < BINDING_SITE_RADIUS)
+    }
     radius = BINDING_SITE_RADIUS
-    while len(site_res) < 3 and radius < 12.0:
+    while len(site_keys) < 3 and radius < 12.0:
         radius += 2.0
-        site_res = {int(table.resseq[prot_idx[k]]) for k in np.flatnonzero(d < radius)}
+        site_keys = {
+            (str(table.chain[prot_idx[k]]), int(table.resseq[prot_idx[k]]))
+            for k in np.flatnonzero(d < radius)
+        }
     site = [
         k for k, i in enumerate(prot_idx)
-        if int(table.resseq[i]) in site_res and str(table.atom_name[i]) in _BACKBONE
+        if (str(table.chain[i]), int(table.resseq[i])) in site_keys
+        and str(table.atom_name[i]) in _BACKBONE
     ]
+    site_chains = {c for c, _r in site_keys}
+    site_res_summary: list[Any] = (
+        sorted(r for _c, r in site_keys)
+        if len(site_chains) <= 1
+        else [f"{c}:{r}" for c, r in sorted(site_keys)]
+    )
     ref = XtalReference(
         lig_idx=lig_idx,
         lig_ref=lig_ref,
@@ -357,12 +371,20 @@ def build_xtal_reference(
         "ligand_symmetries": int(perms.shape[0]),
         "protein_heavy_live": int(table.is_protein.sum()),
         "protein_heavy_resolved": int(prot_idx.size),
-        "binding_site_residues": sorted(site_res),
+        "binding_site_residues": site_res_summary,
         "binding_site_radius": radius,
         "residue_offset": residue_offset,
         "pli_receptor_atoms_within_6A": int((d < LDDT_PLI_RADIUS).sum()),
     }
     return ref, summary
+
+
+def native_live_coords(ref: XtalReference) -> np.ndarray:
+    """``(n_live, 3)`` crystal coordinates on live slots, NaN where unresolved."""
+    out = np.full((ref.n_live, 3), np.nan)
+    out[ref.prot_idx] = ref.prot_ref
+    out[ref.lig_idx] = ref.lig_ref
+    return out
 
 
 class XtalPoseEvaluator:
@@ -455,7 +477,8 @@ class XtalPoseEvaluator:
         return out
 
     def cached(self, coords: torch.Tensor, names: Sequence[str]) -> dict[str, torch.Tensor]:
-        key = (coords.data_ptr(), coords._version, tuple(coords.shape), coords.dtype,
+        ver = None if coords.is_inference() else coords._version
+        key = (coords.data_ptr(), ver, tuple(coords.shape), coords.dtype,
                str(coords.device), coords.requires_grad, tuple(names))
         if coords.requires_grad:
             return self.evaluate(coords, need=names)

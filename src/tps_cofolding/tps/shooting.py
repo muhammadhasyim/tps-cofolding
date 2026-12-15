@@ -523,23 +523,41 @@ def _holder_scale(value: float | torch.Tensor, like: torch.Tensor) -> torch.Tens
     return torch.tensor(float(value), dtype=torch.float64, device=like.device)
 
 
+def _broadcast_atom_mask(
+    atom_mask: torch.Tensor,
+    like: torch.Tensor,
+) -> torch.Tensor:
+    """Broadcast ``(N,)`` or ``(B, N)`` real-atom mask onto ``(L, B, N, 3)``."""
+    m = atom_mask.to(device=like.device) > 0
+    if m.ndim == 1:
+        return m.view(1, 1, -1, 1)
+    if m.ndim == 2:
+        return m.unsqueeze(0).unsqueeze(-1)
+    if m.ndim == 3:
+        return m.unsqueeze(0)
+    return m
+
+
 def replica_base_draws(
     path: "TPSPath",
     *,
     shift: float | torch.Tensor,
     noise_scale: float | torch.Tensor,
     start_step: int = 0,
+    atom_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Stored base draws re-standardized against the replica holding ``path``.
 
-    A step drawn on replica ``g`` realised ``s_g d + c_g eps``. Seen from the
-    holder replica ``(s_j, c_j)`` the same innovation has base draw
+    A step drawn on replica ``g`` realised ``s_g d + c_g eps`` on real atoms
+    (while padded ghost slots where ``atom_mask == 0`` remained ``1.0 * eps``).
+    Seen from the holder replica ``(s_j, c_j)`` the same innovation has base draw
 
-        (c_g eps + (s_g - s_j) d) / c_j .
+        (c_g eps + (s_g - s_j) d) / c_j
 
-    This is what the shooting move refreshes and what replay on the holder replica needs to
-    reproduce the path. Steps without a recorded direction, or whose drawing
-    replica is unknown, are returned as stored.
+    on real atoms and ``eps`` on padded ghost slots. This is what the shooting
+    move refreshes and what replay on the holder replica needs to reproduce the
+    path. Steps without a recorded direction, or whose drawing replica is
+    unknown, are returned as stored.
 
     Parameters
     ----------
@@ -550,6 +568,9 @@ def replica_base_draws(
         or one value per walker.
     start_step :
         First step returned, e.g. the shoot index.
+    atom_mask :
+        Optional ``(N,)`` or ``(B, N)`` mask of real atoms (1/True on real atoms,
+        0/False on padded window slots).
 
     Returns
     -------
@@ -570,6 +591,8 @@ def replica_base_draws(
     shift_now = _holder_scale(shift, eps)
     noise_now = _holder_scale(noise_scale, eps)
     known = torch.isfinite(shift_born) & torch.isfinite(noise_born)
+    if atom_mask is not None:
+        known = known & _broadcast_atom_mask(atom_mask, eps)
     converted = (
         torch.nan_to_num(noise_born) * eps.to(dtype=torch.float64)
         + (torch.nan_to_num(shift_born) - shift_now) * direction

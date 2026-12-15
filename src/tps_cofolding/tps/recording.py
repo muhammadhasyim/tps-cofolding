@@ -124,6 +124,14 @@ def _path_stat_fields(replica: "ReplicaState") -> dict[str, float | None]:
     }
 
 
+def _multithermal_is_static(composite: Any, *, mc_step: int) -> bool:
+    """True when a composite bias has no multithermal half or its multithermal half is frozen."""
+    if composite is None or getattr(composite, "multithermal", None) is None:
+        return True
+    mt_until = getattr(composite.multithermal, "update_until", None)
+    return mt_until is not None and int(mc_step) > int(mt_until)
+
+
 def _frozen_bias_kbt_if_static(
     replica: ReplicaState,
     *,
@@ -173,7 +181,11 @@ def _record_replica_sample(
     frozen = _frozen_bias_kbt_if_static(
         replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
     )
-    frozen_total = None if frozen is None else float(frozen) + float(mt_kbt)
+    frozen_total = (
+        float(frozen) + float(mt_kbt)
+        if frozen is not None and _multithermal_is_static(composite, mc_step=mc_step)
+        else None
+    )
     out.append(
         ReplicaCVSample(
             replica_idx=int(replica_idx),
@@ -227,7 +239,11 @@ def _record_replica0_sample(
     frozen = _frozen_bias_kbt_if_static(
         replica, mc_step=mc_step, live_bias_kbt=float(bias_kbt),
     )
-    frozen_total = None if frozen is None else float(frozen) + float(mt_kbt)
+    frozen_total = (
+        float(frozen) + float(mt_kbt)
+        if frozen is not None and _multithermal_is_static(composite, mc_step=mc_step)
+        else None
+    )
     out.append(
         Replica0Sample(
             mc_step=int(mc_step),

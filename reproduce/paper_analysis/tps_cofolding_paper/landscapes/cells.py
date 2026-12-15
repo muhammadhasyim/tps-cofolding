@@ -51,6 +51,13 @@ def cache_cell(target: PaperTarget, cell: PaperCell, paths: PaperPaths, *, overw
         samples = load_cell(run_dir, campaign, estimator="snis")
         cv_x, cv_y = target.plane
         keep = np.isfinite(samples.log_weights) & np.isfinite(samples.on_plane(cv_x, cv_y)).all(1)
+    if samples.last_round > cell.analysed_round:
+        if not cell.independent:
+            raise ValueError(
+                f"{cell.stored_target}/{cell.stored_method}: run folder holds round {samples.last_round}, "
+                f"the paper analyses round {cell.analysed_round}; biased weights depend on the last round",
+            )
+        keep = keep & (samples.round <= cell.analysed_round)
     write_cell_file(path, cv=samples.cv[keep], log_weights=samples.log_weights[keep], round=samples.round[keep],
                     walker=samples.walker[keep], names=samples.cv_names, cv_x=cv_x, cv_y=cv_y,
                     estimator=samples.estimator, run=cell.archived_run)

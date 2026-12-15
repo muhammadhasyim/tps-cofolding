@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 def _collect_torch_opes_biases(bias: Any) -> list[Any]:
     """Return every :class:`TorchOPESBias` under wrappers (shared explore stacks)."""
+    from tps_cofolding.enhanced.composite.bias import CompositeOpesBias
     from tps_cofolding.enhanced.opes.bias import TorchOPESBias
     from tps_cofolding.enhanced.restraints import CompositeBias
 
@@ -32,6 +33,8 @@ def _collect_torch_opes_biases(bias: Any) -> list[Any]:
         found.extend(_collect_torch_opes_biases(bias.inner))
     elif isinstance(bias, CompositeBias):
         found.extend(_collect_torch_opes_biases(bias.main))
+    elif isinstance(bias, CompositeOpesBias):
+        found.extend(_collect_torch_opes_biases(bias.kernel))
     return found
 
 

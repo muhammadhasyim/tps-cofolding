@@ -171,6 +171,7 @@ class ScaledExploreBias:
 
 def _unwrap_opes_bias(bias: Any) -> Any:
     """Return the underlying :class:`TorchOPESBias` if wrapped."""
+    from tps_cofolding.enhanced.composite.bias import CompositeOpesBias
     from tps_cofolding.enhanced.restraints import CompositeBias
 
     cur = bias
@@ -178,6 +179,8 @@ def _unwrap_opes_bias(bias: Any) -> Any:
         cur = cur.inner
     if isinstance(cur, CompositeBias):
         cur = cur.main
+    if isinstance(cur, CompositeOpesBias):
+        cur = cur.kernel
     return cur
 
 

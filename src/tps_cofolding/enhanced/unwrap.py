@@ -84,7 +84,18 @@ def _bias_energy(
         return 0.0
     composite = as_composite_bias(bias)
     if composite is not None:
-        return float(composite.evaluate(cv, sums=sums))
+        from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
+
+        scale = float(bias.bias_scale) if isinstance(bias, ScaledExploreBias) else 1.0
+        return scale * float(composite.evaluate(cv, sums=sums))
+    expanded = as_expanded_score_pt_bias(bias)
+    if expanded is not None:
+        if sums is None:
+            return 0.0
+        from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
+
+        scale = float(bias.bias_scale) if isinstance(bias, ScaledExploreBias) else 1.0
+        return scale * float(expanded.evaluate_from_sums(sums))
     if _has_static_funnel_walls(bias):
         return float(bias.evaluate(cv))  # type: ignore[attr-defined]
     if evaluate_fn is not None:

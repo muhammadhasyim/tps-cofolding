@@ -206,7 +206,9 @@ def pre_deposit_rows(
             found.add(key)
             r = rows[i]
             journal_cv = tuple(float(v) for v in d.get("cv") or ())
-            if not journal_cv or tuple(float(v) for v in r.cv[: len(journal_cv)]) != journal_cv:
+            if not journal_cv or not np.allclose(
+                r.cv[: len(journal_cv)], journal_cv, rtol=0.0, atol=1e-6,
+            ):
                 n_swapped += 1
                 continue
             pre = float(d["explore_bias_kbt"])
@@ -378,6 +380,7 @@ def opes_epoch_states(
         epoch_layout,
         load_journal_records,
         replay_journal,
+        static_bias_terms_kbt_from_state_pt,
     )
 
     generation = Path(generation)
@@ -407,6 +410,9 @@ def opes_epoch_states(
     logger.info("replayed %d journal rows to round %d (max |dV| %.2e kT)", replay.n_records, replay.last_step,
                 replay.max_abs_err_kbt)
 
+    scale = np.ones(n) if bias_scale is None else np.asarray(bias_scale, dtype=np.float64)
+    walls_kbt, aux_kbt = static_bias_terms_kbt_from_state_pt(generation / "rank_000" / "state.pt", cv)
+    static_sample_kbt = scale * walls_kbt + aux_kbt
     # the same stored samples every time, so that the reported differences are reproducible
     rng = np.random.default_rng(0)
     pick = np.sort(rng.choice(n, size=min(N_LIVE_CHECK, n), replace=False))
@@ -415,20 +421,33 @@ def opes_epoch_states(
     for r in reps.tolist():
         at = np.flatnonzero(steps == int(r) - 1)
         if at.size:
-            snapshots[int(r)] = (cv[at], np.array([rows[i].explore_bias_kbt for i in at], dtype=np.float64))
+            snapshots[int(r)] = (
+                cv[at],
+                np.array([rows[i].explore_bias_kbt for i in at], dtype=np.float64) - (walls_kbt[at] + aux_kbt[at]),
+            )
     final_is_live = source in ("frozen_opes_bias.json", "live_opes_bank.json", "state.pt")
     report = check_replay(
         replay,
         live=live if final_is_live else None,
         live_cv=cv[pick] if final_is_live else None,
         recorded_cv=cv[pick[frozen]] if frozen.any() else None,
-        recorded_kbt=(np.array([rows[i].frozen_bias_kbt for i in pick[frozen]], dtype=np.float64)
-                      if frozen.any() else None),
+        recorded_kbt=(
+            np.array([rows[i].frozen_bias_kbt for i in pick[frozen]], dtype=np.float64)
+            - (walls_kbt[pick[frozen]] + aux_kbt[pick[frozen]])
+            if frozen.any()
+            else None
+        ),
         snapshot_samples=snapshots,
     )
-    scale = np.ones(n) if bias_scale is None else np.asarray(bias_scale, dtype=np.float64)
-    table = build_opes_epoch_mbar(replay, starts=starts, reps=reps, steps=steps, cv=cv, bias_scale=scale,
-                                  extra_n=_path_and_multithermal_terms(rows))
+    table = build_opes_epoch_mbar(
+        replay,
+        starts=starts,
+        reps=reps,
+        steps=steps,
+        cv=cv,
+        bias_scale=scale,
+        extra_n=_path_and_multithermal_terms(rows) + static_sample_kbt,
+    )
     return EpochStates(table=table, starts=np.asarray(starts), rounds=np.asarray(reps),
                        last_deposit_round=int(replay.last_deposit_step), live_bank=source, replay_check=report)
 

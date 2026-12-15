@@ -138,13 +138,17 @@ def tps_step(
 
     expanded = as_expanded_score_pt_bias(opes_bias) if opes_bias is not None else None
     composite = as_composite_kernel_expanded_bias(opes_bias) if opes_bias is not None else None
-    use_bias = opes_bias is not None and (
-        cv_fn is not None or (expanded is not None and composite is None) or composite is not None
-    )
+    aux_stack = tuple(auxiliary_biases or ())
+    use_bias = (
+        opes_bias is not None
+        and (cv_fn is not None or (expanded is not None and composite is None) or composite is not None)
+    ) or (bool(aux_stack) and cv_fn is not None)
     from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
 
-    needs_full_cv = _has_static_funnel_walls(opes_bias) if opes_bias is not None else False
-    aux_stack = tuple(auxiliary_biases or ())
+    needs_full_cv = (
+        (_has_static_funnel_walls(opes_bias) if opes_bias is not None else False)
+        or bool(aux_stack)
+    )
     cv_old: CVValue | None = cv_committed
     if use_bias and cv_fn is not None and cv_old is None:
         cv_old = cv_fn(current_path.terminal)
@@ -169,8 +173,10 @@ def tps_step(
                 mc_step,
                 sums_committed=_path_stat_sums(current_path),
             )
-        else:
+        elif opes_bias is not None:
             opes_bias.update(_leading_cv_for_bias(cv_value, leading_ndim), mc_step)
+        for aux in aux_stack:
+            aux.update(cv_value, mc_step)
 
     shoot_k = 0
 
@@ -282,6 +288,14 @@ def tps_step(
                     step_rot_new = [entry[0] for entry in replay["step_aug_override"]]
                 # The path may have been drawn on another replica; refresh
                 # its noise as this replica sees it (co-rotating with R_old -> R_new in pcn aug mode).
+                from tps_cofolding.tps.replay import af3_core_of
+
+                core = af3_core_of(kernel)
+                core_mask = (
+                    core._mask_terms(current_path.step_eps.device, current_path.step_eps.dtype)[0]
+                    if core is not None and hasattr(core, "_mask_terms")
+                    else None
+                )
                 step_eps_override = pcn_refresh_suffix(
                     replica_base_draws(
                         current_path,
@@ -290,6 +304,7 @@ def tps_step(
                             noise_scale=float(noise_scale),
                         ),
                         noise_scale=float(noise_scale),
+                        atom_mask=core_mask,
                     ),
                     current_path.step_noise_var,
                     float(cfg.rho),
@@ -345,10 +360,12 @@ def tps_step(
                     sums_old=_path_stat_sums(current_path),
                     sums_new=_path_stat_sums(candidate),
                 )
-            else:
+            elif opes_bias is not None:
                 old_cv = cv_old if needs_full_cv else _leading_cv_for_bias(cv_old, leading_ndim)
                 new_cv = cv_new if needs_full_cv else _leading_cv_for_bias(cv_new, leading_ndim)
                 opes_factor = opes_bias.compute_acceptance_factor(old_cv, new_cv)
+            else:
+                opes_factor = torch.ones((), dtype=torch.float64)
             for aux in aux_stack:
                 opes_factor = opes_factor * aux.compute_acceptance_factor(cv_old, cv_new)
             accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
@@ -383,7 +400,7 @@ def tps_step(
                 mc_step,
                 sums_committed=_path_stat_sums(result),
             )
-        else:
+        elif opes_bias is not None:
             opes_bias.update(_leading_cv_for_bias(committed_cv, leading_ndim), mc_step)
         for aux in aux_stack:
             aux.update(committed_cv, mc_step)

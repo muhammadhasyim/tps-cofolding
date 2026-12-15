@@ -112,6 +112,15 @@ def kabsch_rotation_torch(
     return v_h.transpose(-1, -2) @ correction @ u_mat.transpose(-1, -2)
 
 
+def _safe_sqrt(msd: torch.Tensor) -> torch.Tensor:
+    """Exact ``0`` at ``msd <= 0`` with finite zero autograd derivative."""
+    clamped = msd.clamp(min=0.0)
+    if not clamped.requires_grad:
+        return clamped.sqrt()
+    eps = 1e-30 if clamped.dtype == torch.float64 else 1e-24
+    return torch.where(clamped > 0.0, clamped.clamp(min=eps).sqrt(), torch.zeros_like(clamped))
+
+
 def kabsch_rmsd_aligned_torch(
     mobile: torch.Tensor,
     reference: torch.Tensor,
@@ -135,8 +144,8 @@ def kabsch_rmsd_aligned_torch(
         if m2.dim() == 3:
             m2 = m2.squeeze(-1)
         denom = m2.sum(dim=-1).clamp(min=1.0)
-        return (diff_sq * m2).sum(dim=-1).div(denom).sqrt()
-    return diff_sq.mean(dim=-1).sqrt()
+        return _safe_sqrt((diff_sq * m2).sum(dim=-1).div(denom))
+    return _safe_sqrt(diff_sq.mean(dim=-1))
 
 
 def kabsch_rmsd_align_measure_torch(
@@ -162,7 +171,7 @@ def kabsch_rmsd_align_measure_torch(
     if m2.dim() == 3:
         m2 = m2.squeeze(-1)
     denom = m2.sum(dim=-1).clamp(min=1.0)
-    return (diff_sq * m2).sum(dim=-1).div(denom).sqrt()
+    return _safe_sqrt((diff_sq * m2).sum(dim=-1).div(denom))
 
 
 def kabsch_rmsd_aligned_numpy(

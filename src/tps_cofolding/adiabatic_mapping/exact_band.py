@@ -439,13 +439,15 @@ def refine_band(point: Callable, path: np.ndarray, x: np.ndarray, u: np.ndarray,
     path = np.asarray(path, dtype=float)
     x, u, lam, s = np.array(x, dtype=float), np.array(u, dtype=float), np.array(lam, dtype=float), np.array(s, dtype=float)
     n_pt, changed = len(path), []
+    eps_band = max(float(abs(path[1, 0] - path[0, 0])) / 2.0, 1e-6) if n_pt >= 2 else 1.0
     for sweep in range(max_sweeps):
         n = 0
         for step, order in ((1, range(1, n_pt)), (-1, range(n_pt - 2, -1, -1))):
             for i in order:
                 j = i - step
                 res = point(x[j], path[i], lam[j])
-                if res.converged and res.u < u[i] - gain:
+                cur_viol_x = max(abs(float(s[i, 0]) - float(path[i, 0])) - eps_band, 0.0) / eps_band
+                if res.converged and res.viol <= max(1.0, cur_viol_x) and res.u < u[i] - gain:
                     x[i], u[i], lam[i], s[i] = res.x, res.u, res.lam, res.s
                     n += 1
         changed.append(n)

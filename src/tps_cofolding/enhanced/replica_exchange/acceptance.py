@@ -12,7 +12,7 @@ from tps_cofolding.tps.path import TPSPath
 from tps_cofolding.cvs.batch import _cv_batch
 from tps_cofolding.tps.path import _path_stat_sums
 from tps_cofolding.enhanced.base import CVValue, EnhancedSamplingBias
-from tps_cofolding.enhanced.unwrap import as_composite_bias
+from tps_cofolding.enhanced.unwrap import as_composite_bias, as_expanded_score_pt_bias
 from tps_cofolding.enhanced.tempering.distribution import drift_shift_scale
 from tps_cofolding.enhanced.tempering.path_weight import joint_tempering_log_weight_from_sum_tensors
 from tps_cofolding.enhanced.opes.scaled_explore import (
@@ -233,40 +233,39 @@ def attempt_replica_swap(
     if kbt_left <= 0.0:
         raise ValueError(f"replica kBT must be positive; got {kbt_left}")
 
-    x_left = _exchange_terminal(left.path)
-    x_right = _exchange_terminal(right.path)
-    beta = 1.0 / kbt_left
-    u_left_at_left = replica_total_bias(
-        left, x_left, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-        path=left.path,
-    )
-    u_left_at_right = replica_total_bias(
-        left, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-        path=right.path,
-    )
-    u_right_at_left = replica_total_bias(
-        right, x_left, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-        path=left.path,
-    )
-    u_right_at_right = replica_total_bias(
-        right, x_right, cv_fn=cv_fn, evaluate_fn=evaluate_fn,
-        shared_explore_bias=explore_bias,
-        leading_ndim=leading_ndim,
-        aux_cv_names=aux_cv_names,
-        path=right.path,
-    )
-    log_accept = beta * (
-        -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
-    )
+    if _eq3_bias_vanishes((left, right), explore_bias):
+        log_accept = 0.0
+    else:
+        def _path_total_bias(holder: ReplicaState, source_path: Any) -> float:
+            term = source_path.terminal
+            n_w = int(term.shape[0]) if term.ndim == 3 else 1
+            if n_w <= 1:
+                return replica_total_bias(
+                    holder, _exchange_terminal(source_path), cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias,
+                    leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                    path=source_path,
+                )
+            return sum(
+                replica_total_bias(
+                    holder, term[w : w + 1], cv_fn=cv_fn, evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias,
+                    leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names,
+                    path=source_path if w == 0 else None,
+                )
+                for w in range(n_w)
+            )
+
+        beta = 1.0 / kbt_left
+        u_left_at_left = _path_total_bias(left, left.path)
+        u_left_at_right = _path_total_bias(left, right.path)
+        u_right_at_left = _path_total_bias(right, left.path)
+        u_right_at_right = _path_total_bias(right, right.path)
+        log_accept = beta * (
+            -u_left_at_right + u_left_at_left - u_right_at_left + u_right_at_right
+        )
     if not pair_uses_terminal_reshoot(
         left, right, dgamma_min=terminal_reshoot_dgamma,
     ):
@@ -275,10 +274,13 @@ def attempt_replica_swap(
             left, right, path_density_fn=path_density_fn
         )
 
-    if log_accept >= 0.0:
+    if math.isnan(log_accept):
+        accepted = False
+    elif log_accept >= 0.0:
         accepted = True
     else:
-        accepted = math.log(rng.random()) < log_accept
+        u = rng.random()
+        accepted = True if u <= 0.0 else math.log(u) < log_accept
 
     if accepted:
         left.path, right.path = right.path, left.path
@@ -400,6 +402,61 @@ def _bias_swap_log_accepts(
         return torch.zeros(0, dtype=torch.float64, device=device)
     if _eq3_bias_vanishes(replicas, explore_bias):
         return torch.zeros(len(pairs), dtype=torch.float64, device=device)
+    if any(int(rep.path.terminal.shape[0]) > 1 for rep in replicas if rep.path.terminal.ndim == 3):
+        all_terms = torch.cat([rep.path.terminal for rep in replicas], dim=0)
+        all_cvs = _cv_batch(cv_fn, all_terms)
+        offsets: list[tuple[int, int]] = []
+        cursor = 0
+        for rep in replicas:
+            w = int(rep.path.terminal.shape[0])
+            offsets.append((cursor, cursor + w))
+            cursor += w
+        multi_vals: list[torch.Tensor] = []
+        for a, b in pairs:
+            left, right = replicas[a], replicas[b]
+            s_a, e_a = offsets[a]
+            s_b, e_b = offsets[b]
+            sums_l = _path_stat_sums(left.path)
+            sums_r = _path_stat_sums(right.path)
+            u_ll = sum(
+                _replica_total_bias_from_cv(
+                    left, all_cvs[i], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_l if i == s_a else None,
+                )
+                for i in range(s_a, e_a)
+            )
+            u_lr = sum(
+                _replica_total_bias_from_cv(
+                    left, all_cvs[i], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_r if i == s_b else None,
+                )
+                for i in range(s_b, e_b)
+            )
+            u_rl = sum(
+                _replica_total_bias_from_cv(
+                    right, all_cvs[i], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_l if i == s_a else None,
+                )
+                for i in range(s_a, e_a)
+            )
+            u_rr = sum(
+                _replica_total_bias_from_cv(
+                    right, all_cvs[i], evaluate_fn=evaluate_fn,
+                    shared_explore_bias=explore_bias, leading_ndim=leading_ndim,
+                    aux_cv_names=aux_cv_names, sums=sums_r if i == s_b else None,
+                )
+                for i in range(s_b, e_b)
+            )
+            multi_vals.append(
+                _as_bias_value_tensor(
+                    (-u_lr + u_ll - u_rl + u_rr) / float(left.config.kbt),
+                    device=all_cvs.device,
+                )
+            )
+        return torch.stack(multi_vals)
     terminals = torch.cat(
         [_exchange_terminal(rep.path) for rep in replicas],
         dim=0,
@@ -407,6 +464,10 @@ def _bias_swap_log_accepts(
     cvs_batch = _cv_batch(cv_fn, terminals)
     if any(
         as_composite_bias(
+            explore_bias if explore_bias is not None else rep.explore_bias,
+        )
+        is not None
+        or as_expanded_score_pt_bias(
             explore_bias if explore_bias is not None else rep.explore_bias,
         )
         is not None

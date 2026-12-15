@@ -255,6 +255,7 @@ def build_live_boltz_score_tempering_kernel(
         from tps_cofolding.backends.boltz2.kernel import BoltzHeunKernel
 
         session.bundle.core._always_record_score_tempering_stats = True
+        enable_tilt_recording(campaign_cfg, session.bundle.core)
         kernel = BoltzHeunKernel(
             session.bundle.core,
             n_steps=resolved_steps,

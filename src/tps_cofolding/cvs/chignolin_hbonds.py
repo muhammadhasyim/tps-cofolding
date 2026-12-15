@@ -135,12 +135,14 @@ def make_chignolin_hill_cv_fn(
             specs.append(hill_specs[name])
         else:
             specs.append(name)
+    extra_kwargs = dict(factory_kwargs)
+    extra_kwargs.setdefault("n_atoms", len(atom_keys))
     cv_fn, names, ndim = make_gpu_cv_fn_from_specs(
         specs,
         reference_coords=reference_coords,
         ca_indices=ca_indices,
         scale_distance_to_nm=False,
-        **factory_kwargs,
+        **extra_kwargs,
     )
     if ndim != len(requested):
         raise RuntimeError(f"expected {len(requested)} chignolin CVs, got ndim={ndim}")

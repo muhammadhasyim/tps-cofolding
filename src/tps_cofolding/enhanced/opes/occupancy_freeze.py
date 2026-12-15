@@ -162,6 +162,7 @@ def iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
 def _iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
     if not explore_biases:
         return []
+    from tps_cofolding.enhanced.composite.bias import CompositeOpesBias
     from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
     from tps_cofolding.enhanced.opes.bias import TorchOPESBias
     from tps_cofolding.enhanced.restraints import CompositeBias
@@ -179,6 +180,8 @@ def _iter_torch_opes(explore_biases: Sequence[Any] | None) -> list[Any]:
             _walk(bias.inner)
         elif isinstance(bias, CompositeBias):
             _walk(bias.main)
+        elif isinstance(bias, CompositeOpesBias):
+            _walk(bias.kernel)
 
     for bias in explore_biases:
         _walk(bias)

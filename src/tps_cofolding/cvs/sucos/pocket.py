@@ -409,16 +409,18 @@ class SucosPocketEvaluator:
             feat = (same[None, :, None] * torch.exp(-f2 / FEATMAP_WIDTH)).sum((-1, -2))
             return vol / v_s + feat / max(self.n_feat_q, 1)
 
-        with torch.enable_grad():
+        with torch.inference_mode(False), torch.enable_grad():
+            q_cur = q.detach().clone()
+            t_cur = t.detach().clone()
             for _ in range(self.shape_align_steps):
-                qq = q.detach().requires_grad_(True)
-                tt = t.detach().requires_grad_(True)
+                qq = q_cur.detach().requires_grad_(True)
+                tt = t_cur.detach().requires_grad_(True)
                 gq, gt = torch.autograd.grad(objective(qq, tt).sum(), (qq, tt))
-                q = qq.detach() + self.shape_align_lr * gq
-                t = tt.detach() + self.shape_align_lr * 2.0 * gt
-                q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
-        rot = _quat_to_rot(q).detach()
-        best_t = t.detach()
+                q_cur = qq.detach() + self.shape_align_lr * gq
+                t_cur = tt.detach() + self.shape_align_lr * 2.0 * gt
+                q_cur = q_cur / q_cur.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+        rot = _quat_to_rot(q_cur).detach()
+        best_t = t_cur.detach()
         # Re-apply the fitted placements to the live ligand (gradient path).
         live0 = (lig_start - lig_start.mean(-2, keepdim=True)).unsqueeze(2)
         placed = (live0 @ rot.transpose(-1, -2) + best_t).movedim(2, 1)  # (B, S, K, m, 3)
@@ -465,8 +467,9 @@ class SucosPocketEvaluator:
         }
 
     def cached(self, coords: torch.Tensor, names: Sequence[str]) -> dict[str, torch.Tensor]:
+        ver = None if coords.is_inference() else coords._version
         key = (
-            coords.data_ptr(), coords._version, tuple(coords.shape), coords.dtype,
+            coords.data_ptr(), ver, tuple(coords.shape), coords.dtype,
             str(coords.device), coords.requires_grad, tuple(names),
         )
         if coords.requires_grad or not _same_coordinates(self._cache, key, coords):

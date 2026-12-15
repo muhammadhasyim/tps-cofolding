@@ -56,10 +56,22 @@ def rotation_angle(R: np.ndarray) -> float:
 def screw_axis(R: np.ndarray, t: np.ndarray, near: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
     """Angle in degrees, unit axis (right-handed for that angle) and the point of the axis nearest ``near`` of
     the motion ``x -> x @ R.T + t``."""
-    a = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
-    a /= np.linalg.norm(a)
+    ang = rotation_angle(R)
+    a = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]], dtype=float)
+    norm_a = float(np.linalg.norm(a))
+    if norm_a < 1e-12:
+        if ang > 90.0:
+            vals, vecs = np.linalg.eigh(0.5 * (R + R.T))
+            a = vecs[:, int(np.argmax(vals))].astype(float)
+            a /= float(np.linalg.norm(a))
+        else:
+            t_norm = float(np.linalg.norm(t))
+            a = (np.asarray(t, dtype=float) / t_norm) if t_norm > 1e-12 else np.array([0.0, 0.0, 1.0])
+            return ang, a, np.asarray(near, dtype=float).copy()
+    else:
+        a /= norm_a
     c = np.linalg.lstsq(np.eye(3) - R, t - (t @ a) * a, rcond=None)[0]
-    return rotation_angle(R), a, c + ((near - c) @ a) * a
+    return ang, a, c + ((near - c) @ a) * a
 
 
 def superpose(X: np.ndarray, fixed: np.ndarray, onto: np.ndarray) -> np.ndarray:

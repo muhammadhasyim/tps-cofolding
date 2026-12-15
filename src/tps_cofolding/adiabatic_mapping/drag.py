@@ -105,8 +105,18 @@ def lower_leg(records: np.ndarray, fields: tuple[str, ...] = ("x", "u", "lam")) 
     order of the path: the starting point of :func:`refine`.
     """
     o, b = records[records["leg"] == 0], records[records["leg"] == 1][::-1]
-    low = o["u"] <= b["u"]
-    return tuple(np.minimum(o["u"], b["u"]) if q == "u" else np.where(low[:, None], o[q], b[q]) for q in fields)
+    names = set(records.dtype.names or ())
+    if "converged" in names and "viol" in names:
+        o_ok = np.asarray(o["converged"], dtype=bool) & (np.asarray(o["viol"], dtype=float) <= 1.0)
+        b_ok = np.asarray(b["converged"], dtype=bool) & (np.asarray(b["viol"], dtype=float) <= 1.0)
+        low = np.where(o_ok != b_ok, o_ok, o["u"] <= b["u"])
+    elif "converged" in names:
+        o_ok = np.asarray(o["converged"], dtype=bool)
+        b_ok = np.asarray(b["converged"], dtype=bool)
+        low = np.where(o_ok != b_ok, o_ok, o["u"] <= b["u"])
+    else:
+        low = o["u"] <= b["u"]
+    return tuple(np.where(low, o["u"], b["u"]) if q == "u" else np.where(low[:, None], o[q], b[q]) for q in fields)
 
 
 def drag_structure(energy_function, cv, path: np.ndarray, xh0: np.ndarray, *, observe: Callable | None = None,

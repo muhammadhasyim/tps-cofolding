@@ -148,6 +148,8 @@ def _rg_from_coords_batch(
     mask = atom_mask.to(device=x.device)
     if mask.dim() == 1:
         mask = mask.unsqueeze(0).expand(x.shape[0], -1)
+    if int(mask.shape[-1]) < int(x.shape[1]):
+        x = x[:, : int(mask.shape[-1])]
     weights = mask.to(dtype=x.dtype).unsqueeze(-1)
     denom = weights.sum(dim=1).clamp(min=1.0)
     center = (x * weights).sum(dim=1) / denom
@@ -392,7 +394,15 @@ def build_multi_cv(
         fn0 = fns[0]
 
         def _scalar(coords: torch.Tensor) -> torch.Tensor:
-            return fn0(coords)
+            out = fn0(coords)
+            if (
+                isinstance(out, torch.Tensor)
+                and int(out.ndim) == 0
+                and coords.dim() == 3
+                and int(coords.shape[0]) > 1
+            ):
+                return torch.stack([fn0(coords[i]).reshape(()) for i in range(int(coords.shape[0]))])
+            return out
 
         return _scalar, 1
 
@@ -404,6 +414,19 @@ def build_multi_cv(
             for p in parts
         ]
         if all(int(p.ndim) == 0 for p in tensors):
+            if coords.dim() == 3 and int(coords.shape[0]) > 1:
+                if not fallback_warned:
+                    fallback_warned.append(True)
+                    logger.warning(
+                        "CVs %s returned scalar values for a batch of %d walkers; "
+                        "evaluating the CV vector one walker at a time.",
+                        [spec_name(s) for s in specs],
+                        int(coords.shape[0]),
+                    )
+                return torch.stack(
+                    [_vector(coords[i]) for i in range(int(coords.shape[0]))],
+                    dim=0,
+                )
             return torch.stack(tensors)
         flats = [p.reshape(-1) for p in tensors]
         widths = {int(p.shape[0]) for p in flats}
@@ -479,11 +502,33 @@ def _prepare_factory_kwargs(
 ) -> dict[str, Any]:
     """Normalize TPS-loop kwargs into :func:`build_multi_cv` factory arguments."""
     kwargs = dict(factory_kwargs)
+    n_atoms_hint = kwargs.pop("n_atoms", None)
+    ref_width: int | None = None
     if reference_coords is not None:
         ref_t = _reference_coords_tensor(reference_coords)
         kwargs["reference_coords"] = ref_t
-        if ca_indices is not None:
-            kwargs["atom_mask"] = _ca_indices_atom_mask(ca_indices, int(ref_t.shape[0]))
+        ref_width = int(ref_t.shape[0])
+    if ca_indices is not None:
+        ca_arr = (
+            ca_indices.detach().cpu().reshape(-1).to(dtype=torch.long)
+            if isinstance(ca_indices, torch.Tensor)
+            else torch.as_tensor(np.asarray(ca_indices, dtype=np.int64), dtype=torch.long).reshape(-1)
+        )
+        min_width = int(ca_arr.max().item()) + 1 if ca_arr.numel() > 0 else 0
+        existing_mask = kwargs.get("atom_mask")
+        existing_width = (
+            int(existing_mask.shape[-1])
+            if isinstance(existing_mask, torch.Tensor) and existing_mask.ndim >= 1
+            else 0
+        )
+        width = max(
+            min_width,
+            ref_width or 0,
+            int(n_atoms_hint) if n_atoms_hint is not None else 0,
+            existing_width,
+        )
+        if width > 0:
+            kwargs["atom_mask"] = _ca_indices_atom_mask(ca_arr, width)
     if topo_npz is not None:
         kwargs["topo_npz"] = Path(topo_npz)
     if all_atom_topology is not None:

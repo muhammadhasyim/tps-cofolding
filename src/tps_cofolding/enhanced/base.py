@@ -65,6 +65,24 @@ class SliceCVBias:
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         self.inner.update(_slice_cv(cv_committed, self.cv_index), mc_step)
 
+    def update_batch(
+        self,
+        cv_batch: torch.Tensor,
+        mc_step: int,
+        *,
+        walker_ids: list[int] | None = None,
+    ) -> None:
+        sliced = cv_batch[:, int(self.cv_index) : int(self.cv_index) + 1]
+        ub = getattr(self.inner, "update_batch", None)
+        if callable(ub):
+            if walker_ids is not None:
+                ub(sliced, mc_step, walker_ids=walker_ids)
+            else:
+                ub(sliced, mc_step)
+            return
+        for row in range(int(sliced.shape[0])):
+            self.inner.update(sliced[row].reshape(()), mc_step)
+
     @property
     def n_kernels(self) -> int:
         return int(getattr(self.inner, "n_kernels", 0))

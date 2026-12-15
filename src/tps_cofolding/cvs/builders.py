@@ -173,17 +173,44 @@ def make_cv_function(
             assert idx is not None
         return (idx.unsqueeze(1) - idx.unsqueeze(0)).abs()
 
+    def _mask_select_1d(x: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
+        if mask is None:
+            return x
+        m = mask[0] if mask.dim() > 1 else mask
+        if int(m.shape[0]) < int(x.shape[0]):
+            x = x[: int(m.shape[0])]
+        elif int(m.shape[0]) > int(x.shape[0]):
+            m = m[: int(x.shape[0])]
+        return x[m.bool()]
+
     def _cv_rmsd(coords: torch.Tensor) -> torch.Tensor:
         assert reference_coords is not None
         from tps_cofolding.cvs.alignment import kabsch_rmsd_aligned_torch  # noqa: PLC0415
 
         mobile = coords.unsqueeze(0) if coords.dim() == 2 else coords
-        ref_b = reference_coords.unsqueeze(0).expand(mobile.shape[0], -1, -1)
+        n_m = int(mobile.shape[1])
+        ref_cur = reference_coords
+        if int(ref_cur.shape[0]) < n_m:
+            mobile = mobile[:, : int(ref_cur.shape[0])]
+            n_m = int(ref_cur.shape[0])
+        elif int(ref_cur.shape[0]) > n_m:
+            ref_cur = ref_cur[:n_m]
+        ref_b = ref_cur.unsqueeze(0).expand(mobile.shape[0], -1, -1)
         mask = atom_mask
-        if mask is not None and mask.dim() == 1:
+        if mask is not None:
+            if mask.dim() > 1:
+                mask = mask[0]
+            if int(mask.shape[0]) < n_m:
+                padded_m = torch.zeros(n_m, dtype=torch.bool, device=mask.device)
+                padded_m[: int(mask.shape[0])] = mask.bool()
+                mask = padded_m
+            elif int(mask.shape[0]) > n_m:
+                mask = mask[:n_m]
             mask = mask.unsqueeze(0).expand(mobile.shape[0], -1)
         rmsd_b = kabsch_rmsd_aligned_torch(mobile, ref_b, mask=mask)
-        return rmsd_b.reshape(()) if rmsd_b.numel() == 1 else rmsd_b[0]
+        if coords.dim() == 2 or int(coords.shape[0]) == 1:
+            return rmsd_b[0].reshape(())
+        return rmsd_b
 
     def _cv_rg(coords: torch.Tensor) -> torch.Tensor:
         return radius_of_gyration_from_coords(coords, atom_mask)
@@ -206,20 +233,14 @@ def make_cv_function(
             if ends is None:
                 return torch.zeros(coords.shape[0], device=coords.device, dtype=coords.dtype)
             return torch.linalg.norm(coords[:, ends[0]] - coords[:, ends[1]], dim=-1)
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
         return torch.linalg.norm(x[0] - x[n - 1])
 
     def _cv_ca_contact_count(coords: torch.Tensor) -> torch.Tensor:
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
@@ -229,10 +250,7 @@ def make_cv_function(
         return upper.sum().to(x.dtype)
 
     def _cv_shape_kappa2(coords: torch.Tensor) -> torch.Tensor:
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
@@ -246,10 +264,7 @@ def make_cv_function(
         return torch.where(t < 1e-12, torch.zeros((), device=x.device, dtype=x.dtype), k2c)
 
     def _cv_shape_acylindricity(coords: torch.Tensor) -> torch.Tensor:
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
@@ -259,10 +274,7 @@ def make_cv_function(
         return w[1] - w[2]
 
     def _cv_contact_order(coords: torch.Tensor) -> torch.Tensor:
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
@@ -279,10 +291,7 @@ def make_cv_function(
         )
 
     def _cv_clash_count(coords: torch.Tensor) -> torch.Tensor:
-        x = coords[0] if coords.dim() == 3 else coords
-        if atom_mask is not None:
-            m = atom_mask[0] if atom_mask.dim() > 1 else atom_mask
-            x = x[m.bool()]
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         n = x.shape[0]
         if n < 2:
             return torch.zeros((), device=x.device, dtype=x.dtype)
@@ -323,10 +332,11 @@ def make_cv_function(
                 "Provide --reference-pdb or ensure the initial trajectory "
                 "snapshot has valid coordinates."
             )
-        x = coords[0] if coords.dim() == 3 else coords
+        x = _mask_select_1d(coords[0] if coords.dim() == 3 else coords, atom_mask)
         ref = _lddt_ref.to(device=x.device, dtype=x.dtype)
         if ref.dim() == 3:
             ref = ref[0]
+        ref = _mask_select_1d(ref, atom_mask)
         inclusion_radius = 15.0
         thresholds = (0.5, 1.0, 2.0, 4.0)
         n = x.shape[0]

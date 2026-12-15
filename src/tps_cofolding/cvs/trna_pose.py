@@ -97,7 +97,8 @@ class TrnaPoseEvaluator:
     def cached(self, coords: torch.Tensor, names: Sequence[str]) -> dict[str, torch.Tensor]:
         from tps_cofolding.cvs.crystal_pose import _same_coordinates  # noqa: PLC0415
 
-        key = (coords.data_ptr(), coords._version, tuple(coords.shape), coords.dtype,
+        ver = None if coords.is_inference() else coords._version
+        key = (coords.data_ptr(), ver, tuple(coords.shape), coords.dtype,
                str(coords.device), coords.requires_grad, tuple(names))
         if coords.requires_grad:
             return self.evaluate(coords, need=names)

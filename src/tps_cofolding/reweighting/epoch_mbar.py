@@ -230,7 +230,15 @@ def replay_journal(
             banks[step] = bank.snapshot()
         if check:
             replayed = (bank.batch_evaluate(cv) / kbt).detach().cpu().numpy()
-            recorded = np.asarray([records[i].explore_bias_kbt for i in idx], dtype=np.float64)
+            recorded = np.asarray(
+                [
+                    records[i].kernel_bias_kbt
+                    if records[i].kernel_bias_kbt is not None
+                    else records[i].explore_bias_kbt
+                    for i in idx
+                ],
+                dtype=np.float64,
+            )
             err = float(np.max(np.abs(replayed - recorded)))
             n_checked += len(idx)
             if worst is None or err > max_err:
@@ -589,3 +597,64 @@ def live_bank_from_state_pt(state_pt: Path | str, *, group: int = 0) -> TorchOPE
         record = graph.nodes.get(current)
         current = None if record is None else record.inner_id
     raise RuntimeError(f"no TorchOPESBias for group {group} in {state_pt}")
+
+
+def static_bias_terms_kbt_from_state_pt(
+    state_pt: Path | str,
+    cv: np.ndarray,
+    *,
+    group: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(walls_kbt, aux_kbt)`` for static walls and umbrella restraints in ``state.pt``."""
+    from tps_cofolding.enhanced.restraints import CompositeBias, HarmonicUmbrellaBias
+    from tps_cofolding.io.checkpoint.bias_graph import (
+        group_of_replica_from_bias_graph,
+        restore_bias_graph_checkpoint,
+    )
+    from tps_cofolding.io.checkpoint.payload import load_bias_graph_from_checkpoint_payload
+
+    arr = np.asarray(cv, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr.reshape(-1, 1)
+    n = arr.shape[0]
+    walls_kbt = np.zeros(n, dtype=np.float64)
+    aux_kbt = np.zeros(n, dtype=np.float64)
+    state_path = Path(state_pt)
+    if not state_path.is_file():
+        return walls_kbt, aux_kbt
+    payload = torch.load(state_path, map_location="cpu", weights_only=True, mmap=True)
+    graph, _, _ = load_bias_graph_from_checkpoint_payload(payload)
+    del payload
+    has_wall_or_umb = any(
+        rec.node_type in {"CompositeBias", "HarmonicUmbrellaBias"}
+        for rec in graph.nodes.values()
+    )
+    if not has_wall_or_umb:
+        return walls_kbt, aux_kbt
+    built = restore_bias_graph_checkpoint(graph, device="cpu")
+    sharing = group_of_replica_from_bias_graph(graph)
+    slot0 = next((slot for slot, gid in sharing.items() if gid == int(group)), None)
+    if slot0 is None:
+        return walls_kbt, aux_kbt
+    pts = torch.as_tensor(arr, dtype=torch.float64)
+    current = graph.replica_slots[slot0].get("explore")
+    seen: set[str] = set()
+    while current is not None and str(current) not in seen:
+        current = str(current)
+        seen.add(current)
+        obj = built[current]
+        if isinstance(obj, CompositeBias) and obj.walls:
+            for wall in obj.walls:
+                kbt_w = float(getattr(wall, "kbt", 1.0) or 1.0)
+                for row_i in range(n):
+                    walls_kbt[row_i] += float(wall.evaluate(pts[row_i])) / kbt_w
+        record = graph.nodes.get(current)
+        current = None if record is None else record.inner_id
+    for aux_id in graph.replica_slots[slot0].get("aux") or ():
+        aux_obj = built.get(str(aux_id))
+        inner_aux = getattr(aux_obj, "inner", aux_obj)
+        if isinstance(inner_aux, HarmonicUmbrellaBias) and hasattr(aux_obj, "evaluate"):
+            kbt_a = float(getattr(aux_obj, "kbt", 1.0) or 1.0)
+            for row_i in range(n):
+                aux_kbt[row_i] += float(aux_obj.evaluate(pts[row_i])) / kbt_a
+    return walls_kbt, aux_kbt

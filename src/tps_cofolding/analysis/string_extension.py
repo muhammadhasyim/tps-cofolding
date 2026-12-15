@@ -60,10 +60,12 @@ def mark_levels(
     """
     u = surface.bin_coordinates(mark_xy)
     i, j = int(np.digitize(anchor_xy[0], surface.xe) - 1), int(np.digitize(anchor_xy[1], surface.ye) - 1)
+    i0, j0 = max(0, i - 2), max(0, j - 2)
     own, anchored = {}, {}
     for name, fld in fields.items():
         own[name] = fld.f(u)
-        anchored[name] = float(own[name] - np.nanmin(fld.F[i - 2:i + 3, j - 2:j + 3]) + anchor_level)
+        i1, j1 = min(fld.F.shape[0], i + 3), min(fld.F.shape[1], j + 3)
+        anchored[name] = float(own[name] - np.nanmin(fld.F[i0:i1, j0:j1]) + anchor_level)
     return own, anchored
 
 

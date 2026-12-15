@@ -62,6 +62,8 @@ def _cv_batch(
     evaluates mini-batches of size ``min(16, R)``, halving on further OOM
     down to per-walker ``(1, N, 3)`` slices.
     """
+    if terminals.ndim == 2:
+        terminals = terminals.unsqueeze(0)
     n_walkers = int(terminals.shape[0])
     try:
         raw = cv_fn(terminals)
@@ -70,6 +72,8 @@ def _cv_batch(
         # Defense in depth: a CV that cannot hold the full walker batch
         # (e.g. confidence OOM) should not take down the run. Retry in
         # shrinking mini-batches before the serial per-walker path.
+        if n_walkers <= 1:
+            raise
         logger.warning(
             "_cv_batch: batched cv_fn(terminals) raised; falling back to "
             "chunked evaluation",
@@ -82,6 +86,8 @@ def _cv_batch(
             terminals,
             chunk_size=min(16, n_walkers),
         )
+    if n_walkers == 1:
+        return batched.reshape(1, -1)
     if batched.ndim >= 1 and int(batched.shape[0]) == n_walkers:
         return batched.reshape(n_walkers, -1)
     return _cv_batch_chunked(

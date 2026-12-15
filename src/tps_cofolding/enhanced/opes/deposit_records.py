@@ -149,7 +149,19 @@ def append_deposit_records(
     if height_scales is not None:
         scales_list = height_scales.detach().to(dtype=torch.float64).cpu().reshape(-1).tolist()
     cv_tuples = [_cv_tuple(getattr(rep, "cv_committed", None), ndim=ndim) for rep in kept]
+    from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
+
+    has_walls_or_aux = any(
+        (getattr(rep, "explore_bias", None) is not None and _has_static_funnel_walls(rep.explore_bias))
+        or bool(getattr(rep, "auxiliary_biases", ()))
+        for rep in kept
+    )
     explore_bias_kbt_values = _explore_bias_kbt_batch(kept, leading_ndim=leading_ndim, inner=inner)
+    kernel_bias_kbt_values = (
+        _kernel_only_bias_kbt_batch(kept, leading_ndim=leading_ndim, inner=inner)
+        if has_walls_or_aux
+        else explore_bias_kbt_values
+    )
     for i, rep in enumerate(kept):
         slot = int(slots[i]) if slots is not None and i < len(slots) else i
         group = getattr(rep, "group_idx", None)
@@ -201,7 +213,7 @@ def append_deposit_records(
                 height_scale_live=height,
                 log_path_weight=log_w,
                 deposit_weight_branch=deposit_weight_branch,
-                kernel_bias_kbt=float(explore_bias_kbt_values[i]),
+                kernel_bias_kbt=float(kernel_bias_kbt_values[i]),
                 multithermal_bias_kbt=mt_kbt,
                 source="raw",
             ),
@@ -255,9 +267,75 @@ def _explore_bias_kbt(rep: Any, *, leading_ndim: int | None) -> float:
     ):
         cv = committed.reshape(-1)[: int(leading_ndim)]
     try:
-        return float(evaluate_bias_kbt(explore, cv, mc_step=0))
+        total = float(evaluate_bias_kbt(explore, cv, mc_step=0))
     except (TypeError, ValueError, RuntimeError):
-        return 0.0
+        total = 0.0
+    for aux in getattr(rep, "auxiliary_biases", ()) or ():
+        if hasattr(aux, "evaluate"):
+            try:
+                v = float(aux.evaluate(committed))
+                kbt_aux = float(getattr(aux, "kbt", getattr(explore, "kbt", 1.0)) or 1.0)
+                if kbt_aux > 0.0:
+                    total += v / kbt_aux
+            except (TypeError, ValueError, RuntimeError):
+                pass
+    return total
+
+
+def _kernel_only_bias_kbt_batch(
+    kept: Sequence[Any],
+    *,
+    leading_ndim: int | None,
+    inner: Any,
+) -> list[float]:
+    """Evaluate bare OPES kernel bank ``inner`` on leading CVs without walls or auxiliary biases."""
+    n = len(kept)
+    if inner is None:
+        return [0.0] * n
+    rows: list[np.ndarray | None] = [None] * n
+    valid = [False] * n
+    for i, rep in enumerate(kept):
+        committed = getattr(rep, "cv_committed", None)
+        if committed is None:
+            continue
+        cv = committed
+        if isinstance(committed, torch.Tensor) and leading_ndim is not None:
+            cv = committed.reshape(-1)[: int(leading_ndim)]
+        arr = (
+            cv.detach().cpu().reshape(-1).to(dtype=torch.float64).numpy()
+            if isinstance(cv, torch.Tensor)
+            else np.asarray(cv, dtype=np.float64).reshape(-1)
+        )
+        if leading_ndim is not None:
+            arr = arr[: int(leading_ndim)]
+        rows[i] = arr
+        valid[i] = True
+    if not any(valid):
+        return [0.0] * n
+    widths = {row.shape[0] for row, ok in zip(rows, valid, strict=True) if ok}
+    if len(widths) != 1:
+        out: list[float] = []
+        for rep in kept:
+            committed = getattr(rep, "cv_committed", None)
+            if committed is None:
+                out.append(0.0)
+                continue
+            cv = committed.reshape(-1)[: int(leading_ndim)] if (isinstance(committed, torch.Tensor) and leading_ndim is not None) else committed
+            try:
+                out.append(float(evaluate_bias_kbt(inner, cv, mc_step=0)))
+            except (TypeError, ValueError, RuntimeError):
+                out.append(0.0)
+        return out
+    width = widths.pop()
+    cv_arr = np.zeros((n, width), dtype=np.float64)
+    for i, row in enumerate(rows):
+        if valid[i] and row is not None:
+            cv_arr[i] = row
+    try:
+        values = evaluate_bias_kbt_batch(inner, cv_arr)
+    except (TypeError, ValueError, RuntimeError):
+        return [0.0] * n
+    return [float(values[i]) if valid[i] else 0.0 for i in range(n)]
 
 
 def _explore_bias_kbt_batch(
@@ -270,6 +348,9 @@ def _explore_bias_kbt_batch(
     from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
 
     n = len(kept)
+    has_aux = any(bool(getattr(rep, "auxiliary_biases", ())) for rep in kept)
+    if has_aux:
+        return [_explore_bias_kbt(rep, leading_ndim=leading_ndim) for rep in kept]
     has_walls = any(
         getattr(rep, "explore_bias", None) is not None
         and _has_static_funnel_walls(rep.explore_bias)

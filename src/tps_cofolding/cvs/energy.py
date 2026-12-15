@@ -499,8 +499,8 @@ class AmaroEvaluator:
 
     def _grad(self, pos_flat: torch.Tensor, n_walkers: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Energy and its gradient (kJ/mol, kJ/mol/Å), first-order graph only."""
-        pos = pos_flat.detach().requires_grad_(True)
-        with torch.enable_grad():
+        with torch.inference_mode(False), torch.enable_grad():
+            pos = pos_flat.detach().clone().requires_grad_(True)
             u = self._model_energy(pos, n_walkers)
             (g,) = torch.autograd.grad(u.sum(), pos)
         return u.detach(), g.detach()
@@ -615,8 +615,9 @@ class AmaroEvaluator:
         key (storage, version counter, shape) makes the second and third calls
         free while any in-place edit or new batch recomputes.
         """
+        ver = None if coords.is_inference() else coords._version
         key = (
-            coords.data_ptr(), coords._version, tuple(coords.shape),
+            coords.data_ptr(), ver, tuple(coords.shape),
             coords.dtype, str(coords.device), tuple(names),
         )
         hit = (

@@ -394,11 +394,39 @@ class CVDump:
         return rows_as_arrays(self.rows, self.cv_names)
 
 
+def _fallback_replica0_samples_from_state(dump_path: Path) -> list[dict[str, Any]]:
+    """Recover ``replica0_samples`` from ``state.pt`` for 1-walker ``replica0_cv_dump.json`` runs."""
+    import torch
+
+    candidates = [dump_path.parent / "rank_000" / "state.pt"]
+    try:
+        candidates.append(newest_state(dump_path.parent))
+    except FileNotFoundError:
+        pass
+    for state_pt in candidates:
+        if not state_pt.is_file():
+            continue
+        payload = torch.load(state_pt, map_location="cpu", weights_only=True)
+        raw = payload.get("all_replica_samples") or payload.get("replica0_samples") or []
+        out: list[dict[str, Any]] = []
+        for entry in raw:
+            if isinstance(entry, dict):
+                row = dict(entry)
+                row.setdefault("replica_idx", 0)
+                out.append(row)
+        if out:
+            return out
+    return []
+
+
 def read_cv_dump(path: Path | str) -> CVDump:
     """Read a CV dump (``all_replicas_cv_dump.json`` or ``replica0_cv_dump.json``)."""
     path = Path(path)
     data = json.loads(path.read_text(encoding="utf-8"))
-    rows = filter_replica_samples(data.pop("samples", None) or [])
+    raw_samples = data.pop("samples", None)
+    if not raw_samples and path.name == REPLICA0_DUMP:
+        raw_samples = _fallback_replica0_samples_from_state(path)
+    rows = filter_replica_samples(raw_samples or [])
     mode = data.get("tempering_mode")
     return CVDump(
         path=path,

@@ -90,6 +90,15 @@ def build_study_cv_fn_with_context(
                     "chignolin reference_coords atom count mismatch: "
                     f"ref={reference_coords.shape[0]} atom_keys={len(atom_keys)}",
                 )
+        n_live_chig = _live_atom_count(kernel_context) or len(atom_keys)
+        if reference_coords is not None and int(reference_coords.shape[0]) < n_live_chig:
+            padded_ref = np.zeros((n_live_chig, 3), dtype=np.float64)
+            padded_ref[: int(reference_coords.shape[0])] = reference_coords
+            reference_coords = padded_ref
+        session_mask_chig = _session_real_atom_mask(session, n_live=n_live_chig)
+        extra_chig_kwargs: dict[str, Any] = {"n_atoms": n_live_chig}
+        if ca_indices is None and session_mask_chig is not None:
+            extra_chig_kwargs["atom_mask"] = session_mask_chig
         prebuilt = _session_cv_factory_kwargs(
             session,
             [str(n) for n in cv_names],
@@ -106,6 +115,7 @@ def build_study_cv_fn_with_context(
             cv_names=cv_names,
             reference_coords=reference_coords,
             ca_indices=ca_indices,
+            **extra_chig_kwargs,
             **prebuilt,
         )
         return cv_fn
@@ -212,6 +222,10 @@ def build_study_cv_fn_with_context(
     if session is not None:
         bundle = getattr(session, "bundle", session)
         all_atom_topology = getattr(bundle, "all_atom_topology", None)
+    session_atom_mask = _session_real_atom_mask(session, n_live=n_live)
+    mask_kwargs: dict[str, Any] = {}
+    if session_atom_mask is not None:
+        mask_kwargs["atom_mask"] = session_atom_mask
     pocket_plddt_kwargs = _pocket_plddt_factory_kwargs(session, name_list)
     session_cv_kwargs = _session_cv_factory_kwargs(
         session,
@@ -229,12 +243,37 @@ def build_study_cv_fn_with_context(
         reference_states=reference_states or None,
         reference_state_atom_indices=reference_atom_indices,
         reference_state_selections=reference_state_selections,
+        **mask_kwargs,
         **funnel_kwargs,
         **domain_kwargs,
         **pocket_plddt_kwargs,
         **session_cv_kwargs,
     )
     return cv_fn
+
+
+def _session_real_atom_mask(session: Any | None, *, n_live: int | None) -> torch.Tensor | None:
+    """Extract 1-D real-atom mask from a Boltz session so 32-padded window slots are excluded."""
+    if session is None:
+        return None
+    bundle = getattr(session, "bundle", session)
+    raw = getattr(bundle, "atom_mask", None)
+    if raw is None:
+        core = getattr(bundle, "core", None)
+        raw = getattr(core, "atom_mask", None) if core is not None else None
+    if raw is None:
+        return None
+    mask = torch.as_tensor(raw).detach().cpu()
+    if mask.ndim >= 2:
+        mask = mask[0]
+    mask = (mask.reshape(-1) > 0.5).to(dtype=torch.bool)
+    if n_live is not None and int(mask.numel()) != int(n_live):
+        if int(mask.numel()) < int(n_live):
+            padded = torch.zeros(int(n_live), dtype=torch.bool)
+            padded[: int(mask.numel())] = mask
+            return padded
+        return mask[: int(n_live)]
+    return mask
 
 
 def domain_atom_indices_from_keys(
