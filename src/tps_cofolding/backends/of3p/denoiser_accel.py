@@ -66,32 +66,39 @@ _DTYPES: dict[str, torch.dtype] = {
 _MATMUL_PRECISIONS = frozenset({"highest", "high"})
 
 
-def _build_compile_batch_buckets(pad: int, n_buckets: int) -> tuple[int, ...]:
-    """Halving ladder of static compile shapes up to ``pad``.
+def _build_compile_batch_buckets(
+    pad: int,
+    n_buckets: int,
+    *,
+    spacing: str = "halving",
+) -> tuple[int, ...]:
+    """Static compile-shape ladder up to ``pad`` (``'halving'`` or ``'linear'``).
 
     Identical to
     :meth:`~tps_cofolding.backends.boltz.gpu_core.BoltzSamplerCore._build_compile_batch_buckets`
     so the two backends pad to the same shapes for the same walker count.
-
-    Parameters
-    ----------
-    pad :
-        Largest static batch shape, in samples.
-    n_buckets :
-        Number of distinct shapes to allow. Each additional bucket halves the
-        previous one, trading one more Dynamo compile for less wasted compute
-        on small batches.
     """
     if n_buckets < 1:
         raise ValueError(f"compile_batch_buckets must be >= 1; got {n_buckets}")
     if pad < 1:
         raise ValueError(f"compile_batch_pad must be >= 1; got {pad}")
-    sizes: list[int] = [pad]
-    size = pad
-    for _ in range(n_buckets - 1):
-        size = max(1, -(-size // 2))
-        sizes.append(size)
-    return tuple(sorted(set(sizes)))
+    mode = str(spacing or "halving").strip().lower()
+    if mode == "halving":
+        sizes: list[int] = [pad]
+        size = pad
+        for _ in range(n_buckets - 1):
+            size = max(1, -(-size // 2))
+            sizes.append(size)
+        return tuple(sorted(set(sizes)))
+    if mode == "linear":
+        return tuple(
+            sorted(
+                set(max(1, -(-(pad * i) // n_buckets)) for i in range(1, n_buckets + 1)),
+            )
+        )
+    raise ValueError(
+        f"compile_batch_bucket_spacing must be 'halving' or 'linear'; got {spacing!r}",
+    )
 
 
 def _resolve_dtype(raw: Any) -> torch.dtype | None:
@@ -189,8 +196,11 @@ class OF3pAccelConfig:
             )
         resolved: tuple[int, ...] = ()
         if self.compile_batch_pad is not None:
+            spacing = os.environ.get("TPS_COMPILE_BATCH_BUCKET_SPACING", "").strip() or "halving"
             resolved = _build_compile_batch_buckets(
-                int(self.compile_batch_pad), int(self.compile_batch_buckets),
+                int(self.compile_batch_pad),
+                int(self.compile_batch_buckets),
+                spacing=spacing,
             )
         object.__setattr__(self, "buckets", resolved)
 

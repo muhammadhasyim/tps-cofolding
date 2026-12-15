@@ -308,12 +308,11 @@ def _write_step_stat(
     val: Any,
 ) -> None:
     """Write a scalar or ``(b,)`` stat into ``buf[step_off, c0:c1]``."""
+    if c1 <= c0:
+        return
     if isinstance(val, torch.Tensor):
         v = val.detach().to(device=buf.device, dtype=buf.dtype).reshape(-1)
-        if v.numel() == 1:
-            buf[step_off, c0:c1].fill_(v.item())
-        else:
-            buf[step_off, c0:c1] = v
+        buf[step_off, c0:c1] = v
     else:
         buf[step_off, c0:c1].fill_(float(val))
 

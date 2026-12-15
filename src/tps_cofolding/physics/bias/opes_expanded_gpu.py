@@ -327,6 +327,22 @@ class TorchOPESExpanded:
         exponent = torch.clamp(exponent, -_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
         return torch.exp(exponent)
 
+    def compute_acceptance_factor_batch(
+        self,
+        energies_old: torch.Tensor,
+        energies_new: torch.Tensor,
+    ) -> torch.Tensor:
+        """Vectorized :meth:`compute_acceptance_factor` over ``(P,)`` energies."""
+        u_old = torch.as_tensor(energies_old).reshape(-1).to(device=self.device, dtype=self.dtype)
+        if not self.initialized:
+            return torch.ones_like(u_old)
+        u_new = torch.as_tensor(energies_new).reshape(-1).to(device=self.device, dtype=self.dtype)
+        v_old = self.evaluate_batch(u_old)
+        v_new = self.evaluate_batch(u_new)
+        exponent = -(v_new - v_old) / self.kbt
+        exponent = torch.clamp(exponent, -_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
+        return torch.exp(exponent)
+
     def _aggregate_observations(self, obs: list[float]) -> tuple[list[float], int]:
         num_walkers = 1
         if self.mpi_comm is None:
@@ -370,23 +386,15 @@ class TorchOPESExpanded:
         for t in range(1, len(obs)):
             u_t = float(obs[t])
             ecv = self.der_ecv * u_t
-            for i in range(self.delta_f_size):
-                expansion = float(ecv[i].item())
-                diff_i = (
-                    -expansion
-                    + float(self.delta_f[i].item()) / self.kbt
-                    - math.log(float(t))
-                )
-                if diff_i > 0.0:
-                    self.delta_f[i] -= self.kbt * (
-                        diff_i
-                        + math.log1p(math.exp(-diff_i))
-                        + math.log1p(-1.0 / (1.0 + t))
-                    )
-                else:
-                    self.delta_f[i] -= self.kbt * (
-                        math.log1p(math.exp(diff_i)) + math.log1p(-1.0 / (1.0 + t))
-                    )
+            diff = -ecv + self.delta_f / self.kbt - math.log(float(t))
+            softplus = torch.where(
+                diff > 0.0,
+                diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
+                torch.log1p(torch.exp(diff.clamp(max=0.0))),
+            )
+            self.delta_f = self.delta_f - self.kbt * (
+                softplus + math.log1p(-1.0 / (1.0 + t))
+            )
 
         self._obs_energies.clear()
         self._obs_counter = 0
@@ -395,24 +403,24 @@ class TorchOPESExpanded:
     def _update_delta_f(self, bias: float, ecv: torch.Tensor) -> None:
         self.counter += 1
         t = float(self.counter)
-        arg = (bias - self.rct) / self.kbt - math.log(max(t - 1.0, 1.0))
+        log_t_minus_1 = math.log(max(t - 1.0, 1.0))
+        arg = (bias - self.rct) / self.kbt - log_t_minus_1
         if arg > 0.0:
             increment = self.kbt * (arg + math.log1p(math.exp(-arg)))
         else:
             increment = self.kbt * math.log1p(math.exp(arg))
 
-        for i in range(self.delta_f_size):
-            diff_i = (
-                -float(ecv[i].item())
-                + (bias - self.rct + float(self.delta_f[i].item())) / self.kbt
-                - math.log(max(t - 1.0, 1.0))
-            )
-            if diff_i > 0.0:
-                self.delta_f[i] += increment - self.kbt * (
-                    diff_i + math.log1p(math.exp(-diff_i))
-                )
-            else:
-                self.delta_f[i] += increment - self.kbt * math.log1p(math.exp(diff_i))
+        diff = (
+            -ecv
+            + (bias - self.rct + self.delta_f) / self.kbt
+            - log_t_minus_1
+        )
+        softplus = torch.where(
+            diff > 0.0,
+            diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
+            torch.log1p(torch.exp(diff.clamp(max=0.0))),
+        )
+        self.delta_f = self.delta_f + (increment - self.kbt * softplus)
 
         self.rct += increment + self.kbt * math.log1p(-1.0 / t)
 

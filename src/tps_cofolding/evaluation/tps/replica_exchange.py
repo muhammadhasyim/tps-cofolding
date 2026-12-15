@@ -1182,23 +1182,52 @@ def _replica_path_device(replicas: Sequence[ReplicaState]) -> torch.device:
     return replicas[0].path.trajectory.device
 
 
+def _path_stat_sum_vectors_from_paths(
+    paths: Sequence[TPSPath],
+    *,
+    device: torch.device | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Stack path ``(E, L, Q, D)`` sums as ``(N,)`` tensors on device."""
+    if not paths:
+        dev = device if device is not None else torch.device("cpu")
+        empty = torch.zeros(0, dtype=torch.float64, device=dev)
+        return empty, empty, empty, empty
+    if device is not None:
+        dev = device
+    else:
+        traj = getattr(paths[0], "trajectory", None)
+        dev = traj.device if isinstance(traj, torch.Tensor) else torch.device("cpu")
+    zero4 = torch.zeros(4, dtype=torch.float64, device=dev)
+    rows: list[torch.Tensor] = []
+    for path in paths:
+        stat_fn = getattr(path, "stat_sum_tensors", None)
+        if callable(stat_fn):
+            sums = stat_fn()
+            if sums is None:
+                rows.append(zero4)
+            else:
+                rows.append(torch.stack(list(sums)).to(device=dev, dtype=torch.float64))
+        else:
+            s = _path_stat_sums(path)
+            rows.append(
+                torch.tensor(
+                    [s.eps_quadratic, s.linear, s.quadratic, s.noise_dof],
+                    dtype=torch.float64,
+                    device=dev,
+                ),
+            )
+    stacked = torch.stack(rows, dim=0)
+    return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
+
+
 def _path_stat_sum_vectors(
     replicas: Sequence[ReplicaState],
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Stack path ``(E, L, Q, D)`` sums as ``(R,)`` tensors on the path device."""
-    device = _replica_path_device(replicas)
-    if not replicas:
-        empty = torch.zeros(0, dtype=torch.float64, device=device)
-        return empty, empty, empty, empty
-    rows: list[torch.Tensor] = []
-    for replica in replicas:
-        sums = replica.path.stat_sum_tensors()
-        if sums is None:
-            rows.append(torch.zeros(4, dtype=torch.float64, device=device))
-        else:
-            rows.append(torch.stack(list(sums)))
-    stacked = torch.stack(rows, dim=0)
-    return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
+    return _path_stat_sum_vectors_from_paths(
+        [rep.path for rep in replicas],
+        device=_replica_path_device(replicas),
+    )
 
 
 def _tempering_swap_log_accepts(
@@ -1380,12 +1409,74 @@ def _bias_swap_log_accepts(
         is not None
         for rep in replicas
     ):
+        has_aux = any(rep.auxiliary_biases for rep in replicas)
+        if not has_aux and evaluate_fn is None:
+            eps_v, lin_v, quad_v, dof_v = _path_stat_sum_vectors(replicas)
+            # Collect every (bias, slot) evaluation needed across all pairs:
+            # 4 slots per pair: (left_bias, a), (left_bias, b), (right_bias, a), (right_bias, b).
+            n_pairs = len(pairs)
+            u_ll = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_lr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_rl = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_rr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            targets = (u_ll, u_lr, u_rl, u_rr)
+            # Group requests by id(bias): (bias_obj, list[(target_idx, pair_idx, slot_idx)])
+            req_buckets: dict[int, tuple[Any, list[tuple[int, int, int]]]] = {}
+            for p_idx, (a, b) in enumerate(pairs):
+                lb = explore_bias if explore_bias is not None else replicas[a].explore_bias
+                rb = explore_bias if explore_bias is not None else replicas[b].explore_bias
+                if lb is not None:
+                    req_buckets.setdefault(id(lb), (lb, []))[1].extend(
+                        ((0, p_idx, int(a)), (1, p_idx, int(b))),
+                    )
+                if rb is not None:
+                    req_buckets.setdefault(id(rb), (rb, []))[1].extend(
+                        ((2, p_idx, int(a)), (3, p_idx, int(b))),
+                    )
+            for bias_obj, reqs in req_buckets.values():
+                slot_idx = torch.tensor(
+                    [s for _, _, s in reqs], dtype=torch.long, device=cvs_batch.device,
+                )
+                comp = as_composite_oneopes_bias(bias_obj)
+                if comp is not None:
+                    s_sum = slot_idx.to(device=eps_v.device)
+                    vals = comp.evaluate_batch_from_sum_tensors(
+                        cvs_batch.index_select(0, slot_idx),
+                        eps_v.index_select(0, s_sum),
+                        lin_v.index_select(0, s_sum),
+                        quad_v.index_select(0, s_sum),
+                        dof_v.index_select(0, s_sum),
+                    ).to(device=cvs_batch.device, dtype=torch.float64)
+                else:
+                    vals = _bias_value_tensor(
+                        bias_obj,
+                        cvs_batch.index_select(0, slot_idx),
+                        evaluate_fn=None,
+                        leading_ndim=leading_ndim,
+                    ).to(device=cvs_batch.device, dtype=torch.float64)
+                for t_idx in range(4):
+                    sel = [i for i, (ti, _, _) in enumerate(reqs) if ti == t_idx]
+                    if not sel:
+                        continue
+                    dst = torch.tensor(
+                        [reqs[i][1] for i in sel], dtype=torch.long, device=cvs_batch.device,
+                    )
+                    src = torch.tensor(sel, dtype=torch.long, device=cvs_batch.device)
+                    targets[t_idx].index_copy_(0, dst, vals.index_select(0, src))
+            kbt_c = torch.tensor(
+                [float(replicas[int(a)].config.kbt) for a, _ in pairs],
+                dtype=torch.float64,
+                device=cvs_batch.device,
+            )
+            return (-u_lr + u_ll - u_rl + u_rr) / kbt_c
+
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas])
         values: list[torch.Tensor] = []
         for a, b in pairs:
             left = replicas[a]
             right = replicas[b]
-            sums_l = _path_stat_sums(left.path)
-            sums_r = _path_stat_sums(right.path)
+            sums_l = all_sums[a]
+            sums_r = all_sums[b]
             u_ll = _as_bias_value_tensor(
                 _replica_total_bias_from_cv(
                     left, cvs_batch[a], evaluate_fn=evaluate_fn,
@@ -1465,6 +1556,56 @@ def _bias_swap_log_accepts(
             * (v[left_idx] - v[right_idx])
             / kbt
         )
+
+    if not has_aux and evaluate_fn is None:
+        n_pairs = len(pairs)
+        u_ll = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_lr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_rl = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_rr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        targets = (u_ll, u_lr, u_rl, u_rr)
+        req_buckets_plain: dict[int, tuple[Any, list[tuple[int, int, int, float]]]] = {}
+        for p_idx, (a, b) in enumerate(pairs):
+            lb = explore_bias if explore_bias is not None else replicas[a].explore_bias
+            rb = explore_bias if explore_bias is not None else replicas[b].explore_bias
+            l_in = _unwrap_explore(lb)
+            r_in = _unwrap_explore(rb)
+            if l_in is not None:
+                ls = _explore_scale(lb)
+                req_buckets_plain.setdefault(id(l_in), (l_in, []))[1].extend(
+                    ((0, p_idx, int(a), ls), (1, p_idx, int(b), ls)),
+                )
+            if r_in is not None:
+                rs = _explore_scale(rb)
+                req_buckets_plain.setdefault(id(r_in), (r_in, []))[1].extend(
+                    ((2, p_idx, int(a), rs), (3, p_idx, int(b), rs)),
+                )
+        for inner_obj, reqs in req_buckets_plain.values():
+            slot_idx = torch.tensor(
+                [s for _, _, s, _ in reqs], dtype=torch.long, device=cvs_batch.device,
+            )
+            scales_t = torch.tensor(
+                [sc for _, _, _, sc in reqs], dtype=torch.float64, device=cvs_batch.device,
+            )
+            vals = (
+                _bias_value_tensor(
+                    inner_obj,
+                    cvs_batch.index_select(0, slot_idx),
+                    evaluate_fn=None,
+                    leading_ndim=leading_ndim,
+                ).to(device=cvs_batch.device, dtype=torch.float64)
+                * scales_t
+            )
+            for t_idx in range(4):
+                sel = [i for i, (ti, _, _, _) in enumerate(reqs) if ti == t_idx]
+                if not sel:
+                    continue
+                dst = torch.tensor(
+                    [reqs[i][1] for i in sel], dtype=torch.long, device=cvs_batch.device,
+                )
+                src = torch.tensor(sel, dtype=torch.long, device=cvs_batch.device)
+                targets[t_idx].index_copy_(0, dst, vals.index_select(0, src))
+        return (-u_lr + u_ll - u_rl + u_rr) / kbt
 
     values: list[torch.Tensor] = []
     for a, b in pairs:
@@ -1914,6 +2055,45 @@ def _replica_accept_factors(
             else:
                 return (batch_fn(old_b, new_b) ** scales).to(dtype=torch.float64)
 
+    # Multi-group / per_group fast path: group rows by unique bias instance so
+    # each rung's walkers get one batched kernel evaluation instead of one call per walker.
+    if r > 1:
+        from tps_cofolding.physics.bias.walls import CompositeBias
+
+        group_buckets: dict[int, tuple[Any, list[int]]] = {}
+        can_bucket = True
+        for i, bias in enumerate(shooting_biases):
+            if bias is None:
+                continue
+            inner = _unwrap_explore(bias)
+            bfn = getattr(inner, "compute_acceptance_factor_batch", None)
+            if inner is None or not callable(bfn) or isinstance(inner, CompositeBias):
+                can_bucket = False
+                break
+            group_buckets.setdefault(id(inner), (inner, []))[1].append(i)
+        if can_bucket and group_buckets:
+            out_factors = torch.ones(r, dtype=torch.float64, device=device)
+            for inner, rows in group_buckets.values():
+                idx = torch.as_tensor(rows, dtype=torch.long, device=device)
+                old_g = cv_old.index_select(0, idx)
+                new_g = cv_new.index_select(0, idx)
+                if not _bias_uses_full_cv(shooting_biases[rows[0]]) and leading_ndim is not None:
+                    old_g = old_g[..., : int(leading_ndim)]
+                    new_g = new_g[..., : int(leading_ndim)]
+                scales_g = torch.tensor(
+                    [_explore_scale(shooting_biases[i]) for i in rows],
+                    dtype=torch.float64,
+                    device=device,
+                )
+                f_g = (
+                    inner.compute_acceptance_factor_batch(old_g, new_g).to(
+                        device=device, dtype=torch.float64,
+                    )
+                    ** scales_g
+                )
+                out_factors.index_copy_(0, idx, f_g)
+            return out_factors
+
     factors: list[torch.Tensor] = []
     for i in range(r):
         bias = shooting_biases[i]
@@ -1927,6 +2107,29 @@ def _replica_accept_factors(
             factor = torch.as_tensor(factor, dtype=torch.float64, device=device)
         factors.append(factor.reshape(()).to(dtype=torch.float64, device=device))
     return torch.stack(factors)
+
+
+def _path_stat_sums_batch(paths: Sequence[TPSPath]) -> list[Any]:
+    """Path-summed ``(E, L, Q, D)`` for all ``paths`` in one GPU-to-CPU transfer."""
+    from tps_cofolding.physics.tilt import PathStatSums
+
+    if not paths:
+        return []
+    if not any(callable(getattr(path, "stat_sum_tensors", None)) for path in paths):
+        return [_path_stat_sums(path) for path in paths]
+    eps, lin, quad, dof = _path_stat_sum_vectors_from_paths(paths)
+    stacked = torch.stack((eps, lin, quad, dof), dim=1)
+    record_host_read("shoot.path_stat_sums", 1)
+    host_rows = stacked.detach().cpu().tolist()
+    return [
+        PathStatSums(
+            eps_quadratic=float(row[0]),
+            linear=float(row[1]),
+            quadratic=float(row[2]),
+            noise_dof=float(row[3]),
+        )
+        for row in host_rows
+    ]
 
 
 def _local_move_accept_factors(
@@ -1947,8 +2150,7 @@ def _local_move_accept_factors(
     expanded_bias = as_expanded_score_pt_bias(shooting_biases[0]) if shooting_biases else None
     composite_bias = as_composite_kernel_expanded_bias(shooting_biases[0]) if shooting_biases else None
     if composite_bias is not None:
-        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-        sums_new = [_path_stat_sums(cand) for cand in candidates]
+        n_rep = len(replicas)
         # Under ``per_group`` sharing every group owns its composite bank (and
         # multithermal term), so each row must be scored by its own group's
         # bias. Scoring all rows with row 0's bias made every hot rung sample
@@ -1961,6 +2163,55 @@ def _local_move_accept_factors(
                     f"batched composite move: row {row} has non-composite bias {type(bias).__name__}"
                 )
             buckets.setdefault(id(inner), (inner, []))[1].append(row)
+        use_sum_tensors = all(
+            callable(getattr(inner, "compute_acceptance_factor_from_sum_tensors", None))
+            for inner, _ in buckets.values()
+        )
+        if use_sum_tensors:
+            all_eps, all_lin, all_quad, all_dof = _path_stat_sum_vectors_from_paths(
+                [rep.path for rep in replicas] + list(candidates),
+            )
+            eps_old, eps_new = all_eps[:n_rep], all_eps[n_rep:]
+            lin_old, lin_new = all_lin[:n_rep], all_lin[n_rep:]
+            quad_old, quad_new = all_quad[:n_rep], all_quad[n_rep:]
+            dof_old, dof_new = all_dof[:n_rep], all_dof[n_rep:]
+            if len(buckets) == 1:
+                return composite_bias.compute_acceptance_factor_from_sum_tensors(
+                    cv_old,
+                    cv_new,
+                    eps_old,
+                    lin_old,
+                    quad_old,
+                    dof_old,
+                    eps_new,
+                    lin_new,
+                    quad_new,
+                    dof_new,
+                )
+            out: torch.Tensor | None = None
+            for inner, rows in buckets.values():
+                idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
+                idx_s = idx.to(device=eps_old.device)
+                factors = inner.compute_acceptance_factor_from_sum_tensors(
+                    cv_old.index_select(0, idx),
+                    cv_new.index_select(0, idx.to(cv_new.device)),
+                    eps_old.index_select(0, idx_s),
+                    lin_old.index_select(0, idx_s),
+                    quad_old.index_select(0, idx_s),
+                    dof_old.index_select(0, idx_s),
+                    eps_new.index_select(0, idx_s),
+                    lin_new.index_select(0, idx_s),
+                    quad_new.index_select(0, idx_s),
+                    dof_new.index_select(0, idx_s),
+                )
+                if out is None:
+                    out = torch.empty(len(shooting_biases), dtype=factors.dtype, device=factors.device)
+                out[idx.to(out.device)] = factors
+            assert out is not None
+            return out
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas] + list(candidates))
+        sums_old = all_sums[:n_rep]
+        sums_new = all_sums[n_rep:]
         if len(buckets) == 1:
             return composite_bias.compute_acceptance_factor_from_path_sums_batch(
                 cv_old,
@@ -1968,7 +2219,7 @@ def _local_move_accept_factors(
                 sums_old,
                 sums_new,
             )
-        out: torch.Tensor | None = None
+        out = None
         for inner, rows in buckets.values():
             idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
             factors = inner.compute_acceptance_factor_from_path_sums_batch(
@@ -1983,11 +2234,11 @@ def _local_move_accept_factors(
         assert out is not None
         return out
     if expanded_bias is not None:
-        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-        sums_new = [_path_stat_sums(cand) for cand in candidates]
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas] + list(candidates))
+        n_rep = len(replicas)
         return expanded_bias.compute_acceptance_factor_from_path_sums_batch(
-            sums_old,
-            sums_new,
+            all_sums[:n_rep],
+            all_sums[n_rep:],
         )
     return _replica_accept_factors(
         shooting_biases,
@@ -2275,7 +2526,7 @@ def _deposit_one_bucket(
                 score_scale=float(composite.score_scale),
                 noise_scale=float(composite.noise_scale),
             )
-            sums_batch = [_path_stat_sums(rep.path) for rep in kept]
+            sums_batch = _path_stat_sums_batch([rep.path for rep in kept])
             composite.update_batch(
                 cv_batch,
                 mc_step,
@@ -2312,7 +2563,7 @@ def _deposit_one_bucket(
             leading_ndim=leading_ndim,
             bias=expanded,
         )
-        sums_batch = [_path_stat_sums(replicas[int(slot)].path) for slot in bucket]
+        sums_batch = _path_stat_sums_batch([replicas[int(slot)].path for slot in bucket])
         expanded.update_batch_from_path_sums(sums_batch, mc_step)
         return "vanilla"
 
@@ -2761,6 +3012,14 @@ def _batched_pcn_step_eps_overrides(
     ):
         raise ValueError("batched pCN requires step_eps on every replica path")
     k = int(shoot_index)
+    n_suff = L - k
+    if n_suff <= 0:
+        return []
+    n_rep = len(replicas)
+    ref_eps = replicas[0].path.step_eps
+    assert ref_eps is not None
+    device = ref_eps.device
+
     held = [
         rung_base_draws(
             rep.path,
@@ -2773,62 +3032,51 @@ def _batched_pcn_step_eps_overrides(
         )
         for rep in replicas
     ]
+    held_all = torch.cat(held, dim=1).contiguous()  # (n_suff, n_rep, N, 3)
+
+    q_mat = torch.stack(
+        [rep.path.step_noise_var[k:L].reshape(n_suff) for rep in replicas], dim=1,  # type: ignore[index]
+    )
+    record_host_read("pcn.q", 1)
+    q_col0 = q_mat[:, 0].detach().cpu().tolist()
+    uniform_q = bool((q_mat == q_mat[:, :1]).all().item())
+
     co_rotate = (
         step_rot_new is not None
         and all(rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas)
     )
+    rot_old_all = (
+        torch.cat([rep.path.step_rot[k:L] for rep in replicas], dim=1).contiguous()  # type: ignore[index]
+        if co_rotate
+        else None
+    )
+    gen = torch.Generator(device=device)
+    gen.manual_seed(int(rng.getrandbits(63)))
+    rho_f = float(cfg.rho)
     overrides: list[torch.Tensor] = []
-    for m in range(k, L):
-        q_stack = torch.stack(
-            [rep.path.step_noise_var[m] for rep in replicas],  # type: ignore[index]
-        )
-        record_host_read("pcn.q", 1)
-        q_list = [float(v) for v in q_stack.detach().reshape(-1).cpu().tolist()]
-        offset = m - k
-        if co_rotate and len(set(q_list)) == 1:
-            assert step_rot_new is not None
-            held_m = torch.cat([held[idx][offset] for idx in range(len(replicas))], dim=0)
-            rot_old_m = torch.cat(
-                [replicas[idx].path.step_rot[m] for idx in range(len(replicas))],  # type: ignore[index]
-                dim=0,
-            )
+    for offset in range(n_suff):
+        q_step: float | torch.Tensor = float(q_col0[offset]) if uniform_q else q_mat[offset]
+        if co_rotate:
+            assert step_rot_new is not None and rot_old_all is not None
             overrides.append(
                 pcn_refresh_step_with_rotation(
-                    held_m,
-                    float(cfg.rho),
-                    q_list[0],
-                    rot_old=rot_old_m,
+                    held_all[offset],
+                    rho_f,
+                    q_step,
+                    rot_old=rot_old_all[offset],
                     rot_new=step_rot_new[offset],
-                    rng=rng,
+                    generator=gen,
                 ),
             )
-            continue
-        rows: list[torch.Tensor] = []
-        for idx in range(len(replicas)):
-            if co_rotate:
-                assert step_rot_new is not None
-                rot_old = replicas[idx].path.step_rot[m]  # type: ignore[index]
-                rot_new = step_rot_new[offset][idx : idx + 1]
-                rows.append(
-                    pcn_refresh_step_with_rotation(
-                        held[idx][offset],
-                        float(cfg.rho),
-                        q_list[idx],
-                        rot_old=rot_old,
-                        rot_new=rot_new,
-                        rng=rng,
-                    ),
-                )
-            else:
-                rows.append(
-                    pcn_refresh_step(
-                        held[idx][offset],
-                        float(cfg.rho),
-                        q_list[idx],
-                        rng=rng,
-                    ),
-                )
-        overrides.append(torch.cat(rows, dim=0))
+        else:
+            overrides.append(
+                pcn_refresh_step(
+                    held_all[offset],
+                    rho_f,
+                    q_step,
+                    generator=gen,
+                ),
+            )
     return overrides
 
 
@@ -3378,17 +3626,11 @@ def _pcn_replicas_cross_batched(
         if bool(getattr(cfg, "full_seed", False)):
             k = 0
             sigma_init = resolve_kernel_initial_sigma(kernel)
-            x_k = torch.cat(
-                [
-                    pcn_refresh_initial(
-                        rep.path.trajectory[0],
-                        float(cfg.rho),
-                        sigma_init,
-                        rng=rng,
-                    )
-                    for rep in replicas
-                ],
-                dim=0,
+            x_k = pcn_refresh_initial(
+                torch.cat([rep.path.trajectory[0] for rep in replicas], dim=0),
+                float(cfg.rho),
+                sigma_init,
+                rng=rng,
             )
         else:
             k = (
@@ -3406,17 +3648,11 @@ def _pcn_replicas_cross_batched(
             if k == 0 and bool(getattr(cfg, "should_refresh_initial_at_zero", False)):
                 sigma_init = try_resolve_kernel_initial_sigma(kernel)
                 if sigma_init is not None:
-                    x_k = torch.cat(
-                        [
-                            pcn_refresh_initial(
-                                rep.path.trajectory[0],
-                                float(cfg.rho),
-                                sigma_init,
-                                rng=rng,
-                            )
-                            for rep in replicas
-                        ],
-                        dim=0,
+                    x_k = pcn_refresh_initial(
+                        torch.cat([rep.path.trajectory[0] for rep in replicas], dim=0),
+                        float(cfg.rho),
+                        sigma_init,
+                        rng=rng,
                     )
                 else:
                     x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)

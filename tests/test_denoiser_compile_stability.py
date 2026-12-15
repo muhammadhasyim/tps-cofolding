@@ -130,6 +130,19 @@ def test_compile_batch_bucket_count_stays_under_cache_limit() -> None:
     assert len(buckets) <= 8
 
 
+def test_compile_batch_buckets_linear_spacing_and_of3p_parity() -> None:
+    from tps_cofolding.backends.of3p.denoiser_accel import (
+        _build_compile_batch_buckets as of3p_buckets,
+    )
+
+    lin7 = BoltzSamplerCore._build_compile_batch_buckets(148, 7, spacing="linear")
+    assert lin7 == (22, 43, 64, 85, 106, 127, 148)
+    assert of3p_buckets(148, 7, spacing="linear") == lin7
+    assert of3p_buckets(148, 4, spacing="halving") == BoltzSamplerCore._build_compile_batch_buckets(148, 4)
+    with pytest.raises(ValueError, match="compile_batch_bucket_spacing"):
+        BoltzSamplerCore._build_compile_batch_buckets(148, 4, spacing="bogus")
+
+
 def test_maybe_pad_denoiser_batch_pads_leading_dim() -> None:
     core = BoltzSamplerCore.__new__(BoltzSamplerCore)
     core.compile_batch_pad = 8

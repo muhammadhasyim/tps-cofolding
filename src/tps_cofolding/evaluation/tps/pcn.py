@@ -592,17 +592,25 @@ def pcn_refresh_suffix(
 ) -> list[torch.Tensor]:
     """Perturb ``step_eps[shoot_index:]`` with a single global ``rho``.
 
-    When ``step_rot_old`` and ``step_rot_new`` are supplied (length ``L - shoot_index``),
+    Reads ``step_noise_var`` once (one host read instead of ``L - k`` syncs)
+    and reuses a single shared ``torch.Generator`` across suffix steps. When
+    ``step_rot_old`` and ``step_rot_new`` are supplied (length ``L - shoot_index``),
     each noisy step is co-rotated from ``rot_old`` into ``rot_new`` before mixing.
     """
     assert_standardized_base_draw(step_eps)
     n_steps = int(step_eps.shape[0])
-    if shoot_index < 0 or shoot_index >= n_steps:
+    k = int(shoot_index)
+    if k < 0 or k >= n_steps:
         raise ValueError(f"shoot_index={shoot_index} out of range for L={n_steps}")
     co_rotate = step_rot_old is not None and step_rot_new is not None
+    q_vals = [float(v) for v in step_noise_var[k:n_steps].detach().reshape(-1).cpu().tolist()]
+    gen: torch.Generator | None = None
+    if rng is not None:
+        gen = torch.Generator(device=step_eps.device)
+        gen.manual_seed(int(rng.getrandbits(63)))
     overrides: list[torch.Tensor] = []
-    for offset, m in enumerate(range(shoot_index, n_steps)):
-        q_m = float(step_noise_var[m].item())
+    for offset, m in enumerate(range(k, n_steps)):
+        q_m = q_vals[offset]
         if co_rotate:
             assert step_rot_old is not None and step_rot_new is not None
             overrides.append(
@@ -612,7 +620,7 @@ def pcn_refresh_suffix(
                     q_m,
                     rot_old=step_rot_old[offset],
                     rot_new=step_rot_new[offset],
-                    rng=rng,
+                    generator=gen,
                 ),
             )
         else:
@@ -621,7 +629,7 @@ def pcn_refresh_suffix(
                     step_eps[m],
                     rho,
                     q_m,
-                    rng=rng,
+                    generator=gen,
                 ),
             )
     return overrides

@@ -742,4 +742,150 @@ def test_af3_segment_ragged_runs_in_inference_mode() -> None:
     assert seen_grad and not any(seen_grad)
 
 
+def test_vectorized_expanded_acceptance_and_path_stat_sums_batch_parity() -> None:
+    from tps_cofolding.evaluation.tps.loop import _path_stat_sums, batched_suffix_for_replica
+    from tps_cofolding.evaluation.tps.replica_exchange import _path_stat_sums_batch
+    from tps_cofolding.physics.bias.composite_kernel_expanded import CompositeOpesBias
+    from tps_cofolding.physics.bias.opes_expanded_gpu import TorchOPESExpanded
+    from tps_cofolding.physics.bias.opes_gpu import TorchOPESBias
+
+    bias = TorchOPESExpanded(
+        kbt=2.49434,
+        temp_min=300.0,
+        temp_max=400.0,
+        pace=1,
+        observation_steps=3,
+        device="cpu",
+    )
+    for step, u in enumerate([1.0, 2.5, -0.5, 4.0, 0.2]):
+        bias.update(u, step + 1)
+    assert bias.initialized
+    u_old = torch.tensor([0.5, -1.2, 3.3, 0.0], dtype=torch.float64)
+    u_new = torch.tensor([1.1, 0.4, 2.0, -0.8], dtype=torch.float64)
+    batched = bias.compute_acceptance_factor_batch(u_old, u_new)
+    serial = torch.stack(
+        [bias.compute_acceptance_factor(float(a), float(b)) for a, b in zip(u_old, u_new, strict=True)],
+    )
+    assert torch.allclose(batched, serial, atol=1e-12, rtol=1e-12)
+
+    diffusion = GaussianPosteriorMockDiffusion(mode_variance=25.0)
+    diffusion.gamma_0 = 0.8
+    kernel = _af3_kernel(diffusion, n_steps=4, n_atoms=3)
+    torch.manual_seed(99)
+    paths_old = [
+        batched_suffix_for_replica(
+            kernel.generate_path(batch_size=1, score_scale=0.9, noise_scale=1.0), 0,
+        )
+        for _ in range(5)
+    ]
+    paths_new = [
+        batched_suffix_for_replica(
+            kernel.generate_path(batch_size=1, score_scale=0.9, noise_scale=1.0), 0,
+        )
+        for _ in range(5)
+    ]
+    sums_old = _path_stat_sums_batch(paths_old)
+    sums_new = _path_stat_sums_batch(paths_new)
+    assert sums_old == [_path_stat_sums(p) for p in paths_old]
+    assert sums_new == [_path_stat_sums(p) for p in paths_new]
+
+    kernel_bias = TorchOPESBias(
+        ndim=2,
+        kbt=2.49434,
+        barrier=10.0,
+        fixed_sigma=torch.tensor([0.5, 0.5], dtype=torch.float64),
+        pace=1,
+        device="cpu",
+    )
+    for step in range(4):
+        kernel_bias.update(torch.tensor([0.1 * step, -0.2 * step], dtype=torch.float64), step + 1)
+    composite = CompositeOpesBias(
+        kernel=kernel_bias,
+        multithermal=bias,
+        cv_names=("cv0", "cv1"),
+        score_scale=0.9,
+        noise_scale=1.0,
+    )
+    cv_old = torch.randn(5, 2, dtype=torch.float64)
+    cv_new = torch.randn(5, 2, dtype=torch.float64)
+    comp_batched = composite.compute_acceptance_factor_from_path_sums_batch(
+        cv_old, cv_new, sums_old, sums_new,
+    )
+    comp_serial = torch.stack(
+        [
+            composite.compute_acceptance_factor(
+                cv_old[i], cv_new[i], sums_old=sums_old[i], sums_new=sums_new[i],
+            )
+            for i in range(5)
+        ],
+    )
+    assert torch.allclose(comp_batched, comp_serial, atol=1e-12, rtol=1e-12)
+
+    from tps_cofolding.evaluation.tps.replica_exchange import (
+        _bias_swap_log_accepts,
+        _path_stat_sum_vectors_from_paths,
+        _replica_accept_factors,
+    )
+    from tps_cofolding.evaluation.tps.replica_config import ReplicaConfig
+
+    e_old, l_old, q_old, d_old = _path_stat_sum_vectors_from_paths(paths_old)
+    e_new, l_new, q_new, d_new = _path_stat_sum_vectors_from_paths(paths_new)
+    comp_tensor = composite.compute_acceptance_factor_from_sum_tensors(
+        cv_old, cv_new, e_old, l_old, q_old, d_old, e_new, l_new, q_new, d_new,
+    )
+    assert torch.allclose(comp_tensor, comp_serial, atol=1e-12, rtol=1e-12)
+
+    ev_batched = composite.evaluate_batch_from_sum_tensors(cv_old, e_old, l_old, q_old, d_old)
+    ev_serial = torch.tensor(
+        [composite.evaluate(cv_old[i], sums=sums_old[i]) for i in range(5)],
+        dtype=torch.float64,
+    )
+    assert torch.allclose(ev_batched, ev_serial, atol=1e-12, rtol=1e-12)
+
+    # Multi-group per-group parity for _replica_accept_factors and _bias_swap_log_accepts.
+    kernel_bias_2 = TorchOPESBias(
+        ndim=2,
+        kbt=2.49434,
+        barrier=10.0,
+        fixed_sigma=torch.tensor([0.6, 0.4], dtype=torch.float64),
+        pace=1,
+        device="cpu",
+    )
+    for step in range(4):
+        kernel_bias_2.update(torch.tensor([-0.3 * step, 0.15 * step], dtype=torch.float64), step + 1)
+    bias_list = [kernel_bias, kernel_bias, kernel_bias_2, kernel_bias_2]
+    f_multi = _replica_accept_factors(bias_list, cv_old[:4], cv_new[:4], leading_ndim=2)
+    f_ref = torch.stack(
+        [bias_list[i].compute_acceptance_factor(cv_old[i], cv_new[i]) for i in range(4)],
+    )
+    assert torch.allclose(f_multi, f_ref, atol=1e-12, rtol=1e-12)
+
+    comp_2 = CompositeOpesBias(
+        kernel=kernel_bias_2,
+        multithermal=None,
+        cv_names=("cv0", "cv1"),
+        score_scale=1.0,
+        noise_scale=1.0,
+    )
+    reps = [
+        ReplicaState(config=ReplicaConfig(kbt=2.49434, score_scale=1.0), path=paths_old[0], explore_bias=comp_2, group_idx=0, walker_idx=0),
+        ReplicaState(config=ReplicaConfig(kbt=2.49434, score_scale=1.0), path=paths_old[1], explore_bias=comp_2, group_idx=0, walker_idx=1),
+        ReplicaState(config=ReplicaConfig(kbt=2.49434, score_scale=0.9), path=paths_old[2], explore_bias=composite, group_idx=1, walker_idx=0),
+        ReplicaState(config=ReplicaConfig(kbt=2.49434, score_scale=0.9), path=paths_old[3], explore_bias=composite, group_idx=1, walker_idx=1),
+    ]
+    def _cv2(x: torch.Tensor) -> torch.Tensor:
+        return x.reshape(x.shape[0], -1)[:, :2].double()
+
+    pairs = [(0, 2), (1, 3)]
+    batched_la = _bias_swap_log_accepts(reps, pairs, explore_bias=None, cv_fn=_cv2, leading_ndim=2)
+    # Compare against exact scalar formula using CompositeOpesBias.evaluate
+    cvs = _cv2(torch.cat([rep.path.terminal for rep in reps], dim=0))
+    ref_la = []
+    for a, b in pairs:
+        u_ll = reps[a].explore_bias.evaluate(cvs[a], sums=sums_old[a])  # type: ignore[union-attr]
+        u_lr = reps[a].explore_bias.evaluate(cvs[b], sums=sums_old[b])  # type: ignore[union-attr]
+        u_rl = reps[b].explore_bias.evaluate(cvs[a], sums=sums_old[a])  # type: ignore[union-attr]
+        u_rr = reps[b].explore_bias.evaluate(cvs[b], sums=sums_old[b])  # type: ignore[union-attr]
+        ref_la.append((-u_lr + u_ll - u_rl + u_rr) / 2.49434)
+    assert torch.allclose(batched_la, torch.tensor(ref_la, dtype=torch.float64), atol=1e-12, rtol=1e-12)
 

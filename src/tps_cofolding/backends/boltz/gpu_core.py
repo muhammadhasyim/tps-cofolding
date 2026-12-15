@@ -186,18 +186,34 @@ class BoltzSamplerCore:
     """
 
     @staticmethod
-    def _build_compile_batch_buckets(pad: int, n_buckets: int) -> tuple[int, ...]:
-        """Halving ladder of static compile shapes up to ``pad``."""
+    def _build_compile_batch_buckets(
+        pad: int,
+        n_buckets: int,
+        *,
+        spacing: str = "halving",
+    ) -> tuple[int, ...]:
+        """Static compile-shape ladder up to ``pad`` (``'halving'`` or ``'linear'``)."""
         if n_buckets < 1:
             raise ValueError(f"compile_batch_buckets must be >= 1; got {n_buckets}")
         if pad < 1:
             raise ValueError(f"compile_batch_pad must be >= 1; got {pad}")
-        sizes: list[int] = [pad]
-        size = pad
-        for _ in range(n_buckets - 1):
-            size = max(1, -(-size // 2))
-            sizes.append(size)
-        return tuple(sorted(set(sizes)))
+        mode = str(spacing or "halving").strip().lower()
+        if mode == "halving":
+            sizes: list[int] = [pad]
+            size = pad
+            for _ in range(n_buckets - 1):
+                size = max(1, -(-size // 2))
+                sizes.append(size)
+            return tuple(sorted(set(sizes)))
+        if mode == "linear":
+            return tuple(
+                sorted(
+                    set(max(1, -(-(pad * i) // n_buckets)) for i in range(1, n_buckets + 1)),
+                )
+            )
+        raise ValueError(
+            f"compile_batch_bucket_spacing must be 'halving' or 'linear'; got {spacing!r}",
+        )
 
     def _pad_target_for_batch(self, batch_size: int) -> int | None:
         """Smallest compile bucket at or above ``batch_size``, or None if no pad."""
@@ -220,6 +236,7 @@ class BoltzSamplerCore:
         compile_dynamic_batch: bool = True,
         compile_batch_pad: int | None = None,
         compile_batch_buckets: int | None = None,
+        compile_batch_bucket_spacing: str | None = None,
         n_fixed_point: int = 4,
         inference_dtype: "torch.dtype | None" = None,
         quotient_space_sampling: bool = False,
@@ -269,11 +286,15 @@ class BoltzSamplerCore:
             raise ValueError(
                 f"compile_batch_buckets must be >= 1; got {compile_batch_buckets}",
             )
+        if compile_batch_bucket_spacing is None:
+            raw_spacing = os.environ.get("TPS_COMPILE_BATCH_BUCKET_SPACING", "").strip()
+            compile_batch_bucket_spacing = raw_spacing or "halving"
         self._compile_batch_buckets: tuple[int, ...] = ()
         if self.compile_batch_pad is not None:
             self._compile_batch_buckets = self._build_compile_batch_buckets(
                 self.compile_batch_pad,
                 int(compile_batch_buckets),
+                spacing=compile_batch_bucket_spacing,
             )
         # A fixed pad size is the static-shape path; the dynamic hint would
         # prevent CUDA-graph capture of that one shape.
