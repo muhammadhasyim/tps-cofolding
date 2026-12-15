@@ -142,45 +142,103 @@ def score_confidence_batch(
     pad_mask = feats["atom_pad_mask"].float()
     n_atoms = int(pad_mask.shape[1])
 
+    from tps_cofolding.backends.boltz.confidence_accel import (
+        CachedConfidenceRunner,
+        is_boltz_confidence_module,
+    )
+
+    cached_runner = (
+        CachedConfidenceRunner(
+            confidence_module,
+            s_inputs=s_inputs,
+            s=s_repr,
+            z=z_repr,
+            feats=feats,
+            pred_distogram_logits=pred_distogram_logits,
+        )
+        if is_boltz_confidence_module(confidence_module)
+        else None
+    )
+    atom_pad_np = feats["atom_pad_mask"][0].detach().cpu().numpy().astype(bool)
+    atom_to_token_np = feats["atom_to_token"][0].detach().cpu().numpy()
+    token_idx_np = atom_to_token_np.argmax(axis=-1)
+    n_res_tokens = int(token_idx_np.max()) + 1 if token_idx_np.size else 0
+
     for start in range(0, coords.shape[0], int(batch_size)):
         chunk = coords[start : start + batch_size].to(device=device, dtype=torch.float32)
         if chunk.shape[1] != n_atoms:
             raise ValueError(
                 f"ensemble atom count {chunk.shape[1]} != model atom count {n_atoms}",
             )
-        for frame_idx in range(chunk.shape[0]):
-            frame = chunk[frame_idx : frame_idx + 1]
-            with torch.no_grad():
+        b_chunk = int(chunk.shape[0])
+        if cached_runner is not None:
+            out = cached_runner(chunk, heads="all")
+        else:
+            with torch.inference_mode():
                 out = confidence_module(
                     s_inputs=s_inputs.detach(),
                     s=s_repr.detach(),
                     z=z_repr.detach(),
-                    x_pred=frame,
+                    x_pred=chunk,
                     feats=feats,
                     pred_distogram_logits=pred_distogram_logits.detach(),
-                    multiplicity=1,
+                    multiplicity=b_chunk,
                 )
-            atom_plddt, residue_plddt = residue_plddt_from_confidence_output(
-                out,
-                feats,
-                token_level_confidence=token_level,
-            )
+
+        # Extract per-frame pLDDT arrays in one batched host transfer.
+        plddt_t = out.get("plddt")
+        if plddt_t is None:
+            from boltz.model.layers.confidence_utils import compute_aggregated_metric
+
+            plddt_t = compute_aggregated_metric(out["plddt_logits"])
+        if plddt_t.dim() == 1:
+            plddt_t = plddt_t.unsqueeze(0)
+        plddt_np = plddt_t.detach().cpu().numpy().astype(np.float32)
+
+        iptm_np = out.get("iptm", torch.zeros(b_chunk, device=device)).detach().cpu().numpy()
+        lig_iptm_np = out.get("ligand_iptm", torch.zeros(b_chunk, device=device)).detach().cpu().numpy()
+        cplddt_np = out.get("complex_plddt", torch.zeros(b_chunk, device=device)).detach().cpu().numpy()
+        if n_atoms < 2:
+            cc_batch = np.zeros(b_chunk, dtype=np.float32)
+        else:
+            with torch.inference_mode():
+                dists_cc = torch.cdist(chunk, chunk)
+                idx_cc = torch.arange(n_atoms, device=device)
+                sep_ok = (idx_cc.unsqueeze(1) - idx_cc.unsqueeze(0)).abs() >= 3
+                cc_batch = (
+                    (((dists_cc < 3.0) & sep_ok.unsqueeze(0)).sum(dim=(-2, -1)) // 2)
+                    .to(dtype=torch.float32)
+                    .cpu()
+                    .numpy()
+                )
+
+        for frame_idx in range(b_chunk):
+            if token_level and out.get("plddt_logits") is not None:
+                residue_plddt = plddt_np[frame_idx]
+                atom_plddt = residue_plddt[token_idx_np].astype(np.float32)
+                atom_plddt[~atom_pad_np] = np.nan
+            elif out.get("plddt_logits") is not None:
+                atom_plddt = plddt_np[frame_idx]
+                residue_plddt = np.full(n_res_tokens, np.nan, dtype=np.float32)
+                for tid in np.unique(token_idx_np[atom_pad_np]):
+                    mask_t = atom_pad_np & (token_idx_np == tid)
+                    if mask_t.any():
+                        residue_plddt[int(tid)] = float(np.nanmean(atom_plddt[mask_t]))
+            else:
+                atom_plddt = plddt_np[frame_idx]
+                residue_plddt = atom_plddt.copy()
+
             valid = atom_plddt[np.isfinite(atom_plddt)]
             mean_plddt = float(valid.mean()) if valid.size else float("nan")
-            iptm = float(out.get("iptm", torch.zeros(1))[0].item())
-            ligand_iptm = float(out.get("ligand_iptm", torch.zeros(1))[0].item())
-            complex_plddt = float(out.get("complex_plddt", torch.zeros(1))[0].item())
-            shim = BoltzSnapshot(frame)
-            cc = float(clash_count(shim).reshape(()).item())
             results.append(
                 ConfidenceFrameScores(
                     atom_plddt=atom_plddt,
                     residue_plddt=residue_plddt,
                     mean_plddt=mean_plddt,
-                    iptm=iptm,
-                    ligand_iptm=ligand_iptm,
-                    complex_plddt=complex_plddt,
-                    clash_count=cc,
+                    iptm=float(iptm_np[frame_idx]),
+                    ligand_iptm=float(lig_iptm_np[frame_idx]),
+                    complex_plddt=float(cplddt_np[frame_idx]),
+                    clash_count=float(cc_batch[frame_idx]),
                 ),
             )
     return results

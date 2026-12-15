@@ -1180,19 +1180,39 @@ def make_pocket_plddt_cv(
             "make_pocket_plddt_cv: network_kwargs missing s/z/pred_distogram_logits",
         )
     chunk_limit = _resolve_pocket_plddt_chunk_size(confidence_chunk_size)
+    from tps_cofolding.backends.boltz.confidence_accel import (
+        CachedConfidenceRunner,
+        is_boltz_confidence_module,
+    )
+
+    cached_runner = (
+        CachedConfidenceRunner(
+            confidence_module,
+            s_inputs=s_inputs,
+            s=s_repr,
+            z=z_repr,
+            feats=feats,
+            pred_distogram_logits=pred_distogram_logits,
+        )
+        if is_boltz_confidence_module(confidence_module)
+        else None
+    )
 
     def _score_chunk(x_chunk: torch.Tensor, *, n_atoms: int, dtype: torch.dtype) -> torch.Tensor:
         batch = int(x_chunk.shape[0])
-        with torch.no_grad():
-            out = confidence_module(
-                s_inputs=s_inputs.detach(),
-                s=s_repr.detach(),
-                z=z_repr.detach(),
-                x_pred=x_chunk.detach(),
-                feats=feats,
-                pred_distogram_logits=pred_distogram_logits.detach(),
-                multiplicity=batch,
-            )
+        if cached_runner is not None:
+            out = cached_runner(x_chunk, heads="plddt")
+        else:
+            with torch.inference_mode():
+                out = confidence_module(
+                    s_inputs=s_inputs.detach(),
+                    s=s_repr.detach(),
+                    z=z_repr.detach(),
+                    x_pred=x_chunk.detach(),
+                    feats=feats,
+                    pred_distogram_logits=pred_distogram_logits.detach(),
+                    multiplicity=batch,
+                )
         atom_plddt = _atom_plddt_from_confidence_output(
             out,
             feats,

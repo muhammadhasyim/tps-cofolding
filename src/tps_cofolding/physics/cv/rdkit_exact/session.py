@@ -12,6 +12,7 @@ Values are forward-only; the sampler reads them in the Metropolis acceptance and
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +25,7 @@ from tps_cofolding.physics.cv.rdkit_exact.exact_cpu import (
     EXACT_SUCOS_NAMES,
     POCKET_CUTOFF,
     ExactSucosRDKit,
+    _allowed_cpus,
     kabsch,
     live_residues,
 )
@@ -39,6 +41,7 @@ class _Ref:
     id: str
     static: MolStatic
     xyz: np.ndarray  # (n, 3) memorised pose, CCD atom order
+    hist: np.ndarray  # precomputed O3A MolHistogram
     covered: np.ndarray  # (n_res,) bool
     frame_res: np.ndarray  # (P,) live residue indices with a CA slot
     frame_ref_ca: np.ndarray  # (P, 3)
@@ -81,8 +84,12 @@ class BundleGeometry:
                 frame_ca.append(ca)
             if len(frame_res) < 3:
                 raise ValueError(f"reference {r['id']}: fewer than 3 pocket frame pairs map to live residues")
+            ref_static = MolStatic.from_json(r["rdkit"]["static"])
+            ref_xyz = np.asarray(r["rdkit"]["xyz"], dtype=np.float64)
+            from tps_cofolding.physics.cv.rdkit_exact.o3a_crippen import mol_histogram  # noqa: PLC0415
+
             self.refs.append(_Ref(
-                r["id"], MolStatic.from_json(r["rdkit"]["static"]), np.asarray(r["rdkit"]["xyz"], dtype=np.float64),
+                r["id"], ref_static, ref_xyz, mol_histogram(ref_xyz, ref_static.atomic_num),
                 covered, np.asarray(frame_res, dtype=np.int64), np.asarray(frame_ca, dtype=np.float64),
             ))
         self.ids = tuple(r.id for r in self.refs)
@@ -119,57 +126,230 @@ class PaperSucosEvaluator:
         self.geometry = BundleGeometry(bundle, table)
         self.ids = self.geometry.ids
         self.iters = (int(max_preiters), int(max_postiters))
+        self.workers = int(workers) if workers is not None else max(1, min(32, _allowed_cpus()))
         self._rdkit = ExactSucosRDKit(bundle, table, max_preiters=max_preiters, max_postiters=max_postiters, workers=workers) if backend == "rdkit" else None
+        self._thread_pool: ThreadPoolExecutor | None = None
         self._cache: tuple[tuple[Any, ...], dict[str, torch.Tensor], torch.Tensor] | None = None
 
     @property
     def n_ref(self) -> int:
         return len(self.ids)
 
-    def _pairs_torch(self, x: np.ndarray) -> dict[str, np.ndarray]:
+    def _score_one_walker_torch(
+        self,
+        xb: np.ndarray,
+        *,
+        need_shape: bool,
+        need_protein: bool,
+        prune_shape: bool,
+        prune_protein: bool,
+    ) -> dict[str, np.ndarray]:
+        from tps_cofolding.physics.cv.rdkit_exact import featmap  # noqa: PLC0415
+        from tps_cofolding.physics.cv.rdkit_exact.canonical_frame import compute_canonical_transform  # noqa: PLC0415
+        from tps_cofolding.physics.cv.rdkit_exact.o3a_crippen import mol_histogram  # noqa: PLC0415
+        from tps_cofolding.physics.cv.rdkit_exact.pubchem_shape import prepare_conformer  # noqa: PLC0415
         from tps_cofolding.physics.cv.rdkit_exact.sucos_paper import score_pair_protein, score_pair_shape  # noqa: PLC0415
 
         g = self.geometry
         pre, post = self.iters
-        out = {n: np.zeros((x.shape[0], len(g.refs))) for n in EXACT_PAIR_NAMES}
-        for b in range(x.shape[0]):
-            lig = x[b, g.lig_idx]
-            pocket, ca = g.pocket_and_ca(x[b])
-            n_pocket = int(pocket.sum())
-            for k, ref in enumerate(g.refs):
-                shape = score_pair_shape(lig, g.query_static, ref.xyz, ref.static, max_preiters=pre, max_postiters=post)
-                c = ca[ref.frame_res]
-                ok = np.isfinite(c).all(1)
-                if ok.sum() >= 3:
-                    r, t = kabsch(ref.frame_ref_ca[ok], c[ok])
-                    protein = score_pair_protein(lig, g.query_static, ref.xyz, ref.static, r, t).sucos
-                else:
-                    protein = 0.0
-                out["sucos_shape"][b, k] = shape.sucos
-                out["sucos_protein"][b, k] = protein
-                out["pocket_qcov"][b, k] = (pocket & ref.covered).sum() / n_pocket if n_pocket else 0.0
-                out["shape_tanimoto"][b, k] = shape.shape_tanimoto
-                out["color_tanimoto"][b, k] = shape.color_tanimoto
-                out["feature_map_shape"][b, k] = shape.feature_map
-                out["protrude_shape"][b, k] = shape.protrude
-        return out
+        n_refs = len(g.refs)
+        row = {n: np.zeros(n_refs, dtype=np.float64) for n in EXACT_PAIR_NAMES}
+        lig = xb[g.lig_idx]
+        pocket, ca = g.pocket_and_ca(xb)
+        n_pocket = int(pocket.sum())
+        qcovs = np.array(
+            [float((pocket & ref.covered).sum() / n_pocket) if n_pocket else 0.0 for ref in g.refs],
+            dtype=np.float64,
+        )
+        row["pocket_qcov"][:] = qcovs
 
-    def evaluate_pairs(self, coords: torch.Tensor | np.ndarray) -> dict[str, np.ndarray]:
+        # Precompute walker-constant quantities lazily (once per walker, not K times).
+        q_canonical = None
+        q_feats = None
+        q_hist = None
+        q_prepared = None
+
+        def _ensure_common() -> None:
+            nonlocal q_canonical, q_feats
+            if q_canonical is None:
+                q_canonical = compute_canonical_transform(lig, g.query_static.atomic_num)
+            if q_feats is None:
+                p1, f1 = featmap.feature_points(lig, g.query_static)
+                q_feats = (p1, np.asarray(f1, dtype=np.int64))
+
+        def _ensure_shape_prep() -> None:
+            nonlocal q_hist, q_prepared
+            _ensure_common()
+            if q_hist is None:
+                q_hist = mol_histogram(lig, g.query_static.atomic_num)
+            if q_prepared is None:
+                q_prepared = prepare_conformer(lig, g.query_static, use_colors=True, canonical=q_canonical)
+
+        if need_shape:
+            if prune_shape:
+                order = sorted(range(n_refs), key=lambda k: (-float(qcovs[k]), k))
+                best_q = 0.0
+                best_k = 0
+                for k in order:
+                    qc = float(qcovs[k])
+                    if qc == 0.0 or qc < best_q:
+                        break
+                    if qc == best_q and k > best_k:
+                        continue
+                    _ensure_shape_prep()
+                    ref = g.refs[k]
+                    shape = score_pair_shape(
+                        lig, g.query_static, ref.xyz, ref.static,
+                        max_preiters=pre, max_postiters=post,
+                        query_hist=q_hist, ref_hist=ref.hist,
+                        query_prepared=q_prepared,
+                        query_feats=q_feats, query_canonical=q_canonical,
+                    )
+                    row["sucos_shape"][k] = shape.sucos
+                    row["shape_tanimoto"][k] = shape.shape_tanimoto
+                    row["color_tanimoto"][k] = shape.color_tanimoto
+                    row["feature_map_shape"][k] = shape.feature_map
+                    row["protrude_shape"][k] = shape.protrude
+                    sq = qc * shape.sucos
+                    if sq > best_q or (sq == best_q and k < best_k):
+                        best_q = sq
+                        best_k = k
+            else:
+                _ensure_shape_prep()
+                for k, ref in enumerate(g.refs):
+                    shape = score_pair_shape(
+                        lig, g.query_static, ref.xyz, ref.static,
+                        max_preiters=pre, max_postiters=post,
+                        query_hist=q_hist, ref_hist=ref.hist,
+                        query_prepared=q_prepared,
+                        query_feats=q_feats, query_canonical=q_canonical,
+                    )
+                    row["sucos_shape"][k] = shape.sucos
+                    row["shape_tanimoto"][k] = shape.shape_tanimoto
+                    row["color_tanimoto"][k] = shape.color_tanimoto
+                    row["feature_map_shape"][k] = shape.feature_map
+                    row["protrude_shape"][k] = shape.protrude
+
+        if need_protein:
+            if prune_protein:
+                order = sorted(range(n_refs), key=lambda k: (-float(qcovs[k]), k))
+                best_pq = 0.0
+                for k in order:
+                    qc = float(qcovs[k])
+                    if qc <= best_pq:
+                        break
+                    ref = g.refs[k]
+                    c = ca[ref.frame_res]
+                    ok = np.isfinite(c).all(1)
+                    if ok.sum() >= 3:
+                        _ensure_common()
+                        r, t = kabsch(ref.frame_ref_ca[ok], c[ok])
+                        ps = score_pair_protein(
+                            lig, g.query_static, ref.xyz, ref.static, r, t,
+                            query_feats=q_feats, query_canonical=q_canonical,
+                        ).sucos
+                        row["sucos_protein"][k] = ps
+                        pq = qc * ps
+                        if pq > best_pq:
+                            best_pq = pq
+            else:
+                for k, ref in enumerate(g.refs):
+                    c = ca[ref.frame_res]
+                    ok = np.isfinite(c).all(1)
+                    if ok.sum() >= 3:
+                        _ensure_common()
+                        r, t = kabsch(ref.frame_ref_ca[ok], c[ok])
+                        row["sucos_protein"][k] = score_pair_protein(
+                            lig, g.query_static, ref.xyz, ref.static, r, t,
+                            query_feats=q_feats, query_canonical=q_canonical,
+                        ).sucos
+        return row
+
+    def _pairs_torch(
+        self,
+        x: np.ndarray,
+        *,
+        need_shape: bool = True,
+        need_protein: bool = True,
+        prune_shape: bool = False,
+        prune_protein: bool = False,
+    ) -> dict[str, np.ndarray]:
+        n_batch = int(x.shape[0])
+        if n_batch == 1 or self.workers <= 1:
+            rows = [
+                self._score_one_walker_torch(
+                    x[b],
+                    need_shape=need_shape,
+                    need_protein=need_protein,
+                    prune_shape=prune_shape,
+                    prune_protein=prune_protein,
+                )
+                for b in range(n_batch)
+            ]
+        else:
+            if self._thread_pool is None:
+                self._thread_pool = ThreadPoolExecutor(max_workers=min(self.workers, n_batch))
+            futs = [
+                self._thread_pool.submit(
+                    self._score_one_walker_torch,
+                    x[b],
+                    need_shape=need_shape,
+                    need_protein=need_protein,
+                    prune_shape=prune_shape,
+                    prune_protein=prune_protein,
+                )
+                for b in range(n_batch)
+            ]
+            rows = [f.result() for f in futs]
+        return {n: np.stack([r[n] for r in rows]) for n in EXACT_PAIR_NAMES}
+
+    def evaluate_pairs(
+        self,
+        coords: torch.Tensor | np.ndarray,
+        *,
+        need_shape: bool = True,
+        need_protein: bool = True,
+        prune_shape: bool = False,
+        prune_protein: bool = False,
+    ) -> dict[str, np.ndarray]:
         """``(B, K)`` arrays for :data:`~.exact_cpu.EXACT_PAIR_NAMES`."""
         x = coords.detach().cpu().numpy() if isinstance(coords, torch.Tensor) else np.asarray(coords)
         x = np.asarray(x, dtype=np.float64)
         if x.ndim == 2:
             x = x[None]
         if self._rdkit is not None:
-            return self._rdkit.evaluate_pairs(x)
-        return self._pairs_torch(x)
+            return self._rdkit.evaluate_pairs(
+                x,
+                need_shape=need_shape,
+                need_protein=need_protein,
+                prune_shape=prune_shape,
+                prune_protein=prune_protein,
+            )
+        return self._pairs_torch(
+            x,
+            need_shape=need_shape,
+            need_protein=need_protein,
+            prune_shape=prune_shape,
+            prune_protein=prune_protein,
+        )
 
     def evaluate(self, coords: torch.Tensor, *, need: Sequence[str] = PAPER_SUCOS_CV_NAMES) -> dict[str, torch.Tensor]:
         """Walker-level ``(B,)`` float64 tensors on ``coords.device`` for ``need``."""
-        unknown = sorted(set(need) - set(PAPER_SUCOS_CV_NAMES))
+        need_set = set(need)
+        unknown = sorted(need_set - set(PAPER_SUCOS_CV_NAMES))
         if unknown:
             raise ValueError(f"unknown Runs N' Poses CV names {unknown}; expected {PAPER_SUCOS_CV_NAMES}")
-        pairs = self.evaluate_pairs(coords)
+        need_shape = bool(need_set & {"sucos_shape_pocket_qcov", "sucos_shape", "sucos_ref"})
+        need_protein = bool(need_set & {"sucos_protein_pocket_qcov", "sucos_protein"})
+        prune_shape = need_shape and ("sucos_shape" not in need_set)
+        prune_protein = need_protein and ("sucos_protein" not in need_set)
+        pairs = self.evaluate_pairs(
+            coords,
+            need_shape=need_shape,
+            need_protein=need_protein,
+            prune_shape=prune_shape,
+            prune_protein=prune_protein,
+        )
         shape_q = pairs["pocket_qcov"] * pairs["sucos_shape"]
         protein_q = pairs["pocket_qcov"] * pairs["sucos_protein"]
         full = {
@@ -195,6 +375,9 @@ class PaperSucosEvaluator:
     def close(self) -> None:
         if self._rdkit is not None:
             self._rdkit.close()
+        if self._thread_pool is not None:
+            self._thread_pool.shutdown()
+            self._thread_pool = None
 
 
 def make_paper_sucos_cv_functions(evaluator: PaperSucosEvaluator, names: Sequence[str]) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:

@@ -30,7 +30,8 @@ from typing import Any
 import numpy as np
 
 from tps_cofolding.physics.cv.live_atoms import LiveAtomTable
-from tps_cofolding.physics.cv.rdkit_exact import oracle
+from tps_cofolding.physics.cv.rdkit_exact import featmap, oracle
+from tps_cofolding.physics.cv.rdkit_exact.mol_prep import MolStatic
 
 __all__ = ["EXACT_SUCOS_NAMES", "EXACT_PAIR_NAMES", "POCKET_CUTOFF", "ExactSucosRDKit", "kabsch", "live_residues"]
 
@@ -84,12 +85,16 @@ def live_residues(table: LiveAtomTable) -> tuple[list[tuple[str, int]], list[lis
 class _Reference:
     id: str
     mol: Any  # RDKit molecule with the memorised pose as its conformer (CCD atom order)
+    static: MolStatic
+    xyz: np.ndarray  # (n, 3) float64 reference ligand coordinates
+    crippen: Any  # precomputed rdMolDescriptors._CalcCrippenContribs(mol)
     covered: np.ndarray  # (n_res,) bool: live residues aligned to the reference pocket
     frame_res: np.ndarray  # (P,) live residue indices with a CA slot
     frame_ref_ca: np.ndarray  # (P, 3) reference CA positions paired with them
 
 
 _STATE: dict[str, Any] = {}
+_OWNER_COUNTER = 0
 
 
 def _query_mol(block: dict[str, Any]) -> Any:
@@ -106,45 +111,197 @@ def _query_mol(block: dict[str, Any]) -> Any:
     return mol
 
 
-def _worker_init(query_block: dict[str, Any], refs: list[tuple[str, dict[str, Any], np.ndarray, np.ndarray, np.ndarray]], iters: tuple[int, int]) -> None:
+def _worker_init(
+    query_block: dict[str, Any],
+    refs: list[tuple[str, dict[str, Any], np.ndarray, np.ndarray, np.ndarray]],
+    iters: tuple[int, int],
+) -> None:
     # Molecules are rebuilt from their blocks here: RDKit's binary pickle stores conformer
     # coordinates as float32, which would move the memorised poses by ~1e-6 Å.
+    from rdkit.Chem import rdMolDescriptors  # noqa: PLC0415
+
     from tps_cofolding.physics.cv.sucos_reference import mol_from_rdkit_block  # noqa: PLC0415
 
-    _STATE["query"] = _query_mol(query_block)
-    _STATE["refs"] = [_Reference(i, mol_from_rdkit_block(blk), c, fr, fc) for i, blk, c, fr, fc in refs]
+    q_mol = _query_mol(query_block)
+    _STATE["query"] = q_mol
+    _STATE["query_static"] = MolStatic.from_json(query_block["static"])
+    _STATE["query_crippen"] = rdMolDescriptors._CalcCrippenContribs(q_mol)
+    built_refs: list[_Reference] = []
+    for ref_id, blk, covered, frame_res, frame_ca in refs:
+        mol = mol_from_rdkit_block(blk)
+        built_refs.append(
+            _Reference(
+                ref_id,
+                mol,
+                MolStatic.from_json(blk["static"]),
+                np.asarray(blk["xyz"], dtype=np.float64),
+                rdMolDescriptors._CalcCrippenContribs(mol),
+                covered,
+                frame_res,
+                frame_ca,
+            ),
+        )
+    _STATE["refs"] = built_refs
     _STATE["iters"] = iters
 
 
-def _score_walker(lig_xyz: np.ndarray, pocket: np.ndarray, ca_xyz: np.ndarray) -> dict[str, np.ndarray]:
+def _score_pair_shape_fast(
+    query: Any,
+    query_xyz: np.ndarray,
+    query_static: MolStatic,
+    query_crippen: Any,
+    query_shape: Any,
+    ref: _Reference,
+    *,
+    max_preiters: int,
+    max_postiters: int,
+) -> tuple[float, float, float, float, float]:
+    """Bit-identical to ``oracle.score_pair_shape`` without per-call SMARTS/Crippen/PrepareConformer recomputation."""
+    from rdkit import Chem  # noqa: PLC0415
+    from rdkit.Chem import rdMolAlign, rdShapeAlign, rdShapeHelpers  # noqa: PLC0415
+
+    probe = Chem.Mol(ref.mol)
+    o3a = rdMolAlign.GetCrippenO3A(
+        probe,
+        query,
+        prbCrippenContribs=ref.crippen,
+        refCrippenContribs=query_crippen,
+        maxIters=max_preiters,
+    )
+    o3a.Align()
+    st, ct = rdShapeAlign.AlignMol(
+        query_shape,
+        probe,
+        max_preiters=max_preiters,
+        max_postiters=max_postiters,
+        applyRefShift=True,
+    )
+    probe_xyz = np.asarray(probe.GetConformer().GetPositions(), dtype=np.float64)
+    fm = float(np.clip(featmap.feature_map_score(query_xyz, query_static, probe_xyz, ref.static), 0.0, 1.0))
+    pd = float(np.clip(rdShapeHelpers.ShapeProtrudeDist(query, probe, allowReordering=False), 0.0, 1.0))
+    return 0.5 * fm + 0.5 * (1.0 - pd), float(st), float(ct), fm, pd
+
+
+def _score_pair_protein_fast(
+    query: Any,
+    query_xyz: np.ndarray,
+    query_static: MolStatic,
+    ref: _Reference,
+    rotation: np.ndarray,
+    translation: np.ndarray,
+) -> float:
+    """Bit-identical to ``oracle.score_pair_protein(...).sucos`` using cached ``MolStatic`` FeatMap."""
+    from rdkit import Chem  # noqa: PLC0415
+    from rdkit.Chem import rdShapeHelpers  # noqa: PLC0415
+    from rdkit.Geometry import Point3D  # noqa: PLC0415
+
+    probe = Chem.Mol(ref.mol)
+    conf = probe.GetConformer()
+    xyz = ref.xyz @ np.asarray(rotation, dtype=np.float64).reshape(3, 3).T + np.asarray(translation, dtype=np.float64)
+    for i in range(probe.GetNumAtoms()):
+        p = xyz[i]
+        conf.SetAtomPosition(i, Point3D(float(p[0]), float(p[1]), float(p[2])))
+    fm = float(np.clip(featmap.feature_map_score(query_xyz, query_static, xyz, ref.static), 0.0, 1.0))
+    pd = float(np.clip(rdShapeHelpers.ShapeProtrudeDist(query, probe, allowReordering=False), 0.0, 1.0))
+    return 0.5 * fm + 0.5 * (1.0 - pd)
+
+
+def _score_walker(
+    lig_xyz: np.ndarray,
+    pocket: np.ndarray,
+    ca_xyz: np.ndarray,
+    need_shape: bool = True,
+    need_protein: bool = True,
+    prune_shape: bool = False,
+    prune_protein: bool = False,
+) -> dict[str, np.ndarray]:
     """All per-reference columns of one walker; ``ca_xyz`` is ``(n_res, 3)`` with NaN rows where no CA."""
+    from rdkit.Chem import rdShapeAlign  # noqa: PLC0415
     from rdkit.Geometry import Point3D  # noqa: PLC0415
 
     query = _STATE["query"]
+    query_static = _STATE["query_static"]
+    query_crippen = _STATE["query_crippen"]
+    refs: list[_Reference] = _STATE["refs"]
+    n_refs = len(refs)
     conf = query.GetConformer()
     for i, p in enumerate(lig_xyz):
         conf.SetAtomPosition(i, Point3D(float(p[0]), float(p[1]), float(p[2])))
     pre, post = _STATE["iters"]
-    out: dict[str, list[float]] = {n: [] for n in EXACT_PAIR_NAMES}
+    out = {n: np.zeros(n_refs, dtype=np.float64) for n in EXACT_PAIR_NAMES}
     n_pocket = int(pocket.sum())
-    for ref in _STATE["refs"]:
-        shape = oracle.score_pair_shape(query, ref.mol, max_preiters=pre, max_postiters=post)
-        ca = ca_xyz[ref.frame_res]
-        ok = np.isfinite(ca).all(1)  # a crystal layout can leave CA slots unresolved
-        if ok.sum() >= 3:
-            r, t = kabsch(ref.frame_ref_ca[ok], ca[ok])
-            protein_sucos = oracle.score_pair_protein(query, ref.mol, r, t).sucos
+    qcovs = np.array(
+        [float((pocket & ref.covered).sum() / n_pocket) if n_pocket else 0.0 for ref in refs],
+        dtype=np.float64,
+    )
+    out["pocket_qcov"][:] = qcovs
+
+    if need_shape:
+        q_shape = None
+        if prune_shape:
+            order = sorted(range(n_refs), key=lambda k: (-float(qcovs[k]), k))
+            best_q = 0.0
+            best_k = 0
+            for k in order:
+                qc = float(qcovs[k])
+                if qc == 0.0 or qc < best_q:
+                    break
+                if qc == best_q and k > best_k:
+                    continue
+                if q_shape is None:
+                    q_shape = rdShapeAlign.PrepareConformer(query)
+                sucos, st, ct, fm, pd = _score_pair_shape_fast(
+                    query, lig_xyz, query_static, query_crippen, q_shape, refs[k],
+                    max_preiters=pre, max_postiters=post,
+                )
+                out["sucos_shape"][k] = sucos
+                out["shape_tanimoto"][k] = st
+                out["color_tanimoto"][k] = ct
+                out["feature_map_shape"][k] = fm
+                out["protrude_shape"][k] = pd
+                sq = qc * sucos
+                if sq > best_q or (sq == best_q and k < best_k):
+                    best_q = sq
+                    best_k = k
         else:
-            protein_sucos = 0.0
-        qcov = float((pocket & ref.covered).sum() / n_pocket) if n_pocket else 0.0
-        out["sucos_shape"].append(shape.sucos)
-        out["sucos_protein"].append(protein_sucos)
-        out["pocket_qcov"].append(qcov)
-        out["shape_tanimoto"].append(shape.shape_tanimoto)
-        out["color_tanimoto"].append(shape.color_tanimoto)
-        out["feature_map_shape"].append(shape.feature_map)
-        out["protrude_shape"].append(shape.protrude)
-    return {n: np.asarray(v, dtype=np.float64) for n, v in out.items()}
+            q_shape = rdShapeAlign.PrepareConformer(query)
+            for k, ref in enumerate(refs):
+                sucos, st, ct, fm, pd = _score_pair_shape_fast(
+                    query, lig_xyz, query_static, query_crippen, q_shape, ref,
+                    max_preiters=pre, max_postiters=post,
+                )
+                out["sucos_shape"][k] = sucos
+                out["shape_tanimoto"][k] = st
+                out["color_tanimoto"][k] = ct
+                out["feature_map_shape"][k] = fm
+                out["protrude_shape"][k] = pd
+
+    if need_protein:
+        if prune_protein:
+            order = sorted(range(n_refs), key=lambda k: (-float(qcovs[k]), k))
+            best_pq = 0.0
+            for k in order:
+                qc = float(qcovs[k])
+                if qc <= best_pq:
+                    break
+                ref = refs[k]
+                ca = ca_xyz[ref.frame_res]
+                ok = np.isfinite(ca).all(1)
+                if ok.sum() >= 3:
+                    r, t = kabsch(ref.frame_ref_ca[ok], ca[ok])
+                    ps = _score_pair_protein_fast(query, lig_xyz, query_static, ref, r, t)
+                    out["sucos_protein"][k] = ps
+                    pq = qc * ps
+                    if pq > best_pq:
+                        best_pq = pq
+        else:
+            for k, ref in enumerate(refs):
+                ca = ca_xyz[ref.frame_res]
+                ok = np.isfinite(ca).all(1)  # a crystal layout can leave CA slots unresolved
+                if ok.sum() >= 3:
+                    r, t = kabsch(ref.frame_ref_ca[ok], ca[ok])
+                    out["sucos_protein"][k] = _score_pair_protein_fast(query, lig_xyz, query_static, ref, r, t)
+    return out
 
 
 class ExactSucosRDKit:
@@ -181,7 +338,8 @@ class ExactSucosRDKit:
         self._ref_blocks: list[dict[str, Any]] = []
         for r in bundle["references"]:
             mol = sr.mol_from_rdkit_block(r["rdkit"])
-            if not np.array_equal(mol.GetConformer().GetPositions(), np.asarray(r["rdkit"]["xyz"], dtype=float)):
+            ref_xyz = np.asarray(r["rdkit"]["xyz"], dtype=float)
+            if not np.array_equal(mol.GetConformer().GetPositions(), ref_xyz):
                 raise ValueError(f"reference {r['id']}: mol block coordinates differ from the stored pose")
             self._ref_blocks.append(r["rdkit"])
             covered = np.zeros(len(self.res_keys), dtype=bool)
@@ -198,10 +356,24 @@ class ExactSucosRDKit:
                 frame_ca.append(ca)
             if len(frame_res) < 3:
                 raise ValueError(f"reference {r['id']}: fewer than 3 pocket frame pairs map to live residues")
-            self.refs.append(_Reference(r["id"], mol, covered, np.asarray(frame_res, dtype=np.int64), np.asarray(frame_ca, dtype=float)))
+            self.refs.append(
+                _Reference(
+                    r["id"],
+                    mol,
+                    MolStatic.from_json(r["rdkit"]["static"]),
+                    ref_xyz,
+                    None,
+                    covered,
+                    np.asarray(frame_res, dtype=np.int64),
+                    np.asarray(frame_ca, dtype=float),
+                ),
+            )
         self.ids = tuple(r.id for r in self.refs)
         self.iters = (int(max_preiters), int(max_postiters))
         self.workers = int(workers) if workers is not None else max(1, min(32, _allowed_cpus()))
+        global _OWNER_COUNTER  # noqa: PLW0603
+        _OWNER_COUNTER += 1
+        self._owner_id = _OWNER_COUNTER
         self._pool: ProcessPoolExecutor | None = None
 
     # -- geometry of the walker -------------------------------------------------------------
@@ -225,15 +397,26 @@ class ExactSucosRDKit:
             self._pool.shutdown()
             self._pool = None
 
-    def evaluate_pairs(self, coords: np.ndarray) -> dict[str, np.ndarray]:
+    def evaluate_pairs(
+        self,
+        coords: np.ndarray,
+        *,
+        need_shape: bool = True,
+        need_protein: bool = True,
+        prune_shape: bool = False,
+        prune_protein: bool = False,
+    ) -> dict[str, np.ndarray]:
         """``(B, K)`` arrays for every name in :data:`EXACT_PAIR_NAMES`; ``coords`` is ``(B, n_live, 3)``."""
         x = np.asarray(coords, dtype=np.float64)
         jobs = []
         for b in range(x.shape[0]):
             pocket, ca = self._pocket_and_ca(x[b])
-            jobs.append((x[b, self.lig_idx], pocket, ca))
+            jobs.append((x[b, self.lig_idx], pocket, ca, need_shape, need_protein, prune_shape, prune_protein))
         if self.workers <= 1 or x.shape[0] == 1:
-            _worker_init(*self._pool_args())
+            init_key = (self._owner_id, self.iters)
+            if _STATE.get("_owner_key") != init_key:
+                _worker_init(*self._pool_args())
+                _STATE["_owner_key"] = init_key
             rows = [_score_walker(*j) for j in jobs]
         else:
             if self._pool is None:
@@ -245,9 +428,26 @@ class ExactSucosRDKit:
             rows = list(self._pool.map(_score_walker, *zip(*jobs, strict=True), chunksize=1))
         return {n: np.stack([r[n] for r in rows]) for n in EXACT_PAIR_NAMES}
 
-    def evaluate(self, coords: np.ndarray, *, need: Sequence[str] = EXACT_SUCOS_NAMES) -> dict[str, np.ndarray]:
+    def evaluate(
+        self,
+        coords: np.ndarray,
+        *,
+        need: Sequence[str] = EXACT_SUCOS_NAMES,
+        return_pairs: bool = True,
+    ) -> dict[str, np.ndarray]:
         """Walker-level values (``(B,)``) for ``need`` (names from :data:`EXACT_SUCOS_NAMES`); the pair arrays come along under ``pairs``."""
-        pairs = self.evaluate_pairs(coords)
+        need_set = set(need)
+        need_shape = bool(return_pairs) or bool(need_set & {"sucos_shape_pocket_qcov", "sucos_shape", "sucos_ref"})
+        need_protein = bool(return_pairs) or bool(need_set & {"sucos_protein_pocket_qcov", "sucos_protein"})
+        prune_shape = need_shape and (not return_pairs) and ("sucos_shape" not in need_set)
+        prune_protein = need_protein and (not return_pairs) and ("sucos_protein" not in need_set)
+        pairs = self.evaluate_pairs(
+            coords,
+            need_shape=need_shape,
+            need_protein=need_protein,
+            prune_shape=prune_shape,
+            prune_protein=prune_protein,
+        )
         shape_q = pairs["pocket_qcov"] * pairs["sucos_shape"]
         protein_q = pairs["pocket_qcov"] * pairs["sucos_protein"]
         best = shape_q.argmax(1)
@@ -260,5 +460,6 @@ class ExactSucosRDKit:
             "sucos_ref": best.astype(np.float64),
         }
         out = {n: full[n] for n in need}
-        out["pairs"] = pairs
+        if return_pairs:
+            out["pairs"] = pairs
         return out

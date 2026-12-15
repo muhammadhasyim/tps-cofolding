@@ -32,6 +32,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from .mol_prep import MolStatic
+from ._numba_kernels import (
+    HAS_NUMBA,
+    lap_cost_matrix_nb,
+    lap_min_cost_path_nb,
+    o3a_single_nb,
+)
 
 __all__ = [
     "O3AResult",
@@ -137,6 +143,14 @@ def lap_cost_matrix(ref_hist: np.ndarray, ref_logp: np.ndarray, prb_hist: np.nda
     order). Rows/columns beyond the smaller molecule keep ``O3_DUMMY_COST``. The histogram term
     accumulates bin by bin as the C++ does, skipping bins empty on both sides.
     """
+    if HAS_NUMBA:
+        return lap_cost_matrix_nb(
+            np.ascontiguousarray(ref_hist, dtype=np.int64),
+            np.ascontiguousarray(ref_logp, dtype=np.float64),
+            np.ascontiguousarray(prb_hist, dtype=np.int64),
+            np.ascontiguousarray(prb_logp, dtype=np.float64),
+            int(coeff),
+        )
     nr, npb = ref_hist.shape[0], prb_hist.shape[0]
     dim = max(nr, npb)
     h_sum = np.zeros((nr, npb))
@@ -160,6 +174,8 @@ def lap_min_cost_path(cost: np.ndarray) -> np.ndarray:
     reduction passes, then Dijkstra augmentation with the same column-list permutation and
     tie-breaking as the C++ (``j2`` persists across rows within one call as it does there).
     """
+    if HAS_NUMBA:
+        return lap_min_cost_path_nb(np.ascontiguousarray(cost, dtype=np.int64))
     dim = int(cost.shape[0])
     c = cost.tolist()
     rowsol = [0] * dim
@@ -605,6 +621,22 @@ def _o3a_single(
     and its score. The SDM threshold loop keeps a pose while it gains pairs or lowers the RMSD by
     more than ``O3_RMSD_THRESHOLD``; scores must improve by ``O3_SCORE_THRESHOLD`` to replace a best.
     """
+    if HAS_NUMBA:
+        br, bp, n_best, best_sc, work_out = o3a_single_nb(
+            int(coeff),
+            np.ascontiguousarray(work, dtype=np.float64),
+            np.ascontiguousarray(ref_xyz, dtype=np.float64),
+            np.ascontiguousarray(ref_hist, dtype=np.int64),
+            np.ascontiguousarray(prb_hist, dtype=np.int64),
+            np.ascontiguousarray(ref_logp, dtype=np.float64),
+            np.ascontiguousarray(prb_logp, dtype=np.float64),
+            np.ascontiguousarray(ref_heavy, dtype=np.int64),
+            np.ascontiguousarray(prb_heavy, dtype=np.int64),
+            bool(reflect),
+            int(max_iters),
+        )
+        sdm_out = [(int(br[m]), int(bp[m])) for m in range(int(n_best))]
+        return sdm_out, float(best_sc), work_out
     cost = lap_cost_matrix(ref_hist, ref_logp[ref_heavy], prb_hist, prb_logp[prb_heavy], coeff)
     rowsol = lap_min_cost_path(cost)
     start_sdm = _fill_from_lap(cost, rowsol, ref_heavy, prb_heavy, ref_xyz, work)
@@ -655,7 +687,17 @@ def _o3a_single(
     return [], 0.0, work
 
 
-def crippen_o3a(prb_xyz: np.ndarray, prb_static: MolStatic, ref_xyz: np.ndarray, ref_static: MolStatic, *, max_iters: int = 50, reflect: bool = False) -> O3AResult:
+def crippen_o3a(
+    prb_xyz: np.ndarray,
+    prb_static: MolStatic,
+    ref_xyz: np.ndarray,
+    ref_static: MolStatic,
+    *,
+    max_iters: int = 50,
+    reflect: bool = False,
+    prb_hist: np.ndarray | None = None,
+    ref_hist: np.ndarray | None = None,
+) -> O3AResult:
     """``rdMolAlign.GetCrippenO3A(prb, ref, maxIters=max_iters, reflect=reflect)`` with its ``Align()`` transform.
 
     Coordinates are ``(n, 3)`` float64 in RDKit atom order; the Crippen logP contributions come from
@@ -670,8 +712,10 @@ def crippen_o3a(prb_xyz: np.ndarray, prb_static: MolStatic, ref_xyz: np.ndarray,
     ref_logp = np.asarray(ref_static.crippen_logp, dtype=np.float64)
     prb_heavy = np.flatnonzero(np.asarray(prb_static.atomic_num) > 1)
     ref_heavy = np.flatnonzero(np.asarray(ref_static.atomic_num) > 1)
-    ref_hist = mol_histogram(ref_xyz, ref_static.atomic_num)
-    prb_hist = mol_histogram(prb_xyz, prb_static.atomic_num)
+    if ref_hist is None:
+        ref_hist = mol_histogram(ref_xyz, ref_static.atomic_num)
+    if prb_hist is None:
+        prb_hist = mol_histogram(prb_xyz, prb_static.atomic_num)
     work = prb_xyz.copy()
     best_sdm: list[tuple[int, int]] = []
     best_score = 0.0
@@ -695,8 +739,20 @@ def crippen_o3a(prb_xyz: np.ndarray, prb_static: MolStatic, ref_xyz: np.ndarray,
     return O3AResult(matches=matches, weights=weights, score=score, transform=(rot, trans), rmsd=rmsd)
 
 
-def crippen_o3a_align(prb_xyz: np.ndarray, prb_static: MolStatic, ref_xyz: np.ndarray, ref_static: MolStatic, *, max_iters: int = 50) -> tuple[np.ndarray, float]:
+def crippen_o3a_align(
+    prb_xyz: np.ndarray,
+    prb_static: MolStatic,
+    ref_xyz: np.ndarray,
+    ref_static: MolStatic,
+    *,
+    max_iters: int = 50,
+    prb_hist: np.ndarray | None = None,
+    ref_hist: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
     """``GetCrippenO3A(prb, ref, maxIters=max_iters).Align()``: the moved probe coordinates and the RMSD it returns."""
-    res = crippen_o3a(prb_xyz, prb_static, ref_xyz, ref_static, max_iters=max_iters)
+    res = crippen_o3a(
+        prb_xyz, prb_static, ref_xyz, ref_static,
+        max_iters=max_iters, prb_hist=prb_hist, ref_hist=ref_hist,
+    )
     rot, trans = res.transform
     return apply_transform(np.asarray(prb_xyz, dtype=np.float64), rot, trans), res.rmsd

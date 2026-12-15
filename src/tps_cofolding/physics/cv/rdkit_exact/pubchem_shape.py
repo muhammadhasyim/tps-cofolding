@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .mol_prep import PUBCHEM_COLOR_RADIUS, MolStatic
+from ._numba_kernels import HAS_NUMBA, neighbor_conformers_nb
 
 __all__ = [
     "ShapeInput",
@@ -165,6 +166,12 @@ _PMATRIX_TYPED = (
         (-1.0, 0.0, 0.0, 0.0, _D1, -_D2, 0.0, -_D2, -_D1, 0.0, 0.0, 0.0),
     ),
 )
+
+
+_QMATRIX_ARR = np.asarray(_QMATRIX_TYPED, dtype=np.float64)
+_MATRIX_ARR = np.asarray(_MATRIX_TYPED, dtype=np.float64)
+_PQMATRIX_ARR = np.asarray(_PQMATRIX_TYPED, dtype=np.float64)
+_PMATRIX_ARR = np.asarray(_PMATRIX_TYPED, dtype=np.float64)
 
 
 @dataclass
@@ -567,6 +574,40 @@ def _neighbor_conformers(
     ref_qrat = _calculate_qrat(_steric_frame_eigenvalues(ref_coord), qrat_threshold)
     fit_qrat = _calculate_qrat(_steric_frame_eigenvalues(fit_coord), qrat_threshold)
     is_qrat_nonzero = ref_qrat > 0 or fit_qrat > 0
+    if HAS_NUMBA:
+        return neighbor_conformers_nb(
+            np.ascontiguousarray(pair.rx, dtype=np.float64),
+            np.ascontiguousarray(pair.ry, dtype=np.float64),
+            np.ascontiguousarray(pair.rz, dtype=np.float64),
+            np.ascontiguousarray(pair.ox, dtype=np.float64),
+            np.ascontiguousarray(pair.oy, dtype=np.float64),
+            np.ascontiguousarray(pair.oz, dtype=np.float64),
+            np.ascontiguousarray(pair.a_ak, dtype=np.float64),
+            np.ascontiguousarray(pair.a_oe, dtype=np.float64),
+            np.ascontiguousarray(pair.deriv0, dtype=np.float64),
+            np.ascontiguousarray(pair.fx_all, dtype=np.float64),
+            np.ascontiguousarray(pair.fy_all, dtype=np.float64),
+            np.ascontiguousarray(pair.fz_all, dtype=np.float64),
+            np.ascontiguousarray(pair.pi, dtype=np.int64),
+            np.ascontiguousarray(pair.crx, dtype=np.float64),
+            np.ascontiguousarray(pair.cry, dtype=np.float64),
+            np.ascontiguousarray(pair.crz, dtype=np.float64),
+            np.ascontiguousarray(pair.c_a_ak, dtype=np.float64),
+            np.ascontiguousarray(pair.c_a_oe, dtype=np.float64),
+            _QMATRIX_ARR,
+            _MATRIX_ARR,
+            _PQMATRIX_ARR,
+            _PMATRIX_ARR,
+            bool(is_qrat_nonzero),
+            float(ref_sov),
+            float(ref_sof),
+            float(fit_sov),
+            float(fit_sof),
+            bool(consider_colors),
+            int(max_preiters),
+            int(max_postiters),
+            float(opt_param),
+        )
     npose = 16 if is_qrat_nonzero else 4
 
     best_qom_pose: list[list[float]] = []
@@ -927,14 +968,16 @@ def align_mol(
     max_postiters: int = 30,
     ref_canonical: tuple[np.ndarray, np.ndarray] | None = None,
     fit_canonical: tuple[np.ndarray, np.ndarray] | None = None,
+    ref_prepared: ShapeInput | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """``rdShapeAlign.AlignMol(ref, probe, useColors=, opt_param=, max_preiters=, max_postiters=)``.
 
     Returns the probe coordinates after the call (float64 ``(n, 3)``, all atoms) and its
     ``(shape_tanimoto, color_tanimoto)`` pair. ``*_canonical`` are the optional precomputed canonical
-    transforms of :func:`prepare_conformer`.
+    transforms of :func:`prepare_conformer`. ``ref_prepared`` reuses a precomputed :class:`ShapeInput`
+    for ``ref`` across multiple probes.
     """
-    ref = prepare_conformer(ref_xyz, ref_static, use_colors=use_colors, canonical=ref_canonical)
+    ref = ref_prepared if ref_prepared is not None else prepare_conformer(ref_xyz, ref_static, use_colors=use_colors, canonical=ref_canonical)
     fit = prepare_conformer(fit_xyz, fit_static, use_colors=use_colors, canonical=fit_canonical)
     matrix, st, ct = align_shape(ref, fit, opt_param=opt_param, max_preiters=max_preiters, max_postiters=max_postiters)
     # applyRefShift: into the reference's original frame (its shift undone, its inertial rotation inverted)
