@@ -432,7 +432,11 @@ class BoltzHeunKernel:
         score_scale: float | torch.Tensor = 1.0,
         guide_fn=None,
         step_eps_override: Sequence[torch.Tensor] | None = None,
-        step_aug_override: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        step_aug_override: Sequence[
+            tuple[torch.Tensor, torch.Tensor]
+            | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+            | None
+        ] | None = None,
         prefix_velocity: torch.Tensor | None = None,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh or replayed noise.

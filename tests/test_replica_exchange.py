@@ -1047,6 +1047,8 @@ def test_maybe_collect_replica0_batches_cv_fn_across_walkers() -> None:
         calls.append(tuple(coords.shape))
         return _batch_safe_terminal_x_cv(coords)
 
+    terminals_host = torch.stack([rep.path.terminal.reshape(2, 3) for rep in replicas])
+    before_rng = torch.get_rng_state().clone()
     _maybe_collect_replica0(
         state,
         cv_fn,
@@ -1054,10 +1056,19 @@ def test_maybe_collect_replica0_batches_cv_fn_across_walkers() -> None:
         collect_replica0_interval=1,
         leading_ndim=1,
         record_terminal_clash_count=False,
+        terminals_host=terminals_host,
     )
+    assert torch.equal(before_rng, torch.get_rng_state())
     assert calls == [(n_walkers, 2, 3)]
     assert len(state.replica0_samples) == 2
     assert len(state.all_replica_samples) == n_walkers
+    for slot, terminal in enumerate(state.replica0_terminals):
+        assert torch.equal(terminal, replicas[slot].path.terminal.reshape_as(terminal))
+        assert terminal.untyped_storage().nbytes() == terminal.numel() * terminal.element_size()
+        assert terminal.storage_offset() == 0
+    retained = [t.clone() for t in state.replica0_terminals]
+    terminals_host.add_(10)
+    assert all(torch.equal(a, b) for a, b in zip(retained, state.replica0_terminals, strict=True))
     serial = [_batch_safe_terminal_x_cv(rep.path.terminal) for rep in replicas]
     for sample, expected in zip(state.all_replica_samples, serial, strict=True):
         assert sample.cv[0] == pytest.approx(float(expected))

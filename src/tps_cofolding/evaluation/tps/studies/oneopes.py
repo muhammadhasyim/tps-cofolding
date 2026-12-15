@@ -539,6 +539,8 @@ def _build_compatibility_spec(
     reshuffle_prob: float = 0.0,
     shoot_min_frac: float = 0.0,
     shoot_index_mode: str | None = None,
+    shoot_p_zero: float | None = None,
+    independent_shoot_index: bool | None = None,
     pcn_rho: float | None = None,
     pcn_full_seed: bool | None = None,
     move_schedule: str | None = None,
@@ -594,6 +596,8 @@ def _build_compatibility_spec(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_mode=shoot_index_mode,
+        shoot_p_zero=shoot_p_zero,
+        independent_shoot_index=independent_shoot_index,
         pcn_rho=pcn_rho,
         pcn_full_seed=pcn_full_seed,
         move_schedule=move_schedule,
@@ -2583,7 +2587,8 @@ def run_oneopes_study(
         )
     logger.info(
         "OneOPES cadence: leading_pace=%s exchange_interval=%s (expected %s) "
-        "reshuffle_prob=%s pcn_prob=%s cv_be_prob=%s shoot_min_frac=%s shoot_index_mode=%s",
+        "reshuffle_prob=%s pcn_prob=%s cv_be_prob=%s shoot_min_frac=%s "
+        "shoot_index_mode=%s shoot_p_zero=%s independent_shoot_index=%s",
         bias_cfg.pace,
         replica_cfg.exchange_interval,
         expected_exchange if not free_cadence else f"n/a ({replica_cfg.mode})",
@@ -2592,6 +2597,8 @@ def run_oneopes_study(
         cv_be_prob,
         shoot_min_frac,
         shoot_index_config.mode,
+        shoot_index_config.p_zero,
+        shoot_index_config.independent_shoot_index,
     )
 
     if collect_replica0_interval is None:
@@ -2730,6 +2737,8 @@ def run_oneopes_study(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_mode=str(shoot_index_config.mode),
+        shoot_p_zero=float(shoot_index_config.p_zero),
+        independent_shoot_index=bool(shoot_index_config.independent_shoot_index),
         sampler_params=(
             dict(kernel_context["sampler_params"])
             if kernel_context and kernel_context.get("sampler_params") is not None
@@ -2881,6 +2890,11 @@ def run_oneopes_study(
             replica_ladder=replica_ladder,
             fes_cfg=study_block.get("fes") if isinstance(study_block.get("fes"), dict) else {},
         )
+        # Paths/biases now live on their target device, samples have been
+        # unpacked, and caches/PLUMED/RNG have consumed the payload. Keeping it
+        # here retains unused CPU paths and serialized sample dictionaries for
+        # the entire resumed run (several GiB for mature checkpoints).
+        del payload, cache_payload
 
     occupancy_cfg = parse_occupancy_freeze_config(campaign)
     if occupancy_cfg is not None and initial_state is not None:
@@ -3505,15 +3519,22 @@ def run_oneopes_study(
             _finalize_plumed_biases(explore_biases)
 
     try:
-        from tps_cofolding.evaluation.tps.terminal_ensemble_export import export_oneopes_terminals
+        from tps_cofolding.evaluation.tps.terminal_ensemble_export import (
+            export_oneopes_terminals_from_state,
+        )
 
-        export_oneopes_terminals(
-            out / "checkpoints",
+        # The runner already holds the complete terminal history. Reloading the
+        # checkpoint here duplicates several GB while that live state remains.
+        export_oneopes_terminals_from_state(
+            result,
+            checkpoint_dir=out / "checkpoints",
+            generation=(out / "checkpoints" / "LATEST").read_text().strip(),
             output_dir=out,
             campaign_yaml=campaign_yaml_path,
             kbt0=float(bias_cfg.kbt),
             tempering_mode=tempering_mode,
             partial=False,
+            compress=True,
         )
     except Exception as exc:  # noqa: BLE001 — run summary still written
         logger.warning("terminal ensemble export failed: %s", exc)

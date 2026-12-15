@@ -399,7 +399,7 @@ def test_usr1_during_diagnostics_stops_them_and_keeps_its_request(tmp_path, monk
         seen.append(should_stop())
 
     hooks, manager = _hooks(tmp_path, on_checkpoint)
-    monkeypatch.setattr(manager, "save_generation", lambda state, runtime: tmp_path / "gen")
+    monkeypatch.setattr(manager, "save_generation", lambda state, runtime, **kwargs: tmp_path / "gen")
     mgr_cls.request_checkpoint = True  # the USR1 that triggered this save
     hooks._save_sync(object(), random.Random(0), completed=5, is_final=False)
     assert seen == [False, True]
@@ -418,7 +418,7 @@ def test_term_during_diagnostics_exits_after_the_hook_returns(tmp_path, monkeypa
         calls.append("stop" if should_stop() else "go")
 
     hooks, manager = _hooks(tmp_path, on_checkpoint)
-    monkeypatch.setattr(manager, "save_generation", lambda state, runtime: tmp_path / "gen")
+    monkeypatch.setattr(manager, "save_generation", lambda state, runtime, **kwargs: tmp_path / "gen")
     with pytest.raises(SystemExit) as info:
         hooks._save_sync(object(), random.Random(0), completed=5, is_final=False)
     assert info.value.code == 130
@@ -430,7 +430,7 @@ def test_legacy_two_argument_hook_still_runs(tmp_path, monkeypatch, _clean_signa
 
     calls: list[tuple] = []
     hooks, manager = _hooks(tmp_path, lambda gen_dir, state: calls.append((gen_dir, state)))
-    monkeypatch.setattr(manager, "save_generation", lambda state, runtime: tmp_path / "gen")
+    monkeypatch.setattr(manager, "save_generation", lambda state, runtime, **kwargs: tmp_path / "gen")
     hooks._save_sync("state", random.Random(0), completed=5, is_final=False)
     assert calls == [(tmp_path / "gen", "state")]
     assert _clean_signal_flags.request_checkpoint is False

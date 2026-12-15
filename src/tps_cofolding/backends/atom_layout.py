@@ -218,6 +218,7 @@ class LayoutRemappingKernel:
             step_noise_var=path.step_noise_var,
             step_rot=path.step_rot,
             step_trans=path.step_trans,
+            step_quat=path.step_quat,
             step_aug_identity=path.step_aug_identity,
             step_logw=path.step_logw,
             step_score_linear=path.step_score_linear,

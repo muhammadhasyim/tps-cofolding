@@ -11,6 +11,7 @@ that are not Algorithm 18.
 
 from __future__ import annotations
 
+import random
 from types import SimpleNamespace
 from typing import Any, Sequence
 
@@ -100,24 +101,72 @@ def af3_replay_for_replicas(
     score_scale: Any = 1.0,
     noise_scale: Any = 1.0,
     keep_augmentation: bool = True,
+    augmentation: str | None = None,
+    rho: float = 1.0,
+    rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """``generate_suffix`` keywords for a batched suffix of ``paths`` from step ``k``."""
+    """``generate_suffix`` keywords for a batched suffix of ``paths`` from step ``k``.
+
+    ``augmentation`` may be ``"keep"``, ``"redraw"``, or ``"pcn"`` (when
+    omitted, ``keep_augmentation`` selects ``"keep"`` vs ``"redraw"``). In
+    ``"pcn"`` mode, each suffix step's quaternion Gaussian and translation are
+    refreshed at correlation ``rho``, returning 3-tuples ``(rot, trans, quat)``
+    in ``step_aug_override``.
+    """
     core = af3_core_of(kernel)
     if core is None or not paths:
         return {}
     k = int(k)
     n_steps = int(paths[0].trajectory.shape[0]) - 1
+    aug_mode = (
+        str(augmentation).strip().lower()
+        if augmentation is not None
+        else ("keep" if keep_augmentation else "redraw")
+    )
     out: dict[str, Any] = {}
-    if keep_augmentation and k < n_steps and all(
+    has_stored_aug = k < n_steps and all(
         p.step_rot is not None and not p.step_aug_identity for p in paths
-    ):
+    )
+    if has_stored_aug and aug_mode == "keep":
         out["step_aug_override"] = [
             (
                 torch.cat([p.step_rot[i] for p in paths], dim=0),
                 torch.cat([p.step_trans[i] for p in paths], dim=0),
+                *(
+                    (torch.cat([p.step_quat[i] for p in paths], dim=0),)
+                    if all(p.step_quat is not None for p in paths)
+                    else ()
+                ),
             )
             for i in range(k, n_steps)
         ]
+    elif has_stored_aug and aug_mode == "pcn":
+        from tps_cofolding.backends.af3.augmentation import sample_quat_gaussian_from_rotation
+        from tps_cofolding.evaluation.tps.pcn import pcn_refresh_se3_step
+
+        n_suff = n_steps - k
+        rot_all = torch.cat([p.step_rot[k:n_steps] for p in paths], dim=1)  # type: ignore[index]
+        trans_all = torch.cat([p.step_trans[k:n_steps] for p in paths], dim=1)  # type: ignore[index]
+        all_have_quat = all(p.step_quat is not None for p in paths)
+        any_have_quat = any(p.step_quat is not None for p in paths)
+        if all_have_quat:
+            quat_all: torch.Tensor | None = torch.cat([p.step_quat[k:n_steps] for p in paths], dim=1)  # type: ignore[index]
+        elif any_have_quat:
+            quat_all = torch.cat(
+                [
+                    p.step_quat[k:n_steps]
+                    if p.step_quat is not None
+                    else sample_quat_gaussian_from_rotation(p.step_rot[k:n_steps], rng=rng)  # type: ignore[index]
+                    for p in paths
+                ],
+                dim=1,
+            )
+        else:
+            quat_all = None
+        rot_new, trans_new, quat_new = pcn_refresh_se3_step(
+            rot_all, trans_all, float(rho), quat=quat_all, rng=rng,
+        )
+        out["step_aug_override"] = [(rot_new[i], trans_new[i], quat_new[i]) for i in range(n_suff)]
     if k > 0 and k < n_steps and _velocity_needed(core, score_scale, noise_scale):
         from tps_cofolding.backends.af3.segment import af3_prefix_velocity
 
@@ -176,11 +225,28 @@ def _velocity_from_stored_direction(
 
 
 def af3_replay_for_path(
-    kernel: Any, path: TPSPath, k: int, *, score_scale: Any = 1.0, noise_scale: Any = 1.0, keep_augmentation: bool = True,
+    kernel: Any,
+    path: TPSPath,
+    k: int,
+    *,
+    score_scale: Any = 1.0,
+    noise_scale: Any = 1.0,
+    keep_augmentation: bool = True,
+    augmentation: str | None = None,
+    rho: float = 1.0,
+    rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """``generate_suffix`` keywords for a suffix of one (possibly batched) path."""
     return af3_replay_for_replicas(
-        kernel, [path], k, score_scale=score_scale, noise_scale=noise_scale, keep_augmentation=keep_augmentation,
+        kernel,
+        [path],
+        k,
+        score_scale=score_scale,
+        noise_scale=noise_scale,
+        keep_augmentation=keep_augmentation,
+        augmentation=augmentation,
+        rho=rho,
+        rng=rng,
     )
 
 
@@ -191,7 +257,10 @@ def slice_replay(replay: dict[str, Any] | None, start: int, end: int) -> dict[st
     out: dict[str, Any] = {}
     aug = replay.get("step_aug_override")
     if aug is not None:
-        out["step_aug_override"] = [(r[start:end], t[start:end]) for r, t in aug]
+        out["step_aug_override"] = [
+            tuple(t[start:end] for t in entry) if entry is not None else None
+            for entry in aug
+        ]
     vel = replay.get("prefix_velocity")
     if vel is not None:
         out["prefix_velocity"] = vel[start:end]

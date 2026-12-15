@@ -330,6 +330,7 @@ def _mix_paths(current: TPSPath, candidate: TPSPath, accepted: torch.Tensor) -> 
         step_noise_var=candidate.step_noise_var if candidate.step_noise_var is not None else current.step_noise_var,
         step_rot=_mix_tensor(current.step_rot, candidate.step_rot, 1),
         step_trans=_mix_tensor(current.step_trans, candidate.step_trans, 1),
+        step_quat=_mix_tensor(current.step_quat, candidate.step_quat, 1),
         step_aug_identity=current.step_aug_identity and candidate.step_aug_identity,
         step_logw=_mix_tensor(current.step_logw, candidate.step_logw, 1) if (current.step_logw is not None and current.step_logw.ndim == 2) else (candidate.step_logw if bool(accepted.all()) else current.step_logw),
         step_score_linear=_mix_tensor(current.step_score_linear, candidate.step_score_linear, 1) if (current.step_score_linear is not None and current.step_score_linear.ndim == 2) else (candidate.step_score_linear if bool(accepted.all()) else current.step_score_linear),

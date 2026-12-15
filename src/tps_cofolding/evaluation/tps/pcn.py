@@ -36,9 +36,13 @@ if TYPE_CHECKING:
     from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 __all__ = [
+    "AUGMENTATION_KEEP",
+    "AUGMENTATION_PCN",
+    "AUGMENTATION_REDRAW",
     "NOISE_FRAMES",
     "NOISE_FRAME_HOLDER",
     "NOISE_FRAME_STORED",
+    "PCN_AUGMENTATIONS",
     "PCN_MOVE_KIND",
     "PCN_MOVE_KINDS",
     "PCNConfig",
@@ -47,11 +51,15 @@ __all__ = [
     "normalize_noise_frame",
     "pcn_config_from_dict",
     "pcn_refresh_initial",
+    "pcn_refresh_se3_step",
+    "pcn_refresh_se3_suffix",
     "pcn_refresh_step",
+    "pcn_refresh_step_with_rotation",
     "pcn_refresh_suffix",
     "reject_legacy_tube_keys",
     "resolve_kernel_initial_sigma",
     "rung_base_draws",
+    "try_resolve_kernel_initial_sigma",
 ]
 
 #: Frame the stored noise of a path is refreshed in. ``holder``: as the rung
@@ -114,10 +122,15 @@ def reject_legacy_tube_keys(study_block: dict | None) -> None:
 
 #: What a suffix move does with the stored SE(3) augmentation of the steps it
 #: replays (Algorithm 18 paths): ``keep`` reuses it, so ``rho = 1`` reproduces
-#: the path; ``redraw`` samples a new frame per step. Both are symmetric moves.
+#: the path; ``redraw`` samples a new frame per step; ``pcn`` refreshes the
+#: quaternion Gaussian ``g ~ N(0, I_4)`` and translation ``t ~ N(0, I_3)`` with
+#: the same global ``rho`` and co-rotates each noisy step's base draw into the
+#: new step frame, giving a smooth ``rho -> 1`` limit with exact unconditional
+#: stationarity.
 AUGMENTATION_KEEP = "keep"
 AUGMENTATION_REDRAW = "redraw"
-PCN_AUGMENTATIONS = frozenset({AUGMENTATION_KEEP, AUGMENTATION_REDRAW})
+AUGMENTATION_PCN = "pcn"
+PCN_AUGMENTATIONS = frozenset({AUGMENTATION_KEEP, AUGMENTATION_REDRAW, AUGMENTATION_PCN})
 
 
 @dataclass(frozen=True)
@@ -136,12 +149,26 @@ class PCNConfig:
         ``holder`` or ``stored``; see :data:`NOISE_FRAMES`. The kernel builder
         acts on it by recording, or not, the direction each step was drawn
         against: :func:`rung_base_draws` converts only steps that carry one.
+    augmentation
+        ``keep``, ``redraw``, or ``pcn``; see :data:`PCN_AUGMENTATIONS`.
+    refresh_initial_at_zero
+        Controls whether a drawn shoot index ``k == 0`` also refreshes
+        ``x_0 ~ N(0, sigma_0^2 I)`` with pCN at the same ``rho``. Defaults to
+        ``None`` (auto-enabled when ``augmentation == "pcn"``, disabled under
+        legacy ``"keep"`` / ``"redraw"`` to keep their RNG streams unchanged).
     """
 
     rho: float = 0.8
     full_seed: bool = False
     noise_frame: str = NOISE_FRAME_HOLDER
     augmentation: str = AUGMENTATION_KEEP
+    refresh_initial_at_zero: bool | None = None
+
+    @property
+    def should_refresh_initial_at_zero(self) -> bool:
+        if self.refresh_initial_at_zero is not None:
+            return bool(self.refresh_initial_at_zero)
+        return self.augmentation == AUGMENTATION_PCN
 
     def __post_init__(self) -> None:
         if not (0.0 <= float(self.rho) <= 1.0):
@@ -173,7 +200,7 @@ def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
             + ". To restore a profile later, set delta_j = w_j * delta "
             "with one adapted scalar.",
         )
-    allowed = {"rho", "full_seed", "noise_frame", "augmentation"}
+    allowed = {"rho", "full_seed", "noise_frame", "augmentation", "refresh_initial_at_zero"}
     extra = sorted(set(raw) - allowed)
     if extra:
         raise ValueError(f"unknown study.pcn keys: {extra}; allowed {sorted(allowed)}")
@@ -186,6 +213,11 @@ def pcn_config_from_dict(raw: dict | None) -> PCNConfig | None:
             else NOISE_FRAME_HOLDER
         ),
         augmentation=str(raw.get("augmentation", AUGMENTATION_KEEP)).lower(),
+        refresh_initial_at_zero=(
+            None
+            if "refresh_initial_at_zero" not in raw or raw["refresh_initial_at_zero"] is None
+            else bool(raw["refresh_initial_at_zero"])
+        ),
     )
 
 
@@ -207,41 +239,223 @@ def _fill_standard_normal(
     tensor.normal_()
 
 
+def _broadcast_q_std(
+    q: float | torch.Tensor,
+    like: torch.Tensor,
+    work_dtype: torch.dtype,
+) -> tuple[float | torch.Tensor, torch.Tensor | None]:
+    """Return ``(sqrt(max(q, 0)), positive_mask)`` broadcastable onto ``like``.
+
+    Scalar ``q`` returns ``(math.sqrt(q), None)`` with zero GPU allocation;
+    tensor ``q`` reshapes trailing singleton dims to match ``like.ndim``.
+    """
+    if not isinstance(q, torch.Tensor):
+        q_f = float(q)
+        return (math.sqrt(q_f) if q_f > 0.0 else 0.0), None
+    q_t = q.to(device=like.device, dtype=work_dtype)
+    while q_t.ndim < like.ndim:
+        q_t = q_t.unsqueeze(-1)
+    pos = q_t > 0.0
+    return torch.sqrt(torch.clamp(q_t, min=0.0)), pos
+
+
 def pcn_refresh_step(
     dW: torch.Tensor,
     rho: float,
-    q: float,
+    q: float | torch.Tensor,
     *,
     rng: random.Random | None = None,
     generator: torch.Generator | None = None,
 ) -> torch.Tensor:
-    """Partially refresh one standardized base draw (pCN / AR(1)).
+    """Partially refresh one or more standardized base draws (pCN / AR(1)).
 
     Parameters
     ----------
     dW
-        Stored increment with law ``N(0, q I)``.
+        Stored increment(s) with law ``N(0, q I)``.
     rho
         Correlation in ``[0, 1]``.
     q
-        Step noise variance from the diffusion schedule.
+        Step noise variance from the diffusion schedule (scalar or tensor
+        broadcastable onto the leading dimensions of ``dW``).
     """
     assert_standardized_base_draw(dW)
     rho_f = float(max(0.0, min(1.0, rho)))
-    q_f = float(q)
-    if q_f <= 0.0:
-        return torch.zeros_like(dW)
+    if not isinstance(q, torch.Tensor):
+        q_f = float(q)
+        if q_f <= 0.0:
+            return torch.zeros_like(dW)
+        if rho_f >= 1.0 - 1e-15:
+            return dW.clone()
+        out = torch.empty_like(dW)
+        _fill_standard_normal(out, rng=rng, generator=generator)
+        if rho_f <= 0.0:
+            refreshed = math.sqrt(q_f) * out
+        else:
+            coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+            refreshed = rho_f * dW + coeff * math.sqrt(q_f) * out
+        assert_standardized_base_draw(refreshed)
+        return refreshed
+    work_dtype = torch.float64 if dW.dtype == torch.float64 else torch.float32
+    std_q, pos = _broadcast_q_std(q, dW, work_dtype)
+    assert pos is not None
     if rho_f >= 1.0 - 1e-15:
-        return dW.clone()
-    out = torch.empty_like(dW)
+        return torch.where(pos, dW, torch.zeros_like(dW))
+    out = torch.empty(dW.shape, device=dW.device, dtype=work_dtype)
     _fill_standard_normal(out, rng=rng, generator=generator)
     if rho_f <= 0.0:
-        refreshed = math.sqrt(q_f) * out
+        refreshed_w = std_q * out
     else:
         coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
-        refreshed = rho_f * dW + coeff * math.sqrt(q_f) * out
+        refreshed_w = rho_f * dW.to(dtype=work_dtype) + (coeff * std_q) * out
+    refreshed = torch.where(pos, refreshed_w, torch.zeros_like(refreshed_w)).to(dtype=dW.dtype)
     assert_standardized_base_draw(refreshed)
     return refreshed
+
+
+def pcn_refresh_step_with_rotation(
+    dW: torch.Tensor,
+    rho: float,
+    q: float | torch.Tensor,
+    *,
+    rot_old: torch.Tensor,
+    rot_new: torch.Tensor,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """pCN refresh of step-frame base draw(s) co-rotated from ``rot_old`` to ``rot_new``.
+
+    Equivalent to refreshing the body-frame draw ``eps_body = dW @ rot_old^T``
+    via pCN at correlation ``rho`` and rotating into the new step frame
+    ``rot_new``:
+
+        eps' = rho * (dW @ rot_old^T @ rot_new) + sqrt((1 - rho^2) * q) * z.
+
+    Supports scalar or batched tensor ``q`` broadcastable onto the leading
+    dimensions of ``dW``. Jointly reversible with quaternion-Gaussian pCN on
+    ``rot_old -> rot_new`` under ``N(0, I_4) x N(0, q I)``.
+    """
+    assert_standardized_base_draw(dW)
+    rho_f = float(max(0.0, min(1.0, rho)))
+    is_tensor_q = isinstance(q, torch.Tensor)
+    if not is_tensor_q and float(q) <= 0.0:
+        return torch.zeros_like(dW)
+    work_dtype = torch.float64 if dW.dtype == torch.float64 else torch.float32
+    std_q, pos = _broadcast_q_std(q, dW, work_dtype)
+    r_old = rot_old.to(device=dW.device, dtype=work_dtype)
+    r_new = rot_new.to(device=dW.device, dtype=work_dtype)
+    rel = torch.matmul(r_old.transpose(-1, -2), r_new)
+    if rho_f >= 1.0 - 1e-15:
+        if not is_tensor_q and torch.equal(r_old, r_new):
+            return dW.clone()
+        rotated = torch.matmul(dW.to(dtype=work_dtype), rel)
+        if pos is not None:
+            rotated = torch.where(pos, rotated, torch.zeros_like(rotated))
+        return rotated.to(dtype=dW.dtype)
+    out = torch.empty(dW.shape, device=dW.device, dtype=work_dtype)
+    _fill_standard_normal(out, rng=rng, generator=generator)
+    if rho_f <= 0.0:
+        refreshed_w = std_q * out
+    else:
+        coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+        rotated = torch.matmul(dW.to(dtype=work_dtype), rel)
+        refreshed_w = rho_f * rotated + (coeff * std_q) * out
+    if pos is not None:
+        refreshed_w = torch.where(pos, refreshed_w, torch.zeros_like(refreshed_w))
+    refreshed = refreshed_w.to(dtype=dW.dtype)
+    assert_standardized_base_draw(refreshed)
+    return refreshed
+
+
+def pcn_refresh_se3_step(
+    rot: torch.Tensor,
+    trans: torch.Tensor,
+    rho: float,
+    *,
+    quat: torch.Tensor | None = None,
+    s_trans: float = 1.0,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """pCN refresh of one step's SE(3) augmentation ``(R, t, g)`` at correlation ``rho``.
+
+    Refreshes the unnormalized 4D Gaussian quaternion ``g ~ N(0, I_4)`` and the
+    Gaussian translation ``t ~ N(0, s_trans^2 I_3)`` with the same ``rho``:
+
+        g' = rho * g + sqrt(1 - rho^2) * z_g,   R' = R(g' / ||g'||),
+        t' = rho * t + sqrt(1 - rho^2) * s_trans * z_t.
+
+    When ``quat`` is omitted (e.g. a legacy path or checkpoint), ``rot`` is
+    lifted to an exact conditional Gaussian draw ``g | R ~ N(0, I_4)``.
+    """
+    from tps_cofolding.backends.af3.augmentation import (
+        quaternion_gaussian_to_matrix,
+        sample_quat_gaussian_from_rotation,
+    )
+
+    work_dtype = torch.float64 if rot.dtype == torch.float64 else torch.float32
+    rho_f = float(max(0.0, min(1.0, rho)))
+    s_t = float(s_trans)
+    if quat is None:
+        g = sample_quat_gaussian_from_rotation(rot.to(dtype=work_dtype), rng=rng, generator=generator)
+    else:
+        g = quat.to(device=rot.device, dtype=work_dtype)
+    if rho_f >= 1.0 - 1e-15:
+        return rot.clone(), trans.clone(), g.to(dtype=rot.dtype).clone()
+    t_work = trans.to(device=rot.device, dtype=work_dtype)
+    z_g = torch.empty_like(g)
+    _fill_standard_normal(z_g, rng=rng, generator=generator)
+    z_t = torch.empty_like(t_work)
+    _fill_standard_normal(z_t, rng=rng, generator=generator)
+    if rho_f <= 0.0:
+        g_new = z_g
+        trans_new = s_t * z_t
+    else:
+        coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+        g_new = rho_f * g + coeff * z_g
+        trans_new = rho_f * t_work + coeff * s_t * z_t
+    rot_new = quaternion_gaussian_to_matrix(g_new)
+    return rot_new.to(dtype=rot.dtype), trans_new.to(dtype=trans.dtype), g_new.to(dtype=rot.dtype)
+
+
+def pcn_refresh_se3_suffix(
+    step_rot: torch.Tensor,
+    step_trans: torch.Tensor,
+    rho: float,
+    *,
+    shoot_index: int,
+    step_quat: torch.Tensor | None = None,
+    s_trans: float = 1.0,
+    rng: random.Random | None = None,
+    generator: torch.Generator | None = None,
+) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    """Perturb ``(step_rot, step_trans, step_quat)[shoot_index:]`` in one batched GPU op."""
+    n_steps = int(step_rot.shape[0])
+    k = int(shoot_index)
+    if k < 0 or k > n_steps:
+        raise ValueError(f"shoot_index={shoot_index} out of range for L={n_steps}")
+    if k == n_steps:
+        return []
+    q_slice = None if step_quat is None else step_quat[k:]
+    rot_new, trans_new, quat_new = pcn_refresh_se3_step(
+        step_rot[k:],
+        step_trans[k:],
+        rho,
+        quat=q_slice,
+        s_trans=s_trans,
+        rng=rng,
+        generator=generator,
+    )
+    return [(rot_new[i], trans_new[i], quat_new[i]) for i in range(n_steps - k)]
+
+
+def try_resolve_kernel_initial_sigma(kernel: object) -> float | None:
+    """Return ``kernel.initial_sigma`` if available, else ``None``."""
+    try:
+        sigma = resolve_kernel_initial_sigma(kernel)
+    except ValueError:
+        return None
+    return sigma if sigma > 0.0 else None
 
 
 def resolve_kernel_initial_sigma(kernel: object) -> float:
@@ -372,24 +586,44 @@ def pcn_refresh_suffix(
     rho: float,
     *,
     shoot_index: int,
+    step_rot_old: list[torch.Tensor] | torch.Tensor | None = None,
+    step_rot_new: list[torch.Tensor] | torch.Tensor | None = None,
     rng: random.Random | None = None,
 ) -> list[torch.Tensor]:
-    """Perturb ``step_eps[shoot_index:]`` with a single global ``rho``."""
+    """Perturb ``step_eps[shoot_index:]`` with a single global ``rho``.
+
+    When ``step_rot_old`` and ``step_rot_new`` are supplied (length ``L - shoot_index``),
+    each noisy step is co-rotated from ``rot_old`` into ``rot_new`` before mixing.
+    """
     assert_standardized_base_draw(step_eps)
     n_steps = int(step_eps.shape[0])
     if shoot_index < 0 or shoot_index >= n_steps:
         raise ValueError(f"shoot_index={shoot_index} out of range for L={n_steps}")
+    co_rotate = step_rot_old is not None and step_rot_new is not None
     overrides: list[torch.Tensor] = []
-    for m in range(shoot_index, n_steps):
+    for offset, m in enumerate(range(shoot_index, n_steps)):
         q_m = float(step_noise_var[m].item())
-        overrides.append(
-            pcn_refresh_step(
-                step_eps[m],
-                rho,
-                q_m,
-                rng=rng,
-            ),
-        )
+        if co_rotate:
+            assert step_rot_old is not None and step_rot_new is not None
+            overrides.append(
+                pcn_refresh_step_with_rotation(
+                    step_eps[m],
+                    rho,
+                    q_m,
+                    rot_old=step_rot_old[offset],
+                    rot_new=step_rot_new[offset],
+                    rng=rng,
+                ),
+            )
+        else:
+            overrides.append(
+                pcn_refresh_step(
+                    step_eps[m],
+                    rho,
+                    q_m,
+                    rng=rng,
+                ),
+            )
     return overrides
 
 

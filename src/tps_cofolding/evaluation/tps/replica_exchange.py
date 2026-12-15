@@ -2735,16 +2735,21 @@ def _batched_pcn_step_eps_overrides(
     shoot_index: int,
     pcn_config: Any,
     rng: random.Random,
+    step_rot_new: Sequence[torch.Tensor] | None = None,
 ) -> list[torch.Tensor]:
     """Per-suffix-step batched ``step_eps`` overrides for cross-replica pCN.
 
     Each replica's stored noise is first re-standardized against the rung that
     holds it now -- the rung the batched suffix is about to be drawn on -- so a
-    path that arrived by a swap is refreshed in its holder's latents.
+    path that arrived by a swap is refreshed in its holder's latents. When
+    ``step_rot_new`` is provided (unified ``augmentation="pcn"``), each noisy
+    step is co-rotated from its stored step frame into its new step frame before
+    mixing with fresh noise.
     """
     from tps_cofolding.evaluation.tps.pcn import (
         PCNConfig,
         pcn_refresh_step,
+        pcn_refresh_step_with_rotation,
         rung_base_draws,
     )
 
@@ -2768,6 +2773,10 @@ def _batched_pcn_step_eps_overrides(
         )
         for rep in replicas
     ]
+    co_rotate = (
+        step_rot_new is not None
+        and all(rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas)
+    )
     overrides: list[torch.Tensor] = []
     for m in range(k, L):
         q_stack = torch.stack(
@@ -2775,18 +2784,459 @@ def _batched_pcn_step_eps_overrides(
         )
         record_host_read("pcn.q", 1)
         q_list = [float(v) for v in q_stack.detach().reshape(-1).cpu().tolist()]
-        rows: list[torch.Tensor] = []
-        for idx in range(len(replicas)):
-            rows.append(
-                pcn_refresh_step(
-                    held[idx][m - k],
+        offset = m - k
+        if co_rotate and len(set(q_list)) == 1:
+            assert step_rot_new is not None
+            held_m = torch.cat([held[idx][offset] for idx in range(len(replicas))], dim=0)
+            rot_old_m = torch.cat(
+                [replicas[idx].path.step_rot[m] for idx in range(len(replicas))],  # type: ignore[index]
+                dim=0,
+            )
+            overrides.append(
+                pcn_refresh_step_with_rotation(
+                    held_m,
                     float(cfg.rho),
-                    q_list[idx],
+                    q_list[0],
+                    rot_old=rot_old_m,
+                    rot_new=step_rot_new[offset],
                     rng=rng,
                 ),
             )
+            continue
+        rows: list[torch.Tensor] = []
+        for idx in range(len(replicas)):
+            if co_rotate:
+                assert step_rot_new is not None
+                rot_old = replicas[idx].path.step_rot[m]  # type: ignore[index]
+                rot_new = step_rot_new[offset][idx : idx + 1]
+                rows.append(
+                    pcn_refresh_step_with_rotation(
+                        held[idx][offset],
+                        float(cfg.rho),
+                        q_list[idx],
+                        rot_old=rot_old,
+                        rot_new=rot_new,
+                        rng=rng,
+                    ),
+                )
+            else:
+                rows.append(
+                    pcn_refresh_step(
+                        held[idx][offset],
+                        float(cfg.rho),
+                        q_list[idx],
+                        rng=rng,
+                    ),
+                )
         overrides.append(torch.cat(rows, dim=0))
     return overrides
+
+
+def _generate_suffixes_ragged(
+    kernel: TPSForwardKernel,
+    x_starts: Sequence[torch.Tensor],
+    start_steps: Sequence[int],
+    *,
+    end_step: int,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+    mc_step: int | None = None,
+    master_seed: int | None = None,
+    eps_overrides: Sequence[Sequence[torch.Tensor] | None] | None = None,
+    aug_overrides: Sequence[Sequence[Any] | None] | None = None,
+    packed_overrides: Any | None = None,
+    prefix_velocities: Sequence[torch.Tensor | None] | None = None,
+) -> list[TPSPath]:
+    """Generate per-walker suffixes with independent ``start_steps[r]``.
+
+    On Algorithm 18 cores (without an atom-permutation wrapper), batches all
+    active walkers ``start_steps[r] <= s`` at each step ``s`` into a single GPU
+    denoiser call via :func:`af3_segment_ragged`. On other kernels, groups
+    walkers sharing the same ``k_r`` and calls :func:`_generate_suffix_chunked`.
+    """
+    from tps_cofolding.backends.af3.segment import af3_segment_ragged
+    from tps_cofolding.evaluation.tps.af3_replay import af3_core_of
+
+    n = len(x_starts)
+    if n == 0:
+        return []
+    core = af3_core_of(kernel)
+    if core is not None and not hasattr(kernel, "permutation"):
+        inner = getattr(kernel, "inner", kernel)
+        ensure = getattr(inner, "_ensure_schedule", None)
+        if callable(ensure):
+            ensure()
+        sched_power = float(getattr(inner, "_schedule_power", 0.0))
+        return af3_segment_ragged(
+            core,
+            x_starts,
+            start_steps,
+            end_step,
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            schedule_power=sched_power,
+            eps_overrides=eps_overrides,
+            aug_overrides=aug_overrides,
+            packed_overrides=packed_overrides,
+            prefix_velocities=prefix_velocities,
+            batch_cap=cross_replica_shoot_batch_cap(),
+        )
+
+    # Generic fallback: group walkers by unique k_r and batch each group.
+    sorted_pos: dict[int, int] | None = None
+    if packed_overrides is not None:
+        sorted_pos = {orig_r: j for j, orig_r in enumerate(packed_overrides.order)}
+    groups: dict[int, list[int]] = {}
+    for idx, k_r in enumerate(start_steps):
+        groups.setdefault(int(k_r), []).append(idx)
+    out: list[TPSPath | None] = [None] * n
+    for k_r, member_ids in groups.items():
+        idx_t = torch.tensor(member_ids, device=x_starts[0].device, dtype=torch.long)
+        x_grp = torch.cat([x_starts[i] for i in member_ids], dim=0)
+        g_grp = score_scale.index_select(0, idx_t)
+        c_grp = noise_scale.index_select(0, idx_t)
+        n_suff = int(end_step) - k_r
+        eps_grp: list[torch.Tensor] | None = None
+        if packed_overrides is not None and packed_overrides.eps is not None and sorted_pos is not None:
+            pos_t = torch.tensor([sorted_pos[i] for i in member_ids], device=packed_overrides.eps.device, dtype=torch.long)
+            off = k_r - packed_overrides.k_min
+            eps_slice = packed_overrides.eps[off : off + n_suff].index_select(1, pos_t)
+            eps_grp = [eps_slice[j] for j in range(n_suff)]
+        elif eps_overrides is not None and all(eps_overrides[i] is not None for i in member_ids):
+            eps_grp = [
+                torch.cat([eps_overrides[i][j] for i in member_ids], dim=0)  # type: ignore[index]
+                for j in range(n_suff)
+            ]
+        replay_grp: dict[str, Any] = {}
+        if packed_overrides is not None and packed_overrides.rot is not None and sorted_pos is not None:
+            pos_t = torch.tensor([sorted_pos[i] for i in member_ids], device=packed_overrides.rot.device, dtype=torch.long)
+            off = k_r - packed_overrides.k_min
+            rot_slice = packed_overrides.rot[off : off + n_suff].index_select(1, pos_t)
+            trans_slice = packed_overrides.trans[off : off + n_suff].index_select(1, pos_t)
+            if packed_overrides.quat is not None:
+                quat_slice = packed_overrides.quat[off : off + n_suff].index_select(1, pos_t)
+                replay_grp["step_aug_override"] = [
+                    (rot_slice[j], trans_slice[j], quat_slice[j]) for j in range(n_suff)
+                ]
+            else:
+                replay_grp["step_aug_override"] = [
+                    (rot_slice[j], trans_slice[j]) for j in range(n_suff)
+                ]
+        elif aug_overrides is not None and all(aug_overrides[i] is not None for i in member_ids):
+            replay_grp["step_aug_override"] = [
+                tuple(
+                    torch.cat([aug_overrides[i][j][slot] for i in member_ids], dim=0)  # type: ignore[index]
+                    for slot in range(len(aug_overrides[member_ids[0]][j]))  # type: ignore[index]
+                )
+                for j in range(n_suff)
+            ]
+        if prefix_velocities is not None and all(prefix_velocities[i] is not None for i in member_ids):
+            replay_grp["prefix_velocity"] = torch.cat(
+                [prefix_velocities[i] for i in member_ids], dim=0,  # type: ignore[misc]
+            )
+        suff_grp = _generate_suffix_chunked(
+            kernel,
+            x_grp,
+            start_step=k_r,
+            score_scale=g_grp,
+            noise_scale=c_grp,
+            mc_step=mc_step,
+            master_seed=master_seed,
+            step_eps_override=eps_grp,
+            replay=replay_grp or None,
+        )
+        for local_i, global_i in enumerate(member_ids):
+            out[global_i] = batched_suffix_for_replica(suff_grp, local_i)
+    return [p for p in out if p is not None]
+
+
+def _ragged_pcn_overrides(
+    replicas: Sequence[ReplicaState],
+    *,
+    start_steps: Sequence[int],
+    pcn_config: Any,
+    aug_mode: str,
+    rng: random.Random,
+) -> Any:
+    """Contiguous L2-cache-friendly GPU pCN overrides for independent ``start_steps``.
+
+    Sorts walkers once by ascending ``start_steps`` so active walkers at every
+    step ``s`` occupy a zero-copy contiguous prefix ``[:n_active]``. Small SE(3)
+    tensors ``(n_span, W, 3, 3)`` are refreshed in one batched GPU call; large
+    ``(n_span, W, N, 3)`` noise tensors are refreshed step-by-step in-place on
+    the contiguous ``[:n_active]`` prefix using a single shared ``torch.Generator``
+    (keeping working sets inside GPU L2 cache with zero per-step host syncs).
+    """
+    from tps_cofolding.backends.af3.augmentation import sample_quat_gaussian_from_rotation
+    from tps_cofolding.backends.af3.segment import PackedRaggedOverrides
+    from tps_cofolding.evaluation.tps.pcn import (
+        AUGMENTATION_KEEP,
+        AUGMENTATION_PCN,
+        PCNConfig,
+        pcn_refresh_se3_step,
+        pcn_refresh_step,
+        pcn_refresh_step_with_rotation,
+    )
+
+    cfg = pcn_config if pcn_config is not None else PCNConfig()
+    r = len(replicas)
+    L = replicas[0].path.n_steps
+    if any(rep.path.step_eps is None or rep.path.step_noise_var is None for rep in replicas):
+        raise ValueError("ragged pCN requires step_eps on every replica path")
+
+    starts = [int(k) for k in start_steps]
+    order = tuple(sorted(range(r), key=starts.__getitem__))
+    starts_sorted = [starts[idx] for idx in order]
+    k_min = starts_sorted[0]
+    n_span = L - k_min
+
+    ref_eps = replicas[order[0]].path.step_eps
+    assert ref_eps is not None
+    device, dtype = ref_eps.device, ref_eps.dtype
+
+    if n_span <= 0:
+        return PackedRaggedOverrides(order=order, k_min=k_min)
+
+    # One shared GPU generator avoids 600+ per-step Generator constructions.
+    gen = torch.Generator(device=device)
+    gen.manual_seed(int(rng.getrandbits(63)))
+
+    # Read noise_var schedule once (single host read instead of 200 per round).
+    q_mat = torch.stack(
+        [replicas[idx].path.step_noise_var[k_min:L].reshape(n_span) for idx in order], dim=1,  # type: ignore[index]
+    )
+    record_host_read("pcn.q", 1)
+    q_col0 = q_mat[:, 0].detach().cpu().tolist()
+    uniform_q_across_walkers = bool((q_mat == q_mat[:, :1]).all().item())
+
+    # Small SE(3) tensors (~1 MB total for L=200, W=148): refresh all steps in one GPU pass.
+    has_stored_aug = all(
+        rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas
+    )
+    rho_f = float(cfg.rho)
+    rot_old_all: torch.Tensor | None = None
+    rot_buf: torch.Tensor | None = None
+    trans_buf: torch.Tensor | None = None
+    quat_buf: torch.Tensor | None = None
+
+    if has_stored_aug and aug_mode == AUGMENTATION_PCN:
+        rot_old_all = torch.cat(
+            [replicas[idx].path.step_rot[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+        ).contiguous()
+        trans_all = torch.cat(
+            [replicas[idx].path.step_trans[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+        ).contiguous()
+        all_have_quat = all(replicas[idx].path.step_quat is not None for idx in order)
+        any_have_quat = any(replicas[idx].path.step_quat is not None for idx in order)
+        if all_have_quat:
+            quat_all: torch.Tensor | None = torch.cat(
+                [replicas[idx].path.step_quat[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+            ).contiguous()
+        elif any_have_quat:
+            quat_all = torch.cat(
+                [
+                    replicas[idx].path.step_quat[k_min:L]  # type: ignore[index]
+                    if replicas[idx].path.step_quat is not None
+                    else sample_quat_gaussian_from_rotation(replicas[idx].path.step_rot[k_min:L], generator=gen)  # type: ignore[index]
+                    for idx in order
+                ],
+                dim=1,
+            ).contiguous()
+        else:
+            quat_all = None
+        rot_buf, trans_buf, quat_buf = pcn_refresh_se3_step(
+            rot_old_all, trans_all, rho_f, quat=quat_all, generator=gen,
+        )
+    elif has_stored_aug and aug_mode == AUGMENTATION_KEEP:
+        rot_buf = torch.cat(
+            [replicas[idx].path.step_rot[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+        ).contiguous()
+        trans_buf = torch.cat(
+            [replicas[idx].path.step_trans[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+        ).contiguous()
+        if all(replicas[idx].path.step_quat is not None for idx in order):
+            quat_buf = torch.cat(
+                [replicas[idx].path.step_quat[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+            ).contiguous()
+
+    # Large (n_span, W, N, 3) noise buffer: step-by-step on contiguous [:n_active]
+    # slices keeps working memory inside L2 cache (~3.6 MB/step vs ~2.5 GB flattened).
+    eps_buf = torch.cat(
+        [replicas[idx].path.step_eps[k_min:L] for idx in order], dim=1,  # type: ignore[index]
+    ).contiguous()
+
+    has_any_tilt = any(replicas[idx].path.step_tilt_dir is not None for idx in order)
+    s_now: torch.Tensor | None = None
+    c_now: torch.Tensor | None = None
+    if has_any_tilt:
+        s_now = torch.tensor(
+            [
+                drift_shift_scale(
+                    score_scale=replicas[idx].config.tempering_params[0],
+                    noise_scale=replicas[idx].config.tempering_params[1],
+                )
+                for idx in order
+            ],
+            device=device,
+            dtype=torch.float64,
+        ).view(r, 1, 1)
+        c_now = torch.tensor(
+            [float(replicas[idx].config.tempering_params[1]) for idx in order],
+            device=device,
+            dtype=torch.float64,
+        ).view(r, 1, 1)
+
+    n_active = 0
+    for step_off, s in enumerate(range(k_min, L)):
+        while n_active < r and starts_sorted[n_active] <= s:
+            n_active += 1
+        if n_active == 0:
+            continue
+        eps_s = eps_buf[step_off, :n_active]
+        if has_any_tilt:
+            assert s_now is not None and c_now is not None
+            # Only re-standardize walkers that actually recorded tilt_dir on step s.
+            active_order = order[:n_active]
+            if any(replicas[idx].path.step_tilt_dir is not None for idx in active_order):
+                dir_s = torch.cat(
+                    [
+                        replicas[idx].path.step_tilt_dir[s]  # type: ignore[index]
+                        if replicas[idx].path.step_tilt_dir is not None
+                        else torch.zeros_like(eps_s[j : j + 1])
+                        for j, idx in enumerate(active_order)
+                    ],
+                    dim=0,
+                ).to(device=device, dtype=torch.float64)
+                nan_s = torch.tensor(float("nan"), device=device, dtype=torch.float64)
+                s_b = torch.stack(
+                    [
+                        replicas[idx].path.step_tilt_shift[s].reshape(()).to(device=device, dtype=torch.float64)  # type: ignore[index]
+                        if replicas[idx].path.step_tilt_dir is not None
+                        else nan_s
+                        for idx in active_order
+                    ],
+                ).view(n_active, 1, 1)
+                c_b = torch.stack(
+                    [
+                        replicas[idx].path.step_noise_scale[s].reshape(()).to(device=device, dtype=torch.float64)  # type: ignore[index]
+                        if replicas[idx].path.step_tilt_dir is not None
+                        else nan_s
+                        for idx in active_order
+                    ],
+                ).view(n_active, 1, 1)
+                known = torch.isfinite(s_b) & torch.isfinite(c_b)
+                conv = (
+                    torch.nan_to_num(c_b) * eps_s.to(dtype=torch.float64)
+                    + (torch.nan_to_num(s_b) - s_now[:n_active]) * dir_s
+                ) / c_now[:n_active]
+                eps_s = torch.where(known, conv, eps_s.to(dtype=torch.float64)).to(dtype=dtype)
+
+        q_s: float | torch.Tensor = float(q_col0[step_off]) if uniform_q_across_walkers else q_mat[step_off, :n_active]
+        if rot_old_all is not None and rot_buf is not None:
+            eps_buf[step_off, :n_active] = pcn_refresh_step_with_rotation(
+                eps_s,
+                rho_f,
+                q_s,
+                rot_old=rot_old_all[step_off, :n_active],
+                rot_new=rot_buf[step_off, :n_active],
+                generator=gen,
+            )
+        else:
+            eps_buf[step_off, :n_active] = pcn_refresh_step(
+                eps_s,
+                rho_f,
+                q_s,
+                generator=gen,
+            )
+
+    return PackedRaggedOverrides(
+        order=order,
+        k_min=k_min,
+        eps=eps_buf,
+        rot=rot_buf,
+        trans=trans_buf,
+        quat=quat_buf,
+    )
+
+
+def _ragged_prefix_velocities(
+    kernel: TPSForwardKernel,
+    replicas: Sequence[ReplicaState],
+    start_steps: Sequence[int],
+    *,
+    score_scale: torch.Tensor,
+    noise_scale: torch.Tensor,
+) -> list[torch.Tensor | None] | None:
+    """Batched extraction of ``u_{k_r - 1}`` for walkers with ``0 < k_r < L``."""
+    from tps_cofolding.backends.af3.segment import af3_gate_value
+    from tps_cofolding.evaluation.tps.af3_replay import (
+        _velocity_needed,
+        af3_core_of,
+        af3_replay_for_path,
+    )
+
+    core = af3_core_of(kernel)
+    if core is None or not replicas:
+        return None
+    if not _velocity_needed(core, score_scale, noise_scale):
+        return None
+    L = replicas[0].path.n_steps
+    pos_ids = [idx for idx, k_i in enumerate(start_steps) if 0 < int(k_i) < L]
+    if not pos_ids:
+        return None
+
+    inner = getattr(kernel, "inner", kernel)
+    ensure = getattr(inner, "_ensure_schedule", None)
+    if callable(ensure):
+        ensure()
+    sched_power = float(getattr(inner, "_schedule_power", 0.0))
+
+    # Fast vectorized path when every needed replica recorded step_tilt_dir.
+    if all(replicas[i].path.step_tilt_dir is not None for i in pos_ids):
+        d_rows = torch.cat(
+            [replicas[i].path.step_tilt_dir[int(start_steps[i])] for i in pos_ids], dim=0,  # type: ignore[index]
+        )
+        if bool(torch.isfinite(d_rows).all()):
+            factors = torch.tensor(
+                [
+                    float(af3_gate_value(core, core.schedule[int(start_steps[i])].sigma_tm, schedule_power=sched_power))
+                    * float(core.schedule[int(start_steps[i])].noise_var)
+                    for i in pos_ids
+                ],
+                device=d_rows.device,
+                dtype=d_rows.dtype,
+            ).view(-1, 1, 1)
+            safe_f = torch.where(factors > 0.0, factors, torch.ones_like(factors))
+            u_rot = torch.where(factors > 0.0, d_rows / safe_f, torch.zeros_like(d_rows))
+            if all(
+                replicas[i].path.step_rot is not None and not replicas[i].path.step_aug_identity
+                for i in pos_ids
+            ):
+                rots = torch.cat(
+                    [replicas[i].path.step_rot[int(start_steps[i])] for i in pos_ids], dim=0,  # type: ignore[index]
+                ).to(device=u_rot.device, dtype=u_rot.dtype)
+                u_all = torch.bmm(u_rot, rots.transpose(-1, -2))
+            else:
+                u_all = u_rot
+            out: list[torch.Tensor | None] = [None] * len(replicas)
+            for local_i, global_i in enumerate(pos_ids):
+                out[global_i] = u_all[local_i : local_i + 1]
+            return out
+
+    # Fallback: per-walker replay (recomputes velocity via denoiser if unrecorded).
+    out_fb: list[torch.Tensor | None] = [None] * len(replicas)
+    for idx in pos_ids:
+        rep = replicas[idx]
+        rep_replay = af3_replay_for_path(
+            kernel,
+            rep.path,
+            int(start_steps[idx]),
+            score_scale=float(rep.config.tempering_params[0]),
+            noise_scale=float(rep.config.tempering_params[1]),
+            keep_augmentation=False,
+        )
+        out_fb[idx] = rep_replay.get("prefix_velocity")
+    return out_fb
 
 
 def _pcn_replicas_cross_batched(
@@ -2810,105 +3260,235 @@ def _pcn_replicas_cross_batched(
     score_scale, noise_scale = _rung_scale_tensors(
         [rep.config for rep in replicas], device=device,
     )
+    from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
     from tps_cofolding.evaluation.tps.pcn import (
+        AUGMENTATION_PCN,
         PCNConfig,
         pcn_refresh_initial,
         resolve_kernel_initial_sigma,
+        try_resolve_kernel_initial_sigma,
     )
 
     L = replicas[0].path.n_steps
     cfg = pcn_config if pcn_config is not None else PCNConfig()
-    if bool(getattr(cfg, "full_seed", False)):
-        k = 0
-        sigma_init = resolve_kernel_initial_sigma(kernel)
-        x_k = torch.cat(
-            [
-                pcn_refresh_initial(
-                    rep.path.trajectory[0],
-                    float(cfg.rho),
-                    sigma_init,
-                    rng=rng,
-                )
-                for rep in replicas
-            ],
-            dim=0,
-        )
-    else:
-        k = (
-            _sample_shoot_index(
-                L,
-                rng,
-                shoot_min_frac=shoot_min_frac,
-                sigmas=replicas[0].path.sigmas,
-                config=shoot_index_config,
-                noise_var=replicas[0].path.step_noise_var,
-            )
-            if L > 1
-            else max(L, 0)
-        )
-        x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
-    score_scale = score_scale.to(device=x_k.device)
-    noise_scale = noise_scale.to(device=x_k.device)
-    step_eps_override = _batched_pcn_step_eps_overrides(
-        replicas,
-        shoot_index=k,
-        pcn_config=pcn_config,
-        rng=rng,
+    independent_k = (
+        shoot_index_config is not None
+        and bool(getattr(shoot_index_config, "independent_shoot_index", False))
+        and not bool(getattr(cfg, "full_seed", False))
     )
     _raw_seed = os.environ.get("TPS_MASTER_SEED", "").strip()
     _master_seed = int(_raw_seed) if _raw_seed else None
     shooting_biases = [
         _shooting_bias_for_replica(rep, rep.explore_bias) for rep in replicas
     ]
-    cv_old_list: list[torch.Tensor] = []
-    for rep, bias in zip(replicas, shooting_biases, strict=True):
-        if bias is None:
-            cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
-            continue
-        needs_full = _bias_uses_full_cv(bias)
-        if rep.cv_committed is None:
-            rep.cv_committed = cv_fn(rep.path.terminal)
-        elif needs_full:
-            flat = rep.cv_committed.reshape(-1) if isinstance(
-                rep.cv_committed, torch.Tensor,
-            ) else torch.as_tensor(rep.cv_committed).reshape(-1)
-            if int(flat.numel()) <= int(leading_ndim or 0):
-                rep.cv_committed = cv_fn(rep.path.terminal)
-        cv_t = rep.cv_committed
-        if not isinstance(cv_t, torch.Tensor):
-            cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
-        cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
-    cv_old = torch.stack(cv_old_list, dim=0)
-    from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
+    aug_mode = str(getattr(cfg, "augmentation", "keep")).lower()
 
-    suffix = _generate_suffix_chunked(
-        kernel,
-        x_k,
-        start_step=k,
-        score_scale=score_scale,
-        noise_scale=noise_scale,
-        mc_step=mc_step,
-        master_seed=_master_seed,
-        step_eps_override=step_eps_override,
-        replay=af3_replay_for_replicas(
-            kernel, [rep.path for rep in replicas], k,
-            score_scale=score_scale, noise_scale=noise_scale,
-            keep_augmentation=(pcn_config is None or getattr(pcn_config, "augmentation", "keep") == "keep"),
-        ),
-    )
-    suffix_sigmas = _sigmas_list(suffix)
-    prefix_sigmas = _sigmas_list(replicas[0].path)
-    candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
-    if suffix.trajectory.shape[1] != r:
-        raise RuntimeError(
-            f"batched pCN generate_suffix returned walker dim "
-            f"{suffix.trajectory.shape[1]} != n_replicas {r}",
+    if independent_k:
+        sigmas_host = (
+            replicas[0].path.sigmas.detach().cpu().tolist()
+            if replicas[0].path.sigmas is not None
+            else None
         )
+        nv_host = (
+            replicas[0].path.step_noise_var.detach().cpu().tolist()
+            if replicas[0].path.step_noise_var is not None
+            else None
+        )
+        k_list = [
+            (
+                _sample_shoot_index(
+                    L,
+                    rng,
+                    shoot_min_frac=shoot_min_frac,
+                    sigmas=sigmas_host,
+                    config=shoot_index_config,
+                    noise_var=nv_host,
+                )
+                if L > 1
+                else max(L, 0)
+            )
+            for _ in replicas
+        ]
+        zero_ids = [idx for idx, k_i in enumerate(k_list) if k_i == 0]
+        sigma_init = (
+            try_resolve_kernel_initial_sigma(kernel)
+            if bool(getattr(cfg, "should_refresh_initial_at_zero", False)) and zero_ids
+            else None
+        )
+        x_starts: list[torch.Tensor] = [
+            rep.path.trajectory[k_i] for rep, k_i in zip(replicas, k_list, strict=True)
+        ]
+        if zero_ids and sigma_init is not None:
+            x0_batch = torch.cat([replicas[i].path.trajectory[0] for i in zero_ids], dim=0)
+            x0_refreshed = pcn_refresh_initial(x0_batch, float(cfg.rho), sigma_init, rng=rng)
+            for local_i, global_i in enumerate(zero_ids):
+                x_starts[global_i] = x0_refreshed[local_i : local_i + 1]
+        score_scale = score_scale.to(device=x_starts[0].device)
+        noise_scale = noise_scale.to(device=x_starts[0].device)
+        packed_overrides = _ragged_pcn_overrides(
+            replicas,
+            start_steps=k_list,
+            pcn_config=cfg,
+            aug_mode=aug_mode,
+            rng=rng,
+        )
+        prefix_vels = _ragged_prefix_velocities(
+            kernel,
+            replicas,
+            k_list,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+        )
+        cv_old_list: list[torch.Tensor] = []
+        for rep, bias in zip(replicas, shooting_biases, strict=True):
+            if bias is None:
+                cv_old_list.append(torch.zeros(1, device=x_starts[0].device, dtype=torch.float64))
+                continue
+            needs_full = _bias_uses_full_cv(bias)
+            if rep.cv_committed is None:
+                rep.cv_committed = cv_fn(rep.path.terminal)
+            elif needs_full:
+                flat = rep.cv_committed.reshape(-1) if isinstance(
+                    rep.cv_committed, torch.Tensor,
+                ) else torch.as_tensor(rep.cv_committed).reshape(-1)
+                if int(flat.numel()) <= int(leading_ndim or 0):
+                    rep.cv_committed = cv_fn(rep.path.terminal)
+            cv_t = rep.cv_committed
+            if not isinstance(cv_t, torch.Tensor):
+                cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_starts[0].device)
+            cv_old_list.append(cv_t.reshape(-1).to(device=x_starts[0].device, dtype=torch.float64))
+        cv_old = torch.stack(cv_old_list, dim=0)
+        suffixes = _generate_suffixes_ragged(
+            kernel,
+            x_starts,
+            k_list,
+            end_step=L,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=mc_step,
+            master_seed=_master_seed,
+            packed_overrides=packed_overrides,
+            prefix_velocities=prefix_vels,
+        )
+        candidates = [
+            _splice_path(rep.path, suffixes[r_idx], k_list[r_idx])
+            for r_idx, rep in enumerate(replicas)
+        ]
+    else:
+        if bool(getattr(cfg, "full_seed", False)):
+            k = 0
+            sigma_init = resolve_kernel_initial_sigma(kernel)
+            x_k = torch.cat(
+                [
+                    pcn_refresh_initial(
+                        rep.path.trajectory[0],
+                        float(cfg.rho),
+                        sigma_init,
+                        rng=rng,
+                    )
+                    for rep in replicas
+                ],
+                dim=0,
+            )
+        else:
+            k = (
+                _sample_shoot_index(
+                    L,
+                    rng,
+                    shoot_min_frac=shoot_min_frac,
+                    sigmas=replicas[0].path.sigmas,
+                    config=shoot_index_config,
+                    noise_var=replicas[0].path.step_noise_var,
+                )
+                if L > 1
+                else max(L, 0)
+            )
+            if k == 0 and bool(getattr(cfg, "should_refresh_initial_at_zero", False)):
+                sigma_init = try_resolve_kernel_initial_sigma(kernel)
+                if sigma_init is not None:
+                    x_k = torch.cat(
+                        [
+                            pcn_refresh_initial(
+                                rep.path.trajectory[0],
+                                float(cfg.rho),
+                                sigma_init,
+                                rng=rng,
+                            )
+                            for rep in replicas
+                        ],
+                        dim=0,
+                    )
+                else:
+                    x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
+            else:
+                x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
+        score_scale = score_scale.to(device=x_k.device)
+        noise_scale = noise_scale.to(device=x_k.device)
+        replay = af3_replay_for_replicas(
+            kernel,
+            [rep.path for rep in replicas],
+            k,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            augmentation=aug_mode,
+            rho=float(cfg.rho),
+            rng=rng,
+        )
+        step_rot_new = (
+            [entry[0] for entry in replay["step_aug_override"]]
+            if aug_mode == AUGMENTATION_PCN and "step_aug_override" in replay
+            else None
+        )
+        step_eps_override = _batched_pcn_step_eps_overrides(
+            replicas,
+            shoot_index=k,
+            pcn_config=pcn_config,
+            rng=rng,
+            step_rot_new=step_rot_new,
+        )
+        cv_old_list = []
+        for rep, bias in zip(replicas, shooting_biases, strict=True):
+            if bias is None:
+                cv_old_list.append(torch.zeros(1, device=x_k.device, dtype=torch.float64))
+                continue
+            needs_full = _bias_uses_full_cv(bias)
+            if rep.cv_committed is None:
+                rep.cv_committed = cv_fn(rep.path.terminal)
+            elif needs_full:
+                flat = rep.cv_committed.reshape(-1) if isinstance(
+                    rep.cv_committed, torch.Tensor,
+                ) else torch.as_tensor(rep.cv_committed).reshape(-1)
+                if int(flat.numel()) <= int(leading_ndim or 0):
+                    rep.cv_committed = cv_fn(rep.path.terminal)
+            cv_t = rep.cv_committed
+            if not isinstance(cv_t, torch.Tensor):
+                cv_t = torch.as_tensor(cv_t, dtype=torch.float64, device=x_k.device)
+            cv_old_list.append(cv_t.reshape(-1).to(device=x_k.device, dtype=torch.float64))
+        cv_old = torch.stack(cv_old_list, dim=0)
+        suffix = _generate_suffix_chunked(
+            kernel,
+            x_k,
+            start_step=k,
+            score_scale=score_scale,
+            noise_scale=noise_scale,
+            mc_step=mc_step,
+            master_seed=_master_seed,
+            step_eps_override=step_eps_override,
+            replay=replay,
+        )
+        suffix_sigmas = _sigmas_list(suffix)
+        prefix_sigmas = _sigmas_list(replicas[0].path)
+        candidate_sigmas = _splice_sigmas_list(prefix_sigmas, suffix_sigmas, k)
+        if suffix.trajectory.shape[1] != r:
+            raise RuntimeError(
+                f"batched pCN generate_suffix returned walker dim "
+                f"{suffix.trajectory.shape[1]} != n_replicas {r}",
+            )
 
-    candidates: list[TPSPath] = []
-    for r_idx, rep in enumerate(replicas):
-        suffix_i = batched_suffix_for_replica(suffix, r_idx)
-        candidates.append(_splice_path(rep.path, suffix_i, k))
+        candidates = []
+        for r_idx, rep in enumerate(replicas):
+            suffix_i = batched_suffix_for_replica(suffix, r_idx)
+            candidates.append(_splice_path(rep.path, suffix_i, k))
 
     cand_terminals = torch.cat([c.terminal for c in candidates], dim=0)
     any_bias = any(b is not None for b in shooting_biases)
@@ -3274,7 +3854,25 @@ def _shoot_replicas_cross_batched(
                 )
             return
 
-        x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
+        if k == 0 and pcn_config is not None and bool(getattr(pcn_config, "should_refresh_initial_at_zero", False)):
+            from tps_cofolding.evaluation.tps.pcn import (
+                pcn_refresh_initial,
+                try_resolve_kernel_initial_sigma,
+            )
+
+            sigma_init = try_resolve_kernel_initial_sigma(kernel)
+            if sigma_init is not None:
+                x_k = torch.cat(
+                    [
+                        pcn_refresh_initial(rep.path.trajectory[0], 0.0, sigma_init, rng=rng)
+                        for rep in replicas
+                    ],
+                    dim=0,
+                )
+            else:
+                x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)
+        else:
+            x_k = torch.cat([rep.path.trajectory[k] for rep in replicas], dim=0)  # (R, N, 3)
         score_scale = score_scale.to(device=x_k.device)
         noise_scale = noise_scale.to(device=x_k.device)
         from tps_cofolding.evaluation.tps.af3_replay import af3_replay_for_replicas
@@ -3416,13 +4014,23 @@ def _adapt_pcn_rho(
 
 def _live_pcn_config(state: OneOPESRunState, pcn_config: Any) -> Any:
     """Copy the controller's current ``rho`` onto the frozen config."""
+    from dataclasses import replace as _dc_replace
+
     from tps_cofolding.evaluation.tps.pcn import PCNConfig
 
     cfg = pcn_config if pcn_config is not None else PCNConfig()
     controller = getattr(state, "pcn_rho_controller", None)
     if controller is None:
         return cfg
-    return PCNConfig(rho=float(controller.rho), full_seed=bool(getattr(cfg, "full_seed", False)))
+    if isinstance(cfg, PCNConfig):
+        return _dc_replace(cfg, rho=float(controller.rho))
+    return PCNConfig(
+        rho=float(controller.rho),
+        full_seed=bool(getattr(cfg, "full_seed", False)),
+        noise_frame=str(getattr(cfg, "noise_frame", "holder")),
+        augmentation=str(getattr(cfg, "augmentation", "keep")),
+        refresh_initial_at_zero=getattr(cfg, "refresh_initial_at_zero", None),
+    )
 
 
 def _record_shoot_event(
@@ -3566,7 +4174,9 @@ def _maybe_collect_replica0(
             terminal = terminals_host[slot]
         else:
             terminal = replica.path.terminal.detach().cpu()
-        state.replica0_terminals.append(terminal)
+        # The row can view the all-replica host batch. Keep only this terminal's
+        # storage, rather than retaining every replica for each history entry.
+        state.replica0_terminals.append(terminal.clone())
         clash_val: float | None = None
         mean_plddt: float | None = None
         ligand_iptm: float | None = None

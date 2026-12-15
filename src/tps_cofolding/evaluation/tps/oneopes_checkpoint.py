@@ -228,6 +228,8 @@ class CompatibilitySpec:
     #: Shooting-point law and pCN kernel. Same legacy rule as the move
     #: weights: absent on older checkpoints, dynamics-affecting once recorded.
     shoot_index_mode: str | None = None
+    shoot_p_zero: float | None = None
+    independent_shoot_index: bool | None = None
     pcn_rho: float | None = None
     pcn_full_seed: bool | None = None
     move_schedule: str | None = None
@@ -260,6 +262,10 @@ class CompatibilitySpec:
             canonical["sampler_params"] = sampler_params
         if self.pcn_augmentation not in (None, "keep"):
             canonical["pcn_augmentation"] = str(self.pcn_augmentation)
+        if self.shoot_p_zero is not None and float(self.shoot_p_zero) > 0.0:
+            canonical["shoot_p_zero"] = float(self.shoot_p_zero)
+        if self.independent_shoot_index:
+            canonical["independent_shoot_index"] = True
         return canonical
 
     def _canonical_base(self) -> dict[str, Any]:
@@ -393,6 +399,12 @@ class CompatibilitySpec:
             reshuffle_prob=_optional_compat_float(data, "reshuffle_prob"),
             shoot_min_frac=_optional_compat_float(data, "shoot_min_frac"),
             shoot_index_mode=data.get("shoot_index_mode"),
+            shoot_p_zero=_optional_compat_float(data, "shoot_p_zero"),
+            independent_shoot_index=(
+                None
+                if data.get("independent_shoot_index") is None
+                else bool(data["independent_shoot_index"])
+            ),
             pcn_rho=_optional_compat_float(data, "pcn_rho"),
             pcn_full_seed=(
                 None if data.get("pcn_full_seed") is None else bool(data["pcn_full_seed"])
@@ -491,6 +503,8 @@ _RESUME_KEYS: dict[str, tuple[str, str]] = {
     "tempering_direction": ("adjoint_sde.tempering_direction", "drift"),
     "kernel_integrator": ("rollout.integrator", "stochastic_heun"),
     "pcn_augmentation": ("study.pcn.augmentation", "keep"),
+    "shoot_p_zero": ("study.shoot_p_zero", "0.0"),
+    "independent_shoot_index": ("study.independent_shoot_index", "false"),
 }
 
 
@@ -709,7 +723,9 @@ class CheckpointRoundHooks:
     ) -> None:
         self.runtime.driver_rng = rng
         self.runtime.explore_biases = self.plumed_biases
-        gen_dir = self.manager.save_generation(state, self.runtime)
+        gen_dir = self.manager.save_generation(
+            state, self.runtime, borrow_compact_cpu_terminals=not self._async,
+        )
         # The generation is complete and LATEST already points at it; what
         # follows is diagnostics. A USR1 that arrived while saving is
         # satisfied by this generation. One that arrives during the
@@ -797,6 +813,17 @@ def _cpu_tensor(value: torch.Tensor | None) -> torch.Tensor | None:
     if value is None:
         return None
     return value.detach().cpu().clone()
+
+
+def _terminal_payload_tensor(value: torch.Tensor, *, borrow_compact_cpu: bool) -> torch.Tensor:
+    # Only the blocking save hook may borrow live history. Views into the full
+    # replica batch must still be compacted: torch.save writes backing storage.
+    if (borrow_compact_cpu and value.device.type == "cpu"
+        and value.layout == torch.strided and value.is_contiguous()
+        and value.storage_offset() == 0
+        and value.untyped_storage().nbytes() == value.numel() * value.element_size()):
+        return value.detach()
+    return _cpu_tensor(value)
 
 
 def _cv_to_payload(cv: Any) -> list[float] | None:
@@ -915,6 +942,7 @@ def _path_payload_from_replica_path(path: TPSPath) -> dict[str, Any]:
         "step_noise_var",
         "step_rot",
         "step_trans",
+        "step_quat",
         "step_tilt_dir",
         "step_tilt_shift",
         "step_noise_scale",
@@ -952,6 +980,7 @@ def _path_from_payload(rep_data: dict[str, Any]) -> TPSPath:
         step_noise_var=_optional_tensor("step_noise_var"),
         step_rot=_optional_tensor("step_rot"),
         step_trans=_optional_tensor("step_trans"),
+        step_quat=_optional_tensor("step_quat"),
         step_aug_identity=bool(rep_data.get("step_aug_identity", False)),
         step_logw=_optional_tensor("step_logw"),
         step_score_linear=_optional_tensor("step_score_linear"),
@@ -974,8 +1003,13 @@ def pack_run_state_payload(
     bias_graph: BiasGraphCheckpoint | None = None,
     explore_biases: Sequence[Any] | None = None,
     evaluator_caches: Sequence[dict[str, Any]] | None = None,
+    borrow_compact_cpu_terminals: bool = False,
 ) -> dict[str, Any]:
-    """Pack run state into a ``state.pt``-safe dict (CPU tensors and primitives)."""
+    """Pack state into CPU tensors and primitives, cloning tensors by default.
+
+    ``borrow_compact_cpu_terminals`` is reserved for blocking serialization:
+    borrowed tensors must not be mutated until serialization finishes.
+    """
     if bias_graph is None:
         bias_graph = build_bias_graph_checkpoint(run_state.replicas)
 
@@ -1049,7 +1083,10 @@ def pack_run_state_payload(
         "completed_round": int(run_state.completed_round),
         "exchange_round": int(run_state.exchange_round),
         "replicas": replicas_payload,
-        "replica0_terminals": [_cpu_tensor(t) for t in run_state.replica0_terminals],
+        "replica0_terminals": [
+            _terminal_payload_tensor(t, borrow_compact_cpu=borrow_compact_cpu_terminals)
+            for t in run_state.replica0_terminals
+        ],
         "replica0_samples": samples_payload,
         "all_replica_samples": all_samples_payload,
         "progress": _serialize_progress(run_state.progress),
@@ -1350,6 +1387,23 @@ class OneOPESCheckpointManager:
         if not self.checkpoint_root.is_dir():
             return None
 
+        # Cold archives are intentional absences, not corrupt generations to
+        # skip. Never fall back to an earlier round (or start fresh) when the
+        # newest recovery payload has been moved to verified remote storage.
+        cold_missing: list[tuple[int, str]] = []
+        cold_marker = self.checkpoint_root / ".hf-restore-required.json"
+        if cold_marker.is_file():
+            try:
+                cold = json.loads(cold_marker.read_text(encoding="utf-8"))
+                for entry in cold["files"]:
+                    relative = Path(entry["path"])
+                    if relative.is_absolute() or ".." in relative.parts:
+                        raise ValueError("unsafe archived checkpoint path")
+                    if not (self.checkpoint_root / relative).is_file():
+                        cold_missing.append((int(entry["completed_round"]), str(relative)))
+            except (ValueError, KeyError, TypeError) as exc:
+                raise CheckpointError(f"invalid cold-storage receipt: {cold_marker}") from exc
+
         candidates: list[tuple[int, str, Path]] = []
         for child in self.checkpoint_root.iterdir():
             if not child.is_dir():
@@ -1371,6 +1425,11 @@ class OneOPESCheckpointManager:
                 ),
             )
 
+        if cold_missing and (not candidates or max(r for r, _, _ in candidates) <= max(r for r, _ in cold_missing)):
+            raise CheckpointError(
+                f"Checkpoint recovery data is archived on Hugging Face; restore it before resuming. "
+                f"See {cold_marker} and the adjacent .hf-archive.json receipts."
+            )
         if not candidates:
             return None
         candidates.sort(key=lambda item: (item[0], item[1]))
@@ -1449,6 +1508,8 @@ class OneOPESCheckpointManager:
         run_state: OneOPESRunState,
         runtime: CheckpointRuntime | dict[str, Any],
         hooks_context: dict[str, Any] | None = None,
+        *,
+        borrow_compact_cpu_terminals: bool = False,
     ) -> Path:
         """Publish one immutable generation with atomic staging."""
         if isinstance(runtime, dict):
@@ -1498,6 +1559,7 @@ class OneOPESCheckpointManager:
                 bias_graph=bias_graph,
                 explore_biases=explore_biases or None,
                 evaluator_caches=runtime.evaluator_caches,
+                borrow_compact_cpu_terminals=borrow_compact_cpu_terminals,
             )
 
             rank_dir = staging_dir / f"rank_{self.rank:03d}"

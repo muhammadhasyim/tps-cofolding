@@ -270,6 +270,7 @@ def gather_batched_path(local: "TPSPath", *, n_replicas: int) -> "TPSPath":
         step_noise_var=local.step_noise_var,
         step_rot=_gather_opt(local.step_rot),
         step_trans=_gather_opt(local.step_trans),
+        step_quat=_gather_opt(local.step_quat),
         step_aug_identity=local.step_aug_identity,
         step_logw=_gather_opt(local.step_logw),
         step_score_linear=_gather_opt(local.step_score_linear),

@@ -143,6 +143,7 @@ def path_from_segment(
     eps_list: list[torch.Tensor] | None = None,
     rot_list: list[torch.Tensor] | None = None,
     trans_list: list[torch.Tensor] | None = None,
+    quat_list: list[torch.Tensor] | None = None,
     logw_list: list[float] | None = None,
     aug_identity: bool = False,
 ) -> "TPSPath":
@@ -160,6 +161,7 @@ def path_from_segment(
     step_noise_var = None
     step_rot = None
     step_trans = None
+    step_quat = None
     if eps_list is not None and meta_list:
         if len(eps_list) != len(meta_list):
             raise ValueError(
@@ -184,6 +186,17 @@ def path_from_segment(
             )
         step_rot = torch.stack(rot_list, dim=0)
         step_trans = torch.stack(trans_list, dim=0)
+        if quat_list is not None:
+            if len(quat_list) != len(meta_list):
+                raise ValueError(
+                    f"quat_list length {len(quat_list)} != meta_list length {len(meta_list)}",
+                )
+            step_quat = torch.stack(quat_list, dim=0)
+        elif meta_list and all("aug_quat" in m for m in meta_list):
+            step_quat = torch.stack(
+                [m["aug_quat"].detach().to(device=trajectory.device) for m in meta_list],
+                dim=0,
+            )
     elif rot_list is not None or trans_list is not None:
         raise ValueError("rot_list and trans_list must both be set or both None")
     step_logw = None
@@ -258,6 +271,7 @@ def path_from_segment(
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_quat=step_quat,
         step_aug_identity=bool(aug_identity),
         step_logw=step_logw,
         step_score_linear=step_score_linear,

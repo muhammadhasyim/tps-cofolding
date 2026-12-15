@@ -158,7 +158,8 @@ def _rung_ratios(preset: str, direction: str, frame: str, *, augmentation: str =
 @pytest.mark.parametrize(
     "preset,direction,augmentation",
     [("score", "prefix_velocity", "keep"), ("score", "pre_noise_score", "keep"), ("noise", "prefix_velocity", "keep"),
-     ("score", "prefix_velocity", "redraw")],
+     ("score", "prefix_velocity", "redraw"), ("score", "prefix_velocity", "pcn"),
+     ("score", "pre_noise_score", "pcn"), ("noise", "prefix_velocity", "pcn")],
 )
 def test_holder_frame_keeps_every_rung_at_its_own_law(preset, direction, augmentation) -> None:
     ratios = _rung_ratios(preset, direction, "holder", augmentation=augmentation)

@@ -18,7 +18,11 @@ from tps_cofolding.evaluation.tps.kernel import TPSPath
 
 __all__ = ["AF3Kernel", "AugOverride"]
 
-AugOverride = Sequence[tuple[torch.Tensor, torch.Tensor] | None]
+AugOverride = Sequence[
+    tuple[torch.Tensor, torch.Tensor]
+    | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    | None
+]
 
 
 class AF3Kernel:
