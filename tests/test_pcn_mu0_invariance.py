@@ -140,6 +140,7 @@ def test_v0_pcn_leaves_mu0_invariant_with_guide() -> None:
     z = path.step_eps.reshape(-1) / math.sqrt(kernel.q)
     assert _ks_standard_normal(z) < 0.25
     cfg = PCNConfig(rho=0.4)
+    collected: list[torch.Tensor] = []
     for _ in range(20):
         path, accepted, _, _ = tps_step(
             kernel,
@@ -153,9 +154,9 @@ def test_v0_pcn_leaves_mu0_invariant_with_guide() -> None:
             noise_scale=1.2,
         )
         assert accepted is True
-    assert path.step_eps is not None
-    z = path.step_eps.reshape(-1) / math.sqrt(kernel.q)
-    assert _ks_standard_normal(z) < 0.20
+        assert path.step_eps is not None
+        collected.append(path.step_eps.reshape(-1) / math.sqrt(kernel.q))
+    assert _ks_standard_normal(torch.cat(collected)) < 0.12
 
 
 def test_rho_zero_suffix_equals_independent_redraw() -> None:

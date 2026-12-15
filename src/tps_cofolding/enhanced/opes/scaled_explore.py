@@ -30,10 +30,24 @@ class ScaledExploreBias:
     bias_scale: float = 1.0
 
     def evaluate(self, cv: CVValue) -> float:
+        from tps_cofolding.enhanced.restraints import CompositeBias, _slice_cv_for_main
+
+        scale = float(self.bias_scale)
+        if isinstance(self.inner, CompositeBias):
+            main_cv = _slice_cv_for_main(cv, self.inner.main_ndim)
+            if hasattr(self.inner.main, "evaluate"):
+                v_main = self.inner.main.evaluate(main_cv)  # type: ignore[attr-defined]
+                v_main_f = float(v_main.reshape(()).item()) if isinstance(v_main, torch.Tensor) else float(v_main)
+            else:
+                v_tot = self.inner.evaluate(cv)
+                v_tot_f = float(v_tot.reshape(()).item()) if isinstance(v_tot, torch.Tensor) else float(v_tot)
+                w_f = self.inner.wall_energy_sum(cv)
+                return scale * (v_tot_f - w_f) + w_f
+            return scale * v_main_f + self.inner.wall_energy_sum(cv)
         val = self.inner.evaluate(cv)  # type: ignore[attr-defined]
         if isinstance(val, torch.Tensor):
-            return float((float(self.bias_scale) * val).reshape(()).item())
-        return float(self.bias_scale) * float(val)
+            return float((scale * val).reshape(()).item())
+        return scale * float(val)
 
     def compute_acceptance_factor(
         self,

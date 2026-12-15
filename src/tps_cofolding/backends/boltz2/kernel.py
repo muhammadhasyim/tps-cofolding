@@ -126,7 +126,11 @@ class BoltzHeunKernel:
         schedule_power: float | None = None,
         guide_fn: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         eps_overrides: Sequence[torch.Tensor | None] | None = None,
-        aug_overrides: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        aug_overrides: Sequence[
+            tuple[torch.Tensor, torch.Tensor]
+            | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+            | None
+        ] | None = None,
         prefix_velocity: torch.Tensor | None = None,
     ):
         """Segment API; a guided segment (``guide_fn``) needed the stochastic Heun integrator, which is not included."""
@@ -161,7 +165,11 @@ class BoltzHeunKernel:
         score_scale: float | torch.Tensor = 1.0,
         guide_fn=None,
         step_eps_override: Sequence[torch.Tensor] | None = None,
-        step_aug_override: Sequence[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
+        step_aug_override: Sequence[
+            tuple[torch.Tensor, torch.Tensor]
+            | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+            | None
+        ] | None = None,
         prefix_velocity: torch.Tensor | None = None,
     ) -> TPSPath:
         """Forward-integrate from ``start_step`` with fresh or replayed noise.
@@ -194,4 +202,36 @@ class BoltzHeunKernel:
             eps_list=eps_list if eps_list else None,
             rot_list=r_list if r_list else None,
             trans_list=t_list if t_list else None,
+        )
+
+    def generate_suffix_ragged(
+        self,
+        x_starts: Sequence[torch.Tensor],
+        start_steps: Sequence[int],
+        *,
+        noise_scale: float | torch.Tensor = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        eps_overrides: Sequence[Sequence[torch.Tensor] | None] | None = None,
+        aug_overrides: Sequence[Sequence[Any] | None] | None = None,
+        packed_overrides: Any | None = None,
+        prefix_velocities: Sequence[torch.Tensor | None] | None = None,
+        batch_cap: int | None = None,
+    ) -> list[TPSPath]:
+        """Generate per-walker suffixes with independent ``start_steps[r]`` via active-walker batching."""
+        from tps_cofolding.diffusion.segment import af3_segment_ragged
+
+        self._ensure_schedule()
+        return af3_segment_ragged(
+            self._core,
+            x_starts,
+            start_steps,
+            self.n_steps,
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            schedule_power=self._schedule_power,
+            eps_overrides=eps_overrides,
+            aug_overrides=aug_overrides,
+            packed_overrides=packed_overrides,
+            prefix_velocities=prefix_velocities,
+            batch_cap=batch_cap,
         )

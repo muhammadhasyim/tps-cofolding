@@ -132,7 +132,10 @@ study:
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   cv_be_prob: 0.0
   particle_gibbs_n: 0
   structure_dump:

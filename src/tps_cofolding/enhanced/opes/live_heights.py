@@ -237,7 +237,7 @@ def _replica_bias_kbt(
     *,
     leading_ndim: int | None,
 ) -> float:
-    from tps_cofolding.enhanced.unwrap import _leading_cv_for_bias, evaluate_bias_kbt
+    from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls, _leading_cv_for_bias, evaluate_bias_kbt
 
     explore = replica.explore_bias
     if explore is None:
@@ -245,8 +245,8 @@ def _replica_bias_kbt(
     committed = replica.cv_committed
     if committed is None:
         return 0.0
-    cv_leading = _leading_cv_for_bias(committed, leading_ndim=leading_ndim)
-    return float(evaluate_bias_kbt(explore, cv_leading, mc_step=0))
+    cv_eval = committed if _has_static_funnel_walls(explore) else _leading_cv_for_bias(committed, leading_ndim=leading_ndim)
+    return float(evaluate_bias_kbt(explore, cv_eval, mc_step=0))
 
 
 def compute_deposit_height_scales(
@@ -270,8 +270,13 @@ def compute_deposit_height_scales(
             "path-weighted shared explore deposit requires path stat sums on every replica",
         )
 
-    gammas = [float(rep.config.score_scale) for rep in replicas]
-    noise_scales = [float(rep.config.noise_scale) for rep in replicas]
+    resolved_params = [
+        getattr(rep.config, "tempering_params", None)
+        or (float(rep.config.score_scale), float(rep.config.noise_scale))
+        for rep in replicas
+    ]
+    gammas = [float(g) for g, _ in resolved_params]
+    noise_scales = [float(c) for _, c in resolved_params]
 
     branch: DepositWeightBranch = "path_weight"
     if mode == "mbar_live" and mbar_live_ready(

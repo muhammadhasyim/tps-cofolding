@@ -34,26 +34,39 @@ _EDM_MAX_REDRAWS = 10_000
 
 @dataclass(frozen=True)
 class ShootIndexConfig:
-    """How to draw the shared TPS shooting index ``k``."""
+    """How to draw the TPS shooting index ``k``."""
 
     mode: str = "uniform"
     p_mean: float = _DEFAULT_EDM_P_MEAN
     p_std: float = _DEFAULT_EDM_P_STD
     sigma_data: float = _DEFAULT_EDM_SIGMA_DATA
+    p_zero: float = 0.0
+    independent_shoot_index: bool = False
 
 
 def parse_shoot_index_config(study_block: Mapping[str, Any] | None) -> ShootIndexConfig:
-    """Read ``study.shoot_index_mode`` and optional EDM hyperparameters."""
+    """Read ``study.shoot_index_mode`` and optional EDM / shooting hyperparameters.
+
+    By default, EDM mode assigns ``shoot_p_zero = 0.02`` so the initial Gaussian
+    prior ``x_0`` is regularly refreshed via pCN, and ``independent_shoot_index``
+    is enabled (``True``) so parallel walkers draw independent shooting indices.
+    """
     block = study_block or {}
     mode = str(block.get("shoot_index_mode", "uniform")).strip().lower()
     if mode not in _SHOOT_INDEX_MODES:
         allowed = ", ".join(sorted(_SHOOT_INDEX_MODES))
         raise ValueError(f"shoot_index_mode must be one of {{{allowed}}}; got {mode!r}")
+    default_p_zero = 0.02 if mode == "edm" else 0.0
+    p_zero = float(block.get("shoot_p_zero", default_p_zero))
+    if not (0.0 <= p_zero <= 1.0):
+        raise ValueError(f"study.shoot_p_zero must be in [0, 1]; got {p_zero}")
     return ShootIndexConfig(
         mode=mode,
         p_mean=float(block.get("shoot_edm_p_mean", _DEFAULT_EDM_P_MEAN)),
         p_std=float(block.get("shoot_edm_p_std", _DEFAULT_EDM_P_STD)),
         sigma_data=float(block.get("shoot_edm_sigma_data", _DEFAULT_EDM_SIGMA_DATA)),
+        p_zero=p_zero,
+        independent_shoot_index=bool(block.get("independent_shoot_index", True)),
     )
 
 
@@ -67,6 +80,7 @@ def _sample_shoot_index(
     p_mean: float = _DEFAULT_EDM_P_MEAN,
     p_std: float = _DEFAULT_EDM_P_STD,
     sigma_data: float = _DEFAULT_EDM_SIGMA_DATA,
+    p_zero: float = 0.0,
     config: ShootIndexConfig | None = None,
     noise_var: Sequence[float] | torch.Tensor | None = None,
 ) -> int:
@@ -80,6 +94,11 @@ def _sample_shoot_index(
     node in ``log σ`` over ``k ∈ [0, L-1]`` (skipping non-positive terminal
     σ). That is the score-matching noise distribution discretized onto the actual
     generation ladder.
+
+    ``p_zero`` mixes a point mass on ``k = 0`` (when ``shoot_min_frac <= 0`` and
+    the path has at least one noisy step) so that ``x_0`` and all ``L`` steps can
+    be refreshed under ``edm`` (where ``sigma_0 = 160`` sits ~2.2 sigma above
+    ``P_mean``).
 
     ``noise_var`` is the path's per-step injected variance
     (``TPSPath.step_noise_var``). When it is given the distribution is conditioned on a
@@ -95,9 +114,16 @@ def _sample_shoot_index(
         p_mean = config.p_mean
         p_std = config.p_std
         sigma_data = config.sigma_data
+        p_zero = config.p_zero
     if L <= 1:
         return L
+    p_zero_f = float(p_zero)
+    if not (0.0 <= p_zero_f <= 1.0):
+        raise ValueError(f"p_zero must be in [0, 1]; got {p_zero}")
     last_noisy = _last_noisy_step(noise_var, L)
+    if p_zero_f > 0.0 and shoot_min_frac <= 0.0 and (last_noisy is None or last_noisy >= 0):
+        if rng.random() < p_zero_f:
+            return 0
     mode_norm = str(mode).strip().lower()
     if mode_norm == "uniform":
         lo = 1

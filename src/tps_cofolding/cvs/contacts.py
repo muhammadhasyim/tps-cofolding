@@ -137,24 +137,47 @@ def coordination_number_from_coords(
     Matches PLUMED's ``COORDINATION GROUPA=... GROUPB=... R_0=r0 NN=nn MM=mm``
     default switching function ``s(r) = (1-(r/r0)^nn) / (1-(r/r0)^mm)``.
     ``group_a``/``group_b`` are 1-D long tensors of atom indices into
-    ``coords``; self-pairs (shared indices) are excluded.
+    ``coords``; self-pairs (shared indices) are excluded. Supports ``(N, 3)``,
+    ``(1, N, 3)`` (returning a scalar ``()`` tensor), and batched ``(B, N, 3)``
+    with ``B > 1`` (returning shape ``(B,)``).
     """
-    x = coords[0] if coords.dim() == 3 else coords
+    batched = coords.dim() == 3 and int(coords.shape[0]) > 1
+    x = coords if batched else (coords[0] if coords.dim() == 3 else coords)
     a_idx = torch.as_tensor(group_a, device=x.device, dtype=torch.long)
     b_idx = torch.as_tensor(group_b, device=x.device, dtype=torch.long)
     if a_idx.numel() == 0 or b_idx.numel() == 0:
-        return torch.zeros((), device=x.device, dtype=x.dtype)
-    a = x[a_idx]  # (Na, 3)
-    b = x[b_idx]  # (Nb, 3)
-    dists = torch.cdist(a.unsqueeze(0), b.unsqueeze(0))[0]  # (Na, Nb)
+        out_shape = (int(x.shape[0]),) if batched else ()
+        return torch.zeros(out_shape, device=x.device, dtype=x.dtype)
+    if batched:
+        a = x[:, a_idx]  # (B, Na, 3)
+        b = x[:, b_idx]  # (B, Nb, 3)
+        dists = torch.cdist(a, b)  # (B, Na, Nb)
+    else:
+        a = x[a_idx]  # (Na, 3)
+        b = x[b_idx]  # (Nb, 3)
+        dists = torch.cdist(a.unsqueeze(0), b.unsqueeze(0))[0]  # (Na, Nb)
     same = a_idx.unsqueeze(1) == b_idx.unsqueeze(0)  # exclude self-pairs
-    ratio = (dists.clamp(min=1e-12) / float(r0)) ** nn
-    ratio_m = (dists.clamp(min=1e-12) / float(r0)) ** mm
-    switch = (1.0 - ratio) / (1.0 - ratio_m).clamp(min=1e-300)
-    # r == 0 (or same-index) limit of the switching function is 1.
+    n_exp = int(nn)
+    m_exp = int(mm)
+    u = dists.clamp(min=1e-12) / float(r0)
+    near_one = (u - 1.0).abs() < 1e-4
+    far = u > 1.0
+    # For u <= 1: (1 - u^n) / (1 - u^m).
+    # For u > 1: rewrite in v = 1/u < 1 as v^(m - n) * (1 - v^n) / (1 - v^m)
+    # so large distances never overflow u^m in float32.
+    u_small = torch.where(far | near_one, torch.zeros_like(u), u)
+    denom_small = 1.0 - (u_small ** m_exp)
+    sw_small = (1.0 - (u_small ** n_exp)) / denom_small
+
+    v = torch.where(far & ~near_one, 1.0 / u.clamp(min=1.0), torch.zeros_like(u))
+    denom_far = 1.0 - (v ** m_exp)
+    sw_far = (v ** (m_exp - n_exp)) * (1.0 - (v ** n_exp)) / denom_far
+
+    switch = torch.where(far, sw_far, sw_small)
+    switch = torch.where(near_one, torch.full_like(switch, float(n_exp) / float(m_exp)), switch)
     switch = torch.where(dists < 1e-9, torch.ones_like(switch), switch)
     switch = torch.where(same, torch.zeros_like(switch), switch)
-    return switch.sum()
+    return switch.sum(dim=(-2, -1)) if batched else switch.sum()
 
 
 def q_native_contact_switch(

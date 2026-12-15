@@ -15,13 +15,19 @@ def derive_rank_seed(master_seed: int, rank: int = 0) -> int:
     return int((int(master_seed) * 1_000_003 + int(rank) * 917_653) % (2**63 - 1))
 
 
-def derive_row_seed(master_seed: int, mc_step: int, global_row_index: int) -> int:
-    """Stable seed for one replica row's Brownian increments at ``mc_step``."""
+def derive_row_seed(
+    master_seed: int,
+    mc_step: int,
+    global_row_index: int,
+    call_index: int = 0,
+) -> int:
+    """Stable seed for one replica row's Brownian increment at ``(mc_step, call_index)``."""
     return int(
         (
             int(master_seed) * 1_000_003
             + int(mc_step) * 982_451_653
             + int(global_row_index) * 1_048_583
+            + int(call_index) * 2_654_435_761
         )
         % (2**63 - 1),
     )

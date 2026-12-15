@@ -54,6 +54,22 @@ def _terminal_clash_count(terminal: torch.Tensor) -> int:
     return int(clash_count(shim).reshape(()).item())
 
 
+def _cv_is_finite(cv: CVValue | None) -> bool:
+    if cv is None:
+        return True
+    if isinstance(cv, torch.Tensor):
+        return bool(torch.isfinite(cv).all())
+    return bool(torch.isfinite(torch.as_tensor(cv, dtype=torch.float64)).all())
+
+
+def _cv_as_float_list(cv: CVValue) -> list[float]:
+    if isinstance(cv, torch.Tensor):
+        return [float(v) for v in cv.detach().reshape(-1).tolist()]
+    if isinstance(cv, (list, tuple)):
+        return [float(v) for v in cv]
+    return [float(cv)]
+
+
 def _leading_cv_for_bias(cv: CVValue, leading_ndim: int | None) -> CVValue:
     """Return the leading CV prefix used by OPES bias deposition/acceptance."""
     if leading_ndim is None:
@@ -189,32 +205,83 @@ def tps_step(
 
         x_k = current_path.trajectory[k]
         step_eps_override = None
-        if pcn:
-            from tps_cofolding.tps.shooting import (
-                PCNConfig,
-                pcn_refresh_initial,
-                pcn_refresh_suffix,
-                resolve_kernel_initial_sigma,
-                replica_base_draws,
-            )
+        from tps_cofolding.tps.replay import af3_replay_for_path
+        from tps_cofolding.tps.shooting import (
+            AUGMENTATION_KEEP,
+            AUGMENTATION_PCN,
+            AUGMENTATION_REDRAW,
+            PCNConfig,
+            pcn_refresh_initial,
+            pcn_refresh_suffix,
+            replica_base_draws,
+            resolve_kernel_initial_sigma,
+            try_resolve_kernel_initial_sigma,
+        )
 
+        cfg = pcn_config if pcn_config is not None else PCNConfig()
+        if pcn and current_path.step_eps is not None and current_path.step_noise_var is not None:
+            if cfg.full_seed:
+                k = 0
+                shoot_k = 0
+                x_k = pcn_refresh_initial(
+                    current_path.trajectory[0],
+                    float(cfg.rho),
+                    resolve_kernel_initial_sigma(kernel),
+                    rng=rng,
+                )
+            elif k == 0 and cfg.should_refresh_initial_at_zero:
+                sigma_init = try_resolve_kernel_initial_sigma(kernel)
+                if sigma_init is not None:
+                    x_k = pcn_refresh_initial(
+                        current_path.trajectory[0],
+                        float(cfg.rho),
+                        sigma_init,
+                        rng=rng,
+                    )
+        elif not pcn and k == 0 and pcn_config is not None and cfg.should_refresh_initial_at_zero:
+            sigma_init = try_resolve_kernel_initial_sigma(kernel)
+            if sigma_init is not None:
+                x_k = pcn_refresh_initial(
+                    current_path.trajectory[0],
+                    0.0,
+                    sigma_init,
+                    rng=rng,
+                )
+
+        aug_mode = cfg.augmentation if pcn else (
+            cfg.augmentation if pcn_config is not None else AUGMENTATION_KEEP
+        )
+        if not pcn and aug_mode == AUGMENTATION_PCN:
+            aug_mode = AUGMENTATION_REDRAW
+
+        replay = af3_replay_for_path(
+            kernel,
+            current_path,
+            k,
+            score_scale=float(score_scale),
+            noise_scale=float(noise_scale),
+            augmentation=aug_mode,
+            rho=float(cfg.rho),
+            rng=rng,
+        )
+        if pcn:
             if current_path.step_eps is None or current_path.step_noise_var is None:
                 logger.warning(
                     "shooting move requested but path lacks step_eps; falling back to a plain shoot",
                 )
             else:
-                cfg = pcn_config if pcn_config is not None else PCNConfig()
-                if cfg.full_seed:
-                    k = 0
-                    shoot_k = 0
-                    x_k = pcn_refresh_initial(
-                        current_path.trajectory[0],
-                        float(cfg.rho),
-                        resolve_kernel_initial_sigma(kernel),
-                        rng=rng,
-                    )
+                step_rot_old = None
+                step_rot_new = None
+                if (
+                    aug_mode == AUGMENTATION_PCN
+                    and "step_aug_override" in replay
+                    and current_path.step_rot is not None
+                    and not current_path.step_aug_identity
+                ):
+                    step_rot_old = [current_path.step_rot[i] for i in range(k, L)]
+                    step_rot_new = [entry[0] for entry in replay["step_aug_override"]]
                 # The path may have been drawn on another replica; refresh
-                # its noise as this replica sees it.
+                # its noise as this replica sees it (co-rotating with R_old -> R_new in pcn aug mode).
                 step_eps_override = pcn_refresh_suffix(
                     replica_base_draws(
                         current_path,
@@ -227,6 +294,8 @@ def tps_step(
                     current_path.step_noise_var,
                     float(cfg.rho),
                     shoot_index=k,
+                    step_rot_old=step_rot_old,
+                    step_rot_new=step_rot_new,
                     rng=rng,
                 )
         suffix_kwargs: dict[str, Any] = {
@@ -235,15 +304,7 @@ def tps_step(
         }
         if step_eps_override is not None:
             suffix_kwargs["step_eps_override"] = step_eps_override
-        from tps_cofolding.tps.replay import af3_replay_for_path
-
-        suffix_kwargs.update(
-            af3_replay_for_path(
-                kernel, current_path, k,
-                score_scale=float(score_scale), noise_scale=float(noise_scale),
-                keep_augmentation=(pcn_config is None or pcn_config.augmentation == "keep"),
-            ),
-        )
+        suffix_kwargs.update(replay)
         suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
         candidate = _splice_path(current_path, suffix, k)
         if current_sigmas is not None:
@@ -253,43 +314,63 @@ def tps_step(
 
     log_ratio = 0.0
     cv_new = None
-    # Clash count is diagnostic-only; skip the host sync on the hot path.
+    cand_finite = bool(torch.isfinite(candidate.terminal).all())
+    reject_reason: str | None = None
     clash_new = (
-        _terminal_clash_count(candidate.terminal) if step_diag is not None else None
+        _terminal_clash_count(candidate.terminal)
+        if (step_diag is not None and cand_finite)
+        else None
     )
-    if use_bias:
+    if not cand_finite:
+        accepted = False
+        log_ratio = float("-inf")
+        reject_reason = "nonfinite"
+    elif use_bias:
         if cv_fn is not None:
             cv_new = cv_fn(candidate.terminal)
-        if expanded is not None and composite is None:
-            opes_factor = expanded.compute_acceptance_factor_from_path_sums(
-                _path_stat_sums(current_path),
-                _path_stat_sums(candidate),
-            )
-        elif composite is not None:
-            opes_factor = composite.compute_acceptance_factor(
-                _leading_cv_for_bias(cv_old, leading_ndim),
-                _leading_cv_for_bias(cv_new, leading_ndim),
-                sums_old=_path_stat_sums(current_path),
-                sums_new=_path_stat_sums(candidate),
-            )
+        if not _cv_is_finite(cv_new):
+            accepted = False
+            log_ratio = float("-inf")
+            reject_reason = "nonfinite_cv"
         else:
-            old_cv = cv_old if needs_full_cv else _leading_cv_for_bias(cv_old, leading_ndim)
-            new_cv = cv_new if needs_full_cv else _leading_cv_for_bias(cv_new, leading_ndim)
-            opes_factor = opes_bias.compute_acceptance_factor(old_cv, new_cv)
-        for aux in aux_stack:
-            opes_factor = opes_factor * aux.compute_acceptance_factor(cv_old, cv_new)
-        accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+            if expanded is not None and composite is None:
+                opes_factor = expanded.compute_acceptance_factor_from_path_sums(
+                    _path_stat_sums(current_path),
+                    _path_stat_sums(candidate),
+                )
+            elif composite is not None:
+                opes_factor = composite.compute_acceptance_factor(
+                    _leading_cv_for_bias(cv_old, leading_ndim),
+                    _leading_cv_for_bias(cv_new, leading_ndim),
+                    sums_old=_path_stat_sums(current_path),
+                    sums_new=_path_stat_sums(candidate),
+                )
+            else:
+                old_cv = cv_old if needs_full_cv else _leading_cv_for_bias(cv_old, leading_ndim)
+                new_cv = cv_new if needs_full_cv else _leading_cv_for_bias(cv_new, leading_ndim)
+                opes_factor = opes_bias.compute_acceptance_factor(old_cv, new_cv)
+            for aux in aux_stack:
+                opes_factor = opes_factor * aux.compute_acceptance_factor(cv_old, cv_new)
+            accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
     else:
         accepted = True
 
     _record_step_diag(
         step_diag,
-        reject_reason="accept" if accepted else "metropolis",
+        reject_reason=reject_reason or ("accept" if accepted else "metropolis"),
         clash_count=clash_new,
     )
 
     result = candidate if accepted else current_path
     committed_cv = (cv_new if accepted else cv_old) if use_bias else None
+
+    if step_diag is not None and use_bias and committed_cv is not None and hasattr(opes_bias, "evaluate"):
+        from tps_cofolding.enhanced.unwrap import evaluate_bias_kbt
+
+        eval_cv = committed_cv if needs_full_cv else _leading_cv_for_bias(committed_cv, leading_ndim)
+        step_diag["pre_deposit_bias_kbt"] = float(
+            evaluate_bias_kbt(opes_bias, eval_cv, mc_step=mc_step),
+        )
 
     if accepted and pre_opes_update_callback is not None:
         pre_opes_update_callback(result)
@@ -356,7 +437,7 @@ def run_tps(
     # returns) so a rejected move can re-deposit the *held* state into the
     # bias without recomputing cv_fn (kMC tick: the bias still advances even
     # though the chain didn't move) -- see loop.py perf-syncs notes.
-    cv_committed: CVValue | None = cv_fn(current_path.terminal) if use_bias else None
+    cv_committed: CVValue | None = cv_fn(current_path.terminal) if cv_fn is not None else None
     rng = rng if rng is not None else random.Random(seed)
     sigmas_cache: list[list[float] | None] = [_sigmas_list(current_path)]
 
@@ -378,19 +459,35 @@ def run_tps(
                 step_diag: dict[str, Any] = {}
                 candidate = kernel.generate_path(batch_size=current_path.terminal.shape[0])
                 candidate_sigmas = _sigmas_list(candidate)
+                cand_finite = bool(torch.isfinite(candidate.terminal).all())
                 cv_new: CVValue | None = None
-                if use_bias:
+                if not cand_finite:
+                    accepted = False
+                    log_ratio = float("-inf")
+                    _record_step_diag(step_diag, reject_reason="nonfinite")
+                elif use_bias:
                     cv_new = cv_fn(candidate.terminal)
-                    opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
-                    accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
-                    _record_step_diag(
-                        step_diag,
-                        reject_reason="accept" if accepted else "metropolis",
-                        clash_count=_terminal_clash_count(candidate.terminal),
-                    )
+                    if not _cv_is_finite(cv_new):
+                        accepted = False
+                        log_ratio = float("-inf")
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="nonfinite_cv",
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
+                    else:
+                        opes_factor = opes_bias.compute_acceptance_factor(cv_committed, cv_new)
+                        accepted, log_ratio = _metropolis_accept_from_factor(opes_factor, rng)
+                        _record_step_diag(
+                            step_diag,
+                            reject_reason="accept" if accepted else "metropolis",
+                            clash_count=_terminal_clash_count(candidate.terminal),
+                        )
                 else:
                     accepted = True
                     log_ratio = 0.0
+                    if cv_fn is not None:
+                        cv_new = cv_fn(candidate.terminal)
                     _record_step_diag(
                         step_diag,
                         reject_reason="accept",
@@ -399,19 +496,28 @@ def run_tps(
                 if accepted:
                     current_path = candidate
                     sigmas_cache[0] = candidate_sigmas
+                    if not use_bias and cv_fn is not None:
+                        cv_committed = cv_new
                     if terminal_callback is not None:
                         terminal_callback(mc_step, current_path.terminal, True)
 
                 if use_bias:
                     cv_committed = cv_new if accepted else cv_committed
+                    if cv_committed is not None and hasattr(opes_bias, "evaluate"):
+                        from tps_cofolding.enhanced.unwrap import evaluate_bias_kbt
+
+                        step_diag["pre_deposit_bias_kbt"] = float(
+                            evaluate_bias_kbt(opes_bias, cv_committed, mc_step=mc_step),
+                        )
                     opes_bias.update(cv_committed, mc_step)
             else:
                 step_diag = {}
+
                 def _pre_update(path: TPSPath) -> None:
                     if terminal_callback is not None:
                         terminal_callback(mc_step, path.terminal, True)
 
-                current_path, accepted, log_ratio, cv_committed = tps_step(
+                current_path, accepted, log_ratio, tps_cv = tps_step(
                     kernel,
                     current_path,
                     opes_bias,
@@ -419,7 +525,7 @@ def run_tps(
                     shoot_min_frac=shoot_min_frac,
                     shoot_index_config=shoot_index_config,
                     mc_step=mc_step,
-                    cv_committed=cv_committed,
+                    cv_committed=cv_committed if use_bias else None,
                     rng=rng,
                     current_sigmas=sigmas_cache[0],
                     sigmas_cache=sigmas_cache,
@@ -428,6 +534,10 @@ def run_tps(
                     pcn=do_pcn,
                     pcn_config=pcn_config,
                 )
+                if use_bias:
+                    cv_committed = tps_cv
+                elif cv_fn is not None and accepted:
+                    cv_committed = cv_fn(current_path.terminal)
 
             elapsed_s = time.perf_counter() - step_t0
             entry: dict[str, Any] = {
@@ -444,6 +554,12 @@ def run_tps(
                 ):
                     if key in step_diag:
                         entry[key] = step_diag[key]
+            if cv_committed is not None:
+                entry["cv"] = _cv_as_float_list(cv_committed)
+                if "pre_deposit_bias_kbt" in step_diag:
+                    entry["bias_kbt"] = float(step_diag["pre_deposit_bias_kbt"])
+                elif opes_bias is None:
+                    entry["bias_kbt"] = 0.0
             if opes_bias is not None:
                 entry["n_kernels"] = int(getattr(opes_bias, "n_kernels", 0))
             stats.append(entry)
@@ -534,6 +650,10 @@ def run_tps_walkers(
     current_sigmas = init_path.sigmas
     current_step_eps = init_path.step_eps
     current_step_noise_var = init_path.step_noise_var
+    current_step_rot = init_path.step_rot
+    current_step_trans = init_path.step_trans
+    current_step_quat = init_path.step_quat
+    current_step_aug_identity = init_path.step_aug_identity
 
     cv_committed: torch.Tensor | None = None
     if use_bias:
@@ -555,14 +675,30 @@ def run_tps_walkers(
             do_reshuffle = move == "reshuffle"
             do_pcn = move == "pcn"
 
-
             if do_reshuffle:
                 candidate = kernel.generate_path(batch_size=R)
                 cand_traj = candidate.trajectory
                 cand_sigmas_list = _sigmas_list(candidate)
                 cand_step_eps = candidate.step_eps
                 cand_step_noise_var = candidate.step_noise_var
+                cand_step_rot = candidate.step_rot
+                cand_step_trans = candidate.step_trans
+                cand_step_quat = candidate.step_quat
+                cand_step_aug_identity = candidate.step_aug_identity
             else:
+                from tps_cofolding.diffusion.augmentation import sample_quat_gaussian_from_rotation
+                from tps_cofolding.tps.replay import af3_replay_for_path
+                from tps_cofolding.tps.shooting import (
+                    AUGMENTATION_KEEP,
+                    AUGMENTATION_PCN,
+                    AUGMENTATION_REDRAW,
+                    PCNConfig,
+                    pcn_refresh_initial,
+                    pcn_refresh_suffix,
+                    resolve_kernel_initial_sigma,
+                    try_resolve_kernel_initial_sigma,
+                )
+
                 L = int(current_traj.shape[0]) - 1
                 k = (
                     _sample_shoot_index(
@@ -578,19 +714,12 @@ def run_tps_walkers(
                 )
                 x_k = current_traj[k]  # (R, N, 3)
                 suffix_kwargs: dict[str, Any] = {}
+                cfg = pcn_config if pcn_config is not None else PCNConfig()
                 if (
                     do_pcn
                     and current_step_eps is not None
                     and current_step_noise_var is not None
                 ):
-                    from tps_cofolding.tps.shooting import (
-                        PCNConfig,
-                        pcn_refresh_initial,
-                        pcn_refresh_suffix,
-                        resolve_kernel_initial_sigma,
-                    )
-
-                    cfg = pcn_config if pcn_config is not None else PCNConfig()
                     if cfg.full_seed:
                         k = 0
                         x_k = pcn_refresh_initial(
@@ -599,13 +728,74 @@ def run_tps_walkers(
                             resolve_kernel_initial_sigma(kernel),
                             rng=rng,
                         )
+                    elif k == 0 and cfg.should_refresh_initial_at_zero:
+                        sigma_init = try_resolve_kernel_initial_sigma(kernel)
+                        if sigma_init is not None:
+                            x_k = pcn_refresh_initial(
+                                current_traj[0],
+                                float(cfg.rho),
+                                sigma_init,
+                                rng=rng,
+                            )
+                elif not do_pcn and k == 0 and pcn_config is not None and cfg.should_refresh_initial_at_zero:
+                    sigma_init = try_resolve_kernel_initial_sigma(kernel)
+                    if sigma_init is not None:
+                        x_k = pcn_refresh_initial(
+                            current_traj[0],
+                            0.0,
+                            sigma_init,
+                            rng=rng,
+                        )
+
+                aug_mode = cfg.augmentation if do_pcn else (
+                    cfg.augmentation if pcn_config is not None else AUGMENTATION_KEEP
+                )
+                if not do_pcn and aug_mode == AUGMENTATION_PCN:
+                    aug_mode = AUGMENTATION_REDRAW
+
+                batch_path = TPSPath(
+                    trajectory=current_traj,
+                    sigmas=current_sigmas,
+                    step_eps=current_step_eps,
+                    step_noise_var=current_step_noise_var,
+                    step_rot=current_step_rot,
+                    step_trans=current_step_trans,
+                    step_quat=current_step_quat,
+                    step_aug_identity=current_step_aug_identity,
+                )
+                replay = af3_replay_for_path(
+                    kernel,
+                    batch_path,
+                    k,
+                    augmentation=aug_mode,
+                    rho=float(cfg.rho),
+                    rng=rng,
+                )
+                if (
+                    do_pcn
+                    and current_step_eps is not None
+                    and current_step_noise_var is not None
+                ):
+                    step_rot_old = None
+                    step_rot_new = None
+                    if (
+                        aug_mode == AUGMENTATION_PCN
+                        and "step_aug_override" in replay
+                        and current_step_rot is not None
+                        and not current_step_aug_identity
+                    ):
+                        step_rot_old = [current_step_rot[i] for i in range(k, L)]
+                        step_rot_new = [entry[0] for entry in replay["step_aug_override"]]
                     suffix_kwargs["step_eps_override"] = pcn_refresh_suffix(
                         current_step_eps,
                         current_step_noise_var,
                         float(cfg.rho),
                         shoot_index=k,
+                        step_rot_old=step_rot_old,
+                        step_rot_new=step_rot_new,
                         rng=rng,
                     )
+                suffix_kwargs.update(replay)
                 suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
                 cand_traj = torch.cat([current_traj[:k], suffix.trajectory], dim=0)
                 cand_sigmas_list = _splice_sigmas_list(
@@ -620,18 +810,55 @@ def run_tps_walkers(
                     )
                 else:
                     cand_step_eps = suffix.step_eps
-                cand_step_noise_var = suffix.step_noise_var or current_step_noise_var
+                if suffix.step_noise_var is not None and current_step_noise_var is not None:
+                    cand_step_noise_var = torch.cat(
+                        [current_step_noise_var[:k], suffix.step_noise_var],
+                        dim=0,
+                    )
+                elif suffix.step_noise_var is not None:
+                    cand_step_noise_var = suffix.step_noise_var
+                else:
+                    cand_step_noise_var = current_step_noise_var
+                cand_step_aug_identity = current_step_aug_identity and suffix.step_aug_identity
+                if suffix.step_rot is not None and current_step_rot is not None:
+                    cand_step_rot = torch.cat([current_step_rot[:k], suffix.step_rot], dim=0)
+                    assert suffix.step_trans is not None and current_step_trans is not None
+                    cand_step_trans = torch.cat([current_step_trans[:k], suffix.step_trans], dim=0)
+                else:
+                    cand_step_rot = suffix.step_rot
+                    cand_step_trans = suffix.step_trans
+                if (
+                    suffix.step_quat is not None
+                    and current_step_quat is None
+                    and current_step_rot is not None
+                    and not current_step_aug_identity
+                ):
+                    current_step_quat = sample_quat_gaussian_from_rotation(
+                        current_step_rot, rng=rng,
+                    ).to(dtype=current_step_rot.dtype)
+                if k == 0 and suffix.step_quat is not None:
+                    cand_step_quat = suffix.step_quat
+                elif suffix.step_quat is not None and current_step_quat is not None:
+                    cand_step_quat = torch.cat([current_step_quat[:k], suffix.step_quat], dim=0)
+                else:
+                    cand_step_quat = None
 
             accepted_mask = [False] * R
             log_ratios = [float("-inf")] * R
             cand_terminals = cand_traj[-1]  # (R, N, 3)
+            finite_term = torch.isfinite(cand_terminals.reshape(R, -1)).all(dim=1)
 
             if use_bias:
                 cv_new = _cv_batch(cv_fn, cand_terminals)  # (R, D)
+                finite_cv = torch.isfinite(cv_new.reshape(R, -1)).all(dim=1)
                 factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
+                factors = torch.where(finite_term & finite_cv, factors, torch.zeros_like(factors))
                 metro, log_ratio_t = _metropolis_mask(factors, rng)
                 accepted_mask = metro.tolist()
                 log_ratios = log_ratio_t.detach().tolist()
+            elif not bool(finite_term.all()):
+                accepted_mask = finite_term.tolist()
+                log_ratios = [0.0 if ok else float("-inf") for ok in accepted_mask]
             else:
                 accepted_mask = [True] * R
                 log_ratios = [0.0] * R
@@ -658,6 +885,35 @@ def run_tps_walkers(
                     current_step_eps = cand_step_eps
                 if cand_step_noise_var is not None:
                     current_step_noise_var = cand_step_noise_var
+                current_step_aug_identity = current_step_aug_identity and cand_step_aug_identity
+                if cand_step_rot is not None and current_step_rot is not None:
+                    current_step_rot = torch.where(
+                        mask_t.view(1, R, 1, 1), cand_step_rot, current_step_rot,
+                    )
+                    assert cand_step_trans is not None and current_step_trans is not None
+                    current_step_trans = torch.where(
+                        mask_t.view(1, R, 1, 1), cand_step_trans, current_step_trans,
+                    )
+                elif cand_step_rot is not None:
+                    current_step_rot = cand_step_rot
+                    current_step_trans = cand_step_trans
+                if (
+                    cand_step_quat is not None
+                    and current_step_quat is None
+                    and current_step_rot is not None
+                    and not current_step_aug_identity
+                ):
+                    from tps_cofolding.diffusion.augmentation import sample_quat_gaussian_from_rotation
+
+                    current_step_quat = sample_quat_gaussian_from_rotation(
+                        current_step_rot, rng=rng,
+                    ).to(dtype=current_step_rot.dtype)
+                if cand_step_quat is not None and current_step_quat is not None:
+                    current_step_quat = torch.where(
+                        mask_t.view(1, R, 1), cand_step_quat, current_step_quat,
+                    )
+                elif cand_step_quat is not None:
+                    current_step_quat = cand_step_quat
                 if use_bias:
                     cv_committed = torch.where(mask_t.view(R, 1), cv_new, cv_committed)
 
@@ -716,5 +972,9 @@ def run_tps_walkers(
         sigmas=current_sigmas,
         step_eps=current_step_eps,
         step_noise_var=current_step_noise_var,
+        step_rot=current_step_rot,
+        step_trans=current_step_trans,
+        step_quat=current_step_quat,
+        step_aug_identity=current_step_aug_identity,
     )
     return final_path, opes_bias, stats

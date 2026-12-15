@@ -220,7 +220,7 @@ class TorchOPESBias:
     kbt : float
         Thermal energy kT (same units as bias potential).
     barrier : float
-        Estimated barrier of the landscape in kT units.
+        Estimated free-energy barrier in energy units (same units as ``kbt``).
     biasfactor : float
         Well-tempering factor gamma (> 1, or ``math.inf`` for uniform target).
     epsilon : float or None
@@ -925,13 +925,15 @@ class TorchOPESBias:
     ) -> torch.Tensor:
         """Return ``exp(-(V_new - V_old) / kbt)`` as a scalar tensor on device.
 
-        Returns 1.0 when no kernels are deposited or CVs are non-finite.
+        Returns 0.0 when ``cv_new`` is non-finite so corrupt candidate proposals
+        are unconditionally rejected by Metropolis. Returns 1.0 when no kernels
+        are deposited yet (and ``cv_new`` is finite).
         """
-        if not self._has_kernels:
-            return torch.ones((), device=self.device, dtype=self.dtype)
         cv_old_t = self._cv_tensor(cv_old)
         cv_new_t = self._cv_tensor(cv_new)
-        if not (torch.isfinite(cv_old_t).all() and torch.isfinite(cv_new_t).all()):
+        if not torch.isfinite(cv_new_t).all():
+            return torch.zeros((), device=self.device, dtype=self.dtype)
+        if not self._has_kernels or not torch.isfinite(cv_old_t).all():
             return torch.ones((), device=self.device, dtype=self.dtype)
         v_old = self.evaluate(cv_old_t)
         v_new = self.evaluate(cv_new_t)
@@ -948,10 +950,9 @@ class TorchOPESBias:
 
         Returns a ``(R,)`` tensor on device. Mirrors the single-point
         :meth:`compute_acceptance_factor` math (``prob = KDE/kde_norm``;
-        ``V = kbt*prefactor*log(prob/zed + epsilon)``) but evaluates all R
-        walkers in two batched KDE passes instead of ``2R`` scalar calls, so a
-        multi-walker step does not serialize the OPES evaluation. Walkers with
-        non-finite CVs get factor 1.0 (rejected downstream only by Metropolis).
+        ``V = kbt*prefactor*log(prob/zed + epsilon)``) in two batched KDE passes
+        instead of ``2R`` scalar calls. Walkers with non-finite ``cv_new``
+        receive factor 0.0 so Metropolis unconditionally rejects them.
         """
         old = cv_old.to(device=self.device, dtype=self.dtype)
         new = cv_new.to(device=self.device, dtype=self.dtype)
@@ -960,18 +961,23 @@ class TorchOPESBias:
         if new.dim() == 1:
             new = new.unsqueeze(1)
         n = old.shape[0]
+        finite_new = torch.isfinite(new).all(dim=1)
         if not self._has_kernels:
-            return torch.ones(n, device=self.device, dtype=self.dtype)
-        prob_old = self._raw_kde_batch(old) / self.kde_norm
-        prob_new = self._raw_kde_batch(new) / self.kde_norm
+            ones = torch.ones(n, device=self.device, dtype=self.dtype)
+            return torch.where(finite_new, ones, torch.zeros_like(ones))
+        finite_old = torch.isfinite(old).all(dim=1)
+        safe_old = torch.where(finite_old.unsqueeze(1), old, torch.zeros_like(old))
+        safe_new = torch.where(finite_new.unsqueeze(1), new, torch.zeros_like(new))
+        prob_old = self._raw_kde_batch(safe_old) / self.kde_norm
+        prob_new = self._raw_kde_batch(safe_new) / self.kde_norm
         v_old = self.kbt * self.bias_prefactor * torch.log(prob_old / self.zed + self.epsilon)
         v_new = self.kbt * self.bias_prefactor * torch.log(prob_new / self.zed + self.epsilon)
         exponent = (-(v_new - v_old) / self.kbt).clamp(
             -_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD
         )
         factor = torch.exp(exponent)
-        finite = torch.isfinite(old).all(dim=1) & torch.isfinite(new).all(dim=1)
-        return torch.where(finite, factor, torch.ones_like(factor))
+        factor = torch.where(finite_old, factor, torch.ones_like(factor))
+        return torch.where(finite_new, factor, torch.zeros_like(factor))
 
     # ------------------------------------------------------------------
     # Welford online variance (adaptive sigma)
@@ -1504,9 +1510,10 @@ class TorchOPESBias:
         """Deposit kernels for ``R`` walkers with a single ``_update_zed`` pass.
 
         Mirrors ``R`` sequential :meth:`update` calls on ``(R, D)`` committed
-        CVs. In explore mode (height=1) results match the per-walker loop
-        exactly; in metad mode all walkers use the pre-step bias when computing
-        kernel heights (standard multiple-walker OPES semantics).
+        CVs while amortizing ``_update_zed`` to once per batch. In explore mode
+        (height=1) results match the per-walker loop exactly; in metad mode each
+        walker deposits sequentially against the growing kernel buffer while
+        sharing ``zed`` until the end-of-batch normalization pass.
 
         When ``height_scales`` is set (shape ``(R,)``), row ``i`` uses that scale
         instead of the scalar ``height_scale`` (path/MBAR weighted explore).

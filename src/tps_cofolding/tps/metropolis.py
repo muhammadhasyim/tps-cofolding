@@ -36,9 +36,14 @@ def _device_uniforms(
 
 def _metropolis_accept_log_ratio(log_ratio: float, rng: random.Random) -> bool:
     """Metropolis accept from a host float log-ratio (no GPU sync)."""
+    if math.isnan(log_ratio):
+        return False
     if log_ratio >= 0.0:
         return True
-    return math.log(rng.random()) < log_ratio
+    if log_ratio == float("-inf"):
+        return False
+    u = rng.random()
+    return False if u <= 0.0 else (math.log(u) < log_ratio)
 
 
 def _metropolis_accept_from_factor(
@@ -46,7 +51,12 @@ def _metropolis_accept_from_factor(
     rng: random.Random,
 ) -> tuple[bool, float]:
     """Single D2H sync: factor -> log_ratio float, then CPU Metropolis."""
-    log_ratio = float(opes_factor.log().reshape(()).item())
+    val = float(opes_factor.reshape(()).item())
+    if not math.isfinite(val) and val != float("inf"):
+        return False, float("-inf")
+    if val <= 0.0:
+        return False, float("-inf")
+    log_ratio = float("inf") if val == float("inf") else math.log(val)
     return _metropolis_accept_log_ratio(log_ratio, rng), log_ratio
 
 

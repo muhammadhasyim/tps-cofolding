@@ -91,6 +91,7 @@ class TPSPath:
     step_noise_var: torch.Tensor | None = None
     step_rot: torch.Tensor | None = None
     step_trans: torch.Tensor | None = None
+    step_quat: torch.Tensor | None = None
     #: Stochastic-Heun paths use ``R = I`` and ``t = 0`` at every step. Rather
     #: than store ``(L, B, 3, 3)`` and ``(L, B, 1, 3)`` of constants,
     #: :meth:`rotations` and :meth:`translations` synthesize them on demand.
@@ -154,6 +155,11 @@ class TPSPath:
                 "step_aug_identity=True means the augmentation is implicit; "
                 "do not also store step_rot / step_trans",
             )
+        if self.step_quat is not None:
+            if self.step_quat.ndim != 3 or int(self.step_quat.shape[0]) != n_steps or int(self.step_quat.shape[-1]) != 4:
+                raise ValueError(
+                    f"step_quat must be (L, B, 4) with L={n_steps}, got {tuple(self.step_quat.shape)}",
+                )
         for name, tensor in (
             ("step_logw", self.step_logw),
             ("step_score_linear", self.step_score_linear),
@@ -372,6 +378,7 @@ class TPSPath:
             step_noise_var=_mv(self.step_noise_var),
             step_rot=_mv(self.step_rot),
             step_trans=_mv(self.step_trans),
+            step_quat=_mv(self.step_quat),
             step_logw=_mv(self.step_logw),
             step_score_linear=_mv(self.step_score_linear),
             step_score_quadratic=_mv(self.step_score_quadratic),

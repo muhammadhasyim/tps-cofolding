@@ -374,13 +374,15 @@ def _retune_model_fes_profiles(fes: dict[str, Any], measured: Mapping[str, Any])
 
 
 def apply_pure_pcn_moves(doc: dict[str, Any]) -> dict[str, Any]:
-    """Shooting moves only: pCN suffix moves (rho 0.8) from EDM shooting points, no reshuffle."""
+    """Shooting moves of the paper: pCN suffix moves (rho 0.8, fixed frames, shared k) from EDM shooting points."""
     study = doc.setdefault("study", {})
     study["reshuffle_prob"] = 0.0
     study["pcn_prob"] = 1.0
     study["move_schedule"] = "composed"
     study["shoot_index_mode"] = ABLATION_SHOOT_INDEX_MODE
-    study["pcn"] = {"rho": ABLATION_PCN_RHO, "full_seed": False}
+    study["shoot_p_zero"] = 0.0
+    study["independent_shoot_index"] = False
+    study["pcn"] = {"rho": ABLATION_PCN_RHO, "full_seed": False, "augmentation": "keep"}
     return doc
 
 

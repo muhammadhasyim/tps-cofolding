@@ -68,6 +68,8 @@ def _build_compatibility_spec(
     reshuffle_prob: float = 0.0,
     shoot_min_frac: float = 0.0,
     shoot_index_mode: str | None = None,
+    shoot_p_zero: float | None = None,
+    independent_shoot_index: bool | None = None,
     pcn_rho: float | None = None,
     pcn_full_seed: bool | None = None,
     move_schedule: str | None = None,
@@ -87,6 +89,7 @@ def _build_compatibility_spec(
                 "score_scale": float(rep.score_scale),
                 "noise_scale": float(rep.noise_scale),
                 "n_walkers": int(rep.n_walkers),
+                "multithermal_temp_max": rep.multithermal_temp_max,
             }
             for rep in replica_cfg.replicas
         ),
@@ -123,6 +126,8 @@ def _build_compatibility_spec(
         reshuffle_prob=float(reshuffle_prob),
         shoot_min_frac=float(shoot_min_frac),
         shoot_index_mode=shoot_index_mode,
+        shoot_p_zero=shoot_p_zero,
+        independent_shoot_index=independent_shoot_index,
         pcn_rho=pcn_rho,
         pcn_full_seed=pcn_full_seed,
         move_schedule=move_schedule,

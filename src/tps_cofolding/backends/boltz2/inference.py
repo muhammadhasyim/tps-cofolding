@@ -529,7 +529,13 @@ def apply_all_atom_extension(
         inference_dtype=bundle.core.inference_dtype,
         compile_model=getattr(bundle.core, "compile_model", False),
         compile_mode=getattr(bundle.core, "compile_mode", "reduce-overhead"),
+        compile_batch_pad=getattr(bundle.core, "compile_batch_pad", None),
+        compile_batch_buckets=getattr(bundle.core, "compile_batch_buckets", None),
+        compile_dynamic_batch=getattr(bundle.core, "compile_dynamic_batch", False),
         sampling_solver=getattr(bundle.core, "sampling_solver", "euler"),
+        record_tilt_direction=getattr(bundle.core, "record_tilt_direction", False),
+        tempering_gate=getattr(bundle.core, "tempering_gate", None),
+        tempering_direction=getattr(bundle.core, "tempering_direction", "prefix_velocity"),
     )
     if hasattr(bundle.core, "_schedule"):
         core._schedule = bundle.core._schedule

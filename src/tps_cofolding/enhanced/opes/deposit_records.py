@@ -98,8 +98,12 @@ def append_expanded_observation_records(
         group = getattr(rep, "group_idx", None)
         replica_idx = int(group) if group is not None else slot
         cfg = getattr(rep, "config", None)
-        score_scale = float(getattr(cfg, "score_scale", 1.0) or 1.0)
-        noise_scale = float(getattr(cfg, "noise_scale", 1.0) or 1.0)
+        tp = getattr(cfg, "tempering_params", None)
+        if tp is not None:
+            score_scale, noise_scale = float(tp[0]), float(tp[1])
+        else:
+            score_scale = float(getattr(cfg, "score_scale", 1.0) or 1.0)
+            noise_scale = float(getattr(cfg, "noise_scale", 1.0) or 1.0)
         journal.append(
             ExpandedObservationRecord(
                 cv=_cv_tuple(getattr(rep, "cv_committed", None), ndim=leading_ndim or 0),
@@ -151,8 +155,12 @@ def append_deposit_records(
         group = getattr(rep, "group_idx", None)
         replica_idx = int(group) if group is not None else slot
         cfg = getattr(rep, "config", None)
-        score_scale = float(getattr(cfg, "score_scale", 1.0) or 1.0)
-        noise_scale = float(getattr(cfg, "noise_scale", 1.0) or 1.0)
+        tp = getattr(cfg, "tempering_params", None)
+        if tp is not None:
+            score_scale, noise_scale = float(tp[0]), float(tp[1])
+        else:
+            score_scale = float(getattr(cfg, "score_scale", 1.0) or 1.0)
+            noise_scale = float(getattr(cfg, "noise_scale", 1.0) or 1.0)
         bias_scale = float(getattr(cfg, "bias_scale", 1.0) or 1.0)
         sums = _replica_stat_sums(rep)
         log_w = None
@@ -233,12 +241,18 @@ def _replica_stat_sums(rep: Any) -> PathStatSums | None:
 
 
 def _explore_bias_kbt(rep: Any, *, leading_ndim: int | None) -> float:
+    from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
+
     explore = getattr(rep, "explore_bias", None)
     committed = getattr(rep, "cv_committed", None)
     if explore is None or committed is None:
         return 0.0
     cv = committed
-    if isinstance(committed, torch.Tensor) and leading_ndim is not None:
+    if (
+        isinstance(committed, torch.Tensor)
+        and leading_ndim is not None
+        and not _has_static_funnel_walls(explore)
+    ):
         cv = committed.reshape(-1)[: int(leading_ndim)]
     try:
         return float(evaluate_bias_kbt(explore, cv, mc_step=0))
@@ -252,27 +266,24 @@ def _explore_bias_kbt_batch(
     leading_ndim: int | None,
     inner: Any,
 ) -> list[float]:
-    """Batched sibling of :func:`_explore_bias_kbt` for one deposit group.
+    """Batched sibling of :func:`_explore_bias_kbt` for one deposit group."""
+    from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
 
-    Every walker passed into a single :func:`append_deposit_records` call
-    shares the same replica's unwrapped bias object (``inner``) -- see
-    ``_journal_and_update_single`` and ``_deposit_one_bucket`` in
-    :mod:`tps_cofolding.tps.runner`, where ``inner`` is
-    derived from exactly the walker(s) being journaled here. One
-    :func:`evaluate_bias_kbt_batch` call is therefore equivalent to, not an
-    approximation of, the old per-walker
-    ``evaluate_bias_kbt(rep.explore_bias, cv)`` loop, which used to force a
-    host sync (``.item()``) once per walker in the group.
-    """
     n = len(kept)
+    has_walls = any(
+        getattr(rep, "explore_bias", None) is not None
+        and _has_static_funnel_walls(rep.explore_bias)
+        for rep in kept
+    )
+    eval_target = kept[0].explore_bias if (has_walls and kept) else inner
     rows: list[np.ndarray | None] = [None] * n
     valid = [False] * n
     for i, rep in enumerate(kept):
         committed = getattr(rep, "cv_committed", None)
-        if inner is None or committed is None:
+        if eval_target is None or committed is None:
             continue
         cv = committed
-        if isinstance(committed, torch.Tensor) and leading_ndim is not None:
+        if isinstance(committed, torch.Tensor) and leading_ndim is not None and not has_walls:
             cv = committed.reshape(-1)[: int(leading_ndim)]
         if isinstance(cv, torch.Tensor):
             arr = cv.detach().cpu().reshape(-1).to(dtype=torch.float64).numpy()
@@ -284,8 +295,6 @@ def _explore_bias_kbt_batch(
         return [0.0] * n
     widths = {row.shape[0] for row, ok in zip(rows, valid, strict=True) if ok}
     if len(widths) != 1:
-        # Heterogeneous CV widths inside one deposit group: fall back to the
-        # exact per-walker path rather than guess a padding scheme.
         return [_explore_bias_kbt(rep, leading_ndim=leading_ndim) for rep in kept]
     width = widths.pop()
     cv_arr = np.zeros((n, width), dtype=np.float64)
@@ -293,7 +302,7 @@ def _explore_bias_kbt_batch(
         if valid[i]:
             cv_arr[i] = row
     try:
-        values = evaluate_bias_kbt_batch(inner, cv_arr)
+        values = evaluate_bias_kbt_batch(eval_target, cv_arr)
     except (TypeError, ValueError, RuntimeError):
         return [_explore_bias_kbt(rep, leading_ndim=leading_ndim) for rep in kept]
     return [float(values[i]) if valid[i] else 0.0 for i in range(n)]

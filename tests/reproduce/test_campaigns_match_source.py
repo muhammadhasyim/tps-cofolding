@@ -53,7 +53,20 @@ def _strings(node):
 
 def _normalised(node):
     if isinstance(node, dict):
-        return {str(key): _normalised(value) for key, value in node.items()}
+        out = {str(key): _normalised(value) for key, value in node.items()}
+        # The paper campaigns explicitly pin the historical shooting-move
+        # defaults (fixed SE(3) frames, shared shoot index, shoot_p_zero=0)
+        # now that the package defaults to the unified SE(3)+x0 pCN move.
+        study = out.get("study")
+        if isinstance(study, dict):
+            if study.get("shoot_p_zero") == 0.0:
+                study.pop("shoot_p_zero", None)
+            if study.get("independent_shoot_index") is False:
+                study.pop("independent_shoot_index", None)
+            pcn = study.get("pcn")
+            if isinstance(pcn, dict) and pcn.get("augmentation") == "keep":
+                pcn.pop("augmentation", None)
+        return out
     if isinstance(node, list):
         return [_normalised(value) for value in node]
     if isinstance(node, str):

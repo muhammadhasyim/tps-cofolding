@@ -168,6 +168,7 @@ study:
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   structure_dump:
     interval_rounds: 250
     scope: all_walkers
@@ -177,6 +178,8 @@ study:
   xtal:
     reference: reproduce/data/xtal_refs/rnp_8cjg_uv3/reference.npz
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   sucos:
     bundle: reproduce/data/sucos_refs/rnp_8cjg_uv3/boltz2.json
     backend: rdkit

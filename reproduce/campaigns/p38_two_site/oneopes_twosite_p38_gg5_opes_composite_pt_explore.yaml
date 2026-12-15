@@ -116,9 +116,12 @@ study:
     reference: reproduce/data/xtal_refs/twosite_p38_gg5/reference_copy_B.npz
     reference_site2: reproduce/data/xtal_refs/twosite_p38_gg5/reference_copy_C.npz
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
 bias:
   engine: torch
   method: opes_composite

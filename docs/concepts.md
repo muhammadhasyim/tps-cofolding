@@ -29,12 +29,10 @@ every method runs on it in seconds and its exact distribution is known.
 Transition path sampling runs a Markov chain whose states are paths (`tps_cofolding.tps.shooting`,
 `tps_cofolding.tps.shoot_index`). One shooting move:
 
-1. draws a shooting index `j` from the noise levels: with `study.shoot_index_mode: edm`,
-   `ln(sigma_j / sigma_data) ~ N(-1.2, 1.5^2)` (`sigma_data` is 16 for a molecule);
-2. keeps the path up to step `j`;
-3. refreshes the injected noise after `j` with one correlation `rho` (`study.pcn.rho`, 0.8 in the paper):
-   `z' = rho z + sqrt(1 - rho^2) xi` with `xi ~ N(0, I)`;
-4. regenerates the steps after `j` with the refreshed noise.
+1. draws a shooting index `j` from the noise levels (independently for each walker when `study.independent_shoot_index` is true): with `study.shoot_index_mode: edm`, `j = 0` is drawn with point mass `study.shoot_p_zero` (default 0.02) and otherwise `ln(sigma_j / sigma_data) ~ N(-1.2, 1.5^2)` (`sigma_data` is 16 for a molecule);
+2. keeps the path up to step `j` (or refreshes the initial noise `x_0` with correlation `rho` when `j = 0`);
+3. refreshes the suffix sampler inputs from `j` on with one correlation `rho` (`study.pcn.rho`, 0.8 in the paper): under `study.pcn.augmentation: pcn` (default), the 4D quaternion Gaussian `g_k ~ N(0, I_4)` generating `R_k` and the translation `t_k` are refreshed by pCN (`g' = rho g + sqrt(1 - rho^2) xi_g`, `t' = rho t + sqrt(1 - rho^2) xi_t`), and each noisy step's base draw is co-rotated into the new step frame before mixing (`z' = rho (z R_old^T R_new) + sqrt(1 - rho^2) xi`);
+4. regenerates the steps from `j` on (using active-walker ragged batching when walkers draw independent indices `j_r`).
 
 The refresh leaves the Gaussian distribution of the sampler inputs unchanged and is reversible with respect to it.
 Without a bias every proposal is therefore accepted, and the chain samples `p(x)` with correlated successive

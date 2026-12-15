@@ -318,9 +318,12 @@ study:
   shoot_index_mode: edm
   opes_steer_lambda: 0.0
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   structure_dump:
     interval_rounds: 250
     scope: all_walkers

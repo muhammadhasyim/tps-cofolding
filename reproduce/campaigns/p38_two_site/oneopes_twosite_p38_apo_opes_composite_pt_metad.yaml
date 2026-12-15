@@ -111,9 +111,12 @@ study:
     - npz
     - mmcif
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   native_cache_dir: reproduce/data/bm_targets/twosite
   reference_states:
     lipid_open:

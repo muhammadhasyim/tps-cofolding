@@ -255,13 +255,23 @@ def evaluate_bias_kbt(
     if bias is None:
         return 0.0
     from tps_cofolding.enhanced.opes.bias import TorchOPESBias
-    from tps_cofolding.enhanced.restraints import HarmonicUmbrellaBias
-
-    inner = unwrap_main_bias(bias)
     from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
+    from tps_cofolding.enhanced.restraints import CompositeBias, HarmonicUmbrellaBias, _slice_cv_for_main
 
     if isinstance(bias, ScaledExploreBias):
         return evaluate_bias_kbt(bias.inner, cv, mc_step=mc_step)
+    if isinstance(bias, CompositeBias):
+        main_kbt = evaluate_bias_kbt(
+            bias.main,
+            _slice_cv_for_main(cv, bias.main_ndim),
+            mc_step=mc_step,
+        )
+        wall_kbt = 0.0
+        if bias.walls:
+            kbt = float(bias.kbt)
+            wall_kbt = float(bias.wall_energy_sum(cv)) / kbt
+        return main_kbt + wall_kbt
+    inner = unwrap_main_bias(bias)
     if isinstance(inner, TorchOPESBias):
         v = inner.evaluate(cv).reshape(()).item()
         return float(v) / float(inner.kbt)
@@ -311,6 +321,8 @@ def evaluate_bias_kbt_batch(
         return np.zeros(n, dtype=np.float64)
     if isinstance(bias, ScaledExploreBias):
         return evaluate_bias_kbt_batch(bias.inner, cv_arr)
+    from tps_cofolding.enhanced.restraints import CompositeBias
+
     inner = unwrap_main_bias(bias)
     if isinstance(inner, TorchOPESBias):
         # A bias only ever sees its own leading CVs (see
@@ -320,7 +332,14 @@ def evaluate_bias_kbt_batch(
         leading = cv_arr[:, : inner.ndim] if cv_arr.shape[1] > inner.ndim else cv_arr
         points = torch.as_tensor(leading, dtype=torch.float64, device=inner.device)
         values = inner.batch_evaluate(points)
-        return (values / float(inner.kbt)).detach().cpu().numpy().astype(np.float64)
+        out = (values / float(inner.kbt)).detach().cpu().numpy().astype(np.float64)
+        if isinstance(bias, CompositeBias) and bias.walls:
+            pts_full = torch.as_tensor(cv_arr, dtype=torch.float64)
+            for wall in bias.walls:
+                if wall.cv_index < cv_arr.shape[1]:
+                    w_val = wall.evaluate_batch(pts_full).detach().cpu().numpy().astype(np.float64)
+                    out = out + w_val / float(wall.kbt)
+        return out
     return np.asarray(
         [evaluate_bias_kbt(bias, cv_arr[i]) for i in range(n)],
         dtype=np.float64,

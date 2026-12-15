@@ -156,6 +156,14 @@ def _coerce_factor(value: float | torch.Tensor) -> torch.Tensor:
     return torch.tensor(float(value), dtype=torch.float64)
 
 
+def _cv_component_count(cv: CVValue) -> int:
+    if isinstance(cv, torch.Tensor):
+        return int(cv.reshape(-1).numel())
+    if isinstance(cv, (list, tuple)):
+        return len(cv)
+    return 1
+
+
 def _slice_cv_for_main(cv: CVValue, main_ndim: int) -> CVValue:
     """Return the leading ``main_ndim`` components for the primary OPES bias."""
     if isinstance(cv, torch.Tensor):
@@ -249,13 +257,35 @@ class CompositeBias:
     def kbt(self) -> float:
         return float(getattr(self.main, "kbt", 1.0))
 
+    def wall_energy_sum(self, cv: CVValue) -> float:
+        """Total static wall energy at ``cv`` across walls whose CV index is present."""
+        if not self.walls:
+            return 0.0
+        n_comp = _cv_component_count(cv)
+        total = 0.0
+        for wall in self.walls:
+            if wall.cv_index < n_comp:
+                total += float(wall.wall_energy(_scalar_cv_at(cv, wall.cv_index)))
+        return total
+
     def evaluate(self, cv: CVValue) -> torch.Tensor:
-        """Bias potential at ``cv`` from the primary bias only (walls are static)."""
-        if not hasattr(self.main, "evaluate"):
+        """Total bias potential at ``cv`` (primary bias plus static walls)."""
+        main_cv = _slice_cv_for_main(cv, self.main_ndim)
+        if hasattr(self.main, "evaluate"):
+            v_main = self.main.evaluate(main_cv)  # type: ignore[attr-defined]
+            if not isinstance(v_main, torch.Tensor):
+                v_main = torch.tensor(float(v_main), dtype=torch.float64)
+        elif isinstance(self.main, HarmonicUmbrellaBias):
+            phi = self.main._scalar_cv(main_cv)  # noqa: SLF001
+            v_main = torch.tensor(float(self.main.bias_potential(phi)), dtype=torch.float64)
+        else:
             raise AttributeError(
-                f"{type(self.main).__name__} has no evaluate(); required for COLVAR recording",
+                f"{type(self.main).__name__} has no evaluate(); required for bias evaluation",
             )
-        return self.main.evaluate(_slice_cv_for_main(cv, self.main_ndim))  # type: ignore[attr-defined]
+        w_sum = self.wall_energy_sum(cv)
+        if w_sum == 0.0:
+            return v_main
+        return v_main + w_sum
 
 
 def build_wall_biases(

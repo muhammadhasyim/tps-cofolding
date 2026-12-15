@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -15,6 +16,7 @@ import torch
 
 from tps_cofolding.io.cv_columns import load_campaign_dict, stored_cv_names_from_campaign
 from tps_cofolding.tps.samples import (
+    PATH_STAT_FIELDS,
     Replica0Sample,
     filter_replica_samples,
     has_noise_tempering_metadata,
@@ -87,9 +89,130 @@ def _replica0_samples(raw: Sequence[Any]) -> list[Replica0Sample]:
             clash_count=getattr(row, "clash_count", None),
             mean_plddt=getattr(row, "mean_plddt", None),
             ligand_iptm=getattr(row, "ligand_iptm", None),
+            walker_idx=int(getattr(row, "walker_idx", 0) or 0),
+            multithermal_bias_kbt=getattr(row, "multithermal_bias_kbt", None),
+            kernel_bias_kbt=getattr(row, "kernel_bias_kbt", None),
+            frozen_total_bias_kbt=getattr(row, "frozen_total_bias_kbt", None),
+            **{name: getattr(row, name, None) for name in PATH_STAT_FIELDS},
         )
         for row in rows
     ]
+
+
+def _apply_pre_deposit_journal(
+    samples: list[Replica0Sample],
+    *,
+    journal_records: Sequence[Any] | None,
+    state_path: Path,
+) -> list[Replica0Sample]:
+    """Replace post-deposit ``explore_bias_kbt`` with pre-deposit journal values when available."""
+    if not samples:
+        return samples
+    need: dict[tuple[int, int], int] = {}
+    for idx, sample in enumerate(samples):
+        if sample.frozen_bias_kbt is None and sample.frozen_total_bias_kbt is None:
+            need[(int(sample.mc_step), int(sample.walker_idx))] = idx
+    if not need:
+        return samples
+
+    records: list[Any] = list(journal_records or ())
+    if not records:
+        sidecar = state_path.parent / "deposit_journal.jsonl"
+        if sidecar.is_file():
+            from tps_cofolding.io.journal import load_deposit_journal_jsonl
+
+            records = load_deposit_journal_jsonl(sidecar)
+    if not records:
+        return samples
+
+    out = list(samples)
+    seen: set[tuple[int, int]] = set()
+    for rec in records:
+        if isinstance(rec, Mapping):
+            rep_idx = int(rec.get("replica_idx", 0))
+            step = int(rec["mc_step"])
+            w_idx = int(rec.get("walker_idx", 0))
+            rec_cv = tuple(float(v) for v in (rec.get("cv") or ()))
+            pre_kbt = float(rec["explore_bias_kbt"])
+            mt_kbt = rec.get("multithermal_bias_kbt")
+        else:
+            rep_idx = int(getattr(rec, "replica_idx", 0))
+            step = int(getattr(rec, "mc_step"))
+            w_idx = int(getattr(rec, "walker_idx", 0))
+            rec_cv = tuple(float(v) for v in (getattr(rec, "cv", None) or ()))
+            pre_kbt = float(getattr(rec, "explore_bias_kbt"))
+            mt_kbt = getattr(rec, "multithermal_bias_kbt", None)
+        if rep_idx != 0:
+            continue
+        key = (step, w_idx)
+        row_i = need.get(key)
+        if row_i is None or key in seen:
+            continue
+        seen.add(key)
+        sample = out[row_i]
+        if not rec_cv or tuple(float(v) for v in sample.cv[: len(rec_cv)]) != rec_cv:
+            continue
+        new_mt = sample.multithermal_bias_kbt
+        if new_mt is not None and mt_kbt is not None:
+            new_mt = float(mt_kbt)
+        out[row_i] = replace(sample, explore_bias_kbt=pre_kbt, multithermal_bias_kbt=new_mt)
+    return out
+
+
+def _resolve_export_bias_metadata(
+    *,
+    campaign_yaml: Path | None,
+    state: Any | None = None,
+    payload: Mapping[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Resolve ``(bias_method, bias_engine)`` from campaign YAML, live state, or checkpoint payload."""
+    if campaign_yaml is not None and campaign_yaml.is_file():
+        try:
+            campaign = load_campaign_dict(campaign_yaml)
+            bias_block = campaign.get("bias") or {}
+            method = str(bias_block.get("method") or "opes_metad")
+            engine = str(bias_block.get("engine") or "torch")
+            return method, engine
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("campaign bias metadata unavailable: %s", exc)
+    if state is not None:
+        replicas = getattr(state, "replicas", None) or ()
+        if replicas:
+            from tps_cofolding.enhanced.unwrap import (
+                as_composite_kernel_expanded_bias,
+                as_expanded_score_pt_bias,
+                resolve_bias_method_engine,
+            )
+
+            explore = getattr(replicas[0], "explore_bias", None)
+            if explore is None:
+                return "none", "torch"
+            if as_composite_kernel_expanded_bias(explore) is not None:
+                return "opes_composite", "torch"
+            if as_expanded_score_pt_bias(explore) is not None:
+                return "opes_expanded_score_pt", "torch"
+            method, engine, _ = resolve_bias_method_engine(explore)
+            if method is not None:
+                return str(method), str(engine or "torch")
+    if payload is not None:
+        bg = payload.get("bias_graph")
+        nodes = bg.get("nodes") if isinstance(bg, Mapping) else None
+        if isinstance(nodes, Mapping):
+            if not nodes:
+                return "none", "torch"
+            types = {str(n.get("node_type")) for n in nodes.values() if isinstance(n, Mapping)}
+            if "CompositeKernelExpandedBias" in types:
+                return "opes_composite", "torch"
+            if "TorchOPESExpandedScorePT" in types:
+                return "opes_expanded_score_pt", "torch"
+            for n in nodes.values():
+                if isinstance(n, Mapping) and n.get("node_type") == "TorchOPESBias":
+                    st = n.get("state") or {}
+                    explore_flag = bool(st.get("explore", False)) if isinstance(st, Mapping) else False
+                    return ("opes_explore" if explore_flag else "opes_metad"), "torch"
+                if isinstance(n, Mapping) and n.get("node_type") == "HarmonicUmbrellaBias":
+                    return "restraint", "torch"
+    return "opes_metad", "torch"
 
 
 def terminals_to_coords(
@@ -196,6 +319,8 @@ def write_samples_parquet(
             "mc_step": int(sample.mc_step),
             "explore_bias_kbt": float(sample.explore_bias_kbt),
         }
+        if sample.walker_idx:
+            row["walker_idx"] = int(sample.walker_idx)
         if sample.log_path_weight is not None:
             row["log_path_weight"] = float(sample.log_path_weight)
         if sample.replica_score_scale is not None:
@@ -265,8 +390,19 @@ def export_terminals(
         ck_root,
         generation=generation,
     )
+    from tps_cofolding.io.journal import records_from_payload
+
+    journal_records = records_from_payload(payload.get("deposit_journal") or [])
+    bias_method, bias_engine = _resolve_export_bias_metadata(
+        campaign_yaml=campaign_yaml,
+        payload=payload,
+    )
     return _export_terminals(
-        samples=samples_from_checkpoint_payload(payload),
+        samples=_apply_pre_deposit_journal(
+            samples_from_checkpoint_payload(payload),
+            journal_records=journal_records,
+            state_path=state_path,
+        ),
         terminals=payload.get("replica0_terminals") or [],
         ck_root=ck_root,
         gen_id=gen_id,
@@ -277,6 +413,8 @@ def export_terminals(
         tempering_mode=tempering_mode,
         partial=partial,
         compress=compress,
+        bias_method=bias_method,
+        bias_engine=bias_engine,
     )
 
 
@@ -303,18 +441,29 @@ def export_terminals_from_state(
     just published under ``checkpoint_dir``.
     """
     ck_root = Path(checkpoint_dir).expanduser().resolve()
+    state_path = ck_root / str(generation) / "rank_000" / "state.pt"
+    bias_method, bias_engine = _resolve_export_bias_metadata(
+        campaign_yaml=campaign_yaml,
+        state=state,
+    )
     return _export_terminals(
-        samples=_replica0_samples(list(getattr(state, "replica0_samples", ()) or ())),
+        samples=_apply_pre_deposit_journal(
+            _replica0_samples(list(getattr(state, "replica0_samples", ()) or ())),
+            journal_records=getattr(state, "deposit_journal", None),
+            state_path=state_path,
+        ),
         terminals=list(getattr(state, "replica0_terminals", ()) or ()),
         ck_root=ck_root,
         gen_id=str(generation),
-        state_path=ck_root / str(generation) / "rank_000" / "state.pt",
+        state_path=state_path,
         output_dir=output_dir,
         campaign_yaml=campaign_yaml,
         kbt0=kbt0,
         tempering_mode=tempering_mode,
         partial=partial,
         compress=compress,
+        bias_method=bias_method,
+        bias_engine=bias_engine,
     )
 
 
@@ -334,6 +483,8 @@ def _export_terminals(
     tempering_mode: str | None,
     partial: bool,
     compress: bool,
+    bias_method: str = "opes_metad",
+    bias_engine: str = "torch",
 ) -> dict[str, Any]:
     terminals_raw = [
         t if isinstance(t, torch.Tensor) else torch.as_tensor(t) for t in terminals
@@ -384,8 +535,8 @@ def _export_terminals(
         reweight_method=reweight_method,
         sample_times=times,
         partial=partial,
-        bias_method="opes_metad",
-        bias_engine="torch",
+        bias_method=bias_method,
+        bias_engine=bias_engine,
         n_eff=n_eff,
         compress=compress,
     )

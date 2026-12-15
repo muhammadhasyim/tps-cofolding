@@ -310,9 +310,12 @@ study:
     - npz
     - mmcif
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   topo_npz: reproduce/data/boltz_prep/eftu_switch/eftu_apo/boltz_prep_eftu_cryptic/processed/structures/eftu_cryptic.npz
 bias:
   engine: torch

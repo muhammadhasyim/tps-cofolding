@@ -12,13 +12,17 @@ from typing import Any
 
 import torch
 
-from tps_cofolding.diffusion.segment import af3_prefix_velocity, af3_segment
+from tps_cofolding.diffusion.segment import PackedRaggedOverrides, af3_prefix_velocity, af3_segment, af3_segment_ragged
 from tps_cofolding.backends.base import path_from_segment
 from tps_cofolding.tps.path import TPSPath
 
 __all__ = ["AF3Kernel", "AugOverride"]
 
-AugOverride = Sequence[tuple[torch.Tensor, torch.Tensor] | None]
+AugOverride = Sequence[
+    tuple[torch.Tensor, torch.Tensor]
+    | tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    | None
+]
 
 
 class AF3Kernel:
@@ -118,6 +122,36 @@ class AF3Kernel:
             rot_list=r_list if r_list else None,
             trans_list=t_list if t_list else None,
             aug_identity=False,
+        )
+
+    def generate_suffix_ragged(
+        self,
+        x_starts: Sequence[torch.Tensor],
+        start_steps: Sequence[int],
+        *,
+        noise_scale: float | torch.Tensor = 1.0,
+        score_scale: float | torch.Tensor = 1.0,
+        eps_overrides: Sequence[Sequence[torch.Tensor] | None] | None = None,
+        aug_overrides: Sequence[AugOverride | None] | None = None,
+        packed_overrides: PackedRaggedOverrides | None = None,
+        prefix_velocities: Sequence[torch.Tensor | None] | None = None,
+        batch_cap: int | None = None,
+    ) -> list[TPSPath]:
+        """Generate per-walker suffixes with independent ``start_steps[r]`` via active-walker batching."""
+        self._ensure_schedule()
+        return af3_segment_ragged(
+            self._core,
+            x_starts,
+            start_steps,
+            self.n_steps,
+            noise_scale=noise_scale,
+            score_scale=score_scale,
+            schedule_power=self._schedule_power,
+            eps_overrides=eps_overrides,
+            aug_overrides=aug_overrides,
+            packed_overrides=packed_overrides,
+            prefix_velocities=prefix_velocities,
+            batch_cap=batch_cap,
         )
 
     def score_tempering_log_weight(self, path: TPSPath, score_scale: float) -> float:

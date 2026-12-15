@@ -1346,6 +1346,8 @@ def _open_checkpoints(
         reshuffle_prob=float(moves.reshuffle_prob),
         shoot_min_frac=float(moves.shoot_min_frac),
         shoot_index_mode=str(moves.shoot_index_config.mode),
+        shoot_p_zero=float(moves.shoot_index_config.p_zero),
+        independent_shoot_index=bool(moves.shoot_index_config.independent_shoot_index),
         sampler_params=_context_value(kernel_context, "sampler_params", dict),
         pcn_augmentation=(
             str(pcn_config.augmentation) if pcn_config is not None else None

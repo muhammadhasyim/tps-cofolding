@@ -125,6 +125,8 @@ class CompatibilitySpec:
     #: Shoot-index distribution and the settings of the shooting move. Same legacy rule as the move
     #: weights: absent on older checkpoints, dynamics-affecting once recorded.
     shoot_index_mode: str | None = None
+    shoot_p_zero: float | None = None
+    independent_shoot_index: bool | None = None
     pcn_rho: float | None = None
     pcn_full_seed: bool | None = None
     move_schedule: str | None = None
@@ -157,6 +159,10 @@ class CompatibilitySpec:
             canonical["sampler_params"] = sampler_params
         if self.pcn_augmentation not in (None, "keep"):
             canonical["pcn_augmentation"] = str(self.pcn_augmentation)
+        if self.shoot_p_zero is not None and float(self.shoot_p_zero) > 0.0:
+            canonical["shoot_p_zero"] = _round_sig(float(self.shoot_p_zero))
+        if self.independent_shoot_index:
+            canonical["independent_shoot_index"] = True
         return canonical
 
     def _canonical_base(self) -> dict[str, Any]:
@@ -290,6 +296,12 @@ class CompatibilitySpec:
             reshuffle_prob=_optional_compat_float(data, "reshuffle_prob"),
             shoot_min_frac=_optional_compat_float(data, "shoot_min_frac"),
             shoot_index_mode=data.get("shoot_index_mode"),
+            shoot_p_zero=_optional_compat_float(data, "shoot_p_zero"),
+            independent_shoot_index=(
+                None
+                if data.get("independent_shoot_index") is None
+                else bool(data["independent_shoot_index"])
+            ),
             pcn_rho=_optional_compat_float(data, "pcn_rho"),
             pcn_full_seed=(
                 None if data.get("pcn_full_seed") is None else bool(data["pcn_full_seed"])
@@ -404,6 +416,8 @@ _RESUME_KEYS: dict[str, tuple[str, str]] = {
     "tempering_direction": ("adjoint_sde.tempering_direction", "drift"),
     "kernel_integrator": ("rollout.integrator", "stochastic_heun"),
     "pcn_augmentation": ("study.pcn.augmentation", "keep"),
+    "shoot_p_zero": ("study.shoot_p_zero", "0.0"),
+    "independent_shoot_index": ("study.independent_shoot_index", "false"),
 }
 
 

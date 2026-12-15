@@ -40,12 +40,18 @@ def _explore_bias_kbt_from_cv(
     Auxiliary harmonic restraints (``bias.method: restraint``) must be included so
     ``log w = explore_bias_kbt (+ path weight)`` recovers the model marginal.
     """
-    cv_leading = _leading_cv_for_bias(cv_full, leading_ndim=leading_ndim)
+    from tps_cofolding.enhanced.unwrap import _has_static_funnel_walls
+
     explore = replica.explore_bias
+    cv_eval = (
+        cv_full
+        if (explore is not None and _has_static_funnel_walls(explore))
+        else _leading_cv_for_bias(cv_full, leading_ndim=leading_ndim)
+    )
     bias_kbt = 0.0
     if explore is not None:
         if hasattr(explore, "evaluate"):
-            bias_kbt = evaluate_bias_kbt(explore, cv_leading, mc_step=mc_step)
+            bias_kbt = evaluate_bias_kbt(explore, cv_eval, mc_step=mc_step)
     for aux in replica.auxiliary_biases:
         if hasattr(aux, "evaluate"):
             v = float(aux.evaluate(cv_full))  # type: ignore[attr-defined]

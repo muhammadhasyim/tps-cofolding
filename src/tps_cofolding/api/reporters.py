@@ -22,7 +22,8 @@ class StateDataReporter:
         del simulation
         if int(record.get("step", 0)) % self._interval != 0:
             return
-        self._fh.write(json.dumps(record) + "\n")
+        payload = record if self._step else {k: v for k, v in record.items() if k != "step"}
+        self._fh.write(json.dumps(payload) + "\n")
         self._fh.flush()
 
     def close(self) -> None:

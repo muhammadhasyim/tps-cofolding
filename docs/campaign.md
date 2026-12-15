@@ -28,8 +28,10 @@ study:
   seed: 20260722                       # master random-number seed
   reshuffle_prob: 0.0                  # no full regeneration
   pcn_prob: 1.0                        # every round is the correlated shooting move
-  pcn: {rho: 0.8, full_seed: false}
+  pcn: {rho: 0.8, full_seed: false, augmentation: keep}
   shoot_index_mode: edm                # shooting index drawn from the training noise levels
+  shoot_p_zero: 0.0                    # paper campaigns pin 0.0 (package default under edm is 0.02)
+  independent_shoot_index: false       # paper campaigns share one shoot index per round (package default is true)
   checkpoint: {enabled: true, interval_rounds: 250, keep_last: 1, resume: auto, exact: true}
   native_cache_dir: reproduce/data/bm_targets/torchmd_all_atom
   fes:                                 # landscape settings
@@ -134,10 +136,14 @@ The other methods change `bias:` and `replicas:`. Independent generation sets `b
 | `study.model_id` | The model sampled. | `boltz2` | `boltz2`, `toy_double_well` |
 | `study.reshuffle_prob` | Probability per round of a full regeneration: shooting index 0 and fresh sampler inputs for the whole path. Under `bias.method: none` it is set to 1.0, and any other value is refused. | 0.0 (biased methods); 1.0 (`none`) | 0 to 1; `reshuffle_prob + pcn_prob` ≤ 1 |
 | `study.pcn_prob` | Probability per round of the shooting move with a correlated refresh of the sampler inputs (correlation `study.pcn.rho`). Rounds that are neither this move nor a regeneration take a shooting move with fresh noise on the suffix. Refused above 0 under `bias.method: none`. | 0.0 | 0 to 1 |
-| `study.pcn` | Settings of the correlated shooting move. When `study.pcn_prob` > 0 and the block is absent, `rho` is 0.8. | none | mapping with `rho`, `full_seed`, `noise_frame`, `augmentation` |
+| `study.pcn` | Settings of the correlated shooting move. When `study.pcn_prob` > 0 and the block is absent, `rho` is 0.8 and `augmentation` is `pcn`. | none | mapping with `rho`, `full_seed`, `noise_frame`, `augmentation`, `refresh_initial_at_zero` |
 | `study.pcn.rho` | Correlation between the old and the refreshed sampler inputs; 1 keeps the path, 0 draws new inputs. | 0.8 | 0 to 1 |
 | `study.pcn.full_seed` | `true` refreshes all sampler inputs (start and every increment) and regenerates the whole path; `false` refreshes only the suffix from the shooting index. | `false` | boolean |
+| `study.pcn.augmentation` | What a suffix move does with the stored rigid motions `(R_k, t_k)`: `pcn` refreshes the 4D quaternion Gaussian and translation with `rho` and co-rotates step noise; `keep` reuses stored frames (pinned in the paper campaigns); `redraw` draws fresh frames. | `pcn` | `pcn`, `keep`, `redraw` |
+| `study.pcn.refresh_initial_at_zero` | Whether a drawn shooting index `k = 0` also refreshes the initial noise `x_0` by pCN at correlation `rho`. | `true` when `augmentation: pcn`, else `false` | boolean or `null` |
 | `study.shoot_index_mode` | Distribution of the shooting index: `uniform` over the noisy steps, or `edm`, the Boltz-2 training noise distribution ln(σ/σ_data) ~ N(−1.2, 1.5²) snapped to the nearest step of the path. Indices past the last noisy step are never drawn. | `uniform` | `uniform`, `edm` |
+| `study.shoot_p_zero` | Point-mass probability assigned to shooting index `k = 0` (when `shoot_min_frac` is 0) so `x_0` and the full path are regularly refreshed under `edm` (pinned to 0.0 in the paper campaigns). | 0.02 (`edm`), 0.0 (`uniform`) | 0 to 1 |
+| `study.independent_shoot_index` | `true` draws an independent shooting index `k_r` for each walker and integrates active walkers via ragged batching; `false` shares one shooting index across all walkers in a round (pinned to `false` in the paper campaigns). | `true` | boolean |
 | `study.shoot_edm_sigma_data` | σ_data of the `edm` shooting-index distribution. | 16.0 (Boltz-2's value) | positive number; the double well uses 1.0 |
 | `study.shoot_min_frac` | Lowest shooting index as a fraction of the path length. | 0.0 | 0 to 1 |
 | `study.move_schedule` | `composed`: every round takes one local move per walker and the exchange sweep runs every `replicas.exchange_interval` rounds. `mixture`: one move per round drawn from regeneration, shooting and exchange with exchange probability `study.exchange_prob`. | `composed` | `composed`, `mixture`; `none` requires `composed` |
@@ -292,7 +298,6 @@ These keys are read by the release and none of the 80 campaigns sets them.
 | `study.checkpoint.terminal_export` | Writes the partial `tps_terminal_ensemble.npz` at every checkpoint. | `true` | boolean |
 | `study.structure_dump.mmcif_walkers` | Writes mmCIF files for only the first this-many walkers of a snapshot; the npz holds all. | all walkers | positive integer |
 | `study.pcn.noise_frame` | Frame in which the stored noise of a path that an exchange moved is refreshed: `holder` (the replica that holds it) or `stored`. | `holder` | `holder`, `stored` |
-| `study.pcn.augmentation` | What a suffix move does with the stored rigid motions: `keep` or `redraw`. | `keep` | `keep`, `redraw` |
 | `study.shoot_edm_p_mean`, `study.shoot_edm_p_std` | Mean and standard deviation of ln(σ/σ_data) in the `edm` shooting-index distribution. | −1.2, 1.5 | numbers |
 | `bias.walls` | One-sided walls on CVs, `[{cv, at, kappa, kind: upper\|lower}]`, added to the bias; refused under `none` and `opes_composite`. | none | list |
 
@@ -402,7 +407,7 @@ The first place where the path exists wins. An input found nowhere raises an err
 | `study.deposit_timing` | not `inline` or `end_of_round`; `end_of_round` with more than one walker per call, auxiliary biases, or a bias that reads the whole CV vector (composite, walls) |
 | `study.terminal_reshoot_dgamma` | set without `study.allow_biased_terminal_reshoot: true` |
 | `study.shoot_index_mode` | not `uniform` or `edm` |
-| `study.pcn` | a key other than `rho`, `full_seed`, `noise_frame`, `augmentation`; `rho` outside [0, 1] |
+| `study.pcn` | a key other than `rho`, `full_seed`, `noise_frame`, `augmentation`, `refresh_initial_at_zero`; `rho` outside [0, 1] |
 | `study.structure_dump` | `interval_rounds` < 1, a `scope` other than `all_walkers`, a format other than `npz`, `mmcif`, an `mmcif_walkers` that is not a positive integer, or `mmcif` without a resolvable topology |
 | `study.checkpoint.resume` | `required` without a checkpoint in the output folder; `never` with one |
 | `study.seed` (or `--seed`) | differs from the seed of the checkpoint being resumed |

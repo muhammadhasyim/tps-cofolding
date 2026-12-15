@@ -133,6 +133,7 @@ study:
   pcn:
     rho: 0.8
     full_seed: false
+    augmentation: keep
   structure_dump:
     interval_rounds: 250
     scope: all_walkers
@@ -142,6 +143,8 @@ study:
   xtal:
     reference: reproduce/data/xtal_refs/hero_mek1_fzc_7xlp/reference.npz
   move_schedule: composed
+  shoot_p_zero: 0.0
+  independent_shoot_index: false
 bias:
   engine: torch
   method: opes_composite

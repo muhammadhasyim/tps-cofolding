@@ -43,6 +43,7 @@ def batched_suffix_for_replica(suffix: TPSPath, replica_idx: int) -> TPSPath:
         step_noise_var=suffix.step_noise_var,
         step_rot=_slice_batch_dim(suffix.step_rot, batch_dim=1),
         step_trans=_slice_batch_dim(suffix.step_trans, batch_dim=1),
+        step_quat=_slice_batch_dim(suffix.step_quat, batch_dim=1),
         step_aug_identity=suffix.step_aug_identity,
         step_logw=_slice_stat(suffix.step_logw),
         step_score_linear=_slice_stat(suffix.step_score_linear),
@@ -119,6 +120,7 @@ def concat_paths_along_batch(paths: list[TPSPath]) -> TPSPath:
         step_noise_var=paths[0].step_noise_var,
         step_rot=_cat_batch_dim([path.step_rot for path in paths], batch_dim=1),
         step_trans=_cat_batch_dim([path.step_trans for path in paths], batch_dim=1),
+        step_quat=_cat_batch_dim([path.step_quat for path in paths], batch_dim=1),
         step_aug_identity=aug_identity,
         step_logw=_cat_stat([path.step_logw for path in paths], batches),
         step_score_linear=_cat_stat([path.step_score_linear for path in paths], batches),
@@ -279,6 +281,7 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
     step_noise_var = None
     step_rot = None
     step_trans = None
+    step_quat = None
     if prefix.step_eps is not None and suffix.step_eps is not None:
         # Prefix contributes steps 0..k-1; suffix contributes its own steps.
         step_eps = torch.cat(
@@ -305,6 +308,13 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
             )
             step_trans = torch.cat(
                 [prefix_trans[:k].to(device=device), suffix_trans.to(device=device)],
+                dim=0,
+            )
+        if k == 0 and suffix.step_quat is not None:
+            step_quat = suffix.step_quat.to(device=device)
+        elif prefix.step_quat is not None and suffix.step_quat is not None:
+            step_quat = torch.cat(
+                [prefix.step_quat[:k].to(device=device), suffix.step_quat.to(device=device)],
                 dim=0,
             )
     step_logw = None
@@ -406,6 +416,7 @@ def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
         step_noise_var=step_noise_var,
         step_rot=step_rot,
         step_trans=step_trans,
+        step_quat=step_quat,
         step_aug_identity=step_aug_identity,
         step_logw=step_logw,
         step_score_linear=step_score_linear,
