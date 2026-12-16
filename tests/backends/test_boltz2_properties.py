@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -298,10 +299,16 @@ def test_boltz_method_validation_and_score_cli_execution(
 
     # Test tps-cofolding score --help and full command execution with mocked session.
     runner = CliRunner()
-    help_res = runner.invoke(app, ["score", "--help"])
+    help_res = runner.invoke(
+        app,
+        ["score", "--help"],
+        terminal_width=200,
+        env={"NO_COLOR": "1", "TERM": "dumb"},
+    )
     assert help_res.exit_code == 0, help_res.output
+    help_text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", help_res.output)
     for flag in ("--affinity", "--distogram", "--embeddings", "--potentials", "--write-mmcif-top"):
-        assert flag in help_res.output
+        assert flag in help_text, flag
 
     from tests.backends.test_boltz2_confidence import _build_synthetic_confidence_module
 
