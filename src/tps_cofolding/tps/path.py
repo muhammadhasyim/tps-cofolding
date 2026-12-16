@@ -1,11 +1,14 @@
-"""The path object, the kernel protocol the sampler asks of a model, sums of path statistics.
+"""Denoising trajectory container, forward-kernel protocol, and path-statistic sums.
+
+Paper: Eq. (1) [eq:main-generator], Eq. (4) [eq:main-seed], Eq. (15) [eq:main-path-weight].
 
 The TPS loop depends only on :class:`TPSForwardKernel`, not on a specific
-sampler (Boltz-2 native EDM Heun, reverse-SDE Euler, ASBS/BMS κ-Heun, etc.).
+sampler backend.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
@@ -16,6 +19,7 @@ from tps_cofolding.enhanced.tempering.path_weight import (
     joint_tempering_log_weight_from_stats,
     score_tempering_log_weight_from_stats,
 )
+from tps_cofolding.tps.phase_timing import record_host_read
 
 __all__ = [
     "TPSForwardKernel",
@@ -48,17 +52,20 @@ def cumulative_log_path_weight(step_logw: torch.Tensor | None) -> float:
 
 @dataclass(frozen=True)
 class TPSPath:
-    """One denoising trajectory with an EDM-style sigma ladder.
+    """One discretized L-step denoising trajectory with an EDM-style sigma ladder.
 
-    Optional Level-C tilt bookkeeping (in addition to legacy score-tempering
+    Paper: Eq. (1) [eq:main-generator], Eq. (4) [eq:main-seed], Eq. (15) [eq:main-path-weight].
+
+    Optional joint-tempering tilt bookkeeping (in addition to score-tempering
     ``(L_k, Q_k)``):
 
-    * ``step_eps_quadratic`` / ``step_noise_dof`` — per-step ``E_k =
+    * ``step_eps_quadratic`` / ``step_noise_dof``: per-step ``E_k =
       ||eta_k||^2 / h_k`` and ``D_k = 3 n_real``. Together with ``(L_k, Q_k)``
       these are sufficient to rescore the path at any joint tempering pair
-      ``(gamma, c)``; see :func:`tps_cofolding.enhanced.tempering.path_weight.joint_tempering_log_weight_from_stats`.
-    * ``step_tilt_logw`` — per-step composite RN increments (shape ``(L,)`` or
-      ``(L, B)``).
+      ``(gamma, c)`` via Eq. (15); see
+      :func:`tps_cofolding.enhanced.tempering.path_weight.joint_tempering_log_weight_from_stats`.
+    * ``step_tilt_logw``: per-step composite Radon-Nikodym increments (shape ``[L]`` or
+      ``[L, B]``).
 
     Stored ``step_eps`` is always the standardized, replica-independent,
     guide-free base draw, with conditional distribution ``N(0, q_k)`` given the prefix,
@@ -85,13 +92,13 @@ class TPSPath:
     NaN marks a step that did not record them.
     """
 
-    trajectory: torch.Tensor
-    sigmas: torch.Tensor
-    step_eps: torch.Tensor | None = None
-    step_noise_var: torch.Tensor | None = None
-    step_rot: torch.Tensor | None = None
-    step_trans: torch.Tensor | None = None
-    step_quat: torch.Tensor | None = None
+    trajectory: torch.Tensor  # [L+1, B, N_atom, 3]
+    sigmas: torch.Tensor  # [L+1]
+    step_eps: torch.Tensor | None = None  # [L, B, N_atom, 3]
+    step_noise_var: torch.Tensor | None = None  # [L]
+    step_rot: torch.Tensor | None = None  # [L, B, 3, 3]
+    step_trans: torch.Tensor | None = None  # [L, B, 1, 3]
+    step_quat: torch.Tensor | None = None  # [L, B, 4]
     #: Stochastic-Heun paths use ``R = I`` and ``t = 0`` at every step. Rather
     #: than store ``(L, B, 3, 3)`` and ``(L, B, 1, 3)`` of constants,
     #: :meth:`rotations` and :meth:`translations` synthesize them on demand.
@@ -433,7 +440,10 @@ class TPSPath:
 
 @runtime_checkable
 class TPSForwardKernel(Protocol):
-    """Forward path generator for TPS."""
+    """Forward L-step diffusion path generator protocol for TPS.
+
+    Paper: Eq. (1) [eq:main-generator] (x_{j+1} = T_j(x_j, eps_j; c)), Eq. (4) [eq:main-seed].
+    """
 
     @property
     def device(self) -> torch.device:
@@ -473,3 +483,62 @@ _ZERO_PATH_STAT_SUMS = PathStatSums(eps_quadratic=0.0, linear=0.0, quadratic=0.0
 def _path_stat_sums(path: TPSPath) -> PathStatSums:
     """``path.stat_sums()``, defaulting to all-zero sums for an untempered path."""
     return path.stat_sums() or _ZERO_PATH_STAT_SUMS
+
+
+def _path_stat_sum_vectors_from_paths(
+    paths: Sequence[TPSPath],
+    *,
+    device: torch.device | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Stack path ``(E, L, Q, D)`` sums as ``(N,)`` tensors on device."""
+    if not paths:
+        dev = device if device is not None else torch.device("cpu")
+        empty = torch.zeros(0, dtype=torch.float64, device=dev)
+        return empty, empty, empty, empty
+    if device is not None:
+        dev = device
+    else:
+        traj = getattr(paths[0], "trajectory", None)
+        dev = traj.device if isinstance(traj, torch.Tensor) else torch.device("cpu")
+    zero4 = torch.zeros(4, dtype=torch.float64, device=dev)
+    rows: list[torch.Tensor] = []
+    for path in paths:
+        stat_fn = getattr(path, "stat_sum_tensors", None)
+        if callable(stat_fn):
+            sums = stat_fn()
+            if sums is None:
+                rows.append(zero4)
+            else:
+                rows.append(torch.stack(list(sums)).to(device=dev, dtype=torch.float64))
+        else:
+            s = _path_stat_sums(path)
+            rows.append(
+                torch.tensor(
+                    [s.eps_quadratic, s.linear, s.quadratic, s.noise_dof],
+                    dtype=torch.float64,
+                    device=dev,
+                ),
+            )
+    stacked = torch.stack(rows, dim=0)
+    return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
+
+
+def _path_stat_sums_batch(paths: Sequence[TPSPath]) -> list[PathStatSums]:
+    """Path-summed ``(E, L, Q, D)`` for all ``paths`` in one GPU-to-CPU transfer."""
+    if not paths:
+        return []
+    if not any(callable(getattr(path, "stat_sum_tensors", None)) for path in paths):
+        return [_path_stat_sums(path) for path in paths]
+    eps, lin, quad, dof = _path_stat_sum_vectors_from_paths(paths)
+    stacked = torch.stack((eps, lin, quad, dof), dim=1)
+    record_host_read("shoot.path_stat_sums", 1)
+    host_rows = stacked.detach().cpu().tolist()
+    return [
+        PathStatSums(
+            eps_quadratic=float(row[0]),
+            linear=float(row[1]),
+            quadratic=float(row[2]),
+            noise_dof=float(row[3]),
+        )
+        for row in host_rows
+    ]

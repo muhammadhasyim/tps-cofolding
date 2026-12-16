@@ -1,4 +1,6 @@
-"""The scaling laws of coverage and error, and the fits that test them.
+"""Analytical scaling laws of support coverage C_bar(t) and landscape error eps^2(t).
+
+Paper: Eq. (23) [eq:main-coverage-law], Eq. (24) [eq:main-error-iid].
 
 Throughout, a cell runs ``N_w`` walkers for ``t`` rounds and holds ``N = N_w t`` samples; bin ``b`` of the support
 ``S`` has the model probability ``p_b`` and the landscape value ``F_b = -ln p_b``.
@@ -257,8 +259,10 @@ def chord(lx: np.ndarray, ly: np.ndarray, mask: np.ndarray, min_points: int = 3)
 
 # ------------------------------------------------------------------------------------------------ coverage laws
 def coverage_law(n_draws: Sequence[float], p: np.ndarray) -> np.ndarray:
-    """Expected coverage ``mean_b [1 - exp(-N p_b)]`` after each of ``n_draws`` independent draws, for bins of
-    probability ``p``."""
+    """Parameter-free i.i.d. coverage law ``C_bar(N) = (1 / |S|) sum_{b in S} [1 - exp(-N p_b)]``.
+
+    Paper: Eq. (23) [eq:main-coverage-law].
+    """
     return np.array([float(np.mean(1.0 - np.exp(-n * p))) for n in n_draws])
 
 
@@ -554,13 +558,12 @@ def count_exponents(
 
 # ------------------------------------------------------------------------------------------------ error law
 def occupation_variance(mean_first_passage: np.ndarray | float, pi: np.ndarray | float) -> np.ndarray | float:
-    """``t Var(n_b) / <n_b>^2`` of the occupation number of a bin after ``t`` rounds of a stationary walk:
-    ``2 E[tau_b] + 1 - 1/pi_b``."""
+    """Scaled occupation variance ``2 E[tau_b] + 1 - 1 / pi_b`` entering ``A_2`` (Paper Eq. 24)."""
     return 2 * mean_first_passage + 1 - 1 / pi
 
 
 def error_law(a2: float, n_draws: np.ndarray | float, floor: float = 0.0) -> np.ndarray | float:
-    """``eps = (A_2 / N + eps_ref^2)^(1/2)``."""
+    """Asymptotic landscape error law ``eps(N) = (A_2 / N + eps_ref^2)^{1/2}`` (Paper Eq. 24)."""
     return np.sqrt(a2 / np.asarray(n_draws, dtype=float) + floor ** 2)
 
 

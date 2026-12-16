@@ -1,4 +1,6 @@
-"""MBAR over the bias epochs of an OPES run, rebuilt by replaying its deposit journal.
+"""Epoch-stratified MBAR over OPES history rebuilt by replaying the deposit journal.
+
+Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
 With one bias state, MBAR is self-normalised importance sampling (SNIS): the
 weight of a sample is ``e^{a beta V(s)}`` for whatever ``V`` it is credited
@@ -89,15 +91,12 @@ __all__ = [
 #: Epochs a run's depositing phase is cut into by default.
 DEFAULT_N_EPOCHS = 10
 
-#: Largest ``|V_replay - V_recorded|`` in ``kT`` accepted as round-off. The
-#: recorded values went through the same float64 ``batch_evaluate`` on the
-#: same kernels, so an exact replay differs only by summation order (2e-11 kT
-#: measured on mek1 ``opes_explore``, 36,704 rows).
+#: Largest ``|V_replay - V_recorded|`` in ``kT`` accepted as round-off when
+#: replaying without a neighbour list (summation-order float64 tolerance).
 DEFAULT_REPLAY_ATOL_KBT = 1e-8
 
-#: Tolerance for a metadynamics bank whose deposit weights went through a
-#: neighbour list (see :func:`replay_tolerance_kbt`); 7.3e-6 kT measured on
-#: chignolin ``opes_metad`` over 124,616 rows, 4.9e-7 kT on its final bank.
+#: Tolerance for a metadynamics bank whose deposit weights use a neighbour list
+#: (see :func:`replay_tolerance_kbt`).
 NLIST_REPLAY_ATOL_KBT = 1e-4
 
 _STEP_RE = re.compile(r'"mc_step":\s*(-?\d+)')
@@ -478,7 +477,9 @@ def solve_selected_states(
 
 @dataclass
 class OpesEpochMBAR:
-    """Reduced potentials of every sample under every epoch state, built lazily.
+    """Reduced potentials ``u_{a,n}`` of every sample under every epoch state, built lazily.
+
+    Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
     Parameters
     ----------

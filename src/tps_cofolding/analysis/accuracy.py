@@ -1,4 +1,6 @@
-"""Exploitation: how well a cell determines the landscape, against a reference that favours no method.
+"""Exploitation metrics: leave-one-out reference landscape error eps(t) and Pareto trade-offs.
+
+Paper: Eq. (22) [eq:main-coverage], Eq. (24) [eq:main-error-iid].
 
 No exact landscape of the model is known for a real target, so a cell is scored against the other cells of its
 target. On the scoring grid of :mod:`tps_cofolding.analysis.coverage`:
@@ -203,7 +205,9 @@ def score_target(
     unit: float = float("nan"),
     settings: ComparisonSettings = ComparisonSettings(),
 ) -> TargetScores:
-    """Coverage and error of every cell of a target.
+    """Compute support coverage ``C(t)`` and domain landscape error ``eps(t)`` for every cell of ``target``.
+
+    Paper: Eq. (22) [eq:main-coverage], Eq. (24) [eq:main-error-iid].
 
     Parameters
     ----------

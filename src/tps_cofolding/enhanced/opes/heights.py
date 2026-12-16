@@ -1,4 +1,8 @@
-"""Deposit-height rules on journal records."""
+"""Deposit-height rules on journal records.
+
+Paper: Eq. (12) [eq:main-opes-kde], Eq. (15) [eq:main-path-weight];
+SI Alg. S3 [alg:opes-deposit].
+"""
 
 from __future__ import annotations
 
@@ -38,7 +42,10 @@ def journal_height_scales(
     kernels: Mapping[int, TorchOPESBias] | None = None,
     multithermals: Mapping[int, TorchOPESExpanded | None] | None = None,
 ) -> np.ndarray:
-    """Recompute per-deposit heights under ``rule`` without touching the live bank.
+    """Recompute per-deposit heights under ``rule`` without mutating the live bank.
+
+    Paper: Eq. (12) [eq:main-opes-kde], Eq. (15) [eq:main-path-weight];
+    SI Alg. S3 [alg:opes-deposit].
 
     Live-bank snapshots store OPES heights in ``height_scale_live``. Those are
     the vanilla / path-weight values. Unbiased rules (SNIS / MBAR / equal-replica)

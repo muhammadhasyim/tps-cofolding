@@ -1,4 +1,8 @@
-"""One round: draw of the move, local moves, deposits, exchanges."""
+"""Single-round TPS / OPES / replica-exchange transition step.
+
+Paper: Eqs. (16)-(18) [eq:main-replica-target, eq:main-swap-ratio, eq:main-swap];
+SI Algs. S4, S6 [alg:tps-opes, alg:replica-exchange].
+"""
 
 from __future__ import annotations
 
@@ -87,10 +91,9 @@ def _draw_round_move(
     mc_step % interval check, so more than one stage can run in the same round.
 
     'mixture' draws exactly one move for the whole round from a categorical
-    over {reshuffle, shoot, exchange}, matching the mixture-round
-    definition R^mix_sigma = p_rs L_rs + p_sh L_sh + p_ex S_sigma in the
-    theory appendix (Task 7/8/9 will write that appendix; you do not need to
-    read it, just keep this docstring's formula as the contract).
+    over {reshuffle, pcn, shoot, exchange}, implementing the mixture transition
+    kernel ``R^mix_sigma = p_rs L_rs + p_sh L_sh + p_ex S_sigma``
+    (SI Alg. S6 [alg:replica-exchange]).
     """
     if move_schedule not in ("composed", "mixture"):
         raise ValueError(
@@ -176,7 +179,11 @@ def advance_round(
     *,
     rng: random.Random,
 ) -> None:
-    """Advance the run by exactly one round at absolute ``mc_step``."""
+    """Advance the coupled replica-exchange ensemble by one round at ``mc_step``.
+
+    Paper: Eqs. (16)-(18) [eq:main-replica-target, eq:main-swap-ratio, eq:main-swap];
+    SI Alg. S6 [alg:replica-exchange].
+    """
     exchange_interval = settings.exchange_interval
     explore_bias = settings.explore_bias
     evaluate_fn = settings.evaluate_fn

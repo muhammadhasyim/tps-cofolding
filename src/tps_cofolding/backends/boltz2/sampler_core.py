@@ -1,6 +1,9 @@
-"""BoltzSamplerCore: the denoiser calls and the Algorithm 18 steps of Boltz-2.
+"""BoltzSamplerCore: Boltz-2 denoiser wrapper and Algorithm 18 diffusion steps.
 
-:class:`BoltzSamplerCore` exposes the **forward** step path used by TPS
+Paper: Eq. (2) [eq:main-step], Eq. (4) [eq:main-seed], Eq. (14) [eq:main-tempering];
+SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
+
+:class:`BoltzSamplerCore` exposes the forward step path used by TPS
 production: :meth:`single_forward_step`, :meth:`single_forward_step_trainable`,
 :meth:`generate_segment`, and the deterministic-augmentation variant
 :meth:`single_forward_step_deterministic_identity`.
@@ -127,7 +130,10 @@ def _prepend_cpath_for_cuda_toolkit(include_dir: str) -> None:
             os.environ[var] = include_dir
 
 class BoltzSamplerCore:
-    """Wraps :class:`boltz.model.modules.diffusionv2.AtomDiffusion` for TPS.
+    """Wraps :class:`boltz.model.modules.diffusionv2.AtomDiffusion` for TPS rollouts.
+
+    Paper: Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering];
+    SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
 
     An explicit :meth:`build_schedule` length is preserved until :meth:`build_schedule`
     is called again; :meth:`sample_initial_noise` does not reset the step count to
@@ -144,18 +150,34 @@ class BoltzSamplerCore:
     """
 
     @staticmethod
-    def _build_compile_batch_buckets(pad: int, n_buckets: int) -> tuple[int, ...]:
-        """Halving ladder of static compile shapes up to ``pad``."""
+    def _build_compile_batch_buckets(
+        pad: int,
+        n_buckets: int,
+        *,
+        spacing: str = "halving",
+    ) -> tuple[int, ...]:
+        """Static compile-shape ladder up to ``pad`` (``'halving'`` or ``'linear'``)."""
         if n_buckets < 1:
             raise ValueError(f"compile_batch_buckets must be >= 1; got {n_buckets}")
         if pad < 1:
             raise ValueError(f"compile_batch_pad must be >= 1; got {pad}")
-        sizes: list[int] = [pad]
-        size = pad
-        for _ in range(n_buckets - 1):
-            size = max(1, -(-size // 2))
-            sizes.append(size)
-        return tuple(sorted(set(sizes)))
+        mode = str(spacing or "halving").strip().lower()
+        if mode == "halving":
+            sizes: list[int] = [pad]
+            size = pad
+            for _ in range(n_buckets - 1):
+                size = max(1, -(-size // 2))
+                sizes.append(size)
+            return tuple(sorted(set(sizes)))
+        if mode == "linear":
+            return tuple(
+                sorted(
+                    set(max(1, -(-(pad * i) // n_buckets)) for i in range(1, n_buckets + 1)),
+                )
+            )
+        raise ValueError(
+            f"compile_batch_bucket_spacing must be 'halving' or 'linear'; got {spacing!r}",
+        )
 
     def _pad_target_for_batch(self, batch_size: int) -> int | None:
         """Smallest compile bucket at or above ``batch_size``, or None if no pad."""
@@ -178,6 +200,7 @@ class BoltzSamplerCore:
         compile_dynamic_batch: bool = True,
         compile_batch_pad: int | None = None,
         compile_batch_buckets: int | None = None,
+        compile_batch_bucket_spacing: str | None = None,
         n_fixed_point: int = 4,
         inference_dtype: "torch.dtype | None" = None,
         quotient_space_sampling: bool = False,
@@ -227,11 +250,15 @@ class BoltzSamplerCore:
             raise ValueError(
                 f"compile_batch_buckets must be >= 1; got {compile_batch_buckets}",
             )
+        if compile_batch_bucket_spacing is None:
+            raw_spacing = os.environ.get("TPS_COMPILE_BATCH_BUCKET_SPACING", "").strip()
+            compile_batch_bucket_spacing = raw_spacing or "halving"
         self._compile_batch_buckets: tuple[int, ...] = ()
         if self.compile_batch_pad is not None:
             self._compile_batch_buckets = self._build_compile_batch_buckets(
                 self.compile_batch_pad,
                 int(compile_batch_buckets),
+                spacing=compile_batch_bucket_spacing,
             )
         # A fixed pad size is the static-shape path; the dynamic hint would
         # prevent CUDA-graph capture of that one shape.
@@ -277,7 +304,7 @@ class BoltzSamplerCore:
         if compile_model:
             # torch.compile → inductor → Triton compiles driver.c with #include "cuda.h".
             # Conda PyTorch envs often lack toolkit headers under sys.prefix; system CUDA is
-            # typically /usr/local/cuda/include — expose it to gcc via CPATH.
+            # typically /usr/local/cuda/include, so expose it to gcc via CPATH.
             cuda_inc = _first_dir_with_cuda_h()
             if cuda_inc is not None:
                 _prepend_cpath_for_cuda_toolkit(cuda_inc)
@@ -484,7 +511,10 @@ class BoltzSamplerCore:
         return cached
 
     def sample_initial_noise(self, batch_size: int | None = None) -> torch.Tensor:
-        """Gaussian noise scaled by σ at schedule start (uses current schedule if set)."""
+        """Sample initial Gaussian coordinates ``x_0 ~ N(0, sigma_0^2 I)`` (``[B, N_atom, 3]``).
+
+        Paper: Eq. (4) [eq:main-seed]; SI Alg. S1 [alg:iid-sampling].
+        """
         if self._schedule is None:
             self.build_schedule()
         init_sigma = self._schedule[0].sigma_tm

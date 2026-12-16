@@ -1,4 +1,7 @@
-"""Shoot-index distribution and the draw of the index."""
+"""Shoot-index law pi_k and local-move selection for TPS proposals.
+
+Paper: Eq. (7) [eq:main-proposal]; SI Algs. S2, S4 [alg:tps, alg:tps-opes].
+"""
 
 from __future__ import annotations
 
@@ -84,7 +87,9 @@ def _sample_shoot_index(
     config: ShootIndexConfig | None = None,
     noise_var: Sequence[float] | torch.Tensor | None = None,
 ) -> int:
-    """Sample a shooting point ``k``.
+    """Sample a shooting index ``k`` from ``pi_k``, conditioned on a noisy suffix.
+
+    Paper: Eq. (7) [eq:main-proposal]; SI Alg. S2 [alg:tps].
 
     ``mode='uniform'`` draws ``k`` in ``[1, L-1]``, optionally biased late by
     ``shoot_min_frac`` (classic TPS shooting-point selection).

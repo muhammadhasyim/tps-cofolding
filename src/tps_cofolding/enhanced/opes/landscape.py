@@ -1,6 +1,9 @@
-"""The landscape read off an OPES kernel bank (as PLUMED's ``FES_from_State.py`` does).
+"""Direct kernel-state landscape estimator (PLUMED ``FES_from_State`` equivalent).
 
-GPU path: delegate to :meth:`TorchOPESBias.fes_state_grid`.
+Paper: Eqs. (10)-(13) [eq:main-opes-target, eq:main-opes-wt, eq:main-opes-kde, eq:main-opes];
+SI Alg. S7 [alg:fes-state-reweight].
+
+GPU path: delegates to :meth:`TorchOPESBias.fes_state_grid`.
 CPU path: reference implementation for golden tests.
 """
 
@@ -100,7 +103,10 @@ def fes_state_grid(
     period: torch.Tensor | None = None,
     nlist_cutoff: float | None = None,
 ) -> torch.Tensor:
-    """GPU F/kBT grid; single device tensor in/out.
+    """GPU ``F(s) / k_B T`` grid of shape ``[P]`` evaluated on ``grid_cv`` (``[P, ndim]``).
+
+    Paper: Eqs. (10)-(13) [eq:main-opes-target, eq:main-opes-wt, eq:main-opes-kde, eq:main-opes];
+    SI Alg. S7 [alg:fes-state-reweight].
 
     Parameters
     ----------

@@ -1,9 +1,12 @@
-"""A range of Algorithm 18 steps on any core that can denoise; what a model core must expose.
+"""Multi-step and ragged Algorithm 18 rollout segments on any denoiser core.
+
+Paper: Eq. (1) [eq:main-generator], Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering];
+SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
 
 A core exposes ``schedule`` (list of :class:`StepSchedule`), ``af3_params``,
-``_mask_terms(device, dtype)``, ``_call_denoiser(x, sigma, batch_size=)`` and the
-tempering attributes ``tempering_gate``, ``tempering_direction`` and
-``record_tilt_direction``. The Boltz-2 core does.
+``_mask_terms(device, dtype)``, ``_call_denoiser(x, sigma, batch_size=)``, and the
+tempering attributes ``tempering_gate``, ``tempering_direction``, and
+``record_tilt_direction``.
 """
 
 from __future__ import annotations
@@ -112,7 +115,10 @@ def af3_segment(
     ] | None = None,
     prefix_velocity: torch.Tensor | None = None,
 ) -> tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[dict[str, Any]]]:
-    """Steps ``start_step .. end_step - 1``; returns ``(traj, eps, rot, trans, meta)`` like the Boltz core.
+    """Integrate steps ``start_step .. end_step - 1`` starting from ``atom_coords`` (``[B, N_atom, 3]``).
+
+    Paper: Eq. (1) [eq:main-generator], Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering];
+    SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
 
     ``prefix_velocity`` is ``u_{start-1}`` in the frame of ``atom_coords`` (see
     :func:`af3_prefix_velocity`); it is required when the first step is
@@ -225,9 +231,11 @@ def record_only(core: AF3Core, noise_scale: Scale, score_scale: Scale) -> bool:
 
 @torch.inference_mode()
 def af3_prefix_velocity(core: AF3Core, path: Any, k: int, *, schedule_step: int | None = None, strict: bool = True) -> torch.Tensor | None:
-    """``u_{k-1} = (D_{k-1} - x_hat_{k-1}) / t_hat_{k-1}^2`` rebuilt from a stored path.
+    """Reconstruct prefix score direction ``u_{k-1} = (D_{k-1} - x_hat_{k-1}) / t_hat_{k-1}^2`` (``[B, N_atom, 3]``).
 
-    One denoiser call. Returns ``None`` for ``k == 0`` (no previous step).
+    Paper: Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering]; SI Alg. S5 [alg:score-temper].
+
+    Costs one denoiser call and returns ``None`` for ``k == 0`` (no previous step).
     The stored draw is re-applied on the replica the path was drawn with, using
     the tilt fields when present; the reconstructed ``x_k`` is checked against
     ``path.trajectory[k]`` so a non-reproducible denoiser is caught here.
@@ -414,7 +422,11 @@ def af3_segment_ragged(
     prefix_velocities: Sequence[torch.Tensor | None] | None = None,
     batch_cap: int | None = None,
 ) -> list[Any]:
-    """Run Algorithm 18 suffixes with independent per-walker ``start_steps[r]``."""
+    """Run Algorithm 18 suffixes with independent per-walker ``start_steps[r]`` in one batched rollout.
+
+    Paper: Eq. (1) [eq:main-generator], Eq. (2) [eq:main-step], Eq. (7) [eq:main-proposal],
+    Eq. (14) [eq:main-tempering]; SI Alg. S5 [alg:score-temper].
+    """
     from tps_cofolding.tps.path import TPSPath
 
     n_walkers = len(x_starts)

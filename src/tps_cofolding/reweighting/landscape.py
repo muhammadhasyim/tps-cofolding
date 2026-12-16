@@ -1,4 +1,8 @@
-"""The landscape of weighted samples on a grid (as PLUMED's ``FES_from_Reweighting.py`` does)."""
+"""Reweighted model landscape estimator on CV grids (PLUMED ``FES_from_Reweighting`` equivalent).
+
+Paper: Eq. (3) [eq:main-cv-marginal], Eq. (21) [eq:main-mbar];
+SI Alg. S7 [alg:fes-state-reweight].
+"""
 
 from __future__ import annotations
 
@@ -63,10 +67,12 @@ def fes_reweight_grid(
     period: torch.Tensor | None = None,
     mintozero: bool = True,
 ) -> torch.Tensor:
-    """Reweighted landscape at grid points, shape ``(P,)`` in energy units.
+    """Reweighted landscape ``F_hat(s)`` at ``grid_cv`` (``[P, D]`` -> ``[P]``) in energy units.
 
-    PLUMED: ``F = -kBT * logsumexp(bias - 0.5 * dist^2)`` over samples,
-    with dimensionless ``bias = V/kBT``.
+    Paper: Eq. (3) [eq:main-cv-marginal], Eq. (21) [eq:main-mbar];
+    SI Alg. S7 [alg:fes-state-reweight].
+
+    ``F_hat(s) = -k_B T * logsumexp_n(log W_n - 0.5 * ||(s - s_n) / sigma||^2)``.
     """
     if grid_cv.dim() == 1:
         grid_cv = grid_cv.unsqueeze(0)

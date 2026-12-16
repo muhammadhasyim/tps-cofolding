@@ -1,4 +1,8 @@
-"""Acceptance step: uniforms, masks, acceptance factors of local moves."""
+"""Metropolis-Hastings acceptance factors and decisions for local shooting moves.
+
+Paper: Eq. (5) [eq:main-target], Eqs. (8)-(9) [eq:main-mh-ratio, eq:main-accept];
+SI Algs. S2, S4 [alg:tps, alg:tps-opes].
+"""
 
 from __future__ import annotations
 
@@ -9,8 +13,11 @@ import torch
 from tps_cofolding.enhanced.base import EnhancedSamplingBias
 from collections.abc import Sequence
 from typing import Any
-from tps_cofolding.tps.path import TPSPath
-from tps_cofolding.tps.path import _path_stat_sums
+from tps_cofolding.tps.path import (
+    TPSPath,
+    _path_stat_sum_vectors_from_paths,
+    _path_stat_sums_batch,
+)
 from tps_cofolding.enhanced.unwrap import as_composite_kernel_expanded_bias, as_expanded_score_pt_bias
 from tps_cofolding.enhanced.opes.scaled_explore import _explore_scale, _unwrap_explore
 from tps_cofolding.enhanced.unwrap import _bias_uses_full_cv, _cv_for_shoot_bias
@@ -86,8 +93,12 @@ def _metropolis_mask(
     *,
     uniforms: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Per-walker Metropolis decisions from acceptance factors on ``factors.device``."""
-    vals = factors.to(dtype=torch.float64)
+    """Per-walker Metropolis decisions ``a = min(1, exp(V_old - V_new))`` (``[R]``).
+
+    Paper: Eq. (8) [eq:main-mh-ratio], Eq. (9) [eq:main-accept]; SI Alg. S2 [alg:tps].
+    """
+    vals = factors.to(dtype=torch.float64)  # [R]
+    # Eq. (9): log acceptance ratio (V(s_L) - V(s'_L)) / k_B T  [R]
     log_ratios = torch.where(
         vals > 0,
         vals.log(),
@@ -158,6 +169,45 @@ def _replica_accept_factors(
             else:
                 return (batch_fn(old_b, new_b) ** scales).to(dtype=torch.float64)
 
+    # Per-group fast path: group rows by unique inner bias instance so each
+    # rung's walkers get one batched kernel evaluation instead of one call per walker.
+    if r > 1:
+        from tps_cofolding.enhanced.restraints import CompositeBias
+
+        group_buckets: dict[int, tuple[Any, list[int]]] = {}
+        can_bucket = True
+        for i, bias in enumerate(shooting_biases):
+            if bias is None:
+                continue
+            inner = _unwrap_explore(bias)
+            bfn = getattr(inner, "compute_acceptance_factor_batch", None)
+            if inner is None or not callable(bfn) or isinstance(inner, CompositeBias):
+                can_bucket = False
+                break
+            group_buckets.setdefault(id(inner), (inner, []))[1].append(i)
+        if can_bucket and group_buckets:
+            out_factors = torch.ones(r, dtype=torch.float64, device=device)
+            for inner, rows in group_buckets.values():
+                idx = torch.as_tensor(rows, dtype=torch.long, device=device)
+                old_g = cv_old.index_select(0, idx)
+                new_g = cv_new.index_select(0, idx)
+                if not _bias_uses_full_cv(shooting_biases[rows[0]]) and leading_ndim is not None:
+                    old_g = old_g[..., : int(leading_ndim)]
+                    new_g = new_g[..., : int(leading_ndim)]
+                scales_g = torch.tensor(
+                    [_explore_scale(shooting_biases[i]) for i in rows],
+                    dtype=torch.float64,
+                    device=device,
+                )
+                f_g = (
+                    inner.compute_acceptance_factor_batch(old_g, new_g).to(
+                        device=device, dtype=torch.float64,
+                    )
+                    ** scales_g
+                )
+                out_factors.index_copy_(0, idx, f_g)
+            return out_factors
+
     factors: list[torch.Tensor] = []
     for i in range(r):
         bias = shooting_biases[i]
@@ -206,12 +256,15 @@ def _local_move_accept_factors(
     *,
     leading_ndim: int | None,
 ) -> torch.Tensor:
-    """Metropolis factors for a batched local move.
+    """Metropolis acceptance factors ``[R]`` for a batched local move.
 
-    Composite OPES and score-PT expanded biases need path Radon--Nikodym
-    sums, not just terminal CVs. CV-only biases fall through to
+    Paper: Eq. (5) [eq:main-target], Eqs. (8)-(9) [eq:main-mh-ratio, eq:main-accept],
+    Eq. (19) [eq:main-bias-total]; SI Algs. S4, S6 [alg:tps-opes, alg:replica-exchange].
+
+    Composite OPES and score-PT expanded biases evaluate path Radon-Nikodym
+    sums in addition to terminal CVs. CV-only biases delegate to
     :func:`_replica_accept_factors`. Per-replica ``auxiliary_biases`` are
-    always multiplied in so local moves match replica-exchange swap energies.
+    multiplied in so local moves share the exact target energy of replica exchange.
     """
     from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
 
@@ -219,12 +272,9 @@ def _local_move_accept_factors(
     expanded_bias = as_expanded_score_pt_bias(first_non_none) if first_non_none is not None else None
     composite_bias = as_composite_kernel_expanded_bias(first_non_none) if first_non_none is not None else None
     if composite_bias is not None:
-        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-        sums_new = [_path_stat_sums(cand) for cand in candidates]
-        # Under ``per_group`` sharing every group owns its composite bank (and
-        # multithermal term), so each row must be scored by its own group's
-        # bias. Scoring all rows with row 0's bias made every hot replica sample
-        # p_gamma * exp(-V_0/kT) while swaps assumed its own V_g + V_mt,g.
+        n_rep = len(replicas)
+        # Under per-group sharing each group owns its own composite bank and
+        # multithermal term, so rows are grouped by bias instance id.
         buckets: dict[int, tuple[Any, list[int]]] = {}
         unbiased_rows: list[int] = []
         scales: list[float] = []
@@ -240,6 +290,59 @@ def _local_move_accept_factors(
                 )
             scales.append(float(bias.bias_scale) if isinstance(bias, ScaledExploreBias) else 1.0)
             buckets.setdefault(id(inner), (inner, []))[1].append(row)
+        use_sum_tensors = all(
+            callable(getattr(inner, "compute_acceptance_factor_from_sum_tensors", None))
+            for inner, _ in buckets.values()
+        )
+        if use_sum_tensors:
+            all_eps, all_lin, all_quad, all_dof = _path_stat_sum_vectors_from_paths(
+                [rep.path for rep in replicas] + list(candidates),
+            )
+            eps_old, eps_new = all_eps[:n_rep], all_eps[n_rep:]
+            lin_old, lin_new = all_lin[:n_rep], all_lin[n_rep:]
+            quad_old, quad_new = all_quad[:n_rep], all_quad[n_rep:]
+            dof_old, dof_new = all_dof[:n_rep], all_dof[n_rep:]
+            if len(buckets) == 1 and not unbiased_rows and all(s == 1.0 for s in scales):
+                base = composite_bias.compute_acceptance_factor_from_sum_tensors(
+                    cv_old,
+                    cv_new,
+                    eps_old,
+                    lin_old,
+                    quad_old,
+                    dof_old,
+                    eps_new,
+                    lin_new,
+                    quad_new,
+                    dof_new,
+                )
+                return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)
+            out: torch.Tensor | None = None
+            for inner, rows in buckets.values():
+                idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
+                idx_s = idx.to(device=eps_old.device)
+                factors = inner.compute_acceptance_factor_from_sum_tensors(
+                    cv_old.index_select(0, idx),
+                    cv_new.index_select(0, idx.to(cv_new.device)),
+                    eps_old.index_select(0, idx_s),
+                    lin_old.index_select(0, idx_s),
+                    quad_old.index_select(0, idx_s),
+                    dof_old.index_select(0, idx_s),
+                    eps_new.index_select(0, idx_s),
+                    lin_new.index_select(0, idx_s),
+                    quad_new.index_select(0, idx_s),
+                    dof_new.index_select(0, idx_s),
+                )
+                if out is None:
+                    out = torch.ones(len(shooting_biases), dtype=factors.dtype, device=factors.device)
+                out[idx.to(out.device)] = factors
+            assert out is not None
+            if any(s != 1.0 for s in scales):
+                scale_t = torch.tensor(scales, dtype=out.dtype, device=out.device)
+                out = out.clamp(min=0.0).pow(scale_t)
+            return _apply_auxiliary_accept_factors(out, replicas, cv_old, cv_new)
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas] + list(candidates))
+        sums_old = all_sums[:n_rep]
+        sums_new = all_sums[n_rep:]
         if len(buckets) == 1 and not unbiased_rows and all(s == 1.0 for s in scales):
             base = composite_bias.compute_acceptance_factor_from_path_sums_batch(
                 cv_old,
@@ -248,7 +351,7 @@ def _local_move_accept_factors(
                 sums_new,
             )
             return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)
-        out: torch.Tensor | None = None
+        out = None
         for inner, rows in buckets.values():
             idx = torch.as_tensor(rows, dtype=torch.long, device=cv_old.device)
             factors = inner.compute_acceptance_factor_from_path_sums_batch(
@@ -266,11 +369,11 @@ def _local_move_accept_factors(
             out = out.clamp(min=0.0).pow(scale_t)
         return _apply_auxiliary_accept_factors(out, replicas, cv_old, cv_new)
     if expanded_bias is not None:
-        sums_old = [_path_stat_sums(rep.path) for rep in replicas]
-        sums_new = [_path_stat_sums(cand) for cand in candidates]
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas] + list(candidates))
+        n_rep = len(replicas)
         base = expanded_bias.compute_acceptance_factor_from_path_sums_batch(
-            sums_old,
-            sums_new,
+            all_sums[:n_rep],
+            all_sums[n_rep:],
         )
         return _apply_auxiliary_accept_factors(base, replicas, cv_old, cv_new)
     base = _replica_accept_factors(

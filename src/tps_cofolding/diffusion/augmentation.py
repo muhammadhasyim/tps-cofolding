@@ -1,9 +1,11 @@
-"""Frame rotation and translation of an Algorithm 18 step, without a ``boltz`` import.
+"""SE(3) frame rotation, translation, and Kabsch alignment for Algorithm 18 steps.
 
-``sample_se3_augmentation`` draws the random rotation and translation exactly
-as ``boltz.model.modules.utils.compute_random_augmentation`` does (same RNG
-consumption, so seeded runs agree bitwise). ``weighted_rigid_align`` is the
-Kabsch alignment of ``boltz.model.loss.diffusionv2`` (AF3 Algorithm 28).
+Paper: Eq. (2) [eq:main-step], Eq. (4) [eq:main-seed]; SI Alg. S1 [alg:iid-sampling].
+
+``sample_se3_augmentation`` draws the random rotation and translation with the
+same RNG draw order as ``boltz.model.modules.utils.compute_random_augmentation``.
+``weighted_rigid_align`` implements the Kabsch ``Align`` operator of Eq. (2)
+(AlphaFold 3 Algorithm 28).
 """
 
 from __future__ import annotations
@@ -178,9 +180,9 @@ def centre_and_augment(
     mask_3: torch.Tensor,
     count: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Mask-centred coordinates in the step frame, and the centre they lost.
+    """Mask-centred coordinates ``(x - x_bar) R + t`` (``[B, N_atom, 3]``) and centre ``[B, 1, 3]``.
 
-    Padded atoms are zeroed before the frame change, as the Boltz core does.
+    Paper: Eq. (2) [eq:main-step]; SI Alg. S1 [alg:iid-sampling].
     """
     centre = (x * mask_3).sum(dim=1, keepdim=True) / count
     centred = (x - centre) * mask_3
@@ -193,7 +195,10 @@ def weighted_rigid_align(
     weights: torch.Tensor,
     mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Align ``true_coords`` onto ``pred_coords`` (AF3 Algorithm 28), float32 SVD."""
+    """Kabsch rigid alignment ``Align(true_coords -> pred_coords)`` (``[B, N_atom, 3]``).
+
+    Paper: Eq. (2) [eq:main-step] (AF3 Algorithm 28, float32 SVD).
+    """
     out_shape = torch.broadcast_shapes(true_coords.shape, pred_coords.shape)
     *batch_size, num_points, dim = out_shape
     w = (mask * weights).unsqueeze(-1)

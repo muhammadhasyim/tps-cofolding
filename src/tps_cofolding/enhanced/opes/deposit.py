@@ -1,4 +1,8 @@
-"""Deposits by walker group."""
+"""Step-locked OPES kernel and multithermal deposits grouped by shared bias bucket.
+
+Paper: Eq. (12) [eq:main-opes-kde], Eq. (19) [eq:main-bias-total];
+SI Algs. S3, S4, S6 [alg:opes-deposit, alg:tps-opes, alg:replica-exchange].
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ from dataclasses import replace
 from typing import Any
 import torch
 
-from tps_cofolding.tps.path import _path_stat_sums
+from tps_cofolding.tps.path import _path_stat_sums, _path_stat_sums_batch
 from tps_cofolding.io.journal import DepositRecord, ExpandedObservationRecord, MultithermalObservationRecord
 from tps_cofolding.enhanced.opes.deposit_records import (
     append_deposit_records,
@@ -190,7 +194,11 @@ def _deposit_one_bucket(
     expanded_journal: list[ExpandedObservationRecord] | None = None,
     multithermal_journal: list[MultithermalObservationRecord] | None = None,
 ) -> str:
-    """Deposit one bucket's committed CVs into its shared bias in one call."""
+    """Deposit one bucket's committed CVs (``[W_bucket, D]``) into its shared bias.
+
+    Paper: Eq. (12) [eq:main-opes-kde], Eq. (19) [eq:main-bias-total];
+    SI Alg. S3 [alg:opes-deposit], SI Alg. S6 [alg:replica-exchange].
+    """
     members = [replicas[int(slot)] for slot in bucket]
     inner = _unwrap_explore(members[0].explore_bias)
     if inner is None:
@@ -249,7 +257,7 @@ def _deposit_one_bucket(
                 score_scale=float(composite.score_scale),
                 noise_scale=float(composite.noise_scale),
             )
-            sums_batch = [_path_stat_sums(rep.path) for rep in kept]
+            sums_batch = _path_stat_sums_batch([rep.path for rep in kept])
             composite.update_batch(
                 cv_batch,
                 mc_step,
@@ -286,7 +294,7 @@ def _deposit_one_bucket(
             leading_ndim=leading_ndim,
             bias=expanded,
         )
-        sums_batch = [_path_stat_sums(replicas[int(slot)].path) for slot in bucket]
+        sums_batch = _path_stat_sums_batch([replicas[int(slot)].path for slot in bucket])
         expanded.update_batch_from_path_sums(sums_batch, mc_step)
         return "vanilla"
 

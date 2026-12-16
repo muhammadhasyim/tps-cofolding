@@ -1,4 +1,7 @@
-"""Scales of the tempered input distribution; names of direction and placement."""
+"""Score-tempering noise and drift scales, direction names, and tilt placement.
+
+Paper: Eq. (14) [eq:main-tempering]; SI Alg. S5 [alg:score-temper].
+"""
 
 from __future__ import annotations
 
@@ -45,7 +48,9 @@ def drift_shift_scale(
     score_scale: Scale,
     noise_scale: Scale,
 ) -> float | torch.Tensor:
-    """Drift-shift multiplier ``s = c^2 gamma - 1`` of the joint family.
+    """Drift-shift multiplier ``m_i = c_i^2 gamma_i - 1`` of the joint tempering family.
+
+    Paper: Eq. (14) [eq:main-tempering]; SI Alg. S5 [alg:score-temper].
 
     Parameters
     ----------

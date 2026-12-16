@@ -1,4 +1,7 @@
-"""MBAR states over replicas and bias epochs."""
+"""Coupled MBAR states over replica-exchange rungs and bias epochs.
+
+Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
+"""
 
 from __future__ import annotations
 
@@ -167,10 +170,7 @@ def per_replica_composite_bias_kbt_fn(
                 f"composite bias callback got {int(cv_rows.shape[0])} CV rows but "
                 f"{len(used)} samples; the rows behind the CV matrix must be passed",
             )
-        # Batched: one KDE pass per replica and one closed-form path-weight pass,
-        # instead of 2N scalar torch calls. A per-row loop here was the
-        # multi-hour post-checkpoint stall of every composite cell (MBAR calls
-        # this once per replica over every retained sample).
+        # Batched: one KDE pass per replica and one closed-form path-weight pass.
         stats = path_stat_arrays(used)
         kernel = bias.evaluate_kernel_kbt_batch(cv_rows)
         mt = bias.evaluate_multithermal_kbt_from_sums(
@@ -344,7 +344,9 @@ def build_reduced_potential_matrix(
     bias_kbt_fn: BiasKbtFn | None = None,
     per_replica_bias_kbt_fn: PerReplicaBiasKbtFn | None = None,
 ) -> MBARStates:
-    """Build ``u~_{i,b}(Omega_n)`` for every ``(replica, epoch)`` state.
+    """Build reduced potential matrix ``u_{a,n}`` (``[A, N]``) for every ``(replica, epoch)`` state.
+
+    Paper: Eq. (20) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
     Parameters
     ----------
@@ -535,7 +537,9 @@ def solve_pooled_mbar(
     backend: str = "auto",
     device: str | None = "auto",
 ) -> MBARPooledResult:
-    """Solve MBAR over the ``(replica, epoch)`` states and weight to the base state.
+    """Solve coupled MBAR over ``(replica, epoch)`` states and reweight to the base model.
+
+    Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
     See :func:`build_reduced_potential_matrix` for the arguments and
     :class:`MBARPooledResult` for what comes back. ``backend`` / ``device``

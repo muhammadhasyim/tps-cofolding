@@ -1,4 +1,7 @@
-"""Splicing a regenerated suffix onto a stored path; paths joined and cut along the batch."""
+"""Splicing a regenerated suffix onto a stored path prefix; batch slicing and joining.
+
+Paper: Eq. (7) [eq:main-proposal]; SI Alg. S2 [alg:tps].
+"""
 
 from __future__ import annotations
 
@@ -267,12 +270,16 @@ def _splice_tilt_fields(
 
 
 def _splice_path(prefix: TPSPath, suffix: TPSPath, shoot_index: int) -> TPSPath:
+    """Splice ``prefix[:shoot_index]`` and ``suffix`` into a full ``[L+1, B, N_atom, 3]`` path.
+
+    Paper: Eq. (7) [eq:main-proposal]; SI Alg. S2 [alg:tps].
+    """
     k = int(shoot_index)
     device = prefix.trajectory.device
     trajectory = torch.cat(
         [prefix.trajectory[:k], suffix.trajectory.to(device=device)],
         dim=0,
-    )
+    )  # [L+1, B, N_atom, 3]
     sigmas = torch.cat(
         [prefix.sigmas[:k].to(device=device), suffix.sigmas.to(device=device)],
         dim=0,

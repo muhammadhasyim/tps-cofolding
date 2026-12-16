@@ -1,4 +1,6 @@
-"""Exploration: how much of the plane a cell has visited, round by round.
+"""Exploration metrics: support coverage C(t) and bin visit histories across rounds.
+
+Paper: Eq. (22) [eq:main-coverage].
 
 The cells of a target are scored on one grid of ``n_bins`` by ``n_bins`` cells laid over a fixed extent of the
 plane of two collective variables (:func:`grid_index`). For a cell ``m`` with weighted samples, bin ``b`` holds
@@ -161,7 +163,10 @@ def scoring_rounds(last_round: int, n_points: int = 14, first_round: int = 3) ->
 
 
 def coverage_curve(first: np.ndarray, support: np.ndarray, rounds: Sequence[int]) -> list[float]:
-    """Coverage at each of ``rounds``: the share of the support whose first visit came no later."""
+    """Support coverage ``C(t) = |{b in S : n_b(t) >= 1}| / |S|`` at each scoring round.
+
+    Paper: Eq. (22) [eq:main-coverage].
+    """
     return [float((first[support] <= r).mean()) for r in rounds]
 
 

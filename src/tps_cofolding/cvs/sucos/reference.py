@@ -1,4 +1,6 @@
-"""The stored poses of the SuCOS-pocket CV, as a JSON bundle built before a run.
+"""Reference pose bundle builder for the SuCOS-pocket collective variable.
+
+Paper: Eqs. (25)-(28) [eq:sucos-feature, eq:sucos-shape, eq:sucos-pocket, eq:sucos].
 
 Everything slow or chemistry-aware happens here, once, on the login node:
 fetching structures (RCSB) and chemical components (CCD), typing ligand
@@ -315,7 +317,7 @@ def read_system(
 
 
 def pocket_residues(chain: ProteinChain, ligand_xyz: np.ndarray, cutoff: float = POCKET_CUTOFF) -> set[int]:
-    """Residue positions (indices into ``chain``) with a heavy atom within ``cutoff`` of the ligand."""
+    """Residue indices with a heavy atom within ``cutoff`` (6 A) of the ligand (Paper Eq. 27)."""
     out = set()
     for i, atoms in enumerate(chain.heavy):
         d = np.linalg.norm(atoms[:, None, :] - ligand_xyz[None, :, :], axis=-1)
@@ -632,7 +634,9 @@ def sucos_tensors_for_live_table(
     *,
     radius_scale: float = SHAPE_RADIUS_SCALE,
 ) -> tuple[SucosQuery, SucosReferences]:
-    """Map a bundle onto the live slots of ``table``.
+    """Map a prebuilt SuCOS reference bundle onto the live atom slots of ``table``.
+
+    Paper: Eqs. (25)-(28) [eq:sucos-feature, eq:sucos-shape, eq:sucos-pocket, eq:sucos].
 
     ``radius_scale`` shrinks van der Waals radii for the Gaussian shape term;
     see :data:`SHAPE_RADIUS_SCALE`.

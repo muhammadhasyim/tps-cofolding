@@ -1,7 +1,9 @@
-"""Log weight of a path under a replica: the drift-tilt Radon--Nikodym terms.
+"""Exact Radon-Nikodym log path weights l_i(Omega) from sufficient statistics (E, L, Q, D).
 
-Every Level-C perturbation (score tempering, ConforMix twist) is a drift
-shift ``a_j`` on a shared Gaussian reverse-SDE kernel:
+Paper: Eq. (15) [eq:main-path-weight]; SI Alg. S5 [alg:score-temper].
+
+Every score/noise tempering perturbation is a drift shift ``a_j`` on a shared
+Gaussian step innovation:
 
     K_j = N(mu_j, h_j I),   tilde K_j = N(mu_j + a_j, c^2 h_j I)
 
@@ -234,7 +236,9 @@ def joint_tempering_log_weight_from_stats(
 
 @dataclass(frozen=True)
 class PathStatSums:
-    """Path-summed joint-tempering statistics ``(E, L, Q, D)``.
+    """Path-summed joint-tempering sufficient statistics ``(E, L, Q, D)``.
+
+    Paper: Eq. (15) [eq:main-path-weight]; SI Alg. S5 [alg:score-temper].
 
     Attributes
     ----------
@@ -354,10 +358,11 @@ def joint_tempering_log_weight_from_sum_tensors(
     score_scale: torch.Tensor,
     noise_scale: torch.Tensor,
 ) -> torch.Tensor:
-    """Closed-form ``log W(γ, c)`` on stacked path sums.
+    """Closed-form ``l_i(Omega)`` on stacked path sums (``[R]``).
 
-    ``log W = D log c + ½(c⁻²−1)E − s c⁻² L + ½ s² c⁻² Q`` with
-    ``s = c²γ − 1``. At ``c = 1`` this is ``-(γ−1)L + ½(γ−1)² Q``.
+    Paper: Eq. (15) [eq:main-path-weight]
+    (``l_i = D ln c_i + 0.5 (c_i^-2 - 1) E - m_i c_i^-2 L + 0.5 m_i^2 c_i^-2 Q``,
+    with ``m_i = c_i^2 gamma_i - 1``).
     """
     gamma = score_scale.to(dtype=torch.float64)
     c = noise_scale.to(dtype=torch.float64)

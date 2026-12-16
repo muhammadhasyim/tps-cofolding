@@ -1,4 +1,6 @@
-"""The landscape of weighted samples on a plane of two collective variables, and its statistical error.
+"""Empirical 2D collective-variable model landscape F_theta(s) and block-bootstrap errors.
+
+Paper: Eq. (3) [eq:main-cv-marginal].
 
 With weights ``w_n`` towards the unbiased model (:mod:`tps_cofolding.analysis.weights`) the probability of a bin
 ``b`` of the plane is ``p_b = sum_{n in b} w_n / sum_n w_n`` and the landscape is
@@ -71,7 +73,9 @@ def surface(
     y_edges: np.ndarray,
     cap: float = np.inf,
 ) -> Surface:
-    """The landscape ``F = -ln(p / p_max)`` of weighted samples on the given bins.
+    """Empirical model landscape ``F_theta(s) = -ln(p_theta(s) / p_max)`` on 2D histogram bins.
+
+    Paper: Eq. (3) [eq:main-cv-marginal].
 
     ``cv`` is ``(n, 2)`` (x and y of every sample) and ``weights`` their weights on any common scale. Bins
     without samples and bins with ``F > cap`` are ``nan``. The x marginal is not capped.

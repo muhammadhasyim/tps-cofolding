@@ -1,8 +1,10 @@
-"""The MBAR solver: multi-state Bennett acceptance ratio over arbitrary reduced potentials.
+"""Multi-state Bennett acceptance ratio (MBAR) solver over reduced potentials.
 
-MBAR is the minimum-variance way to combine samples drawn from several
-thermodynamic states into one estimate of every state's log normalising constant (the free energy ``f_k`` of MBAR), and hence
-into optimally weighted expectations under any target state. Given ``K`` states
+Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
+
+MBAR combines samples drawn from ``K`` coupled thermodynamic states into minimum-variance
+estimates of each state's dimensionless free energy ``f_k`` and base-state reweighting
+weights ``W_n``. Given ``K`` states
 with ``N_k`` samples each and the reduced potential ``u_kn`` of sample ``n``
 evaluated in state ``k``, the estimator equations are
 
@@ -351,7 +353,9 @@ def solve_mbar_free_energies(
     backend: str = "auto",
     device: str | torch.device | None = "auto",
 ) -> MBARSolution:
-    """Solve the MBAR equations for the log normalising constants ``f_k``.
+    """Solve the coupled MBAR equations for dimensionless state free energies ``f_k`` (``[K]``).
+
+    Paper: Eq. (20) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
     Parameters
     ----------
@@ -406,7 +410,9 @@ def mbar_log_weights(
     backend: str = "auto",
     device: str | torch.device | None = "auto",
 ) -> np.ndarray:
-    """Per-sample log weights for an arbitrary target state.
+    """Compute per-sample MBAR log weights ``log W_n`` (``[N]``) for a target state.
+
+    Paper: Eqs. (20)-(21) [eq:main-mbar]; SI Alg. S7 [alg:fes-state-reweight].
 
     .. math::
 

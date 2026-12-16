@@ -1,22 +1,17 @@
-"""The shooting move: the noise of the regenerated suffix, partly refreshed.
+"""Correlated shooting noise refresh and holder-replica base-draw standardization.
 
-A single global correlation ``rho`` refreshes the stored standardized noise draws (the sampler inputs)
-``step_eps ~ N(0, q_k)``:
+Paper: Eq. (6) [eq:main-pcn], Eq. (16) [eq:main-replica-target];
+SI Algs. S2, S4, S6 [alg:tps, alg:tps-opes, alg:replica-exchange].
 
-    eps' = rho * eps + sqrt(1 - rho^2) * sqrt(q) * xi,   xi ~ N(0, I)
+A single global correlation ``rho`` refreshes the stored standardized noise draws
+``step_eps ~ N(0, q_k I)``:
 
-The move is ``mu_0``-reversible (a preconditioned Crank–Nicolson refresh), so Metropolis acceptance is
-``min(1, exp(-Delta V))``. Replica scaling ``c`` and guide means are applied
-downstream by the kernel; they must not appear in this refresh.
+    eps' = rho * eps + sqrt(1 - rho^2) * sqrt(q_k) * z,   z ~ N(0, I).
 
-A per-step ``rho_j`` would still be valid MCMC (reversibility holds
-coordinatewise). It is omitted because a single ``delta = 1 - rho^2`` is
-what the 0.234 optimal-scaling rule targets. To restore a profile later,
-fix weights ``w_j`` and set ``delta_j = w_j * delta`` with one adapted
-scalar.
-
-Journal rows written by this package use ``move_kind="pcn"``. Completed
-runs may still store ``"tube"``; analysis accepts both.
+The proposal is reversible with respect to the Gaussian reference measure ``mu_0``
+(Eq. 4), so prior and proposal densities cancel in Eq. (8) and Metropolis
+acceptance reduces to ``min(1, exp(V(s_L) - V(s'_L)))`` (Eq. 9). Replica scaling
+``c_i`` and drift shifts are applied downstream by the forward kernel.
 """
 
 from __future__ import annotations
@@ -267,7 +262,9 @@ def pcn_refresh_step(
     rng: random.Random | None = None,
     generator: torch.Generator | None = None,
 ) -> torch.Tensor:
-    """Partially refresh one or more standardized noise draws (pCN / AR(1)).
+    """Partially refresh standardized noise draws ``dW`` (``[B, N_atom, 3]``) at correlation ``rho``.
+
+    Paper: Eq. (6) [eq:main-pcn] (xi'_j = rho xi_j + sqrt(1 - rho^2) z_j).
 
     Parameters
     ----------
@@ -287,12 +284,13 @@ def pcn_refresh_step(
             return torch.zeros_like(dW)
         if rho_f >= 1.0 - 1e-15:
             return dW.clone()
-        out = torch.empty_like(dW)
+        out = torch.empty_like(dW)  # [B, N_atom, 3]
         _fill_standard_normal(out, rng=rng, generator=generator)
         if rho_f <= 0.0:
             refreshed = math.sqrt(q_f) * out
         else:
             coeff = math.sqrt(max(0.0, 1.0 - rho_f * rho_f))
+            # Eq. (6): eps'_j = rho eps_j + sqrt(1 - rho^2) sqrt(nu_j) z_j  [B, N_atom, 3]
             refreshed = rho_f * dW + coeff * math.sqrt(q_f) * out
         assert_standardized_base_draw(refreshed)
         return refreshed
@@ -546,7 +544,10 @@ def replica_base_draws(
     start_step: int = 0,
     atom_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Stored base draws re-standardized against the replica holding ``path``.
+    """Stored base draws re-standardized into the holder replica's input frame.
+
+    Paper: Eq. (14) [eq:main-tempering], Eq. (16) [eq:main-replica-target];
+    SI Alg. S6 [alg:replica-exchange].
 
     A step drawn on replica ``g`` realised ``s_g d + c_g eps`` on real atoms
     (while padded ghost slots where ``atom_mask == 0`` remained ``1.0 * eps``).
@@ -661,25 +662,20 @@ def pcn_refresh_suffix(
 
 @dataclass
 class PCNRhoController:
-    """Robbins–Monro adaptation of ``delta = 1 - rho^2`` on the logit scale.
+    """Robbins-Monro adaptation of ``delta = 1 - rho^2`` on the logit scale.
+
+    Paper: Eq. (6) [eq:main-pcn]; SI Alg. S4 [alg:tps-opes].
 
     Target acceptance is ``a_star = 0.234``. The update is
 
-        theta <- theta + gamma_t * (hat_a - a_star)
-        delta = sigmoid(theta)
+        theta <- theta + gamma_t * (hat_a - a_star),
+        delta = sigmoid(theta),
 
-    with ``gamma_t = c / t**0.6``. Adaptation starts only after the caller
-    reports that the OPES bias has frozen; until then ``rho`` is held fixed
-    so diminishing adaptation is preserved.
-
-    Each update is projected onto ``rho in [rho_min, rho_max]``, a finite
-    ``theta`` interval. Without it ``theta`` grows without bound whenever the
-    target is out of reach (acceptance above 0.234 even at full refresh), and
-    with ``gamma_t`` already small it can never come back: the chignolin
-    opes_metad controller ended at ``theta = 122`` after 1.36M steps. ``rho =
-    0.1`` keeps 1% of the old draw's variance, which is full refresh in
-    practice. A restored ``theta`` outside the interval is projected on the
-    next update.
+    with ``gamma_t = c / t**0.6``. Adaptation starts only after the OPES bias
+    has frozen so diminishing adaptation is preserved, and each update is
+    projected onto the bounded interval ``rho in [rho_min, rho_max]`` so
+    ``theta`` remains responsive when acceptance exceeds ``a_star`` even near
+    full refresh.
     """
 
     target_accept: float = 0.234

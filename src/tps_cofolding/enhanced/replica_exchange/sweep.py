@@ -1,4 +1,8 @@
-"""Even-odd sweeps and pairing."""
+"""Deterministic even-odd (DEO) replica-exchange sweeps and disjoint pair proposals.
+
+Paper: Eqs. (17)-(18) [eq:main-swap-ratio, eq:main-swap];
+SI Alg. S6 [alg:replica-exchange].
+"""
 
 from __future__ import annotations
 
@@ -41,10 +45,12 @@ def replica_swap_log_accepts(
     rng: random.Random | None = None,
     pairs: Sequence[tuple[int, int]] | None = None,
 ) -> tuple[list[tuple[int, int]], torch.Tensor]:
-    """Staggered neighbour-replica ``log_accept`` as one ``(P,)`` tensor.
+    """Staggered neighbour-replica ``log_accept = Delta V_{ij} + Delta l_{ij}`` as a ``[P]`` tensor.
 
-    ``pairs`` pins the proposal, which a reproducibility test needs; otherwise
-    it comes from :func:`exchange_pair_proposals`.
+    Paper: Eqs. (17)-(18) [eq:main-swap-ratio, eq:main-swap]; SI Alg. S6 [alg:replica-exchange].
+
+    ``pairs`` pins the proposal for reproducibility tests; otherwise pairs come
+    from :func:`exchange_pair_proposals`.
     """
     if pairs is None:
         proposed = exchange_pair_proposals(
@@ -125,7 +131,10 @@ def attempt_replica_swaps_batched(
     uniforms: torch.Tensor | None = None,
     pairs: Sequence[tuple[int, int]] | None = None,
 ) -> list[tuple[tuple[int, int], bool, float]]:
-    """Metropolis sweep; accepted disjoint pairs exchange path and CV."""
+    """Execute one DEO Metropolis swap sweep; accepted disjoint pairs exchange path and CV.
+
+    Paper: Eq. (18) [eq:main-swap]; SI Alg. S6 [alg:replica-exchange].
+    """
     rng = rng or random.Random()
     kept, log_accepts = replica_swap_log_accepts(
         replicas,

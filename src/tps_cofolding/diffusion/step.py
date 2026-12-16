@@ -1,4 +1,7 @@
-"""One step of Algorithm 18 with score tempering on the injected noise.
+"""One step of Boltz-2 / AlphaFold 3 Algorithm 18 with score tempering on injected noise.
+
+Paper: Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering], Eq. (15) [eq:main-path-weight];
+SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
 
 Step ``k`` takes ``x_k`` to ``x_{k+1}``:
 
@@ -100,14 +103,18 @@ def af3_step(
     need_direction: bool = True,
     record_tilt: bool = False,
 ) -> AF3StepResult:
-    """One Algorithm 18 step; see the module docstring for the map and the statistics.
+    """Execute one Algorithm 18 step on ``x_prev`` (``[B, N_atom, 3]``).
 
-    ``mask`` is ``(B, N)`` and ``mask_3`` its ``(B, N, 1)`` view; ``count`` the
-    ``(B, 1, 1)`` real-atom count. ``base_eps`` replays a stored draw. ``gate``
-    is the tempering gate at ``sigma_k`` and scales the direction.
+    Paper: Eq. (2) [eq:main-step], Eq. (14) [eq:main-tempering], Eq. (15) [eq:main-path-weight];
+    SI Alg. S1 [alg:iid-sampling], SI Alg. S5 [alg:score-temper].
+
+    ``mask`` is ``[B, N_atom]`` and ``mask_3`` its ``[B, N_atom, 1]`` view; ``count`` is
+    the ``[B, 1, 1]`` real-atom count. ``base_eps`` replays a stored draw. ``gate``
+    is the tempering gate at ``sigma_k`` and scales the direction ``d_k``.
     """
     direction = normalize_af3_direction(direction)
     b = int(x_prev.shape[0])
+    # Eq. (2): rigid SE(3) frame augmentation x = (x_j - x_bar_j) R_j + t_j  [B, N_atom, 3]
     x, centre = centre_and_augment(x_prev, rotation, translation, mask_3=mask_3, count=count)
     noise_var = float(sch.noise_var)
 
@@ -157,9 +164,11 @@ def af3_step(
         elif prev_velocity is None:
             d_raw = torch.zeros_like(x)
         else:
+            # Eq. (14): prefix-velocity direction d_j = nu_j (u_{j-1} R_j)  [B, N_atom, 3]
             d_raw = noise_var * torch.bmm(prev_velocity, rotation) * mask_3
         d_k = float(gate) * d_raw
         if not shift_is_zero and float(gate) > 0.0:
+            # Eq. (14): eps_j = m_i d_j + c_i sqrt(nu_j) xi_j, m_i = c_i^2 gamma_i - 1  [B, N_atom, 3]
             if per_row:
                 actual_eps = actual_eps + shift_t.view(-1, 1, 1) * d_k
             else:
@@ -211,6 +220,7 @@ def af3_step(
         meta.update(score_linear=0.0, score_quadratic=0.0, eps_quadratic=0.0, noise_dof=0.0)
     meta["log_w_k"] = log_w_k
 
+    # Eq. (2): x_hat_j = x_aug + eps_j, D_theta(x_hat_j; t_hat_j), Kabsch Align, Euler step  [B, N_atom, 3]
     x_noisy = x + actual_eps
     t_hat = float(sch.t_hat)
     denoised = denoise(x_noisy, sch.t_hat)

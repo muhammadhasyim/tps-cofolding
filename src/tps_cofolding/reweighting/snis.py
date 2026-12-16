@@ -1,4 +1,8 @@
-"""Self-normalised importance weights of samples, per replica and pooled."""
+"""Self-normalised importance sampling (SNIS) log weights, per replica and pooled.
+
+Paper: Eq. (5) [eq:main-target], Eq. (15) [eq:main-path-weight];
+SI Alg. S7 [alg:fes-state-reweight].
+"""
 
 from __future__ import annotations
 
@@ -199,7 +203,10 @@ def reweight_log_weights_for_samples(
     normalize_per_replica: bool = False,
     bias_scale_by_replica: Mapping[int, float] | None = None,
 ) -> np.ndarray:
-    """Log-weights for unbiased sampling at base temperature ``kbt0``.
+    """Log importance weights ``beta a_i V_i(s_L) + beta V_{mt,i} + l_i(Omega)`` to the base model.
+
+    Paper: Eq. (5) [eq:main-target], Eq. (15) [eq:main-path-weight], Eq. (19) [eq:main-bias-total];
+    SI Alg. S7 [alg:fes-state-reweight].
 
     Score/noise path reweighting uses ``explore_bias_kbt + log_path_weight``;
     ``kbt0`` is retained for call-site compatibility.

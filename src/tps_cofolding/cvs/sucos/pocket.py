@@ -1,16 +1,17 @@
-"""SuCOS-pocket similarity to a set of memorised poses, on the GPU.
+"""Differentiable GPU SuCOS-pocket similarity to a bundle of training-set poses.
 
-Runs N' Poses (Škrinjar et al., ``docs/s41594-026-01797-5-skrinjar``) scores
-how close a protein--ligand system is to the training set as the maximum,
-over training systems before the model's cutoff, of
+Paper: Eqs. (25)-(28) [eq:sucos-feature, eq:sucos-shape, eq:sucos-pocket, eq:sucos].
 
-    pocket_qcov x SuCOS
+Runs N' Poses (Škrinjar et al.) scores how close a protein-ligand system is to
+the training set as the maximum over training systems before the model cutoff of
 
-where ``pocket_qcov`` is the fraction of query pocket residues (within 6 Å of
-the ligand) aligned to pocket residues of the training system, and SuCOS
-(``0.5 * feature-map score + 0.5 * (1 - shape protrude distance)``) compares
-the two ligands after superposition. This module evaluates a generalised,
-smooth version per walker so it can be dumped and biased:
+    c_k(x) * SuCOS_k(x),
+
+where ``c_k`` is the pocket residue query coverage within 6 A of the ligand
+(Eq. 27) and ``SuCOS_k = 0.5 * F_k + 0.5 * (1 - P_k)`` combines pharmacophore
+feature overlap ``F_k`` (Eq. 25) and shape overlap ``1 - P_k`` (Eq. 26). This
+module evaluates a smooth GPU version per walker (Eq. 28) so it can be dumped
+and biased:
 
 ``sucos_pocket_protein``
     Ligands superposed through the pocket: the query's residues aligned to
@@ -338,29 +339,33 @@ class SucosPocketEvaluator:
         return (pre * torch.exp(-k * d2)).sum((-1, -2))
 
     def _cross_volume(self, lig_k: torch.Tensor) -> torch.Tensor:
-        """``lig_k``: ``(..., K, m, 3)`` query ligand placed in each reference frame."""
-        pre, k = self._cross_pairs  # (K, m, R)
+        """Gaussian cross-overlap volume ``V(q, r_k)`` for ``lig_k`` (``[B, K, m, 3]``, Paper Eq. 26)."""
+        pre, k = self._cross_pairs  # [K, m, R]
         d2 = (lig_k.unsqueeze(-2) - self.ref_xyz.unsqueeze(-3)).square().sum(-1)
         g = pre * torch.exp(-k * d2) * self.ref_mask.unsqueeze(-2)
         return g.sum((-1, -2))
 
     def _feature_score(self, lig_k: torch.Tensor) -> torch.Tensor:
-        pts = torch.einsum("fm,...md->...fd", self.feat_w, lig_k)  # (..., K, F, 3)
+        """Pharmacophore feature overlap ``F_k`` of shape ``[B, K]`` (Paper Eq. 25 [eq:sucos-feature])."""
+        pts = torch.einsum("fm,...md->...fd", self.feat_w, lig_k)  # [..., K, F, 3]
         d2 = (pts.unsqueeze(-2) - self.ref_feat_xyz.unsqueeze(-3)).square().sum(-1)
-        same = self.feat_fam_q.view(-1, 1) == self.ref_feat_fam.unsqueeze(-2)  # (K, F, G)
+        same = self.feat_fam_q.view(-1, 1) == self.ref_feat_fam.unsqueeze(-2)  # [K, F, G]
         hit = same & (d2 <= FEATMAP_RADIUS**2)
         score = torch.where(hit, torch.exp(-d2 / FEATMAP_WIDTH), torch.zeros_like(d2)).sum((-1, -2))
         denom = torch.minimum(self.n_feat_r, torch.full_like(self.n_feat_r, float(self.n_feat_q)))
         return torch.clamp(score / denom.clamp_min(1.0), 0.0, 1.0)
 
     def _sucos(self, lig_k: torch.Tensor, v_self: torch.Tensor) -> torch.Tensor:
+        """Combined feature and shape score ``0.5 * F_k + 0.5 * (1 - P_k)`` (Paper Eqs. 25, 26, 28)."""
+        # Eq. (26): 1 - P_k = V(q, r_k) / V(q, q)  [B, K]
         shape = torch.clamp(self._cross_volume(lig_k) / v_self.unsqueeze(-1), 0.0, 1.0)
         return 0.5 * self._feature_score(lig_k) + 0.5 * shape
 
     # -- pieces ----------------------------------------------------------------
 
     def _pocket_qcov(self, coords: torch.Tensor, lig: torch.Tensor) -> torch.Tensor:
-        res = coords[:, self.res_idx]  # (B, n_res, A, 3)
+        """Pocket coverage ``c_k(x) = |P(x) cap A_k| / |P(x)|`` of shape ``[B, K]`` (Paper Eq. 27 [eq:sucos-pocket])."""
+        res = coords[:, self.res_idx]  # [B, n_res, A, 3]
         d = torch.cdist(res.flatten(1, 2), lig).unflatten(1, self.res_idx.shape)  # (B, n_res, A, m)
         d = torch.where(self.res_mask.unsqueeze(-1), d, torch.full_like(d, 1e4))
         dmin = -torch.logsumexp(-self.pocket_beta * d.flatten(-2), -1) / self.pocket_beta
@@ -430,6 +435,7 @@ class SucosPocketEvaluator:
     # -- public ----------------------------------------------------------------
 
     def evaluate(self, coords: torch.Tensor, *, need: Sequence[str] = SUCOS_CV_NAMES) -> dict[str, torch.Tensor]:
+        """Evaluate smooth pocket-weighted SuCOS scores on ``coords`` (``[B, N_atom, 3]``, Paper Eq. 28 [eq:sucos])."""
         x = coords if coords.dim() == 3 else coords.unsqueeze(0)
         x = x.to(device=self.device, dtype=torch.float64)
         finite = torch.isfinite(x).flatten(1).all(-1)

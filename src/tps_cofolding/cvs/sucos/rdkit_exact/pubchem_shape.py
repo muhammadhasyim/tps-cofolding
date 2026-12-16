@@ -6,7 +6,9 @@
 # RDKit: Copyright (c) 2006-2015, Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others. All rights
 # reserved. Redistributed under the BSD 3-Clause License; the full notice and licence are in
 # LICENSES/RDKit-BSD-3-Clause.txt at the root of the repository. The remainder of this file is MIT (LICENSE).
-"""``rdShapeAlign.AlignMol`` (PubChem's Gaussian shape overlay) ported exactly, RDKit-free.
+"""Exact RDKit-free port of ``rdShapeAlign.AlignMol`` (PubChem 3D Gaussian shape/feature overlay).
+
+Paper: Eqs. (25)-(26), Eq. (28) [eq:sucos-feature, eq:sucos-shape, eq:sucos].
 
 What is ported, and the C++ it mirrors (RDKit ``External/pubchem_shape/PubChemShape.cpp`` plus the
 vendored ``pubchem-align3d`` sources ``shape_neighbor.cpp``, ``shape_functions1.cpp``,
@@ -952,7 +954,7 @@ def align_mol(
 
 
 def score_shape(shape1: ShapeInput, shape2: ShapeInput, use_colors: bool) -> tuple[float, float]:
-    """``ScoreShape``: Tanimotos of two shapes as they lie (``shape1`` as ref, ``shape2`` as fit)."""
+    """``ScoreShape``: shape and feature Tanimoto overlaps of two conformers (Paper Eqs. 25-26)."""
     pair = _Pair(shape1, shape2, {}, {})
     shape_overlap = pair.shape_overlap(None, need_grad=False)[0]
     shape = shape_overlap / (shape1.sov + shape2.sov - shape_overlap)

@@ -1,4 +1,8 @@
-"""CompositeOpesBias: local CV kernels plus the path-weight term on hot replicas."""
+"""CompositeOpesBias: local CV OPES kernels plus multithermal path-weight expansion on hot replicas.
+
+Paper: Eq. (19) [eq:main-bias-total], Eq. (15) [eq:main-path-weight];
+SI Alg. S6 [alg:replica-exchange].
+"""
 
 from __future__ import annotations
 
@@ -13,6 +17,7 @@ from tps_cofolding.enhanced.composite.multithermal import TorchOPESExpanded
 from tps_cofolding.enhanced.opes.bias import TorchOPESBias
 from tps_cofolding.enhanced.tempering.path_weight import (
     PathStatSums,
+    joint_tempering_log_weight_from_sum_tensors,
     joint_tempering_log_weight_from_sums,
     joint_tempering_log_weight_from_sums_batch,
 )
@@ -63,11 +68,13 @@ def path_weight_surrogate(
 
 @dataclass
 class CompositeOpesBias(EnhancedSamplingBias):
-    """Local OPES-Explore plus optional per-replica OPES-Expanded on ``-log W``.
+    """Composite bias ``B_i(Omega) = V_i(s_L) + V_{mt,i}(-l_i(Omega))`` for hot replicas.
 
-    Cold replicas leave ``multithermal`` unset. Hot replicas attach a
-    :class:`TorchOPESExpanded` whose expansion coordinate is the path-weight
-    surrogate rather than physical energy.
+    Paper: Eq. (19) [eq:main-bias-total].
+
+    Cold replicas (``i < i_star``) leave ``multithermal`` unset so ``B_i = V_i(s_L)``.
+    Hot replicas (``i >= i_star``) attach a :class:`TorchOPESExpanded` whose
+    expansion coordinate is the path-weight surrogate ``u_i = -l_i(Omega)``.
     """
 
     kernel: TorchOPESBias
@@ -115,6 +122,55 @@ class CompositeOpesBias(EnhancedSamplingBias):
         u_new = self.surrogate_energy(sums_new)
         return f_k * self.multithermal.compute_acceptance_factor(u_old, u_new)
 
+    def surrogate_energies_from_sums(
+        self,
+        sums_batch: Sequence[PathStatSums],
+    ) -> np.ndarray:
+        """Vectorized ``u_r = -log W_r`` over a sequence of :class:`PathStatSums`."""
+        n = len(sums_batch)
+        if n == 0:
+            return np.zeros(0, dtype=np.float64)
+        eps = np.fromiter((s.eps_quadratic for s in sums_batch), dtype=np.float64, count=n)
+        lin = np.fromiter((s.linear for s in sums_batch), dtype=np.float64, count=n)
+        quad = np.fromiter((s.quadratic for s in sums_batch), dtype=np.float64, count=n)
+        dof = np.fromiter((s.noise_dof for s in sums_batch), dtype=np.float64, count=n)
+        return -joint_tempering_log_weight_from_sums_batch(
+            eps,
+            lin,
+            quad,
+            dof,
+            score_scale=float(self.score_scale),
+            noise_scale=float(self.noise_scale),
+        )
+
+    def _surrogate_energies_from_sum_tensors(
+        self,
+        eps_quadratic: torch.Tensor,
+        linear: torch.Tensor,
+        quadratic: torch.Tensor,
+        noise_dof: torch.Tensor,
+    ) -> torch.Tensor:
+        """On-device ``u_r = -log W_r`` from stacked ``(N,)`` path-sum tensors."""
+        c = float(self.noise_scale)
+        if abs(c - 1.0) < 1e-15:
+            s = float(self.score_scale) - 1.0
+            if abs(s) < 1e-15:
+                return torch.zeros_like(linear, dtype=torch.float64)
+            lin64 = linear.to(dtype=torch.float64)
+            quad64 = quadratic.to(dtype=torch.float64)
+            return -(-s * lin64 + 0.5 * s * s * quad64)
+        device = eps_quadratic.device
+        gamma_t = torch.as_tensor(float(self.score_scale), dtype=torch.float64, device=device)
+        c_t = torch.as_tensor(c, dtype=torch.float64, device=device)
+        return -joint_tempering_log_weight_from_sum_tensors(
+            eps_quadratic,
+            linear,
+            quadratic,
+            noise_dof,
+            score_scale=gamma_t,
+            noise_scale=c_t,
+        )
+
     def compute_acceptance_factor_from_path_sums_batch(
         self,
         cv_old_batch: torch.Tensor,
@@ -129,14 +185,64 @@ class CompositeOpesBias(EnhancedSamplingBias):
         if not self._multithermal_ready():
             return f_k
         assert self.multithermal is not None
-        factors = [
-            self.multithermal.compute_acceptance_factor(
-                self.surrogate_energy(sums_old),
-                self.surrogate_energy(sums_new),
-            )
-            for sums_old, sums_new in zip(sums_old_batch, sums_new_batch, strict=True)
-        ]
-        return f_k * torch.stack(factors)
+        u_old = torch.as_tensor(
+            self.surrogate_energies_from_sums(sums_old_batch),
+            dtype=self.multithermal.dtype,
+            device=self.multithermal.device,
+        )
+        u_new = torch.as_tensor(
+            self.surrogate_energies_from_sums(sums_new_batch),
+            dtype=self.multithermal.dtype,
+            device=self.multithermal.device,
+        )
+        mt_factors = self.multithermal.compute_acceptance_factor_batch(u_old, u_new)
+        return f_k * mt_factors.to(device=f_k.device, dtype=f_k.dtype)
+
+    def compute_acceptance_factor_from_sum_tensors(
+        self,
+        cv_old_batch: torch.Tensor,
+        cv_new_batch: torch.Tensor,
+        eps_old: torch.Tensor,
+        lin_old: torch.Tensor,
+        quad_old: torch.Tensor,
+        dof_old: torch.Tensor,
+        eps_new: torch.Tensor,
+        lin_new: torch.Tensor,
+        quad_new: torch.Tensor,
+        dof_new: torch.Tensor,
+    ) -> torch.Tensor:
+        """Zero-sync on-device batched Metropolis acceptance factors."""
+        ndim = self.main_ndim
+        f_k = self.kernel.compute_acceptance_factor_batch(
+            cv_old_batch[..., :ndim],
+            cv_new_batch[..., :ndim],
+        )
+        if not self._multithermal_ready():
+            return f_k
+        assert self.multithermal is not None
+        u_old = self._surrogate_energies_from_sum_tensors(eps_old, lin_old, quad_old, dof_old)
+        u_new = self._surrogate_energies_from_sum_tensors(eps_new, lin_new, quad_new, dof_new)
+        mt_factors = self.multithermal.compute_acceptance_factor_batch(u_old, u_new)
+        return f_k * mt_factors.to(device=f_k.device, dtype=f_k.dtype)
+
+    def evaluate_batch_from_sum_tensors(
+        self,
+        cv: torch.Tensor,
+        eps_quadratic: torch.Tensor,
+        linear: torch.Tensor,
+        quadratic: torch.Tensor,
+        noise_dof: torch.Tensor,
+    ) -> torch.Tensor:
+        """Zero-sync on-device ``V_kernel(cv) + V_mt(-log W)`` for ``(N,)`` rows."""
+        total = self.kernel.evaluate_batch(cv[..., : self.main_ndim]).to(dtype=torch.float64)
+        if not self._multithermal_ready():
+            return total
+        assert self.multithermal is not None
+        u = self._surrogate_energies_from_sum_tensors(
+            eps_quadratic, linear, quadratic, noise_dof,
+        )
+        v_mt = self.multithermal.evaluate_batch(u).to(device=total.device, dtype=total.dtype)
+        return total + v_mt
 
     def evaluate(self, cv: CVValue, *, sums: PathStatSums | None = None) -> float:
         cv_k = _leading_cv(cv, self.main_ndim)

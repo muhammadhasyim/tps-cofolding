@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from tps_cofolding.campaign.replicas import (
     ReplicaExchangeConfig,
@@ -17,7 +18,20 @@ from tps_cofolding.enhanced.opes.scaled_explore import ScaledExploreBias
 from tps_cofolding.enhanced.from_campaign import build_bias_from_config
 from tps_cofolding.enhanced.base import SliceCVBias
 
+if TYPE_CHECKING:
+    from tps_cofolding.campaign.config import CampaignConfig
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class CampaignBiasStacks:
+    """Per-slot explore and auxiliary bias stacks built for a campaign."""
+
+    explore_bias: Any | None
+    explore_biases: list[Any] | None
+    auxiliary_biases_list: list[tuple[Any, ...]] | None
+    shared_explore: bool
 
 
 def _collect_torch_opes_biases(bias: Any) -> list[Any]:
@@ -502,3 +516,169 @@ def validate_exchange_cadence(
 
 
 validate_oneopes_cadence = validate_exchange_cadence  # old name, kept for the tests
+
+
+def build_campaign_bias_stacks(
+    cfg: CampaignConfig,
+    *,
+    aux_names: Sequence[str],
+    device: str,
+    work_dir: Path,
+    mpi_comm: Any | None,
+    n_walkers: int,
+) -> CampaignBiasStacks:
+    """Build per-slot explore and auxiliary bias stacks for a parsed ``CampaignConfig``."""
+    from tps_cofolding.campaign.schema import (
+        mw_layout_summary,
+        resolve_aux_cv_indices,
+        score_tempering_uses_local_explore,
+    )
+    from tps_cofolding.io.cv_dump import stored_replica0_cv_names
+
+    replica_cfg = cfg.replicas
+    bias_cfg = cfg.bias
+    method = cfg.method
+    mw_mode = method.mw_mode
+    explore_cfg = method.explore_cfg
+    explore_params = method.explore_params
+    aux_cvs = method.aux_cvs
+    dump_cvs = cfg.study.fes.dump_cvs
+    shared_explore = False
+    explore_bias: Any | None = None
+
+    if method.composite_score_pt:
+        stored_names = stored_replica0_cv_names(
+            bias_cfg.cvs,
+            aux_names,
+            dump_cvs,
+        )
+        aux_cv_indices = (
+            resolve_aux_cv_indices(aux_cvs, stored_names) if aux_cvs else ()
+        )
+        aux_sigma_raw = explore_params.get("aux_sigma", (0.08, 0.25, 0.10))
+        explore_biases, auxiliary_biases_list = _build_composite_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+            aux_cvs=aux_cvs,
+            aux_barrier=float(explore_params.get("aux_barrier", 3.0)),
+            aux_sigma=aux_sigma_raw,
+            aux_cv_indices=aux_cv_indices,
+        )
+        logger.info(
+            "composite OPES stacks: local explore + progressive expanded; %s",
+            mw_layout_summary(replica_cfg) if mw_mode else f"{len(explore_biases)} replicas",
+        )
+        if aux_cvs:
+            logger.info(
+                "composite MultiCV: aux_cvs=%s indices=%s barrier=%s",
+                list(aux_cvs),
+                list(aux_cv_indices),
+                float(explore_params.get("aux_barrier", 3.0)),
+            )
+    elif mw_mode:
+        explore_biases, auxiliary_biases_list = _build_mw_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+        )
+        logger.info(
+            "%s; reweight with explore_bias_kbt + rescorable joint path weight",
+            mw_layout_summary(replica_cfg),
+        )
+    elif method.score_tempering:
+        use_local = score_tempering_uses_local_explore(
+            aux_cvs=aux_cvs,
+            explore_params={"local_explore": method.local_explore},
+        )
+        if use_local:
+            explore_biases, auxiliary_biases_list = _build_torch_per_replica_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                explore_params=explore_params,
+                aux_cvs=aux_cvs,
+                explore_mode="oneopes_multicv" if aux_cvs else "oneopes",
+                device=device,
+                work_dir=work_dir,
+                mpi_comm=mpi_comm,
+            )
+            logger.info(
+                "Score tempering (reverse-SDE): local Explore per replica "
+                "score_scale ladder=%s aux_cvs=%s; "
+                "reweight with explore_bias_kbt + rescorable path weight",
+                [float(r.score_scale) for r in replica_cfg.replicas],
+                list(aux_cvs),
+            )
+        else:
+            explore_biases, auxiliary_biases_list = _build_score_tempering_stacks(
+                replica_cfg,
+                explore_cfg=explore_cfg,
+                device=device,
+                work_dir=work_dir,
+                mpi_comm=mpi_comm,
+                n_walkers_per_replica=int(n_walkers),
+            )
+            logger.info(
+                "Score tempering (reverse-SDE): per-replica score_scale ladder=%s; "
+                "reweight with explore_bias_kbt + rescorable path weight",
+                [float(r.score_scale) for r in replica_cfg.replicas],
+            )
+    elif method.noise_tempering:
+        explore_biases, auxiliary_biases_list = _build_noise_tempering_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+        )
+        logger.info(
+            "Noise tempering (EDM): per-replica noise_scale ladder=%s; "
+            "reweight with explore_bias_kbt + log_path_weight",
+            [float(r.noise_scale) for r in replica_cfg.replicas],
+        )
+    elif method.joint_tempering or method.path_tempering:
+        explore_biases, auxiliary_biases_list = _build_shared_explore_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+        )
+        logger.info(
+            "%s: per-replica (gamma, c) ladder=%s; reweight with "
+            "explore_bias_kbt + rescorable joint path weight",
+            replica_cfg.preset or replica_cfg.mode,
+            [r.tempering_params for r in replica_cfg.replicas],
+        )
+    elif method.cv_tempering:
+        explore_biases, auxiliary_biases_list = _build_cv_tempering_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+        )
+    else:
+        explore_biases, auxiliary_biases_list = _build_torch_per_replica_stacks(
+            replica_cfg,
+            explore_cfg=explore_cfg,
+            explore_params=explore_params,
+            aux_cvs=aux_cvs,
+            explore_mode=method.explore_mode if aux_cvs else "oneopes",
+            device=device,
+            work_dir=work_dir,
+            mpi_comm=mpi_comm,
+        )
+        if shared_explore and explore_biases:
+            explore_bias = explore_biases[0]
+
+    return CampaignBiasStacks(
+        explore_bias=explore_bias,
+        explore_biases=explore_biases,
+        auxiliary_biases_list=auxiliary_biases_list,
+        shared_explore=shared_explore,
+    )

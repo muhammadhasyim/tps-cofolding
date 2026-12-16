@@ -1,4 +1,8 @@
-"""Batched generation of paths and suffixes, in chunks, with the scales of each replica."""
+"""Chunked cross-replica generation of initial paths and shooting suffixes.
+
+Paper: Eq. (1) [eq:main-generator], Eq. (4) [eq:main-seed], Eq. (7) [eq:main-proposal];
+SI Alg. S1 [alg:iid-sampling].
+"""
 
 from __future__ import annotations
 
@@ -41,7 +45,10 @@ def _seed_initial_paths(
     *,
     n_walkers_per_replica: int,
 ) -> tuple[TPSPath, ...]:
-    """Generate one initial path per slot, batching when eligible."""
+    """Generate one initial denoising path per slot under reference measure mu_0.
+
+    Paper: Eq. (4) [eq:main-seed]; SI Alg. S1 [alg:iid-sampling].
+    """
     W = int(n_walkers_per_replica)
     n_replicas = len(configs)
     if _can_batch_initial_seeding(configs, n_walkers_per_replica=W):
@@ -247,7 +254,9 @@ def _generate_suffix_local(
     step_eps_override: Sequence[torch.Tensor] | None = None,
     replay: dict[str, Any] | None = None,
 ) -> TPSPath:
-    """Chunked ``generate_suffix`` without distributed wrappers.
+    """Chunked ``generate_suffix`` over ``x_k`` (``[R, N_atom, 3]``) from ``start_step``.
+
+    Paper: Eq. (1) [eq:main-generator], Eq. (7) [eq:main-proposal].
 
     ``replay`` holds Algorithm 18 replay inputs (``step_aug_override``,
     ``prefix_velocity``) batched like ``x_k``; they are sliced per chunk.

@@ -1,4 +1,6 @@
-"""The walk of the walkers, measured: first-passage times, occupation numbers, memory.
+"""Empirical first-passage times tau_b, occupation variances, and walk memory diagnostics.
+
+Paper: Eq. (24) [eq:main-error-iid].
 
 The error of an estimated landscape is a fluctuation of occupation numbers. For a stationary walk with the
 distribution ``pi`` over bins, the number of visits ``n_b`` to bin ``b`` in ``t`` rounds obeys
@@ -276,7 +278,9 @@ def error_from_walk(
     error: Sequence[float | None],
     settings: WalkSettings = WalkSettings(),
 ) -> dict[str, Any]:
-    """The error a walk gives at the rounds of a cell's error curve, measured and from its first-passage times.
+    """Compare empirical and first-passage landscape error ``eps(t) ~ (A_2 / N)^{1/2}`` across rounds.
+
+    Paper: Eq. (24) [eq:main-error-iid].
 
     ``rounds``, ``x`` and ``error`` are the scoring rounds of the cell, the compute and the measured error there
     (:class:`~tps_cofolding.analysis.accuracy.CellScores`). ``A_2`` is measured once, on the record without its

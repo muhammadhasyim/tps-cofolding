@@ -1,4 +1,8 @@
-"""Swap acceptance: path-weight part and bias part."""
+"""Hamiltonian replica-exchange acceptance ratios combining CV biases and path weights.
+
+Paper: Eqs. (16)-(18) [eq:main-replica-target, eq:main-swap-ratio, eq:main-swap];
+SI Alg. S6 [alg:replica-exchange].
+"""
 
 from __future__ import annotations
 
@@ -8,9 +12,13 @@ from collections.abc import Callable, Sequence
 from typing import Any
 import torch
 
-from tps_cofolding.tps.path import TPSPath
+from tps_cofolding.tps.path import (
+    TPSPath,
+    _path_stat_sum_vectors_from_paths,
+    _path_stat_sums,
+    _path_stat_sums_batch,
+)
 from tps_cofolding.cvs.batch import _cv_batch
-from tps_cofolding.tps.path import _path_stat_sums
 from tps_cofolding.enhanced.base import CVValue, EnhancedSamplingBias
 from tps_cofolding.enhanced.unwrap import as_composite_bias, as_expanded_score_pt_bias
 from tps_cofolding.enhanced.tempering.distribution import drift_shift_scale
@@ -22,7 +30,13 @@ from tps_cofolding.enhanced.opes.scaled_explore import (
     _notify_explore_walker_discontinuity,
     _unwrap_explore,
 )
-from tps_cofolding.enhanced.unwrap import _bias_energy, _bias_uses_full_cv, _bias_value_tensor, _leading_cv_for_bias
+from tps_cofolding.enhanced.unwrap import (
+    _bias_energy,
+    _bias_uses_full_cv,
+    _bias_value_tensor,
+    _has_static_funnel_walls,
+    _leading_cv_for_bias,
+)
 from tps_cofolding.tps.state import ReplicaState, _exchange_terminal, _replica_bias_stack, _replica_path_device
 
 __all__ = [
@@ -61,12 +75,13 @@ def _assert_tempering_swap_stats(left: "ReplicaState", right: "ReplicaState") ->
 
 
 def _tempering_swap_log_path(left: "ReplicaState", right: "ReplicaState") -> float:
-    """``W_i(X_i) + W_j(X_j) - W_i(X_j) - W_j(X_i)`` across two joint replicas.
+    """Path-weight swap cross-difference ``Delta l_{ij} = l_i(Omega_i) + l_j(Omega_j) - l_i(Omega_j) - l_j(Omega_i)``.
+
+    Paper: Eqs. (17)-(18) [eq:main-swap-ratio, eq:main-swap]; SI Alg. S6 [alg:replica-exchange].
 
     Valid across differing ``c`` because ``attempt_replica_swap`` exchanges whole
-    :class:`TPSPath` objects, i.e. the extended state ``(X, eta)``, so each
-    weight is a rescoring of a frozen noise realisation rather than a change of
-    variables through the Heun map.
+    :class:`TPSPath` objects (the extended input state), so each weight rescores
+    a frozen noise realisation without any Jacobian through the denoising map.
     """
     gi, ci = left.config.tempering_params
     gj, cj = right.config.tempering_params
@@ -221,7 +236,11 @@ def attempt_replica_swap(
     path_density_fn: Callable[..., float] | None = None,
     terminal_reshoot_dgamma: float | None = None,
 ) -> tuple[bool, float]:
-    """Metropolis swap under the isothermal exchange of Rizzi et al. (2023), Eq. 3, with the path-weight term."""
+    """Metropolis swap ``a_{ij} = min(1, exp(Delta V_{ij} + Delta l_{ij}))`` on a replica pair.
+
+    Paper: Eqs. (16)-(18) [eq:main-replica-target, eq:main-swap-ratio, eq:main-swap];
+    SI Alg. S6 [alg:replica-exchange].
+    """
     rng = rng or random.Random()
     kbt_left = float(left.config.kbt)
     kbt_right = float(right.config.kbt)
@@ -295,26 +314,17 @@ def _path_stat_sum_vectors(
     replicas: Sequence[ReplicaState],
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Stack path ``(E, L, Q, D)`` sums as ``(R,)`` tensors on the path device."""
-    device = _replica_path_device(replicas)
-    if not replicas:
-        empty = torch.zeros(0, dtype=torch.float64, device=device)
-        return empty, empty, empty, empty
-    rows: list[torch.Tensor] = []
-    for replica in replicas:
-        sums = replica.path.stat_sum_tensors()
-        if sums is None:
-            rows.append(torch.zeros(4, dtype=torch.float64, device=device))
-        else:
-            rows.append(torch.stack(list(sums)))
-    stacked = torch.stack(rows, dim=0)
-    return stacked[:, 0], stacked[:, 1], stacked[:, 2], stacked[:, 3]
+    return _path_stat_sum_vectors_from_paths(
+        [rep.path for rep in replicas],
+        device=_replica_path_device(replicas),
+    )
 
 
 def _tempering_swap_log_accepts(
     replicas: Sequence[ReplicaState],
     pairs: Sequence[tuple[int, int]],
 ) -> torch.Tensor:
-    """``Δlog W`` for each proposed pair from stacked ``(E, L, Q, D)``."""
+    """Batched ``Delta l_{ij}`` (``[P]``) for proposed pairs from stacked ``(E, L, Q, D)`` (Paper Eq. 18)."""
     device = _replica_path_device(replicas)
     if not pairs:
         return torch.zeros(0, dtype=torch.float64, device=device)
@@ -396,7 +406,7 @@ def _bias_swap_log_accepts(
     leading_ndim: int | None = None,
     aux_cv_names: tuple[str, ...] = (),
 ) -> torch.Tensor:
-    """Bias term (Rizzi et al. 2023, Eq. 3) for each proposed pair from one CV batch."""
+    """Batched bias swap difference ``Delta V_{ij}`` (``[P]``) from one CV evaluation pass (Paper Eq. 18)."""
     device = _replica_path_device(replicas)
     if not pairs:
         return torch.zeros(0, dtype=torch.float64, device=device)
@@ -473,12 +483,92 @@ def _bias_swap_log_accepts(
         is not None
         for rep in replicas
     ):
+        has_aux = any(rep.auxiliary_biases for rep in replicas)
+        has_expanded_pt_or_walls = any(
+            (
+                as_expanded_score_pt_bias(b) is not None
+                or _has_static_funnel_walls(b)
+            )
+            for rep in replicas
+            if (b := (explore_bias if explore_bias is not None else rep.explore_bias)) is not None
+        )
+        if not has_aux and evaluate_fn is None and not has_expanded_pt_or_walls:
+            eps_v, lin_v, quad_v, dof_v = _path_stat_sum_vectors(replicas)
+            n_pairs = len(pairs)
+            u_ll = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_lr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_rl = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            u_rr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+            targets = (u_ll, u_lr, u_rl, u_rr)
+            req_buckets: dict[int, tuple[Any, list[tuple[int, int, int, float]]]] = {}
+            for p_idx, (a, b) in enumerate(pairs):
+                lb = explore_bias if explore_bias is not None else replicas[a].explore_bias
+                rb = explore_bias if explore_bias is not None else replicas[b].explore_bias
+                l_in = _unwrap_explore(lb)
+                r_in = _unwrap_explore(rb)
+                if l_in is not None:
+                    ls = _explore_scale(lb)
+                    req_buckets.setdefault(id(l_in), (l_in, []))[1].extend(
+                        ((0, p_idx, int(a), ls), (1, p_idx, int(b), ls)),
+                    )
+                if r_in is not None:
+                    rs = _explore_scale(rb)
+                    req_buckets.setdefault(id(r_in), (r_in, []))[1].extend(
+                        ((2, p_idx, int(a), rs), (3, p_idx, int(b), rs)),
+                    )
+            for inner_obj, reqs in req_buckets.values():
+                slot_idx = torch.tensor(
+                    [s for _, _, s, _ in reqs], dtype=torch.long, device=cvs_batch.device,
+                )
+                scales_t = torch.tensor(
+                    [sc for _, _, _, sc in reqs], dtype=torch.float64, device=cvs_batch.device,
+                )
+                comp = as_composite_bias(inner_obj)
+                if comp is not None:
+                    s_sum = slot_idx.to(device=eps_v.device)
+                    vals = (
+                        comp.evaluate_batch_from_sum_tensors(
+                            cvs_batch.index_select(0, slot_idx),
+                            eps_v.index_select(0, s_sum),
+                            lin_v.index_select(0, s_sum),
+                            quad_v.index_select(0, s_sum),
+                            dof_v.index_select(0, s_sum),
+                        ).to(device=cvs_batch.device, dtype=torch.float64)
+                        * scales_t
+                    )
+                else:
+                    vals = (
+                        _bias_value_tensor(
+                            inner_obj,
+                            cvs_batch.index_select(0, slot_idx),
+                            evaluate_fn=None,
+                            leading_ndim=leading_ndim,
+                        ).to(device=cvs_batch.device, dtype=torch.float64)
+                        * scales_t
+                    )
+                for t_idx in range(4):
+                    sel = [i for i, (ti, _, _, _) in enumerate(reqs) if ti == t_idx]
+                    if not sel:
+                        continue
+                    dst = torch.tensor(
+                        [reqs[i][1] for i in sel], dtype=torch.long, device=cvs_batch.device,
+                    )
+                    src = torch.tensor(sel, dtype=torch.long, device=cvs_batch.device)
+                    targets[t_idx].index_copy_(0, dst, vals.index_select(0, src))
+            kbt_c = torch.tensor(
+                [float(replicas[int(a)].config.kbt) for a, _ in pairs],
+                dtype=torch.float64,
+                device=cvs_batch.device,
+            )
+            return (-u_lr + u_ll - u_rl + u_rr) / kbt_c
+
+        all_sums = _path_stat_sums_batch([rep.path for rep in replicas])
         values: list[torch.Tensor] = []
         for a, b in pairs:
             left = replicas[a]
             right = replicas[b]
-            sums_l = _path_stat_sums(left.path)
-            sums_r = _path_stat_sums(right.path)
+            sums_l = all_sums[a]
+            sums_r = all_sums[b]
             u_ll = _as_bias_value_tensor(
                 _replica_total_bias_from_cv(
                     left, cvs_batch[a], evaluate_fn=evaluate_fn,
@@ -558,6 +648,56 @@ def _bias_swap_log_accepts(
             * (v[left_idx] - v[right_idx])
             / kbt
         )
+
+    if not has_aux and evaluate_fn is None:
+        n_pairs = len(pairs)
+        u_ll = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_lr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_rl = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        u_rr = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)
+        targets = (u_ll, u_lr, u_rl, u_rr)
+        req_buckets_plain: dict[int, tuple[Any, list[tuple[int, int, int, float]]]] = {}
+        for p_idx, (a, b) in enumerate(pairs):
+            lb = explore_bias if explore_bias is not None else replicas[a].explore_bias
+            rb = explore_bias if explore_bias is not None else replicas[b].explore_bias
+            l_in = _unwrap_explore(lb)
+            r_in = _unwrap_explore(rb)
+            if l_in is not None:
+                ls = _explore_scale(lb)
+                req_buckets_plain.setdefault(id(l_in), (l_in, []))[1].extend(
+                    ((0, p_idx, int(a), ls), (1, p_idx, int(b), ls)),
+                )
+            if r_in is not None:
+                rs = _explore_scale(rb)
+                req_buckets_plain.setdefault(id(r_in), (r_in, []))[1].extend(
+                    ((2, p_idx, int(a), rs), (3, p_idx, int(b), rs)),
+                )
+        for inner_obj, reqs in req_buckets_plain.values():
+            slot_idx = torch.tensor(
+                [s for _, _, s, _ in reqs], dtype=torch.long, device=cvs_batch.device,
+            )
+            scales_t = torch.tensor(
+                [sc for _, _, _, sc in reqs], dtype=torch.float64, device=cvs_batch.device,
+            )
+            vals = (
+                _bias_value_tensor(
+                    inner_obj,
+                    cvs_batch.index_select(0, slot_idx),
+                    evaluate_fn=None,
+                    leading_ndim=leading_ndim,
+                ).to(device=cvs_batch.device, dtype=torch.float64)
+                * scales_t
+            )
+            for t_idx in range(4):
+                sel = [i for i, (ti, _, _, _) in enumerate(reqs) if ti == t_idx]
+                if not sel:
+                    continue
+                dst = torch.tensor(
+                    [reqs[i][1] for i in sel], dtype=torch.long, device=cvs_batch.device,
+                )
+                src = torch.tensor(sel, dtype=torch.long, device=cvs_batch.device)
+                targets[t_idx].index_copy_(0, dst, vals.index_select(0, src))
+        return (-u_lr + u_ll - u_rl + u_rr) / kbt
 
     values: list[torch.Tensor] = []
     for a, b in pairs:
