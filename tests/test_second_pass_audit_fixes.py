@@ -526,3 +526,72 @@ def test_adiabatic_mapping_and_analysis_edge_guards() -> None:
     r180 = np.diag([1.0, -1.0, -1.0])
     ang180, ax180, pt180 = screw_axis(r180, np.zeros(3), np.zeros(3))
     assert ang180 == pytest.approx(180.0) and np.isfinite(ax180).all() and np.isfinite(pt180).all()
+
+
+def test_identity_augmentation_core_keeps_identity_frames_under_pcn_default() -> None:
+    from tps_cofolding.backends.toy import build_double_well
+    from tps_cofolding.tps.shoot_index import ShootIndexConfig
+    from tps_cofolding.tps.single_walker import tps_step
+
+    toy = build_double_well({"rollout": {"n_sde_steps": 12}})
+    torch.manual_seed(19)
+    p0 = toy.kernel.generate_path(batch_size=1)
+    p1 = toy.kernel.generate_path(batch_size=1)
+
+    # 1. Ragged independent-k batched pCN with default PCNConfig (augmentation="pcn").
+    reps_indep = [
+        ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=1.0), path=p0),
+        ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=0.9), path=p1),
+    ]
+    st_indep = _make_run_state(reps_indep)
+    _pcn_replicas_cross_batched(
+        st_indep,
+        mc_step=1,
+        kernel=toy.kernel,
+        cv_fn=toy.cv_fn,
+        rng=random.Random(7),
+        leading_ndim=2,
+        shoot_index_config=ShootIndexConfig(mode="uniform", independent_shoot_index=True),
+        pcn_config=PCNConfig(rho=0.8, augmentation="pcn"),
+    )
+    eye = torch.eye(3, dtype=p0.step_rot.dtype).view(1, 1, 3, 3).expand(12, 1, 3, 3)  # type: ignore[union-attr]
+    for rep in st_indep.replicas:
+        assert rep.path.step_rot is not None and rep.path.step_trans is not None
+        assert torch.equal(rep.path.step_rot, eye)
+        assert torch.count_nonzero(rep.path.step_trans) == 0
+        assert rep.path.step_quat is None
+
+    # 2. Shared-k batched pCN and single-walker tps_step with augmentation="pcn".
+    reps_shared = [
+        ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=1.0), path=p0),
+        ReplicaState(config=ReplicaConfig(kbt=2.5, score_scale=0.9), path=p1),
+    ]
+    st_shared = _make_run_state(reps_shared)
+    _pcn_replicas_cross_batched(
+        st_shared,
+        mc_step=1,
+        kernel=toy.kernel,
+        cv_fn=toy.cv_fn,
+        rng=random.Random(8),
+        leading_ndim=2,
+        shoot_index_config=ShootIndexConfig(mode="uniform", independent_shoot_index=False),
+        pcn_config=PCNConfig(rho=0.8, augmentation="pcn"),
+    )
+    for rep in st_shared.replicas:
+        assert torch.equal(rep.path.step_rot, eye)  # type: ignore[arg-type]
+        assert torch.count_nonzero(rep.path.step_trans) == 0  # type: ignore[arg-type]
+
+    step_res = tps_step(
+        toy.kernel,
+        p0,
+        None,
+        toy.cv_fn,
+        mc_step=1,
+        rng=random.Random(9),
+        pcn=True,
+        pcn_config=PCNConfig(rho=0.8, augmentation="pcn"),
+        shoot_index=3,
+    )
+    next_path = step_res[0]
+    assert torch.equal(next_path.step_rot, eye)  # type: ignore[arg-type]
+    assert torch.count_nonzero(next_path.step_trans) == 0  # type: ignore[arg-type]

@@ -35,7 +35,8 @@ over domain I of the apo crystal in grey. More examples are under
 A co-folding model generates a structure by integrating a stochastic sampler (Algorithm 18 of AlphaFold 3) from
 Gaussian noise. The structure is a deterministic function of the sampler inputs, namely the initial noise, the noise
 injected at every step and the random frame of every step. A shooting move keeps a generated path up to a chosen
-step, partly refreshes the noise after that step and regenerates the rest of the path. The move leaves the
+step, partly refreshes the sampler inputs from that step on (the step noise and frames, and the initial noise when
+shooting from step 0) and regenerates the rest of the path. The move leaves the
 distribution of the sampler inputs unchanged, so an unbiased chain samples the model's own distribution, and a bias
 on collective variables of the final structure drives the chain into regions of low probability under the model.
 Five methods share one round loop.

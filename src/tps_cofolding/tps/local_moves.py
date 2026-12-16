@@ -434,6 +434,7 @@ def _ragged_pcn_overrides(
     aug_mode: str,
     rng: random.Random,
     atom_mask: torch.Tensor | None = None,
+    identity_augmentation: bool = False,
 ) -> Any:
     """Contiguous L2-cache-friendly GPU pCN overrides for independent ``start_steps``.
 
@@ -483,7 +484,7 @@ def _ragged_pcn_overrides(
     q_col0 = q_mat[:, 0].detach().cpu().tolist()
     uniform_q_across_walkers = bool((q_mat == q_mat[:, :1]).all().item())
 
-    has_stored_aug = all(
+    has_stored_aug = not identity_augmentation and all(
         rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas
     )
     rho_f = float(cfg.rho)
@@ -646,7 +647,7 @@ def _ragged_prefix_velocities(
 ) -> list[torch.Tensor | None] | None:
     """Batched extraction of ``u_{k_r - 1}`` for walkers with ``0 < k_r < L``."""
     from tps_cofolding.diffusion.segment import af3_gate_value
-    from tps_cofolding.tps.replay import _velocity_needed, af3_core_of, af3_replay_for_path
+    from tps_cofolding.tps.replay import _velocity_needed, af3_core_of
 
     core = af3_core_of(kernel)
     if core is None or not replicas:
@@ -695,18 +696,14 @@ def _ragged_prefix_velocities(
                 out[global_i] = u_all[local_i : local_i + 1]
             return out
 
+    from tps_cofolding.diffusion.segment import af3_prefix_velocity, record_only
+
     out_fb: list[torch.Tensor | None] = [None] * len(replicas)
     for idx in pos_ids:
         rep = replicas[idx]
-        rep_replay = af3_replay_for_path(
-            kernel,
-            rep.path,
-            int(start_steps[idx]),
-            score_scale=float(rep.config.tempering_params[0]),
-            noise_scale=float(rep.config.tempering_params[1]),
-            keep_augmentation=False,
-        )
-        out_fb[idx] = rep_replay.get("prefix_velocity")
+        g_i, c_i = float(rep.config.tempering_params[0]), float(rep.config.tempering_params[1])
+        strict = rep.path.step_tilt_dir is not None or record_only(core, c_i, g_i)
+        out_fb[idx] = af3_prefix_velocity(core, rep.path, int(start_steps[idx]), strict=strict)
     return out_fb
 
 
@@ -796,6 +793,8 @@ def _pcn_replicas_cross_batched(
                 x_starts[global_i] = x0_refreshed[local_i : local_i + 1]
         score_scale = score_scale.to(device=x_starts[0].device)
         noise_scale = noise_scale.to(device=x_starts[0].device)
+        from tps_cofolding.tps.replay import af3_core_uses_identity_augmentation
+
         packed_overrides = _ragged_pcn_overrides(
             replicas,
             start_steps=k_list,
@@ -803,6 +802,7 @@ def _pcn_replicas_cross_batched(
             aug_mode=aug_mode,
             rng=rng,
             atom_mask=_core_atom_mask(kernel, device=x_starts[0].device, dtype=x_starts[0].dtype),
+            identity_augmentation=af3_core_uses_identity_augmentation(kernel),
         )
         prefix_vels = _ragged_prefix_velocities(
             kernel,
@@ -1123,9 +1123,13 @@ def _shoot_replicas_cross_batched(
         x_k = x_starts[0]
         score_scale = score_scale.to(device=x_k.device)
         noise_scale = noise_scale.to(device=x_k.device)
+        from tps_cofolding.tps.replay import af3_core_uses_identity_augmentation
+
         aug_overrides: list[list[Any] | None] | None = None
-        if shoot_aug_mode == AUGMENTATION_KEEP and all(
-            rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas
+        if (
+            shoot_aug_mode == AUGMENTATION_KEEP
+            and not af3_core_uses_identity_augmentation(kernel)
+            and all(rep.path.step_rot is not None and not rep.path.step_aug_identity for rep in replicas)
         ):
             aug_overrides = [
                 [

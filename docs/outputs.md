@@ -111,7 +111,7 @@ and similar), `compatibility_fingerprint` (SHA-256 of `compatibility`), and `fil
 | Key | Contents |
 |---|---|
 | `schema_version`, `completed_round`, `exchange_round` | integers (schema 2) |
-| `replicas` | one dict per walker slot: `config` (`kbt`, `bias_scale`, `score_scale`, `noise_scale`, `beta_scale`, `temperature_scale`, `tempering_mode`, `multithermal_temp_max`, `n_walkers`), the current path (`trajectory` float32 `(S+1, 1, N, 3)`, `sigmas` `(S+1,)`, per-step tensors `step_*` of length `S`: noise, rotations, translations and the path sums), `cv_committed`, `group_idx` (the replica), `walker_idx` |
+| `replicas` | one dict per walker slot: `config` (`kbt`, `bias_scale`, `score_scale`, `noise_scale`, `beta_scale`, `temperature_scale`, `tempering_mode`, `multithermal_temp_max`, `n_walkers`), the current path (`trajectory` float32 `(S+1, 1, N, 3)`, `sigmas` `(S+1,)`, per-step tensors `step_*` of length `S`: noise, quaternion draws, rotations, translations and the path sums), `cv_committed`, `group_idx` (the replica), `walker_idx` |
 | `replica0_terminals` | list of float32 `(N, 3)` tensors, one per replica-0 sample |
 | `replica0_samples`, `all_replica_samples` | lists of dicts, one per sample: `mc_step` (round), `cv`, `explore_bias_kbt`, `log_path_weight`, `replica_score_scale`, `tempering_mode`, the four `path_*` sums, and when recorded `walker_idx`, `replica_idx`, `clash_count`, `mean_plddt`, `ligand_iptm`, `multithermal_bias_kbt`, `kernel_bias_kbt`, `frozen_bias_kbt`, `frozen_total_bias_kbt` |
 | `progress` | counts of shooting moves and exchanges, accepted and attempted, in total and per replica |

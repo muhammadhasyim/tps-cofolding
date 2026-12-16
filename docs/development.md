@@ -20,7 +20,7 @@ The continuous integration (`.github/workflows/ci.yml`) runs on a CPU:
 
 - the golden runs and the test suite in the locked pixi environment;
 - the test suite, dry runs of shipped campaigns and a toy run with a resume in a pip installation from PyPI;
-- ruff on the package and `tools/check_public_tree.py`, which checks that no private path, account or host name
-  is in the tree.
+- ruff on the package and tests, and `tools/check_public_tree.py`, which checks that no private path, account or
+  host name is in the tree.
 
 Tests marked `slow` run the longer toy-model checks; tests marked `cuda` need a GPU.

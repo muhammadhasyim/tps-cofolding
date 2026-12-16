@@ -76,10 +76,12 @@ def test_a_selection_solves_over_the_replicas_it_holds():
 def test_cuts_of_a_ladder_and_the_effective_samples_below_each():
     assert replica_cuts(4) == [0, 1, 2, 3] and replica_cuts(1) == [0]
     assert replica_cuts(119) == [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 118]
-    log_w = np.log(np.array([1.0, 1.0, 1.0, 1.0, 4.0, 0.0]))  # the last sample carries no weight
+    with np.errstate(divide="ignore"):
+        log_w = np.log(np.array([1.0, 1.0, 1.0, 1.0, 4.0, 0.0]))  # the last sample carries no weight
+        zero_first = np.log(np.array([0.0, 1.0]))
     replica = np.array([0, 0, 1, 1, 2, 2])
     assert prefix_ess_fraction(log_w, replica, 4) == [1.0, 1.0, pytest.approx(0.64), pytest.approx(0.64)]
-    assert prefix_ess_fraction(np.log(np.array([0.0, 1.0])), np.array([0, 1]), 2) == [None, 1.0]
+    assert prefix_ess_fraction(zero_first, np.array([0, 1]), 2) == [None, 1.0]
 
 
 def test_how_much_of_a_selection_the_final_biases_do_not_describe(tmp_path):

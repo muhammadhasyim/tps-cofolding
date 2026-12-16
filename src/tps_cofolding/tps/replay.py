@@ -19,7 +19,7 @@ import torch
 
 from tps_cofolding.tps.path import TPSPath
 
-__all__ = ["af3_core_of", "af3_replay_for_path", "af3_replay_for_replicas", "slice_replay"]
+__all__ = ["af3_core_of", "af3_core_uses_identity_augmentation", "af3_replay_for_path", "af3_replay_for_replicas", "slice_replay"]
 
 
 def af3_core_of(kernel: Any) -> Any | None:
@@ -38,6 +38,17 @@ def af3_core_of(kernel: Any) -> Any | None:
     if getattr(core, "sampling_solver", None) in AF3_SOLVERS:
         return core
     return None
+
+
+def af3_core_uses_identity_augmentation(kernel: Any) -> bool:
+    """True when ``kernel`` wraps an Algorithm 18 core with ``augmentation == "identity"``."""
+    from tps_cofolding.diffusion.params import AUGMENTATION_IDENTITY
+
+    core = af3_core_of(kernel)
+    if core is None:
+        return False
+    params = getattr(core, "af3_params", None)
+    return getattr(params, "augmentation", None) == AUGMENTATION_IDENTITY
 
 
 def _velocity_needed(core: Any, score_scale: Any, noise_scale: Any) -> bool:
@@ -118,8 +129,10 @@ def af3_replay_for_replicas(
         else ("keep" if keep_augmentation else "redraw")
     )
     out: dict[str, Any] = {}
-    has_stored_aug = k < n_steps and all(
-        p.step_rot is not None and not p.step_aug_identity for p in paths
+    has_stored_aug = (
+        k < n_steps
+        and not af3_core_uses_identity_augmentation(kernel)
+        and all(p.step_rot is not None and not p.step_aug_identity for p in paths)
     )
     if has_stored_aug and aug_mode == "keep":
         out["step_aug_override"] = [

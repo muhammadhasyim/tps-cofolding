@@ -329,7 +329,7 @@ def test_tempered_replica_reweights_to_the_base_sampler() -> None:
 
 # ---- through the study driver ---------------------------------------------------------------------------------------
 
-RUNS = {"iid": (100, 11), "opes_metad": (150, 12), "composite_metad": (120, 13)}
+RUNS = {"iid": (100, 11), "opes_metad": (150, 12), "composite_metad": (150, 13)}
 
 
 @pytest.fixture(scope="module")
@@ -397,15 +397,15 @@ def test_opes_run_recovers_the_landscape_after_reweighting(driver_runs) -> None:
 
 @pytest.mark.slow
 def test_composite_run_recovers_the_landscape_after_reweighting(driver_runs) -> None:
-    """120 rounds of the composite method: five score-tempered replicas with exchange, OPES MetaD on each.
+    """150 rounds of the composite method: five score-tempered replicas with exchange, OPES MetaD on each.
 
-    The untempered replica (28 walkers, last 60 % of the rounds: 2,016 samples) is reweighted. Tolerances as for
+    The untempered replica (28 walkers, last 60 % of the rounds: 2,520 samples) is reweighted. Tolerances as for
     OPES, with 1.2 kT for the landscape (two trial runs gave 0.34 and 0.72).
     """
     folder, campaign, toy = driver_runs["composite_metad"]
     rec = _example_module().recovered(folder, campaign, toy)
     cell = rec["cell"]
-    assert cell.kind == "composite" and cell.n == 28 * 72
+    assert cell.kind == "composite" and cell.n == 28 * 90
     assert set(np.unique(cell.replica)) == {0}
     assert cell.ess > 300
     reference = rec["reference"].barrier_population()
