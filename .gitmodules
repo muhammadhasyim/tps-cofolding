@@ -56,6 +56,6 @@
 [submodule "third_party/torchmd-net"]
 	path = third_party/torchmd-net
 	url = https://github.com/torchmd/torchmd-net
-[submodule "talks/jobtalk_allostery"]
-	path = talks/jobtalk_allostery
+[submodule "talks/tps-cofolding-presentation"]
+	path = talks/tps-cofolding-presentation
 	url = https://github.com/muhammadhasyim/tps-cofolding-presentation.git
