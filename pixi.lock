@@ -6972,6 +6972,7 @@ packages:
   - rdkit>=2024.3.2 ; extra == 'structures'
   - biotite>=1.0 ; extra == 'structures'
   - biopython ; extra == 'structures'
+  - numba>=0.60 ; extra == 'structures'
   - openmm>=8.1 ; extra == 'forcefields'
   - openmmforcefields>=0.14 ; extra == 'forcefields'
   - openff-toolkit ; extra == 'forcefields'
