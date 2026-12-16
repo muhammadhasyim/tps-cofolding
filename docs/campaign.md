@@ -99,6 +99,8 @@ The other methods change `bias:` and `replicas:`. Independent generation sets `b
 | `system.boltz_compile` | Wraps the Boltz-2 denoiser call in `torch.compile`. | `false` | boolean |
 | `system.boltz_compile_mode` | `mode` argument of that `torch.compile` call; read only when `system.boltz_compile` is true. | `reduce-overhead` | a `torch.compile` mode |
 | `system.boltz_inference_dtype` | Autocast dtype of the denoiser on CUDA, the name of a `torch` dtype. | `float32` | shipped: `bfloat16`; `float16`, `float32` |
+| `system.boltz_method` | Optional experimental method conditioning passed to `Boltz2InferenceDataModule` (`override_method`). | none | any key of `boltz.data.const.method_types_ids` (such as `x-ray diffraction`, `electron microscopy`, `solution nmr`, `md`, `other`) |
+| `system.boltz_use_potentials` | Enables `BoltzSteeringParams` on the loaded Boltz-2 model instance (reverse-diffusion TPS rollouts remain unsteered so path-space reweighting stays exact). | `false` | boolean |
 | `system.use_msa_server` | Lets Boltz-2 preprocessing fetch alignments from the ColabFold server (network access needed). | `false` | boolean |
 | `system.recycling_steps` | Trunk recycling steps of Boltz-2; used only when `rollout.recycling_steps` is absent. | 1 | non-negative integer |
 | `system.toy` | Parameters of the analytic double well (`study.model_id: toy_double_well`). | `{}` | mapping |
@@ -148,6 +150,7 @@ The other methods change `bias:` and `replicas:`. Independent generation sets `b
 | `study.shoot_min_frac` | Lowest shooting index as a fraction of the path length. | 0.0 | 0 to 1 |
 | `study.move_schedule` | `composed`: every round takes one local move per walker and the exchange sweep runs every `replicas.exchange_interval` rounds. `mixture`: one move per round drawn from regeneration, shooting and exchange with exchange probability `study.exchange_prob`. | `composed` | `composed`, `mixture`; `none` requires `composed` |
 | `study.collect_replica0_interval` | Rounds between the collections of replica samples that the landscapes and CV dumps are built from. | 1 when the run has at most 10,000 rounds, else rounds/1000 | positive integer |
+| `study.sparse_confidence_interval` | Evaluate Boltz-2 confidence (`mean_plddt`, `ligand_iptm`) every this many collected replica-0 terminals (0 disables online confidence scoring). | 0 | integer >= 0 |
 | `study.opes_steer_lambda` | Accepted only with the inert value 0.0; no effect. Any other value is refused. | none | `0.0` |
 | `study.particle_gibbs_n` | Accepted only with the inert value 0; no effect. Any other value is refused. | none | `0` |
 | `study.cv_be_prob` | Accepted only with the inert value 0.0; no effect. Any other value is refused. | none | `0.0` |
@@ -332,6 +335,12 @@ These are the names in `bias.cvs`, `study.fes.cv_names`, `study.fes.dump_cvs`, `
 | `amaro_energy` | AMARO coarse-grained protein energy relative to the native structure (the raw model energy when no reference coordinates are loaded). | kJ/mol |
 | `amaro_force_sq` | Squared norm of the AMARO force. | (kJ/mol/Å)² |
 | `amaro_laplacian` | Hutchinson estimate of the Laplacian of the AMARO energy (`study.amaro.hutchinson_probes`). | kJ/mol/Å² |
+| `pocket_plddt`, `ligand_plddt`, `plddt`, `mean_plddt`, `complex_plddt`, `complex_iplddt` | Boltz-2 `ConfidenceModule` pLDDT aggregates (pocket heavy atoms, ligand heavy atoms, mean atom pLDDT, complex token pLDDT, interface-weighted complex pLDDT). | 0 to 1 |
+| `resolved_fraction` | Mean predicted resolved probability across active tokens or atoms from the 2-class Boltz-2 resolved head. | 0 to 1 |
+| `ptm`, `iptm`, `ligand_iptm`, `protein_iptm`, `confidence_score` | Boltz-2 predicted TM-score, interface TM-scores, and `0.8 * complex_plddt + 0.2 * iptm` (falling back to `ptm` for monomers). | 0 to 1 |
+| `complex_pde`, `complex_ipde` | Boltz-2 predicted distance error aggregates over complex and interface token pairs. | Å |
+| `boltz_affinity`, `boltz_binder_prob` | Pose-conditioned Boltz-2 `AffinityModule` (`boltz2_aff.ckpt`) `log10(IC50 / uM)` and binary binder probability (`study.affinity` configures `checkpoint`, `binder_chain`, `mw_correction`, `batch_size`). | `log10(uM)`; 0 to 1 |
+| `boltz_vdw_overlap`, `boltz_geom_violation` | Boltz-2 analytical inter-chain VdW overlap energy and sum of stereochemical/connection flat-bottom violation energies at `t = 0`. | potential units |
 
 The double-well model returns `well` and `spectator`, in this order, whatever names `bias.cvs` gives them.
 
@@ -365,7 +374,6 @@ The first place where the path exists wins. An input found nowhere raises an err
 | `rollout.integrator`, `system.integrator`, `study.integrator` | `euler`, `reverse_sde`, `reverse_sde_euler`, `euler_sde`, `stochastic_heun`, `heun_sde` | this release does not include the reverse-SDE Euler kernel or the stochastic Heun integrator |
 | `study.strict_layout` | present | this release does not check reference coordinates against an atom-layout file |
 | `study.holo_fallback_ensemble` | present | this release does not rebuild reference coordinates from a deposited structure |
-| `study.sparse_confidence_interval` | > 0 | this release does not include the confidence rescoring of collected structures |
 | `replicas.regrow_exchange` | present | this release does not include the guided regrow-exchange move |
 | `replicas.mode` or `replicas.preset` | `fdt_tempering`, `cv_umbrella` | this release does not include these ladders (`preset: noise` and `bias.method: restraint` cover them) |
 | `bias.params.oneopes_mode` | `multiple_walkers` | walker sharing is `replicas.configs[].n_walkers` with `replicas.bias_sharing` |
@@ -378,7 +386,6 @@ The first place where the path exists wins. An input found nowhere raises an err
 | `adjoint_sde.control_adapter` | `enabled: true` | this release contains no trained control adapter |
 | `study.model_id` (or `--model-id`) | anything but `boltz2`, `toy_double_well` | this release samples pretrained Boltz-2 and the analytic double well |
 | `system.benchmark` | `alanine`, `ala2`, `alanine_dipeptide` | this release does not include the alanine dipeptide benchmark |
-| CV `pocket_plddt` | named in any CV list | this release does not include the confidence rescoring it is computed with |
 | environment `WORLD_SIZE` | > 1 | this release does not include shooting spread over several ranks; run one process per campaign |
 
 ### Values and combinations the campaign checks refuse

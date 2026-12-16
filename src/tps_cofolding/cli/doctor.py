@@ -17,7 +17,9 @@ CORE_MODULES += (("pandas", "pandas"), ("matplotlib", "matplotlib"), ("opt_einsu
 #: optional parts: extra of the project -> (module, distribution) pairs it adds (as in pyproject.toml)
 EXTRAS = {
     "boltz2": (("boltz", "boltz"),),
-    "structures": (("gemmi", "gemmi"), ("rdkit", "rdkit"), ("biotite", "biotite"), ("Bio", "biopython")),
+    "structures": (
+        ("gemmi", "gemmi"), ("rdkit", "rdkit"), ("biotite", "biotite"), ("Bio", "biopython"), ("numba", "numba"),
+    ),
     "forcefields": (
         ("openmm", "openmm"), ("openmmforcefields", "openmmforcefields"), ("openff.toolkit", "openff-toolkit"),
         ("rdkit", "rdkit"), ("gemmi", "gemmi"),
@@ -104,7 +106,7 @@ def report() -> tuple[list[str], list[str]]:
     env = (os.environ.get(BOLTZ_CACHE_ENV) or "").strip()
     source = f"{BOLTZ_CACHE_ENV}={env}" if env else f"~/.boltz, Boltz's default; {BOLTZ_CACHE_ENV} is not set"
     lines.append(f"Boltz-2 weights are looked for in {cache}  ({source})")
-    for name in ("boltz2_conf.ckpt", "ccd.pkl", "mols"):
+    for name in ("boltz2_conf.ckpt", "boltz2_aff.ckpt", "ccd.pkl", "mols"):
         path = cache / name
         lines.append(f"  {name:<18} {'found' if path.exists() else 'absent (Boltz downloads it on the first run)'}")
     amaro = (os.environ.get("TPS_AMARO_CKPT") or "").strip()

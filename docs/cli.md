@@ -1,6 +1,6 @@
 # The command line
 
-`tps-cofolding` has four commands. `tps-cofolding COMMAND --help` prints the same options as below.
+`tps-cofolding` has five commands. `tps-cofolding COMMAND --help` prints the same options as below.
 
 ## `tps-cofolding run CAMPAIGN --output DIR --rounds N`
 
@@ -36,6 +36,9 @@ stop a Slurm job before its time limit.
 | `TPS_CROSS_REPLICA_SHOOT_BATCH` | walkers per model call (default 8); `--walkers-per-call` sets it |
 | `TPS_COMPILE_BATCH_PAD` | batch size the compiled denoiser is padded to (static shapes for CUDA graphs); `--walkers-per-call` sets it |
 | `TPS_COMPILE_BATCH_BUCKETS` | number of compiled batch sizes below the pad (default 4) |
+| `TPS_COMPILE_BATCH_BUCKET_SPACING` | spacing of compiled batch sizes up to the pad: `halving` (default) or `linear` |
+| `TPS_CONFIDENCE_AUTOCAST` | autocast dtype for the Boltz-2 confidence head: `bf16` (CUDA default when supported), `fp16` or `none` |
+| `TPS_POCKET_PLDDT_CONFIDENCE_CHUNK` | maximum poses per `ConfidenceModule` forward batch (default 8) |
 | `TPS_ASYNC_CHECKPOINT` | `1` writes checkpoints in a background thread |
 | `TPS_STREAM_PREFETCH` | `0` turns off the side-stream preparation of the next chunk of walkers (on by default with CUDA) |
 | `TPS_PHASE_TIMING`, `TPS_PHASE_TIMING_PATH` | `1` and a file: per-round timings of the phases of a round, as JSON lines |
@@ -60,6 +63,33 @@ Weights the stored samples of a run back to the unbiased model and computes the 
 | `--burnin X` | fraction of each replica's samples dropped, by round; default `study.fes.burnin_fraction` of the campaign, else 0.4 |
 | `--bins B` | bins per axis (default 88) |
 | `--root R` | as for `run` |
+
+## `tps-cofolding score SOURCE YAML`
+
+Scores a run folder (`tps_terminal_ensemble.npz`) or an explicit coordinate `.npz` archive with the Boltz-2
+confidence head (`boltz2_conf.ckpt`), and optionally with the pose-conditioned binding affinity head
+(`boltz2_aff.ckpt`), trunk distogram and `(s, z)` embeddings, pLDDT-annotated mmCIF exports, and analytical
+stereochemical and VdW overlap potentials.
+
+| Option | Meaning |
+|---|---|
+| `SOURCE` | a run folder containing `tps_terminal_ensemble.npz`, or a coordinate `.npz` file with `coords` |
+| `YAML` | the campaign YAML or a standalone Boltz-2 input YAML |
+| `--output`, `-o DIR` | output folder; default `SOURCE/boltz_scores` |
+| `--batch-size B` | poses per `ConfidenceModule` forward call (default 8) |
+| `--max-frames M` | cap total scored poses |
+| `--stride K` | subsample every `K`-th pose (default 1) |
+| `--full-pae`, `--full-pde` | store full pairwise PAE and PDE matrices in `confidence.npz` |
+| `--affinity` | evaluate pose-conditioned binding affinity (`log10(IC50 / uM)`, `pIC50`, `Delta G`, binder probability, and ensemble-reweighted affinity) using `boltz2_aff.ckpt` |
+| `--binder-chain C` | ligand chain ID or name for `--affinity` (auto-detected when omitted) |
+| `--affinity-mw-correction` | apply Boltz-2 molecular-weight linear calibration to `affinity_pred_value` |
+| `--affinity-checkpoint P` | explicit `boltz2_aff.ckpt` path; default `BOLTZ_CACHE/boltz2_aff.ckpt` |
+| `--distogram` | export decoded trunk distogram probabilities, expected token distances, and contact probabilities to `distogram.npz` |
+| `--embeddings` | export trunk `(s, z)` embeddings to `embeddings.npz` |
+| `--potentials` | evaluate Boltz-2 analytical VdW overlap and stereochemical geometry violation potentials to `potentials.npz` |
+| `--write-mmcif-top K` | write the top `K` poses ranked by `confidence_score` as pLDDT-annotated `.cif` files under `structures/` |
+| `--method M` | override Boltz-2 experimental method conditioning (for example `x-ray diffraction` or `md`) |
+| `--device D`, `--boltz-cache F`, `--root R` | as for `run` |
 
 ## `tps-cofolding fetch`
 

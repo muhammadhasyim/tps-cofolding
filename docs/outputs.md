@@ -278,6 +278,17 @@ generation.
 | `landscape.npz` | compressed NPZ | `landscape` float64 `(B, B)` (F = −ln(p / p_max) on the plane, NaN in empty bins; B = `--bins`, default 88), `marginal_x` `(B,)`, `x_edges`, `y_edges` `(B+1,)`, and per kept sample `cv` `(n, 2)`, `log_weights` `(n,)`, `round`, `walker`, `replica` (int64), and `plane` `(2,)` str (the two CV names) |
 | `summary.json` | JSON | `run_dir`, `campaign`, `kind` (`independent`, `opes` or `composite`), `estimator` (`uniform`, `snis` or `epoch_mbar`), `plane`, `n_samples`, `effective_sample_size`, `effective_sample_fraction`, `burnin_fraction`, `last_round`, `bins`, `x_range`, `y_range`, `weight_on_grid`, `bins_with_samples`, `landscape_max`, `cv_dump` (the dump read), `files` |
 
+`tps-cofolding score <run_dir> <campaign.yaml>` writes into `<run_dir>/boltz_scores/` (or `--output`):
+
+| File | Format | Contents |
+|---|---|---|
+| `confidence.npz` | compressed NPZ | per-pose `plddt` `(n, N_heavy)`, `residue_plddt` `(n, N_tok)`, `mean_plddt`, `complex_plddt`, `complex_iplddt`, `ptm`, `iptm`, `ligand_iptm`, `protein_iptm`, `confidence_score`, `complex_pde`, `complex_ipde`, `resolved_fraction`, `clash_count`, `resolved_prob`, optional `pae` and `pde` (`--full-pae`, `--full-pde`), and normalized `weights` |
+| `affinity.npz`, `affinity_summary.json` | compressed NPZ, JSON (*optional*, `--affinity`) | per-pose `affinity_pred_value` (`log10(IC50 / uM)`), `pic50`, `delta_g_kcal_mol`, `affinity_probability_binary`, per-head ensemble predictions, and linear plus `K_a`-effective ensemble summaries |
+| `embeddings.npz`, `distogram.npz` | compressed NPZ (*optional*, `--embeddings`, `--distogram`) | trunk `(s, z)` representations, expected pairwise token distances, contact probability matrix, and distogram Shannon entropy |
+| `potentials.npz` | compressed NPZ (*optional*, `--potentials`) | per-pose Boltz-2 analytical VdW overlap and stereochemical flat-bottom violation energies |
+| `structures/top_<rank>_frame_<idx>.cif` | mmCIF (*optional*, `--write-mmcif-top K`) | top `K` poses ranked by `confidence_score` with per-atom pLDDT written to `_atom_site.B_iso_or_equiv` |
+| `score_summary.json` | JSON | weighted ensemble confidence summary, optional affinity and potential summaries, and written filenames |
+
 ## Logs and figures
 
 The run writes its log to standard error and keeps no log file; redirect it to keep it. It reports every round

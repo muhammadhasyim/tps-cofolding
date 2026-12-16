@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 
 from .canonical_frame import compute_canonical_transform, transform_points
+from ._numba_kernels import HAS_NUMBA, encode_shape_nb, shape_protrude_counts_nb
 
 __all__ = [
     "GridGeometry",
@@ -115,10 +116,25 @@ def encode_shape(
     order and the same truncating cast; the per-point maximum over atoms is the ``val > oval`` rule.
     """
     num_x, num_y, num_z = (int(v) for v in num)
-    grid = np.zeros(num_z * num_y * num_x, dtype=np.uint8)
     c = _as_f64(centers).reshape(-1, 3)
     r = _as_f64(radii).reshape(-1)
     off = _as_f64(offset).reshape(3)
+    if HAS_NUMBA:
+        return encode_shape_nb(
+            num_x,
+            num_y,
+            num_z,
+            float(off[0]),
+            float(off[1]),
+            float(off[2]),
+            float(spacing),
+            np.ascontiguousarray(c, dtype=np.float64),
+            np.ascontiguousarray(r, dtype=np.float64),
+            float(step_size),
+            int(max_layers),
+            int(bits_per_val),
+        )
+    grid = np.zeros(num_z * num_y * num_x, dtype=np.uint8)
     if c.shape[0] == 0:
         return grid.reshape(num_z, num_y, num_x)
 
@@ -267,6 +283,7 @@ def shape_protrude_dist(
     ignore_hs: bool = True,
     allow_reordering: bool = False,
     padding: float = 2.5,
+    canonical1: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> float:
     """``rdShapeHelpers.ShapeProtrudeDist(mol1, mol2, ...)`` on coordinates ``(n, 3)`` in RDKit atom order.
 
@@ -274,6 +291,43 @@ def shape_protrude_dist(
     default is ``True``; the paper passes ``False``). Note RDKit's molecule overload assigns
     ``gridSpacing = 0.5`` whatever is passed; the default here is that value.
     """
+    if HAS_NUMBA:
+        p1 = _as_f64(xyz1).reshape(-1, 3)
+        p2 = _as_f64(xyz2).reshape(-1, 3)
+        a1 = _as_int(z1).reshape(-1)
+        a2 = _as_int(z2).reshape(-1)
+        r1 = _as_f64(rvdw1).reshape(-1)
+        r2 = _as_f64(rvdw2).reshape(-1)
+        rot, trans = canonical1 if canonical1 is not None else compute_canonical_transform(p1, a1)
+        t1 = transform_points(rot, trans, p1)
+        t2 = transform_points(rot, trans, p2)
+        lb1, rt1 = conf_box(t1, padding)
+        lb2, rt2 = conf_box(t2, padding)
+        lb, rt = union_box(lb1, rt1, lb2, rt2)
+        num = grid_shape(rt - lb, grid_spacing)
+        keep1 = (a1 != 1) if ignore_hs else np.ones(a1.shape[0], dtype=bool)
+        keep2 = (a2 != 1) if ignore_hs else np.ones(a2.shape[0], dtype=bool)
+        totv1, totv2, tot_l1 = shape_protrude_counts_nb(
+            int(num[0]),
+            int(num[1]),
+            int(num[2]),
+            float(lb[0]),
+            float(lb[1]),
+            float(lb[2]),
+            float(grid_spacing),
+            np.ascontiguousarray(t1[keep1], dtype=np.float64),
+            np.ascontiguousarray(vdw_scale * r1[keep1], dtype=np.float64),
+            np.ascontiguousarray(t2[keep2], dtype=np.float64),
+            np.ascontiguousarray(vdw_scale * r2[keep2], dtype=np.float64),
+            float(step_size),
+            int(max_layers),
+            TWOBIT_BITS_PER_VAL,
+        )
+        denom = min(totv1, totv2) if allow_reordering else totv1
+        if denom == 0:
+            return math.nan
+        intersect = (totv1 + totv2 - tot_l1) // 2
+        return (1.0 * denom - intersect) / (1.0 * denom)
     g1, g2, _ = encode_grids(
         xyz1,
         z1,

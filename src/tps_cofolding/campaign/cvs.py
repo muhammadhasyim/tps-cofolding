@@ -226,7 +226,6 @@ def build_study_cv_fn_with_context(
     mask_kwargs: dict[str, Any] = {}
     if session_atom_mask is not None:
         mask_kwargs["atom_mask"] = session_atom_mask
-    pocket_plddt_kwargs = _pocket_plddt_factory_kwargs(session, name_list)
     session_cv_kwargs = _session_cv_factory_kwargs(
         session,
         name_list,
@@ -246,7 +245,6 @@ def build_study_cv_fn_with_context(
         **mask_kwargs,
         **funnel_kwargs,
         **domain_kwargs,
-        **pocket_plddt_kwargs,
         **session_cv_kwargs,
     )
     return cv_fn
@@ -361,13 +359,8 @@ def _pocket_plddt_factory_kwargs(
     session: Any,
     name_list: list[str],
 ) -> dict[str, Any]:
-    """Refuse the ``pocket_plddt`` CV, which needs the confidence rescoring that this release does not include."""
-    del session
-    if "pocket_plddt" in name_list:
-        raise ValueError(
-            "the CV 'pocket_plddt' is not supported: this release does not include the confidence rescoring "
-            "it is computed with; remove it from the CV lists of the run definition"
-        )
+    """Legacy no-op hook retained for import compatibility; ``pocket_plddt`` is built via ``model_chemistry``."""
+    del session, name_list
     return {}
 
 

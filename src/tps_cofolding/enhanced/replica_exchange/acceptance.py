@@ -492,7 +492,17 @@ def _bias_swap_log_accepts(
             for rep in replicas
             if (b := (explore_bias if explore_bias is not None else rep.explore_bias)) is not None
         )
-        if not has_aux and evaluate_fn is None and not has_expanded_pt_or_walls:
+        has_cpu_nlist = cvs_batch.device.type == "cpu" and any(
+            getattr(comp.kernel, "nlist", False)
+            for rep in replicas
+            if (
+                comp := as_composite_bias(
+                    explore_bias if explore_bias is not None else rep.explore_bias,
+                )
+            )
+            is not None
+        )
+        if not has_aux and evaluate_fn is None and not has_expanded_pt_or_walls and not has_cpu_nlist:
             eps_v, lin_v, quad_v, dof_v = _path_stat_sum_vectors(replicas)
             n_pairs = len(pairs)
             u_ll = torch.zeros(n_pairs, dtype=torch.float64, device=cvs_batch.device)

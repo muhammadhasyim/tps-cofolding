@@ -342,8 +342,17 @@ class TorchOPESExpanded:
         if not self.initialized:
             return torch.ones_like(u_old)
         u_new = torch.as_tensor(energies_new).reshape(-1).to(device=self.device, dtype=self.dtype)
-        v_old = self.evaluate_batch(u_old)
-        v_new = self.evaluate_batch(u_new)
+        offset = self.delta_f / self.kbt
+        log_n = math.log(float(self.delta_f_size))
+
+        def _v(u: torch.Tensor) -> torch.Tensor:
+            diff = -(self.der_ecv[None, :] * u[:, None]) + offset[None, :]
+            diff_max = diff.max(dim=1, keepdim=True).values
+            log_sum = diff_max.squeeze(1) + torch.logsumexp(diff - diff_max, dim=1)
+            return -self.kbt * (log_sum - log_n)
+
+        v_old = _v(u_old)
+        v_new = _v(u_new)
         exponent = -(v_new - v_old) / self.kbt
         exponent = torch.clamp(exponent, -_LOG_OVERFLOW_GUARD, _LOG_OVERFLOW_GUARD)
         return torch.exp(exponent)
@@ -386,20 +395,36 @@ class TorchOPESExpanded:
         self.delta_f = torch.zeros(self.delta_f_size, device=self.device, dtype=self.dtype)
 
         u0 = float(obs[0])
-        self.delta_f += self.kbt * self.der_ecv * u0
-
-        for t in range(1, len(obs)):
-            u_t = float(obs[t])
-            ecv = self.der_ecv * u_t
-            diff = -ecv + self.delta_f / self.kbt - math.log(float(t))
-            softplus = torch.where(
-                diff > 0.0,
-                diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
-                torch.log1p(torch.exp(diff.clamp(max=0.0))),
-            )
-            self.delta_f = self.delta_f - self.kbt * (
-                softplus + math.log1p(-1.0 / (1.0 + t))
-            )
+        if self.device.type == "cpu":
+            kbt = self.kbt
+            der_list = self.der_ecv.tolist()
+            df_list = [kbt * d * u0 for d in der_list]
+            for t in range(1, len(obs)):
+                u_t = float(obs[t])
+                log_t = math.log(float(t))
+                tail = math.log1p(-1.0 / (1.0 + t))
+                for k, d_ecv in enumerate(der_list):
+                    diff_k = -(d_ecv * u_t) + df_list[k] / kbt - log_t
+                    if diff_k > 0.0:
+                        sp_k = diff_k + math.log1p(math.exp(-diff_k))
+                    else:
+                        sp_k = math.log1p(math.exp(diff_k))
+                    df_list[k] -= kbt * (sp_k + tail)
+            self.delta_f = torch.tensor(df_list, device=self.device, dtype=self.dtype)
+        else:
+            self.delta_f += self.kbt * self.der_ecv * u0
+            for t in range(1, len(obs)):
+                u_t = float(obs[t])
+                ecv = self.der_ecv * u_t
+                diff = -ecv + self.delta_f / self.kbt - math.log(float(t))
+                softplus = torch.where(
+                    diff > 0.0,
+                    diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
+                    torch.log1p(torch.exp(diff.clamp(max=0.0))),
+                )
+                self.delta_f = self.delta_f - self.kbt * (
+                    softplus + math.log1p(-1.0 / (1.0 + t))
+                )
 
         self._obs_energies.clear()
         self._obs_counter = 0
@@ -415,17 +440,31 @@ class TorchOPESExpanded:
         else:
             increment = self.kbt * math.log1p(math.exp(arg))
 
-        diff = (
-            -ecv
-            + (bias - self.rct + self.delta_f) / self.kbt
-            - log_t_minus_1
-        )
-        softplus = torch.where(
-            diff > 0.0,
-            diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
-            torch.log1p(torch.exp(diff.clamp(max=0.0))),
-        )
-        self.delta_f = self.delta_f + (increment - self.kbt * softplus)
+        if self.device.type == "cpu":
+            kbt = self.kbt
+            shift = bias - self.rct
+            df_list = self.delta_f.tolist()
+            ecv_list = ecv.tolist()
+            for k, (ecv_k, df_k) in enumerate(zip(ecv_list, df_list)):
+                diff_k = -ecv_k + (shift + df_k) / kbt - log_t_minus_1
+                if diff_k > 0.0:
+                    sp_k = diff_k + math.log1p(math.exp(-diff_k))
+                else:
+                    sp_k = math.log1p(math.exp(diff_k))
+                df_list[k] += increment - kbt * sp_k
+            self.delta_f = torch.tensor(df_list, device=self.device, dtype=self.dtype)
+        else:
+            diff = (
+                -ecv
+                + (bias - self.rct + self.delta_f) / self.kbt
+                - log_t_minus_1
+            )
+            softplus = torch.where(
+                diff > 0.0,
+                diff + torch.log1p(torch.exp(-diff.clamp(min=0.0))),
+                torch.log1p(torch.exp(diff.clamp(max=0.0))),
+            )
+            self.delta_f = self.delta_f + (increment - self.kbt * softplus)
 
         self.rct += increment + self.kbt * math.log1p(-1.0 / t)
 

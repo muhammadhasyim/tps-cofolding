@@ -173,17 +173,21 @@ def boltz2_trunk_to_network_kwargs(
             "atom_dec_bias": atom_dec_bias,
             "token_trans_bias": token_trans_bias,
         }
-        bundle = {
+        pdistogram = model.distogram_module(z) if hasattr(model, "distogram_module") else None
+        bundle: dict[str, Any] = {
             "s_trunk": s,
             "s_inputs": s_inputs,
             "feats": feats,
             "diffusion_conditioning": diffusion_conditioning,
-            # Stored so recompute_diffusion_conditioning_for_all_atom can reuse them
-            # without re-running the trunk.  boltz_network_kwargs strips them before
-            # any DiffusionModule forward so they never reach score_model.
+            # Stored so recompute_diffusion_conditioning_for_all_atom and confidence /
+            # distogram heads can reuse them without re-running the trunk.
+            # boltz_network_kwargs strips them before any DiffusionModule forward.
             "z_trunk": z,
             "relative_position_encoding": relative_position_encoding,
         }
+        if pdistogram is not None:
+            bundle["pdistogram"] = pdistogram
+            bundle["pred_distogram_logits"] = pdistogram[:, :, :, 0]
         kwargs = build_network_condition_kwargs(bundle)
 
         # Expose atom-level conditioning `q` as a top-level key so the

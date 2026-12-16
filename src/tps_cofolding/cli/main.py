@@ -1,5 +1,6 @@
-"""The ``tps-cofolding`` command line: ``run`` a campaign, ``analyze`` a finished run, ``fetch`` the data of the
-paper's reproduction, ``doctor`` the installation.
+"""The ``tps-cofolding`` command line: ``run`` a campaign, ``analyze`` a finished run, ``score`` structures with
+Boltz-2 confidence/affinity/trunk/potential heads, ``fetch`` the data of the paper's reproduction, ``doctor`` the
+installation.
 
 Nothing here imports torch at start-up; each command imports what it needs when it runs.
 """
@@ -29,8 +30,8 @@ _ROOT_HELP = (
 
 _RUN_EPILOG = (
     "Environment: BOLTZ_CACHE (weights folder; default ~/.boltz), TPS_CROSS_REPLICA_SHOOT_BATCH and "
-    "TPS_COMPILE_BATCH_PAD (set by --walkers-per-call), TPS_COMPILE_BATCH_BUCKETS, TPS_ASYNC_CHECKPOINT, "
-    "TPS_PHASE_TIMING."
+    "TPS_COMPILE_BATCH_PAD (set by --walkers-per-call), TPS_COMPILE_BATCH_BUCKETS, "
+    "TPS_COMPILE_BATCH_BUCKET_SPACING, TPS_ASYNC_CHECKPOINT, TPS_PHASE_TIMING."
 )
 
 
@@ -242,6 +243,125 @@ def analyze(
     )
     typer.echo(f"wrote {npz_path}")
     typer.echo(f"wrote {json_path}")
+
+
+@app.command("score")
+def score(
+    source: Annotated[
+        Path,
+        typer.Argument(
+            help="Run folder (containing tps_terminal_ensemble.npz) or explicit coordinate .npz file.",
+            show_default=False,
+        ),
+    ],
+    yaml_input: Annotated[
+        Path,
+        typer.Argument(
+            help="Campaign YAML or standalone Boltz-2 input YAML.",
+            show_default=False,
+        ),
+    ],
+    output: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output folder for scored archives; default: SOURCE/boltz_scores.",
+            show_default=False,
+        ),
+    ] = None,
+    batch_size: Annotated[int, typer.Option("--batch-size", help="Poses per ConfidenceModule forward.")] = 8,
+    max_frames: Annotated[
+        Optional[int], typer.Option("--max-frames", help="Cap total scored poses.", show_default=False)
+    ] = None,
+    stride: Annotated[int, typer.Option("--stride", help="Subsample every K-th pose.")] = 1,
+    full_pae: Annotated[bool, typer.Option("--full-pae", help="Store full pairwise PAE matrices in confidence.npz.")] = False,
+    full_pde: Annotated[bool, typer.Option("--full-pde", help="Store full pairwise PDE matrices in confidence.npz.")] = False,
+    affinity: Annotated[
+        bool,
+        typer.Option("--affinity", help="Also evaluate pose-conditioned binding affinity with boltz2_aff.ckpt."),
+    ] = False,
+    binder_chain: Annotated[
+        Optional[str],
+        typer.Option("--binder-chain", help="Ligand chain ID/name for affinity; auto-detected if omitted.", show_default=False),
+    ] = None,
+    affinity_mw_correction: Annotated[
+        bool,
+        typer.Option("--affinity-mw-correction", help="Apply Boltz-2 molecular-weight linear calibration to log10(IC50)."),
+    ] = False,
+    affinity_checkpoint: Annotated[
+        Optional[Path],
+        typer.Option("--affinity-checkpoint", help="Explicit boltz2_aff.ckpt path; default: BOLTZ_CACHE/boltz2_aff.ckpt.", show_default=False),
+    ] = None,
+    distogram: Annotated[
+        bool,
+        typer.Option("--distogram", help="Export decoded trunk distogram probabilities, distances, and contact map."),
+    ] = False,
+    embeddings: Annotated[
+        bool,
+        typer.Option("--embeddings", help="Export trunk (s, z) embeddings to embeddings.npz."),
+    ] = False,
+    potentials: Annotated[
+        bool,
+        typer.Option("--potentials", help="Evaluate Boltz-2 analytical VdW overlap and stereochemical potentials."),
+    ] = False,
+    write_mmcif_top: Annotated[
+        int,
+        typer.Option("--write-mmcif-top", help="Write top-K poses ranked by confidence_score as pLDDT-annotated mmCIFs."),
+    ] = 0,
+    method: Annotated[
+        Optional[str],
+        typer.Option("--method", help="Override Boltz-2 experimental method conditioning (e.g. 'x-ray diffraction', 'md').", show_default=False),
+    ] = None,
+    device: Annotated[
+        str, typer.Option("--device", help="Torch device; auto is cuda:0 when CUDA is available, else cpu.")
+    ] = "auto",
+    boltz_cache: Annotated[
+        Optional[Path],
+        typer.Option("--boltz-cache", help="Folder of the Boltz-2 weights and CCD molecules; sets BOLTZ_CACHE.", show_default=False),
+    ] = None,
+    root: Annotated[Optional[Path], typer.Option("--root", help=_ROOT_HELP, show_default=False)] = None,
+) -> None:
+    """Score a run folder or coordinate archive with Boltz-2 confidence, affinity, trunk, and physical potentials."""
+    import os
+
+    if batch_size < 1:
+        raise typer.BadParameter("must be at least 1", param_hint="--batch-size")
+    if stride < 1:
+        raise typer.BadParameter("must be at least 1", param_hint="--stride")
+    if write_mmcif_top < 0:
+        raise typer.BadParameter("must be >= 0", param_hint="--write-mmcif-top")
+    if boltz_cache is not None:
+        os.environ["BOLTZ_CACHE"] = str(boltz_cache.expanduser().resolve())
+
+    from tps_cofolding.cli.score import run_score_command
+
+    try:
+        run_score_command(
+            source=source,
+            yaml_input=yaml_input,
+            output=output,
+            batch_size=batch_size,
+            max_frames=max_frames,
+            stride=stride,
+            full_pae=full_pae,
+            full_pde=full_pde,
+            affinity=affinity,
+            binder_chain=binder_chain,
+            affinity_mw_correction=affinity_mw_correction,
+            affinity_checkpoint=affinity_checkpoint,
+            distogram=distogram,
+            embeddings=embeddings,
+            potentials=potentials,
+            write_mmcif_top=write_mmcif_top,
+            method=method,
+            device=_resolve_device(device),
+            root=root,
+            echo=typer.echo,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
 
 
 @app.command("fetch")

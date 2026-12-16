@@ -29,11 +29,11 @@ def test_the_openmm_minimisation_cvs_are_refused_by_name(name: str) -> None:
         make_cv_function(name)
 
 
-def test_pocket_plddt_is_refused_by_the_cv_factory_too() -> None:
+def test_pocket_plddt_routes_to_session_model_chemistry() -> None:
     from tps_cofolding.cvs.builders import SINGLE_CV_NAMES, make_cv_function
 
-    assert "pocket_plddt" not in SINGLE_CV_NAMES
-    with pytest.raises(ValueError, match="the CV 'pocket_plddt' is not supported"):
+    assert "pocket_plddt" in SINGLE_CV_NAMES
+    with pytest.raises(ValueError, match="needs the sampler session's atom chemistry"):
         make_cv_function("pocket_plddt")
 
 

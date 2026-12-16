@@ -48,6 +48,8 @@ def boltz_network_kwargs(
     # before any forward pass; stripping here prevents them reaching DiffusionModule.forward().
     out.pop("z_trunk", None)
     out.pop("relative_position_encoding", None)
+    out.pop("pdistogram", None)
+    out.pop("pred_distogram_logits", None)
     if not include_mace_node_feats:
         out.pop("mace_node_feats", None)
     return out
@@ -85,6 +87,10 @@ def build_network_condition_kwargs(bundle: dict[str, Any]) -> dict[str, Any]:
         out["z_trunk"] = bundle["z_trunk"]
     if "relative_position_encoding" in bundle:
         out["relative_position_encoding"] = bundle["relative_position_encoding"]
+    if "pdistogram" in bundle:
+        out["pdistogram"] = bundle["pdistogram"]
+    if "pred_distogram_logits" in bundle:
+        out["pred_distogram_logits"] = bundle["pred_distogram_logits"]
     return out
 
 

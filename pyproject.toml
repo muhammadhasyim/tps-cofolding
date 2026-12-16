@@ -40,7 +40,7 @@ dependencies = [
 boltz2 = ["boltz==2.2.1"]
 # Structure files and ligand chemistry: crystal-pose and SuCOS collective variables, mmCIF output, all-atom
 # topologies, reference building.
-structures = ["gemmi", "rdkit>=2024.3.2", "biotite>=1.0", "biopython"]
+structures = ["gemmi", "rdkit>=2024.3.2", "biotite>=1.0", "biopython", "numba>=0.60"]
 # force fields for adiabatic mapping; AmberTools (antechamber, sqm, parmchk2) comes from conda-forge
 forcefields = ["openmm>=8.1", "openmmforcefields>=0.14", "openff-toolkit", "rdkit>=2024.3.2", "gemmi"]
 # `tps-cofolding fetch`: the Hugging Face client for whole dataset files (plain HTTPS without it, and always for an

@@ -145,6 +145,8 @@ class SystemConfig:
     boltz_compile: bool = False
     boltz_compile_mode: str = "reduce-overhead"
     boltz_inference_dtype: str = "float32"
+    boltz_method: str | None = None
+    boltz_use_potentials: bool = False
     use_msa_server: bool = False
     recycling_steps: int = 1
     toy: ToySystemConfig = field(default_factory=ToySystemConfig)
@@ -156,9 +158,12 @@ class SystemConfig:
         *,
         default_diffusion_steps: int = 32,
     ) -> "SystemConfig":
+        from tps_cofolding.backends.boltz2.properties import normalize_boltz_method
+
         raw = dict(data or {})
         boltz_yaml = raw.get("boltz_yaml")
         boltz_prep_dir = raw.get("boltz_prep_dir")
+        boltz_method = normalize_boltz_method(raw.get("boltz_method"))
         return cls(
             benchmark=str(raw.get("benchmark", "mdd")),
             boltz_yaml=Path(str(boltz_yaml)) if boltz_yaml is not None else None,
@@ -167,6 +172,8 @@ class SystemConfig:
             boltz_compile=bool(raw.get("boltz_compile", False)),
             boltz_compile_mode=str(raw.get("boltz_compile_mode", "reduce-overhead")),
             boltz_inference_dtype=str(raw.get("boltz_inference_dtype", "float32")),
+            boltz_method=boltz_method,
+            boltz_use_potentials=bool(raw.get("boltz_use_potentials", False)),
             use_msa_server=bool(raw.get("use_msa_server", False)),
             recycling_steps=int(raw.get("recycling_steps", 1)),
             toy=ToySystemConfig.from_dict(
@@ -321,6 +328,7 @@ class StudyConfig:
     allow_biased_terminal_reshoot: bool = False
     terminal_reshoot_dgamma: float | None = None
     collect_replica0_interval: int | None = None
+    sparse_confidence_interval: int = 0
     topo_npz: Path | None = None
     native_cache_dir: Path | None = None
     checkpoint: CheckpointConfig = field(default_factory=_CheckpointSettings)
@@ -372,10 +380,9 @@ def _reject_retired_study_keys(study: Mapping[str, Any]) -> None:
             "Particle Gibbs shooting has been removed; drop "
             + ", ".join(f"study.{k}" for k in present),
         )
-    if int(study.get("sparse_confidence_interval", 0) or 0) > 0:
+    if int(study.get("sparse_confidence_interval", 0) or 0) < 0:
         raise ValueError(
-            "study.sparse_confidence_interval is not supported: this release does not include the confidence "
-            "rescoring of collected structures; remove the key",
+            f"study.sparse_confidence_interval must be >= 0; got {study.get('sparse_confidence_interval')!r}",
         )
 
 
@@ -463,6 +470,7 @@ def _parse_study_config(
         else study.get("collect_replica0_interval")
     )
     collect_interval = max(1, int(collect_raw)) if collect_raw is not None else None
+    sparse_conf_interval = max(0, int(study.get("sparse_confidence_interval", 0) or 0))
     topo_npz = study.get("topo_npz")
     native_cache_dir = study.get("native_cache_dir")
 
@@ -480,6 +488,7 @@ def _parse_study_config(
         allow_biased_terminal_reshoot=allow_reshoot,
         terminal_reshoot_dgamma=reshoot_dgamma,
         collect_replica0_interval=collect_interval,
+        sparse_confidence_interval=sparse_conf_interval,
         topo_npz=Path(str(topo_npz)) if topo_npz is not None else None,
         native_cache_dir=Path(str(native_cache_dir)) if native_cache_dir is not None else None,
         checkpoint=ckpt,

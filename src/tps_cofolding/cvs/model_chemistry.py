@@ -16,6 +16,9 @@ from typing import Any
 import numpy as np
 import torch
 
+from tps_cofolding.backends.boltz2.affinity import BOLTZ_AFFINITY_CV_NAMES
+from tps_cofolding.backends.boltz2.confidence import BOLTZ_CONFIDENCE_CV_NAMES
+from tps_cofolding.backends.boltz2.properties import BOLTZ_POTENTIAL_CV_NAMES
 from tps_cofolding.cvs.energy import AMARO_CV_NAMES
 from tps_cofolding.cvs.sucos.rdkit_exact.exact_cpu import EXACT_SUCOS_NAMES as PAPER_SUCOS_CV_NAMES
 from tps_cofolding.cvs.sucos.pocket import SUCOS_CV_NAMES
@@ -27,7 +30,15 @@ logger = logging.getLogger(__name__)
 __all__ = ["PAPER_SUCOS_CV_NAMES", "SESSION_CV_NAMES", "prebuilt_cv_fns_for_session", "session_cv_names"]
 
 SESSION_CV_NAMES: tuple[str, ...] = (
-    AMARO_CV_NAMES + SUCOS_CV_NAMES + PAPER_SUCOS_CV_NAMES + XTAL_CV_NAMES + XTAL_SITE2_CV_NAMES + TRNA_CV_NAMES
+    AMARO_CV_NAMES
+    + SUCOS_CV_NAMES
+    + PAPER_SUCOS_CV_NAMES
+    + XTAL_CV_NAMES
+    + XTAL_SITE2_CV_NAMES
+    + TRNA_CV_NAMES
+    + BOLTZ_CONFIDENCE_CV_NAMES
+    + BOLTZ_AFFINITY_CV_NAMES
+    + BOLTZ_POTENTIAL_CV_NAMES
 )
 
 
@@ -141,7 +152,76 @@ def prebuilt_cv_fns_for_session(
     trna_names = [n for n in wanted if n in TRNA_CV_NAMES]
     if trna_names:
         out.update(_trna_fns(trna_names, table, campaign_cfg, dev))
+    conf_names = [n for n in wanted if n in BOLTZ_CONFIDENCE_CV_NAMES]
+    if conf_names:
+        from tps_cofolding.cvs.confidence import make_boltz_confidence_cv_functions
+
+        study = (campaign_cfg or {}).get("study") or {}
+        conf_cfg = dict(study.get("confidence") or {})
+        collect_only = _default_collect_only(conf_names, campaign_cfg, conf_cfg)
+        out.update(
+            make_boltz_confidence_cv_functions(
+                session,
+                conf_names,
+                campaign_cfg=campaign_cfg,
+                reference_coords=ref,
+                collect_only=collect_only,
+            ),
+        )
+    aff_names = [n for n in wanted if n in BOLTZ_AFFINITY_CV_NAMES]
+    if aff_names:
+        from tps_cofolding.cvs.affinity import make_boltz_affinity_cv_functions
+
+        study = (campaign_cfg or {}).get("study") or {}
+        aff_cfg = dict(study.get("affinity") or {})
+        collect_only = _default_collect_only(aff_names, campaign_cfg, aff_cfg)
+        out.update(
+            make_boltz_affinity_cv_functions(
+                session,
+                aff_names,
+                campaign_cfg=campaign_cfg,
+                reference_coords=ref,
+                collect_only=collect_only,
+            ),
+        )
+    pot_names = [n for n in wanted if n in BOLTZ_POTENTIAL_CV_NAMES]
+    if pot_names:
+        from tps_cofolding.backends.boltz2.properties import make_boltz_potential_cv_functions
+
+        study = (campaign_cfg or {}).get("study") or {}
+        pot_cfg = dict(study.get("potentials") or {})
+        collect_only = _default_collect_only(pot_names, campaign_cfg, pot_cfg)
+        out.update(
+            make_boltz_potential_cv_functions(
+                session,
+                pot_names,
+                collect_only=collect_only,
+            ),
+        )
     return out
+
+
+def _default_collect_only(
+    target_names: Sequence[str],
+    campaign_cfg: dict[str, Any] | None,
+    sub_cfg: dict[str, Any],
+) -> bool:
+    """Return True when CVs are pure ``dump_cvs`` (not bias/wall/aux) and ``collect_only`` is not disabled."""
+    bias_block = ((campaign_cfg or {}).get("bias") or {})
+    bias_cvs = {str(c) for c in (bias_block.get("cvs") or ())}
+    for wall in (bias_block.get("walls") or ()):
+        if isinstance(wall, dict) and wall.get("cv"):
+            bias_cvs.add(str(wall["cv"]))
+    params_block = bias_block.get("params") or {}
+    aux_cvs = {str(c) for c in (params_block.get("aux_cvs") or ())}
+    active_live = bias_cvs | aux_cvs
+    if active_live & set(target_names):
+        return False
+    if "collect_only" in sub_cfg:
+        return bool(sub_cfg["collect_only"])
+    study = (campaign_cfg or {}).get("study") or {}
+    dump_cvs = {str(c) for c in ((study.get("fes") or {}).get("dump_cvs") or ())}
+    return bool(dump_cvs) and set(target_names) <= dump_cvs
 
 
 def _campaign_file(raw: str, key: str) -> Any:

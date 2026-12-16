@@ -141,6 +141,8 @@ def build_boltz_inference_session(
     feats_perturbation: Any | None = None,
     z_affine_fn: Any | None = None,
     ccd_cif_path: Path | None = None,
+    override_method: str | None = None,
+    use_potentials: bool = False,
 ) -> BoltzInferenceBundle:
     """Load Boltz-2 from checkpoint, preprocess ``yaml_path``, and build a :class:`BoltzSamplerCore`.
 
@@ -268,6 +270,9 @@ def build_boltz_inference_session(
     if not manifest.records:
         raise RuntimeError("No records in manifest after preprocessing.")
 
+    from tps_cofolding.backends.boltz2.properties import normalize_boltz_method
+
+    normalized_method = normalize_boltz_method(override_method)
     processed_dir = boltz_run_dir / "processed"
     dm = Boltz2InferenceDataModule(
         manifest=manifest,
@@ -284,6 +289,7 @@ def build_boltz_inference_session(
         extra_mols_dir=processed_dir / "mols"
         if (processed_dir / "mols").exists()
         else None,
+        override_method=normalized_method,
     )
     loader = dm.predict_dataloader()
     batch = next(iter(loader))
@@ -298,8 +304,8 @@ def build_boltz_inference_session(
         activation_checkpointing=activation_checkpointing,
     )
     steering = BoltzSteeringParams()
-    steering.fk_steering = False
-    steering.physical_guidance_update = False
+    steering.fk_steering = bool(use_potentials)
+    steering.physical_guidance_update = bool(use_potentials)
     steering.contact_guidance_update = False
 
     if activation_checkpointing:

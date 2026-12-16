@@ -142,6 +142,8 @@ def boltz_coords_to_pdb_string(
     topo: Any,
     n_struct: int,
     coords_angstrom: np.ndarray,
+    *,
+    plddts: Any | None = None,
 ) -> str:
     """Build a PDB string from a Boltz ``Structure`` object and heavy-atom coordinates.
 
@@ -182,8 +184,13 @@ def boltz_coords_to_pdb_string(
         interfaces=interfaces,
         coords=coord_arr,
     )
+    plddt_t = None
+    if plddts is not None:
+        import torch  # noqa: PLC0415
+
+        plddt_t = torch.as_tensor(plddts, dtype=torch.float32).reshape(-1)
     return fix_pdb_element_columns_from_structure(
-        to_pdb(new_s, plddts=None, boltz2=True),
+        to_pdb(new_s, plddts=plddt_t, boltz2=True),
         topo,
         n_struct=n_struct,
     )
@@ -193,6 +200,8 @@ def boltz_coords_to_mmcif_string(
     topo: Any,
     n_struct: int,
     coords_angstrom: np.ndarray,
+    *,
+    plddts: Any | None = None,
 ) -> str:
     """Build an mmCIF string from a Boltz structure and Cartesian coordinates.
 
@@ -245,7 +254,12 @@ def boltz_coords_to_mmcif_string(
         replace_kwargs["coords"] = coord_arr
     new_s = replace(topo, **replace_kwargs)
     boltz2 = np.dtype(topo.atoms.dtype["name"]).kind == "U"
-    return to_mmcif(new_s, plddts=None, boltz2=boltz2)
+    plddt_t = None
+    if plddts is not None:
+        import torch  # noqa: PLC0415
+
+        plddt_t = torch.as_tensor(plddts, dtype=torch.float32).reshape(-1)
+    return to_mmcif(new_s, plddts=plddt_t, boltz2=boltz2)
 
 
 def residue_contiguous_atom_indices(all_atom_topology: Any) -> np.ndarray:
@@ -293,10 +307,18 @@ def boltz_all_atom_to_pdb_string(
     *,
     model_name: str = "UNK",
     pdb_atom_order: str = "inventory",
+    atom_bfactors: np.ndarray | None = None,
 ) -> str:
     """Build a full all-atom PDB string with explicit CONECT records."""
     n_all = int(all_atom_topology.n_all)
     fc = sanitize_coords_for_pdb(coords_angstrom, n_struct=n_all)
+    bfac = None
+    if atom_bfactors is not None:
+        bfac = np.asarray(atom_bfactors, dtype=np.float64).reshape(-1)
+        if bfac.size < n_all:
+            padded_b = np.zeros(n_all, dtype=np.float64)
+            padded_b[: bfac.size] = np.nan_to_num(bfac, nan=0.0)
+            bfac = padded_b
     res_names: dict[tuple[str, int], str] = dict(
         getattr(all_atom_topology, "residue_names", {}) or {},
     )
@@ -314,10 +336,11 @@ def boltz_all_atom_to_pdb_string(
         resname = (resname[:3] if resname else str(model_name).strip().upper()[:3]) or "UNK"
         atom_field = _pdb_atom_name(str(atom_name), elem)
         x, y, zc = fc[idx]
+        b_val = float(bfac[idx]) if bfac is not None and np.isfinite(bfac[idx]) else 0.0
         lines.append(
             f"ATOM  {serial + 1:5d} {atom_field} {resname:>3} {str(chain or 'A')[:1]:1s}"
             f"{int(resseq):4d}    {x:8.3f}{y:8.3f}{zc:8.3f}"
-            f"  1.00  0.00          {elem:>2s}"
+            f"  1.00{b_val:6.2f}          {elem:>2s}"
         )
 
     inv_to_serial = np.full(n_all, -1, dtype=np.int64)

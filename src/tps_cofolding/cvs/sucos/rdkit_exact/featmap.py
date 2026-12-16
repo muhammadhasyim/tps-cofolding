@@ -24,6 +24,7 @@ import math
 import numpy as np
 
 from tps_cofolding.cvs.sucos.rdkit_exact.mol_prep import MolStatic
+from tps_cofolding.cvs.sucos.rdkit_exact._numba_kernels import HAS_NUMBA, feature_map_score_nb
 
 __all__ = ["FEATMAP_RADIUS", "FEATMAP_WIDTH", "feature_points", "feature_map_score", "feature_map_score_clipped"]
 
@@ -49,19 +50,40 @@ def feature_points(xyz: np.ndarray, static: MolStatic) -> tuple[np.ndarray, list
     return pts, fam
 
 
-def feature_map_score(xyz1: np.ndarray, static1: MolStatic, xyz2: np.ndarray, static2: MolStatic) -> float:
+def feature_map_score(
+    xyz1: np.ndarray,
+    static1: MolStatic,
+    xyz2: np.ndarray,
+    static2: MolStatic,
+    *,
+    feats1: tuple[np.ndarray, np.ndarray] | None = None,
+) -> float:
     """``get_feature_map_score(mol_1, mol_2)``, unclipped; 0 when either molecule has no feature (the paper's call raises there and scores 0)."""
-    p1, f1 = feature_points(xyz1, static1)  # the map (mol_1)
+    if feats1 is not None:
+        p1, f1_arr = feats1
+    else:
+        p1, f1 = feature_points(xyz1, static1)  # the map (mol_1)
+        f1_arr = np.asarray(f1, dtype=np.int64)
     p2, f2 = feature_points(xyz2, static2)  # the features scored against it (mol_2)
-    denom = min(len(f1), len(f2))
+    denom = min(int(f1_arr.shape[0]), len(f2))
     if denom == 0:
         return 0.0
+    if HAS_NUMBA:
+        return float(
+            feature_map_score_nb(
+                np.ascontiguousarray(p1, dtype=np.float64),
+                np.ascontiguousarray(f1_arr, dtype=np.int64),
+                np.ascontiguousarray(p2, dtype=np.float64),
+                np.asarray(f2, dtype=np.int64),
+            )
+        )
     r2 = FEATMAP_RADIUS * FEATMAP_RADIUS
     per_o: list[float] = []
+    f1_list = f1_arr.tolist()
     for o in range(len(f2)):
         acc = 0.0
-        for s in range(len(f1)):
-            if f1[s] != f2[o]:
+        for s in range(len(f1_list)):
+            if f1_list[s] != f2[o]:
                 continue
             dx, dy, dz = float(p1[s, 0]) - float(p2[o, 0]), float(p1[s, 1]) - float(p2[o, 1]), float(p1[s, 2]) - float(p2[o, 2])
             d2 = dx * dx + dy * dy + dz * dz

@@ -38,17 +38,26 @@ class PairResult:
     probe_xyz: np.ndarray  # the reference ligand where the pipeline left it (RDKit atom order)
 
 
-def sucos_from_placed(query_xyz: np.ndarray, query_static: MolStatic, probe_xyz: np.ndarray, probe_static: MolStatic) -> tuple[float, float, float]:
+def sucos_from_placed(
+    query_xyz: np.ndarray,
+    query_static: MolStatic,
+    probe_xyz: np.ndarray,
+    probe_static: MolStatic,
+    *,
+    query_feats: tuple[np.ndarray, np.ndarray] | None = None,
+    query_canonical: tuple[np.ndarray, np.ndarray] | None = None,
+) -> tuple[float, float, float]:
     """``get_sucos_score(mol_1, mol_2)`` on already placed coordinates: ``(sucos, clipped FeatMap, clipped protrude)``."""
     from tps_cofolding.cvs.sucos.rdkit_exact.shape_protrude import shape_protrude_dist  # noqa: PLC0415
 
     q = np.asarray(query_xyz, dtype=np.float64)
     p = np.asarray(probe_xyz, dtype=np.float64)
-    fm = float(np.clip(featmap.feature_map_score(q, query_static, p, probe_static), 0.0, 1.0))
+    fm = float(np.clip(featmap.feature_map_score(q, query_static, p, probe_static, feats1=query_feats), 0.0, 1.0))
     pd = float(np.clip(shape_protrude_dist(
-        np.asarray(query_xyz, dtype=np.float64), query_static.atomic_num,
-        np.asarray(probe_xyz, dtype=np.float64), probe_static.atomic_num,
-        rvdw1=query_static.rdkit_rvdw, rvdw2=probe_static.rdkit_rvdw, allow_reordering=False,
+        q, query_static.atomic_num,
+        p, probe_static.atomic_num,
+        rvdw1=query_static.rdkit_rvdw, rvdw2=probe_static.rdkit_rvdw,
+        allow_reordering=False, canonical1=query_canonical,
     ), 0.0, 1.0))
     return 0.5 * fm + 0.5 * (1.0 - pd), fm, pd
 
@@ -61,15 +70,42 @@ def score_pair_shape(
     *,
     max_preiters: int = 100,
     max_postiters: int = 100,
+    query_hist: np.ndarray | None = None,
+    ref_hist: np.ndarray | None = None,
+    query_prepared: object | None = None,
+    query_feats: tuple[np.ndarray, np.ndarray] | None = None,
+    query_canonical: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> PairResult:
     """The paper's ``sucos_shape`` of one pair (``align_molecules`` then ``get_sucos_score``), exact ports only."""
     from tps_cofolding.cvs.sucos.rdkit_exact.o3a_crippen import crippen_o3a_align  # noqa: PLC0415
     from tps_cofolding.cvs.sucos.rdkit_exact.pubchem_shape import align_mol  # noqa: PLC0415
 
-    moved, _rmsd = crippen_o3a_align(np.asarray(ref_xyz, dtype=np.float64), ref_static, np.asarray(query_xyz, dtype=np.float64), query_static, max_iters=max_preiters)
-    moved, st, ct = align_mol(np.asarray(query_xyz, dtype=np.float64), query_static, np.asarray(moved, dtype=np.float64), ref_static,
-                              use_colors=True, opt_param=1.0, max_preiters=max_preiters, max_postiters=max_postiters)
-    s, fm, pd = sucos_from_placed(query_xyz, query_static, moved, ref_static)
+    q = np.asarray(query_xyz, dtype=np.float64)
+    moved, _rmsd = crippen_o3a_align(
+        np.asarray(ref_xyz, dtype=np.float64),
+        ref_static,
+        q,
+        query_static,
+        max_iters=max_preiters,
+        prb_hist=ref_hist,
+        ref_hist=query_hist,
+    )
+    moved, st, ct = align_mol(
+        q,
+        query_static,
+        np.asarray(moved, dtype=np.float64),
+        ref_static,
+        use_colors=True,
+        opt_param=1.0,
+        max_preiters=max_preiters,
+        max_postiters=max_postiters,
+        ref_canonical=query_canonical,
+        ref_prepared=query_prepared,  # type: ignore[arg-type]
+    )
+    s, fm, pd = sucos_from_placed(
+        q, query_static, moved, ref_static,
+        query_feats=query_feats, query_canonical=query_canonical,
+    )
     return PairResult(s, fm, pd, float(st), float(ct), np.asarray(moved, dtype=np.float64))
 
 
@@ -80,8 +116,14 @@ def score_pair_protein(
     ref_static: MolStatic,
     rotation: np.ndarray,
     translation: np.ndarray,
+    *,
+    query_feats: tuple[np.ndarray, np.ndarray] | None = None,
+    query_canonical: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> PairResult:
     """The paper's ``sucos_protein``: the reference placed by ``x @ R.T + t`` (a protein-frame superposition), then scored."""
     placed = np.asarray(ref_xyz, dtype=np.float64) @ np.asarray(rotation, dtype=np.float64).reshape(3, 3).T + np.asarray(translation, dtype=np.float64)
-    s, fm, pd = sucos_from_placed(query_xyz, query_static, placed, ref_static)
+    s, fm, pd = sucos_from_placed(
+        query_xyz, query_static, placed, ref_static,
+        query_feats=query_feats, query_canonical=query_canonical,
+    )
     return PairResult(s, fm, pd, None, None, placed)

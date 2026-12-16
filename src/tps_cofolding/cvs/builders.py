@@ -42,6 +42,9 @@ from tps_cofolding.cvs.posebusters import (
     POSEBUSTERS_CV_PREFIX,
     POSEBUSTERS_GPU_PASS_FRACTION,
 )
+from tps_cofolding.backends.boltz2.affinity import BOLTZ_AFFINITY_CV_NAMES
+from tps_cofolding.backends.boltz2.confidence import BOLTZ_CONFIDENCE_CV_NAMES
+from tps_cofolding.backends.boltz2.properties import BOLTZ_POTENTIAL_CV_NAMES
 from tps_cofolding.cvs.sucos.rdkit_exact.exact_cpu import (
     EXACT_SUCOS_NAMES as PAPER_SUCOS_CV_NAMES,
 )
@@ -89,6 +92,9 @@ SINGLE_CV_NAMES: list[str] = [
     "lddt_pli_site2_xtal",
     "trna_rmsd_xtal",
     "acceptor_rmsd_xtal",
+    *BOLTZ_CONFIDENCE_CV_NAMES,
+    *BOLTZ_AFFINITY_CV_NAMES,
+    *BOLTZ_POTENTIAL_CV_NAMES,
 ]
 
 RETIRED_CV_NAMES: dict[str, str] = {
@@ -586,11 +592,6 @@ def make_cv_function(
     residue_index: torch.Tensor | None = None,
 ) -> Callable[[torch.Tensor], torch.Tensor]:
     """Build a GPU-native collective-variable callable ``cv_fn(coords) -> Tensor``."""
-    if cv_type == "pocket_plddt":
-        raise ValueError(
-            "the CV 'pocket_plddt' is not supported: this release does not include the confidence rescoring "
-            "it is computed with; remove it from the CV lists of the run definition"
-        )
     if cv_type in ("openmm", "openmm_energy"):
         raise ValueError(
             f"the CV {cv_type!r} is not supported: this release does not include the OpenMM minimisation "
@@ -631,6 +632,9 @@ def make_cv_function(
         cv_type.startswith(("amaro_", "sucos_pocket_"))
         or cv_type.endswith("_xtal")
         or cv_type in PAPER_SUCOS_CV_NAMES
+        or cv_type in BOLTZ_CONFIDENCE_CV_NAMES
+        or cv_type in BOLTZ_AFFINITY_CV_NAMES
+        or cv_type in BOLTZ_POTENTIAL_CV_NAMES
     ):
         raise ValueError(
             f"CV {cv_type!r} needs the sampler session's atom chemistry; it is "

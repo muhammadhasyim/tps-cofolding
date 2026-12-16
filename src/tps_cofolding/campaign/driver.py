@@ -44,7 +44,6 @@ from tps_cofolding.campaign.dumper import (
 )
 from tps_cofolding.campaign.hooks import HookChain, build_freeze_rules, build_round_hooks
 from tps_cofolding.campaign.schema import (
-    DEFAULT_INTEGRATOR,
     _in_campaign_files,
     _resolve_master_seed,
     _resolve_resume_mode,
@@ -473,6 +472,15 @@ class CampaignRunner:
             self.target_rounds - (initial_state.completed_round if initial_state else 0),
         )
         dump_settings = cfg.study.structure_dump
+        sparse_collector = None
+        if int(cfg.study.sparse_confidence_interval) > 0:
+            from tps_cofolding.backends.boltz2.confidence import build_sparse_confidence_collector
+
+            sparse_collector = build_sparse_confidence_collector(
+                (self.kernel_context or {}).get("session"),
+                interval=int(cfg.study.sparse_confidence_interval),
+                recycling_steps=int(cfg.rollout.recycling_steps),
+            )
         self.round_settings = RoundSettings(
             exchange_interval=cfg.replicas.exchange_interval,
             explore_bias=self.stacks.explore_bias,
@@ -480,6 +488,7 @@ class CampaignRunner:
             leading_ndim=self.leading_ndim,
             aux_cv_names=self.aux_names,
             collect_replica0_interval=self.collect_interval,
+            sparse_confidence_collector=sparse_collector,
             structure_dump=StructureDumpRuntime(
                 settings=replace(
                     dump_settings,

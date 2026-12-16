@@ -219,3 +219,19 @@ def test_resolve_n_sde_steps():
     assert resolve_n_sde_steps({"n_sde_steps": 200}, {"n_sde_steps": 100}) == 200
     assert resolve_n_sde_steps({}, {"n_sde_steps": "100"}) == 100
     assert resolve_n_sde_steps({"n_sde_steps": " "}, {}) == 64
+
+
+@needs_campaign
+def test_boltz_method_and_use_potentials_forward_when_configured(recorded, tmp_path, monkeypatch):
+    calls, _ = recorded
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    cfg = load_yaml(CAMPAIGN)
+    cfg["system"] = {
+        **dict(cfg.get("system") or {}),
+        "boltz_method": "X-RAY DIFFRACTION",
+        "boltz_use_potentials": True,
+    }
+    build_boltz2_session(CAMPAIGN, out_dir=tmp_path, device="cpu", cfg=cfg, seed=7, multiplicity=1)
+    kwargs = calls[2][2]
+    assert kwargs["override_method"] == "x-ray diffraction"
+    assert kwargs["use_potentials"] is True

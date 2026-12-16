@@ -15,9 +15,10 @@ import torch
 from tps_cofolding.enhanced.base import CVValue, EnhancedSamplingBias
 from tps_cofolding.enhanced.composite.multithermal import TorchOPESExpanded
 from tps_cofolding.enhanced.opes.bias import TorchOPESBias
+from tps_cofolding.enhanced.tempering.distribution import drift_shift_scale
 from tps_cofolding.enhanced.tempering.path_weight import (
     PathStatSums,
-    joint_tempering_log_weight_from_sum_tensors,
+    _joint_log_weight_terms,
     joint_tempering_log_weight_from_sums,
     joint_tempering_log_weight_from_sums_batch,
 )
@@ -159,16 +160,22 @@ class CompositeOpesBias(EnhancedSamplingBias):
             lin64 = linear.to(dtype=torch.float64)
             quad64 = quadratic.to(dtype=torch.float64)
             return -(-s * lin64 + 0.5 * s * s * quad64)
-        device = eps_quadratic.device
-        gamma_t = torch.as_tensor(float(self.score_scale), dtype=torch.float64, device=device)
-        c_t = torch.as_tensor(c, dtype=torch.float64, device=device)
-        return -joint_tempering_log_weight_from_sum_tensors(
-            eps_quadratic,
-            linear,
-            quadratic,
-            noise_dof,
-            score_scale=gamma_t,
-            noise_scale=c_t,
+        shift = float(drift_shift_scale(score_scale=self.score_scale, noise_scale=c))
+        eps64 = eps_quadratic.to(dtype=torch.float64)
+        dof64 = noise_dof.to(dtype=torch.float64)
+        if abs(shift) < 1e-15:
+            lin64 = torch.zeros_like(eps64)
+            quad64 = torch.zeros_like(eps64)
+        else:
+            lin64 = linear.to(dtype=torch.float64)
+            quad64 = quadratic.to(dtype=torch.float64)
+        return -_joint_log_weight_terms(
+            eps64,
+            lin64,
+            quad64,
+            dof64,
+            shift=shift,
+            noise_scale=c,
         )
 
     def compute_acceptance_factor_from_path_sums_batch(

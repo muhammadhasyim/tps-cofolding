@@ -218,6 +218,20 @@ def build_boltz2_session(
 
     boltz_all_atom = boltz_all_atom_enabled(cfg)
     extend_all_atom = boltz_inference_needs_all_atom_extension(cfg)
+    from tps_cofolding.backends.boltz2.properties import normalize_boltz_method
+
+    boltz_method = normalize_boltz_method(sys_cfg.get("boltz_method"))
+    use_potentials = bool(sys_cfg.get("boltz_use_potentials", False))
+    if use_potentials:
+        logger.warning(
+            "system.boltz_use_potentials=True enabled on Boltz-2 model; note that reverse-diffusion TPS "
+            "rollouts remain unsteered so path-space reweighting to p_theta(x) stays exact",
+        )
+    extra_inference_kwargs: dict[str, Any] = {}
+    if boltz_method is not None:
+        extra_inference_kwargs["override_method"] = boltz_method
+    if use_potentials:
+        extra_inference_kwargs["use_potentials"] = True
     bundle = build_boltz_inference_session(
         yaml_path=boltz_yaml_path,
         cache=cache,
@@ -248,6 +262,7 @@ def build_boltz2_session(
             if sys_cfg.get("ccd_components")
             else None
         ),
+        **extra_inference_kwargs,
     )
     # The sampler never trains the score network.
     bundle.core.diffusion.eval()
