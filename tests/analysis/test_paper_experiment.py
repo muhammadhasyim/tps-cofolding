@@ -9,8 +9,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tests.analysis import experiment_cases as EC
-from tps_cofolding.analysis import ResidueMoments
 from tps_cofolding_paper import experiment as X
 from tps_cofolding_paper.experiment import ensembles, tables
 from tps_cofolding_paper.experiment.driver import main

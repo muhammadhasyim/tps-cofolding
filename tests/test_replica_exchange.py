@@ -7,6 +7,7 @@ import random
 from dataclasses import dataclass
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 import torch
 
@@ -85,6 +86,8 @@ class MockBias:
     def evaluate(self, cv: CVValue) -> float:
         if isinstance(cv, torch.Tensor):
             return self.scale * float(cv.reshape(-1)[0].item())
+        if isinstance(cv, np.ndarray):
+            return self.scale * float(cv.reshape(-1)[0])
         return self.scale * float(cv)
 
     def compute_acceptance_factor(self, cv_old: CVValue, cv_new: CVValue) -> torch.Tensor:
@@ -93,7 +96,12 @@ class MockBias:
 
     def update(self, cv_committed: CVValue, mc_step: int) -> None:
         assert self.updates is not None
-        val = float(cv_committed.reshape(-1)[0].item()) if isinstance(cv_committed, torch.Tensor) else float(cv_committed)
+        if isinstance(cv_committed, torch.Tensor):
+            val = float(cv_committed.reshape(-1)[0].item())
+        elif isinstance(cv_committed, np.ndarray):
+            val = float(cv_committed.reshape(-1)[0])
+        else:
+            val = float(cv_committed)
         self.updates.append(val)
 
     def update_batch(

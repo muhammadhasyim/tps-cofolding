@@ -40,7 +40,10 @@ def test_kabsch_torch_numpy_cv_pose_parity() -> None:
         torch.as_tensor(reflected, dtype=torch.float64),
         torch.as_tensor(ref, dtype=torch.float64),
     )
-    aligned = (torch.as_tensor(reflected, dtype=torch.float64) - reflected.mean(0)) @ cv_pose_rot.T + ref.mean(0)
+    aligned = (
+        torch.as_tensor(reflected - reflected.mean(0), dtype=torch.float64) @ cv_pose_rot.T
+        + torch.as_tensor(ref.mean(0), dtype=torch.float64)
+    )
     cv_pose_val = float(torch.sqrt(((aligned - torch.as_tensor(ref)) ** 2).sum(dim=-1).mean()))
 
     assert numpy_val == pytest.approx(bridge_val, abs=1e-10)

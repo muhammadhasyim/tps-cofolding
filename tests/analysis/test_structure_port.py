@@ -102,7 +102,12 @@ def test_features_of_every_sample_of_an_ensemble():
     old = {k[4:]: v for k, v in ref.items() if k.startswith("old_")}
     assert set(old) == set(got) and len(ref["rows"]) == 60
     for key, value in old.items():
-        assert got[key].dtype == value.dtype and np.array_equal(got[key], value), key
+        assert got[key].dtype == value.dtype, key
+        if key in ("n_clash", "same_side"):
+            assert np.array_equal(got[key], value), key
+        else:
+            # float32 norms and atan2f dihedrals differ by 1 ULP (~8e-6 deg) between AVX-512 and AVX2 SIMD paths
+            assert np.allclose(got[key], value, rtol=1e-5, atol=1e-4), key
     # the rows were taken from every named region: native, misfolded, open, state 2, and structures with clashes
     assert (got["N3_O8"][:12] < 3.5).all() and (got["ring_dist"][12:24] > 7.5).all() and (got["n_clash"][48:] > 0).all()
     assert got["same_side"][12:24].mean() < 0.5 < got["same_side"][:12].mean()  # opposite faces in the misfolded hairpin
