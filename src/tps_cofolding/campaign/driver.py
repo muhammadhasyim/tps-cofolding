@@ -250,6 +250,17 @@ class CampaignRunner:
             cfg.study.shoot_min_frac,
             cfg.study.shoot_index_config.mode,
         )
+        if (
+            cfg.study.shoot_index_config.mode == "uniform"
+            and float(cfg.study.shoot_index_config.p_zero) <= 0.0
+            and float(cfg.study.reshuffle_prob) <= 0.0
+            and cfg.study.pcn_config is not None
+            and cfg.study.pcn_config.should_refresh_initial_at_zero
+        ):
+            logger.warning(
+                "shoot_index_mode='uniform' with shoot_p_zero=0.0 and reshuffle_prob=0.0 "
+                "never samples k=0; set study.shoot_p_zero > 0 (e.g. 0.02) to refresh x_0 and step 0",
+            )
 
         if cfg.study.collect_replica0_interval is not None:
             self.collect_interval = int(cfg.study.collect_replica0_interval)
@@ -414,6 +425,24 @@ class CampaignRunner:
                 )
         if rng_snapshot is not None:
             restore_rng(rng_snapshot, self.driver_rng)
+        if (
+            cfg.study.pcn_config is not None
+            and cfg.study.pcn_config.augmentation == "pcn"
+        ):
+            from tps_cofolding.diffusion.augmentation import sample_quat_gaussian_from_rotation
+            from tps_cofolding.tps.replay import af3_core_uses_identity_augmentation
+
+            if not af3_core_uses_identity_augmentation(self.kernel):
+                for _rep in state.replicas:
+                    if (
+                        _rep.path.step_quat is None
+                        and _rep.path.step_rot is not None
+                        and not _rep.path.step_aug_identity
+                    ):
+                        _lifted = sample_quat_gaussian_from_rotation(
+                            _rep.path.step_rot, rng=self.driver_rng,
+                        ).to(dtype=_rep.path.step_rot.dtype)
+                        _rep.path = replace(_rep.path, step_quat=_lifted)
         apply_deposit_weight_config(
             state,
             deposit_weight_mode=cfg.method.deposit_weight_mode,

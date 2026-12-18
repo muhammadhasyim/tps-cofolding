@@ -46,6 +46,15 @@ class ShootIndexConfig:
     p_zero: float = 0.0
     independent_shoot_index: bool = False
 
+    def __post_init__(self) -> None:
+        mode_norm = str(self.mode).strip().lower()
+        if mode_norm not in _SHOOT_INDEX_MODES:
+            allowed = ", ".join(sorted(_SHOOT_INDEX_MODES))
+            raise ValueError(f"shoot_index_mode must be one of {{{allowed}}}; got {self.mode!r}")
+        p_zero_f = float(self.p_zero)
+        if not (0.0 <= p_zero_f <= 1.0):
+            raise ValueError(f"p_zero must be in [0, 1]; got {self.p_zero}")
+
 
 def parse_shoot_index_config(study_block: Mapping[str, Any] | None) -> ShootIndexConfig:
     """Read ``study.shoot_index_mode`` and optional EDM / shooting hyperparameters.

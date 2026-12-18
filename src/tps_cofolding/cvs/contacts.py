@@ -123,6 +123,45 @@ def clash_count(
         return (clashes.sum() // 2).to(dtype=torch.float32)
 
 
+@torch.no_grad()
+def clash_count_batch(
+    coords: torch.Tensor,
+    *,
+    min_dist: float = 3.0,
+    min_seq_sep: int = 3,
+    atom_mask: torch.Tensor | None = None,
+    chunk_size: int = 16,
+) -> list[float]:
+    """Batched ``clash_count`` on ``coords`` (``[B, N, 3]``) on its native device (GPU or CPU).
+
+    Matches scalar :func:`clash_count` integer counts identically while evaluating in
+    device chunks of ``chunk_size`` walkers to bound ``(chunk_size, N, N)`` workspace VRAM.
+    """
+    x = coords.detach()
+    if x.ndim == 2:
+        x = x.unsqueeze(0)
+    if atom_mask is not None:
+        m = atom_mask[0] if atom_mask.ndim > 1 else atom_mask
+        x = x[:, m.bool(), :]
+    b_tot, n, _ = x.shape
+    if b_tot == 0:
+        return []
+    if n < 2:
+        return [0.0] * b_tot
+    idx = torch.arange(n, device=x.device)
+    sep_mask = (idx.unsqueeze(1) - idx.unsqueeze(0)).abs() >= int(min_seq_sep)
+    counts: list[float] = []
+    step = max(1, int(chunk_size))
+    x_f = x.float() if not x.is_floating_point() else x
+    for c0 in range(0, b_tot, step):
+        xb = x_f[c0 : c0 + step]
+        dists = torch.cdist(xb, xb)
+        clashes = (dists < float(min_dist)) & sep_mask.unsqueeze(0)
+        batch_counts = torch.div(clashes.sum(dim=(-2, -1)), 2, rounding_mode="floor")
+        counts.extend(float(int(v)) for v in batch_counts.detach().cpu().tolist())
+    return counts
+
+
 def coordination_number_from_coords(
     coords: torch.Tensor,
     group_a: torch.Tensor,

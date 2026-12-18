@@ -522,7 +522,7 @@ def _advance_shoot_stage(
                 )
             else:
                 # Walker batches sample reshuffle inside run_tps_walkers.
-                replica.path, _, _ = run_tps_walkers(
+                replica.path, _, walker_stats = run_tps_walkers(
                     kernel,
                     W,
                     init_path=replica.path,
@@ -539,15 +539,35 @@ def _advance_shoot_stage(
                 )
                 if exp_bias is not None:
                     replica.cv_committed = _cv_batch(cv_fn, replica.path.terminal)
-                _record_shoot_event(
-                    state,
-                    mc_step=mc_step,
-                    replica_idx=r_idx,
-                    accepted=True,
-                    log_ratio=None,
-                    n_walkers=W,
-                    move=move_name,
-                )
+                last_stat = walker_stats[-1] if walker_stats else {}
+                acc_list = last_stat.get("accepted_mask")
+                lr_list = last_stat.get("log_ratios")
+                if isinstance(acc_list, list) and len(acc_list) == W:
+                    for w_idx, acc_w in enumerate(acc_list):
+                        lr_w = (
+                            float(lr_list[w_idx])
+                            if isinstance(lr_list, list) and w_idx < len(lr_list)
+                            else None
+                        )
+                        _record_shoot_event(
+                            state,
+                            mc_step=mc_step,
+                            replica_idx=r_idx,
+                            accepted=bool(acc_w),
+                            log_ratio=lr_w,
+                            n_walkers=1,
+                            move=move_name,
+                        )
+                else:
+                    _record_shoot_event(
+                        state,
+                        mc_step=mc_step,
+                        replica_idx=r_idx,
+                        accepted=bool(last_stat.get("accepted", True)),
+                        log_ratio=last_stat.get("log_ratio"),
+                        n_walkers=W,
+                        move=move_name,
+                    )
         if deposit_bias and batched_slots and W == 1:
             _deposit_shared_from_state(
                 state,

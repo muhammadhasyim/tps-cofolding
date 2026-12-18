@@ -27,7 +27,14 @@ def af3_core_of(kernel: Any) -> Any | None:
     from tps_cofolding.diffusion.params import AF3_SOLVERS
     from tps_cofolding.backends.kernel import AF3Kernel
 
-    inner = getattr(kernel, "inner", kernel)
+    seen: set[int] = set()
+    inner = kernel
+    while hasattr(inner, "inner") and id(inner) not in seen:
+        seen.add(id(inner))
+        nxt = getattr(inner, "inner", None)
+        if nxt is None:
+            break
+        inner = nxt
     core = getattr(inner, "core", None)
     if core is None:
         core = getattr(inner, "_core", None)
@@ -177,7 +184,14 @@ def af3_replay_for_replicas(
     if k > 0 and k < n_steps and _velocity_needed(core, score_scale, noise_scale):
         from tps_cofolding.diffusion.segment import af3_prefix_velocity
 
-        inner = getattr(kernel, "inner", kernel)
+        seen_inner: set[int] = set()
+        inner = kernel
+        while hasattr(inner, "inner") and id(inner) not in seen_inner:
+            seen_inner.add(id(inner))
+            nxt = getattr(inner, "inner", None)
+            if nxt is None:
+                break
+            inner = nxt
         ensure = getattr(inner, "_ensure_schedule", None)
         if callable(ensure):
             ensure()

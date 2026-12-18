@@ -222,7 +222,7 @@ def newest_state(run_dir: Path | str) -> Path:
 
 
 def read_sample_table(path: Path | str, columns: Sequence[str]) -> dict[str, np.ndarray]:
-    """Columns of the sample table a run writes beside its outputs (``samples.csv``).
+    """Columns of the sample table a run writes beside its outputs (``samples.csv`` or ``samples.parquet``).
 
     The table holds one row per walker of the untempered replica and round, the walkers in the same order every
     round: the round under ``mc_step``, the bias and path weight recorded with the sample, and every stored CV
@@ -230,7 +230,23 @@ def read_sample_table(path: Path | str, columns: Sequence[str]) -> dict[str, np.
     """
     import pandas as pd
 
-    table = pd.read_csv(path, usecols=list(columns))
+    target = Path(path)
+    cols = list(columns)
+    if target.is_file():
+        if target.suffix.lower() == ".parquet":
+            table = pd.read_parquet(target, columns=cols)
+        else:
+            table = pd.read_csv(target, usecols=cols)
+        return {name: table[name].to_numpy() for name in columns}
+    alt_pq = target.with_suffix(".parquet")
+    if alt_pq.is_file():
+        table = pd.read_parquet(alt_pq, columns=cols)
+        return {name: table[name].to_numpy() for name in columns}
+    alt_csv = target.with_suffix(".csv")
+    if alt_csv.is_file():
+        table = pd.read_csv(alt_csv, usecols=cols)
+        return {name: table[name].to_numpy() for name in columns}
+    table = pd.read_csv(target, usecols=cols)
     return {name: table[name].to_numpy() for name in columns}
 
 

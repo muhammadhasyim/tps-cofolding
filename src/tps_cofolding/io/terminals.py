@@ -347,8 +347,17 @@ def write_samples_parquet(
     path.parent.mkdir(parents=True, exist_ok=True)
     # Written beside the target and renamed over it: frozen analysis copies are
     # hard links to these tables, and an in-place rewrite changed them too.
+    mirror_csv = os.environ.get("TPS_WRITE_SAMPLES_CSV", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     try:
         _replace_atomically(path, lambda tmp: df.to_parquet(tmp, index=False))
+        if mirror_csv and path.suffix.lower() == ".parquet":
+            csv_path = path.with_suffix(".csv")
+            _replace_atomically(csv_path, lambda tmp: df.to_csv(tmp, index=False))
     except ImportError:
         csv_path = path.with_suffix(".csv")
         _replace_atomically(csv_path, lambda tmp: df.to_csv(tmp, index=False))
@@ -512,7 +521,7 @@ def _export_terminals(
         status_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         return summary
 
-    coords = terminals_to_coords(terminals_raw, dtype=np.float32)
+    n_samples = len(samples)
     times, sample_cvs, _ = samples_to_arrays(samples)
     resolved_kbt0 = float(kbt0) if kbt0 is not None else 2.4943398
     weights, reweight_method = compute_terminal_importance_weights(
@@ -528,20 +537,38 @@ def _export_terminals(
     n_eff = float(effective_sample_size_np(weights))
 
     ensemble_path = out / TERMINAL_ENSEMBLE_FILENAME
-    _save_terminal_ensemble_npz(
-        ensemble_path,
-        coords=coords,
-        weights=weights,
-        sample_cvs=sample_cvs,
-        cv_names=cv_names,
-        reweight_method=reweight_method,
-        sample_times=times,
-        partial=partial,
-        bias_method=bias_method,
-        bias_engine=bias_engine,
-        n_eff=n_eff,
-        compress=compress,
-    )
+    if not compress and len(terminals_raw) >= 1024:
+        _save_terminal_ensemble_npz_streamed(
+            ensemble_path,
+            terminals=terminals_raw,
+            weights=weights,
+            sample_cvs=sample_cvs,
+            cv_names=cv_names,
+            reweight_method=reweight_method,
+            sample_times=times,
+            partial=partial,
+            bias_method=bias_method,
+            bias_engine=bias_engine,
+            n_eff=n_eff,
+        )
+    else:
+        coords = terminals_to_coords(terminals_raw, dtype=np.float32)
+        _save_terminal_ensemble_npz(
+            ensemble_path,
+            coords=coords,
+            weights=weights,
+            sample_cvs=sample_cvs,
+            cv_names=cv_names,
+            reweight_method=reweight_method,
+            sample_times=times,
+            partial=partial,
+            bias_method=bias_method,
+            bias_engine=bias_engine,
+            n_eff=n_eff,
+            compress=compress,
+        )
+        del coords
+    del terminals_raw
 
     parquet_path = out / SAMPLES_PARQUET_FILENAME
     write_samples_parquet(parquet_path, samples, cv_names)
@@ -549,7 +576,7 @@ def _export_terminals(
     summary = {
         "generation": gen_id,
         "state_path": str(state_path),
-        "n_samples": int(coords.shape[0]),
+        "n_samples": int(n_samples),
         "n_eff": n_eff,
         "reweight_method": reweight_method,
         "cv_names": list(cv_names) if cv_names is not None else None,
@@ -617,6 +644,105 @@ def _save_terminal_ensemble_npz(
     save_fn = np.savez_compressed if compress else np.savez
     try:
         save_fn(tmp_path, **payload)
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def _save_terminal_ensemble_npz_streamed(
+    path: Path,
+    *,
+    terminals: Sequence[torch.Tensor],
+    weights: np.ndarray,
+    sample_cvs: np.ndarray,
+    cv_names: tuple[str, ...] | None,
+    reweight_method: str,
+    sample_times: np.ndarray,
+    partial: bool,
+    bias_method: str | None = None,
+    bias_engine: str | None = None,
+    n_eff: float | None = None,
+    chunk_frames: int = 1024,
+) -> None:
+    """Stream uncompressed ``coords.npy`` in bounded chunks (~60 MB RAM vs 40+ GB ``np.stack``)."""
+    import zipfile
+    import numpy.lib.format as npfmt
+
+    n_total = len(terminals)
+    first = terminals[0].detach().cpu()
+    if first.ndim == 3 and int(first.shape[0]) == 1:
+        first = first.squeeze(0)
+    if first.ndim != 2 or int(first.shape[1]) != 3:
+        coords = terminals_to_coords(terminals, dtype=np.float32)
+        _save_terminal_ensemble_npz(
+            path,
+            coords=coords,
+            weights=weights,
+            sample_cvs=sample_cvs,
+            cv_names=cv_names,
+            reweight_method=reweight_method,
+            sample_times=sample_times,
+            partial=partial,
+            bias_method=bias_method,
+            bias_engine=bias_engine,
+            n_eff=n_eff,
+            compress=False,
+        )
+        return
+    n_atoms = int(first.shape[0])
+    meta_arrays: dict[str, np.ndarray] = {
+        "weights": np.ascontiguousarray(weights, dtype=np.float32),
+        "sample_cvs": np.ascontiguousarray(sample_cvs, dtype=np.float32),
+        "sample_times": np.ascontiguousarray(sample_times, dtype=np.float64),
+        "reweight_method": np.array(reweight_method),
+        "n_accepted": np.int64(n_total),
+        "partial": np.int8(1 if partial else 0),
+    }
+    if n_eff is not None:
+        meta_arrays["n_eff"] = np.float64(n_eff)
+    if cv_names is not None:
+        meta_arrays["cv_names"] = np.array(list(cv_names))
+    if bias_method is not None:
+        meta_arrays["bias_method"] = np.array(bias_method)
+    if bias_engine is not None:
+        meta_arrays["bias_engine"] = np.array(bias_engine)
+
+    for stale in path.parent.glob(f"{path.name}.*.tmp.npz"):
+        try:
+            if time.time() - stale.stat().st_mtime > 86400:
+                stale.unlink()
+        except OSError:
+            pass
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp.npz")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp_path, 0o666 & ~umask)
+    step = max(1, int(chunk_frames))
+    try:
+        with zipfile.ZipFile(tmp_path, mode="w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+            with zf.open("coords.npy", mode="w", force_zip64=True) as cf:
+                header = {
+                    "descr": npfmt.dtype_to_descr(np.dtype(np.float32)),
+                    "fortran_order": False,
+                    "shape": (n_total, n_atoms, 3),
+                }
+                npfmt.write_array_header_2_0(cf, header)
+                buf = np.empty((min(step, n_total), n_atoms, 3), dtype=np.float32)
+                for c0 in range(0, n_total, step):
+                    c1 = min(c0 + step, n_total)
+                    m = c1 - c0
+                    view = buf[:m]
+                    for j, idx in enumerate(range(c0, c1)):
+                        t = terminals[idx].detach().cpu()
+                        if t.ndim == 3 and int(t.shape[0]) == 1:
+                            t = t.squeeze(0)
+                        view[j] = t.numpy()
+                    cf.write(memoryview(view))
+            for key, arr in meta_arrays.items():
+                with zf.open(f"{key}.npy", mode="w", force_zip64=True) as mf:
+                    np.save(mf, arr, allow_pickle=False)
         os.replace(tmp_path, path)
     finally:
         tmp_path.unlink(missing_ok=True)

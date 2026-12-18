@@ -120,6 +120,7 @@ def prebuilt_cv_fns_for_session(
         # Dump-only by default: compute once per round at collection. A bias
         # CV must be evaluated wherever the sampler asks, so never skip those.
         collect_only = bool(cfg.get("collect_only", True)) and not (bias_cvs & set(amaro_names))
+        default_max_atoms = (1 << 17) if dev.type == "cuda" else (1 << 12)
         out.update(
             make_amaro_cv_functions(
                 table,
@@ -131,9 +132,10 @@ def prebuilt_cv_fns_for_session(
                     _campaign_file(cfg["checkpoint"], "study.amaro.checkpoint") if cfg.get("checkpoint") else None
                 ),
                 hutchinson_probes=int(cfg.get("hutchinson_probes", 4)),
-                max_atoms_per_call=int(cfg.get("max_atoms_per_call", 1 << 12)),
+                max_atoms_per_call=int(cfg.get("max_atoms_per_call", default_max_atoms)),
                 seed=int(cfg.get("seed", 0)),
                 compile_model=bool(cfg.get("compile", False)),
+                allow_parallel_scatter=bool(collect_only),
             ),
         )
         logger.info(
@@ -354,11 +356,30 @@ def _paper_sucos_fns(
         max_postiters=int(cfg.get("max_postiters", 100)),
         workers=cfg.get("workers"),
     )
-    logger.info(
-        "Runs N' Poses exact CVs %s (backend %s) on %s: bundle %s (model %s, cutoff %s), %d references",
-        names, evaluator.backend, device, path, bundle.get("model"), bundle.get("cutoff"), len(evaluator.ids),
+    collect_only_enabled = bool(cfg.get("collect_only", True))
+    bias_block = ((campaign_cfg or {}).get("bias") or {})
+    active_live = {str(c) for c in (bias_block.get("cvs") or ())}
+    for wall in (bias_block.get("walls") or ()):
+        if isinstance(wall, dict) and wall.get("cv"):
+            active_live.add(str(wall["cv"]))
+    params_block = bias_block.get("params") or {}
+    active_live |= {str(c) for c in (params_block.get("aux_cvs") or ())}
+    study = (campaign_cfg or {}).get("study") or {}
+    dump_cvs = {str(c) for c in ((study.get("fes") or {}).get("dump_cvs") or ())}
+    passive_names = (
+        [n for n in names if n not in active_live and (not dump_cvs or n in dump_cvs)]
+        if collect_only_enabled and campaign_cfg is not None
+        else []
     )
-    return make_paper_sucos_cv_functions(evaluator, names)
+    logger.info(
+        "Runs N' Poses exact CVs %s (backend %s, passive_collect_only=%s) on %s: bundle %s (model %s, cutoff %s), %d references",
+        names, evaluator.backend, passive_names, device, path, bundle.get("model"), bundle.get("cutoff"), len(evaluator.ids),
+    )
+    return make_paper_sucos_cv_functions(
+        evaluator,
+        names,
+        collect_only_names=passive_names,
+    )
 
 
 def _sucos_fns(

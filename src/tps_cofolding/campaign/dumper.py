@@ -10,6 +10,7 @@ oneopes_summary.json) from the round execution lifecycle.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -152,12 +153,64 @@ class CheckpointProducts:
     def _fes(self) -> dict[str, Any]:
         return dict(self.fes_cfg) if isinstance(self.fes_cfg, Mapping) else {}
 
+    def prepare_async_context(self, state: Any) -> dict[str, Any]:
+        """Synchronously freeze/snapshot mutable OPES bias state on the main thread."""
+        ctx: dict[str, Any] = {}
+        completed = int(getattr(state, "completed_round", 0) or 0)
+        if self.occupancy_cfg is not None:
+            try:
+                from tps_cofolding.enhanced.opes.occupancy_freeze import current_update_until
+
+                occ_report = sync_occupancy_freeze(
+                    r0_samples=getattr(state, "replica0_samples", ()) or (),
+                    all_samples=getattr(state, "all_replica_samples", ()) or (),
+                    explore_biases=self.explore_biases,
+                    completed_round=completed,
+                    config=self.occupancy_cfg,
+                    output_dir=self.out,
+                    checkpoint_dir=None,
+                )
+                ctx["occ_report"] = occ_report
+                ctx["occ_update_until"] = current_update_until(self.explore_biases)
+            except Exception as exc:  # noqa: BLE001 - diagnostic only
+                logger.warning("Checkpoint occupancy freeze failed: %s", exc)
+        if self.convergence_cfg is not None:
+            try:
+                conv_report = sync_opes_convergence_freeze(
+                    explore_biases=self.explore_biases,
+                    completed_round=completed,
+                    config=self.convergence_cfg,
+                    output_dir=self.out,
+                    checkpoint_dir=None,
+                )
+                ctx["conv_report"] = conv_report
+            except Exception as exc:  # noqa: BLE001 - diagnostic only
+                logger.warning("Checkpoint OPES convergence freeze failed: %s", exc)
+        try:
+            from tps_cofolding.enhanced.opes.scaled_explore import _unwrap_opes_bias
+
+            if self.explore_biases:
+                probe = _unwrap_opes_bias(self.explore_biases[0])
+                if probe is not None:
+                    ctx["probe_update_until"] = getattr(probe, "update_until", None)
+                    if hasattr(probe, "state_dict") and hasattr(probe.__class__, "from_state_dict"):
+                        probe_cpu = probe.__class__.from_state_dict(probe.state_dict(), device="cpu")
+                        probe_cpu.update_until = getattr(probe, "update_until", None)
+                        ctx["probe_cpu"] = probe_cpu
+                    elif hasattr(probe, "snapshot"):
+                        ctx["probe_cpu"] = probe.snapshot()
+        except Exception as exc:  # noqa: BLE001 - diagnostic only
+            logger.debug("async probe snapshot skipped: %s", exc)
+        ctx["has_async_context"] = True
+        return ctx
+
     def __call__(
         self,
         gen_dir: Path,
         state: Any,
         *,
         should_stop: Callable[[], bool] | None = None,
+        async_context: Mapping[str, Any] | None = None,
     ) -> None:
         def _stopped(step: str) -> bool:
             if should_stop is None or not should_stop():
@@ -170,14 +223,51 @@ class CheckpointProducts:
             )
             return True
 
-        self.sync_freeze_status(gen_dir, state)
+        if async_context is not None and async_context.get("has_async_context"):
+            completed = int(getattr(state, "completed_round", 0) or 0)
+            if self.occupancy_cfg is not None and "occ_report" in async_context:
+                from tps_cofolding.enhanced.opes.occupancy_freeze import write_occupancy_json
+
+                write_occupancy_json(
+                    Path(gen_dir) / "occupancy.json",
+                    async_context["occ_report"],
+                    completed_round=completed,
+                    config=self.occupancy_cfg,
+                    update_until=async_context.get("occ_update_until"),
+                )
+            if self.convergence_cfg is not None and "conv_report" in async_context:
+                from tps_cofolding.enhanced.opes.convergence_freeze import CONVERGENCE_JSON, write_convergence_json
+
+                write_convergence_json(
+                    Path(gen_dir) / CONVERGENCE_JSON,
+                    async_context["conv_report"],
+                    completed_round=completed,
+                    config=self.convergence_cfg,
+                )
+        else:
+            self.sync_freeze_status(gen_dir, state)
         self.write_cv_dumps(gen_dir, state)
         if _stopped("pooled landscape estimators"):
             return
-        self.write_landscapes(gen_dir, state, should_stop=should_stop)
+        skip_interm_fes = os.environ.get("TPS_SKIP_INTERMEDIATE_LANDSCAPES", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if not skip_interm_fes:
+            self.write_landscapes(gen_dir, state, should_stop=should_stop)
         if _stopped("bias saturation check"):
             return
-        self.check_bias(gen_dir, state)
+        if async_context is not None and async_context.get("has_async_context"):
+            self.check_bias(
+                gen_dir,
+                state,
+                probe_override=async_context.get("probe_cpu"),
+                update_until_override=async_context.get("probe_update_until"),
+            )
+        else:
+            self.check_bias(gen_dir, state)
         if _stopped("ESS control-rule report"):
             return
         self.report_ess(gen_dir, state)
@@ -303,14 +393,21 @@ class CheckpointProducts:
         except Exception as exc:  # noqa: BLE001 - diagnostic only
             logger.warning("Checkpoint pooled landscape failed: %s", exc)
 
-    def check_bias(self, gen_dir: Path, state: Any) -> None:
+    def check_bias(
+        self,
+        gen_dir: Path,
+        state: Any,
+        *,
+        probe_override: Any | None = None,
+        update_until_override: int | None = None,
+    ) -> None:
         """Check bias contrast, write frozen OPES snapshot if frozen, and archive bias epoch."""
         try:
             from tps_cofolding.enhanced.opes.saturation import bias_v_contrast_kbt, warn_if_bias_saturated
             from tps_cofolding.enhanced.opes.scaled_explore import _unwrap_opes_bias
 
-            probe = None
-            if self.explore_biases:
+            probe = probe_override
+            if probe is None and self.explore_biases:
                 probe = _unwrap_opes_bias(self.explore_biases[0])
             if probe is not None and hasattr(probe, "evaluate"):
                 fes_live = self._fes
@@ -325,7 +422,11 @@ class CheckpointProducts:
                 msg = warn_if_bias_saturated(contrast)
                 if msg:
                     logger.warning("%s (checkpoint=%s)", msg, Path(gen_dir).name)
-                update_until = getattr(probe, "update_until", None)
+                update_until = (
+                    update_until_override
+                    if probe_override is not None
+                    else getattr(probe, "update_until", None)
+                )
                 completed = int(getattr(state, "completed_round", 0) or 0)
                 if (
                     update_until is not None

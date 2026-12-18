@@ -30,7 +30,15 @@ def cells() -> list[dict]:
     return yaml.safe_load((REPRODUCE / "index.yaml").read_text(encoding="utf-8"))["cells"]
 
 
-def settings(case: str, target: str, method: str, *, rounds: int | None = None, output_root: str = "runs") -> dict:
+def settings(
+    case: str,
+    target: str,
+    method: str,
+    *,
+    rounds: int | None = None,
+    output_root: str = "runs",
+    campaigns_dir: str = "reproduce/campaigns",
+) -> dict:
     index = [c for c in cells() if (c["case"], c["target"], c["method"]) == (case, target, method)]
     if not index:
         raise SystemExit(f"no cell {case}/{target}/{method} in reproduce/index.yaml (see --list)")
@@ -42,13 +50,18 @@ def settings(case: str, target: str, method: str, *, rounds: int | None = None, 
     row = rows[0]
     if f"reproduce/campaigns/{row['campaign']}" != cell["campaign"]:
         raise SystemExit(f"{case}/{target}/{method}: the cell list and the index name different campaigns")
+    campaign_rel = (
+        cell["campaign"]
+        if campaigns_dir == "reproduce/campaigns"
+        else f"{campaigns_dir.rstrip('/')}/{row['campaign']}"
+    )
     ceiling = rounds if rounds is not None else (FINAL_CEILING if row["n_rounds_target"] == "null"
                                                  else int(row["n_rounds_target"]))
     return {
         "CASE": case,
         "TARGET": target,
         "METHOD": method,
-        "CAMPAIGN": cell["campaign"],
+        "CAMPAIGN": campaign_rel,
         "SEED": int(cell["seed"]),
         "WALKERS_PER_CALL": int(row["shoot_batch"]),
         "ROUNDS": ceiling,
@@ -68,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("cell", nargs="*", help="case target method")
     ap.add_argument("--rounds", type=int, help="round ceiling in place of the cell list's")
     ap.add_argument("--output-root", default="runs", help="folder the run folder <case>/<target>/<method> goes in")
+    ap.add_argument("--campaigns-dir", default="reproduce/campaigns",
+                    help="campaign folder in place of reproduce/campaigns (e.g. reproduce/campaigns_unified)")
     ap.add_argument("--command", action="store_true", help="print the tps-cofolding run command")
     ap.add_argument("--list", action="store_true", help="list the cells")
     ap.add_argument("--case", help="with --list: only this case")
@@ -79,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if len(a.cell) != 3:
         ap.error("give case, target and method (or --list)")
-    s = settings(*a.cell, rounds=a.rounds, output_root=a.output_root)
+    s = settings(*a.cell, rounds=a.rounds, output_root=a.output_root, campaigns_dir=a.campaigns_dir)
     if a.command:
         print(shlex.join(command(s)))
     else:

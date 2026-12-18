@@ -531,6 +531,12 @@ def af3_segment_ragged(
     walker_has_tilt = [False] * n_walkers
 
     cap = int(batch_cap) if batch_cap is not None and int(batch_cap) > 0 else n_walkers
+    c_vals_host = [float(v) for v in c_sorted.detach().cpu().reshape(-1).tolist()]
+    g_vals_host = [float(v) for v in g_sorted.detach().cpu().reshape(-1).tolist()]
+    shift_vals_host = [
+        float(drift_shift_scale(score_scale=g_v, noise_scale=c_v))
+        for c_v, g_v in zip(c_vals_host, g_vals_host, strict=True)
+    ]
     n_active = 0
 
     for step_off, s in enumerate(range(k_min, end)):
@@ -565,13 +571,16 @@ def af3_segment_ragged(
 
             vel_chunk: torch.Tensor | None = None
             chunk_has_vel = has_vel[c0:c1]
+            c_is_one_chunk = all(c_vals_host[idx] == 1.0 for idx in range(c0, c1))
+            shift_is_zero_chunk = all(abs(shift_vals_host[idx]) <= 1e-15 for idx in range(c0, c1))
+            record_only_chunk = shift_is_zero_chunk
             if any(chunk_has_vel):
                 if (
                     s > 0
                     and need_direction
                     and direction == TILT_DIRECTION_PREFIX_VELOCITY
                     and sch.noise_var > 0.0
-                    and not record_only(core, c_chunk, g_chunk)
+                    and not record_only_chunk
                     and not all(chunk_has_vel)
                 ):
                     raise ValueError(
@@ -583,7 +592,7 @@ def af3_segment_ragged(
                 and need_direction
                 and direction == TILT_DIRECTION_PREFIX_VELOCITY
                 and sch.noise_var > 0.0
-                and not record_only(core, c_chunk, g_chunk)
+                and not record_only_chunk
             ):
                 raise ValueError(
                     "a tempered suffix along prefix_velocity needs prefix_velocity for every active walker",
@@ -607,6 +616,8 @@ def af3_segment_ragged(
                 prev_velocity=vel_chunk,
                 need_direction=need_direction,
                 record_tilt=record_tilt,
+                c_is_one_hint=c_is_one_chunk,
+                shift_is_zero_hint=shift_is_zero_chunk,
             )
 
             x_cur[c0:c1] = out.x_next
@@ -661,8 +672,8 @@ def af3_segment_ragged(
     for j, r in enumerate(order):
         off = starts_sorted[j] - k_min
         n_steps_r = end - starts_sorted[j]
-        traj_r = traj_buf[off:, j : j + 1]
-        sigmas_r = sigmas_full[off:]
+        traj_r = traj_buf[off:, j : j + 1].clone()
+        sigmas_r = sigmas_full[off:].clone()
         if n_steps_r == 0:
             results[r] = TPSPath(
                 trajectory=traj_r,
@@ -675,26 +686,26 @@ def af3_segment_ragged(
         results[r] = TPSPath(
             trajectory=traj_r,
             sigmas=sigmas_r,
-            step_eps=eps_buf[off:, j : j + 1],
-            step_noise_var=nv_full[off:],
-            step_rot=rot_buf[off:, j : j + 1],
-            step_trans=trans_buf[off:, j : j + 1],
+            step_eps=eps_buf[off:, j : j + 1].clone(),
+            step_noise_var=nv_full[off:].clone(),
+            step_rot=rot_buf[off:, j : j + 1].clone(),
+            step_trans=trans_buf[off:, j : j + 1].clone(),
             step_quat=(
-                quat_buf[off:, j : j + 1]
+                quat_buf[off:, j : j + 1].clone()
                 if quat_buf is not None and walker_all_quat[j]
                 else None
             ),
             step_aug_identity=False,
-            step_logw=logw_buf[off:, j],
-            step_score_linear=score_lin_buf[off:, j],
-            step_score_quadratic=score_quad_buf[off:, j],
-            step_eps_quadratic=eps_quad_buf[off:, j],
-            step_noise_dof=noise_dof_buf[off:, j],
-            step_shell_quadratic=shell_quad_buf[off:, j],
-            step_virial=virial_buf[off:, j],
-            step_tilt_dir=tilt_dir_buf[off:, j : j + 1] if has_t else None,  # type: ignore[index]
-            step_tilt_shift=tilt_shift_buf[off:, j] if has_t else None,  # type: ignore[index]
-            step_noise_scale=noise_scale_buf[off:, j] if has_t else None,  # type: ignore[index]
+            step_logw=logw_buf[off:, j].clone(),
+            step_score_linear=score_lin_buf[off:, j].clone(),
+            step_score_quadratic=score_quad_buf[off:, j].clone(),
+            step_eps_quadratic=eps_quad_buf[off:, j].clone(),
+            step_noise_dof=noise_dof_buf[off:, j].clone(),
+            step_shell_quadratic=shell_quad_buf[off:, j].clone(),
+            step_virial=virial_buf[off:, j].clone(),
+            step_tilt_dir=tilt_dir_buf[off:, j : j + 1].clone() if has_t else None,  # type: ignore[index]
+            step_tilt_shift=tilt_shift_buf[off:, j].clone() if has_t else None,  # type: ignore[index]
+            step_noise_scale=noise_scale_buf[off:, j].clone() if has_t else None,  # type: ignore[index]
         )
     return results
 

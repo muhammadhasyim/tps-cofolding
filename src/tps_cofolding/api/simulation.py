@@ -104,11 +104,7 @@ class Simulation:
         shoot_cfg = ShootIndexConfig(
             mode=str(self.integrator.shoot_index_mode),
             sigma_data=float(sigma_data),
-            p_zero=(
-                float(self.integrator.shoot_p_zero)
-                if str(self.integrator.shoot_index_mode).strip().lower() == "edm"
-                else 0.0
-            ),
+            p_zero=float(self.integrator.shoot_p_zero),
             independent_shoot_index=bool(self.integrator.independent_shoot_index),
         )
         path, self._bias, _ = run_tps(

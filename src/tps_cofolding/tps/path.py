@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+import os
 from typing import Protocol, runtime_checkable
 
 import torch
@@ -29,13 +30,25 @@ __all__ = [
 ]
 
 
+_DEBUG_GPU_SYNC_CHECKS = os.environ.get("TPS_DEBUG_CHECKS", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+
+
 def assert_standardized_base_draw(step_eps: torch.Tensor) -> None:
     """Assert stored increments are finite base draws (no NaN/Inf).
 
     The distribution ``N(0, q_k)`` is a convention the kernels must honour at every
     store and every read. This check cannot recover a leaked ``c`` or guide
     mean from the tensor alone; it only rejects values that cannot be draws.
+    On CUDA tensors, per-step host syncs are skipped unless ``TPS_DEBUG_CHECKS=1``
+    (terminal/Metropolis checks reject non-finite proposals once per round).
     """
+    if step_eps.is_cuda and not _DEBUG_GPU_SYNC_CHECKS:
+        return
     if not torch.isfinite(step_eps).all():
         raise ValueError(
             "stored step_eps must be a finite standardized base draw "

@@ -102,6 +102,8 @@ def af3_step(
     prev_velocity: torch.Tensor | None = None,
     need_direction: bool = True,
     record_tilt: bool = False,
+    c_is_one_hint: bool | None = None,
+    shift_is_zero_hint: bool | None = None,
 ) -> AF3StepResult:
     """Execute one Algorithm 18 step on ``x_prev`` (``[B, N_atom, 3]``).
 
@@ -137,8 +139,16 @@ def af3_step(
     # churn branch did; per-row tensors go through the batch tensors.
     shift_scalar = None if per_row else float(drift_shift_scale(score_scale=float(score_scale), noise_scale=float(noise_scale)))
     shift_t = drift_shift_scale(score_scale=g_t, noise_scale=c_t) if per_row else torch.full((b,), shift_scalar, device=x.device, dtype=x.dtype)
-    c_is_one = bool((c_t == 1.0).all())
-    shift_is_zero = (abs(shift_scalar) <= 1e-15) if shift_scalar is not None else bool((shift_t.abs() <= 1e-15).all())
+    c_is_one = (
+        bool(c_is_one_hint)
+        if c_is_one_hint is not None
+        else ((float(noise_scale) == 1.0) if not per_row else bool((c_t == 1.0).all()))
+    )
+    shift_is_zero = (
+        bool(shift_is_zero_hint)
+        if shift_is_zero_hint is not None
+        else ((abs(shift_scalar) <= 1e-15) if shift_scalar is not None else bool((shift_t.abs() <= 1e-15).all()))
+    )
     # A gated mean shift is still a Gaussian distribution with a prefix-only mean, so a
     # fractional gate keeps the weight exact at any noise scale: the recorded
     # direction is the gated one.

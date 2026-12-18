@@ -285,8 +285,16 @@ def _accept_commit_and_deposit_batch(
     log_ratios = [0.0] * r
     cv_new: torch.Tensor | None = None
     if any_bias:
+        from tps_cofolding.enhanced.unwrap import active_cv_finite_mask
+
         cv_new = _cv_batch(cv_fn, cand_terminals)  # [R, D_cv]
-        finite_cv = torch.isfinite(cv_new.reshape(r, -1)).all(dim=1)
+        all_aux = [aux for rep in replicas for aux in rep.auxiliary_biases]
+        finite_cv = active_cv_finite_mask(
+            cv_new,
+            leading_ndim=leading_ndim,
+            biases=shooting_biases,
+            auxiliary_biases=all_aux,
+        )
         # Eq. (9): a(Omega, Omega') = min(1, exp(V(s_L) - V(s'_L)))  [R]
         factors = _local_move_accept_factors(
             shooting_biases,
@@ -416,22 +424,26 @@ def _pcn_replicas_cross_batched(
         cv_old = _prepare_batched_cv_old(
             replicas, shooting_biases, cv_fn, leading_ndim=leading_ndim, device=target_dev,
         )
-        suffixes = _generate_suffixes_ragged(
-            kernel,
-            x_starts,
-            k_list,
-            end_step=L,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-            mc_step=mc_step,
-            master_seed=master_seed,
-            packed_overrides=packed_overrides,
-            prefix_velocities=prefix_vels,
+        suffixes: list[Any] = list(
+            _generate_suffixes_ragged(
+                kernel,
+                x_starts,
+                k_list,
+                end_step=L,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+                mc_step=mc_step,
+                master_seed=master_seed,
+                packed_overrides=packed_overrides,
+                prefix_velocities=prefix_vels,
+            )
         )
-        candidates = [
-            _splice_path(rep.path, suffixes[r_idx], k_list[r_idx])
-            for r_idx, rep in enumerate(replicas)
-        ]
+        del packed_overrides, prefix_vels
+        candidates = []
+        for r_idx, rep in enumerate(replicas):
+            candidates.append(_splice_path(rep.path, suffixes[r_idx], k_list[r_idx]))
+            suffixes[r_idx] = None
+        del suffixes
     else:
         if bool(getattr(cfg, "full_seed", False)):
             k = 0
@@ -643,22 +655,26 @@ def _shoot_replicas_cross_batched(
         prefix_vels = _ragged_prefix_velocities(
             kernel, replicas, k_list, score_scale=score_scale, noise_scale=noise_scale,
         )
-        suffixes = _generate_suffixes_ragged(
-            kernel,
-            x_starts,
-            k_list,
-            end_step=L,
-            score_scale=score_scale,
-            noise_scale=noise_scale,
-            mc_step=mc_step,
-            master_seed=master_seed,
-            aug_overrides=aug_overrides,
-            prefix_velocities=prefix_vels,
+        suffixes_sh: list[Any] = list(
+            _generate_suffixes_ragged(
+                kernel,
+                x_starts,
+                k_list,
+                end_step=L,
+                score_scale=score_scale,
+                noise_scale=noise_scale,
+                mc_step=mc_step,
+                master_seed=master_seed,
+                aug_overrides=aug_overrides,
+                prefix_velocities=prefix_vels,
+            )
         )
-        candidates = [
-            _splice_path(rep.path, suffixes[r_idx], k_list[r_idx])
-            for r_idx, rep in enumerate(replicas)
-        ]
+        del aug_overrides, prefix_vels
+        candidates = []
+        for r_idx, rep in enumerate(replicas):
+            candidates.append(_splice_path(rep.path, suffixes_sh[r_idx], k_list[r_idx]))
+            suffixes_sh[r_idx] = None
+        del suffixes_sh
     else:
         L = replicas[0].path.n_steps
         k = (

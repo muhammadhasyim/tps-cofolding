@@ -31,6 +31,7 @@ autograd.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from collections.abc import Callable, Sequence
@@ -414,6 +415,7 @@ class AmaroEvaluator:
         seed: int = 0,
         model: nn.Module | None = None,
         compile_model: bool = False,
+        allow_parallel_scatter: bool = False,
     ) -> None:
         self.device = torch.device(device)
         idx = np.flatnonzero(np.asarray(mask, dtype=bool))
@@ -432,6 +434,7 @@ class AmaroEvaluator:
         self._batch_cache: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._cache: _Cached | None = None
         self.compile_model = bool(compile_model)
+        self.allow_parallel_scatter = bool(allow_parallel_scatter)
         self._core = (
             torch.compile(self._model_energy_core, dynamic=False)
             if self.compile_model
@@ -505,14 +508,36 @@ class AmaroEvaluator:
             (g,) = torch.autograd.grad(u.sum(), pos)
         return u.detach(), g.detach()
 
-    def _chunks(self, n_walkers: int, *, derivatives: bool = False) -> list[tuple[int, int]]:
-        budget = self.max_atoms_per_call // (4 if derivatives else 1)
+    @contextlib.contextmanager
+    def _scatter_context(self):
+        """Allow multi-SM atomic scatter for passive dump-only AMARO CVs."""
+        if (
+            not self.allow_parallel_scatter
+            or os.environ.get("TPS_AMARO_STRICT_DETERMINISTIC", "0").strip().lower() in {"1", "true", "yes", "on"}
+            or not hasattr(torch, "are_deterministic_algorithms_enabled")
+        ):
+            yield
+            return
+        prev = bool(torch.are_deterministic_algorithms_enabled())
+        if not prev:
+            yield
+            return
+        prev_warn = bool(getattr(torch, "is_deterministic_algorithms_warn_only_enabled", lambda: False)())
+        torch.use_deterministic_algorithms(False)
+        try:
+            yield
+        finally:
+            torch.use_deterministic_algorithms(prev, warn_only=prev_warn)
+
+    def _chunks(self, n_walkers: int, *, derivatives: bool = False, fused_hvp: bool = False) -> list[tuple[int, int]]:
+        div = 12 if fused_hvp else (4 if derivatives else 1)
+        budget = self.max_atoms_per_call // div
         per = max(1, budget // self.n_atoms)
         return [(s, min(s + per, n_walkers)) for s in range(0, n_walkers, per)]
 
-    def _blocks(self, sel: torch.Tensor, *, derivatives: bool = False):
+    def _blocks(self, sel: torch.Tensor, *, derivatives: bool = False, fused_hvp: bool = False):
         """``(block, n_real)`` walker blocks; padded to a fixed size when compiled."""
-        spans = self._chunks(int(sel.shape[0]), derivatives=derivatives)
+        spans = self._chunks(int(sel.shape[0]), derivatives=derivatives, fused_hvp=fused_hvp)
         per = spans[0][1] - spans[0][0] if spans else 1
         for s, e in spans:
             blk = sel[s:e]
@@ -536,13 +561,14 @@ class AmaroEvaluator:
         return torch.where(finite.view(-1, 1, 1), sel, dummy), finite
 
     def _energy_only(self, coords: torch.Tensor) -> torch.Tensor:
-        sel, finite = self._select(coords)
-        out = []
-        with torch.no_grad():
-            for blk, n in self._blocks(sel):
-                out.append(self._model_energy(blk.reshape(-1, 3), int(blk.shape[0]))[:n])
-        energy = torch.cat(out)
-        return torch.where(finite, energy, torch.full_like(energy, float("nan")))
+        with self._scatter_context():
+            sel, finite = self._select(coords)
+            out = []
+            with torch.no_grad():
+                for blk, n in self._blocks(sel):
+                    out.append(self._model_energy(blk.reshape(-1, 3), int(blk.shape[0]))[:n])
+            energy = torch.cat(out)
+            return torch.where(finite, energy, torch.full_like(energy, float("nan")))
 
     # -- public ----------------------------------------------------------------
 
@@ -567,46 +593,62 @@ class AmaroEvaluator:
         if not want_grad:
             energy = self._energy_only(x)
             return {"amaro_energy": energy - self.u_offset}
-        sel, finite = self._select(x)
-        energies, fsq, lap, virial = [], [], [], []
-        h = self.fd_step
-        for blk, n in self._blocks(sel, derivatives=True):
-            nb = int(blk.shape[0])
-            pos = blk.reshape(-1, 3)
-            u, g = self._grad(pos, nb)
-            fsq.append((g.to(torch.float64) ** 2).reshape(nb, -1).sum(-1)[:n])
-            if want_virial:
-                # padded blocks: only the first n rows are real walkers
-                x64 = blk[:n].to(torch.float64)
-                centred = x64 - x64.mean(dim=1, keepdim=True)
-                virial.append(
-                    (centred * g.to(torch.float64).reshape(nb, -1, 3)[:n]).sum((-2, -1)),
-                )
-            if want_lap:
-                # Hutchinson: laplacian = E_v[v . H v]; H v by a central
-                # difference of forces (error O(h^2)), so memory stays that of
-                # one backward pass instead of a double-backward graph.
-                acc = torch.zeros(nb, dtype=torch.float64, device=self.device)
-                for _ in range(self.hutchinson_probes):
+        with self._scatter_context():
+            sel, finite = self._select(x)
+            energies, fsq, lap, virial = [], [], [], []
+            h = self.fd_step
+            fuse_single_probe = want_lap and self.hutchinson_probes == 1
+            for blk, n in self._blocks(sel, derivatives=True, fused_hvp=fuse_single_probe):
+                nb = int(blk.shape[0])
+                pos = blk.reshape(-1, 3)
+                if fuse_single_probe:
                     v = torch.randint(
                         0, 2, pos.shape, generator=self._gen, device=self.device,
                     ).to(pos.dtype).mul_(2).sub_(1)
-                    _, g_plus = self._grad(pos + h * v, nb)
-                    _, g_minus = self._grad(pos - h * v, nb)
+                    pos_3 = torch.cat([pos, pos + h * v, pos - h * v], dim=0)
+                    u_3, g_3 = self._grad(pos_3, 3 * nb)
+                    u = u_3[:nb]
+                    n_coords = int(pos.shape[0])
+                    g = g_3[:n_coords]
+                    g_plus = g_3[n_coords : 2 * n_coords]
+                    g_minus = g_3[2 * n_coords :]
                     hv = (g_plus - g_minus).to(torch.float64) / (2.0 * h)
-                    acc += (hv * v.to(torch.float64)).reshape(nb, -1).sum(-1)
-                lap.append((acc / self.hutchinson_probes)[:n])
-            energies.append(u[:n])
-        energy = torch.cat(energies)
-        nan = torch.full_like(energy, float("nan"))
-        out = {"amaro_energy": torch.where(finite, energy - self.u_offset, nan)}
-        # u is already kJ/mol, so its gradient is kJ/mol/Å.
-        out["amaro_force_sq"] = torch.where(finite, torch.cat(fsq), nan)
-        if want_lap:
-            out["amaro_laplacian"] = torch.where(finite, torch.cat(lap), nan)
-        if want_virial:
-            out["amaro_virial"] = torch.where(finite, torch.cat(virial), nan)
-        return out
+                    lap.append((hv * v.to(torch.float64)).reshape(nb, -1).sum(-1)[:n])
+                else:
+                    u, g = self._grad(pos, nb)
+                fsq.append((g.to(torch.float64) ** 2).reshape(nb, -1).sum(-1)[:n])
+                if want_virial:
+                    # padded blocks: only the first n rows are real walkers
+                    x64 = blk[:n].to(torch.float64)
+                    centred = x64 - x64.mean(dim=1, keepdim=True)
+                    virial.append(
+                        (centred * g.to(torch.float64).reshape(nb, -1, 3)[:n]).sum((-2, -1)),
+                    )
+                if want_lap and not fuse_single_probe:
+                    # Hutchinson: laplacian = E_v[v . H v]; H v by a central
+                    # difference of forces (error O(h^2)), so memory stays that of
+                    # one backward pass instead of a double-backward graph.
+                    acc = torch.zeros(nb, dtype=torch.float64, device=self.device)
+                    for _ in range(self.hutchinson_probes):
+                        v = torch.randint(
+                            0, 2, pos.shape, generator=self._gen, device=self.device,
+                        ).to(pos.dtype).mul_(2).sub_(1)
+                        _, g_plus = self._grad(pos + h * v, nb)
+                        _, g_minus = self._grad(pos - h * v, nb)
+                        hv = (g_plus - g_minus).to(torch.float64) / (2.0 * h)
+                        acc += (hv * v.to(torch.float64)).reshape(nb, -1).sum(-1)
+                    lap.append((acc / self.hutchinson_probes)[:n])
+                energies.append(u[:n])
+            energy = torch.cat(energies)
+            nan = torch.full_like(energy, float("nan"))
+            out = {"amaro_energy": torch.where(finite, energy - self.u_offset, nan)}
+            # u is already kJ/mol, so its gradient is kJ/mol/Å.
+            out["amaro_force_sq"] = torch.where(finite, torch.cat(fsq), nan)
+            if want_lap:
+                out["amaro_laplacian"] = torch.where(finite, torch.cat(lap), nan)
+            if want_virial:
+                out["amaro_virial"] = torch.where(finite, torch.cat(virial), nan)
+            return out
 
     def cached(self, coords: torch.Tensor, names: Sequence[str]) -> dict[str, torch.Tensor]:
         """:meth:`evaluate`, memoised on the coordinate tensor.

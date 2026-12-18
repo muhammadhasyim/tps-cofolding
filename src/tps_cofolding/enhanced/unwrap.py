@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 import torch
 from typing import TYPE_CHECKING
@@ -71,6 +71,107 @@ def _cv_for_shoot_bias(
     if _bias_uses_full_cv(bias):
         return cv
     return _leading_cv_for_bias(cv, leading_ndim=leading_ndim)
+
+
+def active_cv_column_indices(
+    d_cv: int,
+    *,
+    leading_ndim: int | None = None,
+    biases: Sequence[EnhancedSamplingBias | None] = (),
+    auxiliary_biases: Sequence[EnhancedSamplingBias] = (),
+) -> list[int] | None:
+    """Column indices of ``cv`` (``[R, D_cv]``) read by ``biases`` and ``auxiliary_biases``.
+
+    Returns ``None`` when all ``d_cv`` columns must be checked (for instance, a
+    custom bias object with unknown dimensionality when ``leading_ndim is None``).
+    Passive ``collect_only`` diagnostic columns (``amaro_*``, ``boltz_confidence``,
+    or unrequested SuCOS dump columns) intentionally return ``NaN`` outside
+    ``collecting_samples()`` and must not force Metropolis rejection.
+    """
+    if d_cv <= 0:
+        return []
+    from tps_cofolding.enhanced.base import SliceCVBias
+    from tps_cofolding.enhanced.composite.bias import CompositeOpesBias
+    from tps_cofolding.enhanced.composite.expanded_ladder import TorchOPESExpandedScorePT
+    from tps_cofolding.enhanced.restraints import CompositeBias
+
+    cols: set[int] = set()
+    if leading_ndim is not None:
+        cols.update(range(min(d_cv, max(0, int(leading_ndim)))))
+
+    non_none_primary = [b for b in biases if b is not None]
+    if leading_ndim is None and not non_none_primary and not auxiliary_biases:
+        return None
+
+    def _add_bias_cols(bias: EnhancedSamplingBias) -> bool:
+        cur: Any = bias
+        for _ in range(8):
+            if isinstance(cur, ScaledExploreBias):
+                cur = cur.inner
+                continue
+            break
+        if isinstance(cur, TorchOPESExpandedScorePT):
+            return True
+        if isinstance(cur, CompositeBias):
+            cols.update(range(min(d_cv, max(0, int(cur.main_ndim)))))
+            for wall in cur.walls:
+                if 0 <= int(wall.cv_index) < d_cv:
+                    cols.add(int(wall.cv_index))
+            return True
+        if isinstance(cur, CompositeOpesBias):
+            cols.update(range(min(d_cv, max(0, int(cur.main_ndim)))))
+            return True
+        if isinstance(cur, SliceCVBias):
+            if 0 <= int(cur.cv_index) < d_cv:
+                cols.add(int(cur.cv_index))
+            return True
+        ndim = getattr(cur, "ndim", None)
+        if isinstance(ndim, int) and ndim >= 0:
+            cols.update(range(min(d_cv, ndim)))
+            return True
+        return leading_ndim is not None
+
+    for b in non_none_primary:
+        if not _add_bias_cols(b):
+            return None
+    for aux in auxiliary_biases:
+        cur_aux: Any = aux
+        for _ in range(8):
+            if isinstance(cur_aux, ScaledExploreBias):
+                cur_aux = cur_aux.inner
+                continue
+            break
+        if isinstance(cur_aux, (SliceCVBias, CompositeBias, CompositeOpesBias, TorchOPESExpandedScorePT)):
+            _add_bias_cols(aux)
+        else:
+            return None
+    return sorted(cols)
+
+
+def active_cv_finite_mask(
+    cv: torch.Tensor,
+    *,
+    leading_ndim: int | None = None,
+    biases: Sequence[EnhancedSamplingBias | None] = (),
+    auxiliary_biases: Sequence[EnhancedSamplingBias] = (),
+) -> torch.Tensor:
+    """Per-row ``(R,)`` bool mask: True iff all active bias/wall/aux CV columns are finite."""
+    cv_2d = cv.reshape(1, -1) if cv.ndim <= 1 else cv.reshape(int(cv.shape[0]), -1)
+    r, d_cv = int(cv_2d.shape[0]), int(cv_2d.shape[1])
+    if d_cv == 0:
+        return torch.ones(r, dtype=torch.bool, device=cv.device)
+    cols = active_cv_column_indices(
+        d_cv,
+        leading_ndim=leading_ndim,
+        biases=biases,
+        auxiliary_biases=auxiliary_biases,
+    )
+    if cols is None or len(cols) == d_cv:
+        return torch.isfinite(cv_2d).all(dim=1)
+    if not cols:
+        return torch.ones(r, dtype=torch.bool, device=cv.device)
+    idx = torch.tensor(cols, dtype=torch.long, device=cv_2d.device)
+    return torch.isfinite(cv_2d.index_select(1, idx)).all(dim=1)
 
 
 def _bias_energy(

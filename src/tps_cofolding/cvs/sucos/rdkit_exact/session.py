@@ -265,6 +265,114 @@ class PaperSucosEvaluator:
                         ).sucos
         return row
 
+    def _pairs_protein_triton(
+        self,
+        x: np.ndarray,
+        *,
+        cuda_device: torch.device,
+    ) -> dict[str, np.ndarray]:
+        """Batched exact ``sucos_protein`` across all ``(walker, ref)`` pairs via GPU Triton protrude kernel."""
+        from tps_cofolding.cvs.sucos.rdkit_exact import featmap  # noqa: PLC0415
+        from tps_cofolding.cvs.sucos.rdkit_exact._triton_protrude import shape_protrude_counts_triton  # noqa: PLC0415
+        from tps_cofolding.cvs.sucos.rdkit_exact.canonical_frame import (  # noqa: PLC0415
+            compute_canonical_transform,
+            transform_points,
+        )
+        from tps_cofolding.cvs.sucos.rdkit_exact.exact_cpu import kabsch  # noqa: PLC0415
+        from tps_cofolding.cvs.sucos.rdkit_exact.shape_protrude import (  # noqa: PLC0415
+            TWOBIT_BITS_PER_VAL,
+            conf_box,
+            grid_shape,
+            union_box,
+        )
+
+        g = self.geometry
+        n_batch = int(x.shape[0])
+        n_refs = len(g.refs)
+        out = {n: np.zeros((n_batch, n_refs), dtype=np.float64) for n in EXACT_PAIR_NAMES}
+        if n_batch == 0 or n_refs == 0:
+            return out
+
+        q_keep = g.query_static.atomic_num != 1
+        q_rvdw_scaled = np.ascontiguousarray(0.8 * g.query_static.rdkit_rvdw[q_keep], dtype=np.float64)
+        ref_keeps = [ref.static.atomic_num != 1 for ref in g.refs]
+        ref_rvdw_scaled = [
+            np.ascontiguousarray(0.8 * ref.static.rdkit_rvdw[rk], dtype=np.float64)
+            for ref, rk in zip(g.refs, ref_keeps, strict=True)
+        ]
+
+        pair_indices: list[tuple[int, int]] = []
+        fm_scores: list[float] = []
+        nums_list: list[np.ndarray] = []
+        offsets_list: list[np.ndarray] = []
+        c1_list: list[np.ndarray] = []
+        r1_list: list[np.ndarray] = []
+        c2_list: list[np.ndarray] = []
+        r2_list: list[np.ndarray] = []
+
+        for b in range(n_batch):
+            xb = x[b]
+            lig = xb[g.lig_idx]
+            pocket, ca = g.pocket_and_ca(xb)
+            n_pocket = int(pocket.sum())
+            qcovs = np.array(
+                [float((pocket & ref.covered).sum() / n_pocket) if n_pocket else 0.0 for ref in g.refs],
+                dtype=np.float64,
+            )
+            out["pocket_qcov"][b, :] = qcovs
+            q_rot, q_trans = compute_canonical_transform(lig, g.query_static.atomic_num)
+            q_feats = featmap.conformer_features(lig, g.query_static)
+            t1_full = transform_points(q_rot, q_trans, lig)
+            lb1, rt1 = conf_box(t1_full, 2.5)
+            t1_heavy = np.ascontiguousarray(t1_full[q_keep], dtype=np.float64)
+
+            for k, ref in enumerate(g.refs):
+                if qcovs[k] <= 0.0:
+                    continue
+                c = ca[ref.frame_res]
+                ok = np.isfinite(c).all(1)
+                if ok.sum() < 3:
+                    continue
+                r, t = kabsch(ref.frame_ref_ca[ok], c[ok])
+                placed = np.asarray(ref.xyz, dtype=np.float64) @ np.asarray(r, dtype=np.float64).reshape(3, 3).T + np.asarray(t, dtype=np.float64)
+                fm = float(np.clip(featmap.feature_map_score(lig, g.query_static, placed, ref.static, feats1=q_feats), 0.0, 1.0))
+                t2_full = transform_points(q_rot, q_trans, placed)
+                lb2, rt2 = conf_box(t2_full, 2.5)
+                lb, rt = union_box(lb1, rt1, lb2, rt2)
+                num = grid_shape(rt - lb, 0.5)
+                pair_indices.append((b, k))
+                fm_scores.append(fm)
+                nums_list.append(num)
+                offsets_list.append(lb)
+                c1_list.append(t1_heavy)
+                r1_list.append(q_rvdw_scaled)
+                c2_list.append(np.ascontiguousarray(t2_full[ref_keeps[k]], dtype=np.float64))
+                r2_list.append(ref_rvdw_scaled[k])
+
+        if pair_indices:
+            counts = shape_protrude_counts_triton(
+                np.stack(nums_list, axis=0),
+                np.stack(offsets_list, axis=0),
+                c1_list,
+                r1_list,
+                c2_list,
+                r2_list,
+                spacing=0.5,
+                step_size=0.25,
+                max_layers=-1,
+                bits_per_val=TWOBIT_BITS_PER_VAL,
+                device=cuda_device,
+            )
+            for idx, (b, k) in enumerate(pair_indices):
+                totv1, totv2, tot_l1 = int(counts[idx, 0]), int(counts[idx, 1]), int(counts[idx, 2])
+                if totv1 == 0:
+                    pd = float("nan")
+                else:
+                    intersect = (totv1 + totv2 - tot_l1) // 2
+                    pd = float(np.clip((1.0 * totv1 - intersect) / (1.0 * totv1), 0.0, 1.0))
+                out["sucos_protein"][b, k] = 0.5 * fm_scores[idx] + 0.5 * (1.0 - pd)
+        return out
+
     def _pairs_torch(
         self,
         x: np.ndarray,
@@ -273,8 +381,23 @@ class PaperSucosEvaluator:
         need_protein: bool = True,
         prune_shape: bool = False,
         prune_protein: bool = False,
+        cuda_device: torch.device | None = None,
     ) -> dict[str, np.ndarray]:
+        import os
+        from tps_cofolding.cvs.sucos.rdkit_exact._triton_protrude import HAS_TRITON  # noqa: PLC0415
+
         n_batch = int(x.shape[0])
+        use_triton = (
+            cuda_device is not None
+            and HAS_TRITON
+            and not need_shape
+            and need_protein
+            and not prune_protein
+            and n_batch * max(1, len(self.geometry.refs)) >= 16
+            and os.environ.get("TPS_SUCOS_TRITON", "1").strip().lower() not in {"0", "false", "no", "off"}
+        )
+        if use_triton and cuda_device is not None:
+            return self._pairs_protein_triton(x, cuda_device=cuda_device)
         if n_batch == 1 or self.workers <= 1:
             rows = [
                 self._score_one_walker_torch(
@@ -324,6 +447,7 @@ class PaperSucosEvaluator:
         prune_protein: bool = False,
     ) -> dict[str, np.ndarray]:
         """``(B, K)`` arrays for :data:`~.exact_cpu.EXACT_PAIR_NAMES`."""
+        cuda_dev = coords.device if (isinstance(coords, torch.Tensor) and coords.is_cuda) else None
         x = coords.detach().cpu().numpy() if isinstance(coords, torch.Tensor) else np.asarray(coords)
         x = np.asarray(x, dtype=np.float64)
         if x.ndim == 2:
@@ -347,14 +471,14 @@ class PaperSucosEvaluator:
             pairs = (
                 self._rdkit.evaluate_pairs(x_safe, **call_kw)
                 if self._rdkit is not None
-                else self._pairs_torch(x_safe, **call_kw)
+                else self._pairs_torch(x_safe, cuda_device=cuda_dev, **call_kw)
             )
             for arr in pairs.values():
                 arr[~valid] = np.nan
             return pairs
         if self._rdkit is not None:
             return self._rdkit.evaluate_pairs(x, **call_kw)
-        return self._pairs_torch(x, **call_kw)
+        return self._pairs_torch(x, cuda_device=cuda_dev, **call_kw)
 
     def evaluate(self, coords: torch.Tensor, *, need: Sequence[str] = PAPER_SUCOS_CV_NAMES) -> dict[str, torch.Tensor]:
         """Walker-level ``(B,)`` float64 tensors on ``coords.device`` for ``need``."""
@@ -406,16 +530,39 @@ class PaperSucosEvaluator:
             self._thread_pool = None
 
 
-def make_paper_sucos_cv_functions(evaluator: PaperSucosEvaluator, names: Sequence[str]) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
-    """One callable per requested name, sharing ``evaluator`` (no gradients: the values are piecewise constant)."""
+def make_paper_sucos_cv_functions(
+    evaluator: PaperSucosEvaluator,
+    names: Sequence[str],
+    *,
+    collect_only_names: Sequence[str] = (),
+) -> dict[str, Callable[[torch.Tensor], torch.Tensor]]:
+    """One callable per requested name, sharing ``evaluator`` (no gradients: the values are piecewise constant).
+
+    Names listed in ``collect_only_names`` (passive ``dump_cvs`` not used by ``bias.cvs``,
+    walls, or ``aux_cvs``) return ``NaN`` outside sample-collection phases so candidate
+    shooting evaluations only compute active bias CVs and preserve exact ``pocket_qcov``
+    branch-and-bound pruning.
+    """
+    from tps_cofolding.cvs.batch import collecting as is_collecting_samples  # noqa: PLC0415
+
     wanted = tuple(n for n in PAPER_SUCOS_CV_NAMES if n in set(names))
     unknown = sorted(set(names) - set(PAPER_SUCOS_CV_NAMES))
     if unknown:
         raise ValueError(f"unknown Runs N' Poses CV names {unknown}; expected {PAPER_SUCOS_CV_NAMES}")
+    passive = frozenset(collect_only_names) & set(wanted)
+    active_wanted = tuple(n for n in wanted if n not in passive)
 
     def _make(name: str) -> Callable[[torch.Tensor], torch.Tensor]:
+        is_passive = name in passive
+
         def _cv(coords: torch.Tensor) -> torch.Tensor:
-            vals = evaluator.cached(coords.detach(), wanted)[name].to(device=coords.device)
+            collecting = is_collecting_samples()
+            if is_passive and not collecting:
+                b = 1 if coords.dim() == 2 else int(coords.shape[0])
+                nan = torch.full((b,), float("nan"), dtype=torch.float64, device=coords.device)
+                return nan[0] if coords.dim() == 2 else nan
+            req = wanted if (collecting or not active_wanted) else active_wanted
+            vals = evaluator.cached(coords.detach(), req)[name].to(device=coords.device)
             return vals[0] if coords.dim() == 2 else vals
 
         _cv.__name__ = name

@@ -290,12 +290,16 @@ class CheckpointManager:
         hooks_context: dict[str, Any] | None = None,
         *,
         borrow_compact_cpu_terminals: bool = False,
+        pre_captured_rng: Any | None = None,
+        pre_captured_bias_graph: Any | None = None,
+        already_synced: bool = False,
     ) -> Path:
         """Publish one immutable generation with atomic staging."""
         if isinstance(runtime, dict):
             runtime = CheckpointRuntime(**runtime)
 
-        synchronize_used_cuda_devices()
+        if not already_synced:
+            synchronize_used_cuda_devices()
         comm = _get_mpi_comm()
         generation_id: str
         if self.rank == 0:
@@ -314,12 +318,16 @@ class CheckpointManager:
         staging_dir = self.checkpoint_root / f"{STAGING_PREFIX}{generation_id}"
         final_dir = self.checkpoint_root / final_name
 
-        frozen_rng = capture_rng(
-            runtime.driver_rng,
-            master_seed=runtime.master_seed,
-            rank_seed=runtime.rank_seed,
-            rank=self.rank,
-            include_exact_runtime=runtime.exact_runtime,
+        frozen_rng = (
+            pre_captured_rng
+            if pre_captured_rng is not None
+            else capture_rng(
+                runtime.driver_rng,
+                master_seed=runtime.master_seed,
+                rank_seed=runtime.rank_seed,
+                rank=self.rank,
+                include_exact_runtime=runtime.exact_runtime,
+            )
         )
         try:
             if self.rank == 0:
@@ -331,7 +339,11 @@ class CheckpointManager:
             staging_dir.mkdir(parents=True, exist_ok=True)
 
             rng_snapshot = frozen_rng
-            bias_graph = build_bias_graph_checkpoint(run_state.replicas)
+            bias_graph = (
+                pre_captured_bias_graph
+                if pre_captured_bias_graph is not None
+                else build_bias_graph_checkpoint(run_state.replicas)
+            )
             payload = pack_run_state_payload(
                 run_state,
                 rng_snapshot=rng_snapshot,

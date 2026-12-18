@@ -282,7 +282,21 @@ def _evaluate_single_walker_acceptance(
         return True, 0.0, None
 
     cv_new = cv_fn(candidate.terminal) if cv_fn is not None else None
-    if not _cv_is_finite(cv_new):
+    if isinstance(cv_new, torch.Tensor):
+        from tps_cofolding.enhanced.unwrap import active_cv_finite_mask
+
+        primary_b = [b for b in (opes_bias, composite, expanded) if b is not None]
+        is_fin = bool(
+            active_cv_finite_mask(
+                cv_new,
+                leading_ndim=leading_ndim,
+                biases=primary_b,
+                auxiliary_biases=aux_stack,
+            ).all()
+        )
+    else:
+        is_fin = _cv_is_finite(cv_new)
+    if not is_fin:
         _record_step_diag(step_diag, reject_reason="nonfinite_cv", clash_count=clash_new)
         return False, float("-inf"), cv_new
 
@@ -590,6 +604,78 @@ def run_tps(
     return current_path, opes_bias, stats
 
 
+def _propose_single_column_for_walker(
+    kernel: TPSForwardKernel,
+    walker_path: TPSPath,
+    *,
+    k: int,
+    do_pcn: bool,
+    cfg: Any,
+    aug_mode: str,
+    rng: random.Random,
+) -> TPSPath:
+    """Propose and splice one single-walker path at shoot index ``k`` preserving all fields."""
+    from tps_cofolding.tps.replay import af3_core_uses_identity_augmentation, af3_replay_for_path
+    from tps_cofolding.tps.shooting import (
+        AUGMENTATION_PCN,
+        pcn_refresh_initial,
+        pcn_refresh_suffix,
+        resolve_kernel_initial_sigma,
+        try_resolve_kernel_initial_sigma,
+    )
+    from tps_cofolding.tps.splicing import _splice_path
+
+    current_traj = walker_path.trajectory
+    current_step_eps = walker_path.step_eps
+    current_step_noise_var = walker_path.step_noise_var
+    current_step_rot = walker_path.step_rot
+    L = int(current_traj.shape[0]) - 1
+    x_k = current_traj[k]
+    suffix_kwargs: dict[str, Any] = {}
+    if do_pcn and current_step_eps is not None and current_step_noise_var is not None:
+        if cfg.full_seed:
+            k = 0
+            x_k = pcn_refresh_initial(
+                current_traj[0], float(cfg.rho), resolve_kernel_initial_sigma(kernel), rng=rng,
+            )
+        elif k == 0 and cfg.should_refresh_initial_at_zero:
+            sigma_init = try_resolve_kernel_initial_sigma(kernel)
+            if sigma_init is not None:
+                x_k = pcn_refresh_initial(current_traj[0], float(cfg.rho), sigma_init, rng=rng)
+    elif not do_pcn and k == 0 and cfg.should_refresh_initial_at_zero:
+        sigma_init = try_resolve_kernel_initial_sigma(kernel)
+        if sigma_init is not None:
+            x_k = pcn_refresh_initial(current_traj[0], 0.0, sigma_init, rng=rng)
+
+    replay = af3_replay_for_path(
+        kernel, walker_path, k, augmentation=aug_mode, rho=float(cfg.rho), rng=rng,
+    )
+    if do_pcn and current_step_eps is not None and current_step_noise_var is not None:
+        step_rot_old = None
+        step_rot_new = None
+        if (
+            aug_mode == AUGMENTATION_PCN
+            and "step_aug_override" in replay
+            and current_step_rot is not None
+            and not walker_path.step_aug_identity
+            and not af3_core_uses_identity_augmentation(kernel)
+        ):
+            step_rot_old = [current_step_rot[i] for i in range(k, L)]
+            step_rot_new = [entry[0] for entry in replay["step_aug_override"]]
+        suffix_kwargs["step_eps_override"] = pcn_refresh_suffix(
+            current_step_eps,
+            current_step_noise_var,
+            float(cfg.rho),
+            shoot_index=k,
+            step_rot_old=step_rot_old,
+            step_rot_new=step_rot_new,
+            rng=rng,
+        )
+    suffix_kwargs.update(replay)
+    suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
+    return _splice_path(walker_path, suffix, k)
+
+
 def _propose_multi_walker_batch(
     kernel: TPSForwardKernel,
     state_path: TPSPath,
@@ -602,13 +688,14 @@ def _propose_multi_walker_batch(
     shoot_index_config: ShootIndexConfig | None,
     rng: random.Random,
 ) -> tuple[TPSPath, list[float], torch.Tensor | None]:
-    """Propose ``R`` candidate trajectories sharing a single batched denoiser launch."""
+    """Propose ``R`` candidate trajectories, honoring ``independent_shoot_index`` and preserving all path fields."""
     if do_reshuffle:
         candidate = kernel.generate_path(batch_size=n_walkers)
         return candidate, _sigmas_list(candidate), state_path.step_quat
 
+    from dataclasses import replace
     from tps_cofolding.diffusion.augmentation import sample_quat_gaussian_from_rotation
-    from tps_cofolding.tps.replay import af3_replay_for_path
+    from tps_cofolding.tps.replay import af3_core_uses_identity_augmentation, af3_replay_for_path
     from tps_cofolding.tps.shooting import (
         AUGMENTATION_KEEP,
         AUGMENTATION_PCN,
@@ -619,31 +706,90 @@ def _propose_multi_walker_batch(
         resolve_kernel_initial_sigma,
         try_resolve_kernel_initial_sigma,
     )
+    from tps_cofolding.tps.splicing import (
+        _splice_path,
+        batched_suffix_for_replica,
+        concat_paths_along_batch,
+    )
+
+    cfg = pcn_config if pcn_config is not None else PCNConfig()
+    aug_mode = cfg.augmentation if (do_pcn or pcn_config is not None) else AUGMENTATION_KEEP
+    if not do_pcn and aug_mode == AUGMENTATION_PCN:
+        aug_mode = AUGMENTATION_REDRAW
+
+    lifted_quat = state_path.step_quat
+    if (
+        aug_mode == AUGMENTATION_PCN
+        and lifted_quat is None
+        and state_path.step_rot is not None
+        and not state_path.step_aug_identity
+        and not af3_core_uses_identity_augmentation(kernel)
+    ):
+        lifted_quat = sample_quat_gaussian_from_rotation(
+            state_path.step_rot, rng=rng,
+        ).to(dtype=state_path.step_rot.dtype)
+        state_path = replace(state_path, step_quat=lifted_quat)
 
     current_traj = state_path.trajectory
     current_step_eps = state_path.step_eps
     current_step_noise_var = state_path.step_noise_var
     current_step_rot = state_path.step_rot
-    current_step_trans = state_path.step_trans
-    current_step_quat = state_path.step_quat
     current_step_aug_identity = state_path.step_aug_identity
 
     L = int(current_traj.shape[0]) - 1
-    k = (
-        _sample_shoot_index(
-            L,
-            rng,
-            shoot_min_frac=shoot_min_frac,
-            sigmas=state_path.sigmas,
-            config=shoot_index_config,
-            noise_var=current_step_noise_var,
-        )
-        if L > 1
-        else max(L, 0)
+    indep = bool(
+        shoot_index_config is not None
+        and shoot_index_config.independent_shoot_index
+        and n_walkers > 1
+        and not (do_pcn and cfg.full_seed)
     )
+    if indep:
+        k_list = [
+            (
+                _sample_shoot_index(
+                    L,
+                    rng,
+                    shoot_min_frac=shoot_min_frac,
+                    sigmas=state_path.sigmas,
+                    config=shoot_index_config,
+                    noise_var=current_step_noise_var,
+                )
+                if L > 1
+                else max(L, 0)
+            )
+            for _ in range(n_walkers)
+        ]
+        if len(set(k_list)) > 1:
+            cols = [
+                _propose_single_column_for_walker(
+                    kernel,
+                    batched_suffix_for_replica(state_path, w),
+                    k=k_list[w],
+                    do_pcn=do_pcn,
+                    cfg=cfg if (do_pcn or pcn_config is not None) else replace(cfg, refresh_initial_at_zero=False),
+                    aug_mode=aug_mode,
+                    rng=rng,
+                )
+                for w in range(n_walkers)
+            ]
+            cand_path = concat_paths_along_batch(cols)
+            return cand_path, _sigmas_list_from_tensor(cand_path.sigmas), lifted_quat
+        k = k_list[0]
+    else:
+        k = (
+            _sample_shoot_index(
+                L,
+                rng,
+                shoot_min_frac=shoot_min_frac,
+                sigmas=state_path.sigmas,
+                config=shoot_index_config,
+                noise_var=current_step_noise_var,
+            )
+            if L > 1
+            else max(L, 0)
+        )
     x_k = current_traj[k]  # [R, N_atom, 3]
     suffix_kwargs: dict[str, Any] = {}
-    cfg = pcn_config if pcn_config is not None else PCNConfig()
     if do_pcn and current_step_eps is not None and current_step_noise_var is not None:
         if cfg.full_seed:
             k = 0
@@ -659,10 +805,6 @@ def _propose_multi_walker_batch(
         if sigma_init is not None:
             x_k = pcn_refresh_initial(current_traj[0], 0.0, sigma_init, rng=rng)
 
-    aug_mode = cfg.augmentation if (do_pcn or pcn_config is not None) else AUGMENTATION_KEEP
-    if not do_pcn and aug_mode == AUGMENTATION_PCN:
-        aug_mode = AUGMENTATION_REDRAW
-
     replay = af3_replay_for_path(
         kernel, state_path, k, augmentation=aug_mode, rho=float(cfg.rho), rng=rng,
     )
@@ -674,6 +816,7 @@ def _propose_multi_walker_batch(
             and "step_aug_override" in replay
             and current_step_rot is not None
             and not current_step_aug_identity
+            and not af3_core_uses_identity_augmentation(kernel)
         ):
             step_rot_old = [current_step_rot[i] for i in range(k, L)]
             step_rot_new = [entry[0] for entry in replay["step_aug_override"]]
@@ -688,58 +831,8 @@ def _propose_multi_walker_batch(
         )
     suffix_kwargs.update(replay)
     suffix = kernel.generate_suffix(x_k, start_step=k, **suffix_kwargs)
-
-    cand_traj = torch.cat([current_traj[:k], suffix.trajectory], dim=0)
-    cand_sigmas_list = _splice_sigmas_list(
-        _sigmas_list_from_tensor(state_path.sigmas), _sigmas_list(suffix), k,
-    )
-    cand_step_eps = (
-        torch.cat([current_step_eps[:k], suffix.step_eps], dim=0)
-        if (suffix.step_eps is not None and current_step_eps is not None)
-        else suffix.step_eps
-    )
-    if suffix.step_noise_var is not None and current_step_noise_var is not None:
-        cand_step_noise_var = torch.cat([current_step_noise_var[:k], suffix.step_noise_var], dim=0)
-    else:
-        cand_step_noise_var = (
-            suffix.step_noise_var if suffix.step_noise_var is not None else current_step_noise_var
-        )
-    cand_aug_id = current_step_aug_identity and suffix.step_aug_identity
-    if suffix.step_rot is not None and current_step_rot is not None:
-        assert suffix.step_trans is not None and current_step_trans is not None
-        cand_step_rot = torch.cat([current_step_rot[:k], suffix.step_rot], dim=0)
-        cand_step_trans = torch.cat([current_step_trans[:k], suffix.step_trans], dim=0)
-    else:
-        cand_step_rot, cand_step_trans = suffix.step_rot, suffix.step_trans
-    if (
-        suffix.step_quat is not None
-        and current_step_quat is None
-        and current_step_rot is not None
-        and not current_step_aug_identity
-    ):
-        current_step_quat = sample_quat_gaussian_from_rotation(
-            current_step_rot, rng=rng,
-        ).to(dtype=current_step_rot.dtype)
-    if k == 0 and suffix.step_quat is not None:
-        cand_step_quat = suffix.step_quat
-    elif suffix.step_quat is not None and current_step_quat is not None:
-        cand_step_quat = torch.cat([current_step_quat[:k], suffix.step_quat], dim=0)
-    else:
-        cand_step_quat = None
-
-    cand_path = TPSPath(
-        trajectory=cand_traj,
-        sigmas=torch.as_tensor(
-            cand_sigmas_list, device=state_path.sigmas.device, dtype=state_path.sigmas.dtype,
-        ),
-        step_eps=cand_step_eps,
-        step_noise_var=cand_step_noise_var,
-        step_rot=cand_step_rot,
-        step_trans=cand_step_trans,
-        step_quat=cand_step_quat,
-        step_aug_identity=cand_aug_id,
-    )
-    return cand_path, cand_sigmas_list, current_step_quat
+    cand_path = _splice_path(state_path, suffix, k)
+    return cand_path, _sigmas_list_from_tensor(cand_path.sigmas), lifted_quat
 
 
 def _merge_accepted_walker_paths(
@@ -750,56 +843,21 @@ def _merge_accepted_walker_paths(
     *,
     rng: random.Random,
 ) -> TPSPath:
-    """Select accepted walker columns from ``candidate`` into ``current`` along dim 1."""
-    from tps_cofolding.diffusion.augmentation import sample_quat_gaussian_from_rotation
+    """Select accepted walker columns from ``candidate`` into ``current`` along dim 1 preserving all fields."""
+    del cand_sigmas_list, rng
+    from tps_cofolding.tps.splicing import batched_suffix_for_replica, concat_paths_along_batch
 
     R = int(current.trajectory.shape[1])
-    m4 = mask_t.view(1, R, 1, 1)
-    traj = torch.where(m4, candidate.trajectory, current.trajectory)
-    sigmas = torch.as_tensor(cand_sigmas_list, device=current.sigmas.device, dtype=current.sigmas.dtype)
-    step_eps = (
-        torch.where(m4, candidate.step_eps, current.step_eps)
-        if (candidate.step_eps is not None and current.step_eps is not None)
-        else (candidate.step_eps if candidate.step_eps is not None else current.step_eps)
-    )
-    step_nv = (
-        candidate.step_noise_var if candidate.step_noise_var is not None else current.step_noise_var
-    )
-    aug_id = current.step_aug_identity and candidate.step_aug_identity
-    if candidate.step_rot is not None and current.step_rot is not None:
-        assert candidate.step_trans is not None and current.step_trans is not None
-        rot = torch.where(m4, candidate.step_rot, current.step_rot)
-        trans = torch.where(m4, candidate.step_trans, current.step_trans)
-    elif candidate.step_rot is not None:
-        rot, trans = candidate.step_rot, candidate.step_trans
-    else:
-        rot, trans = current.step_rot, current.step_trans
-
-    cur_quat = current.step_quat
-    if (
-        candidate.step_quat is not None
-        and cur_quat is None
-        and rot is not None
-        and not aug_id
-    ):
-        cur_quat = sample_quat_gaussian_from_rotation(rot, rng=rng).to(dtype=rot.dtype)
-    if candidate.step_quat is not None and cur_quat is not None:
-        quat = torch.where(mask_t.view(1, R, 1), candidate.step_quat, cur_quat)
-    elif candidate.step_quat is not None:
-        quat = candidate.step_quat
-    else:
-        quat = cur_quat
-
-    return TPSPath(
-        trajectory=traj,
-        sigmas=sigmas,
-        step_eps=step_eps,
-        step_noise_var=step_nv,
-        step_rot=rot,
-        step_trans=trans,
-        step_quat=quat,
-        step_aug_identity=aug_id,
-    )
+    accepted = [bool(v) for v in mask_t.detach().cpu().tolist()]
+    if all(accepted):
+        return candidate
+    if not any(accepted):
+        return current
+    cols = [
+        batched_suffix_for_replica(candidate if accepted[w] else current, w)
+        for w in range(R)
+    ]
+    return concat_paths_along_batch(cols)
 
 
 def run_tps_walkers(
@@ -864,23 +922,18 @@ def run_tps_walkers(
                 rng=rng,
             )
             if lifted_quat is not None and state_path.step_quat is None:
-                state_path = TPSPath(
-                    trajectory=state_path.trajectory,
-                    sigmas=state_path.sigmas,
-                    step_eps=state_path.step_eps,
-                    step_noise_var=state_path.step_noise_var,
-                    step_rot=state_path.step_rot,
-                    step_trans=state_path.step_trans,
-                    step_quat=lifted_quat,
-                    step_aug_identity=state_path.step_aug_identity,
-                )
+                from dataclasses import replace as _replace_path
+
+                state_path = _replace_path(state_path, step_quat=lifted_quat)
 
             cand_terminals = cand_path.terminal  # [R, N_atom, 3]
             finite_term = torch.isfinite(cand_terminals.reshape(R, -1)).all(dim=1)
             cv_new: torch.Tensor | None = None
             if use_bias and cv_fn is not None and opes_bias is not None and cv_committed is not None:
+                from tps_cofolding.enhanced.unwrap import active_cv_finite_mask
+
                 cv_new = _cv_batch(cv_fn, cand_terminals)  # [R, D_cv]
-                finite_cv = torch.isfinite(cv_new.reshape(R, -1)).all(dim=1)
+                finite_cv = active_cv_finite_mask(cv_new, biases=[opes_bias])
                 factors = _walker_accept_factors(opes_bias, cv_committed, cv_new)
                 factors = torch.where(finite_term & finite_cv, factors, torch.zeros_like(factors))
                 metro, log_ratio_t = _metropolis_mask(factors, rng)
@@ -922,6 +975,8 @@ def run_tps_walkers(
                 "elapsed_s": round(elapsed_s, 3),
                 "n_walkers": R,
                 "n_accepted_walkers": n_accepted,
+                "accepted_mask": [bool(a) for a in accepted_mask],
+                "log_ratios": [float(lr) for lr in log_ratios],
             }
             if opes_bias is not None:
                 entry["n_kernels"] = int(getattr(opes_bias, "n_kernels", 0))

@@ -228,9 +228,15 @@ def write_all_walker_snapshot(
                 "structure_dump formats include mmcif but no topology was provided; "
                 "atom names must come from the same topology the CVs use",
             )
-        n_atoms = _resolve_n_struct(topology, n_struct, n_coord_atoms=int(coords.shape[1]))
-        xyz = np.asarray(coords, dtype=np.float64)[:, :n_atoms, :]
+        if mmcif_walkers is None:
+            import os
+
+            raw_mmcif_w = os.environ.get("TPS_STRUCTURE_DUMP_MMCIF_WALKERS", "").strip()
+            if raw_mmcif_w:
+                mmcif_walkers = max(0, int(raw_mmcif_w))
         n_cif = n_walkers if mmcif_walkers is None else min(n_walkers, int(mmcif_walkers))
+        n_atoms = _resolve_n_struct(topology, n_struct, n_coord_atoms=int(coords.shape[1]))
+        xyz = np.asarray(coords[:n_cif], dtype=np.float64)[:, :n_atoms, :]
         for row in range(n_cif):
             r_idx = int(arrays["replica_idx"][row])
             w_idx = int(arrays["walker_idx"][row])

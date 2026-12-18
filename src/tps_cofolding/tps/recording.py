@@ -81,6 +81,14 @@ def _replica0_explore_bias_kbt(
     )
 
 
+def _single_walker_path_for_sample(path: Any) -> Any:
+    if int(path.trajectory.shape[1]) > 1:
+        from tps_cofolding.tps.splicing import batched_suffix_for_replica
+
+        return batched_suffix_for_replica(path, 0)
+    return path
+
+
 def _path_log_weight_for_sample(
     replica: "ReplicaState",
     *,
@@ -88,17 +96,18 @@ def _path_log_weight_for_sample(
 ) -> float | None:
     """Rescore the path weight at this replica's resolved ``(gamma, c)``."""
     gamma, c = replica.config.tempering_params
-    if score_tempering or replica.path.has_score_tempering_stats:
-        return replica.path.joint_tempering_log_weight(
+    path = _single_walker_path_for_sample(replica.path)
+    if score_tempering or path.has_score_tempering_stats:
+        return path.joint_tempering_log_weight(
             score_scale=gamma, noise_scale=c,
         )
-    if replica.path.has_joint_tempering_stats:
-        return replica.path.joint_tempering_log_weight(
+    if path.has_joint_tempering_stats:
+        return path.joint_tempering_log_weight(
             score_scale=gamma, noise_scale=c,
         )
     # Path predates the joint statistics: fall back to the accumulated
     # per-step variance channel, which is what those runs recorded.
-    lpw = float(replica.path.log_path_weight)
+    lpw = float(path.log_path_weight)
     if abs(lpw) > 1e-12 or abs(c - 1.0) > 1e-12:
         return lpw
     return None
@@ -113,7 +122,7 @@ def _path_stat_fields(replica: "ReplicaState") -> dict[str, float | None]:
     estimator needs and what no amount of post-processing can recover once the
     :class:`TPSPath` is discarded.
     """
-    sums = replica.path.stat_sums()
+    sums = _single_walker_path_for_sample(replica.path).stat_sums()
     if sums is None:
         return dict.fromkeys(PATH_STAT_FIELDS)
     return {
@@ -321,16 +330,33 @@ def _maybe_collect_replica0(
     # multiply the model evaluations per round.
     base_slots = [slot for slot, g in enumerate(groups) if g == 0]
     n_slots = len(state.replicas)
-    if n_slots > 0 and (cvs_batch is None or terminals_host is None):
-        terminals = _stack_replica_terminals(state.replicas)
+    terminals_dev: torch.Tensor | None = None
+    if n_slots > 0 and (cvs_batch is None or terminals_host is None or record_terminal_clash_count):
+        terminals_dev = _stack_replica_terminals(state.replicas)
         if cvs_batch is None:
             with collecting_samples():
-                cvs_batch = _cv_batch(cv_fn, terminals)
+                cvs_batch = _cv_batch(cv_fn, terminals_dev)
         if terminals_host is None:
             record_host_read("collect.terminals", 1)
-            terminals_host = terminals.detach().cpu()
+            terminals_host = terminals_dev.detach().cpu()
     elif terminals_host is not None:
         record_host_read("collect.terminals", 1)
+    clash_by_base: dict[int, float] | None = None
+    if record_terminal_clash_count and base_slots:
+        from tps_cofolding.cvs.contacts import clash_count_batch
+
+        base_idx_t = torch.tensor(
+            base_slots,
+            device=(terminals_dev.device if terminals_dev is not None else terminals_host.device),  # type: ignore[union-attr]
+            dtype=torch.long,
+        )
+        base_coords = (
+            terminals_dev.index_select(0, base_idx_t)
+            if terminals_dev is not None
+            else terminals_host.index_select(0, base_idx_t)  # type: ignore[union-attr]
+        )
+        batch_clashes = clash_count_batch(base_coords)
+        clash_by_base = dict(zip(base_slots, batch_clashes, strict=True))
     for slot in base_slots:
         replica = state.replicas[slot]
         if terminals_host is not None:
@@ -344,9 +370,12 @@ def _maybe_collect_replica0(
         mean_plddt: float | None = None
         ligand_iptm: float | None = None
         if record_terminal_clash_count:
-            from tps_cofolding.tps.single_walker import _terminal_clash_count
+            if clash_by_base is not None and slot in clash_by_base:
+                clash_val = clash_by_base[slot]
+            else:
+                from tps_cofolding.tps.single_walker import _terminal_clash_count
 
-            clash_val = float(_terminal_clash_count(terminal))
+                clash_val = float(_terminal_clash_count(terminal))
         if sparse_confidence_collector is not None and slot == base_slots[0]:
             sparse_diag = sparse_confidence_collector.maybe_score(terminal)
             if sparse_diag is not None:

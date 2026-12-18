@@ -160,11 +160,88 @@ def _generate_suffixes_ragged(
         return []
     core = af3_core_of(kernel)
     if core is not None and not hasattr(kernel, "permutation"):
+        import os
+        from tps_cofolding.diffusion.segment import PackedRaggedOverrides
+
         inner = getattr(kernel, "inner", kernel)
         ensure = getattr(inner, "_ensure_schedule", None)
         if callable(ensure):
             ensure()
         sched_power = float(getattr(inner, "_schedule_power", 0.0))
+        cap = cross_replica_shoot_batch_cap()
+        raw_sub = os.environ.get("TPS_RAGGED_SUBBATCH_SIZE", "").strip()
+        if raw_sub:
+            sub_cap = max(1, int(raw_sub))
+        elif cap is not None and int(cap) > 0 and n > int(cap):
+            sub_cap = int(cap)
+        elif x_starts[0].is_cuda and n >= 96:
+            # Two sorted quantile sub-batches skip ~40% of second-half kernel launches
+            # and halve scratch VRAM while keeping each sub-batch >= 48 walkers.
+            sub_cap = (n + 1) // 2
+        else:
+            sub_cap = n
+
+        if sub_cap < n and eps_overrides is None and aug_overrides is None:
+            order = (
+                packed_overrides.order
+                if packed_overrides is not None
+                else tuple(sorted(range(n), key=start_steps.__getitem__))
+            )
+            full_results: list[Any] = [None] * n
+            for c0 in range(0, n, sub_cap):
+                c1 = min(c0 + sub_cap, n)
+                sub_order = order[c0:c1]
+                m = len(sub_order)
+                sub_idx_t = torch.tensor(sub_order, device=x_starts[0].device, dtype=torch.long)
+                sub_starts = [int(start_steps[r]) for r in sub_order]
+                sub_packed: PackedRaggedOverrides | None = None
+                if packed_overrides is not None:
+                    k_min_sub = sub_starts[0]
+                    off_sub = k_min_sub - packed_overrides.k_min
+                    sub_packed = PackedRaggedOverrides(
+                        order=tuple(range(m)),
+                        k_min=k_min_sub,
+                        eps=(
+                            packed_overrides.eps[off_sub:, c0:c1]
+                            if packed_overrides.eps is not None
+                            else None
+                        ),
+                        rot=(
+                            packed_overrides.rot[off_sub:, c0:c1]
+                            if packed_overrides.rot is not None
+                            else None
+                        ),
+                        trans=(
+                            packed_overrides.trans[off_sub:, c0:c1]
+                            if packed_overrides.trans is not None
+                            else None
+                        ),
+                        quat=(
+                            packed_overrides.quat[off_sub:, c0:c1]
+                            if packed_overrides.quat is not None
+                            else None
+                        ),
+                    )
+                sub_res = af3_segment_ragged(
+                    core,
+                    [x_starts[r] for r in sub_order],
+                    sub_starts,
+                    end_step,
+                    noise_scale=noise_scale.index_select(0, sub_idx_t),
+                    score_scale=score_scale.index_select(0, sub_idx_t),
+                    schedule_power=sched_power,
+                    packed_overrides=sub_packed,
+                    prefix_velocities=(
+                        [prefix_velocities[r] for r in sub_order]
+                        if prefix_velocities is not None
+                        else None
+                    ),
+                    batch_cap=cap,
+                )
+                for local_j, orig_r in enumerate(sub_order):
+                    full_results[orig_r] = sub_res[local_j]
+            return full_results
+
         return af3_segment_ragged(
             core,
             x_starts,
@@ -177,7 +254,7 @@ def _generate_suffixes_ragged(
             aug_overrides=aug_overrides,
             packed_overrides=packed_overrides,
             prefix_velocities=prefix_velocities,
-            batch_cap=cross_replica_shoot_batch_cap(),
+            batch_cap=cap,
         )
 
     sorted_pos: dict[int, int] | None = None
